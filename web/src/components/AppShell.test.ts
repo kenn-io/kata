@@ -2191,7 +2191,7 @@ describe('AppShell', () => {
     })
     const setup = () => [
       screen.queryByRole('region', { name: 'Link a Git repository' }),
-      screen.queryByRole('region', { name: 'Ask your coding agent to set up Kata' }),
+      screen.queryByRole('region', { name: 'Set up with your coding agent' }),
       screen.queryByRole('navigation', { name: 'Kata documentation' }),
     ]
     expect(setup().every((element) => element !== null)).toBe(true)

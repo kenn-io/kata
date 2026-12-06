@@ -1,12 +1,13 @@
 <script lang="ts">
   import { Button, copyToClipboard } from '@kenn-io/kit-ui'
+  import CheckIcon from '@lucide/svelte/icons/check'
+  import CopyIcon from '@lucide/svelte/icons/copy'
 
   const prompt =
-    'Help me set up Kata on this machine. Read https://katatracker.com/llms.txt. ' +
-    'Run `kata doctor` and fix any problems it reports. ' +
-    'In my current Git repository, run `kata init`, then run `kata agent setup` ' +
-    "so coding agents load Kata's instructions in each session. " +
-    'Read the output of `kata quickstart`, then explain how I track tasks here with Kata.'
+    'Help me get started with Kata. Read https://katatracker.com/llms.txt, run `kata init` ' +
+    "in this Git repository, and set up my coding agents to load Kata's instructions in every session."
+  // Backticks mark commands: odd-numbered segments render as inline code.
+  const segments = prompt.split('`')
 
   const docs = [
     { label: 'Quickstart', href: 'https://katatracker.com/docs/get-started/quickstart/' },
@@ -29,10 +30,19 @@
 
 <section class="agent-setup" aria-labelledby="agent-setup-title">
   <div class="agent-setup-head">
-    <h3 id="agent-setup-title">Ask your coding agent to set up Kata</h3>
-    <Button size="sm" label={copied ? 'Copied' : 'Copy prompt'} onclick={() => void copyPrompt()} />
+    <h3 id="agent-setup-title">Set up with your coding agent</h3>
+    <Button size="sm" label={copied ? 'Copied' : 'Copy prompt'} onclick={() => void copyPrompt()}>
+      {#if copied}
+        <CheckIcon size={14} aria-hidden="true" />
+      {:else}
+        <CopyIcon size={14} aria-hidden="true" />
+      {/if}
+    </Button>
   </div>
-  <p class="agent-setup-prompt">{prompt}</p>
+  <p class="agent-setup-prompt">
+    {#each segments as segment, index (index)}{#if index % 2 === 1}<code>{segment}</code
+        >{:else}{segment}{/if}{/each}
+  </p>
 </section>
 <nav class="setup-docs" aria-label="Kata documentation">
   <span>Docs</span>
@@ -65,14 +75,17 @@
   }
   .agent-setup-prompt {
     margin: 8px 0 0;
-    padding: 8px 10px;
-    border-radius: var(--radius-sm);
-    background: var(--bg-inset);
     color: var(--text-secondary);
     font-size: var(--font-size-sm);
     line-height: 1.5;
     overflow-wrap: anywhere;
-    user-select: all;
+  }
+  .agent-setup-prompt code {
+    padding: 1px 4px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-inset);
+    color: var(--text-primary);
+    font-size: 0.95em;
   }
   .setup-docs {
     display: flex;
