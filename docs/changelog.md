@@ -18,9 +18,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
   initialisation no longer triggers garbage collection or compiles regular
   expressions the command never uses. Output is unchanged. Until its first
   garbage collection, a `kata` process, the daemon included, lets its heap grow
-  to at least 16 MB instead of 4 MB: a `GOGC` below 400 takes effect after that
-  first collection, 400 or more applies at once, and `GOGC=off` and
-  `GOMEMLIMIT` still apply.
+  to at least 16 MB instead of its `GOGC` goal (4 MB by default): a `GOGC` below
+  400 takes effect after that first collection, 400 or more applies at once, and
+  `GOGC=off` and `GOMEMLIMIT` still apply.
 - Validate unsaved cron jobs and workflows through the CLI, HTTP API, or MCP
   before saving. See normalized definitions, staged errors, hypothetical next
   fires, and bounded job collision previews. Requires daemon API 0.94.0 or later.
