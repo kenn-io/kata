@@ -3,6 +3,7 @@ package dbtest
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"strings"
 	"testing"
 	"time"
 
@@ -102,7 +103,9 @@ func checkHubAcceptsKnownRunActor(t *testing.T, hub db.Storage) error {
 }
 
 // An old spoke can prepare an update before the hub records sessions, then
-// send it after metadata negotiation. Its later clock must not erase evidence.
+// send it after metadata negotiation. An observation that loses LWW is
+// accepted normally, while a winning observation is refused individually when
+// partial refusal is enabled so unrelated issue events in the batch still land.
 func checkOldSpokeRunSessionRace(t *testing.T, hub db.Storage) error {
 	ctx := t.Context()
 	project, err := hub.CreateProject(ctx, "hub-session-race")
@@ -141,6 +144,22 @@ func checkOldSpokeRunSessionRace(t *testing.T, hub db.Storage) error {
 	duplicate, err := hub.IngestFederationEvents(ctx, priorPush)
 	require.NoError(t, err)
 	require.Equal(t, 1, duplicate.Duplicates, "retained retries remain idempotent while sessions exist")
+
+	// A fresh observation from an older spoke with an earlier clock loses LWW
+	// and cannot erase the hub's sessions, so it must be accepted without error.
+	losingUID, err := uid.New()
+	require.NoError(t, err)
+	losingAt := started.Run.CreatedAt.Add(-30 * time.Second)
+	losing := db.RemoteEvent{EventUID: losingUID, OriginInstanceUID: spokeUID, ProjectUID: project.UID, ProjectName: project.Name, Type: "cron.run.observed", Actor: "worker", CreatedAt: losingAt, HLCPhysicalMS: losingAt.UnixMilli(), Payload: jsontext.Value(priorPayload)}
+	resignNativeEvent(t, &losing)
+	losingResult, err := hub.IngestFederationEvents(ctx, db.FederationIngestParams{EventFeatures: db.CronEventFeature, ProjectID: project.ID, SpokeInstanceUID: spokeUID, BoundActor: "worker", AllowPartialNotEnrolled: true, Events: []db.FederationIngestEvent{{SourceEventID: 2, Event: losing}}})
+	require.NoError(t, err, "LWW-losing observation from an older spoke must not be refused")
+	require.Equal(t, 1, losingResult.Accepted)
+	require.Empty(t, losingResult.RefusedEvents)
+	current, err := hub.CronRun(ctx, project.ID, runUID)
+	require.NoError(t, err)
+	require.True(t, current.Summary.HasSessions())
+
 	payload, err := json.Marshal(db.NewCronRunObservation(oldUpdate, project.UID))
 	require.NoError(t, err)
 	eventUID, err := uid.New()
@@ -148,12 +167,57 @@ func checkOldSpokeRunSessionRace(t *testing.T, hub db.Storage) error {
 	at := oldUpdate.UpdatedAt.Add(time.Minute)
 	event := db.RemoteEvent{EventUID: eventUID, OriginInstanceUID: spokeUID, ProjectUID: project.UID, ProjectName: project.Name, Type: "cron.run.observed", Actor: "worker", CreatedAt: at, HLCPhysicalMS: at.UnixMilli(), Payload: jsontext.Value(payload)}
 	resignNativeEvent(t, &event)
-	_, err = hub.IngestFederationEvents(ctx, db.FederationIngestParams{EventFeatures: db.CronEventFeature, ProjectID: project.ID, SpokeInstanceUID: spokeUID, BoundActor: "worker", Events: []db.FederationIngestEvent{{SourceEventID: 2, Event: event}}})
+
+	// Without partial refusal (e.g. adoption or legacy non-partial push), a
+	// winning observation fails with ErrUnsupportedEventFeatures.
+	_, err = hub.IngestFederationEvents(ctx, db.FederationIngestParams{EventFeatures: db.CronEventFeature, ProjectID: project.ID, SpokeInstanceUID: spokeUID, BoundActor: "worker", Events: []db.FederationIngestEvent{{SourceEventID: 3, Event: event}}})
 	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
-	current, err := hub.CronRun(ctx, project.ID, runUID)
+	current, err = hub.CronRun(ctx, project.ID, runUID)
 	require.NoError(t, err)
 	require.True(t, current.Summary.HasSessions())
-	params := db.FederationIngestParams{EventFeatures: db.SupportedEventFeatures, ProjectID: project.ID, SpokeInstanceUID: spokeUID, BoundActor: "worker", Events: []db.FederationIngestEvent{{SourceEventID: 2, Event: event}}}
+
+	// With partial refusal enabled, only the winning run observation is refused
+	// via RefusedEvents while unrelated issue events in the same batch land.
+	issueUID, err := uid.New()
+	require.NoError(t, err)
+	issueEventUID, err := uid.New()
+	require.NoError(t, err)
+	issuePayload, err := json.Marshal(map[string]any{
+		"uid": issueUID, "short_id": strings.ToLower(issueUID[len(issueUID)-4:]),
+		"title": "Unrelated spoke issue", "body": "",
+		"author": "worker", "status": "open",
+		"created_at": at.UTC().Format(time.RFC3339Nano),
+		"metadata":   map[string]any{},
+	})
+	require.NoError(t, err)
+	issueEvent := db.RemoteEvent{EventUID: issueEventUID, IssueUID: &issueUID, OriginInstanceUID: spokeUID, ProjectUID: project.UID, ProjectName: project.Name, Type: "issue.created", Actor: "worker", CreatedAt: at, HLCPhysicalMS: at.UnixMilli(), Payload: jsontext.Value(issuePayload)}
+	resignNativeEvent(t, &issueEvent)
+	partial, err := hub.IngestFederationEvents(ctx, db.FederationIngestParams{
+		EventFeatures:           db.CronEventFeature,
+		ProjectID:               project.ID,
+		SpokeInstanceUID:        spokeUID,
+		BoundActor:              "worker",
+		AllowPartialNotEnrolled: true,
+		Events: []db.FederationIngestEvent{
+			{SourceEventID: 3, Event: event},
+			{SourceEventID: 4, Event: issueEvent},
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, partial.Accepted, "unrelated issue event must be accepted")
+	require.Equal(t, int64(0), partial.PushCursorEventID, "cursor stays before the refused first event")
+	require.Len(t, partial.RefusedEvents, 1)
+	require.Equal(t, int64(3), partial.RefusedEvents[0].SourceEventID)
+	require.Equal(t, event.EventUID, partial.RefusedEvents[0].EventUID)
+	require.Equal(t, db.UnsupportedEventFeaturesCode, partial.RefusedEvents[0].Code)
+	require.Contains(t, partial.RefusedEvents[0].Message, db.CronRunSessionsEventFeature)
+	_, err = hub.IssueByUID(ctx, issueUID, db.IncludeDeletedNo)
+	require.NoError(t, err, "unrelated issue must be materialized on the hub")
+	current, err = hub.CronRun(ctx, project.ID, runUID)
+	require.NoError(t, err)
+	require.True(t, current.Summary.HasSessions())
+
+	params := db.FederationIngestParams{EventFeatures: db.SupportedEventFeatures, ProjectID: project.ID, SpokeInstanceUID: spokeUID, BoundActor: "worker", Events: []db.FederationIngestEvent{{SourceEventID: 3, Event: event}}}
 	_, err = hub.IngestFederationEvents(ctx, params)
 	require.NoError(t, err, "capable peers may clear evidence")
 	current, err = hub.CronRun(ctx, project.ID, runUID)

@@ -1336,6 +1336,11 @@ func federationReplicaAPIError(err error) error {
 			http.StatusConflict, "federation_binding_conflict",
 			serviceErr.message, serviceErr.hint, nil,
 		)
+	case errors.Is(err, errFederationReplicaSigningRequired):
+		return api.NewError(
+			http.StatusPreconditionRequired, "hub_signing_required",
+			serviceErr.message, serviceErr.hint, nil,
+		)
 	case errors.Is(err, ErrFederationReplicaCredentialConflict):
 		return api.NewError(
 			http.StatusConflict, "federation_credential_conflict",

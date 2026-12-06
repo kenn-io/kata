@@ -222,6 +222,8 @@ func providerReconciliationError(err error) error {
 			"kata federation status shows what is waiting")
 	case errors.Is(err, db.ErrFederationProjectNotEmpty), errors.Is(err, daemon.ErrFederationReplicaBindingConflict):
 		return reconcileError(ErrBindingConflict, "federation attachment requires an empty project or explicit migration approval")
+	case errors.Is(err, db.ErrUnsupportedEventFeatures):
+		return reconcileError(ErrBindingConflict, err.Error())
 	case errors.Is(err, daemon.ErrFederationReplicaCredentialIO):
 		return reconcileError(ErrCredentialIO, "save federation provider operation")
 	case errors.Is(err, daemon.ErrFederationProviderStorage):

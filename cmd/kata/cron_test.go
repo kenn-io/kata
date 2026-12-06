@@ -964,6 +964,34 @@ func TestCronRunStatsRequiresAPIVersion(t *testing.T) {
 	require.Zero(t, statsCalls.Load())
 }
 
+func TestCronCLIRunObserveSessionsRequiresAPI096(t *testing.T) {
+	var observeCalls atomic.Int32
+	var healthCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/health":
+			healthCalls.Add(1)
+			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.95.0"}`))
+		case "/api/v1/projects":
+			_, _ = w.Write([]byte(`{"projects":[{"id":1,"name":"spoke-project","uid":"01HAAAAAAAAAAAAAAAAAAAAAAA"}]}`))
+		case "/api/v1/projects/1":
+			_, _ = w.Write([]byte(`{"project":{"id":1,"name":"spoke-project","uid":"01HAAAAAAAAAAAAAAAAAAAAAAA"}}`))
+		default:
+			observeCalls.Add(1)
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	body := []byte(`{"job_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAA","definition_event_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAB","actor":"worker","status":"running","expected_revision":0,"summary":{"version":1,"sessions_incomplete":true}}`)
+	_, _, err := executeCronCLI(t, server.URL, bytes.NewReader(body), "run", "observe", "01ARZ3NDEKTSV4RRFFQ69G5FAC", "--json-input", "-")
+	var cliErr *cliError
+	require.ErrorAs(t, err, &cliErr)
+	require.Equal(t, "daemon_api_too_old", cliErr.Code)
+	require.EqualValues(t, 1, healthCalls.Load())
+	require.Zero(t, observeCalls.Load())
+}
+
 func TestCronRunStatsRejectsEmptyFilters(t *testing.T) {
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

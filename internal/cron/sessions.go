@@ -7,11 +7,15 @@ import (
 	"go.kenn.io/kata/internal/transcript"
 )
 
+// APIVersionRunSessions is the first daemon API whose cron run summaries
+// accept bounded agent session evidence and the incomplete marker.
+const APIVersionRunSessions = "0.96.0"
+
 // Session identifies one agent session used by a run.
 type Session struct {
 	Agent     string  `json:"agent"`
 	SessionID string  `json:"session_id"`
-	Step      *string `json:"step,omitzero" nullable:"false"`
+	Step      *string `json:"step,omitzero" nullable:"false" minLength:"1" maxLength:"256"`
 }
 
 // UnmarshalJSON distinguishes an omitted step from an explicitly null step.

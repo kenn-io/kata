@@ -164,9 +164,6 @@ func (s *Store) IngestFederationEvents(
 			if !errors.Is(err, db.ErrNotFound) {
 				return err
 			}
-			if err := db.RequireCurrentRunSessionFeature(ctx, tx, params.ProjectID, params.EventFeatures, event); err != nil {
-				return err
-			}
 			// Exact retained history may predate an actor rebind. It is already
 			// admitted and must not be rewritten or projected again; fresh intent
 			// still requires the current enrollment's actor.
@@ -318,10 +315,15 @@ func (s *Store) IngestFederationEvents(
 			!adoptionState.allowAuthorPreservation &&
 			!adoptionState.overrideSnapshotAuthors &&
 			!adoptionState.duplicateOnly
-		refused, err := s.authorizeFederationCurrentIssuesTx(ctx, tx, params, freshEvents, moveSnapshots, allowPartial)
+		notEnrolled, err := s.authorizeFederationCurrentIssuesTx(ctx, tx, params, freshEvents, moveSnapshots, allowPartial)
 		if err != nil {
 			return db.FinishTransactionRollback(ctx, err, tx.Rollback())
 		}
+		sessionRefused, err := db.RefusedCurrentRunSessionEvents(ctx, tx, params.ProjectID, params.EventFeatures, freshEvents, allowPartial, true)
+		if err != nil {
+			return err
+		}
+		refused := db.MergeFederationIngestRefusals(notEnrolled, sessionRefused)
 		if len(refused) > 0 {
 			for _, input := range prepared {
 				if input.duplicate {

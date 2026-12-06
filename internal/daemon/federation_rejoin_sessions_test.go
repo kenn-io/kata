@@ -65,6 +65,8 @@ func TestRejoinRetainedSessionFeatures(t *testing.T) {
 		require.NoError(t, err)
 		project, err := store.CreateProjectWithUID(t.Context(), "spoke-"+projectUID, projectUID)
 		require.NoError(t, err)
+		_, _, err = store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Unrelated issue", Author: "worker"})
+		require.NoError(t, err)
 		in := adoptionRun(t, store, project, true)
 		in.Summary = cron.Summary{Version: 1}
 		_, err = store.ObserveCronRun(t.Context(), in)
@@ -87,7 +89,7 @@ func TestRejoinRetainedSessionFeatures(t *testing.T) {
 		counted := &countingPushStore{StorageWithTx: store.(StorageWithTx)}
 		_, err = daemon.EnsureFederationReplica(t.Context(), counted, credentials, nil, params)
 		require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
-		require.Equal(t, 1, counted.calls, "stop scanning once a session-bearing event is found")
+		require.Zero(t, counted.calls, "rejoin preflight must query cron.run.* in SQL instead of paging all pending events")
 		require.Contains(t, err.Error(), db.CronRunSessionsEventFeature)
 		require.EqualValues(t, 1, gets.Load())
 		current, err := store.ProjectByID(t.Context(), project.ID)

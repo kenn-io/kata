@@ -32,6 +32,7 @@ func fetchFederationAdoptionMetadata(ctx context.Context, hubURL string, project
 	// Reject redirects even when the supplied client permits them; the
 	// enrollment credential is valid only for the selected hub origin.
 	probe := *client
+	observeHubBusy(&probe)
 	probe.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	metadata, features, err := readFederationHubMetadata(ctx, &probe, base, projectID)
 	if err != nil {

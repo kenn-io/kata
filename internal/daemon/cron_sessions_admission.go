@@ -57,6 +57,8 @@ func admitCronSessions(ctx context.Context, cfg ServerConfig, projectID int64) (
 	return release, nil
 }
 
+var errFederationReplicaSigningRequired = errors.New("hub requires signed federation requests")
+
 // readFederationHubMetadata bounds and decodes metadata without exposing hub
 // response bodies in errors. The caller configures the credential and redirects.
 func readFederationHubMetadata(ctx context.Context, client *http.Client, hubURL string, hubProjectID int64) (api.ProjectFederationBody, string, error) {
@@ -65,11 +67,24 @@ func readFederationHubMetadata(ctx context.Context, client *http.Client, hubURL 
 		return api.ProjectFederationBody{}, "", federationReplicaError(ErrFederationReplicaInvalidInput, "build hub metadata request", "")
 	}
 	features := db.SupportedEventFeatures
-	result, _ := apiClient.GetFederationProjectMetadataWithResponse(ctx, &generated.GetFederationProjectMetadataRequestOptions{PathParams: &generated.GetFederationProjectMetadataPath{ProjectID: hubProjectID}, Header: &generated.GetFederationProjectMetadataHeaders{XKataEventFeatures: &features}})
+	result, callErr := apiClient.GetFederationProjectMetadataWithResponse(ctx, &generated.GetFederationProjectMetadataRequestOptions{PathParams: &generated.GetFederationProjectMetadataPath{ProjectID: hubProjectID}, Header: &generated.GetFederationProjectMetadataHeaders{XKataEventFeatures: &features}})
+	if busy := forwardedHubBusy(callErr); busy != nil {
+		return api.ProjectFederationBody{}, "", busy
+	}
 	if result == nil {
 		return api.ProjectFederationBody{}, "", federationReplicaError(ErrFederationReplicaHubUnavailable, "hub metadata request failed", "check the hub endpoint and retry")
 	}
 	response := result.HTTPResponse
+	if response.StatusCode == http.StatusPreconditionRequired {
+		return api.ProjectFederationBody{}, "", errors.Join(
+			errFederationReplicaSigningRequired,
+			federationReplicaError(
+				ErrFederationReplicaCredentialConflict,
+				"hub requires signed federation requests",
+				"configure federation request signing for this project and retry",
+			),
+		)
+	}
 	if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
 		return api.ProjectFederationBody{}, "", federationReplicaError(
 			ErrFederationReplicaCredentialConflict,

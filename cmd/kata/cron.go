@@ -925,8 +925,14 @@ func (o cronCLIOptions) callWrite(a daemonAPI, c *kataclient.Client, projectID i
 		if err := json.Unmarshal(raw, &fields); err != nil {
 			return nil, cronCLIValidation("invalid cron request: " + err.Error())
 		}
-		if _, err := cron.ParseSummary(fields["summary"]); err != nil {
+		summary, err := cron.ParseSummary(fields["summary"])
+		if err != nil {
 			return nil, cronCLIValidation("invalid run summary: " + err.Error())
+		}
+		if summary.HasSessions() {
+			if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, cron.APIVersionRunSessions, "cron run sessions"); err != nil {
+				return nil, err
+			}
 		}
 		var body generated.ObserveCronRunBody
 		if err := decodeCronCLIRequest(raw, &body); err != nil {

@@ -1178,34 +1178,28 @@ func preflightFederationAdoption(ctx context.Context, store db.Storage, credenti
 			return "", nil, nil
 		}
 		// A direct rejoin re-offers local-origin history from cursor zero.
-		// This preflight only needs to find the first session-bearing event.
-		var cursor int64
-		for {
-			events, err := store.PendingFederationPushEvents(ctx, project.ID, store.InstanceUID(), cursor, 1000)
-			if err != nil {
-				return "", nil, err
-			}
-			if len(events) == 0 {
-				break
-			}
-			for _, event := range events {
-				features, err := db.PayloadRequiredFeatures(event.Type, event.Payload)
-				if err != nil {
-					return "", nil, err
-				}
-				if db.RequireEventFeatures(features, db.CronRunSessionsEventFeature) == nil {
-					required = db.CronRunSessionsEventFeature
-					break
-				}
-			}
-			if required != "" {
-				break
-			}
-			cursor = events[len(events)-1].ID
+		// Query only cron.run.* events in SQL instead of paging unrelated history.
+		beginner, ok := store.(interface {
+			BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
+		})
+		if !ok {
+			return "", nil, credentialIOError("read rejoin session history")
 		}
-		if db.RequireEventFeatures(required, db.CronRunSessionsEventFeature) != nil {
+		tx, err := beginner.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return "", nil, err
+		}
+		hasSessions, err := db.ProjectHasPendingCronRunSessions(ctx, tx, project.ID, store.InstanceUID())
+		if err != nil {
+			return "", nil, db.FinishTransactionRollback(ctx, err, tx.Rollback())
+		}
+		if err = tx.Commit(); err != nil {
+			return "", nil, err
+		}
+		if !hasSessions {
 			return "", nil, nil
 		}
+		required = db.CronRunSessionsEventFeature
 	} else {
 		beginner, ok := store.(interface {
 			BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)

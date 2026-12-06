@@ -415,6 +415,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.97.0` | Cron run summaries accept bounded agent session evidence (`sessions`) and an incomplete marker (`sessions_incomplete`). |
 | `0.96.0` | `GET /api/v1/ui/snapshot` accepts `closed_limit` and returns `closed_total`, so a board can page closed issues; collection issues carry `comment_count`. |
 | `0.95.0` | Adds advisory `staleness` to running cron runs returned by list and show reads. |
 | `0.94.0` | Adds read-only `POST /projects/{project_id}/cron/jobs/validate` and `/projects/{project_id}/cron/workflows/validate` for unsaved definitions and hypothetical next fires. CLI and MCP job/workflow validation require this version; older daemons produce an upgrade message. See [Validate before saving](cron.md#validate-before-saving) for stages and write-authority limits. |
@@ -424,7 +425,6 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 | `0.90.0` | Adds `GET /api/v1/projects/{project_id}/notifications/actor` so project readers can resolve the effective notification actor for a project. |
 | `0.89.0` | Adds `GET /projects/{project_id}/cron/runs/stats` for bounded retained-run statistics. |
 | `0.88.0` | Import GitHub issues from the browser. |
-| `0.89.0` | Cron run summaries can carry bounded agent session evidence and an incomplete marker. |
 | `0.86.0` | Read locally retained cron job and workflow definition history. |
 | `0.85.0` | Local embeddings status reports the configured endpoint, model, and dimensions. |
 | `0.84.0` | Close events can include the host principal subject. |

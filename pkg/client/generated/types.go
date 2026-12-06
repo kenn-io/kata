@@ -7946,7 +7946,7 @@ func (s SearchResponseBody) Validate() error {
 type Session struct {
 	Agent     string  `json:"agent" validate:"required"`
 	SessionID string  `json:"session_id" validate:"required"`
-	Step      *string `json:"step,omitempty"`
+	Step      *string `json:"step,omitempty" validate:"omitempty,max=256,min=1"`
 }
 
 func (s Session) Validate() error {
@@ -7956,7 +7956,7 @@ func (s Session) Validate() error {
 type SessionResponse struct {
 	Agent     string  `json:"agent" validate:"required"`
 	SessionID string  `json:"session_id" validate:"required"`
-	Step      *string `json:"step,omitempty"`
+	Step      *string `json:"step,omitempty" validate:"omitempty,max=256,min=1"`
 }
 
 func (s SessionResponse) Validate() error {

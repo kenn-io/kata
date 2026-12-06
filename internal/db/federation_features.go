@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"go.kenn.io/kata/internal/metadata"
 )
@@ -217,6 +218,10 @@ var ErrFederationNotEnabled = errors.New("project must be an enabled federation 
 // ErrFederationCursorAhead reports a spoke cursor beyond the hub's history.
 // A hub restore or an interrupted legacy replica reset can both cause it.
 var ErrFederationCursorAhead = errors.New("this project last synced with newer data than the server currently has")
+
+// UnsupportedEventFeaturesCode is the API and refusal code for peers missing
+// a required federation event feature.
+const UnsupportedEventFeaturesCode = "unsupported_event_features"
 
 // ErrUnsupportedEventFeatures prevents peers from consuming unknown event formats.
 var ErrUnsupportedEventFeatures = errors.New("unsupported event features; upgrade the federation peer")
@@ -605,30 +610,152 @@ func requireFederationEventFeatures(features string, event Event) (string, error
 	return required, RequireEventFeatures(features, required)
 }
 
-// RequireCurrentRunSessionFeature protects current evidence from an older
-// direct pusher whose metadata negotiation raced a newer hub observation.
-// Call only for fresh events within the ingest transaction.
-func RequireCurrentRunSessionFeature(ctx context.Context, tx *sql.Tx, projectID int64, features string, event RemoteEvent) error {
-	if RequireEventFeatures(features, CronRunSessionsEventFeature) == nil || (event.Type != "cron.run.observed" && event.Type != "cron.run.snapshot") {
-		return nil
+// RefusedCurrentRunSessionEvents protects session-bearing runs from an older
+// direct pusher whose metadata negotiation raced a newer hub observation. It
+// gates only fresh run observations that would win LWW over the hub's current
+// session-bearing run, refusing each offending event individually when partial
+// refusal is enabled so unrelated events in the same batch are not quarantined.
+func RefusedCurrentRunSessionEvents(
+	ctx context.Context,
+	tx *sql.Tx,
+	projectID int64,
+	features string,
+	events []RemoteEvent,
+	allowPartial bool,
+	postgres bool,
+) (map[string]FederationIngestRefusedEvent, error) {
+	missingErr := RequireEventFeatures(features, CronRunSessionsEventFeature)
+	if missingErr == nil {
+		return nil, nil
 	}
-	var body struct {
-		UID string `json:"uid"`
+	type candidate struct {
+		event    RemoteEvent
+		observed FoldCronRun
 	}
-	if err := json.Unmarshal(event.Payload, &body); err != nil {
-		return err
+	var candidates []candidate
+	uidSet := map[string]struct{}{}
+	for _, event := range events {
+		if event.Type != "cron.run.observed" && event.Type != "cron.run.snapshot" {
+			continue
+		}
+		parsed, err := parseCronRunObservation(FoldEvent{
+			UID:               event.EventUID,
+			ProjectUID:        event.ProjectUID,
+			OriginInstanceUID: event.OriginInstanceUID,
+			HLCPhysicalMS:     event.HLCPhysicalMS,
+			HLCCounter:        event.HLCCounter,
+			Payload:           event.Payload,
+			Type:              event.Type,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrFederationIngestValidation, err)
+		}
+		candidates = append(candidates, candidate{event: event, observed: parsed})
+		uidSet[parsed.UID] = struct{}{}
 	}
-	var summary string
-	err := tx.QueryRowContext(ctx, `SELECT summary_json FROM cron_runs WHERE project_id=$1 AND uid=$2`, projectID, body.UID).Scan(&summary)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+	if len(candidates) == 0 {
+		return nil, nil
 	}
+	protectedUpdatedAt := map[string]time.Time{}
+	protectedUIDs := make([]string, 0, len(uidSet))
+	for runUID := range uidSet {
+		var summary string
+		var updatedAt time.Time
+		err := tx.QueryRowContext(ctx, `SELECT summary_json, updated_at FROM cron_runs WHERE project_id=$1 AND uid=$2`, projectID, runUID).Scan(&summary, cronTime{&updatedAt})
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		required, err := runSessionFeature("cron.run.observed", `{"summary":`+summary+`}`)
+		if err != nil {
+			return nil, err
+		}
+		if required == "" {
+			continue
+		}
+		protectedUpdatedAt[runUID] = updatedAt
+		protectedUIDs = append(protectedUIDs, runUID)
+	}
+	if len(protectedUIDs) == 0 {
+		return nil, nil
+	}
+	uidsJSON, err := json.Marshal(protectedUIDs)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	required, err := runSessionFeature(event.Type, `{"summary":`+summary+`}`)
+	//nolint:gosec // Only fixed backend SQL is concatenated; project and run UIDs are bound.
+	rows, err := tx.QueryContext(ctx, `SELECT uid,origin_instance_uid,type,hlc_physical_ms,hlc_counter,payload FROM events WHERE project_id=$1 AND `+CronRunHistoryPredicateSQL(postgres), projectID, string(uidsJSON))
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return RequireEventFeatures(features, required)
+	winning := map[string]FoldClock{}
+	err = func() error {
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var stored FoldEvent
+			var payload string
+			if err := rows.Scan(&stored.UID, &stored.OriginInstanceUID, &stored.Type, &stored.HLCPhysicalMS, &stored.HLCCounter, &payload); err != nil {
+				return err
+			}
+			stored.Payload = []byte(payload)
+			var body struct {
+				ProjectUID string `json:"project_uid"`
+			}
+			if err := json.Unmarshal(stored.Payload, &body); err != nil {
+				return fmt.Errorf("%w: %v", ErrFederationIngestValidation, err)
+			}
+			stored.ProjectUID = body.ProjectUID
+			parsed, err := parseCronRunObservation(stored)
+			if err != nil {
+				return fmt.Errorf("%w: %v", ErrFederationIngestValidation, err)
+			}
+			clock := runObservationClock(parsed)
+			if current, exists := winning[parsed.UID]; !exists || compareClock(clock, current) > 0 {
+				winning[parsed.UID] = clock
+			}
+		}
+		return rows.Err()
+	}()
+	if err != nil {
+		return nil, err
+	}
+	var instanceUID string
+	for _, runUID := range protectedUIDs {
+		if _, exists := winning[runUID]; exists {
+			continue
+		}
+		if instanceUID == "" {
+			if err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key='instance_uid'`).Scan(&instanceUID); err != nil {
+				return nil, err
+			}
+		}
+		winning[runUID] = FoldClock{
+			HLCPhysicalMS:     protectedUpdatedAt[runUID].UnixMilli(),
+			OriginInstanceUID: instanceUID,
+			EventUID:          runUID,
+		}
+	}
+	var refused map[string]FederationIngestRefusedEvent
+	for _, c := range candidates {
+		currentClock, protected := winning[c.observed.UID]
+		if !protected {
+			continue
+		}
+		if compareClock(runObservationClock(c.observed), currentClock) <= 0 {
+			continue
+		}
+		if !allowPartial {
+			return nil, missingErr
+		}
+		if refused == nil {
+			refused = make(map[string]FederationIngestRefusedEvent)
+		}
+		refused[c.event.EventUID] = FederationIngestRefusedEvent{
+			Code:    UnsupportedEventFeaturesCode,
+			Message: missingErr.Error(),
+		}
+	}
+	return refused, nil
 }

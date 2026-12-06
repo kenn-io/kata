@@ -7444,6 +7444,8 @@ components:
         session_id:
           type: string
         step:
+          maxLength: 256
+          minLength: 1
           type: string
       required:
         - agent
@@ -7456,6 +7458,8 @@ components:
         session_id:
           type: string
         step:
+          maxLength: 256
+          minLength: 1
           type: string
       required:
         - agent

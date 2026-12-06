@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync"
@@ -19,10 +20,12 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federation"
+	"go.kenn.io/kata/internal/uid"
 )
 
 const (
@@ -3437,3 +3440,49 @@ var (
 	_ federation.Hub                   = (*fakeHub)(nil)
 	_ config.FederationCredentialStore = (*fakeCredentialStore)(nil)
 )
+
+func TestReconcileMappingSessionAdoptionMissingFeatureReturnsBindingConflict(t *testing.T) {
+	store := openReconcileStore(t)
+	localProject, err := store.CreateProject(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	jobDef := cron.JobDefinition{
+		Version: 1, Kind: "job",
+		Trigger: cron.Trigger{Kind: "manual"},
+		Action:  cron.Action{Kind: "execute", Prompt: "Review"},
+		Issue:   &cron.IssuePolicy{Kind: "per-run", Title: "Review"},
+		Overlap: "forbid", Catchup: "skip",
+	}
+	job, _, err := store.PutCronJob(t.Context(), db.PutCronJob{
+		ProjectID: localProject.ID, Name: "Review", Actor: "user-a", Definition: jobDef,
+	})
+	require.NoError(t, err)
+	runUID, err := uid.New()
+	require.NoError(t, err)
+	incomplete := true
+	_, err = store.ObserveCronRun(t.Context(), db.ObserveCronRun{
+		ProjectID: localProject.ID, UID: runUID,
+		JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID,
+		Actor: "user-a", Status: "running",
+		Summary: cron.Summary{Version: 1, SessionsIncomplete: &incomplete},
+	})
+	require.NoError(t, err)
+
+	hubServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set(db.EventFeaturesHeader, db.CronEventFeature)
+		_, _ = fmt.Fprintf(w, `{"project_id":42,"project_uid":%q}`, hubProjectUID)
+	}))
+	t.Cleanup(hubServer.Close)
+
+	catalog := config.CatalogDaemonConfig{
+		Name: "primary", URL: hubServer.URL, Token: testCatalogBearer, AllowInsecure: true,
+	}
+	hub := newFakeHub()
+	credentials := newFakeCredentialStore()
+	err = federation.ReconcileMapping(
+		t.Context(), store, credentials, hub, catalog, testMapping(), nil,
+	)
+	require.ErrorIs(t, err, federation.ErrBindingConflict)
+	require.NotErrorIs(t, err, federation.ErrLocalStorage)
+	require.Contains(t, err.Error(), db.CronRunSessionsEventFeature)
+}
