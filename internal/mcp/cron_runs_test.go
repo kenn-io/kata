@@ -284,12 +284,11 @@ func TestCronRunObserveSessionsRequiresAPIVersion(t *testing.T) {
 	})
 	h := toolHandlers{options: Options{Client: client, ProjectID: 1, ProjectName: "spoke-project", Actor: "worker"}}
 	incomplete := true
-	in := CronRunObserveInput{
+	_, _, err := h.cronRunObserve(t.Context(), nil, CronRunObserveInput{
+		UID:     "01ARZ3NDEKTSV4RRFFQ69G5FAV",
 		Status:  generated.ObserveCronRunBodyStatus("running"),
 		Summary: cron.Summary{Version: 1, SessionsIncomplete: &incomplete},
-	}
-	in.UID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
-	_, _, err := h.cronRunObserve(t.Context(), nil, in)
+	})
 	require.ErrorContains(t, err, "upgrade the daemon")
 	require.Zero(t, observeCalls.Load())
 }
