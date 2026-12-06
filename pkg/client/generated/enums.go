@@ -247,6 +247,43 @@ func (c CronExecutionPolicySource) Validate() error {
 	}
 }
 
+type CronUsageSourceSource string
+
+const (
+	CronUsageSourceAgentsView CronUsageSourceSource = "agentsview"
+	CronUsageSourceNone       CronUsageSourceSource = "none"
+)
+
+// Validate checks if the CronUsageSourceSource value is valid
+func (c CronUsageSourceSource) Validate() error {
+	switch c {
+	case CronUsageSourceAgentsView, CronUsageSourceNone:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid CronUsageSourceSource value, got: %v", c))
+	}
+}
+
+type DoctorAgentsViewState string
+
+const (
+	DoctorAgentsViewStateNotAgentsView DoctorAgentsViewState = "not_agentsview"
+	DoctorAgentsViewStateOK            DoctorAgentsViewState = "ok"
+	DoctorAgentsViewStateOff           DoctorAgentsViewState = "off"
+	DoctorAgentsViewStateUnauthorized  DoctorAgentsViewState = "unauthorized"
+	DoctorAgentsViewStateUnreachable   DoctorAgentsViewState = "unreachable"
+)
+
+// Validate checks if the DoctorAgentsViewState value is valid
+func (d DoctorAgentsViewState) Validate() error {
+	switch d {
+	case DoctorAgentsViewStateNotAgentsView, DoctorAgentsViewStateOK, DoctorAgentsViewStateOff, DoctorAgentsViewStateUnauthorized, DoctorAgentsViewStateUnreachable:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid DoctorAgentsViewState value, got: %v", d))
+	}
+}
+
 // EmbeddingsHealthCredential Embedding credential state; an advisory warning that does not change health.ok.
 type EmbeddingsHealthCredential string
 
@@ -756,6 +793,31 @@ func (r RelayAckRequestBodyStream) Validate() error {
 	}
 }
 
+type RunSessionState string
+
+const (
+	RunSessionStateAgentMismatch      RunSessionState = "agent_mismatch"
+	RunSessionStateAmbiguous          RunSessionState = "ambiguous"
+	RunSessionStateBudgetExhausted    RunSessionState = "budget_exhausted"
+	RunSessionStateNoUsage            RunSessionState = "no_usage"
+	RunSessionStateNotFound           RunSessionState = "not_found"
+	RunSessionStatePriced             RunSessionState = "priced"
+	RunSessionStateUnauthorized       RunSessionState = "unauthorized"
+	RunSessionStateUnavailable        RunSessionState = "unavailable"
+	RunSessionStateUnpriced           RunSessionState = "unpriced"
+	RunSessionStateUnsupportedVersion RunSessionState = "unsupported_version"
+)
+
+// Validate checks if the RunSessionState value is valid
+func (r RunSessionState) Validate() error {
+	switch r {
+	case RunSessionStateAgentMismatch, RunSessionStateAmbiguous, RunSessionStateBudgetExhausted, RunSessionStateNoUsage, RunSessionStateNotFound, RunSessionStatePriced, RunSessionStateUnauthorized, RunSessionStateUnavailable, RunSessionStateUnpriced, RunSessionStateUnsupportedVersion:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid RunSessionState value, got: %v", r))
+	}
+}
+
 type RunStalenessBasis string
 
 const (
@@ -770,6 +832,25 @@ func (r RunStalenessBasis) Validate() error {
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid RunStalenessBasis value, got: %v", r))
+	}
+}
+
+type RunUsageState string
+
+const (
+	RunUsageStateComplete   RunUsageState = "complete"
+	RunUsageStateNoSessions RunUsageState = "no_sessions"
+	RunUsageStatePartial    RunUsageState = "partial"
+	RunUsageStateUnknown    RunUsageState = "unknown"
+)
+
+// Validate checks if the RunUsageState value is valid
+func (r RunUsageState) Validate() error {
+	switch r {
+	case RunUsageStateComplete, RunUsageStateNoSessions, RunUsageStatePartial, RunUsageStateUnknown:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid RunUsageState value, got: %v", r))
 	}
 }
 

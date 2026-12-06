@@ -191,6 +191,7 @@ func LocalProfileEnvironment(profile LocalProfileConfig, autostart bool) ([]stri
 	if profile.Config != nil {
 		references = append(references,
 			profile.Config.Auth.TokenEnv,
+			profile.Config.AgentsView.TokenEnv,
 			profile.Config.Docbank.APIKeyEnv,
 			profile.Config.MCP.TokenEnv,
 			profile.Config.Search.Embeddings.APIKeyEnv,

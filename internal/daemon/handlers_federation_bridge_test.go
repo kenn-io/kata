@@ -24,6 +24,48 @@ var errRelayPostCommitLookup = errors.New("post-commit event lookup failed")
 
 type relayEventLookupFailureStore struct{ db.Storage }
 
+type receiptFeatureOfferStore struct {
+	db.Storage
+	envelope db.RelayEnvelope
+}
+
+func (s receiptFeatureOfferStore) PendingRelayDeliveries(context.Context, string, string, int) ([]db.RelayEnvelope, error) {
+	return []db.RelayEnvelope{s.envelope}, nil
+}
+
+func TestRelayReceiptRevisionOfferRequiresFeature(t *testing.T) {
+	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
+		f := newProjectAccessFixture(t, store)
+		ctx := t.Context()
+		_, err := store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: f.private.ID, Role: db.FederationRoleHub, HubProjectID: f.private.ID, HubProjectUID: f.private.UID, Enabled: true})
+		require.NoError(t, err)
+		pub, _, err := ed25519.GenerateKey(nil)
+		require.NoError(t, err)
+		require.NoError(t, store.PinRootAuthority(ctx, db.RootKeyPin{ProjectUID: f.private.UID, AuthorityUID: store.InstanceUID(), KeyID: db.RootPublicKeyID(pub), PublicKey: pub}))
+		parent, err := store.ResolveAPIToken(ctx, "member-test-token")
+		require.NoError(t, err)
+		grant, err := store.CreateRelayEnrollment(ctx, db.CreateRelayEnrollmentParams{ProjectID: f.private.ID, ParentTokenID: parent.ID, SpokeInstanceUID: "00000000000000000000000006", ProtocolVersion: 1, Token: "receipt-feature-test-token", ServeDownstream: true})
+		require.NoError(t, err)
+		offer := &receiptFeatureOfferStore{Storage: store, envelope: db.RelayEnvelope{SourceUID: "01ARZ3NDEKTSV4RRFFQ69G5FAV"}}
+		server := daemon.NewServer(daemon.ServerConfig{DB: offer, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
+		t.Cleanup(func() { require.NoError(t, server.Close()) })
+		f.server = httptest.NewServer(server.Handler())
+		t.Cleanup(f.server.Close)
+		path := projectPath(f.private.ID) + "/federation/relay?stream=receipts"
+		headers := bearer(grant.Token)
+		status, _, raw := f.request(t, http.MethodGet, path, "", nil, headers)
+		require.Equal(t, http.StatusOK, status, string(raw))
+		offer.envelope.SourceUID += ":" + strings.Repeat("a", 64)
+		status, _, raw = f.request(t, http.MethodGet, path, "", nil, headers)
+		require.Equal(t, http.StatusConflict, status, string(raw))
+		require.Contains(t, string(raw), "unsupported_event_features")
+		headers[db.EventFeaturesHeader] = "relay_receipt_revision_v1"
+		status, responseHeaders, raw := f.request(t, http.MethodGet, path, "", nil, headers)
+		require.Equal(t, http.StatusOK, status, string(raw))
+		require.Contains(t, responseHeaders.Get(db.RequiredEventFeaturesHeader), "relay_receipt_revision_v1")
+	})
+}
+
 func (s relayEventLookupFailureStore) EventsByUIDs(context.Context, int64, []string) ([]db.Event, error) {
 	return nil, errRelayPostCommitLookup
 }

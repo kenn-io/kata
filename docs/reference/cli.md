@@ -2861,8 +2861,9 @@ and revoke the token during teardown.
 ## Cron
 
 `kata cron` stores shared jobs, workflows, and independent attributed run
-evidence. Its commands return JSON, while external adapters schedule and launch
-their own work. See [Cron](cron.md) for bounded documents, retry semantics,
+evidence. Its commands return JSON; run usage also has human and agent output.
+External adapters schedule and launch their own work. See [Cron](cron.md) for
+bounded documents, retry semantics,
 [saved job previews](cron.md#preview-saved-jobs), and
 [Validate before saving](cron.md#validate-before-saving).
 Anonymous `--insecure-readonly` clients cannot validate.
@@ -2900,6 +2901,7 @@ kata cron run observe <run-uid> --json-input observation.json --json
 kata cron run list [--limit 100] [--before-uid <uid>] [--job-uid <job-uid>] [--status <status>[,<status>...]] --json
 kata cron run show <run-uid> --json
 kata cron run stats [--job-uid <uid> | --workflow-uid <uid>] [--since <RFC3339|Nd|Nh>] [--until <RFC3339>] [--bucket day] [--timezone <IANA>] --json
+kata cron run usage <run-uid> [--json|--agent]
 kata show <issue-ref> --planning-dates --json
 ```
 

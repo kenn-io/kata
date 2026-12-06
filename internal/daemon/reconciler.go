@@ -3,10 +3,13 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"maps"
 	"math"
 	"net/http"
 	"sync"
+	"syscall"
 	"time"
 
 	"go.kenn.io/kata/internal/activity"
@@ -46,6 +49,7 @@ type ReconcilerHealth struct {
 	Configured      bool       `json:"configured"`
 	LastSuccessAt   *time.Time `json:"last_success_at,omitempty"`
 	LastError       string     `json:"-"`
+	FailureCause    string     `json:"-"`
 	LastErrorStatus int        `json:"last_error_status,omitempty"`
 	Embedded        int64      `json:"embedded"`
 	Skipped         int64      `json:"skipped"`
@@ -434,19 +438,61 @@ func (r *Reconciler) markSuccess() {
 	defer r.mu.Unlock()
 	r.health.LastSuccessAt = &now
 	r.health.LastError = ""
+	r.health.FailureCause = ""
 	r.health.LastErrorStatus = 0
 }
 
 func (r *Reconciler) markError(err error) {
+	cause := failureCause(err)
+	if cause == unknownFailureCause {
+		slog.Error("search indexing failed", "err", err)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.health.LastError = err.Error()
+	r.health.FailureCause = cause
 	r.health.ETASeconds = nil
 	if apiErr, ok := errors.AsType[*embedclient.APIError](err); ok {
 		r.health.LastErrorStatus = apiErr.StatusCode
 	} else {
 		r.health.LastErrorStatus = 0
 	}
+}
+
+const unknownFailureCause = "Kata couldn't finish preparing search for an unknown reason."
+
+func failureCause(err error) string {
+	var state interface{ SQLState() string }
+	if embedding.DiskFull(err) || vector.IsDiskFull(err) || (errors.As(err, &state) && state.SQLState() == "53100") {
+		return "Not enough disk space to prepare search. Free space, then try again."
+	}
+	if credential, ok := errors.AsType[*embedding.CredentialError](err); ok {
+		if credential.Provider != nil {
+			switch credential.Provider.StatusCode {
+			case http.StatusForbidden:
+				return "The embedding provider denied access (403). Check provider permissions and model access."
+			case http.StatusUnauthorized:
+				return "The embedding provider requires valid credentials (401). Check the configured credentials."
+			}
+		}
+		return "Embedding credentials need attention."
+	}
+	if e, ok := errors.AsType[*embedclient.APIError](err); ok {
+		if e.Reason == embedclient.ReasonQuotaExhausted {
+			return "The embedding provider's quota is exhausted. Check its billing and usage limits."
+		}
+		return fmt.Sprintf("The embedding provider returned HTTP %d.", e.StatusCode)
+	}
+	if e, ok := errors.AsType[*embedclient.TransportError](err); ok {
+		if errors.Is(err, syscall.ECONNREFUSED) {
+			return "The embedding provider refused the connection."
+		}
+		if e.Timeout() {
+			return "The embedding provider timed out."
+		}
+		return "The embedding provider couldn't be reached."
+	}
+	return unknownFailureCause
 }
 
 func (r *Reconciler) setCoverage(generation string, embedded, skipped, backlog int64) {

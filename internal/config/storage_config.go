@@ -38,6 +38,22 @@ func readStorageConfig() (StorageConfig, error) {
 	case err != nil:
 		return StorageConfig{}, fmt.Errorf("read %s: %w", path, err)
 	}
+	if parsed := parseDaemonConfigCached(data); parsed.err == nil {
+		var unknown []string
+		for _, key := range parsed.undecoded {
+			if len(key) > 0 && key[0] == "storage" {
+				unknown = append(unknown, key.String())
+			}
+		}
+		if len(unknown) > 0 {
+			return StorageConfig{}, fmt.Errorf("parse %s [storage]: unknown key(s): %s", path, strings.Join(unknown, ", "))
+		}
+		storage := parsed.cfg.Storage
+		storage.DSN = strings.TrimSpace(storage.DSN)
+		storage.Postgres.Schema = strings.TrimSpace(storage.Postgres.Schema)
+		storage.Postgres.Mode = strings.TrimSpace(storage.Postgres.Mode)
+		return storage, nil
+	}
 	subset := extractStorageSection(data)
 	if len(bytes.TrimSpace(subset)) == 0 {
 		return StorageConfig{}, nil

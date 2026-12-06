@@ -101,7 +101,8 @@ The sidebar lists **Inbox**, **Needs attention**, **Today**, **Scheduled**, **De
   active and completed work.
 - **Projects.** Project entries scope the collection to one project, and
   projects without an `area` appear under **Projects**. Select **New project**
-  to create a daemon project without changing any workspace files.
+  to create a daemon project without changing any workspace files. In a direct
+  local session, select **Add repository** to link a checkout to a project.
 - **Settings** contains Appearance, Search by meaning, Credentials, and Teams
   and visibility. It opens on Search by meaning. Credentials uses
   `?view=credentials`; the other sections use `?view=settings&section=…`.
@@ -410,6 +411,10 @@ forwarded requests, and non-loopback peers remain rejected. Browser requests
 combine the resulting tab-local credential with an HttpOnly instance cookie,
 and later mutations also require exact-origin CSRF validation. Restarting the
 daemon invalidates its browser sessions.
+
+On a shared host, any local user who can reach the browser listener can list
+and link paths as the daemon owner. Use identity or proxy authentication to
+disable the local-web session mint.
 
 Non-loopback, identity-authenticated, and proxied deployments do not receive
 local-web authority automatically. They require the configured login mechanism

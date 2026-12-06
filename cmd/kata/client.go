@@ -213,6 +213,13 @@ func cliDaemonTargetError(err error) error {
 // client directly; this wrapper exists only because every existing
 // CLI command site is already named for it.
 func httpClientFor(ctx context.Context, baseURL string) (*http.Client, error) {
+	if cached, ok := ctx.Value(resolvedDaemonHTTPClientKey{}).(cachedDaemonHTTPClient); ok && cached.baseURL == baseURL && cached.client != nil {
+		// Return a shallow copy so callers that adjust Timeout, CheckRedirect,
+		// or Transport wrappers still share the underlying connection pool
+		// without mutating the cached client.
+		copied := *cached.client
+		return &copied, nil
+	}
 	if resolved, ok := ctx.Value(resolvedDaemonContextKey{}).(client.ResolvedDaemon); ok && resolved.BaseURL == baseURL {
 		return httpClientForResolved(ctx, resolved)
 	}
@@ -589,7 +596,13 @@ func (b *daemonResponseBody) Close() error {
 // with a client built by the hub-specific constructors; the local daemon's
 // token must never travel to a hub.
 type resolvedDaemonContextKey struct{}
+type resolvedDaemonHTTPClientKey struct{}
 type pathFreeProjectContextKey struct{}
+
+type cachedDaemonHTTPClient struct {
+	baseURL string
+	client  *http.Client
+}
 
 type daemonAPI struct {
 	ctx      context.Context
@@ -601,7 +614,15 @@ type daemonAPI struct {
 // dialDaemon resolves the local daemon (auto-starting one if needed) and
 // builds the standard request-budget client for it.
 func dialDaemon(ctx context.Context) (daemonAPI, error) {
-	return dialResolved(ctx, httpClientForResolved)
+	api, err := dialResolved(ctx, httpClientForResolved)
+	if err != nil {
+		return daemonAPI{}, err
+	}
+	api.ctx = context.WithValue(api.ctx, resolvedDaemonHTTPClientKey{}, cachedDaemonHTTPClient{
+		baseURL: api.baseURL,
+		client:  api.client,
+	})
+	return api, nil
 }
 
 func dialResolved(
@@ -634,6 +655,10 @@ func discoverDaemonAPI(ctx context.Context) (daemonAPI, error) {
 		return daemonAPI{}, err
 	}
 	ctx = context.WithValue(ctx, resolvedDaemonContextKey{}, resolved)
+	ctx = context.WithValue(ctx, resolvedDaemonHTTPClientKey{}, cachedDaemonHTTPClient{
+		baseURL: resolved.BaseURL,
+		client:  hc,
+	})
 	return daemonAPI{ctx: ctx, baseURL: resolved.BaseURL, client: hc, resolved: resolved}, nil
 }
 

@@ -164,3 +164,23 @@ type UIIssueReferenceResponse struct {
 		} `json:"issue"`
 	}
 }
+
+// UIFoldersRequest selects a local directory for the browser folder picker.
+type UIFoldersRequest struct {
+	Path string `query:"path"`
+}
+
+// UIFolder describes a child directory.
+type UIFolder struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+// UIFoldersResponse lists a directory and its immediate child directories.
+type UIFoldersResponse struct {
+	Body struct {
+		Path    string     `json:"path"`
+		Parent  string     `json:"parent,omitempty"`
+		Folders []UIFolder `json:"folders"`
+	}
+}

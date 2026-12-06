@@ -341,7 +341,7 @@ func browserAccessAdministrationRequest(r *http.Request) bool {
 	if !ok || len(parts) < 3 || parts[0] != "api" || parts[1] != "v1" {
 		return false
 	}
-	if len(parts) == 4 && parts[2] == "embeddings" && parts[3] == "local" {
+	if (len(parts) == 4 || len(parts) == 5 && parts[4] == "restart") && parts[2] == "embeddings" && parts[3] == "local" {
 		return r.Method == http.MethodPost
 	}
 	if parts[2] == "teams" {
@@ -481,7 +481,7 @@ func webLocalSPARequestAllowed(r *http.Request) bool {
 		return r.Method == http.MethodGet || r.Method == http.MethodPost
 	case "/api/v1/embeddings/local/restart":
 		return r.Method == http.MethodPost
-	case "/api/v1/ui/snapshot", "/api/v1/ui/references", "/api/v1/ui/issue-reference", "/api/v1/ui/daemons", pathEventsStreamPath:
+	case "/api/v1/ui/snapshot", "/api/v1/ui/references", "/api/v1/ui/issue-reference", "/api/v1/ui/daemons", "/api/v1/ui/folders", pathEventsStreamPath:
 		return r.Method == http.MethodGet
 	case "/api/v1/ui/session":
 		return r.Method == http.MethodDelete

@@ -41,6 +41,9 @@ var ansiEscapePattern = lazyre.New(
 // to count visible cells in already-styled output — sanitization
 // (Block / Line) would mangle the content. Not for input rendering.
 func StripANSI(s string) string {
+	if strings.IndexByte(s, '\x1b') < 0 {
+		return s
+	}
 	return ansiEscapePattern.ReplaceAllString(s, "")
 }
 
@@ -65,7 +68,9 @@ func Block(s string) string {
 	if s == "" {
 		return s
 	}
-	s = ansiEscapePattern.ReplaceAllString(s, "")
+	if strings.IndexByte(s, '\x1b') >= 0 {
+		s = ansiEscapePattern.ReplaceAllString(s, "")
+	}
 	if !strings.ContainsFunc(s, IsUnsafeTerminalRune) {
 		return s
 	}

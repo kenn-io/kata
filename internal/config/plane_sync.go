@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/httpurl"
-	"go.kenn.io/kata/internal/lazyre"
 )
 
 // PlaneSyncConfig pins daemon-owned API credentials and user-facing links to
@@ -18,15 +17,13 @@ type PlaneSyncConfig struct {
 	TokenEnv  string `toml:"token_env"`
 }
 
-var planeTokenEnvPattern = lazyre.New(`^[A-Za-z_][A-Za-z0-9_]*$`)
-
 // NormalizePlaneSyncConfig validates without resolving secrets or fetching URLs.
 func NormalizePlaneSyncConfig(c PlaneSyncConfig) (PlaneSyncConfig, error) {
 	c.TokenEnv = strings.TrimSpace(c.TokenEnv)
 	if c.TokenEnv == "" {
 		c.TokenEnv = "KATA_PLANE_TOKEN"
 	}
-	if !planeTokenEnvPattern.MatchString(c.TokenEnv) {
+	if !environmentNamePattern.MatchString(c.TokenEnv) {
 		return PlaneSyncConfig{}, errors.New("plane_sync.token_env must be a valid environment variable name")
 	}
 	if strings.TrimSpace(c.APIOrigin) == "" {

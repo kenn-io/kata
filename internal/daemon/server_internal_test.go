@@ -41,7 +41,7 @@ func TestEveryRegisteredOperationHasHostPolicy(t *testing.T) {
 	registered["openAPI"] = struct{}{}
 
 	var stale []string
-	for operationID := range hostOperationPolicies {
+	for operationID := range hostOperationPolicies() {
 		if _, ok := registered[operationID]; !ok {
 			stale = append(stale, operationID)
 		}

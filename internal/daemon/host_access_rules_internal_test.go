@@ -15,7 +15,7 @@ func TestHostAccessRulesReferenceRegisteredOperations(t *testing.T) {
 	t.Cleanup(func() { _ = srv.Close() })
 	registered := registeredOperations(srv.API().OpenAPI())
 
-	for operationID := range hostAccessRules {
+	for operationID := range hostAccessRules() {
 		_, ok := registered[operationID]
 		assert.Truef(t, ok, "host access rule references unregistered operation %q", operationID)
 	}

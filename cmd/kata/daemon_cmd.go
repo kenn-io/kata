@@ -12,6 +12,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/activity"
+	"go.kenn.io/kata/internal/agentsview"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
@@ -1054,6 +1056,8 @@ type daemonStartupPreflight struct {
 	Config         *config.DaemonConfig
 	Web            config.WebConfig
 	MCPToken       string
+	AgentsView     *agentsview.Service
+	UsageConfig    config.ResolvedAgentsView
 	Listen         string
 	Namespace      *daemonruntime.Namespace
 	Endpoint       kitdaemon.Endpoint
@@ -1092,6 +1096,14 @@ func preflightDaemonStartup(ctx context.Context, listen string, insecureReadonly
 	}
 	if err := validateFederationStartupConfig(dcfg); err != nil {
 		return daemonStartupPreflight{}, err
+	}
+	usageConfig, err := dcfg.AgentsView.Resolve(ctx, dcfg.Auth.TrustPrivateNetwork)
+	if err != nil {
+		return daemonStartupPreflight{}, err
+	}
+	usageService, err := agentsview.NewService(usageConfig, dcfg.Auth.TrustPrivateNetwork)
+	if err != nil {
+		return daemonStartupPreflight{}, errors.New("[agentsview] unable to initialize usage source")
 	}
 	if listen != "" {
 		dcfg.Sources["listen"] = "--listen"
@@ -1198,6 +1210,8 @@ func preflightDaemonStartup(ctx context.Context, listen string, insecureReadonly
 		Config:         dcfg,
 		Web:            dcfg.Web,
 		MCPToken:       mcpToken,
+		AgentsView:     usageService,
+		UsageConfig:    usageConfig,
 		Listen:         listen,
 		Namespace:      ns,
 		Endpoint:       endpoint,
@@ -1255,7 +1269,7 @@ func joinInts(values []int, sep string) string {
 func daemonReloadCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "reload",
-		Short: "ask a running daemon to reload hooks and embedding credentials",
+		Short: "ask a running daemon to reload hooks and embedding and AgentsView credentials",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := requireCurrentHomeDaemonCommand(); err != nil {
 				return err
@@ -1427,7 +1441,19 @@ func runDaemonProcess(
 	}
 	listener := startup.Listener
 	if listener == nil {
-		listener, err = listenPrimaryDaemon(ctx, endpoint, kitdaemon.WithRuntimeStore(runtimeStore))
+		if endpoint.Network == kitdaemon.NetworkTCP && startup.Web.PublicOrigin == "" {
+			if preferred := daemon.PreferredRestartAddress(endpoint.Address, startedForRestartPrimary); preferred != "" {
+				preferredEndpoint := endpoint
+				preferredEndpoint.Address = preferred
+				listener, err = listenPrimaryDaemon(ctx, preferredEndpoint, kitdaemon.WithRuntimeStore(runtimeStore))
+				if err != nil {
+					slog.Warn("could not reuse daemon address after restart", "address", preferred, "error", err)
+				}
+			}
+		}
+		if listener == nil {
+			listener, err = listenPrimaryDaemon(ctx, endpoint, kitdaemon.WithRuntimeStore(runtimeStore))
+		}
 		if err != nil {
 			return err
 		}
@@ -1494,6 +1520,7 @@ func runDaemonProcess(
 	runtimeEndpoint := runtimeEndpointForListener(endpoint, listener)
 	webEndpoint, err := daemon.ResolveWebEndpoint(daemon.WebEndpointOptions{
 		NamespaceID: ns.DBHash,
+		ReuseAddr:   startedForRestartWeb,
 		GOOS:        runtime.GOOS,
 		Daemon:      runtimeEndpoint,
 		Config:      startup.Web,
@@ -1503,6 +1530,15 @@ func runDaemonProcess(
 	}
 	if webEndpoint.Listener != nil {
 		defer func() { _ = webEndpoint.Listener.Close() }()
+	}
+	if restart != nil && startup.Web.PublicOrigin == "" {
+		if webEndpoint.Shared {
+			if daemon.PreferredRestartAddress(endpoint.Address, runtimeEndpoint.Address) != "" {
+				restart.primaryAddr = runtimeEndpoint.Address
+			}
+		} else if !webEndpoint.OriginStable {
+			restart.webAddr = webEndpoint.Endpoint.Address
+		}
 	}
 	idleController, idleIneligible, err := newAutostartIdleController(
 		*dcfg,
@@ -1547,6 +1583,16 @@ func runDaemonProcess(
 			_ = disp.Shutdown(fallbackCtx)
 		}
 	}()
+	if startup.UsageConfig.Enabled() {
+		origin, _ := url.Parse(startup.UsageConfig.URL)
+		host := ""
+		if origin != nil {
+			host = origin.Host
+		}
+		daemonLog.Printf("AgentsView usage: on (%s)", host)
+	} else {
+		daemonLog.Printf("AgentsView usage: off")
+	}
 	hookCfgPath := startup.HookConfigPath
 	if dcfg.Auth.Source == "generated_file" {
 		daemonLog.Printf("auth token persisted at %s", filepath.Join(startup.KataHome, "auth-token"))
@@ -1677,6 +1723,11 @@ func runDaemonProcess(
 	sigs, reloadCleanup := installReloadSource(ctx, ns.DBHash)
 	workers.Go(func() {
 		runReloadLoop(ctx, sigs, hookCfgPath, disp, daemonLog, func() {
+			if swapped, err := reloadAgentsView(ctx, startup.AgentsView, dcfg.Auth.TrustPrivateNetwork); err != nil {
+				daemonLog.Printf("AgentsView credential reload failed: %v", err)
+			} else if !swapped {
+				daemonLog.Printf("AgentsView target or enabled state changed; restart required")
+			}
 			if err := reloadEmbeddingCredentials(ctx, dcfg.Search.Embeddings, startup.DBPath, embedder, embeddingWake); err != nil {
 				daemonLog.Printf("embedding credential reload failed: %v", err)
 			}
@@ -1844,6 +1895,7 @@ func runDaemonProcess(
 		CronExecution:             dcfg.Cron,
 		LocalEmbeddings:           localSetup,
 		DaemonSettings:            settings,
+		AgentsView:                startup.AgentsView,
 		MCPHandler:                mcpHandler,
 		FederationSigning:         signingVerifier,
 		FederationSigningRequired: dcfg.Federation.Signing.Required,

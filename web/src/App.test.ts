@@ -1022,7 +1022,6 @@ describe('App', () => {
       'kata.web.session.v1',
       JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
     )
-    let rosterReads = 0
     const snapshotRequests: Request[] = []
     vi.stubGlobal(
       'fetch',
@@ -1033,7 +1032,6 @@ describe('App', () => {
             : new Request(new URL(String(input), window.location.origin), init)
         const path = new URL(request.url).pathname
         if (path === '/api/v1/ui/daemons') {
-          rosterReads += 1
           return Response.json({
             daemons: [
               {
@@ -1065,7 +1063,7 @@ describe('App', () => {
 
     render(App)
     expect(await screen.findByRole('region', { name: 'Kata workspace' })).not.toBeNull()
-    expect(rosterReads).toBe(0)
+    expect(screen.queryByRole('button', { name: /example-other/ })).toBeNull()
     expect(snapshotRequests).toHaveLength(2)
     expect(
       snapshotRequests.every((request) => request.headers.get('X-Kata-Web-Daemon') === null),
@@ -2064,6 +2062,138 @@ describe('App', () => {
           (value instanceof Request ? value.method : options?.method) === 'POST',
       ),
     ).toBe(true)
+  })
+
+  describe('Add repository', () => {
+    const linkedProject = {
+      id: 9,
+      uid: '01J00000000000000000000009',
+      name: 'example-repo',
+      metadata: {},
+      revision: 1,
+      created_at: '2026-08-01T09:00:00.000Z',
+    }
+
+    function stubLocalDaemon(
+      link: (request: Request) => Response | Promise<Response>,
+      options: { direct?: boolean; linkingAllowed?: boolean; rosterStatus?: number } = {},
+    ) {
+      history.replaceState(null, '', `/kata?view=all-open${options.direct ? '#direct=1' : ''}`)
+      sessionStorage.setItem(
+        'kata.web.session.v1',
+        JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+      )
+      const empty = snapshot()
+      empty.catalog = []
+      empty.collection = []
+      Object.assign(empty.capabilities, { auth_kind: 'web_local', actor_policy: 'request' })
+      const requests: Request[] = []
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const request = requestOf(input, init)
+          const target = new URL(request.url)
+          requests.push(request.clone())
+          if (target.pathname === '/api/v1/ui/daemons') {
+            if (options.rosterStatus !== undefined) {
+              return Response.json(
+                { error: { code: 'unavailable' } },
+                { status: options.rosterStatus },
+              )
+            }
+            return Response.json({
+              daemons: [{ ...daemonRoster().daemons[0], local: true }],
+              repository_linking_allowed: options.linkingAllowed ?? true,
+            })
+          }
+          if (target.pathname === '/api/v1/ui/telemetry') return telemetryAccepted()
+          if (target.pathname === '/api/v1/ui/folders') {
+            return Response.json(
+              target.searchParams.get('path') === '/example/workspace/repo'
+                ? { path: '/example/workspace/repo', parent: '/example/workspace', folders: [] }
+                : {
+                    path: '/example/workspace',
+                    parent: '/example',
+                    folders: [{ name: 'repo', path: '/example/workspace/repo' }],
+                  },
+            )
+          }
+          if (target.pathname === '/api/v1/projects' && request.method === 'POST') {
+            return link(request)
+          }
+          if (target.pathname.endsWith('/api/v1/ui/references')) {
+            return Response.json({ issues: [], labels: [], owners: [], projects: [] })
+          }
+          if (target.pathname.endsWith('/api/v1/ui/snapshot')) {
+            return Response.json(empty, { headers: { ETag: '"snapshot-1"' } })
+          }
+          return Response.json({ error: { code: 'not_found' } }, { status: 404 })
+        }),
+      )
+      return requests
+    }
+
+    async function linkFromEmptyState(): Promise<HTMLElement> {
+      render(App)
+      const collection = await screen.findByRole('region', { name: 'Issues' })
+      await fireEvent.click(
+        await within(collection).findByRole('button', { name: 'Add repository' }),
+      )
+      const dialog = await screen.findByRole('dialog', { name: 'Add repository' })
+      await fireEvent.click(await within(dialog).findByRole('button', { name: 'repo' }))
+      const link = within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Link' })
+      await waitFor(() => expect(link.disabled).toBe(false))
+      await fireEvent.click(link)
+      return dialog
+    }
+
+    it.each([false, true])(
+      'posts the browsed checkout to the projects endpoint (direct: %s)',
+      async (direct) => {
+        const requests = stubLocalDaemon(
+          () => Response.json({ project: linkedProject, alias: {}, created: true }),
+          { direct },
+        )
+
+        await linkFromEmptyState()
+
+        const init = requests.find(
+          (request) => request.method === 'POST' && request.url.includes('/projects'),
+        )!
+        expect(new URL(init.url).pathname).toBe('/api/v1/projects')
+        expect(init.headers.get('X-Kata-CSRF')).toBe('tab-csrf')
+        const body = (await init.json()) as Record<string, unknown>
+        expect(body.start_path).toBe('/example/workspace/repo')
+        if (direct) {
+          const roster = requests.find((request) => request.url.includes('/ui/daemons'))!
+          expect(roster.headers.has('X-Kata-Web-Daemon')).toBe(false)
+          expect(init.headers.has('X-Kata-Web-Daemon')).toBe(false)
+        }
+      },
+    )
+
+    it.each([
+      ['the roster disallows linking', { linkingAllowed: false }],
+      ['the roster requires authentication', { rosterStatus: 401 }],
+    ])('hides Add repository on a direct target when %s', async (_, options) => {
+      const requests = stubLocalDaemon(() => Response.json({}, { status: 500 }), {
+        direct: true,
+        ...options,
+      })
+
+      render(App)
+      const collection = await screen.findByRole('region', { name: 'Issues' })
+      await waitFor(() =>
+        expect(requests.some((request) => request.url.includes('/ui/daemons'))).toBe(true),
+      )
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      await tick()
+
+      expect(within(collection).queryByRole('button', { name: 'Add repository' })).toBeNull()
+      expect(screen.getByRole('region', { name: 'Issues' })).toBe(collection)
+      expect(sessionStorage.getItem('kata.web.session.v1')).not.toBeNull()
+      expect(requests.some((request) => request.url.includes('/ui/proxy'))).toBe(false)
+    })
   })
 
   it('ignores a delayed mutation 401 from superseded credentials', async () => {

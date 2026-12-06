@@ -9,6 +9,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- See live cost for a recorded cron run with `kata cron run usage` when the serving daemon is configured for AgentsView v0.47.0 or v0.48.0. Doctor checks the configured source.
+
 - Archive and restore cron jobs and workflows in `kata tui`: press `x` on the
   Jobs or Workflows tab to archive the selected definition, or restore it when
   it is archived, and `a` on a list to show archived definitions. `x` acts on the
@@ -81,6 +83,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
 - Preview a saved job’s next times with `kata cron job next`. `Local` times display in UTC; adapter cron schedules with `Local` or no timezone are unavailable. See [Cron](reference/cron.md#preview-saved-jobs).
 
 - Receive hub updates on a direct spoke while its pending push waits for a hub upgrade or an operator to retry a quarantined batch.
+
+- Restart the daemon and view search preparation errors in Settings without using commands. The same tab reconnects after restart when its previous port is available.
 
 - Choose common cron schedules from the `kata tui` job form's Preset field.
   The Jobs list shows readable schedule labels, and the detail keeps the raw

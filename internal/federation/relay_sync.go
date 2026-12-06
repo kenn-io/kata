@@ -107,10 +107,15 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 			return err
 		}
 	}
-	// Projection installation may commit before the first new-epoch request
-	// reaches the upstream. Resume that namespace instead of fetching another
-	// snapshot; native upstream admission requires its retained checkpoint.
-	if handshake.ResetRequired && handshake.ResetEpoch+1 == c.ResetEpoch {
+	// Installation may precede activation, or the upstream may have been
+	// restored to the previous epoch before it needed a reset.
+	if handshake.ResetEpoch+1 == c.ResetEpoch {
+		if err := syncRelayPreviousEpoch(ctx, store, binding, remoteProjectID, client, handshake.ResetEpoch, validateLease, turn); err != nil || turn.remaining {
+			return err
+		}
+		if err := recoverRelayRootEpoch(ctx, store, binding, remoteProjectID, client, validateLease); err != nil {
+			return err
+		}
 		return syncRelayStreams(ctx, store, binding, remoteProjectID, client, onPulledEvents, validateLease, turn)
 	}
 	if handshake.ResetRequired && handshake.ResetEpoch == c.ResetEpoch {
@@ -134,7 +139,7 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 			return err
 		}
-		checkpoint, err := client.RelayReset(ctx, remoteProjectID)
+		checkpoint, err := client.RelayReset(ctx, remoteProjectID, 0)
 		if err != nil {
 			return err
 		}
@@ -157,6 +162,112 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 		binding = current
 	}
 	return syncRelayStreams(ctx, store, binding, remoteProjectID, client, onPulledEvents, validateLease, turn)
+}
+
+// Activate the retained checkpoint before asking for a replacement. A reset
+// request can refresh a checkpoint after new root writes, which would discard
+// deliveries owed to the already-installed snapshot.
+func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, validateLease func(context.Context) error) error {
+	c := binding.RelayConfig
+	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+		return err
+	}
+	_, err := client.OfferRelayDeliveries(ctx, remoteProjectID, db.RelayStreamEvent, 1, c.ResetEpoch)
+	if err != nil {
+		status, ok := errors.AsType[*HubStatusError](err)
+		if !ok || status.StatusCode != http.StatusBadRequest {
+			return err
+		}
+		checkpoint, resetErr := client.RelayReset(ctx, remoteProjectID, c.ResetEpoch)
+		if resetErr != nil {
+			return resetErr
+		}
+		pin, err := store.RootAuthority(ctx, binding.HubProjectUID)
+		if err != nil {
+			return err
+		}
+		if err := db.VerifyRootResetManifest(pin, checkpoint.Manifest, checkpoint.Snapshot); err != nil {
+			return err
+		}
+		authority := db.RelayHopAuthority{BindingUID: c.BindingUID, ProjectUID: binding.HubProjectUID, AuthorityUID: c.AuthorityUID, SenderInstanceUID: c.UpstreamInstanceUID, ReceiverInstanceUID: store.InstanceUID(), Epoch: c.ResetEpoch}
+		if err := db.ValidateRelayResetTranslation(authority, checkpoint.Manifest, checkpoint.Translation); err != nil {
+			return err
+		}
+	}
+	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+		return err
+	}
+	n, err := store.RewindRelayDeliveries(ctx, c.BindingUID, c.ResetEpoch, 0)
+	return errors.Join(err, relayLostAcknowledgements(n))
+}
+
+func relayLostAcknowledgements(n int) error {
+	if n == 0 {
+		return nil
+	}
+	return fmt.Errorf("root hub lost %d acknowledged relay %s; resending", n, map[bool]string{true: "edit", false: "edits"}[n == 1])
+}
+
+// Drain the previous namespace before activating a checkpoint after restore.
+func syncRelayPreviousEpoch(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, epoch int64, validateLease func(context.Context) error, turn *relaySyncTurn) error {
+	quarantines, err := store.ActiveFederationQuarantinesByProject(ctx, binding.ProjectID)
+	if err != nil {
+		return err
+	}
+	if len(quarantines) > 0 {
+		if quarantines[0].Direction == db.FederationQuarantineDirectionPull {
+			return db.ErrFederationPullQuarantined
+		}
+		return db.ErrFederationPushQuarantined
+	}
+	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+		return err
+	}
+	probe, err := client.AcceptRelayDeliveries(ctx, remoteProjectID, db.RelayBatch{Stream: db.RelayStreamEvent})
+	if err != nil {
+		return err
+	}
+	uid := binding.RelayConfig.BindingUID
+	acknowledged, err := store.RelayAcknowledgedThrough(ctx, uid, epoch, db.RelayStreamEvent)
+	if err != nil {
+		return err
+	}
+	if probe.Through < acknowledged {
+		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+			return err
+		}
+		if _, err := store.RewindRelayDeliveries(ctx, uid, epoch, probe.Through); err != nil {
+			return err
+		}
+	}
+	previous := db.WithRelayRequestedEpoch(ctx, epoch)
+	for batches := 1; ; batches++ {
+		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+			return err
+		}
+		pending, err := store.PendingRelayDeliveries(previous, uid, db.RelayStreamEvent, relaySyncBatchLimit)
+		if err != nil || len(pending) == 0 {
+			return err
+		}
+		after, err := store.RelayAcknowledgedThrough(ctx, uid, epoch, db.RelayStreamEvent)
+		if err != nil {
+			return err
+		}
+		batch := db.RelayBatch{Stream: db.RelayStreamEvent, After: after, Envelopes: pending}
+		accepted, err := client.AcceptRelayDeliveries(ctx, remoteProjectID, batch)
+		if err != nil {
+			return err
+		}
+		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+			return err
+		}
+		if err := store.AckRelayDeliveries(ctx, uid, epoch, db.RelayStreamEvent, accepted.Through, accepted.Digest); err != nil {
+			return err
+		}
+		if turn.spent(batches) {
+			return nil
+		}
+	}
 }
 
 // Exchange pending deliveries in both directions with native acceptance and
@@ -261,9 +372,36 @@ func syncRelayPushEvents(ctx context.Context, store db.Storage, binding db.Feder
 			if len(pending) == 0 {
 				break
 			}
-			batch := db.RelayBatch{Stream: stream, Envelopes: pending}
+			var after int64
+			if stream == db.RelayStreamEvent {
+				var err error
+				after, err = store.RelayAcknowledgedThrough(ctx, c.BindingUID, c.ResetEpoch, stream)
+				if err != nil {
+					return err
+				}
+			}
+			batch := db.RelayBatch{Stream: stream, After: after, Envelopes: pending}
 			accepted, err := client.AcceptRelayDeliveries(ctx, remoteProjectID, batch)
 			if err != nil {
+				status, ok := errors.AsType[*HubStatusError](err)
+				if ok && status.StatusCode == http.StatusBadRequest && after > 0 && stream == db.RelayStreamEvent {
+					_, body, parsed := api.ParsePrefixedErrorEnvelope(status.Body)
+					if parsed && body.Code == "relay_invalid" {
+						probe, probeErr := client.AcceptRelayDeliveries(ctx, remoteProjectID, db.RelayBatch{Stream: stream})
+						if probeErr != nil {
+							return probeErr
+						}
+						if probe.Through < after {
+							if leaseErr := validateFederationRunnerLease(ctx, validateLease); leaseErr != nil {
+								return leaseErr
+							}
+							n, rewindErr := store.RewindRelayDeliveries(ctx, c.BindingUID, c.ResetEpoch, probe.Through)
+							if lost := errors.Join(rewindErr, relayLostAcknowledgements(n)); lost != nil {
+								return lost
+							}
+						}
+					}
+				}
 				return recordRelayEventQuarantine(ctx, store, binding, db.FederationQuarantineDirectionPush, batch, err, validateLease)
 			}
 			if err := validateFederationRunnerLease(ctx, validateLease); err != nil {

@@ -8,6 +8,7 @@ export interface InitProjectResponseBody {
   alias: ProjectAlias
   created: boolean
   project: ProjectOut
+  warning?: string
   workspace_root?: string
   [key: string]: unknown
 }

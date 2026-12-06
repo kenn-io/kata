@@ -1373,6 +1373,7 @@ type CronCapabilitiesResponseBody struct {
 	ProjectPause    *CronCapabilitiesResponseBody_ProjectPause `json:"project_pause"`
 	ProjectRevision int64                                      `json:"project_revision"`
 	ProjectUID      string                                     `json:"project_uid" validate:"required"`
+	Usage           *CronUsageSource                           `json:"usage,omitempty"`
 }
 
 func (c CronCapabilitiesResponseBody) Validate() error {
@@ -1396,6 +1397,13 @@ func (c CronCapabilitiesResponseBody) Validate() error {
 	}
 	if err := typesValidator.Var(c.ProjectUID, "required"); err != nil {
 		errors = errors.Append("ProjectUID", err)
+	}
+	if c.Usage != nil {
+		if v, ok := any(c.Usage).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Usage", err)
+			}
+		}
 	}
 	if len(errors) == 0 {
 		return nil
@@ -2130,6 +2138,23 @@ func (c CronRunsResponseBody) Validate() error {
 	return errors
 }
 
+type CronUsageSource struct {
+	Source CronUsageSourceSource `json:"source" validate:"required"`
+}
+
+func (c CronUsageSource) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(c.Source).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Source", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type CronValidationBody struct {
 	// Actor Accepted for create/update file compatibility; ignored.
 	Actor *string `json:"actor,omitempty"`
@@ -2694,12 +2719,37 @@ func (d DocbankServiceCapabilities) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(d))
 }
 
+type DoctorAgentsView struct {
+	State DoctorAgentsViewState `json:"state" validate:"required"`
+}
+
+func (d DoctorAgentsView) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(d.State).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("State", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type DoctorResponseBody struct {
-	Hooks Hooks `json:"hooks"`
+	Agentsview *DoctorAgentsView `json:"agentsview,omitempty"`
+	Hooks      Hooks             `json:"hooks"`
 }
 
 func (d DoctorResponseBody) Validate() error {
 	var errors runtime.ValidationErrors
+	if d.Agentsview != nil {
+		if v, ok := any(d.Agentsview).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Agentsview", err)
+			}
+		}
+	}
 	if v, ok := any(d.Hooks).(runtime.Validator); ok {
 		if err := v.Validate(); err != nil {
 			errors = errors.Append("Hooks", err)
@@ -4387,6 +4437,7 @@ type InitProjectResponseBody struct {
 	Alias         ProjectAlias `json:"alias"`
 	Created       bool         `json:"created"`
 	Project       ProjectOut   `json:"project"`
+	Warning       *string      `json:"warning,omitempty"`
 	WorkspaceRoot *string      `json:"workspace_root,omitempty"`
 }
 
@@ -5532,10 +5583,11 @@ func (l ListTokensResponseBody) Validate() error {
 }
 
 type LocalEmbeddingsIndexing struct {
-	Done       int64  `json:"done"`
-	EtaSeconds *int64 `json:"eta_seconds,omitempty"`
-	Failed     bool   `json:"failed"`
-	Total      int64  `json:"total"`
+	Cause      *string `json:"cause,omitempty"`
+	Done       int64   `json:"done"`
+	EtaSeconds *int64  `json:"eta_seconds,omitempty"`
+	Failed     bool    `json:"failed"`
+	Total      int64   `json:"total"`
 }
 
 type LocalEmbeddingsJob struct {
@@ -7265,9 +7317,11 @@ type RelayEnvelope struct {
 	SenderInstanceUID   string   `json:"sender_instance_uid" validate:"required"`
 	Sequence            int64    `json:"sequence"`
 	SourceHash          string   `json:"source_hash" validate:"required"`
-	SourceUID           string   `json:"source_uid" validate:"required"`
-	Stream              string   `json:"stream" validate:"required"`
-	Version             int64    `json:"version"`
+
+	// SourceUID A receipt uses its event UID; a revised receipt appends a colon and the SHA-256 digest of the signed receipt and requires relay_receipt_revision_v1.
+	SourceUID string `json:"source_uid" validate:"required"`
+	Stream    string `json:"stream" validate:"required"`
+	Version   int64  `json:"version"`
 }
 
 func (r RelayEnvelope) Validate() error {
@@ -7286,9 +7340,11 @@ type RelayEnvelopeResponse struct {
 	SenderInstanceUID   string   `json:"sender_instance_uid" validate:"required"`
 	Sequence            int64    `json:"sequence"`
 	SourceHash          string   `json:"source_hash" validate:"required"`
-	SourceUID           string   `json:"source_uid" validate:"required"`
-	Stream              string   `json:"stream" validate:"required"`
-	Version             int64    `json:"version"`
+
+	// SourceUID A receipt uses its event UID; a revised receipt appends a colon and the SHA-256 digest of the signed receipt and requires relay_receipt_revision_v1.
+	SourceUID string `json:"source_uid" validate:"required"`
+	Stream    string `json:"stream" validate:"required"`
+	Version   int64  `json:"version"`
 }
 
 func (r RelayEnvelopeResponse) Validate() error {
@@ -7763,6 +7819,40 @@ func (r RunIssueSyncOnceResponseBody) Validate() error {
 	return errors
 }
 
+type RunSession struct {
+	Agent              string          `json:"agent" validate:"required"`
+	Candidates         []string        `json:"candidates,omitempty"`
+	CanonicalSessionID *string         `json:"canonical_session_id,omitempty"`
+	CostMicrodollars   *int64          `json:"cost_microdollars,omitempty"`
+	CostSource         *string         `json:"cost_source,omitempty"`
+	Models             []string        `json:"models,omitempty"`
+	SessionID          string          `json:"session_id" validate:"required"`
+	State              RunSessionState `json:"state" validate:"required"`
+	Step               *string         `json:"step,omitempty"`
+	TotalOutputTokens  *int64          `json:"total_output_tokens,omitempty"`
+	UnpricedModels     []string        `json:"unpriced_models,omitempty"`
+	URL                *string         `json:"url,omitempty"`
+}
+
+func (r RunSession) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(r.Agent, "required"); err != nil {
+		errors = errors.Append("Agent", err)
+	}
+	if err := typesValidator.Var(r.SessionID, "required"); err != nil {
+		errors = errors.Append("SessionID", err)
+	}
+	if v, ok := any(r.State).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("State", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type RunStaleness struct {
 	Basis   RunStalenessBasis `json:"basis" validate:"required"`
 	Stale   bool              `json:"stale"`
@@ -7799,6 +7889,45 @@ func (r RunStatBucket) Validate() error {
 	if v, ok := any(r.MedianDurationSeconds).(runtime.Validator); ok {
 		if err := v.Validate(); err != nil {
 			errors = errors.Append("MedianDurationSeconds", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type RunUsage struct {
+	CostMicrodollars   *int64        `json:"cost_microdollars,omitempty"`
+	Estimated          bool          `json:"estimated"`
+	FetchedAt          time.Time     `json:"fetched_at" validate:"required"`
+	RunUID             string        `json:"run_uid" validate:"required"`
+	Sessions           []RunSession  `json:"sessions" validate:"required"`
+	SessionsIncomplete bool          `json:"sessions_incomplete"`
+	State              RunUsageState `json:"state" validate:"required"`
+}
+
+func (r RunUsage) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(r.FetchedAt, "required"); err != nil {
+		errors = errors.Append("FetchedAt", err)
+	}
+	if err := typesValidator.Var(r.RunUID, "required"); err != nil {
+		errors = errors.Append("RunUID", err)
+	}
+	if err := typesValidator.Var(r.Sessions, "required"); err != nil {
+		errors = errors.Append("Sessions", err)
+	}
+	for i, item := range r.Sessions {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Sessions[%d]", i), err)
+			}
+		}
+	}
+	if v, ok := any(r.State).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("State", err)
 		}
 	}
 	if len(errors) == 0 {
@@ -8572,6 +8701,42 @@ func (u UICapabilities) Validate() error {
 		if err := v.Validate(); err != nil {
 			errors = errors.Append("Updates", err)
 		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type UIFolder struct {
+	Name string `json:"name" validate:"required"`
+	Path string `json:"path" validate:"required"`
+}
+
+func (u UIFolder) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(u))
+}
+
+type UIFoldersResponseBody struct {
+	Folders []UIFolder `json:"folders" validate:"required"`
+	Parent  *string    `json:"parent,omitempty"`
+	Path    string     `json:"path" validate:"required"`
+}
+
+func (u UIFoldersResponseBody) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(u.Folders, "required"); err != nil {
+		errors = errors.Append("Folders", err)
+	}
+	for i, item := range u.Folders {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Folders[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(u.Path, "required"); err != nil {
+		errors = errors.Append("Path", err)
 	}
 	if len(errors) == 0 {
 		return nil

@@ -16,6 +16,7 @@ import (
 	"sync"
 
 	"github.com/BurntSushi/toml"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/pelletier/go-toml/v2/unstable"
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/api"
@@ -119,13 +120,20 @@ type localEmbeddingsRun struct {
 	keepProvider bool
 }
 
+type searchConfigError struct{ error }
+
+func (e searchConfigError) Unwrap() error { return e.error }
+
+var errSearchProviderOverride = errors.New("unset KATA_SEARCH_EMBEDDINGS_BASE_URL, then rerun to enable built-in embeddings")
+var errDanglingConfigLink = errors.New("is a symlink to a missing file; create its target or remove the link, then rerun")
+
 func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string, error) {
 	if strings.TrimSpace(os.Getenv("KATA_SEARCH_EMBEDDINGS_BASE_URL")) != "" {
-		return "", errors.New("unset KATA_SEARCH_EMBEDDINGS_BASE_URL, then rerun to enable built-in embeddings")
+		return "", errSearchProviderOverride
 	}
 	current, err := config.ReadSearchConfig()
 	if err != nil {
-		return "", fmt.Errorf("read search configuration, including KATA_SEARCH_EMBEDDINGS_* environment overrides: %w", err)
+		return "", searchConfigError{fmt.Errorf("read search configuration, including KATA_SEARCH_EMBEDDINGS_* environment overrides: %w", err)}
 	}
 	if run.keepProvider && current.Embeddings.Enabled() && !current.Embeddings.UsesLocal() {
 		// A provider saved since the caller last looked takes effect on restart.
@@ -281,7 +289,7 @@ func prepareLocalEmbeddingsConfig(ctx context.Context, current config.Embeddings
 	}
 	prepared.next, err = config.ParseSearchConfig(prepared.proposed)
 	if err != nil {
-		return prepared, fmt.Errorf("cannot enable built-in embeddings; check KATA_SEARCH_EMBEDDINGS_* environment overrides: %w", err)
+		return prepared, searchConfigError{fmt.Errorf("cannot enable built-in embeddings; check KATA_SEARCH_EMBEDDINGS_* environment overrides: %w", err)}
 	}
 	prepared.index, err = localEmbeddingsIndex(current, prepared.next.Embeddings)
 	return prepared, err
@@ -294,7 +302,7 @@ func readLocalEmbeddingsConfig(path string) ([]byte, bool, error) {
 		return data, err == nil, err
 	}
 	if _, err := os.Lstat(path); err == nil { // #nosec G703 -- inspect the same operator-selected configuration path
-		return nil, false, fmt.Errorf("configuration %q is a symlink to a missing file; create its target or remove the link, then rerun", path)
+		return nil, false, fmt.Errorf("configuration %q %w", path, errDanglingConfigLink)
 	}
 	return []byte{}, false, nil
 }
@@ -489,8 +497,9 @@ func (s *localEmbeddingsSetup) Restart(_ context.Context) error {
 	s.restarting, s.job.Error = true, ""
 	s.mu.Unlock()
 	if err := s.restart(); err != nil {
+		slog.Warn("search restart helper failed", "err", err)
 		s.mu.Lock()
-		s.restarting, s.job.Error = false, err.Error()
+		s.restarting, s.job.Error = false, "The restart helper failed. Check the server logs for details."
 		s.mu.Unlock()
 		return err
 	}
@@ -504,7 +513,8 @@ func (s *localEmbeddingsSetup) restartExited(err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.job != nil && s.restarting {
-		s.restarting, s.job.Error = false, err.Error()
+		slog.Warn("search restart helper failed", "err", err)
+		s.restarting, s.job.Error = false, "The restart helper failed. Check the server logs for details."
 	}
 }
 
@@ -531,8 +541,12 @@ func (s *localEmbeddingsSetup) TurnOn(_ context.Context) error {
 			defer release()
 		}
 		var err error
+		databaseFailed := false
 		if s.vectorReady != nil {
 			err = s.vectorReady(ctx)
+			if err != nil {
+				databaseFailed = true
+			}
 		}
 		if err == nil {
 			_, err = enableLocalEmbeddings(ctx, localEmbeddingsRun{
@@ -556,8 +570,9 @@ func (s *localEmbeddingsSetup) TurnOn(_ context.Context) error {
 			})
 		}
 		if err != nil {
+			slog.Warn("search setup failed", "err", err)
 			s.mu.Lock()
-			s.job.State, s.job.Error = "failed", err.Error()
+			s.job.State, s.job.Error = "failed", localEmbeddingsFailureMessage(err, databaseFailed)
 			s.mu.Unlock()
 		}
 	}) {
@@ -568,6 +583,35 @@ func (s *localEmbeddingsSetup) TurnOn(_ context.Context) error {
 		return errors.New("daemon is shutting down")
 	}
 	return nil
+}
+
+func localEmbeddingsFailureMessage(err error, databaseFailed bool) string {
+	if databaseFailed {
+		if dbErr, ok := errors.AsType[*pgconn.PgError](err); ok && dbErr.Code == "42501" {
+			return "Couldn't prepare the database for search. Check database permissions."
+		}
+		return "Couldn't prepare the database for search. Check database access and pgvector."
+	}
+	failure := "Search setup stopped. Check the server logs for details."
+	if embedding.DiskFull(err) {
+		failure = "Not enough disk space to turn on search. Free space, then try again."
+	} else if errors.Is(err, errSearchProviderOverride) {
+		failure = "An administrator must unset KATA_SEARCH_EMBEDDINGS_BASE_URL before turning on built-in search."
+	} else if errors.Is(err, errDanglingConfigLink) {
+		failure = "The config.toml link points to a missing file. Create its target or remove the link, then try again."
+	} else if _, ok := errors.AsType[searchConfigError](err); ok {
+		failure = "Couldn't turn on search by meaning because the search settings are invalid. An administrator must fix them first."
+	} else if connErr, ok := errors.AsType[*net.OpError](err); ok && connErr.Op == "dial" {
+		failure = "Couldn't download search files. Check the server's network connection, then try again."
+	} else if _, ok := errors.AsType[configWriteError](err); ok {
+		failure = "Couldn't save search settings. Check the configuration directory, then try again."
+		if errors.Is(err, os.ErrPermission) {
+			failure = "Couldn't save search settings. Check the configuration directory permissions, then try again."
+		}
+	} else if errors.Is(err, os.ErrPermission) {
+		failure = "The server couldn't access a file or directory. Check its permissions."
+	}
+	return failure
 }
 
 func localEmbeddingsIndex(current, next config.EmbeddingsConfig) (string, error) {

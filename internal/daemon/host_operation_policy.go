@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"net/http"
+	"sync"
 
 	"github.com/danielgtaylor/huma/v2"
 )
@@ -49,7 +50,7 @@ type HostOperationPolicy struct {
 	restricted bool
 }
 
-var hostOperationPolicies = buildHostOperationPolicies()
+var hostOperationPolicies = sync.OnceValue(buildHostOperationPolicies)
 
 func buildHostOperationPolicies() map[string]HostOperationPolicy {
 	policies := make(map[string]HostOperationPolicy)
@@ -74,7 +75,7 @@ func registerHostOperations(
 }
 
 func hostOperationPolicy(operationID string) (HostOperationPolicy, bool) {
-	policy, ok := hostOperationPolicies[operationID]
+	policy, ok := hostOperationPolicies()[operationID]
 	return policy, ok
 }
 
@@ -101,6 +102,7 @@ func registerServiceOperationPolicies(policies map[string]HostOperationPolicy) {
 	registerHostOperations(policies, HostOperationPolicy{
 		Kind: hostOperationServiceRead, Capability: hostCapabilityRead,
 	}, "ping", "health", "probeDocbank", "instance", "openAPI", "getLocalEmbeddings", "getDaemonSettings")
+	registerHostOperations(policies, HostOperationPolicy{Kind: hostOperationServiceRead, Capability: hostCapabilityRead, restricted: true}, "listUIFolders")
 	registerHostOperations(policies, HostOperationPolicy{
 		Kind: hostOperationServiceMutation, Capability: hostCapabilityWrite,
 		Mutation: true, restricted: true,

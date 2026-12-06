@@ -15,6 +15,17 @@ To find the endpoint and transport with the same selection rules as the CLI, use
 generated [Go client](go-client.md), which includes discovery. For job and
 workflow resources, see [Cron](cron.md).
 
+## Cron run usage
+
+`GET /api/v1/projects/{project_id}/cron/runs/{run_uid}/usage` reads live
+AgentsView session cost. Ordinary project read authority is required; anonymous
+read-only callers receive `403`. When the source is off, the daemon returns
+`503` with `usage_source_disabled`. A total that cannot fit in a signed 64-bit
+integer returns `502` with `usage_total_overflow`. Responses are private and
+non-cacheable. Read cron capabilities first: `usage.source` is `agentsview` or
+`none`. Each request fetches current usage. See
+[Live run cost](cron.md#live-run-cost) for states and limitations.
+
 ## Search configuration header
 
 When the answering daemon has an embeddings provider, search responses include
@@ -415,6 +426,10 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.101.0` | `GET /api/v1/embeddings/local` can report `indexing.cause` while indexing fails. |
+| `0.100.0` | Read live cron run usage, discover the configured usage source in cron capabilities, and inspect AgentsView status in doctor diagnostics. See [live run cost](cron.md#live-run-cost). |
+| `0.99.0` | `GET /api/v1/ui/folders` lists the subfolders of an absolute or `~`-relative `path` for local web sessions, so the browser can pick a repository to link; other sessions get `403 web_local_operation_forbidden`. Project init responses can include a `warning` when the daemon cannot add `.kata.local.toml` to `.gitignore`. |
+| `0.98.0` | Federation peers advertise `relay_receipt_revision_v1` before sending revised signed receipts. Older peers pause at a revised receipt until they upgrade. |
 | `0.97.0` | Cron run summaries accept bounded agent session evidence (`sessions`) and an incomplete marker (`sessions_incomplete`). |
 | `0.96.0` | `GET /api/v1/ui/snapshot` accepts `closed_limit` and returns `closed_total`, so a board can page closed issues; collection issues carry `comment_count`. |
 | `0.95.0` | Adds advisory `staleness` to running cron runs returned by list and show reads. |
@@ -991,6 +1006,10 @@ endpoint there:
   issue and project UIDs. A bare reference needs `project_id` or `project`, an
   exact name or UID; `project` also returns `scope_project_uid`. When both are
   supplied, `project_id` takes precedence and `project` is ignored.
+- `GET /api/v1/ui/folders?path=<absolute-path>` lists immediate child
+  directories. Omit `path` to start at the daemon user's
+  home. Only direct owner-local sessions can use it; the daemon-switcher proxy
+  does not forward it.
 - `GET /api/v1/ui/launch-target?issue_uid=<uid>` validates one active issue and
   returns a safe absolute route into the standalone browser application:
 

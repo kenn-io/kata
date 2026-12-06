@@ -1910,6 +1910,84 @@ describe('AppShell', () => {
     expect(screen.queryByRole('button', { name: /layout/ })).toBeNull()
   })
 
+  test.each([
+    {
+      name: 'a local daemon in the roster',
+      location: 'https://proxy.example/settings',
+      origin: 'http://127.0.0.1:7777',
+      daemons: [
+        {
+          id: 'local',
+          url: 'http://127.0.0.1:7777',
+          default: true,
+          local: true,
+          auth: 'none' as const,
+          health: 'connected' as const,
+        },
+      ],
+      activeDaemonID: 'local',
+      expected: 'Restart the server to finish.',
+    },
+    {
+      name: 'a reserved origin without a routable address',
+      location: 'https://app.invalid/settings',
+      origin: 'https://app.invalid',
+      daemons: [],
+      activeDaemonID: undefined,
+      expected: 'Restart the server to finish.',
+    },
+    {
+      name: 'no selected daemon',
+      location: 'https://proxy.example/settings',
+      origin: 'http://127.0.0.1:7777',
+      daemons: [],
+      activeDaemonID: undefined,
+      expected: 'Restart the server to finish.',
+    },
+    {
+      name: 'a direct remote server',
+      location: 'https://daemon.example/settings',
+      origin: 'https://daemon.example',
+      daemons: [],
+      activeDaemonID: undefined,
+      expected: 'Restart the server on daemon.example to finish.',
+    },
+  ])(
+    'formats restart guidance for $name',
+    async ({ location, origin, daemons, activeDaemonID, expected }) => {
+      vi.stubGlobal('location', new URL(location))
+      const current = snapshot()
+      current.origin = origin
+      setGeneratedFetch(async () =>
+        Response.json({
+          provider: 'none',
+          download_bytes: 290_000_000,
+          ollama_available: false,
+          rebuild: false,
+          can_change: false,
+          can_restart: false,
+          job: { state: 'restart', downloaded: 290_000_000, total: 290_000_000 },
+        }),
+      )
+      render(AppShell, {
+        props: {
+          route: settingsRoute(),
+          snapshot: current,
+          loading: false,
+          daemons,
+          activeDaemonID,
+          canAdministerDaemon: true,
+          ...mutationProps(),
+          onNavigate: vi.fn(),
+          onCreateProject: vi.fn(async () => ({ changed: true })),
+        },
+      })
+
+      expect(await screen.findByText(expected)).not.toBeNull()
+      if (location.includes('proxy')) expect(screen.queryByText(/proxy\.example/)).toBeNull()
+    },
+  )
+
   describe('Settings', () => {
     function renderSettings(
       route: ReturnType<typeof settingsRoute> | ReturnType<typeof credentialsRoute>,
@@ -3086,6 +3164,236 @@ describe('AppShell', () => {
     await view.rerender({ snapshot: empty, loading: true })
     expect(screen.queryByText('No projects yet')).toBeNull()
   })
+
+  test.each([
+    ['a token session', 'static_token', undefined, 'local', true, true],
+    ['a remote daemon', 'web_local', 'team', 'local', true, true],
+    ['the page daemon', 'web_local', 'local', 'local', true, false],
+    ['the page daemon under a remote default', 'web_local', 'local', 'team', true, true],
+    // An active local profile omitted from the roster leaves only the
+    // synthesized local fallback, which the link endpoint still rejects.
+    ['a local fallback the gateway will not link', 'web_local', 'local', 'local', false, true],
+  ])(
+    'offers Add repository only on owner-local sessions with a local default: %s',
+    (_, authKind, daemonID, defaultID, linkingAllowed, hidden) => {
+      const empty = snapshot()
+      empty.catalog = []
+      empty.collection = []
+      Object.assign(empty.capabilities, { auth_kind: authKind })
+      render(AppShell, {
+        props: {
+          route: {
+            kind: 'kata',
+            view: 'all-open',
+            graph: false,
+            filters: { status: [], owner: [], label: [], relationship: [] },
+          },
+          snapshot: empty,
+          loading: false,
+          daemons: [
+            {
+              id: 'local',
+              url: 'http://127.0.0.1:7777',
+              default: defaultID === 'local',
+              local: true,
+              auth: 'none',
+              health: 'connected',
+            },
+            {
+              id: 'team',
+              url: 'https://kata.example.com',
+              default: defaultID === 'team',
+              auth: 'token',
+              health: 'connected',
+            },
+          ],
+          activeDaemonID: daemonID,
+          repositoryLinkingAllowed: linkingAllowed,
+          ...mutationProps(),
+          onNavigate: vi.fn(),
+          onCreateProject: vi.fn(async () => ({ changed: true })),
+          onListFolders: vi.fn(async () => ({ path: '/', folders: [] })),
+          onLinkRepository: vi.fn(async () => ({ projectUID: 'project-linked' })),
+        },
+      })
+
+      expect(screen.queryAllByRole('button', { name: 'Add repository' })).toHaveLength(
+        hidden ? 0 : 2,
+      )
+    },
+  )
+
+  test('clears the repository draft when browser authority changes', async () => {
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    Object.assign(empty.capabilities, { auth_kind: 'web_local' })
+    const onLinkRepository = vi.fn(async () => ({ projectUID: 'project-linked' }))
+    const view = render(AppShell, {
+      props: {
+        route: {
+          kind: 'kata',
+          view: 'all-open',
+          graph: false,
+          filters: { status: [], owner: [], label: [], relationship: [] },
+        },
+        snapshot: empty,
+        loading: false,
+        repositoryLinkingAllowed: true,
+        ...mutationProps(),
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+        onListFolders: vi.fn(async () => ({ path: '/example', folders: [] })),
+        onLinkRepository,
+      },
+    })
+    await fireEvent.click(screen.getAllByRole('button', { name: 'Add repository' })[0]!)
+    const dialog = screen.getByRole('dialog', { name: 'Add repository' })
+    await waitFor(() =>
+      expect(
+        within(dialog).getByRole<HTMLInputElement>('textbox', { name: 'Folder path' }).value,
+      ).toBe('/example'),
+    )
+    await fireEvent.input(within(dialog).getByRole('textbox', { name: 'Folder path' }), {
+      target: { value: '/example/repo' },
+    })
+    await fireEvent.input(within(dialog).getByRole('combobox', { name: 'Project' }), {
+      target: { value: 'example-project' },
+    })
+    await view.rerender({ draftFenceGeneration: 1 })
+    const resetDialog = screen.getByRole('dialog', { name: 'Add repository' })
+    expect(
+      within(resetDialog).getByRole<HTMLInputElement>('combobox', { name: 'Project' }).value,
+    ).toBe('')
+    await waitFor(() =>
+      expect(
+        within(resetDialog).getByRole<HTMLInputElement>('textbox', { name: 'Folder path' }).value,
+      ).toBe('/example'),
+    )
+    expect(
+      within(resetDialog).getByRole<HTMLButtonElement>('button', { name: 'Link' }).disabled,
+    ).toBe(true)
+    expect(onLinkRepository).not.toHaveBeenCalled()
+  })
+
+  test('discards a pending home folder lookup when browser authority changes', async () => {
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    Object.assign(empty.capabilities, { auth_kind: 'web_local' })
+    let resolveLookup!: (value: { path: string; folders: [] }) => void
+    const lookup = new Promise<{ path: string; folders: [] }>(
+      (resolve) => (resolveLookup = resolve),
+    )
+    const onListFolders = vi.fn((path?: string) =>
+      path === '~/repo' ? lookup : Promise.resolve({ path: '/example', folders: [] }),
+    )
+    const onLinkRepository = vi.fn(async () => ({ projectUID: 'project-linked' }))
+    const view = render(AppShell, {
+      props: {
+        route: {
+          kind: 'kata',
+          view: 'all-open',
+          graph: false,
+          filters: { status: [], owner: [], label: [], relationship: [] },
+        },
+        snapshot: empty,
+        loading: false,
+        repositoryLinkingAllowed: true,
+        ...mutationProps(),
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+        onListFolders,
+        onLinkRepository,
+      },
+    })
+    await fireEvent.click(screen.getAllByRole('button', { name: 'Add repository' })[0]!)
+    const dialog = screen.getByRole('dialog', { name: 'Add repository' })
+    await waitFor(() => expect(onListFolders).toHaveBeenCalled())
+    await fireEvent.input(within(dialog).getByRole('textbox', { name: 'Folder path' }), {
+      target: { value: '~/repo' },
+    })
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
+    expect(onListFolders).toHaveBeenCalledWith('~/repo')
+    await view.rerender({ draftFenceGeneration: 1 })
+    resolveLookup({ path: '/example/repo', folders: [] })
+    await lookup
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(onLinkRepository).not.toHaveBeenCalled()
+    const resetDialog = screen.getByRole('dialog', { name: 'Add repository' })
+    expect(
+      within(resetDialog).getByRole<HTMLButtonElement>('button', { name: 'Link' }).disabled,
+    ).toBe(true)
+  })
+
+  test.each([
+    { layout: 'list', board: false },
+    { layout: 'board', board: true },
+  ])(
+    'opens a linked project and shows the link warning as status in $layout view',
+    async ({ board }) => {
+      const empty = snapshot()
+      empty.catalog = []
+      empty.collection = []
+      Object.assign(empty.capabilities, { auth_kind: 'web_local' })
+      const warning = 'Add .kata.local.toml to .gitignore manually.'
+      const onNavigate = vi.fn()
+      const onLinkRepository = vi.fn(async () => ({ projectUID: 'project-linked', warning }))
+      const view = render(AppShell, {
+        props: {
+          route: {
+            kind: 'kata',
+            view: 'all-open',
+            graph: false,
+            ...(board ? { board: true as const } : {}),
+            filters: { status: [], owner: [], label: [], relationship: [] },
+          },
+          snapshot: empty,
+          loading: false,
+          repositoryLinkingAllowed: true,
+          ...mutationProps(),
+          onNavigate,
+          onCreateProject: vi.fn(async () => ({ changed: true })),
+          onListFolders: vi.fn(async (path?: string) =>
+            path
+              ? { path, folders: [] }
+              : {
+                  path: '/example',
+                  folders: [{ name: 'example-repo', path: '/example/example-repo' }],
+                },
+          ),
+          onLinkRepository,
+        },
+      })
+      await fireEvent.click(screen.getAllByRole('button', { name: 'Add repository' })[0]!)
+      const dialog = screen.getByRole('dialog', { name: 'Add repository' })
+      await fireEvent.click(await within(dialog).findByRole('button', { name: 'example-repo' }))
+      await fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog', { name: 'Add repository' })).toBeNull(),
+      )
+      expect(onLinkRepository).toHaveBeenCalledWith('/example/example-repo', undefined)
+      expect(onNavigate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: 'kata',
+          projectUID: 'project-linked',
+          ...(board ? { board: true } : {}),
+        }),
+      )
+      expect(screen.queryByText(warning)).toBeNull()
+      await view.rerender({
+        route: {
+          kind: 'kata',
+          projectUID: 'project-linked',
+          graph: false,
+          ...(board ? { board: true as const } : {}),
+          filters: { status: [], owner: [], label: [], relationship: [] },
+        },
+      })
+      expect(screen.getByText(warning).getAttribute('role')).toBe('status')
+      expect(screen.queryByRole('alert')).toBeNull()
+    },
+  )
 
   test.each(['close', 'fence'])(
     'cancels pending first-project capture after %s',
