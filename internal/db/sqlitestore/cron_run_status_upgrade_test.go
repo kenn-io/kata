@@ -34,6 +34,28 @@ func schemaEntries(ctx context.Context, t *testing.T, d *sqlitestore.Store) map[
 	return entries
 }
 
+// cronRunRows returns every cron_runs row's columns as text, keyed by uid.
+func cronRunRows(ctx context.Context, t *testing.T, d *sqlitestore.Store) map[string][]sql.NullString {
+	t.Helper()
+	rows, err := d.QueryContext(ctx, `SELECT * FROM cron_runs`)
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+	cols, err := rows.Columns()
+	require.NoError(t, err)
+	out := map[string][]sql.NullString{}
+	for rows.Next() {
+		values := make([]sql.NullString, len(cols))
+		ptrs := make([]any, len(cols))
+		for i := range values {
+			ptrs[i] = &values[i]
+		}
+		require.NoError(t, rows.Scan(ptrs...))
+		out[values[1].String] = values
+	}
+	require.NoError(t, rows.Err())
+	return out
+}
+
 // Contract: a schema 58 database upgrades in place to 59 with every cron run,
 // the id sequence, and both run indexes kept, accepts a skipped run
 // afterwards, and ends with the same cron_runs DDL as a fresh database.
@@ -59,11 +81,16 @@ func TestUpgradeInPlaceRebuildsCronRunsWithoutStatusCheck(t *testing.T) {
 			require.NoError(t, err)
 		}
 	}
-	for _, status := range []string{"running", "failed"} {
-		_, err = d.ExecContext(ctx, `INSERT INTO cron_runs(uid,project_id,job_uid,definition_event_uid,actor,status) VALUES(?,?,?,?,'worker',?)`,
-			"01ARZ3NDEKTSV4RRFFQ69G5FA"+map[string]string{"running": "X", "failed": "Y"}[status], project.ID, cronRunStatusJob, cronRunStatusEvent, status)
+	for i, status := range []string{"running", "failed"} {
+		_, err = d.ExecContext(ctx, `INSERT INTO cron_runs(uid,project_id,job_uid,definition_event_uid,occurrence_key,actor,teammate,executor_label,status,summary_json,revision,created_at,started_at,ended_at,updated_at)
+			VALUES(?,?,?,?,?,'worker','reviewer','host-a',?,?,?,?,?,?,?)`,
+			"01ARZ3NDEKTSV4RRFFQ69G5FA"+[]string{"X", "Y"}[i], project.ID, cronRunStatusJob, cronRunStatusEvent,
+			"occ-"+status, status, `{"version":1,"message":"legacy `+status+`","input_tokens":12}`, 3+i,
+			"2026-01-0"+string(rune('2'+i))+"T03:04:05.123456789Z", "2026-01-02T03:04:06Z", "2026-01-02T03:05:06Z", "2026-01-02T03:06:07Z")
 		require.NoError(t, err)
 	}
+	before := cronRunRows(ctx, t, d)
+	require.Len(t, before, 2)
 	_, err = d.ExecContext(ctx, `INSERT INTO cron_runs(uid,project_id,job_uid,definition_event_uid,actor,status) VALUES('01ARZ3NDEKTSV4RRFFQ69G5FAZ',?,?,?,'worker','running')`, project.ID, cronRunStatusJob, cronRunStatusEvent)
 	require.NoError(t, err)
 	_, err = d.ExecContext(ctx, `DELETE FROM cron_runs WHERE uid='01ARZ3NDEKTSV4RRFFQ69G5FAZ'`)
@@ -87,9 +114,7 @@ func TestUpgradeInPlaceRebuildsCronRunsWithoutStatusCheck(t *testing.T) {
 	assert.Contains(t, fresh, "idx_cron_runs_job_time")
 	assert.Contains(t, fresh, "idx_cron_runs_project_skipped", "a fresh database has the skipped-run index")
 
-	var count int
-	require.NoError(t, d.QueryRowContext(ctx, `SELECT COUNT(*) FROM cron_runs WHERE status IN ('running','failed')`).Scan(&count))
-	assert.Equal(t, 2, count)
+	assert.Equal(t, before, cronRunRows(ctx, t, d), "every legacy run keeps all its stored values")
 	_, err = d.ExecContext(ctx, `INSERT INTO cron_runs(uid,project_id,job_uid,definition_event_uid,actor,status,ended_at) VALUES('01ARZ3NDEKTSV4RRFFQ69G5FB0',?,?,?,'worker','skipped','2026-01-01T00:00:00Z')`, project.ID, cronRunStatusJob, cronRunStatusEvent)
 	require.NoError(t, err)
 	var id int64
