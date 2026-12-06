@@ -312,7 +312,7 @@ func TestCronClientReportsClosedParent(t *testing.T) {
 			})
 			require.NoError(t, err)
 			require.Equal(t, 201, created.HTTPResponse.StatusCode, string(created.Body))
-			list, err := c.ListCronJobs(ctx, project.ID)
+			list, err := c.ListCronJobs(ctx, project.ID, false)
 			require.NoError(t, err)
 			jobs := list.Jobs
 			require.Len(t, jobs, 1)

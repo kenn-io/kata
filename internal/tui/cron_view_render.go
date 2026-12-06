@@ -175,6 +175,11 @@ func cronScreen(m Model) (string, string, []cronLine) {
 		{10, 0, 12, 11, 11, 0},
 		{0, 5, 7, 18, 11},
 	}[m.cron.tab]
+	archivedShown := m.cron.showArchived && m.cron.data != nil && (m.cron.tab == cronJobs && slices.ContainsFunc(m.cron.data.jobs, func(j generated.CronJob) bool { return j.DeletedAt != nil }))
+	if archivedShown {
+		// Reserve the longer state word only when an archived job is listed.
+		widths[1] = 8
+	}
 	if m.cron.tab == cronRuns && m.cron.data != nil && slices.ContainsFunc(m.cron.data.runs, func(r generated.CronRun) bool {
 		return cronRunStatus(r) != r.Status
 	}) {
@@ -213,6 +218,9 @@ func cronScreen(m Model) (string, string, []cronLine) {
 		switch m.cron.tab {
 		case cronJobs:
 			for _, j := range p.jobs {
+				if j.DeletedAt != nil && !m.cron.showArchived {
+					continue
+				}
 				add(j.UID, []string{j.Name, cronJobState(j), cronSchedule(j.Definition.Trigger), cronAction(*p, j), cronLast(runs, j.UID, false)})
 			}
 		case cronRuns:
@@ -221,7 +229,14 @@ func cronScreen(m Model) (string, string, []cronLine) {
 			}
 		case cronWorkflows:
 			for _, w := range p.workflows {
-				add(w.UID, []string{w.Name, fmt.Sprint(len(w.Definition.Steps)), cronWorkflowUsage(*p, w.UID), cronLast(runs, w.UID, true), cronTime(&w.UpdatedAt)})
+				name := w.Name
+				if w.DeletedAt != nil {
+					if !m.cron.showArchived {
+						continue
+					}
+					name = "(archived) " + name
+				}
+				add(w.UID, []string{name, fmt.Sprint(len(w.Definition.Steps)), cronWorkflowUsage(*p, w.UID), cronLast(runs, w.UID, true), cronTime(&w.UpdatedAt)})
 			}
 		}
 	}
@@ -290,7 +305,7 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 			name = j.Name
 			d.field("State", cronJobState(*j))
 			d.field("Schedule", cronScheduleDetail(j.Definition.Trigger))
-			if label, times := cronNextRuns(p, *j, renderNow()); len(times) > 0 {
+			if label, times := cronNextRuns(p, *j, renderNow()); len(times) > 0 && j.DeletedAt == nil {
 				d.fields(label, times)
 			}
 			d.field("Action", cronAction(p, *j))
@@ -354,6 +369,9 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 	case cronWorkflows:
 		if w := p.workflow(ref.uid); w != nil {
 			name = w.Name
+			if w.DeletedAt != nil {
+				d.field("State", "archived")
+			}
 			d.section("About")
 			d.text(deref(w.Definition.About), cronRef{})
 			d.section("Input")
@@ -471,8 +489,22 @@ func cronKeyRows(m Model) []helplayout.HelpItem {
 	}
 	if jobScope || workflowScope {
 		rows = slices.Insert(rows, 3, helplayout.HelpItem{Key: "n/e", Description: "new/edit"})
+		at := 4
 		if jobScope && m.cron.data != nil && slices.Contains(m.cron.data.project.controls, "job_pause") {
-			rows = slices.Insert(rows, 4, helplayout.HelpItem{Key: "p", Description: "pause/resume"})
+			rows = slices.Insert(rows, at, helplayout.HelpItem{Key: "p", Description: "pause/resume"})
+			at++
+		}
+		if m.cron.data != nil {
+			if archive, ok := m.selectedCronArchive(); ok {
+				rows = slices.Insert(rows, at, helplayout.HelpItem{Key: "x", Description: archive.dialogVerbLower()})
+				at++
+			} else if m.cron.help {
+				rows = slices.Insert(rows, at, helplayout.HelpItem{Key: "x", Description: "archive/restore"})
+				at++
+			}
+			if m.cron.help || len(m.cron.stack) == 0 {
+				rows = slices.Insert(rows, at, helplayout.HelpItem{Key: "a", Description: "archived"})
+			}
 		}
 	}
 	if m.cron.data != nil {

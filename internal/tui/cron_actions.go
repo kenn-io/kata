@@ -18,12 +18,15 @@ import (
 )
 
 const (
-	cronPause  = "pause"
-	cronResume = "resume"
+	cronPause   = "pause"
+	cronResume  = "resume"
+	cronArchive = "archive"
+	cronRestore = "restore"
 )
 
-// cronPending is the one pending cron mutation: p pauses or resumes a job, R
-// requests a run (db.CronRequestKindRun), and X requests a cancellation
+// cronPending is the one pending cron mutation: p pauses or resumes a job, x
+// archives or restores a job or workflow, R requests a run
+// (db.CronRequestKindRun), and X requests a cancellation
 // (db.CronRequestKindCancel). Connection, scope, and sequence fence it.
 type cronPending struct {
 	conn, scope, seq                    uint64
@@ -31,6 +34,7 @@ type cronPending struct {
 	parent                              string // resume: the parent whose progress was counted
 	count                               int    // resume: missed children at lookup
 	allowDiscard, discard, invalidated  bool
+	workflow                            bool  // archive, restore: the target is a workflow
 	revision                            int64 // cancel: the running observation admitted
 	requestUID                          string
 	inflight                            bool
@@ -40,6 +44,21 @@ type cronPending struct {
 func (a cronPending) request() bool {
 	return a.kind == db.CronRequestKindRun || a.kind == db.CronRequestKindCancel
 }
+
+// archiving reports an archive or restore of a job or workflow.
+func (a cronPending) archiving() bool {
+	return a.kind == cronArchive || a.kind == cronRestore
+}
+
+// dialogVerb is the confirmation's opening word.
+func (a cronPending) dialogVerb() string {
+	if a.kind == cronRestore {
+		return "Restore"
+	}
+	return "Archive"
+}
+
+func (a cronPending) dialogVerbLower() string { return strings.ToLower(a.dialogVerb()) }
 
 // cronActionMsg answers a resume's backlog lookup (or a pause, which needs
 // none), or with done set, the write itself.
@@ -75,6 +94,8 @@ func (m Model) cronActionCurrent(a cronPending) bool {
 	data := m.cron.data
 	job := data.job(a.target)
 	switch a.kind {
+	case cronArchive, cronRestore:
+		return m.cronArchiveCurrent(a, ref)
 	case cronPause, cronResume:
 		return m.cronJobsScope() && data.jobsErr == nil && job != nil && job.DeletedAt == nil && job.DefinitionEventUID == a.expected
 	case db.CronRequestKindRun:
@@ -90,6 +111,82 @@ func (m Model) cronActionCurrent(a cronPending) bool {
 		}
 	}
 	return false
+}
+
+// cronArchiveCurrent reports whether the selected job or workflow is still the
+// loaded revision the dialog asked about and still in the state it would change.
+func (m Model) cronArchiveCurrent(a cronPending, ref cronRef) bool {
+	data := m.cron.data
+	var eventUID string
+	var archived bool
+	switch {
+	case a.workflow && ref.kind == cronWorkflows && data.workflowsErr == nil:
+		w := data.workflow(a.target)
+		if w == nil {
+			return false
+		}
+		eventUID, archived = w.DefinitionEventUID, w.DeletedAt != nil
+	case !a.workflow && ref.kind == cronJobs && data.jobsErr == nil:
+		j := data.job(a.target)
+		if j == nil {
+			return false
+		}
+		eventUID, archived = j.DefinitionEventUID, j.DeletedAt != nil
+	default:
+		return false
+	}
+	return eventUID == a.expected && archived == (a.kind == cronRestore)
+}
+
+// selectedCronArchive is the selected job or workflow's archive or restore,
+// whichever its state allows, if eligible.
+func (m Model) selectedCronArchive() (cronPending, bool) {
+	ref, ok := m.cronSelection()
+	if !ok || m.cron.data == nil {
+		return cronPending{}, false
+	}
+	a := cronPending{kind: cronArchive, target: ref.uid, name: ref.uid}
+	switch ref.kind {
+	case cronJobs:
+		j := m.cron.data.job(ref.uid)
+		if j == nil {
+			return a, false
+		}
+		a.expected, a.name = j.DefinitionEventUID, j.Name
+		if j.DeletedAt != nil {
+			a.kind = cronRestore
+		}
+	case cronWorkflows:
+		w := m.cron.data.workflow(ref.uid)
+		if w == nil {
+			return a, false
+		}
+		a.workflow, a.expected, a.name = true, w.DefinitionEventUID, w.Name
+		if w.DeletedAt != nil {
+			a.kind = cronRestore
+		}
+	default:
+		return a, false
+	}
+	return a, m.cronActionCurrent(a)
+}
+
+// routeCronArchiveKey opens the x confirmation for an eligible job or workflow.
+func (m Model) routeCronArchiveKey() (Model, tea.Cmd) {
+	if m.cron.action != nil || m.cron.data == nil {
+		return m, nil
+	}
+	a, ok := m.selectedCronArchive()
+	if !ok {
+		return m, nil
+	}
+	if next, cmd, blocked := m.blockMutation(false); blocked {
+		return next, cmd
+	}
+	m, _ = m.startCronAction(a)
+	m.cron.editSeq++
+	m.modal = modalCronAction
+	return m, nil
 }
 
 // selectedCronAction is the selected row's action of this kind, if eligible.
@@ -221,7 +318,11 @@ func (m Model) routeCronRuntimeKey(kind string) (Model, tea.Cmd) {
 // retrying a possibly delivered UID keeps it even after its row leaves the list.
 func (m Model) recheckCronAction(a cronPending) (Model, tea.Cmd, bool) {
 	if m.cron.action.invalidated {
-		next, cmd := m.dropCronAction().undoNotice("Job data changed; press p after refresh", toastError)
+		notice := "Job data changed; press p after refresh"
+		if a.archiving() {
+			notice = "Definition changed; press x after refresh"
+		}
+		next, cmd := m.dropCronAction().undoNotice(notice, toastError)
 		return next, cmd, false
 	}
 	if a.requestUID == "" && !m.cronActionCurrent(a) {
@@ -296,6 +397,10 @@ func (m Model) sendCronAction(a cronPending) tea.Cmd {
 		// Bubble Tea supplies no context; bound the independent command lifetime.
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
+		if a.archiving() {
+			err := api.ArchiveCronDefinition(ctx, pid, CronArchiveChange{UID: a.target, ExpectedEventUID: a.expected, Actor: a.actor, Workflow: a.workflow, Restore: a.kind == cronRestore})
+			return cronActionMsg{action: a, err: err, done: true}
+		}
 		if !a.request() {
 			_, err := api.CronJobEnabled(ctx, pid, a.target, a.expected, a.actor, a.kind == cronResume, a.discard)
 			return cronActionMsg{action: a, err: err, done: true}
@@ -346,7 +451,12 @@ func (m Model) cronActionDone(a cronPending, err error, sent bool) (Model, tea.C
 	m.cache.markStale()
 	if err != nil {
 		failure := "Could not change the job: "
+		noun := map[bool]string{false: "job", true: "workflow"}[a.workflow]
 		switch {
+		case a.archiving() && unknown:
+			failure = "The " + noun + " may have changed. Refresh and check it before retrying: "
+		case a.archiving():
+			failure = "Could not " + a.kind + " the " + noun + ": "
 		case a.request():
 			failure = "Could not submit request: "
 		case unknown:
@@ -354,7 +464,7 @@ func (m Model) cronActionDone(a cronPending, err error, sent bool) (Model, tea.C
 		}
 		return m.undoNotice(failure+err.Error(), toastError)
 	}
-	verb := map[string]string{cronPause: "Paused ", cronResume: "Resumed ", db.CronRequestKindRun: "Requested run for ", db.CronRequestKindCancel: "Requested cancellation for "}[a.kind]
+	verb := map[string]string{cronPause: "Paused ", cronResume: "Resumed ", cronArchive: "Archived ", cronRestore: "Restored ", db.CronRequestKindRun: "Requested run for ", db.CronRequestKindCancel: "Requested cancellation for "}[a.kind]
 	return m.undoNotice(verb+a.name, toastSuccess)
 }
 
@@ -372,6 +482,12 @@ func renderCronActionModal(a *cronPending) string {
 		} else if a.err != nil {
 			lines = append(lines, "", "Response unavailable. Retry with the same request ID:", a.requestUID, truncate(sanitizeForLine(a.err.Error()), 48))
 		}
+	case a.archiving():
+		explanation := "It leaves the lists until you press a to show archived ones."
+		if a.kind == cronRestore {
+			explanation = "It becomes active again."
+		}
+		lines = []string{a.dialogVerb() + " " + truncate(sanitizeForLine(a.name), 36) + "?", "", explanation}
 	default:
 		issues := "issues"
 		if a.count == 1 {
@@ -441,6 +557,8 @@ func compactCronAction(a *cronPending, width, rows int) string {
 		lines = []string{"Request cancellation for " + name + "?"}
 	case a.request():
 		lines = []string{"Request run for " + name + "?"}
+	case a.archiving():
+		lines = []string{a.dialogVerb() + " " + name + "?"}
 	default:
 		lines = []string{"Resume " + name + "?", fmt.Sprintf("%d missed recurring runs", a.count)}
 		if a.allowDiscard {

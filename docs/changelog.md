@@ -9,6 +9,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Archive and restore cron jobs and workflows in `kata tui`: press `x` on the
+  Jobs or Workflows tab to archive the selected definition, or restore it when
+  it is archived, and `a` to show archived definitions. Both use the revision
+  you selected, so a concurrent change is refused and nothing changes. See the
+  [`kata tui` keys](reference/cli.md#daemon-and-diagnostics).
 - Follow exact-recipient attention requests with `kata inbox --watch` (polling every 5s by default, configurable down to 1s with `--interval`). Watch emits the initial backlog and changed requests as NDJSON with `--json` (including stable `issue_uid` and `project_uid`), coalesces unchanged requests and repeated warnings, surfaces oversized rows with `oversized: true` / `oversized=true`, and requires daemon API 0.43.0 or newer. See [watch an exact inbox](reference/cli.md#watch-an-exact-inbox).
 - Flag stale running cron runs with advisory `staleness` on list and show reads
   in the CLI, HTTP API, MCP, and TUI (daemon API 0.95.0). See

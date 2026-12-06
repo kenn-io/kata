@@ -410,6 +410,8 @@ func (m Model) activeModalHelpRows() [][]helplayout.HelpItem {
 	switch a := m.cron.action; {
 	case a.request():
 		return [][]helplayout.HelpItem{{{Key: "y", Description: "send/retry"}, {Key: "n/esc", Description: "dismiss"}}}
+	case a.archiving():
+		return [][]helplayout.HelpItem{{{Key: "y", Description: a.dialogVerbLower()}, {Key: "n/esc", Description: "cancel"}}}
 	case a.allowDiscard:
 		return [][]helplayout.HelpItem{{{Key: "y", Description: "resume"}, {Key: "d", Description: "discard missed"}, {Key: "n/esc", Description: "cancel"}}}
 	}

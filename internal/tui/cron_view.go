@@ -77,6 +77,7 @@ type cronState struct {
 	conn, scope          uint64
 	form                 *cronForm
 	editSeq              uint64
+	showArchived         bool
 }
 
 // Synchronize after every update and retain visible records during refresh.
@@ -97,7 +98,7 @@ func (m Model) cronSync() (Model, tea.Cmd) {
 	return m, m.fetchCron()
 }
 func (m Model) fetchCron() tea.Cmd {
-	reader, id := m.api, m.scope.projectID
+	reader, id, archived := m.api, m.scope.projectID, m.cron.showArchived
 	// Capture the cached parent maps here: the command runs on another
 	// goroutine, and Update may replace m.cron.data meanwhile.
 	var progress map[string]cron.RecurringProgress
@@ -113,9 +114,13 @@ func (m Model) fetchCron() tea.Cmd {
 		if slices.Contains(data.project.controls, "run_request") || slices.Contains(data.project.controls, "cancel_request") {
 			data.requests, data.requestsErr = cronRead(reader.ListCronRequests, id)
 		}
-		jobs, err := cronRead(reader.ListCronJobs, id)
+		jobs, err := cronRead(func(ctx context.Context, id int64) (CronJobsRead, error) {
+			return reader.ListCronJobs(ctx, id, archived)
+		}, id)
 		data.jobs, data.passovers, data.jobsErr = jobs.Jobs, jobs.Passovers, err
-		data.workflows, data.workflowsErr = cronRead(reader.ListCronWorkflows, id)
+		data.workflows, data.workflowsErr = cronRead(func(ctx context.Context, id int64) ([]generated.CronWorkflow, error) {
+			return reader.ListCronWorkflows(ctx, id, archived)
+		}, id)
 		list, err := cronRead(reader.ListCronRuns, id)
 		data.runs, data.skippedLeftOut, data.runsErr = list.runs, list.filtered, err
 		switch {
@@ -153,7 +158,7 @@ func cronReadParents(reader cronAPI, id int64, jobs []generated.CronJob) (map[st
 	open := map[string]bool{}
 	seen := map[string]bool{}
 	for _, j := range jobs {
-		if !j.Definition.Enabled {
+		if !j.Definition.Enabled || j.DeletedAt != nil {
 			continue
 		}
 		parent := cronNativeParent(j)
@@ -310,6 +315,13 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		return m.routeCronRuntimeKey(db.CronRequestKindCancel)
 	case key == "p":
 		return m.routeCronEnabledKey()
+	case key == "x":
+		return m.routeCronArchiveKey()
+	case key == "a" && len(m.cron.stack) == 0 && (m.cron.tab == cronJobs || m.cron.tab == cronWorkflows):
+		// The next sync reloads both lists with or without archived definitions.
+		m.cron.showArchived = !m.cron.showArchived
+		m.cron.events++
+		_, _, lines = cronScreen(m)
 	case key == "n", key == "e":
 		next, cmd, handled := m.routeCronJobKey(key, lines, *cursor)
 		if handled {
@@ -371,7 +383,7 @@ func cronDefinitionName(p cronData, uid string, workflow bool) string {
 func (p cronData) workflowJobs(uid string) []generated.CronJob {
 	var jobs []generated.CronJob
 	for _, j := range p.jobs {
-		if deref(j.Definition.Action.WorkflowUID) == uid {
+		if j.DeletedAt == nil && deref(j.Definition.Action.WorkflowUID) == uid {
 			jobs = append(jobs, j)
 		}
 	}
@@ -379,6 +391,9 @@ func (p cronData) workflowJobs(uid string) []generated.CronJob {
 }
 
 func cronJobState(j generated.CronJob) string {
+	if j.DeletedAt != nil {
+		return "archived"
+	}
 	if j.Definition.Enabled {
 		return "enabled"
 	}

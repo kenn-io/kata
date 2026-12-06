@@ -25,6 +25,9 @@ func (a cronPending) invalidatedBy(msg eventReceivedMsg) bool {
 	if a.request() {
 		return false
 	}
+	if a.archiving() {
+		return a.definitionChangedBy(msg)
+	}
 	var diff struct {
 		Diff map[string]jsontext.Value `json:"diff"`
 	}
@@ -68,6 +71,21 @@ func (a cronPending) invalidatedBy(msg eventReceivedMsg) bool {
 	switch msg.eventType {
 	case "issue.created", "issue.snapshot", "issue.restated", "issue.closed", "issue.reopened", "issue.soft_deleted", "issue.restored", "issue.moved":
 		return true
+	}
+	return false
+}
+
+// definitionChangedBy reports whether an archive or restore depends on what
+// msg changed: its own definition, or the project it belongs to.
+func (a cronPending) definitionChangedBy(msg eventReceivedMsg) bool {
+	switch {
+	case msg.eventType == "sync.reset_required", msg.eventType == "project.merged", msg.eventType == "project.removed", msg.eventType == "project.restored":
+		return true
+	case strings.HasPrefix(msg.eventType, "cron.job."), strings.HasPrefix(msg.eventType, "cron.workflow."):
+		var definition struct {
+			UID string `json:"uid"`
+		}
+		return json.Unmarshal(msg.cronPayload, &definition) != nil || definition.UID == "" || definition.UID == a.target
 	}
 	return false
 }

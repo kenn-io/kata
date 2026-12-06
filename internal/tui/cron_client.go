@@ -20,11 +20,12 @@ import (
 )
 
 type cronAPI interface {
-	ListCronJobs(context.Context, int64) (CronJobsRead, error)
+	ListCronJobs(ctx context.Context, projectID int64, includeDeleted bool) (CronJobsRead, error)
 	ShowCronJob(ctx context.Context, projectID int64, uid string) (CronJobRead, error)
 	PutCronJob(ctx context.Context, projectID int64, uid string, write kataapi.PutCronJobBody) error
 	CronJobEnabled(ctx context.Context, projectID int64, uid, expected, actor string, enabled, discard bool) (db.CronJob, error)
-	ListCronWorkflows(context.Context, int64) ([]generated.CronWorkflow, error)
+	ListCronWorkflows(ctx context.Context, projectID int64, includeDeleted bool) ([]generated.CronWorkflow, error)
+	ArchiveCronDefinition(ctx context.Context, projectID int64, change CronArchiveChange) error
 	ShowCronWorkflow(ctx context.Context, projectID int64, uid string) (db.CronWorkflow, error)
 	PutCronWorkflow(ctx context.Context, projectID int64, uid string, write kataapi.PutCronWorkflowBody) error
 	ListCronRuns(context.Context, int64) (CronRunPage, error)
@@ -41,15 +42,25 @@ type CronJobsRead struct {
 	Passovers map[string]*db.CronPassoverState `json:"passovers"`
 }
 
+// cronListQuery asks for archived definitions only when they are wanted, so
+// the default request is the one the daemon has always answered.
+func cronListQuery(includeDeleted bool) *bool {
+	if !includeDeleted {
+		return nil
+	}
+	return &includeDeleted
+}
+
 // ListCronJobs reads the selected project's current job definitions and the
-// missed-run cutoffs that apply to them.
-func (c *Client) ListCronJobs(ctx context.Context, projectID int64) (CronJobsRead, error) {
+// missed-run cutoffs that apply to them, archived ones too when asked.
+func (c *Client) ListCronJobs(ctx context.Context, projectID int64, includeDeleted bool) (CronJobsRead, error) {
 	client, err := c.generatedClient()
 	if err != nil {
 		return CronJobsRead{}, err
 	}
 	wire, callErr := client.ListCronJobsWithResponse(ctx, &generated.ListCronJobsRequestOptions{
 		PathParams: &generated.ListCronJobsPath{ProjectID: projectID},
+		Query:      &generated.ListCronJobsQuery{IncludeDeleted: cronListQuery(includeDeleted)},
 	})
 	if wire == nil {
 		return CronJobsRead{}, callErr
@@ -61,14 +72,16 @@ func (c *Client) ListCronJobs(ctx context.Context, projectID int64) (CronJobsRea
 	return out, nil
 }
 
-// ListCronWorkflows reads the selected project's current workflow definitions.
-func (c *Client) ListCronWorkflows(ctx context.Context, projectID int64) ([]generated.CronWorkflow, error) {
+// ListCronWorkflows reads the selected project's current workflow definitions,
+// archived ones too when asked.
+func (c *Client) ListCronWorkflows(ctx context.Context, projectID int64, includeDeleted bool) ([]generated.CronWorkflow, error) {
 	client, err := c.generatedClient()
 	if err != nil {
 		return nil, err
 	}
 	wire, callErr := client.ListCronWorkflowsWithResponse(ctx, &generated.ListCronWorkflowsRequestOptions{
 		PathParams: &generated.ListCronWorkflowsPath{ProjectID: projectID},
+		Query:      &generated.ListCronWorkflowsQuery{IncludeDeleted: cronListQuery(includeDeleted)},
 	})
 	if wire == nil {
 		return nil, callErr
@@ -287,6 +300,54 @@ func (c *Client) CronJobEnabled(ctx context.Context, projectID int64, uid, expec
 	}
 	read, err := decodeCronJobRecord(body)
 	return read.Job, err
+}
+
+// CronArchiveChange archives or restores one job or workflow under the
+// definition revision the user selected, as `kata cron job delete|restore
+// --expected-event-uid` does.
+type CronArchiveChange struct {
+	UID, ExpectedEventUID, Actor string
+	Workflow, Restore            bool
+}
+
+// ArchiveCronDefinition archives or restores a job or workflow. A definition
+// that changed since the expected revision is refused with the daemon's
+// conflict and nothing changes.
+func (c *Client) ArchiveCronDefinition(ctx context.Context, projectID int64, change CronArchiveChange) error {
+	client, err := generated.NewDefaultClient(c.base, runtime.WithHTTPClient(tuiRequestDoer{client: c, timeout: cronEnabledTimeout}))
+	if err != nil {
+		return err
+	}
+	body := generated.CronDefinitionActionBody{Actor: &change.Actor, ExpectedEventUID: change.ExpectedEventUID}
+	var resp *http.Response
+	var raw []byte
+	switch {
+	case !change.Workflow && !change.Restore:
+		wire, callErr := client.ArchiveCronJobWithResponse(ctx, &generated.ArchiveCronJobRequestOptions{PathParams: &generated.ArchiveCronJobPath{ProjectID: projectID, CronUID: change.UID}, Body: &body})
+		if wire == nil {
+			return callErr
+		}
+		resp, raw, err = wire.HTTPResponse, wire.Body, callErr
+	case !change.Workflow:
+		wire, callErr := client.RestoreCronJobWithResponse(ctx, &generated.RestoreCronJobRequestOptions{PathParams: &generated.RestoreCronJobPath{ProjectID: projectID, CronUID: change.UID}, Body: &body})
+		if wire == nil {
+			return callErr
+		}
+		resp, raw, err = wire.HTTPResponse, wire.Body, callErr
+	case !change.Restore:
+		wire, callErr := client.ArchiveCronWorkflowWithResponse(ctx, &generated.ArchiveCronWorkflowRequestOptions{PathParams: &generated.ArchiveCronWorkflowPath{ProjectID: projectID, CronUID: change.UID}, Body: &body})
+		if wire == nil {
+			return callErr
+		}
+		resp, raw, err = wire.HTTPResponse, wire.Body, callErr
+	default:
+		wire, callErr := client.RestoreCronWorkflowWithResponse(ctx, &generated.RestoreCronWorkflowRequestOptions{PathParams: &generated.RestoreCronWorkflowPath{ProjectID: projectID, CronUID: change.UID}, Body: &body})
+		if wire == nil {
+			return callErr
+		}
+		resp, raw, err = wire.HTTPResponse, wire.Body, callErr
+	}
+	return decodeGeneratedResponse(resp, raw, err, nil)
 }
 
 // cronProjectState is optional on older daemons. Keep it separate from the
