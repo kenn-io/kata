@@ -11,8 +11,8 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-// inPlaceUpgrades run additive statements, rebuild tables whose canonical DDL
-// changed, drop retired indexes, then add canonical tables and indexes. A table
+// inPlaceUpgrades run additive statements, drop retired indexes, rebuild tables
+// whose canonical DDL changed, then add canonical tables and indexes. A table
 // is added only when it starts empty. A rebuilt table keeps every row, its
 // AUTOINCREMENT high-water mark, and each of its indexes that is still
 // canonical. An index that a later step drops is no longer canonical, so an
@@ -112,17 +112,17 @@ func UpgradeInPlace(ctx context.Context, path string) error {
 					return fmt.Errorf("upgrade schema %d to %d: %w", step.From, step.To, err)
 				}
 			}
-			for _, name := range step.RebuildTables {
-				if err := rebuildTable(ctx, tx, name, tables, indexes); err != nil {
-					return err
-				}
-			}
 			for _, name := range step.DropIndexes {
 				if skipped[name] {
 					continue
 				}
 				if _, err := tx.ExecContext(ctx, `DROP INDEX `+name); err != nil {
 					return fmt.Errorf("drop index %s: %w", name, err)
+				}
+			}
+			for _, name := range step.RebuildTables {
+				if err := rebuildTable(ctx, tx, name, tables, indexes); err != nil {
+					return err
 				}
 			}
 			for _, name := range step.Tables {

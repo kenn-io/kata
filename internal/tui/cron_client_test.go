@@ -169,10 +169,16 @@ func TestCronClientProbesHealthOncePerConnection(t *testing.T) {
 	require.Equal(t, 3, runs)
 
 	version = "0.81.0"
-	list, err := NewClient(server.URL, server.Client()).ListCronRuns(t.Context(), 1)
+	c.setHTTPClient(server.Client())
+	list, err := c.ListCronRuns(t.Context(), 1)
 	require.NoError(t, err)
 	require.False(t, list.filtered)
 	require.Equal(t, 2, health)
+
+	list, err = NewClient(server.URL, server.Client()).ListCronRuns(t.Context(), 1)
+	require.NoError(t, err)
+	require.False(t, list.filtered)
+	require.Equal(t, 3, health)
 }
 
 func TestCronClientFailedProbeDoesNotFlipFiltering(t *testing.T) {

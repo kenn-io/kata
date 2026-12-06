@@ -887,6 +887,7 @@ func TestCronCLIRunListStatus(t *testing.T) {
 	require.Equal(t, newestFirst, list("--status", "skipped", "--status", "running"))
 	require.Equal(t, newestFirst, list("--status", "skipped,running", "--job-uid", job.UID))
 	require.Equal(t, []string{skipped}, list("--status", "skipped,running", "--job-uid", job.UID, "--before-uid", other))
+	require.Equal(t, []string{skipped}, list("--status", "skipped,skipped,skipped,skipped,skipped,skipped,skipped"))
 	require.Empty(t, list("--status", "failed,cancelled", "--job-uid", job.UID))
 
 	_, _, err = executeCronCLI(t, env.URL, nil, "run", "list", "--status", "skipped,bogus")

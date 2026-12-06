@@ -1294,6 +1294,7 @@ func (c *Client) setHTTPClient(hc *http.Client) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.hc = hc
+	c.apiVersion = ""
 }
 
 func (c *Client) setLocalHTTPClientRefresh(fn func(context.Context) (*http.Client, error)) {

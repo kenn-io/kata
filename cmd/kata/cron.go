@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -934,7 +935,9 @@ func cronRunStatuses(raw []string) ([]generated.ListCronRunsQueryStatus, error) 
 		if err := value.Validate(); err != nil || value == "" {
 			return nil, fmt.Errorf("--status %q must be one of running, succeeded, failed, cancelled, unknown, skipped", status)
 		}
-		out = append(out, value)
+		if !slices.Contains(out, value) {
+			out = append(out, value)
+		}
 	}
 	return out, nil
 }

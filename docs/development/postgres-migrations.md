@@ -78,8 +78,9 @@ project holds a skipped run without scanning that project's runs.
 
 Stop serving daemons and imports, back up the database, and run
 `kata storage postgres migrate` with schema-owner credentials. Dropping the
-constraint takes a brief exclusive lock on `cron_runs` and does not rescan its
-rows. Existing table grants remain sufficient, and runtime credentials cannot
+constraint takes a brief exclusive lock on `cron_runs`, and creating the
+partial index reads `cron_runs` and blocks writes while it runs. Existing table
+grants remain sufficient, and runtime credentials cannot
 migrate. SQLite upgrades in place: it rebuilds `cron_runs` without the
 constraint, keeping every row, the id sequence and both indexes, in the
 transaction that stamps the version, then adds the skipped-run index. The

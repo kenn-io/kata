@@ -39,7 +39,6 @@ func TestCronRunStatusMigrationUpgradesVersion58(t *testing.T) {
 	require.NoError(t, err)
 	_, err = admin.ExecContext(ctx, insert, "01ARZ3NDEKTSV4RRFFQ69G5FAY", project.ID, "skipped")
 	require.Error(t, err, "schema 58 rejects skipped")
-	stampSchemaVersion(ctx, t, admin, "cron_run_status_upgrade", "58")
 
 	upgraded, err := pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{Schema: schema, SchemaMode: pgstore.SchemaModeBootstrap})
 	require.NoError(t, err)
