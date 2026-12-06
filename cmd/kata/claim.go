@@ -22,7 +22,7 @@ func newClaimCmd() *cobra.Command {
 		Short: "take ownership of an issue (refuses if someone else owns it)",
 		Long: `Claim an issue. The daemon's authenticated actor takes precedence over
 the client-selected actor when present. Use kata status <ref> to check the
-effective actor and current owner; kata whoami shows only the client-selected actor.
+effective actor and current owner; kata whoami reports the same daemon actor.
 Refuses when another actor owns it unless --force.
 --ttl releases the claim after 1m-24h. Renew it before it expires by claiming
 again with --ttl, without --if-unowned.
