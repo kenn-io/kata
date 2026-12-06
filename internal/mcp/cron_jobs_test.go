@@ -74,6 +74,8 @@ func TestCronProgressiveDiscovery(t *testing.T) {
 	s := connectRawTestServerWithOptions(t, Options{Client: inertTestClient(t), ProjectID: 42, ProjectName: "spoke-project", Actor: "example-agent", Version: "test"})
 	loaded := cronOK(t, s, "load_cron", map[string]any{})
 	require.Equal(t, true, loaded["loaded"])
+	require.Contains(t, loaded["tools"], "kata_cron_job_pause")
+	require.Contains(t, loaded["tools"], "kata_cron_job_resume")
 	after, err := s.ListTools(t.Context(), nil)
 	require.NoError(t, err)
 	require.Contains(t, toolNames(after.Tools), "kata_cron_job_create")
@@ -424,4 +426,36 @@ func TestCronFederatedAuthors(t *testing.T) {
 			require.Equal(t, actor, stored.Workflow.Author)
 		}
 	}
+}
+
+func TestCronJobEnabledTools(t *testing.T) {
+	f := newCronFixture(t)
+	id := cronNewUID(t, f.session)
+	job := cronRecord(t, f.session, "cron_job_create", map[string]any{"uid": id, "name": "Inspect", "definition": cronDefinition()}, "job")
+	// A malformed supplied revision must never become an unconditional action.
+	rejected := cronCall(t, f.session, "cron_job_resume", map[string]any{"uid": id, "expected_event_uid": " \t"})
+	require.True(t, rejected.IsError)
+	require.Contains(t, string(mustJSON(t, rejected)), "expected_event_uid")
+	current, err := f.store.CronJob(t.Context(), f.project.ID, id)
+	require.NoError(t, err)
+	require.Equal(t, job["definition_event_uid"], current.DefinitionEventUID)
+	// These booleans prove each tool chooses its matching generated operation.
+	resumed := cronRecord(t, f.session, "cron_job_resume", map[string]any{"uid": id}, "job")
+	require.Equal(t, true, resumed["definition"].(map[string]any)["enabled"])
+	require.True(t, cronCall(t, f.session, "cron_job_pause", map[string]any{"uid": id, "expected_event_uid": job["definition_event_uid"]}).IsError)
+	paused := cronRecord(t, f.session, "cron_job_pause", map[string]any{"uid": id, "expected_event_uid": resumed["definition_event_uid"]}, "job")
+	require.Equal(t, false, paused["definition"].(map[string]any)["enabled"])
+	cronOK(t, f.session, "cron_job_pause", map[string]any{"uid": id, "expected_event_uid": ""})
+}
+
+func TestCronProjectPauseTools(t *testing.T) {
+	f := newCronFixture(t)
+	paused := cronOK(t, f.session, "cron_project_pause", map[string]any{"reason": "Maintenance"})
+	require.Equal(t, true, paused["changed"])
+	state := paused["project_pause"].(map[string]any)
+	require.Equal(t, "example-agent", state["paused_by"])
+	require.Equal(t, "Maintenance", state["reason"])
+	resumed := cronOK(t, f.session, "cron_project_resume", map[string]any{})
+	require.Equal(t, true, resumed["changed"])
+	require.Nil(t, resumed["project_pause"])
 }

@@ -59,3 +59,41 @@ func PreviewJob(def JobDefinition, parent *PreviewParent, after time.Time, count
 	}
 	return JobPreview{Status: status, Times: occurrences}, nil
 }
+
+// PreviewControls carries root policy outside a job definition that changes
+// when the job delivers: a project pause and the job's effective discard
+// cutoff.
+type PreviewControls struct {
+	ProjectPaused   bool
+	Passover        *time.Time
+	PassoverInvalid bool
+}
+
+// PreviewControlledJob previews a saved job the way dispatch and admission see
+// it. A paused project delivers nothing, an unreadable cutoff blocks the job,
+// and a cutoff skips every instant at or before it.
+func PreviewControlledJob(def JobDefinition, parent *PreviewParent, controls PreviewControls, after time.Time, count int) (JobPreview, error) {
+	if def.Enabled && (controls.ProjectPaused || controls.PassoverInvalid) {
+		if err := def.ValidateVersion(); err != nil {
+			return JobPreview{}, err
+		}
+		if controls.ProjectPaused {
+			return JobPreview{Status: "project_paused"}, nil
+		}
+		return JobPreview{Status: "unavailable"}, nil
+	}
+	if def.Enabled && controls.Passover != nil {
+		if IsRecurringIssueJob(def) {
+			if parent != nil && parent.Progress != nil {
+				applied, err := ApplyPassover(*parent.Progress, controls.Passover.UTC())
+				if err != nil {
+					return JobPreview{}, err
+				}
+				parent = &PreviewParent{Open: parent.Open, Progress: &applied}
+			}
+		} else if controls.Passover.After(after) {
+			after = *controls.Passover
+		}
+	}
+	return PreviewJob(def, parent, after, count)
+}

@@ -415,7 +415,8 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
-| `0.91.0` | Cron run lists accept a repeatable `status` filter, and cron runs can have the `skipped` status. |
+| `0.92.0` | Cron run lists accept a repeatable `status` filter, and cron runs can have the `skipped` status. |
+| `0.91.0` | Pause and resume cron jobs and projects, discard missed runs on resume, and submit runtime run and cancel requests. Cron capabilities and job lists include `controls` and `project_pause`; job reads include `passover`. |
 | `0.90.0` | Adds `GET /api/v1/projects/{project_id}/notifications/actor` so project readers can resolve the effective notification actor for a project. |
 | `0.89.0` | Adds `GET /projects/{project_id}/cron/runs/stats` for bounded retained-run statistics. |
 | `0.88.0` | Import GitHub issues from the browser. |

@@ -3612,6 +3612,9 @@ func (d *Store) adoptProjectIntoFederation(
 	if err := rejectExternalRootFederationProject(ctx, tx, p.ProjectID); err != nil {
 		return db.AdoptProjectIntoFederationResult{}, err
 	}
+	if project, err = db.PrepareCronControlAdoption(ctx, tx, project); err != nil {
+		return db.AdoptProjectIntoFederationResult{}, err
+	}
 	if p.EmptyOnly {
 		var metadata map[string]jsontext.Value
 		if len(project.Metadata) > 0 {

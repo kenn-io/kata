@@ -56,6 +56,20 @@
   max-width: 1320px;
 }
 
+/* Material hides the header logo below 76.25em; keep the kata mark beside
+   the drawer button on narrow screens. */
+@media screen and (max-width: 76.234375em) {
+  .md-header__button.md-logo {
+    display: inline-block;
+    margin-left: 0;
+    padding-left: 0;
+  }
+
+  .md-header__button[for="__drawer"] {
+    order: -1;
+  }
+}
+
 .md-typeset .kata-hero {
   text-align: center;
 }
@@ -212,5 +226,28 @@
   .md-typeset .kata-hero-actions {
     flex-wrap: wrap;
     gap: 0.45rem 1rem;
+  }
+}
+
+/* The site name is "kata"; カタ is drawn from outlines after it so the
+   header and drawer show it without a Japanese font installed. */
+.md-header__topic:first-child .md-ellipsis::after,
+.md-nav--primary > .md-nav__title::after {
+  content: "";
+  display: inline-block;
+  width: 2em;
+  height: 1.448em;
+  margin-left: 0.3em;
+  vertical-align: -0.288em;
+  background-color: currentColor;
+  -webkit-mask: url("../assets/images/kana-bold.svg") center / contain no-repeat;
+  mask: url("../assets/images/kana-bold.svg") center / contain no-repeat;
+}
+
+@media (forced-colors: active) {
+  .md-header__topic:first-child .md-ellipsis::after,
+  .md-nav--primary > .md-nav__title::after {
+    forced-color-adjust: none;
+    background-color: CanvasText;
   }
 }

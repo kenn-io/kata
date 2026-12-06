@@ -140,6 +140,7 @@ func TestCronCLIRejectsInvalidInputBeforeNetwork(t *testing.T) {
 		want string
 	}{
 		{[]string{"job", "create", "--file", "-"}, `{"operator":true}`, "unknown"},
+		{[]string{"job", "resume", "01J00000000000000000000001", "--discard-missed", "--file", "-"}, `null`, "cron request must be a JSON object"},
 
 		{[]string{"job", "create", "--file", "-"}, `{"actor":"one","actor":"two"}`, "duplicate"},
 		{[]string{"job", "update", "01J00000000000000000000001", "--file", "-"}, `{"name":"Inspection"}`, "expected_event_uid"},
@@ -894,18 +895,18 @@ func TestCronCLIRunListStatus(t *testing.T) {
 	require.ErrorContains(t, err, `--status "bogus" must be one of`)
 }
 
-func TestCronCLIRunListStatusRequiresAPI091(t *testing.T) {
+func TestCronCLIRunListStatusRequiresAPI092(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/health" {
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.90.0"}`))
+			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.91.0"}`))
 			return
 		}
 		t.Errorf("unexpected request: %s", r.URL.Path)
 	}))
 	t.Cleanup(server.Close)
 	_, _, err := executeCronCLI(t, server.URL, nil, "run", "list", "--status", "skipped")
-	require.ErrorContains(t, err, "requires daemon API 0.91.0 or newer")
+	require.ErrorContains(t, err, "requires daemon API 0.92.0 or newer")
 }
 
 func TestCronRunStatsCLI(t *testing.T) {

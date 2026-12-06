@@ -147,7 +147,29 @@ var (
 	// ErrProjectMergeAccessPolicy is returned when a source project restricted
 	// to teams would merge into a target with a different access policy.
 	ErrProjectMergeAccessPolicy = errors.New("project merge access policy")
+
+	// ErrProjectMergeCronPassover is returned when a source job's discard
+	// cutoff is unreadable, so the merge could not carry it to the target.
+	ErrProjectMergeCronPassover = errors.New("project merge cron passover")
 )
+
+// CronPassoverMergeError names the unreadable source cutoff that refused a
+// merge: one job's cutoff, or the project-wide cutoff that applies to it.
+type CronPassoverMergeError struct {
+	SourceProject string
+	JobUID        string
+	ProjectWide   bool
+}
+
+func (e *CronPassoverMergeError) Error() string {
+	if e.ProjectWide {
+		return fmt.Sprintf("project %s has an invalid project-wide discard cutoff", e.SourceProject)
+	}
+	return fmt.Sprintf("job %s in project %s has an invalid discard cutoff", e.JobUID, e.SourceProject)
+}
+
+// Unwrap lets callers match ErrProjectMergeCronPassover.
+func (e *CronPassoverMergeError) Unwrap() error { return ErrProjectMergeCronPassover }
 
 // Issue sync sentinels.
 var (
