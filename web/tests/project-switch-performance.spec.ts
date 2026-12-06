@@ -130,7 +130,6 @@ async function seedProjects(
     )
     expect(created.ok()).toBe(true)
     const { project } = (await created.json()) as { project: { id: number } }
-    let parentUID: string | undefined
     const create = async (task: number): Promise<void> => {
       const response = await kata.request(
         page,
@@ -145,17 +144,12 @@ async function seedProjects(
           owner: ['user-a', 'user-b', 'user-c'][task % 3],
           priority: task % 4,
           labels: task % 5 === 0 ? ['planning'] : task % 7 === 0 ? ['delivery', 'review'] : [],
-          ...(parentUID && task % 8 === 0
-            ? { links: [{ type: 'parent', to_ref: parentUID }] }
-            : {}),
         },
         { ...headers, 'Idempotency-Key': randomUUID() },
       )
       if (!response.ok()) throw new Error(`issue seed failed with status ${response.status()}`)
-      if (task === 0) parentUID = ((await response.json()) as { issue: { uid: string } }).issue.uid
     }
-    if (size > 0) await create(0)
-    for (let start = 1; start < size; start += 32) {
+    for (let start = 0; start < size; start += 32) {
       await Promise.all(
         Array.from({ length: Math.min(32, size - start) }, (_, offset) => create(start + offset)),
       )

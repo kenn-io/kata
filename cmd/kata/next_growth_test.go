@@ -31,7 +31,6 @@ FROM n`, size, projectID)
 					args = append(args, "--all")
 				}
 				b.ReportAllocs()
-				b.ResetTimer()
 				for b.Loop() {
 					var out string
 					if all {
