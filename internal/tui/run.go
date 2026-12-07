@@ -169,6 +169,9 @@ func runUntilQuit(ctx context.Context, p *tea.Program, streams *lifecycle.Worker
 		}
 	})
 	_, err := p.Run()
+	// The terminal is restored, so a stream that panics while Run joins the
+	// streams is logged where the user can see it.
+	streams.SetLogger(nil)
 	close(ended)
 	if failure := streams.Err(); failure != nil {
 		if panicked, ok := errors.AsType[*lifecycle.PanicError](failure); ok {

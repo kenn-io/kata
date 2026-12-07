@@ -744,3 +744,30 @@ func TestRunProgramQuitsAndReportsAStreamThatPanics(t *testing.T) {
 	assert.Contains(t, stderr.String(), "TestRunProgramQuitsAndReportsAStreamThatPanics",
 		"the stack of the stream that panicked must reach the user")
 }
+
+// Once the program has returned, the terminal is restored, so a stream that
+// panics while it is being joined must be logged where the user can see it.
+func TestRunProgramLogsAStreamThatPanicsAfterTheProgramEnds(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	streams := lifecycle.NewWorkers()
+	streams.Go("event stream", func() {
+		<-release
+		panic("boom")
+	})
+	program := tea.NewProgram(startedModel{started: started},
+		tea.WithInput(nil), tea.WithOutput(io.Discard), tea.WithoutRenderer(), tea.WithoutSignalHandler())
+	var logged bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	go func() {
+		<-started
+		program.Quit()
+	}()
+
+	require.NoError(t, runUntilQuit(t.Context(), program, streams, io.Discard))
+	close(release)
+	require.NoError(t, streams.Wait(t.Context()))
+
+	assert.Contains(t, logged.String(), "worker panicked")
+}

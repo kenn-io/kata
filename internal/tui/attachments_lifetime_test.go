@@ -66,14 +66,13 @@ func TestRunProgramExitRemovesStalledSaveTempFile(t *testing.T) {
 			m := attachmentModel(t, c, 2048, true, AuthInfo{})
 			dir := t.TempDir()
 
-			ctx := t.Context()
-			progCtx, cancel := context.WithCancel(ctx)
+			progCtx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			in, keys := io.Pipe()
 			defer func() { _ = keys.Close() }()
 			done := make(chan error, 1)
 			go func() {
-				done <- runProgram(ctx, m, lifecycle.NewWorkers(), io.Discard, tea.WithContext(progCtx), tea.WithInput(in), tea.WithOutput(io.Discard), tea.WithWindowSize(120, 40), tea.WithFilter(dropStartupFetches))
+				done <- runProgram(progCtx, m, lifecycle.NewWorkers(), io.Discard, tea.WithInput(in), tea.WithOutput(io.Discard), tea.WithWindowSize(120, 40), tea.WithFilter(dropStartupFetches))
 			}()
 			_, err := keys.Write([]byte("\tw" + filepath.Join(dir, "saved") + "\r"))
 			require.NoError(t, err)
