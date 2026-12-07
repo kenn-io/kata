@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -59,9 +60,22 @@ func TestVerificationWarningHintExecutesAfterClose(t *testing.T) {
 	require.True(t, found, stderr)
 	words, err := splitHelpWords(strings.Split(hint, "\n")[0])
 	require.NoError(t, err)
-	require.Equal(t, "show", words[1])
+	require.Equal(t, "show", hintSubcommand(t, words))
 	_, errorText, hintErr := runCLIWithErr(t, env, dir, words[1:]...)
 	require.NoError(t, hintErr, errorText)
+}
+
+// hintSubcommand returns the kata subcommand after any selector flags.
+func hintSubcommand(t *testing.T, words []string) string {
+	t.Helper()
+	require.Equal(t, "kata", words[0])
+	for i := 1; i < len(words); i += 2 {
+		if words[i] != "--daemon" && words[i] != "--workspace" {
+			return words[i]
+		}
+	}
+	t.Fatalf("hint has no subcommand: %q", words)
+	return ""
 }
 
 func TestVerificationHintKeepsExplicitDaemon(t *testing.T) {
@@ -80,7 +94,7 @@ func TestShowRequiredHintExecutes(t *testing.T) {
 	require.True(t, found, output)
 	words, err := splitHelpWords(strings.Split(hint, "\n")[0])
 	require.NoError(t, err)
-	require.Equal(t, "show", words[1])
+	require.Equal(t, "show", hintSubcommand(t, words))
 	_, stderr, err := runCLIWithErr(t, env, dir, words[1:]...)
 	require.NoError(t, err, stderr)
 }
@@ -102,10 +116,27 @@ func TestVerificationOverruleHintKeepsMessageAndEvidence(t *testing.T) {
 	retry := lines[len(lines)-1]
 	words, err := splitHelpWords(retry)
 	require.NoError(t, err)
-	require.Equal(t, "close", words[1])
+	require.Equal(t, "close", hintSubcommand(t, words))
 	require.Contains(t, words, message)
 	require.Contains(t, words, "test:"+evidence)
 	require.Contains(t, words, "--overrule")
 	_, stderr, err := runCLIWithErr(t, env, dir, words[1:]...)
 	require.NoError(t, err, stderr)
+}
+
+// A close that selected its workspace explicitly suggests commands that keep
+// that workspace, so copying one from another directory reaches its project.
+func TestVerificationHintKeepsExplicitWorkspace(t *testing.T) {
+	resetFlags(t)
+	workspace := filepath.Join(t.TempDir(), "example workspace")
+	flags.Workspace = workspace
+	hint := selectedVerificationHint("kata show 'example-project#abc4'\nResolve first.\nkata close 'example-project#abc4' --done")
+	lines := strings.Split(hint, "\n")
+	words, err := splitHelpWords(lines[0])
+	require.NoError(t, err)
+	require.Equal(t, []string{"kata", "--workspace", workspace, "show", "example-project#abc4"}, words)
+	require.Equal(t, "Resolve first.", lines[1])
+	words, err = splitHelpWords(lines[2])
+	require.NoError(t, err)
+	require.Equal(t, []string{"kata", "--workspace", workspace, "close", "example-project#abc4", "--done"}, words)
 }
