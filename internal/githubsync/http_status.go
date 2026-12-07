@@ -193,7 +193,10 @@ func (s *httpFetcherBindingSession) statusRequestURL(ctx context.Context, method
 	if err := attemptCtx.Err(); err != nil {
 		return err
 	}
-	if method == http.MethodPatch || method == http.MethodPost {
+	// GraphQL status reads travel as POST but never mutate the repository.
+	_, graphQLRead := body.(parentGraphQLRequest)
+	write := (method == http.MethodPatch || method == http.MethodPost) && !graphQLRead
+	if write {
 		if admission == nil {
 			return fmt.Errorf("GitHub status write requires delivery admission")
 		}
@@ -208,7 +211,7 @@ func (s *httpFetcherBindingSession) statusRequestURL(ctx context.Context, method
 	client.CheckRedirect = noFollowGitHubRedirects
 	resp, err := client.Do(req)
 	if err != nil {
-		return &issuesync.StatusError{Message: "GitHub status transport failed", Ambiguous: (method == http.MethodPatch || method == http.MethodPost) && sent()}
+		return &issuesync.StatusError{Message: "GitHub status transport failed", Ambiguous: write && sent()}
 	}
 	if headers != nil {
 		*headers = resp.Header.Clone()
@@ -217,7 +220,7 @@ func (s *httpFetcherBindingSession) statusRequestURL(ctx context.Context, method
 	_ = resp.Body.Close()
 	success := resp.StatusCode >= 200 && resp.StatusCode < 300
 	if readErr != nil || len(raw) > maxStatusResponseBytes || success && json.Unmarshal(raw, out) != nil {
-		return &issuesync.StatusError{Message: "invalid GitHub status response", HTTPStatus: resp.StatusCode, Ambiguous: (method == http.MethodPatch || method == http.MethodPost)}
+		return &issuesync.StatusError{Message: "invalid GitHub status response", HTTPStatus: resp.StatusCode, Ambiguous: write}
 	}
 	if success {
 		return nil
@@ -232,7 +235,7 @@ func (s *httpFetcherBindingSession) statusRequestURL(ctx context.Context, method
 	}
 	return &issuesync.StatusError{
 		Message: fmt.Sprintf("GitHub status HTTP %d", resp.StatusCode), HTTPStatus: resp.StatusCode,
-		Ambiguous:   (method == http.MethodPatch || method == http.MethodPost) && resp.StatusCode >= 500,
+		Ambiguous:   write && resp.StatusCode >= 500,
 		Blocked:     !retry && resp.StatusCode != 409,
 		RetryAfter:  wait,
 		RateLimited: resp.StatusCode == http.StatusForbidden && retry,
