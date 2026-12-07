@@ -19,6 +19,7 @@ func TestPostgresBootstrapDoesNotInstallAvailablePgvector(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
 	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
@@ -86,6 +87,7 @@ func TestPostgresBootstrapDoesNotRequirePgvector(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
 	dsn, cleanup := testenv.NewPlainPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
@@ -113,6 +115,7 @@ func TestPostgresBootstrapDoesNotRequireHalfvec(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires pgvector testcontainer")
 	}
+	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
 	dsn, cleanup := testenv.NewPostgresWithPgvectorContainer(t, ctx)
 	t.Cleanup(cleanup)

@@ -24,6 +24,7 @@ func TestFederationEnrollmentFenceDoesNotDeadlockAgainstBindingFirstWriter(t *te
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	pgstore.ParallelTestSlot(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
