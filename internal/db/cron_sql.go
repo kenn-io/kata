@@ -240,16 +240,26 @@ func (a CronSQL) WorkflowCatalog(ctx context.Context, in CronList) (CronWorkflow
 	return catalog, nil
 }
 
-// restoredWorkflowEventsSQL reads only cron workflow events; the leading
-// type LIKE 'cron.%' term matches the partial idx_events_project_cron index.
-const restoredWorkflowEventsSQL = `SELECT uid,type,origin_instance_uid,hlc_physical_ms,hlc_counter,payload FROM events WHERE project_id=$1 AND type LIKE 'cron.%' AND type LIKE 'cron.workflow.%'`
+// restoredWorkflowEventsSQL reads only cron workflow events at least as new
+// as their workflow's row, or of workflows without one, so superseded history
+// is never read; the leading type LIKE 'cron.%' term matches the partial
+// idx_events_project_cron index. A snapshot carries its definition clock in
+// its payload, so snapshots are always read; other events' definition clock
+// is their own.
+func restoredWorkflowEventsSQL(postgres bool) string {
+	uid, physical, counter := `json_extract(e.payload,'$.uid')`, `json_extract(w.definition_hlc_json,'$.physical_ms')`, `json_extract(w.definition_hlc_json,'$.counter')`
+	if postgres {
+		uid, physical, counter = `(e.payload::jsonb ->> 'uid')`, `(w.definition_hlc_json::jsonb ->> 'physical_ms')::bigint`, `(w.definition_hlc_json::jsonb ->> 'counter')::bigint`
+	}
+	return `SELECT e.uid,e.type,e.origin_instance_uid,e.hlc_physical_ms,e.hlc_counter,e.payload FROM events e LEFT JOIN cron_workflows w ON w.project_id=e.project_id AND w.uid=` + uid + ` WHERE e.project_id=$1 AND e.type LIKE 'cron.%' AND e.type LIKE 'cron.workflow.%' AND (w.uid IS NULL OR e.type='cron.workflow.snapshot' OR e.hlc_physical_ms>` + physical + ` OR (e.hlc_physical_ms=` + physical + ` AND e.hlc_counter>=` + counter + `))`
+}
 
 // restoredHeldWorkflows names workflows whose winning retained revision is
 // unsupported and that no row as new as that revision represents. Winners
 // follow ReconcileOwnerCronWorkflowReplay, so superseded unsupported history
 // holds nothing, and tombstoned winners follow the list's tombstone policy.
 func (a CronSQL) restoredHeldWorkflows(ctx context.Context, in CronList) ([]string, error) {
-	rows, err := a.Query.QueryContext(ctx, restoredWorkflowEventsSQL, in.ProjectID)
+	rows, err := a.Query.QueryContext(ctx, restoredWorkflowEventsSQL(a.Postgres), in.ProjectID)
 	if err != nil {
 		return nil, err
 	}
