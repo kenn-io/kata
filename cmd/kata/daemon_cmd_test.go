@@ -41,7 +41,6 @@ import (
 	"go.kenn.io/kata/internal/githubsync"
 	"go.kenn.io/kata/internal/hooks"
 	"go.kenn.io/kata/internal/issuesync"
-	"go.kenn.io/kata/internal/lifecycle"
 	"go.kenn.io/kata/internal/notionsync"
 	"go.kenn.io/kata/internal/rootbridge"
 	"go.kenn.io/kata/internal/telemetry"
@@ -49,6 +48,7 @@ import (
 	"go.kenn.io/kata/internal/vector"
 	"go.kenn.io/kata/internal/version"
 	kitdaemon "go.kenn.io/kit/daemon"
+	"go.kenn.io/kit/lifecycle"
 	"go.kenn.io/kit/safefileio"
 	"go.kenn.io/kit/telemetry/posthog"
 )

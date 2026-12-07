@@ -14,8 +14,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/lifecycle"
 	"go.kenn.io/kata/internal/shortid"
+	"go.kenn.io/kit/lifecycle"
 	"golang.org/x/term"
 )
 

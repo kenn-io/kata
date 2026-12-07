@@ -18,8 +18,8 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/hooks"
 	"go.kenn.io/kata/internal/issuesync"
-	"go.kenn.io/kata/internal/lifecycle"
 	"go.kenn.io/kata/internal/todoistsync"
+	"go.kenn.io/kit/lifecycle"
 )
 
 const runtimeTodoistProjectID = "project123"

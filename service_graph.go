@@ -21,7 +21,6 @@ import (
 	"go.kenn.io/kata/internal/githubsync"
 	"go.kenn.io/kata/internal/hooks"
 	"go.kenn.io/kata/internal/issuesync"
-	"go.kenn.io/kata/internal/lifecycle"
 	"go.kenn.io/kata/internal/linearsync"
 	"go.kenn.io/kata/internal/mcpevents"
 	"go.kenn.io/kata/internal/notionsync"
@@ -31,6 +30,7 @@ import (
 	"go.kenn.io/kata/internal/twentysync"
 	"go.kenn.io/kata/internal/vector"
 	"go.kenn.io/kit/embedlocal"
+	"go.kenn.io/kit/lifecycle"
 	"go.uber.org/fx"
 )
 

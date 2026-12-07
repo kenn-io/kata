@@ -25,7 +25,6 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/githubsync"
-	"go.kenn.io/kata/internal/lifecycle"
 	"go.kenn.io/kata/internal/linearsync"
 	"go.kenn.io/kata/internal/mcpevents"
 	"go.kenn.io/kata/internal/notionsync"
@@ -33,6 +32,7 @@ import (
 	"go.kenn.io/kata/internal/tickticksync"
 	"go.kenn.io/kata/internal/todoistsync"
 	"go.kenn.io/kata/internal/twentysync"
+	"go.kenn.io/kit/lifecycle"
 	"go.uber.org/fx"
 )
 

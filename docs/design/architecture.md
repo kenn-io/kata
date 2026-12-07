@@ -128,7 +128,7 @@ auto-start a daemon, so a check that must fail first belongs in the command's
   final frame and joins its input reader before it restores the terminal, and
   `Run` joins the event streams before it returns.
 
-fx builds the graph. `internal/lifecycle` runs the start and stop hooks the
+fx builds the graph. kit's `lifecycle` package runs the start and stop hooks the
 components register, because a process holding a database, a file lock, and
 listeners needs guarantees fx's own hook runner does not give:
 

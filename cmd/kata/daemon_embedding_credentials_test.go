@@ -18,8 +18,8 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/lifecycle"
 	"go.kenn.io/kit/embedlocal"
+	"go.kenn.io/kit/lifecycle"
 )
 
 func TestEmbeddingCredentialStartupAndReload(t *testing.T) {

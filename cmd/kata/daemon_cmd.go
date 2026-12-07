@@ -31,7 +31,6 @@ import (
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/githubsync"
 	"go.kenn.io/kata/internal/hooks"
-	"go.kenn.io/kata/internal/lifecycle"
 	"go.kenn.io/kata/internal/linearsync"
 	"go.kenn.io/kata/internal/notionsync"
 	"go.kenn.io/kata/internal/planesync"
@@ -44,6 +43,7 @@ import (
 	kataclient "go.kenn.io/kata/pkg/client"
 	kitdaemon "go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/embedlocal"
+	"go.kenn.io/kit/lifecycle"
 	"go.kenn.io/kit/safefileio"
 )
 

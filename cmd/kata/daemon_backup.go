@@ -13,7 +13,7 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/jsonl"
-	"go.kenn.io/kata/internal/lifecycle"
+	"go.kenn.io/kit/lifecycle"
 )
 
 // daemonBackupInitialDelay staggers the first full-DB JSONL export briefly

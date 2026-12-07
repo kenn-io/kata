@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 
-	"go.kenn.io/kata/internal/lifecycle"
+	"go.kenn.io/kit/lifecycle"
 )
 
 // daemonRunFixture runs daemonRun's order against stand-ins for the steps.

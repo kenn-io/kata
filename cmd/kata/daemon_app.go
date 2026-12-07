@@ -27,12 +27,12 @@ import (
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/hooks"
-	"go.kenn.io/kata/internal/lifecycle"
 	"go.kenn.io/kata/internal/telemetry"
 	"go.kenn.io/kata/internal/vector"
 	"go.kenn.io/kata/internal/version"
 	kataweb "go.kenn.io/kata/internal/web"
 	kitdaemon "go.kenn.io/kit/daemon"
+	"go.kenn.io/kit/lifecycle"
 	"go.uber.org/fx"
 )
 

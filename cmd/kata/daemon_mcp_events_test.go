@@ -20,8 +20,8 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
-	"go.kenn.io/kata/internal/lifecycle"
 	"go.kenn.io/kata/internal/mcpevents"
+	"go.kenn.io/kit/lifecycle"
 )
 
 type failingKeyCheckStore struct{ db.Storage }

@@ -15,7 +15,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/lifecycle"
+	"go.kenn.io/kit/lifecycle"
 )
 
 // R7/runtime: daemon startup publishes its root producer assignment through the

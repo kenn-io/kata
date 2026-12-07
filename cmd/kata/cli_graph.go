@@ -4,8 +4,8 @@ import (
 	"context"
 
 	"github.com/spf13/cobra"
-	"go.kenn.io/kata/internal/lifecycle"
 	kataclient "go.kenn.io/kata/pkg/client"
+	"go.kenn.io/kit/lifecycle"
 	"go.uber.org/fx"
 )
 

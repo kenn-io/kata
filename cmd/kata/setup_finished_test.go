@@ -11,8 +11,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/lifecycle"
 	"go.kenn.io/kata/internal/telemetry"
+	"go.kenn.io/kit/lifecycle"
 	"go.kenn.io/kit/telemetry/posthog"
 )
 

@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/client"
-	"go.kenn.io/kata/internal/lifecycle"
 	kitdaemon "go.kenn.io/kit/daemon"
+	"go.kenn.io/kit/lifecycle"
 )
 
 const (

@@ -18,8 +18,8 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/hooks"
 	"go.kenn.io/kata/internal/issuesync"
-	"go.kenn.io/kata/internal/lifecycle"
 	"go.kenn.io/kata/internal/planesync"
+	"go.kenn.io/kit/lifecycle"
 )
 
 const runtimePlaneProjectID = "11111111-1111-4111-8111-111111111111"
