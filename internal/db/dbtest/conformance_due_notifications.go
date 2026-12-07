@@ -553,6 +553,11 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	}
 	const prefix = "No open blockers remain; last blocker closed: "
 
+	lateProject, err := store.CreateProject(ctx, "unblock-late-project")
+	require.NoError(t, err)
+	lateBlocker := create(lateProject.ID, "late blocker, never touched", nil)
+	time.Sleep(5 * time.Millisecond)
+
 	blocked := create(project.ID, "blocked work", optIn)
 	first := create(project.ID, "first blocker", nil)
 	second := create(project.ID, "second blocker", nil)
@@ -652,6 +657,33 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	message, ok = slot(archivedBlocked)
 	require.True(t, ok)
 	assert.Equal(t, prefix+"unblock-archived-project#"+archivedBlocker.ShortID, message)
+
+	// A blocker that stops blocking only because its project was archived
+	// departs when the project is archived, not when the issue was last edited.
+	// The earlier blocker closed and was delivered after lateBlocker's last
+	// edit, so ranking by that edit would name the earlier blocker again.
+	rankedBlocked := create(project.ID, "ranked by archive time", optIn)
+	rankedFirst := create(project.ID, "ranked first blocker", nil)
+	block(rankedFirst, rankedBlocked)
+	time.Sleep(5 * time.Millisecond)
+	closeIssue(rankedFirst)
+	time.Sleep(5 * time.Millisecond)
+	require.True(t, reconcile(rankedBlocked).Changed)
+	message, ok = slot(rankedBlocked)
+	require.True(t, ok)
+	assert.Equal(t, prefix+rankedFirst.ShortID, message)
+	time.Sleep(5 * time.Millisecond)
+	block(lateBlocker, rankedBlocked)
+	require.True(t, reconcile(rankedBlocked).Changed, "a new open blocker clears the unread request")
+	_, ok = slot(rankedBlocked)
+	assert.False(t, ok)
+	time.Sleep(5 * time.Millisecond)
+	_, _, err = store.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: lateProject.ID, Actor: "coordinator", Force: true})
+	require.NoError(t, err)
+	require.True(t, reconcile(rankedBlocked).Changed)
+	message, ok = slot(rankedBlocked)
+	require.True(t, ok)
+	assert.Equal(t, prefix+"unblock-late-project#"+lateBlocker.ShortID, message)
 
 	// Without the opt-in nothing is sent, and the issue is never a candidate.
 	plain := create(project.ID, "not opted in", nil)

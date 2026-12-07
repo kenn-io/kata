@@ -225,17 +225,18 @@ func enabledSpokeProjectTx(ctx context.Context, tx *sql.Tx, projectID int64) (bo
 }
 
 // unblockedBySQL lists every blocker of one issue, newest departure first, with
-// whether it still blocks. It applies the ready-queue predicate without actor
+// whether it still blocks. A blocker departs at the earliest of its close,
+// its deletion and its project's archive; its last edit only when none applies. It applies the ready-queue predicate without actor
 // authorization because the sweeper runs as the system.
 const unblockedBySQL = `
 	SELECT (blocker.status = 'open' AND blocker.deleted_at IS NULL AND bp.deleted_at IS NULL),
-	       COALESCE(blocker.closed_at, blocker.deleted_at, blocker.updated_at),
+	       COALESCE(MIN(COALESCE(blocker.closed_at, blocker.deleted_at, bp.deleted_at), COALESCE(blocker.deleted_at, bp.deleted_at, blocker.closed_at), COALESCE(bp.deleted_at, blocker.closed_at, blocker.deleted_at)), blocker.updated_at),
 	       CASE WHEN blocker.project_id = ? THEN blocker.short_id ELSE bp.name || '#' || blocker.short_id END
 	  FROM links l
 	  JOIN issues blocker ON blocker.id = l.from_issue_id
 	  JOIN projects bp ON bp.id = blocker.project_id
 	 WHERE l.type = 'blocks' AND l.to_issue_id = ?
-	 ORDER BY COALESCE(blocker.closed_at, blocker.deleted_at, blocker.updated_at) DESC, blocker.id DESC`
+	 ORDER BY COALESCE(MIN(COALESCE(blocker.closed_at, blocker.deleted_at, bp.deleted_at), COALESCE(blocker.deleted_at, bp.deleted_at, blocker.closed_at), COALESCE(bp.deleted_at, blocker.closed_at, blocker.deleted_at)), blocker.updated_at) DESC, blocker.id DESC`
 
 // unblockedByTx returns the blocker that closed last with its departure time,
 // or the zero value when the issue has no blockers or any is still open.
