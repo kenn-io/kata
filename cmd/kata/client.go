@@ -220,12 +220,19 @@ func httpClientFor(ctx context.Context, baseURL string) (*http.Client, error) {
 		copied := *cached.client
 		return &copied, nil
 	}
+	return httpClientForTimeout(ctx, baseURL, envHTTPTimeout(defaultHTTPTimeout))
+}
+
+// httpClientForTimeout builds a daemon client whose selected-daemon transport
+// enforces timeout for each whole request, for calls allowed past the default.
+// A timeout set on a copy of an ordinary client would leave the default inside.
+func httpClientForTimeout(ctx context.Context, baseURL string, timeout time.Duration) (*http.Client, error) {
 	if resolved, ok := ctx.Value(resolvedDaemonContextKey{}).(client.ResolvedDaemon); ok && resolved.BaseURL == baseURL {
-		return httpClientForResolved(ctx, resolved)
+		return httpClientForResolvedTimeout(ctx, resolved, timeout)
 	}
 	workspaceStart := workspaceStartForRemote()
 	hc, err := client.NewHTTPClient(ctx, baseURL, client.Opts{
-		Timeout:        envHTTPTimeout(defaultHTTPTimeout),
+		Timeout:        timeout,
 		AllowInsecure:  client.RemoteAllowInsecureForBaseURL(ctx, baseURL, workspaceStart), //nolint:staticcheck // URL-only compatibility caller awaits resolved-target migration.
 		WorkspaceStart: workspaceStart,
 		DaemonName:     flags.Daemon,
@@ -237,8 +244,12 @@ func httpClientFor(ctx context.Context, baseURL string) (*http.Client, error) {
 }
 
 func httpClientForResolved(ctx context.Context, resolved client.ResolvedDaemon) (*http.Client, error) {
+	return httpClientForResolvedTimeout(ctx, resolved, envHTTPTimeout(defaultHTTPTimeout))
+}
+
+func httpClientForResolvedTimeout(ctx context.Context, resolved client.ResolvedDaemon, timeout time.Duration) (*http.Client, error) {
 	hc, err := client.NewHTTPClientForResolved(ctx, resolved, client.Opts{
-		Timeout: envHTTPTimeout(defaultHTTPTimeout),
+		Timeout: timeout,
 	})
 	if err != nil {
 		return nil, err

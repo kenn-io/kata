@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"strings"
 	"time"
 
@@ -345,21 +347,23 @@ func runActionWithHeaders(
 	if action == "close" && len(headers) > 0 {
 		body["retry_protocol"] = api.CloseRetryProtocol
 	}
-	client, err := httpClientFor(ctx, baseURL)
-	if err != nil {
-		return err
-	}
+	newClient := httpClientFor
 	if action == "close" {
 		if evidence, ok := body["evidence"].([]api.Evidence); ok {
 			for _, e := range evidence {
 				if e.Type == api.EvidenceFile {
-					clone := *client
-					clone.Timeout = envHTTPTimeout(5 * time.Minute)
-					client = &clone
+					// The daemon may wait on the file reader for most of this.
+					newClient = func(ctx context.Context, baseURL string) (*http.Client, error) {
+						return httpClientForTimeout(ctx, baseURL, envHTTPTimeout(5*time.Minute))
+					}
 					break
 				}
 			}
 		}
+	}
+	client, err := newClient(ctx, baseURL)
+	if err != nil {
+		return err
 	}
 	apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
 	if err != nil {

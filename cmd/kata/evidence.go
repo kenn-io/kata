@@ -20,16 +20,15 @@ func newEvidenceCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		httpClient, err := httpClientFor(ctx, base)
+		// The daemon may wait on the file reader past the default deadline.
+		httpClient, err := httpClientForTimeout(ctx, base, envHTTPTimeout(30*time.Second))
 		if err != nil {
 			return err
 		}
-		clone := *httpClient
-		clone.Timeout = envHTTPTimeout(30 * time.Second)
-		if err := requireDaemonAPIVersion(ctx, &clone, base, apiVersionFileEvidence, "file evidence"); err != nil {
+		if err := requireDaemonAPIVersion(ctx, httpClient, base, apiVersionFileEvidence, "file evidence"); err != nil {
 			return err
 		}
-		client, err := kataclient.NewWithHTTPClient(base, &clone)
+		client, err := kataclient.NewWithHTTPClient(base, httpClient)
 		if err != nil {
 			return err
 		}
