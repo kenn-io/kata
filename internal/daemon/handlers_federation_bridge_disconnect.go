@@ -278,7 +278,15 @@ func resolveFederationBridgeDisconnect(ctx context.Context, store db.Storage, cr
 			return target, false, internalAPIError(bindingErr)
 		}
 	}
-	if !found || credential.Token == "" || credential.Provider != nil || (credential.ManagedByConfig && !managedAdoptionBridgeCredential(credential, name)) || credential.SpokeProjectName != name {
+	// A leave-pending credential for an existing project is the remainder of
+	// a disconnect that detached the replica first. The project's immutable
+	// UID keys it, so a later rename does not strand its cleanup. Pending
+	// enrollments, which have no local project yet, keep the name check.
+	savedName := name
+	if found && target.project.ID != 0 && credential.LeavePending {
+		savedName = credential.SpokeProjectName
+	}
+	if !found || credential.Token == "" || credential.Provider != nil || (credential.ManagedByConfig && !managedAdoptionBridgeCredential(credential, savedName)) || credential.SpokeProjectName != savedName {
 		return target, false, api.NewError(409, "federation_credential_conflict", "selected bridge has no matching manual credential", "", nil)
 	}
 	hubURL, err := httpurl.CanonicalHTTPOrigin(credential.HubURL)

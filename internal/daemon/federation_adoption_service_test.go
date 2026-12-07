@@ -1422,3 +1422,54 @@ func TestAdoptionPreparationFailureNamesCancellation(t *testing.T) {
 		assert.Contains(t, body.Error.Hint, disconnect, "edits that shrink the source need the pause released first")
 	})
 }
+
+// A disconnect that detached a renamed adopted bridge but could not delete its
+// credential must finish on retry by the project's current name once the
+// credential file is writable again.
+func TestAdoptedBridgeDisconnectCleanupRetryAfterRename(t *testing.T) {
+	var lockCredentials atomic.Bool
+	var credentialsDir string
+	f := newAdoptionFixture(t, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+		if lockCredentials.Load() && strings.HasSuffix(r.URL.Path, "/federation/relay:disconnect") {
+			if err := os.Chmod(credentialsDir, 0o500); err != nil { //nolint:gosec // The fixture owns this temporary directory.
+				t.Error(err)
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+	path, err := config.FederationCredentialsPath()
+	require.NoError(t, err)
+	credentialsDir = filepath.Dir(path)
+	t.Cleanup(func() { _ = os.Chmod(credentialsDir, 0o700) }) //nolint:gosec // Restore the fixture directory for removal.
+	var result api.FederationBridgeBody
+	for range 4 {
+		status, raw := adoptionConnect(t, f, false)
+		require.Equal(t, http.StatusOK, status, string(raw))
+		require.NoError(t, json.Unmarshal(raw, &result))
+		if result.Status == "connected" {
+			break
+		}
+	}
+	require.Equal(t, "connected", result.Status)
+	const renamed = "renamed-replica"
+	_, err = f.store.RenameProject(t.Context(), f.project.ID, renamed)
+	require.NoError(t, err)
+
+	disconnectPath := "/api/v1/federation/bridges/" + renamed + "/disconnect"
+	lockCredentials.Store(true)
+	status, _, raw := f.local.request(t, http.MethodPost, disconnectPath, "", map[string]any{}, bridgeOwnerHeaders)
+	lockCredentials.Store(false)
+	require.GreaterOrEqual(t, status, 400, string(raw))
+	_, err = f.store.FederationBindingByProject(t.Context(), f.project.ID)
+	require.ErrorIs(t, err, db.ErrNotFound, "the replica detached before credential cleanup failed")
+	require.NoError(t, os.Chmod(credentialsDir, 0o700)) //nolint:gosec // The fixture owns this temporary directory.
+
+	status, _, raw = f.local.request(t, http.MethodPost, disconnectPath, "", map[string]any{}, bridgeOwnerHeaders)
+	require.Equal(t, http.StatusOK, status, string(raw))
+	var disconnected bridgeDisconnectBody
+	require.NoError(t, json.Unmarshal(raw, &disconnected))
+	require.Equal(t, "disconnected", disconnected.Status)
+	_, found, err := config.DefaultFederationCredentialStore().FederationCredential(t.Context(), f.project.UID)
+	require.NoError(t, err)
+	require.False(t, found, "the retained credential is removed on retry")
+}
