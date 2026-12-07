@@ -397,11 +397,20 @@ type InitProjectRequest struct {
 	}
 }
 
+// ImportGitHubProjectRequest starts inbound sync for a GitHub repository.
+type ImportGitHubProjectRequest struct {
+	Body struct {
+		Repository string `json:"repository"`
+		Actor      string `json:"actor,omitempty"`
+	}
+}
+
 // InitProjectResponse uses ProjectResolveBody plus a "created" flag.
 type InitProjectResponse struct {
 	Body struct {
 		ProjectResolveBody
-		Created bool `json:"created"`
+		Created bool   `json:"created"`
+		Warning string `json:"warning,omitempty"`
 	}
 }
 
@@ -1889,6 +1898,9 @@ const (
 // LocalEmbeddingsStatus reports daemon-wide search setup and its current work.
 type LocalEmbeddingsStatus struct {
 	Provider          string                   `json:"provider" enum:"none,ollama,built_in,other"`
+	Endpoint          string                   `json:"endpoint,omitempty"`
+	Model             string                   `json:"model,omitempty"`
+	Dimensions        int                      `json:"dimensions,omitempty"`
 	DownloadBytes     int64                    `json:"download_bytes"`
 	OllamaAvailable   bool                     `json:"ollama_available"`
 	CanChange         bool                     `json:"can_change"`
@@ -1908,6 +1920,7 @@ type LocalEmbeddingsJob struct {
 
 // LocalEmbeddingsIndexing reports indexing progress.
 type LocalEmbeddingsIndexing struct {
+	Cause      string `json:"cause,omitempty"`
 	Done       int64  `json:"done"`
 	Total      int64  `json:"total"`
 	ETASeconds *int64 `json:"eta_seconds,omitempty"`

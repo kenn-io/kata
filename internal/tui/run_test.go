@@ -737,7 +737,7 @@ func TestRunProgramQuitsAndReportsAStreamThatPanics(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
-	err := runProgram(t.Context(), program, streams, &stderr)
+	err := runUntilQuit(t.Context(), program, streams, &stderr)
 
 	require.ErrorContains(t, err, "worker event stream: panic: boom")
 	assert.Empty(t, logged.String())

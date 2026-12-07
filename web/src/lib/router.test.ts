@@ -68,6 +68,13 @@ describe('canonical Kata routes', () => {
     expect(serializeRoute(route)).toBe('/kata?view=delegated')
   })
 
+  it('parses and serializes the Needs attention view', () => {
+    const route = parseRoute(new URL('https://daemon.example/kata?view=attention'))
+
+    expect(route).toMatchObject({ kind: 'kata', view: 'attention' })
+    expect(serializeRoute(route)).toBe('/kata?view=attention')
+  })
+
   it('parses and serializes the Scheduled view', () => {
     const route = parseRoute(new URL('https://daemon.example/kata?view=scheduled'))
 
@@ -75,21 +82,11 @@ describe('canonical Kata routes', () => {
     expect(serializeRoute(route)).toBe('/kata?view=scheduled')
   })
 
-  it.each(['credentials', 'settings'])(
-    'parses %s as a daemon route without carrying issue workspace state',
-    (view) => {
-      const route = parseRoute(
-        new URL(`https://daemon.example/kata?view=${view}&issue=${issueUID}&label=ready`),
-      )
-      expect(route).toEqual({
-        kind: 'kata',
-        view,
-        graph: false,
-        filters: { status: [], owner: [], label: [], relationship: [] },
-      })
-      expect(serializeRoute(route)).toBe(`/kata?view=${view}`)
-    },
-  )
+  it('opens old credential links in Access', () => {
+    const route = parseRoute(new URL('https://daemon.example/kata?view=credentials'))
+    expect(route).toMatchObject({ kind: 'kata', view: 'settings', section: 'access' })
+    expect(serializeRoute(route)).toBe('/kata?view=settings&section=access')
+  })
 
   it.each(['appearance', 'backups', 'search', 'access'])(
     'preserves the %s settings section address',
@@ -103,7 +100,7 @@ describe('canonical Kata routes', () => {
   )
 
   it('drops unknown settings sections and sections on other views', () => {
-    for (const query of ['view=settings&section=unknown', 'view=credentials&section=access']) {
+    for (const query of ['view=settings&section=unknown']) {
       const route = parseRoute(new URL(`https://daemon.example/kata?${query}`))
       expect(route).not.toHaveProperty('section')
       expect(serializeRoute(route)).not.toContain('section=')
@@ -149,6 +146,58 @@ describe('canonical Kata routes', () => {
   })
 })
 
+describe('board layout', () => {
+  const projectUID = '01HZNQ7VFPK1XGD8R5MABCD4EW'
+
+  it('round-trips the board layout beside scope, issue, and filters', () => {
+    const route = parseRoute(
+      new URL(
+        `https://daemon.example/kata?layout=board&scope=${projectUID}&issue=${issueUID}&owner=alex`,
+      ),
+    )
+
+    expect(route).toMatchObject({ kind: 'kata', board: true, projectUID, issueUID, graph: false })
+    expect(serializeRoute(route)).toBe(
+      `/kata?scope=${projectUID}&issue=${issueUID}&layout=board&owner=alex`,
+    )
+  })
+
+  it('leaves the list layout out of the URL', () => {
+    const route = parseRoute(new URL(`https://daemon.example/kata?scope=${projectUID}`))
+
+    expect(route).not.toHaveProperty('board')
+    expect(serializeRoute(route)).toBe(`/kata?scope=${projectUID}`)
+  })
+
+  it('ignores layout values other than board', () => {
+    expect(parseRoute(new URL('https://daemon.example/kata?layout=grid'))).not.toHaveProperty(
+      'board',
+    )
+  })
+
+  it('keeps the board for a short issue link', () => {
+    const route = parseRoute(
+      new URL('https://daemon.example/kata?scope=kata&issue=abc4&layout=board&graph=1'),
+    )
+
+    expect(route).toMatchObject({
+      kind: 'kata',
+      link: { scope: 'kata', issue: 'abc4' },
+      board: true,
+      graph: false,
+    })
+    expect(serializeRoute(route)).toBe('/kata?scope=kata&issue=abc4&layout=board')
+  })
+
+  it('never combines the board with the reachable graph', () => {
+    const route = parseRoute(
+      new URL(`https://daemon.example/kata?layout=board&issue=${issueUID}&graph=1`),
+    )
+
+    expect(route).toMatchObject({ board: true, graph: false })
+  })
+})
+
 describe('screen names', () => {
   it.each([
     ['', 'inbox'],
@@ -157,10 +206,14 @@ describe('screen names', () => {
     ['?view=delegated', 'delegated'],
     ['?view=scheduled', 'scheduled'],
     ['?view=logbook', 'logbook'],
+    ['?view=attention', 'attention'],
     [`?scope=${issueUID}`, 'issues'],
     [`?issue=${issueUID}`, 'issue'],
     [`?issue=${issueUID}&graph=1`, 'graph'],
-    [`?view=credentials&issue=${issueUID}`, 'credentials'],
+    ['?layout=board', 'board'],
+    [`?scope=${issueUID}&layout=board`, 'board'],
+    [`?layout=board&issue=${issueUID}`, 'issue'],
+    [`?view=credentials&issue=${issueUID}`, 'settings'],
     [`?view=settings&issue=${issueUID}`, 'settings'],
     ['?view=unknown', undefined],
   ])('maps %s to %s', (query, screen) => {

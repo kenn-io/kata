@@ -5,14 +5,15 @@ export const systemViews = [
   'today',
   'delegated',
   'scheduled',
+  'attention',
   'all-open',
   'logbook',
 ] as const
 
 export type SystemView = (typeof systemViews)[number]
-export type DaemonView = 'credentials' | 'settings'
+export type DaemonView = 'settings'
 export type SettingsSection = 'appearance' | 'backups' | 'search' | 'access'
-export type SettingsSectionID = SettingsSection | 'credentials'
+export type SettingsSectionID = SettingsSection
 
 export interface ShareableFilters {
   status: string[]
@@ -35,6 +36,8 @@ export type KataRoute =
       issueUID?: string
       link?: { scope?: string; issue: string }
       graph: boolean
+      /** Column board instead of the list; an issue opens in a drawer. */
+      board?: true
     })
   | {
       kind: 'route-error'
@@ -53,8 +56,12 @@ export function parseRoute(url: URL, routePath = applicationRoutePath()): KataRo
     const section = url.searchParams.get('section')
     return {
       kind: 'kata',
-      view,
-      ...(view === 'settings' && isSettingsSection(section) ? { section } : {}),
+      view: 'settings',
+      ...(view === 'credentials'
+        ? { section: 'access' as const }
+        : isSettingsSection(section)
+          ? { section }
+          : {}),
       graph: false,
       filters: { status: [], owner: [], label: [], relationship: [] },
     }
@@ -65,6 +72,7 @@ export function parseRoute(url: URL, routePath = applicationRoutePath()): KataRo
   const normalizedView = view && isSystemView(view) ? view : undefined
   const scope = url.searchParams.get('scope') || undefined
   const issue = url.searchParams.get('issue') || undefined
+  const board = url.searchParams.get('layout') === 'board'
   if (
     issue &&
     ((scope && !validUID(scope)) || !validUID(issue)) &&
@@ -74,7 +82,8 @@ export function parseRoute(url: URL, routePath = applicationRoutePath()): KataRo
       kind: 'kata',
       ...(normalizedView ? { view: normalizedView } : {}),
       link: { ...(scope ? { scope } : {}), issue },
-      graph: url.searchParams.get('graph') === '1',
+      graph: !board && url.searchParams.get('graph') === '1',
+      ...(board ? { board: true as const } : {}),
       filters,
     }
   }
@@ -97,7 +106,8 @@ export function parseRoute(url: URL, routePath = applicationRoutePath()): KataRo
     ...(normalizedView ? { view: normalizedView } : {}),
     ...(projectUID ? { projectUID } : {}),
     ...(issueUID ? { issueUID } : {}),
-    graph: Boolean(issueUID) && url.searchParams.get('graph') === '1',
+    graph: !board && Boolean(issueUID) && url.searchParams.get('graph') === '1',
+    ...(board ? { board: true as const } : {}),
     filters,
   }
 }
@@ -111,7 +121,8 @@ export function serializeRoute(route: KataRoute, routePath = applicationRoutePat
   const issue = route.link ? route.link.issue : route.issueUID
   if (scope) query.set('scope', scope)
   if (issue) query.set('issue', issue)
-  if (route.graph && (route.link || route.issueUID)) query.set('graph', '1')
+  if (route.graph && (route.link || route.issueUID) && !route.board) query.set('graph', '1')
+  if (route.board) query.set('layout', 'board')
   for (const [name, values] of [
     ['label', route.filters.label],
     ['owner', route.filters.owner],
@@ -159,8 +170,9 @@ export function validUID(value: string): boolean {
 
 export function screenNameForRoute(route: KataRoute): string | undefined {
   if (route.kind === 'route-error') return undefined
-  if (route.view === 'credentials' || route.view === 'settings') return route.view
+  if (route.view === 'settings') return route.view
   if (route.issueUID) return route.graph ? 'graph' : 'issue'
+  if (route.board) return 'board'
   if (route.view) return route.view === 'all-open' ? 'issues' : route.view
   return route.projectUID ? 'issues' : 'inbox'
 }

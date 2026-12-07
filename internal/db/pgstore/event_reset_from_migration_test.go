@@ -14,6 +14,7 @@ func TestEventResetFromIndexMigrationUpgradesVersion43(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires PostgreSQL")
 	}
+	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
 	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
@@ -27,9 +28,9 @@ func TestEventResetFromIndexMigrationUpgradesVersion43(t *testing.T) {
 	dropLaterReadyAndEventIndexes(ctx, t, admin, schema)
 	_, err = admin.ExecContext(ctx, `DROP INDEX IF EXISTS event_reset_upgrade.idx_events_reset_from;
 DROP INDEX IF EXISTS event_reset_upgrade.idx_issues_uid_prefix;
-DROP INDEX IF EXISTS event_reset_upgrade.idx_issues_project_uid_prefix;
-UPDATE event_reset_upgrade.meta SET value='43' WHERE key='schema_version'`)
+DROP INDEX IF EXISTS event_reset_upgrade.idx_issues_project_uid_prefix`)
 	require.NoError(t, err)
+	stampSchemaVersion(ctx, t, admin, "event_reset_upgrade", "43")
 	upgraded, err := pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{Schema: schema, SchemaMode: pgstore.SchemaModeBootstrap})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = upgraded.Close() })

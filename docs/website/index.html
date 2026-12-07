@@ -14,16 +14,21 @@
     <meta property="og:description" content="A local-first issue tracker for coding agents and the humans steering them. Queries in 4ms, on your own machine.">
     <meta property="og:url" content="https://katatracker.com/">
     <meta property="og:site_name" content="kata">
-    <meta property="og:image" content="https://katatracker.com/docs/assets/screenshots/web-ui/workspace.png">
+    <meta property="og:image" content="https://katatracker.com/assets/og.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="kata カタ — The issue tracker that runs inside the loop. Local-first, katatracker.com.">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="The issue tracker that runs inside the loop.">
     <meta name="twitter:description" content="A local-first issue tracker for coding agents and the humans steering them. Queries in 4ms, on your own machine.">
-    <meta name="twitter:image" content="https://katatracker.com/docs/assets/screenshots/web-ui/workspace.png">
+    <meta name="twitter:image" content="https://katatracker.com/assets/og.png">
+    <meta name="twitter:image:alt" content="kata カタ — The issue tracker that runs inside the loop. Local-first, katatracker.com.">
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to content</a>
     <header class="site-header">
-      <a class="wordmark" href="/">kata <span class="kana">カタ</span></a>
+      <a class="wordmark" href="/"><img class="mark" src="/favicon.svg" alt="" width="24" height="24">kata <span class="kana" role="img" aria-label="カタ"></span></a>
       <nav aria-label="Primary navigation">
         <a href="/guide/">Guide</a>
         <a href="/docs/">Docs</a>
@@ -80,7 +85,7 @@
 
     <main id="main">
       <section class="hero" aria-labelledby="hero-title">
-        <p class="hero-brand">kata <span class="kana">カタ</span></p>
+        <p class="hero-brand">kata <span class="kana" role="img" aria-label="カタ"></span></p>
         <h1 id="hero-title">The issue tracker that runs inside the loop.</h1>
         <p class="lede">kata is a local-first issue ledger for coding agents and the humans steering them. Every operation is a round trip to a daemon on <strong>your own machine</strong>: 4ms for a query, measured, next to 250ms for the same question asked of a hosted tracker. At that speed the tracker joins the agent's inner loop.</p>
         <figure class="term">
@@ -207,7 +212,7 @@
             <p><code>kata init --with-hooks</code> installs session lifecycle hooks for Claude Code and Codex, so the ledger knows which issues actually have an agent on them right now.</p>
           </article>
         </div>
-        <p>In 0.24.0, work in the redesigned web sidebar and side-by-side task view, get hub changes on direct spokes within milliseconds through held polls, set up agent hooks with <code>kata agent setup</code>, and run semantic search with Vertex AI. See the <a href="/docs/changelog/#0240">release notes</a> for setup links and the schema 55 upgrade requirements.</p>
+        <p>In 0.25.0, work on the web Status Board and Needs attention view, manage attachments and run daemon search in <code>kata tui</code>, control and audit cron runs with live AgentsView costs, and run Kata on systemd socket activation. See the <a href="/docs/changelog/#0250">release notes</a> for setup links, underscore MCP tool names, and the schema 59 upgrade requirements.</p>
       </section>
 
       <section class="site-section" aria-labelledby="discipline-title">
@@ -248,7 +253,7 @@
             <p class="section-index">05 / Supervision</p>
             <h2 id="supervision-title">Humans steer over the same ledger.</h2>
           </div>
-          <p>The agents write; you read the same ledger. <code>kata tui</code> keeps triage in the terminal. <code>kata ui</code> opens a full browser workspace with projects, collections, relationships, recurrences, and issue editing, served straight from the daemon.</p>
+          <p>The agents write; you read the same ledger. <code>kata tui</code> keeps triage in the terminal. <code>kata ui</code> opens a full browser workspace with a list, status board, Needs attention queue, relationships, recurrences, and inline editing, served straight from the daemon.</p>
         </div>
         <div class="capture-pair">
           <figure class="capture">
@@ -264,6 +269,12 @@
             <figcaption class="caption"><code>kata ui</code>: the browser workspace. Captures use synthetic data.</figcaption>
           </figure>
         </div>
+        <figure class="capture pipeline">
+          <a href="/docs/assets/screenshots/web-ui/board.png" data-lightbox>
+            <img src="/docs/assets/screenshots/web-ui/board.png" alt="kata web UI status board showing Open, In progress, Needs attention, and Done columns over synthetic tasks">
+          </a>
+          <figcaption class="caption">Switch any project or All open to Board: Open, In progress, Needs attention, and Done columns over the same ledger.</figcaption>
+        </figure>
       </section>
 
       <section class="site-section" aria-labelledby="interfaces-title">

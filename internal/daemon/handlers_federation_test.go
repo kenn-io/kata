@@ -74,6 +74,60 @@ func TestProviderStatusReadsOneSnapshotAndKeepsProjectIdentity(t *testing.T) {
 	assert.Zero(t, credentials.readCalls, "bound providers use the same snapshot as pending ones")
 }
 
+func TestFederationStatusIncludesPerProjectReconciliation(t *testing.T) {
+	attemptedAt := time.Date(2026, 1, 1, 0, 15, 0, 0, time.UTC)
+	credentials := newReplicaCredentialStore()
+	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+		cfg.FederationCredentials = credentials
+		cfg.FederationConfigProjectStatus = func(spokeProject string) (api.FederationConfigReconciliationStatus, bool) {
+			if spokeProject != "drafts" && spokeProject != "requested" {
+				return api.FederationConfigReconciliationStatus{}, false
+			}
+			return api.FederationConfigReconciliationStatus{
+				State:             "pending",
+				LastErrorCategory: "provider_failed",
+				LastAttemptAt:     &attemptedAt,
+			}, true
+		}
+	})
+	// A mapping Kata has not saved a credential for yet.
+	_, err := env.DB.CreateProject(t.Context(), "drafts")
+	require.NoError(t, err)
+	// A mapping whose request is saved, which status already lists.
+	requested, err := env.DB.CreateProject(t.Context(), "requested")
+	require.NoError(t, err)
+	credentials.credentials[requested.UID] = config.FederationCredential{
+		ManagedByConfig: true, SpokeProjectName: "requested", Token: "synthetic-token",
+		Provider: &config.FederationProviderCredential{LocalProjectUID: requested.UID, Status: "pending"},
+	}
+	_, err = env.DB.CreateProject(t.Context(), "unrelated")
+	require.NoError(t, err)
+
+	var body api.FederationStatusBody
+	envGetJSON(t, env, "/api/v1/federation/status", &body)
+	require.Len(t, body.Statuses, 2)
+	for _, status := range body.Statuses {
+		assert.Contains(t, []string{"drafts", "requested"}, status.ProjectName)
+		require.NotNil(t, status.Reconciliation, status.ProjectName)
+		assert.Equal(t, "pending", status.Reconciliation.State)
+		assert.Equal(t, "provider_failed", status.Reconciliation.LastErrorCategory)
+		require.NotNil(t, status.Reconciliation.LastAttemptAt)
+		assert.True(t, attemptedAt.Equal(*status.Reconciliation.LastAttemptAt))
+	}
+
+	var single api.FederationStatusBody
+	envGetJSON(t, env, fmt.Sprintf("/api/v1/projects/%d/federation/status", requested.ID), &single)
+	require.Len(t, single.Statuses, 1)
+	assert.Equal(t, requested.ID, single.Statuses[0].ProjectID)
+	assert.Equal(t, requested.UID, single.Statuses[0].ProjectUID)
+	assert.Equal(t, "requested", single.Statuses[0].ProjectName)
+	require.NotNil(t, single.Statuses[0].Reconciliation)
+	assert.Equal(t, "pending", single.Statuses[0].Reconciliation.State)
+	assert.Equal(t, "provider_failed", single.Statuses[0].Reconciliation.LastErrorCategory)
+	require.NotNil(t, single.Statuses[0].Reconciliation.LastAttemptAt)
+	assert.True(t, attemptedAt.Equal(*single.Statuses[0].Reconciliation.LastAttemptAt))
+}
+
 type recordingEnrollmentHostAccess struct {
 	requests []daemon.HostAccessRequest
 }
@@ -1446,6 +1500,56 @@ func TestFederationStatusSpokeIncludesCursorsQueuesAndLastSync(t *testing.T) {
 	require.NotNil(t, status.LastError)
 	assert.Equal(t, "hub offline", *status.LastError)
 	assert.LessOrEqual(t, localEvent.ID, status.PendingPushHighWaterEventID)
+}
+
+func TestFederationStatusReadableHubErrors(t *testing.T) {
+	env := testenv.New(t)
+	project, err := env.DB.CreateProject(t.Context(), "spoke")
+	require.NoError(t, err)
+	_, err = env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: 7, HubProjectUID: project.UID, Actor: "tester", Enabled: true})
+	require.NoError(t, err)
+	pull := &federation.HubStatusError{Path: "/pull", StatusCode: http.StatusConflict, Body: `{"status":409,"error":{"code":"federation_cursor_ahead","message":"cursor ahead"}}`}
+	joined := errors.Join(errors.New("push unavailable"), pull)
+	require.NoError(t, env.DB.RecordFederationSyncError(t.Context(), project.ID, joined, time.Now()))
+	quarantine := &federation.HubStatusError{Path: "/pull", StatusCode: http.StatusBadRequest, Body: `{"status":400,"error":{"code":"relay_invalid","message":"recipient upgrade pending"}}`}
+	_, err = env.DB.RecordFederationQuarantine(t.Context(), db.RecordFederationQuarantineParams{ProjectID: project.ID, Direction: db.FederationQuarantineDirectionPull, FirstEventID: 1, LastEventID: 1, EventUIDs: []string{"evt-1"}, Error: quarantine.Error(), CreatedAt: time.Now()})
+	require.NoError(t, err)
+	var got federationStatusBodyForTest
+	envGetJSON(t, env, "/api/v1/federation/status", &got)
+	require.Len(t, got.Statuses, 1)
+	require.NotNil(t, got.Statuses[0].LastError)
+	assert.NotEqual(t, joined.Error(), *got.Statuses[0].LastError)
+	require.Len(t, got.Statuses[0].ActiveQuarantines, 1)
+	assert.NotEqual(t, quarantine.Error(), got.Statuses[0].ActiveQuarantines[0].Error)
+}
+
+// A reader decides what a failed sync needs from each hub error's code, so it
+// never has to parse the display text in last_error.
+func TestFederationStatusLastHubErrors(t *testing.T) {
+	env := testenv.New(t)
+	project, err := env.DB.CreateProject(t.Context(), "spoke")
+	require.NoError(t, err)
+	_, err = env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: 7, HubProjectUID: project.UID, Actor: "tester", Enabled: true})
+	require.NoError(t, err)
+	refused := &federation.HubStatusError{Path: "/pull", StatusCode: http.StatusForbidden, Body: `{"status":403,"error":{"code":"auth_invalid","message":"federation credential is not currently authorized"}}`}
+	unsupported := &federation.HubStatusError{Path: "/push", StatusCode: http.StatusConflict, Body: `{"status":409,"error":{"code":"unsupported","message":"upgrade","hint":"Run kata upgrade","data":{"features":["cron"]}}}`}
+	require.NoError(t, env.DB.RecordFederationSyncError(t.Context(), project.ID, errors.Join(errors.New("push unavailable"), refused, errors.New(`relay replied {"retry":true}`), unsupported), time.Now()))
+
+	read := func(query string) json.RawMessage {
+		var body struct {
+			Statuses []struct {
+				LastHubErrors json.RawMessage `json:"last_hub_errors"`
+			} `json:"statuses"`
+		}
+		envGetJSON(t, env, fmt.Sprintf("/api/v1/projects/%d/federation/status%s", project.ID, query), &body)
+		require.Len(t, body.Statuses, 1)
+		return body.Statuses[0].LastHubErrors
+	}
+	assert.JSONEq(t, `[
+		{"code":"auth_invalid","message":"federation credential is not currently authorized"},
+		{"code":"unsupported","message":"upgrade","hint":"Run kata upgrade","data":{"features":["cron"]}}
+	]`, string(read("")))
+	assert.Empty(t, read("?omit_errors=true"), "omit_errors removes hub error messages with the rest of the error text")
 }
 
 func TestFederationStatusSpokeIncludesBindingAndCredentialMetadata(t *testing.T) {

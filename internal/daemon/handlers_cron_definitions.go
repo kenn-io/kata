@@ -1,9 +1,7 @@
 package daemon
 
 import (
-	"bytes"
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"net/http"
 	"strings"
@@ -12,12 +10,15 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/metadata"
 )
 
 func registerCronDefinitionHandlers(h huma.API, cfg ServerConfig) {
+	registerCronValidationHandlers(h, cfg)
 	registerCronJobHandlers(h, cfg)
 	registerCronWorkflowHandlers(h, cfg)
+	registerCronVersionHandlers(h, cfg)
+	registerCronControlHandlers(h, cfg)
+	registerCronRequestHandlers(h, cfg)
 }
 
 func cronAPIError(ctx context.Context, cfg ServerConfig, err error, projectID int64, uid string, job bool) error {
@@ -48,6 +49,36 @@ func cronAPIError(ctx context.Context, cfg ServerConfig, err error, projectID in
 	default:
 		return internalAPIError(err)
 	}
+}
+
+// cronJobResponse returns the job exactly as this request committed or read
+// it, so a concurrent edit cannot put another writer's revision beside this
+// request's events. The cutoff is read afterward; cutoffs only advance, so a
+// later read never understates what applies to the job. Callers publish their
+// events before this fallible read.
+func cronJobResponse(ctx context.Context, cfg ServerConfig, projectID int64, job db.CronJob, events []db.Event) (*api.CronJobResponse, error) {
+	project, err := cfg.DB.ProjectByID(ctx, projectID)
+	if err != nil {
+		return nil, cronAPIError(ctx, cfg, err, projectID, job.UID, true)
+	}
+	out := &api.CronJobResponse{}
+	out.Body.Job = api.CronJobFrom(job)
+	out.Body.Passover = api.CronPassoverFrom(db.CronPassoverFromMetadata(project.Metadata, job.UID))
+	out.Body.Events = events
+	return out, nil
+}
+
+// cronJobControlResponse reads the current definition and cutoff together.
+func cronJobControlResponse(ctx context.Context, cfg ServerConfig, projectID int64, id string, events []db.Event) (*api.CronJobResponse, error) {
+	read, err := cfg.DB.CronJobControlRead(ctx, projectID, id)
+	if err != nil {
+		return nil, cronAPIError(ctx, cfg, err, projectID, id, true)
+	}
+	out := &api.CronJobResponse{}
+	out.Body.Job = api.CronJobFrom(read.Job)
+	out.Body.Passover = api.CronPassoverFrom(read.Passover)
+	out.Body.Events = events
+	return out, nil
 }
 
 // checkCronLifecycleState refuses deleting a deleted definition or restoring
@@ -173,12 +204,8 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 				if err != nil && !errors.Is(err, db.ErrNotFound) {
 					return nil, cronAPIError(ctx, cfg, err, projectID, id, true)
 				}
-				if err == nil && current.DeletedAt == nil && current.Name == body.Name {
-					previous := current.Definition
-					previous.Enabled = false
-					before, beforeErr := json.Marshal(previous)
-					after, afterErr := json.Marshal(definition)
-					disableOnly = beforeErr == nil && afterErr == nil && bytes.Equal(metadata.NormalizeJSON(before), metadata.NormalizeJSON(after))
+				if err == nil && current.DeletedAt == nil {
+					disableOnly = db.IsDisableOnlyCronJobUpdate(current.Name, body.Name, current.Definition, definition)
 					// This candidate stores the existing definition with Enabled false.
 					// The store checks the expected event atomically, including stale retries.
 				}
@@ -211,10 +238,7 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 		}
 
 		cfg.Publish().Events(projectID, events)
-		out := &api.CronJobResponse{}
-		out.Body.Job = api.CronJobFrom(value)
-		out.Body.Events = events
-		return out, nil
+		return cronJobResponse(ctx, cfg, projectID, value, events)
 	}
 	huma.Register(h, huma.Operation{OperationID: "createCronJob", Method: http.MethodPost, Path: path, DefaultStatus: 201}, func(ctx context.Context, in *api.CreateCronJobRequest) (*api.CronJobResponse, error) {
 		ctx, actor, enrollment, err := cronJobWriteContext(ctx, cfg, in.ProjectID, in.Authorization, in.Body.Actor, "createCronJob")
@@ -242,13 +266,7 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
-		value, err := cfg.DB.CronJob(ctx, in.ProjectID, in.UID)
-		if err != nil {
-			return nil, cronAPIError(ctx, cfg, err, in.ProjectID, in.UID, true)
-		}
-		out := &api.CronJobResponse{}
-		out.Body.Job = api.CronJobFrom(value)
-		return out, nil
+		return cronJobControlResponse(ctx, cfg, in.ProjectID, in.UID, nil)
 	})
 	huma.Register(h, huma.Operation{OperationID: "getCronJobInputs", Method: http.MethodGet, Path: path + "/{cron_uid}/inputs"}, func(ctx context.Context, in *api.CronDefinitionRequest) (*api.CronJobInputsResponse, error) {
 		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
@@ -283,17 +301,26 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 		return out, nil
 	})
 	huma.Register(h, huma.Operation{OperationID: "listCronJobs", Method: http.MethodGet, Path: path}, func(ctx context.Context, in *api.ListCronDefinitionsRequest) (*api.ListCronJobsResponse, error) {
-		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+		project, err := activeProjectByID(ctx, cfg.DB, in.ProjectID)
+		if err != nil {
 			return nil, err
 		}
-		values, err := cfg.DB.ListCronJobs(ctx, db.CronList{ProjectID: in.ProjectID, IncludeDeleted: in.IncludeDeleted})
+		values, err := cfg.DB.ListCronJobControlReads(ctx, in.ProjectID, in.IncludeDeleted)
 		if err != nil {
 			return nil, cronAPIError(ctx, cfg, err, in.ProjectID, "", true)
 		}
 		out := &api.ListCronJobsResponse{}
+		out.Body.ProjectPause = api.CronProjectPauseFromMetadata(project.Metadata)
+		if out.Body.Controls, err = cronControls(ctx, cfg, in.ProjectID); err != nil {
+			return nil, err
+		}
 		out.Body.Jobs = []api.CronJob{}
+		out.Body.Passovers = map[string]*api.CronPassover{}
 		for _, value := range values {
-			out.Body.Jobs = append(out.Body.Jobs, api.CronJobFrom(value))
+			out.Body.Jobs = append(out.Body.Jobs, api.CronJobFrom(value.Job))
+			if value.Passover != nil {
+				out.Body.Passovers[value.Job.UID] = api.CronPassoverFrom(value.Passover)
+			}
 		}
 		return out, nil
 	})
@@ -325,6 +352,7 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 			return put(ctx, in.ProjectID, in.UID, api.PutCronJobBody{Actor: actor, Name: value.Name, Definition: api.CronJobDefinitionFrom(value.Definition), ExpectedEventUID: in.Body.ExpectedEventUID}, action.deleted, enrollment, false)
 		})
 	}
+	registerCronJobEnabledHandlers(h, cfg, put)
 }
 
 func registerCronWorkflowHandlers(h huma.API, cfg ServerConfig) {

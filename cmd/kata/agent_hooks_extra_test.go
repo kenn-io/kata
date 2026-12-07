@@ -18,8 +18,8 @@ func TestExtraAgentContractNativeProtocols(t *testing.T) {
 		{"droid", `{"hook_event_name":"SessionStart","session_id":"session-1","cwd":"/workspace/example","source":"startup"}`, `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"contract text"}}`},
 		{"muse", `{"hook_event_name":"SessionStart","session_id":"session-1","cwd":"/workspace/example","source":"startup"}`, `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"contract text"}}`},
 		{"zcode", `{"hookEventName":"SessionStart","sessionId":"session-1","cwd":"/workspace/example","source":"startup"}`, `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"contract text"}}`},
-		{"antigravity", `{"conversationId":"session-1","workspacePaths":["/workspace/example"],"invocationNum":0,"initialNumSteps":0}`, `{"injectSteps":[{"ephemeralMessage":"contract text"}]}`},
-		{"antigravity", `{"conversationId":"session-1","workspacePaths":["/workspace/example"],"invocationNum":1,"initialNumSteps":2}`, `{}`},
+		{"antigravity", `{"hookEventName":"SessionStart","conversationId":"session-1","workspacePaths":["/workspace/example"],"cwd":"/workspace/example"}`, `{"injectSteps":[{"systemMessage":{"systemMessage":"contract text"}}]}`},
+		{"antigravity", `{"conversationId":"session-1","workspacePaths":["/workspace/example"]}`, `{"injectSteps":[{"systemMessage":{"systemMessage":"contract text"}}]}`},
 		{"kimi-code", `{"hook_event_name":"UserPromptSubmit","session_id":"session-1","cwd":"/workspace/example","prompt":"hello"}`, "contract text\n"},
 	} {
 		t.Run(tc.target+tc.input, func(t *testing.T) {
@@ -38,9 +38,11 @@ func TestExtraAgentContractRejectsInvalidInputBeforeOutput(t *testing.T) {
 	for _, tc := range []struct{ target, input string }{
 		{"droid", `{}`}, {"droid", `null`}, {"droid", `{"hook_event_name":"Stop","session_id":"s","cwd":"/workspace/example"}`},
 		{"zcode", `{"hook_event_name":"SessionStart","session_id":"s","cwd":"/workspace/example"}`},
-		{"antigravity", `{"conversationId":"s","workspacePaths":[],"invocationNum":-1}`},
-		{"antigravity", `{"conversationId":"s","workspacePaths":[],"invocationNum":0.5}`},
-		{"antigravity", `{"conversationId":"s","workspacePaths":[]}`},
+		{"antigravity", `{"hookEventName":"PreInvocation","conversationId":"s","workspacePaths":[],"invocationNum":0}`},
+		{"antigravity", `{"conversationId":"s","workspacePaths":[],"invocationNum":0}`},
+		{"antigravity", `{"conversationId":"s","workspacePaths":[],"toolCall":{"name":"run_command"},"stepIdx":0}`},
+		{"antigravity", `{"conversationId":"s","workspacePaths":[],"terminationReason":"NO_TOOL_CALL","fullyIdle":true}`},
+		{"antigravity", `{"conversationId":"s"}`},
 		{"kimi-code", `{"hook_event_name":"SessionStart","session_id":"s","cwd":"/workspace/example"}`},
 		{"kimi", `{"hook_event_name":"UserPromptSubmit","session_id":"s"}`}, {"grok", `{"hookEventName":"SessionStart","sessionId":"s"}`},
 		{"muse", `{"hook_event_name":"SessionStart","session_id":"s","cwd":"/workspace/example"} {}`},
@@ -65,7 +67,7 @@ func TestExtraAgentPlansNativeEventsAndSelection(t *testing.T) {
 		events               []string
 	}{
 		{"droid", true, true, true, []string{"SessionStart", "SessionEnd"}},
-		{"antigravity", true, false, false, []string{"PreInvocation"}},
+		{"antigravity", true, true, false, []string{"SessionStart"}},
 		{"zcode", true, true, false, []string{"SessionStart"}},
 		{"kimi-code", true, true, true, []string{"UserPromptSubmit", "SessionStart", "SessionEnd"}},
 		{"kimi", false, true, true, []string{"SessionStart", "SessionEnd"}},

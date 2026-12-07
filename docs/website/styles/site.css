@@ -227,6 +227,39 @@ kbd {
   text-decoration: none;
 }
 
+.wordmark .mark {
+  flex: 0 0 auto;
+  align-self: center;
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+/* カタ is drawn from outlines so it shows without a Japanese font. The box
+   spans the font's ascender to descender; flex rows align its bottom edge to
+   the text baseline, so shift it down by the descender to match the text. */
+.kana {
+  display: inline-block;
+  position: relative;
+  top: 0.288em;
+  width: 2em;
+  height: 1.448em;
+  background-color: currentColor;
+  -webkit-mask: url("/assets/kana.svg") center / contain no-repeat;
+  mask: url("/assets/kana.svg") center / contain no-repeat;
+}
+
+/* Forced colors repaint backgrounds, which would hide the masked outlines. */
+@media (forced-colors: active) {
+  .kana {
+    forced-color-adjust: none;
+    background-color: CanvasText;
+  }
+
+  .hero::after {
+    display: none;
+  }
+}
+
 .wordmark .kana {
   color: var(--dim);
   font-size: 0.85em;
@@ -247,19 +280,18 @@ main {
 }
 
 .hero::after {
-  content: "カタ";
+  content: "";
   position: absolute;
   right: -0.05em;
   bottom: -0.28em;
   z-index: 0;
-  color: rgb(232 232 232 / 4%);
-  font-family: var(--mono);
+  width: 2em;
+  height: 1.448em;
+  background-color: rgb(232 232 232 / 4%);
   font-size: clamp(12rem, 30vw, 24rem);
-  font-weight: 700;
-  line-height: 1;
-  letter-spacing: -0.06em;
+  -webkit-mask: url("/assets/kana-bold.svg") center / contain no-repeat;
+  mask: url("/assets/kana-bold.svg") center / contain no-repeat;
   pointer-events: none;
-  user-select: none;
 }
 
 .hero > * {
@@ -879,16 +911,15 @@ dialog img {
     width: min(100% - 1.5rem, 76rem);
   }
 
+  /* One row whenever it fits; enlarged text wraps instead of overflowing. */
   .site-header {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 0.7rem;
-    padding: 1rem 0;
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+    padding: 0.5rem 0;
   }
 
   .site-header nav {
-    width: 100%;
-    justify-content: space-between;
+    gap: 0.5rem 1rem;
   }
 
   .repo-meta {

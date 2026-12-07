@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kata/internal/agentsview"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/components"
 	"go.kenn.io/kata/internal/config"
@@ -1039,6 +1040,8 @@ type daemonStartupPreflight struct {
 	Config         *config.DaemonConfig
 	Web            config.WebConfig
 	MCPToken       string
+	AgentsView     *agentsview.Service
+	UsageConfig    config.ResolvedAgentsView
 	Listen         string
 	Namespace      *daemonruntime.Namespace
 	Endpoint       kitdaemon.Endpoint
@@ -1077,6 +1080,14 @@ func preflightDaemonStartup(ctx context.Context, listen string, insecureReadonly
 	}
 	if err := validateFederationStartupConfig(dcfg); err != nil {
 		return daemonStartupPreflight{}, err
+	}
+	usageConfig, err := dcfg.AgentsView.Resolve(ctx, dcfg.Auth.TrustPrivateNetwork)
+	if err != nil {
+		return daemonStartupPreflight{}, err
+	}
+	usageService, err := agentsview.NewService(usageConfig, dcfg.Auth.TrustPrivateNetwork)
+	if err != nil {
+		return daemonStartupPreflight{}, errors.New("[agentsview] unable to initialize usage source")
 	}
 	if listen != "" {
 		dcfg.Sources["listen"] = "--listen"
@@ -1168,12 +1179,10 @@ func preflightDaemonStartup(ctx context.Context, listen string, insecureReadonly
 	}
 	savedEmbeddings := dcfg.Search.Embeddings
 	chosen, choiceErr := applySharedEmbeddingChoice(ctx, savedEmbeddings, dbPath)
-	if choiceErr == nil {
-		dcfg.Search.Embeddings = chosen
-	}
+	dcfg.Search.Embeddings = chosen
 	embedder, vectorsPath, err := preflightEmbeddingStartup(dcfg.Search.Embeddings, dbPath)
 	if err != nil && chosen != savedEmbeddings {
-		choiceErr = fmt.Errorf("preflight: %w", err)
+		choiceErr = errors.Join(choiceErr, fmt.Errorf("preflight: %w", err))
 		dcfg.Search.Embeddings = savedEmbeddings
 		embedder, vectorsPath, err = preflightEmbeddingStartup(savedEmbeddings, dbPath)
 	}
@@ -1185,6 +1194,8 @@ func preflightDaemonStartup(ctx context.Context, listen string, insecureReadonly
 		Config:         dcfg,
 		Web:            dcfg.Web,
 		MCPToken:       mcpToken,
+		AgentsView:     usageService,
+		UsageConfig:    usageConfig,
 		Listen:         listen,
 		Namespace:      ns,
 		Endpoint:       endpoint,
@@ -1242,7 +1253,7 @@ func joinInts(values []int, sep string) string {
 func daemonReloadCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "reload",
-		Short: "ask a running daemon to reload hooks and embedding credentials",
+		Short: "ask a running daemon to reload hooks and embedding and AgentsView credentials",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := requireCurrentHomeDaemonCommand(); err != nil {
 				return err

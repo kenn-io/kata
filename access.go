@@ -15,7 +15,10 @@ var ErrAccessDenied = errors.New("kata: access denied")
 // Principal is the authenticated identity supplied by an embedding host.
 // Subject is a stable opaque identifier and also anchors lease ownership. Its
 // exact bytes are significant; callers must supply the same canonical value
-// on every request.
+// on every request. A close records a nonempty Subject as actor_subject when it
+// is valid UTF-8 without NUL bytes. Issue-scoped readers do not receive it;
+// project-scoped readers can read it in project history.
+// Hosts should keep Subject short; Kata copies it into each close event unbounded.
 // Actor is the display snapshot Kata records on mutations instead of accepting
 // an actor from request data.
 type Principal struct {

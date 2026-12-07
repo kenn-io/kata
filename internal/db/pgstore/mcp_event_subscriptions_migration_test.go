@@ -44,6 +44,7 @@ func mcpEventSubscriptionsShape(ctx context.Context, t *testing.T, admin *sql.DB
 }
 
 func TestMCPEventSubscriptionsMigrationMatchesFreshSchema(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
 	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
@@ -55,8 +56,7 @@ func TestMCPEventSubscriptionsMigrationMatchesFreshSchema(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = admin.Close() })
 	dropMCPEventSubscriptionsSchema(ctx, t, admin, schema)
-	_, err = admin.ExecContext(ctx, `UPDATE mcp_events_upgrade.meta SET value='49' WHERE key='schema_version'`)
-	require.NoError(t, err)
+	stampSchemaVersion(ctx, t, admin, "mcp_events_upgrade", "49")
 
 	upgraded, err := pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{Schema: schema, SchemaMode: pgstore.SchemaModeBootstrap})
 	require.NoError(t, err)

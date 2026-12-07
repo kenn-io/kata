@@ -127,6 +127,16 @@ func AuthorizeRelayReleasePrefix(ctx context.Context, tx Transaction, lookup *Ev
 		return CheckProjectAccessTransaction(ctx, tx, uid)
 	}
 	for i, event := range events {
+		// Internal relay work without a requesting peer has no negotiation boundary.
+		if features, scoped := ctx.Value(relayPeerEventFeaturesKey{}).(string); scoped {
+			required, err := runSessionFeature(event.Type, string(event.Payload))
+			if err != nil {
+				return i, err
+			}
+			if err := RequireEventFeatures(features, required); err != nil {
+				return i, err
+			}
+		}
 		if err := RelayEventPeerProjects(event, lookup, visit); err != nil {
 			return i, err
 		}

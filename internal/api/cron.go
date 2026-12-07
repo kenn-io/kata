@@ -78,22 +78,32 @@ func CronWorkflowDefinitionFrom(value cron.WorkflowDefinition) CronWorkflowDefin
 type CronJob struct {
 	db.CronDefinition
 	Definition CronJobDefinition `json:"definition"`
+	UpdatedBy  *string           `json:"updated_by" doc:"Actor of the winning definition event, or null when that event is not held locally."`
 }
 
 // CronWorkflow combines workflow identity and revision with its portable definition.
 type CronWorkflow struct {
 	db.CronDefinition
 	Definition CronWorkflowDefinition `json:"definition"`
+	UpdatedBy  *string                `json:"updated_by" doc:"Actor of the winning definition event, or null when that event is not held locally."`
 }
 
 // CronJobFrom converts a storage value to its API representation.
 func CronJobFrom(value db.CronJob) CronJob {
-	return CronJob{value.CronDefinition, CronJobDefinitionFrom(value.Definition)}
+	identity := value.CronDefinition
+	// The API value holds the editor once, as the top-level field. The embedded
+	// storage copy is not part of the wire contract, so clear it to keep the
+	// value equal to its own JSON round trip.
+	identity.UpdatedBy = nil
+	return CronJob{identity, CronJobDefinitionFrom(value.Definition), value.UpdatedBy}
 }
 
 // CronWorkflowFrom converts a storage value to its API representation.
 func CronWorkflowFrom(value db.CronWorkflow) CronWorkflow {
-	return CronWorkflow{value.CronDefinition, CronWorkflowDefinitionFrom(value.Definition)}
+	identity := value.CronDefinition
+	// See CronJobFrom: the editor lives only in the top-level API field.
+	identity.UpdatedBy = nil
+	return CronWorkflow{identity, CronWorkflowDefinitionFrom(value.Definition), value.UpdatedBy}
 }
 
 // CronDefinitionRequest addresses one project-scoped definition.
@@ -125,6 +135,33 @@ type CronDefinitionActionRequest struct {
 type CronJobActionRequest struct {
 	Authorization string `header:"Authorization"`
 	CronDefinitionActionRequest
+}
+
+// CronJobEnabledActionBody changes enabled without requiring a full definition.
+type CronJobEnabledActionBody struct {
+	Actor            string `json:"actor,omitempty"`
+	ExpectedEventUID string `json:"expected_event_uid,omitempty"`
+}
+
+// CronJobEnabledActionRequest addresses an attributed pause or resume.
+type CronJobEnabledActionRequest struct {
+	Authorization string `header:"Authorization"`
+	CronDefinitionRequest
+	Body *CronJobEnabledActionBody
+}
+
+// CronJobResumeBody optionally discards scheduled backlog under retained CAS.
+type CronJobResumeBody struct {
+	Actor            string `json:"actor,omitempty"`
+	ExpectedEventUID string `json:"expected_event_uid,omitempty"`
+	DiscardMissed    bool   `json:"discard_missed,omitempty"`
+}
+
+// CronJobResumeRequest addresses an attributed resume with optional discard.
+type CronJobResumeRequest struct {
+	Authorization string `header:"Authorization"`
+	CronDefinitionRequest
+	Body *CronJobResumeBody `required:"false"`
 }
 
 // PutCronJobBody carries a job definition and optional replacement precondition.
@@ -171,8 +208,9 @@ type ReplaceCronWorkflowRequest struct {
 // CronJobResponse returns the job and events committed by its mutation.
 type CronJobResponse struct {
 	Body struct {
-		Job    CronJob    `json:"job"`
-		Events []db.Event `json:"events,omitempty"`
+		Job      CronJob       `json:"job"`
+		Passover *CronPassover `json:"passover"`
+		Events   []db.Event    `json:"events,omitempty"`
 	}
 }
 
@@ -209,7 +247,10 @@ type CronWorkflowResponse struct {
 // ListCronJobsResponse returns the selected portable jobs.
 type ListCronJobsResponse struct {
 	Body struct {
-		Jobs []CronJob `json:"jobs"`
+		Jobs         []CronJob                `json:"jobs"`
+		Passovers    map[string]*CronPassover `json:"passovers"`
+		ProjectPause *CronProjectPause        `json:"project_pause"`
+		Controls     []string                 `json:"controls,omitempty"`
 	}
 }
 

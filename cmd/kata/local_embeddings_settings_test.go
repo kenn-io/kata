@@ -1,29 +1,46 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemonruntime"
+	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/telemetry"
 	"go.kenn.io/kata/internal/testenv"
 	kitdaemon "go.kenn.io/kit/daemon"
+	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/embedlocal"
+	"go.kenn.io/kit/embedserver"
 )
+
+type recordingEmbeddingBackend func(context.Context, int, []embedclient.Input) ([][]float32, error)
+
+func (f recordingEmbeddingBackend) Encode(ctx context.Context, dims int, inputs []embedclient.Input) ([][]float32, error) {
+	return f(ctx, dims, inputs)
+}
 
 func TestLocalEmbeddingsSetupStatus(t *testing.T) {
 	home := clearLocalEmbeddingsEnv(t)
@@ -35,21 +52,60 @@ func TestLocalEmbeddingsSetupStatus(t *testing.T) {
 		t.Run(tc.provider, func(t *testing.T) {
 			cfg, err := config.ParseSearchConfig(fmt.Appendf(nil, "[search.embeddings]\nbase_url = %q\nmodel = \"nomic-embed-text\"\ndims = 768\n", tc.url))
 			require.NoError(t, err)
-			setup := &localEmbeddingsSetup{embeddings: cfg.Embeddings}
+			client, err := embedding.New(embedding.ClientConfig(cfg.Embeddings))
+			require.NoError(t, err)
+			setup := &localEmbeddingsSetup{embeddings: cfg.Embeddings, embedder: client}
 			status, err := setup.Status(t.Context())
 			require.NoError(t, err, "configured external search does not use the shared local installation")
 			require.Equal(t, tc.provider, status.Provider)
+			require.Equal(t, tc.url, status.Endpoint)
+			require.Equal(t, "nomic-embed-text", status.Model)
+			require.Equal(t, 768, status.Dimensions)
 			require.False(t, status.CanChange)
 		})
 	}
 }
 
+func TestLocalEmbeddingsStatusDiscovery(t *testing.T) {
+	previous := localEmbeddingsEndpoint
+	t.Cleanup(func() { localEmbeddingsEndpoint = previous })
+	ec := config.EmbeddingsConfig{Local: true, Model: "nomic-embed-text", Dims: 768}
+	clientConfig := embedding.ClientConfig(ec)
+	clientConfig.Endpoint = func(context.Context) (string, error) { return "", nil }
+	client, err := embedding.New(clientConfig)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name     string
+		endpoint string
+		err      error
+	}{
+		{"discovered", "http://127.0.0.1:4600", nil},
+		{"server not running", "", embedlocal.ErrNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			localEmbeddingsEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
+				require.True(t, opts.SkipOllama)
+				return tc.endpoint, tc.err
+			}
+			setup := &localEmbeddingsSetup{embeddings: ec, embedder: client}
+			status, err := setup.Status(t.Context())
+			require.NoError(t, err)
+			require.Equal(t, "built_in", status.Provider)
+			require.Equal(t, tc.endpoint, status.Endpoint)
+		})
+	}
+}
+
 func TestLocalEmbeddingsRestart(t *testing.T) {
+	var logs bytes.Buffer
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
 	previous := localEmbeddingsInspect
 	localEmbeddingsInspect = func(context.Context, embedlocal.Options) (embedlocal.Status, error) { return embedlocal.Status{}, nil }
 	t.Cleanup(func() { localEmbeddingsInspect = previous })
-	startErr := errors.New("helper could not start")
-	exitErr := errors.New("replacement refused")
+	startErr := errors.New("run kata daemon restart")
+	exitErr := errors.New("set KATA_HOME and retry")
 	for _, tc := range []struct {
 		name              string
 		callback          bool
@@ -64,6 +120,7 @@ func TestLocalEmbeddingsRestart(t *testing.T) {
 		{name: "helper exit", callback: true, attempts: 1, calls: 1, exitErr: exitErr, canRestart: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			logs.Reset()
 			calls := 0
 			setup := &localEmbeddingsSetup{job: &api.LocalEmbeddingsJob{State: "restart"}}
 			if tc.callback {
@@ -83,11 +140,14 @@ func TestLocalEmbeddingsRestart(t *testing.T) {
 			require.Equal(t, "restart", status.Job.State)
 			require.Equal(t, tc.canRestart, status.CanRestart)
 			require.Equal(t, tc.calls, calls)
-			if tc.startErr != nil {
-				require.Contains(t, status.Job.Error, tc.startErr.Error())
-			}
-			if tc.exitErr != nil {
-				require.Contains(t, status.Job.Error, tc.exitErr.Error())
+			if tc.startErr != nil || tc.exitErr != nil {
+				require.Equal(t, "The restart helper failed. Check the server logs for details.", status.Job.Error)
+				rawErr := tc.startErr
+				if rawErr == nil {
+					rawErr = tc.exitErr
+				}
+				require.Contains(t, logs.String(), rawErr.Error())
+				require.NotContains(t, status.Job.Error, rawErr.Error())
 			}
 		})
 	}
@@ -113,7 +173,6 @@ func TestLocalEmbeddingsRestart(t *testing.T) {
 		}
 	})
 }
-
 func TestLocalEmbeddingsSetupSavesUntilManualRestart(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -229,7 +288,6 @@ func TestLocalEmbeddingsSetupSavesUntilManualRestart(t *testing.T) {
 				require.False(t, status.CanChange)
 			} else {
 				require.Equal(t, "failed", status.Job.State)
-				require.Contains(t, status.Job.Error, "pgvector")
 				require.Zero(t, installs.Load())
 				require.Equal(t, original, data)
 				require.True(t, status.CanChange, "the owner can retry after database preparation")
@@ -282,6 +340,74 @@ func TestLocalEmbeddingsTurnOnPreservesProviderSavedAfterStartup(t *testing.T) {
 	require.Equal(t, original, got, "a page loaded while search was off cannot switch a provider saved later")
 }
 
+func TestLocalEmbeddingsTurnOnFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name, baseURL, config, want string
+		failure                     error
+		prepare                     func(*testing.T, *localEmbeddingsSetup, string)
+	}{
+		{name: "provider override", baseURL: "http://example.test", want: "An administrator must unset KATA_SEARCH_EMBEDDINGS_BASE_URL before turning on built-in search."},
+		{name: "invalid config", config: "[search.embeddings]\nbase_url = 'https://example.com'\n", want: "Couldn't turn on search by meaning because the search settings are invalid. An administrator must fix them first."},
+		{name: "missing config link target", want: "The config.toml link points to a missing file. Create its target or remove the link, then try again.", prepare: func(t *testing.T, _ *localEmbeddingsSetup, home string) {
+			if err := os.Symlink("missing.toml", filepath.Join(home, "config.toml")); err != nil {
+				t.Skipf("symlink unavailable: %v", err)
+			}
+		}},
+		{name: "endpoint unavailable", want: "Search setup stopped. Check the server logs for details.", prepare: func(_ *testing.T, _ *localEmbeddingsSetup, _ string) {
+			localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) {
+				return "", errors.New("endpoint unavailable")
+			}
+		}},
+		{name: "disk full", want: "Not enough disk space to turn on search. Free space, then try again.", prepare: func(_ *testing.T, _ *localEmbeddingsSetup, _ string) {
+			localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) {
+				return "", fmt.Errorf("download: %w", syscall.ENOSPC)
+			}
+		}},
+		{name: "server log permission", want: "The server couldn't access a file or directory. Check its permissions.", prepare: func(_ *testing.T, _ *localEmbeddingsSetup, _ string) {
+			localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) {
+				return "", fmt.Errorf("open server log: %w", os.ErrPermission)
+			}
+		}},
+		{name: "database permissions", want: "Couldn't prepare the database for search. Check database permissions.", prepare: func(_ *testing.T, setup *localEmbeddingsSetup, _ string) {
+			setup.vectorReady = func(context.Context) error { return &pgconn.PgError{Code: "42501", Message: "permission denied"} }
+		}},
+		{name: "database unavailable", want: "Couldn't prepare the database for search. Check database access and pgvector.", prepare: func(_ *testing.T, setup *localEmbeddingsSetup, _ string) {
+			setup.vectorReady = func(context.Context) error { return errors.New("database unavailable") }
+		}},
+		{name: "download connection refused", want: "Couldn't download search files. Check the server's network connection, then try again.", prepare: func(_ *testing.T, _ *localEmbeddingsSetup, _ string) {
+			localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) { return "", embedlocal.ErrNotFound }
+			localEmbeddingsInstall = func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
+				return embedlocal.Installation{}, fmt.Errorf("download model: %w", &url.Error{Op: "Get", URL: "https://example.com/model", Err: &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}})
+			}
+		}},
+		{name: "config write permission", failure: configWriteError{os.ErrPermission}, want: "Couldn't save search settings. Check the configuration directory permissions, then try again."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.failure != nil {
+				require.Equal(t, tc.want, localEmbeddingsFailureMessage(tc.failure, false))
+				return
+			}
+			clearLocalEmbeddingsEnv(t)
+			home := setupKataEnv(t)
+			t.Setenv("KATA_SEARCH_EMBEDDINGS_BASE_URL", tc.baseURL)
+			if tc.config != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(tc.config), 0o600))
+			}
+			oldEndpoint, oldInstall := localEmbeddingsEndpoint, localEmbeddingsInstall
+			t.Cleanup(func() { localEmbeddingsEndpoint, localEmbeddingsInstall = oldEndpoint, oldInstall })
+			var run func(context.Context)
+			setup := &localEmbeddingsSetup{start: func(work func(context.Context)) bool { run = work; return true }}
+			if tc.prepare != nil {
+				tc.prepare(t, setup, home)
+			}
+			require.NoError(t, setup.TurnOn(t.Context()))
+			run(t.Context())
+			require.Equal(t, "failed", setup.job.State)
+			require.Equal(t, tc.want, setup.job.Error)
+		})
+	}
+}
+
 func TestSharedChoiceDaemonStartup(t *testing.T) {
 	for _, scenario := range []string{"vector path directory", "preflight", "enabled"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -311,10 +437,11 @@ func TestSharedChoiceDaemonStartup(t *testing.T) {
 				t.Cleanup(func() { localEmbeddingsEndpoint = oldEndpoint })
 				localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) { return provider.URL, nil }
 			}
-			baseURL := launchDaemon(t)
+			baseURL := launchDaemonWithTimeout(t, 10*time.Second)
 			status := getJSON[api.LocalEmbeddingsStatus](t, baseURL+"/api/v1/embeddings/local")
 			if scenario == "enabled" {
 				require.Equal(t, "built_in", status.Provider)
+				require.Equal(t, "nomic-embed-text", status.Model)
 			} else {
 				require.Equal(t, "none", status.Provider)
 			}
@@ -325,11 +452,95 @@ func TestSharedChoiceDaemonStartup(t *testing.T) {
 			}](t, baseURL+"/api/v1/projects", map[string]string{"name": "example-project", "actor": "user-a"})
 			projectURL := fmt.Sprintf("%s/api/v1/projects/%d", baseURL, project.Project.ID)
 			postJSONOK(t, projectURL+"/issues", map[string]string{"title": "Repair bicycle", "actor": "user-a"})
+			type searchResult struct {
+				Mode           string          `json:"mode"`
+				DegradedReason string          `json:"degraded_reason"`
+				Results        []api.SearchHit `json:"results"`
+			}
+			var result searchResult
+			if scenario == "enabled" {
+				require.EventuallyWithT(t, func(c *assert.CollectT) { //nolint:kennlint // sleeptest: waits for the initial embedding generation
+					result = getJSON[searchResult](t, projectURL+"/search?q=bicycle")
+					assert.Equal(c, "hybrid", result.Mode, "degraded reason: %s", result.DegradedReason)
+					if assert.Len(c, result.Results, 1) {
+						assert.Equal(c, "Repair bicycle", result.Results[0].Issue.Title)
+					}
+				}, 10*time.Second, 20*time.Millisecond)
+			} else {
+				result = getJSON[searchResult](t, projectURL+"/search?q=bicycle")
+				require.Equal(t, "lexical", result.Mode)
+			}
+			require.Len(t, result.Results, 1)
+			require.Equal(t, "Repair bicycle", result.Results[0].Issue.Title)
+		})
+	}
+}
+
+func TestSharedServerDaemonStartup(t *testing.T) {
+	for _, listed := range []bool{true, false} {
+		t.Run(fmt.Sprintf("listed=%t", listed), func(t *testing.T) {
+			clearLocalEmbeddingsEnv(t)
+			resetFlags(t)
+			setupKataEnv(t)
+			t.Setenv("PORT", "")
+			t.Setenv("KATA_DSN", "")
+			t.Setenv("KATA_AUTH_TOKEN", "")
+			t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
+			var projectPath string
+			createTask := func(t *testing.T, baseURL string) {
+				project := postJSON[struct {
+					Project struct {
+						ID int64 `json:"id"`
+					} `json:"project"`
+				}](t, baseURL+"/api/v1/projects", map[string]string{"name": "example-project", "actor": "user-a"})
+				projectPath = fmt.Sprintf("/api/v1/projects/%d", project.Project.ID)
+				postJSONOK(t, baseURL+projectPath+"/issues", map[string]string{"title": "Repair bicycle", "actor": "user-a"})
+			}
+			if listed {
+				require.True(t, t.Run("create task", func(t *testing.T) {
+					createTask(t, launchDaemonWithTimeout(t, 30*time.Second))
+				}))
+			}
+			documentSeen := make(chan struct{})
+			var documentOnce sync.Once
+			provider := httptest.NewServer(embedserver.Handler(recordingEmbeddingBackend(func(_ context.Context, dims int, inputs []embedclient.Input) ([][]float32, error) {
+				if dims != 2 {
+					return nil, embedclient.ErrInvalidDimensions
+				}
+				vectors := make([][]float32, len(inputs))
+				for i, input := range inputs {
+					if input.Role == "document" && strings.Contains(input.Text, "Repair bicycle") {
+						documentOnce.Do(func() { close(documentSeen) })
+					}
+					vectors[i] = []float32{1, 0}
+				}
+				return vectors, nil
+			}), []string{"shared-model"}))
+			t.Cleanup(provider.Close)
+			apps := []string{"other"}
+			if listed {
+				apps = append(apps, "kata")
+			}
+			require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: provider.URL + "/v1", Model: "shared-model", Dimensions: 2, Apps: apps}))
+			baseURL := launchDaemonWithTimeout(t, 30*time.Second)
+			if listed {
+				status := getJSON[api.LocalEmbeddingsStatus](t, baseURL+"/api/v1/embeddings/local")
+				require.Equal(t, provider.URL+"/v1", status.Endpoint)
+				ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+				defer cancel()
+				select {
+				case <-documentSeen:
+				case <-ctx.Done():
+					t.Fatal("existing task did not reach the shared embedding server", ctx.Err())
+				}
+			} else {
+				createTask(t, baseURL)
+			}
 			result := getJSON[struct {
 				Mode    string          `json:"mode"`
 				Results []api.SearchHit `json:"results"`
-			}](t, projectURL+"/search?q=bicycle")
-			if scenario == "enabled" {
+			}](t, baseURL+projectPath+"/search?q=bicycle")
+			if listed {
 				require.Equal(t, "hybrid", result.Mode)
 			} else {
 				require.Equal(t, "lexical", result.Mode)

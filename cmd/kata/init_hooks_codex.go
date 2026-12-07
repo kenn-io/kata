@@ -13,6 +13,9 @@ import (
 	"go.kenn.io/kit/agenthook"
 )
 
+// Codex caps SessionEnd hooks at three seconds.
+const codexSessionEndTimeout = 3 * time.Second
+
 // Keep init's user-contract and tracked-workspace policy while publishing the
 // complete native bundle together with the other selected integrations.
 func planInitCodexHooks(ctx context.Context, opts nativeAgentHookOptions) (nativeAgentHookPlan, error) {
@@ -175,7 +178,7 @@ func installCodexAttentionHook(configPath string, before map[string]any) (bool, 
 	}
 	endResult, err := installOwnedAgentHooks(agenthook.AgentCodex, agenthook.InstallOptions{
 		ConfigPath: configPath, Executable: "kata", Arguments: []string{"attention-hook", "end"}, Marker: "attention-hook end",
-		Hooks: []agenthook.Hook{{Event: agenthook.EventSessionEnd, Timeout: 10 * time.Second}},
+		Hooks: []agenthook.Hook{{Event: agenthook.EventSessionEnd, Timeout: codexSessionEndTimeout}},
 	})
 	return attentionResult.Changed || endResult.Changed, err
 }

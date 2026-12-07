@@ -65,10 +65,18 @@ func portableKey(value string) bool {
 	return true
 }
 
+// ValidateVersion rejects stored definitions this client cannot interpret.
+func (j JobDefinition) ValidateVersion() error {
+	if !j.SupportedVersion() {
+		return invalid("unsupported job version")
+	}
+	return nil
+}
+
 // Validate checks the portable job contract without granting execution.
 func (j JobDefinition) Validate() error {
-	if j.Version != 1 {
-		return invalid("unsupported job version")
+	if err := j.ValidateVersion(); err != nil {
+		return err
 	}
 	if j.Kind != "job" {
 		return invalid("unknown job kind")
@@ -195,7 +203,7 @@ func validRecipient(value string) bool {
 
 // Validate checks step identities, ordering and bounded retry settings.
 func (f WorkflowDefinition) Validate() error {
-	if f.Version != 1 {
+	if !f.SupportedVersion() {
 		return invalid("unsupported workflow version")
 	}
 	if len(f.Steps) == 0 {

@@ -1,5 +1,5 @@
 [project]
-site_name = "kata カタ"
+site_name = "kata"
 site_url = "https://katatracker.com/docs/"
 site_description = "Local-first issue tracking for humans and coding agents."
 site_author = "Kenn Software LLC"
@@ -26,6 +26,7 @@ nav = [
     {"Issue attachments" = "guide/attachments.md"},
     {"Workspaces and projects" = "guide/workspaces-projects.md"},
     {"Cron failure alerts" = "guide/cron-failure-alerts.md"},
+    {"Author cron jobs with an agent" = "guide/cron-authoring.md"},
     {"Share projects between hubs" = "guide/project-relays.md"},
     {"Semantic search" = "guide/semantic-search.md"},
     {"Comparisons" = "guide/comparisons.md"},
@@ -92,6 +93,8 @@ nav = [
 [project.theme]
 variant = "modern"
 custom_dir = "overrides"
+favicon = "assets/images/favicon.svg"
+logo = "assets/images/favicon.svg"
 # extra.css sets the docs faces; the theme's default Google Fonts request
 # would only delay first paint.
 font = false

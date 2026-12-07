@@ -55,7 +55,8 @@ type webDaemonResponse struct {
 }
 
 type webDaemonRosterResponse struct {
-	Daemons []webDaemonResponse `json:"daemons"`
+	Daemons                  []webDaemonResponse `json:"daemons"`
+	RepositoryLinkingAllowed bool                `json:"repository_linking_allowed"`
 }
 
 type resolvedWebDaemon struct {
@@ -167,7 +168,10 @@ func (g *webDaemonGateway) list(w http.ResponseWriter, r *http.Request) {
 	if defaultID == "" {
 		defaultID = g.defaultID(visible)
 	}
-	out := webDaemonRosterResponse{Daemons: make([]webDaemonResponse, 0, len(catalog))}
+	out := webDaemonRosterResponse{
+		Daemons:                  make([]webDaemonResponse, 0, len(catalog)),
+		RepositoryLinkingAllowed: checkWebLocalActiveDaemon() == nil,
+	}
 	for _, i := range visibleIndexes {
 		configured := catalog[i]
 		d := resolved[i]
@@ -891,6 +895,7 @@ func restrictWebDaemonLocalEmbeddings(response *http.Response, administrator boo
 	}
 	status.CanChange = false
 	status.CanRestart = false
+	status.Endpoint, status.Model, status.Dimensions = "", "", 0
 	if !administrator {
 		redactLocalEmbeddingsStatus(&status)
 	}
@@ -972,7 +977,7 @@ func webDaemonProxyRequestAllowed(r *http.Request, path string) bool {
 		return false
 	}
 	// The roster and browser telemetry belong to the daemon serving the page.
-	if path == "/api/v1/ui/daemons" || path == "/api/v1/ui/telemetry" {
+	if path == "/api/v1/ui/daemons" || path == "/api/v1/ui/telemetry" || path == "/api/v1/ui/github-import" || path == "/api/v1/ui/folders" {
 		return false
 	}
 	if (path == pathPing || path == pathHealth) && r.Method == http.MethodGet {

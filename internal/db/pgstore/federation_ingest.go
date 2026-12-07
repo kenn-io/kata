@@ -47,7 +47,7 @@ func (s *Store) IngestFederationEvents(
 			if err != nil {
 				return err
 			}
-			required, err := db.ProjectRequiredEventFeatures(ctx, tx, projectUID)
+			required, err := db.ProjectRequiredEventFeatures(ctx, tx, projectUID, true)
 			if err != nil {
 				return err
 			}
@@ -116,6 +116,9 @@ func (s *Store) IngestFederationEvents(
 			if err := validateFederationProjectEvent(
 				projectUID, params.SpokeInstanceUID, event, knownIssueUIDs,
 			); err != nil {
+				return err
+			}
+			if err := db.ValidateCronControlEvent(event, ""); err != nil {
 				return err
 			}
 			if err := db.ValidateEmbeddingProducerEvent(event, ""); err != nil {
@@ -312,10 +315,15 @@ func (s *Store) IngestFederationEvents(
 			!adoptionState.allowAuthorPreservation &&
 			!adoptionState.overrideSnapshotAuthors &&
 			!adoptionState.duplicateOnly
-		refused, err := s.authorizeFederationCurrentIssuesTx(ctx, tx, params, freshEvents, moveSnapshots, allowPartial)
+		notEnrolled, err := s.authorizeFederationCurrentIssuesTx(ctx, tx, params, freshEvents, moveSnapshots, allowPartial)
 		if err != nil {
 			return db.FinishTransactionRollback(ctx, err, tx.Rollback())
 		}
+		sessionRefused, err := db.RefusedCurrentRunSessionEvents(ctx, tx, params.ProjectID, params.EventFeatures, freshEvents, allowPartial, true)
+		if err != nil {
+			return err
+		}
+		refused := db.MergeFederationIngestRefusals(notEnrolled, sessionRefused)
 		if len(refused) > 0 {
 			for _, input := range prepared {
 				if input.duplicate {
@@ -556,7 +564,7 @@ func (s *Store) negotiateEmptyFederationIngest(ctx context.Context, params db.Fe
 	if err != nil {
 		return db.FederationIngestResult{}, err
 	}
-	required, err := db.ProjectRequiredEventFeatures(ctx, s, projectUID)
+	required, err := db.ProjectRequiredEventFeatures(ctx, s, projectUID, true)
 	if err != nil {
 		return db.FederationIngestResult{}, mapSQLError(err, nil)
 	}

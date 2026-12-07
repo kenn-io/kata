@@ -74,6 +74,8 @@ func TestCronProgressiveDiscovery(t *testing.T) {
 	s := connectRawTestServerWithOptions(t, Options{Client: inertTestClient(t), ProjectID: 42, ProjectName: "spoke-project", Actor: "example-agent", Version: "test"})
 	loaded := cronOK(t, s, "load_cron", map[string]any{})
 	require.Equal(t, true, loaded["loaded"])
+	require.Contains(t, loaded["tools"], "kata_cron_job_pause")
+	require.Contains(t, loaded["tools"], "kata_cron_job_resume")
 	after, err := s.ListTools(t.Context(), nil)
 	require.NoError(t, err)
 	require.Contains(t, toolNames(after.Tools), "kata_cron_job_create")
@@ -226,13 +228,38 @@ func TestCronParentScopeAndMismatch(t *testing.T) {
 	created := cronRecord(t, f.session, "cron_job_create", args, "job")
 	require.Equal(t, parent.UID, created["definition"].(map[string]any)["issue"].(map[string]any)["parent_uid"])
 	args["uid"] = cronNewUID(t, f.session)
-	args["parent_ref"] = "other-project#" + foreign.ShortID
-	require.True(t, cronCall(t, f.session, "cron_job_create", args).IsError)
-	args["parent_ref"] = parent.UID
-	definition["issue"].(map[string]any)["parent_uid"] = foreign.UID
-	require.True(t, cronCall(t, f.session, "cron_job_create", args).IsError)
-	args["parent_ref"] = ""
-	require.True(t, cronCall(t, f.session, "cron_job_create", args).IsError, "daemon rejects a cross-project parent UID")
+	for _, operation := range []string{"cron_job_create", "cron_job_validate"} {
+		fail := func(want string) {
+			t.Helper()
+			result := cronCall(t, f.session, operation, args)
+			require.True(t, result.IsError, operation)
+			require.Contains(t, string(mustJSON(t, result.Content)), want, operation)
+		}
+		reset := func() {
+			delete(args, "project")
+			args["parent_ref"] = parent.UID
+			delete(definition["issue"].(map[string]any), "parent_uid")
+		}
+		reset()
+		args["project"] = "other-project"
+		fail("is outside the MCP startup scope")
+		reset()
+		args["parent_ref"] = "other-project#" + foreign.ShortID
+		fail("parent_ref must belong to the selected project")
+		reset()
+		definition["issue"].(map[string]any)["parent_uid"] = foreign.UID
+		fail("parent_ref disagrees with definition.issue.parent_uid")
+		reset()
+		definition["issue"].(map[string]any)["parent_uid"] = foreign.UID
+		args["parent_ref"] = ""
+		if operation == "cron_job_validate" {
+			result := cronOK(t, f.session, operation, args)
+			require.Equal(t, false, result["valid"])
+			require.Equal(t, "dependencies", result["errors"].([]any)[0].(map[string]any)["stage"])
+		} else {
+			require.True(t, cronCall(t, f.session, operation, args).IsError, "daemon rejects a cross-project parent UID")
+		}
+	}
 }
 func TestCronDefinitionOpaqueNumbers(t *testing.T) {
 	f := newCronFixture(t)
@@ -306,8 +333,8 @@ func TestCronInvalidDefinitionsAndUIDs(t *testing.T) {
 	definition["secret_refs"] = map[string]any{"TOKEN": "env:TOKEN"}
 	require.True(t, cronCall(t, f.session, "cron_job_create", map[string]any{"uid": cronNewUID(t, f.session), "name": "Invalid secret", "definition": definition}).IsError)
 	require.Empty(t, cronOK(t, f.session, "cron_jobs", map[string]any{})["jobs"])
-}
 
+}
 func TestCronReadonlyAndIssueScopedCredentials(t *testing.T) {
 	f := newCronFixture(t)
 	readonly := daemon.NewServer(daemon.ServerConfig{DB: f.store, InsecureReadonly: true})
@@ -424,4 +451,36 @@ func TestCronFederatedAuthors(t *testing.T) {
 			require.Equal(t, actor, stored.Workflow.Author)
 		}
 	}
+}
+
+func TestCronJobEnabledTools(t *testing.T) {
+	f := newCronFixture(t)
+	id := cronNewUID(t, f.session)
+	job := cronRecord(t, f.session, "cron_job_create", map[string]any{"uid": id, "name": "Inspect", "definition": cronDefinition()}, "job")
+	// A malformed supplied revision must never become an unconditional action.
+	rejected := cronCall(t, f.session, "cron_job_resume", map[string]any{"uid": id, "expected_event_uid": " \t"})
+	require.True(t, rejected.IsError)
+	require.Contains(t, string(mustJSON(t, rejected)), "expected_event_uid")
+	current, err := f.store.CronJob(t.Context(), f.project.ID, id)
+	require.NoError(t, err)
+	require.Equal(t, job["definition_event_uid"], current.DefinitionEventUID)
+	// These booleans prove each tool chooses its matching generated operation.
+	resumed := cronRecord(t, f.session, "cron_job_resume", map[string]any{"uid": id}, "job")
+	require.Equal(t, true, resumed["definition"].(map[string]any)["enabled"])
+	require.True(t, cronCall(t, f.session, "cron_job_pause", map[string]any{"uid": id, "expected_event_uid": job["definition_event_uid"]}).IsError)
+	paused := cronRecord(t, f.session, "cron_job_pause", map[string]any{"uid": id, "expected_event_uid": resumed["definition_event_uid"]}, "job")
+	require.Equal(t, false, paused["definition"].(map[string]any)["enabled"])
+	cronOK(t, f.session, "cron_job_pause", map[string]any{"uid": id, "expected_event_uid": ""})
+}
+
+func TestCronProjectPauseTools(t *testing.T) {
+	f := newCronFixture(t)
+	paused := cronOK(t, f.session, "cron_project_pause", map[string]any{"reason": "Maintenance"})
+	require.Equal(t, true, paused["changed"])
+	state := paused["project_pause"].(map[string]any)
+	require.Equal(t, "example-agent", state["paused_by"])
+	require.Equal(t, "Maintenance", state["reason"])
+	resumed := cronOK(t, f.session, "cron_project_resume", map[string]any{})
+	require.Equal(t, true, resumed["changed"])
+	require.Nil(t, resumed["project_pause"])
 }

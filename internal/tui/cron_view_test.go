@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -22,7 +24,7 @@ func cronFixture(t *testing.T) Model {
 	m := newTestModel()
 	m.width, m.height = 80, 24
 	m.scope.projectName = "example-project"
-	p := cronData{}
+	p := cronData{project: cronProjectState{controls: []string{"job_pause"}}}
 	clock := generated.HLC{
 		Version: 1, PhysicalMs: snapshotFixedNow.UnixMilli(),
 		OriginInstanceUID: "01ARZ3NDEKTSV4RRFFQ69G5FB4",
@@ -33,7 +35,7 @@ func cronFixture(t *testing.T) Model {
 		DefinitionEventUID: "01ARZ3NDEKTSV4RRFFQ69G5FB2", DefinitionHlc: clock,
 		Definition: generated.CronJobDefinitionResponse{
 			Version: 1, Kind: "job", Enabled: true,
-			Trigger: generated.TriggerResponse{Kind: "cron", Cron: new("0 7 * * *")},
+			Trigger: generated.TriggerResponse{Kind: "cron", Cron: new("0 7 * * *"), Timezone: new("UTC")},
 			Action:  generated.ActionResponse{Kind: "execute", WorkflowUID: new("01ARZ3NDEKTSV4RRFFQ69G5FAW")},
 			Issue:   &generated.IssuePolicyResponse{Kind: "per-run", Title: new("Summary result")},
 			Overlap: "forbid", Catchup: "skip",
@@ -364,12 +366,16 @@ type cronReadTestAPI struct {
 	calls int
 }
 
-func (a *cronReadTestAPI) ListCronJobs(_ context.Context, id int64) ([]generated.CronJob, error) {
+func (a *cronReadTestAPI) ListCronJobs(_ context.Context, id int64) (CronJobsRead, error) {
 	if id != 7 {
-		return nil, fmt.Errorf("unexpected project %d", id)
+		return CronJobsRead{}, fmt.Errorf("unexpected project %d", id)
 	}
 	a.calls++
-	return slices.Clone(a.data.jobs), a.data.jobsErr
+	if a.data.jobsErr != nil {
+		// Like the real client, a failed read returns no jobs or cutoffs.
+		return CronJobsRead{}, a.data.jobsErr
+	}
+	return CronJobsRead{slices.Clone(a.data.jobs), a.data.passovers}, nil
 }
 func (a *cronReadTestAPI) ListCronWorkflows(_ context.Context, id int64) ([]generated.CronWorkflow, error) {
 	if id != 7 {
@@ -377,11 +383,11 @@ func (a *cronReadTestAPI) ListCronWorkflows(_ context.Context, id int64) ([]gene
 	}
 	return slices.Clone(a.data.workflows), a.data.workflowsErr
 }
-func (a *cronReadTestAPI) ListCronRuns(_ context.Context, id int64) ([]generated.CronRun, error) {
+func (a *cronReadTestAPI) ListCronRuns(_ context.Context, id int64) (CronRunPage, error) {
 	if id != 7 {
-		return nil, fmt.Errorf("unexpected project %d", id)
+		return CronRunPage{}, fmt.Errorf("unexpected project %d", id)
 	}
-	return slices.Clone(a.data.runs), a.data.runsErr
+	return CronRunPage{runs: slices.Clone(a.data.runs), filtered: a.data.skippedLeftOut}, a.data.runsErr
 }
 
 func TestCronReturnToKata(t *testing.T) {
@@ -560,10 +566,12 @@ func TestCronFilterAndTabState(t *testing.T) {
 
 func TestSnapshot_Cron(t *testing.T) {
 	defer snapshotInit(t)()
-	for _, name := range []string{"jobs", "jobs-filter", "jobs-unavailable", "runs", "job-detail", "run-detail", "workflow-detail", "help", "all-projects"} {
+	for _, name := range []string{"jobs", "jobs-paused", "jobs-filter", "jobs-unavailable", "runs", "job-detail", "run-detail", "workflow-detail", "help", "all-projects"} {
 		t.Run(name, func(t *testing.T) {
 			m := cronFixture(t)
 			switch name {
+			case "jobs-paused":
+				m.cron.data.jobs[0].Definition.Enabled = false
 			case "jobs-filter":
 				m = sendRune(m, '/')
 				m, _ = updateModel(m, tea.PasteMsg{Content: "daily"})
@@ -581,6 +589,7 @@ func TestSnapshot_Cron(t *testing.T) {
 				m = sendRune(m, '4')
 				m = sendKey(m, tea.KeyEnter)
 			case "help":
+				m.cron.data.project.controls = []string{"job_pause", "run_request", "cancel_request"}
 				m = sendRune(m, '?')
 			case "all-projects":
 				m.scope.allProjects = true
@@ -588,6 +597,36 @@ func TestSnapshot_Cron(t *testing.T) {
 			assertGolden(t, "cron-"+name, m.viewBody())
 		})
 	}
+}
+
+// The TUI displays the daemon's reported staleness verdict and deadline;
+// older daemons omit staleness and leave running runs unmarked.
+func TestCronStaleRunRendering(t *testing.T) {
+	defer snapshotInit(t)()
+	m := cronFixture(t)
+	r := &m.cron.data.runs[0]
+	r.Status, r.EndedAt = "running", nil
+	m = sendRune(m, '3')
+	require.NotContains(t, m.viewBody(), "· stale", "unevaluated runs stay unmarked")
+	deadline := snapshotFixedNow.Add(time.Minute)
+	raw := fmt.Sprintf(`{"staleness":{"stale":false,"stale_at":%q,"basis":"default"}}`, deadline.Format(time.RFC3339))
+	require.NoError(t, json.Unmarshal([]byte(raw), r))
+	require.NotContains(t, m.viewBody(), "· stale", "non-stale server verdict stays unmarked")
+	r.Staleness.Stale = true
+	for _, tab := range []rune{'2', '4'} {
+		view := sendRune(m, tab)
+		require.Contains(t, view.viewBody(), "running · stale", "last loaded run uses the same verdict")
+		view = sendKey(view, tea.KeyEnter)
+		_, _, lines := cronScreen(view)
+		var history strings.Builder
+		for _, line := range lines {
+			history.WriteString(line.text)
+		}
+		require.Contains(t, history.String(), "running · stale", "definition history uses the same verdict below the fold")
+	}
+	assertGolden(t, "cron-stale-runs", m.viewBody())
+	m = sendKey(m, tea.KeyEnter)
+	assertGolden(t, "cron-stale-run-detail", m.viewBody())
 }
 
 func TestCronRefreshKeepsSelectedRecord(t *testing.T) {
@@ -719,4 +758,29 @@ func TestCronRunDetailNamesDeletedDefinitionsAndDisplaysActor(t *testing.T) {
 	require.Contains(t, body, "Job: Daily summary · no longer defined")
 	require.Contains(t, body, "Workflow: Summary flow · no longer defined")
 	require.NotContains(t, body, "01ARZ3NDEKTSV4RRFFQ69G5FAV")
+}
+
+func (a *cronReadTestAPI) readCronProjectState(_ context.Context, id int64) (cronProjectState, error) {
+	if id != 7 {
+		return cronProjectState{}, fmt.Errorf("unexpected project %d", id)
+	}
+	return a.data.project, a.data.projectErr
+}
+
+func (a *cronReadTestAPI) ListCronRequests(context.Context, int64) ([]db.CronRequest, error) {
+	return a.data.requests, a.data.requestsErr
+}
+
+func TestCronRunDetailSessions(t *testing.T) {
+	m := cronFixture(t)
+	summary := &m.cron.data.runs[0].Summary
+	summary.Sessions = []generated.SessionResponse{{Agent: "claude", SessionID: "00000000-0000-4000-8000-000000000001", Step: new("main")}}
+	summary.SessionsIncomplete = new(true)
+	_, _, lines := cronDetail(m, cronRef{cronRuns, m.cron.data.runs[0].UID})
+	var out []string
+	for _, line := range lines {
+		out = append(out, line.text)
+	}
+	require.Contains(t, out, "Sessions:   claude 00000000 · main")
+	require.Contains(t, out, "            incomplete")
 }

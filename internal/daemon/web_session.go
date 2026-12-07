@@ -341,13 +341,16 @@ func browserAccessAdministrationRequest(r *http.Request) bool {
 	if !ok || len(parts) < 3 || parts[0] != "api" || parts[1] != "v1" {
 		return false
 	}
-	if len(parts) == 4 && parts[2] == "embeddings" && parts[3] == "local" {
+	if (len(parts) == 4 || len(parts) == 5 && parts[4] == "restart") && parts[2] == "embeddings" && parts[3] == "local" {
 		return r.Method == http.MethodPost
 	}
 	if parts[2] == "teams" {
 		return (len(parts) == 3 && r.Method == http.MethodPost) ||
 			(len(parts) == 4 && r.Method == http.MethodDelete) ||
 			(len(parts) == 6 && parts[4] == "members" && (r.Method == http.MethodPut || r.Method == http.MethodDelete))
+	}
+	if parts[2] == "tokens" {
+		return r.Method == http.MethodPost && (len(parts) == 3 || (len(parts) == 6 && parts[4] == "actions" && parts[5] == "revoke"))
 	}
 	return len(parts) == 5 && parts[2] == "projects" && parts[4] == "access" && r.Method == http.MethodPut
 }
@@ -481,11 +484,11 @@ func webLocalSPARequestAllowed(r *http.Request) bool {
 		return r.Method == http.MethodGet || r.Method == http.MethodPost
 	case "/api/v1/embeddings/local/restart":
 		return r.Method == http.MethodPost
-	case "/api/v1/ui/snapshot", "/api/v1/ui/references", "/api/v1/ui/issue-reference", "/api/v1/ui/daemons", pathEventsStreamPath:
+	case "/api/v1/ui/snapshot", "/api/v1/ui/references", "/api/v1/ui/issue-reference", "/api/v1/ui/daemons", "/api/v1/ui/folders", pathEventsStreamPath:
 		return r.Method == http.MethodGet
 	case "/api/v1/ui/session":
 		return r.Method == http.MethodDelete
-	case "/api/v1/projects", "/api/v1/ui/telemetry":
+	case "/api/v1/projects", "/api/v1/ui/telemetry", "/api/v1/ui/github-import":
 		return r.Method == http.MethodPost
 	}
 	if strings.HasPrefix(r.URL.Path, webDaemonProxyPrefix+"/") {
@@ -508,7 +511,7 @@ func webLocalSPARequestAllowed(r *http.Request) bool {
 	switch parts[1] {
 	case "federation":
 		return len(parts) == 3 && parts[2] == "status" && r.Method == http.MethodGet
-	case "metadata":
+	case "metadata", "imports":
 		return len(parts) == 2 && r.Method == http.MethodPost
 	case "recurrences":
 		return (len(parts) == 2 && (r.Method == http.MethodGet || r.Method == http.MethodPost)) ||

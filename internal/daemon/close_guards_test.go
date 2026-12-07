@@ -253,6 +253,51 @@ func TestCloseIssue_HostPrincipalCannotForgeTUIBypass(t *testing.T) {
 	assert.Equal(t, "open", got.Status)
 }
 
+func TestCloseIssue_HostSubjectBoundToIdempotencyReceipt(t *testing.T) {
+	d := openTestDB(t)
+	project, err := d.db.CreateProject(t.Context(), "example-workspace")
+	require.NoError(t, err)
+	server := daemon.NewServer(daemon.ServerConfig{DB: d.db, StartedAt: d.now})
+	t.Cleanup(func() { _ = server.Close() })
+	closeIssue := func(ref, key string, principal daemon.Principal) *httptest.ResponseRecorder {
+		t.Helper()
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
+			issuePathRef(project.ID, ref, "actions/close"),
+			strings.NewReader(`{"actor":"Alex","reason":"wontfix","message":"Reviewed this task and recorded why the requested work should stop here.","retry_protocol":"close-v1"}`))
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Idempotency-Key", key)
+		request = request.WithContext(daemon.WithPrincipal(request.Context(), principal))
+		response := httptest.NewRecorder()
+		server.Handler().ServeHTTP(response, request)
+		return response
+	}
+	issue, _, err := d.db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "host close", Author: "setup"})
+	require.NoError(t, err)
+	host := daemon.Principal{Kind: daemon.PrincipalHost, Actor: "Alex", Subject: "member-1"}
+	first := closeIssue(issue.ShortID, "host-close", host)
+	require.Equal(t, http.StatusOK, first.Code, first.Body.String())
+	host.Subject = "member-2"
+	other := closeIssue(issue.ShortID, "host-close", host)
+	assertAPIError(t, other.Code, other.Body.Bytes(), http.StatusConflict, "idempotency_mismatch")
+
+	legacy, _, err := d.db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "existing receipt", Author: "setup"})
+	require.NoError(t, err)
+	response := closeIssue(legacy.ShortID, "existing", daemon.Principal{Kind: daemon.PrincipalStaticToken, Subject: "token-subject"})
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	var result struct {
+		Event struct {
+			Payload string `json:"payload"`
+		} `json:"event"`
+	}
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &result))
+	var payload map[string]any
+	require.NoError(t, json.Unmarshal([]byte(result.Event.Payload), &payload))
+	require.NotContains(t, payload, "actor_subject")
+	replayed := closeIssue(legacy.ShortID, "existing", daemon.Principal{Kind: daemon.PrincipalHost, Actor: "Alex", Subject: "member-1"})
+	require.Equal(t, http.StatusOK, replayed.Code, replayed.Body.String())
+	require.Contains(t, replayed.Body.String(), `"reused":true`)
+}
+
 func TestCloseIssue_MultiValueForwardedLoopbackCannotForgeTUIBypass(t *testing.T) {
 	d := openTestDB(t)
 	project, err := d.db.CreateProject(t.Context(), "example-workspace")

@@ -33,9 +33,9 @@ func TestSchemaUpgradeOutlastsOrdinaryStatementLimit(t *testing.T) {
 	t.Cleanup(func() { _ = admin.Close() })
 	dropLaterReadyAndEventIndexes(ctx, t, admin, schema)
 	_, err = admin.ExecContext(ctx, `DROP INDEX slow_upgrade.idx_issues_uid_prefix;
-DROP INDEX slow_upgrade.idx_issues_project_uid_prefix;
-UPDATE slow_upgrade.meta SET value='44' WHERE key='schema_version'`)
+DROP INDEX slow_upgrade.idx_issues_project_uid_prefix`)
 	require.NoError(t, err)
+	stampSchemaVersion(ctx, t, admin, "slow_upgrade", "44")
 
 	pgstore.SetStatementTimeoutForTest(t, "1s")
 	blocker, err := admin.BeginTx(ctx, nil)

@@ -8,11 +8,14 @@ import (
 	"strconv"
 	"strings"
 
+	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 )
 
 const (
+	apiVersionCronValidate              = api.CronValidateAPIVersion
 	apiVersionSearchStatus              = "0.20.0"
 	apiVersionListSort                  = "0.21.0"
 	apiVersionDiscoveryPagination       = "0.27.0"
@@ -33,6 +36,10 @@ const (
 	apiVersionReadyPrioritySort         = "0.41.0"
 	apiVersionGlobalListFilters         = "0.9.0"
 	apiVersionDeleteReason              = "0.73.0"
+	apiVersionCronHistory               = "0.86.0"
+	apiVersionCronRunStatusFilter       = cron.APIVersionRunStatusFilter
+	// Inbox watch requires compact issue rows and complete cursor pagination.
+	apiVersionInboxWatch = "0.43.0"
 	// apiVersionMCPServer is the oldest daemon the native MCP server can
 	// drive: it pins relationship targets with to_project_uid and
 	// expected_project_uids and pages audit rows by event_id.

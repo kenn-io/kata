@@ -9,6 +9,8 @@ import (
 	"context"
 	"iter"
 	"time"
+
+	"go.kenn.io/kata/internal/cron"
 )
 
 // Storage is the backend-neutral domain API implemented by both SQLite and
@@ -16,16 +18,29 @@ import (
 // Production entry points hold a db.Storage; backend selection happens
 // through the storeopen DSN dispatcher.
 type Storage interface {
+	ListCronRequests(context.Context, CronRequestList) ([]CronRequest, error)
+	ListCronRequestProjects(context.Context) ([]int64, error)
+	SweepCronRequests(context.Context, int64, time.Time) (*Event, error)
+	RequestCron(context.Context, RequestCronIn) (RequestCronOut, error)
+	SetCronProjectPause(context.Context, SetCronProjectPauseIn) (PatchProjectMetadataOut, error)
+	ResumeCronJob(context.Context, ResumeCronJobIn) (ResumeCronJobOut, error)
+	CronJobControlRead(context.Context, int64, string) (CronJobControlRead, error)
+	ListCronJobControlReads(context.Context, int64, bool) ([]CronJobControlRead, error)
 	// Shared definitions, native recurring delivery and independently attributed execution evidence.
 	ObserveCronRun(context.Context, ObserveCronRun) (CronRunObservationResult, error)
 	CronRun(context.Context, int64, string) (CronRunView, error)
 	ListCronRuns(context.Context, CronRunList) ([]CronRunView, error)
+	CronRunStats(context.Context, CronRunStatsQuery) ([]cron.RunStatRow, bool, error)
+	ValidateCronJob(context.Context, CronValidationInput) (CronValidation, error)
+	ValidateCronWorkflow(context.Context, CronValidationInput) (CronValidation, error)
 	PutCronJob(context.Context, PutCronJob) (CronJob, []Event, error)
 	PutCronWorkflow(context.Context, PutCronWorkflow) (CronWorkflow, Event, error)
 	CronJob(context.Context, int64, string) (CronJob, error)
 	CronWorkflow(context.Context, int64, string) (CronWorkflow, error)
 	CronWorkflowMetadata(context.Context, int64, string) (CronDefinition, error)
 	ListCronJobs(context.Context, CronList) ([]CronJob, error)
+	ListCronJobVersions(context.Context, CronVersionList) (CronVersionPage, error)
+	ListCronWorkflowVersions(context.Context, CronVersionList) (CronVersionPage, error)
 	ListRecurringCronJobs(context.Context, string, int) ([]RecurringCronCandidate, error)
 	DispatchRecurringCron(context.Context, DispatchRecurringCronIn) (DispatchRecurringCronOut, error)
 	ListCronWorkflows(context.Context, CronList) ([]CronWorkflow, error)
@@ -100,6 +115,8 @@ type Storage interface {
 	CreateRelayEnrollment(ctx context.Context, p CreateRelayEnrollmentParams) (CreatedFederationEnrollment, error)
 	PendingRelayDeliveries(ctx context.Context, bindingUID, stream string, limit int) ([]RelayEnvelope, error)
 	AckRelayDeliveries(ctx context.Context, bindingUID string, epoch int64, stream string, through int64, digest string) error
+	RelayAcknowledgedThrough(ctx context.Context, bindingUID string, epoch int64, stream string) (int64, error)
+	RewindRelayDeliveries(ctx context.Context, bindingUID string, epoch int64, through int64) (int, error)
 	// root acceptance proofs, independent of compactable event history
 	RotateRootAuthority(ctx context.Context, transition RootKeyTransition) error
 	RootKeyTransitions(ctx context.Context, projectUID string) ([]RootKeyTransition, error)

@@ -68,7 +68,7 @@ func TestFederationEmbeddingRecipeExport(t *testing.T) {
 }
 
 func TestFederationEmbeddingRecipeUnconfiguredAndSharedChoice(t *testing.T) {
-	clearLocalEmbeddingsEnv(t)
+	home := clearLocalEmbeddingsEnv(t)
 	t.Setenv("KATA_HOME", t.TempDir())
 	var output bytes.Buffer
 	cmd := newFederationCmd()
@@ -82,6 +82,17 @@ func TestFederationEmbeddingRecipeUnconfiguredAndSharedChoice(t *testing.T) {
 	require.NoError(t, embedlocal.RecordChoice())
 	require.NoError(t, cmd.Execute())
 	require.NotEmpty(t, output.String())
+	output.Reset()
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".kenn", "embeddings", "search-by-meaning-server.json"), []byte(`{"future_access_rule":true}`), 0600))
+	require.NoError(t, cmd.Execute())
+	require.Contains(t, output.String(), "nomic-embed-text")
+	output.Reset()
+	require.NoError(t, os.Remove(filepath.Join(home, ".kenn", "embeddings", "search-by-meaning-server.json")))
+	require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: "http://127.0.0.1:12345/v1", Model: "shared-model", Dimensions: 4, Apps: []string{"kata"}}))
+	require.NoError(t, cmd.Execute())
+	var recipe embedding.ArtifactIdentity
+	require.NoError(t, json.Unmarshal(output.Bytes(), &recipe))
+	require.Equal(t, "shared-model", recipe.Model)
 	output.Reset()
 	t.Setenv("KATA_DSN", "postgres://example.invalid/kata")
 	require.ErrorContains(t, cmd.Execute(), "embeddings are not configured")

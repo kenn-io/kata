@@ -7,7 +7,7 @@ import {
   within,
 } from '@testing-library/svelte'
 import type { ComponentProps } from 'svelte'
-import { tick } from 'svelte'
+import { createRawSnippet, tick } from 'svelte'
 import { fromStore, writable } from 'svelte/store'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -108,6 +108,17 @@ describe('IssueCollection', () => {
     vi.unstubAllGlobals()
     vi.unstubAllEnvs()
     vi.useRealTimers()
+  })
+
+  it('keeps the lead mounted when switching between empty and populated views', async () => {
+    const lead = createRawSnippet(() => ({ render: () => '<input aria-label="First task" />' }))
+    const empty = createRawSnippet(() => ({ render: () => '<p>Empty workspace</p>' }))
+    const view = render(IssueCollection, { props: { currentView, lead, empty, onSelect: vi.fn() } })
+    const input = screen.getByRole('textbox', { name: 'First task' })
+    expect(screen.getByText('Empty workspace')).toBeTruthy()
+    await view.rerender({ empty: undefined })
+    expect(screen.getByRole('textbox', { name: 'First task' })).toBe(input)
+    expect(screen.getByText('Review example project')).toBeTruthy()
   })
 
   describe('capped render', () => {
@@ -901,6 +912,109 @@ describe('IssueCollection', () => {
 
     expect(container.querySelector('.cell-due')?.textContent?.trim()).toBe('Aug 31')
     expect(screen.getByRole('button', { name: /Due Aug 31/ })).toBeTruthy()
+  })
+
+  it('shows needs-review once, as the Review badge, not also as a label', () => {
+    const review = task({
+      uid: 'issue-review',
+      title: 'Review me',
+      labels: ['needs-review', 'docs'],
+    })
+    const { container } = render(IssueCollection, {
+      props: {
+        currentView: viewWithIssues([review]),
+        selectedIssueUID: null,
+        loading: false,
+        onSelect: () => {},
+      },
+    })
+
+    expect(container.querySelector('.attention-badge')?.textContent?.trim()).toBe('Review')
+    const tags = [...container.querySelectorAll('.cell-tags .kit-chip, .cell-tags > *')].map(
+      (tag) => tag.textContent?.trim(),
+    )
+    expect(tags).toContain('docs')
+    expect(tags).not.toContain('needs-review')
+  })
+
+  it('badges a row that needs attention and gives its reason', () => {
+    const stuck = task({
+      uid: 'issue-stuck',
+      title: 'Stuck on credentials',
+      metadata: { 'work.attention': 'stuck', 'work.attention_msg': 'CI token expired' },
+    })
+    const quiet = task({ uid: 'issue-quiet', title: 'Quiet task' })
+    const { container } = render(IssueCollection, {
+      props: {
+        currentView: viewWithIssues([stuck, quiet]),
+        selectedIssueUID: null,
+        loading: false,
+        onSelect: () => {},
+      },
+    })
+
+    const badges = container.querySelectorAll('.attention-badge')
+    expect(badges).toHaveLength(1)
+    expect(badges[0]!.textContent?.trim()).toBe('Stuck')
+    expect(badges[0]!.getAttribute('title')).toBe('Stuck: CI token expired')
+    expect(
+      screen.getByRole('button', { name: /Stuck on credentials.*Stuck: CI token expired/ }),
+    ).toBeTruthy()
+  })
+
+  it('keeps Needs attention grouped by urgency under the default sort', () => {
+    const stuck = task({
+      uid: 'issue-stuck',
+      title: 'Stuck task',
+      updated_at: '2026-05-01T08:00:00Z',
+    })
+    const asked = task({
+      uid: 'issue-asked',
+      title: 'Asked task',
+      updated_at: '2026-05-15T08:00:00Z',
+    })
+    render(IssueCollection, {
+      props: {
+        currentView: {
+          name: 'attention',
+          fetched_at: '2026-05-16T10:00:00Z',
+          groups: [
+            { id: 'attention-stuck', title: 'Stuck', issues: [stuck] },
+            { id: 'attention-request', title: 'Requests', issues: [asked] },
+          ],
+        },
+        selectedIssueUID: null,
+        loading: false,
+        onSelect: () => {},
+      },
+    })
+
+    expect(
+      screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent?.trim()),
+    ).toEqual(['Stuck 1', 'Requests 1'])
+  })
+
+  it('leaves the badge to the group heading in Needs attention, and keeps the reason for screen readers', () => {
+    const stuck = task({
+      uid: 'issue-stuck',
+      title: 'Stuck task',
+      metadata: { 'work.attention': 'stuck', 'work.attention_msg': 'CI token expired' },
+    })
+    const { container } = render(IssueCollection, {
+      props: {
+        currentView: {
+          name: 'attention',
+          fetched_at: '2026-05-16T10:00:00Z',
+          groups: [{ id: 'attention-stuck', title: 'Stuck', issues: [stuck] }],
+        },
+        selectedIssueUID: null,
+        loading: false,
+        onSelect: () => {},
+      },
+    })
+
+    expect(container.querySelector('.attention-badge')).toBeNull()
+    expect(screen.getByRole('button', { name: /Stuck task.*Stuck: CI token expired/ })).toBeTruthy()
   })
 
   it('renders only authoritative ready rows even though other tasks are open', () => {
@@ -2612,6 +2726,59 @@ describe('IssueCollection', () => {
     })
     expect(await screen.findByRole('button', { name: /Fresh child/ })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /Stale child/ })).toBeNull()
+  })
+
+  it('keeps table-body direct children constant so overlayScrollbars does not observe every row', () => {
+    const issues = Array.from({ length: 20 }, (_, index) =>
+      task({
+        id: 200 + index,
+        uid: `issue-scroll-${index}`,
+        short_id: `s${index}`,
+        qualified_id: `example-project#s${index}`,
+        title: `Scroll row ${index}`,
+      }),
+    )
+    const { container } = render(IssueCollection, {
+      props: {
+        currentView: viewWithIssues(issues),
+        issueCatalog: issues,
+        scopedProjectName: 'example-project',
+        onSelect: vi.fn(),
+      },
+    })
+    const tableBody = container.querySelector('.table-body')!
+    expect(tableBody.querySelectorAll('.row-frame')).toHaveLength(20)
+    expect(tableBody.children).toHaveLength(2)
+    expect(tableBody.children[0]?.classList.contains('table-header')).toBe(true)
+    expect(tableBody.children[1]?.querySelectorAll('.row-frame')).toHaveLength(20)
+  })
+
+  it('mounts the hover copy control only for the hovered or focused row', async () => {
+    const { container } = render(IssueCollection, {
+      props: {
+        currentView: viewWithIssues(baseIssues),
+        issueCatalog: baseIssues,
+        onSelect: vi.fn(),
+      },
+    })
+    expect(screen.queryByRole('button', { name: /Copy task ID/ })).toBeNull()
+
+    const firstRow = screen.getByRole('button', { name: /Review example project/ })
+    await fireEvent.pointerOver(firstRow)
+    expect(screen.getByRole('button', { name: 'Copy task ID pay-rent' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Copy task ID review-example' })).toBeNull()
+
+    const rowsContainer = container.querySelector('.table-rows')!
+    await fireEvent.pointerLeave(rowsContainer)
+    expect(screen.queryByRole('button', { name: /Copy task ID/ })).toBeNull()
+
+    const secondRow = screen.getByRole('button', { name: /Prepare summary/ })
+    await fireEvent.focusIn(secondRow)
+    expect(screen.getByRole('button', { name: 'Copy task ID review-example' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Copy task ID pay-rent' })).toBeNull()
+
+    await fireEvent.focusOut(secondRow, { relatedTarget: null })
+    expect(screen.queryByRole('button', { name: /Copy task ID/ })).toBeNull()
   })
 })
 

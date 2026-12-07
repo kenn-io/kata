@@ -1,7 +1,7 @@
 ---
 title: Federation
 description: Configure and operate trusted Kata hub-and-spoke federation across SQLite or PostgreSQL daemons.
-last_edited: 2026-12-01
+last_edited: 2026-12-07
 ---
 
 # Federation
@@ -29,6 +29,7 @@ Use this page for operator details:
 | Reuse vectors across replicas | [Sharing embedding vectors](#sharing-embedding-vectors) |
 | Recover, disconnect, or rotate keys | [Reset recovery](#reset-recovery), [disconnect](#detach-a-bridge-whose-hub-is-gone), and [root signing key](#root-signing-key) |
 | Require signed HTTP requests | [Federation request signing](federation-signing.md) |
+| Spot abandoned running cron evidence | [Stale running runs](../reference/cron.md#stale-running-runs) |
 
 When clients need one central copy and fresh online reads, use a
 [shared daemon](remote-daemon.md) instead. Federation favors local availability
@@ -963,7 +964,9 @@ of up to 32 retained artifact identities:
   failed validation (`invalid_artifact`).
 - `stored_unindexed` means the complete artifact stays portable, but this
   daemon cannot index it, including PostgreSQL recipes above 4000 dimensions.
-- `limited` indicates the window may omit older artifacts.
+- `limited` means the window is full and may omit older artifacts. The headline
+  uses it when every checked issue has a healthy copy. Issues outside the window
+  may still have problems.
 
 The headline reports a problem when an issue in the window has no healthy
 retained embedding. A healthy sibling can clear that problem even when it is
@@ -1568,6 +1571,18 @@ After approval, ordinary sync uses the saved credential directly and does not
 run the helper for every task. The provider controls approval and whether
 credentials expire. `kata federation status` shows the approval status and any
 supplied expiry without displaying credentials or helper arguments.
+
+At startup, Kata does not contact the hub for a mapping whose binding already
+matches its approved credential, so new and changed mappings are not queued
+behind connected ones. The federation runner reports a hub that later refuses
+such a project in `sync_retry`.
+
+If the helper cannot run, exits with an error, or answers with something Kata
+cannot read, the mapping stays pending with the category `provider_failed` and
+retries. While a mapping is pending or conflicted, `kata federation status`
+adds a line such as `reconciliation: pending; provider_failed; next attempt
+2026-01-01T00:15:00Z`, and the JSON output carries the same fields in
+`reconciliation`. Kata never shows the helper's output.
 
 To disconnect, run `kata federation leave spoke-project`. Kata stops local sync
 before asking the provider to release that exact connection. If the provider is
@@ -3048,8 +3063,8 @@ If those trade-offs are unacceptable, use a shared daemon instead.
 
 ## Local cron execution on replicas
 
-On unreleased main, spokes and relays default local adapter execution to
-`none`, including disabled bindings. Reading company definitions does not opt
+In Kata 0.25.0 and later, spokes and relays default local adapter execution to
+`none`, including disabled bindings. Reading shared definitions does not opt
 this daemon into running them. After upgrading the daemon, choose `owned` or
 `all` in its local `[cron]` configuration and restart it before resuming local
 adapter execution. `owned` runs only jobs and workflows whose stored creator is this replica's member actor; the creator is preserved across edits, so a colleague's edit on the hub does not change eligibility.

@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -41,23 +42,34 @@ type CronActionInput struct {
 	ExpectedEventUID string `json:"expected_event_uid" jsonschema:"Current definition_event_uid; stale values conflict without overwriting"`
 }
 
+// CronEnabledActionInput optionally guards a pause/resume with a known revision.
+type CronEnabledActionInput struct {
+	CronIdentityInput
+	ExpectedEventUID string `json:"expected_event_uid,omitempty" jsonschema:"Optional current definition_event_uid; stale values conflict"`
+}
+
 // CronUIDOutput contains an identity without allocating any daemon state.
 type CronUIDOutput struct {
 	UID string `json:"uid"`
 }
 
 func registerCronTools(server *sdkmcp.Server, h toolHandlers) {
+	registerCronValidationTools(server, h)
 	registerCronWorkflowTools(server, h)
+	registerCronProjectControlTools(server, h)
 	registerCronRunTools(server, h)
+	registerCronRequestTools(server, h)
 	read := toolHints(true, false, false)
 	addCronTool(server, "kata.cron_new_uid", "Generate cron UID", "Generate and retain a UID before the first create or observe call. Creates and reserves nothing; the UID is unbound until creation. Reuse it after a lost response.", nonIdempotent(toolHints(true, false, false)), h.cronNewUID)
 	addCronTool(server, "kata.cron_capabilities", "Read cron capabilities", "Read the selected project's live cron capabilities under the configured daemon authority.", read, h.cronCapabilities)
 	addCronTool(server, "kata.cron_jobs", "List cron jobs", "List native notification and adapter execution definitions. Execution jobs need an external adapter; listing launches no work.", read, h.cronJobs)
 	addCronTool(server, "kata.cron_job", "Read cron job", "Read one retained job UID, including its current definition_event_uid and reversible tombstone.", read, h.cronJob)
 	addCronTool(server, "kata.cron_job_inputs", "Resolve cron job inputs", "Read resolved declarations, fixed values, and launch errors for one job.", read, h.cronJobInputs)
-	addCronTool(server, "kata.cron_job_create", "Create cron job", "Create a typed job with a caller-retained UID from kata_cron_new_uid. Native notification jobs use daemon delivery; execution jobs require an external adapter. Retry retains UID and daemon conflicts.", toolHints(false, false, false), h.cronJobCreate)
+	addCronTool(server, "kata.cron_job_create", "Create cron job", "Create a typed job with a caller-retained UID from kata_cron_new_uid. Native notification jobs use daemon delivery; execution jobs require an external adapter. Retry retains UID and daemon conflicts. Read kata_skills {\"name\":\"cron\"} first.", toolHints(false, false, false), h.cronJobCreate)
 	addCronTool(server, "kata.cron_job_update", "Replace cron job", "Replace a complete definition using its current expected_event_uid. Native parent bindings cannot change. Never launches an execution adapter.", toolHints(false, true, false), h.cronJobUpdate)
 	addCronTool(server, "kata.cron_job_delete", "Archive cron job", "Reversibly tombstone a cron definition using its current expected_event_uid.", toolHints(false, true, false), h.cronJobDelete)
+	addCronTool(server, "kata.cron_job_pause", "Pause cron job", "Pause a job without replacing its definition. Optional expected_event_uid guards a known revision.", toolHints(false, false, false), h.cronJobPause)
+	addCronTool(server, "kata.cron_job_resume", "Resume cron job", "Resume a job without replacing its definition. Native jobs with catchup all backfill missed children. Optional expected_event_uid guards a known revision.", toolHints(false, true, false), h.cronJobResume)
 	addCronTool(server, "kata.cron_job_restore", "Restore cron job", "Restore a cron tombstone using its current expected_event_uid; preserves daemon dependency checks.", toolHints(false, false, false), h.cronJobRestore)
 }
 func (h toolHandlers) cronNewUID(context.Context, *sdkmcp.CallToolRequest, CronProjectInput) (*sdkmcp.CallToolResult, CronUIDOutput, error) {
@@ -79,17 +91,21 @@ func cronResult[T any](value *T, err error) (*sdkmcp.CallToolResult, T, error) {
 	switch response := any(value).(type) {
 	case *generated.CronJobResponseBody:
 		response.Job.Author = authorname.Display(response.Job.Author)
+		response.Job.UpdatedBy = displayOptional(response.Job.UpdatedBy)
 		displayCronEvents(response.Events)
 	case *generated.ListCronJobsResponseBody:
 		for i := range response.Jobs {
 			response.Jobs[i].Author = authorname.Display(response.Jobs[i].Author)
+			response.Jobs[i].UpdatedBy = displayOptional(response.Jobs[i].UpdatedBy)
 		}
 	case *generated.CronWorkflowResponseBody:
 		response.Workflow.Author = authorname.Display(response.Workflow.Author)
+		response.Workflow.UpdatedBy = displayOptional(response.Workflow.UpdatedBy)
 		displayCronEvents(response.Events)
 	case *generated.ListCronWorkflowsResponseBody:
 		for i := range response.Workflows {
 			response.Workflows[i].Author = authorname.Display(response.Workflows[i].Author)
+			response.Workflows[i].UpdatedBy = displayOptional(response.Workflows[i].UpdatedBy)
 		}
 	case *generated.CronRunResponseBody:
 		response.Run.Actor = authorname.Display(response.Run.Actor)
@@ -102,6 +118,15 @@ func cronResult[T any](value *T, err error) (*sdkmcp.CallToolResult, T, error) {
 		displayCronEvents(response.Events)
 	}
 	return successResult(), *value, nil
+}
+
+// displayOptional formats a nullable actor and keeps null as null.
+func displayOptional(actor *string) *string {
+	if actor == nil {
+		return nil
+	}
+	display := authorname.Display(*actor)
+	return &display
 }
 
 func displayCronEvents(events []generated.Event) {
@@ -124,8 +149,24 @@ func cronExpected(value string) (string, error) {
 	return id, nil
 }
 
-// cronOutputSchema replaces the generated union wrapper with its wire scalar schema.
+// cronOutputSchema replaces generated wrappers with their wire schemas.
 func cronOutputSchema[Out any](name string) *jsonschema.Schema {
+	if name == "kata.cron_job_validate" || name == "kata.cron_workflow_validate" {
+		schema, err := jsonschema.ForType(reflect.TypeFor[Out](), &jsonschema.ForOptions{
+			TypeSchemas: map[reflect.Type]*jsonschema.Schema{
+				reflect.TypeOf(generated.CronValidationResult{}.Definition): {
+					Types:                []string{"null", "object"},
+					AdditionalProperties: &jsonschema.Schema{},
+					Description:          "Normalized definition object, or null when document validation fails",
+				},
+			},
+		})
+		if err != nil {
+			panic(fmt.Errorf("infer MCP schema for %T: %w", *new(Out), err))
+		}
+		schema.Schema = "https://json-schema.org/draft/2020-12/schema"
+		return schema
+	}
 	schema := schemaFor[Out]()
 	if name == "kata.cron_job_inputs" {
 		inputs := schema.Properties["inputs"]
@@ -149,7 +190,7 @@ var cronInputMarshalers = json.WithMarshalers(json.MarshalFunc(func(input genera
 // addCronTool retains original JSON bytes across validation. The SDK's generic
 // typed adapter re-marshals a float64 validation copy and rounds opaque options
 // and exact int64 evidence. Validate separately, then decode the original.
-func addCronTool[In, Out any](server *sdkmcp.Server, name, title, description string, hints *sdkmcp.ToolAnnotations, handler sdkmcp.ToolHandlerFor[In, Out]) {
+func addCronTool[In, Out any](server *sdkmcp.Server, name, title, description string, hints *sdkmcp.ToolAnnotations, handler sdkmcp.ToolHandlerFor[In, Out], rawProperties ...string) {
 	inputSchema, outputSchema := inputSchemaFor[In](name), cronOutputSchema[Out](name)
 	// Generated response pointers infer a nullable root. MCP requires an
 	// object outputSchema; handler failures return IsError instead.
@@ -169,8 +210,27 @@ func addCronTool[In, Out any](server *sdkmcp.Server, name, title, description st
 		if len(raw) == 0 {
 			raw = jsontext.Value(`{}`)
 		}
+		validationRaw := raw
+		if len(rawProperties) > 0 {
+			// Unrestricted document fields are validated by the daemon. Exclude
+			// them from the float64 schema copy so even 1e1000 reaches preflight.
+			var fields map[string]jsontext.Value
+			if err := json.Unmarshal(raw, &fields); err != nil {
+				return failure(err)
+			}
+			for _, property := range rawProperties {
+				if _, exists := fields[property]; exists {
+					fields[property] = jsontext.Value(`null`)
+				}
+			}
+			var err error
+			validationRaw, err = json.Marshal(fields)
+			if err != nil {
+				return failure(err)
+			}
+		}
 		var validation any
-		if err := json.Unmarshal(raw, &validation); err != nil {
+		if err := json.Unmarshal(validationRaw, &validation); err != nil {
 			return failure(err)
 		}
 		if err := resolved.Validate(validation); err != nil {

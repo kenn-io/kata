@@ -19,13 +19,14 @@ type skillGuide struct {
 var skillGuides = []skillGuide{
 	{name: "setup", title: "Set up MCP-only instructions", summary: "Get exact managed text and a safe edit plan for your own local file editor."},
 	{name: "quickstart", title: "Kata MCP quickstart", summary: "Follow typed tool examples from search through evidence-backed completion."},
-	{name: "workflow", title: "Kata agent workflow", summary: "Search first, reuse or create one issue, claim it and close with evidence.", tools: []string{"kata.search", "kata.create", "kata.show", "kata.comment", "kata.edit", "kata.set_label", "kata.next", "kata.ready", "kata.claim", "kata.unassign", "kata.status", "kata.set_metadata", "kata.set_schedule", "kata.set_deadline", "kata.close", "kata.reopen", "kata.audit_closes", "kata.delete", "kata.purge", "kata.inbox", "kata.wait", "kata.events"}},
+	{name: "workflow", title: "Kata agent workflow", summary: "Search first, reuse or create one issue, claim it and close with evidence.", tools: []string{"kata.search", "kata.create", "kata.show", "kata.comment", "kata.edit", "kata.set_label", "kata.next", "kata.ready", "kata.claim", "kata.unassign", "kata.status", "kata.set_metadata", "kata.set_schedule", "kata.set_deadline", "kata.close", "kata.reopen", "kata.audit_closes", "kata.delete", "kata.purge", "kata.inbox", "kata.notify", "kata.wait", "kata.events"}},
 	{name: "issues", title: "Find, create and update issues", summary: "Reuse existing work, create with idempotency and connect related issues.", tools: []string{"kata.search", "kata.create", "kata.show", "kata.comment", "kata.set_label", "kata.edit"}},
 	{name: "claiming", title: "Pick up and own work", summary: "Find available work, claim it and release ownership safely.", tools: []string{"kata.next", "kata.ready", "kata.claim", "kata.unassign", "kata.status", "kata.show"}},
 	{name: "closing", title: "Close with evidence", summary: "Complete work with typed evidence or hand back unfinished work.", tools: []string{"kata.set_label", "kata.close", "kata.audit_closes", "kata.reopen"}},
-	{name: "teammates", title: "Teammates, inbox and attention", summary: "Attribute contributions, coordinate requests and signal attention with work.* metadata.", tools: []string{"kata.comment", "kata.create", "kata.claim", "kata.inbox", "kata.set_metadata", "kata.wait"}},
+	{name: "teammates", title: "Teammates, inbox and attention", summary: "Attribute contributions, coordinate requests and signal attention with work.* metadata.", tools: []string{"kata.comment", "kata.create", "kata.claim", "kata.inbox", "kata.notify", "kata.set_metadata", "kata.wait"}},
 	{name: "scheduling", title: "Park, schedule and set deadlines", summary: "Defer work, set deadlines and return deferred issues to the queue.", tools: []string{"kata.set_schedule", "kata.set_deadline", "kata.set_metadata"}},
 	{name: "events", title: "Follow activity with events", summary: "Resume activity from a cursor and recover from resets.", tools: []string{"kata.events"}},
+	{name: "cron", title: "Author cron jobs", summary: "Pick the job kind, use known IDs, choose agent and model, stagger, verify and report the next occurrence.", tools: []string{"kata.cron_capabilities", "kata.cron_new_uid", "kata.cron_jobs", "kata.cron_job", "kata.cron_job_validate", "kata.cron_job_create", "kata.cron_job_update", "kata.cron_job_delete", "kata.cron_job_restore", "kata.cron_job_pause", "kata.cron_job_resume", "kata.cron_workflows", "kata.cron_workflow", "kata.cron_workflow_create", "kata.cron_runs", "kata.cron_run"}},
 }
 
 // SkillGuides returns guide names in catalog order.
@@ -39,6 +40,13 @@ func SkillGuides() []string {
 
 // SkillMarkdown returns the rendered Markdown of a named guide.
 func SkillMarkdown(name string) (string, bool) {
+	if name == "cron" {
+		page, err := CronGuide()
+		if err != nil {
+			return "", false
+		}
+		return page + "\n" + agentguide.MCPCronSteps, true
+	}
 	return agentguide.MCPGuide(name)
 }
 
@@ -61,7 +69,7 @@ type SkillsOutput struct {
 }
 
 func registerSkillsTool(server *sdkmcp.Server) {
-	addTool(server, "kata.skills", "Kata how-to guides", `Native guides for this server's Kata tools. Use name=setup for exact MCP-only managed instructions and a caller-side edit plan (no files are read/written); quickstart for typed examples; workflow before your first write. Other topics: issues, claiming, closing, teammates, scheduling, events. Omit name for the catalog. Fixed content only; no arbitrary files or paths.`, toolHints(true, false, false), toolHandlers{}.skills)
+	addTool(server, "kata.skills", "Kata how-to guides", `Native guides for this server's Kata tools. Use name=setup for exact MCP-only managed instructions and a caller-side edit plan (no files are read/written); quickstart for typed examples; workflow before your first write. Other topics: issues, claiming, closing, teammates, scheduling, events, and cron before writing a cron job. Omit name for the catalog. Fixed content only; no arbitrary files or paths.`, toolHints(true, false, false), toolHandlers{}.skills)
 }
 
 func (toolHandlers) skills(_ context.Context, _ *sdkmcp.CallToolRequest, input SkillsInput) (*sdkmcp.CallToolResult, SkillsOutput, error) {

@@ -681,6 +681,9 @@ func (d *Store) leaveFederationReplica(ctx context.Context, projectID int64, dis
 	if err != nil {
 		return db.LeaveFederationResult{}, err
 	}
+	if err := db.ClearDisplacedRelayReceipts(ctx, tx, uid); err != nil {
+		return db.LeaveFederationResult{}, err
+	}
 	if err := db.ClearFederationProjectIdentityDependencies(ctx, tx, uid); err != nil {
 		return db.LeaveFederationResult{}, fmt.Errorf("clear former project identity dependencies: %w", err)
 	}
@@ -1160,14 +1163,24 @@ func (d *Store) insertFederationBaselineEventsTx(
 	if err != nil {
 		return db.Event{}, fmt.Errorf("marshal federation enable payload: %w", err)
 	}
-	enableEvent, err := d.insertEventTx(ctx, tx, eventInsert{
+	enable := eventInsert{
 		ProjectID:   project.ID,
 		ProjectUID:  project.UID,
 		ProjectName: project.Name,
 		Type:        "project.federation_enabled",
 		Actor:       actor,
 		Payload:     string(enablePayload),
-	})
+	}
+	if db.RelayStateCapture(ctx) {
+		clock, ok, err := db.RelayCaptureProjectClock(ctx, tx, project.ID)
+		if err != nil {
+			return db.Event{}, err
+		}
+		if ok {
+			enable.HLC = &clock
+		}
+	}
+	enableEvent, err := d.insertEventTx(ctx, tx, enable)
 	if err != nil {
 		return db.Event{}, err
 	}
@@ -1181,7 +1194,19 @@ func (d *Store) insertFederationBaselineEventsTx(
 	if err != nil {
 		return db.Event{}, err
 	}
+	var omitted db.RelayOmittedIssueClocks
+	if db.RelayStateCapture(ctx) {
+		if omitted, err = relayOmittedIssueClocksTx(ctx, tx, project.ID); err != nil {
+			return db.Event{}, err
+		}
+	}
 	for _, issue := range issues {
+		issueClock := boundary
+		if db.RelayStateCapture(ctx) {
+			if issueClock, err = db.RelayCaptureIssueClock(ctx, tx, project.ID, issue, omitted); err != nil {
+				return db.Event{}, err
+			}
+		}
 		payload, err := d.federationIssueSnapshotPayload(ctx, tx, issue)
 		if err != nil {
 			return db.Event{}, err
@@ -1196,7 +1221,7 @@ func (d *Store) insertFederationBaselineEventsTx(
 			Type:        "issue.snapshot",
 			Actor:       actor,
 			Payload:     payload,
-			HLC:         &boundary,
+			HLC:         &issueClock,
 			CreatedAt:   baselineCreatedAt,
 		}); err != nil {
 			return db.Event{}, err
@@ -2178,46 +2203,53 @@ func encodeFederationUIDArray(uids []string) string {
 	return string(encoded)
 }
 
+func encodeFederationProjectIDArray(projectIDs []int64) string {
+	if len(projectIDs) == 0 {
+		return "[]"
+	}
+	encoded, _ := json.Marshal(projectIDs)
+	return string(encoded)
+}
+
 func federationFoldEventsQueryWithScope(projectID int64, eventTypes []string, scope federationFoldScope) (string, []any) {
 	if len(scope.issueUIDs) > 0 {
 		return federationFoldEventsScopedQuery(projectID, eventTypes, scope)
 	}
-	// Issues whose events the project holds, or that now live in it.
-	const history = `SELECT h.issue_uid FROM events h WHERE h.project_id=?1
-   UNION SELECT uid FROM issues WHERE project_id=?1`
-	args := []any{projectID}
-	// A recorded snapshot relocation joins the issue's history in both of its
-	// projects, as a retained move does. A project's snapshot stays out when, in
-	// fold order, a relocation took the issue away from that project before it
-	// and no accepted relocation brought the issue back in between: only that
-	// project's own pull may accept it. The reset rows are read separately for
-	// each role: membership, the departure, and the arrival back. An issue with
-	// a retained move already joins every project's history through the moved
-	// clause above, so this gate never applies to it.
-	const relocations = `FROM events reset
-     JOIN events m ON m.uid = json_extract(reset.payload,'$.move_event_uid') AND m.type='issue.snapshot'
-     WHERE reset.type='sync.reset_required'`
-	const eventClock = `(e.hlc_physical_ms, e.hlc_counter, e.origin_instance_uid, e.uid)`
-	const departureClock = `(m.hlc_physical_ms, m.hlc_counter, m.origin_instance_uid, m.uid)`
-	const arrivalClock = `(bm.hlc_physical_ms, bm.hlc_counter, bm.origin_instance_uid, bm.uid)`
-	relocated := `((e.issue_uid, e.project_id) IN (SELECT reset.issue_uid, m.project_id ` + relocations + ` AND +reset.issue_uid IS NOT NULL
-       UNION ALL SELECT reset.issue_uid, reset.project_id ` + relocations + ` AND +reset.issue_uid IS NOT NULL)
-     AND NOT (e.type='issue.snapshot' AND EXISTS(SELECT 1 ` + relocations + `
-       AND reset.issue_uid=e.issue_uid AND reset.project_id=e.project_id AND ` + eventClock + ` > ` + departureClock + `
-       AND NOT EXISTS(SELECT 1 FROM events back
-         JOIN events bm ON bm.uid = json_extract(back.payload,'$.move_event_uid') AND bm.type='issue.snapshot'
-         WHERE back.type='sync.reset_required' AND back.issue_uid=e.issue_uid AND bm.project_id=e.project_id
-         AND ` + arrivalClock + ` > ` + departureClock + ` AND ` + arrivalClock + ` <= ` + eventClock + `))))`
-	// Scan events once and collect moved subjects once. The unary + keeps
-	// SQLite from seeking every issue's history through its UID index.
-	selector := `(e.project_id=?1 OR +e.issue_uid IN (
-   SELECT m.issue_uid FROM events m WHERE m.type='issue.moved' AND m.issue_uid IN (` + history + `))
-   OR (+e.issue_uid IN (` + history + `) AND (` + relocated + `)))`
-	query := `
-		SELECT e.uid, e.origin_instance_uid, p.uid, e.issue_uid, e.related_issue_uid,
-		       e.type, e.actor, e.payload, e.hlc_physical_ms, e.hlc_counter, e.created_at
-		  FROM events e JOIN projects p ON p.id=e.project_id
- WHERE ` + selector
+	return federationFoldEventsForProjectsQuery([]int64{projectID}, eventTypes)
+}
+
+func federationFoldEventsForProjects(
+	ctx context.Context,
+	tx *sql.Tx,
+	projectIDs []int64,
+	eventTypes []string,
+) ([]db.FoldEvent, error) {
+	if len(projectIDs) == 0 {
+		return nil, nil
+	}
+	query, args := federationFoldEventsForProjectsQuery(projectIDs, eventTypes)
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list federated events: %w", err)
+	}
+	return scanFederationFoldEvents(rows)
+}
+
+// federationFoldEventsForProjectsQuery reads own history for the target
+// projects through idx_events_project and external moved/relocated issue
+// history through the partial move/reset indexes and idx_events_issue_uid_id,
+// avoiding full-table event scans across unrelated projects.
+//
+// A recorded snapshot relocation joins the issue's history in both of its
+// projects, as a retained move does. A project's snapshot stays out when, in
+// fold order, a relocation took the issue away from that project before it and
+// no accepted relocation brought the issue back in between: only that
+// project's own pull may accept it. An issue with a retained move already joins
+// every project's history through the moved clause, so this gate never applies
+// to it.
+func federationFoldEventsForProjectsQuery(projectIDs []int64, eventTypes []string) (string, []any) {
+	args := []any{encodeFederationProjectIDArray(projectIDs)}
+	typeFilter := ""
 	if len(eventTypes) > 0 {
 		placeholders := make([]string, 0, len(eventTypes))
 		for _, eventType := range eventTypes {
@@ -2225,9 +2257,68 @@ func federationFoldEventsQueryWithScope(projectID int64, eventTypes []string, sc
 			args = append(args, eventType)
 		}
 		//nolint:gosec // G202: generated ? placeholders only; values are bound separately.
-		query += " AND e.type IN (" + strings.Join(placeholders, ",") + ")"
+		typeFilter = " AND e.type IN (" + strings.Join(placeholders, ",") + ")"
 	}
-	query += " ORDER BY e.id ASC"
+	//nolint:gosec // G202: only fixed SQL clauses and bound placeholder indices are concatenated.
+	query := `
+WITH target_projects(id) AS MATERIALIZED (
+       SELECT DISTINCT CAST(value AS INTEGER) FROM json_each(?1)
+     ),
+     moved_candidates(uid) AS MATERIALIZED (
+       SELECT DISTINCT m.issue_uid
+         FROM projects pm
+         CROSS JOIN events m ON m.project_id = pm.id AND m.type = 'issue.moved'
+        WHERE m.issue_uid IS NOT NULL
+     ),
+     moved_uids(uid) AS MATERIALIZED (
+       SELECT c.uid
+         FROM moved_candidates c
+        WHERE EXISTS(SELECT 1 FROM issues i WHERE i.uid = c.uid AND i.project_id IN (SELECT id FROM target_projects))
+           OR EXISTS(SELECT 1 FROM events h WHERE h.issue_uid = c.uid AND h.project_id IN (SELECT id FROM target_projects))
+     ),
+     reloc_resets(issue_uid, reset_project_id, move_project_id, m_ms, m_cnt, m_orig, m_uid) AS MATERIALIZED (
+       SELECT reset.issue_uid, reset.project_id, m.project_id,
+              m.hlc_physical_ms, m.hlc_counter, m.origin_instance_uid, m.uid
+         FROM events reset
+         JOIN events m ON m.uid = json_extract(reset.payload,'$.move_event_uid') AND m.type = 'issue.snapshot'
+        WHERE reset.type = 'sync.reset_required'
+          AND +reset.issue_uid IS NOT NULL
+          AND reset.issue_uid NOT IN (SELECT uid FROM moved_uids)
+          AND (EXISTS(SELECT 1 FROM issues i WHERE i.uid = reset.issue_uid AND i.project_id IN (SELECT id FROM target_projects))
+            OR EXISTS(SELECT 1 FROM events h WHERE h.issue_uid = reset.issue_uid AND h.project_id IN (SELECT id FROM target_projects)))
+     ),
+     ext_uids(uid) AS MATERIALIZED (
+       SELECT uid FROM moved_uids
+       UNION
+       SELECT issue_uid FROM reloc_resets
+     )
+SELECT uid, origin_instance_uid, project_uid, issue_uid, related_issue_uid,
+       type, actor, payload, hlc_physical_ms, hlc_counter, created_at
+FROM (
+  SELECT e.id, e.uid, e.origin_instance_uid, p.uid AS project_uid, e.issue_uid, e.related_issue_uid,
+         e.type, e.actor, e.payload, e.hlc_physical_ms, e.hlc_counter, e.created_at
+    FROM target_projects tp
+    CROSS JOIN events e ON e.project_id = tp.id
+    JOIN projects p ON p.id = e.project_id
+   WHERE 1=1` + typeFilter + `
+  UNION ALL
+  SELECT e.id, e.uid, e.origin_instance_uid, p.uid AS project_uid, e.issue_uid, e.related_issue_uid,
+         e.type, e.actor, e.payload, e.hlc_physical_ms, e.hlc_counter, e.created_at
+    FROM ext_uids u
+    CROSS JOIN events e ON e.issue_uid = u.uid
+    JOIN projects p ON p.id = e.project_id
+   WHERE e.project_id NOT IN (SELECT id FROM target_projects)
+     AND (e.issue_uid IN (SELECT uid FROM moved_uids)
+       OR (EXISTS(SELECT 1 FROM reloc_resets r WHERE r.issue_uid = e.issue_uid AND (r.move_project_id = e.project_id OR r.reset_project_id = e.project_id))
+           AND NOT (e.type = 'issue.snapshot' AND EXISTS(SELECT 1 FROM reloc_resets r
+             WHERE r.issue_uid = e.issue_uid AND r.reset_project_id = e.project_id
+               AND (e.hlc_physical_ms, e.hlc_counter, e.origin_instance_uid, e.uid) > (r.m_ms, r.m_cnt, r.m_orig, r.m_uid)
+               AND NOT EXISTS(SELECT 1 FROM reloc_resets back
+                 WHERE back.issue_uid = e.issue_uid AND back.move_project_id = e.project_id
+                   AND (back.m_ms, back.m_cnt, back.m_orig, back.m_uid) > (r.m_ms, r.m_cnt, r.m_orig, r.m_uid)
+                   AND (back.m_ms, back.m_cnt, back.m_orig, back.m_uid) <= (e.hlc_physical_ms, e.hlc_counter, e.origin_instance_uid, e.uid))))))` + typeFilter + `
+)
+ORDER BY id ASC`
 	return query, args
 }
 
@@ -3303,19 +3394,13 @@ func federationGroupFoldProjection(
 	projectIDs []int64,
 ) (db.FoldProjection, error) {
 	// Only Links is read from this projection, so the fold is restricted to the
-	// events that can affect it. Everything else in the group's history stays
-	// out of the query, which is what keeps a single ingest from reading every
-	// federated project's full event payloads.
-	linkEventTypes := db.FederationLinkAffectingEventTypes()
-	var events []db.FoldEvent
-	for _, projectID := range projectIDs {
-		projectEvents, err := federationFoldEventsOfTypes(ctx, tx, projectID, linkEventTypes)
-		if err != nil {
-			return db.FoldProjection{}, err
-		}
-		events = append(events, projectEvents...)
+	// events that can affect it. Reading all group projects in one indexed pass
+	// avoids repeating a full-table scan for every project in the group.
+	events, err := federationFoldEventsForProjects(ctx, tx, projectIDs, db.FederationLinkAffectingEventTypes())
+	if err != nil {
+		return db.FoldProjection{}, err
 	}
-	events, _, err := filterRelayCrossProjectLinkEvents(ctx, tx, projectIDs, events)
+	events, _, err = filterRelayCrossProjectLinkEvents(ctx, tx, projectIDs, events)
 	if err != nil {
 		return db.FoldProjection{}, err
 	}
@@ -3612,6 +3697,9 @@ func (d *Store) adoptProjectIntoFederation(
 	if err := rejectExternalRootFederationProject(ctx, tx, p.ProjectID); err != nil {
 		return db.AdoptProjectIntoFederationResult{}, err
 	}
+	if project, err = db.PrepareCronControlAdoption(ctx, tx, project); err != nil {
+		return db.AdoptProjectIntoFederationResult{}, err
+	}
 	if p.EmptyOnly {
 		var metadata map[string]jsontext.Value
 		if len(project.Metadata) > 0 {
@@ -3650,6 +3738,10 @@ func (d *Store) adoptProjectIntoFederation(
 	}
 	issues, err := federationIssuesForSnapshot(ctx, tx, project.ID)
 	if err != nil {
+		return db.AdoptProjectIntoFederationResult{}, err
+	}
+
+	if err := db.RequireAdoptionEventFeatures(p.HubEventFeatures, cron); err != nil {
 		return db.AdoptProjectIntoFederationResult{}, err
 	}
 

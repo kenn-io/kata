@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-04
+last_edited: 2026-12-07
 ---
 
 # Data model and durability
@@ -118,6 +118,11 @@ TUI tailing the SSE stream can: both paths honor the same reset boundary, so the
 choice between polling and streaming is a performance decision, never a
 correctness one.
 
+A poll whose cursor sits past the daemon's current event and reset-cursor head,
+as after a restore, also sets `reset_required: true`, with that head as the new
+cursor. History filtered to one issue is the exception and never requires a
+reset.
+
 ## Idempotency and duplicate avoidance
 
 Two independent mechanisms keep agents from creating duplicate issues.
@@ -229,17 +234,22 @@ partial import writes or replaces the destination's key check. See
 
 ## Schema evolution
 
-SQLite upgrades that only advance the version, add or drop indexes, or add an
-empty table register a complete version chain in `inPlaceUpgrades` in
-`internal/db/sqlitestore/schema_upgrade.go`. Startup applies the canonical
-tables and indexes, drops retired indexes, and stamps the schema version in one
-transaction under the cutover lock. Schemas 41 and later reach the current
-schema this way. The 49 to 50 step adds the empty `mcp_event_subscriptions`
-table and its indexes. The 50 to 51 step drops `idx_events_resolved_issue_uid`
-and adds `idx_events_issue_uid_id`; an upgrade that starts before schema 43
-skips creating the index it would drop. The 52 to 53 step adds
+SQLite upgrades that only advance the version, add or drop indexes, add an
+empty table, or run bounded in-place table updates register a complete version
+chain in `inPlaceUpgrades` in `internal/db/sqlitestore/schema_upgrade.go`.
+Startup applies the canonical tables and indexes, drops retired indexes, runs
+registered in-place steps, and stamps the schema version in one transaction
+under the cutover lock. Schemas 41 and later reach the current schema this way.
+The 49 to 50 step adds the empty `mcp_event_subscriptions` table and its
+indexes. The 50 to 51 step drops `idx_events_resolved_issue_uid` and adds
+`idx_events_issue_uid_id`; an upgrade that starts before schema 43 skips
+creating the index it would drop. The 52 to 53 step adds
 `idx_events_project_moves`. Schemas 54 through 56 advance only the schema
-version in place on SQLite, without changing tables or indexes.
+version in place on SQLite, without changing tables or indexes. Schema 57 adds
+`accepted_upstream` to `pending_claim_requests`, schema 58 sets aside pending
+claims at upgrade, and schema 59 rebuilds `cron_runs` without its status check
+constraint and adds `idx_cron_runs_project_skipped`. Schema 60 adds the
+partial indexes `idx_events_cron_summary_v2` and `idx_cron_runs_summary_v2`.
 
 Changes to existing tables, triggers, or FTS use JSONL cutover. Kata exports the current
 database to JSONL exactly as stored, imports that JSONL

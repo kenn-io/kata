@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -236,7 +237,20 @@ func provideDaemonListener(launch daemonLaunch, life *daemonLifetime, lc fx.Life
 	}
 	listener := startup.Listener
 	if listener == nil {
-		listener, err = listenPrimaryDaemon(life.ctx, startup.Endpoint, kitdaemon.WithRuntimeStore(runtimeStore))
+		endpoint := startup.Endpoint
+		if endpoint.Network == kitdaemon.NetworkTCP && startup.Web.PublicOrigin == "" {
+			if preferred := daemon.PreferredRestartAddress(endpoint.Address, startedForRestartPrimary); preferred != "" {
+				preferredEndpoint := endpoint
+				preferredEndpoint.Address = preferred
+				listener, err = listenPrimaryDaemon(life.ctx, preferredEndpoint, kitdaemon.WithRuntimeStore(runtimeStore))
+				if err != nil {
+					slog.Warn("could not reuse daemon address after restart", "address", preferred, "error", err)
+				}
+			}
+		}
+		if listener == nil {
+			listener, err = listenPrimaryDaemon(life.ctx, endpoint, kitdaemon.WithRuntimeStore(runtimeStore))
+		}
 		if err != nil {
 			return daemonPrimary{}, err
 		}
@@ -305,6 +319,7 @@ func provideDaemonEndpoints(launch daemonLaunch, primary daemonPrimary, lc fx.Li
 	runtimeEndpoint := runtimeEndpointForListener(launch.startup.Endpoint, primary.listener)
 	webEndpoint, err := daemon.ResolveWebEndpoint(daemon.WebEndpointOptions{
 		NamespaceID: launch.startup.Namespace.DBHash,
+		ReuseAddr:   startedForRestartWeb,
 		GOOS:        runtime.GOOS,
 		Daemon:      runtimeEndpoint,
 		Config:      launch.startup.Web,
@@ -314,6 +329,17 @@ func provideDaemonEndpoints(launch daemonLaunch, primary daemonPrimary, lc fx.Li
 	}
 	if webEndpoint.Listener != nil {
 		closeOnStop(lc, webEndpoint.Listener.Close)
+	}
+	// A daemon restarted in place asks for the addresses it held, so the
+	// replacement stays reachable where clients already look.
+	if restart := launch.restart; restart != nil && launch.startup.Web.PublicOrigin == "" {
+		if webEndpoint.Shared {
+			if daemon.PreferredRestartAddress(launch.startup.Endpoint.Address, runtimeEndpoint.Address) != "" {
+				restart.primaryAddr = runtimeEndpoint.Address
+			}
+		} else if !webEndpoint.OriginStable {
+			restart.webAddr = webEndpoint.Endpoint.Address
+		}
 	}
 	return daemonEndpoints{runtime: runtimeEndpoint, web: webEndpoint}, nil
 }
@@ -375,6 +401,16 @@ func provideDaemonHooks(launch daemonLaunch, store db.Storage, idle daemonIdle, 
 		}
 		return nil
 	}))
+	if startup.UsageConfig.Enabled() {
+		origin, _ := url.Parse(startup.UsageConfig.URL)
+		host := ""
+		if origin != nil {
+			host = origin.Host
+		}
+		daemonLog.Printf("AgentsView usage: on (%s)", host)
+	} else {
+		daemonLog.Printf("AgentsView usage: off")
+	}
 	if startup.Config.Auth.Source == "generated_file" {
 		daemonLog.Printf("auth token persisted at %s", filepath.Join(startup.KataHome, "auth-token"))
 	}
@@ -604,6 +640,11 @@ func watchDaemonSignals(
 	stopOnPlatformCleanup(lc, reloadCleanup)
 	base.Workers.Go("reload", func() {
 		runReloadLoop(ctx, reloads, startup.HookConfigPath, disp, base.Log, func() {
+			if swapped, err := reloadAgentsView(ctx, startup.AgentsView, startup.Config.Auth.TrustPrivateNetwork); err != nil {
+				base.Log.Printf("AgentsView credential reload failed: %v", err)
+			} else if !swapped {
+				base.Log.Printf("AgentsView target or enabled state changed; restart required")
+			}
 			if err := reloadEmbeddingCredentials(ctx, embeddings.config, startup.DBPath, embeddings.embedder, embeddings.wake); err != nil {
 				base.Log.Printf("embedding credential reload failed: %v", err)
 			}

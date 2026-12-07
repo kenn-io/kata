@@ -6,12 +6,16 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	mcpserver "go.kenn.io/kata/internal/mcp"
+	"go.kenn.io/kata/internal/timeparse"
 	"go.kenn.io/kata/internal/uid"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -29,12 +33,13 @@ requests. External adapters schedule other jobs. Before each execution, they
 read kata cron capabilities, record a fresh running observation with kata cron
 run observe, and wait for admission before launching processes. They report
 results on the same run.
-Results are JSON.
+Results are JSON; kata cron guide prints Markdown unless --json is set.
 A job is configured work: its trigger, action, and execution settings.
 A workflow is reusable command or prompt steps with dependencies.
 A run is one execution and its reported status and results.
 For request bodies, see kata cron job create --help or kata cron workflow create --help.
-The full contract is in the Cron reference (docs/reference/cron.md).`,
+The full contract is in the Cron reference (docs/reference/cron.md).
+Agents: run kata cron guide before writing a job.`,
 		Example: `  kata cron capabilities --json
   kata cron job create --file job.json --json
   kata cron job list --json
@@ -45,46 +50,81 @@ The full contract is in the Cron reference (docs/reference/cron.md).`,
 		switch resource {
 		case "job":
 			group.Short = "manage recurring issue and adapter job definitions"
+			group.AddCommand(newCronOperationCmd(resource, "next"))
 			group.Long = "Manage shared jobs. Enabled notify jobs with a per-run parent issue are delivered by the owning daemon; other jobs require an external adapter."
 		case "workflow":
 			group.Long = "Manage reusable command or prompt steps. For issue stages with human approval, see docs/workflows/gated-workflows.md."
 		}
-		for _, action := range []string{"list", "show", "create", "update", "edit", "delete", "restore"} {
+		for _, action := range []string{"list", "show", "create", "update", "edit", "delete", "restore", "history", "validate"} {
 			group.AddCommand(newCronOperationCmd(resource, action))
 		}
 		if resource == "job" {
-			group.AddCommand(newCronOperationCmd("job", "inputs"))
+			group.AddCommand(newCronOperationCmd("job", "inputs"), newCronRequestWriteCmd(false), newCronOperationCmd(resource, "pause"), newCronOperationCmd(resource, "resume"))
 		}
 		command.AddCommand(group)
 	}
 	runs := &cobra.Command{Use: "run", Short: "list, show and record independent run observations"}
-	for _, action := range []string{"list", "show", "observe"} {
+	for _, action := range []string{"list", "show", "observe", "stats"} {
 		runs.AddCommand(newCronOperationCmd("run", action))
 	}
+	runs.AddCommand(newCronRequestWriteCmd(true), newCronUsageCmd())
+	requests := &cobra.Command{Use: "request", Short: "inspect advisory runtime requests"}
+	requests.AddCommand(newCronRequestListCmd())
+	command.AddCommand(requests)
 	capabilities := newCronOperationCmd("capabilities", "show")
 	capabilities.Use = "capabilities"
 	capabilities.Short = "show local protocol support and execution policy"
-	command.AddCommand(runs, capabilities)
+	guide := &cobra.Command{
+		Use:   "guide",
+		Short: "print the cron authoring guide for this CLI version",
+		Long: `Print the cron authoring guide matched to this CLI version, without
+contacting a daemon. Default and --agent print Markdown; --json returns
+{"guide": "<markdown>"}. MCP clients read the same page through
+kata_skills {"name":"cron"}.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			body, err := mcpserver.CronGuide()
+			if err != nil {
+				return err
+			}
+			if currentOutputMode() == outputJSON {
+				return emitJSON(cmd.OutOrStdout(), map[string]string{"guide": body})
+			}
+			_, err = fmt.Fprint(cmd.OutOrStdout(), body)
+			return err
+		},
+	}
+	command.AddCommand(runs, capabilities, newCronProjectPauseCmd(true), newCronProjectPauseCmd(false), newCronNewUIDCmd(), guide)
 	return command
 }
 
+const cronParentIssueRequired = "--parent requires definition.issue of kind per-run"
+
 type cronCLIOptions struct {
-	resource, action                 string
-	file, identity, expectedEventUID string
-	parent                           string
-	includeDeleted                   bool
-	limit                            int64
-	beforeUID, jobUID                string
-	author                           *cronAuthorOptions
+	resource, action                            string
+	file, identity, expectedEventUID            string
+	parent                                      string
+	parentIncompatible                          bool
+	count                                       int
+	includeDeleted                              bool
+	discardMissed                               bool
+	limit                                       int64
+	beforeUID, jobUID, reason                   string
+	status                                      []string
+	beforeEventUID                              string
+	diff                                        bool
+	author                                      *cronAuthorOptions
+	from                                        string
+	workflowUID, since, until, bucket, timezone string
 }
 
 func (o cronCLIOptions) mutation() bool {
-	return o.action != "list" && o.action != "show" && o.action != "inputs" && o.action != "edit"
+	return o.action != "list" && o.action != "show" && o.action != "inputs" && o.action != "history" && o.action != "edit" && o.action != "next" && o.action != "stats" && o.action != "validate"
 }
 func (o cronCLIOptions) definition() bool { return o.resource == "job" || o.resource == "workflow" }
 func newCronOperationCmd(resource, action string) *cobra.Command {
 	options := cronCLIOptions{resource: resource, action: action, limit: 100}
-	takesUID := (resource == "job" || resource == "workflow" || resource == "run") && action != "list" && action != "create"
+	takesUID := (resource == "job" || resource == "workflow" || resource == "run") && action != "list" && action != "create" && action != "stats" && action != "validate"
 	command := &cobra.Command{Use: action, Short: action + " " + resource, Args: cobra.NoArgs}
 	command.Long, command.Example = cronOperationHelp(resource, action)
 	if resource == "job" {
@@ -120,6 +160,16 @@ func newCronOperationCmd(resource, action string) *cobra.Command {
 			command.Flags().StringVar(&options.parent, "parent", "", "parent issue ref for a per-run job (stores the full UID)")
 		}
 	}
+	if action == "validate" {
+		command.Flags().StringVar(&options.file, "file", "", "JSON request body file, or - for stdin")
+		command.Flags().StringVar(&options.identity, "uid", "", "existing definition ULID (optional)")
+		command.Flags().StringVar(&options.expectedEventUID, "expected-event-uid", "", "current definition event UID; must match the request body if present")
+		if resource == "job" {
+			command.Flags().StringVar(&options.parent, "parent", "", "parent issue ref for a per-run job (stores the full UID)")
+			command.Flags().IntVar(&options.count, "count", 5, "number of next fires (1-100)")
+			command.Flags().StringVar(&options.from, "from", "", "RFC3339 preview start (defaults to daemon now)")
+		}
+	}
 	if action == "list" && options.definition() {
 		command.Flags().BoolVar(&options.includeDeleted, "include-deleted", false, "include tombstoned definitions")
 	}
@@ -127,10 +177,33 @@ func newCronOperationCmd(resource, action string) *cobra.Command {
 		options.author = &cronAuthorOptions{}
 		options.author.register(command)
 	}
+	if action == "history" {
+		command.Flags().Int64Var(&options.limit, "limit", 20, "maximum versions in one page (1-100)")
+		command.Flags().StringVar(&options.beforeEventUID, "before-event-uid", "", "next_before_event_uid for the next live page")
+		command.Flags().BoolVar(&options.diff, "diff", false, "compare name, definition and deletion state against the next older available version")
+	}
+	if resource == "job" && action == "resume" {
+		command.Flags().BoolVar(&options.discardMissed, "discard-missed", false, "discard all undelivered scheduled occurrences through the resume cutoff (root only)")
+	}
 	if resource == "run" && action == "list" {
 		command.Flags().Int64Var(&options.limit, "limit", 100, "maximum results in one page (1-100)")
 		command.Flags().StringVar(&options.beforeUID, "before-uid", "", "run UID cursor from next_before_uid")
 		command.Flags().StringVar(&options.jobUID, "job-uid", "", "list only runs of this job")
+		command.Flags().StringSliceVar(&options.status, "status", nil, "list only runs with any of these statuses (running, succeeded, failed, cancelled, unknown, skipped); repeat or comma-separate")
+		command.Flags().StringVar(&options.reason, "reason", "", "list only runs with this reason code")
+	}
+	if resource == "job" && action == "next" {
+		command.Short = "preview future occurrences of a saved job without changing it"
+		command.Flags().Int64Var(&options.limit, "count", 3, "number of future occurrences (1–100)")
+		command.Flags().StringVar(&options.from, "from", "", "RFC3339 lower bound (defaults to now)")
+	}
+	if resource == "run" && action == "stats" {
+		command.Flags().StringVar(&options.jobUID, "job-uid", "", "filter by job UID")
+		command.Flags().StringVar(&options.workflowUID, "workflow-uid", "", "filter by workflow UID")
+		command.Flags().StringVar(&options.since, "since", "", "RFC3339 instant or duration such as 30d or 24h")
+		command.Flags().StringVar(&options.until, "until", "", "RFC3339 exclusive end instant")
+		command.Flags().StringVar(&options.bucket, "bucket", "", "none or day")
+		command.Flags().StringVar(&options.timezone, "timezone", "", "IANA time zone for day buckets")
 	}
 	return command
 }
@@ -139,15 +212,26 @@ func newCronOperationCmd(resource, action string) *cobra.Command {
 func cronOperationHelp(resource, action string) (string, string) {
 	cmd := "kata cron " + resource + " " + action
 	switch resource + " " + action {
+	case "job next":
+		return `Preview future times from a saved job and its delivery progress.
+--from cannot rewind delivered progress. Adapter times are triggers and do not promise execution.`, "  " + cmd + " <job-uid> --count 3 --json\n  " + cmd + " <job-uid> --from 2026-11-08T12:00:00Z"
 	case "capabilities show":
 		return `Show whether the daemon supports shared cron and recurring child issues for
-this project (cron_v1 covers all cron features), plus its local execution policy.
+this project (cron_v1 covers cron and recurring child issues; cron_run_skipped_v1
+means runs may be skipped; cron_run_summary_v2 covers structured run summaries),
+plus its local execution policy.
 Read before each execution, then record a fresh running observation and wait for
 admission before launching. Reads only; creates no cron state.`, "  kata cron capabilities --json"
+	case "run stats":
+		return "Summarize retained runs over a bounded time window.", "  " + cmd + " --since 30d --bucket day --json"
 	case "run list":
-		return `List the project's recorded runs, newest first. --job-uid lists one job's runs.
+		return `List the project's recorded runs, newest first. --job-uid lists one job's runs; --status lists only runs with any of those statuses
+(running, succeeded, failed, cancelled, unknown or skipped); repeat it or comma-separate values.
 For the next page, pass the response's next_before_uid as --before-uid.`,
-			"  " + cmd + " --json\n  " + cmd + " --job-uid <job-uid> --before-uid <run-uid> --json"
+			"  " + cmd + " --json\n  " + cmd + " --status skipped --json\n  " + cmd + " --status failed,cancelled --json\n  " + cmd + " --job-uid <job-uid> --before-uid <run-uid> --json"
+	case "job history", "workflow history":
+		return "List locally retained " + resource + ` versions, newest first, with actor and time.
+A baseline has no known editor; history can be incomplete.`, "  " + cmd + " <" + resource + "-uid> --diff --json\n  " + cmd + " <" + resource + "-uid> --limit 20 --before-event-uid <event-uid> --json"
 	case "job inputs":
 		return "Show a job’s declared inputs, resolved values, and errors.", "  " + cmd + " <job-uid> --json"
 	case "run show":
@@ -157,11 +241,20 @@ For the next page, pass the response's next_before_uid as --before-uid.`,
 or - for stdin). The adapter creates the run UID once and reuses it across
 retries; an identical retry returns replayed: true and changes nothing. A new
 run uses expected_revision 0; a changed one needs its current revision.
+Each observation replaces the whole summary, so omitting sessions clears them.
+To keep a run's sessions, send the same sessions (and sessions_incomplete) again
+in every later observation; the returned run.summary shows what was kept.
 An omitted JSON teammate inherits --teammate or KATA_TEAMMATE. Recording a run
 never changes an issue's owner, dates, lease, or status.`,
 			"  " + cmd + " <run-uid> --json-input observation.json --json"
 	}
 	switch action {
+	case "validate":
+		example := cronPromptRequestExample + "  kata cron job validate --file prompt.json --count 5"
+		if resource == "workflow" {
+			example = cronWorkflowRequestExample + "  kata cron workflow validate --file workflow.json"
+		}
+		return "Validate an unsaved " + resource + " without saving. Prints normalized definition, errors and warnings as JSON; invalid definitions exit 3. Jobs include hypothetical next fires. Use --uid and --expected-event-uid to check an edit.\n\n" + cronRequestHelp(resource), example
 	case "list":
 		return "List the project's " + resource + ` definitions. --include-deleted also lists
 deleted (tombstoned) ones.`, "  " + cmd + " --json\n  " + cmd + " --include-deleted --json"
@@ -212,6 +305,15 @@ For interactive changes, use kata cron ` + resource + ` edit.`
 			long += "\nUse --parent <ref> to set definition.issue.parent_uid; an existing native parent binding cannot change."
 		}
 		return long + "\n\n" + cronRequestHelp(resource), cronRequestExamples(resource, action)
+	case "pause":
+		return `Pause a job without changing the rest of its definition. Without
+--expected-event-uid, the write is guarded by the job's current revision; with
+it, a stale revision fails with a conflict.`, "  " + cmd + " <job-uid> --json"
+	case "resume":
+		return `Resume a job without changing the rest of its definition. Without
+--expected-event-uid, the write is guarded by the job's current revision; with
+it, a stale revision fails with a conflict. A native job with catchup "all"
+backfills the children missed while it was paused.`, "  " + cmd + " <job-uid> --json"
 	case "delete":
 		long := "Delete a " + resource + ` definition. Requires the current --expected-event-uid.
 The definition stays readable and kata cron ` + resource + ` restore brings it back.`
@@ -243,7 +345,22 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 	if cmd.Flags().Changed("parent") && strings.TrimSpace(o.parent) == "" {
 		return cronCLIValidation("--parent must not be empty")
 	}
-	for _, value := range []*string{&o.identity, &o.beforeUID, &o.jobUID} {
+	if o.action == "next" && o.identity == "" {
+		return cronCLIValidation("cron identity must be a 26-character ULID")
+	}
+	if o.resource == "run" && o.action == "stats" {
+		for _, filter := range []struct{ name, value string }{{"job-uid", o.jobUID}, {"workflow-uid", o.workflowUID}} {
+			if cmd.Flags().Changed(filter.name) && strings.TrimSpace(filter.value) == "" {
+				return cronCLIValidation("--" + filter.name + " must not be empty")
+			}
+		}
+		var err error
+		o.since, o.until, err = timeparse.Window(o.since, o.until, time.Now())
+		if err != nil {
+			return cronCLIValidation(err.Error())
+		}
+	}
+	for _, value := range []*string{&o.identity, &o.beforeUID, &o.jobUID, &o.beforeEventUID, &o.workflowUID} {
 		if *value != "" {
 			normalized, err := normalizedCronCLIUID(*value)
 			if err != nil {
@@ -252,11 +369,25 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 			*value = normalized
 		}
 	}
+	if o.reason != "" && !cron.ValidReason(o.reason) {
+		return cronCLIValidation("invalid reason code")
+	}
 	if o.limit < 1 || o.limit > 100 {
+		if o.action == "next" {
+			return cronCLIValidation("count must be between 1 and 100")
+		}
 		return cronCLIValidation("limit must be between 1 and 100")
 	}
+	from := time.Now().UTC()
+	if o.action == "next" && cmd.Flags().Changed("from") {
+		var err error
+		from, err = time.Parse(time.RFC3339, o.from)
+		if err != nil {
+			return cronCLIValidation("from must be RFC3339")
+		}
+	}
 	var body []byte
-	if o.mutation() {
+	if o.mutation() || o.action == "validate" {
 		var err error
 		body, err = o.requestBody(cmd)
 		if err != nil {
@@ -283,13 +414,19 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 			return err
 		}
 	}
+	if o.resource == "run" && o.action == "list" && len(o.status) > 0 {
+		if _, err := cronRunStatuses(o.status); err != nil {
+			return cronCLIValidation(err.Error())
+		}
+		if err := requireDaemonAPIVersion(cmd.Context(), daemon.client, daemon.baseURL, apiVersionCronRunStatusFilter, "cron run list --status"); err != nil {
+			return err
+		}
+	}
 	var project projectRef
 	if o.parent != "" {
 		project, body, err = o.applyParent(cmd, daemon, body)
-	} else if strings.TrimSpace(flags.Project) != "" {
-		project, err = resolveProjectSelectorIncludingArchived(daemon, flags.Project)
 	} else {
-		project, err = resolveProjectArgFlagOrWorkspace(daemon, nil)
+		project, err = resolveCronProject(daemon)
 	}
 	if err != nil {
 		return err
@@ -322,9 +459,44 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 	if o.action == "edit" {
 		return o.edit(cmd.Context(), cmd, daemon, client, project.ID)
 	}
+	if o.action == "next" {
+		result, err := readCronNext(daemon, client, project.ID, o.identity, from, int(o.limit))
+		if err != nil {
+			return err
+		}
+		return emitCronNext(cmd, result)
+	}
+	// Discard may come from --discard-missed or from a --file body; both need
+	// the capability check and a retained revision.
+	var resume struct {
+		DiscardMissed    bool   `json:"discard_missed"`
+		ExpectedEventUID string `json:"expected_event_uid"`
+	}
+	if o.resource == "job" && o.action == "resume" && len(body) > 0 {
+		if err := json.Unmarshal(body, &resume); err != nil {
+			return err
+		}
+	}
+	if resume.DiscardMissed {
+		if _, err = cronDiscardCapabilities(cmd.Context(), client, project.ID, false); err != nil {
+			return err
+		}
+		if o.expectedEventUID == "" && resume.ExpectedEventUID == "" {
+			shown, showErr := client.ShowCronJob(cmd.Context(), &generated.ShowCronJobRequestOptions{PathParams: &generated.ShowCronJobPath{ProjectID: project.ID, CronUID: o.identity}})
+			if showErr != nil {
+				return showErr
+			}
+			if o.expectedEventUID, err = normalizedCronCLIUID(shown.Job.DefinitionEventUID); err != nil {
+				return err
+			}
+		}
+	}
 	raw, err := o.call(daemon, client, project.ID, body)
 	if err != nil {
 		return err
+	}
+	if o.action == "validate" {
+		return emitCronValidation(cmd, raw, o.resource == "job", o.parentIncompatible)
 	}
 	if flags.Quiet && currentOutputMode() != outputJSON {
 		return nil
@@ -339,18 +511,11 @@ func (o *cronCLIOptions) applyParent(cmd *cobra.Command, daemon daemonAPI, raw [
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return projectRef{}, nil, err
 	}
-	if fields == nil {
-		return projectRef{}, nil, cronCLIValidation("--parent requires definition.issue of kind per-run")
-	}
-	if err := json.Unmarshal(fields["definition"], &definition); err != nil || definition == nil {
-		return projectRef{}, nil, cronCLIValidation("--parent requires definition.issue of kind per-run")
-	}
-	if err := json.Unmarshal(definition["issue"], &issue); err != nil || issue == nil {
-		return projectRef{}, nil, cronCLIValidation("--parent requires definition.issue of kind per-run")
-	}
-	kind, err := cronStringField(issue, "kind")
-	if err != nil || kind != "per-run" {
-		return projectRef{}, nil, cronCLIValidation("--parent requires definition.issue of kind per-run")
+	o.parentIncompatible = fields == nil || json.Unmarshal(fields["definition"], &definition) != nil || definition == nil || json.Unmarshal(definition["issue"], &issue) != nil || issue == nil
+	kind, kindErr := cronStringField(issue, "kind")
+	o.parentIncompatible = o.parentIncompatible || kindErr != nil || kind != "per-run"
+	if o.parentIncompatible && o.action != "validate" {
+		return projectRef{}, nil, cronCLIValidation(cronParentIssueRequired)
 	}
 	ctx, baseURL, pid, ref, err := resolveIssueRefForCommand(cmd, o.parent)
 	if err != nil {
@@ -362,18 +527,18 @@ func (o *cronCLIOptions) applyParent(cmd *cobra.Command, daemon daemonAPI, raw [
 		return projectRef{}, nil, err
 	}
 	if strings.TrimSpace(flags.Project) != "" || workspaceProjectName(start) != "" {
-		var selected projectRef
-		if strings.TrimSpace(flags.Project) != "" {
-			selected, err = resolveProjectSelectorIncludingArchived(daemon, flags.Project)
-		} else {
-			selected, err = resolveProjectArgFlagOrWorkspace(daemon, nil)
-		}
+		selected, err := resolveCronProject(daemon)
 		if err != nil {
 			return projectRef{}, nil, err
 		}
 		if selected.ID != project.ID {
 			return projectRef{}, nil, cronCLIValidation(fmt.Sprintf("job project %q and parent project %q must match", selected.Name, project.Name))
 		}
+	}
+	// Validation forwards incomplete or incompatible documents unchanged so
+	// their failures remain staged results. Parent patching applies to per-run jobs.
+	if o.parentIncompatible {
+		return project, raw, nil
 	}
 	client, err := kataclient.NewWithHTTPClient(baseURL, daemon.client)
 	if err != nil {
@@ -420,6 +585,9 @@ func (o *cronCLIOptions) applyParent(cmd *cobra.Command, daemon daemonAPI, raw [
 const cronDefinitionRequestLimit = 1 << 20
 
 func (o *cronCLIOptions) requestBody(cmd *cobra.Command) ([]byte, error) {
+	if o.action == "validate" {
+		return o.validationRequestBody(cmd)
+	}
 	raw, err := o.readRequest(cmd)
 	if err != nil {
 		return nil, err
@@ -439,6 +607,9 @@ func (o *cronCLIOptions) requestBody(cmd *cobra.Command) ([]byte, error) {
 	if err := o.applyExpectedEventUID(fields); err != nil {
 		return nil, err
 	}
+	if o.resource == "job" && o.action == "resume" && o.discardMissed {
+		fields["discard_missed"] = jsontext.Value("true")
+	}
 	return json.Marshal(fields)
 }
 
@@ -457,7 +628,7 @@ func (o *cronCLIOptions) readRequest(cmd *cobra.Command) ([]byte, error) {
 		return json.Marshal(candidate)
 	}
 	if o.file == "" {
-		if o.definition() && o.action != "create" && o.action != "update" {
+		if o.definition() && o.action != "create" && o.action != "update" && o.action != "validate" {
 			return []byte(`{}`), nil
 		}
 		if o.resource == "run" {
@@ -518,6 +689,10 @@ func (o *cronCLIOptions) requestShape() (any, error) {
 		return &api.PutCronWorkflowBody{}, nil
 	case o.resource == "run" && o.action == "observe":
 		return &api.ObserveCronRunBody{}, nil
+	case o.resource == "job" && o.action == "resume":
+		return &api.CronJobResumeBody{}, nil
+	case o.resource == "job" && o.action == "pause":
+		return &api.CronJobEnabledActionBody{}, nil
 	case o.definition():
 		return &api.CronDefinitionActionBody{}, nil
 	default:
@@ -600,39 +775,45 @@ func applyCronTeammate(cmd *cobra.Command, fields map[string]jsontext.Value) err
 // applyExpectedEventUID reconciles the body precondition with
 // --expected-event-uid and writes the normalized value back to the body.
 func (o *cronCLIOptions) applyExpectedEventUID(fields map[string]jsontext.Value) error {
-	const key = "expected_event_uid"
+	if err := mergeCronUID(fields, "expected_event_uid", &o.expectedEventUID); err != nil {
+		return err
+	}
+	return o.checkExpectedEventUID()
+}
+
+// mergeCronUID reconciles a body identity with its flag without allocating one.
+func mergeCronUID(fields map[string]jsontext.Value, key string, flagValue *string) error {
 	bodyUID, err := cronStringField(fields, key)
 	if err != nil {
 		return err
 	}
 	if bodyUID != "" {
-		if bodyUID, err = normalizedCronCLIUID(bodyUID); err != nil {
+		bodyUID, err = normalizedCronCLIUID(bodyUID)
+		if err != nil {
 			return err
 		}
 	}
-	if o.expectedEventUID == "" {
-		o.expectedEventUID = bodyUID
+	if *flagValue == "" {
+		*flagValue = bodyUID
 	} else {
-		if o.expectedEventUID, err = normalizedCronCLIUID(o.expectedEventUID); err != nil {
+		*flagValue, err = normalizedCronCLIUID(*flagValue)
+		if err != nil {
 			return err
 		}
-		if bodyUID != "" && bodyUID != o.expectedEventUID {
+		if bodyUID != "" && bodyUID != *flagValue {
 			return cronCLIValidation(key + " in body and flag must match")
 		}
 	}
-	if err := o.checkExpectedEventUID(); err != nil {
-		return err
-	}
-	if o.expectedEventUID == "" {
+	if *flagValue == "" {
 		return nil
 	}
-	return setCronStringField(fields, key, o.expectedEventUID)
+	return setCronStringField(fields, key, *flagValue)
 }
 
 // checkExpectedEventUID requires a definition create to be unconditional and
 // every other definition mutation to name the event it replaces.
 func (o *cronCLIOptions) checkExpectedEventUID() error {
-	if !o.definition() {
+	if !o.definition() || o.action == "pause" || o.action == "resume" {
 		return nil
 	}
 	if o.action == "create" && o.expectedEventUID != "" {
@@ -658,10 +839,22 @@ func cronCLIResponse(status int, raw []byte, err error) ([]byte, error) {
 
 func (o cronCLIOptions) call(a daemonAPI, c *kataclient.Client, projectID int64, raw []byte) ([]byte, error) {
 	switch {
+	case o.action == "validate":
+		return o.callValidate(a, c, projectID, raw)
 	case o.resource == "capabilities":
 		return o.callCapabilities(a, c, projectID)
-	case o.action == "list" || o.action == "show" || o.action == "inputs":
+	case o.action == "history":
+		if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, apiVersionCronHistory, "cron definition history"); err != nil {
+			return nil, err
+		}
+		return o.callHistory(a.ctx, c, projectID)
+	case o.action == "list" || o.action == "show" || o.action == "inputs" || o.action == "stats":
 		return o.callRead(a, c, projectID)
+	case o.action == "pause" || o.action == "resume":
+		if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, cron.APIVersionControls, "cron pause, discard, and runtime requests"); err != nil {
+			return nil, err
+		}
+		return o.callLifecycle(a, c, projectID, raw)
 	case o.action == "delete" || o.action == "restore":
 		return o.callLifecycle(a, c, projectID, raw)
 	default:
@@ -671,6 +864,15 @@ func (o cronCLIOptions) call(a daemonAPI, c *kataclient.Client, projectID int64,
 
 func (o cronCLIOptions) callRead(a daemonAPI, c *kataclient.Client, projectID int64) ([]byte, error) {
 	switch {
+	case o.resource == "run" && o.action == "stats":
+		if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, api.CronRunStatsAPIVersion, "cron run stats"); err != nil {
+			return nil, err
+		}
+		response, err := c.GetCronRunStatsWithResponse(a.ctx, &generated.GetCronRunStatsRequestOptions{PathParams: &generated.GetCronRunStatsPath{ProjectID: projectID}, Query: &generated.GetCronRunStatsQuery{JobUID: &o.jobUID, WorkflowUID: &o.workflowUID, Since: &o.since, Until: &o.until, Bucket: &o.bucket, Timezone: &o.timezone}})
+		if response == nil {
+			return nil, externalCLITransportError(response, err)
+		}
+		return cronCLIResponse(response.StatusCode, response.Body, err)
 	case o.resource == "job" && o.action == "list":
 		response, err := c.ListCronJobsWithResponse(a.ctx, &generated.ListCronJobsRequestOptions{PathParams: &generated.ListCronJobsPath{ProjectID: projectID}, Query: &generated.ListCronJobsQuery{IncludeDeleted: &o.includeDeleted}})
 		if response == nil {
@@ -702,7 +904,16 @@ func (o cronCLIOptions) callRead(a daemonAPI, c *kataclient.Client, projectID in
 		}
 		return cronCLIResponse(response.StatusCode, response.Body, err)
 	case o.resource == "run" && o.action == "list":
-		response, err := c.ListCronRunsWithResponse(a.ctx, &generated.ListCronRunsRequestOptions{PathParams: &generated.ListCronRunsPath{ProjectID: projectID}, Query: &generated.ListCronRunsQuery{Limit: &o.limit, BeforeUID: &o.beforeUID, JobUID: &o.jobUID}})
+		statuses, err := cronRunStatuses(o.status)
+		if err != nil {
+			return nil, cronCLIValidation(err.Error())
+		}
+		if o.reason != "" {
+			if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, api.CronRunReasonAPIVersion, "cron run list --reason"); err != nil {
+				return nil, err
+			}
+		}
+		response, err := c.ListCronRunsWithResponse(a.ctx, &generated.ListCronRunsRequestOptions{PathParams: &generated.ListCronRunsPath{ProjectID: projectID}, Query: &generated.ListCronRunsQuery{Reason: optionalString(o.reason), Limit: &o.limit, BeforeUID: &o.beforeUID, JobUID: &o.jobUID, Status: statuses}})
 		if response == nil {
 			return nil, externalCLITransportError(response, err)
 		}
@@ -735,6 +946,19 @@ func (o cronCLIOptions) callCapabilities(a daemonAPI, c *kataclient.Client, proj
 
 func (o cronCLIOptions) callWrite(a daemonAPI, c *kataclient.Client, projectID int64, raw []byte) ([]byte, error) {
 	if o.resource == "run" && o.action == "observe" {
+		var fields map[string]jsontext.Value
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			return nil, cronCLIValidation("invalid cron request: " + err.Error())
+		}
+		summary, err := cron.ParseSummary(fields["summary"])
+		if err != nil {
+			return nil, cronCLIValidation("invalid run summary: " + err.Error())
+		}
+		if summary.HasSessions() {
+			if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, cron.APIVersionRunSessions, "cron run sessions"); err != nil {
+				return nil, err
+			}
+		}
 		var body generated.ObserveCronRunBody
 		if err := decodeCronCLIRequest(raw, &body); err != nil {
 			return nil, err
@@ -771,6 +995,27 @@ func (o cronCLIOptions) callWrite(a daemonAPI, c *kataclient.Client, projectID i
 }
 
 func (o cronCLIOptions) callLifecycle(a daemonAPI, c *kataclient.Client, projectID int64, raw []byte) ([]byte, error) {
+	if o.resource == "job" && (o.action == "pause" || o.action == "resume") {
+		var body generated.CronJobResumeBody
+		if err := decodeCronCLIRequest(raw, &body); err != nil {
+			return nil, err
+		}
+		if o.expectedEventUID != "" {
+			body.ExpectedEventUID = &o.expectedEventUID
+		}
+		if o.action == "pause" {
+			response, err := c.PauseCronJobWithResponse(a.ctx, &generated.PauseCronJobRequestOptions{PathParams: &generated.PauseCronJobPath{ProjectID: projectID, CronUID: o.identity}, Body: &generated.CronJobEnabledActionBody{Actor: body.Actor, ExpectedEventUID: body.ExpectedEventUID}})
+			if response == nil {
+				return nil, externalCLITransportError(response, err)
+			}
+			return cronCLIResponse(response.StatusCode, response.Body, err)
+		}
+		response, err := c.ResumeCronJobWithResponse(a.ctx, &generated.ResumeCronJobRequestOptions{PathParams: &generated.ResumeCronJobPath{ProjectID: projectID, CronUID: o.identity}, Body: &body})
+		if response == nil {
+			return nil, externalCLITransportError(response, err)
+		}
+		return cronCLIResponse(response.StatusCode, response.Body, err)
+	}
 	if o.definition() {
 		var body generated.CronDefinitionActionBody
 		if err := decodeCronCLIRequest(raw, &body); err != nil {
@@ -828,5 +1073,20 @@ func cronCapabilitiesCLIResponse(raw []byte, header string) ([]byte, error) {
 		return nil, err
 	}
 	body["event_features"] = encoded
+	body["cli_features"] = jsontext.Value(`["` + db.CronRunSessionsEventFeature + `"]`)
 	return json.Marshal(body)
+}
+
+func cronRunStatuses(raw []string) ([]generated.ListCronRunsQueryStatus, error) {
+	var out []generated.ListCronRunsQueryStatus
+	for _, status := range raw {
+		value := generated.ListCronRunsQueryStatus(strings.TrimSpace(status))
+		if err := value.Validate(); err != nil || value == "" {
+			return nil, fmt.Errorf("--status %q must be one of running, succeeded, failed, cancelled, unknown, skipped", status)
+		}
+		if !slices.Contains(out, value) {
+			out = append(out, value)
+		}
+	}
+	return out, nil
 }

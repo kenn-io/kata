@@ -18,8 +18,6 @@ instruction-following, not enforcement, and provides no native attention support
 Choose authentication explicitly; create the scheduled task through Muse itself.
 `
 
-var agentQuickstartText = agentguide.Quickstart
-
 const agentQuickstartCompactText = `Use kata as the shared issue ledger for this workspace.
 Find commands with kata cli search "<task>" --agent; kata search finds issues.
 Do not create practice, tutorial, example, or scratchpad issues.
@@ -50,7 +48,7 @@ Evidence shortcuts: --commit, --pr, --test, --reviewed.
 Retire duplicate or superseded work with --duplicate-of <ref> or --superseded-by <ref> (20+ characters); dropped work with --wontfix (60+ characters).
 Close each verified issue promptly; valid evidence keeps sibling close bursts admissible by default.
 Do not run delete or purge unless explicitly asked for that exact action and issue ref.
-Poll kata events with a saved cursor; reset cached state on reset_required.
+Poll kata events with a saved cursor; reset_required returns no events, so reload current state and resume with --after <reset_after_id>.
 Never remove a workspace override to repair a stopped daemon.
 Run kata daemon diagnose first; kata daemon recover starts only a registered existing local profile.
 Use --expect-project-uid <uid> when project identity is known; never initialize a replacement project.
@@ -91,7 +89,7 @@ The managed contract format stays static.
 				_, err := fmt.Fprint(cmd.OutOrStdout(), agentContractText)
 				return err
 			}
-			full := agentQuickstartText + optionalSetupText
+			full := agentguide.Quickstart() + optionalSetupText
 			switch currentOutputMode() {
 			case outputJSON:
 				var buf bytes.Buffer

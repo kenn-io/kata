@@ -1,5 +1,31 @@
 package agentguide
 
+const mcpScope = "The connection fixes actor and project scope. Read its server instructions for the actual identity and allowed projects. In multi-project scope, use project#ref for existing issues; create requires project. Pass project only when the tool schema permits it. Call the section loader, then refresh the tool list for its typed schemas. Examples use placeholder projects and refs; replace them with returned values.\n\n" + MCPCommentRules
+
+// MCPCronSteps follows the shared cron authoring page in the MCP cron guide.
+// It maps that page's CLI steps to native tools; the page owns the advice.
+const MCPCronSteps = "## Follow these steps through MCP\n\n" + mcpScope + `
+Call kata_load_cron first. Use these tools for the commands above:
+
+- kata cron capabilities: ` + "`kata_cron_capabilities`" + `.
+- kata cron job list, show: ` + "`kata_cron_jobs`, `kata_cron_job`" + `.
+- kata cron job create: call ` + "`kata_cron_new_uid`" + ` once, retain the uid,
+  then ` + "`kata_cron_job_create`" + ` with the full definition. Resolve the parent
+  issue to its full UID in definition.issue.parent_uid. The typed creation
+  flags are CLI only.
+- kata cron job validate: ` + "`kata_cron_job_validate`" + ` before create or update.
+- kata cron job update, delete, restore: ` + "`kata_cron_job_update`, `kata_cron_job_delete`, `kata_cron_job_restore`" + `
+  with the current expected_event_uid.
+- kata cron job pause, resume: ` + "`kata_cron_job_pause`, `kata_cron_job_resume`" + `.
+- kata cron workflow list, show, create: ` + "`kata_cron_workflows`, `kata_cron_workflow`, `kata_cron_workflow_create`" + `.
+- kata cron run list, show: ` + "`kata_cron_runs`, `kata_cron_run`" + `; job_uid filters runs.
+- kata search, kata show, kata inbox: ` + "`kata_search`, `kata_show`, `kata_inbox`" + `
+  after their section loaders.
+- kata cron job next has no MCP tool, and validation previews only hypothetical
+  times; report the next occurrence as unavailable unless the user can run
+  kata cron job next.
+`
+
 // MCPGuide returns fixed, native tool guidance. It is independent of local
 // files and the server's actor/project binding; that authority stays on the
 // connection and is never copied into persistent instructions.
@@ -7,7 +33,7 @@ func MCPGuide(name string) (string, bool) {
 	call := func(tool, args string) string {
 		return "\n```json\n{\"tool\":\"" + tool + "\",\"arguments\":" + args + "}\n```\n"
 	}
-	const scope = "The connection fixes actor and project scope. Read its server instructions for the actual identity and allowed projects. In multi-project scope, use project#ref for existing issues; create requires project. Pass project only when the tool schema permits it. Call the section loader, then refresh the tool list for its typed schemas. Examples use placeholder projects and refs; replace them with returned values.\n\n" + MCPCommentRules
+	const scope = mcpScope
 	const refresh = "\nRefresh the tool list before calling the newly loaded tools.\n"
 	switch name {
 	case "workflow":
@@ -145,11 +171,9 @@ metadata; use real blocking relationships only for prerequisites.
 Load kata_load_coordination and refresh to read pending notify.* requests:
 ` + call("kata_inbox", `{"for":"example-agent/worker-1","project":"spoke-project"}`) + `
 Inbox requests are separate from work.attention. Omitting project aggregates
-within the server's startup scope. This version has no notification send/clear
-tool; an operator must handle those requests. Do not invent a tool name.
-kata_wait currently waits on status only. For attention, use bounded kata_show
-polling with your own deadline: closure completes first, then needs-human or
-stuck. Report timeout distinctly. Read delegated attention; never overwrite it.
+within the server's startup scope. Send or clear requests with kata_notify.
+Use kata_wait with until=attention to wait for closure or attention. Report
+timeout distinctly. Read delegated attention; never overwrite it.
 `, true
 	case "scheduling":
 		return "# Park, schedule and set deadlines\n\n" + scope + `
@@ -163,8 +187,8 @@ Use someday=true when the start date is unknown; remove it with JSON null.
 Clear dates with clear_schedule or clear_deadline, not an invented date string.
 ` + call("kata_set_schedule", `{"ref":"spoke-project#abc4","clear_schedule":true}`) + `
 Reached schedules/deadlines generate notify.* requests for the current owner,
-or author when unowned. Read them through kata_inbox; ask an operator to clear
-them on versions without a notification write tool.
+or author when unowned. Read them through kata_inbox and clear them with
+kata_notify.
 `, true
 	case "events":
 		return "# Follow activity with events\n\n" + scope + `

@@ -87,6 +87,9 @@ func (s cronOptionalTime) Scan(value any) error {
 	*s.target = &parsed
 	return nil
 }
+// cronTimeValue formats optional run timestamps as UTC time.RFC3339Nano.
+// CronSQL.RunStats relies on this exact UTC format and the 4-digit UTC year
+// enforced by validateCronRun when padding started_at in SQL.
 func cronTimeValue(t *time.Time) any {
 	if t == nil {
 		return nil

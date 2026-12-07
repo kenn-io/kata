@@ -162,18 +162,108 @@ type ListCronJobsQuery struct {
 	IncludeDeleted *bool `json:"include_deleted,omitempty"`
 }
 
+type ValidateCronJobQuery struct {
+	// From RFC3339 preview start; defaults to daemon now.
+	From *string `json:"from,omitempty"`
+
+	// Count Number of next fires, from 1 through 100; defaults to 5.
+	Count *int64 `json:"count,omitempty" validate:"omitempty,gte=1,lte=100"`
+}
+
+func (v ValidateCronJobQuery) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(v))
+}
+
+type ListCronJobVersionsQuery struct {
+	Limit          *int64  `json:"limit,omitempty" validate:"omitempty,gte=0,lte=100"`
+	BeforeEventUID *string `json:"before_event_uid,omitempty"`
+}
+
+func (l ListCronJobVersionsQuery) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(l))
+}
+
+type ResumeCronProjectQuery struct {
+	DiscardMissed *bool `json:"discard_missed,omitempty"`
+}
+
+type PauseCronProjectQuery struct {
+	DiscardMissed *bool `json:"discard_missed,omitempty"`
+}
+
+type ListCronRequestsQuery struct {
+	State *ListCronRequestsQueryState `json:"state,omitempty"`
+}
+
+func (l ListCronRequestsQuery) Validate() error {
+	var errors runtime.ValidationErrors
+	if l.State != nil {
+		if v, ok := any(l.State).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("State", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type ListCronRunsQuery struct {
-	JobUID    *string `json:"job_uid,omitempty"`
-	Limit     *int64  `json:"limit,omitempty" validate:"omitempty,gte=0,lte=100"`
-	BeforeUID *string `json:"before_uid,omitempty"`
+	// Reason Structured reason code, or an exact legacy reason first line
+	Reason *string `json:"reason,omitempty"`
+	JobUID *string `json:"job_uid,omitempty"`
+
+	// Status List only runs with any of these statuses; repeat the parameter for several
+	Status    []ListCronRunsQueryStatus `json:"status,omitempty"`
+	Limit     *int64                    `json:"limit,omitempty" validate:"omitempty,gte=0,lte=100"`
+	BeforeUID *string                   `json:"before_uid,omitempty"`
 }
 
 func (l ListCronRunsQuery) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(l))
+	var errors runtime.ValidationErrors
+	if len(l.Status) > 6 {
+		errors = errors.Add("Status", fmt.Sprintf("must have at most 6 items, got %d", len(l.Status)))
+	}
+	for i, item := range l.Status {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Status[%d]", i), err)
+			}
+		}
+	}
+	if l.Limit != nil {
+		if err := typesValidator.Var(l.Limit, "omitempty,gte=0,lte=100"); err != nil {
+			errors = errors.Append("Limit", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type GetCronRunStatsQuery struct {
+	JobUID      *string `json:"job_uid,omitempty"`
+	WorkflowUID *string `json:"workflow_uid,omitempty"`
+	Since       *string `json:"since,omitempty"`
+	Until       *string `json:"until,omitempty"`
+	Bucket      *string `json:"bucket,omitempty"`
+	Timezone    *string `json:"timezone,omitempty"`
 }
 
 type ListCronWorkflowsQuery struct {
 	IncludeDeleted *bool `json:"include_deleted,omitempty"`
+}
+
+type ListCronWorkflowVersionsQuery struct {
+	Limit          *int64  `json:"limit,omitempty" validate:"omitempty,gte=0,lte=100"`
+	BeforeEventUID *string `json:"before_event_uid,omitempty"`
+}
+
+func (l ListCronWorkflowVersionsQuery) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(l))
 }
 
 type DigestProjectQuery struct {
@@ -299,6 +389,14 @@ func (o OfferRelayDeliveriesQuery) Validate() error {
 		return nil
 	}
 	return errors
+}
+
+type GetRelayResetQuery struct {
+	Epoch *int64 `json:"epoch,omitempty" validate:"omitempty,gte=0"`
+}
+
+func (g GetRelayResetQuery) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(g))
 }
 
 type SearchFederationProjectQuery struct {
@@ -469,6 +567,10 @@ func (i IssuePlanningDatesQuery) Validate() error {
 	return errors
 }
 
+type GetProjectNotificationActorQuery struct {
+	RequestedActor *string `json:"requested_actor,omitempty"`
+}
+
 type ReadyIssuesQuery struct {
 	// Sort priority = priority ascending, unprioritized last, then updated_at descending and id descending; empty preserves ready order
 	Sort         *ReadyIssuesQuerySort `json:"sort,omitempty"`
@@ -580,6 +682,10 @@ func (r ReadyIssuesGlobalQuery) Validate() error {
 	return errors
 }
 
+type ListUIFoldersQuery struct {
+	Path *string `json:"path,omitempty"`
+}
+
 type ResolveUIIssueReferenceQuery struct {
 	ProjectID *int64  `json:"project_id,omitempty"`
 	Project   *string `json:"project,omitempty"`
@@ -619,6 +725,9 @@ type ReadUISnapshotQuery struct {
 	LocalDate        *string                           `json:"local_date,omitempty"`
 	TimeZone         *string                           `json:"time_zone,omitempty"`
 	Limit            *int64                            `json:"limit,omitempty"`
+
+	// ClosedLimit When set (1-1000), collection holds every matching open issue but only this many of the most recently closed matching issues, and closed_total counts every matching closed issue. Not accepted for the today, upcoming, deadlines, and delegated views.
+	ClosedLimit *int64 `json:"closed_limit,omitempty"`
 }
 
 func (r ReadUISnapshotQuery) Validate() error {

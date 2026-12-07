@@ -6,6 +6,55 @@ import QuickCapture from './QuickCapture.svelte'
 describe('QuickCapture', () => {
   afterEach(cleanup)
 
+  it('captures a trimmed inline title and deduplicates the mutation alert', async () => {
+    const onSubmit = vi.fn().mockRejectedValue(new Error('Server unavailable'))
+    const view = render(QuickCapture, {
+      props: { open: true, inline: true, onClose: vi.fn(), onSubmit },
+    })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Add' })).toBeNull()
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
+    await fireEvent.input(input, { target: { value: '  Renew passport  ' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    expect((await screen.findByRole('alert')).textContent).toBe('Server unavailable')
+    expect(onSubmit).toHaveBeenCalledWith('Renew passport')
+    await view.rerender({ mutationMessage: 'Server unavailable' })
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('selects the only project without an Inbox and keeps an explicit pick when the list shrinks', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    const projects = [
+      { uid: 'a', name: 'Alpha' },
+      { uid: 'b', name: 'Beta' },
+    ]
+    const view = render(QuickCapture, {
+      props: {
+        open: true,
+        projects: [{ uid: 'a', name: 'Alpha' }],
+        onClose: vi.fn(),
+        onSubmit,
+      },
+    })
+    expect(screen.getByRole('combobox', { name: 'Project: Alpha' })).toBeTruthy()
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
+      target: { value: 'Draft task' },
+    })
+    const add = screen.getByRole<HTMLButtonElement>('button', { name: 'Add' })
+    expect(add.disabled).toBe(false)
+    await fireEvent.click(add)
+    expect(onSubmit).toHaveBeenCalledWith('Draft task', 'a')
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
+      target: { value: 'Draft task' },
+    })
+    await view.rerender({ projects })
+    await fireEvent.click(screen.getByRole('combobox', { name: 'Project: Choose a project' }))
+    await fireEvent.click(screen.getByRole('option', { name: 'Beta' }))
+    await view.rerender({ projects: [{ uid: 'a', name: 'Alpha' }] })
+    expect(screen.getByRole('combobox', { name: 'Project: Choose a project' })).toBeTruthy()
+    expect(add.disabled).toBe(true)
+  })
+
   it('selects a project and falls back to the Inbox', async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined)
     const view = render(QuickCapture, {

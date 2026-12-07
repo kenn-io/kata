@@ -5,10 +5,12 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/spf13/cobra"
@@ -48,6 +50,8 @@ func newInboxCmd() *cobra.Command {
 	var contextOutput bool
 	var allProjects bool
 	var forUser string
+	var watch bool
+	var interval time.Duration
 	cmd := &cobra.Command{
 		Use:   "inbox",
 		Short: "list attention requests for an address (actor or actor/teammate)",
@@ -57,6 +61,9 @@ func newInboxCmd() *cobra.Command {
 and prints qualified refs. --context emits bounded context for a harness.
 --context conflicts with --agent, --json, or --format; omit output selectors.
 Reading does not clear a request; clear it with kata notify --clear.
+
+JSON output can be stale; check current attention before acting.
+Watch cannot be combined with --context.
 
 A row with re=<comment> asks you to answer that comment; answering it with
 comment --reply, --confirm, --refute, or --supersede clears it. A row with
@@ -69,6 +76,12 @@ broadcast=true marks a notify --broadcast.`,
 		PreRunE: func(cmd *cobra.Command, _ []string) error {
 			if allProjects && (cmd.Root().PersistentFlags().Changed("project") || cmd.Root().PersistentFlags().Changed("workspace")) {
 				return &cliError{Message: "--all conflicts with --project and --workspace", Kind: kindUsage, ExitCode: ExitUsage}
+			}
+			if (!watch && cmd.Flags().Changed("interval")) || (watch && interval < time.Second) {
+				return &cliError{Message: "--interval requires --watch and must be at least 1s", Kind: kindUsage, ExitCode: ExitUsage}
+			}
+			if watch && contextOutput {
+				return &cliError{Message: "--watch conflicts with --context", Kind: kindUsage, ExitCode: ExitUsage}
 			}
 			if contextOutput && (flags.Sel.json || flags.Sel.agent || len(flags.Sel.formats) > 0) {
 				return &cliError{Message: "--context conflicts with explicit output format selectors", Kind: kindUsage, ExitCode: ExitUsage}
@@ -87,21 +100,29 @@ broadcast=true marks a notify --broadcast.`,
 			}
 			return nil
 		},
-		RunE: oneShot(func(_ context.Context, c daemonCall) error {
-			requests, err := loadInbox(c, forUser, allProjects)
-			if err != nil {
-				return err
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if watch {
+				// The watch runs until it is cancelled and dials its own client.
+				return runInboxWatch(cmd.Context(), cmd, forUser, allProjects, interval)
 			}
-			if contextOutput {
-				_, err = fmt.Fprint(c.cmd.OutOrStdout(), renderInboxContext(forUser, requests, allProjects))
-				return err
-			}
-			return printInbox(c.cmd, forUser, requests, allProjects)
-		}),
+			return oneShot(func(_ context.Context, c daemonCall) error {
+				requests, err := loadInbox(c, forUser, allProjects)
+				if err != nil {
+					return err
+				}
+				if contextOutput {
+					_, err = fmt.Fprint(c.cmd.OutOrStdout(), renderInboxContext(forUser, requests, allProjects))
+					return err
+				}
+				return printInbox(c.cmd, forUser, requests, allProjects)
+			})(cmd, args)
+		},
 	}
 	cmd.Flags().StringVar(&recipient, "for", "", "teammate whose attention requests to list (or KATA_INBOX_USER)")
 	cmd.Flags().BoolVar(&contextOutput, "context", false, "emit bounded context for an agent harness")
 	cmd.Flags().BoolVar(&allProjects, "all", false, "read the exact recipient's requests across all active projects on this daemon")
+	cmd.Flags().BoolVar(&watch, "watch", false, "emit initial and changed attention requests until canceled")
+	cmd.Flags().DurationVar(&interval, "interval", 5*time.Second, "delay between inbox scans with --watch (minimum 1s)")
 	return cmd
 }
 
@@ -233,43 +254,57 @@ func displayInboxRequest(request inboxRequest) inboxRequest {
 	return request
 }
 
+func writeInboxAgentHeader(w io.Writer, recipient string, count int, allProjects bool) error {
+	scope := ""
+	if allProjects {
+		scope = " scope=all-projects"
+	}
+	_, err := fmt.Fprintf(w, "OK inbox count=%d for=%s%s\n", count, agentValue(recipient), scope)
+	return err
+}
+
+func writeInboxAgentRow(w io.Writer, request inboxRequest, allProjects, oversized bool) error {
+	address := notification.Address(request.From, request.Teammate)
+	request = displayInboxRequest(request)
+	fields := []agentField{
+		agentRowField("issue", request.Ref),
+	}
+	if allProjects {
+		fields = append(fields, agentRowField("project", request.Project))
+	}
+	fields = append(fields, agentRowField("title", request.Title))
+	if request.From != "" {
+		fields = append(fields, agentRowField("from", request.From), agentRowField("from_address", address))
+	}
+	if request.Teammate != "" {
+		fields = append(fields, agentRowField("teammate", request.Teammate))
+	}
+	fields = append(fields, agentRowField("message", request.Message))
+	if request.Re != "" {
+		fields = append(fields, agentRowField("re", request.Re))
+	}
+	if request.Kind != "" {
+		fields = append(fields, agentRowField("kind", request.Kind))
+	}
+	if request.Broadcast {
+		fields = append(fields, agentRowField("broadcast", "true"))
+	}
+	if oversized {
+		fields = append(fields, agentRowField("oversized", "true"))
+	}
+	return writeAgentKVRow(w, fields...)
+}
+
 func printInbox(cmd *cobra.Command, recipient string, requests []inboxRequest, allProjects bool) error {
 	if currentOutputMode() == outputJSON {
 		return emitJSON(cmd.OutOrStdout(), inboxOutput{Recipient: recipient, AllProjects: allProjects, Requests: requests})
 	}
 	if currentOutputMode() == outputAgent {
-		scope := ""
-		if allProjects {
-			scope = " scope=all-projects"
-		}
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "OK inbox count=%d for=%s%s\n",
-			len(requests), agentValue(recipient), scope); err != nil {
+		if err := writeInboxAgentHeader(cmd.OutOrStdout(), recipient, len(requests), allProjects); err != nil {
 			return err
 		}
 		for _, request := range requests {
-			address := notification.Address(request.From, request.Teammate)
-			request = displayInboxRequest(request)
-			fields := []agentField{
-				agentRowField("issue", request.Ref),
-			}
-			if allProjects {
-				fields = append(fields, agentRowField("project", request.Project))
-			}
-			fields = append(fields, agentRowField("title", request.Title), agentRowField("from", request.From), agentRowField("from_address", address))
-			if request.Teammate != "" {
-				fields = append(fields, agentRowField("teammate", request.Teammate))
-			}
-			fields = append(fields, agentRowField("message", request.Message))
-			if request.Re != "" {
-				fields = append(fields, agentRowField("re", request.Re))
-			}
-			if request.Kind != "" {
-				fields = append(fields, agentRowField("kind", request.Kind))
-			}
-			if request.Broadcast {
-				fields = append(fields, agentRowField("broadcast", "true"))
-			}
-			if err := writeAgentKVRow(cmd.OutOrStdout(), fields...); err != nil {
+			if err := writeInboxAgentRow(cmd.OutOrStdout(), request, allProjects, false); err != nil {
 				return err
 			}
 		}

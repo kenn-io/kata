@@ -24,6 +24,10 @@ func (d *Store) CreateRelayReset(ctx context.Context, bindingUID string, signer 
 	return result, nil
 }
 
+func (b relayResetBackend) RequireProjectEventFeatures(ctx context.Context, projectUID string) error {
+	return db.RequireProjectEventFeatures(ctx, b.tx, projectUID, true)
+}
+
 func (b relayResetBackend) relayReleaseLookup(ctx context.Context) *db.EventIssueLookup {
 	return eventIssueLookup(db.WithoutIssueRegistries(db.WithAuthorizedProjects(ctx, nil)), b.tx)
 }

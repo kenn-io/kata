@@ -23,6 +23,7 @@ func TestCommentReplyMigrationUpgradesVersion31(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires PostgreSQL")
 	}
+	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
 	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
@@ -43,8 +44,7 @@ func TestCommentReplyMigrationUpgradesVersion31(t *testing.T) {
 	dropMCPEventSubscriptionsSchema(ctx, t, admin, schema)
 	dropProjectAccessSchema(ctx, t, admin, schema)
 	dropCommentReplySchema(ctx, t, admin, schema)
-	_, err = admin.ExecContext(ctx, `UPDATE reply_upgrade.meta SET value='31' WHERE key='schema_version'`)
-	require.NoError(t, err)
+	stampSchemaVersion(ctx, t, admin, "reply_upgrade", "31")
 	var owner string
 	require.NoError(t, admin.QueryRowContext(ctx, `SELECT current_user`).Scan(&owner))
 	_, err = pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{Schema: schema, SchemaOwner: owner, SchemaMode: pgstore.SchemaModeValidate})
@@ -74,6 +74,7 @@ func TestCommentReplyIndexMigrationUpgradesVersion33(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires PostgreSQL")
 	}
+	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
 	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
@@ -98,9 +99,9 @@ func TestCommentReplyIndexMigrationUpgradesVersion33(t *testing.T) {
 	t.Cleanup(func() { _ = admin.Close() })
 	dropEventMoveHistoryIndex(ctx, t, admin, schema)
 	dropLaterMigrationIndexes(ctx, t, admin, schema)
-	_, err = admin.ExecContext(ctx, `DROP INDEX reply_index_upgrade.idx_comments_reply_to;
-		UPDATE reply_index_upgrade.meta SET value='33' WHERE key='schema_version'`)
+	_, err = admin.ExecContext(ctx, `DROP INDEX reply_index_upgrade.idx_comments_reply_to`)
 	require.NoError(t, err)
+	stampSchemaVersion(ctx, t, admin, "reply_index_upgrade", "33")
 	var owner string
 	require.NoError(t, admin.QueryRowContext(ctx, `SELECT current_user`).Scan(&owner))
 	_, err = pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{Schema: schema, SchemaOwner: owner, SchemaMode: pgstore.SchemaModeValidate})

@@ -110,6 +110,12 @@ func federationEnableCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// Enabling federation snapshots the project baseline and reconciles
+			// group links, which can outlast the default CLI request budget.
+			a.client, err = longRunningClientForResolved(a.ctx, a.resolved)
+			if err != nil {
+				return err
+			}
 			metadata, err := enableAndReadFederationMetadata(a, project.ID, actor)
 			if err != nil {
 				return err
@@ -799,8 +805,20 @@ func federationJoinCmd() *cobra.Command {
 			return nil
 		},
 		RunE: oneShot(func(_ context.Context, c daemonCall) error {
-			cmd, a, apiClient := c.cmd, c.api, c.client
+			cmd, a := c.cmd, c.api
+			// Joining (especially with --adopt-existing) can snapshot an entire
+			// project and reconcile group links; use the long-running client so
+			// the default CLI timeout does not cancel an in-flight adoption.
+			var err error
+			a.client, err = longRunningClientForResolved(a.ctx, a.resolved)
+			if err != nil {
+				return err
+			}
 			if err := clientpkg.ConfigureOriginPinnedRedirects(a.client, a.baseURL); err != nil {
+				return err
+			}
+			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+			if err != nil {
 				return err
 			}
 			var signingKeyID, signingKeyFile, signingKeyEnv *string
@@ -2332,6 +2350,9 @@ func printFederationStatus(cmd *cobra.Command, body api.FederationStatusBody) er
 		if status.SyncRetry != nil {
 			lines = append(lines, "sync retry: "+formatFederationSyncRetry(*status.SyncRetry, status.ProviderStatus != ""))
 		}
+		if status.Reconciliation != nil {
+			lines = append(lines, "reconciliation: "+formatFederationReconciliation(*status.Reconciliation))
+		}
 		for _, line := range lines {
 			if _, err := fmt.Fprintf(out, "  %s\n", line); err != nil {
 				return err
@@ -2366,6 +2387,21 @@ func printFederationStatus(cmd *cobra.Command, body api.FederationStatusBody) er
 // formatFederationSyncRetry describes a binding's retry schedule. A refused
 // manually joined spoke also learns how to retry at once; a provider-managed
 // spoke's provider line already says what to do.
+func formatFederationReconciliation(rec api.FederationConfigReconciliationStatus) string {
+	parts := []string{textsafe.Line(rec.State)}
+	if category := strings.TrimSpace(rec.LastErrorCategory); category != "" {
+		if rec.LastErrorStatus != 0 {
+			parts = append(parts, fmt.Sprintf("%s (%d)", textsafe.Line(category), rec.LastErrorStatus))
+		} else {
+			parts = append(parts, textsafe.Line(category))
+		}
+	}
+	if rec.NextAttemptAt != nil {
+		parts = append(parts, "next attempt "+rec.NextAttemptAt.UTC().Format(time.RFC3339))
+	}
+	return strings.Join(parts, "; ")
+}
+
 func formatFederationSyncRetry(retry api.FederationSyncRetry, providerManaged bool) string {
 	reason := textsafe.Line(retry.Reason)
 	switch retry.Reason {
@@ -2459,6 +2495,21 @@ func formatFederationResetBlocker(blocker string) string {
 	return textsafe.Line(blocker)
 }
 
+func federationReconciliationAgentFields(rec *api.FederationConfigReconciliationStatus) (state, errCategory, errStatus, nextAttempt string) {
+	if rec == nil {
+		return "", "", "", ""
+	}
+	state = rec.State
+	errCategory = strings.TrimSpace(rec.LastErrorCategory)
+	if rec.LastErrorStatus != 0 {
+		errStatus = strconv.Itoa(rec.LastErrorStatus)
+	}
+	if rec.NextAttemptAt != nil {
+		nextAttempt = rec.NextAttemptAt.UTC().Format(time.RFC3339)
+	}
+	return state, errCategory, errStatus, nextAttempt
+}
+
 func printFederationStatusAgent(cmd *cobra.Command, body api.FederationStatusBody) error {
 	out := cmd.OutOrStdout()
 	if _, err := fmt.Fprintf(out, "OK federation-status count=%d\n", len(body.Statuses)); err != nil {
@@ -2476,6 +2527,7 @@ func printFederationStatusAgent(cmd *cobra.Command, body api.FederationStatusBod
 			retryReason, retryStatus, retryFailures = retry.Reason, strconv.Itoa(retry.HTTPStatus), strconv.Itoa(retry.Failures)
 			retryNext = retry.NextAttemptAt.UTC().Format(time.RFC3339)
 		}
+		recState, recError, recStatus, recNext := federationReconciliationAgentFields(status.Reconciliation)
 		if err := writeAgentKVRow(out,
 			agentRowField("project", status.ProjectName),
 			agentRowField("role", status.Role),
@@ -2493,6 +2545,10 @@ func printFederationStatusAgent(cmd *cobra.Command, body api.FederationStatusBod
 			agentRowField("enrollments", strconv.FormatInt(status.EnrollmentCount, 10)),
 			agentRowField("active_quarantine", strconv.FormatInt(status.ActiveQuarantineCount, 10)),
 			agentRowField("reset_blocker", formatFederationResetBlocker(status.ResetBlocker)),
+			agentOptionalRowField("reconciliation", &recState),
+			agentOptionalRowField("reconciliation_error", &recError),
+			agentOptionalRowField("reconciliation_status", &recStatus),
+			agentOptionalRowField("reconciliation_next_attempt", &recNext),
 			agentOptionalRowField("sync_retry", &retryReason),
 			agentOptionalRowField("sync_retry_status", &retryStatus),
 			agentOptionalRowField("sync_retry_failures", &retryFailures),

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
-	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/diagnostics"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
@@ -32,25 +31,34 @@ func (s *doctorState) add(id, category string, fn func() diagnostics.Check) {
 }
 
 func (s *doctorState) localChecks(ctx context.Context) {
-	s.add("config.daemon", "config", doctorDaemonConfig)
+	s.add("config.daemon", "config", func() diagnostics.Check { return doctorDaemonConfig(ctx) })
 	s.add("config.workspace", "config", func() diagnostics.Check { return s.workspaceConfig(ctx) })
 	s.add("config.hooks", "config", doctorHookConfig)
 	s.add("config.federation_signing", "config", doctorFederationSigningConfig)
 }
 
-func doctorDaemonConfig() diagnostics.Check {
-	if _, err := config.ReadDaemonConfig(); err != nil {
+func doctorDaemonConfig(ctx context.Context) diagnostics.Check {
+	cfg, err := config.ReadDaemonConfig()
+	if err != nil {
 		check := diagnostics.Check{Status: diagnostics.StatusFail, Summary: "Local daemon configuration or environment overrides are invalid", Fix: "Correct <KATA_HOME>/config.toml using kata's configuration reference; check spelling, value types, URLs and environment overrides."}
 		if safe, ok := errors.AsType[*config.SafeDiagnosticError](err); ok {
 			check.Details = []string{safe.Error()}
 		}
 		return check
 	}
+	target := cfg.AgentsView
+	target.TokenFile, target.TokenEnv = "", ""
+	if _, err := target.Resolve(ctx, cfg.Auth.TrustPrivateNetwork); err != nil {
+		return diagnostics.Check{Status: diagnostics.StatusFail, Summary: "Local AgentsView configuration is invalid", Fix: "Correct [agentsview] URLs and network trust in <KATA_HOME>/config.toml."}
+	}
 	if _, err := config.ReadDisplayConfig(); err != nil {
 		return diagnostics.Check{Status: diagnostics.StatusFail, Summary: "Local display configuration is invalid", Fix: "Correct [display] in <KATA_HOME>/config.toml; markdown_renderer must begin with an executable."}
 	}
 	if _, err := config.ReadCreateConfig(); err != nil {
 		return diagnostics.Check{Status: diagnostics.StatusFail, Summary: "Local [create] configuration is invalid", Fix: "Correct [create] in <KATA_HOME>/config.toml; default_priority must be an integer 0 through 4."}
+	}
+	if _, err := config.ReadAgentHooksConfig(); err != nil {
+		return diagnostics.Check{Status: diagnostics.StatusFail, Summary: "Local [agent_hooks] configuration is invalid", Fix: "Correct [agent_hooks] in <KATA_HOME>/config.toml; each section must name a supported agent with boolean contract."}
 	}
 	path, err := config.DaemonConfigPath()
 	if err != nil {
@@ -113,7 +121,7 @@ func (s *doctorState) workspaceConfig(ctx context.Context) diagnostics.Check {
 		}
 		unknown += doctorUnknownProjectKeys(filepath.Join(disc.WorkspaceRoot, config.ProjectConfigFilename))
 	}
-	localPath, err := client.LocalConfigPathInWorkspace(ctx, start)
+	_, localPath, _, err := config.FindLocalConfig(ctx, start)
 	if err != nil {
 		return diagnostics.Check{Status: diagnostics.StatusFail, Summary: "Workspace local override could not be verified", Fix: "Ensure git is available and the workspace is trusted; keep .kata.local.toml untracked."}
 	}

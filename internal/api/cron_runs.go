@@ -3,16 +3,22 @@ package api
 import (
 	"time"
 
+	"go.kenn.io/kata/internal/agentsview"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 )
 
-// CronRun is flat, bounded, independently attributed public evidence.
-type CronRun db.CronRunView
+// CronRunReasonAPIVersion is the first daemon API that applies run reason filters.
+const CronRunReasonAPIVersion = "0.102.0"
 
-// CronRunFrom maps a run as read, with its read-time names, to its public
-// representation.
-func CronRunFrom(value db.CronRunView) CronRun { return CronRun(value) }
+// CronRun is flat, bounded, independently attributed public evidence.
+type CronRun struct {
+	db.CronRunView `json:",inline"`
+	Staleness      *cron.RunStaleness `json:"staleness,omitempty"`
+}
+
+// CronRunFrom maps a run and its read-time names to its public representation.
+func CronRunFrom(value db.CronRunView) CronRun { return CronRun{CronRunView: value} }
 
 // CronProjectRequest scopes a cron operation to one project.
 type CronProjectRequest struct {
@@ -27,13 +33,17 @@ type CronExecutionPolicy struct {
 	Source      string `json:"source" enum:"local,replica_default,project"`
 }
 
-// CronCapabilitiesResponse advertises feature support and local execution policy.
+// CronCapabilitiesResponse advertises ordinary read-only feature support.
 type CronCapabilitiesResponse struct {
 	EventFeatures string `header:"X-Kata-Event-Features"`
 	Body          struct {
-		ProjectUID    string               `json:"project_uid"`
-		EventFeatures []string             `json:"event_features"`
-		Execution     *CronExecutionPolicy `json:"execution,omitempty"`
+		ProjectRevision int64                `json:"project_revision"`
+		ProjectUID      string               `json:"project_uid"`
+		EventFeatures   []string             `json:"event_features"`
+		Execution       *CronExecutionPolicy `json:"execution,omitempty"`
+		ProjectPause    *CronProjectPause    `json:"project_pause"`
+		Controls        []string             `json:"controls,omitempty"`
+		Usage           *CronUsageSource     `json:"usage,omitempty"`
 	}
 }
 
@@ -48,7 +58,7 @@ type ObserveCronRunBody struct {
 	IssueUID                   *string      `json:"issue_uid,omitempty"`
 	Teammate                   *string      `json:"teammate,omitempty" nullable:"true"`
 	ExecutorLabel              *string      `json:"executor_label,omitempty"`
-	Status                     string       `json:"status" enum:"running,succeeded,failed,cancelled,unknown"`
+	Status                     string       `json:"status" enum:"running,succeeded,failed,cancelled,unknown,skipped"`
 	Summary                    cron.Summary `json:"summary"`
 	StartedAt                  *time.Time   `json:"started_at,omitempty"`
 	EndedAt                    *time.Time   `json:"ended_at,omitempty"`
@@ -90,10 +100,12 @@ type ObserveCronRunResponse struct {
 
 // CronRunsRequest selects a bounded project-scoped history page.
 type CronRunsRequest struct {
+	Reason string `query:"reason" doc:"Structured reason code, or an exact legacy reason first line"`
 	CronProjectRequest
-	JobUID    string `query:"job_uid"`
-	Limit     int    `query:"limit" minimum:"0" maximum:"100"`
-	BeforeUID string `query:"before_uid"`
+	JobUID    string   `query:"job_uid"`
+	Statuses  []string `query:"status,explode" maxItems:"6" enum:"running,succeeded,failed,cancelled,unknown,skipped" doc:"List only runs with any of these statuses; repeat the parameter for several"`
+	Limit     int      `query:"limit" minimum:"0" maximum:"100"`
+	BeforeUID string   `query:"before_uid"`
 }
 
 // CronRunsResponse returns evidence and an optional ordinary page cursor.
@@ -102,4 +114,49 @@ type CronRunsResponse struct {
 		Runs          []CronRun `json:"runs"`
 		NextBeforeUID string    `json:"next_before_uid,omitempty"`
 	}
+}
+// CronRunStatsRequest selects an execution-time window and optional filter.
+type CronRunStatsRequest struct {
+	CronProjectRequest
+	JobUID      string `query:"job_uid"`
+	WorkflowUID string `query:"workflow_uid"`
+	Since       string `query:"since"`
+	Until       string `query:"until"`
+	Bucket      string `query:"bucket"`
+	Timezone    string `query:"timezone"`
+}
+
+// CronRunStatsWindow identifies the execution-time window summarized.
+type CronRunStatsWindow struct {
+	Since time.Time `json:"since"`
+	Until time.Time `json:"until"`
+}
+
+// CronRunStatsAPIVersion is the first daemon API supporting this read.
+const CronRunStatsAPIVersion = "0.89.0"
+
+// CronRunStatsResponseBody reports statistics over retained runs.
+type CronRunStatsResponseBody struct {
+	ProjectUID  string             `json:"project_uid"`
+	JobUID      string             `json:"job_uid,omitempty"`
+	WorkflowUID string             `json:"workflow_uid,omitempty"`
+	Window      CronRunStatsWindow `json:"window"`
+	Truncated   bool               `json:"truncated"`
+	cron.RunStatistics
+}
+
+// CronRunStatsResponse wraps the statistics body.
+type CronRunStatsResponse struct{ Body CronRunStatsResponseBody }
+
+// CronUsageSource advertises whether live run cost is available.
+type CronUsageSource struct {
+	Source string `json:"source" enum:"none,agentsview"`
+}
+
+// CronUsageCacheControl protects both successful and error responses.
+const CronUsageCacheControl = "private, no-store"
+
+// CronUsageResponse is private because it spends an operator credential.
+type CronUsageResponse struct {
+	Body agentsview.RunUsage
 }

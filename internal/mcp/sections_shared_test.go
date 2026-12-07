@@ -28,3 +28,14 @@ func TestLoadedSectionsHydrateAndUnion(t *testing.T) {
 	require.True(t, names["kata_projects"])
 	require.True(t, names["kata_search_docs"])
 }
+
+func TestCronSectionListsJobInputsTool(t *testing.T) {
+	var cronSection toolSection
+	for _, section := range toolSections(true, true) {
+		if section.section == "cron" {
+			cronSection = section
+			break
+		}
+	}
+	require.Contains(t, cronSection.tools, "kata.cron_job_inputs")
+}

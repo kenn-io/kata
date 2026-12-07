@@ -9,7 +9,6 @@ import (
 	"io"
 	"mime"
 	"net/http"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +20,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kata/internal/federationsigning"
+	"go.kenn.io/kata/internal/lazyre"
 	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/uid"
 )
@@ -30,7 +30,7 @@ const attachmentPath = "/api/v1/projects/{project_id}/issues/{ref}/attachments"
 // attachmentProxyTimeout covers both sequential legs of a maximum-size transfer through the daemon switcher.
 const attachmentProxyTimeout = 75 * time.Minute
 
-var attachmentRoute = regexp.MustCompile(`^(?:/api/v1/ui/proxy)?/api/v1/projects/[^/]+/issues/[^/]+/attachments(/[^/]+/content)?$`)
+var attachmentRoute = lazyre.New(`^(?:/api/v1/ui/proxy)?/api/v1/projects/[^/]+/issues/[^/]+/attachments(/[^/]+/content)?$`)
 
 // isAttachmentTransfer matches the upload and content routes, which stream file bytes.
 func isAttachmentTransfer(r *http.Request) bool {

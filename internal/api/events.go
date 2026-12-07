@@ -100,13 +100,14 @@ type PollEventsBody struct {
 	ResetRequired          bool            `json:"reset_required"`
 	ResetAfterID           int64           `json:"reset_after_id,omitzero"`
 	Events                 []EventEnvelope `json:"events"`        // always non-nil; empty array on no rows
-	NextAfterID            int64           `json:"next_after_id"` // = max events.id in response, or after_id if empty
+	NextAfterID            int64           `json:"next_after_id"` // = max events.id in response, after_id if empty, or ResetAfterID on reset
 	EffectiveCloseEventUID string          `json:"effective_close_event_uid,omitempty"`
 }
 
 // PollEventsResponse is the response for both polling endpoints. ResetRequired
-// signals a purge-invalidated cursor; when true, Events is empty and the
-// client should refetch state and resume from ResetAfterID.
+// signals a cursor invalidated by a purge or scope reset, or one past the
+// daemon's current head; when true, Events is empty and the client should
+// refetch state and resume from ResetAfterID.
 type PollEventsResponse struct {
 	IssueUID              string `header:"X-Kata-Events-Issue-UID" doc:"Resolved subject UID when the issue filter is applied, including empty pages."`
 	EventFeatures         string `header:"X-Kata-Event-Features"`

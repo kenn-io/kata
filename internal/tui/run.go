@@ -126,21 +126,35 @@ func Run(ctx context.Context, opts Options) error {
 		startSSE(sseCtx, sseHC, endpoint, sseProjectScope(bi.scope), m.sseCh, m.connGen)
 	}
 	started := time.Now()
-	err = runProgram(ctx, tea.NewProgram(m, programOpts(opts)...), streams, opts.Stderr)
+	err = runProgram(ctx, m, streams, opts.Stderr, programOpts(opts)...)
 	c.ReportSessionEnded(time.Since(started))
 	return err
 }
 
-// runProgram runs p until the user quits or ctx ends. A cancelled ctx quits
+// runProgram runs the program with attachment transfers tied to ctx. Once the
+// program returns, by quit or by ctx ending (SIGTERM), it stops any transfer
+// still running and waits, bounded, for its cleanup such as a save's temp-file
+// removal.
+func runProgram(ctx context.Context, m Model, streams *lifecycle.Workers, stderr io.Writer, opts ...tea.ProgramOption) error {
+	lifeCtx, cancelLife := context.WithCancel(ctx)
+	defer cancelLife()
+	m.transfers = newTransferTracker(lifeCtx)
+	err := runUntilQuit(ctx, tea.NewProgram(m, opts...), streams, stderr)
+	cancelLife()
+	m.transfers.shutdown(transferQuitWait)
+	return err
+}
+
+// runUntilQuit runs p until the user quits or ctx ends. A cancelled ctx quits
 // the program the way a keypress does, so Bubble Tea draws the final frame and
 // joins its input reader before it restores the terminal. tea.WithContext
 // kills the program instead, which closes the input reader while its read
 // loop is still using it.
 //
 // streams recovers a stream that panics and leaves the program running
-// without live updates. runProgram quits the program, returns the failure,
+// without live updates. runUntilQuit quits the program, returns the failure,
 // and writes the panic's stack to stderr once the terminal is restored.
-func runProgram(ctx context.Context, p *tea.Program, streams *lifecycle.Workers, stderr io.Writer) error {
+func runUntilQuit(ctx context.Context, p *tea.Program, streams *lifecycle.Workers, stderr io.Writer) error {
 	stop := context.AfterFunc(ctx, p.Quit)
 	defer stop()
 	// streams logs a panic when it happens. The program owns the terminal

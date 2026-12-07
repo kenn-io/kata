@@ -313,8 +313,8 @@ In identity mode:
   strings for mutations.
 
 If you are an administrator, inspect retained credentials with
-`kata tokens list`, press `C` in the TUI, or open **Credentials** in the Web UI.
-See [credential auditing](../guide/web-ui.md#audit-provisioned-credentials) for
+`kata tokens list`, press `C` in the TUI, or open **Access** in the Web UI.
+See [credential auditing](../guide/web-ui.md#manage-access) for
 access requirements, lifecycle state, and last-use limitations.
 
 Database-backed tokens cannot administer connectors by default. Turn this on

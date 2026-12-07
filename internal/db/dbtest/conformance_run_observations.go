@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -15,10 +16,8 @@ import (
 	"go.kenn.io/kata/internal/uid"
 )
 
-// Run creation instants are stored at a fixed nanosecond width, so text order
-// is time order. Equal instants tie-break by UID on both the first page and its
-// cursor, and the database refuses a variable-width instant.
-func checkRunHistoryInstants(t *testing.T, store db.Storage) error {
+func runTimestampFixture(t *testing.T, store db.Storage) (db.Project, db.CronJob, []string, []string) {
+	t.Helper()
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
 	definition, err := cron.ParseJob([]byte(`{"version":1,"kind":"job","trigger":{"kind":"manual"},"action":{"kind":"execute","prompt":"Review"},"issue":{"kind":"per-run","title":"Review"},"overlap":"forbid","catchup":"skip"}`))
@@ -36,12 +35,26 @@ func checkRunHistoryInstants(t *testing.T, store db.Storage) error {
 		instant, err := time.Parse(time.RFC3339Nano, timestamp)
 		require.NoError(t, err)
 		fixed := instant.UTC().Format(db.CronRunCreatedAtFormat)
-		if fixed != timestamp {
+		_, err = q.ExecContext(t.Context(), "UPDATE cron_runs SET created_at=$1 WHERE uid=$2", fixed, ids[i])
+		require.NoError(t, err)
+	}
+	return project, job, times, ids
+}
+
+// Run creation instants have fixed nanosecond width and equal instants
+// tie-break by UID on both pages and cursors.
+func checkRunHistoryInstants(t *testing.T, store db.Storage) error {
+	project, _, times, ids := runTimestampFixture(t, store)
+	q := store.(interface {
+		ExecContext(context.Context, string, ...any) (sql.Result, error)
+	})
+	for i, timestamp := range times {
+		instant, err := time.Parse(time.RFC3339Nano, timestamp)
+		require.NoError(t, err)
+		if instant.UTC().Format(db.CronRunCreatedAtFormat) != timestamp {
 			_, err = q.ExecContext(t.Context(), "UPDATE cron_runs SET created_at=$1 WHERE uid=$2", timestamp, ids[i])
 			require.Error(t, err, "variable-width instant %s must be refused", timestamp)
 		}
-		_, err = q.ExecContext(t.Context(), "UPDATE cron_runs SET created_at=$1 WHERE uid=$2", fixed, ids[i])
-		require.NoError(t, err)
 	}
 	want := []string{ids[6], ids[5], ids[4], ids[3], ids[2], ids[1], ids[0]}
 	for _, size := range []int{1, 2, 3, 100} {
@@ -67,6 +80,189 @@ func checkRunHistoryInstants(t *testing.T, store db.Storage) error {
 		}
 		require.Equal(t, want, got, "page size %d", size)
 	}
+	return nil
+}
+
+func checkCronRunStats(t *testing.T, store db.Storage) error {
+	project, job, _, ids := runTimestampFixture(t, store)
+	q := store.(interface {
+		ExecContext(context.Context, string, ...any) (sql.Result, error)
+	})
+	var err error
+
+	_, err = q.ExecContext(t.Context(), "UPDATE cron_runs SET status=$1, started_at=$2, ended_at=$3 WHERE uid=$4", "succeeded", "2026-10-04T09:00:00Z", "2026-10-04T09:01:00Z", ids[6])
+	require.NoError(t, err)
+	since, err := time.Parse(time.RFC3339, "2026-10-06T09:00:00Z")
+	require.NoError(t, err)
+	rows, truncated, err := store.CronRunStats(t.Context(), db.CronRunStatsQuery{ProjectID: project.ID, JobUID: strings.ToLower(job.UID), Since: since, Until: since.Add(time.Second)})
+	require.NoError(t, err)
+	require.False(t, truncated)
+	require.Len(t, rows, len(ids)-1)
+	old, _, err := store.CronRunStats(t.Context(), db.CronRunStatsQuery{ProjectID: project.ID, Since: since.Add(-48 * time.Hour), Until: since.Add(-48*time.Hour + time.Second)})
+	require.NoError(t, err)
+	require.Len(t, old, 1)
+	require.Equal(t, "succeeded", old[0].Status)
+	_, err = q.ExecContext(t.Context(), "UPDATE cron_runs SET started_at=$1 WHERE uid=$2", "2026-10-06T09:00:00.5Z", ids[6])
+	require.NoError(t, err)
+	edge, _, err := store.CronRunStats(t.Context(), db.CronRunStatsQuery{ProjectID: project.ID, Since: since.Add(500 * time.Millisecond), Until: since.Add(time.Second)})
+	require.NoError(t, err)
+	require.Len(t, edge, 1)
+	require.Equal(t, "succeeded", edge[0].Status)
+	_, err = q.ExecContext(t.Context(), "UPDATE cron_runs SET started_at=$1 WHERE uid=$2", "2026-10-06T09:00:05Z", ids[0])
+	require.NoError(t, err)
+	_, err = q.ExecContext(t.Context(), "UPDATE cron_runs SET started_at=$1 WHERE uid=$2", "2026-10-06T09:00:05.5Z", ids[1])
+	require.NoError(t, err)
+	ordered, _, err := store.CronRunStats(t.Context(), db.CronRunStatsQuery{ProjectID: project.ID, Since: since.Add(5 * time.Second), Until: since.Add(6 * time.Second)})
+	require.NoError(t, err)
+	require.Len(t, ordered, 2)
+	require.Equal(t, since.Add(5500*time.Millisecond), ordered[0].Executed())
+	require.Equal(t, since.Add(5*time.Second), ordered[1].Executed())
+	_, _, err = store.CronRunStats(t.Context(), db.CronRunStatsQuery{ProjectID: project.ID, JobUID: job.UID, WorkflowUID: job.UID, Since: since, Until: since.Add(time.Second)})
+	require.Error(t, err)
+	// Give every run the same start so UID determines the scan boundary.
+	_, err = q.ExecContext(t.Context(), "UPDATE cron_runs SET started_at=$1 WHERE project_id=$2", "2026-10-06T09:00:00.5Z", project.ID)
+	require.NoError(t, err)
+	// One more than the scan limit exercises truncation.
+	// Equal timestamps at the scan boundary still require truncation.
+	additional := cron.RunStatsScanLimit + 1 - len(ids)
+	for offset := 0; offset < additional; offset += 100 {
+		var selects []string
+		var args []any
+		for i := offset; i < offset+100 && i < additional; i++ {
+			id, err := uid.New()
+			require.NoError(t, err)
+			args = append(args, id)
+			selects = append(selects, fmt.Sprintf("SELECT $%d,project_id,job_uid,definition_event_uid,actor,status,summary_json,revision,created_at,updated_at,started_at FROM cron_runs WHERE uid='%s'", len(args), ids[0]))
+		}
+		_, err = q.ExecContext(t.Context(), `INSERT INTO cron_runs(uid,project_id,job_uid,definition_event_uid,actor,status,summary_json,revision,created_at,updated_at,started_at) `+strings.Join(selects, " UNION ALL "), args...)
+		require.NoError(t, err)
+	}
+	_, err = q.ExecContext(t.Context(), "UPDATE cron_runs SET status='failed' WHERE uid=(SELECT MIN(uid) FROM cron_runs WHERE project_id=$1)", project.ID)
+	require.NoError(t, err)
+	rows, truncated, err = store.CronRunStats(t.Context(), db.CronRunStatsQuery{ProjectID: project.ID, Since: since, Until: since.Add(time.Second)})
+	require.NoError(t, err)
+	require.True(t, truncated)
+	require.Len(t, rows, cron.RunStatsScanLimit)
+	require.Equal(t, since.Add(500*time.Millisecond), rows[len(rows)-1].Executed())
+	for _, row := range rows {
+		require.NotEqual(t, "failed", row.Status)
+	}
+	other, err := store.CreateProject(t.Context(), "other-project")
+	require.NoError(t, err)
+	workflow, _, err := store.PutCronWorkflow(t.Context(), db.PutCronWorkflow{ProjectID: project.ID, Name: "Review workflow", Actor: "worker", Definition: cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "review", Kind: "command", Command: "git status"}}}})
+	require.NoError(t, err)
+	workflowRunUID, err := uid.New()
+	require.NoError(t, err)
+	workflowRun, err := store.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: project.ID, UID: workflowRunUID, WorkflowUID: &workflow.UID, WorkflowDefinitionEventUID: &workflow.DefinitionEventUID, Actor: "worker", Status: "unknown", Summary: cron.Summary{Version: 1}})
+	require.NoError(t, err)
+	windowStart := workflowRun.Run.CreatedAt.Add(-time.Hour)
+	windowEnd := workflowRun.Run.CreatedAt.Add(time.Hour)
+	statsRows, _, err := store.CronRunStats(t.Context(), db.CronRunStatsQuery{ProjectID: project.ID, WorkflowUID: workflow.UID, Since: windowStart, Until: windowEnd})
+	require.NoError(t, err)
+	require.Len(t, statsRows, 1)
+	otherRows, _, err := store.CronRunStats(t.Context(), db.CronRunStatsQuery{ProjectID: other.ID, WorkflowUID: workflow.UID, Since: windowStart, Until: windowEnd})
+	require.NoError(t, err)
+	require.Empty(t, otherRows)
+
+	// Exercise real ObserveCronRun persistence (non-UTC offset + sub-microsecond fraction)
+	// against the SQL window filter and normalization.
+	observedStart, err := time.Parse(time.RFC3339Nano, "2026-10-06T14:30:00.000000001+05:30")
+	require.NoError(t, err)
+	observedEnd := observedStart.Add(5 * time.Second)
+	observedUID, err := uid.New()
+	require.NoError(t, err)
+	_, err = store.ObserveCronRun(t.Context(), db.ObserveCronRun{
+		ProjectID:                  project.ID,
+		UID:                        observedUID,
+		WorkflowUID:                &workflow.UID,
+		WorkflowDefinitionEventUID: &workflow.DefinitionEventUID,
+		Actor:                      "worker",
+		Status:                     "succeeded",
+		Summary:                    cron.Summary{Version: 1},
+		StartedAt:                  &observedStart,
+		EndedAt:                    &observedEnd,
+	})
+	require.NoError(t, err)
+	included, _, err := store.CronRunStats(t.Context(), db.CronRunStatsQuery{ProjectID: project.ID, WorkflowUID: workflow.UID, Since: observedStart, Until: observedStart.Add(time.Second)})
+	require.NoError(t, err)
+	require.Len(t, included, 1)
+	require.Equal(t, observedStart.UTC(), included[0].Executed())
+	excluded, _, err := store.CronRunStats(t.Context(), db.CronRunStatsQuery{ProjectID: project.ID, WorkflowUID: workflow.UID, Since: observedStart.Add(time.Nanosecond), Until: observedStart.Add(time.Second)})
+	require.NoError(t, err)
+	require.Empty(t, excluded)
+
+	return nil
+}
+
+// A skipped run has no start: it is windowed and bucketed by creation, counts
+// in by_status, and neither enters the success rate or durations nor breaks
+// the failure streak.
+func checkCronRunStatsSkipped(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	job, _ := nativeFederationDefinitions(t, store, project)
+	observe := func(status string, started, ended *time.Time) db.CronRunView {
+		t.Helper()
+		id, err := uid.New()
+		require.NoError(t, err)
+		result, err := store.ObserveCronRun(ctx, db.ObserveCronRun{ProjectID: project.ID, UID: id, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "worker", Status: status, Summary: cron.Summary{Version: 1, Message: "reason: overlap"}, StartedAt: started, EndedAt: ended})
+		require.NoError(t, err)
+		return result.Run
+	}
+	// Recorded now for a decision 25 hours ago, so the decision is on another
+	// UTC date than the record: its end falls between the two failures below,
+	// while windows and buckets follow its creation.
+	decided := time.Now().UTC().Truncate(time.Second).Add(-25 * time.Hour)
+	skipped := observe("skipped", nil, &decided)
+	created := skipped.CreatedAt.UTC()
+	span := func(before time.Duration, length time.Duration) (*time.Time, *time.Time) {
+		start := created.Add(-before)
+		end := start.Add(length)
+		return &start, &end
+	}
+	start, end := span(28*time.Hour, time.Minute)
+	observe("succeeded", start, end)
+	start, end = span(26*time.Hour, 30*time.Second)
+	observe("failed", start, end)
+	start, end = span(24*time.Hour, 10*time.Second)
+	observe("failed", start, end)
+
+	rows, truncated, err := store.CronRunStats(ctx, db.CronRunStatsQuery{ProjectID: project.ID, Since: created.Add(-48 * time.Hour), Until: created.Add(24 * time.Hour)})
+	require.NoError(t, err)
+	require.False(t, truncated)
+	require.Len(t, rows, 4)
+	stats := cron.SummarizeRuns(rows, true, time.UTC)
+	require.Equal(t, map[string]int{"running": 0, "succeeded": 1, "failed": 2, "cancelled": 0, "unknown": 0, "skipped": 1}, stats.ByStatus)
+	require.Equal(t, 2, stats.ConsecutiveFailures, "the skipped run between the failures does not break the streak")
+	require.NotNil(t, stats.SuccessRate)
+	require.InDelta(t, 0.3333, *stats.SuccessRate, 0.00001)
+	require.NotNil(t, stats.DurationSeconds)
+	require.Equal(t, 3, stats.DurationSeconds.Count)
+	require.Equal(t, 30.0, stats.DurationSeconds.Median)
+	var bucketed, createdDay int
+	for _, bucket := range stats.Buckets {
+		bucketed += bucket.ByStatus["skipped"]
+		if bucket.Date == created.Format("2006-01-02") {
+			createdDay = bucket.ByStatus["skipped"]
+		}
+	}
+	require.Equal(t, 1, bucketed)
+	require.Equal(t, 1, createdDay, "bucketed by creation")
+
+	without, _, err := store.CronRunStats(ctx, db.CronRunStatsQuery{ProjectID: project.ID, Since: created.Add(-30 * time.Hour), Until: created.Add(-30 * time.Minute)})
+	require.NoError(t, err)
+	require.Len(t, without, 3)
+	require.Equal(t, map[string]int{"running": 0, "succeeded": 1, "failed": 2, "cancelled": 0, "unknown": 0, "skipped": 0}, cron.SummarizeRuns(without, false, time.UTC).ByStatus)
+
+	onlySkipped, _, err := store.CronRunStats(ctx, db.CronRunStatsQuery{ProjectID: project.ID, Since: created.Add(-time.Second), Until: created.Add(time.Second)})
+	require.NoError(t, err)
+	alone := cron.SummarizeRuns(onlySkipped, false, time.UTC)
+	require.Equal(t, 1, alone.ByStatus["skipped"])
+	require.Nil(t, alone.SuccessRate)
+	require.Nil(t, alone.DurationSeconds)
+	require.Zero(t, alone.ConsecutiveFailures)
+	require.Nil(t, alone.LastSucceededAt)
 	return nil
 }
 

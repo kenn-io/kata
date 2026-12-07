@@ -8,9 +8,12 @@ import type { LocalEmbeddingsStatusProvider } from './localEmbeddingsStatusProvi
 export interface LocalEmbeddingsStatus {
   can_change: boolean
   can_restart?: boolean
+  dimensions?: number
   download_bytes: number
+  endpoint?: string
   indexing?: LocalEmbeddingsIndexing
   job?: LocalEmbeddingsJob
+  model?: string
   ollama_available: boolean
   provider: LocalEmbeddingsStatusProvider
   restart_in_progress?: boolean

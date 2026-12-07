@@ -203,6 +203,10 @@ type Model struct {
 	issueScoped              bool
 	scopedWritable           bool
 	authCapabilitiesReady    bool
+	attachmentsEnabled       bool
+	unlinkPrompt             *unlinkPrompt
+	transfer                 *attachmentTransfer
+	transfers                *transferTracker
 	authCapabilitiesRequired bool
 	tokenAuditRead           bool
 	activeAuth               AuthInfo
@@ -434,6 +438,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	previousConn, previousScope := m.connGen, m.scopeGen
 	next, cmd := m.update(msg)
 	m = next.(Model).syncDaemonSearch()
+	m.cancelOrphanedTransfer()
+	if m.detail.attachmentsEnabled != m.attachmentsEnabled {
+		// Detail models are created and restored in many places; this applies
+		// the capability only when one of them disagrees with it.
+		m.detail = m.detail.withAttachmentsEnabled(m.attachmentsEnabled)
+	}
 	query := strings.TrimSpace(m.list.filter.Search)
 	if query != m.searchQuery {
 		m.searchQuery = ""
@@ -760,6 +770,9 @@ func (m Model) isStaleListFetch(msg tea.Msg) bool {
 // (it's gone) nor any cache, and the list rows would stay stale
 // until an unrelated SSE event happened to refresh them.
 func (m Model) routeMutation(mut mutationDoneMsg) (tea.Model, tea.Cmd) {
+	if mut.origin == "form" && (mut.kind == "attachment.add" || mut.kind == "attachment.save") {
+		return m.routeAttachmentTransferResult(mut)
+	}
 	if mut.origin == "form" {
 		return m.routeFormMutation(mut)
 	}
@@ -889,6 +902,9 @@ func projectIDFromMutation(m Model, mut mutationDoneMsg) int64 {
 // open/key. ok=true means the message was handled here.
 func (m Model) routeTopLevel(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 	switch msg := msg.(type) {
+	case cronActionMsg:
+		next, cmd := m.cronActionAnswered(msg)
+		return next, cmd, true
 	case cronLoadedMsg:
 		return m.cronLoaded(msg), nil, true
 	case workflowOpenedMsg:
@@ -1038,6 +1054,9 @@ func (m Model) routeTopLevel(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		if next, cmd, ok := m.routeReopenKey(msg); ok {
 			return next, cmd, true
 		}
+		if next, cmd, ok := m.routeAttachmentKey(msg); ok {
+			return next, cmd, true
+		}
 		// Detail-view `e` and `c` open M4 centered forms instead of
 		// shelling out to $EDITOR. Routed at the Model level because
 		// the form lives on m.input, which detail.Update can't reach.
@@ -1143,6 +1162,10 @@ func (m Model) mutationForKey(msg tea.KeyPressMsg) (withinSubtree, mutation bool
 	case !m.detailIsActive():
 		return false, false
 	case m.keymap.SetRecurrence.matches(msg):
+		return true, true
+	case (m.attachmentsEnabled || (m.authCapabilitiesRequired && !m.authCapabilitiesReady)) && m.keymap.UploadAttachment.matches(msg):
+		return true, true
+	case m.attachmentsEnabled && m.keymap.UnlinkAttachment.matches(msg) && m.detail.detailFocus == focusAttachments:
 		return true, true
 	case m.keymap.SetParent.matches(msg):
 		return false, true
@@ -1412,6 +1435,9 @@ func (m Model) routeInputKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 
 	if m.input.kind.isPanelPrompt() {
 		if m.input.saving {
+			if isAttachmentPrompt(m.input.kind) {
+				return m.routeTransferKey(msg)
+			}
 			return m, nil
 		}
 		m.input.err = ""
@@ -1518,6 +1544,8 @@ func (m Model) restoreSearchDetailIfNeeded(
 				m.detail.scroll = saved.scroll
 				m.detail.tabCursor = saved.tabCursor
 				m.detail.childCursor = saved.childCursor
+				m.detail.attachmentCursor = saved.attachmentCursor
+				m.detail = m.detail.keepAttachmentCursor(saved.selectedAttachmentID())
 				m.detail.navStack = saved.navStack
 				m.detail.tabExplicit = saved.tabExplicit
 				if snapshot.status != "" {
@@ -2088,6 +2116,9 @@ func (m Model) commitInput() (Model, tea.Cmd) {
 	}
 	trimmed := strings.TrimSpace(rawBuf)
 	if kind.isPanelPrompt() && trimmed != "" {
+		if isAttachmentPrompt(kind) {
+			return m.commitAttachmentPrompt(trimmed)
+		}
 		var cmd tea.Cmd
 		m.detail, cmd = m.detail.dispatchPanelPromptCommit(m.api, kind, trimmed)
 		if cmd != nil {
@@ -2546,13 +2577,11 @@ func (m Model) routeGlobalKey(msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	}
 	// ctrl+c bypasses the confirm modal — fast quit for power users.
 	if msg.String() == "ctrl+c" {
-		m.detail.cancelReads()
-		return m, tea.Quit, true
+		return m, m.quitCmd(), true
 	}
 	if m.keymap.Quit.matches(msg) {
 		if m.opts.SkipQuitConfirm {
-			m.detail.cancelReads()
-			return m, tea.Quit, true
+			return m, m.quitCmd(), true
 		}
 		m.modal = modalQuitConfirm
 		return m, nil, true
@@ -2896,10 +2925,18 @@ func cacheKeysEqual(a, b cacheKey) bool {
 // project gets a fresh dispatch. This is a SECOND, additional cmd —
 // it doesn't replace or short-circuit the list/detail refetch above.
 func (m Model) handleEventReceived(msg eventReceivedMsg) (tea.Model, tea.Cmd) {
+	m = m.invalidateCronAction(msg)
 	cmds := []tea.Cmd{m.waitForSSE()}
 	if m.eventAffectsView(msg) {
-		if strings.HasPrefix(msg.eventType, "cron.") || msg.eventType == "project.merged" || msg.eventType == "project.removed" || msg.eventType == "project.restored" || m.cronParentEvent(msg) {
+		// Count cron events even before the first load lands, so a change
+		// during that fetch still triggers a refresh. Pause, cutoffs, and
+		// requests live in project metadata.
+		parentEvent := strings.HasPrefix(msg.eventType, "cron.") || msg.eventType == "project.merged" || msg.eventType == "project.removed" || msg.eventType == "project.restored" || m.cronParentEvent(msg)
+		if parentEvent || msg.eventType == "project.metadata_updated" {
 			m.cron.events++
+		}
+		if parentEvent {
+			m.cron.parentEvents++
 		}
 		m.cache.markStale()
 		if !m.pendingRefetch {
@@ -3205,7 +3242,9 @@ func (m Model) handleRefetchTick() (tea.Model, tea.Cmd) {
 // makes the SSE id: line on this frame the authoritative resume
 // cursor, so resetRequiredMsg deliberately carries no payload.
 func (m Model) handleResetRequired(_ resetRequiredMsg) (tea.Model, tea.Cmd) {
+	m = m.invalidateCronAction(eventReceivedMsg{eventType: "sync.reset_required"})
 	m.cron.events++
+	m.invalidateCronParentCache()
 	m.cache.drop()
 	m.pendingRefetch = false
 	m.projectsStale = false
@@ -3336,15 +3375,13 @@ func (m Model) canQuit() bool {
 // (roborev #111 finding 1).
 func (m Model) routeModalKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	if msg.String() == "ctrl+c" {
-		m.detail.cancelReads()
-		return m, tea.Quit
+		return m, m.quitCmd()
 	}
 	switch m.modal {
 	case modalQuitConfirm:
 		switch msg.String() {
 		case "y", "Y":
-			m.detail.cancelReads()
-			return m, tea.Quit
+			return m, m.quitCmd()
 		case "n", "N", "esc":
 			m.modal = modalNone
 			return m, nil
@@ -3358,8 +3395,30 @@ func (m Model) routeModalKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			m.modal = modalNone
 			return m, nil
 		}
+	case modalCronAction:
+		switch msg.String() {
+		case "d", "D":
+			if !m.cron.action.allowDiscard {
+				return m, nil
+			}
+			return m.confirmCronAction(true)
+		case "y", "Y":
+			return m.confirmCronAction(false)
+		case "n", "N", "esc":
+			if !m.cron.action.inflight {
+				m = m.dropCronAction()
+			}
+			return m, nil
+		}
 	case modalMoveIssue:
 		return m.routeMoveModalKey(msg)
+	case modalUnlinkAttachment:
+		switch msg.String() {
+		case "y", "Y":
+			return m.confirmUnlinkAttachment()
+		case "n", "N", "esc":
+			return m.cancelUnlinkAttachment(), nil
+		}
 	case modalReopenBacklog:
 		switch msg.String() {
 		case "y", "Y":
@@ -3818,6 +3877,15 @@ func (m Model) viewContent() string {
 		default:
 			body = renderTooNarrow(m.width, m.height)
 		}
+		if m.modal == modalCronAction {
+			footer := renderFooterHelpTable(m.activeModalHelpRows(), m.width)
+			bodyHeight := max(0, m.height-lipgloss.Height(footer))
+			body = renderTooNarrow(m.width, bodyHeight)
+			body = m.withActiveConnectionHeader(m.appendNonListDetailExtras(body))
+			body = overlayModal(body, m.renderActiveConfirmModal(), m.width, bodyHeight)
+			lines := strings.Split(body, "\n")
+			return joinNonEmpty([]string{strings.Join(lines[:min(bodyHeight, len(lines))], "\n"), footer})
+		}
 		body = m.withActiveConnectionHeader(m.appendNonListDetailExtras(body))
 		return m.overlayInputAndModal(body)
 	}
@@ -3850,10 +3918,15 @@ func (m Model) overlayInputAndModal(body string) string {
 	if m.modal == modalReopenBacklog {
 		return m.overlayReopenBacklog(body)
 	}
+	if m.modal == modalCronAction {
+		return m.overlayCronAction(body)
+	}
 	if m.modal == modalMoveIssue {
 		body = overlayModal(body, renderMoveModal(m.move, m.width, m.height), m.width, m.height)
+	} else if m.modal == modalUnlinkAttachment {
+		body = overlayModal(body, renderUnlinkAttachmentModal(m.unlinkPrompt), m.width, m.height)
 	} else if m.modal != modalNone {
-		body = overlayModal(body, renderConfirmModal(m.modal, m.reopenPrompt), m.width, m.height)
+		body = overlayModal(body, m.renderActiveConfirmModal(), m.width, m.height)
 	}
 	return body
 }

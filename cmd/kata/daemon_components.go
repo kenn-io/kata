@@ -97,17 +97,20 @@ func runDaemonWorkers(base daemonBase, group components.Workers) {
 // mappings match what the store holds.
 type daemonFederationConfig struct {
 	health func() api.FederationConfigHealth
+	// projectStatus reports a configured project that is not reconciled yet.
+	projectStatus func(string) (api.FederationConfigReconciliationStatus, bool)
 }
 
 func provideDaemonFederationConfig(
 	base daemonBase, publisher daemon.EventPublisher, wakes *federation.WakeQueue,
 ) daemonFederationConfig {
-	return daemonFederationConfig{health: startFederationConfigReconciler(
+	health, projectStatus := startFederationConfigReconciler(
 		base.Life.ctx, base.Workers, base.Idle.drain, base.Launch.startup.Config, base.Store, wakes.WakeAll,
 		func(event db.Event, fork activity.Admission) {
 			publisher.EventFrom(event.ProjectID, event, fork)
 		}, publisher.Reset, base.Log,
-	)}
+	)
+	return daemonFederationConfig{health: health, projectStatus: projectStatus}
 }
 
 // daemonIntegrations are the external trackers this daemon synchronizes with,
@@ -198,7 +201,7 @@ func provideDaemonExternalRoots(
 func provideDaemonLocalEmbeddingsSetup(base daemonBase, embeddings daemonEmbeddings, record kitdaemon.RuntimeRecord) *localEmbeddingsSetup {
 	ctx := base.Life.ctx
 	setup := &localEmbeddingsSetup{
-		embeddings: embeddings.config, idle: base.Idle.admission,
+		embeddings: embeddings.config, embedder: embeddings.embedder, idle: base.Idle.admission,
 		start: func(work func(context.Context)) bool {
 			return base.Workers.Go("local-embeddings-setup", func() { work(ctx) })
 		},
@@ -288,6 +291,7 @@ func provideDaemonServer(in daemonServerParams) (*daemon.Server, error) {
 	cfg.CronExecution = dcfg.Cron
 	cfg.LocalEmbeddings = in.LocalSetup
 	cfg.DaemonSettings = in.Settings
+	cfg.AgentsView = launch.startup.AgentsView
 	cfg.MCPHandler = in.MCP.handler
 	cfg.FederationSigning = in.Signing
 	cfg.FederationSigningRequired = dcfg.Federation.Signing.Required
@@ -320,6 +324,7 @@ func provideDaemonServer(in daemonServerParams) (*daemon.Server, error) {
 	cfg.DocbankFolder = dcfg.Docbank.Folder
 	cfg.VectorIndex = in.Embeddings.index
 	cfg.FederationConfigHealth = in.Federation.health
+	cfg.FederationConfigProjectStatus = in.Federation.projectStatus
 	cfg.IdleAdmission = in.Base.Idle.admission
 	cfg.IdleShutdownHealth = in.Base.Idle.health
 	srv := daemon.NewServer(cfg)

@@ -9,14 +9,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
 	"go.kenn.io/kata/internal/jsonutil"
+	"go.kenn.io/kata/internal/lazyre"
 )
 
 const openClawManagedPrefix = "// kata-openclaw-managed: "
+
+var openClawProfilePattern = lazyre.New(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 
 type openClawManaged struct {
 	Version            int    `json:"version"`
@@ -62,7 +64,7 @@ func openClawAgentHookPaths(suppliedHome, suppliedConfig string) (string, string
 	} else {
 		suffix := ""
 		if profile := strings.TrimSpace(os.Getenv("OPENCLAW_PROFILE")); profile != "" && !strings.EqualFold(profile, "default") {
-			if !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`).MatchString(profile) {
+			if !openClawProfilePattern.MatchString(profile) {
 				return "", "", fmt.Errorf("OpenClaw profile name is invalid; select the same validated profile as the Gateway")
 			}
 			suffix = "-" + profile
@@ -207,6 +209,9 @@ func planOpenClawAgentHooks(opts nativeAgentHookOptions, remove bool) (nativeAge
 	} else {
 		if opts.Contract {
 			desired.Contract = true
+		} else if opts.RemoveContract {
+			desired.Contract = false
+			desired.ShareInbox = false
 		}
 		if opts.Attention {
 			desired.Attention = true

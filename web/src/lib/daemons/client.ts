@@ -14,6 +14,13 @@ export interface WebDaemonInfo {
   hint?: string
 }
 
+export interface WebDaemonRoster {
+  daemons: WebDaemonInfo[]
+  // The gateway applies the link endpoint's active-daemon rules, so a local
+  // fallback entry in the roster does not by itself permit linking.
+  repositoryLinkingAllowed: boolean
+}
+
 const daemonHeader = 'X-Kata-Web-Daemon'
 const daemonProxyPrefix = '/api/v1/ui/proxy'
 export const rosterUnavailable = 'Check that Kata is running, then try again.'
@@ -52,7 +59,7 @@ export async function fetchWebDaemons(
   fetcher: typeof fetch,
   signal: AbortSignal,
   selected?: string,
-): Promise<WebDaemonInfo[]> {
+): Promise<WebDaemonRoster> {
   const { response, body } = await retryTransientRead(
     () =>
       fetcher('/api/v1/ui/daemons', {
@@ -73,14 +80,19 @@ export async function fetchWebDaemons(
   }
   if (!response.ok) throw new Error(rosterUnavailable)
   const value: unknown = JSON.parse(body as string)
-  if (!isRecord(value) || !Array.isArray(value.daemons)) {
+  if (
+    !isRecord(value) ||
+    !Array.isArray(value.daemons) ||
+    (value.repository_linking_allowed !== undefined &&
+      typeof value.repository_linking_allowed !== 'boolean')
+  ) {
     throw new Error(rosterUnavailable)
   }
   const daemons = value.daemons.map(parseDaemon)
   if (daemons.length === 0 || daemons.filter((daemon) => daemon.default).length !== 1) {
     throw new Error(rosterUnavailable)
   }
-  return daemons
+  return { daemons, repositoryLinkingAllowed: value.repository_linking_allowed === true }
 }
 
 function requestFrom(input: RequestInfo | URL, init?: RequestInit): Request {
@@ -94,6 +106,7 @@ function proxyablePath(raw: string): boolean {
   if (
     path === '/api/v1/ui/daemons' ||
     path === '/api/v1/ui/telemetry' ||
+    path === '/api/v1/ui/github-import' ||
     path.startsWith('/api/v1/ui/session')
   )
     return false

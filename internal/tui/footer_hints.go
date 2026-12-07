@@ -265,6 +265,21 @@ func (dm detailModel) detailHelpRows(hideDelete bool) [][]helplayout.HelpItem {
 		dates := slices.IndexFunc(actions, func(item helplayout.HelpItem) bool { return item.Key == "d" })
 		actions = slices.Insert(actions, dates+1, helplayout.HelpItem{Key: "X", Description: "delete"})
 	}
+	if dm.attachmentsEnabled {
+		related := slices.IndexFunc(actions, func(item helplayout.HelpItem) bool { return item.Key == "l" })
+		actions = slices.Insert(actions, related+1, helplayout.HelpItem{Key: "U", Description: "attach"})
+	}
+	if _, ok := dm.focusedAttachment(); ok {
+		nav := []helplayout.HelpItem{
+			{Key: "↑↓", Description: "scroll"},
+			{Key: "j/k", Description: "attachment"},
+			{Key: "w", Description: "save"},
+			{Key: "del/⌫", Description: "unlink"},
+			{Key: "↹", Description: "section"},
+			{Key: "pgup/pgdn", Description: "page"},
+		}
+		return [][]helplayout.HelpItem{append(nav, actions...)}
+	}
 	if dm.detailFocus == focusChildren && len(dm.children) > 0 {
 		nav := []helplayout.HelpItem{
 			{Key: "↑↓", Description: "scroll"},
@@ -293,6 +308,11 @@ func modalHelpRows(kind modalKind, step moveStep) [][]helplayout.HelpItem {
 	case modalQuitConfirm:
 		return [][]helplayout.HelpItem{{
 			{Key: "y", Description: "confirm"},
+			{Key: "n/esc", Description: "cancel"},
+		}}
+	case modalUnlinkAttachment:
+		return [][]helplayout.HelpItem{{
+			{Key: "y", Description: "unlink"},
 			{Key: "n/esc", Description: "cancel"},
 		}}
 	case modalReopenBacklog:
@@ -381,4 +401,17 @@ func convertAndReflowHelpRows(
 	width int,
 ) [][]helplayout.HelpItem {
 	return helplayout.ReflowRows(rows, width, helprender.ColumnGap)
+}
+
+func (m Model) activeModalHelpRows() [][]helplayout.HelpItem {
+	if m.modal != modalCronAction {
+		return modalHelpRows(m.modal, m.move.step())
+	}
+	switch a := m.cron.action; {
+	case a.request():
+		return [][]helplayout.HelpItem{{{Key: "y", Description: "send/retry"}, {Key: "n/esc", Description: "dismiss"}}}
+	case a.allowDiscard:
+		return [][]helplayout.HelpItem{{{Key: "y", Description: "resume"}, {Key: "d", Description: "discard missed"}, {Key: "n/esc", Description: "cancel"}}}
+	}
+	return [][]helplayout.HelpItem{{{Key: "y", Description: "resume"}, {Key: "n/esc", Description: "cancel"}}}
 }

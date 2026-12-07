@@ -214,7 +214,9 @@ value and exact Origin. A static daemon token does not disable this path;
 identity authentication, proxy authentication, a proxy origin, or a non-loopback
 listener does. Other processes or users able to connect from the same host are
 inside this ordinary browser-UI boundary; local-web authority does not include
-token administration.
+token administration. On a shared host, any local user who can reach the browser
+listener can list and link paths as the daemon owner; use identity or proxy
+authentication to disable the local-web session mint.
 
 **Shared and remote modes** add a network boundary. They require a bearer token
 and an explicit trust opt-in before the daemon will put credentials on a
@@ -262,10 +264,11 @@ changes must preserve these boundaries:
   and session credentials cannot cross origins.
 - **Capabilities follow the browser principal.** An owner-local direct session
   becomes a local-web principal that may perform ordinary attributed UI writes
-  through the explicit SPA route allowlist, but may not administer tokens,
-  federation, integrations, purge data, or initialize projects through
-  daemon-owner filesystem paths or aliases. Configured logins retain their token
-  principal; in identity mode the bootstrap principal remains non-writable. A
+  through the explicit SPA route allowlist. It may initialize a project with an
+  absolute daemon-owner filesystem path, but cannot use aliases, replacement, or
+  reassignment, administer tokens, federation, or integrations, or purge data.
+  Configured logins retain their token principal; in identity mode the bootstrap
+  principal remains non-writable. A
   browser `401` clears tab-local credentials and fences accepted snapshots and
   drafts from further writes. A direct loopback tab attempts one transparent
   local-session renewal; authenticated deployments return to explicit token
@@ -273,6 +276,8 @@ changes must preserve these boundaries:
   path, including project creation, uses that rejection path and keeps controls
   disabled while authority is stale or read-only or while another mutation is
   pending.
+  A local browser can import a named GitHub repository into its own project
+  through the daemon serving the page. The daemon gateway cannot forward it.
 - **The daemon switcher is a credential broker, not an authority upgrade.**
   Configured target daemons and their tokens are operator-trusted, but target
   credentials stay server-side and exercise only the source browser principal's

@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"go.kenn.io/kata/internal/cron"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/pkg/client/generated"
 	"go.kenn.io/kit/tui/splitlayout"
 )
@@ -32,15 +33,22 @@ type cronList struct {
 	query  string
 }
 type cronData struct {
-	conn, scope, events uint64
-	jobs                []generated.CronJob
-	workflows           []generated.CronWorkflow
-	runs                []generated.CronRun
-	progress            map[string]cron.RecurringProgress
-	parentOpen          map[string]bool
-	jobsErr             error
-	workflowsErr        error
-	runsErr             error
+	requests                          []db.CronRequest
+	requestsErr                       error
+	project                           cronProjectState
+	projectErr                        error
+	conn, scope, events, parentEvents uint64
+	jobs                              []generated.CronJob
+	passovers                         map[string]*db.CronPassoverState
+	workflows                         []generated.CronWorkflow
+	runs                              []generated.CronRun
+	progress                          map[string]cron.RecurringProgress
+	parentOpen                        map[string]bool
+	parentsIncomplete                 bool
+	jobsErr                           error
+	workflowsErr                      error
+	runsErr                           error
+	skippedLeftOut                    bool
 }
 type cronLoadedMsg cronData
 
@@ -57,22 +65,24 @@ func (p cronData) readError(kind int) error {
 }
 
 type cronState struct {
-	tab             int
-	lists           [4]cronList
-	filtering, help bool
-	stack           []cronFrame
-	data            *cronData
-	events          uint64
-	out             bool
-	conn, scope     uint64
-	form            *cronForm
-	editSeq         uint64
+	actionSeq            uint64
+	action               *cronPending
+	tab                  int
+	lists                [4]cronList
+	filtering, help      bool
+	stack                []cronFrame
+	data                 *cronData
+	events, parentEvents uint64
+	out                  bool
+	conn, scope          uint64
+	form                 *cronForm
+	editSeq              uint64
 }
 
 // Synchronize after every update and retain visible records during refresh.
 func (m Model) cronSync() (Model, tea.Cmd) {
 	if m.cron.conn != m.connGen || m.cron.scope != m.scopeGen {
-		if m.modal == modalDiscardCronJob {
+		if m.modal == modalDiscardCronJob || m.modal == modalCronAction {
 			m.modal = modalNone
 		}
 		m.cron = cronState{tab: m.cron.tab, conn: m.connGen, scope: m.scopeGen}
@@ -88,15 +98,46 @@ func (m Model) cronSync() (Model, tea.Cmd) {
 }
 func (m Model) fetchCron() tea.Cmd {
 	reader, id := m.api, m.scope.projectID
-	data := cronData{conn: m.connGen, scope: m.scopeGen, events: m.cron.events}
+	// Capture the cached parent maps here: the command runs on another
+	// goroutine, and Update may replace m.cron.data meanwhile.
+	var progress map[string]cron.RecurringProgress
+	var parentOpen map[string]bool
+	readParents := true
+	if previous := m.cron.data; previous != nil {
+		progress, parentOpen = previous.progress, previous.parentOpen
+		readParents = parentOpen == nil || previous.parentsIncomplete || previous.parentEvents != m.cron.parentEvents
+	}
+	data := cronData{conn: m.connGen, scope: m.scopeGen, events: m.cron.events, parentEvents: m.cron.parentEvents}
 	return func() tea.Msg {
-		data.jobs, data.jobsErr = cronRead(reader.ListCronJobs, id)
+		data.project, data.projectErr = cronRead(reader.readCronProjectState, id)
+		if slices.Contains(data.project.controls, "run_request") || slices.Contains(data.project.controls, "cancel_request") {
+			data.requests, data.requestsErr = cronRead(reader.ListCronRequests, id)
+		}
+		jobs, err := cronRead(reader.ListCronJobs, id)
+		data.jobs, data.passovers, data.jobsErr = jobs.Jobs, jobs.Passovers, err
 		data.workflows, data.workflowsErr = cronRead(reader.ListCronWorkflows, id)
-		data.runs, data.runsErr = cronRead(reader.ListCronRuns, id)
-		data.progress, data.parentOpen = cronReadParents(reader, id, data.jobs)
+		list, err := cronRead(reader.ListCronRuns, id)
+		data.runs, data.skippedLeftOut, data.runsErr = list.runs, list.filtered, err
+		switch {
+		case data.jobsErr != nil:
+			// Without jobs no parent is known; show previews as unavailable and
+			// read the parents again on the next refresh.
+			data.progress, data.parentOpen, data.parentsIncomplete = map[string]cron.RecurringProgress{}, map[string]bool{}, true
+		case readParents:
+			data.progress, data.parentOpen, data.parentsIncomplete = cronReadParents(reader, id, data.jobs)
+		default:
+			data.progress, data.parentOpen = progress, parentOpen
+		}
 		return cronLoadedMsg(data)
 	}
 }
+
+// invalidateCronParentCache makes the next fetch read parents again. It never
+// writes the loaded data, which a fetch in flight may still be reading.
+func (m *Model) invalidateCronParentCache() {
+	m.cron.parentEvents++
+}
+
 func cronRead[T any](read func(context.Context, int64) (T, error), id int64) (T, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultHTTPTimeout)
 	defer cancel()
@@ -104,8 +145,10 @@ func cronRead[T any](read func(context.Context, int64) (T, error), id int64) (T,
 }
 
 // cronReadParents reads each enabled native job's parent issue once: its delivery
-// checkpoints and whether it is open. Failed reads leave the parent unavailable.
-func cronReadParents(reader cronAPI, id int64, jobs []generated.CronJob) (map[string]cron.RecurringProgress, map[string]bool) {
+// checkpoints and whether it is open. A failed read leaves only that parent
+// unavailable and marks the cache incomplete, so the next refresh retries it.
+func cronReadParents(reader cronAPI, id int64, jobs []generated.CronJob) (map[string]cron.RecurringProgress, map[string]bool, bool) {
+	incomplete := false
 	progress := map[string]cron.RecurringProgress{}
 	open := map[string]bool{}
 	seen := map[string]bool{}
@@ -121,12 +164,14 @@ func cronReadParents(reader cronAPI, id int64, jobs []generated.CronJob) (map[st
 		ctx, cancel := context.WithTimeout(context.Background(), defaultHTTPTimeout)
 		read, err := reader.readCronParent(ctx, id, parent)
 		cancel()
-		if err == nil {
-			maps.Copy(progress, read.progress)
-			open[parent] = read.open
+		if err != nil {
+			incomplete = true
+			continue
 		}
+		maps.Copy(progress, read.progress)
+		open[parent] = read.open
 	}
-	return progress, open
+	return progress, open, incomplete
 }
 func (m Model) cronLoaded(msg cronLoadedMsg) Model {
 	if msg.conn != m.connGen || msg.scope != m.scopeGen {
@@ -134,11 +179,17 @@ func (m Model) cronLoaded(msg cronLoadedMsg) Model {
 	}
 	data := cronData(msg)
 	if previous := m.cron.data; previous != nil {
+		if data.projectErr != nil {
+			data.project = previous.project
+		}
 		if data.jobsErr != nil {
-			data.jobs = previous.jobs
+			data.jobs, data.passovers = previous.jobs, previous.passovers
 		}
 		if data.workflowsErr != nil {
 			data.workflows = previous.workflows
+		}
+		if data.requestsErr != nil {
+			data.requests = previous.requests
 		}
 		if data.runsErr != nil {
 			data.runs = previous.runs
@@ -223,8 +274,7 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		query := m.cron.lists[m.cron.tab].query
 		switch key {
 		case "ctrl+c":
-			m.detail.cancelReads()
-			return m, tea.Quit
+			return m, m.quitCmd()
 		case "enter":
 			m.cron.filtering = false
 		case "esc":
@@ -254,6 +304,12 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		*cursor -= max(m.height-8, 1)
 	case m.keymap.PageDown.matches(msg):
 		*cursor += max(m.height-8, 1)
+	case key == "R":
+		return m.routeCronRuntimeKey(db.CronRequestKindRun)
+	case key == "X":
+		return m.routeCronRuntimeKey(db.CronRequestKindCancel)
+	case key == "p":
+		return m.routeCronEnabledKey()
 	case key == "n", key == "e":
 		next, cmd, handled := m.routeCronJobKey(key, lines, *cursor)
 		if handled {
@@ -279,6 +335,7 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		m.cron.filtering = true
 	case key == "r":
 		m.cron.events++
+		m.invalidateCronParentCache()
 	}
 	*cursor = min(max(*cursor, 0), max(len(lines)-1, 0))
 	return m, nil

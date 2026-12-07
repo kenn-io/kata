@@ -40,6 +40,48 @@ function titles(view: ReturnType<typeof projectKataWorkspaceView>): string[] {
 }
 
 describe('projectKataWorkspaceView', () => {
+  test('groups the Needs attention view by urgency and leaves out quiet issues', () => {
+    const view = projectKataWorkspaceView({
+      view: 'attention',
+      filters: defaultKataTaskSearchFilters('attention'),
+      snapshot: { projects, fetched_at: '2026-05-15T16:00:00.000Z' },
+      issues: [
+        issue('quiet'),
+        issue('waiting', { 'work.attention': 'needs-human' }),
+        issue('blocked', { 'work.attention': 'stuck' }),
+      ],
+      today: '2026-05-15',
+    })
+
+    expect(view.groups.map((group) => [group.title, group.issues.map((i) => i.title)])).toEqual([
+      ['Stuck', ['blocked']],
+      ['Needs a human', ['waiting']],
+    ])
+  })
+
+  test('keeps Needs attention grouped by urgency when Status is All', () => {
+    // Only open issues need attention, so Status: All cannot widen the view;
+    // flattening it to Results would only hide why each task is there.
+    const issues = [
+      issue('quiet'),
+      issue('waiting', { 'work.attention': 'needs-human' }),
+      issue('blocked', { 'work.attention': 'stuck' }),
+      { ...issue('done', { 'work.attention': 'stuck' }), status: 'closed' as const },
+    ]
+    const view = projectKataWorkspaceView({
+      view: 'attention',
+      filters: { ...defaultKataTaskSearchFilters('attention'), status: 'all' },
+      snapshot: { projects, fetched_at: '2026-05-15T16:00:00.000Z' },
+      issues,
+      today: '2026-05-15',
+    })
+
+    expect(view.groups.map((group) => [group.title, group.issues.map((i) => i.title)])).toEqual([
+      ['Stuck', ['blocked']],
+      ['Needs a human', ['waiting']],
+    ])
+  })
+
   const groupedFilterCases: [
     string,
     {

@@ -50,13 +50,29 @@ type RewriteAuthorIdentityBody = RewriteAuthorIdentityRequestBody
 
 type CreateCronJobBody = PutCronJobBody
 
+type ValidateCronJobBody = CronValidationBody
+
 type ArchiveCronJobBody = CronDefinitionActionBody
 
 type ReplaceCronJobBody = PutCronJobBody
 
+type PauseCronJobBody = CronJobEnabledActionBody
+
+type RequestCronJobRunBody = CronRequestBody
+
 type RestoreCronJobBody = CronDefinitionActionBody
 
+type ResumeCronJobBody = CronJobResumeBody
+
+type ResumeCronProjectBody = CronProjectPauseBody
+
+type PauseCronProjectBody = CronProjectPauseBody
+
+type RequestCronRunCancelBody = CronRequestBody
+
 type CreateCronWorkflowBody = PutCronWorkflowBody
+
+type ValidateCronWorkflowBody = CronValidationBody
 
 type ArchiveCronWorkflowBody = CronDefinitionActionBody
 
@@ -165,5 +181,7 @@ type PatchRecurrenceBody = PatchRecurrenceRequestBody
 type CreateTeamBody = CreateTeamRequestBody
 
 type CreateTokenBody = CreateTokenRequestBody
+
+type ImportGitHubProjectBody = ImportGitHubProjectRequestBody
 
 type CaptureTelemetryEventBody = CaptureTelemetryEventRequestBody

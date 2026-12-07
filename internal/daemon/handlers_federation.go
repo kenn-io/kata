@@ -232,7 +232,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		Method:      "GET",
 		Path:        "/api/v1/federation/status",
 	}, func(ctx context.Context, in *api.FederationStatusRequest) (*api.FederationStatusResponse, error) {
-		body, err := federationStatusBody(ctx, cfg.DB, cfg.federationCredentialStore(), nil, includeContains(in.Include, "archived"))
+		body, err := federationStatusBody(ctx, cfg.DB, cfg.federationCredentialStore(), cfg.FederationConfigProjectStatus, nil, includeContains(in.Include, "archived"))
 		if err != nil {
 			return nil, err
 		}
@@ -254,7 +254,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		Method:      "GET",
 		Path:        "/api/v1/projects/{project_id}/federation/status",
 	}, func(ctx context.Context, in *api.ProjectFederationStatusRequest) (*api.FederationStatusResponse, error) {
-		body, err := federationStatusBody(ctx, cfg.DB, cfg.federationCredentialStore(), &in.ProjectID, false)
+		body, err := federationStatusBody(ctx, cfg.DB, cfg.federationCredentialStore(), cfg.FederationConfigProjectStatus, &in.ProjectID, false)
 		if err != nil {
 			return nil, err
 		}
@@ -636,6 +636,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 			cfg.federationCredentialStore(),
 			cfg.FederationWake,
 			EnsureFederationReplicaParams{
+				HubClientFactory:     cfg.FederationHubClient,
 				HubURL:               in.Body.HubURL,
 				HubProjectID:         in.Body.HubProjectID,
 				HubProjectUID:        in.Body.HubProjectUID,
@@ -1061,7 +1062,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		for _, event := range in.Body.Events {
 			required, err := db.PayloadRequiredFeatures(event.Type, string(event.Payload))
 			if err != nil {
-				return nil, federationIngestError(err)
+				return nil, federationIngestError(fmt.Errorf("%w: %w", db.ErrFederationIngestValidation, err))
 			}
 			if err := db.RequireEventFeatures(in.EventFeatures, required); err != nil {
 				return nil, federationFeatureError(err)
@@ -1312,6 +1313,9 @@ func federationReplicaAPIError(err error) error {
 			"federation binding is not a spoke", "", nil,
 		)
 	}
+	if errors.Is(err, db.ErrUnsupportedEventFeatures) {
+		return federationFeatureError(err)
+	}
 	var serviceErr *FederationReplicaError
 	if !errors.As(err, &serviceErr) {
 		return internalAPIError(err)
@@ -1330,6 +1334,11 @@ func federationReplicaAPIError(err error) error {
 	case errors.Is(err, ErrFederationReplicaBindingConflict):
 		return api.NewError(
 			http.StatusConflict, "federation_binding_conflict",
+			serviceErr.message, serviceErr.hint, nil,
+		)
+	case errors.Is(err, errFederationReplicaSigningRequired):
+		return api.NewError(
+			http.StatusPreconditionRequired, "hub_signing_required",
 			serviceErr.message, serviceErr.hint, nil,
 		)
 	case errors.Is(err, ErrFederationReplicaCredentialConflict):
@@ -1481,6 +1490,7 @@ func federationStatusBody(
 	ctx context.Context,
 	store db.Storage,
 	credentialStore config.FederationCredentialStore,
+	projectReconciler func(string) (api.FederationConfigReconciliationStatus, bool),
 	projectID *int64,
 	includeArchived bool,
 ) (api.FederationStatusBody, error) {
@@ -1517,8 +1527,10 @@ func federationStatusBody(
 		out.Statuses = append(out.Statuses, status)
 	}
 	// A provider request can be waiting for approval before a binding exists,
-	// or retained after leave. Both must remain visible in ordinary status.
-	if byUID != nil {
+	// or retained after leave. A configured mapping may also still be pending
+	// before its first credential reservation is written. Both must remain
+	// visible in ordinary status.
+	if byUID != nil || projectReconciler != nil {
 		projects, err := store.ListProjectsIncludingArchived(ctx)
 		if err != nil {
 			return api.FederationStatusBody{}, internalAPIError(err)
@@ -1531,16 +1543,30 @@ func federationStatusBody(
 			saved, found := byUID[project.UID]
 			if !found {
 				saved, found = byLocalUID[project.UID]
-				if !found {
-					continue
+			}
+			if found {
+				metadata := saved.Metadata()
+				out.Statuses = append(out.Statuses, api.FederationProjectStatus{
+					ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name, Role: "standalone",
+					HubURL: metadata.HubURL, HubProjectID: metadata.HubProjectID,
+					CredentialStatus: metadata.Status, ProviderStatus: metadata.ProviderStatus, CredentialExpiresAt: metadata.ExpiresAt,
+				})
+				continue
+			}
+			if projectReconciler != nil {
+				if _, ok := projectReconciler(project.Name); ok {
+					out.Statuses = append(out.Statuses, api.FederationProjectStatus{
+						ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name, Role: "standalone",
+					})
 				}
 			}
-			metadata := saved.Metadata()
-			out.Statuses = append(out.Statuses, api.FederationProjectStatus{
-				ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name, Role: "standalone",
-				HubURL: metadata.HubURL, HubProjectID: metadata.HubProjectID,
-				CredentialStatus: metadata.Status, ProviderStatus: metadata.ProviderStatus, CredentialExpiresAt: metadata.ExpiresAt,
-			})
+		}
+	}
+	if projectReconciler != nil {
+		for i := range out.Statuses {
+			if rec, ok := projectReconciler(out.Statuses[i].ProjectName); ok {
+				out.Statuses[i].Reconciliation = &rec
+			}
 		}
 	}
 	return out, nil
@@ -1615,6 +1641,7 @@ func omitFederationStatusErrors(statuses []api.FederationProjectStatus) {
 		s := &statuses[i]
 		s.HasSyncError = s.LastError != nil && *s.LastError != ""
 		s.LastError = nil
+		s.LastHubErrors = nil
 		s.RelayCheckpointError = ""
 		if s.Embedding != nil {
 			s.Embedding.LastError = ""
@@ -1693,6 +1720,13 @@ func federationProjectStatus(
 	credentialAllowInsecure := credentialMetadata.AllowInsecure &&
 		credentialMetadata.HubProjectID == binding.HubProjectID &&
 		strings.TrimRight(credentialMetadata.HubURL, "/") == strings.TrimRight(binding.HubURL, "/")
+	var lastError *string
+	var lastHubErrors []api.ErrorBody
+	if syncStatus.LastError != nil {
+		formatted := readableFederationStatusErrors(*syncStatus.LastError)
+		lastError = &formatted
+		lastHubErrors = federationStatusHubErrors(*syncStatus.LastError)
+	}
 	return api.FederationProjectStatus{
 		ProjectID:     project.ID,
 		ProjectUID:    project.UID,
@@ -1733,9 +1767,42 @@ func federationProjectStatus(
 		LastPushStartedAt: syncStatus.LastPushStartedAt,
 		LastPushSuccessAt: syncStatus.LastPushSuccessAt,
 		LastErrorAt:       syncStatus.LastErrorAt,
-		LastError:         syncStatus.LastError,
+		LastError:         lastError,
+		LastHubErrors:     lastHubErrors,
 		LastResetAt:       syncStatus.LastResetAt,
 	}, nil
+}
+
+func readableFederationStatusErrors(stored string) string {
+	lines := strings.Split(stored, "\n")
+	for i, line := range lines {
+		prefix, body, ok := api.ParsePrefixedErrorEnvelope(line)
+		if !ok || body.Code == "" || body.Message == "" {
+			continue
+		}
+		lines[i] = prefix + body.Code + ": " + body.Message
+		if body.Hint != "" {
+			lines[i] = strings.TrimSuffix(lines[i], ".") + ". " + body.Hint
+		}
+		// Keep the original envelope when it contains details the summary omits.
+		raw := line[len(prefix):]
+		if len(body.Data) > 0 {
+			lines[i] += " " + raw
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// federationStatusHubErrors lists the hub error responses in a stored sync
+// error, one per line, so readers can act on codes instead of display text.
+func federationStatusHubErrors(stored string) []api.ErrorBody {
+	var out []api.ErrorBody
+	for line := range strings.SplitSeq(stored, "\n") {
+		if _, body, ok := api.ParsePrefixedErrorEnvelope(line); ok && body.Code != "" {
+			out = append(out, body)
+		}
+	}
+	return out
 }
 
 func federationQuarantineSummaries(quarantines []db.FederationQuarantine) []api.FederationQuarantineSummary {
@@ -1753,7 +1820,7 @@ func federationQuarantineSummary(q db.FederationQuarantine) api.FederationQuaran
 		FirstEventID: q.FirstEventID,
 		LastEventID:  q.LastEventID,
 		EventUIDs:    q.EventUIDs,
-		Error:        q.Error,
+		Error:        readableFederationStatusErrors(q.Error),
 		CreatedAt:    q.CreatedAt,
 	}
 }

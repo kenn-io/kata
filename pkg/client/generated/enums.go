@@ -247,6 +247,43 @@ func (c CronExecutionPolicySource) Validate() error {
 	}
 }
 
+type CronUsageSourceSource string
+
+const (
+	CronUsageSourceAgentsView CronUsageSourceSource = "agentsview"
+	CronUsageSourceNone       CronUsageSourceSource = "none"
+)
+
+// Validate checks if the CronUsageSourceSource value is valid
+func (c CronUsageSourceSource) Validate() error {
+	switch c {
+	case CronUsageSourceAgentsView, CronUsageSourceNone:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid CronUsageSourceSource value, got: %v", c))
+	}
+}
+
+type DoctorAgentsViewState string
+
+const (
+	DoctorAgentsViewStateNotAgentsView DoctorAgentsViewState = "not_agentsview"
+	DoctorAgentsViewStateOK            DoctorAgentsViewState = "ok"
+	DoctorAgentsViewStateOff           DoctorAgentsViewState = "off"
+	DoctorAgentsViewStateUnauthorized  DoctorAgentsViewState = "unauthorized"
+	DoctorAgentsViewStateUnreachable   DoctorAgentsViewState = "unreachable"
+)
+
+// Validate checks if the DoctorAgentsViewState value is valid
+func (d DoctorAgentsViewState) Validate() error {
+	switch d {
+	case DoctorAgentsViewStateNotAgentsView, DoctorAgentsViewStateOK, DoctorAgentsViewStateOff, DoctorAgentsViewStateUnauthorized, DoctorAgentsViewStateUnreachable:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid DoctorAgentsViewState value, got: %v", d))
+	}
+}
+
 // EmbeddingsHealthCredential Embedding credential state; an advisory warning that does not change health.ok.
 type EmbeddingsHealthCredential string
 
@@ -368,6 +405,24 @@ func (f FederationBridgeStatusBodyState) Validate() error {
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid FederationBridgeStatusBodyState value, got: %v", f))
+	}
+}
+
+// FederationConfigReconciliationStatusState pending: awaiting an attempt or retrying a runtime failure. conflict: incompatible configuration, credentials, local binding, or terminal provider decision.
+type FederationConfigReconciliationStatusState string
+
+const (
+	Conflict                                         FederationConfigReconciliationStatusState = "conflict"
+	FederationConfigReconciliationStatusStatePending FederationConfigReconciliationStatusState = "pending"
+)
+
+// Validate checks if the FederationConfigReconciliationStatusState value is valid
+func (f FederationConfigReconciliationStatusState) Validate() error {
+	switch f {
+	case Conflict, FederationConfigReconciliationStatusStatePending:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid FederationConfigReconciliationStatusState value, got: %v", f))
 	}
 }
 
@@ -616,6 +671,7 @@ const (
 	Cancelled ObserveCronRunBodyStatus = "cancelled"
 	Failed    ObserveCronRunBodyStatus = "failed"
 	Running   ObserveCronRunBodyStatus = "running"
+	Skipped   ObserveCronRunBodyStatus = "skipped"
 	Succeeded ObserveCronRunBodyStatus = "succeeded"
 	Unknown   ObserveCronRunBodyStatus = "unknown"
 )
@@ -623,7 +679,7 @@ const (
 // Validate checks if the ObserveCronRunBodyStatus value is valid
 func (o ObserveCronRunBodyStatus) Validate() error {
 	switch o {
-	case Cancelled, Failed, Running, Succeeded, Unknown:
+	case Cancelled, Failed, Running, Skipped, Succeeded, Unknown:
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid ObserveCronRunBodyStatus value, got: %v", o))
@@ -734,6 +790,67 @@ func (r RelayAckRequestBodyStream) Validate() error {
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid RelayAckRequestBodyStream value, got: %v", r))
+	}
+}
+
+type RunSessionState string
+
+const (
+	RunSessionStateAgentMismatch      RunSessionState = "agent_mismatch"
+	RunSessionStateAmbiguous          RunSessionState = "ambiguous"
+	RunSessionStateBudgetExhausted    RunSessionState = "budget_exhausted"
+	RunSessionStateNoUsage            RunSessionState = "no_usage"
+	RunSessionStateNotFound           RunSessionState = "not_found"
+	RunSessionStatePriced             RunSessionState = "priced"
+	RunSessionStateUnauthorized       RunSessionState = "unauthorized"
+	RunSessionStateUnavailable        RunSessionState = "unavailable"
+	RunSessionStateUnpriced           RunSessionState = "unpriced"
+	RunSessionStateUnsupportedVersion RunSessionState = "unsupported_version"
+)
+
+// Validate checks if the RunSessionState value is valid
+func (r RunSessionState) Validate() error {
+	switch r {
+	case RunSessionStateAgentMismatch, RunSessionStateAmbiguous, RunSessionStateBudgetExhausted, RunSessionStateNoUsage, RunSessionStateNotFound, RunSessionStatePriced, RunSessionStateUnauthorized, RunSessionStateUnavailable, RunSessionStateUnpriced, RunSessionStateUnsupportedVersion:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid RunSessionState value, got: %v", r))
+	}
+}
+
+type RunStalenessBasis string
+
+const (
+	RunStalenessBasisDefault        RunStalenessBasis = "default"
+	RunStalenessBasisTimeoutSeconds RunStalenessBasis = "timeout_seconds"
+)
+
+// Validate checks if the RunStalenessBasis value is valid
+func (r RunStalenessBasis) Validate() error {
+	switch r {
+	case RunStalenessBasisDefault, RunStalenessBasisTimeoutSeconds:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid RunStalenessBasis value, got: %v", r))
+	}
+}
+
+type RunUsageState string
+
+const (
+	RunUsageStateComplete   RunUsageState = "complete"
+	RunUsageStateNoSessions RunUsageState = "no_sessions"
+	RunUsageStatePartial    RunUsageState = "partial"
+	RunUsageStateUnknown    RunUsageState = "unknown"
+)
+
+// Validate checks if the RunUsageState value is valid
+func (r RunUsageState) Validate() error {
+	switch r {
+	case RunUsageStateComplete, RunUsageStateNoSessions, RunUsageStatePartial, RunUsageStateUnknown:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid RunUsageState value, got: %v", r))
 	}
 }
 
@@ -926,6 +1043,45 @@ func (s ShowIssueByUIDQueryKind) Validate() error {
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid ShowIssueByUIDQueryKind value, got: %v", s))
+	}
+}
+
+type ListCronRequestsQueryState string
+
+const (
+	Answered                          ListCronRequestsQueryState = "answered"
+	ListCronRequestsQueryStateExpired ListCronRequestsQueryState = "expired"
+	ListCronRequestsQueryStatePending ListCronRequestsQueryState = "pending"
+)
+
+// Validate checks if the ListCronRequestsQueryState value is valid
+func (l ListCronRequestsQueryState) Validate() error {
+	switch l {
+	case Answered, ListCronRequestsQueryStateExpired, ListCronRequestsQueryStatePending:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid ListCronRequestsQueryState value, got: %v", l))
+	}
+}
+
+type ListCronRunsQueryStatus string
+
+const (
+	ListCronRunsQueryStatusCancelled ListCronRunsQueryStatus = "cancelled"
+	ListCronRunsQueryStatusFailed    ListCronRunsQueryStatus = "failed"
+	ListCronRunsQueryStatusRunning   ListCronRunsQueryStatus = "running"
+	ListCronRunsQueryStatusSkipped   ListCronRunsQueryStatus = "skipped"
+	ListCronRunsQueryStatusSucceeded ListCronRunsQueryStatus = "succeeded"
+	ListCronRunsQueryStatusUnknown   ListCronRunsQueryStatus = "unknown"
+)
+
+// Validate checks if the ListCronRunsQueryStatus value is valid
+func (l ListCronRunsQueryStatus) Validate() error {
+	switch l {
+	case ListCronRunsQueryStatusCancelled, ListCronRunsQueryStatusFailed, ListCronRunsQueryStatusRunning, ListCronRunsQueryStatusSkipped, ListCronRunsQueryStatusSucceeded, ListCronRunsQueryStatusUnknown:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid ListCronRunsQueryStatus value, got: %v", l))
 	}
 }
 

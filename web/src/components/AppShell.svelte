@@ -1,11 +1,17 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import { MediaQuery } from 'svelte/reactivity'
   import {
+    Button,
+    CopyButton,
     DetailDrawer,
     EmptyState,
     MEDIA,
+    Notice,
     IconButton,
+    Checkbox,
+    PageHeader,
+    SegmentedControl,
     SidebarToggle,
     SplitResizeHandle,
     type SplitResizeEvent,
@@ -13,19 +19,25 @@
     TopBar,
     type TypeaheadOption,
   } from '@kenn-io/kit-ui'
+  import KanbanIcon from '@lucide/svelte/icons/square-kanban'
+  import ListIcon from '@lucide/svelte/icons/list'
   import LayoutPanelLeftIcon from '@lucide/svelte/icons/layout-panel-left'
   import LayoutPanelTopIcon from '@lucide/svelte/icons/layout-panel-top'
   import MenuIcon from '@lucide/svelte/icons/menu'
   import PlusIcon from '@lucide/svelte/icons/plus'
 
-  import type { TokenOut, UIIssueReference } from '../lib/api/generated'
+  import type { TokenOut, UIFoldersResponseBody, UIIssueReference } from '../lib/api/generated'
+  import { loadSessionCredentials } from '../lib/auth/session'
   import type { WebDaemonInfo } from '../lib/daemons/client'
   import type { KataRoute, SettingsSectionID, ShareableFilters, SystemView } from '../lib/router'
   import {
     deriveKataAreas,
     defaultKataTaskSearchFilters,
     projectKataWorkspaceView,
+    type KataCurrentView,
   } from '../lib/kata/authority'
+  import { type BoardColumnID, type BoardMovePlan } from '../lib/kata/board'
+  import { attentionViewer } from '../lib/kata/attention'
   import { createKataLinkFilters, type KataLinkFilters } from '../lib/kata/linkFilters'
   import { normalizeKataUISnapshot, withPendingSelection } from '../lib/kata/projection'
   import { localDateString } from '../lib/kata/dates'
@@ -52,6 +64,10 @@
     type Preferences,
   } from '../lib/state/preferences'
   import AccessManagement from './AccessManagement.svelte'
+  import AddRepositoryDialog from './AddRepositoryDialog.svelte'
+  import AgentSetupPrompt from './AgentSetupPrompt.svelte'
+  import DisplayMenu from './DisplayMenu.svelte'
+  import IssueBoard from './IssueBoard.svelte'
   import type { MutationContext, MutationResult } from '../lib/mutations/controller'
   import CredentialAudit from './CredentialAudit.svelte'
   import ProjectSyncStatus from './ProjectSyncStatus.svelte'
@@ -87,6 +103,7 @@
     ownerOptions: TypeaheadOption[]
     preferences?: Preferences | undefined
     daemons?: WebDaemonInfo[] | undefined
+    repositoryLinkingAllowed?: boolean | undefined
     activeDaemonID?: string | undefined
     daemonSwitching?: boolean | undefined
     reconnecting?: boolean | undefined
@@ -96,6 +113,11 @@
     credentialTokens?: readonly TokenOut[] | undefined
     credentialLoading?: boolean | undefined
     credentialError?: string | undefined
+    issuedToken?: string | undefined
+    onIssued?:
+      | ((token: string, daemonID: string | undefined, account: string | undefined) => void)
+      | undefined
+    onDismissIssued?: (() => void) | undefined
     searchSettingsPostFetch?: typeof fetch | undefined
     canAdministerDaemon?: boolean | undefined
     /** The page's own daemon is selected and signed in, even while its authority refreshes. */
@@ -113,7 +135,14 @@
     onRefreshCredentials?: (() => void | Promise<void>) | undefined
     onSearchEmpty?: (() => void) | undefined
     onNavigate: (route: AppRoute) => void | Promise<void>
+    onShowAround: () => Promise<void>
+    onImportGitHub: (repository: string) => Promise<void>
     onCreateProject: (name: string, designateInbox?: boolean) => Promise<KataTaskMutationResponse>
+    onListFolders?: ((path?: string) => Promise<UIFoldersResponseBody>) | undefined
+    /** Links a checkout and resolves to its project's UID. */
+    onLinkRepository?:
+      | ((path: string, name?: string) => Promise<{ projectUID: string; warning?: string }>)
+      | undefined
     onCreateIssue: (
       title: string,
       parent?: ChildParent,
@@ -150,6 +179,20 @@
       etag: string,
     ) => Promise<void>
     onDeleteRecurrence: (recurrence: import('../lib/kata/types').KataRecurrence) => Promise<void>
+    onMoveBoardIssue?:
+      | ((issue: KataTaskSummary, plan: BoardMovePlan) => Promise<boolean>)
+      | undefined
+    /** Sends a `kata notify` request from a board card. */
+    onAskBoardIssue?:
+      | ((issue: KataTaskSummary, to: string, message: string) => Promise<boolean>)
+      | undefined
+    onCompleteBoardIssue?:
+      | ((issue: KataTaskSummary, request: KataTaskCloseRequest) => Promise<boolean>)
+      | undefined
+    /** Creates an issue in a project from the board's Open column. */
+    onCreateBoardIssue?: ((projectID: number, title: string) => Promise<boolean>) | undefined
+    /** Loads the next page of the board's closed issues from the server. */
+    onShowMoreBoardDone?: (() => void) | undefined
   }
 
   let {
@@ -167,6 +210,7 @@
     ownerOptions,
     preferences = defaultPreferences,
     daemons = [],
+    repositoryLinkingAllowed = false,
     activeDaemonID = undefined,
     daemonSwitching = false,
     reconnecting = false,
@@ -176,6 +220,9 @@
     credentialTokens = [],
     credentialLoading = false,
     credentialError = undefined,
+    issuedToken = undefined,
+    onIssued = undefined,
+    onDismissIssued = undefined,
     searchSettingsPostFetch = fetch,
     canAdministerDaemon = false,
     daemonSettingsSelected = false,
@@ -187,7 +234,11 @@
     onRefreshCredentials = () => {},
     onSearchEmpty = undefined,
     onNavigate,
+    onShowAround,
+    onImportGitHub,
     onCreateProject,
+    onListFolders = undefined,
+    onLinkRepository = undefined,
     onCreateIssue,
     searchReferences,
     onMoveIssue,
@@ -207,6 +258,11 @@
     onCreateRecurrence,
     onPatchRecurrence,
     onDeleteRecurrence,
+    onMoveBoardIssue = async () => false,
+    onCompleteBoardIssue = async () => false,
+    onAskBoardIssue = undefined,
+    onShowMoreBoardDone = undefined,
+    onCreateBoardIssue = undefined,
   }: Props = $props()
 
   let acceptedProjection = $derived(normalizeKataUISnapshot(snapshot))
@@ -215,12 +271,7 @@
   // links, and history. Any other route change waits for its snapshot.
   let pendingSelection = $derived.by(() => {
     if (!requestedRoute?.issueUID || requestedRoute.graph) return undefined
-    if (
-      requestedRoute.view === 'settings' ||
-      requestedRoute.view === 'credentials' ||
-      acceptedRoute.view === 'settings' ||
-      acceptedRoute.view === 'credentials'
-    ) {
+    if (requestedRoute.view === 'settings' || acceptedRoute.view === 'settings') {
       return undefined
     }
     if (
@@ -243,6 +294,14 @@
     return () => clearInterval(timer)
   })
   let activeConnection = $derived(daemons.find((daemon) => daemon.id === activeDaemonID))
+  // `kata init` and agent setup reach only a daemon on this machine, and only
+  // when the CLI's active daemon is that one too. A server opened directly also
+  // reports itself as its own local daemon.
+  let localDaemon = $derived(
+    repositoryLinkingAllowed &&
+      (activeConnection ? activeConnection.local === true : !activeDaemonID) &&
+      loopbackHost(globalThis.location?.hostname ?? ''),
+  )
   let credentialExpired = $derived(
     snapshot.capabilities.expires_at !== undefined &&
       Date.parse(snapshot.capabilities.expires_at) <= connectionNow,
@@ -290,11 +349,16 @@
   const mediumScreen = new MediaQuery(MEDIA.medium)
   let linkFilters = $state(createKataLinkFilters('all'))
   let navigationGeneration = $state(0)
-  let daemonRoute = $derived(route.view === 'credentials' || route.view === 'settings')
+  let viewer = $derived(attentionViewer(snapshot.capabilities.account))
+  let daemonRoute = $derived(route.view === 'settings')
   let settingsHost = $derived.by(() => {
     const remote = activeConnection && !activeConnection.local ? activeConnection.url : undefined
     const host = remote ? new URL(remote).hostname : globalThis.location?.hostname
-    return host && !loopbackHost(host) ? host : undefined
+    const omitOriginHost =
+      (!activeConnection || activeConnection.local) &&
+      snapshot.origin_stable &&
+      omitRestartHost(new URL(snapshot.origin).hostname)
+    return host && !omitRestartHost(host) && !omitOriginHost ? host : undefined
   })
   let accessAdministrationAvailable = $derived(
     snapshot.capabilities.access_admin === true &&
@@ -313,9 +377,8 @@
   )
   // An unavailable section falls back to General without reading its data.
   let settingsSection = $derived.by<SettingsSectionID>(() => {
-    if (route.view === 'credentials') return credentialAuditAvailable ? 'credentials' : 'appearance'
     const section = route.section ?? 'search'
-    return (section === 'access' && !accessAdministrationAvailable) ||
+    return (section === 'access' && !accessAdministrationAvailable && !credentialAuditAvailable) ||
       (section === 'backups' && !daemonSettingsAvailable)
       ? 'appearance'
       : section
@@ -328,7 +391,6 @@
   let filterRoute = $derived(
     requestedRoute &&
       requestedRoute.view !== 'settings' &&
-      requestedRoute.view !== 'credentials' &&
       viewNameForRoute(requestedRoute) === viewName &&
       requestedRoute.projectUID === route.projectUID
       ? requestedRoute
@@ -342,8 +404,14 @@
       snapshot: projection,
       issues: projection.issues,
       today,
+      viewer,
     }),
   )
+  let collectionView = $derived<KataCurrentView>({
+    name: currentView.view,
+    groups: currentView.groups,
+    fetched_at: currentView.fetched_at,
+  })
   let pendingQuery = $state('')
   let countedQuery = $state('')
   function submitSearch(query: string): void {
@@ -369,6 +437,12 @@
       ? projection.projects.find((project) => project.uid === scope.project_uid)
       : undefined
   })
+  let boardRoute = $derived(route.board === true && !daemonRoute)
+  let boardIssues = $derived(
+    selectedProject
+      ? projection.issues.filter((issue) => issue.project_uid === selectedProject.uid)
+      : projection.issues,
+  )
   let projectView = $derived(Boolean(route.projectUID && !route.view))
   let selectedCommentUID = $state<string | undefined>()
   let returnComment = $state<{ issueUID: string; commentUID: string } | undefined>()
@@ -409,6 +483,28 @@
     writeBlockedReason ??
       (scopedAuthority ? 'This credential cannot create projects.' : pendingReason),
   )
+  // Folders belong to the machine serving this page, so only its owner-local
+  // session browses them; remote daemons and token sessions never do.
+  let repositoryLinkAvailable = $derived(
+    repositoryLinkingAllowed &&
+      snapshot.capabilities.auth_kind === 'web_local' &&
+      (!activeDaemonID || activeConnection?.local === true) &&
+      !daemons.some((daemon) => daemon.default && daemon.local !== true) &&
+      onListFolders !== undefined &&
+      onLinkRepository !== undefined,
+  )
+  let addRepositoryOpen = $state(false)
+  let linkWarning = $state<{ projectUID: string; message: string }>()
+
+  function toggleBoardColumn(columnID: BoardColumnID): void {
+    const collapsed = preferences.collapsedBoardColumns.includes(columnID)
+    onPreferencesChange({
+      ...preferences,
+      collapsedBoardColumns: collapsed
+        ? preferences.collapsedBoardColumns.filter((id) => id !== columnID)
+        : [...preferences.collapsedBoardColumns, columnID],
+    })
+  }
 
   function navigate(next: AppRoute): void {
     const query = (next.filters.text ?? '').trim()
@@ -435,6 +531,8 @@
       kind: 'kata',
       view: systemViewName(name),
       graph: false,
+      // The board spans a project or all open work, not the dated system views.
+      ...(route.board && name === 'all' ? { board: true as const } : {}),
       filters: emptyShareableFilters(),
     })
   }
@@ -445,6 +543,7 @@
       kind: 'kata',
       projectUID,
       graph: false,
+      ...(route.board ? { board: true as const } : {}),
       filters: emptyShareableFilters(),
     })
   }
@@ -459,20 +558,18 @@
     })
   }
 
-  // Credentials keeps its own address; every other section is a Settings one.
+  // Keep the selected section in the Settings address.
   function openSettingsSection(section: SettingsSectionID): void {
     if (
       section === settingsSection &&
-      (section === 'credentials'
-        ? route.view === 'credentials'
-        : route.view === 'settings' && (route.section ?? 'search') === section)
+      route.view === 'settings' &&
+      (route.section ?? 'search') === section
     )
       return
     navigate({
       kind: 'kata',
-      ...(section === 'credentials'
-        ? { view: 'credentials' as const }
-        : { view: 'settings' as const, section }),
+      view: 'settings',
+      section,
       graph: false,
       filters: emptyShareableFilters(),
     })
@@ -482,11 +579,45 @@
     return host === 'localhost' || host === '[::1]' || /^127\./.test(host)
   }
 
+  function omitRestartHost(host: string): boolean {
+    return loopbackHost(host) || host.endsWith('.invalid')
+  }
+
   // The landing route has no view and means Inbox, but adding a scope or issue
   // to it would read as All Open. Pin Inbox so these moves stay in Inbox.
   function withResolvedView(current: AppRoute): AppRoute {
     if (current.view || viewName !== 'inbox') return current
     return { ...current, view: 'inbox' }
+  }
+
+  // A card added on the board is open, ready, unowned, unlabelled and
+  // unlinked, so a Closed-only status filter, or any owner, label, or
+  // relationship filter, hides it, and so does a search its title does not
+  // match.
+  function filtersHideNewCard(filters: ShareableFilters, title: string): boolean {
+    const text = filters.text?.trim().toLowerCase()
+    return (
+      (filters.status.length > 0 && filters.status.every((status) => status === 'closed')) ||
+      filters.owner.length > 0 ||
+      filters.label.length > 0 ||
+      filters.relationship.length > 0 ||
+      (Boolean(text) && !title.toLowerCase().includes(text!))
+    )
+  }
+
+  // Back to the board's defaults: every status and no other filter, so the
+  // card just added shows.
+  function clearCardFilters(): void {
+    navigate({ ...route, filters: { status: [], owner: [], label: [], relationship: [] } })
+  }
+
+  // Open tasks an issue blocks, from every link the snapshot holds for the
+  // collection: a link is kept when either end is shown, so dependents the
+  // filters hide still count.
+  function openDependents(uid: string): number {
+    return (snapshot.collection_links ?? []).filter(
+      (link) => link.type === 'blocks' && link.from_issue_uid === uid && link.to_status === 'open',
+    ).length
   }
 
   function updateFilters(
@@ -525,11 +656,33 @@
   })
 
   function openGraph(issueUID: string): void {
-    navigate({
+    const next: AppRoute = {
       ...withResolvedView(filterRoute),
       issueUID,
       graph: true,
-    })
+    }
+    delete next.board
+    navigate(next)
+  }
+
+  function closeIssueDrawer(): void {
+    const next = { ...route }
+    delete next.issueUID
+    navigate(next)
+  }
+
+  function setLayout(layout: string): void {
+    const next: AppRoute = { ...route, graph: false }
+    if (layout === 'board') {
+      next.board = true
+      // The board covers a project or all open work; dated views fall back to All Open.
+      if (next.view && next.view !== 'all-open' && !next.projectUID) next.view = 'all-open'
+      else if (next.view && next.projectUID) delete next.view
+    } else {
+      delete next.board
+    }
+    // Status filters mean different defaults in each layout.
+    navigate({ ...next, filters: { ...next.filters, status: [] } })
   }
 
   function closeGraph(): void {
@@ -592,6 +745,75 @@
     graphSize = null
   })
 
+  let githubRepository = $state('')
+  let githubError = $state('')
+  $effect(() => {
+    void draftFenceGeneration
+    githubRepository = ''
+    githubError = ''
+  })
+  let firstDraft = $state('')
+  let firstDraftKey: string | undefined
+  function firstTaskDraftKey(): string {
+    return `kata.web.first-task.${JSON.stringify([loadSessionCredentials()?.session ?? '', activeDaemonID ?? 'direct'])}`
+  }
+  let workspaceEmpty = $derived(
+    snapshot.catalog.every(({ stats }) => (stats?.Open ?? 0) + (stats?.Closed ?? 0) === 0),
+  )
+  let emptyInbox = $derived(
+    !route.projectUID &&
+      !route.filters.status.length &&
+      !route.filters.owner.length &&
+      !route.filters.label.length &&
+      !route.filters.relationship.length &&
+      !route.filters.text?.trim() &&
+      currentView.groups.every((group) => group.issues.length === 0),
+  )
+  let firstRun = $derived(
+    viewName === 'inbox' &&
+      !readOnly &&
+      snapshot.capabilities.writable &&
+      !scopedAuthority &&
+      ((!loading && emptyInbox) || firstDraft.trim() !== ''),
+  )
+  let lastFirstDraftFence: number | undefined
+  $effect(() => {
+    const generation = draftFenceGeneration
+    const key = firstTaskDraftKey()
+    if (lastFirstDraftFence !== undefined && generation !== lastFirstDraftFence) {
+      if (firstDraftKey) sessionStorage.removeItem(firstDraftKey)
+      firstDraft = ''
+    } else if (firstDraftKey !== key) {
+      firstDraft = sessionStorage.getItem(key) ?? ''
+    }
+    firstDraftKey = key
+    lastFirstDraftFence = generation
+  })
+  $effect(() => {
+    const draft = firstDraft
+    const key = untrack(() => firstDraftKey && firstTaskDraftKey())
+    if (!key) return
+    firstDraftKey = key
+    if (draft) sessionStorage.setItem(key, draft)
+    else sessionStorage.removeItem(key)
+  })
+
+  async function importGitHub(): Promise<void> {
+    githubError = ''
+    const generation = draftFenceGeneration
+    try {
+      await onImportGitHub(githubRepository.trim())
+    } catch (error) {
+      if (generation === draftFenceGeneration)
+        githubError = error instanceof Error ? error.message : 'Could not import GitHub issues.'
+    }
+  }
+
+  async function writeFirstTask(title: string): Promise<void> {
+    if (!inboxProject) await onCreateProject('Inbox', true)
+    await onCreateIssue(title)
+  }
+
   function beginNewTask(): void {
     if (newTaskBlockedReason) return
     closeNavigation()
@@ -614,6 +836,21 @@
     creationIntent = intent
   }
 
+  function openAddRepository(): void {
+    if (projectCreationBlockedReason || !repositoryLinkAvailable) return
+    closeNavigation()
+    linkWarning = undefined
+    addRepositoryOpen = true
+  }
+
+  async function linkRepository(path: string, name: string | undefined): Promise<void> {
+    if (!onLinkRepository) return
+    const { projectUID, warning } = await onLinkRepository(path, name)
+    linkWarning = warning ? { projectUID, message: warning } : undefined
+    addRepositoryOpen = false
+    openProject(projectUID)
+  }
+
   async function createProject(name: string): Promise<KataTaskMutationResponse> {
     const task = creationIntent === 'task'
     const result = await onCreateProject(name, task)
@@ -631,7 +868,9 @@
   }
 
   function viewNameForRoute(current: AppRoute): KataTaskViewName {
-    if (current.view === 'credentials' || current.view === 'settings') return 'all'
+    if (current.view === 'settings') return 'all'
+    // The board spans a project or all open work, never a dated system view.
+    if (current.board) return 'all'
     if (current.view) return current.view === 'all-open' ? 'all' : current.view
     return current.projectUID || current.issueUID ? 'all' : 'inbox'
   }
@@ -645,6 +884,7 @@
     currentView: KataTaskViewName,
   ): KataTaskSearchFilters {
     const defaults = defaultKataTaskSearchFilters(currentView)
+    if (current.board) defaults.status = 'all'
     return {
       scope: current.projectUID
         ? { kind: 'project', project_uid: current.projectUID }
@@ -673,7 +913,7 @@
     currentView: KataTaskViewName,
     changed: keyof KataTaskSearchFilters,
   ): ShareableFilters {
-    const defaultStatus = defaultKataTaskSearchFilters(currentView).status
+    const defaultStatus = route.board ? 'all' : defaultKataTaskSearchFilters(currentView).status
     const result: ShareableFilters = {
       status:
         changed === 'status'
@@ -705,6 +945,8 @@
 
   function scopeLabel(): string {
     if (selectedProject) return selectedProject.name
+    // Its Done column holds closed tasks, so "All open" would be wrong.
+    if (boardRoute) return 'All tasks'
     return viewLabel()
   }
 
@@ -715,6 +957,7 @@
         { name: 'today', label: 'Today' },
         { name: 'delegated', label: 'Delegated' },
         { name: 'scheduled', label: 'Scheduled' },
+        { name: 'attention', label: 'Needs attention' },
         { name: 'all', label: 'All open' },
         { name: 'logbook', label: 'Logbook' },
       ].find((view) => view.name === viewName)?.label ?? 'Kata'
@@ -723,7 +966,6 @@
 
   function tabTitle(): string {
     if (route.view === 'settings') return 'Settings'
-    if (route.view === 'credentials') return 'Credentials'
     if (route.issueUID) {
       if (projection.selected_state === 'archived') return `Archived issue ${route.issueUID}`
       if (projection.selected_state === 'missing') return `Issue unavailable ${route.issueUID}`
@@ -759,7 +1001,7 @@
   <!-- aria-disabled keeps the blocked button focusable so keyboard users reach its reason. -->
   <button
     type="button"
-    class="accent-button"
+    class="accent-button outline-button"
     aria-disabled={projectCreationBlockedReason ? 'true' : undefined}
     aria-describedby={projectCreationBlockedReason ? createProjectReasonID : undefined}
     onclick={() => beginProjectCreation()}
@@ -768,6 +1010,122 @@
   </button>
 {/snippet}
 
+{#snippet firstTask()}
+  <EmptyState
+    title={workspaceEmpty ? 'Your Inbox is empty' : ''}
+    align="top"
+    class={workspaceEmpty ? 'no-projects first-run workspace-empty' : 'no-projects first-run'}
+  >
+    <div class="first-run-actions">
+      {#if workspaceEmpty}<p class="first-run-description">
+          Kata tracks tasks and handoffs for you and your coding agents.
+        </p>{/if}
+      <!-- One QuickCapture instance across the empty and filled states keeps a draft's focus. -->
+      <div class={['first-run-paths', { setup: workspaceEmpty }]}>
+        <section
+          class="first-run-path"
+          aria-labelledby={workspaceEmpty ? 'first-run-task-title' : undefined}
+        >
+          {#if workspaceEmpty}<h3 id="first-run-task-title">Add a task</h3>{/if}
+          <QuickCapture
+            open
+            inline
+            bind:draft={firstDraft}
+            {mutationMessage}
+            disabled={mutationPending || loading || writeBlockedReason !== undefined}
+            {draftFenceGeneration}
+            onClose={() => {}}
+            onSubmit={writeFirstTask}
+          />
+          {#if workspaceEmpty}<p>Press Enter to save. You can sort it into a project later.</p>{/if}
+        </section>
+        {#if workspaceEmpty && localDaemon}
+          <section class="first-run-path" aria-labelledby="first-run-repository-title">
+            <h3 id="first-run-repository-title">Link a Git repository</h3>
+            <div class="first-run-command">
+              <code>kata init</code>
+              <CopyButton
+                text="kata init"
+                ariaLabel="Copy kata init"
+                copiedAriaLabel="Copied kata init"
+              />
+            </div>
+            <p>
+              Run it in the repository's folder. Coding agents working there share its task list.
+            </p>
+          </section>
+        {/if}
+      </div>
+      {#if workspaceEmpty || !activeDaemonID || activeConnection?.local === true}
+        <div class="first-run-options">
+          {#if workspaceEmpty}
+            <div class="first-run-option">
+              <ListIcon size={16} />
+              <div class="first-run-option-copy">
+                <div>Show me around</div>
+                <span>Adds a short Getting started project you can work through</span>
+              </div>
+              <Button
+                size="sm"
+                label="Add"
+                disabled={mutationPending || loading || writeBlockedReason !== undefined}
+                onclick={() => void onShowAround()}
+              />
+            </div>
+          {/if}
+          {#if !activeDaemonID || activeConnection?.local === true}
+            <div class="first-run-option github-import">
+              <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="currentColor"
+                ><path
+                  d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.36c-2.23.48-2.7-.94-2.7-.94-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.82 1.22.82.71 1.21 1.87.86 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.58.82-2.14-.08-.2-.36-1.02.08-2.11 0 0 .67-.21 2.2.82A7.65 7.65 0 0 1 8 4.02c.68 0 1.36.09 2 .27 1.52-1.03 2.19-.82 2.19-.82.44 1.09.16 1.91.08 2.11.51.56.82 1.27.82 2.14 0 3.07-1.87 3.75-3.65 3.95.29.25.54.74.54 1.49v2.05c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"
+                /></svg
+              >
+              <div class="first-run-option-copy">
+                <div class="github-import-title">Bring in GitHub issues</div>
+                <span>Uses your GitHub CLI sign-in; the Inbox shows the open ones</span>
+                <form
+                  onsubmit={(event) => {
+                    event.preventDefault()
+                    void importGitHub()
+                  }}
+                >
+                  <input
+                    aria-label="GitHub repository"
+                    placeholder="dana/site"
+                    bind:value={githubRepository}
+                    disabled={mutationPending}
+                  />
+                  <Button
+                    size="sm"
+                    label="Bring in"
+                    type="submit"
+                    disabled={mutationPending || !githubRepository.trim()}
+                  />
+                </form>
+                {#if githubError}<p role="alert">{githubError}</p>{/if}
+              </div>
+            </div>
+          {/if}
+        </div>
+      {/if}
+      {#if workspaceEmpty && localDaemon}<AgentSetupPrompt />{/if}
+    </div>
+  </EmptyState>
+{/snippet}
+
+{#snippet blankEmpty()}{/snippet}
+
+{#snippet addRepositoryButton()}
+  <button
+    type="button"
+    class="accent-button"
+    aria-disabled={projectCreationBlockedReason ? 'true' : undefined}
+    aria-describedby={projectCreationBlockedReason ? createProjectReasonID : undefined}
+    onclick={openAddRepository}
+  >
+    Add repository
+  </button>
+{/snippet}
 {#snippet noProjects()}
   <EmptyState title="No projects yet" class="no-projects">
     {#if projectCreationBlockedReason}
@@ -778,7 +1136,13 @@
     {:else}
       {@render createProjectButton()}
     {/if}
-    <p class="no-projects-hint">Or run <code>kata init</code> in a repository.</p>
+    {#if repositoryLinkAvailable && projectCreationBlockedReason}
+      <Tooltip text={projectCreationBlockedReason}>
+        {@render addRepositoryButton()}
+      </Tooltip>
+    {:else if repositoryLinkAvailable}
+      {@render addRepositoryButton()}
+    {/if}
   </EmptyState>
 {/snippet}
 
@@ -799,6 +1163,7 @@
     onOpenView={openView}
     onOpenProject={openProject}
     onCreateProject={createProject}
+    onAddRepository={repositoryLinkAvailable ? openAddRepository : undefined}
   >
     {#snippet header()}
       <div class="header-server">
@@ -939,18 +1304,33 @@
               <SearchSettings
                 postFetch={searchSettingsPostFetch}
                 {canAdministerDaemon}
-                originStable={snapshot.origin_stable}
                 remoteHost={settingsHost}
               />
             {/key}
           {/snippet}
+          {#snippet accessNotice()}
+            {#if mutationMessage && !captureOpen && onAccessMutation}
+              <Notice variant="inline" live tone="error" message={mutationMessage} />
+            {/if}
+          {/snippet}
           {#snippet credentials()}
-            <CredentialAudit
-              tokens={credentialTokens}
-              loading={credentialLoading}
-              error={credentialError}
-              onRefresh={onRefreshCredentials}
-            />
+            {#key activeDaemonID ?? 'direct'}
+              <CredentialAudit
+                tokens={credentialTokens}
+                loading={credentialLoading}
+                error={credentialError}
+                onRefresh={onRefreshCredentials}
+                pending={mutationPending}
+                sharedToken={snapshot.capabilities.auth_kind === 'static_token'}
+                {issuedToken}
+                onIssued={(
+                  (daemonID, account) => (token: string) =>
+                    onIssued?.(token, daemonID, account)
+                )(activeDaemonID, snapshot.capabilities.account)}
+                {onDismissIssued}
+                onMutation={accessAdministrationAvailable ? onAccessMutation : undefined}
+              />
+            {/key}
           {/snippet}
           {#snippet access()}
             {#if onAccessMutation}
@@ -958,13 +1338,14 @@
                 <AccessManagement
                   projects={snapshot.catalog}
                   pending={mutationPending || loading || !accessAdministrationAvailable}
-                  message={captureOpen ? undefined : mutationMessage}
                   onMutation={onAccessMutation}
                 />
               {/key}
             {/if}
           {/snippet}
         </SettingsView>
+      {:else if boardRoute}
+        {@render boardPane()}
       {:else}
         <SplitLayout
           orientation={preferences.splitDirection}
@@ -982,7 +1363,31 @@
       {/if}
     </div>
   </div>
+  {#if repositoryLinkAvailable && onListFolders}
+    {#key draftFenceGeneration}
+      <AddRepositoryDialog
+        open={addRepositoryOpen}
+        projects={projection.projects}
+        {onListFolders}
+        onLink={linkRepository}
+        onClose={() => (addRepositoryOpen = false)}
+      />
+    {/key}
+  {/if}
 </section>
+
+{#if boardRoute && route.issueUID}
+  <DetailDrawer
+    title={projection.selected_detail?.issue.title ?? 'Issue'}
+    ariaLabel="Issue detail"
+    width="min(780px, 100vw)"
+    onclose={closeIssueDrawer}
+  >
+    <div class="drawer-detail">
+      {@render detailPane()}
+    </div>
+  </DetailDrawer>
+{/if}
 
 {#if mobileNavigationOpen}
   <DetailDrawer title="Navigation" width="min(320px, calc(100vw - 40px))" onclose={closeNavigation}>
@@ -1015,8 +1420,15 @@
   {/if}
 {/snippet}
 
+{#snippet linkWarningBanner()}
+  {#if linkWarning && linkWarning.projectUID === route.projectUID}
+    <p class="link-warning" role="status">{linkWarning.message}</p>
+  {/if}
+{/snippet}
+
 {#snippet listPane()}
   <div class="list-column kata-list">
+    {@render linkWarningBanner()}
     {#if route.issueUID && route.graph}
       {#if projection.selected_graph && projection.selected_detail}
         {#snippet graphActions()}
@@ -1066,17 +1478,27 @@
           {/key}
         {/if}
       {/snippet}
+      {#if githubError && viewName === 'inbox' && currentView.groups.some((group) => group.issues.length > 0)}
+        <div class="github-import-error" role="alert">
+          <span>{githubError}</span>
+          <Button
+            size="sm"
+            label="Retry GitHub import"
+            disabled={mutationPending}
+            onclick={() => void importGitHub()}
+          />
+        </div>
+      {/if}
       <IssueCollection
+        lead={firstRun ? firstTask : undefined}
+        {viewer}
         toolbar={filtersToolbar}
         headerAccessory={projectRecurrences}
+        layoutControl={viewName === 'all' ? layoutControl : undefined}
         now={connectionNow}
         resultsKey={JSON.stringify([route.projectUID ?? null, route.filters])}
         {navigationGeneration}
-        currentView={{
-          name: currentView.view,
-          groups: currentView.groups,
-          fetched_at: currentView.fetched_at,
-        }}
+        currentView={collectionView}
         issueCatalog={projection.issues}
         scopeLabel={scopeLabel()}
         scopedProjectName={selectedProject?.name ?? null}
@@ -1096,9 +1518,121 @@
             }
           : undefined}
         onOpenGraph={(issue: KataTaskSummary) => openGraph(issue.uid)}
-        empty={!loading && projection.projects.length === 0 ? noProjects : undefined}
+        empty={firstRun && workspaceEmpty
+          ? blankEmpty
+          : !loading && projection.projects.length === 0
+            ? noProjects
+            : undefined}
       />
     {/if}
+  </div>
+{/snippet}
+
+{#snippet layoutControl()}
+  <SegmentedControl
+    class="layout-toggle"
+    ariaLabel="Layout"
+    value={boardRoute ? 'board' : 'list'}
+    options={[
+      { value: 'list', label: 'List', title: 'List and detail' },
+      { value: 'board', label: 'Board', title: 'Columns of cards' },
+    ]}
+    onchange={setLayout}
+  >
+    {#snippet segment(option: { value: string; label: string })}
+      <span class="layout-segment">
+        {#if option.value === 'board'}
+          <KanbanIcon size={14} strokeWidth={1.8} aria-hidden="true" />
+        {:else}
+          <ListIcon size={14} strokeWidth={1.8} aria-hidden="true" />
+        {/if}
+        <span class="layout-segment-label">{option.label}</span>
+      </span>
+    {/snippet}
+  </SegmentedControl>
+{/snippet}
+
+{#snippet boardPane()}
+  <div class="list-column board-pane">
+    {@render linkWarningBanner()}
+    <!-- The same header as the list, so switching layouts keeps every control in place. -->
+    <div class="board-header">
+      <PageHeader level={2} title={scopeLabel()}>
+        {#snippet actions()}
+          {@render layoutControl()}
+          <DisplayMenu>
+            <div class="display-menu__section">
+              <div class="display-menu__title">Cards</div>
+              <SegmentedControl
+                ariaLabel="Cards"
+                options={[
+                  { value: 'comfortable', label: 'Comfortable' },
+                  { value: 'compact', label: 'Compact' },
+                ]}
+                value={preferences.boardCompact ? 'compact' : 'comfortable'}
+                onchange={(value) =>
+                  onPreferencesChange({ ...preferences, boardCompact: value === 'compact' })}
+                block
+              />
+            </div>
+            <div class="display-menu__section">
+              <Checkbox
+                checked={preferences.boardHighlightRemote}
+                label="Highlight changes by others"
+                onchange={(checked) =>
+                  onPreferencesChange({ ...preferences, boardHighlightRemote: checked })}
+              />
+            </div>
+          </DisplayMenu>
+        {/snippet}
+      </PageHeader>
+    </div>
+    <IssueFilters
+      filters={inputFilters}
+      projects={projection.projects}
+      {projectView}
+      onChange={updateFilters}
+      onSubmitSearch={submitSearch}
+    />
+    <!-- A board belongs to one project: switching projects drops half-typed
+         forms, so a card typed for one project is never created in another. -->
+    {#key selectedProject?.uid ?? 'all'}
+      <IssueBoard
+        issues={boardIssues}
+        {selectedIssueUID}
+        showProject={!selectedProject}
+        {loading}
+        moveBlockedReason={writeBlockedReason ??
+          (scopedAuthority ? 'This credential can only change one task.' : undefined)}
+        onOpenIssue={(issue: KataTaskSummary) => selectIssue(issue.uid)}
+        onMoveIssue={onMoveBoardIssue}
+        onCompleteIssue={onCompleteBoardIssue}
+        onAskIssue={onAskBoardIssue}
+        {viewer}
+        doneTotal={snapshot.closed_total}
+        onShowMoreDone={onShowMoreBoardDone}
+        onOpenLogbook={() => openView('logbook')}
+        busy={mutationPending}
+        {draftFenceGeneration}
+        compact={preferences.boardCompact}
+        highlightRemoteChanges={preferences.boardHighlightRemote}
+        scopeKey={`${selectedProject?.uid ?? 'all'}|${JSON.stringify(route.filters)}`}
+        onAddCard={selectedProject &&
+        onCreateBoardIssue &&
+        !readOnly &&
+        snapshot.capabilities.writable &&
+        !scopedAuthority
+          ? (title: string) => onCreateBoardIssue(selectedProject.id, title)
+          : undefined}
+        newCardHidden={(title: string) => filtersHideNewCard(route.filters, title)}
+        {mutationMessage}
+        {today}
+        {openDependents}
+        onClearFilters={clearCardFilters}
+        collapsedColumns={preferences.collapsedBoardColumns}
+        onToggleColumn={toggleBoardColumn}
+      />
+    {/key}
   </div>
 {/snippet}
 
@@ -1109,6 +1643,7 @@
         issue={projection.selected_detail}
         {today}
         {selfActor}
+        attentionViewer={viewer}
         events={[...projection.selected_history]}
         issueCatalog={projection.issues}
         {searchReferences}
@@ -1211,16 +1746,166 @@
     line-height: 1.5;
   }
 
-  /* The kata init line sits under New project, not beside it. */
   :global(.no-projects .kit-empty-state__actions) {
     flex-direction: column;
     align-items: center;
     gap: var(--space-4);
   }
-  .no-projects-hint {
+  :global(.first-run .kit-empty-state__actions) {
+    width: 100%;
+    margin-top: 0;
+  }
+  :global(.first-run.workspace-empty) {
+    padding-top: 35px;
+  }
+  :global(.first-run.workspace-empty .kit-empty-state__title) {
+    width: min(720px, 100%);
+    max-width: none;
+    text-align: left;
+    color: var(--text-primary);
+    font-size: 18px;
+    line-height: 1.3;
+  }
+  :global(.first-run:not(.workspace-empty)) {
+    padding: 8px 12px;
+  }
+  :global(.first-run:not(.workspace-empty) .kit-empty-state__title) {
+    display: none;
+  }
+
+  .first-run-actions {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    width: min(720px, 100%);
+  }
+  .first-run-paths {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+    gap: 12px;
+    width: 100%;
+  }
+  .first-run-path {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    text-align: left;
+  }
+  .first-run-paths.setup .first-run-path {
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    padding: 12px 16px;
+  }
+  .first-run-path h3 {
+    margin: 0;
+    color: var(--text-primary);
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-semibold, 600);
+  }
+  .first-run-path p {
     margin: 0;
     color: var(--text-secondary);
     font-size: var(--font-size-sm);
+  }
+  .first-run-command {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 38px;
+    box-sizing: border-box;
+    padding: 0 6px 0 12px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    background: var(--bg-inset);
+  }
+  .first-run-command code {
+    color: var(--text-primary);
+    font-size: var(--font-size-sm);
+  }
+  .first-run-description {
+    margin: 0 0 10px;
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
+  }
+  .first-run-options {
+    width: 100%;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    margin-top: 6px;
+  }
+  .first-run-option {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 16px;
+    color: var(--text-secondary);
+  }
+  .first-run-option-copy {
+    flex: 1;
+    color: var(--text-primary);
+    font-size: var(--font-size-sm);
+    text-align: left;
+  }
+  .first-run-option-copy span {
+    color: var(--text-secondary);
+  }
+  .first-run-actions :global(.capture) {
+    width: 100%;
+  }
+  :global(.first-run:not(.workspace-empty)) .first-run-actions {
+    width: 100%;
+  }
+
+  .github-import {
+    align-items: flex-start;
+  }
+  .first-run-option + .github-import {
+    border-top: 1px solid var(--border-default);
+  }
+  .github-import svg {
+    flex: none;
+    margin-top: 4px;
+  }
+  .github-import-title {
+    font-weight: var(--font-weight-semibold, 600);
+  }
+  .github-import form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .github-import input {
+    flex: 1 1 150px;
+    min-width: 0;
+    color: var(--text-primary);
+    background: var(--bg-primary);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    padding: 6px 8px;
+  }
+  @media (max-width: 640px) {
+    .github-import form {
+      flex-direction: column;
+    }
+    .github-import input {
+      flex: auto;
+    }
+  }
+  .github-import p {
+    margin: 8px 0 0;
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
+  }
+  .github-import-error {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 12px;
   }
 
   .daemon-fallback-status {
@@ -1269,6 +1954,11 @@
 
   .accent-button:hover:not([aria-disabled='true']) {
     filter: brightness(1.08);
+  }
+
+  .outline-button {
+    background: transparent;
+    color: var(--accent-blue);
   }
 
   .accent-button[aria-disabled='true'] {
@@ -1346,12 +2036,57 @@
     container-name: list-pane;
   }
 
+  .board-pane {
+    /* The shared filter toolbar wraps by the list container's width. */
+    container-name: list-pane list;
+    background: var(--bg-primary);
+  }
+
+  .board-header {
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+    min-height: var(--layout-header-h);
+    padding: 16px 12px 8px;
+    background: var(--bg-surface);
+  }
+
+  .board-header > :global(.kit-page-header) {
+    flex: 1;
+    align-items: center;
+  }
+
+  .layout-segment {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .link-warning {
+    flex: none;
+    margin: 0;
+    border-bottom: 1px solid var(--border-default);
+    background: var(--bg-inset);
+    color: var(--text-primary);
+    padding: var(--space-4) var(--space-5);
+    font-size: var(--font-size-sm);
+  }
   .detail-column {
     min-width: 0;
     width: 100%;
     min-height: 0;
     display: flex;
     border-left: 1px solid var(--border-default);
+  }
+
+  /* In the board's drawer the detail has no list beside it, so no divider. */
+  .drawer-detail {
+    display: flex;
+    min-height: 100%;
+  }
+
+  .drawer-detail .detail-column {
+    border-left: 0;
   }
 
   .detail-unavailable {
@@ -1383,6 +2118,10 @@
 
     .mobile-navigation-trigger {
       display: block;
+    }
+
+    .layout-segment-label {
+      display: none;
     }
   }
 </style>

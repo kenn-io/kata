@@ -38,6 +38,12 @@ func cronCLIFile(t *testing.T, value any) string {
 	return file
 }
 func executeCronCLI(t *testing.T, base string, stdin io.Reader, args ...string) (string, string, error) {
+	return executeCronCLIMode(t, base, stdin, true, args...)
+}
+func executeCronCLIWithoutJSON(t *testing.T, base string, stdin io.Reader, args ...string) (string, string, error) {
+	return executeCronCLIMode(t, base, stdin, false, args...)
+}
+func executeCronCLIMode(t *testing.T, base string, stdin io.Reader, jsonOutput bool, args ...string) (string, string, error) {
 	t.Helper()
 	resetFlags(t)
 	command := newRootCmd()
@@ -46,7 +52,11 @@ func executeCronCLI(t *testing.T, base string, stdin io.Reader, args ...string) 
 	command.SetErr(&diagnostic)
 	command.SetIn(stdin)
 	command.SetContext(contextWithBaseURL(t.Context(), base))
-	command.SetArgs(append([]string{"--project", "spoke-project", "--json", "cron"}, args...))
+	rootArgs := []string{"--project", "spoke-project"}
+	if jsonOutput {
+		rootArgs = append(rootArgs, "--json")
+	}
+	command.SetArgs(append(append(rootArgs, "cron"), args...))
 	err := command.Execute()
 	return out.String(), diagnostic.String(), err
 }
@@ -140,6 +150,7 @@ func TestCronCLIRejectsInvalidInputBeforeNetwork(t *testing.T) {
 		want string
 	}{
 		{[]string{"job", "create", "--file", "-"}, `{"operator":true}`, "unknown"},
+		{[]string{"job", "resume", "01J00000000000000000000001", "--discard-missed", "--file", "-"}, `null`, "cron request must be a JSON object"},
 
 		{[]string{"job", "create", "--file", "-"}, `{"actor":"one","actor":"two"}`, "duplicate"},
 		{[]string{"job", "update", "01J00000000000000000000001", "--file", "-"}, `{"name":"Inspection"}`, "expected_event_uid"},
@@ -276,6 +287,7 @@ func TestCronCLICapabilitiesEmptyProject(t *testing.T) {
 	out, _, err := executeCronCLI(t, env.URL, nil, "capabilities")
 	require.NoError(t, err)
 	require.Contains(t, out, `"cron_v1"`)
+	require.Contains(t, out, `"cli_features":["cron_run_sessions_v1"]`)
 	require.Contains(t, out, project.UID)
 	var capabilities map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &capabilities))
@@ -813,7 +825,6 @@ func TestCronCLIParentUpdateKeepsBindingProtections(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, parents[0].UID, stored.Definition.Issue.ParentUID)
 }
-
 func TestCronCLIJobInputs(t *testing.T) {
 	t.Setenv("KATA_AUTHOR", "worker")
 	env := testenv.New(t)
@@ -847,4 +858,166 @@ func TestCronCLIJobInputsRequiresAPI076(t *testing.T) {
 	t.Cleanup(server.Close)
 	_, _, err := executeCronCLI(t, server.URL, nil, "job", "inputs", "01J00000000000000000000010")
 	require.ErrorContains(t, err, "requires daemon API 0.76.0 or newer")
+}
+
+func TestCronCLIRunListStatus(t *testing.T) {
+
+	env := testenv.New(t)
+	project, err := env.DB.CreateProject(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Review", Definition: cronCLIJob(t).Definition.Native(), Actor: "worker"})
+	require.NoError(t, err)
+	ended := time.Now().UTC()
+	skipped, other := cronCLIUID(t), cronCLIUID(t)
+	_, err = env.DB.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: project.ID, UID: skipped, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "worker", Status: "skipped", EndedAt: &ended, Summary: cron.Summary{Version: 1, Message: "reason: overlap"}})
+	require.NoError(t, err)
+	_, err = env.DB.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: project.ID, UID: other, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "worker", Status: "running", StartedAt: &ended, Summary: cron.Summary{Version: 1}})
+	require.NoError(t, err)
+	raw, _, err := executeCronCLI(t, env.URL, nil, "run", "list", "--status", "skipped")
+	require.NoError(t, err)
+	var page struct {
+		Runs []api.CronRun `json:"runs"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(raw), &page))
+	require.Len(t, page.Runs, 1)
+	require.Equal(t, skipped, page.Runs[0].UID)
+
+	list := func(args ...string) []string {
+		t.Helper()
+		raw, _, err := executeCronCLI(t, env.URL, nil, append([]string{"run", "list"}, args...)...)
+		require.NoError(t, err)
+		var page struct {
+			Runs []api.CronRun `json:"runs"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(raw), &page))
+		ids := []string{}
+		for _, run := range page.Runs {
+			ids = append(ids, run.UID)
+		}
+		return ids
+	}
+	newestFirst := []string{other, skipped}
+	require.Equal(t, newestFirst, list("--status", "skipped", "--status", "running"))
+	require.Equal(t, newestFirst, list("--status", "skipped,running", "--job-uid", job.UID))
+	require.Equal(t, []string{skipped}, list("--status", "skipped,running", "--job-uid", job.UID, "--before-uid", other))
+	require.Equal(t, []string{skipped}, list("--status", "skipped,skipped,skipped,skipped,skipped,skipped,skipped"))
+	require.Empty(t, list("--status", "failed,cancelled", "--job-uid", job.UID))
+
+	_, _, err = executeCronCLI(t, env.URL, nil, "run", "list", "--status", "skipped,bogus")
+	require.ErrorContains(t, err, `--status "bogus" must be one of`)
+}
+
+func TestCronCLIRunListStatusRequiresAPI092(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/health" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.91.0"}`))
+			return
+		}
+		t.Errorf("unexpected request: %s", r.URL.Path)
+	}))
+	t.Cleanup(server.Close)
+	_, _, err := executeCronCLI(t, server.URL, nil, "run", "list", "--status", "skipped")
+	require.ErrorContains(t, err, "requires daemon API 0.92.0 or newer")
+
+}
+
+func TestCronRunStatsCLI(t *testing.T) {
+	env := testenv.New(t)
+	_, err := env.DB.CreateProject(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	raw, _, err := executeCronCLI(t, env.URL, nil, "run", "stats", "--since", "2d", "--until", "2026-11-01T00:00:00Z", "--bucket", "day")
+	require.NoError(t, err)
+	var result map[string]any
+	require.NoError(t, json.Unmarshal([]byte(raw), &result))
+	window := result["window"].(map[string]any)
+	require.Equal(t, "2026-10-30T00:00:00Z", window["since"])
+	require.Equal(t, "2026-11-01T00:00:00Z", window["until"])
+}
+
+func TestCronRunStatsRequiresAPIVersion(t *testing.T) {
+	var statsCalls atomic.Int32
+	var healthCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/health":
+			healthCalls.Add(1)
+			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.88.0"}`))
+		case "/api/v1/projects":
+			_, _ = w.Write([]byte(`{"projects":[{"id":1,"name":"example-project","uid":"01HAAAAAAAAAAAAAAAAAAAAAAA"}]}`))
+		case "/api/v1/projects/1":
+			_, _ = w.Write([]byte(`{"project":{"id":1,"name":"example-project","uid":"01HAAAAAAAAAAAAAAAAAAAAAAA"}}`))
+		case "/api/v1/projects/1/cron/runs/stats":
+			statsCalls.Add(1)
+			http.NotFound(w, r)
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.String())
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), "--project", "example-project", "cron", "run", "stats")
+	var cliErr *cliError
+	require.ErrorAs(t, err, &cliErr)
+	require.Equal(t, "daemon_api_too_old", cliErr.Code)
+	require.EqualValues(t, 1, healthCalls.Load())
+	require.Zero(t, statsCalls.Load())
+}
+
+func TestCronCLIRunObserveSessionsRequiresAPI097(t *testing.T) {
+	var observeCalls atomic.Int32
+	var healthCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/health":
+			healthCalls.Add(1)
+			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.96.0"}`))
+		case "/api/v1/projects":
+			_, _ = w.Write([]byte(`{"projects":[{"id":1,"name":"spoke-project","uid":"01HAAAAAAAAAAAAAAAAAAAAAAA"}]}`))
+		case "/api/v1/projects/1":
+			_, _ = w.Write([]byte(`{"project":{"id":1,"name":"spoke-project","uid":"01HAAAAAAAAAAAAAAAAAAAAAAA"}}`))
+		default:
+			observeCalls.Add(1)
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	body := []byte(`{"job_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAA","definition_event_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAB","actor":"worker","status":"running","expected_revision":0,"summary":{"version":1,"sessions_incomplete":true}}`)
+	_, _, err := executeCronCLI(t, server.URL, bytes.NewReader(body), "run", "observe", "01ARZ3NDEKTSV4RRFFQ69G5FAC", "--json-input", "-")
+	var cliErr *cliError
+	require.ErrorAs(t, err, &cliErr)
+	require.Equal(t, "daemon_api_too_old", cliErr.Code)
+	require.EqualValues(t, 1, healthCalls.Load())
+	require.Zero(t, observeCalls.Load())
+}
+
+func TestCronRunStatsRejectsEmptyFilters(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(server.Close)
+	for _, flag := range []string{"--job-uid", "--workflow-uid"} {
+		t.Run(flag, func(t *testing.T) {
+			_, _, err := executeCronCLI(t, server.URL, nil, "run", "stats", flag, "")
+			require.ErrorContains(t, err, flag+" must not be empty")
+			require.Zero(t, calls.Load())
+		})
+	}
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "bad since", args: []string{"run", "stats", "--since", "garbage"}, want: "invalid time spec"},
+		{name: "bad until", args: []string{"run", "stats", "--since", "2d", "--until", "bad"}, want: "invalid until"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := executeCronCLI(t, server.URL, nil, tc.args...)
+			require.ErrorContains(t, err, tc.want)
+			require.Zero(t, calls.Load())
+		})
+	}
 }

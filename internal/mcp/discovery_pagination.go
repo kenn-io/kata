@@ -11,12 +11,16 @@ import (
 )
 
 func (h toolHandlers) requireDiscoveryAPI(ctx context.Context) error {
-	supported, err := h.daemonSupportsAPIVersion(ctx, "0.27.0")
+	return h.requireDaemonAPI(ctx, "0.27.0", "paginated discovery")
+}
+
+func (h toolHandlers) requireDaemonAPI(ctx context.Context, minimum, feature string) error {
+	supported, err := h.daemonSupportsAPIVersion(ctx, minimum)
 	if err != nil {
 		return err
 	}
 	if !supported {
-		return errors.New("paginated discovery requires daemon API 0.27.0 or newer")
+		return fmt.Errorf("%s requires daemon API %s or newer", feature, minimum)
 	}
 	return nil
 }

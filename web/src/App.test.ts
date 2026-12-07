@@ -1022,7 +1022,6 @@ describe('App', () => {
       'kata.web.session.v1',
       JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
     )
-    let rosterReads = 0
     const snapshotRequests: Request[] = []
     vi.stubGlobal(
       'fetch',
@@ -1033,7 +1032,6 @@ describe('App', () => {
             : new Request(new URL(String(input), window.location.origin), init)
         const path = new URL(request.url).pathname
         if (path === '/api/v1/ui/daemons') {
-          rosterReads += 1
           return Response.json({
             daemons: [
               {
@@ -1065,7 +1063,7 @@ describe('App', () => {
 
     render(App)
     expect(await screen.findByRole('region', { name: 'Kata workspace' })).not.toBeNull()
-    expect(rosterReads).toBe(0)
+    expect(screen.queryByRole('button', { name: /example-other/ })).toBeNull()
     expect(snapshotRequests).toHaveLength(2)
     expect(
       snapshotRequests.every((request) => request.headers.get('X-Kata-Web-Daemon') === null),
@@ -2066,6 +2064,138 @@ describe('App', () => {
     ).toBe(true)
   })
 
+  describe('Add repository', () => {
+    const linkedProject = {
+      id: 9,
+      uid: '01J00000000000000000000009',
+      name: 'example-repo',
+      metadata: {},
+      revision: 1,
+      created_at: '2026-08-01T09:00:00.000Z',
+    }
+
+    function stubLocalDaemon(
+      link: (request: Request) => Response | Promise<Response>,
+      options: { direct?: boolean; linkingAllowed?: boolean; rosterStatus?: number } = {},
+    ) {
+      history.replaceState(null, '', `/kata?view=all-open${options.direct ? '#direct=1' : ''}`)
+      sessionStorage.setItem(
+        'kata.web.session.v1',
+        JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+      )
+      const empty = snapshot()
+      empty.catalog = []
+      empty.collection = []
+      Object.assign(empty.capabilities, { auth_kind: 'web_local', actor_policy: 'request' })
+      const requests: Request[] = []
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const request = requestOf(input, init)
+          const target = new URL(request.url)
+          requests.push(request.clone())
+          if (target.pathname === '/api/v1/ui/daemons') {
+            if (options.rosterStatus !== undefined) {
+              return Response.json(
+                { error: { code: 'unavailable' } },
+                { status: options.rosterStatus },
+              )
+            }
+            return Response.json({
+              daemons: [{ ...daemonRoster().daemons[0], local: true }],
+              repository_linking_allowed: options.linkingAllowed ?? true,
+            })
+          }
+          if (target.pathname === '/api/v1/ui/telemetry') return telemetryAccepted()
+          if (target.pathname === '/api/v1/ui/folders') {
+            return Response.json(
+              target.searchParams.get('path') === '/example/workspace/repo'
+                ? { path: '/example/workspace/repo', parent: '/example/workspace', folders: [] }
+                : {
+                    path: '/example/workspace',
+                    parent: '/example',
+                    folders: [{ name: 'repo', path: '/example/workspace/repo' }],
+                  },
+            )
+          }
+          if (target.pathname === '/api/v1/projects' && request.method === 'POST') {
+            return link(request)
+          }
+          if (target.pathname.endsWith('/api/v1/ui/references')) {
+            return Response.json({ issues: [], labels: [], owners: [], projects: [] })
+          }
+          if (target.pathname.endsWith('/api/v1/ui/snapshot')) {
+            return Response.json(empty, { headers: { ETag: '"snapshot-1"' } })
+          }
+          return Response.json({ error: { code: 'not_found' } }, { status: 404 })
+        }),
+      )
+      return requests
+    }
+
+    async function linkFromEmptyState(): Promise<HTMLElement> {
+      render(App)
+      const collection = await screen.findByRole('region', { name: 'Issues' })
+      await fireEvent.click(
+        await within(collection).findByRole('button', { name: 'Add repository' }),
+      )
+      const dialog = await screen.findByRole('dialog', { name: 'Add repository' })
+      await fireEvent.click(await within(dialog).findByRole('button', { name: 'repo' }))
+      const link = within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Link' })
+      await waitFor(() => expect(link.disabled).toBe(false))
+      await fireEvent.click(link)
+      return dialog
+    }
+
+    it.each([false, true])(
+      'posts the browsed checkout to the projects endpoint (direct: %s)',
+      async (direct) => {
+        const requests = stubLocalDaemon(
+          () => Response.json({ project: linkedProject, alias: {}, created: true }),
+          { direct },
+        )
+
+        await linkFromEmptyState()
+
+        const init = requests.find(
+          (request) => request.method === 'POST' && request.url.includes('/projects'),
+        )!
+        expect(new URL(init.url).pathname).toBe('/api/v1/projects')
+        expect(init.headers.get('X-Kata-CSRF')).toBe('tab-csrf')
+        const body = (await init.json()) as Record<string, unknown>
+        expect(body.start_path).toBe('/example/workspace/repo')
+        if (direct) {
+          const roster = requests.find((request) => request.url.includes('/ui/daemons'))!
+          expect(roster.headers.has('X-Kata-Web-Daemon')).toBe(false)
+          expect(init.headers.has('X-Kata-Web-Daemon')).toBe(false)
+        }
+      },
+    )
+
+    it.each([
+      ['the roster disallows linking', { linkingAllowed: false }],
+      ['the roster requires authentication', { rosterStatus: 401 }],
+    ])('hides Add repository on a direct target when %s', async (_, options) => {
+      const requests = stubLocalDaemon(() => Response.json({}, { status: 500 }), {
+        direct: true,
+        ...options,
+      })
+
+      render(App)
+      const collection = await screen.findByRole('region', { name: 'Issues' })
+      await waitFor(() =>
+        expect(requests.some((request) => request.url.includes('/ui/daemons'))).toBe(true),
+      )
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      await tick()
+
+      expect(within(collection).queryByRole('button', { name: 'Add repository' })).toBeNull()
+      expect(screen.getByRole('region', { name: 'Issues' })).toBe(collection)
+      expect(sessionStorage.getItem('kata.web.session.v1')).not.toBeNull()
+      expect(requests.some((request) => request.url.includes('/ui/proxy'))).toBe(false)
+    })
+  })
+
   it('ignores a delayed mutation 401 from superseded credentials', async () => {
     history.replaceState(null, '', '/kata#direct=1')
     sessionStorage.setItem(
@@ -2297,17 +2427,17 @@ describe('App', () => {
     render(App)
     expect(await screen.findByRole('region', { name: 'Kata workspace' })).not.toBeNull()
     await fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
-    await fireEvent.click(await screen.findByRole('tab', { name: 'Credentials' }))
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Access' }))
 
     expect(await screen.findByText('Build worker')).not.toBeNull()
     expect(snapshotViews.length).toBeGreaterThan(0)
     expect(snapshotViews.every((view) => view === 'all-open')).toBe(true)
     expect(tokenReads).toBe(1)
-    expect(window.location.search).toBe('?view=credentials')
+    expect(window.location.search).toBe('?view=settings&section=access')
 
     cleanup()
     render(App)
-    expect(await screen.findByRole('heading', { name: 'Credentials' })).not.toBeNull()
+    expect(await screen.findByRole('heading', { name: 'Tokens' })).not.toBeNull()
   })
 
   it.each(['false', 'absent'])(
@@ -2378,7 +2508,7 @@ describe('App', () => {
     )
 
     render(App)
-    expect(await screen.findByRole('heading', { name: 'Credentials' })).not.toBeNull()
+    expect(await screen.findByRole('heading', { name: 'Tokens' })).not.toBeNull()
     await waitFor(() => expect(credentialRequest).toBeDefined())
     await fireEvent.click(screen.getByRole('button', { name: 'Today' }))
 
@@ -2526,6 +2656,105 @@ describe('App', () => {
       expect(posts[0]!.headers.get('X-Kata-Web-Daemon')).toBeNull()
       expect(posts[0]!.headers.get('X-Kata-Web-Session')).toBe('tab-session')
       expect(posts[0]!.headers.get('X-Kata-CSRF')).toBe('tab-csrf')
+    },
+  )
+
+  it.each(['bootstrap', 'member'])(
+    'handles an issued token after login as %s',
+    async (nextAccount) => {
+      history.replaceState(null, '', '/kata?view=settings&section=access#direct=1')
+      sessionStorage.setItem(
+        'kata.web.session.v1',
+        JSON.stringify({ session: 'admin-session', csrf: 'admin-csrf' }),
+      )
+      let expireNextSnapshot = false
+      let principal = 'bootstrap'
+      let loginCount = 0
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const request = requestOf(input, init)
+          const path = new URL(request.url).pathname
+          if (path === '/api/v1/ui/snapshot') {
+            if (expireNextSnapshot) {
+              expireNextSnapshot = false
+              return new Response('', {
+                status: 401,
+                headers: { 'X-Kata-Web-Authentication': 'login' },
+              })
+            }
+            const body = {
+              ...snapshot(),
+              capabilities:
+                principal === 'bootstrap'
+                  ? {
+                      writable: false,
+                      updates: 'poll',
+                      actor_policy: 'request',
+                      auth_kind: 'bootstrap',
+                      token_audit_read: true,
+                      access_admin: true,
+                    }
+                  : {
+                      writable: true,
+                      updates: 'poll',
+                      actor_policy: 'identity',
+                      auth_kind: 'db_token',
+                      account: 'example-member',
+                    },
+            }
+            return Response.json(body, { headers: { ETag: '"snapshot"' } })
+          }
+          if (path === '/api/v1/ui/session/login') {
+            principal = loginCount++ === 0 ? nextAccount : 'bootstrap'
+            return Response.json({
+              session: 'renewed',
+              csrf: 'renewed',
+              return_path: '/kata?view=settings&section=access',
+              writable: principal === 'member',
+              updates: 'poll',
+              actor_policy: principal === 'member' ? 'identity' : 'request',
+            })
+          }
+          if (path === '/api/v1/ui/references')
+            return Response.json({ issues: [], labels: [], owners: [], projects: [] })
+          if (path === '/api/v1/teams') return Response.json({ teams: [] })
+          if (path.endsWith('/access'))
+            return Response.json({ policy: { visibility: 'all', team_uids: [], revision: 1 } })
+          if (path === '/api/v1/tokens') {
+            if (request.method === 'POST') {
+              expireNextSnapshot = true
+              return Response.json({ plaintext: 'example-secret' })
+            }
+            return Response.json({ observed_at: '2026-08-01T12:00:00Z', tokens: [] })
+          }
+          throw new Error(`Unexpected request: ${request.method} ${path}`)
+        }),
+      )
+      render(App)
+      await fireEvent.click(await screen.findByRole('button', { name: 'New token' }))
+      await fireEvent.input(screen.getByLabelText('Account'), { target: { value: 'example-bot' } })
+      await fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+      await screen.findByRole('form', { name: 'Log in' })
+      await fireEvent.input(screen.getByLabelText('Token'), { target: { value: 'admin-token' } })
+      await fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+      if (nextAccount === 'bootstrap') {
+        expect(await screen.findByText('example-secret')).not.toBeNull()
+      } else {
+        await screen.findByRole('heading', { name: 'General' })
+        expect(screen.queryByText('example-secret')).toBeNull()
+        expect(screen.queryByRole('tab', { name: 'Access' })).toBeNull()
+        expireNextSnapshot = true
+        window.dispatchEvent(new Event('pagehide'))
+        window.dispatchEvent(new Event('focus'))
+        await screen.findByRole('form', { name: 'Log in' })
+        principal = 'bootstrap'
+        await fireEvent.input(screen.getByLabelText('Token'), { target: { value: 'admin-token' } })
+        await fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+        await fireEvent.click(await screen.findByRole('tab', { name: 'Access' }))
+        await screen.findByRole('heading', { name: 'Tokens' })
+        expect(screen.queryByText('example-secret')).toBeNull()
+      }
     },
   )
 
@@ -3107,8 +3336,10 @@ describe('App', () => {
         expect(recoveryReads).toBe(1)
         if (outcome !== 'conflict') await fireEvent.keyDown(input, { key: 'Enter' })
       }
-      if (outcome !== 'conflict')
-        expect(await screen.findByRole('textbox', { name: 'Quick capture' })).not.toBeNull()
+      if (outcome !== 'conflict') {
+        const dialog = await screen.findByRole('dialog', { name: 'New task' })
+        expect(within(dialog).getByRole('textbox', { name: 'Quick capture' })).not.toBeNull()
+      }
       const designation = requests.findLast(
         (request) =>
           request.method === 'POST' &&
@@ -3125,7 +3356,10 @@ describe('App', () => {
         release!()
         await waitFor(() =>
           expect(
-            screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).disabled,
+            within(screen.getByRole('dialog', { name: 'New task' })).getByRole<HTMLInputElement>(
+              'textbox',
+              { name: 'Quick capture' },
+            ).disabled,
           ).toBe(false),
         )
       }
@@ -3229,6 +3463,683 @@ describe('App', () => {
     expect(recurrenceDaemons.at(-1)).toBe('example-remote')
   })
 
+  it('adds a board card to the Open column of the project', async () => {
+    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const accepted = snapshot()
+    const requests: Request[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        requests.push(request)
+        if (request.method === 'POST' && request.url.endsWith('/api/v1/projects/7/issues')) {
+          return new Response(JSON.stringify({ issue: accepted.collection[0], changed: true }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        return new Response(JSON.stringify(accepted), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: `"snapshot-${requests.length}"` },
+        })
+      }),
+    )
+
+    render(App)
+
+    await fireEvent.click(await screen.findByRole('button', { name: 'Add card to Open' }))
+    const input = screen.getByRole('textbox', { name: 'New card in Open' })
+    await fireEvent.input(input, { target: { value: 'Write the board docs' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+
+    const create = await waitFor(() => {
+      const found = requests.find(
+        (request) => request.method === 'POST' && request.url.endsWith('/api/v1/projects/7/issues'),
+      )
+      expect(found).toBeDefined()
+      return found!
+    })
+    // Identity-mode authority attributes the write itself, so no actor is sent.
+    expect(await create.json()).toEqual({ title: 'Write the board docs' })
+    expect(create.headers.get('Idempotency-Key')).toBeTruthy()
+  })
+
+  it('clears attention and claims a card moved from Needs attention to In progress', async () => {
+    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const accepted = snapshot()
+    accepted.collection[0]!.metadata = {
+      'work.attention': 'needs-human',
+      'work.attention_msg': 'Pick a design',
+    }
+    const issuePath = '/api/v1/projects/7/issues/01J00000000000000000000001'
+    const requests: Request[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        requests.push(request)
+        if (request.method === 'POST' && request.url.includes(issuePath)) {
+          return new Response(JSON.stringify({ issue: accepted.collection[0], changed: true }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        return new Response(JSON.stringify(accepted), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: `"snapshot-${requests.length}"` },
+        })
+      }),
+    )
+
+    render(App)
+
+    const card = await screen.findByRole('button', { name: 'Example issue' })
+    await fireEvent.keyDown(card, { key: 'ArrowLeft', altKey: true })
+
+    const writes = await waitFor(() => {
+      const found = requests.filter(
+        (request) => request.method === 'POST' && request.url.includes(issuePath),
+      )
+      expect(found).toHaveLength(2)
+      return found
+    })
+    expect(new URL(writes[0]!.url).pathname).toBe(`${issuePath}/metadata`)
+    expect(await writes[0]!.json()).toEqual({
+      patch: { 'work.attention': 'ok', 'work.attention_msg': null },
+    })
+    // Clearing applies only to the issue as the board showed it.
+    expect(writes[0]!.headers.get('If-Match')).toBe('"rev-1"')
+    expect(new URL(writes[1]!.url).pathname).toBe(`${issuePath}/actions/claim`)
+  })
+
+  it('reopens a Done card before clearing its old signals, guarded', async () => {
+    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const accepted = snapshot()
+    Object.assign(accepted.collection[0]!, {
+      status: 'closed',
+      closed_at: '2026-01-02T00:00:00Z',
+      metadata: { 'work.attention': 'needs-human' },
+    })
+    const issuePath = '/api/v1/projects/7/issues/01J00000000000000000000001'
+    const requests: Request[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        requests.push(request)
+        if (request.method === 'POST' && request.url.includes(issuePath)) {
+          return new Response(JSON.stringify({ issue: accepted.collection[0], changed: true }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        return new Response(JSON.stringify(accepted), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: `"snapshot-${requests.length}"` },
+        })
+      }),
+    )
+
+    render(App)
+
+    const card = await screen.findByRole('button', { name: 'Example issue' })
+    await fireEvent.keyDown(card, { key: 'ArrowLeft', altKey: true })
+
+    const writes = await waitFor(() => {
+      const found = requests.filter(
+        (request) => request.method === 'POST' && request.url.includes(issuePath),
+      )
+      expect(found).toHaveLength(3)
+      return found
+    })
+    expect(writes.map((write) => new URL(write.url).pathname)).toEqual([
+      `${issuePath}/actions/reopen`,
+      `${issuePath}/metadata`,
+      `${issuePath}/actions/claim`,
+    ])
+    expect(writes[0]!.headers.get('If-Match')).toBe('"rev-1"')
+    expect(writes[1]!.headers.get('If-Match')).not.toBeNull()
+  })
+
+  it("keeps a Done card's signals when the daemon refuses its reopen", async () => {
+    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const accepted = snapshot()
+    Object.assign(accepted.collection[0]!, {
+      status: 'closed',
+      closed_at: '2026-01-02T00:00:00Z',
+      metadata: { 'work.attention': 'needs-human' },
+    })
+    const issuePath = '/api/v1/projects/7/issues/01J00000000000000000000001'
+    const requests: Request[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        requests.push(request)
+        if (request.method === 'POST' && request.url.endsWith(`${issuePath}/actions/reopen`)) {
+          return new Response(JSON.stringify({ error: { code: 'conflict', message: 'refused' } }), {
+            status: 409,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        if (request.method === 'POST' && request.url.includes(issuePath)) {
+          return new Response(JSON.stringify({ issue: accepted.collection[0], changed: true }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        return new Response(JSON.stringify(accepted), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: `"snapshot-${requests.length}"` },
+        })
+      }),
+    )
+
+    render(App)
+
+    const card = await screen.findByRole('button', { name: 'Example issue' })
+    await fireEvent.keyDown(card, { key: 'ArrowLeft', altKey: true })
+
+    await waitFor(() =>
+      expect(requests.some((request) => request.url.endsWith(`${issuePath}/actions/reopen`))).toBe(
+        true,
+      ),
+    )
+    // The refused reopen stops the move before any clear is sent.
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(
+      requests
+        .filter((request) => request.method === 'POST' && request.url.includes(issuePath))
+        .map((request) => new URL(request.url).pathname),
+    ).toEqual([`${issuePath}/actions/reopen`])
+  })
+
+  // A board with one owned card, whose Ask… requests go to the given handler.
+  async function askFromBoard(
+    respond: (body: Record<string, unknown>) => Response,
+  ): Promise<{ bodies: Record<string, unknown>[] }> {
+    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const accepted = snapshot()
+    Object.assign(accepted.collection[0]!, { owner: 'agent-a' })
+    const bodies: Record<string, unknown>[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        if (request.method === 'POST' && request.url.endsWith('/notifications')) {
+          const body = (await request.json()) as Record<string, unknown>
+          bodies.push(body)
+          return respond(body)
+        }
+        return Response.json(accepted, { headers: { ETag: '"snapshot-1"' } })
+      }),
+    )
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Actions for Example issue' }))
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Ask agent-a…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Ask agent-a' })
+    await fireEvent.input(within(dialog).getByRole('textbox', { name: 'Message' }), {
+      target: { value: 'Is this ready?' },
+    })
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Send request' }))
+    return { bodies }
+  }
+
+  const notified = () =>
+    Response.json({ issue: snapshot().collection[0], changed: true }, { status: 200 })
+
+  it('asks without replacing an unread request the recipient already holds', async () => {
+    const { bodies } = await askFromBoard(notified)
+
+    await waitFor(() => expect(bodies).toHaveLength(1))
+    await screen.findByText('Asked agent-a about Example issue.')
+    // replace:false also keeps the browser as the sender on a push-enabled spoke.
+    expect(bodies[0]).toMatchObject({ to: 'agent-a', message: 'Is this ready?', replace: false })
+  })
+
+  it('asks an older daemon to be upgraded rather than replacing an unread request', async () => {
+    // Exactly how kata v0.24.0 (API 0.71.0) answers a request carrying replace.
+    const { bodies } = await askFromBoard(() =>
+      Response.json(
+        {
+          status: 400,
+          error: { code: 'validation', message: 'validation failed: replace: unexpected property' },
+        },
+        { status: 400 },
+      ),
+    )
+
+    const dialog = screen.getByRole('dialog', { name: 'Ask agent-a' })
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert.textContent).toContain(
+      'Upgrade the selected daemon to send requests from the board.',
+    )
+    // A retry without replace would overwrite the recipient's unread request there.
+    expect(bodies).toHaveLength(1)
+    expect(within(dialog).getByRole('textbox', { name: 'Message' })).toHaveProperty(
+      'value',
+      'Is this ready?',
+    )
+  })
+
+  it('says when the recipient already holds an unread request', async () => {
+    await askFromBoard(() =>
+      Response.json(
+        {
+          status: 409,
+          error: {
+            code: 'notification_held',
+            message: 'agent-a already holds a request from user-b',
+          },
+        },
+        { status: 409 },
+      ),
+    )
+
+    const dialog = screen.getByRole('dialog', { name: 'Ask agent-a' })
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert.textContent).toContain('agent-a already holds a request from user-b')
+  })
+
+  it('shows why the daemon refused a board Ask inside the dialog', async () => {
+    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const accepted = snapshot()
+    Object.assign(accepted.collection[0]!, { owner: 'agent-a' })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        if (request.method === 'POST' && request.url.endsWith('/notifications')) {
+          return new Response(
+            JSON.stringify({
+              status: 400,
+              detail: 'message must be nonblank valid UTF-8 and at most 1024 bytes',
+              code: 'validation',
+            }),
+            { status: 400, headers: { 'Content-Type': 'application/problem+json' } },
+          )
+        }
+        return Response.json(accepted, { headers: { ETag: '"snapshot-1"' } })
+      }),
+    )
+
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Actions for Example issue' }))
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Ask agent-a…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Ask agent-a' })
+    await fireEvent.input(within(dialog).getByRole('textbox', { name: 'Message' }), {
+      target: { value: 'Is this ready?' },
+    })
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Send request' }))
+
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert.textContent).toContain('at most 1024 bytes')
+  })
+
+  it('closes a board card only if it is still the revision the board showed', async () => {
+    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const accepted = snapshot()
+    Object.assign(accepted.collection[0]!, { owner: 'agent-a' })
+    const issuePath = '/api/v1/projects/7/issues/01J00000000000000000000001'
+    const writes: Request[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        if (request.method !== 'GET' && request.url.includes(issuePath)) {
+          writes.push(request.clone())
+          return Response.json({
+            issue: { ...accepted.collection[0], status: 'closed' },
+            changed: true,
+          })
+        }
+        return new Response(JSON.stringify(accepted), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: `"snapshot-${writes.length}"` },
+        })
+      }),
+    )
+
+    render(App)
+
+    const card = await screen.findByRole('button', { name: 'Example issue' })
+    await fireEvent.keyDown(card, { key: 'ArrowRight', altKey: true })
+    const dialog = await screen.findByRole('dialog', { name: 'Complete task' })
+    await fireEvent.input(within(dialog).getByRole('textbox', { name: 'Evidence value' }), {
+      target: { value: 'make test' },
+    })
+    await fireEvent.input(within(dialog).getByRole('textbox', { name: /Completion note/ }), {
+      target: { value: 'Finished the parser and its tests; the suite passes.' },
+    })
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Complete' }))
+
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(new URL(writes[0]!.url).pathname).toBe(`${issuePath}/actions/close`)
+    expect(writes[0]!.headers.get('If-Match')).toBe('"rev-1"')
+    // The daemon requires the close retry protocol whenever If-Match is sent.
+    expect(await writes[0]!.json()).toMatchObject({ retry_protocol: 'close-v1' })
+  })
+
+  it('guards each step of a board move with the revision the step before returned', async () => {
+    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const accepted = snapshot()
+    Object.assign(accepted.collection[0]!, {
+      status: 'closed',
+      closed_at: '2026-01-02T00:00:00Z',
+      labels: ['needs-review'],
+      metadata: { 'work.attention': 'needs-human' },
+    })
+    const issuePath = '/api/v1/projects/7/issues/01J00000000000000000000001'
+    const writes: Request[] = []
+    let revision = accepted.collection[0]!.revision
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        if (request.method !== 'GET' && request.url.includes(issuePath)) {
+          writes.push(request)
+          // Every write moves the revision on, as the daemon does.
+          revision += 1
+          return Response.json({ issue: { ...accepted.collection[0], revision }, changed: true })
+        }
+        return new Response(JSON.stringify(accepted), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: `"snapshot-${writes.length}"` },
+        })
+      }),
+    )
+
+    render(App)
+
+    const card = await screen.findByRole('button', { name: 'Example issue' })
+    await fireEvent.keyDown(card, { key: 'ArrowLeft', altKey: true })
+
+    await waitFor(() => expect(writes).toHaveLength(4))
+    expect(
+      writes.map((write) => [new URL(write.url).pathname, write.headers.get('If-Match')]),
+    ).toEqual([
+      [`${issuePath}/actions/reopen`, '"rev-1"'],
+      [`${issuePath}/metadata`, '"rev-2"'],
+      [`${issuePath}/labels/needs-review`, '"rev-3"'],
+      // Claim has no If-Match; the daemon refuses to take someone else's live claim.
+      [`${issuePath}/actions/claim`, null],
+    ])
+  })
+
+  it('finishes a move whose last step moves the revision by more than one', async () => {
+    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const accepted = snapshot()
+    Object.assign(accepted.collection[0]!, { labels: ['needs-review'] })
+    const issuePath = '/api/v1/projects/7/issues/01J00000000000000000000001'
+    const writes: Request[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        if (request.method !== 'GET' && request.url.includes(issuePath)) {
+          writes.push(request)
+          // Label removal moves the revision by one; the claim, which first
+          // clears an expired assignment, moves it by two.
+          const revision = request.url.endsWith('/actions/claim') ? 4 : 2
+          return Response.json({ issue: { ...accepted.collection[0], revision }, changed: true })
+        }
+        return new Response(JSON.stringify(accepted), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: `"snapshot-${writes.length}"` },
+        })
+      }),
+    )
+
+    render(App)
+
+    const card = await screen.findByRole('button', { name: 'Example issue' })
+    await fireEvent.keyDown(card, { key: 'ArrowLeft', altKey: true })
+
+    await waitFor(() => expect(writes).toHaveLength(2))
+    expect(new URL(writes[1]!.url).pathname).toBe(`${issuePath}/actions/claim`)
+    // Nothing follows the claim, so its revision is no reason to report a failed move.
+    expect(
+      await screen.findByText(
+        'Moved Example issue to In progress and marked it handled.',
+        {},
+        { timeout: 5_000 },
+      ),
+    ).toBeTruthy()
+    expect(screen.queryByText(/Could not finish moving/)).toBeNull()
+  })
+
+  it("stops a move when a step returns a revision that skips someone else's write", async () => {
+    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const accepted = snapshot()
+    Object.assign(accepted.collection[0]!, { owner: 'agent-a', labels: ['needs-review'] })
+    const issuePath = '/api/v1/projects/7/issues/01J00000000000000000000001'
+    const writes: Request[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        if (request.method !== 'GET' && request.url.includes(issuePath)) {
+          writes.push(request)
+          // The label removal committed revision 2, but the issue it read back
+          // already holds someone's reassignment at revision 3.
+          return Response.json({
+            issue: { ...accepted.collection[0], owner: 'agent-b', revision: 3 },
+            changed: true,
+          })
+        }
+        return new Response(JSON.stringify(accepted), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: `"snapshot-${writes.length}"` },
+        })
+      }),
+    )
+
+    render(App)
+
+    const card = await screen.findByRole('button', { name: 'Example issue' })
+    await fireEvent.click(await screen.findByRole('button', { name: 'Actions for Example issue' }))
+    await fireEvent.click(await screen.findByRole('menuitem', { name: /move to Open/ }))
+
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(new URL(writes[0]!.url).pathname).toBe(`${issuePath}/labels/needs-review`)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    // The unassign never runs: it would drop agent-b, whom the board never showed.
+    expect(writes).toHaveLength(1)
+    expect(card).toBeTruthy()
+  })
+
+  it('stops before claiming when the review label changed since the board showed it', async () => {
+    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const accepted = snapshot()
+    Object.assign(accepted.collection[0]!, { labels: ['needs-review'] })
+    const issuePath = '/api/v1/projects/7/issues/01J00000000000000000000001'
+    const writes: Request[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        if (request.method !== 'GET' && request.url.includes(issuePath)) {
+          writes.push(request)
+          // An agent removed and re-added needs-review after the board loaded.
+          return new Response(
+            JSON.stringify({
+              status: 412,
+              detail: 'issue revision is 3',
+              code: 'revision_conflict',
+            }),
+            { status: 412, headers: { 'Content-Type': 'application/problem+json' } },
+          )
+        }
+        return new Response(JSON.stringify(accepted), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: `"snapshot-${writes.length}"` },
+        })
+      }),
+    )
+
+    render(App)
+
+    const card = await screen.findByRole('button', { name: 'Example issue' })
+    await fireEvent.keyDown(card, { key: 'ArrowLeft', altKey: true })
+
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(new URL(writes[0]!.url).pathname).toBe(`${issuePath}/labels/needs-review`)
+    expect(writes[0]!.headers.get('If-Match')).toBe('"rev-1"')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(writes).toHaveLength(1)
+  })
+
+  it('stops a Needs attention move when the issue changed since the board showed it', async () => {
+    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const accepted = snapshot()
+    accepted.collection[0]!.metadata = { 'work.attention': 'needs-human' }
+    const issuePath = '/api/v1/projects/7/issues/01J00000000000000000000001'
+    const requests: Request[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        requests.push(request)
+        if (request.method === 'POST' && request.url.endsWith(`${issuePath}/metadata`)) {
+          // An agent wrote a new request after the board loaded.
+          return new Response(
+            JSON.stringify({
+              status: 412,
+              title: 'Precondition Failed',
+              detail: 'issue revision changed',
+              errors: [{ message: 'revision_conflict' }],
+              code: 'revision_conflict',
+            }),
+            { status: 412, headers: { 'Content-Type': 'application/problem+json' } },
+          )
+        }
+        return new Response(JSON.stringify(accepted), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: `"snapshot-${requests.length}"` },
+        })
+      }),
+    )
+
+    render(App)
+
+    const card = await screen.findByRole('button', { name: 'Example issue' })
+    await fireEvent.keyDown(card, { key: 'ArrowLeft', altKey: true })
+
+    await waitFor(() =>
+      expect(
+        requests.some(
+          (request) => request.method === 'POST' && request.url.endsWith(`${issuePath}/metadata`),
+        ),
+      ).toBe(true),
+    )
+    await waitFor(() =>
+      expect(screen.getByText(/Could not finish moving Example issue/)).toBeTruthy(),
+    )
+    expect(requests.some((request) => request.url.endsWith(`${issuePath}/actions/claim`))).toBe(
+      false,
+    )
+  })
+
+  it('asks the owner of a board card through a kata notify request', async () => {
+    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const accepted = snapshot()
+    Object.assign(accepted.collection[0]!, { owner: 'agent-a' })
+    const notifyPath = '/api/v1/projects/7/issues/01J00000000000000000000001/notifications'
+    const requests: Request[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        requests.push(request)
+        if (request.method === 'POST' && new URL(request.url).pathname === notifyPath) {
+          return new Response(JSON.stringify({ issue: accepted.collection[0], changed: true }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        return new Response(JSON.stringify(accepted), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: `"snapshot-${requests.length}"` },
+        })
+      }),
+    )
+
+    render(App)
+
+    await fireEvent.click(await screen.findByRole('button', { name: 'Actions for Example issue' }))
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Ask agent-a…' }))
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Message' }), {
+      target: { value: 'Is the parser change ready for review?' },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Send request' }))
+
+    const notify = await waitFor(() => {
+      const found = requests.find(
+        (request) => request.method === 'POST' && new URL(request.url).pathname === notifyPath,
+      )
+      expect(found).toBeDefined()
+      return found!
+    })
+    // Identity-mode authority attributes the request itself, so no actor is sent.
+    expect(await notify.json()).toEqual({
+      to: 'agent-a',
+      replace: false,
+      message: 'Is the parser change ready for review?',
+    })
+  })
+
   it('refreshes project rules for recurrence events while a snapshot is pending', async () => {
     history.replaceState(null, '', '/kata?scope=01J00000000000000000000002#direct=1')
     sessionStorage.setItem(
@@ -3327,6 +4238,197 @@ describe('App', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(requests.length).toBeGreaterThan(before))
     expect(requests.at(-1)?.headers.has('If-None-Match')).toBe(false)
+  })
+
+  it('shows an imported GitHub issue in Inbox after an event', async () => {
+    history.replaceState(null, '', '/kata#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const current = snapshot()
+    current.capabilities.updates = 'sse'
+    current.capabilities.actor_policy = 'request'
+    const existing = current.catalog[0]!
+    existing.project.metadata.role = 'inbox'
+    const issue = current.collection[0]!
+    const imported = {
+      ...existing.project,
+      id: 8,
+      uid: '01J00000000000000000000008',
+      name: 'dana/site',
+      metadata: {},
+    }
+    issue.title = 'Imported GitHub issue'
+    issue.project_id = imported.id
+    issue.project_uid = imported.uid
+    issue.project_name = imported.name
+    current.collection = []
+    let stream: ReadableStreamDefaultController<Uint8Array> | undefined
+    const writes: unknown[] = []
+    const snapshotViews: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        const url = new URL(request.url)
+        if (url.pathname === '/api/v1/events/stream')
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                stream = controller
+              },
+            }),
+            { headers: { 'Content-Type': 'text/event-stream' } },
+          )
+        if (request.method === 'POST' && url.pathname === '/api/v1/ui/github-import') {
+          writes.push((await request.json()) as unknown)
+          current.catalog.push({
+            project: imported,
+            stats: { Open: 0, Closed: 0, LastEventAt: '2026-08-01T12:00:00Z' },
+          })
+          return Response.json({ project: imported, created: true })
+        }
+        if (url.pathname === '/api/v1/ui/snapshot')
+          snapshotViews.push(url.searchParams.get('view') ?? '')
+        return Response.json(current, { headers: { ETag: '"snapshot-1"' } })
+      }),
+    )
+    render(App)
+    const field = await screen.findByRole('textbox', { name: 'GitHub repository' })
+    await waitFor(() => expect(stream).toBeDefined())
+    await fireEvent.input(field, { target: { value: 'dana/site' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Bring in' }))
+    await waitFor(() => expect(writes).toEqual([{ repository: 'dana/site', actor: 'kata-web' }]))
+    current.collection = [issue]
+    stream!.enqueue(new TextEncoder().encode('id: 13\nevent: issue.created\ndata: {}\n\n'))
+    expect(await screen.findByText('Imported GitHub issue')).toBeTruthy()
+    expect(existing.project.metadata.role).toBe('inbox')
+    expect(snapshotViews.every((view) => view === 'all-open')).toBe(true)
+  })
+
+  function stubFirstRunWrites() {
+    history.replaceState(null, '', '/kata#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const current = snapshot()
+    const project = current.catalog[0]!.project
+    const issue = current.collection[0]!
+    current.catalog = []
+    current.collection = []
+    const writes: { path: string; body: Record<string, unknown> }[] = []
+    let importRefused = false
+    let projectExists = false
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        const path = new URL(request.url).pathname
+        if (request.method === 'POST' && path.startsWith('/api/v1/projects')) {
+          const body = await jsonRecord(request)
+          writes.push({ path, body })
+          if (path === '/api/v1/projects') {
+            if (typeof body.name !== 'string') throw new Error('Expected a project name')
+            project.name = body.name
+            current.catalog = [
+              { project, stats: { Open: 0, Closed: 0, LastEventAt: '2026-08-01T12:00:00.000Z' } },
+            ]
+            const created = !projectExists
+            projectExists = true
+            return Response.json({ created, project })
+          }
+          if (path.endsWith('/metadata')) {
+            project.metadata.role = 'inbox'
+            return Response.json({ changed: true, project })
+          }
+          if (path.endsWith('/imports')) {
+            if (!importRefused) {
+              importRefused = true
+              return Response.json(
+                { error: { code: 'validation', message: 'Try again' } },
+                { status: 422 },
+              )
+            }
+            if (!Array.isArray(body.items)) throw new Error('Expected lesson items')
+            current.collection = body.items.map((item: unknown, index: number) => {
+              if (!isRecord(item) || typeof item.title !== 'string')
+                throw new Error('Expected a lesson title')
+              return { ...issue, uid: `lesson-${index}`, title: item.title }
+            })
+            current.catalog[0]!.stats.Open = 2
+            return Response.json({
+              source: body.source,
+              created: 2,
+              updated: 0,
+              unchanged: 0,
+              errors: [],
+              items: [],
+            })
+          }
+          if (path.endsWith('/issues')) {
+            if (typeof body.title !== 'string') throw new Error('Expected a task title')
+            issue.title = body.title
+            current.collection = [issue]
+            current.catalog[0]!.stats.Open = 1
+            return Response.json({ issue }, { status: 201 })
+          }
+        }
+        return Response.json(current, { headers: { ETag: '"snapshot-1"' } })
+      }),
+    )
+    return { writes, importWasRefused: () => importRefused }
+  }
+
+  it('writes the first task from the empty Inbox', async () => {
+    const { writes } = stubFirstRunWrites()
+    render(App)
+    const input = await screen.findByRole('textbox', { name: 'Quick capture' })
+    await fireEvent.input(input, { target: { value: 'Renew passport' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(writes.length).toBe(3))
+    expect(writes.map(({ path }) => path)).toEqual([
+      '/api/v1/projects',
+      '/api/v1/projects/7/metadata',
+      '/api/v1/projects/7/issues',
+    ])
+    expect(writes[2]!.body.title).toBe('Renew passport')
+    expect(await screen.findByText('Renew passport')).toBeTruthy()
+  })
+
+  it('retries getting started from the empty Inbox after reopening', async () => {
+    const { writes, importWasRefused } = stubFirstRunWrites()
+    render(App)
+    await screen.findByRole('textbox', { name: 'Quick capture' })
+    expect(screen.getByText('Show me around')).toBeTruthy()
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    await waitFor(() => expect(importWasRefused()).toBe(true))
+    cleanup()
+    render(App)
+    await screen.findByRole('textbox', { name: 'Quick capture' })
+    expect(screen.getByText('Show me around')).toBeTruthy()
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    await waitFor(() =>
+      expect(writes.filter(({ path }) => path.endsWith('/imports'))).toHaveLength(2),
+    )
+    expect(await screen.findByText('Move a task to Today')).toBeTruthy()
+    expect(await screen.findByText('Hand a task to your coding agent')).toBeTruthy()
+    const timestamp = '2026-08-01T09:00:00.000Z'
+    for (const attempt of writes.filter(({ path }) => path.endsWith('/imports'))) {
+      expect(attempt.body).toMatchObject({ source: 'kata-web-getting-started', actor: 'kata-web' })
+      expect(attempt.body.items).toEqual(
+        ['move-to-today', 'hand-to-agent'].map((external_id): unknown =>
+          expect.objectContaining({
+            external_id,
+            status: 'open',
+            author: 'kata-web',
+            created_at: timestamp,
+            updated_at: timestamp,
+          }),
+        ),
+      )
+    }
   })
 
   it('keeps the Inbox unchanged and creates in the chosen project', async () => {
@@ -3908,6 +5010,62 @@ describe('App', () => {
     )
   })
 
+  it('drops a board Ask draft when its send loses the session and the tab renews', async () => {
+    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'expired-session', csrf: 'expired-csrf' }),
+    )
+    const accepted = snapshot()
+    Object.assign(accepted.collection[0]!, { owner: 'agent-a' })
+    let askRejected = false
+    let renewedSnapshotAccepted = false
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        const target = new URL(request.url)
+        if (target.pathname.endsWith('/notifications') && request.method === 'POST') {
+          askRejected = true
+          return new Response('', {
+            status: 401,
+            headers: { 'X-Kata-Web-Authentication': 'loopback' },
+          })
+        }
+        if (target.pathname === '/api/v1/ui/session/local') {
+          return Response.json({
+            session: 'renewed-session',
+            csrf: 'renewed-csrf',
+            return_path: '/kata?scope=01J00000000000000000000002&layout=board',
+            writable: true,
+            updates: 'poll',
+            actor_policy: 'identity',
+          })
+        }
+        if (target.pathname === '/api/v1/ui/daemons') return Response.json(daemonRoster())
+        if (target.pathname.endsWith('/api/v1/ui/references')) {
+          return Response.json({ issues: [], labels: [], owners: [], projects: [] })
+        }
+        if (request.headers.get('X-Kata-Web-Session') === 'renewed-session') {
+          renewedSnapshotAccepted = true
+        }
+        return Response.json(accepted, { headers: { ETag: '"snapshot-1"' } })
+      }),
+    )
+
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Actions for Example issue' }))
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Ask agent-a…' }))
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Message' }), {
+      target: { value: 'Typed under the old session' },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Send request' }))
+
+    await waitFor(() => expect(askRejected).toBe(true))
+    await waitFor(() => expect(renewedSnapshotAccepted).toBe(true))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Ask agent-a' })).toBeNull())
+  })
+
   it('refreshes and fences authority when live updates disconnect', async () => {
     history.replaceState(null, '', '/kata?view=all-open#direct=1')
     sessionStorage.setItem(
@@ -4005,8 +5163,8 @@ describe('App', () => {
       expect(screen.queryByRole('status', { name: 'Active connection' })).toBeNull(),
     )
     await fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
-    expect(await screen.findByRole('tab', { name: 'Credentials' })).not.toBeNull()
-    await fireEvent.click(await screen.findByRole('tab', { name: 'Teams and visibility' }))
+    expect(await screen.findByRole('tab', { name: 'Access' })).not.toBeNull()
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Access' }))
     expect(await screen.findByRole('heading', { name: 'Teams' })).not.toBeNull()
   }, 15_000)
 
@@ -4056,10 +5214,10 @@ describe('App', () => {
 
     render(App)
 
-    expect(await screen.findByRole('heading', { name: 'Credentials' })).not.toBeNull()
+    expect(await screen.findByRole('heading', { name: 'Tokens' })).not.toBeNull()
     await waitFor(() => expect(snapshotRequests.length).toBeGreaterThanOrEqual(2))
     await waitFor(() => expect(streamRequests).toBeGreaterThanOrEqual(2))
-    expect(await screen.findByRole('tab', { name: 'Teams and visibility' })).not.toBeNull()
+    expect(await screen.findByRole('tab', { name: 'Access' })).not.toBeNull()
   })
 
   it('refreshes authority when the initial SSE connection opens', async () => {

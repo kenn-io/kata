@@ -50,9 +50,19 @@ func validateCronRun(value CronRun) error {
 		}
 	}
 	switch value.Status {
-	case "running", "succeeded", "failed", "cancelled", "unknown":
+	case "running", "succeeded", "failed", "cancelled", "unknown", "skipped":
 	default:
 		return fmt.Errorf("%w: unknown run status", cron.ErrInvalid)
+	}
+	if value.Status == "skipped" {
+		switch {
+		case value.IssueUID != nil:
+			return fmt.Errorf("%w: a skipped run cannot reference an issue", cron.ErrInvalid)
+		case value.StartedAt != nil:
+			return fmt.Errorf("%w: a skipped run cannot have started", cron.ErrInvalid)
+		case value.EndedAt == nil:
+			return fmt.Errorf("%w: a skipped run requires an end time", cron.ErrInvalid)
+		}
 	}
 	summary, err := json.Marshal(value.Summary)
 	if err != nil {
@@ -62,7 +72,7 @@ func validateCronRun(value CronRun) error {
 		return err
 	}
 	for _, at := range []*time.Time{value.StartedAt, value.EndedAt} {
-		if at != nil && (at.IsZero() || at.Year() < 0 || at.Year() > 9999) {
+		if at != nil && (at.IsZero() || at.UTC().Year() < 0 || at.UTC().Year() > 9999) {
 			return fmt.Errorf("%w: invalid evidence timestamp", cron.ErrInvalid)
 		}
 	}
@@ -111,6 +121,34 @@ func (a CronSQL) Runs(ctx context.Context, in CronRunList) ([]CronRunView, error
 		}
 		args = append(args, in.JobUID)
 		query += fmt.Sprintf(" AND job_uid=$%d", len(args))
+	}
+	if len(in.Statuses) > 0 {
+		slots := make([]string, len(in.Statuses))
+		for i, status := range in.Statuses {
+			args = append(args, status)
+			slots[i] = fmt.Sprintf("$%d", len(args))
+		}
+		query += " AND status IN (" + strings.Join(slots, ",") + ")"
+	}
+	if in.Reason != "" {
+		if !cron.ValidReason(in.Reason) {
+			return nil, fmt.Errorf("%w: invalid reason", cron.ErrInvalid)
+		}
+		args = append(args, in.Reason)
+		parameter := fmt.Sprintf("$%d", len(args))
+		reason := "json_extract(summary_json,'$.reason')"
+		message := "json_extract(summary_json,'$.message')"
+		firstLine := "substr(" + message + ",1,length(" + parameter + ")+9)"
+		newline := "char(10)"
+		if a.Postgres {
+			reason = "summary_json::jsonb->>'reason'"
+			message = "summary_json::jsonb->>'message'"
+			firstLine = "left(" + message + ",length(" + parameter + ")+9)"
+			newline = "chr(10)"
+		}
+		// The newline participates in the match, so CRLF, trailing spaces and
+		// later message lines cannot become legacy reason evidence.
+		query += " AND (" + reason + "=" + parameter + " OR (" + reason + " IS NULL AND (" + message + "='reason: '||" + parameter + " OR " + firstLine + "='reason: '||" + parameter + "||" + newline + ")))"
 	}
 	if in.BeforeUID != "" {
 		if !cronUID(in.BeforeUID) {
@@ -167,6 +205,9 @@ func (a CronSQL) observeRunTx(ctx context.Context, tx *sql.Tx, in ObserveCronRun
 	result := CronRunObservationResult{Events: []Event{}}
 	project, err := a.openCronProject(ctx, tx, in.ProjectID)
 	if err != nil {
+		if in.ReplayOnly && errors.Is(err, ErrFederatedReadOnly) {
+			return result, nil
+		}
 		return result, err
 	}
 	effectiveActor, err := a.effectiveMutationActor(ctx, tx, in.ProjectID, value.Actor)
@@ -179,6 +220,21 @@ func (a CronSQL) observeRunTx(ctx context.Context, tx *sql.Tx, in ObserveCronRun
 	fresh := errors.Is(err, sql.ErrNoRows)
 	if err != nil && !fresh {
 		return result, err
+	}
+	if in.ReplayOnly {
+		if fresh {
+			return result, nil
+		}
+		current := CronRun(prior)
+		replayed, err := continueCronRun(&value, current, in, requestedActor, effectiveActor)
+		if err != nil || !replayed {
+			return result, nil
+		}
+		if result.Run, err = a.runView(ctx, tx, current.UID); err != nil {
+			return result, err
+		}
+		result.Replayed = true
+		return result, nil
 	}
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	value.CreatedAt, value.UpdatedAt, value.Revision = now, now, 1
@@ -199,6 +255,11 @@ func (a CronSQL) observeRunTx(ctx context.Context, tx *sql.Tx, in ObserveCronRun
 				}
 			}
 			result.Replayed = replayed
+			return result, err
+		}
+	}
+	if value.Summary.UsesV2() {
+		if err := checkCronSummaryBinding(ctx, tx, in.ProjectID); err != nil {
 			return result, err
 		}
 	}
@@ -237,6 +298,9 @@ func continueCronRun(value *CronRun, current CronRun, in ObserveCronRun, request
 	}
 	if sameCronRunEvidence(current, *value) {
 		return true, nil
+	}
+	if cronRunStatusFinal(current.Status, value.Status) {
+		return false, ErrCronConflict
 	}
 	if in.ExpectedRevision != current.Revision {
 		return false, ErrCronConflict
@@ -334,6 +398,14 @@ func writeCronRunRow(ctx context.Context, tx *sql.Tx, value CronRun, fresh bool,
 	}
 	return requireOneCronRow(changed)
 }
+
+// cronRunStatusFinal reports a status change that skipped runs forbid: a run
+// is skipped from its creation and stays so, so no existing run becomes
+// skipped and a skipped run never takes another status.
+func cronRunStatusFinal(from, to string) bool {
+	return from != to && (from == "skipped" || to == "skipped")
+}
+
 func sameCronRunEvidence(a, b CronRun) bool {
 	return a.Status == b.Status && reflect.DeepEqual(a.Summary, b.Summary) && sameOptionalTime(a.StartedAt, b.StartedAt) && sameOptionalTime(a.EndedAt, b.EndedAt)
 }
@@ -355,4 +427,52 @@ func (v *CronReplayValidator) validateLocalReference(ctx context.Context, projec
 		return nil
 	}
 	return fmt.Errorf("%w: definition event reference does not belong to project", cron.ErrInvalid)
+}
+
+// RunStats scans only statistics evidence, with one extra row to detect truncation.
+func (a CronSQL) RunStats(ctx context.Context, in CronRunStatsQuery) ([]cron.RunStatRow, bool, error) {
+	if in.JobUID != "" && in.WorkflowUID != "" {
+		return nil, false, fmt.Errorf("%w: job and workflow filters are mutually exclusive", cron.ErrInvalid)
+	}
+	if !in.Since.Before(in.Until) {
+		return nil, false, fmt.Errorf("%w: invalid window", cron.ErrInvalid)
+	}
+	// Normalizes UTC time.RFC3339Nano values written by cronTimeValue (with a
+	// 4-digit UTC year enforced by validateCronRun) to CronRunCreatedAtFormat width.
+	const instant = "CASE WHEN started_at IS NULL THEN created_at ELSE substr(started_at,1,19)||'.'||substr(rtrim(substr(started_at,21),'Z')||'000000000',1,9)||'Z' END"
+	var query strings.Builder
+	fmt.Fprintf(&query, "SELECT status,created_at,started_at,ended_at FROM cron_runs WHERE project_id=$1 AND %s >= $2 AND %s < $3", instant, instant)
+	args := []any{in.ProjectID, in.Since.UTC().Format(CronRunCreatedAtFormat), in.Until.UTC().Format(CronRunCreatedAtFormat)}
+	for _, filter := range []struct{ column, value string }{{"job_uid", in.JobUID}, {"workflow_uid", in.WorkflowUID}} {
+		if filter.value == "" {
+			continue
+		}
+		value := strings.ToUpper(filter.value)
+		if !cronUID(value) {
+			return nil, false, fmt.Errorf("%w: invalid %s", cron.ErrInvalid, filter.column)
+		}
+		args = append(args, value)
+		_, _ = fmt.Fprintf(&query, " AND %s=$%d", filter.column, len(args))
+	}
+	_, _ = fmt.Fprintf(&query, " ORDER BY %s DESC,uid DESC LIMIT %d", instant, cron.RunStatsScanLimit+1)
+	rows, err := a.Query.QueryContext(ctx, query.String(), args...)
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = rows.Close() }()
+	result := []cron.RunStatRow{}
+	for rows.Next() {
+		var row cron.RunStatRow
+		if err := rows.Scan(&row.Status, cronTime{&row.CreatedAt}, cronOptionalTime{&row.StartedAt}, cronOptionalTime{&row.EndedAt}); err != nil {
+			return nil, false, err
+		}
+		result = append(result, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	if len(result) > cron.RunStatsScanLimit {
+		return result[:cron.RunStatsScanLimit], true, nil
+	}
+	return result, false, nil
 }

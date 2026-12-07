@@ -46,6 +46,14 @@ var alreadyImplemented = map[string]bool{
 	"FormerInstanceUIDs":               true,
 	"DispatchRecurringCron":            true, // cron.go
 	"ListRecurringCronJobs":            true, // cron.go
+	"CronJobControlRead":               true, // cron.go
+	"ListCronJobControlReads":          true, // cron.go
+	"ResumeCronJob":                    true, // cron.go
+	"SetCronProjectPause":              true, // cron.go
+	"RequestCron":                      true, // cron.go
+	"ListCronRequests":                 true, // cron.go
+	"ListCronRequestProjects":          true, // cron.go
+	"SweepCronRequests":                true, // cron.go
 	"ActivateMCPEventSubscription":     true, // mcp_event_subscriptions.go
 	"RefreshMCPEventSubscription":      true, // mcp_event_subscriptions.go
 	"GetMCPEventSubscription":          true, // mcp_event_subscriptions.go
@@ -72,6 +80,8 @@ var alreadyImplemented = map[string]bool{
 	"PutMCPEventsKeyCheckIfAbsent":     true, // mcp_event_subscriptions.go
 	"ImportMCPEventSubscription":       true, // mcp_event_subscriptions.go
 	"ExportMCPEventSubscriptions":      true, // mcp_event_subscription_export.go
+	"ValidateCronJob":                  true, // cron_validate.go
+	"ValidateCronWorkflow":             true, // cron_validate.go
 
 	"PrepareSetupFinished":  true, // setup_finished.go
 	"CompleteSetupFinished": true, // setup_finished.go
@@ -82,6 +92,7 @@ var alreadyImplemented = map[string]bool{
 	"IssuePlanningDates":  true,
 	"CronRun":             true,
 	"ListCronRuns":        true,
+	"CronRunStats":        true,
 	"ReadFederation":      true, // federation_read.go
 	"PutCronJob":          true,
 	"PutCronWorkflow":     true,
@@ -90,6 +101,8 @@ var alreadyImplemented = map[string]bool{
 	"CronWorkflowMetadata": true,
 	"ListCronJobs":        true,
 	"ListCronWorkflows":   true,
+	"ListCronJobVersions": true, // cron_versions.go
+	"ListCronWorkflowVersions": true, // cron_versions.go
 	"ExportCronJobs":      true,
 	"ExportCronWorkflows": true,
 	"ExportCronRuns":      true,
@@ -100,6 +113,8 @@ var alreadyImplemented = map[string]bool{
 	"CreateRelayEnrollment":    true, // native relay storage
 	"ExportRelayState":         true, // native relay storage
 	"PendingRelayDeliveries":   true, // native relay storage
+	"RelayAcknowledgedThrough": true, // native relay storage
+	"RewindRelayDeliveries":    true, // native relay storage
 	"SetRelayBindingConfig":    true, // native relay storage
 	"RotateRootAuthority":      true, // federation_root_rotation.go
 	"RootKeyTransitions":       true, // federation_root_rotation.go

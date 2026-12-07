@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-01
+last_edited: 2026-12-07
 ---
 
 # HTTP API schema
@@ -14,6 +14,17 @@ To find the endpoint and transport with the same selection rules as the CLI, use
 [`kata daemon locate`](daemon-discovery.md). If you write in Go, you can use the
 generated [Go client](go-client.md), which includes discovery. For job and
 workflow resources, see [Cron](cron.md).
+
+## Cron run usage
+
+`GET /api/v1/projects/{project_id}/cron/runs/{run_uid}/usage` reads live
+AgentsView session cost. Ordinary project read authority is required; anonymous
+read-only callers receive `403`. When the source is off, the daemon returns
+`503` with `usage_source_disabled`. A total that cannot fit in a signed 64-bit
+integer returns `502` with `usage_total_overflow`. Responses are private and
+non-cacheable. Read cron capabilities first: `usage.source` is `agentsview` or
+`none`. Each request fetches current usage. See
+[Live run cost](cron.md#live-run-cost) for states and limitations.
 
 ## Search configuration header
 
@@ -33,10 +44,13 @@ aliases or filesystem paths.
 `GET /api/v1/embeddings/local` returns the configured provider, missing download
 bytes, Ollama availability, setup job, indexing progress, `can_change`, and
 `can_restart`. While the daemon keeps retrying after an indexing error,
-`indexing.failed` reports that error. Only daemon owners can see aggregate
-indexing counts, time estimates, and detailed setup errors; other viewers get
-progress and failure state without those details. Issue-scoped credentials can
-read this status.
+`indexing.failed` reports that error. Daemon administrators also see aggregate
+indexing counts, time estimates, and detailed setup errors. The provider's
+endpoint, model, and dimensions are shown to administrators and to the local
+owner of a read-only daemon. Issue-scoped credentials and remote daemon views
+get progress and failure state without provider details. For the built-in
+provider, `endpoint` is omitted until its local server is running; reading
+status does not start a server.
 
 To start setup, call `POST /api/v1/embeddings/local`. It returns `202` with the
 same status payload, runs the same download and config checks as the CLI, saves
@@ -270,15 +284,16 @@ target release.
 The first-party CLI checks `api_schema_version` before sending requests where an
 older daemon could ignore a filter and return unfiltered rows. Status-filtered
 `search` requires API `0.20.0`, label-filtered `search` and filtered
-`ready --all` require API `0.8.0`, and filtered `list --all` requires API
-`0.9.0`. If the daemon is too old, the CLI stops before running the filtered
-query and tells the operator to upgrade. `kata mcp serve` runs the same check
-once at startup and requires API `0.11.0`, because its relationship tools always
-send the pinned-target fields and its close-audit paging relies on `event_id`.
-Status-filtered `kata_search` calls also check for API `0.20.0` before project
-fanout. Paginated `kata_list` and explicit single-project lexical `kata_search`
-require API `0.27.0`, and the CLI checks that same version before using new list
-options or explicit lexical pagination.
+`ready --all` require API `0.8.0`, filtered `list --all` requires API
+`0.9.0`, and reason-filtered `cron run list` and MCP `kata_cron_runs` require
+API `0.102.0`. If the daemon is too old, the CLI stops before running the
+filtered query and tells the operator to upgrade. `kata mcp serve` runs the
+same check once at startup and requires API `0.11.0`, because its relationship
+tools always send the pinned-target fields and its close-audit paging relies on
+`event_id`. Status-filtered `kata_search` calls also check for API `0.20.0`
+before project fanout. Paginated `kata_list` and explicit single-project
+lexical `kata_search` require API `0.27.0`, and the CLI checks that same
+version before using new list options or explicit lexical pagination.
 
 Close requests may include an explicit `transcript`. See the
 [configuration reference](configuration.md#closing-session-transcripts) for
@@ -321,6 +336,8 @@ Guarded close requests check compatibility in the request itself rather than
 with a separate health probe. Whenever you send `Idempotency-Key` or `If-Match`,
 also send `retry_protocol: "close-v1"`. Current daemons require that marker, and
 older daemons reject the unknown field before the close can run.
+Choose a unique key for each close request. A receipt that carries
+`actor_subject` replays only for the same host principal subject.
 
 Starting in API `0.69.0`, a successful close can include
 `parent_ready`, an issue reference for an open parent with no open children.
@@ -337,6 +354,13 @@ and refuse to render issue detail.
 
 API contract versions advance independently of Kata release versions:
 
+- Kata 0.25.0 includes API `0.101.0` (the changes from `0.72.0` through
+  `0.101.0` below). `If-Match` write guards require `0.75.0`,
+  `kata notify --no-replace` requires `0.78.0`, replica cron execution policy
+  requires `0.79.0`, daemon settings require `0.80.0`, cron pause and runtime
+  requests require `0.91.0`, `skipped` cron runs require `0.92.0`, cron
+  validation requires `0.94.0`, board Done paging requires `0.96.0`, and live
+  AgentsView run usage requires `0.100.0`.
 - Kata 0.24.0 includes API `0.71.0` (the changes from `0.44.0` through `0.71.0`
   below). Direct-spoke hub semantic search requires `0.55.0`, held federation
   polls require `0.67.0`, atomic label swaps require `0.70.0`, and multiplexed
@@ -410,6 +434,26 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.106.0` | Cron job and workflow responses include nullable `updated_by`, the actor of the winning definition event. Older daemons omit the field. |
+| `0.102.0` | Cron run summaries accept `reason`, `trigger`, `usage`, `steps` and `log_ref`. `GET /projects/{project_id}/cron/runs` accepts `reason`; older daemons ignore this query. |
+| `0.101.0` | `GET /api/v1/embeddings/local` can report `indexing.cause` while indexing fails. |
+| `0.100.0` | Read live cron run usage, discover the configured usage source in cron capabilities, and inspect AgentsView status in doctor diagnostics. See [live run cost](cron.md#live-run-cost). |
+| `0.99.0` | `GET /api/v1/ui/folders` lists the subfolders of an absolute or `~`-relative `path` for local web sessions, so the browser can pick a repository to link; other sessions get `403 web_local_operation_forbidden`. Project init responses can include a `warning` when the daemon cannot add `.kata.local.toml` to `.gitignore`. |
+| `0.98.0` | Federation peers advertise `relay_receipt_revision_v1` before sending revised signed receipts. Older peers pause at a revised receipt until they upgrade. |
+| `0.97.0` | Cron run summaries accept bounded agent session evidence (`sessions`) and an incomplete marker (`sessions_incomplete`). |
+| `0.96.0` | `GET /api/v1/ui/snapshot` accepts `closed_limit` and returns `closed_total`, so a board can page closed issues; collection issues carry `comment_count`. |
+| `0.95.0` | Adds advisory `staleness` to running cron runs returned by list and show reads. |
+| `0.94.0` | Adds read-only `POST /projects/{project_id}/cron/jobs/validate` and `/projects/{project_id}/cron/workflows/validate` for unsaved definitions and hypothetical next fires. CLI and MCP job/workflow validation require this version; older daemons produce an upgrade message. See [Validate before saving](cron.md#validate-before-saving) for stages and write-authority limits. |
+| `0.93.0` | Federation status carries `reconciliation` for a configured mapping that is pending or conflicted. The reconciliation error categories add `provider_failed`. |
+| `0.92.0` | Cron run lists accept a repeatable `status` filter, and cron runs can have the `skipped` status. |
+| `0.91.0` | Pause and resume cron jobs and projects, discard missed runs on resume, and submit runtime run and cancel requests. Cron capabilities and job lists include `controls` and `project_pause`; job reads include `passover`. |
+| `0.90.0` | Adds `GET /api/v1/projects/{project_id}/notifications/actor` so project readers can resolve the effective notification actor for a project. |
+| `0.89.0` | Adds `GET /projects/{project_id}/cron/runs/stats` for bounded retained-run statistics. |
+| `0.88.0` | Import GitHub issues from the browser. |
+| `0.87.0` | Federation status adds structured `last_hub_errors` entries with each hub's `code`, `message`, `hint`, and `data`, omitted when `omit_errors=true`. |
+| `0.86.0` | Read locally retained cron job and workflow definition history. |
+| `0.85.0` | Local embeddings status reports the configured endpoint, model, and dimensions. |
+| `0.84.0` | Close events can include the host principal subject. |
 | `0.83.0` | Federation claim requests accept `queued_age_seconds` to account for time spent waiting to reach the hub. |
 | `0.82.0` | Federation `sync_retry` reports hub errors 500, 502, and 504, and sets `http_status` to 0 when the hub gives no answer. |
 | `0.81.0` | Federation polls return `409 federation_cursor_ahead` when the spoke's cursor is ahead of the hub's history. |
@@ -538,12 +582,19 @@ capacity limit that refuses new relay enrollments and resets once exceeded. If
 the measurement fails, the project includes `relay_checkpoint_error` instead of
 the size fields, and the rest of the response is unaffected.
 
+A spoke's `last_error` is display text: each hub error response in it reads
+`code: message`. Starting with API 0.87.0, `last_hub_errors` lists those hub
+responses in order, each with the hub's `code`, `message`, and any `hint` and
+`data`. Match on `code`, such as `auth_invalid` for a credential the hub no
+longer accepts, instead of parsing `last_error`.
+
 To skip relay checkpoint capacity measurement while keeping diagnostic errors,
 call `GET /api/v1/projects/{project_id}/federation/status?compact=true`.
 Starting with API 0.49.0, you can also pass `omit_errors=true` to withhold
-sync, held-batch, embedding, and relay checkpoint error text. In that mode,
-`has_sync_error` shows whether a non-empty sync error exists while status facts
-stay intact. Omit `omit_errors` when you want the full diagnostic.
+sync, held-batch, embedding, and relay checkpoint error text, including
+`last_hub_errors`. In that mode, `has_sync_error` shows whether a non-empty
+sync error exists while status facts stay intact. Omit `omit_errors` when you
+want the full diagnostic.
 
 `POST /api/v1/federation/root-keys/{project_name}/repin` is owner-only. It pins
 that hub project to the daemon's loaded root signing key and creates the key
@@ -741,7 +792,7 @@ can still refuse an otherwise allowed action.
 time: `revoked` takes precedence over `expired`, and every remaining row is
 `live`. A `live` row does not prove the worker is running or that its root
 issue is still usable. See
-[credential auditing](../guide/web-ui.md#audit-provisioned-credentials) for
+[credential auditing](../guide/web-ui.md#manage-access) for
 operator access and last-use limitations.
 
 Scoped project responses keep their required field types by returning an empty
@@ -940,6 +991,10 @@ without disclosing the provider's raw diagnostic text.
 
 ## Browser UI endpoints
 
+Local browser sessions can import a named github.com repository into its own
+project. The daemon serving the page resolves credentials, and the daemon
+gateway cannot forward this operation.
+
 The daemon serves the production browser application and its canonical routes
 from the same origin as the API. Browser reads use two native projection
 endpoints published in OpenAPI, and the daemon also publishes a launch-target
@@ -947,7 +1002,12 @@ endpoint there:
 
 - `GET /api/v1/ui/snapshot` returns one coherent catalog, collection, optional
   selected detail/history/graph projection, capability envelope, durable event
-  cursor, and strong ETag.
+  cursor, and strong ETag. `closed_limit` (1-1000) keeps every matching open
+  issue but returns only that many of the most recently closed matching issues,
+  newest close first, and adds `closed_total` with the number of matching
+  closed issues. The today, upcoming, deadlines, and delegated views reject
+  `closed_limit` with a `validation` error. Each collection issue carries
+  `comment_count`, omitted when the issue has no comments.
 - `GET /api/v1/ui/references` returns bounded projects, owners, labels, and
   qualified issue references for pickers and typeahead. Passing `q` returns
   only issue references, with empty projects, owners, and labels. Repeating
@@ -957,6 +1017,10 @@ endpoint there:
   issue and project UIDs. A bare reference needs `project_id` or `project`, an
   exact name or UID; `project` also returns `scope_project_uid`. When both are
   supplied, `project_id` takes precedence and `project` is ignored.
+- `GET /api/v1/ui/folders?path=<absolute-path>` lists immediate child
+  directories. Omit `path` to start at the daemon user's
+  home. Only direct owner-local sessions can use it; the daemon-switcher proxy
+  does not forward it.
 - `GET /api/v1/ui/launch-target?issue_uid=<uid>` validates one active issue and
   returns a safe absolute route into the standalone browser application:
 
@@ -997,6 +1061,15 @@ If a snapshot request sends a matching `If-None-Match`, the daemon returns
 daemon captures the response cursor in the same consistent storage read.
 Browser events act as invalidations: the SPA refreshes the snapshot instead of
 building a second state store from event payloads.
+
+An `issue.closed` event includes `actor_subject` when an embedding host supplies
+a nonempty closing principal subject that is valid UTF-8 without NUL bytes.
+The field is absent for other principals, empty or invalid subjects, and older
+events. Issue-scoped readers do not receive it; project-scoped readers can read
+it in project history.
+Federation carries the payload to peers, so consumers must check
+the event's origin before treating the subject as an identity from their own
+host.
 
 The browser-session routes are deliberately outside the generated client
 contract. A fresh tab on a direct-loopback origin calls
@@ -1207,9 +1280,9 @@ optional `federation_config` object:
 | `last_error_status` | Remote HTTP status for that failure when one is available; omitted otherwise. |
 
 Error categories are `configuration_conflict`, `binding_conflict`,
-`credential_io`, `hub_unavailable`, `hub_authentication`, `hub_validation`,
-`local_storage`, and `internal`, where `internal` marks an unexpected sanitized
-reconciler failure.
+`credential_io`, `provider_failed`, `hub_unavailable`, `hub_authentication`,
+`hub_validation`, `local_storage`, and `internal`, where `internal` marks an
+unexpected sanitized reconciler failure.
 
 The block is absent when no mappings are configured, and it never exposes
 tokens, hashes, headers, URLs, project names, actors, or raw remote response

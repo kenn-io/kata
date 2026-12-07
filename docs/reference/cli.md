@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-04
+last_edited: 2026-12-07
 ---
 
 # CLI reference
@@ -270,8 +270,13 @@ this text in a harness-native response. To load it in every session, see
 In Kata 0.24.0 and later, `kata agent setup [<harness>...]` installs user hooks
 for the agents you name. If you pass no names, it selects installed Claude Code
 and Codex. To check readiness without installing anything, add `--check`. When
-Codex hooks need review, open Codex and run `/hooks`. The command exits with
-code 1 when a selected agent needs attention.
+Codex hooks need review, open Codex and run `/hooks`. When an agent has
+`[agent_hooks.<agent>].contract = false` in `<KATA_HOME>/config.toml`, `kata agent setup`
+manages only its attention hooks and reports `ok` with `contract supplied elsewhere`
+when they are current. Under the default selection, absent hooks are named
+individually (for example, a missing contract hook recommends
+`kata agent-hook install <agent> --contract-only`). The command exits with code 1
+when a selected agent needs attention.
 
 ## Agent hook
 
@@ -438,16 +443,26 @@ kata agent-hook install codex --local
 kata agent-hook install opencode
 kata agent-hook install muse --managed-attention
 kata agent-hook install codex --contract-only
+kata agent-hook install claude --contract=false
 kata init --agent-hooks=codex,pi
 kata agent-hook uninstall pi --contract-only
+kata agent-hook uninstall claude --contract=false
 ```
 
 By default, installation requests contracts plus every available native
 attention direction. For contract-only setup, pass `--contract-only` or
 `--attention=false`; `--attention` remains accepted. A contract-only reinstall
-preserves existing attention. Default uninstall removes the full owned bundle,
-while a contract-only uninstall preserves independent attention. Contradictory
-explicit component flags fail before writing anything.
+preserves existing attention. For attention-only setup (when another plugin or
+tool supplies the contract), pass `--contract=false`: on install it writes or
+updates attention hooks, removes an owned contract hook, and in default user
+scope records `[agent_hooks.<agent>].contract = false` in `<KATA_HOME>/config.toml`
+so `kata agent setup --check` and `kata doctor` accept attention-only hooks
+without re-adding the contract hook. Reinstalling in default user scope with
+contracts enabled clears that preference. Default uninstall removes the full
+owned bundle, a contract-only uninstall (`--contract-only` or `--attention=false`)
+preserves independent attention, and `--contract=false` on uninstall removes
+only attention hooks while preserving the contract hook. Contradictory explicit
+component flags fail before writing anything.
 
 On a fresh install, OpenClaw does not add an inbox to prompts. To share the
 inbox from `KATA_INBOX_USER` in the Gateway environment with every prompt the
@@ -1456,6 +1471,7 @@ kata inbox --for coordinator/teammate-1
 kata --daemon team-hub inbox --for coordinator/teammate-1 --all
 kata notify abc4 --to coordinator/teammate-1 --clear
 kata inbox --for coordinator/teammate-1 --context
+kata inbox --for coordinator/teammate-1 --watch --json
 ```
 
 `kata notify` records one request per issue and exact recipient. Use an actor
@@ -1540,6 +1556,55 @@ are also truncated; use the full inbox to get refs for follow-up commands. An
 empty inbox produces no context. Do not combine `--context` with other output
 selectors. Kata skips malformed request metadata with a warning on stderr unless
 `--quiet` is set, while ordinary command failures return nonzero.
+
+### Watch an exact inbox
+
+`inbox --watch` emits pending attention hints immediately, then polls every
+five seconds. Set `--interval 10s` to change that delay; the minimum is one
+second. `--interval` requires `--watch`, which cannot be combined with
+`--context`. The recipient, daemon and project selection work as above.
+The watcher keeps the daemon and credentials selected at startup; restart it
+after changing target configuration.
+
+Each batch contains only newly observed requests or changed notification
+values. An unchanged request, unrelated comment or title edit produces no
+output. Duplicate identities within a scan use their final usable observation.
+JSON output is one compact inbox object per line (NDJSON), with
+`issue_uid` and `project_uid` on each request. Agent and human output identify
+the same requests. Empty inboxes and removals emit nothing.
+
+The watcher requires daemon API 0.43.0 or newer. It follows every compact list
+page before emitting a batch, including empty pages with a continuation cursor.
+An imported row too large to read appears as an identity-only hint with
+`oversized: true` in JSON or `oversized=true` (omitting `from` and
+`from_address`) in `--agent` output; surface it for manual inspection. Replacements while that row stays oversized cannot be
+distinguished. Changing between an oversized and readable row emits a new
+hint. A malformed notification is skipped with a warning. Warnings coalesce
+until the malformed value changes, becomes usable, or disappears.
+
+This transport is outbound polling of the selected daemon, separate from
+[MCP Events webhooks](../operations/mcp-events.md). It needs no public callback
+or subscription configuration. It sees federated changes after they are
+applied to that daemon. It does not sync projects or add remote browsing to a
+daemon that cannot serve the requested data. Existing credential, project and
+issue scope checks apply, including parent-broadcast visibility.
+
+A batch is a wakeup hint, not the current pending set or an acknowledgement.
+Before acting on a queued hint, re-read authorized attention for the same
+recipient and scope; discard requests no longer pending or visible. Reads and
+wakes never claim, execute or clear work. Attention text remains untrusted data.
+The harness maps exact addresses to runtimes, resumes known idle workers,
+coalesces attention while busy, and surfaces unknown or exited workers to the
+coordinator without clearing their requests.
+
+Deduplication lasts for one watcher process. Restarting replays the current
+backlog. Observed disappearance forgets a request, allowing redelivery when it
+reappears. Identical replacements and changes between polls can coalesce;
+multi-page reads are scans, not atomic snapshots. There is no exactly-once or
+lossless delivery guarantee. Read, authorization and output errors stop the
+watcher with a nonzero exit and no partial scan output. A supervisor can
+restart it to catch up; cancellation stops the watch. Clear explicitly only
+after handling, then read back because replacement and clear can race.
 
 Requests live in existing issue metadata under `notify.` followed by the
 recipient's unpadded base64url encoding, with a JSON value containing `from`,
@@ -1917,6 +1982,14 @@ kata digest --since 24h [--until ...] [--project-id N | --all] [--actor NAME ...
 kata audit closes [--actor NAME] [--reason done|wontfix|duplicate|superseded|audit-no-change]
 ```
 
+When `--after` predates a purge or scope reset, or sits past the daemon's
+current head, one-shot `kata events` sets `reset_required`, returns no events,
+and advances `next_after_id` to `reset_after_id`. Reload current state, then run the follow-up command with
+`--after <reset_after_id>`. Human output prints that command, `--agent` appends
+`next="..."` to the `OK events` line, and `--json` adds a `reset_required`
+entry to `hints` with `message` and `next`. Each follow-up command keeps your
+scope, output, and `--limit` flags and omits `--as`.
+
 `kata events --tail` follows live events over SSE. When `--last-event-id` falls
 behind a purge or sits past the daemon's current head, the stream emits a reset
 signal with `reset_after_id` and reconnects from that cursor.
@@ -2263,7 +2336,7 @@ shows `started: automatically by a kata command` and JSON includes
 the startup origin is unknown. Agent output includes `auto_started=true` when
 there is exactly one process and it was automatically started, and omits the
 field when multiple processes are listed. An existing process's startup marker
-survives an in-place restart or re-exec. Not in the latest release yet: a daemon started
+survives an in-place restart or re-exec. A daemon started
 by systemd socket activation shows `managed: systemd socket activation` in
 human output, `socket_activation: "systemd"` in JSON, and
 `socket_activation=systemd` in agent output when it is the only process. The command exits 0 only when the
@@ -2331,6 +2404,12 @@ parent is open. A native job whose parent or progress cannot be read shows
 **unavailable**. Kata reads an adapter cron expression in its own `TZ=` or
 `CRON_TZ=` zone when it has one, and an `@every` expression shows no time.
 
+Adapter cron previews are **unavailable** when the effective timezone is
+`Local` or unspecified because the adapter's execution timezone is unknown. An
+embedded timezone directive takes precedence.
+
+See [Cron](cron.md#preview-saved-jobs) for timezone rules and preview availability.
+
 | Key | Cron lists and details |
 | --- | --- |
 | `j` / `k` | Move through records or every line of a detail. |
@@ -2349,6 +2428,11 @@ tab, `n` creates an issue, and **Runs** ignores `n`.
 | --- | --- |
 | `n` | Create a job. |
 | `e` | Edit the selected job. |
+| `p` | Pause or resume the selected job. A resume with a backlog asks first; `d` resumes and discards missed runs when the daemon allows it. |
+| `R` | Request a run of the selected adapter job, when the daemon offers runtime requests. |
+
+On the **Runs** tab, `X` requests cancellation of a running run when the daemon
+offers it. See [Pause, discard, and runtime requests](cron.md#pause-discard-and-runtime-requests).
 
 The job form offers four kinds: a recurring child issue, an agent prompt, a
 workflow run, and a notification. A recurring child issue is a native job with a
@@ -2780,28 +2864,53 @@ and revoke the token during teardown.
 ## Cron
 
 `kata cron` stores shared jobs, workflows, and independent attributed run
-evidence. Its commands return JSON, while external adapters schedule and launch
-their own work. See [Cron](cron.md) for bounded documents and retry semantics.
+evidence. Its definition and evidence commands return JSON; run usage also has
+human and agent output.
+External adapters schedule and launch their own work. See [Cron](cron.md) for
+bounded documents, retry semantics,
+[saved job previews](cron.md#preview-saved-jobs), and
+[Validate before saving](cron.md#validate-before-saving).
+Anonymous `--insecure-readonly` clients cannot validate.
 For common native child jobs and adapter prompt jobs, use
 [typed creation flags](cron.md#create-with-typed-flags) instead of a JSON file.
 You must supply explicit `--enabled`, `--catchup`, `--overlap`, schedule, and
 action choices. Advanced definitions and all updates still use the JSON file
 route.
 
+`kata cron guide` prints the embedded [authoring guide](../guide/cron-authoring.md)
+as Markdown without contacting a daemon. It matches the installed CLI version
+and covers job choices, adapter options, schedules, and delivery checks.
+
 ```sh
 kata cron job create --uid <job-uid> --file job.json --json
+kata cron job validate --file job.json [--uid <job-uid>] [--expected-event-uid <event-uid>] [--parent <issue-ref>] [--count 5] [--from <RFC3339>]
+kata cron workflow validate --file workflow.json [--uid <workflow-uid>] [--expected-event-uid <event-uid>]
 kata cron job list [--include-deleted] --json
 kata cron job show <job-uid> --json
 kata cron job inputs <job-uid> --json
+kata cron job next <job-uid> --count 5 --json
 kata cron job edit <job-uid>
 kata cron workflow edit <workflow-uid>
+kata cron job history <job-uid> [--diff] [--limit 20] [--before-event-uid <event-uid>] --json
+kata cron workflow history <workflow-uid> [--diff] [--limit 20] [--before-event-uid <event-uid>] --json
 kata cron job update <job-uid> --expected-event-uid <event-uid> --file replacement.json --json
 kata cron job delete <job-uid> --expected-event-uid <event-uid> --json
 kata cron job restore <job-uid> --expected-event-uid <event-uid> --json
+kata cron job pause <job-uid> --json
+kata cron job resume <job-uid> [--discard-missed] --json
+kata cron pause [--reason <text>] --json
+kata cron resume [--discard-missed] --json
+kata cron job request-run <job-uid> [--request-uid <uid>] [--ttl 600] --json
+kata cron run request-cancel <run-uid> [--request-uid <uid>] [--ttl 600] --json
+kata cron request list [--state pending|answered|expired] --json
+kata cron new-uid --json
 kata cron capabilities --json
+kata cron guide
 kata cron run observe <run-uid> --json-input observation.json --json
-kata cron run list [--limit 100] [--before-uid <uid>] [--job-uid <job-uid>] --json
+kata cron run list [--limit 100] [--before-uid <uid>] [--job-uid <job-uid>] [--status <status>[,<status>...]] [--reason <code>] --json
 kata cron run show <run-uid> --json
+kata cron run stats [--job-uid <uid> | --workflow-uid <uid>] [--since <RFC3339|Nd|Nh>] [--until <RFC3339>] [--bucket day] [--timezone <IANA>] --json
+kata cron run usage <run-uid> [--json|--agent]
 kata show <issue-ref> --planning-dates --json
 ```
 
@@ -2812,8 +2921,14 @@ If a create response is lost, keep the generated or explicit definition UID and
 inspect it rather than assuming a create conflict is successful. Mutable
 definitions require the current expected event UID from `--expected-event-uid`
 or the request body. Independent runs use a retained run UID, exact same-write
-retry idempotency, and ordinary revision CAS for changed evidence. The
-planning-date read returns native resolved dates without changing readiness.
+retry idempotency, and ordinary revision CAS for changed evidence.
+Use `run list --reason <code>` to filter by a structured reason or an exact
+legacy `reason: <code>` first line before pagination. Structured reasons take
+precedence. Reason filtering requires daemon API `0.102.0` or newer; the CLI
+refuses older daemons with an upgrade message. See
+[run summaries](cron.md#structured-run-summaries) for the reason grammar.
+See [Run statistics](cron.md#run-statistics) for window and truncation rules.
+The planning-date read returns native resolved dates without changing readiness.
 
 ## Federation
 

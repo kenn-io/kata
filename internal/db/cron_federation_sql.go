@@ -227,3 +227,51 @@ func PrepareCronAdoption(ctx context.Context, tx *sql.Tx, project Project, targe
 	}
 	return events, nil
 }
+
+// RequireAdoptionEventFeatures checks the emitted baseline when it contains
+// session evidence. Session-free adoption retains its existing compatibility.
+func RequireAdoptionEventFeatures(advertised string, events []CronEvent) error {
+	required := ""
+	for _, event := range events {
+		features, err := PayloadRequiredFeatures(event.Type, event.Payload)
+		if err != nil {
+			return err
+		}
+		required = MergeEventFeatures(required, features)
+	}
+	if RequireEventFeatures(required, CronRunSessionsEventFeature) != nil {
+		return nil
+	}
+	return RequireEventFeatures(advertised, required)
+}
+
+// ProjectHasPendingCronRunSessions reports whether the project retains any
+// local-origin unresolved cron.run.* event carrying session evidence, including
+// history from before a later clear.
+func ProjectHasPendingCronRunSessions(ctx context.Context, tx *sql.Tx, projectID int64, originInstanceUID string) (bool, error) {
+	//nolint:gosec // Only fixed federation SQL is concatenated; project and origin UID are bound.
+	rows, err := tx.QueryContext(ctx, `SELECT e.type, e.payload FROM events e
+WHERE e.project_id=$1
+  AND e.origin_instance_uid=$2
+  AND e.type LIKE 'cron.%'
+  AND e.type IN ('cron.run.observed','cron.run.snapshot')
+  AND `+FederationUnresolvedEventSQL("e"), projectID, originInstanceUID)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var kind, payload string
+		if err := rows.Scan(&kind, &payload); err != nil {
+			return false, err
+		}
+		feature, err := runSessionFeature(kind, payload)
+		if err != nil {
+			return false, err
+		}
+		if feature != "" {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}

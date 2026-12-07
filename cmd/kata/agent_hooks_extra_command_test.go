@@ -137,7 +137,7 @@ func TestExtraAgentEmittedCommandsConsumeNativeFixtures(t *testing.T) {
 				var payload string
 				switch target {
 				case "antigravity":
-					payload = `{"conversationId":"native-session","workspacePaths":["/workspace/example"],"invocationNum":0,"initialNumSteps":0}`
+					payload = `{"hookEventName":"SessionStart","conversationId":"native-session","workspacePaths":["/workspace/example"],"cwd":"/workspace/example"}`
 				case "zcode", "grok":
 					payload = fmt.Sprintf(`{"hookEventName":%q,"sessionId":"native-session","cwd":"/workspace/example","source":"startup"}`, call.event)
 				default:
@@ -164,7 +164,7 @@ func TestExtraAgentEmittedCommandsConsumeNativeFixtures(t *testing.T) {
 					case "kimi-code":
 						require.Equal(t, "fixture contract\n", string(output))
 					case "antigravity":
-						require.JSONEq(t, `{"injectSteps":[{"ephemeralMessage":"fixture contract"}]}`, string(output))
+						require.JSONEq(t, `{"injectSteps":[{"systemMessage":{"systemMessage":"fixture contract"}}]}`, string(output))
 					default:
 						require.JSONEq(t, `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"fixture contract"}}`, string(output))
 					}

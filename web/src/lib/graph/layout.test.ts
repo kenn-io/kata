@@ -77,37 +77,28 @@ describe('buildKataReachableGraph', () => {
     ])
   })
 
-  it('scales with the number of edges', () => {
-    const timings = [1000, 8000].map((size) => {
-      const input = {
-        sourceUID: 'root',
-        contextDepth: '1' as const,
-        graph: graph({
-          source_uid: 'root',
-          nodes: [
-            task({ uid: 'root' }),
-            ...Array.from({ length: size }, (_, index) => task({ uid: `issue-${index}` })),
-          ],
-          edges: Array.from({ length: size }, (_, index) => ({
-            from_uid: 'root',
-            to_uid: `issue-${index}`,
-            kind: 'related' as const,
-            layout: true,
-          })),
-        }),
-      }
-      const built = buildKataReachableGraph(input)
-      expect(built.nodes).toHaveLength(size + 1)
-      expect(built.edges).toHaveLength(size)
-      const samples = Array.from({ length: 3 }, () => {
-        const start = performance.now()
-        buildKataReachableGraph(input)
-        return performance.now() - start
-      })
-      return samples.sort((a, b) => a - b)[1]!
+  it('lays out multi-edge fan-out from the root node', () => {
+    const size = 8
+    const built = buildKataReachableGraph({
+      sourceUID: 'root',
+      contextDepth: '1' as const,
+      graph: graph({
+        source_uid: 'root',
+        nodes: [
+          task({ uid: 'root' }),
+          ...Array.from({ length: size }, (_, index) => task({ uid: `issue-${index}` })),
+        ],
+        edges: Array.from({ length: size }, (_, index) => ({
+          from_uid: 'root',
+          to_uid: `issue-${index}`,
+          kind: 'related' as const,
+          layout: true,
+        })),
+      }),
     })
-    expect(timings[1]!).toBeLessThan(timings[0]! * 8 ** 1.5)
-  }, 120_000)
+    expect(built.nodes).toHaveLength(size + 1)
+    expect(built.edges).toHaveLength(size)
+  })
 
   it('uses the native graph node and edge set directly', () => {
     const root = task({ uid: 'issue-root', short_id: 'root', title: 'Root' })

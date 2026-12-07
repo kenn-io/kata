@@ -14,9 +14,10 @@
 package textsafe
 
 import (
-	"regexp"
 	"strings"
 	"unicode"
+
+	"go.kenn.io/kata/internal/lazyre"
 )
 
 // ansiEscapePattern matches the two ANSI escape families an agent-
@@ -30,7 +31,7 @@ import (
 // strip below removes their introducer (ESC) so they cannot
 // initiate. Stripping the introducer alone leaves the payload as
 // plain text in the buffer, which is the conservative outcome.
-var ansiEscapePattern = regexp.MustCompile(
+var ansiEscapePattern = lazyre.New(
 	`\x1b\[[0-9;?]*[a-zA-Z]|\x1b\]([^\x07\x1b]|\x1b[^\\])*(\x07|\x1b\\)`,
 )
 
@@ -40,6 +41,9 @@ var ansiEscapePattern = regexp.MustCompile(
 // to count visible cells in already-styled output — sanitization
 // (Block / Line) would mangle the content. Not for input rendering.
 func StripANSI(s string) string {
+	if strings.IndexByte(s, '\x1b') < 0 {
+		return s
+	}
 	return ansiEscapePattern.ReplaceAllString(s, "")
 }
 
@@ -64,7 +68,9 @@ func Block(s string) string {
 	if s == "" {
 		return s
 	}
-	s = ansiEscapePattern.ReplaceAllString(s, "")
+	if strings.IndexByte(s, '\x1b') >= 0 {
+		s = ansiEscapePattern.ReplaceAllString(s, "")
+	}
 	if !strings.ContainsFunc(s, IsUnsafeTerminalRune) {
 		return s
 	}

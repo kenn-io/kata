@@ -154,50 +154,62 @@ type FederationStatusBody struct {
 
 // FederationProjectStatus summarizes one local project's federation health.
 type FederationProjectStatus struct {
-	Embedding                   *FederationEmbeddingStatus    `json:"embedding,omitempty"`
-	ProjectID                   int64                         `json:"project_id"`
-	ProjectUID                  string                        `json:"project_uid"`
-	ProjectName                 string                        `json:"project_name"`
-	Role                        string                        `json:"role"`
-	Enabled                     bool                          `json:"enabled"`
-	PushEnabled                 bool                          `json:"push_enabled"`
-	BoundActor                  string                        `json:"bound_actor,omitempty"`
-	HubURL                      string                        `json:"hub_url,omitempty"`
-	HubProjectID                int64                         `json:"hub_project_id,omitempty,omitzero"`
-	HubProjectUID               string                        `json:"hub_project_uid,omitempty"`
-	Capabilities                string                        `json:"capabilities,omitempty"`
-	AllowInsecure               bool                          `json:"allow_insecure,omitempty,omitzero"`
-	CredentialStatus            string                        `json:"credential_status,omitempty"`
-	ProviderStatus              string                        `json:"provider_status,omitempty"`
-	CredentialExpiresAt         *time.Time                    `json:"credential_expires_at,omitempty"`
-	PullCursorEventID           int64                         `json:"pull_cursor_event_id"`
-	PushCursorEventID           int64                         `json:"push_cursor_event_id"`
-	PendingPushCount            int64                         `json:"pending_push_count"`
-	PendingPushHighWaterEventID int64                         `json:"pending_push_high_water_event_id"`
-	EnrollmentCount             int64                         `json:"enrollment_count"`
-	LiveClaimCount              int64                         `json:"live_claim_count"`
-	PendingClaimCount           int64                         `json:"pending_claim_count"`
-	ActiveQuarantineCount       int64                         `json:"active_quarantine_count"`
-	ActiveQuarantines           []FederationQuarantineSummary `json:"active_quarantines"`
-	ResetBlocker                string                        `json:"reset_blocker,omitempty"`
-	RootSigningKey              string                        `json:"root_signing_key,omitempty" enum:"available,unavailable"`
-	RelayCheckpointBytes        int64                         `json:"relay_checkpoint_bytes,omitempty,omitzero" doc:"Measured size in bytes of the signed relay reset checkpoint this root would build for the project now. Present only for hub projects rooted on this daemon."`
-	RelayCheckpointCapacity     int64                         `json:"relay_checkpoint_capacity_bytes,omitempty,omitzero" doc:"Largest relay reset checkpoint this root builds. New relay enrollments are refused with 409 relay_project_too_large once relay_checkpoint_bytes exceeds it. Present only for hub projects rooted on this daemon."`
-	RelayCheckpointError        string                        `json:"relay_checkpoint_error,omitempty" doc:"Why the relay checkpoint could not be measured for this status read. The size fields are omitted while it is set."`
-	UnresolvedViolationCount    int64                         `json:"unresolved_violation_count"`
-	RecentViolationCount        int64                         `json:"recent_violation_count"`
-	RecentViolations            []FederationViolationSummary  `json:"recent_violations"`
-	LastSyncAt                  *time.Time                    `json:"last_sync_at,omitempty"`
-	LastSuccessfulSyncAt        *time.Time                    `json:"last_successful_sync_at,omitempty"`
-	LastPullStartedAt           *time.Time                    `json:"last_pull_started_at,omitempty"`
-	LastPullSuccessAt           *time.Time                    `json:"last_pull_success_at,omitempty"`
-	LastPushStartedAt           *time.Time                    `json:"last_push_started_at,omitempty"`
-	LastPushSuccessAt           *time.Time                    `json:"last_push_success_at,omitempty"`
-	LastErrorAt                 *time.Time                    `json:"last_error_at,omitempty"`
-	LastError                   *string                       `json:"last_error,omitempty"`
-	HasSyncError                bool                          `json:"has_sync_error,omitempty" doc:"True when a sync error was recorded and omit_errors removed its text."`
-	LastResetAt                 *time.Time                    `json:"last_reset_at,omitempty"`
-	SyncRetry                   *FederationSyncRetry          `json:"sync_retry,omitempty" doc:"Present while this daemon's federation runner waits before it contacts the hub for this spoke binding again."`
+	Embedding                   *FederationEmbeddingStatus            `json:"embedding,omitempty"`
+	ProjectID                   int64                                 `json:"project_id"`
+	ProjectUID                  string                                `json:"project_uid"`
+	ProjectName                 string                                `json:"project_name"`
+	Role                        string                                `json:"role"`
+	Enabled                     bool                                  `json:"enabled"`
+	PushEnabled                 bool                                  `json:"push_enabled"`
+	BoundActor                  string                                `json:"bound_actor,omitempty"`
+	HubURL                      string                                `json:"hub_url,omitempty"`
+	HubProjectID                int64                                 `json:"hub_project_id,omitempty,omitzero"`
+	HubProjectUID               string                                `json:"hub_project_uid,omitempty"`
+	Capabilities                string                                `json:"capabilities,omitempty"`
+	AllowInsecure               bool                                  `json:"allow_insecure,omitempty,omitzero"`
+	CredentialStatus            string                                `json:"credential_status,omitempty"`
+	ProviderStatus              string                                `json:"provider_status,omitempty"`
+	CredentialExpiresAt         *time.Time                            `json:"credential_expires_at,omitempty"`
+	PullCursorEventID           int64                                 `json:"pull_cursor_event_id"`
+	PushCursorEventID           int64                                 `json:"push_cursor_event_id"`
+	PendingPushCount            int64                                 `json:"pending_push_count"`
+	PendingPushHighWaterEventID int64                                 `json:"pending_push_high_water_event_id"`
+	EnrollmentCount             int64                                 `json:"enrollment_count"`
+	LiveClaimCount              int64                                 `json:"live_claim_count"`
+	PendingClaimCount           int64                                 `json:"pending_claim_count"`
+	ActiveQuarantineCount       int64                                 `json:"active_quarantine_count"`
+	ActiveQuarantines           []FederationQuarantineSummary         `json:"active_quarantines"`
+	ResetBlocker                string                                `json:"reset_blocker,omitempty"`
+	RootSigningKey              string                                `json:"root_signing_key,omitempty" enum:"available,unavailable"`
+	RelayCheckpointBytes        int64                                 `json:"relay_checkpoint_bytes,omitempty,omitzero" doc:"Measured size in bytes of the signed relay reset checkpoint this root would build for the project now. Present only for hub projects rooted on this daemon."`
+	RelayCheckpointCapacity     int64                                 `json:"relay_checkpoint_capacity_bytes,omitempty,omitzero" doc:"Largest relay reset checkpoint this root builds. New relay enrollments are refused with 409 relay_project_too_large once relay_checkpoint_bytes exceeds it. Present only for hub projects rooted on this daemon."`
+	RelayCheckpointError        string                                `json:"relay_checkpoint_error,omitempty" doc:"Why the relay checkpoint could not be measured for this status read. The size fields are omitted while it is set."`
+	UnresolvedViolationCount    int64                                 `json:"unresolved_violation_count"`
+	RecentViolationCount        int64                                 `json:"recent_violation_count"`
+	RecentViolations            []FederationViolationSummary          `json:"recent_violations"`
+	LastSyncAt                  *time.Time                            `json:"last_sync_at,omitempty"`
+	LastSuccessfulSyncAt        *time.Time                            `json:"last_successful_sync_at,omitempty"`
+	LastPullStartedAt           *time.Time                            `json:"last_pull_started_at,omitempty"`
+	LastPullSuccessAt           *time.Time                            `json:"last_pull_success_at,omitempty"`
+	LastPushStartedAt           *time.Time                            `json:"last_push_started_at,omitempty"`
+	LastPushSuccessAt           *time.Time                            `json:"last_push_success_at,omitempty"`
+	LastErrorAt                 *time.Time                            `json:"last_error_at,omitempty"`
+	LastError                   *string                               `json:"last_error,omitempty"`
+	LastHubErrors               []ErrorBody                           `json:"last_hub_errors,omitempty" doc:"Hub error responses in the last sync error, in order, with the code, message, hint, and data each hub sent. Absent when that error holds no hub error response or when omit_errors removed the error text."`
+	HasSyncError                bool                                  `json:"has_sync_error,omitempty" doc:"True when a sync error was recorded and omit_errors removed its text."`
+	LastResetAt                 *time.Time                            `json:"last_reset_at,omitempty"`
+	SyncRetry                   *FederationSyncRetry                  `json:"sync_retry,omitempty" doc:"Present while this daemon's federation runner waits before it contacts the hub for this spoke binding again."`
+	Reconciliation              *FederationConfigReconciliationStatus `json:"reconciliation,omitempty" doc:"Present while this daemon's declarative federation reconciler has not yet converged this project's mapping."`
+}
+
+// FederationConfigReconciliationStatus reports one configured mapping's
+// sanitized convergence state while it is pending or conflicted.
+type FederationConfigReconciliationStatus struct {
+	State             string     `json:"state" enum:"pending,conflict" doc:"pending: awaiting an attempt or retrying a runtime failure. conflict: incompatible configuration, credentials, local binding, or terminal provider decision."`
+	LastAttemptAt     *time.Time `json:"last_attempt_at,omitempty"`
+	NextAttemptAt     *time.Time `json:"next_attempt_at,omitempty"`
+	LastErrorCategory string     `json:"last_error_category,omitempty"`
+	LastErrorStatus   int        `json:"last_error_status,omitempty,omitzero"`
 }
 
 // FederationSyncRetry is a spoke binding's automatic retry schedule after the
@@ -305,6 +317,7 @@ type RelayResetRequest struct {
 	EventFeatures string `header:"X-Kata-Event-Features"`
 	ProjectID     int64  `path:"project_id"`
 	Authorization string `header:"Authorization"`
+	Epoch         int64  `query:"epoch" minimum:"0"`
 }
 
 // RelayResetResponse returns the retained signed checkpoint and its hop translation.

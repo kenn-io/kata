@@ -198,7 +198,7 @@ func TestSignedFederationRestrictedIngressRoundTrip(t *testing.T) {
 		retryDisconnect := disconnectSigned()
 		require.Equal(t, http.StatusOK, retryDisconnect.Code,
 			"signed self-revocation retry must survive revoked grant and parent authority; response=%s", retryDisconnect.Body.String())
-		_, err = client.RelayReset(t.Context(), project.ID)
+		_, err = client.RelayReset(t.Context(), project.ID, 0)
 		require.ErrorContains(t, err, "404", "ordinary relay data access still obeys project visibility")
 		_, _, err = env.DB.SetProjectAccessPolicy(t.Context(), db.ProjectAccessPolicy{
 			ProjectUID: project.UID, Visibility: "all",

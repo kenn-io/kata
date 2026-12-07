@@ -589,7 +589,7 @@ func buildResolveRequest(ctx context.Context, startPath string) (map[string]any,
 			if canonical == "" || canonical == current {
 				return nil
 			}
-			if err := config.WriteProjectConfig(workspaceRoot, canonical); err != nil {
+			if err := config.RepairProjectConfig(workspaceRoot, canonical); err != nil {
 				return fmt.Errorf("rewrite .kata.toml: %w", err)
 			}
 			return nil

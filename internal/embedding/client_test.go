@@ -257,6 +257,14 @@ func TestGenerationFingerprintComponents(t *testing.T) {
 	if vertex.Generation().Fingerprint() == openai.Generation().Fingerprint() {
 		t.Fatal("Vertex and OpenAI must use separate generations")
 	}
+	cfg.API = "kit"
+	kit, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current, err := kit.Space().Matches(openai.Generation().Fingerprint()); err != nil || current {
+		t.Fatalf("Kit roles must rebuild vectors embedded without them: current=%t err=%v", current, err)
+	}
 }
 
 func TestEncodeFuncRecoversPanic(t *testing.T) {

@@ -28,6 +28,7 @@ func dropNativeCronSchema(ctx context.Context, t *testing.T, admin *sql.DB, sche
 }
 
 func TestNativeCronMigrationPreservesVersion30(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
 	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
@@ -54,8 +55,7 @@ func TestNativeCronMigrationPreservesVersion30(t *testing.T) {
 	dropCommentReplySchema(ctx, t, admin, schema)
 	dropProjectAccessSchema(ctx, t, admin, schema)
 	dropNativeCronSchema(ctx, t, admin, schema)
-	_, err = admin.ExecContext(ctx, `UPDATE cron_upgrade.meta SET value='30' WHERE key='schema_version'`)
-	require.NoError(t, err)
+	stampSchemaVersion(ctx, t, admin, "cron_upgrade", "30")
 	require.Equal(t, "296b297d7f2e06a90d7d93e89fc851903eba4a8d7d41316aca0a4db6dca8e103", columnFingerprint(ctx, t, admin, schema))
 	upgraded, err := pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{Schema: schema, SchemaMode: pgstore.SchemaModeBootstrap})
 	require.NoError(t, err)
@@ -109,6 +109,7 @@ func cronPhysicalShape(ctx context.Context, t *testing.T, admin *sql.DB, schema 
 }
 
 func TestNativeCronMigrationRollback(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
 	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)

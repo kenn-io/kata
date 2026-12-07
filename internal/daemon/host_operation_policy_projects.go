@@ -3,7 +3,7 @@ package daemon
 func registerProjectOperationPolicies(policies map[string]HostOperationPolicy) {
 	registerHostOperations(policies, HostOperationPolicy{
 		Kind: hostOperationProjectRead, Capability: hostCapabilityRead,
-	}, "listProjects", "showProject", "readProjectByName")
+	}, "listProjects", "showProject", "readProjectByName", "getProjectNotificationActor")
 
 	registerHostOperations(policies, HostOperationPolicy{
 		Kind: hostOperationProjectAdministration, Capability: hostCapabilityManage,
@@ -27,7 +27,7 @@ func registerProjectOperationPolicies(policies map[string]HostOperationPolicy) {
 	registerHostOperations(policies, HostOperationPolicy{
 		Kind: hostOperationIntegrationAdministration, Capability: hostCapabilityManage,
 		Mutation: true, restricted: true,
-	}, "enableIssueSync", "disableIssueSync", "runIssueSyncOnce")
+	}, "enableIssueSync", "disableIssueSync", "runIssueSyncOnce", "importGitHubProject")
 
 	registerHostOperations(policies, HostOperationPolicy{
 		Kind: hostOperationIntegrationAdministration, Capability: hostCapabilityManage,

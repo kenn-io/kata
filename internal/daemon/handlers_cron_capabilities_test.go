@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/agentsview"
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -27,7 +30,7 @@ func TestCronCapabilitiesEmptyProjectReadOnly(t *testing.T) {
 		EventFeatures []string `json:"event_features"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &body))
-	require.Equal(t, []string{"cron_v1"}, body.EventFeatures)
+	require.ElementsMatch(t, []string{db.CronRunSummaryV2Feature, db.CronEventFeature, db.CronRunSkippedEventFeature, db.CronRunSessionsEventFeature}, body.EventFeatures)
 	require.Contains(t, string(raw), project.UID)
 	after, err := env.DB.UIEventCursor(t.Context())
 	require.NoError(t, err)
@@ -52,20 +55,37 @@ func TestCronCapabilitiesProjectScopedHostRead(t *testing.T) {
 	require.NoError(t, err)
 	other, err := env.DB.CreateProject(t.Context(), "other-project")
 	require.NoError(t, err)
-	host := &capabilitiesReadHost{projectID: project.ID}
-	server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, HostAccess: host})
-	t.Cleanup(func() { require.NoError(t, server.Close()) })
-	for _, tc := range []struct {
-		id   int64
-		want int
-	}{{project.ID, 200}, {other.ID, 404}} {
-		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/capabilities", tc.id), nil)
-		request = request.WithContext(daemon.WithPrincipal(request.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Subject: "reader", Actor: "reader"}))
-		recorder := httptest.NewRecorder()
-		server.Handler().ServeHTTP(recorder, request)
-		require.Equalf(t, tc.want, recorder.Code, "%s", recorder.Body.String())
+	service, err := agentsview.NewService(config.ResolvedAgentsView{}, false)
+	require.NoError(t, err)
+	for _, op := range []struct {
+		method, path, body, id string
+		allowed                int
+	}{
+		{http.MethodGet, "/api/v1/projects/%d/cron/capabilities", "", "getCronCapabilities", http.StatusOK},
+		{http.MethodPost, "/api/v1/projects/%d/cron/jobs/validate", `{"name":"Inspect","definition":{"version":1,"kind":"job","enabled":true,"trigger":{"kind":"manual"},"action":{"kind":"execute","prompt":"Review"},"issue":{"kind":"per-run","title":"Review"},"overlap":"forbid","catchup":"latest"}}`, "validateCronJob", http.StatusOK},
+		{http.MethodGet, fmt.Sprintf("/api/v1/projects/%%d/cron/runs/%s/usage", cronHTTPUID(t)), "", "getCronRunUsage", http.StatusServiceUnavailable},
+	} {
+		t.Run(op.id, func(t *testing.T) {
+			host := &capabilitiesReadHost{projectID: project.ID}
+			server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, HostAccess: host, AgentsView: service})
+			t.Cleanup(func() { require.NoError(t, server.Close()) })
+			for _, tc := range []struct {
+				id   int64
+				want int
+			}{{project.ID, op.allowed}, {other.ID, http.StatusNotFound}} {
+				request := httptest.NewRequestWithContext(t.Context(), op.method, fmt.Sprintf(op.path, tc.id), strings.NewReader(op.body))
+				if op.body != "" {
+					request.Header.Set("Content-Type", "application/json")
+				}
+				request = request.WithContext(daemon.WithPrincipal(request.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Subject: "reader", Actor: "reader"}))
+				recorder := httptest.NewRecorder()
+				server.Handler().ServeHTTP(recorder, request)
+				require.Equalf(t, tc.want, recorder.Code, "%s", recorder.Body.String())
+			}
+			require.Len(t, host.calls, 2)
+			require.Equal(t, op.id, host.calls[0].ID)
+			require.Equal(t, "read", string(host.calls[0].Policy.Capability))
+			require.False(t, host.calls[0].Policy.Mutation)
+		})
 	}
-	require.Len(t, host.calls, 2)
-	require.Equal(t, "getCronCapabilities", host.calls[0].ID)
-	require.False(t, host.calls[0].Policy.Mutation)
 }

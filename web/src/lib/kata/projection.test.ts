@@ -4,6 +4,16 @@ import type { UISnapshot } from '../state/snapshot'
 import { normalizeKataUISnapshot } from './projection'
 
 describe('normalizeKataUISnapshot', () => {
+  test('carries each collection issue comment count, treating an absent count as none', () => {
+    const wire = snapshot()
+    wire.collection[0] = { ...wire.collection[0]!, comment_count: 4 }
+
+    const projected = normalizeKataUISnapshot(wire)
+
+    expect(projected.issues.find((issue) => issue.uid === 'issue-parent')?.comment_count).toBe(4)
+    expect(projected.issues.find((issue) => issue.uid === 'issue-child')?.comment_count).toBe(0)
+  })
+
   test('projects the effective close independently of history', () => {
     const wire = snapshot()
     wire.selected!.history = []
@@ -576,4 +586,32 @@ test('snapshot normalization preserves comment identities, links, and edit state
     reply: { uid: 'target-comment' },
     edited_at: '2030-01-02T00:00:00Z',
   })
+})
+
+test('snapshot normalization keeps __proto__ metadata keys as own properties without changing prototypes', () => {
+  const wire = snapshot()
+  const issueMetadata = JSON.parse('{"__proto__":{"deadline_on":123}}') as Record<string, unknown>
+  const projectMetadata = JSON.parse('{"__proto__":{"area":42}}') as Record<string, unknown>
+  wire.catalog[0]!.project.metadata =
+    projectMetadata as (typeof wire.catalog)[0]['project']['metadata']
+  wire.collection = [
+    {
+      ...issue('issue-proto', 'p1', 'Proto task'),
+      metadata: issueMetadata as NonNullable<UISnapshot['collection']>[number]['metadata'],
+    },
+  ]
+
+  const normalized = normalizeKataUISnapshot(wire)
+  const normalizedProjectMetadata = normalized.projects[0]!.metadata
+  const normalizedIssueMetadata = normalized.issues[0]!.metadata
+
+  expect(Object.getPrototypeOf(normalizedProjectMetadata)).toBe(Object.prototype)
+  expect(normalizedProjectMetadata.area).toBeUndefined()
+  expect(Object.prototype.hasOwnProperty.call(normalizedProjectMetadata, '__proto__')).toBe(true)
+  expect(Object.isFrozen(normalizedProjectMetadata)).toBe(true)
+
+  expect(Object.getPrototypeOf(normalizedIssueMetadata)).toBe(Object.prototype)
+  expect(normalizedIssueMetadata.deadline_on).toBeUndefined()
+  expect(Object.prototype.hasOwnProperty.call(normalizedIssueMetadata, '__proto__')).toBe(true)
+  expect(Object.isFrozen(normalizedIssueMetadata)).toBe(true)
 })

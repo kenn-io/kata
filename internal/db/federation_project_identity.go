@@ -22,6 +22,7 @@ func IsFederationLocalMetaKey(key string) bool {
 	return strings.HasPrefix(key, FederationSpokeNamePrefix) ||
 		strings.HasPrefix(key, FederationHeldCursorPrefix) ||
 		strings.HasPrefix(key, FederationAcknowledgedEventPrefix) ||
+		strings.HasPrefix(key, DisplacedRelayReceiptPrefix) ||
 		strings.HasPrefix(key, FederationAcceptedCommentPrefix) ||
 		strings.HasPrefix(key, FederationLeaveFencePrefix)
 }
@@ -89,19 +90,33 @@ func CheckFederationProjectIdentityRetirement(ctx context.Context, tx federation
 			return ErrFederationProjectIdentityRequired
 		}
 	}
-	owners := map[string]int64{}
 	cutoffs := map[string]int64{}
+	if err := checkProjectEventsIdentityRetirement(ctx, tx, project, joinedIDs, joinedUIDs, cutoffs); err != nil {
+		return err
+	}
+	return checkOtherProjectsMoveIdentityRetirement(ctx, tx, project, joinedIDs, joinedUIDs, cutoffs)
+}
+
+func checkProjectEventsIdentityRetirement(
+	ctx context.Context,
+	tx federationHistoryQuery,
+	project Project,
+	joinedIDs map[int64]bool,
+	joinedUIDs map[string]bool,
+	cutoffs map[string]int64,
+) error {
 	var afterID int64
 	for {
 		const limit = 1000
 		rows, err := tx.QueryContext(ctx, `SELECT e.id,e.issue_uid,e.project_id,e.type,e.payload,i.project_id FROM events e
  JOIN issues i ON i.uid=e.issue_uid
- WHERE (e.project_id=$1 OR e.type='issue.moved') AND e.type<>'sync.reset_required' AND e.id>$2
+ WHERE e.project_id=$1 AND e.type<>'sync.reset_required' AND e.id>$2
  ORDER BY e.id LIMIT $3`, project.ID, afterID, limit)
 		if err != nil {
 			return err
 		}
-		var events []Event
+		var count int
+		var candidates []Event
 		for rows.Next() {
 			var event Event
 			var issueUID, payload string
@@ -110,9 +125,19 @@ func CheckFederationProjectIdentityRetirement(ctx context.Context, tx federation
 				_ = rows.Close()
 				return err
 			}
+			count++
+			afterID = event.ID
+			exposed := joinedIDs[ownerID]
+			if !exposed && event.Type == "issue.moved" {
+				parsed := PayloadMap([]byte(payload))
+				from, _ := StringValue(parsed["from_project_uid"])
+				exposed = parsed["snapshot"] != nil && joinedUIDs[from]
+			}
+			if !exposed {
+				continue
+			}
 			event.IssueUID, event.Payload = new(issueUID), payload
-			owners[issueUID] = ownerID
-			events = append(events, event)
+			candidates = append(candidates, event)
 		}
 		readErr, closeErr := rows.Err(), rows.Close()
 		if readErr != nil {
@@ -121,40 +146,112 @@ func CheckFederationProjectIdentityRetirement(ctx context.Context, tx federation
 		if closeErr != nil {
 			return closeErr
 		}
-		if err := loadFederationMoveHistoryCutoffs(ctx, tx, events, cutoffs); err != nil {
-			return err
-		}
-		for _, event := range events {
-			afterID = event.ID
-			if event.ID < cutoffs[*event.IssueUID] {
-				continue
+		if len(candidates) > 0 {
+			if err := loadFederationMoveHistoryCutoffs(ctx, tx, candidates, cutoffs); err != nil {
+				return err
 			}
-			payload := PayloadMap([]byte(event.Payload))
-			from, _ := StringValue(payload["from_project_uid"])
-			nativeMove := event.Type == "issue.moved" && payload["snapshot"] != nil
-			// Match the ordinary native feed: current ownership, original
-			// envelope, or an outbound move from a still-joined source/transit.
-			exposed := joinedIDs[owners[*event.IssueUID]] || joinedIDs[event.ProjectID] || (nativeMove && joinedUIDs[from])
-			if !exposed {
-				continue
-			}
-			if event.ProjectID == project.ID {
-				return ErrFederationProjectIdentityRequired
-			}
-			if !nativeMove {
-				continue // Bare local moves do not establish native federation lineage.
-			}
-			for _, key := range []string{"from_project_uid", "to_project_uid"} {
-				endpoint, _ := StringValue(payload[key])
-				if endpoint == project.UID {
+			for _, event := range candidates {
+				if event.ID >= cutoffs[*event.IssueUID] {
 					return ErrFederationProjectIdentityRequired
 				}
 			}
 		}
-		if len(events) < limit {
+		if count < limit {
 			return nil
 		}
 	}
+}
+
+func checkOtherProjectsMoveIdentityRetirement(
+	ctx context.Context,
+	tx federationHistoryQuery,
+	project Project,
+	joinedIDs map[int64]bool,
+	joinedUIDs map[string]bool,
+	cutoffs map[string]int64,
+) error {
+	projectRows, err := tx.QueryContext(ctx, `SELECT id FROM projects WHERE id<>$1 ORDER BY id`, project.ID)
+	if err != nil {
+		return err
+	}
+	var otherProjectIDs []int64
+	for projectRows.Next() {
+		var id int64
+		if err := projectRows.Scan(&id); err != nil {
+			_ = projectRows.Close()
+			return err
+		}
+		otherProjectIDs = append(otherProjectIDs, id)
+	}
+	readErr, closeErr := projectRows.Err(), projectRows.Close()
+	if readErr != nil {
+		return readErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	for _, otherProjectID := range otherProjectIDs {
+		var afterID int64
+		for {
+			const limit = 1000
+			rows, err := tx.QueryContext(ctx, `SELECT e.id,e.issue_uid,e.project_id,e.type,e.payload,i.project_id FROM events e
+ JOIN issues i ON i.uid=e.issue_uid
+ WHERE e.project_id=$1 AND e.type='issue.moved' AND e.id>$2
+ ORDER BY e.id LIMIT $3`, otherProjectID, afterID, limit)
+			if err != nil {
+				return err
+			}
+			var count int
+			var candidates []Event
+			for rows.Next() {
+				var event Event
+				var issueUID, payload string
+				var ownerID int64
+				if err := rows.Scan(&event.ID, &issueUID, &event.ProjectID, &event.Type, &payload, &ownerID); err != nil {
+					_ = rows.Close()
+					return err
+				}
+				count++
+				afterID = event.ID
+				parsed := PayloadMap([]byte(payload))
+				if parsed["snapshot"] == nil {
+					continue // Bare local moves do not establish native federation lineage.
+				}
+				from, _ := StringValue(parsed["from_project_uid"])
+				to, _ := StringValue(parsed["to_project_uid"])
+				if from != project.UID && to != project.UID {
+					continue
+				}
+				exposed := joinedIDs[ownerID] || joinedIDs[event.ProjectID] || joinedUIDs[from]
+				if !exposed {
+					continue
+				}
+				event.IssueUID, event.Payload = new(issueUID), payload
+				candidates = append(candidates, event)
+			}
+			readErr, closeErr := rows.Err(), rows.Close()
+			if readErr != nil {
+				return readErr
+			}
+			if closeErr != nil {
+				return closeErr
+			}
+			if len(candidates) > 0 {
+				if err := loadFederationMoveHistoryCutoffs(ctx, tx, candidates, cutoffs); err != nil {
+					return err
+				}
+				for _, event := range candidates {
+					if event.ID >= cutoffs[*event.IssueUID] {
+						return ErrFederationProjectIdentityRequired
+					}
+				}
+			}
+			if count < limit {
+				break
+			}
+		}
+	}
+	return nil
 }
 
 // PreserveFederationProjectIdentityDependencies records native move endpoints

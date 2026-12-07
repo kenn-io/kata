@@ -22,6 +22,8 @@ const (
 	modalDiscardCronJob
 	modalReopenBacklog
 	modalMoveIssue
+	modalCronAction
+	modalUnlinkAttachment
 )
 
 // renderQuitConfirmModal returns the centered "Are you sure?" panel.
@@ -208,4 +210,11 @@ func ansiEscapeLen(s string) int {
 		}
 	}
 	return 2
+}
+
+func (m Model) renderActiveConfirmModal() string {
+	if m.modal == modalCronAction {
+		return renderCronActionModal(m.cron.action)
+	}
+	return renderConfirmModal(m.modal, m.reopenPrompt)
 }

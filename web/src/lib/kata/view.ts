@@ -1,5 +1,6 @@
 import { authorName } from '@kenn-io/kata-ui'
 
+import { buildAttentionGroups, type AttentionViewer } from './attention'
 import { localDateString } from './dates'
 import type {
   KataProjectSummary,
@@ -15,6 +16,7 @@ interface BuildKataTaskViewOptions {
   projects: KataProjectSummary[]
   today?: string
   fetched_at?: string
+  viewer?: AttentionViewer | undefined
 }
 
 type ProjectLookup = Map<string, KataProjectSummary>
@@ -90,20 +92,22 @@ export function kataViewIncludesDates(
   return true
 }
 
+const defaultCollator = new Intl.Collator()
+
 function compareIssues(a: KataTaskSummary, b: KataTaskSummary): number {
   const ap = a.priority ?? Number.MAX_SAFE_INTEGER
   const bp = b.priority ?? Number.MAX_SAFE_INTEGER
   if (ap !== bp) return ap - bp
-  const title = a.title.localeCompare(b.title)
+  const title = defaultCollator.compare(a.title, b.title)
   if (title !== 0) return title
-  return a.uid.localeCompare(b.uid)
+  return defaultCollator.compare(a.uid, b.uid)
 }
 
 // Issues without a deadline sort after those with one.
 function compareByDeadline(a: KataTaskSummary, b: KataTaskSummary): number {
   const ad = deadlineDate(a) ?? '9999-12-31'
   const bd = deadlineDate(b) ?? '9999-12-31'
-  if (ad !== bd) return ad.localeCompare(bd)
+  if (ad !== bd) return defaultCollator.compare(ad, bd)
   return compareIssues(a, b)
 }
 
@@ -130,9 +134,9 @@ function groupByProject(issues: KataTaskSummary[], projects: ProjectLookup): Kat
   return [...groups.values()]
     .map((group) => ({ ...group, issues: [...group.issues].sort(compareIssues) }))
     .sort((a, b) => {
-      const title = a.title.localeCompare(b.title)
+      const title = defaultCollator.compare(a.title, b.title)
       if (title !== 0) return title
-      return a.id.localeCompare(b.id)
+      return defaultCollator.compare(a.id, b.id)
     })
 }
 
@@ -300,6 +304,9 @@ export function buildKataTaskView(options: BuildKataTaskViewOptions): KataTaskVi
       break
     case 'logbook':
       groups = buildLogbook(options.issues, today)
+      break
+    case 'attention':
+      groups = buildAttentionGroups(options.issues, options.viewer)
       break
   }
 

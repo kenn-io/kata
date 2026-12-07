@@ -153,7 +153,7 @@ test('Settings tabs keep direct links and keyboard focus visible on mobile', asy
   await kata.launch(page)
   await kata.loginOwner(page, '/kata?view=settings&section=access')
   const tabs = page.getByRole('tablist', { name: 'Settings' })
-  const selected = page.getByRole('tab', { name: 'Teams and visibility' })
+  const selected = page.getByRole('tab', { name: 'Access' })
   await expect(selected).toHaveAttribute('aria-selected', 'true')
   const strip = (await tabs.boundingBox())!
   const tab = (await selected.boundingBox())!
@@ -163,7 +163,7 @@ test('Settings tabs keep direct links and keyboard focus visible on mobile', asy
   expect(tab.x).toBeGreaterThanOrEqual(strip.x + 15)
   expect(tab.x + tab.width).toBeLessThanOrEqual(strip.x + strip.width - 15)
   const first = page.getByRole('tab', { name: 'General' })
-  const last = page.getByRole('tab', { name: 'Teams and visibility' })
+  const last = page.getByRole('tab', { name: 'Access' })
   await first.click()
   await expect(page).toHaveURL(/view=settings&section=appearance/)
   await first.focus()
@@ -185,7 +185,7 @@ test('Settings selection updates keep keyboard focus in view', async ({ page, ka
   await kata.launch(page)
   await kata.loginOwner(page, '/kata?view=settings&section=access')
   const first = page.getByRole('tab', { name: 'General' })
-  const last = page.getByRole('tab', { name: 'Teams and visibility' })
+  const last = page.getByRole('tab', { name: 'Access' })
   await expect(last).toHaveAttribute('aria-selected', 'true')
 
   await first.evaluate((tab) => {
@@ -460,4 +460,24 @@ test('the navigation sidebar resizes and collapses, and keeps both across reload
   await page.getByRole('button', { name: 'Expand sidebar' }).click()
   await expect(page.getByRole('button', { name: 'Today' })).toBeVisible()
   await expect.poll(async () => (await sidebar.boundingBox())!.width).toBe(startWidth + 120)
+})
+
+test('a new Inbox scrolls its setup panel to the docs links', async ({ page, kata }) => {
+  await page.setViewportSize({ width: 1440, height: 520 })
+  await kata.launch(page, '/kata?view=inbox')
+  const docs = page.getByRole('navigation', { name: 'Kata documentation' })
+  await expect(docs).toBeAttached()
+
+  for (const size of [
+    { width: 1440, height: 520 },
+    { width: 400, height: 800 },
+  ]) {
+    await page.setViewportSize(size)
+    const heading = page.getByText('Your Inbox is empty')
+    await heading.evaluate((element) => element.scrollIntoView({ block: 'start' }))
+    await expect(docs).not.toBeInViewport()
+    await heading.hover()
+    await page.mouse.wheel(0, 2000)
+    await expect(docs.getByRole('link', { name: 'Quickstart' })).toBeInViewport({ ratio: 1 })
+  }
 })

@@ -35,6 +35,8 @@ var (
 	ErrCredentialIO = errors.New("federation credential I/O")
 	// ErrLocalStorage classifies local project and binding storage failures.
 	ErrLocalStorage = errors.New("federation local storage")
+	// ErrProviderFailed classifies external credential provider execution or protocol failures.
+	ErrProviderFailed = errors.New("federation credential provider failed")
 )
 
 type reconciliationError struct {
@@ -93,6 +95,16 @@ type Health struct {
 	Conflicted        int
 	LastAttemptAt     *time.Time
 	LastSuccessAt     *time.Time
+	LastErrorCategory string
+	LastErrorStatus   int
+}
+
+// ProjectReconciliationStatus is the sanitized process-local convergence state
+// for one configured spoke project mapping.
+type ProjectReconciliationStatus struct {
+	State             string
+	LastAttemptAt     *time.Time
+	NextAttemptAt     *time.Time
 	LastErrorCategory string
 	LastErrorStatus   int
 }
@@ -261,6 +273,41 @@ func (r *Reconciler) Health() Health {
 	return health
 }
 
+// ProjectStatus returns the latest sanitized reconciliation state for one
+// configured spoke project. It reports false for a project no mapping names.
+func (r *Reconciler) ProjectStatus(spokeProject string) (ProjectReconciliationStatus, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	for i := range r.targets {
+		if r.targets[i].removeProvider != nil || r.targets[i].Mapping.SpokeProject != spokeProject {
+			continue
+		}
+		if r.startupError != nil {
+			// Run stopped before it attempted any mapping.
+			category, status := classifyReconciliationError(r.startupError)
+			return ProjectReconciliationStatus{State: "pending", LastErrorCategory: category, LastErrorStatus: status}, true
+		}
+		state := r.states[i]
+		stateName := state.state
+		if stateName == "" {
+			stateName = "pending"
+		}
+		var nextAttempt *time.Time
+		if !state.nextAttempt.IsZero() {
+			nextAttempt = new(state.nextAttempt)
+		}
+		return ProjectReconciliationStatus{
+			State:             stateName,
+			LastAttemptAt:     laterTime(nil, state.lastAttempt),
+			NextAttemptAt:     nextAttempt,
+			LastErrorCategory: state.lastErrorCategory,
+			LastErrorStatus:   state.lastErrorStatus,
+		}, true
+	}
+	return ProjectReconciliationStatus{}, false
+}
+
 func (r *Reconciler) reconcile(ctx context.Context, target Target, drain *activity.Lease) error {
 	if target.removeProvider != nil {
 		if retained, err := r.providerMappingRetained(ctx, *target.removeProvider); err != nil || retained {
@@ -404,6 +451,8 @@ func classifyReconciliationError(err error) (string, int) {
 		return "credential_io", status
 	case errors.Is(err, ErrLocalStorage):
 		return "local_storage", status
+	case errors.Is(err, ErrProviderFailed):
+		return "provider_failed", status
 	case errors.Is(err, ErrHubUnavailable):
 		return "hub_unavailable", status
 	case errors.Is(err, ErrHubAuthentication):
@@ -1179,6 +1228,7 @@ func convergeLocalMapping(
 	}
 
 	params := daemon.EnsureFederationReplicaParams{
+		HubClientFactory:     CredentialHTTPClient,
 		HubURL:               preflight.hubBaseURL,
 		HubProjectID:         preflight.hubProject.ID,
 		HubProjectUID:        preflight.hubProject.UID,
@@ -1226,6 +1276,10 @@ func convergeLocalMapping(
 			)
 		case errors.Is(err, daemon.ErrFederationReplicaBindingConflict):
 			return false, reconcileError(ErrBindingConflict, "existing federation binding is incompatible")
+		case errors.Is(err, db.ErrUnsupportedEventFeatures):
+			return false, reconcileError(ErrBindingConflict, err.Error())
+		case errors.Is(err, daemon.ErrFederationReplicaHubUnavailable):
+			return false, reconcileError(ErrHubUnavailable, "hub metadata is unavailable during local convergence")
 		default:
 			return false, reconcileError(ErrLocalStorage, "ensure local federation replica")
 		}

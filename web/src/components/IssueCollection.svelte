@@ -1,4 +1,10 @@
 <script lang="ts">
+  import {
+    attentionBadgeLabels,
+    attentionReasons,
+    needsReviewLabel,
+    type AttentionViewer,
+  } from '../lib/kata/attention'
   /* eslint-disable svelte/prefer-svelte-reactivity */
   import { onDestroy, tick, untrack, type Snippet } from 'svelte'
   import ChevronDownIcon from '@lucide/svelte/icons/chevron-down'
@@ -51,8 +57,11 @@
   }
 
   interface Props {
+    lead?: Snippet | undefined
     toolbar?: Snippet | undefined
     headerAccessory?: Snippet | undefined
+    /** A control that switches this list to another layout, such as the board. */
+    layoutControl?: Snippet | undefined
     currentView: KataCurrentView
     now: number
     resultsKey?: string
@@ -75,13 +84,17 @@
     onOpenGraph?: ((issue: KataTaskSummary) => void) | undefined
     /** Replaces the list, its controls, and the toolbar under the title. */
     empty?: Snippet | undefined
+    /** Whose attention the badges read; see AttentionViewer. */
+    viewer?: AttentionViewer | undefined
   }
 
   const EMPTY_READY_ISSUE_UIDS: ReadonlySet<string> = new Set()
 
   let {
+    lead = undefined,
     toolbar = undefined,
     headerAccessory = undefined,
+    layoutControl = undefined,
     currentView,
     now,
     resultsKey = '',
@@ -103,6 +116,7 @@
     onStatusAction = undefined,
     onOpenGraph = undefined,
     empty = undefined,
+    viewer = undefined,
   }: Props = $props()
 
   const SORT_STORAGE_KEY = 'kata:issue-sort/v1'
@@ -190,7 +204,8 @@
 
   const dateView = $derived(currentView.name === 'today' || currentView.name === 'scheduled')
   const logbookView = $derived(currentView.name === 'logbook')
-  const todayDate = $derived(localDateString(new Date(now)))
+  const nowDate = $derived(new Date(now))
+  const todayDate = $derived(localDateString(nowDate))
   const displayColumns = $derived(
     KATA_OPTIONAL_TASK_COLUMNS.filter((column) => {
       if (column.id === 'project' && projectView) return false
@@ -202,6 +217,20 @@
   const visibleOptionalColumns = $derived(
     displayColumns.filter((column) => columnVisibility[column.id]),
   )
+  const visibleColumn = $derived.by(() => {
+    const visible: Record<KataOptionalTaskColumn, boolean> = {
+      id: false,
+      project: false,
+      due: false,
+      updated: false,
+      priority: false,
+      owner: false,
+      blockedBy: false,
+      tags: false,
+    }
+    for (const column of visibleOptionalColumns) visible[column.id] = true
+    return visible
+  })
   type RenderedColumn =
     | { kind: 'task'; id: KataOptionalTaskColumn }
     | { kind: 'date' }
@@ -265,6 +294,8 @@
   let narrowGridColumns = $derived(taskGridColumns('narrow'))
 
   let expanded: Record<string, boolean> = $state({})
+  let hoveredRowUID = $state<string | null>(null)
+  let focusedRowUID = $state<string | null>(null)
   let tableFrame: HTMLDivElement | null = $state(null)
   let tableHeader: HTMLDivElement | null = $state(null)
   let tableBody = $state<HTMLDivElement | null>(null)
@@ -288,7 +319,8 @@
   }
 
   const keepsSystemViewGroups = $derived(
-    ['today', 'scheduled', 'delegated', 'logbook'].includes(currentView.name),
+    // Needs attention keeps its urgency groups: they are the point of the view.
+    ['today', 'scheduled', 'delegated', 'logbook', 'attention'].includes(currentView.name),
   )
   // Project lists are flat; system views retain their date and handoff groups.
   let isProjectScoped = $derived(Boolean(scopedProjectName) && !keepsSystemViewGroups)
@@ -591,14 +623,44 @@
     const deadline = deadlineDate(issue)
     if (deadline) {
       return {
-        label: `Due ${shortDate(deadline, new Date(now))}`,
+        label: `Due ${shortDate(deadline, nowDate)}`,
         overdue: deadline < todayDate,
       }
     }
     const scheduled = scheduledDate(issue)
     if (!scheduled) return { label: '', overdue: false }
-    const date = scheduled === todayDate ? 'today' : shortDate(scheduled, new Date(now))
+    const date = scheduled === todayDate ? 'today' : shortDate(scheduled, nowDate)
     return { label: `Scheduled ${date}`, overdue: false }
+  }
+
+  function rowUIDFromTarget(target: EventTarget | null): string | null {
+    return target instanceof Element
+      ? (target.closest<HTMLElement>('.row-frame')?.dataset.rowUid ?? null)
+      : null
+  }
+
+  function handleRowsPointerOver(event: PointerEvent): void {
+    const uid = rowUIDFromTarget(event.target)
+    if (uid !== hoveredRowUID) hoveredRowUID = uid
+  }
+
+  function handleRowsPointerLeave(): void {
+    hoveredRowUID = null
+  }
+
+  function handleRowsFocusIn(event: FocusEvent): void {
+    const uid = rowUIDFromTarget(event.target)
+    if (uid !== focusedRowUID) focusedRowUID = uid
+  }
+
+  function handleRowsFocusOut(event: FocusEvent): void {
+    const next = event.relatedTarget
+    if (next instanceof Node && (event.currentTarget as HTMLElement).contains(next)) {
+      const uid = rowUIDFromTarget(next)
+      if (uid !== focusedRowUID) focusedRowUID = uid
+      return
+    }
+    focusedRowUID = null
   }
 
   function sortIssues(issues: readonly KataTaskSummary[]): KataTaskSummary[] {
@@ -637,7 +699,7 @@
   }
 
   function hasChildren(issue: KataTaskSummary): boolean {
-    return revealSuccessor(issue) !== undefined || visibleChildren(issue).length > 0
+    return revealSuccessor(issue) !== undefined || unsortedVisibleChildren(issue).length > 0
   }
 
   function priorityLabel(priority: number | undefined): string | null {
@@ -704,7 +766,7 @@
       seen.add(issue.uid)
       if (hasChildren(issue)) expandable.push(issue)
       if (expanded[issue.uid] !== true) return
-      for (const child of visibleChildren(issue)) visit(child)
+      for (const child of unsortedVisibleChildren(issue)) visit(child)
     }
 
     for (const issue of issues) visit(issue)
@@ -724,7 +786,7 @@
     nextExpanded[issue.uid] = true
     expanded = { ...expanded, ...nextExpanded }
 
-    for (const child of visibleChildren(issue)) expandIssueTree(child, nextExpanded, seen)
+    for (const child of unsortedVisibleChildren(issue)) expandIssueTree(child, nextExpanded, seen)
   }
 
   function expandAllVisible(): void {
@@ -1104,6 +1166,15 @@
     }
     lastNavigationGeneration = navigationGeneration
   })
+
+  let lastListKey: string | null = null
+  $effect(() => {
+    if (lastListKey !== null && listKey !== lastListKey) {
+      hoveredRowUID = null
+      focusedRowUID = null
+    }
+    lastListKey = listKey
+  })
 </script>
 
 <svelte:window onkeyup={handleWindowKeyup} onblur={handleWindowBlur} />
@@ -1121,6 +1192,7 @@
           {@render headerAccessory?.()}
         {/snippet}
         {#snippet actions()}
+          {@render layoutControl?.()}
           {#if hasExpandableVisibleRows || hasAnyExpandedRows}
             <div class="tree-actions" aria-label="Task tree controls">
               <button
@@ -1157,6 +1229,10 @@
       <span class="kit-sr-only" aria-live="polite">Loading snapshot</span>
     {/if}
   </div>
+  {#if lead}
+    <!-- The lead keeps its content height above a task list and scrolls when it outgrows the pane. -->
+    <div class="lead" {@attach overlayScrollbars({ axis: 'y' })}>{@render lead()}</div>
+  {/if}
   {#if empty}
     <div class="table-body" {@attach overlayScrollbars({ axis: 'both' })}>{@render empty()}</div>
   {:else}
@@ -1287,36 +1363,44 @@
           {/each}
         </div>
 
-        {#if visibleRootIssues.length === 0}
-          <div class="empty">No tasks</div>
-        {/if}
+        <div
+          class="table-rows"
+          onpointerover={handleRowsPointerOver}
+          onpointerleave={handleRowsPointerLeave}
+          onfocusin={handleRowsFocusIn}
+          onfocusout={handleRowsFocusOut}
+        >
+          {#if visibleRootIssues.length === 0}
+            <div class="empty">No tasks</div>
+          {/if}
 
-        {#if hasTemporaryReveal || isProjectScoped || shouldFlatten || currentView.name === 'inbox'}
-          {#each renderedRoots as issue (issue.uid)}
-            {@render row(issue)}
-          {/each}
-        {:else}
-          {#each renderedGroups as group (group.id)}
-            <section class="group" aria-labelledby={`group-${group.id}`}>
-              <h3 class="group-title" id={`group-${group.id}`}>
-                {#if group.handoff}
-                  <span class="handoff-avatars" aria-hidden="true">
-                    <Avatar name={group.handoff.teammate} size={16} decorative />
-                    <Avatar name={group.handoff.author} size={16} decorative />
-                  </span>
-                {/if}
-                <span>{group.title}</span>
-                <span class="group-count">{group.total}</span>
-              </h3>
-              {#each group.issues as issue (issue.uid)}
-                {@render row(issue)}
-              {/each}
-            </section>
-          {/each}
-        {/if}
-        {#if hasHiddenRows}
-          <div class="row-sentinel" bind:this={rowSentinel} aria-hidden="true"></div>
-        {/if}
+          {#if hasTemporaryReveal || isProjectScoped || shouldFlatten || currentView.name === 'inbox'}
+            {#each renderedRoots as issue (issue.uid)}
+              {@render row(issue)}
+            {/each}
+          {:else}
+            {#each renderedGroups as group (group.id)}
+              <section class="group" aria-labelledby={`group-${group.id}`}>
+                <h3 class="group-title" id={`group-${group.id}`}>
+                  {#if group.handoff}
+                    <span class="handoff-avatars" aria-hidden="true">
+                      <Avatar name={group.handoff.teammate} size={16} decorative />
+                      <Avatar name={group.handoff.author} size={16} decorative />
+                    </span>
+                  {/if}
+                  <span>{group.title}</span>
+                  <span class="group-count">{group.total}</span>
+                </h3>
+                {#each group.issues as issue (issue.uid)}
+                  {@render row(issue)}
+                {/each}
+              </section>
+            {/each}
+          {/if}
+          {#if hasHiddenRows}
+            <div class="row-sentinel" bind:this={rowSentinel} aria-hidden="true"></div>
+          {/if}
+        </div>
       </div>
     </div>
   {/if}
@@ -1325,11 +1409,14 @@
 {#snippet row(issue: KataTaskSummary, depth = 0)}
   {@const priority = priorityLabel(issue.priority)}
   {@const deadline = deadlineDate(issue)}
-  {@const date = dateCell(issue)}
+  {@const date = dateView ? dateCell(issue) : null}
   {@const expandable = hasChildren(issue)}
   {@const isExpanded = expanded[issue.uid] === true}
   {@const titleId = `kata-issue-title-${issue.uid}`}
-  <div class="row-frame" style:--task-depth={String(depth)}>
+  {@const attention = attentionReasons(issue, viewer)}
+  {@const showIDHover =
+    !columnVisibility.id && (hoveredRowUID === issue.uid || focusedRowUID === issue.uid)}
+  <div class="row-frame" data-row-uid={issue.uid} style:--task-depth={String(depth)}>
     <button
       class="row issue-row"
       class:row--child={depth > 0}
@@ -1379,72 +1466,91 @@
           aria-hidden="true"
         ></span>
         <span class="title-text" id={titleId}>{issue.title}</span>
-      </span>
-      {#each renderedColumns as column (column.kind === 'task' ? column.id : column.kind)}
-        {#if column.kind === 'date'}
-          <span class="cell cell-date" class:cell-date--overdue={date.overdue} title={date.label}>
-            {date.label}
-          </span>
-        {:else if column.kind === 'closed'}
-          <span class="cell cell-closed" title={issue.closed_at ?? ''}>
-            {#if issue.status === 'closed'}{closedReasonLabel(issue.closed_reason)}{/if}
-            {#if issue.closed_at}
-              {shortDate(localDateString(new Date(issue.closed_at)), new Date(now))}{/if}
-          </span>
-        {:else if column.id === 'id'}
-          <span class="cell cell-id" title={issue.qualified_id}>{issue.short_id}</span>
-        {:else if column.id === 'project'}
-          <span class="cell cell-project" title={issue.project_name}>
-            <span class="project-mark" style:background={markColor(issue.project_name)}></span>
-            {#if detailBeside}
-              <span class="kit-sr-only">{issue.project_name}</span>
-            {:else}
-              <span class="project-name">{issue.project_name}</span>
-            {/if}
-          </span>
-        {:else if column.id === 'due'}
+        <!-- Needs attention groups rows by this reason, so its heading says it. -->
+        {#if attention.length > 0 && currentView.name !== 'attention'}
           <span
-            class="cell cell-due"
-            class:cell-date--overdue={Boolean(deadline && deadline < todayDate)}
-            title={deadline ?? ''}
+            class={`attention-badge attention-${attention[0]!.kind}`}
+            title={attention.map((reason) => reason.text).join('\n')}
+            aria-hidden="true">{attentionBadgeLabels[attention[0]!.kind]}</span
           >
-            {#if deadline}{shortDate(deadline, new Date(now))}{/if}
-          </span>
-        {:else if column.id === 'updated'}
-          <span class="cell cell-updated" title={issue.updated_at}>
-            {relativeTime(issue.updated_at, new Date(now))}
-          </span>
-        {:else if column.id === 'priority'}
-          <span class="cell cell-priority">
-            {#if priority}
-              <span class={`pri-pill priority-${issue.priority}`}>{priority}</span>
-            {/if}
-          </span>
-        {:else if column.id === 'owner'}
-          <span class="cell cell-owner">
-            {#if issue.owner}
-              <Avatar name={issue.owner} size={18} decorative />
-              <span>{issue.owner}</span>
-            {/if}
-          </span>
-        {:else if column.id === 'blockedBy'}
-          {@const blockers = summarizeBlockedBy(issue.open_blocked_by, issue.qualified_id)}
-          <span class="cell cell-blocked-by" title={blockers.title}>
-            <span class="blocked-ids">{blockers.ids}</span>
-            {#if blockers.more}<span class="blocked-more">{blockers.more}</span>{/if}
-          </span>
-        {:else if column.id === 'tags'}
-          <span class="cell cell-tags" title={issue.labels?.join(', ') ?? ''}>
-            {#each issue.labels ?? [] as label (label)}
-              <Chip size="xs" tone="muted">{label}</Chip>
-            {/each}
-          </span>
         {/if}
-      {/each}
+      </span>
+      {#if visibleColumn.id}
+        <span class="cell cell-id" title={issue.qualified_id}>{issue.short_id}</span>
+      {/if}
+      {#if visibleColumn.project}
+        <span class="cell cell-project" title={issue.project_name}>
+          <span class="project-mark" style:background={markColor(issue.project_name)}></span>
+          {#if detailBeside}
+            <span class="kit-sr-only">{issue.project_name}</span>
+          {:else}
+            <span class="project-name">{issue.project_name}</span>
+          {/if}
+        </span>
+      {/if}
+      {#if date}
+        <span class="cell cell-date" class:cell-date--overdue={date.overdue} title={date.label}>
+          {date.label}
+        </span>
+      {/if}
+      {#if logbookView}
+        <span class="cell cell-closed" title={issue.closed_at ?? ''}>
+          {#if issue.status === 'closed'}{closedReasonLabel(issue.closed_reason)}{/if}
+          {#if issue.closed_at}
+            {shortDate(localDateString(new Date(issue.closed_at)), nowDate)}{/if}
+        </span>
+      {/if}
+      {#if visibleColumn.due}
+        <span
+          class="cell cell-due"
+          class:cell-date--overdue={Boolean(deadline && deadline < todayDate)}
+          title={deadline ?? ''}
+        >
+          {#if deadline}{shortDate(deadline, nowDate)}{/if}
+        </span>
+      {/if}
+      {#if visibleColumn.updated}
+        <span class="cell cell-updated" title={issue.updated_at}>
+          {relativeTime(issue.updated_at, nowDate)}
+        </span>
+      {/if}
+      {#if visibleColumn.priority}
+        <span class="cell cell-priority">
+          {#if priority}
+            <span class={`pri-pill priority-${issue.priority}`}>{priority}</span>
+          {/if}
+        </span>
+      {/if}
+      {#if visibleColumn.owner}
+        <span class="cell cell-owner">
+          {#if issue.owner}
+            <Avatar name={issue.owner} size={18} decorative />
+            <span>{issue.owner}</span>
+          {/if}
+        </span>
+      {/if}
+      {#if visibleColumn.blockedBy}
+        {@const blockers = summarizeBlockedBy(issue.open_blocked_by, issue.qualified_id)}
+        <span class="cell cell-blocked-by" title={blockers.title}>
+          <span class="blocked-ids">{blockers.ids}</span>
+          {#if blockers.more}<span class="blocked-more">{blockers.more}</span>{/if}
+        </span>
+      {/if}
+      {#if visibleColumn.tags}
+        <span class="cell cell-tags" title={issue.labels?.join(', ') ?? ''}>
+          {#each issue.labels ?? [] as label (label)}
+            <!-- The Review badge already shows needs-review. -->
+            {#if label !== needsReviewLabel || !attention.some((reason) => reason.kind === 'needs-review')}
+              <Chip size="xs" tone="muted">{label}</Chip>
+            {/if}
+          {/each}
+        </span>
+      {/if}
       <span class="kit-sr-only">
+        {#each attention as reason (reason.text)}<span>{reason.text}. </span>{/each}
         <span>ID {issue.qualified_id}</span>
         <span>project: {issue.project_name}</span>
-        {#if deadline}<span> · Due {shortDate(deadline, new Date(now))}</span>{/if}
+        {#if deadline}<span> · Due {shortDate(deadline, nowDate)}</span>{/if}
         {#if issue.owner}<span> · owner: {issue.owner}</span>{/if}
         {#if issue.priority !== undefined}<span> · priority: {issue.priority}</span>{/if}
       </span>
@@ -1458,7 +1564,7 @@
         onclick={() => onStatusAction?.(issue)}
       ></button>
     {/if}
-    {#if !columnVisibility.id}
+    {#if showIDHover}
       <div class="id-hover">
         <span>{issue.short_id}</span>
         <CopyButton
@@ -1742,6 +1848,12 @@
     visibility: hidden;
   }
 
+  .lead {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+  }
+
   .table-body {
     flex: 1;
     overflow: auto;
@@ -1887,6 +1999,36 @@
     white-space: nowrap;
   }
 
+  /* An issue someone is waiting on: a small tinted badge after the title.
+     The reasons are in the tooltip and the row's screen-reader text. */
+  .attention-badge {
+    flex: 0 0 auto;
+    padding: 0 6px;
+    border-radius: 999px;
+    font-size: var(--font-size-xs);
+    font-weight: var(--font-weight-semibold);
+    line-height: 18px;
+    white-space: nowrap;
+    background: color-mix(in srgb, var(--accent-amber) 16%, transparent);
+    /* 70% amber measured 4.44:1 in light mode; 60% clears AA. */
+    color: color-mix(in srgb, var(--accent-amber) 60%, var(--text-primary));
+  }
+
+  .attention-stuck {
+    background: color-mix(in srgb, var(--accent-red) 14%, transparent);
+    color: color-mix(in srgb, var(--accent-red) 75%, var(--text-primary));
+  }
+
+  .attention-request {
+    background: color-mix(in srgb, var(--accent-blue) 14%, transparent);
+    color: color-mix(in srgb, var(--accent-blue) 75%, var(--text-primary));
+  }
+
+  .attention-needs-review {
+    background: color-mix(in srgb, var(--accent-purple) 14%, transparent);
+    color: color-mix(in srgb, var(--accent-purple) 70%, var(--text-primary));
+  }
+
   .title-text {
     flex: 1;
     min-width: 0;
@@ -1992,11 +2134,11 @@
     background: var(--bg-surface-hover);
   }
 
-  .row.selected + .id-hover {
+  .row.selected ~ .id-hover {
     background: color-mix(in srgb, var(--accent-blue) 12%, var(--bg-surface));
   }
 
-  .row:focus-visible + .id-hover {
+  .row:focus-visible ~ .id-hover {
     background: color-mix(in srgb, var(--accent-blue) 16%, var(--bg-surface));
   }
 
@@ -2203,7 +2345,9 @@
   @container list (max-width: 520px) {
     .column-heading-updated,
     .cell-updated,
-    .graph-action {
+    .graph-action,
+    /* The title needs the room; the row's screen-reader text keeps the reason. */
+    .attention-badge {
       display: none;
     }
 

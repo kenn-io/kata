@@ -134,6 +134,24 @@ func doPollEvents(
 		out.Body.NextAfterID = resetTo
 		return out, nil
 	}
+	hwm, err := cfg.DB.MaxEventID(ctx)
+	if err != nil {
+		return nil, internalAPIError(err)
+	}
+	if afterID > hwm {
+		head, err := currentEventHead(ctx, cfg, hwm)
+		if err != nil {
+			return nil, internalAPIError(err)
+		}
+		if afterID > head {
+			out := &api.PollEventsResponse{}
+			out.Body.ResetRequired = true
+			out.Body.ResetAfterID = head
+			out.Body.Events = []api.EventEnvelope{}
+			out.Body.NextAfterID = head
+			return out, nil
+		}
+	}
 
 	rows, nextCursor, scopedResetTo, err := readVisibleEventsWithScanLimit(ctx, cfg.DB, afterID, projectID, 0, limit, cfg.scopedPollScanLimit)
 	if err != nil {

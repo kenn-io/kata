@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-30
+last_edited: 2026-12-05
 ---
 
 # Agent workflows
@@ -211,8 +211,8 @@ stays in place. Fix the error and rerun `init`; its
 completed project result separately from the hook failure.
 
 Most contract hooks use SessionStart, while Hermes uses first-turn
-`pre_llm_call`, Kimi Code uses UserPromptSubmit, and Antigravity uses its first
-PreInvocation. Pi, Amp, OpenCode, and OpenClaw use native code extensions. The
+`pre_llm_call` and Kimi Code uses UserPromptSubmit. Pi, Amp, OpenCode, and
+OpenClaw use native code extensions. The
 contract loads only when the session starts inside a Kata workspace, which is a
 directory under a `.kata.toml` written by `kata init`. Sessions in other
 directories receive no Kata context, so agents are not told to track work in a
@@ -234,7 +234,7 @@ environment policy can still stop a configured hook from running.
 | `qwen` | Yes | Yes | Yes | User/project |
 | `hermes` | Yes | Yes | Yes | User only; `on_session_finalize` ends a session, `on_session_reset` starts its replacement |
 | `droid` (`factory`) | Yes | Yes | Yes | User/project; native hooks.json with settings.json fallback |
-| `antigravity` (`agy`) | Yes | Launcher | Launcher | User/project; first-invocation context |
+| `antigravity` (`agy`) | Yes | Yes | Launcher | User/project; SessionStart does not fire on `--conversation` resume |
 | `amp` | Yes | Yes | Launcher | User or project installations; simultaneous owned user/project configurations rejected |
 | `opencode` | Yes | Yes | Launcher | User/project; runtime version selects the matching v1/v2 API |
 | `pi` | Yes | Yes | Yes | User/project; Pi 0.99.1 or newer; graceful quit only |
@@ -576,6 +576,17 @@ allocated, even while teammates are idle. When a request is pending, the harness
   exited or is unknown;
 - discards a failed inbox fetch rather than treating stale context as a new
   wakeup signal.
+
+Use `kata inbox --for coordinator/teammate-1 --watch --json` for a stream of
+new or changed attention hints. Select the authorized hub with `--daemon`
+when the harness reads there directly. This uses outbound polling and emits
+the initial backlog; it does not install a runtime dispatcher. Run one
+dispatcher for each address and coalesce by `project_uid` and `issue_uid`
+before resuming a worker. Re-read current attention before acting on a queued
+hint: removals emit nothing, and restarting the watcher replays pending work.
+Keep oversized hints visible to the coordinator. See the
+[watch contract](../reference/cli.md#watch-an-exact-inbox) for transport,
+scope, failure and coalescing limits.
 
 The teammate reads the current issue state and applies its normal authorization
 and task instructions before acting. Reading the inbox or scheduling a wakeup

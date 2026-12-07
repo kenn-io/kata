@@ -35,8 +35,16 @@ func redactLocalEmbeddingsStatus(snapshot *api.LocalEmbeddingsStatus) {
 		snapshot.Job.Error = "Search by meaning could not be turned on. Ask a daemon administrator for details."
 	}
 	if snapshot.Indexing != nil {
-		snapshot.Indexing.Done, snapshot.Indexing.Total, snapshot.Indexing.ETASeconds = 0, 0, nil
+		snapshot.Indexing.Done, snapshot.Indexing.Total, snapshot.Indexing.ETASeconds, snapshot.Indexing.Cause = 0, 0, nil, ""
 	}
+}
+
+func redactLocalEmbeddingsProvider(snapshot *api.LocalEmbeddingsStatus) {
+	snapshot.Endpoint, snapshot.Model, snapshot.Dimensions = "", "", 0
+}
+
+func localEmbeddingsProviderVisible(ctx context.Context, insecureReadonly bool) bool {
+	return insecureReadonly && ownerLocalTransport(ctx) && !webSessionAuthenticated(ctx) && ensureTokenAdminAllowed(ctx) == nil
 }
 
 func registerLocalEmbeddingsHandlers(humaAPI huma.API, cfg ServerConfig) {
@@ -51,6 +59,8 @@ func registerLocalEmbeddingsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		return snapshot, nil
 	}
 	status := func(ctx context.Context) (*api.LocalEmbeddingsResponse, error) {
+		administrator := localEmbeddingsAdministrator(ctx, cfg.InsecureReadonly, cfg.WebSessions)
+		providerVisible := administrator || localEmbeddingsProviderVisible(ctx, cfg.InsecureReadonly)
 		snapshot, err := setupStatus(ctx)
 		if err != nil {
 			return nil, err
@@ -60,12 +70,15 @@ func registerLocalEmbeddingsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			if h.LastSuccessAt == nil || h.Backlog > 0 || h.LastError != "" {
 				snapshot.Indexing = &api.LocalEmbeddingsIndexing{
 					Done: h.Embedded + h.Skipped, Total: h.Embedded + h.Skipped + h.Backlog,
-					ETASeconds: h.ETASeconds, Failed: h.LastError != "",
+					ETASeconds: h.ETASeconds, Failed: h.LastError != "", Cause: h.FailureCause,
 				}
 			}
 		}
-		if !localEmbeddingsAdministrator(ctx, cfg.InsecureReadonly, cfg.WebSessions) {
+		if !administrator {
 			redactLocalEmbeddingsStatus(&snapshot)
+		}
+		if !providerVisible {
+			redactLocalEmbeddingsProvider(&snapshot)
 		}
 		return &api.LocalEmbeddingsResponse{Body: snapshot}, nil
 	}

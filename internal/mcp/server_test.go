@@ -309,17 +309,27 @@ func TestServerPublishesCurrentToolsOnly(t *testing.T) {
 		"kata_cron_job_create",
 		"kata_cron_job_delete",
 		"kata_cron_job_inputs",
+		"kata_cron_job_pause",
 		"kata_cron_job_restore",
+		"kata_cron_job_request_run",
+		"kata_cron_job_resume",
 		"kata_cron_job_update",
+		"kata_cron_job_validate",
 		"kata_cron_jobs",
 		"kata_cron_new_uid",
+		"kata_cron_project_pause",
+		"kata_cron_project_resume",
+		"kata_cron_request_list",
+		"kata_cron_run_request_cancel",
 		"kata_cron_workflows",
 		"kata_cron_workflow",
 		"kata_cron_workflow_create",
 		"kata_cron_workflow_update",
 		"kata_cron_workflow_delete",
 		"kata_cron_workflow_restore",
+		"kata_cron_workflow_validate",
 		"kata_cron_runs",
+		"kata_cron_run_stats",
 		"kata_cron_run",
 		"kata_cron_run_observe",
 		"kata_delete",
@@ -348,6 +358,7 @@ func TestServerPublishesCurrentToolsOnly(t *testing.T) {
 		"kata_list",
 		"kata_move",
 		"kata_next",
+		"kata_notify",
 		"kata_project_create",
 		"kata_project_merge",
 		"kata_project_purge",
@@ -394,8 +405,10 @@ func TestServerPublishesCurrentToolsOnly(t *testing.T) {
 	sort.Strings(wantNames)
 	gotNames := make([]string, 0, len(result.Tools))
 	projectSelectors := map[string]bool{
-		"kata_cron_workflows": true, "kata_cron_workflow": true, "kata_cron_workflow_create": true, "kata_cron_workflow_update": true, "kata_cron_workflow_delete": true, "kata_cron_workflow_restore": true, "kata_cron_runs": true, "kata_cron_run": true, "kata_cron_run_observe": true,
-		"kata_cron_new_uid": true, "kata_cron_capabilities": true, "kata_cron_jobs": true, "kata_cron_job": true, "kata_cron_job_inputs": true, "kata_cron_job_create": true, "kata_cron_job_update": true, "kata_cron_job_delete": true, "kata_cron_job_restore": true,
+		"kata_cron_workflows": true, "kata_cron_workflow": true, "kata_cron_workflow_create": true, "kata_cron_workflow_update": true, "kata_cron_workflow_delete": true, "kata_cron_workflow_restore": true, "kata_cron_workflow_validate": true, "kata_cron_runs": true, "kata_cron_run_stats": true, "kata_cron_run": true, "kata_cron_run_observe": true,
+		"kata_cron_job_request_run": true, "kata_cron_run_request_cancel": true, "kata_cron_request_list": true,
+		"kata_cron_project_pause": true, "kata_cron_project_resume": true,
+		"kata_cron_new_uid": true, "kata_cron_capabilities": true, "kata_cron_jobs": true, "kata_cron_job": true, "kata_cron_job_inputs": true, "kata_cron_job_create": true, "kata_cron_job_update": true, "kata_cron_job_delete": true, "kata_cron_job_pause": true, "kata_cron_job_restore": true, "kata_cron_job_resume": true, "kata_cron_job_validate": true,
 		"kata_federation_bridge_connect": true, "kata_federation_bridge_disconnect": true, "kata_federation_bridge_status": true,
 		"kata_project_access_set": true, "kata_project_access_show": true,
 		"kata_audit_closes": true,
@@ -464,8 +477,9 @@ func TestServerToolAnnotationsMatchMutationRisk(t *testing.T) {
 	require.NoError(t, err)
 
 	readOnly := map[string]bool{
-		"kata_cron_workflows": true, "kata_cron_workflow": true, "kata_cron_runs": true, "kata_cron_run": true,
-		"kata_cron_capabilities": true, "kata_cron_jobs": true, "kata_cron_job": true, "kata_cron_job_inputs": true, "kata_cron_new_uid": true,
+		"kata_cron_workflows": true, "kata_cron_workflow": true, "kata_cron_workflow_validate": true, "kata_cron_runs": true, "kata_cron_run_stats": true, "kata_cron_run": true,
+		"kata_cron_capabilities": true, "kata_cron_jobs": true, "kata_cron_job": true, "kata_cron_job_inputs": true, "kata_cron_job_validate": true, "kata_cron_new_uid": true,
+		"kata_cron_request_list":        true,
 		"kata_skills":                   true,
 		"kata_search_tools":             true,
 		"kata_federation_bridge_status": true,
@@ -503,6 +517,8 @@ func TestServerToolAnnotationsMatchMutationRisk(t *testing.T) {
 	// Mixed-mode tools with any overwriting or removing input (forced
 	// claims, lease release, recurrence patch) advertise destructive.
 	additive := map[string]bool{
+		"kata_cron_job_request_run": true, "kata_cron_run_request_cancel": true,
+		"kata_cron_project_pause": true, "kata_cron_job_pause": true,
 		"kata_cron_workflow_create": true, "kata_cron_workflow_restore": true,
 		"kata_cron_job_create": true, "kata_cron_job_restore": true,
 		"kata_team_create": true,
@@ -513,6 +529,9 @@ func TestServerToolAnnotationsMatchMutationRisk(t *testing.T) {
 	nonIdempotentTools := map[string]bool{
 		"kata_cron_new_uid": true,
 		"kata_team_create":  true,
+		// Without request_uid each call mints a new runtime request.
+		"kata_cron_job_request_run":    true,
+		"kata_cron_run_request_cancel": true,
 		// Identical retries mint new records: no idempotency key or natural
 		// unique key deduplicates these creations.
 		"kata_token_create":      true,

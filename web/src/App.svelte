@@ -4,7 +4,9 @@
   import { onMount } from 'svelte'
 
   import { commentRetryIdentity } from './lib/kata/commentRetry'
-  import type { KataCommentReplyIntent } from './lib/kata/types'
+  import type { KataCommentReplyIntent, KataTaskSummary } from './lib/kata/types'
+  import { webActor } from './lib/kata/attention'
+  import { defaultDoneLimit, maxDoneLimit, type BoardMovePlan } from './lib/kata/board'
   import AppShell from './components/AppShell.svelte'
   import KataDaemonSwitcher from './components/KataDaemonSwitcher.svelte'
   import LaunchHint from './components/LaunchHint.svelte'
@@ -12,7 +14,7 @@
   import RouteError from './components/RouteError.svelte'
   import StatusPage from './components/shared/StatusPage.svelte'
   import VersionMismatch from './components/VersionMismatch.svelte'
-  import { createCredentialedFetch, setGeneratedFetch } from './lib/api/client'
+  import { createCredentialedFetch, orvalFetch, setGeneratedFetch } from './lib/api/client'
   import {
     addAttachment,
     addLabel as addLabelRequest,
@@ -26,10 +28,15 @@
     createRecurrence as createRecurrenceRequest,
     deleteRecurrence as deleteRecurrenceRequest,
     editIssue as editIssueRequest,
+    getInitProjectUrl,
+    getListUIFoldersUrl,
     initProject,
+    importIssues,
+    importGitHubProject,
     health,
     listTokens,
     moveIssue as moveIssueRequest,
+    notifyIssue,
     patchIssueMetadata,
     patchProjectMetadata,
     patchRecurrence as patchRecurrenceRequest,
@@ -40,10 +47,13 @@
     setIssuePriority,
     unassignIssue,
     type CreateRecurrenceRequestBody,
+    type initProjectResponse,
+    type listUIFoldersResponse,
     type PatchRecurrenceRequestBody,
     type ProjectOut,
     type RecurrenceTemplateInput,
     type RecurrenceTemplateUpdateInput,
+    type UIFoldersResponseBody,
     type UIIssueReference,
     type UIReferencesResponseBody,
     type TokenOut,
@@ -53,6 +63,7 @@
     fetchWebDaemons,
     rosterUnavailable,
     type WebDaemonInfo,
+    type WebDaemonRoster,
   } from './lib/daemons/client'
   import { loadDaemonRoute, saveDaemonRoute } from './lib/daemons/state'
   import {
@@ -107,7 +118,7 @@
 
   type ShellMode = 'loading' | 'launch' | 'login' | 'route-error' | 'ready'
   type AppRoute = Exclude<KataRoute, { kind: 'route-error' }>
-  const requestActor = 'kata-web'
+  const requestActor = webActor
   const routePath = applicationRoutePath()
   const mountedApplication = currentApplicationBaseURL().pathname !== '/'
 
@@ -159,7 +170,26 @@
     return value
   })
   let references = $state<UIReferencesResponseBody | undefined>()
+  const ownerOptions = $derived(
+    (references?.owners ?? []).map((owner) => ({ name: owner, label: owner })),
+  )
   let mutationPending = $state(false)
+  let issued = $state<
+    { daemonID: string | undefined; account: string | undefined; plaintext: string } | undefined
+  >()
+  $effect(() => {
+    if (
+      issued &&
+      (issued.daemonID !== activeDaemonID ||
+        (mode === 'ready' &&
+          authority?.snapshot &&
+          !authority.loading &&
+          !authority.stale &&
+          !authority.authenticationRequired &&
+          issued.account !== authority.snapshot.capabilities.account))
+    )
+      issued = undefined
+  })
   let mutationState = $state<MutationState>({ kind: 'idle' })
   let draftFenceGeneration = $state(0)
   let pendingCreate:
@@ -180,14 +210,18 @@
         : 'unavailable',
   )
   let preferences = $state(loadPreferences())
+  // How many closed issues the board's Done column has loaded from the server.
+  let boardClosedLimit = defaultDoneLimit
   let versionMismatch = $state(false)
   let liveUpdatesReconnecting = $state(false)
   let daemonInfos = $state<WebDaemonInfo[]>([])
+  let repositoryLinkingAllowed = $state(false)
   let activeDaemonID = $state<string | undefined>()
   let explicitDaemonID = launchDaemonID
   let daemonRosterLoaded = false
   let daemonRosterAbort: AbortController | undefined
   let daemonRefreshAbort: AbortController | undefined
+  let directLinkingAbort: AbortController | undefined
   let authenticationRecoveryPending = false
   let authenticationRecoveryCompletion: Promise<boolean> | undefined
   let daemonSwitching = $state(false)
@@ -220,6 +254,9 @@
     daemonFetch,
     rejectCredentialsAndRequireAuthentication,
   )
+  // Reads the direct target's own roster permission. A 401 here leaves linking
+  // unavailable instead of starting an authentication transition.
+  const directPermissionFetch = createCredentialedFetch(undefined, fetch)
   const searchSettingsPostFetch = createCredentialedFetch(
     undefined,
     fetch,
@@ -389,9 +426,11 @@
   $effect(() => {
     if (
       route.kind === 'kata' &&
-      route.view === 'credentials' &&
+      route.view === 'settings' &&
+      route.section === 'access' &&
       authority?.snapshot &&
       authority.snapshot.capabilities.token_audit_read !== true &&
+      authority.snapshot.capabilities.access_admin !== true &&
       !authority.loading &&
       !authority.stale &&
       !authority.authenticationRequired &&
@@ -434,7 +473,8 @@
     }
     const popstate = () => {
       const next = parseRoute(new URL(window.location.href))
-      if (route.kind !== 'route-error' && route.view === 'credentials') fenceCredentialAudit()
+      if (route.kind !== 'route-error' && route.view === 'settings' && route.section === 'access')
+        fenceCredentialAudit()
       route = next
       if (next.kind === 'route-error') {
         mode = 'route-error'
@@ -479,6 +519,7 @@
       snapshots.abort()
       daemonRosterAbort?.abort()
       daemonRefreshAbort?.abort()
+      directLinkingAbort?.abort()
       referenceGeneration += 1
       referenceAbort?.abort()
       fenceCredentialAudit()
@@ -501,6 +542,7 @@
   function invalidateDaemonRoster(): void {
     daemonRosterAbort?.abort()
     daemonRefreshAbort?.abort()
+    directLinkingAbort?.abort()
     if (!directDaemonTarget) daemonRosterLoaded = false
   }
 
@@ -539,12 +581,21 @@
     }
     if (
       route.kind !== 'route-error' &&
-      route.view === 'credentials' &&
-      next.view !== 'credentials'
+      route.view === 'settings' &&
+      route.section === 'access' &&
+      (next.view !== 'settings' || next.section !== 'access')
     ) {
       fenceCredentialAudit()
     }
     history.pushState(null, '', serializeRoute(next))
+    if (
+      route.kind === 'route-error' ||
+      route.projectUID !== next.projectUID ||
+      route.board !== next.board ||
+      serializeFilters(route) !== serializeFilters(next)
+    ) {
+      boardClosedLimit = defaultDoneLimit
+    }
     route = next
     if (activeDaemonID) saveDaemonRoute(activeDaemonID, serializeRoute(next))
     mode = authority?.snapshot ? 'ready' : 'loading'
@@ -594,7 +645,9 @@
   }
 
   function requestIntentForRoute(next: AppRoute): UISnapshotIntent {
-    const intent = snapshotRequestIntent(snapshotIntentForRoute(next))
+    const intent = snapshotRequestIntent(
+      snapshotIntentForRoute(next, undefined, undefined, { closedLimit: boardClosedLimit }),
+    )
     return activeDaemonID ? { ...intent, daemonID: activeDaemonID } : intent
   }
 
@@ -613,6 +666,93 @@
     return { changed }
   }
 
+  async function createGettingStarted(): Promise<void> {
+    await runMutation({}, async (context) => {
+      const project = await initProject(context.body({ name: 'Getting started' }, requestActor))
+      if (project.status !== 200) return project
+      const timestamp = project.data.project.created_at
+      return importIssues(
+        { projectId: project.data.project.id },
+        context.body(
+          {
+            actor: requestActor,
+            source: 'kata-web-getting-started',
+            items: [
+              {
+                external_id: 'move-to-today',
+                title: 'Move a task to Today',
+                body: "Open this task, choose Scheduled in its properties, and pick today's date. It will appear under Today.",
+                author: requestActor,
+                status: 'open',
+                created_at: timestamp,
+                updated_at: timestamp,
+              },
+              {
+                external_id: 'hand-to-agent',
+                title: 'Hand a task to your coding agent',
+                body: "With a coding agent that works with Kata installed, give it this task's ID from the header and ask it to work on the task. Once it claims the task, Owner shows who has it.",
+                author: requestActor,
+                status: 'open',
+                created_at: timestamp,
+                updated_at: timestamp,
+              },
+            ],
+          },
+          requestActor,
+        ),
+      )
+    })
+  }
+
+  async function importGitHubIssues(repository: string): Promise<void> {
+    const accepted = await runMutation({}, (context) =>
+      importGitHubProject(context.body({ repository }, requestActor)),
+    )
+    if (!accepted)
+      throw new Error(mutationMessage(mutationState) ?? 'Could not import GitHub issues.')
+  }
+
+  async function listFolders(path?: string): Promise<UIFoldersResponseBody> {
+    const result = await orvalFetch<listUIFoldersResponse>(
+      getListUIFoldersUrl(path === undefined ? undefined : { path }),
+      { method: 'GET' },
+      searchSettingsPostFetch,
+    )
+    if (result.status !== 200)
+      throw new Error(result.data?.error?.message || "Can't open this folder.")
+    return result.data
+  }
+
+  // The daemon switcher refuses folder paths, so linking goes to the page's
+  // own daemon; the button is offered only when that daemon is the active one.
+  async function linkRepository(
+    path: string,
+    name?: string,
+  ): Promise<{ projectUID: string; warning?: string }> {
+    let linked: ProjectOut | undefined
+    let warning: string | undefined
+    const accepted = await runMutation({}, async (context) => {
+      const body = context.body({ start_path: path, ...(name ? { name } : {}) }, requestActor)
+      const result = await orvalFetch<initProjectResponse>(
+        getInitProjectUrl(),
+        {
+          method: 'POST',
+          headers: { ...Object.fromEntries(context.headers), 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+        searchSettingsPostFetch,
+      )
+      if (result.status === 200) {
+        linked = result.data.project
+        warning = result.data.warning || undefined
+      }
+      return result
+    })
+    if (!accepted || !linked) {
+      throw new Error(mutationMessage(mutationState) ?? 'Could not link this repository.')
+    }
+    return { projectUID: linked.uid, ...(warning ? { warning } : {}) }
+  }
   function patchInboxProject(project: ProjectOut, context: MutationContext) {
     context.headers.set('If-Match', `"rev-${project.revision}"`)
     return patchProjectMetadata(
@@ -1022,6 +1162,176 @@
     )
   }
 
+  // Board cards act on any issue in the collection, not only the selected one.
+  // A move is one mutation: its kata actions run in order and stop at the
+  // first refusal, and the board refreshes once afterwards. Running each
+  // action as its own mutation let the refresh after one action mark the
+  // board unwritable before the next.
+  //
+  // Every guarded step sends If-Match with the revision it expects: the one
+  // the board showed, then the one the step before returned. Label writes move
+  // the revision too, so if anyone changed the issue since the board showed
+  // it, even by removing and re-adding needs-review, the daemon refuses and
+  // the move stops before writing anything else. A step that returns a
+  // revision more than one ahead also stops the move; see the loop below. The
+  // claim route takes no If-Match; it refuses to take another actor's live
+  // claim instead.
+  //
+  // A move is not fenced on draftFenceGeneration, deliberately. Its writes go
+  // out one after another, so a session renewal would have to complete between
+  // two steps of one move; the renewed session is the same browser user, and
+  // every guarded step still checks the revision, so nothing the board did not
+  // show can be overwritten.
+  function moveBoardIssue(issue: KataTaskSummary, plan: BoardMovePlan): Promise<boolean> {
+    const target = { projectId: issue.project_id, ref: issue.uid }
+    const identityPolicy = authority?.snapshot?.capabilities.actor_policy === 'identity'
+    const metadata = plan.clearAttention?.metadata ?? {}
+    return runMutation({ draft: plan }, async (context) => {
+      let revision = issue.revision
+      const expected = () => ({ headers: { 'If-Match': `"rev-${revision}"` } })
+      const steps: (() => Promise<MutationResult>)[] = []
+      // Reopen first: a refused reopen then leaves the closed issue's
+      // requests in place instead of clearing them for nothing.
+      if (plan.reopen) {
+        steps.push(() => reopenIssueRequest(target, context.body({}, requestActor), expected()))
+      }
+      if (Object.keys(metadata).length > 0) {
+        steps.push(() =>
+          patchIssueMetadata(target, context.body({ patch: metadata }, requestActor), expected()),
+        )
+      }
+      for (const label of plan.clearAttention?.removeLabels ?? []) {
+        steps.push(() =>
+          removeLabelRequest(
+            { ...target, label },
+            identityPolicy ? undefined : { actor: requestActor },
+            expected(),
+          ),
+        )
+      }
+      if (plan.claim) {
+        steps.push(() => claimIssueRequest(target, context.body({}, requestActor)))
+      }
+      if (plan.release) {
+        steps.push(() => unassignIssue(target, context.body({}, requestActor), expected()))
+      }
+      let result: MutationResult = { status: 204, headers: new Headers(), data: {} }
+      for (const [index, step] of steps.entries()) {
+        result = await step()
+        if (result.status < 200 || result.status >= 300) break
+        if (index === steps.length - 1) break
+        // The check guards the next step, so the last step skips it: a claim
+        // that first clears an expired assignment moves the revision by two.
+        // Otherwise each write moves the revision by exactly one, or not at
+        // all when it changes nothing. Some routes read the issue back after
+        // committing, so a larger jump means someone else wrote in between:
+        // stop as the daemon would on a stale If-Match.
+        const returned = returnedRevision(result.data)
+        if (returned !== undefined && returned !== revision && returned !== revision + 1) {
+          return {
+            status: 412,
+            headers: new Headers(),
+            data: { code: 'revision_conflict', detail: `issue revision is ${returned}` },
+          }
+        }
+        revision = returned ?? revision
+      }
+      return result
+    })
+  }
+
+  // The issue revision a write returned, so the next step can expect it.
+  function returnedRevision(data: unknown): number | undefined {
+    if (typeof data !== 'object' || data === null) return undefined
+    const issue = (data as { issue?: { revision?: unknown } }).issue
+    return typeof issue?.revision === 'number' ? issue.revision : undefined
+  }
+
+  // The board's "Ask…": the same request `kata notify <ref> --to <to>` sends.
+  // replace:false keeps an unread request the recipient already holds (the
+  // daemon answers 409 notification_held), and keeps the browser as the sender
+  // on a push-enabled spoke, so the browser's own request stays out of its
+  // Needs attention. A daemon older than API 0.78.0 rejects the field; sending
+  // without it there would overwrite the unread request, so ask for an upgrade.
+  function askBoardIssue(issue: KataTaskSummary, to: string, message: string): Promise<boolean> {
+    return runMutation({ draft: message }, async (context) => {
+      const result = await notifyIssue(
+        { projectId: String(issue.project_id), ref: issue.uid },
+        context.body({ to, message, replace: false }, requestActor),
+        { headers: context.headers },
+      )
+      if (!rejectsReplaceField(result)) return result
+      return {
+        status: 400,
+        headers: result.headers,
+        data: {
+          error: {
+            code: 'upgrade_required',
+            message: 'Upgrade the selected daemon to send requests from the board.',
+          },
+        },
+      }
+    })
+  }
+
+  // How a daemon older than API 0.78.0 answers a request carrying replace.
+  function rejectsReplaceField(result: MutationResult): boolean {
+    if (result.status !== 400) return false
+    const error = (result.data as { error?: { code?: unknown; message?: unknown } } | undefined)
+      ?.error
+    return (
+      error?.code === 'validation' &&
+      typeof error.message === 'string' &&
+      error.message.includes('replace: unexpected property')
+    )
+  }
+
+  function completeBoardIssue(
+    issue: KataTaskSummary,
+    request: KataTaskCloseRequest,
+  ): Promise<boolean> {
+    // Close only the issue the board showed, like every other board move. The
+    // daemon requires the close retry protocol whenever If-Match is sent.
+    return runMutation({ draft: request, actionKind: 'issue_closed' }, (context) =>
+      closeIssueRequest(
+        { projectId: issue.project_id, ref: issue.uid },
+        context.body({ ...request, retry_protocol: 'close-v1' }, requestActor),
+        { headers: { 'X-Kata-Surface': 'web', 'If-Match': `"rev-${issue.revision}"` } },
+      ),
+    )
+  }
+
+  // A card added from the board's Open column, created in that project.
+  let pendingBoardCreate: { identity: string; key: string } | undefined
+  async function createBoardIssue(projectID: number, title: string): Promise<boolean> {
+    const identity = JSON.stringify([projectID, title])
+    const create =
+      pendingBoardCreate?.identity === identity
+        ? pendingBoardCreate
+        : { identity, key: globalThis.crypto.randomUUID() }
+    pendingBoardCreate = create
+    const accepted = await runMutation(
+      { draft: title, createKey: create.key, actionKind: 'issue_created' },
+      (context) =>
+        createIssueRequest(
+          { projectId: String(projectID) },
+          context.body({ title }, requestActor),
+          { headers: { 'Idempotency-Key': create.key, 'X-Kata-Surface': 'web' } },
+        ),
+    )
+    if (accepted) pendingBoardCreate = undefined
+    return accepted
+  }
+
+  function showMoreBoardDone(): void {
+    boardClosedLimit = Math.min(boardClosedLimit + defaultDoneLimit, maxDoneLimit)
+    void refreshSnapshot(false)
+  }
+
+  function serializeFilters(value: AppRoute): string {
+    return JSON.stringify(value.filters)
+  }
+
   async function runMutation(
     options: { draft?: unknown; revision?: string; createKey?: string; actionKind?: string },
     mutate: (context: MutationContext) => Promise<MutationResult>,
@@ -1174,24 +1484,47 @@
     return accepted
   }
 
-  function readDaemonRoster(signal: AbortSignal): Promise<WebDaemonInfo[]> {
+  function readDaemonRoster(signal: AbortSignal): Promise<WebDaemonRoster> {
     return fetchWebDaemons(browserFetch, signal, explicitDaemonID)
   }
 
+  // A direct target has no daemon switcher, but its link endpoint still applies
+  // the active-profile check, so read only the roster's linking permission.
+  // Linking stays unavailable until that permission is read.
+  async function loadDirectLinkingPermission(): Promise<void> {
+    directLinkingAbort?.abort()
+    const abort = (directLinkingAbort = new AbortController())
+    try {
+      const roster = await fetchWebDaemons(directPermissionFetch, abort.signal)
+      if (abort.signal.aborted || destroyed) return
+      repositoryLinkingAllowed = roster.repositoryLinkingAllowed
+    } catch {
+      if (abort.signal.aborted || destroyed) return
+      repositoryLinkingAllowed = false
+    } finally {
+      if (directLinkingAbort === abort) directLinkingAbort = undefined
+    }
+  }
+
   async function loadDaemonRoster(): Promise<boolean> {
-    if (daemonRosterLoaded) return directDaemonTarget || activeDaemonID !== undefined
     if (directDaemonTarget) {
-      daemonRosterLoaded = true
-      daemonInfos = []
-      activeDaemonID = undefined
+      if (!daemonRosterLoaded) {
+        daemonRosterLoaded = true
+        daemonInfos = []
+        repositoryLinkingAllowed = false
+        activeDaemonID = undefined
+      }
+      void loadDirectLinkingPermission()
       return true
     }
+    if (daemonRosterLoaded) return activeDaemonID !== undefined
     const retainedDaemonID = activeDaemonID
     daemonRosterAbort?.abort()
     const abort = (daemonRosterAbort = new AbortController())
     try {
-      const loadedDaemons = await readDaemonRoster(abort.signal)
+      const roster = await readDaemonRoster(abort.signal)
       if (abort.signal.aborted || destroyed) return false
+      const loadedDaemons = roster.daemons
       const nextDaemonID =
         loadedDaemons.find(
           (daemon) => daemon.id === retainedDaemonID && daemon.health !== 'upgrade_required',
@@ -1211,6 +1544,7 @@
         mode = 'loading'
       }
       daemonInfos = loadedDaemons
+      repositoryLinkingAllowed = roster.repositoryLinkingAllowed
       daemonRosterLoaded = true
       activeDaemonID = nextDaemonID
       if (!activeDaemonID) {
@@ -1252,13 +1586,14 @@
   }
 
   async function refreshDaemonRoster(): Promise<void> {
-    if (directDaemonTarget) return
+    if (directDaemonTarget) return loadDirectLinkingPermission()
     daemonRefreshAbort?.abort()
     const abort = (daemonRefreshAbort = new AbortController())
     try {
       const loaded = await readDaemonRoster(abort.signal)
       if (abort.signal.aborted || destroyed) return
-      daemonInfos = loaded
+      daemonInfos = loaded.daemons
+      repositoryLinkingAllowed = loaded.repositoryLinkingAllowed
     } catch {
       // Keep the current roster when refresh fails.
     } finally {
@@ -1410,7 +1745,8 @@
       destroyed ||
       document.hidden ||
       route.kind === 'route-error' ||
-      route.view !== 'credentials' ||
+      route.view !== 'settings' ||
+      route.section !== 'access' ||
       authority?.snapshot?.capabilities.token_audit_read !== true
     ) {
       return
@@ -1469,7 +1805,7 @@
   }
 
   function isDaemonView(view: AppRoute['view']): boolean {
-    return view === 'credentials' || view === 'settings'
+    return view === 'settings'
   }
 </script>
 
@@ -1569,6 +1905,7 @@
         {draftFenceGeneration}
         {preferences}
         daemons={daemonInfos}
+        {repositoryLinkingAllowed}
         {activeDaemonID}
         {daemonSwitching}
         reconnecting={liveUpdatesReconnecting}
@@ -1578,6 +1915,16 @@
         {credentialTokens}
         {credentialLoading}
         {credentialError}
+        issuedToken={!authority.loading &&
+        !authority.stale &&
+        !authority.authenticationRequired &&
+        issued?.daemonID === activeDaemonID &&
+        issued?.account === authority.snapshot.capabilities.account
+          ? issued?.plaintext
+          : undefined}
+        onIssued={(plaintext: string, daemonID: string | undefined, account: string | undefined) =>
+          (issued = { daemonID, account, plaintext })}
+        onDismissIssued={() => (issued = undefined)}
         onAccessMutation={(
           draft: unknown,
           mutate: (context: MutationContext) => Promise<MutationResult>,
@@ -1589,9 +1936,13 @@
         onSelectDaemon={(id: string) => void switchDaemon(id)}
         onOpenDaemon={() => void refreshDaemonRoster()}
         onPreferencesChange={updatePreferences}
-        ownerOptions={(references?.owners ?? []).map((owner) => ({ name: owner, label: owner }))}
+        {ownerOptions}
         onNavigate={navigate}
+        onShowAround={createGettingStarted}
+        onImportGitHub={importGitHubIssues}
         onCreateProject={createProject}
+        onListFolders={listFolders}
+        onLinkRepository={linkRepository}
         onCreateIssue={createIssue}
         {searchReferences}
         onMoveIssue={moveIssue}
@@ -1611,6 +1962,11 @@
         onCreateRecurrence={createRecurrence}
         onPatchRecurrence={patchRecurrence}
         onDeleteRecurrence={deleteRecurrence}
+        onMoveBoardIssue={moveBoardIssue}
+        onCompleteBoardIssue={completeBoardIssue}
+        onAskBoardIssue={askBoardIssue}
+        onShowMoreBoardDone={showMoreBoardDone}
+        onCreateBoardIssue={createBoardIssue}
       />
     {/if}
   {/if}

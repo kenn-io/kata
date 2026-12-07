@@ -91,9 +91,16 @@ func docbankOriginReference(raw jsontext.Value) bool {
 	return json.Unmarshal(raw, &ref) == nil && ref.Origin != ""
 }
 
-// RelayBatchRequiredFeatures inspects exact event source bytes without
-// rewriting envelopes; receipts and embedding artifacts contain no issue data.
+// RelayBatchRequiredFeatures identifies formats used by a relay batch.
 func RelayBatchRequiredFeatures(batch RelayBatch) (string, error) {
+	if batch.Stream == RelayStreamReceipt {
+		for _, envelope := range batch.Envelopes {
+			if strings.Contains(envelope.SourceUID, ":") {
+				return RelayReceiptRevisionFeature, nil
+			}
+		}
+		return "", nil
+	}
 	if batch.Stream != RelayStreamEvent {
 		return "", nil
 	}
@@ -103,13 +110,11 @@ func RelayBatchRequiredFeatures(batch RelayBatch) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		origin, err := payloadHasDocbankOrigin(event.Type, string(event.Payload))
+		features, err := relayPayloadFeatures(event.Type, string(event.Payload))
 		if err != nil {
 			return "", err
 		}
-		if origin {
-			required = DocbankOriginEventFeature
-		}
+		required = MergeEventFeatures(required, features)
 	}
 	return required, nil
 }
@@ -131,13 +136,11 @@ func RelayResetRequiredFeatures(snapshot RootResetSnapshot) (string, error) {
 			if err != nil {
 				return "", err
 			}
-			origin, err := payloadHasDocbankOrigin(event.Type, string(event.Payload))
+			features, err := relayPayloadFeatures(event.Type, string(event.Payload))
 			if err != nil {
 				return "", err
 			}
-			if origin {
-				required = DocbankOriginEventFeature
-			}
+			required = MergeEventFeatures(required, features)
 		}
 	}
 	return required, nil

@@ -69,6 +69,7 @@ func TestEventIssueUIDIndexMigrationUpgradesVersion50(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires PostgreSQL")
 	}
+	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
 	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
@@ -84,8 +85,7 @@ func TestEventIssueUIDIndexMigrationUpgradesVersion50(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = admin.Close() })
 	restoreSchema50EventIndex(ctx, t, admin, schema)
-	_, err = admin.ExecContext(ctx, `UPDATE issue_uid_index_upgrade.meta SET value='50' WHERE key='schema_version'`)
-	require.NoError(t, err)
+	stampSchemaVersion(ctx, t, admin, "issue_uid_index_upgrade", "50")
 	require.Contains(t, eventIssueIndexes(ctx, t, admin, schema), "idx_events_resolved_issue_uid")
 
 	upgraded, err := pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{Schema: schema, SchemaMode: pgstore.SchemaModeBootstrap})

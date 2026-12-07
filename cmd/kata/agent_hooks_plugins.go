@@ -237,6 +237,9 @@ func planPluginAgentHooks(opts nativeAgentHookOptions, agent string, remove bool
 			meta.SourceSet = true
 		}
 		meta.Contract = meta.Contract || opts.Contract
+		if opts.RemoveContract {
+			meta.Contract = false
+		}
 		meta.Attention = meta.Attention || opts.Attention
 	} else {
 		if opts.Contract {

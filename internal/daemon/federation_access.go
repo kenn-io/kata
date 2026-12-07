@@ -34,6 +34,8 @@ var federationTransportOperations = map[string]HostFederationOperation{
 	"replaceCronJob":               {ID: "replaceCronJob", Mutation: true},
 	"archiveCronJob":               {ID: "archiveCronJob", Mutation: true},
 	"restoreCronJob":               {ID: "restoreCronJob", Mutation: true},
+	"pauseCronJob":                 {ID: "pauseCronJob", Mutation: true},
+	"resumeCronJob":                {ID: "resumeCronJob", Mutation: true},
 	// Cleanup authenticates its exact secret/project/peer inside the native
 	// revocation transaction; it cannot acquire project data or write authority.
 	"disconnectRelayEnrollment": {ID: "disconnectRelayEnrollment", Mutation: true},

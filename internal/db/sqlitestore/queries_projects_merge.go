@@ -64,7 +64,8 @@ func (d *Store) mergeProjects(ctx context.Context, p db.MergeProjectsParams) (db
 			return db.ProjectMergeResult{}, err
 		}
 	}
-	if err := db.MergeCronProjects(ctx, tx, source, target); err != nil {
+	cronEvent, err := d.cronSQL().MergeProjects(ctx, tx, source, target, p.Actor)
+	if err != nil {
 		return db.ProjectMergeResult{}, err
 	}
 	if err := rejectFederatedProjectMerge(ctx, tx, source.ID, target.ID); err != nil {
@@ -220,6 +221,7 @@ func (d *Store) mergeProjects(ctx context.Context, p db.MergeProjectsParams) (db
 		PurgeLogsMoved:    purgeLogsMoved,
 		ShortIDExtensions: extensions,
 		Event:             event,
+		CronEvent:         cronEvent,
 	}, nil
 }
 

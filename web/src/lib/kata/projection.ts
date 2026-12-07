@@ -48,7 +48,7 @@ export function normalizeKataUISnapshot(
     id: project.id,
     uid: project.uid,
     name: project.name,
-    metadata: { ...(project.metadata ?? {}) },
+    metadata: immutableCopy(project.metadata ?? {}),
     revision: project.revision,
     created_at: project.created_at ?? undefined,
     deleted_at: project.deleted_at,
@@ -71,22 +71,22 @@ export function normalizeKataUISnapshot(
 
   return Object.freeze({
     fetched_at: fetchedAt,
-    projects: immutableCopy(projects) as readonly KataProjectSummary[],
-    issues: immutableCopy(issues) as readonly KataTaskSummary[],
+    projects: freezeInPlace(projects) as readonly KataProjectSummary[],
+    issues: freezeInPlace(issues) as readonly KataTaskSummary[],
     member_issue_uids: memberIssueUIDs,
     member_issue_uid_set: immutableSet(memberIssueUIDs),
     ...(snapshot.selected ? { selected_state: snapshot.selected.state } : {}),
     ...(selectedIssue ? { selected_revision: `"rev-${selectedIssue.revision}"` } : {}),
-    ...(selectedDetail ? { selected_detail: immutableCopy(selectedDetail) as KataTaskDetail } : {}),
+    ...(selectedDetail ? { selected_detail: freezeInPlace(selectedDetail) as KataTaskDetail } : {}),
     selected_recurrences: immutableCopy(
       snapshot.selected?.recurrences ?? [],
     ) as unknown as readonly KataRecurrence[],
-    selected_history: immutableCopy(
+    selected_history: freezeInPlace(
       (snapshot.selected?.history ?? []).map(normalizeEvent),
     ) as readonly KataTaskEvent[],
     ...(selectedGraph
       ? {
-          selected_graph: immutableCopy(selectedGraph) as KataReachableGraphResponse,
+          selected_graph: freezeInPlace(selectedGraph) as KataReachableGraphResponse,
         }
       : {}),
   })
@@ -116,7 +116,7 @@ export function withPendingSelection(
     member_issue_uid_set: projection.member_issue_uid_set,
     selected_state: 'available',
     selected_revision: `"rev-${issue.revision}"`,
-    selected_detail: immutableCopy(detail) as KataTaskDetail,
+    selected_detail: freezeInPlace(detail) as KataTaskDetail,
     selected_recurrences: Object.freeze([]),
     selected_history: Object.freeze([]),
     selected_pending: true,
@@ -469,7 +469,7 @@ function normalizeIssue(
       issue.project_name || project?.name || projectNameFromQualifiedID(issue.qualified_id),
     scheduled_on_date: issue.scheduled_on_date,
     deadline_on_date: issue.deadline_on_date,
-    metadata: { ...issue.metadata },
+    metadata: immutableCopy(issue.metadata ?? {}),
     revision: issue.revision,
     content_revision: issue.content_revision,
     owner: issue.owner,
@@ -477,6 +477,7 @@ function normalizeIssue(
     author: issue.author,
     ...creationFields(issue),
     priority: issue.priority,
+    comment_count: issue.comment_count ?? 0,
     labels: [...(issue.labels ?? [])],
     blocks: [],
     blocked_by: [],
@@ -580,16 +581,51 @@ function normalizeClosedReason(value: string | undefined): KataTaskSummary['clos
 function immutableCopy<T>(value: T): Immutable<T> {
   if (Array.isArray(value)) {
     const items: readonly unknown[] = value
-    return Object.freeze(items.map((item) => immutableCopy(item))) as Immutable<T>
+    const copy = new Array<unknown>(items.length)
+    for (let index = 0; index < items.length; index++) {
+      copy[index] = immutableCopy(items[index])
+    }
+    return Object.freeze(copy) as Immutable<T>
   }
   if (typeof value === 'object' && value !== null) {
-    const entries = Object.entries(value).map(([key, item]: [string, unknown]) => [
-      key,
-      immutableCopy(item),
-    ])
-    return Object.freeze(Object.fromEntries(entries)) as Immutable<T>
+    const record = value as Record<string, unknown>
+    const copy: Record<string, unknown> = {}
+    for (const key of Object.keys(record)) {
+      const copied = immutableCopy(record[key])
+      if (key === '__proto__') {
+        Object.defineProperty(copy, key, {
+          value: copied,
+          enumerable: true,
+          configurable: true,
+          writable: true,
+        })
+      } else {
+        copy[key] = copied
+      }
+    }
+    return Object.freeze(copy) as Immutable<T>
   }
   return value as Immutable<T>
+}
+
+// Freezes freshly allocated normalization output in place without allocating a
+// second copy of every record and array. Already-frozen subtrees (such as
+// immutableCopy(metadata)) are skipped in O(1).
+function freezeInPlace<T>(value: T): Immutable<T> {
+  if (typeof value !== 'object' || value === null || Object.isFrozen(value)) {
+    return value as Immutable<T>
+  }
+  if (Array.isArray(value)) {
+    for (let index = 0; index < value.length; index++) {
+      freezeInPlace(value[index])
+    }
+    return Object.freeze(value) as Immutable<T>
+  }
+  const record = value as Record<string, unknown>
+  for (const key of Object.keys(record)) {
+    freezeInPlace(record[key])
+  }
+  return Object.freeze(value) as Immutable<T>
 }
 
 function immutableSet<T>(values: readonly T[]): ReadonlySet<T> {

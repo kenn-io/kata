@@ -85,6 +85,9 @@ func TestReconcileProviderProcess(_ *testing.T) {
 	if os.Getenv("KATA_TEST_PROVIDER_DECISION") == "exit-two" {
 		os.Exit(2)
 	}
+	if os.Getenv("KATA_TEST_PROVIDER_DECISION") == "exit-one" {
+		os.Exit(1)
+	}
 	if path := os.Getenv("KATA_TEST_PROVIDER_LOG"); path != "" {
 		logged := request
 		logged.CandidateToken = ""
@@ -636,4 +639,81 @@ func TestReconcileProviderJoinsRestoredPlaceholder(t *testing.T) {
 			assert.Equal(t, joined.ID, got.ProjectID)
 		})
 	}
+}
+
+func TestReconcileProviderOperationalReplicaSkipsHubMetadata(t *testing.T) {
+	t.Setenv("KATA_HOME", t.TempDir())
+	t.Setenv("KATA_TEST_RECONCILE_PROVIDER", "1")
+	t.Setenv("KATA_TEST_PROVIDER_DECISION", "ready")
+	store := openReconcileStore(t)
+	credentials := config.DefaultFederationCredentialStore()
+	var metadataCalls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		metadataCalls.Add(1)
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+			"project_id": 42, "project_uid": hubProjectUID, "project_name": "hub-project",
+			"replay_horizon_event_id": 9, "baseline_through_event_id": 12,
+		}))
+	}))
+	t.Cleanup(server.Close)
+	previousTransport := http.DefaultTransport
+	http.DefaultTransport = server.Client().Transport
+	t.Cleanup(func() { http.DefaultTransport = previousTransport })
+	executable, err := os.Executable()
+	require.NoError(t, err)
+	catalog := config.CatalogDaemonConfig{Name: "team-hub", URL: server.URL + "/tasks"}
+	mapping := config.FederationProjectConfig{
+		Hub: catalog.Name, SpokeProject: "spoke-project", HubProject: "hub-project", Intent: "collaborate",
+		CredentialProvider: []string{executable, "-test.run=^TestReconcileProviderProcess$"},
+	}
+
+	require.NoError(t, federation.ReconcileMapping(t.Context(), store, credentials, nil, catalog, mapping, nil))
+	require.Equal(t, int32(1), metadataCalls.Load())
+
+	// On daemon restart, an already-bound operational provider replica must not
+	// hit the hub again before newer mappings can reconcile.
+	require.NoError(t, federation.ReconcileMapping(t.Context(), store, credentials, nil, catalog, mapping, nil))
+	assert.Equal(t, int32(1), metadataCalls.Load())
+}
+
+func TestReconcilerClassifiesProviderFailureAndExposesProjectStatus(t *testing.T) {
+	t.Setenv("KATA_HOME", t.TempDir())
+	t.Setenv("KATA_TEST_RECONCILE_PROVIDER", "1")
+	t.Setenv("KATA_TEST_PROVIDER_DECISION", "exit-one")
+	store := openReconcileStore(t)
+	credentials := config.DefaultFederationCredentialStore()
+	executable, err := os.Executable()
+	require.NoError(t, err)
+	clock := newManualClock(time.Now())
+	catalog := config.CatalogDaemonConfig{Name: "team-hub", URL: "https://hub.example/tasks"}
+	mapping := config.FederationProjectConfig{
+		Hub: catalog.Name, SpokeProject: "spoke-project", HubProject: "hub-project", Intent: "migrate",
+		CredentialProvider: []string{executable, "-test.run=^TestReconcileProviderProcess$"},
+	}
+	r := federation.NewReconciler(federation.ReconcilerConfig{
+		Store: store, Credentials: credentials, Clock: clock,
+		Targets: []federation.Target{{Catalog: catalog, Mapping: mapping}},
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := runReconciler(ctx, t, r)
+	defer func() {
+		cancel()
+		require.ErrorIs(t, <-done, context.Canceled)
+	}()
+	//nolint:kennlint // sleeptest: Native database and subprocess execution requires real I/O; bounded polling observes retained state.
+	require.Eventually(t, func() bool {
+		return r.Health().LastErrorCategory == "provider_failed"
+	}, federationprovider.AttemptTimeout+time.Second, 10*time.Millisecond)
+	assert.Equal(t, 1, r.Health().Pending)
+	assert.Zero(t, r.Health().Conflicted)
+	projectStatus, ok := r.ProjectStatus(mapping.SpokeProject)
+	require.True(t, ok)
+	assert.Equal(t, "pending", projectStatus.State)
+	assert.Equal(t, "provider_failed", projectStatus.LastErrorCategory)
+	assert.Zero(t, projectStatus.LastErrorStatus)
+	assert.NotNil(t, projectStatus.LastAttemptAt)
+	assert.NotNil(t, projectStatus.NextAttemptAt)
+
+	_, missing := r.ProjectStatus("other-project")
+	assert.False(t, missing)
 }

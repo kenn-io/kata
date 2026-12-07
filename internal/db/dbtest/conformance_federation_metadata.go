@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/uid"
 )
@@ -83,5 +84,50 @@ func checkFederationMetadataMovedZonedDateHistory(t *testing.T, store db.Storage
 		_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: db.CronEventFeature + "," + db.IssueMoveEventFeature})
 		require.NoError(t, err)
 	})
+	return nil
+}
+
+func checkFederationMetadataRunSessions(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "session-replay")
+	require.NoError(t, err)
+	_, err = store.EnableProjectFederation(ctx, project.ID, "worker")
+	require.NoError(t, err)
+	job, _ := nativeFederationDefinitionsAs(t, store, project, "worker")
+	runUID, err := uid.New()
+	require.NoError(t, err)
+	incomplete := true
+	in := db.ObserveCronRun{ProjectID: project.ID, UID: runUID, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "worker", Status: "running", Summary: cron.Summary{Version: 1, SessionsIncomplete: &incomplete}}
+	observed, err := store.ObserveCronRun(ctx, in)
+	require.NoError(t, err)
+	old := db.CronEventFeature + "," + db.IssueDateZoneEventFeature
+	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: old})
+	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
+	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: db.SupportedEventFeatures})
+	require.NoError(t, err)
+	before := observed.Events[0].ID - 1
+	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, AfterID: before, Limit: 1, Features: old})
+	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
+	page, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, AfterID: before, Limit: 1, Features: db.SupportedEventFeatures})
+	require.NoError(t, err)
+	require.Equal(t, observed.Events[0].ID, page.NextAfterID)
+	require.Contains(t, page.RequiredFeatures, db.CronRunSessionsEventFeature)
+	quiet, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, AfterID: page.NextAfterID, Limit: 1, Features: old})
+	require.NoError(t, err)
+	require.Empty(t, quiet.Events)
+	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: project.ID, EventFeatures: old})
+	require.NoError(t, err)
+	other, err := store.CreateProject(ctx, "unrelated-project")
+	require.NoError(t, err)
+	_, err = store.EnableProjectFederation(ctx, other.ID, "worker")
+	require.NoError(t, err)
+	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: other.ID, Metadata: true, Features: old})
+	require.NoError(t, err)
+	in.Summary = cron.Summary{Version: 1}
+	in.ExpectedRevision = observed.Run.Revision
+	_, err = store.ObserveCronRun(ctx, in)
+	require.NoError(t, err)
+	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: old})
+	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures, "clearing does not remove replayable history")
 	return nil
 }

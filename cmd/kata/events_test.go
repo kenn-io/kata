@@ -7,6 +7,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -79,6 +83,7 @@ func TestEvents_OneShotJSON(t *testing.T) {
 	assert.Equal(t, "issue.created", b.Events[1].Type)
 	require.NotNil(t, b.Events[1].IssueUID)
 	assert.NotEmpty(t, *b.Events[1].IssueUID)
+	assert.NotContains(t, f.buf.String(), `"hints"`)
 	assert.Equal(t, int64(2), b.NextAfterID)
 }
 
@@ -105,7 +110,13 @@ func TestEvents_OneShotAgentResetRequired(t *testing.T) {
 
 	out := runCLI(t, env, dir, "--agent", "events", "--after", "0")
 
-	assert.Regexp(t, `^OK events reset_required=true reset_after_id=\d+\n?$`, out)
+	resetID, err := env.DB.PurgeResetCheck(t.Context(), 0, 0)
+	require.NoError(t, err)
+	wantNext := "kata events --after " + strconv.FormatInt(resetID, 10) + " --workspace " + dir + " --agent"
+	if runtime.GOOS == "windows" {
+		wantNext = "& 'kata' 'events' '--after' '" + strconv.FormatInt(resetID, 10) + "' '--workspace' '" + strings.ReplaceAll(dir, "'", "''") + "' '--agent'"
+	}
+	assert.Equal(t, "OK events reset_required=true reset_after_id="+strconv.FormatInt(resetID, 10)+" next="+agentValue(wantNext), out)
 }
 
 func TestEvents_OneShotHumanResetRequired(t *testing.T) {
@@ -114,7 +125,128 @@ func TestEvents_OneShotHumanResetRequired(t *testing.T) {
 	runCLI(t, env, dir, "purge", short, "--force", "--confirm", "PURGE kata#"+short)
 
 	out := runCLI(t, env, dir, "events", "--after", "0")
-	assert.Regexp(t, `^reset_required: reload your data, then resume with --after \d+\n?$`, out)
+
+	resetID, err := env.DB.PurgeResetCheck(t.Context(), 0, 0)
+	require.NoError(t, err)
+	wantNext := "kata events --after " + strconv.FormatInt(resetID, 10) + " --workspace " + dir
+	if runtime.GOOS == "windows" {
+		wantNext = "& 'kata' 'events' '--after' '" + strconv.FormatInt(resetID, 10) + "' '--workspace' '" + strings.ReplaceAll(dir, "'", "''") + "'"
+	}
+	assert.Equal(t, "reset_required: reload current state, then resume with "+wantNext, out)
+}
+
+func TestEvents_OneShotJSONResetRequiredHintAndFollowup(t *testing.T) {
+	env := testenv.New(t)
+	dir, _ := initLocalBoundWorkspace(t, env, "spoke-project")
+	workspace := filepath.Join(t.TempDir(), "reader's workspace")
+	require.NoError(t, os.Mkdir(workspace, 0o700))
+	ctx := contextWithBaseURL(t.Context(), env.URL)
+
+	doomed := createIssueViaHTTP(t, env, dir, "doomed")
+	createIssueViaHTTP(t, env, dir, "survivor")
+	_, stderr, err := executeRootCapture(t, ctx, "--workspace", dir, "purge", doomed, "--force", "--confirm", "PURGE spoke-project#"+doomed)
+	require.NoError(t, err, stderr)
+	resetID, err := env.DB.PurgeResetCheck(t.Context(), 0, 0)
+	require.NoError(t, err)
+	require.Positive(t, resetID)
+
+	out, stderr, err := executeRootCapture(t, ctx, "events", "--project", "spoke-project", "--workspace", workspace, "--as", "example-agent", "--after", "0", "--limit", "50", "--json", "--quiet")
+	require.NoError(t, err, stderr)
+	assert.Empty(t, stderr)
+
+	var got struct {
+		KataAPIVersion int       `json:"kata_api_version"`
+		ResetRequired  bool      `json:"reset_required"`
+		ResetAfterID   int64     `json:"reset_after_id"`
+		NextAfterID    int64     `json:"next_after_id"`
+		Events         []any     `json:"events"`
+		Hints          []cliHint `json:"hints"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &got))
+	assert.Equal(t, 1, got.KataAPIVersion)
+	assert.True(t, got.ResetRequired)
+	assert.Equal(t, resetID, got.ResetAfterID)
+	assert.Equal(t, resetID, got.NextAfterID)
+	assert.Empty(t, got.Events)
+	require.Len(t, got.Hints, 1)
+
+	wantNext := "kata events --after " + strconv.FormatInt(resetID, 10) + " --project spoke-project --workspace '" + strings.ReplaceAll(workspace, "'", `'\''`) + "' --json --quiet --limit 50"
+	if runtime.GOOS == "windows" {
+		wantNext = "& 'kata' 'events' '--after' '" + strconv.FormatInt(resetID, 10) + "' '--project' 'spoke-project' '--workspace' '" + strings.ReplaceAll(workspace, "'", "''") + "' '--json' '--quiet' '--limit' '50'"
+	}
+	assert.Equal(t, cliHint{
+		Code:    "reset_required",
+		Message: "reload current state, then resume with " + wantNext,
+		Next:    wantNext,
+	}, got.Hints[0])
+
+	// Running the emitted next command advances past the purge marker and picks up new events.
+	afterPurge := createIssueViaHTTP(t, env, dir, "after purge")
+	followOut, followStderr, err := executeRootCapture(t, ctx, retryShellArgs(t, got.Hints[0].Next)...)
+	require.NoError(t, err, followStderr)
+	assert.Empty(t, followStderr)
+	var follow struct {
+		ResetRequired bool      `json:"reset_required"`
+		Hints         []cliHint `json:"hints"`
+		Events        []struct {
+			Type         string  `json:"type"`
+			IssueShortID *string `json:"issue_short_id"`
+		} `json:"events"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(followOut), &follow))
+	assert.False(t, follow.ResetRequired)
+	assert.Empty(t, follow.Hints)
+	require.Len(t, follow.Events, 1)
+	assert.Equal(t, "issue.created", follow.Events[0].Type)
+	require.NotNil(t, follow.Events[0].IssueShortID)
+	assert.Equal(t, afterPurge, *follow.Events[0].IssueShortID)
+}
+
+func TestEvents_OneShotResetPreservesScopeFlags(t *testing.T) {
+	env, dir := setupCLIEnv(t)
+	short := createIssueViaHTTP(t, env, dir, "doomed")
+	runCLI(t, env, dir, "purge", short, "--force", "--confirm", "PURGE kata#"+short)
+	resetID, err := env.DB.PurgeResetCheck(t.Context(), 0, 0)
+	require.NoError(t, err)
+	resetStr := strconv.FormatInt(resetID, 10)
+	ctx := contextWithBaseURL(t.Context(), env.URL)
+
+	t.Run("all_agent", func(t *testing.T) {
+		out, stderr, err := executeRootCapture(t, ctx, "events", "--all", "--after", "0", "--limit", "25", "--agent")
+		require.NoError(t, err, stderr)
+		assert.Empty(t, stderr)
+		wantNext := "kata events --after " + resetStr + " --agent --all --limit 25"
+		if runtime.GOOS == "windows" {
+			wantNext = "& 'kata' 'events' '--after' '" + resetStr + "' '--agent' '--all' '--limit' '25'"
+		}
+		assert.Equal(t, "OK events reset_required=true reset_after_id="+resetStr+" next="+agentValue(wantNext)+"\n", out)
+	})
+
+	t.Run("project_id_json", func(t *testing.T) {
+		pid := resolvePIDViaHTTP(t, env.URL, dir)
+		pidStr := strconv.FormatInt(pid, 10)
+		out, stderr, err := executeRootCapture(t, ctx, "events", "--project-id", pidStr, "--after", "0", "--format", "json")
+		require.NoError(t, err, stderr)
+		assert.Empty(t, stderr)
+		var got struct {
+			Hints []cliHint `json:"hints"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(out), &got))
+		require.Len(t, got.Hints, 1)
+		wantNext := "kata events --after " + resetStr + " --format json --project-id " + pidStr
+		if runtime.GOOS == "windows" {
+			wantNext = "& 'kata' 'events' '--after' '" + resetStr + "' '--format' 'json' '--project-id' '" + pidStr + "'"
+		}
+		assert.Equal(t, wantNext, got.Hints[0].Next)
+	})
+}
+
+func TestEvents_HelpDocumentsResetRequired(t *testing.T) {
+	resetFlags(t)
+	out := string(executeRoot(t, newRootCmd(), "events", "--help"))
+	assert.Contains(t, out, "reset_required")
+	assert.Contains(t, out, "no events")
+	assert.Contains(t, out, "--after <reset_after_id>")
 }
 
 func TestEvents_OneShotAllProjectsHitsCrossProject(t *testing.T) {

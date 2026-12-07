@@ -13,12 +13,16 @@ from __future__ import annotations
 import fnmatch
 import pathlib
 import re
+import struct
 import sys
 from html.parser import HTMLParser
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SITE = ROOT / "site"
 ORIGIN = "https://katatracker.com"
+OG_IMAGE_ROUTE = "/assets/og.png"
+OG_IMAGE_URL = f"{ORIGIN}{OG_IMAGE_ROUTE}"
+OG_IMAGE_SIZE = (1200, 630)
 
 REQUIRED_ROOT_ENTRIES = [
     "index.html",
@@ -27,6 +31,8 @@ REQUIRED_ROOT_ENTRIES = [
     "guide.md",
     "404.html",
     "favicon.svg",
+    "assets/og.svg",
+    "assets/og.png",
     "llms.txt",
     "sitemap.xml",
     "styles/site.css",
@@ -78,12 +84,18 @@ class LinkParser(HTMLParser):
         super().__init__()
         self.references: list[str] = []
         self.ids: set[str] = set()
+        self.meta: dict[str, str] = {}
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attributes = {name: value for name, value in attrs if value is not None}
         identifier = attributes.get("id")
         if identifier:
             self.ids.add(identifier)
+        if tag == "meta":
+            key = attributes.get("property") or attributes.get("name")
+            content = attributes.get("content")
+            if key and content is not None:
+                self.meta[key] = content
         for attribute in ("href", "src"):
             value = attributes.get(attribute)
             if value:
@@ -223,11 +235,41 @@ def check_public_site_file_inventory(site: pathlib.Path = SITE) -> None:
                 fail(f"forbidden file in built site: {path.relative_to(site)}")
 
 
+def check_social_preview() -> None:
+    og_png = route_to_file(OG_IMAGE_ROUTE)
+    if og_png is None or not og_png.is_file():
+        fail(f"missing built social preview image: {OG_IMAGE_ROUTE}")
+    header = og_png.read_bytes()[:24]
+    if len(header) < 24 or header[:8] != b"\x89PNG\r\n\x1a\n" or header[12:16] != b"IHDR":
+        fail(f"{og_png.relative_to(SITE)} is not a valid PNG file")
+    width, height = struct.unpack(">II", header[16:24])
+    if (width, height) != OG_IMAGE_SIZE:
+        fail(
+            f"{og_png.relative_to(SITE)} dimensions are {width}x{height}; "
+            f"expected {OG_IMAGE_SIZE[0]}x{OG_IMAGE_SIZE[1]}"
+        )
+    expected_w, expected_h = str(OG_IMAGE_SIZE[0]), str(OG_IMAGE_SIZE[1])
+    for name in ("index.html", "guide/index.html", "docs/index.html"):
+        page = SITE / name
+        meta = parse_html(page).meta
+        if meta.get("og:image") != OG_IMAGE_URL:
+            fail(f"{name}: og:image must be {OG_IMAGE_URL}, got {meta.get('og:image')!r}")
+        if meta.get("twitter:image") != OG_IMAGE_URL:
+            fail(f"{name}: twitter:image must be {OG_IMAGE_URL}, got {meta.get('twitter:image')!r}")
+        if meta.get("og:image:width") != expected_w:
+            fail(f"{name}: og:image:width must be {expected_w}, got {meta.get('og:image:width')!r}")
+        if meta.get("og:image:height") != expected_h:
+            fail(f"{name}: og:image:height must be {expected_h}, got {meta.get('og:image:height')!r}")
+        if not meta.get("og:image:alt", "").strip():
+            fail(f"{name}: missing og:image:alt")
+
+
 def main() -> None:
     for entry in REQUIRED_ROOT_ENTRIES:
         if not (SITE / entry).is_file():
             fail(f"built site is missing {entry}")
     check_handwritten_pages()
+    check_social_preview()
     check_docs_tier()
     check_markdown_twin_links()
     check_llms_txt()

@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestConfigValidatePoolSizes(t *testing.T) {
@@ -189,10 +188,11 @@ func TestOpenWithConfigPoolSizing(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	ParallelTestSlot(t)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := defaultSchemaTemplate.NewDatabase(t, ctx)
 	t.Cleanup(cleanup)
 
 	t.Run("zero values preserve default pool ceilings", func(t *testing.T) {
@@ -206,6 +206,10 @@ func TestOpenWithConfigPoolSizing(t *testing.T) {
 		assert.Equal(t, 25, cap(store.federationLockSlots))
 		assert.Equal(t, 2, store.eventClockDB.Stats().MaxOpenConnections)
 		assert.Equal(t, 2, store.pollWakeDB.Stats().MaxOpenConnections)
+		assert.Zero(t, store.idempotencyDB.Stats().OpenConnections)
+		assert.Zero(t, store.federationLockDB.Stats().OpenConnections)
+		assert.Zero(t, store.eventClockDB.Stats().OpenConnections)
+		assert.Zero(t, store.pollWakeDB.Stats().OpenConnections)
 	})
 
 	t.Run("custom caps apply to pools and federation lock slots", func(t *testing.T) {

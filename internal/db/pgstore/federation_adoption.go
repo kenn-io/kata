@@ -69,6 +69,9 @@ func (s *Store) AdoptProjectIntoFederation(
 		if err := rejectFederationSpokeProjectConflicts(ctx, tx, params.ProjectID); err != nil {
 			return err
 		}
+		if project, err = db.PrepareCronControlAdoption(ctx, tx, project); err != nil {
+			return err
+		}
 		if params.EmptyOnly {
 			var metadata map[string]jsontext.Value
 			if len(project.Metadata) > 0 {
@@ -109,6 +112,10 @@ func (s *Store) AdoptProjectIntoFederation(
 		if err != nil {
 			return err
 		}
+		if err := db.RequireAdoptionEventFeatures(params.HubEventFeatures, cron); err != nil {
+			return err
+		}
+
 		pushFloor, err := federationAdoptionPushFloor(ctx, tx, project.ID, s.InstanceUID())
 		if err != nil {
 			return err

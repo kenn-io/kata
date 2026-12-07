@@ -10,7 +10,6 @@ import (
 	"maps"
 	"net/http"
 	"os"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,9 +24,23 @@ import (
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/httpurl"
+	"go.kenn.io/kata/internal/lazyre"
 )
 
 const federationPollLimit = 1000
+
+var (
+	pendingClaimRetryPageLimit = federationPollLimit
+	federationPushPageLimit    = federationPollLimit
+)
+
+// SetPushPageLimitForTest overrides the federation push page size for the
+// duration of t and restores the previous value on cleanup.
+func SetPushPageLimitForTest(t interface{ Cleanup(func()) }, limit int) {
+	prev := federationPushPageLimit
+	federationPushPageLimit = limit
+	t.Cleanup(func() { federationPushPageLimit = prev })
+}
 
 // Keep spoke push requests below Huma's default 1 MiB mutation body cap so
 // large baseline snapshots are split before the hub rejects them at transport.
@@ -63,6 +76,8 @@ var ErrFederationResetBlockedByPendingPush = db.ErrFederationResetBlockedByPendi
 var ErrFederationPushQuarantined = db.ErrFederationPushQuarantined
 
 var errFederationPushAwaitsHubUpgrade = errors.New("pending edits wait for the hub to upgrade")
+
+var errFederationPushUnsupportedEventFeatures = errors.New("pending edits require unsupported event features; upgrade the federation peer")
 
 // ErrFederationResetBlockedByQuarantine reports that reset is blocked by an
 // unresolved poisoned federation batch.
@@ -313,7 +328,7 @@ func pushDirectSpoke(
 				return recordFederationSyncError(ctx, store, binding.ProjectID, err)
 			}
 			pending, err := store.PendingFederationPushEvents(
-				ctx, binding.ProjectID, store.InstanceUID(), scanCursor, federationPollLimit)
+				ctx, binding.ProjectID, store.InstanceUID(), scanCursor, federationPushPageLimit)
 			if err != nil {
 				return recordFederationSyncError(ctx, store, binding.ProjectID, err)
 			}
@@ -412,6 +427,8 @@ func pushDirectSpoke(
 					}
 					if statusErr != nil && isFederationSchemaRefusal(statusErr) {
 						err = fmt.Errorf("%w: %w", errFederationPushAwaitsHubUpgrade, err)
+					} else if statusErr != nil && isFederationEventFeatureRefusal(statusErr) {
+						err = fmt.Errorf("%w: %w", errFederationPushUnsupportedEventFeatures, err)
 					}
 					return recordFederationSyncError(ctx, store, binding.ProjectID, err)
 				}
@@ -526,7 +543,7 @@ func pushDirectSpoke(
 		}
 		if len(refusedEvents) > 0 {
 			return recordFederationSyncError(ctx, store, binding.ProjectID,
-				federationPartialNotEnrolledError(hubProjectID, refusedEvents))
+				federationPartialRefusalError(hubProjectID, refusedEvents))
 		}
 		if stoppedEarly {
 			return nil
@@ -604,7 +621,10 @@ func syncDirectSpoke(
 }
 
 func isFederationHeldPush(err error) bool {
-	return isFederationProjectNotEnrolledError(err) || errors.Is(err, ErrFederationPushQuarantined) || errors.Is(err, errFederationPushAwaitsHubUpgrade)
+	return isFederationProjectNotEnrolledError(err) ||
+		errors.Is(err, ErrFederationPushQuarantined) ||
+		errors.Is(err, errFederationPushAwaitsHubUpgrade) ||
+		errors.Is(err, errFederationPushUnsupportedEventFeatures)
 }
 
 // pullDirectSpoke pulls one ordinary spoke binding after its push. pushErr is
@@ -1149,7 +1169,7 @@ func keepFederationCommentDependentsLocal(ctx context.Context, store db.Storage,
 const federationRunActorRefusal = "federation ingest validation: run actor differs from bound actor"
 
 func federationRunActorRefused(raw string) bool {
-	hubError, ok := federationQuarantineHubError(raw)
+	_, hubError, ok := api.ParsePrefixedErrorEnvelope(raw)
 	return ok && hubError.Code == "validation" && hubError.Message == federationRunActorRefusal
 }
 
@@ -1306,7 +1326,7 @@ func isPoisonedFederationPushError(err error) bool {
 	if !errors.As(err, &statusErr) {
 		return false
 	}
-	if isFederationSchemaRefusal(statusErr) {
+	if isFederationSchemaRefusal(statusErr) || isFederationEventFeatureRefusal(statusErr) {
 		return false
 	}
 	return statusErr.StatusCode == http.StatusBadRequest || statusErr.StatusCode == http.StatusConflict
@@ -1314,6 +1334,10 @@ func isPoisonedFederationPushError(err error) bool {
 
 func isFederationSchemaRefusal(err *HubStatusError) bool {
 	return federationHubErrorCode(err.Body) == "unsupported_federation_schema"
+}
+
+func isFederationEventFeatureRefusal(err *HubStatusError) bool {
+	return federationHubErrorCode(err.Body) == db.UnsupportedEventFeaturesCode
 }
 
 func isFederationProjectNotEnrolledError(err error) bool {
@@ -1588,7 +1612,7 @@ func validateFederationIngestRefusedEvents(batch []db.Event, refused []api.Feder
 		if !ok || id != item.EventID {
 			return nil, fmt.Errorf("federation push refused unknown event %s (%d)", item.EventUID, item.EventID)
 		}
-		if item.Code != db.FederationProjectNotEnrolledCode {
+		if item.Code != db.FederationProjectNotEnrolledCode && item.Code != db.UnsupportedEventFeaturesCode {
 			return nil, fmt.Errorf("federation push refused event %s with unsupported code %q", item.EventUID, item.Code)
 		}
 		if refusedSet[item.EventUID] {
@@ -1613,6 +1637,64 @@ func validateFederationIngestRefusedEvents(batch []db.Event, refused []api.Feder
 		return nil, fmt.Errorf("federation push cursor %d advanced past refused event (max prefix %d)", pushCursor, expectedPrefixCursor)
 	}
 	return acceptedUIDs, nil
+}
+
+func isUnsupportedEventFeaturesRefusal(item api.FederationIngestRefusedEvent) bool {
+	if item.Code == db.UnsupportedEventFeaturesCode {
+		return true
+	}
+	return item.Code == db.FederationProjectNotEnrolledCode &&
+		item.IssueUID == "" &&
+		strings.Contains(item.Message, db.ErrUnsupportedEventFeatures.Error())
+}
+
+func federationPartialRefusalError(hubProjectID int64, refused []api.FederationIngestRefusedEvent) error {
+	var unsupported, notEnrolled []api.FederationIngestRefusedEvent
+	for _, item := range refused {
+		if isUnsupportedEventFeaturesRefusal(item) {
+			unsupported = append(unsupported, item)
+		} else {
+			notEnrolled = append(notEnrolled, item)
+		}
+	}
+	switch {
+	case len(unsupported) == 0:
+		return federationPartialNotEnrolledError(hubProjectID, notEnrolled)
+	case len(notEnrolled) == 0:
+		return federationPartialUnsupportedFeaturesError(hubProjectID, unsupported)
+	default:
+		return errors.Join(
+			federationPartialUnsupportedFeaturesError(hubProjectID, unsupported),
+			federationPartialNotEnrolledError(hubProjectID, notEnrolled),
+		)
+	}
+}
+
+func federationPartialUnsupportedFeaturesError(hubProjectID int64, refused []api.FederationIngestRefusedEvent) error {
+	message := db.ErrUnsupportedEventFeatures.Error()
+	for _, item := range refused {
+		if strings.TrimSpace(item.Message) != "" {
+			message = item.Message
+			break
+		}
+	}
+	envelope := api.ErrorEnvelope{
+		Status: http.StatusConflict,
+		Error: api.ErrorBody{
+			Code:    db.UnsupportedEventFeaturesCode,
+			Message: message,
+			Hint:    "Upgrade the peer to support the required event features listed in this error",
+		},
+	}
+	body, err := json.Marshal(envelope)
+	if err != nil {
+		body = []byte(`{"status":409,"error":{"code":"` + db.UnsupportedEventFeaturesCode + `","message":` + strconv.Quote(message) + `}}`)
+	}
+	return fmt.Errorf("%w: %w", errFederationPushUnsupportedEventFeatures, &HubStatusError{
+		Path:       fmt.Sprintf("/api/v1/projects/%d/federation/events:ingest", hubProjectID),
+		StatusCode: http.StatusConflict,
+		Body:       string(body),
+	})
 }
 
 func federationPartialNotEnrolledError(hubProjectID int64, refused []api.FederationIngestRefusedEvent) error {
@@ -1658,25 +1740,22 @@ func federationPartialNotEnrolledError(hubProjectID int64, refused []api.Federat
 }
 
 func federationHubErrorCode(body string) string {
-	var envelope api.ErrorEnvelope
-	if err := json.Unmarshal([]byte(body), &envelope); err != nil {
-		return ""
-	}
-	return envelope.Error.Code
+	_, hubError, _ := api.ParsePrefixedErrorEnvelope(body)
+	return hubError.Code
 }
 
-var formerPeerReferenceQuarantine = regexp.MustCompile(
+var formerPeerReferenceQuarantine = lazyre.New(
 	`^federation ingest validation: event ([0-9A-HJKMNP-TV-Z]{26}) references unknown issue ([0-9A-HJKMNP-TV-Z]{26})$`,
 )
 
-var formerActorQuarantine = regexp.MustCompile(`^federation ingest validation: event ([0-9A-HJKMNP-TV-Z]{26}) actor (".*") does not match bound actor$`)
+var formerActorQuarantine = lazyre.New(`^federation ingest validation: event ([0-9A-HJKMNP-TV-Z]{26}) actor (".*") does not match bound actor$`)
 
-var missingPrimaryQuarantine = regexp.MustCompile(`^federation ingest validation: (issue\.[a-z_]+) references unknown issue ([0-9A-HJKMNP-TV-Z]{26})$`)
+var missingPrimaryQuarantine = lazyre.New(`^federation ingest validation: (issue\.[a-z_]+) references unknown issue ([0-9A-HJKMNP-TV-Z]{26})$`)
 
-var missingDefinitionQuarantine = regexp.MustCompile(`^federation ingest validation: event ([0-9A-HJKMNP-TV-Z]{26}) (cron\.(?:workflow|job)\.(?:updated|deleted|restored)) payload author (".*") does not match bound actor$`)
+var missingDefinitionQuarantine = lazyre.New(`^federation ingest validation: event ([0-9A-HJKMNP-TV-Z]{26}) (cron\.(?:workflow|job)\.(?:updated|deleted|restored)) payload author (".*") does not match bound actor$`)
 
 func missingDefinitionRefusedEvent(raw string, events []db.Event, actor string) *db.Event {
-	hubError, ok := federationQuarantineHubError(raw)
+	_, hubError, ok := api.ParsePrefixedErrorEnvelope(raw)
 	if !ok || hubError.Code != "validation" {
 		return nil
 	}
@@ -1699,7 +1778,7 @@ func missingDefinitionRefusedEvent(raw string, events []db.Event, actor string) 
 }
 
 func missingPrimaryRefusedEvent(raw string, events []db.Event) *db.Event {
-	hubError, ok := federationQuarantineHubError(raw)
+	_, hubError, ok := api.ParsePrefixedErrorEnvelope(raw)
 	if !ok || hubError.Code != "validation" {
 		return nil
 	}
@@ -1715,7 +1794,7 @@ func missingPrimaryRefusedEvent(raw string, events []db.Event) *db.Event {
 }
 
 func formerActorRefusedEvent(raw string, events []db.Event, actor string) *db.Event {
-	hubError, ok := federationQuarantineHubError(raw)
+	_, hubError, ok := api.ParsePrefixedErrorEnvelope(raw)
 	if !ok || hubError.Code != "validation" {
 		return nil
 	}
@@ -1741,7 +1820,7 @@ func autoRetryFederationQuarantine(q db.FederationQuarantine, events []db.Event,
 	if strings.Contains(q.Error, `"code":"unsupported_federation_schema"`) {
 		return true, "auto-retry after transient schema skew"
 	}
-	hubError, ok := federationQuarantineHubError(q.Error)
+	_, hubError, ok := api.ParsePrefixedErrorEnvelope(q.Error)
 	if !ok || hubError.Code != "validation" {
 		return false, ""
 	}
@@ -1850,18 +1929,6 @@ func federationQuarantinePayloadString(payload map[string]jsontext.Value, keys .
 		}
 	}
 	return "", false
-}
-
-func federationQuarantineHubError(raw string) (api.ErrorBody, bool) {
-	start := strings.IndexByte(raw, '{')
-	if start < 0 {
-		return api.ErrorBody{}, false
-	}
-	var envelope api.ErrorEnvelope
-	if err := json.Unmarshal([]byte(raw[start:]), &envelope); err != nil {
-		return api.ErrorBody{}, false
-	}
-	return envelope.Error, true
 }
 
 func recordFederationPushQuarantine(
@@ -2457,7 +2524,7 @@ func pendingMoveSources(ctx context.Context, store db.Storage, projectID int64, 
 	if err != nil {
 		return nil, err
 	}
-	pending, err := store.PendingFederationPushEvents(ctx, projectID, store.InstanceUID(), binding.PushCursorEventID, federationPollLimit)
+	pending, err := store.PendingFederationPushEvents(ctx, projectID, store.InstanceUID(), binding.PushCursorEventID, federationPushPageLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -2645,7 +2712,7 @@ func retryPendingClaimsOnceWithFence(
 			return !req.AcceptedUpstream
 		})
 	}
-	due := make([]db.PendingClaimRequest, 0, min(len(pending), federationPollLimit))
+	due := make([]db.PendingClaimRequest, 0, min(len(pending), pendingClaimRetryPageLimit))
 	for _, req := range pending {
 		if req.LastAttemptAt != nil && req.LastError != nil && time.Since(*req.LastAttemptAt) < pendingClaimRetryDelay(*req.LastError) {
 			continue
@@ -2653,7 +2720,7 @@ func retryPendingClaimsOnceWithFence(
 		if req.LastAttemptAt != nil && time.Since(*req.LastAttemptAt) < refusedRetryMaxDelay {
 			continue
 		}
-		if len(due) < federationPollLimit {
+		if len(due) < pendingClaimRetryPageLimit {
 			due = append(due, req)
 		}
 	}

@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-12-05
+last_edited: 2026-12-07
 ---
 
 # Model Context Protocol server
@@ -343,7 +343,7 @@ Stop only when `complete` is `true`.
 ## Find tools for a task
 
 Tool discovery is available starting in Kata 0.23.0. In Kata 0.23.0 and
-0.24.0, call `kata.search_tools`; the next release uses `kata_search_tools`.
+0.24.0, call `kata.search_tools`; Kata 0.25.0 and later use `kata_search_tools`.
 It finds an operation without knowing which section owns it. For example:
 
 ```json
@@ -381,7 +381,8 @@ permission to invoke it.
 
 At startup, the catalog exposes read-only section loaders and `kata_skills`.
 Starting in Kata 0.23.0, it also exposes `kata_search_tools`. Kata 0.23.0 and
-0.24.0 use the dotted names `kata.skills` and `kata.search_tools`. Call the
+0.24.0 use the dotted names `kata.skills` and `kata.search_tools`; Kata 0.25.0
+and later use underscores. Call the
 loader you need, then
 refresh the tool list when the server sends the standard
 `notifications/tools/list_changed` notification. That keeps only the detailed
@@ -399,8 +400,8 @@ flags and fall outside these default catalogs.
 | --- | --- |
 | `kata_load_issue_discovery` | `kata_search`, `kata_list`, `kata_show`, `kata_ready`, `kata_next`, `kata_labels`, `kata_graph` |
 | `kata_load_issue_mutation` | `kata_create`, `kata_edit`, `kata_comment`, `kata_edit_comment`, `kata_claim`, `kata_set_label`, `kata_set_metadata`, `kata_set_schedule`, `kata_set_deadline`, `kata_move` |
-| `kata_load_coordination` | `kata_assign`, `kata_unassign`, `kata_inbox`, `kata_status`, and `kata_event_subscriptions` when the server offers Events |
-| `kata_load_cron` | `kata_cron_capabilities`, `kata_cron_new_uid`, `kata_cron_jobs`, `kata_cron_job`, `kata_cron_job_inputs`, `kata_cron_job_create`, `kata_cron_job_update`, `kata_cron_job_delete`, `kata_cron_job_restore`, `kata_cron_workflows`, `kata_cron_workflow`, `kata_cron_workflow_create`, `kata_cron_workflow_update`, `kata_cron_workflow_delete`, `kata_cron_workflow_restore`, `kata_cron_runs`, `kata_cron_run`, `kata_cron_run_observe` |
+| `kata_load_coordination` | `kata_assign`, `kata_unassign`, `kata_notify`, `kata_inbox`, `kata_status`, and `kata_event_subscriptions` when the server offers Events |
+| `kata_load_cron` | `kata_cron_capabilities`, `kata_cron_new_uid`, `kata_cron_jobs`, `kata_cron_job`, `kata_cron_job_inputs`, `kata_cron_job_create`, `kata_cron_job_update`, `kata_cron_job_delete`, `kata_cron_job_restore`, `kata_cron_job_validate`, `kata_cron_job_pause`, `kata_cron_job_resume`, `kata_cron_project_pause`, `kata_cron_project_resume`, `kata_cron_job_request_run`, `kata_cron_run_request_cancel`, `kata_cron_request_list`, `kata_cron_workflows`, `kata_cron_workflow`, `kata_cron_workflow_create`, `kata_cron_workflow_update`, `kata_cron_workflow_delete`, `kata_cron_workflow_restore`, `kata_cron_workflow_validate`, `kata_cron_runs`, `kata_cron_run_stats`, `kata_cron_run`, `kata_cron_run_observe` |
 | `kata_load_issue_lifecycle` | `kata_close`, `kata_reopen`, `kata_delete`, `kata_restore`, `kata_purge`, `kata_wait`, `kata_audit_closes` |
 | `kata_load_leases` | `kata_lease_status`, `kata_lease`, `kata_lease_force_release`, `kata_lease_steal` |
 | `kata_load_projects` | `kata_projects`, `kata_project_show`, `kata_project_create`, `kata_project_update`, `kata_project_merge`, `kata_project_remove`, `kata_project_restore`, `kata_project_purge` |
@@ -524,9 +525,11 @@ instead.
 | Purpose | Tools |
 | --- | --- |
 | Discovery and identity | `kata_cron_capabilities`, `kata_cron_new_uid` |
-| Jobs | `kata_cron_jobs`, `kata_cron_job`, `kata_cron_job_inputs`, `kata_cron_job_create`, `kata_cron_job_update`, `kata_cron_job_delete`, `kata_cron_job_restore` |
-| Workflows | `kata_cron_workflows`, `kata_cron_workflow`, `kata_cron_workflow_create`, `kata_cron_workflow_update`, `kata_cron_workflow_delete`, `kata_cron_workflow_restore` |
-| Run evidence | `kata_cron_runs`, `kata_cron_run`, `kata_cron_run_observe` |
+| Jobs | `kata_cron_jobs`, `kata_cron_job`, `kata_cron_job_inputs`, `kata_cron_job_create`, `kata_cron_job_update`, `kata_cron_job_delete`, `kata_cron_job_restore`, `kata_cron_job_validate` |
+| Workflows | `kata_cron_workflows`, `kata_cron_workflow`, `kata_cron_workflow_create`, `kata_cron_workflow_update`, `kata_cron_workflow_delete`, `kata_cron_workflow_restore`, `kata_cron_workflow_validate` |
+| Pause and discard | `kata_cron_job_pause`, `kata_cron_job_resume`, `kata_cron_project_pause`, `kata_cron_project_resume` |
+| Runtime requests | `kata_cron_job_request_run`, `kata_cron_run_request_cancel`, `kata_cron_request_list` |
+| Run evidence | `kata_cron_runs`, `kata_cron_run_stats`, `kata_cron_run`, `kata_cron_run_observe` |
 
 Every cron call uses the MCP server's configured daemon credentials, project
 scope, and accountable actor. In multi-project modes, pass `project`
@@ -548,16 +551,42 @@ existing reversible cron tombstone operation. Workflow-in-use checks and native
 parent bindings are preserved, and typed definitions and opaque option objects
 keep exact JSON numbers.
 
+`kata_cron_job_validate` and `kata_cron_workflow_validate` accept an unsaved
+`name` and raw `definition`, plus optional `uid` and `expected_event_uid` for
+an edit. Invalid documents and revision conflicts return `valid:false` with
+staged errors. Both tools are read-only and save nothing. Job validation also
+accepts `parent_ref`, `count` (1–100, default 5), and RFC3339 `from`, and returns
+hypothetical next fires. See [Validate before saving](cron.md#validate-before-saving)
+for stages, warnings, preview bases, and limits. Some MCP clients decode
+structured numbers as `float64`. When that decoder rejects an overflowing number
+in options, MCP returns the same `valid:false` document error with
+`definition: null`; HTTP and CLI return the retained document. Previewable jobs also return
+`schedule.collisions`, the same seven-day peer-set report exposed by HTTP and
+CLI. An absent report means it was not computed; empty `items` means no
+coincidences were found. `skipped` and `truncated` describe incomplete work;
+collisions do not change validity or tool success.
+
+`kata_cron_run_stats` summarizes retained runs by time window, job, or workflow; see [Run statistics](cron.md#run-statistics) for its inputs and limits.
+
 `kata_cron_runs` defaults to 20 records, accepts `limit` from 1 through 100,
 and returns `next_before_uid` to pass back as `before_uid` for the next page.
-Use `job_uid` to filter history, and see
+Use `job_uid` to filter history and `status` (an array of statuses; a run matches any of them) to keep only runs with those statuses, such as `["succeeded", "failed"]` to leave out `skipped`, and see
 [Run list page size](cron.md#run-list-page-size) for the HTTP, CLI, and TUI
-defaults. `kata_cron_run_observe` requires a caller-retained run UID,
-`expected_revision` (`0` for new evidence), a job or workflow reference with
-its definition event UID, status, and a versioned summary. Identical retries
-return `replayed: true`, while distinct run UIDs for one scheduled occurrence
-remain separate observations. Recording evidence does not launch execution,
-claim an issue, or change its status.
+defaults. The optional `reason` input filters by structured reason, or an exact
+legacy `reason: <code>` first line, before pagination; structured reasons take
+precedence. Each reason-filtered call requires daemon API `0.102.0` or newer and
+refuses an older daemon before listing runs. On daemon API `0.95.0` or newer,
+running runs returned by `kata_cron_runs` and `kata_cron_run` include advisory
+`staleness` (see [Stale running runs](cron.md#stale-running-runs)).
+`kata_cron_run_observe` requires a caller-retained run UID, `expected_revision`
+(`0` for new evidence), a job or workflow reference with its definition event
+UID, status, and a versioned summary. Identical retries return `replayed: true`,
+while distinct run UIDs for one scheduled occurrence remain separate
+observations. Recording evidence does not launch execution, claim an issue, or
+change its status. Summaries can include structured reasons, triggers, steps,
+usage and inert log references; see
+[run summaries](cron.md#structured-run-summaries) for validation, retry and
+coordinated peer-upgrade rules.
 
 Enabled native `notify` jobs activate the existing daemon delivery, while
 execution jobs and workflows require an installed external adapter. Call
@@ -579,13 +608,16 @@ guide. Call it with no arguments to list the catalog, or pass a guide name:
 
 In Kata 0.23.0 and later, the available guide names are `setup`, `quickstart`,
 `workflow`, `issues`, `claiming`, `closing`, `teammates`, `scheduling`, and
-`events`. Read `workflow` at the start of a session and before your first
-write. `quickstart` walks through search, creation, ownership, findings, and
-completion using native JSON tool calls. The guides describe the connected
-server's scope, section loaders, required idempotency keys, and typed close
-evidence without requiring shell commands. The Markdown body comes back once
-as text content, while structured content holds the guide's name, title, and
-summary. `setup` also returns `managed_block`.
+`events`. Newer servers add `cron`, which returns the embedded
+[cron authoring guide](../guide/cron-authoring.md) that `kata cron guide`
+prints; read it before defining a cron job. Read `workflow` at the start of a
+session and before your first write. `quickstart` walks through search,
+creation, ownership, findings, and completion using native JSON tool calls.
+The guides describe the connected server's scope, section loaders, required
+idempotency keys, and typed close evidence without requiring shell commands.
+The Markdown body comes back once as text content, while structured content
+holds the guide's name, title, and summary. `setup` also returns
+`managed_block`.
 
 ### Install MCP-only instructions
 
@@ -625,15 +657,55 @@ For local CLI installation and switching back to CLI guidance, see
 read arbitrary files or other skills. For reference documentation, load
 `kata_load_docs` and use `kata_search_docs` and `kata_read_doc`.
 
-Some workflows have no equivalent MCP call in this version. Sending or
-clearing notification requests requires an operator with CLI access, and
-`kata_wait` waits on issue status only. For an attention wait, poll
-`kata_show` for every watched ref with your own deadline; a closed issue
-completes first, then `work.attention` of `needs-human` or `stuck`, and report
-timeouts distinctly. `kata_inbox` lists notifications on open issues and does
-not replace an attention wait. In multi-project scope, use `project#ref` for
-existing-issue calls and pass `project` only where the tool's schema includes
-it.
+In multi-project scope, use `project#ref` for existing-issue calls and pass
+`project` only where the tool's schema includes it.
+
+## Attention requests and waits
+
+Load `kata_load_coordination` to send or clear requests with `kata_notify`.
+Send `{ref, to, message}` to one exact `actor` or `actor/teammate` inbox.
+Messages must be nonblank and at most 1024 UTF-8 bytes. Optional `re` links a
+comment handle or UID that needs an answer. The daemon resolves that reference
+and fixes the sender's actor; `teammate` overrides the startup teammate, with
+an empty string suppressing it. Targeted identical retries make no change.
+
+After handling a request, call `{ref, to, clear: true}` to remove only that
+recipient's slot. Clear cannot include `message`, `re`, `broadcast`, or
+`teammates`. To request attention from the daemon's bounded participant
+audience, use `broadcast: true` instead of `to`; optional `teammates: true`
+includes teammate inboxes. Broadcast retries remain rate limited.
+`kata_inbox` returns linked comment and reply-kind fields without consuming
+requests. Notifications do not change the delegated worker's `work.attention`.
+
+Load `kata_load_issue_lifecycle` to use `kata_wait`. Pass `refs` and either
+`status: "open"|"closed"|"deleted"` or
+`until: "closed"|"attention"|"needs-human"|"stuck"|"reply"`.
+Omitting both waits for closed status. Attention matches any nonempty string
+other than `ok` in `work.attention`; the narrower levels match exactly.
+A closed issue completes every `until` mode with per-state `reason: "closed"`.
+Attention completions include `reason: "attention"`, `attention`, and the
+available `attention_msg`.
+
+`until: "reply"` watches the exact notification slot named by optional `for`.
+It defaults to the daemon's effective actor plus the startup teammate (requiring
+daemon API `0.90.0` or newer; pass `for` explicitly against older daemons) and
+keeps that recipient if the issue moves. The first successful poll establishes
+the baseline; a later change or clear returns
+`reason: "reply"`. Existing requests, JSON property order changes, and absent
+versus null values do not wake it. Waiting never clears a request.
+
+The default timeout is 30 seconds; `timeout_seconds` accepts 1–300 and covers
+setup as well as polling. Top-level `reason` remains `matched` or `timeout`.
+With `any: true`, an `until` wait returns after the first matching issue. A
+status wait reads the current snapshot before returning a match, or returns at
+the deadline if a completed read matched. Otherwise every issue must match;
+observed `until` completions are retained while the others finish. An `until`
+wait with `any: true` omits issues with permanent lookup errors or three
+consecutive transient errors. If no issues remain, it returns a lookup error.
+If the deadline arrives without a match and an issue initially had a permanent
+lookup error, it returns that error.
+Before the deadline, a status wait returns a lookup error even if another issue
+matched.
 
 ## Scheduling and someday
 
@@ -845,7 +917,7 @@ capability described in [Native inbox events](#native-inbox-events). It does
 not advertise prompts, resources, roots, logging, sampling, subscriptions, or
 server-to-client requests. Discovery uses a five-minute private cache hint.
 Tool execution allows 20 starts per second, a burst of 20, and at most eight
-concurrent daemon calls. The standalone and static daemon mount share limits
+concurrent tool calls. The standalone and static daemon mount share limits
 across protocol paths. Identity mounts keep per-session limits for legacy
 clients, while modern requests share limits by exact token ID independently of
 other tokens. Modern clients using the same token also share loaded

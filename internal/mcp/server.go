@@ -136,7 +136,7 @@ func New(options Options) (*sdkmcp.Server, error) {
 		Version:     options.Version,
 		WebsiteURL:  "https://katatracker.com",
 		Icons: []sdkmcp.Icon{{
-			Source: mcpicon.Source, MIMEType: "image/png", Sizes: []string{"256x256"},
+			Source: mcpicon.Source(), MIMEType: "image/png", Sizes: []string{"256x256"},
 		}},
 	}, &sdkmcp.ServerOptions{
 		Instructions: "Use returned web_url values when linking to issues. Use Kata to search before creating work, claim actionable issues with ttl_seconds and renew before expiry by claiming again without if_unowned, comment with findings, and close only with evidence. All tools are fixed to " + scopeDescription + " and actor " + options.Actor + `. Call kata_skills with {"name":"workflow"} before your first write; call it with no arguments to list the other guides.`,
@@ -258,7 +258,7 @@ func registerIssueLifecycleTools(server *sdkmcp.Server, handlers toolHandlers) {
 	addTool(server, "kata.purge", "Purge issue", "Irreversibly purge a soft-deleted issue after exact confirmation.", mutating, handlers.purgeIssue)
 	addTool(server, "kata.reopen", "Reopen issue", "Reopen a closed issue when new work is required.", mutating, handlers.reopen)
 	addTool(server, "kata.restore", "Restore issue", "Restore a soft-deleted issue.", additive, handlers.restoreIssue)
-	addTool(server, "kata.wait", "Wait for issues", "Wait for issue status conditions with a bounded timeout.", read, handlers.wait)
+	addTool(server, "kata.wait", "Wait for issues", "Wait up to 300 seconds for status, delegated work.attention, or an exact recipient's notification change after the first poll. until modes also finish on closure; requests are never consumed. Use any to match one issue; status waits collect a snapshot or return at the deadline.", read, handlers.wait)
 }
 
 func addTool[In, Out any](
@@ -344,6 +344,8 @@ func inputSchemaFor[T any](toolName string) *jsonschema.Schema {
 		setStringBounds("instance", 1, 128)
 	case "kata.connector_fields":
 		setStringBounds("instance", 1, 128)
+	case "kata.cron_run_observe":
+		restrictCronSessionSchema(schema)
 	case "kata.connector_field_map":
 		setStringBounds("instance", 1, 128)
 		setStringBounds("kata_field", 1, 64)
@@ -382,6 +384,12 @@ func inputSchemaFor[T any](toolName string) *jsonschema.Schema {
 			Then: &jsonschema.Schema{Required: []string{"external_comment_id"}},
 			Else: &jsonschema.Schema{Not: &jsonschema.Schema{Required: []string{"external_comment_id"}}},
 		})
+	case "kata.wait":
+		setEnum("status", "open", "closed", "deleted")
+		setEnum("until", "closed", "attention", "needs-human", "stuck", "reply")
+		setStringBounds("for", 1, notification.RecipientMaxBytes)
+		forbidTogether("status", "until")
+		setNumberBounds("timeout_seconds", 1, 300)
 	case "kata.search":
 		setEnum("status", "open", "closed")
 		setStringBounds("query", 1, 4096)
@@ -504,6 +512,12 @@ func inputSchemaFor[T any](toolName string) *jsonschema.Schema {
 	case "kata.inbox":
 		setStringBounds("for", 1, notification.RecipientMaxBytes)
 		setNumberBounds("limit", 1, maximumResultLimit)
+	case "kata.notify":
+		setStringBounds("ref", 1, 256)
+		setStringBounds("to", 1, notification.RecipientMaxBytes)
+		setStringBounds("message", 0, notification.MessageMaxBytes)
+		forbidTrueWith("clear", "message")
+		forbidTrueWith("clear", "re")
 	case "kata.search_docs":
 		setStringBounds("query", 1, maximumQueryBytes)
 		setNumberBounds("limit", 1, maximumResultLimit)

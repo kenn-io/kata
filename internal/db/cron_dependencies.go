@@ -20,33 +20,63 @@ func CheckCronDependencies(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }, postgres bool, projectID int64, definition cron.JobDefinition) error {
-	check := func(table, kind, id string) error {
-		if id == "" {
-			return nil
-		}
+	return checkCronDependencyTargets(definition, func(table, kind, id string) error {
 		deleted, err := cronDependency(ctx, q, postgres, projectID, table, kind, id)
 		if err == nil && deleted {
 			err = fmt.Errorf("%w: tombstoned %s dependency %s", cron.ErrInvalid, kind, id)
 		}
 		return err
+	})
+}
+
+// checkPausedCronDependencies lets a pause keep same-project tombstones: it
+// still requires each dependency to exist in this project, but a pause must
+// not fail because a dependency was deleted or became unsupported.
+func checkPausedCronDependencies(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, projectID int64, definition cron.JobDefinition) error {
+	return checkCronDependencyTargets(definition, func(table, kind, id string) error {
+		var owner int64
+		err := q.QueryRowContext(ctx, "SELECT project_id FROM "+table+" WHERE uid=$1", id).Scan(&owner)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: missing %s dependency %s", cron.ErrInvalid, kind, id)
+		}
+		if err != nil {
+			return fmt.Errorf("read %s dependency: %w", kind, err)
+		}
+		if owner != projectID {
+			return fmt.Errorf("%w: %s dependency belongs to another project", cron.ErrInvalid, kind)
+		}
+		return nil
+	})
+}
+
+// checkCronDependencyTargets selects the workflow and issues a definition
+// depends on and checks each one that is set.
+func checkCronDependencyTargets(definition cron.JobDefinition, check func(table, kind, id string) error) error {
+	checkSet := func(table, kind, id string) error {
+		if id == "" {
+			return nil
+		}
+		return check(table, kind, id)
 	}
-	if err := check("cron_workflows", "workflow", definition.Action.WorkflowUID); err != nil {
+	if err := checkSet("cron_workflows", "workflow", definition.Action.WorkflowUID); err != nil {
 		return err
 	}
 	if cron.IsRecurringIssueJob(definition) {
-		return check("issues", "parent issue", definition.Issue.ParentUID)
+		return checkSet("issues", "parent issue", definition.Issue.ParentUID)
 	}
 	issueUID := definition.Trigger.IssueUID
 	if definition.Issue != nil && definition.Issue.Kind == "existing" {
 		if issueUID != "" && issueUID != definition.Issue.UID && definition.Action.Kind != "notify" {
 			return fmt.Errorf("%w: issue target differs from date source", cron.ErrInvalid)
 		}
-		if err := check("issues", "source issue", issueUID); err != nil {
+		if err := checkSet("issues", "source issue", issueUID); err != nil {
 			return err
 		}
 		issueUID = definition.Issue.UID
 	}
-	return check("issues", "issue", issueUID)
+	return checkSet("issues", "issue", issueUID)
 }
 
 // workflowRevisionSupport reports held retained evidence by exact revision.

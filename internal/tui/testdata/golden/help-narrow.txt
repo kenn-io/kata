@@ -38,25 +38,28 @@ M           move to another project
 u           undo last issue action
 
 Detail
-tab/C-j        next tab
-shift+tab/C-k  prev tab
-enter          jump to referenced issue
-esc/backspace  back
-e              edit body
-c              new comment
-R              typed reply to selected comment
-]              next comment link
-[              previous comment link
-p              set parent
-b              add blocker
-l              add related
-+              add label
--              remove label
-a              assign owner
-A              clear owner
-t              timed assignment
-!              set priority
-O              set repeat
+tab/C-j           next tab
+shift+tab/C-k     prev tab
+enter             jump to referenced issue
+esc/backspace     back
+e                 edit body
+c                 new comment
+R                 typed reply to selected comment
+]                 next comment link
+[                 previous comment link
+p                 set parent
+b                 add blocker
+l                 add related
++                 add label
+-                 remove label
+a                 assign owner
+A                 clear owner
+t                 timed assignment
+!                 set priority
+O                 set repeat
+U                 upload attachment
+w                 save attachment to a file
+delete/backspace  unlink attachment
 
 Children
 N      new child

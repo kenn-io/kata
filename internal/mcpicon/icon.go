@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/base64"
 	"net/http"
+	"sync"
 	"time"
 )
 
@@ -18,8 +19,14 @@ import (
 //go:embed assets/icon.png
 var iconPNG []byte
 
-// Source is a data URI usable by both stdio and HTTP clients without a public URL.
-var Source = "data:image/png;base64," + base64.StdEncoding.EncodeToString(iconPNG)
+var sourceOnce = sync.OnceValue(func() string {
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(iconPNG)
+})
+
+// Source returns a data URI usable by both stdio and HTTP clients without a public URL.
+func Source() string {
+	return sourceOnce()
+}
 
 // RegisterRoutes serves only the public image, outside MCP bearer authentication.
 // Both aliases return PNG bytes, including /favicon.ico.

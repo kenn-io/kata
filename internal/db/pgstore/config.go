@@ -2,14 +2,15 @@ package pgstore
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
+
+	"go.kenn.io/kata/internal/lazyre"
 )
 
 // DefaultSchema is the isolated schema used by standalone Postgres opens.
 const DefaultSchema = "kata"
 
-var schemaNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
+var schemaNamePattern = lazyre.New(`^[a-z][a-z0-9_]{0,62}$`)
 
 // SchemaMode controls whether OpenWithConfig may install missing migration
 // assets or must only validate an installation prepared by another role.
