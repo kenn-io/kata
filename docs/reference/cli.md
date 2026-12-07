@@ -977,11 +977,14 @@ on Windows. Other modes return ranked, bounded results without continuation, and
 their `complete` field is false when retrieval is truncated, degraded, or cannot
 establish exhaustion.
 
-Search includes both open and closed issues by default. To restrict results
-before the result limit, pass `--status open` or `--status closed`. Status
-combines with label filters and `--include-deleted` without changing deletion
-policy. Status-filtered searches require daemon API `0.20.0` or newer, while
-searches without that filter keep their existing compatibility requirements.
+Search includes both open and closed issues by default, unless
+`[search].default_status` sets another default. To restrict results before the
+result limit, pass `--status open` or `--status closed`; `--status all` searches
+both. Status combines with label filters and `--include-deleted` without
+changing deletion policy. Status-filtered searches, including a status that
+comes from `[search].default_status`, require daemon API `0.20.0` or newer,
+while searches without that filter keep their existing compatibility
+requirements.
 
 For a marker that appears only in comments:
 

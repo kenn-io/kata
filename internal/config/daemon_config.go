@@ -815,7 +815,7 @@ func checkUndecodedSection(undecoded []toml.Key, name string) error {
 }
 
 func isSearchClientKey(key toml.Key) bool {
-	return len(key) == 2 && key[0] == "search" && key[1] == "default_status"
+	return len(key) >= 2 && key[0] == "search" && key[1] == "default_status"
 }
 
 func isClientConfigKey(key toml.Key) bool {

@@ -47,7 +47,7 @@ func TestReadSearchDefaultStatus(t *testing.T) {
 }
 
 func TestSearchDefaultStatusDoesNotBreakDaemonOrAuthReaders(t *testing.T) {
-	for _, value := range []string{"1", "['open']", "'open'", "'bogus'"} {
+	for _, value := range []string{"1", "['open']", "'open'", "'bogus'", "{ x = 1 }"} {
 		t.Run(value, func(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("KATA_HOME", home)
