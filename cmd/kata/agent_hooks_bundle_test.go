@@ -92,16 +92,16 @@ func TestKitAgentHookCodexEndTimeoutUpgrade(t *testing.T) {
 	require.NoError(t, err)
 	_, err = publishNativeAgentHookPlan(plan)
 	require.NoError(t, err)
-	before, err := os.ReadFile(path)
+	before, err := os.ReadFile(path) //nolint:gosec // G304: isolated native configuration fixture under TempDir.
 	require.NoError(t, err)
 	legacy := bytes.Replace(before, []byte(`"timeout": 3`), []byte(`"timeout": 10`), 1)
-	require.NoError(t, os.WriteFile(path, legacy, 0o600))
+	require.NoError(t, os.WriteFile(path, legacy, 0o600)) //nolint:gosec // G304: isolated native configuration fixture under TempDir.
 	plan, err = planKitAgentHooks(opts, false)
 	require.NoError(t, err)
 	changed, err := publishNativeAgentHookPlan(plan)
 	require.NoError(t, err)
 	require.True(t, changed)
-	after, err := os.ReadFile(path)
+	after, err := os.ReadFile(path) //nolint:gosec // G304: isolated native configuration fixture under TempDir.
 	require.NoError(t, err)
 	require.Equal(t, before, after)
 	plan, err = planKitAgentHooks(opts, false)
