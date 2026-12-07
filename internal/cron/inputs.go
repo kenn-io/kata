@@ -21,6 +21,10 @@ const APIVersionJobInputs = "0.76.0"
 // status filter and whose runs may be skipped.
 const APIVersionRunStatusFilter = "0.92.0"
 
+// APIVersionFleetReads is the first daemon API with cross-project job and run
+// reads and the issue, executor label, teammate and since run filters.
+const APIVersionFleetReads = "0.109.0"
+
 var inputName = lazyre.New(`^[a-z][a-z0-9_]{0,31}$`)
 
 type inputDeclaration struct {

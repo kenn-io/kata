@@ -116,6 +116,9 @@ type cronCLIOptions struct {
 	author                                      *cronAuthorOptions
 	from                                        string
 	workflowUID, since, until, bucket, timezone string
+	allProjects                                 bool
+	issueUIDs, executorLabels                   []string
+	runQuery                                    db.CronRunList
 }
 
 func (o cronCLIOptions) mutation() bool {
@@ -184,6 +187,9 @@ func newCronOperationCmd(resource, action string) *cobra.Command {
 	}
 	if resource == "job" && action == "resume" {
 		command.Flags().BoolVar(&options.discardMissed, "discard-missed", false, "discard all undelivered scheduled occurrences through the resume cutoff (root only)")
+	}
+	if action == "list" && (resource == "job" || resource == "run") {
+		options.addFleetFlags(command)
 	}
 	if resource == "run" && action == "list" {
 		command.Flags().Int64Var(&options.limit, "limit", 100, "maximum results in one page (1-100)")
@@ -390,6 +396,15 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 			return cronCLIValidation("from must be RFC3339")
 		}
 	}
+	if err := o.checkFleetFlags(cmd); err != nil {
+		return err
+	}
+	if o.resource == "run" && o.action == "list" {
+		var err error
+		if o.runQuery, err = o.runList(cmd); err != nil {
+			return err
+		}
+	}
 	var body []byte
 	if o.mutation() || o.action == "validate" {
 		var err error
@@ -426,11 +441,19 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 			return err
 		}
 	}
+	if o.allProjects {
+		if err := requireDaemonAPIVersion(cmd.Context(), daemon.client, daemon.baseURL, cron.APIVersionFleetReads, "cross-project cron reads"); err != nil {
+			return err
+		}
+	}
 	var project projectRef
-	if o.parent != "" {
-		project, body, err = o.applyParent(cmd, daemon, body)
-	} else {
-		project, err = resolveCronProject(daemon)
+	// Fleet reads skip project resolution, even in a bound workspace.
+	if !o.allProjects {
+		if o.parent != "" {
+			project, body, err = o.applyParent(cmd, daemon, body)
+		} else {
+			project, err = resolveCronProject(daemon)
+		}
 	}
 	if err != nil {
 		return err
@@ -878,11 +901,7 @@ func (o cronCLIOptions) callRead(a daemonAPI, c *kataclient.Client, projectID in
 		}
 		return cronCLIResponse(response.StatusCode, response.Body, err)
 	case o.resource == "job" && o.action == "list":
-		response, err := c.ListCronJobsWithResponse(a.ctx, &generated.ListCronJobsRequestOptions{PathParams: &generated.ListCronJobsPath{ProjectID: projectID}, Query: &generated.ListCronJobsQuery{IncludeDeleted: &o.includeDeleted}})
-		if response == nil {
-			return nil, externalCLITransportError(response, err)
-		}
-		return cronCLIResponse(response.StatusCode, response.Body, err)
+		return o.callJobList(a.ctx, c, projectID)
 	case o.resource == "job" && o.action == "inputs":
 		response, err := c.GetCronJobInputsWithResponse(a.ctx, &generated.GetCronJobInputsRequestOptions{PathParams: &generated.GetCronJobInputsPath{ProjectID: projectID, CronUID: o.identity}})
 		if response == nil {
@@ -908,20 +927,12 @@ func (o cronCLIOptions) callRead(a daemonAPI, c *kataclient.Client, projectID in
 		}
 		return cronCLIResponse(response.StatusCode, response.Body, err)
 	case o.resource == "run" && o.action == "list":
-		statuses, err := cronRunStatuses(o.status)
-		if err != nil {
-			return nil, cronCLIValidation(err.Error())
-		}
 		if o.reason != "" {
 			if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, api.CronRunReasonAPIVersion, "cron run list --reason"); err != nil {
 				return nil, err
 			}
 		}
-		response, err := c.ListCronRunsWithResponse(a.ctx, &generated.ListCronRunsRequestOptions{PathParams: &generated.ListCronRunsPath{ProjectID: projectID}, Query: &generated.ListCronRunsQuery{Reason: optionalString(o.reason), Limit: &o.limit, BeforeUID: &o.beforeUID, JobUID: &o.jobUID, Status: statuses}})
-		if response == nil {
-			return nil, externalCLITransportError(response, err)
-		}
-		return cronCLIResponse(response.StatusCode, response.Body, err)
+		return o.callRunList(a.ctx, c, projectID)
 	case o.resource == "run" && o.action == "show":
 		response, err := c.ShowCronRunWithResponse(a.ctx, &generated.ShowCronRunRequestOptions{PathParams: &generated.ShowCronRunPath{ProjectID: projectID, RunUID: o.identity}})
 		if response == nil {
