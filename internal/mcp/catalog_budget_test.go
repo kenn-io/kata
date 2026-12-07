@@ -56,7 +56,7 @@ func TestToolCatalogStaysWithinBudget(t *testing.T) {
 		connect func(*testing.T, Options) *sdkmcp.ClientSession
 	}{
 		{"first list", firstCatalogBudget, nil, connectRawTestServerWithOptions},
-		{"serve first list", serveCatalogBudget, []string{"issue_discovery", "issue_mutation"}, connectRawTestServerWithOptions},
+		{"serve first list", serveCatalogBudget, ServeStartupSections(), connectRawTestServerWithOptions},
 		{"every section loaded", loadedCatalogBudget, nil, connectTestServerWithOptions},
 	} {
 		t.Run(test.name, func(t *testing.T) {

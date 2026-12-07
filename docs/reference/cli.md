@@ -722,7 +722,7 @@ workspace's project. Pass `--workspace` or `--project` to select one explicit
 project, `--projects` to fix an allowlist of project names pinned by immutable
 project UID, or `--all` to follow every project in the selected daemon catalog.
 The startup scope and actor apply to every tool call. The initial catalog
-contains section loaders that progressively expose the detailed typed tools.
+contains issue discovery and mutation tools and section loaders for other tools.
 Optional `--storage-root` and repeatable `--storage-target alias=path-or-DSN`
 enable the host-local JSONL tools, which are otherwise absent. Daemon-wide token
 tools stay absent unless you explicitly pass `--enable-token-admin`. For

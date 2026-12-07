@@ -110,7 +110,7 @@ func TestNativeQuickstartNoShell(t *testing.T) {
 	client, err := kataclient.NewWithHTTPClient(env.URL, env.HTTP)
 	require.NoError(t, err)
 	// Multi-project scope requires an explicit create project and qualified refs.
-	session := connectRawTestServerWithOptions(t, Options{Client: client, Scope: NewAllScope(), Actor: "example-agent", Version: "test", StartupSections: []string{"issue_discovery", "issue_mutation"}})
+	session := connectRawTestServerWithOptions(t, Options{Client: client, Scope: NewAllScope(), Actor: "example-agent", Version: "test", StartupSections: ServeStartupSections()})
 	callWorkflowTool(t, session, "kata_skills", map[string]any{"name": "workflow"})
 	ref := ""
 	examples := nativeExamples(t, "quickstart")

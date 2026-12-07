@@ -84,6 +84,7 @@ guides cover issues, claiming, closing, teammates, scheduling and events.
 
 Search before creating; every query word must match. Start with one or two
 distinctive words. Reuse matching open work; create only when no issue covers it.
+If kata_search, kata_create, or kata_claim are absent, call kata_load_issue_discovery and kata_load_issue_mutation and refresh.
 ` + call("kata_search", `{"query":"example task","project":"spoke-project"}`) + `
 If creation is needed, use a stable key for this operation. Retry with the same
 key and arguments. A look-alike refusal means inspect/reuse the returned match;

@@ -381,12 +381,10 @@ At startup, `kata mcp serve` exposes issue discovery and mutation tools,
 read-only section loaders, and `kata_skills`.
 Starting in Kata 0.23.0, it also exposes `kata_search_tools`. Kata 0.23.0 and
 0.24.0 use the dotted names `kata.skills` and `kata.search_tools`; Kata 0.25.0
-and later use underscores. Call the
-loader you need, then
+and later use underscores. For other sections, call the loader you need, then
 refresh the tool list when the server sends the standard
-`notifications/tools/list_changed` notification. That keeps only the detailed
-typed tools for your current task in the model context instead of loading
-every tool up front.
+`notifications/tools/list_changed` notification. This adds their detailed typed
+tools to the catalog without loading every section up front.
 
 The first `tools/list` from the workspace-bound default `kata mcp serve` is
 about 86 KB for 37 tools. With every default-available section loaded, it

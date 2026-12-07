@@ -155,7 +155,7 @@ func newMCPServeCmd() *cobra.Command {
 			admission := mcpserver.NewToolAdmission()
 			newServer := func(events bool) (*sdkmcp.Server, error) {
 				return mcpserver.New(mcpserver.Options{
-					StartupSections:   []string{"issue_discovery", "issue_mutation"},
+					StartupSections:   mcpserver.ServeStartupSections(),
 					Events:            events,
 					Admission:         admission,
 					Client:            apiClient,
