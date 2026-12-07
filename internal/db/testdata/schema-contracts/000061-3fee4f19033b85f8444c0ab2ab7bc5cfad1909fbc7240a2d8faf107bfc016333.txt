@@ -1,0 +1,1 @@
+Index recurring delivery children so cron job delivery status finds the newest child quickly.

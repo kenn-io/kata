@@ -87,7 +87,7 @@ func TestClaimAcceptanceMigrationUpgradesVersion53(t *testing.T) {
 	require.NoError(t, d.MarkPendingClaimAttempt(ctx, pending.RequestUID, "refresh failed", time.Now()))
 	_, err = d.EnqueuePendingClaim(ctx, db.PendingClaimParams{ProjectID: project.ID, IssueRef: issue.UID, Principal: db.ClaimPrincipal{Holder: "other", HolderInstanceUID: d.InstanceUID(), ClientKind: "cli"}, ClaimKind: "hard"})
 	require.NoError(t, err)
-	for _, name := range []string{"idx_cron_runs_project_skipped", "idx_events_cron_summary_v2", "idx_cron_runs_summary_v2"} {
+	for _, name := range []string{"idx_cron_runs_project_skipped", "idx_events_cron_summary_v2", "idx_cron_runs_summary_v2", "idx_issues_recurring_delivery"} {
 		_, err = d.ExecContext(ctx, `DROP INDEX `+name)
 		require.NoError(t, err)
 	}
@@ -120,7 +120,7 @@ func TestPendingClaimUpgradeSetsAsideExistingRequests(t *testing.T) {
 	params := db.PendingClaimParams{ProjectID: project.ID, IssueRef: issue.UID, Principal: db.ClaimPrincipal{Holder: "tester", HolderInstanceUID: d.InstanceUID(), ClientKind: "cli"}, ClaimKind: "hard"}
 	_, err = d.EnqueuePendingClaim(ctx, params)
 	require.NoError(t, err)
-	for _, name := range []string{"idx_cron_runs_project_skipped", "idx_events_cron_summary_v2", "idx_cron_runs_summary_v2"} {
+	for _, name := range []string{"idx_cron_runs_project_skipped", "idx_events_cron_summary_v2", "idx_cron_runs_summary_v2", "idx_issues_recurring_delivery"} {
 		_, err = d.ExecContext(ctx, `DROP INDEX `+name)
 		require.NoError(t, err)
 	}

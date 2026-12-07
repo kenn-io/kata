@@ -271,6 +271,7 @@ func indexOnlySource(t *testing.T, version int) string {
 		{53, []string{"idx_events_project_moves"}, nil},
 		{59, []string{"idx_cron_runs_project_skipped"}, nil},
 		{60, []string{"idx_events_cron_summary_v2", "idx_cron_runs_summary_v2"}, nil},
+		{61, []string{"idx_issues_recurring_delivery"}, nil},
 	} {
 		if step.to > version {
 			for _, name := range step.indexes {

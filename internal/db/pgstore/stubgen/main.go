@@ -44,6 +44,7 @@ const (
 // the generator's output for that method disappears on the next regenerate.
 var alreadyImplemented = map[string]bool{
 	"FormerInstanceUIDs":               true,
+	"RecurringCronDelivery":            true, // cron.go
 	"DispatchRecurringCron":            true, // cron.go
 	"ListRecurringCronJobs":            true, // cron.go
 	"CronJobControlRead":               true, // cron.go

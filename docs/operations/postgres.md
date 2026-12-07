@@ -228,6 +228,11 @@ Schema 60 adds the partial indexes `idx_events_cron_summary_v2` and
 [schema 60 migration requirements](../development/postgres-migrations.md#schema-60-cron-run-summary-indexes).
 Schemas 56 through 60 add no new tables, sequences, or functions, so existing
 runtime role grants remain sufficient when upgrading from schema 50 or later.
+Schema 61 adds the immutable function `kata_occurrence_key` and the partial index
+`idx_issues_recurring_delivery` for recurring delivery reads; see the
+[schema 61 migration requirements](../development/postgres-migrations.md#schema-61-recurring-delivery-evidence-index).
+PostgreSQL grants `EXECUTE` on new functions to `PUBLIC`, so existing runtime
+role grants remain sufficient.
 
 Once the schema is prepared, grant the runtime role DML access and set default
 privileges for objects that future migrations create:

@@ -523,3 +523,8 @@ func TestUISnapshotClosedPageOrdersMixedTimestampFormats(t *testing.T) {
 	require.NotNil(t, data.ClosedTotal)
 	assert.Equal(t, 6, *data.ClosedTotal)
 }
+
+func TestReadCronDeliveryConsistent(t *testing.T) {
+	store := openUIStore(t)
+	dbtest.CheckCronDeliveryConsistent(t, store, func(stage func(context.Context) error) { store.uiReadStage = stage })
+}

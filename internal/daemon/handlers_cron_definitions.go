@@ -76,11 +76,15 @@ func cronJobControlResponse(ctx context.Context, cfg ServerConfig, projectID int
 	if err != nil {
 		return nil, cronAPIError(ctx, cfg, err, projectID, id, true)
 	}
+	return cronJobReadResponse(read, events), nil
+}
+
+func cronJobReadResponse(read db.CronJobControlRead, events []db.Event) *api.CronJobResponse {
 	out := &api.CronJobResponse{}
 	out.Body.Job = api.CronJobFrom(read.Job)
 	out.Body.Passover = api.CronPassoverFrom(read.Passover)
 	out.Body.Events = events
-	return out, nil
+	return out
 }
 
 // checkCronLifecycleState refuses deleting a deleted definition or restoring
@@ -264,9 +268,18 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 		}
 		return put(ctx, in.ProjectID, in.UID, in.Body, false, enrollment, true)
 	})
-	huma.Register(h, huma.Operation{OperationID: "showCronJob", Method: http.MethodGet, Path: path + "/{cron_uid}"}, func(ctx context.Context, in *api.CronDefinitionRequest) (*api.CronJobResponse, error) {
+	huma.Register(h, huma.Operation{OperationID: "showCronJob", Method: http.MethodGet, Path: path + "/{cron_uid}"}, func(ctx context.Context, in *api.ShowCronJobRequest) (*api.CronJobResponse, error) {
 		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
+		}
+		if includeContains(in.Include, "delivery") {
+			rows, err := cfg.DB.RecurringCronDelivery(ctx, db.CronDeliveryQuery{CronList: db.CronList{ProjectID: in.ProjectID}, JobUID: in.UID}, daemonObservationTime(cfg))
+			if err != nil {
+				return nil, cronAPIError(ctx, cfg, err, in.ProjectID, in.UID, true)
+			}
+			out := cronJobReadResponse(rows[0].CronJobControlRead, nil)
+			out.Body.Job.Delivery = (*api.CronJobDelivery)(rows[0].Delivery)
+			return out, nil
 		}
 		return cronJobControlResponse(ctx, cfg, in.ProjectID, in.UID, nil)
 	})
@@ -302,12 +315,21 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 		out.Body.Errors = result.Errors
 		return out, nil
 	})
-	huma.Register(h, huma.Operation{OperationID: "listCronJobs", Method: http.MethodGet, Path: path}, func(ctx context.Context, in *api.ListCronDefinitionsRequest) (*api.ListCronJobsResponse, error) {
+	huma.Register(h, huma.Operation{OperationID: "listCronJobs", Method: http.MethodGet, Path: path}, func(ctx context.Context, in *api.ListCronJobsRequest) (*api.ListCronJobsResponse, error) {
 		project, err := activeProjectByID(ctx, cfg.DB, in.ProjectID)
 		if err != nil {
 			return nil, err
 		}
-		values, err := cfg.DB.ListCronJobControlReads(ctx, in.ProjectID, in.IncludeDeleted)
+		var rows []db.CronDeliveryJob
+		if includeContains(in.Include, "delivery") {
+			rows, err = cfg.DB.RecurringCronDelivery(ctx, db.CronDeliveryQuery{CronList: db.CronList{ProjectID: in.ProjectID, IncludeDeleted: in.IncludeDeleted}}, daemonObservationTime(cfg))
+		} else {
+			var values []db.CronJobControlRead
+			values, err = cfg.DB.ListCronJobControlReads(ctx, in.ProjectID, in.IncludeDeleted)
+			for _, value := range values {
+				rows = append(rows, db.CronDeliveryJob{CronJobControlRead: value})
+			}
+		}
 		if err != nil {
 			return nil, cronAPIError(ctx, cfg, err, in.ProjectID, "", true)
 		}
@@ -318,10 +340,12 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 		}
 		out.Body.Jobs = []api.CronJob{}
 		out.Body.Passovers = map[string]*api.CronPassover{}
-		for _, value := range values {
-			out.Body.Jobs = append(out.Body.Jobs, api.CronJobFrom(value.Job))
-			if value.Passover != nil {
-				out.Body.Passovers[value.Job.UID] = api.CronPassoverFrom(value.Passover)
+		for _, row := range rows {
+			job := api.CronJobFrom(row.Job)
+			job.Delivery = (*api.CronJobDelivery)(row.Delivery)
+			out.Body.Jobs = append(out.Body.Jobs, job)
+			if row.Passover != nil {
+				out.Body.Passovers[row.Job.UID] = api.CronPassoverFrom(row.Passover)
 			}
 		}
 		return out, nil

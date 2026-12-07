@@ -2924,6 +2924,10 @@ kata cron run reap <run-uid> [--apply] [--force] --json
 kata show <issue-ref> --planning-dates --json
 ```
 
+Job list and show require daemon API `0.107.0` or newer; upgrade older daemons.
+They include [delivery status](cron.md#delivery-status) for native recurring jobs, with
+the next due time and latest visible child.
+
 Recurring job create and update commands also accept `--parent <issue-ref>`.
 See [recurring child issues](cron.md#recurring-child-issues) for the request
 format. Workflow commands use the same definition actions and revision flags.

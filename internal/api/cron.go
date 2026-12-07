@@ -80,6 +80,7 @@ type CronJob struct {
 	db.CronDefinition
 	Definition CronJobDefinition `json:"definition"`
 	UpdatedBy  *string           `json:"updated_by" doc:"Actor of the winning definition event, or null when that event is not held locally."`
+	Delivery   *CronJobDelivery  `json:"delivery,omitempty"`
 }
 
 // CronWorkflow combines workflow identity and revision with its portable definition.
@@ -96,7 +97,7 @@ func CronJobFrom(value db.CronJob) CronJob {
 	// storage copy is not part of the wire contract, so clear it to keep the
 	// value equal to its own JSON round trip.
 	identity.UpdatedBy = nil
-	return CronJob{identity, CronJobDefinitionFrom(value.Definition), value.UpdatedBy}
+	return CronJob{CronDefinition: identity, Definition: CronJobDefinitionFrom(value.Definition), UpdatedBy: value.UpdatedBy}
 }
 
 // CronWorkflowFrom converts a storage value to its API representation.
@@ -260,4 +261,19 @@ type ListCronWorkflowsResponse struct {
 	Body struct {
 		Workflows []CronWorkflow `json:"workflows"`
 	}
+}
+
+// CronJobDelivery is an opt-in, locally evaluated native delivery view.
+type CronJobDelivery db.RecurringDelivery
+
+// ShowCronJobRequest includes optional projections only on job reads.
+type ShowCronJobRequest struct {
+	CronDefinitionRequest
+	Include string `query:"include"`
+}
+
+// ListCronJobsRequest includes optional projections only on job reads.
+type ListCronJobsRequest struct {
+	ListCronDefinitionsRequest
+	Include string `query:"include"`
 }

@@ -627,3 +627,21 @@ grants remain sufficient, and runtime credentials cannot migrate. SQLite
 upgrades in place. Start the matching schema 60 binary after migration. Older
 binaries cannot open schema 60; rollback requires the pre-upgrade backup and
 matching older binary.
+
+## Schema 61: recurring delivery evidence index
+
+Cron job show and list read each native recurring job's newest child to report
+delivery status. The 60→61 migration adds `kata_occurrence_key`, an immutable
+function that turns a child's `cron.occurrence` into a sortable key, and the
+partial index `idx_issues_recurring_delivery` on live issues that carry one. The
+lookup orders children by their exact occurrence instant and keeps unsupported
+occurrence versions visible to delivery reads. Existing issue data is
+unchanged. SQLite installs the equivalent index during its in-place upgrade.
+
+Stop serving daemons and imports, back up the database, and run
+`kata storage postgres migrate` with schema-owner credentials. Building the
+index reads `issues` and blocks issue writes; allow an offline window that fits
+the issue table's size. PostgreSQL grants `EXECUTE` on the new function to
+`PUBLIC`, so existing runtime grants remain sufficient. Start the matching
+schema 61 binary after migration. Older binaries cannot open schema 61;
+rollback requires the pre-upgrade backup and matching older binary.

@@ -159,7 +159,8 @@ func (d DetachProjectAliasQuery) Validate() error {
 }
 
 type ListCronJobsQuery struct {
-	IncludeDeleted *bool `json:"include_deleted,omitempty"`
+	IncludeDeleted *bool   `json:"include_deleted,omitempty"`
+	Include        *string `json:"include,omitempty"`
 }
 
 type ValidateCronJobQuery struct {
@@ -172,6 +173,10 @@ type ValidateCronJobQuery struct {
 
 func (v ValidateCronJobQuery) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(v))
+}
+
+type ShowCronJobQuery struct {
+	Include *string `json:"include,omitempty"`
 }
 
 type ListCronJobVersionsQuery struct {

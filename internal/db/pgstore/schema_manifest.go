@@ -18,7 +18,7 @@ const (
 	vectorConstraintFingerprint    = "f6b16cccad4298a1b9c6ee173c3795c08b2c1f9d92a6ede2f51da4ea53318bd7"
 	vectorIndexFingerprint         = "5c1dfd69d86bac3e4936fdf3ac3197ba3107684a2dff560649110c9b6df47f67"
 	canonicalTriggerFingerprint    = "d027a602b31936d09dee01e5182c092c9245faf34edb2c0445ac36795a4a3b46"
-	canonicalFunctionFingerprint   = "be74ea17e4c0192144ab7f75740b168dc1eb7cc45de15a34aaf3a69c1ffdb7f8"
+	canonicalFunctionFingerprint   = "7d76d18f647e87867a1ab6098e718fa754b061626ec10ac4e6fbfa216e128547"
 	canonicalTextSearchFingerprint = "1206eb613d5e4cf9c00c447998c337ece326819f8b3261668f7a8c685571db06"
 )
 
@@ -74,6 +74,7 @@ var optionalVectorTableColumns = map[string]string{
 }
 
 var canonicalIndexes = strings.Fields(`
+idx_issues_recurring_delivery
 idx_mcp_event_subscriptions_due idx_mcp_event_subscriptions_principal_callback idx_mcp_event_subscriptions_ended
 idx_cron_jobs_project_name idx_cron_workflows_project_name idx_cron_runs_project_time idx_cron_runs_job_time idx_cron_runs_project_skipped idx_cron_runs_summary_v2 idx_events_project_cron idx_events_cron_run_uid idx_events_cron_summary_v2
 idx_embedding_artifacts_input idx_embedding_artifacts_staging
@@ -107,6 +108,7 @@ trg_projects_uid_immutable trg_issues_uid_immutable trg_issue_sync_binding_immut
 issues_search_after_issue_insert issues_search_after_issue_update`)
 
 var canonicalFunctions = strings.Fields(`
+kata_occurrence_key(json)
 enforce_links_uid_consistency()
 enforce_uid_immutable()
 rewrite_project_uid_for_adoption(bigint,text)
