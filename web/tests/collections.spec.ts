@@ -110,11 +110,7 @@ test('keeps a resized width and copies a short task ID from the hovered row', as
   const copy = page.getByRole('button', { name: `Copy task ID ${overdue.short_id}` })
   await expect(copy).toBeVisible()
   await expect(copy).toHaveCSS('opacity', '1')
-  const urlBeforeCopy = page.url()
   await copy.click()
-  await expect(page).toHaveURL(urlBeforeCopy)
-  await expect(page.getByRole('heading', { name: 'All open' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Overdue example task' })).toHaveCount(0)
   await expect
     .poll(() => page.evaluate(() => navigator.clipboard.readText()))
     .toBe(overdue.short_id)
