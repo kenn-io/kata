@@ -557,7 +557,8 @@ func effectiveAgentHookDefault(agent agenthook.Agent, entry agentHookEntry) bool
 		if entry.Kind == attentionEndHook {
 			minimum = int64(codexSessionEndTimeout / time.Second)
 		}
-		if timeout, exists := entry.Fields["timeout"]; exists && !sufficientCodexHookTimeout(timeout, minimum) {
+		timeout, exists := entry.Fields["timeout"]
+		if (!exists && entry.Kind == attentionEndHook) || (exists && !sufficientCodexHookTimeout(timeout, minimum, entry.Kind == attentionEndHook)) {
 			return false
 		}
 		windows, _ := entry.Fields["commandWindows"].(string)
@@ -571,13 +572,13 @@ func effectiveAgentHookDefault(agent agenthook.Agent, entry agentHookEntry) bool
 	return entry.Command != ""
 }
 
-func sufficientCodexHookTimeout(value any, minimum int64) bool {
+func sufficientCodexHookTimeout(value any, minimum int64, exact bool) bool {
 	raw, ok := value.(jsontext.Value)
 	if !ok {
 		return false
 	}
 	seconds, err := strconv.ParseInt(string(raw), 10, 64)
-	return err == nil && seconds >= minimum
+	return err == nil && (seconds == minimum || (!exact && seconds > minimum))
 }
 
 func ownedAgentHookEntriesMatch(current, desired []agentHookEntry, kind agentHookKind) bool {

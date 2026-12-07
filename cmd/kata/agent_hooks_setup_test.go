@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"os"
@@ -54,6 +55,11 @@ func TestAgentHooksSetupDefaultsAndComponentSelection(t *testing.T) {
 						require.Equal(t, jsontext.Value("3"), entry.Fields["timeout"])
 					}
 				}
+				data, err := os.ReadFile(path)
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(path, bytes.Replace(data, []byte(`"timeout": 3`), []byte(`"timeout": 10`), 1), 0o600))
+				requireCodexComponents(t, path, true, true, false)
+				require.NoError(t, os.WriteFile(path, data, 0o600))
 			}
 			_, err = runHookSetup(t, "install", "codex", "--scope", "project", "--workspace", dir, "--executable", os.Args[0], "--contract-only")
 			require.NoError(t, err)
