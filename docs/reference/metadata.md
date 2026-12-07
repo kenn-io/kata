@@ -1,7 +1,7 @@
 ---
 title: Metadata
 description: Reference Kata's issue and project metadata model, reserved keys, scheduling fields, and update rules.
-last_edited: 2026-11-23
+last_edited: 2026-12-07
 ---
 
 # Metadata
@@ -56,6 +56,7 @@ values of the wrong shape. Everything else is stored verbatim.
 | `someday` | Issue | Boolean |
 | `checklist` | Issue | Checklist structure |
 | `timezone` | Issue | IANA timezone name |
+| `notify_on_unblock` | Issue | Boolean |
 | `work.attention` | Issue | `ok`, `needs-human`, or `stuck` |
 | `area` | Project | String |
 
@@ -126,9 +127,14 @@ Set `notify_on_unblock` to `true` on an issue to have the daemon send its owner
 any more. The request names the blocker that closed last. A new blocker, or a
 reopened one, clears an unread request, and the issue is notified again when
 its last blocker closes. Existing manual inbox content wins until cleared.
-Closing, deleting or archiving a blocker counts; removing a `blocks` link does
-not. An issue whose only blocker link is removed gets no request, and one left
-with closed blockers only names the blocker among them that closed last.
+Closing, deleting or archiving a blocker counts, including a close that arrives
+from another instance. Opting in when every blocker is already closed notifies
+at once. An unread request keeps the blocker it named until the recipient clears
+it. Removing a `blocks` link leaves the issue blocked by the links that remain:
+if only closed blockers are left, the request names the one that closed last,
+and removing the last link withdraws an unread request. An issue with no
+`blocks` link gets no request. A request the recipient cleared is sent again
+only when a blocker closes after it.
 
 `attachment.*` keys hold
 [Docbank file references](../guide/attachments.md#read-references-as-metadata).

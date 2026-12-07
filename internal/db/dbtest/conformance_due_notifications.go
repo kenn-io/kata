@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -551,18 +552,11 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 		_, _, _, err := store.CloseIssue(ctx, issue.ID, "done", "coordinator", "", nil)
 		require.NoError(t, err)
 	}
-	// The stores stamp closes and events with the wall clock at millisecond
-	// precision, and the unblock rule compares those stamps, so steps that
-	// must order by time wait for the next millisecond.
-	nextMillisecond := func() {
-		time.Sleep(5 * time.Millisecond) //nolint:kennlint // sleeptest: the stores read the wall clock; distinct millisecond stamps are the input under test
-	}
 	const prefix = "No open blockers remain; last blocker closed: "
 
 	lateProject, err := store.CreateProject(ctx, "unblock-late-project")
 	require.NoError(t, err)
 	lateBlocker := create(lateProject.ID, "late blocker, never touched", nil)
-	nextMillisecond()
 
 	blocked := create(project.ID, "blocked work", optIn)
 	first := create(project.ID, "first blocker", nil)
@@ -605,15 +599,11 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 
 	// Reopening the last blocker clears the unread request; closing it again
 	// sends a new one naming it.
-	// Timestamps have millisecond precision; keep the second close apart from
-	// the first request.
-	nextMillisecond()
 	_, _, _, err = store.ReopenIssue(ctx, third.ID, "coordinator")
 	require.NoError(t, err)
 	require.True(t, reconcile(blocked).Changed)
 	_, ok = slot(blocked)
 	assert.False(t, ok)
-	nextMillisecond()
 	closeIssue(third)
 	require.True(t, reconcile(blocked).Changed)
 	message, ok = slot(blocked)
@@ -667,29 +657,146 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	// A blocker that stops blocking only because its project was archived
 	// departs when the project is archived, not when the issue was last edited.
 	// The earlier blocker closed and was delivered after lateBlocker's last
-	// edit, so ranking by that edit would name the earlier blocker again.
+	// edit, so ranking by that edit would name the earlier blocker again. The
+	// archive event follows the earlier request in the local log.
 	rankedBlocked := create(project.ID, "ranked by archive time", optIn)
 	rankedFirst := create(project.ID, "ranked first blocker", nil)
 	block(rankedFirst, rankedBlocked)
-	nextMillisecond()
 	closeIssue(rankedFirst)
-	nextMillisecond()
 	require.True(t, reconcile(rankedBlocked).Changed)
 	message, ok = slot(rankedBlocked)
 	require.True(t, ok)
 	assert.Equal(t, prefix+rankedFirst.ShortID, message)
-	nextMillisecond()
 	block(lateBlocker, rankedBlocked)
 	require.True(t, reconcile(rankedBlocked).Changed, "a new open blocker clears the unread request")
 	_, ok = slot(rankedBlocked)
 	assert.False(t, ok)
-	nextMillisecond()
 	_, _, err = store.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: lateProject.ID, Actor: "coordinator", Force: true})
 	require.NoError(t, err)
 	require.True(t, reconcile(rankedBlocked).Changed)
 	message, ok = slot(rankedBlocked)
 	require.True(t, ok)
 	assert.Equal(t, prefix+"unblock-late-project#"+lateBlocker.ShortID, message)
+
+	// Removing the link to the open blocker leaves a closed one, which is then
+	// named; removing the only remaining link leaves no blocker to name.
+	unlinkBlocked := create(project.ID, "blocked, then unlinked", optIn)
+	closedBlocker := create(project.ID, "closed blocker", nil)
+	openBlocker := create(project.ID, "open blocker", nil)
+	block(closedBlocker, unlinkBlocked)
+	closeIssue(closedBlocker)
+	openLink, err := store.CreateLink(ctx, db.CreateLinkParams{
+		FromIssueID: openBlocker.ID, ToIssueID: unlinkBlocked.ID, Type: "blocks", Author: "coordinator",
+	})
+	require.NoError(t, err)
+	assert.False(t, candidate(unlinkBlocked))
+	require.NoError(t, store.DeleteLinkByID(ctx, openLink.ID))
+	require.True(t, candidate(unlinkBlocked))
+	require.True(t, reconcile(unlinkBlocked).Changed)
+	message, ok = slot(unlinkBlocked)
+	require.True(t, ok)
+	assert.Equal(t, prefix+closedBlocker.ShortID, message)
+	closedLink, err := store.LinkByEndpoints(ctx, closedBlocker.ID, unlinkBlocked.ID, "blocks")
+	require.NoError(t, err)
+	require.NoError(t, store.DeleteLinkByID(ctx, closedLink.ID))
+	require.True(t, reconcile(unlinkBlocked).Changed, "an unread request is withdrawn when no blocker link remains")
+	_, ok = slot(unlinkBlocked)
+	assert.False(t, ok)
+	assert.False(t, candidate(unlinkBlocked))
+
+	// A manual request keeps the slot; once cleared, the unblock request follows.
+	manualBlocked := create(project.ID, "blocked with a manual request", optIn)
+	manualBlocker := create(project.ID, "manual blocker", nil)
+	block(manualBlocker, manualBlocked)
+	closeIssue(manualBlocker)
+	manualKey := notification.MetadataKey(worker)
+	_, err = store.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{
+		IssueID: manualBlocked.ID, Actor: "coordinator",
+		Patch: map[string]jsontext.Value{manualKey: jsontext.Value(`{"from":"coordinator","message":"Please review"}`)},
+	})
+	require.NoError(t, err)
+	assert.False(t, reconcile(manualBlocked).Changed)
+	message, ok = slot(manualBlocked)
+	require.True(t, ok)
+	assert.Equal(t, "Please review", message)
+	_, err = store.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{
+		IssueID: manualBlocked.ID, Actor: "worker",
+		Patch: map[string]jsontext.Value{manualKey: jsontext.Value("null")},
+	})
+	require.NoError(t, err)
+	require.True(t, reconcile(manualBlocked).Changed)
+	message, ok = slot(manualBlocked)
+	require.True(t, ok)
+	assert.Equal(t, prefix+manualBlocker.ShortID, message)
+
+	// A blocker imported already closed has no close event in the local log;
+	// the request is still sent and the sweep does not fail.
+	importProject, err := store.CreateProject(ctx, "unblock-import-project")
+	require.NoError(t, err)
+	closedAt := time.Date(2026, 9, 1, 10, 0, 0, 0, time.UTC)
+	_, _, err = store.ImportBatch(ctx, db.ImportBatchParams{
+		ProjectID: importProject.ID, Source: "plane:example", Actor: "plane-sync",
+		Items: []db.ImportItem{{
+			ExternalID: "work-item:closed", Title: "Imported closed blocker", Author: "plane-unknown",
+			Status: "closed", ClosedReason: new("done"), ClosedAt: &closedAt,
+			CreatedAt: closedAt.Add(-time.Hour), UpdatedAt: closedAt,
+		}},
+	})
+	require.NoError(t, err)
+	mapping, err := store.ImportMappingBySource(ctx, importProject.ID, "plane:example", "issue", "work-item:closed")
+	require.NoError(t, err)
+	importedBlocker, err := store.IssueByID(ctx, *mapping.IssueID)
+	require.NoError(t, err)
+	importedBlocked := create(project.ID, "blocked by an imported issue", optIn)
+	block(importedBlocker, importedBlocked)
+	require.True(t, reconcile(importedBlocked).Changed)
+	message, ok = slot(importedBlocked)
+	require.True(t, ok)
+	assert.Equal(t, prefix+"unblock-import-project#"+importedBlocker.ShortID, message)
+
+	// A blocker closed through federation ingest on the hub notifies the owner.
+	hubProject, err := store.CreateProject(ctx, "unblock-hub-project")
+	require.NoError(t, err)
+	_, err = store.EnableProjectFederation(ctx, hubProject.ID, "operator")
+	require.NoError(t, err)
+	spokeUID, err := uid.New()
+	require.NoError(t, err)
+	remoteUID, err := uid.New()
+	require.NoError(t, err)
+	remoteShort := strings.ToLower(remoteUID[len(remoteUID)-4:])
+	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{
+		ProjectID: hubProject.ID, SpokeInstanceUID: spokeUID, BoundActor: "member",
+		Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: newRemoteEvent(
+			t, hubProject, &remoteUID, "issue.created", "member", spokeUID, 300,
+			jsontext.Value(`{"uid":"`+remoteUID+`","short_id":"`+remoteShort+`","title":"remote blocker","body":"","author":"member","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`),
+		)}},
+	})
+	require.NoError(t, err)
+	remoteBlocker, err := store.IssueByUID(ctx, remoteUID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	hubBlocked := create(hubProject.ID, "hub work waiting on a spoke issue", optIn)
+	block(remoteBlocker, hubBlocked)
+	assert.False(t, reconcile(hubBlocked).Changed)
+	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{
+		ProjectID: hubProject.ID, SpokeInstanceUID: spokeUID, BoundActor: "member",
+		Events: []db.FederationIngestEvent{{SourceEventID: 2, Event: newRemoteEvent(
+			t, hubProject, &remoteUID, "issue.closed", "member", spokeUID, 301,
+			jsontext.Value(`{"reason":"done","closed_at":"2026-05-23T12:02:00.000Z"}`),
+		)}},
+	})
+	require.NoError(t, err)
+	require.True(t, reconcile(hubBlocked).Changed, "the federated close unblocks the hub issue")
+	message, ok = slot(hubBlocked)
+	require.True(t, ok)
+	assert.Equal(t, prefix+remoteBlocker.ShortID, message)
+
+	// An explicit false is not an opt-in.
+	declined := create(project.ID, "declined", map[string]jsontext.Value{"notify_on_unblock": jsontext.Value(`false`)})
+	declinedBlocker := create(project.ID, "declined blocker", nil)
+	block(declinedBlocker, declined)
+	closeIssue(declinedBlocker)
+	assert.False(t, candidate(declined))
+	assert.False(t, reconcile(declined).Changed)
 
 	// Without the opt-in nothing is sent, and the issue is never a candidate.
 	plain := create(project.ID, "not opted in", nil)

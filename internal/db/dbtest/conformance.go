@@ -969,8 +969,9 @@ var storageScenarios = []scenario{
 	{
 		name: "due notification unblocked",
 		methods: []string{
-			"CloseIssue", "CreateIssue", "CreateLink", "CreateProject", "IssueByID", "ListDueNotificationIssueIDs",
-			"ReconcileDueNotification", "RemoveProject", "SoftDeleteIssue", "UpsertFederationBinding",
+			"CloseIssue", "CreateIssue", "CreateLink", "CreateProject", "DeleteLinkByID", "EnableProjectFederation", "ImportBatch",
+			"ImportMappingBySource", "IngestFederationEvents", "IssueByID", "IssueByUID", "LinkByEndpoints", "ListDueNotificationIssueIDs",
+			"PatchIssueMetadata", "ReconcileDueNotification", "RemoveProject", "RenameProject", "ReopenIssue", "SoftDeleteIssue", "UpsertFederationBinding",
 		},
 		run: checkDueNotificationUnblocked,
 	},

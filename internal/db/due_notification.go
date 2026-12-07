@@ -16,9 +16,49 @@ import (
 type Unblocked struct {
 	// By is the display ref of the blocker that closed last.
 	By string
-	// At is that blocker's departure time: its closed, deleted or last update
-	// time, whichever the store ranks it by.
-	At time.Time
+	// AfterEventID is the local event id of the event by which that blocker
+	// stopped blocking, or 0 when the local log holds none (imported data). A
+	// request counts as sent only when it was written by a later local event.
+	AfterEventID int64
+}
+
+// BlockerState is one blocker of an issue as a store reads it. Each event id
+// is the latest local event that put the blocker in that state, and is only
+// meaningful when the matching flag is set; 0 means the log holds no event.
+type BlockerState struct {
+	Ref          string
+	Closed       bool
+	Deleted      bool
+	Archived     bool
+	ClosedEvent  int64
+	DeletedEvent int64
+	ArchiveEvent int64
+}
+
+// LastUnblocker returns the zero Unblocked when blockers is empty or any
+// blocker still blocks. Otherwise it names the blocker whose departure event is
+// newest, with ties resolved to the later entry. A blocker departs by the
+// earliest of the events that currently keep it from blocking.
+func LastUnblocker(blockers []BlockerState) Unblocked {
+	var last Unblocked
+	for _, blocker := range blockers {
+		if !blocker.Closed && !blocker.Deleted && !blocker.Archived {
+			return Unblocked{}
+		}
+		departed := int64(-1)
+		for _, held := range []struct {
+			on bool
+			id int64
+		}{{blocker.Closed, blocker.ClosedEvent}, {blocker.Deleted, blocker.DeletedEvent}, {blocker.Archived, blocker.ArchiveEvent}} {
+			if held.on && (departed < 0 || held.id < departed) {
+				departed = held.id
+			}
+		}
+		if last.By == "" || departed >= last.AfterEventID {
+			last = Unblocked{By: blocker.Ref, AfterEventID: departed}
+		}
+	}
+	return last
 }
 
 type dueNotificationSource struct {
@@ -123,10 +163,15 @@ func PlanDueNotification(
 		}
 		desired, err := notification.MarshalSystem(source.kind, source.value)
 		if err != nil {
+			if source.kind == notification.Unblocked {
+				// A blocker ref beyond the message budget must not fail the
+				// plan for the planning dates; it just cannot be announced.
+				continue
+			}
 			return nil, err
 		}
 		if source.kind == notification.Unblocked {
-			if unblockDelivered(history, targetKey, unblocked.At) {
+			if unblockDelivered(history, targetKey, unblocked.AfterEventID) {
 				continue
 			}
 		} else if dueNotificationDelivered(history, targetKey, desired) {
@@ -174,18 +219,17 @@ func equalNotificationValue(left, right jsontext.Value) bool {
 	return bytes.Equal(metadata.NormalizeJSON(left), metadata.NormalizeJSON(right))
 }
 
-// unblockDelivered reports whether history delivered any automatic unblock
-// request to key at or after since. Events compare by HLC physical time, which
-// a replica advances past every event it has applied, so a close that carries
-// another instance's clock still precedes the request written after it. Within
-// the same millisecond the event's own creation time decides.
-func unblockDelivered(history []Event, key string, since time.Time) bool {
+// unblockDelivered reports whether history holds an event, with a local event
+// id above after, that set key to an automatic unblock request. Local ids follow
+// the order this daemon applied events, so a close that arrived through
+// federation still precedes the request written after it.
+func unblockDelivered(history []Event, key string, after int64) bool {
 	isUnblocked := func(raw jsontext.Value) bool {
 		automatic, ok := notification.ParseAutomatic(key, raw)
 		return ok && automatic.Kind == notification.Unblocked
 	}
 	for _, event := range history {
-		if !eventAtOrAfter(event, since) {
+		if event.ID <= after {
 			continue
 		}
 		var payload map[string]jsontext.Value
@@ -208,13 +252,4 @@ func unblockDelivered(history []Event, key string, since time.Time) bool {
 		}
 	}
 	return false
-}
-
-func eventAtOrAfter(event Event, since time.Time) bool {
-	at := event.HLCPhysicalMS
-	if at == 0 {
-		return !event.CreatedAt.Before(since)
-	}
-	floor := since.UnixMilli()
-	return at > floor || (at == floor && !event.CreatedAt.Before(since))
 }

@@ -224,56 +224,48 @@ func enabledSpokeProjectTx(ctx context.Context, tx *sql.Tx, projectID int64) (bo
 	return enabled == 1 && role == string(db.FederationRoleSpoke), nil
 }
 
-// unblockedBySQL lists every blocker of one issue, newest departure first, with
-// whether it still blocks. A blocker departs at the earliest of its close,
-// its deletion and its project's archive; its last edit only when none applies. It applies the ready-queue predicate without actor
-// authorization because the sweeper runs as the system.
+// unblockedBySQL lists every blocker of one issue with the latest local event
+// that closed it, deleted it, or archived its project. It applies the
+// ready-queue predicate without actor authorization because the sweeper runs as
+// the system. Events match by issue id, or by uid for an event ingested
+// without a local issue row.
 const unblockedBySQL = `
-	SELECT (blocker.status = 'open' AND blocker.deleted_at IS NULL AND bp.deleted_at IS NULL),
-	       COALESCE(MIN(COALESCE(blocker.closed_at, blocker.deleted_at, bp.deleted_at), COALESCE(blocker.deleted_at, bp.deleted_at, blocker.closed_at), COALESCE(bp.deleted_at, blocker.closed_at, blocker.deleted_at)), blocker.updated_at),
-	       CASE WHEN blocker.project_id = ? THEN blocker.short_id ELSE bp.name || '#' || blocker.short_id END
+	SELECT CASE WHEN blocker.project_id = ? THEN blocker.short_id ELSE bp.name || '#' || blocker.short_id END,
+	       blocker.status <> 'open', blocker.deleted_at IS NOT NULL, bp.deleted_at IS NOT NULL,
+	       COALESCE((SELECT MAX(e.id) FROM events e WHERE e.type = 'issue.closed' AND (e.issue_id = blocker.id OR (e.issue_id IS NULL AND e.issue_uid = blocker.uid))), 0),
+	       COALESCE((SELECT MAX(e.id) FROM events e WHERE e.type = 'issue.soft_deleted' AND (e.issue_id = blocker.id OR (e.issue_id IS NULL AND e.issue_uid = blocker.uid))), 0),
+	       COALESCE((SELECT MAX(e.id) FROM events e WHERE e.type = 'project.removed' AND e.project_id = bp.id), 0)
 	  FROM links l
 	  JOIN issues blocker ON blocker.id = l.from_issue_id
 	  JOIN projects bp ON bp.id = blocker.project_id
 	 WHERE l.type = 'blocks' AND l.to_issue_id = ?
-	 ORDER BY COALESCE(MIN(COALESCE(blocker.closed_at, blocker.deleted_at, bp.deleted_at), COALESCE(blocker.deleted_at, bp.deleted_at, blocker.closed_at), COALESCE(bp.deleted_at, blocker.closed_at, blocker.deleted_at)), blocker.updated_at) DESC, blocker.id DESC`
+	 ORDER BY blocker.id`
 
-// unblockedByTx returns the blocker that closed last with its departure time,
-// or the zero value when the issue has no blockers or any is still open.
+// unblockedByTx returns the blocker that stopped blocking last, or the zero
+// value when the issue has no blockers or any is still open.
 func unblockedByTx(ctx context.Context, tx *sql.Tx, issueID, projectID int64) (db.Unblocked, error) {
 	rows, err := tx.QueryContext(ctx, unblockedBySQL, projectID, issueID)
 	if err != nil {
 		return db.Unblocked{}, fmt.Errorf("read due notification blockers: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	var last db.Unblocked
+	var blockers []db.BlockerState
 	for rows.Next() {
-		var open bool
-		var ref string
-		var departed string
-		if err := rows.Scan(&open, &departed, &ref); err != nil {
+		var b db.BlockerState
+		if err := rows.Scan(&b.Ref, &b.Closed, &b.Deleted, &b.Archived, &b.ClosedEvent, &b.DeletedEvent, &b.ArchiveEvent); err != nil {
 			return db.Unblocked{}, fmt.Errorf("scan due notification blocker: %w", err)
 		}
-		at, err := parseSQLiteTimestamp(departed)
-		if err != nil {
-			return db.Unblocked{}, fmt.Errorf("parse due notification blocker time: %w", err)
-		}
-		if open {
-			return db.Unblocked{}, nil
-		}
-		if last.By == "" {
-			last = db.Unblocked{By: ref, At: at}
-		}
+		blockers = append(blockers, b)
 	}
 	if err := rows.Err(); err != nil {
 		return db.Unblocked{}, fmt.Errorf("read due notification blockers: %w", err)
 	}
-	return last, nil
+	return db.LastUnblocker(blockers), nil
 }
 
 func issueMetadataHistoryTx(ctx context.Context, tx *sql.Tx, issueID int64, issueUID string) ([]db.Event, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT uid, origin_instance_uid, type, payload, hlc_physical_ms, hlc_counter, created_at
+		SELECT id, uid, origin_instance_uid, type, payload, hlc_physical_ms, hlc_counter, created_at
 		  FROM events
 		 WHERE (issue_id = ? OR (issue_id IS NULL AND issue_uid = ?))
 		   AND type IN ('issue.created', 'issue.snapshot', 'issue.restated', 'issue.metadata_updated', 'issue.scheduled_reached', 'recurrence.materialized')
@@ -285,7 +277,7 @@ func issueMetadataHistoryTx(ctx context.Context, tx *sql.Tx, issueID int64, issu
 	var history []db.Event
 	for rows.Next() {
 		var event db.Event
-		if err := rows.Scan(&event.UID, &event.OriginInstanceUID, &event.Type, &event.Payload,
+		if err := rows.Scan(&event.ID, &event.UID, &event.OriginInstanceUID, &event.Type, &event.Payload,
 			&event.HLCPhysicalMS, &event.HLCCounter, &event.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan due notification history: %w", err)
 		}
