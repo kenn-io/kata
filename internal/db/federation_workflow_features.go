@@ -1,6 +1,8 @@
 package db
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -11,6 +13,19 @@ import (
 // Recognizing a required format does not make this daemon a supported decoder;
 // keep it out of SupportedEventFeatures until the complete contract is supported.
 const CronWorkflowArgvEventFeature = "cron_workflow_argv_v1"
+
+// ErrHeldWorkflowEvidence marks retained workflow history this daemon cannot
+// read, which no peer advertisement can release. It counts as unsupported
+// event features so every federation surface refuses it the same way.
+var ErrHeldWorkflowEvidence error = heldWorkflowEvidenceError{}
+
+type heldWorkflowEvidenceError struct{}
+
+func (heldWorkflowEvidenceError) Error() string {
+	return "unsupported event features: held workflow definition in retained history"
+}
+
+func (heldWorkflowEvidenceError) Is(target error) bool { return target == ErrUnsupportedEventFeatures }
 
 // workflowDefinitionEvent derives membership from the declared event registry.
 func workflowDefinitionEvent(kind string) bool {
@@ -84,4 +99,44 @@ func payloadHasArgvWorkflow(kind, payload string) (argv bool, err error) {
 		argv = argv || stepKind == "argv"
 	}
 	return argv, nil
+}
+
+// projectWorkflowArgvRequired reports whether the project's retained workflow
+// history, its definition events (tombstones included) or its stored rows,
+// uses the reserved argv step kind. The LIKE filters keep decoding to
+// candidates: an escaped name can hide "argv", so any escape is a candidate,
+// and "null" catches the null shapes older daemons stored. History this
+// daemon cannot classify is held evidence that no peer may receive.
+func projectWorkflowArgvRequired(ctx context.Context, q interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, projectUID string) (bool, error) {
+	query := `SELECT 'projection',definition_json FROM cron_workflows WHERE project_id=(SELECT id FROM projects WHERE uid=$1) AND (` + workflowArgvCandidate("definition_json") + `)
+UNION ALL SELECT type,payload FROM events WHERE project_id=(SELECT id FROM projects WHERE uid=$1) AND type IN (` + cronWorkflowEventTypesSQL() + `) AND (` + workflowArgvCandidate("payload") + `)`
+	rows, err := q.QueryContext(ctx, query, projectUID)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var kind, payload string
+		if err := rows.Scan(&kind, &payload); err != nil {
+			return false, err
+		}
+		if kind == "projection" {
+			kind, payload = "cron.workflow.snapshot", `{"definition":`+payload+`}`
+		}
+		argv, err := payloadHasArgvWorkflow(kind, payload)
+		if err != nil {
+			return false, ErrHeldWorkflowEvidence
+		}
+		if argv {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
+// An explicit escape keeps backslash literal on both SQLite and PostgreSQL.
+func workflowArgvCandidate(column string) string {
+	return column + ` LIKE '%argv%' OR ` + column + ` LIKE '%null%' OR ` + column + ` LIKE '%\u%' ESCAPE '!'`
 }

@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-04
+last_edited: 2026-12-07
 ---
 
 # Dormant native cron storage
@@ -73,7 +73,9 @@ workflow step kind. Kata does not advertise it or accept argv steps. Workflow
 decoding rejects any argv step, including one that carries only its kind, on
 reads, lists, snapshots and remote admission. Legacy federation push inspects the raw
 workflow payload and sends an argv workflow only to a target that advertises
-the feature.
+the feature. A relay checks the project's retained workflow events and rows,
+tombstones included, before any delivery or reset, and refuses a peer that
+lacks the feature; it never sends held history.
 
 Workflow definitions with a null document, steps array, step or step kind are
 also invalid for execution and remote admission. Owner backup and restore retain
@@ -89,6 +91,5 @@ with its current event UID is accepted; retained unsupported history still
 blocks snapshots and adoption.
 See the [recovery procedure](../reference/cron.md#held-legacy-workflows).
 
-Enabling argv needs coordinated relay publication, project-history negotiation,
-reset and adoption handling, client preservation and adapter conformance. These
-dependencies are tracked in [issue 1072](https://github.com/kenn-io/kata/issues/1072).
+Enabling argv still needs reset and adoption handling, client preservation and
+adapter conformance. These dependencies are tracked in [issue 1072](https://github.com/kenn-io/kata/issues/1072).

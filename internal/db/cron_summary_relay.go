@@ -23,7 +23,7 @@ func RelayEnvelopeRequiredFeatures(envelope RelayEnvelope) (string, error) {
 
 // RequireRelayEnvelopeFeatures checks retained delivery bytes before emission.
 func RequireRelayEnvelopeFeatures(ctx context.Context, envelope RelayEnvelope) error {
-	if !relayNeedsSummaryGate(ctx) {
+	if !relayLacksFeature(ctx, CronRunSummaryV2Feature) {
 		return nil
 	}
 	required, err := RelayEnvelopeRequiredFeatures(envelope)
@@ -39,7 +39,7 @@ func RequireRelayEnvelopeFeatures(ctx context.Context, envelope RelayEnvelope) e
 // RequireRelayCheckpointFeatures checks the exact snapshot being disclosed,
 // including an older retained checkpoint after current state was replaced.
 func RequireRelayCheckpointFeatures(ctx context.Context, snapshot RootResetSnapshot) error {
-	if !relayNeedsSummaryGate(ctx) {
+	if !relayLacksFeature(ctx, CronRunSummaryV2Feature) {
 		return nil
 	}
 	for _, section := range [][]byte{snapshot.Events, snapshot.Entities} {

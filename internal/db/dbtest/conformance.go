@@ -316,6 +316,7 @@ var storageScenarios = []scenario{
 	{name: "cron summary features", methods: []string{"ObserveCronRun", "ReadFederation", "ImportReplay"}, runWithBackend: checkCronSummaryFeatures},
 	{name: "cron summary relay acceptance", methods: []string{"AcceptRelayDeliveries", "CronRun"}, run: checkCronSummaryRelayAcceptance},
 	{name: "cron summary relay skew", methods: []string{"ObserveCronRun", "PendingRelayDeliveries", "CreateRelayEnrollment"}, runWithBackend: checkCronSummaryRelaySkew},
+	{name: "relay argv workflow fence", methods: []string{"PutCronWorkflow", "PendingRelayDeliveries", "CreateRelayEnrollment"}, runWithBackend: checkRelayArgvWorkflowFence},
 	{name: "cron project purge", methods: []string{"CreateProject", "PutCronJob", "PutCronWorkflow", "ObserveCronRun", "RemoveProject", "PurgeProject", "CronJob", "CronWorkflow", "CronRun"}, run: checkCronProjectPurge},
 	{name: "run observation validation", methods: []string{"CreateProject", "PutCronJob", "PutCronWorkflow", "CreateIssue", "ObserveCronRun", "CronRun"}, run: checkRunObservationValidation},
 	{name: "run reference restore", methods: []string{"ImportReplay"}, runWithBackend: checkRunReferenceRestore},

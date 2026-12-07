@@ -1,7 +1,7 @@
 ---
 title: Share projects between hubs
 description: Connect a selected project to another Kata daemon, relay it to your devices, and understand sync and recovery.
-last_edited: 2026-11-21
+last_edited: 2026-12-07
 ---
 
 # Share projects between hubs
@@ -219,6 +219,14 @@ link issues across projects that share a relay group, root authority, and
 audience, and relays retain the link until both issues arrive. If a relay
 reports `409 unsupported_event_features`, upgrade that peer and retry. The
 event stream pauses at the crossing until the peer is upgraded.
+
+A relay also checks the project's whole retained workflow history before it
+sends any events or a reset checkpoint. History that uses the reserved `argv`
+step kind waits for a peer that advertises it, so a peer never holds part of a
+workflow's history. A held legacy workflow blocks relay even then; take an
+[owner backup](../operations/backup-restore.md#full-backup) and follow
+[held legacy workflow recovery](../reference/cron.md#held-legacy-workflows).
+Either refusal leaves relay cursors and the enrollment unchanged.
 
 Embeddings are optional. A project can select one producer and share compatible
 vectors so each device does not need to generate them again. See
