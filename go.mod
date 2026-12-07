@@ -43,7 +43,7 @@ require (
 	github.com/testcontainers/testcontainers-go v0.42.0
 	github.com/testcontainers/testcontainers-go/modules/postgres v0.42.0
 	github.com/yaronf/httpsign v0.6.2
-	go.kenn.io/kit v0.64.2-0.20261207160442-06ce8b0cde59
+	go.kenn.io/kit v0.65.0
 	go.uber.org/fx v1.24.0
 	golang.org/x/mod v0.43.0
 	golang.org/x/net v0.63.0
