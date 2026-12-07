@@ -122,6 +122,7 @@ func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opt
 	for _, kind := range kinds {
 		probe := ctx
 		cancel := func() {}
+		// Kit v0.64.1 bounds each Codex check at 28 seconds, within setup's 30-second budget.
 		if agenthook.Agent(name) != agenthook.AgentCodex {
 			probe, cancel = context.WithTimeout(ctx, 5*time.Second)
 		}
@@ -131,6 +132,9 @@ func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opt
 			return agentsetup.Status{}, err
 		}
 		state := agentsetup.State(result.State)
+		if result.State == agenthook.CheckForeign {
+			result.NextStep = "kata agent setup " + name
+		}
 		if state == agentsetup.StateUntrusted {
 			if status.State == agentsetup.StateOK {
 				status.State, status.Reason, status.NextStep = state, result.Reason, result.NextStep
@@ -201,6 +205,10 @@ func newAgentSetupCmd() *cobra.Command {
 			cmd.PrintErrln(warning)
 		}
 		for i, row := range report.Rows {
+			if row.State == agentsetup.StateForeign {
+				report.Rows[i].NextStep = "kata agent setup " + row.Agent
+				continue
+			}
 			if names, ok := strings.CutPrefix(row.NextStep, "kata agent setup --agent "); ok {
 				report.Rows[i].NextStep = "kata agent setup " + strings.ReplaceAll(names, ",", " ")
 			}

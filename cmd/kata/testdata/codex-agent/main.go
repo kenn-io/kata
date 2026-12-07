@@ -22,7 +22,7 @@ func run(mode string) int {
 			if err := os.WriteFile(marker, []byte("started"), 0600); err != nil {
 				return 1
 			}
-			time.Sleep(6 * time.Second)
+			time.Sleep(15 * time.Second)
 		}
 	}
 	time.Sleep(map[string]time.Duration{"slow": 2 * time.Second}[mode])

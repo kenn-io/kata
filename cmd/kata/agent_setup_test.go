@@ -207,15 +207,50 @@ func TestAgentSetupCodexSlowFirstStart(t *testing.T) {
 	installCodexAgentFixture(t, "cold")
 	t.Setenv("TEST_HOOK_TRUST", "trusted")
 
-	report, err := runAgentSetup(t, "codex")
-	require.NoError(t, err, report.Rows)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	out, stderr, err := executeRootCaptureWithInput(ctx, t, "", "agent", "setup", "codex", "--json")
+	var report agentSetupReport
+	require.NoError(t, json.Unmarshal([]byte(out), &report), out)
+	require.NoError(t, err, stderr, report.Rows)
 	require.Len(t, report.Rows, 1)
 	require.Equal(t, "ok", report.Rows[0].State)
 	require.Equal(t, 3, report.Rows[0].HookCount)
 
 	require.NoError(t, os.Remove(filepath.Join(home, "codex", "cold-started")))
-	check := doctorAgent(t.Context(), "codex")
+	doctorCtx, doctorCancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer doctorCancel()
+	check := doctorAgent(doctorCtx, "codex")
 	require.Equal(t, "ok", string(check.Status), check.Summary)
+}
+
+func TestAgentSetupMovedExecutableGuidance(t *testing.T) {
+	isolateAgentHookHomes(t)
+	installClaudeAgentFixture(t)
+	old := filepath.Join(t.TempDir(), executableName("kata"))
+	running, err := filepath.Abs(os.Args[0])
+	require.NoError(t, err)
+	if err := os.Symlink(running, old); err != nil {
+		t.Skipf("executable alias is unavailable: %v", err)
+	}
+	newDir := t.TempDir()
+	require.NoError(t, os.Symlink(running, filepath.Join(newDir, executableName("kata"))))
+	t.Setenv("PATH", newDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	_, err = runHookSetup(t, "install", "claude", "--executable", old)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(old))
+
+	report, err := runAgentSetup(t, "claude", "--check")
+	require.Error(t, err)
+	require.Equal(t, "foreign", report.Rows[0].State)
+	require.Equal(t, "kata agent setup claude", report.Rows[0].NextStep)
+	check := doctorAgent(t.Context(), "claude")
+	require.Equal(t, "warn", string(check.Status), check.Summary)
+	require.Equal(t, "kata agent setup claude", check.Fix)
+
+	report, err = runAgentSetup(t, "claude")
+	require.NoError(t, err, report.Rows)
+	require.Equal(t, "ok", report.Rows[0].State)
 }
 
 func TestAgentSetupKeepsTrustedForeignCodexHook(t *testing.T) {
