@@ -25,6 +25,8 @@ const (
 	MessageMaxBytes = 1024
 )
 
+const unblockedPrefix = "No open blockers remain; last blocker closed: "
+
 // Kind identifies the planning date that generated an automatic notification.
 type Kind string
 
@@ -160,8 +162,10 @@ func recipientFromKey(key string) (string, bool) {
 
 func validSourceValue(kind Kind, value string) bool {
 	if kind == Unblocked {
-		return value != "" && len(value) <= RecipientMaxBytes &&
-			!strings.ContainsAny(value, " \t") && textsafe.Line(value) == value
+		// The ref is the message suffix after a fixed prefix, so spaces in a
+		// project name are unambiguous; only the message budget bounds it.
+		return value != "" && len(value) <= MessageMaxBytes-len(unblockedPrefix) &&
+			textsafe.Line(value) == value
 	}
 	encoded, err := json.Marshal(value)
 	if err != nil {
@@ -177,7 +181,7 @@ func messagePrefix(kind Kind) (string, bool) {
 	case Deadline:
 		return "Deadline reached: ", true
 	case Unblocked:
-		return "No open blockers remain; last blocker closed: ", true
+		return unblockedPrefix, true
 	default:
 		return "", false
 	}

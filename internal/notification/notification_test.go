@@ -74,7 +74,7 @@ func TestParseAutomaticRequiresTheCompleteCanonicalShape(t *testing.T) {
 
 func TestUnblockedValueRoundTripsAndRejectsUnsafeRefs(t *testing.T) {
 	key := MetadataKey("worker-a")
-	for _, ref := range []string{"abcd", "other-project#abcd"} {
+	for _, ref := range []string{"abcd", "other-project#abcd", "Team Backend#abcd"} {
 		raw, err := MarshalSystem(Unblocked, ref)
 		require.NoError(t, err)
 		assert.JSONEq(t, `{"from":"system","message":"No open blockers remain; last blocker closed: `+ref+`"}`, string(raw))
@@ -83,10 +83,10 @@ func TestUnblockedValueRoundTripsAndRejectsUnsafeRefs(t *testing.T) {
 		assert.Equal(t, Unblocked, got.Kind)
 		assert.Equal(t, ref, got.SourceValue)
 	}
-	for _, ref := range []string{"", "two words", "tab\there", "line\nbreak", strings.Repeat("a", RecipientMaxBytes+1)} {
+	for _, ref := range []string{"", "tab\there", "line\nbreak", "bell\aring", strings.Repeat("a", MessageMaxBytes)} {
 		_, err := MarshalSystem(Unblocked, ref)
 		require.Error(t, err, ref)
 	}
-	_, ok := ParseAutomatic(key, json.RawMessage(`{"from":"system","message":"No open blockers remain; last blocker closed: two words"}`))
+	_, ok := ParseAutomatic(key, json.RawMessage(`{"from":"system","message":"No open blockers remain; last blocker closed: line\nbreak"}`))
 	assert.False(t, ok)
 }

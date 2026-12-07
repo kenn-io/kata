@@ -498,7 +498,7 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "unblock-project")
 	require.NoError(t, err)
-	other, err := store.CreateProject(ctx, "unblock-other-project")
+	other, err := store.CreateProject(ctx, "Unblock Other Project")
 	require.NoError(t, err)
 	now := time.Date(2026, 9, 16, 10, 0, 0, 0, time.UTC)
 	worker := "worker"
@@ -590,7 +590,7 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	require.True(t, reconcile(blocked).Changed)
 	message, ok = slot(blocked)
 	require.True(t, ok)
-	assert.Equal(t, prefix+"unblock-other-project#"+third.ShortID, message)
+	assert.Equal(t, prefix+"Unblock Other Project#"+third.ShortID, message)
 
 	// A soft-deleted blocker no longer blocks.
 	deletedBlocked := create(project.ID, "blocked by a deleted issue", optIn)
