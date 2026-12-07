@@ -180,6 +180,18 @@ func (j JobDefinition) Validate() error {
 	return requireOccurrence(schedule)
 }
 
+// ValidateIssueDateSource rejects a job that runs on an existing issue other
+// than the issue its trigger reads dates from. Notifications may name a
+// different issue. The daemon checks it on write and bundle planning checks
+// it after remapping; Validate leaves it out so stored and federated
+// documents keep their historical acceptance.
+func ValidateIssueDateSource(job JobDefinition) error {
+	if job.Issue != nil && job.Issue.Kind == "existing" && job.Trigger.IssueUID != "" && job.Trigger.IssueUID != job.Issue.UID && job.Action.Kind != "notify" {
+		return invalid("issue target differs from date source")
+	}
+	return nil
+}
+
 func validRecipient(value string) bool {
 	if value == "current-owner-or-author" {
 		return true

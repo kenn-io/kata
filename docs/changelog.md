@@ -16,6 +16,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `kata agent-hook install opencode` with your original flags and restart
   OpenCode. See
   [Native extension setup](workflows/agents.md#native-extension-setup).
+- Import cron bundles with `kata cron import`, preview them with `--dry-run`,
+  and copy jobs and workflows between projects or daemons with `kata cron copy`.
+  See [copy jobs and workflows](reference/cron.md#copy-jobs-and-workflows).
 
 ## 0.26.0
 <small>2026-12-08</small>
