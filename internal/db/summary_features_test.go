@@ -61,8 +61,8 @@ func TestSummaryRetainedRelayFeatures(t *testing.T) {
 		records, err := json.Marshal([][]byte{body})
 		require.NoError(t, err)
 		for _, snapshot := range []db.RootResetSnapshot{{Events: records, Entities: []byte(`[]`)}, {Events: []byte(`[]`), Entities: records}} {
-			require.ErrorIs(t, db.RequireRelayCheckpointFeatures(db.WithFederationEventFeatures(t.Context(), "cron_v1"), snapshot), db.ErrUnsupportedEventFeatures)
-			require.NoError(t, db.RequireRelayCheckpointFeatures(db.WithFederationEventFeatures(t.Context(), db.SupportedEventFeatures), snapshot))
+			require.ErrorIs(t, db.RequireRelayCheckpointFeatures(db.WithRelayPeerEventFeatures(t.Context(), "cron_v1"), snapshot), db.ErrUnsupportedEventFeatures)
+			require.NoError(t, db.RequireRelayCheckpointFeatures(db.WithRelayPeerEventFeatures(t.Context(), db.SupportedEventFeatures), snapshot))
 			require.NoError(t, db.RequireRelayCheckpointFeatures(t.Context(), snapshot))
 		}
 	}
