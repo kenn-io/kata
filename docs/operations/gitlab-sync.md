@@ -75,8 +75,9 @@ kata sync gitlab enable \
   --repo example-group/sub-group/example-project
 ```
 
-If you omit `--repo`, Kata infers the project from the workspace's GitLab git
-alias, or keeps the saved project on re-enable. The daemon resolves the path to
+If you omit `--repo` on re-enable, Kata keeps the saved project, even when a
+git alias still names an old path. At first enable, Kata infers the project
+from the workspace's single GitLab git alias. The daemon resolves the path to
 GitLab's numeric project ID and binds to that ID. Later requests address the
 project by ID, so a rename or transfer keeps working: Kata refreshes the
 displayed path on the next run. The source key is

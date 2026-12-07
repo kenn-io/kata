@@ -3,10 +3,15 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/testenv"
 )
 
 func cliGitLabResponse() map[string]any {
@@ -50,4 +55,77 @@ func TestGitLabInvalidOptionsStayLocal(t *testing.T) {
 		_, _, err := runCLIWithErr(t, env, dir, append([]string{"sync", "gitlab", "enable"}, args...)...)
 		require.Error(t, err, args)
 	}
+}
+
+// After GitLab renames a project, polling refreshes the saved path while the
+// workspace keeps its old git alias. Re-enable without --repo must keep the
+// saved binding instead of submitting a stale or ambiguous alias.
+// gitlabCLIHTTP is notionCLIHTTP plus an interceptable project read, so tests
+// control the project's git aliases.
+func gitlabCLIHTTP(t *testing.T, handler http.HandlerFunc) (*testenv.Env, string) {
+	t.Helper()
+	env := testenv.New(t)
+	dir, _ := initLocalBoundWorkspace(t, env, "spoke-project")
+	target, err := url.Parse(env.URL)
+	require.NoError(t, err)
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	projectRead := regexp.MustCompile(`^/api/v1/projects/[0-9]+$`)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/issue-sync/") || (r.Method == http.MethodGet && projectRead.MatchString(r.URL.Path)) {
+			handler(w, r)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	return &testenv.Env{URL: server.URL}, dir
+}
+
+func TestGitLabReEnableKeepsSavedBindingDespiteStaleAliases(t *testing.T) {
+	stale := `{"id":1,"project_id":1,"alias_identity":"gitlab.com/example-group/old-name","alias_kind":"git"}`
+	fork := `{"id":2,"project_id":1,"alias_identity":"gitlab.com/example-group/fork","alias_kind":"git"}`
+	for name, aliases := range map[string]string{"stale": stale, "ambiguous": stale + "," + fork} {
+		t.Run(name, func(t *testing.T) {
+			var enabled map[string]any
+			env, dir := gitlabCLIHTTP(t, func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/issue-sync/gitlab/status"):
+					require.NoError(t, json.NewEncoder(w).Encode(cliGitLabResponse()))
+				case r.Method == http.MethodGet && !strings.Contains(r.URL.Path, "/issue-sync/"):
+					_, _ = w.Write([]byte(`{"project":{"id":1,"name":"spoke-project"},"aliases":[` + aliases + `]}`))
+				case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/issue-sync/gitlab/enable"):
+					var body map[string]any
+					require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+					enabled = body
+					require.NoError(t, json.NewEncoder(w).Encode(cliGitLabResponse()))
+				default:
+					require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"issue_status_sync": true}))
+				}
+			})
+			require.Contains(t, runCLI(t, env, dir, "sync", "gitlab", "enable", "--status-sync=one-way"), "GitLab sync enabled")
+			require.NotNil(t, enabled)
+			require.Equal(t, "one-way", enabled["status_sync"])
+			require.Empty(t, enabled["config"], "the daemon keeps the saved project and numeric identity")
+		})
+	}
+}
+
+// A first enable still infers the single GitLab alias.
+func TestGitLabFirstEnableInfersAlias(t *testing.T) {
+	var enabled map[string]any
+	env, dir := gitlabCLIHTTP(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/issue-sync/gitlab/status"):
+			_, _ = w.Write([]byte(`{"status":{"provider":"gitlab","state":"not_enabled"}}`))
+		case r.Method == http.MethodGet && !strings.Contains(r.URL.Path, "/issue-sync/"):
+			_, _ = w.Write([]byte(`{"project":{"id":1,"name":"spoke-project"},"aliases":[{"id":1,"project_id":1,"alias_identity":"gitlab.com/example-group/example-project","alias_kind":"git"}]}`))
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/issue-sync/gitlab/enable"):
+			var body map[string]any
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+			enabled = body
+			require.NoError(t, json.NewEncoder(w).Encode(cliGitLabResponse()))
+		}
+	})
+	require.Contains(t, runCLI(t, env, dir, "sync", "gitlab", "enable"), "GitLab sync enabled")
+	require.Equal(t, map[string]any{"host": "gitlab.com", "project_path": "example-group/example-project"}, enabled["config"])
 }

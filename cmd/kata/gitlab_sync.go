@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -26,8 +27,8 @@ func newGitLabSyncEnableCmd() *cobra.Command {
 group/subgroup/project; --host for self-managed GitLab) and start
 daemon-side polling. The daemon resolves the path to GitLab's numeric
 project ID, which stays fixed across renames and transfers. An omitted
---repo is inferred from the project's GitLab git alias, or kept from the
-saved binding. Re-enable keeps every other option you omit. --since limits
+--repo keeps the saved binding; at first enable it is inferred from the
+project's single GitLab git alias. Re-enable keeps every other option you omit. --since limits
 the import to issues updated after a date; --since= clears it.
 --status-sync two-way also sends close and reopen back to GitLab.`,
 		Example: `  kata sync gitlab enable --repo example-group/example-project --agent
@@ -84,10 +85,19 @@ the import to issues updated after a date; --since= clears it.
 				return err
 			}
 		}
+		// Re-enable keeps the saved project and its numeric identity. Git
+		// aliases can be stale after a GitLab rename, so infer only at first
+		// enable.
 		if _, ok := body.Config["project_path"]; !ok {
-			binding, found, err := inferGitLabSyncBinding(a, projectID, host)
+			saved, err := hasSavedGitLabBinding(a, projectID)
 			if err != nil {
 				return err
+			}
+			binding, found := gitlabsync.Binding{}, false
+			if !saved {
+				if binding, found, err = inferGitLabSyncBinding(a, projectID, host); err != nil {
+					return err
+				}
 			}
 			if found {
 				body.Config["project_path"] = binding.ProjectPath
@@ -121,6 +131,31 @@ the import to issues updated after a date; --since= clears it.
 	cmd.Flags().StringVar(&statusSync, "status-sync", "", "status direction: one-way or two-way (omitted preserves saved mode; new bindings default to one-way)")
 	cmd.Flags().BoolVar(&titlePrefix, "title-prefix", true, "prefix titles with [GitLab #N]; false keeps source titles and adds the gitlab label (omitted preserves saved choice)")
 	return cmd
+}
+
+// hasSavedGitLabBinding reports whether the project already has a GitLab
+// binding, enabled or not.
+func hasSavedGitLabBinding(a daemonAPI, projectID int64) (bool, error) {
+	client, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+	if err != nil {
+		return false, err
+	}
+	response, callErr := client.GetIssueSyncStatusWithResponse(a.ctx, &generated.GetIssueSyncStatusRequestOptions{PathParams: &generated.GetIssueSyncStatusPath{ProjectID: projectID, Provider: "gitlab"}})
+	if err := externalCLITransportError(response, callErr); err != nil {
+		return false, err
+	}
+	if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+		return false, err
+	}
+	var out struct {
+		Binding *struct {
+			Provider string `json:"provider"`
+		} `json:"binding"`
+	}
+	if err := json.Unmarshal(response.Body, &out); err != nil {
+		return false, err
+	}
+	return out.Binding != nil && out.Binding.Provider == "gitlab", nil
 }
 
 // inferGitLabSyncBinding picks the single GitLab git alias. Finding none is

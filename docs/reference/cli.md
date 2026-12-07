@@ -1827,8 +1827,8 @@ kata sync gitlab once
 kata sync gitlab disable
 ```
 
-Without `--repo`, Kata infers the project from the workspace's GitLab git
-alias, or keeps the saved project on re-enable. The daemon resolves the path to
+Without `--repo`, re-enable keeps the saved project; first enable infers it
+from the workspace's single GitLab git alias. The daemon resolves the path to
 its numeric project ID and binds to that ID. Re-enabling keeps any options you
 omit, and `--since=` clears the cutoff. Credentials stay on the daemon host:
 `[gitlab_sync]` selects an environment token for one host, and `glab` supplies
