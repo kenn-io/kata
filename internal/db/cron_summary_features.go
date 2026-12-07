@@ -28,12 +28,14 @@ func RequireProjectEventFeatures(ctx context.Context, q interface {
 			return RequireEventFeatures("", CronRunSummaryV2Feature)
 		}
 	}
-	if relayLacksFeature(ctx, CronWorkflowArgvEventFeature) {
-		required, err := projectWorkflowArgvRequired(ctx, q, projectUID)
+	// Held workflow history is refused for every peer, so the scan runs even
+	// for one that advertises argv.
+	if _, peer := relayPeerSupport(ctx); peer {
+		argv, err := projectWorkflowArgvRequired(ctx, q, projectUID)
 		if err != nil {
 			return err
 		}
-		if required {
+		if argv && relayLacksFeature(ctx, CronWorkflowArgvEventFeature) {
 			return RequireEventFeatures("", CronWorkflowArgvEventFeature)
 		}
 	}
@@ -43,13 +45,18 @@ func RequireProjectEventFeatures(ctx context.Context, q interface {
 // Existing relay clients predate feature negotiation for v1 cron and issue moves.
 // These gates protect only structured run evidence and argv workflows.
 func relayLacksFeature(ctx context.Context, feature string) bool {
+	supported, peer := relayPeerSupport(ctx)
+	return peer && RequireEventFeatures(supported, feature) != nil
+}
+
+// relayPeerSupport returns the requesting relay peer's advertised formats.
+// Internal callers without a peer have no negotiation boundary.
+func relayPeerSupport(ctx context.Context) (string, bool) {
 	if supported, peer := ctx.Value(federationEventFeaturesKey{}).(string); peer {
-		return RequireEventFeatures(supported, feature) != nil
+		return supported, true
 	}
-	if supported, peer := ctx.Value(relayPeerEventFeaturesKey{}).(string); peer {
-		return RequireEventFeatures(supported, feature) != nil
-	}
-	return false
+	supported, peer := ctx.Value(relayPeerEventFeaturesKey{}).(string)
+	return supported, peer
 }
 
 // The summary marker predicates repeat the partial index definitions

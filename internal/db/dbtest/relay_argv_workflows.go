@@ -35,6 +35,9 @@ func checkRelayArgvWorkflowFence(t *testing.T, store db.Storage, backend Backend
 	capable := db.WithFederationEventFeatures(ctx, db.MergeEventFeatures(db.CronEventFeature, db.CronWorkflowArgvEventFeature))
 	_, err = store.PendingRelayDeliveries(older, binding, db.RelayStreamEvent, 100)
 	require.NoError(t, err, "command workflows need no argv support")
+	// Queue ordinary work so a refusal that emitted before failing would show.
+	_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: fixture.project.ID, Title: "Pending relay work", Author: "relay-member"})
+	require.NoError(t, err)
 
 	const argv = `{"version":1,"steps":[{"key":"literal","kind":"argv","argv":["printf","%s",""]}]}`
 	const escaped = `{"version":1,"steps":[{"key":"literal","kind":"\u0061rgv","\u0061rgv":["true"]}]}`
@@ -64,21 +67,28 @@ func checkRelayArgvWorkflowFence(t *testing.T, store db.Storage, backend Backend
 				_, err = q.ExecContext(ctx, `UPDATE cron_workflows SET definition_json=$1,deleted_at=NULL WHERE uid=$2`, definition, workflow.UID)
 				require.NoError(t, err)
 			})
-			var emittedBefore, emitted int
-			require.NoError(t, q.QueryRowContext(ctx, `SELECT COUNT(*) FROM federation_relay_outbox WHERE binding_uid=$1 AND emitted=1`, binding).Scan(&emittedBefore))
-			_, offerErr := store.PendingRelayDeliveries(older, binding, db.RelayStreamEvent, 100)
-			_, resetErr := store.(db.RelayResetStore).CreateRelayReset(older, binding, fixture.signer)
-			for _, err := range []error{offerErr, resetErr} {
-				require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
-				require.Equal(t, tc.held, isHeldWorkflowEvidence(err))
+			before := relayStateForBinding(t, store, binding)
+			peers := []context.Context{older}
+			if tc.held {
+				peers = append(peers, capable)
 			}
-			require.NoError(t, q.QueryRowContext(ctx, `SELECT COUNT(*) FROM federation_relay_outbox WHERE binding_uid=$1 AND emitted=1`, binding).Scan(&emitted))
-			require.Equal(t, emittedBefore, emitted, "a refused peer's cursor stays put")
+			for _, peerCtx := range peers {
+				_, offerErr := store.PendingRelayDeliveries(peerCtx, binding, db.RelayStreamEvent, 100)
+				_, resetErr := store.(db.RelayResetStore).CreateRelayReset(peerCtx, binding, fixture.signer)
+				for _, err := range []error{offerErr, resetErr} {
+					require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
+					require.Equal(t, tc.held, isHeldWorkflowEvidence(err), "advertising argv never releases held history")
+				}
+			}
+			require.Equal(t, before, relayStateForBinding(t, store, binding), "a refused peer's deliveries and cursors stay put")
 			if !tc.held {
 				require.NoError(t, db.RequireProjectEventFeatures(capable, store.(recurringProbeQuerier), fixture.project.UID, backend.Name == "postgres"), "a peer advertising argv passes the project gate")
 			}
 		})
 	}
+	pending, err := store.PendingRelayDeliveries(older, binding, db.RelayStreamEvent, 100)
+	require.NoError(t, err)
+	require.NotEmpty(t, pending, "the queued work was still owed after every refusal")
 	return nil
 }
 
