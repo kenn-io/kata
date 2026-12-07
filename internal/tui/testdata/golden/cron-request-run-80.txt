@@ -1,9 +1,9 @@
- Project: example-project                                       kata カタ · dev
-kata カタ [jobs] runs workflows
+ kata カタ [jobs] runs workflows                 Project: example-project · dev
  / search                                                                 1 job
 
   Job            State   Trigger           Action             Last loaded run
 ▶ Digest         enabled manual            prompt             succeeded 1h ago
+
 
               ╭──────────────────────────────────────────────────╮
               │                                                  │

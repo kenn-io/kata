@@ -389,13 +389,13 @@ func TestCronPageDownMatchesVisibleRunRowsWithConnectionNotice(t *testing.T) {
 	}
 
 	firstPage := visibleRuns(m)
-	require.Len(t, firstPage, 14)
-	require.Equal(t, 12, firstPage[0])
+	require.Len(t, firstPage, 15)
+	require.Equal(t, 11, firstPage[0])
 	require.Equal(t, 25, firstPage[len(firstPage)-1])
 
 	m = sendKey(m, tea.KeyPgDown)
 	secondPage := visibleRuns(m)
-	require.Len(t, secondPage, 14)
+	require.Len(t, secondPage, 15)
 	require.Equal(t, firstPage[len(firstPage)-1]+1, secondPage[0], "PageDown must not skip a run when the connection notice uses a row")
 }
 
@@ -763,7 +763,7 @@ func TestCronSearchClickGuards(t *testing.T) {
 	for _, tab := range []rune{'2', '3', '4'} {
 		m := sendRune(cronFixture(t), tab)
 		m.opts.Mouse = true
-		m, _ = updateModel(m, mouseLeftClick(4, 2))
+		m, _ = updateModel(m, mouseLeftClick(4, 1))
 		require.True(t, m.cron.filtering, "tab %c", tab)
 	}
 
@@ -778,7 +778,7 @@ func TestCronSearchClickGuards(t *testing.T) {
 		case "projects":
 			m.scope = scope{allProjects: true}
 		}
-		m, _ = updateModel(m, mouseLeftClick(4, 2))
+		m, _ = updateModel(m, mouseLeftClick(4, 1))
 		require.False(t, m.cron.filtering, state)
 	}
 }

@@ -922,11 +922,8 @@ func TestMouseSearchCancelsPendingInbox(t *testing.T) {
 			m, lookup := updateModel(m, keyRune('I'))
 			require.NotNil(t, lookup)
 			reply := lookup()
-			row := 1
-			if tab == '2' {
-				row = 2
-			}
-			m, _ = updateModel(m, mouseLeftClick(4, row))
+			// Both search bars sit just below the shared tab row.
+			m, _ = updateModel(m, mouseLeftClick(4, 1))
 			m, cmd := updateModel(m, reply)
 			require.Equal(t, int64(7), m.scope.projectID, "a delayed Inbox reply must not change the search project")
 			require.Nil(t, cmd)

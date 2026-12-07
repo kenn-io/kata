@@ -1,7 +1,7 @@
- Project: example-project                                       kata カタ · dev
-kata カタ [jobs] runs workflows
+ kata カタ [jobs] runs workflows                 Project: example-project · dev
  jobs / Digest
 
+    },
     "version": 1
   }
 
