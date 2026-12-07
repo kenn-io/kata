@@ -22,7 +22,7 @@ func TestServerToolSchemas(t *testing.T) {
 	for _, section := range toolSections(true, true) {
 		sections = append(sections, section.section)
 	}
-	server, err := New(Options{
+	server, err := New(t.Context(), Options{
 		Client: inertTestClient(t), Scope: NewAllScope(), Actor: "example-agent", Version: "test-version",
 		Events: true, StorageAdmin: admin, EnableTokenAdmin: true, StartupSections: sections,
 	})
