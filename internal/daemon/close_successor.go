@@ -44,9 +44,10 @@ func closeSuccessor(ctx context.Context, store db.Storage, names *projectNames, 
 	// The caller's read rule keeps a hidden target out: effectiveIssueCloseEvent
 	// hides closes recorded in a project the caller cannot read, and the
 	// lookups below filter by the caller's authorized projects. Embedded host
-	// principals are checked per project by the host controller, which no
-	// lookup here consults, so they only get successors in the closed issue's
-	// own project.
+	// principals are checked per project by the host controller instead, and
+	// names.name consults it: a denial there would fail the whole read and an
+	// allow would widen the request's host scope. So hosts only get successors
+	// in the closed issue's own project, decided before names.name runs.
 	target, err := closeEvidenceTarget(ctx, store, *event, payload.Evidence[idx].IssueRef)
 	if errors.Is(err, db.ErrNotFound) {
 		return nil, nil

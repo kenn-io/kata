@@ -886,10 +886,11 @@ also carry `successor`; a search hit carries it on the result beside `issue`. It
 is an issue reference (`uid`, `short_id`, `qualified_id`, `title`, `status`) for
 the issue its effective close names. The daemon computes it on read from that
 close event. It is omitted when the close names no issue, when the issue no
-longer exists, and for every issue-scoped token. It goes to any caller who can
-read both the project the issue was closed in and the successor's project, so a
-caller who cannot read the former (for example after the issue moved) gets none.
-Embedded host principals get only a successor in the closed issue's own project.
+longer exists, and for every issue-scoped token. Otherwise it goes to any caller
+who can read both the project the issue was closed in and the successor's
+project, so such a caller who cannot read the former (for example after the
+issue moved) gets none. Embedded host principals are the exception: they get a
+successor only when it is in the closed issue's own project.
 Requires API 0.104.0.
 
 ## Listing issues
