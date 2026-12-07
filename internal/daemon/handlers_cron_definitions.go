@@ -384,13 +384,13 @@ func registerCronWorkflowHandlers(h huma.API, cfg ServerConfig) {
 		return out, nil
 	}
 	huma.Register(h, huma.Operation{OperationID: "createCronWorkflow", Method: http.MethodPost, Path: path, DefaultStatus: 201}, func(ctx context.Context, in *api.CreateCronWorkflowRequest) (*api.CronWorkflowResponse, error) {
-		if err := decodeCronWorkflowBody(in.RawBody, &in.Body); err != nil {
+		if err := rejectCronWorkflowArgv(in.RawBody); err != nil {
 			return nil, cronAPIError(ctx, cfg, err, in.ProjectID, "", false)
 		}
 		return put(ctx, in.ProjectID, "", in.Body, false, true)
 	})
 	huma.Register(h, huma.Operation{OperationID: "replaceCronWorkflow", Method: http.MethodPut, Path: path + "/{cron_uid}"}, func(ctx context.Context, in *api.ReplaceCronWorkflowRequest) (*api.CronWorkflowResponse, error) {
-		if err := decodeCronWorkflowBody(in.RawBody, &in.Body); err != nil {
+		if err := rejectCronWorkflowArgv(in.RawBody); err != nil {
 			return nil, cronAPIError(ctx, cfg, err, in.ProjectID, in.UID, false)
 		}
 		return put(ctx, in.ProjectID, in.UID, in.Body, false, true)
@@ -445,21 +445,17 @@ func registerCronWorkflowHandlers(h huma.API, cfg ServerConfig) {
 	}
 }
 
-// Parse the original definition before typed input can erase member presence.
-func decodeCronWorkflowBody(raw []byte, body *api.PutCronWorkflowBody) error {
+// The typed body has already been decoded and bounded like any other save, but
+// typed input erases a null or empty argv member, so check the raw definition.
+func rejectCronWorkflowArgv(raw []byte) error {
 	var envelope struct {
 		Definition jsontext.Value `json:"definition"`
 	}
 	if err := json.Unmarshal(raw, &envelope); err != nil {
 		return errors.Join(cron.ErrInvalid, err)
 	}
-	if err := envelope.Definition.Compact(); err != nil {
-		return errors.Join(cron.ErrInvalid, err)
+	if len(envelope.Definition) == 0 {
+		return nil
 	}
-	definition, err := cron.ParseWorkflow(envelope.Definition)
-	if err != nil {
-		return err
-	}
-	body.Definition = api.CronWorkflowDefinitionFrom(definition)
-	return nil
+	return cron.RejectWorkflowArgvMember(envelope.Definition)
 }

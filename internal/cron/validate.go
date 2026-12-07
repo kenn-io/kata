@@ -46,7 +46,7 @@ func ParseWorkflow(input []byte) (WorkflowDefinition, error) {
 	if err := decode(input, &workflow, DefinitionLimit); err != nil {
 		return workflow, err
 	}
-	if err := rejectWorkflowArgvMember(input); err != nil {
+	if err := RejectWorkflowArgvMember(input); err != nil {
 		return workflow, err
 	}
 	return workflow, workflow.Validate()

@@ -262,6 +262,44 @@ func TestCronWorkflowHTTPAcceptsLargeIndentedDefinition(t *testing.T) {
 	require.Equalf(t, http.StatusOK, response.StatusCode, "%s", raw)
 }
 
+// Validation and saving judge the same workflow: the raw argv member is
+// refused by both, and size is measured on the normalized definition by both.
+func TestCronWorkflowHTTPValidateAgreesWithSave(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("tok"))
+	project := seedProject(t, env, "workflow-example")
+	path := fmt.Sprintf("/api/v1/projects/%d/cron/workflows", project.ID)
+	validate := func(definition string) db.CronValidation {
+		response := doReqEnv(t, env, http.MethodPost, env.URL+path+"/validate", `{"name":"Workflow","definition":`+definition+`}`, "")
+		raw := readClose(t, response)
+		require.Equalf(t, http.StatusOK, response.StatusCode, "%s", raw)
+		var out db.CronValidation
+		require.NoError(t, json.Unmarshal(raw, &out))
+		return out
+	}
+	save := func(definition string) (int, []byte) {
+		response := doReqEnv(t, env, http.MethodPost, env.URL+path, `{"actor":"worker","name":"Workflow","definition":`+definition+`}`, "")
+		return response.StatusCode, readClose(t, response)
+	}
+	for _, member := range []string{`null`, `[]`} {
+		definition := `{"version":1,"steps":[{"key":"inspect","kind":"command","command":"true","argv":` + member + `}]}`
+		out := validate(definition)
+		require.False(t, out.Valid, member)
+		require.Len(t, out.Errors, 1)
+		require.Equal(t, "document", out.Errors[0].Stage)
+		require.Contains(t, out.Errors[0].Message, "argv")
+		status, raw := save(definition)
+		require.Equalf(t, http.StatusBadRequest, status, "%s", raw)
+	}
+	// Escapes make the submitted definition larger than the stored limit, but
+	// the normalized definition fits, as it always has on save.
+	escaped := `{"version":1,"steps":[{"key":"inspect","kind":"command","command":"` + strings.Repeat(`\u0061`, 50000) + `"}]}`
+	require.Greater(t, len(escaped), cron.DefinitionLimit)
+	out := validate(escaped)
+	require.True(t, out.Valid, "%v", out.Errors)
+	status, raw := save(escaped)
+	require.Equalf(t, http.StatusCreated, status, "%s", raw)
+}
+
 func TestCronWorkflowHTTPRejectsNullArgv(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
 	project := seedProject(t, env, "workflow-example")

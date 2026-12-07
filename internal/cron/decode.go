@@ -3,6 +3,7 @@ package cron
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 )
 
 // SupportedVersion reports whether this reader understands the definition.
@@ -41,26 +42,28 @@ func DecodeHistoricalWorkflow(input []byte) (WorkflowDefinition, error) {
 	if len(input) > DefinitionLimit {
 		return workflow, invalid("document exceeds size limit")
 	}
-	if err := rejectWorkflowArgvMember(input); err != nil {
+	if err := RejectWorkflowArgvMember(input); err != nil {
 		return workflow, err
 	}
 	err := decode(input, &workflow, DefinitionLimit)
 	return workflow, err
 }
 
-// The historical decoder accepted kind-only argv, but never the argv member.
-// Check raw presence because null and empty arrays can disappear in typed JSON.
-func rejectWorkflowArgvMember(input []byte) error {
+// RejectWorkflowArgvMember refuses the reserved argv step member in a raw
+// workflow document. The historical decoder accepted kind-only argv, but never
+// the member. Check raw presence because null and empty arrays can disappear in
+// typed JSON.
+func RejectWorkflowArgvMember(input []byte) error {
 	var document struct {
 		Steps []jsontext.Value `json:"steps"`
 	}
 	if err := json.Unmarshal(input, &document); err != nil {
-		return err
+		return errors.Join(ErrInvalid, err)
 	}
 	for _, raw := range document.Steps {
 		var step map[string]jsontext.Value
 		if err := json.Unmarshal(raw, &step); err != nil {
-			return err
+			return errors.Join(ErrInvalid, err)
 		}
 		if _, exists := step["argv"]; exists {
 			return invalid("argv workflow step member is not supported")
@@ -159,6 +162,9 @@ func DecodeWorkflowRequest(input []byte) (WorkflowDefinition, error) {
 	var workflow WorkflowDefinition
 	if err := decode(input, &workflow, RequestLimit); err != nil {
 		return workflow, err
+	}
+	if err := RejectWorkflowArgvMember(input); err != nil {
+		return WorkflowDefinition{}, err
 	}
 	if err := checkWorkflowNullShapes(input); err != nil {
 		return WorkflowDefinition{}, err

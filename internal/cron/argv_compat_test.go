@@ -48,6 +48,11 @@ func TestArgvMemberRemainsRefused(t *testing.T) {
 	}
 	_, err := cron.ParseWorkflow([]byte(`{"version":1,"steps":[{"key":"step","kind":"command","command":"true","argv":null}]}`))
 	require.Error(t, err)
+	// Validation decodes requests through the typed struct, which erases null and empty members.
+	for _, member := range []string{`null`, `[]`} {
+		_, err := cron.DecodeWorkflowRequest([]byte(`{"version":1,"steps":[{"key":"step","kind":"command","command":"true","argv":` + member + `}]}`))
+		require.ErrorIs(t, err, cron.ErrInvalid, member)
+	}
 	workflow := cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "step", Kind: "command", Command: "true", Argv: []string{}}}}
 	require.Error(t, workflow.Validate())
 	require.Error(t, cron.CheckWorkflowSupported(workflow))
