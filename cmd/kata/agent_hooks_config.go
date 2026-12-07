@@ -707,7 +707,7 @@ func planOwnedAgentHookSnapshot(agent agenthook.Agent, path string, original []b
 	if err := os.WriteFile(stagePath, validationData, 0o600); err != nil { //nolint:gosec // G703: OS-created temporary directory plus fixed basename.
 		return plan, err
 	}
-	if _, err := agenthook.PlanUninstall(agent, stagePath, agentContractMarker); err != nil {
+	if _, err := agenthook.PlanUninstall(agent, agenthook.InstallOptions{ConfigPath: stagePath, Marker: agentContractMarker, ReplaceForeign: true}); err != nil {
 		return plan, err
 	}
 	current, err := parseAgentHookEntries(agent, original)
@@ -752,9 +752,10 @@ func planOwnedAgentHookSnapshot(agent agenthook.Agent, path string, original []b
 	if opts != nil {
 		options := *opts
 		options.ConfigPath = stagePath
+		options.ReplaceForeign = true
 		planned, err = agenthook.PlanInstall(agent, options)
 	} else {
-		planned, err = agenthook.PlanUninstall(agent, stagePath, marker)
+		planned, err = agenthook.PlanUninstall(agent, agenthook.InstallOptions{ConfigPath: stagePath, Marker: marker, ReplaceForeign: true})
 	}
 	if err != nil {
 		return plan, err
@@ -1085,7 +1086,7 @@ func cloneYAMLAgentHooksAlias(data []byte) ([]byte, error) {
 }
 
 func validateAgentHookSnapshot(agent agenthook.Agent, path string, data []byte) error {
-	_, nativeErr := agenthook.PlanUninstall(agent, path, agentContractMarker)
+	_, nativeErr := agenthook.PlanUninstall(agent, agenthook.InstallOptions{ConfigPath: path, Marker: agentContractMarker, ReplaceForeign: true})
 	if nativeErr == nil || agent != agenthook.AgentHermes {
 		return nativeErr
 	}
@@ -1102,7 +1103,7 @@ func validateAgentHookSnapshot(agent agenthook.Agent, path string, data []byte) 
 	if err := os.WriteFile(stagePath, validationData, 0o600); err != nil { //nolint:gosec // G703: OS-created temporary directory plus fixed basename.
 		return err
 	}
-	if _, err := agenthook.PlanUninstall(agent, stagePath, agentContractMarker); err != nil {
+	if _, err := agenthook.PlanUninstall(agent, agenthook.InstallOptions{ConfigPath: stagePath, Marker: agentContractMarker, ReplaceForeign: true}); err != nil {
 		return nativeErr
 	}
 	return nil
