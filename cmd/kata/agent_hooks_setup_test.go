@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"encoding/json/jsontext"
 	"os"
 	"path/filepath"
 	"slices"
@@ -43,6 +44,17 @@ func TestAgentHooksSetupDefaultsAndComponentSelection(t *testing.T) {
 			full := selection == "default" || selection == "--attention"
 			path := filepath.Join(dir, ".codex", "hooks.json")
 			requireCodexComponents(t, path, true, full, full)
+			if full {
+				entries, err := inspectAgentHookEntries(agenthook.AgentCodex, path)
+				require.NoError(t, err)
+				for _, entry := range entries {
+					if entry.Kind == attentionStartHook {
+						require.Equal(t, jsontext.Value("10"), entry.Fields["timeout"])
+					} else if entry.Kind == attentionEndHook {
+						require.Equal(t, jsontext.Value("3"), entry.Fields["timeout"])
+					}
+				}
+			}
 			_, err = runHookSetup(t, "install", "codex", "--scope", "project", "--workspace", dir, "--executable", os.Args[0], "--contract-only")
 			require.NoError(t, err)
 			requireCodexComponents(t, path, true, full, full)

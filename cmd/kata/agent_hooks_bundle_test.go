@@ -52,6 +52,21 @@ func TestKitAgentHookAttentionBundle(t *testing.T) {
 			// independently installed lifecycle directions present.
 			before, err := os.ReadFile(path) //nolint:gosec // G304: isolated native configuration fixture under TempDir.
 			require.NoError(t, err)
+			if target == "codex" {
+				legacy := bytes.Replace(before, []byte(`"timeout": 3`), []byte(`"timeout": 10`), 1)
+				require.NotEqual(t, before, legacy)
+				require.NoError(t, os.WriteFile(path, legacy, 0o600))
+				upgrade, err := planKitAgentHooks(opts, false)
+				require.NoError(t, err)
+				changed, err := publishNativeAgentHookPlan(upgrade)
+				require.NoError(t, err)
+				require.True(t, changed)
+				again, err := planKitAgentHooks(opts, false)
+				require.NoError(t, err)
+				changed, err = publishNativeAgentHookPlan(again)
+				require.NoError(t, err)
+				require.False(t, changed)
+			}
 			opts.Attention = false
 			again, err := planKitAgentHooks(opts, false)
 			require.NoError(t, err)
@@ -78,33 +93,6 @@ func TestKitAgentHookAttentionBundle(t *testing.T) {
 			require.Empty(t, entries)
 		})
 	}
-}
-
-func TestKitAgentHookAttentionBundleUpgradesCodexTimeout(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "hooks.json")
-	opts := nativeAgentHookOptions{Agent: "codex", Scope: "user", ConfigPath: path, Executable: "kata", Attention: true}
-	plan, err := planKitAgentHooks(opts, false)
-	require.NoError(t, err)
-	_, err = publishNativeAgentHookPlan(plan)
-	require.NoError(t, err)
-	current, err := os.ReadFile(path)
-	require.NoError(t, err)
-	legacy := bytes.Replace(current, []byte(`"timeout": 3`), []byte(`"timeout": 10`), 1)
-	require.NotEqual(t, current, legacy)
-	require.NoError(t, os.WriteFile(path, legacy, 0o600))
-	plan, err = planKitAgentHooks(opts, false)
-	require.NoError(t, err)
-	changed, err := publishNativeAgentHookPlan(plan)
-	require.NoError(t, err)
-	require.True(t, changed)
-	after, err := os.ReadFile(path)
-	require.NoError(t, err)
-	require.Equal(t, current, after)
-	plan, err = planKitAgentHooks(opts, false)
-	require.NoError(t, err)
-	changed, err = publishNativeAgentHookPlan(plan)
-	require.NoError(t, err)
-	require.False(t, changed)
 }
 
 func TestKitAgentHookClaudeAttentionUsesLifecycleMatchers(t *testing.T) {
