@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-05
+last_edited: 2026-12-07
 ---
 
 # CLI reference
@@ -2321,7 +2321,7 @@ shows `started: automatically by a kata command` and JSON includes
 the startup origin is unknown. Agent output includes `auto_started=true` when
 there is exactly one process and it was automatically started, and omits the
 field when multiple processes are listed. An existing process's startup marker
-survives an in-place restart or re-exec. Not in the latest release yet: a daemon started
+survives an in-place restart or re-exec. A daemon started
 by systemd socket activation shows `managed: systemd socket activation` in
 human output, `socket_activation: "systemd"` in JSON, and
 `socket_activation=systemd` in agent output when it is the only process. The command exits 0 only when the

@@ -1,12 +1,10 @@
 ---
 title: Unix socket activation
 description: Run Kata behind a service-manager-owned Unix socket without detached replacement daemons.
-last_edited: 2026-11-29
+last_edited: 2026-12-07
 ---
 
 # Unix socket activation
-
-Not in the latest release yet.
 
 On Linux, a systemd user socket can remain available while Kata is stopped.
 Connecting to that socket starts the foreground daemon, which adopts the

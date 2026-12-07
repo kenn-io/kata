@@ -1,7 +1,7 @@
 ---
 title: Daemon discovery
 description: Discover and select the same Kata daemon endpoint and transport precedence used by the CLI.
-last_edited: 2026-11-20
+last_edited: 2026-12-07
 ---
 
 # Daemon discovery
@@ -31,7 +31,7 @@ Kata checks these sources in order:
 
 A home-bearing local profile uses its pinned existing storage and exact home runtime, while legacy local entries and the default local selection inspect the current home. None of these selections auto-start during discovery. For a named remote, `KATA_SERVER`, a workspace override, or an active remote, Kata normalizes and probes the target and never replaces it with another target.
 
-Not in the latest release yet: `KATA_SERVER`, workspace `server.url`, and named
+`KATA_SERVER`, workspace `server.url`, and named
 catalog URLs accept `unix:///absolute/path/daemon.sock`. Explicit socket selection does not
 read a local runtime record or start a detached daemon; an unavailable socket
 is an error, never permission to choose another target. A socket connection
