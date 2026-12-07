@@ -207,17 +207,19 @@ func printSearchResults(cmd *cobra.Command, bs []byte) error {
 		DegradedReason string `json:"degraded_reason"`
 		Results        []struct {
 			Issue struct {
-				ShortID  string  `json:"short_id"`
-				Title    string  `json:"title"`
-				Body     string  `json:"body"`
-				Status   string  `json:"status"`
-				Owner    *string `json:"owner"`
-				Priority *int64  `json:"priority"`
-				Revision int64   `json:"revision"`
+				ShortID      string  `json:"short_id"`
+				Title        string  `json:"title"`
+				Body         string  `json:"body"`
+				Status       string  `json:"status"`
+				Owner        *string `json:"owner"`
+				Priority     *int64  `json:"priority"`
+				Revision     int64   `json:"revision"`
+				ClosedReason *string `json:"closed_reason"`
 			} `json:"issue"`
-			Score     float64  `json:"score"`
-			MatchedIn []string `json:"matched_in"`
-			WebURL    string   `json:"web_url"`
+			Successor *successorForCLI `json:"successor"`
+			Score     float64          `json:"score"`
+			MatchedIn []string         `json:"matched_in"`
+			WebURL    string           `json:"web_url"`
 		} `json:"results"`
 	}
 	if err := json.Unmarshal(bs, &b); err != nil {
@@ -246,10 +248,13 @@ func printSearchResults(cmd *cobra.Command, bs []byte) error {
 		}
 		for _, r := range b.Results {
 			excerpt := searchAgentExcerpt(b.Query, r.Issue.Body)
+			successor := successorDisplay(r.Successor, "")
 			fields := []agentField{
 				agentRowField("issue", r.Issue.ShortID),
 				agentRowFloatField("score", r.Score),
 				agentRowField("status", r.Issue.Status),
+				agentOptionalRowField("reason", r.Issue.ClosedReason),
+				agentOptionalRowField("successor", &successor),
 				agentRowListField("matched", r.MatchedIn),
 				agentRowField("title", r.Issue.Title),
 				agentOptionalRowField("owner", r.Issue.Owner),
@@ -310,9 +315,19 @@ func printSearchResults(cmd *cobra.Command, bs []byte) error {
 	if b.Mode == "hybrid" || b.Mode == "semantic" {
 		scoreFmt = "%.4f"
 	}
-	for _, r := range b.Results {
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%-8s  "+scoreFmt+"  %-8s  %s  (%s)\n",
-			r.Issue.ShortID, r.Score, r.Issue.Status,
+	// Search hits carry no project name, so a successor is always qualified.
+	statuses := make([]string, len(b.Results))
+	statusWidth := 8
+	for i, r := range b.Results {
+		statuses[i] = r.Issue.Status
+		if r.Issue.Status == "closed" {
+			statuses[i] = closedStatusLabel(r.Issue.ClosedReason, successorDisplay(r.Successor, ""))
+		}
+		statusWidth = max(statusWidth, utf8.RuneCountInString(statuses[i]))
+	}
+	for i, r := range b.Results {
+		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%-8s  "+scoreFmt+"  %-*s  %s  (%s)\n",
+			r.Issue.ShortID, r.Score, statusWidth, statuses[i],
 			textsafe.Line(r.Issue.Title),
 			strings.Join(r.MatchedIn, ",")); err != nil {
 			return err

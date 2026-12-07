@@ -178,13 +178,20 @@ func registerSearchHandlers(humaAPI huma.API, cfg ServerConfig) {
 		out.Body.Degraded = res.Degraded
 		out.Body.DegradedReason = res.DegradedReason
 		out.Body.Results = make([]api.SearchHit, 0, len(res.Hits))
+		names := &projectNames{store: cfg.DB, byID: map[int64]string{}}
 		for _, c := range res.Hits {
 			webURL := remoteURLs[c.Issue.UID]
+			var successor *api.IssueRef
 			if c.Issue.ID != 0 {
 				webURL = issueWebURL(cfg, c.Issue.UID)
+				var err error
+				if successor, err = closeSuccessor(ctx, cfg.DB, names, c.Issue); err != nil {
+					return nil, internalAPIError(err)
+				}
 			}
 			out.Body.Results = append(out.Body.Results, api.SearchHit{
 				Issue:     c.Issue,
+				Successor: successor,
 				WebURL:    webURL,
 				Score:     c.Score,
 				MatchedIn: c.MatchedIn,

@@ -434,6 +434,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.104.0` | Show, list and search responses carry `successor` for issues closed as duplicate or superseded. |
 | `0.102.0` | Cron run summaries accept `reason`, `trigger`, `usage`, `steps` and `log_ref`. `GET /projects/{project_id}/cron/runs` accepts `reason`; older daemons ignore this query. |
 | `0.101.0` | `GET /api/v1/embeddings/local` can report `indexing.cause` while indexing fails. |
 | `0.100.0` | Read live cron run usage, discover the configured usage source in cron capabilities, and inspect AgentsView status in doctor diagnostics. See [live run cost](cron.md#live-run-cost). |
@@ -876,6 +877,16 @@ local browser sessions. When a host access controller is installed, named
 resolution requires all-project authority before resolution or attachment,
 matching the standalone project-resolve endpoint. Project-scoped clients can
 continue using numeric IDs.
+
+## Closed issue successor
+
+Issue rows in show, list and search responses carry `closed_reason`. For an
+issue closed as `duplicate` or `superseded`, they also carry `successor`, an
+issue reference (`uid`, `short_id`, `qualified_id`, `title`, `status`) for the
+issue its effective close names. The daemon computes it on read from that close
+event. It is omitted when the close names no issue, when the issue no longer
+exists, when the caller cannot see the target's project, and for every
+issue-scoped token. Requires API 0.104.0.
 
 ## Listing issues
 

@@ -4,6 +4,7 @@
 import type { ChildCounts } from './childCounts.ts'
 import type { IssueOutMetadata } from './issueOutMetadata.ts'
 import type { IssueOutVerification } from './issueOutVerification.ts'
+import type { IssueRef } from './issueRef.ts'
 import type { LinkPeer } from './linkPeer.ts'
 
 export interface IssueOut {
@@ -43,6 +44,8 @@ export interface IssueOut {
   short_id: string
   source_actor?: string
   status: string
+  /** For an issue closed as duplicate or superseded: the issue its close names, when the caller may see it. */
+  successor?: IssueRef
   teammate?: string
   title: string
   uid: string

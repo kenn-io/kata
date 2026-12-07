@@ -834,6 +834,20 @@ than API `0.36.0` omit these fields. The web UI snapshot uses the same field
 names, but it reads RFC 3339 instants in the viewer's zone. See
 [Calendar dates on issue rows](metadata.md#calendar-dates-on-issue-rows).
 
+Closed issues show why they closed in `kata show`, `kata search` and
+`kata list`. `kata show` prints `[closed · done]` after the title, or
+`[closed · superseded by abcd]` and `[closed · duplicate of abcd]` when the close
+named a successor. `kata search` puts the same text in its status column, with
+a qualified successor such as `example-project#abcd`. `kata list` appends
+`· superseded by abcd` after a closed row's owner. A successor in another
+project is qualified, and `kata list --all` always qualifies it. With `--agent`,
+`show` adds `Reason` and `Successor` fields, and `search` and `list` rows add
+`reason` and `successor` keys. JSON carries `closed_reason` and `successor` on
+each issue (see the [HTTP API](http-api.md#version-history), API `0.104.0`).
+The daemon omits the successor from issue-scoped tokens and when the caller
+cannot see the successor's project, so older daemons and those callers see the
+reason alone.
+
 If an issue belongs to a recurrence, `kata show` prints a `repeat:` line with
 the rule, start, timezone, and next occurrence, and `kata show --json` returns
 the same fields under `.recurrence` (`id`, `uid`, `rrule`, `dtstart`,

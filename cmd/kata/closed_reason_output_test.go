@@ -1,0 +1,113 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"testing"
+
+	"github.com/charmbracelet/colorprofile"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestClosedStatusLabel(t *testing.T) {
+	reason := func(s string) *string { return &s }
+	for name, tc := range map[string]struct {
+		reason    *string
+		successor string
+		want      string
+	}{
+		"no reason":         {nil, "", "closed"},
+		"empty reason":      {reason(""), "", "closed"},
+		"plain reason":      {reason("done"), "", "closed · done"},
+		"superseded":        {reason("superseded"), "abcd", "closed · superseded by abcd"},
+		"duplicate":         {reason("duplicate"), "other#abcd", "closed · duplicate of other#abcd"},
+		"successor ignored": {reason("done"), "abcd", "closed · done"},
+		"reason sanitized":  {reason("wont\x1b[31mfix"), "", "closed · wontfix"},
+		"missing successor": {reason("superseded"), "", "closed · superseded"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.want, closedStatusLabel(tc.reason, tc.successor))
+		})
+	}
+}
+
+func TestShowClosedStatusIncludesReasonAndSuccessor(t *testing.T) {
+	show := func(t *testing.T, issue string) showResponseForCLI {
+		t.Helper()
+		var response showResponseForCLI
+		require.NoError(t, json.Unmarshal([]byte(`{"issue":`+issue+`}`), &response))
+		return response
+	}
+	const head = `"short_id":"x43q","uid":"01TEST","title":"agenda usage meter","author":"user-a","status":"closed",`
+	t.Run("same project successor is bare", func(t *testing.T) {
+		response := show(t, `{`+head+`"closed_reason":"superseded","successor":{"short_id":"abcd","qualified_id":"agenda#abcd"}}`)
+		var out bytes.Buffer
+		require.NoError(t, printShowHuman(&out, response, "agenda", nil))
+		assert.Contains(t, out.String(), "x43q  agenda usage meter  [closed · superseded by abcd]  by user-a\n")
+		out.Reset()
+		require.NoError(t, printShowAgent(&out, response, "agenda", "show"))
+		assert.Contains(t, out.String(), "Reason: superseded")
+		assert.Contains(t, out.String(), "Successor: abcd")
+	})
+	t.Run("cross project successor is qualified", func(t *testing.T) {
+		response := show(t, `{`+head+`"closed_reason":"duplicate","successor":{"short_id":"abcd","qualified_id":"other#abcd"}}`)
+		var out bytes.Buffer
+		require.NoError(t, printShowHuman(&out, response, "agenda", nil))
+		assert.Contains(t, out.String(), "[closed · duplicate of other#abcd]")
+	})
+	t.Run("reason only", func(t *testing.T) {
+		response := show(t, `{`+head+`"closed_reason":"done"}`)
+		var out bytes.Buffer
+		require.NoError(t, printShowHuman(&out, response, "agenda", nil))
+		assert.Contains(t, out.String(), "[closed · done]")
+		out.Reset()
+		require.NoError(t, printShowAgent(&out, response, "agenda", "show"))
+		assert.NotContains(t, out.String(), "Successor")
+	})
+}
+
+func TestSearchClosedRowsShowReasonAndAlignColumns(t *testing.T) {
+	const open = `{"issue":{"short_id":"abc1","title":"open one","status":"open"},"score":1,"matched_in":["title"]}`
+	const closed = `{"issue":{"short_id":"abc2","title":"closed one","status":"closed","closed_reason":"superseded"},` +
+		`"successor":{"short_id":"abcd","qualified_id":"agenda#abcd"},"score":1,"matched_in":["title"]}`
+	body := `{"query":"one","mode":"lexical","results":[` + open + `,` + closed + `]}`
+
+	out := renderSearch(t, outputHuman, body)
+	assert.Contains(t, out, "abc2      1.00  closed · superseded by agenda#abcd  closed one  (title)\n")
+	assert.Contains(t, out, "abc1      1.00  open                                open one  (title)\n")
+
+	agent := renderSearch(t, outputAgent, body)
+	assert.Contains(t, agent, "reason=superseded")
+	assert.Contains(t, agent, "successor=agenda#abcd")
+}
+
+func TestSearchAllOpenRowsKeepEightCellStatus(t *testing.T) {
+	body := `{"query":"one","mode":"lexical","results":[{"issue":{"short_id":"abc1","title":"open one","status":"open"},"score":1,"matched_in":["title"]}]}`
+	assert.Equal(t, "abc1      1.00  open      open one  (title)\n", renderSearch(t, outputHuman, body))
+}
+
+func TestRenderRowShowsClosedLabelAfterTitle(t *testing.T) {
+	r := newRowRendererFor(colorprofile.NoTTY)
+	var buf bytes.Buffer
+	require.NoError(t, r.renderRows(&buf, []issueRow{{
+		ID: "abc1", Title: "done deal", Owner: "carol", Status: "closed", ClosedLabel: "· wontfix",
+	}}))
+	assert.Equal(t, "✓ abc1        done deal (carol) · wontfix\n", buf.String())
+}
+
+func TestClosedReasonAndSuccessorReachShowSearchAndList(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	old := createIssue(t, env, pid, "zebrafish ledger")
+	replacement := createIssue(t, env, pid, "replacement plan")
+	runCLI(t, env, dir, "close", old, "--superseded-by", replacement,
+		"--message", "Replaced by the newer plan, nothing left here.")
+
+	assert.Contains(t, runCLI(t, env, dir, "show", old), "[closed · superseded by "+replacement+"]")
+	assert.Contains(t, runCLI(t, env, dir, "show", old, "--agent"), "Successor: "+replacement)
+	assert.Contains(t, runCLI(t, env, dir, "search", "zebrafish"), "closed · superseded by ")
+	assert.Contains(t, runCLI(t, env, dir, "search", "zebrafish"), "#"+replacement)
+	list := runCLI(t, env, dir, "list", "--status", "closed")
+	assert.Contains(t, list, "· superseded by "+replacement)
+	assert.Contains(t, runCLI(t, env, dir, "list", "--status", "closed", "--agent"), "successor="+replacement)
+}

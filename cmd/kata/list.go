@@ -212,17 +212,19 @@ For what to work on next, use kata ready or kata next instead.`,
 				NextCursor string `json:"next_cursor"`
 				Total      *int64 `json:"total"`
 				Issues     []struct {
-					ShortID     string   `json:"short_id"`
-					QualifiedID string   `json:"qualified_id"`
-					ProjectName string   `json:"project_name"`
-					Title       string   `json:"title"`
-					Status      string   `json:"status"`
-					Owner       *string  `json:"owner"`
-					Priority    *int64   `json:"priority"`
-					Revision    int64    `json:"revision"`
-					Labels      []string `json:"labels"`
-					Blocked     bool     `json:"blocked"`
-					Parent      *struct {
+					ShortID      string           `json:"short_id"`
+					QualifiedID  string           `json:"qualified_id"`
+					ProjectName  string           `json:"project_name"`
+					Title        string           `json:"title"`
+					Status       string           `json:"status"`
+					Owner        *string          `json:"owner"`
+					Priority     *int64           `json:"priority"`
+					Revision     int64            `json:"revision"`
+					Labels       []string         `json:"labels"`
+					Blocked      bool             `json:"blocked"`
+					ClosedReason *string          `json:"closed_reason"`
+					Successor    *successorForCLI `json:"successor"`
+					Parent       *struct {
 						QualifiedID string `json:"qualified_id"`
 					} `json:"parent"`
 				} `json:"issues"`
@@ -250,6 +252,7 @@ For what to work on next, use kata ready or kata next instead.`,
 					if all {
 						ref = i.QualifiedID
 					}
+					successor := listSuccessor(i.Successor, i.QualifiedID, i.ShortID, all)
 					if err := writeAgentKVRow(out,
 						agentRowField("issue", ref),
 						agentRowField("status", i.Status),
@@ -258,6 +261,8 @@ For what to work on next, use kata ready or kata next instead.`,
 						agentRowListField("labels", i.Labels),
 						agentRowField("title", i.Title),
 						agentRowField("revision", fmt.Sprint(i.Revision)),
+						agentOptionalRowField("reason", i.ClosedReason),
+						agentOptionalRowField("successor", &successor),
 					); err != nil {
 						return err
 					}
@@ -288,6 +293,9 @@ For what to work on next, use kata ready or kata next instead.`,
 					Status:   i.Status,
 					Blocked:  i.Blocked,
 					Labels:   i.Labels,
+				}
+				if i.Status == "closed" {
+					rows[idx].ClosedLabel = closedRowLabel(i.ClosedReason, listSuccessor(i.Successor, i.QualifiedID, i.ShortID, all))
 				}
 				if all {
 					rows[idx].ID = i.QualifiedID
@@ -356,6 +364,15 @@ type agentField struct {
 
 func agentRowField(name, value string) agentField {
 	return agentField{name: name, value: &value}
+}
+
+// listSuccessor renders a list row's successor. A row's own qualified id names
+// its project, so a same-project successor is bare unless --all qualifies ids.
+func listSuccessor(ref *successorForCLI, qualifiedID, shortID string, all bool) string {
+	if all {
+		return successorDisplay(ref, "")
+	}
+	return successorDisplay(ref, strings.TrimSuffix(qualifiedID, "#"+shortID))
 }
 
 func agentOptionalRowField(name string, value *string) agentField {

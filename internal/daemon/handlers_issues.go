@@ -1102,6 +1102,11 @@ func hydrateShowIssueResponse(ctx context.Context, cfg ServerConfig, issue db.Is
 		Issue: issue, Labels: labelNames,
 		ScheduledOnDate: scheduledOnDate, DeadlineOnDate: deadlineOnDate,
 	}
+	successor, err := closeSuccessor(ctx, cfg.DB, &projectNames{store: cfg.DB, byID: map[int64]string{}}, issue)
+	if err != nil {
+		return nil, internalAPIError(err)
+	}
+	out.Body.Issue.Successor = successor
 	var includeDeletedSourceIssueID int64
 	if includeDeleted && issue.DeletedAt != nil {
 		includeDeletedSourceIssueID = issue.ID
@@ -1439,6 +1444,9 @@ func hydrateIssueOuts(ctx context.Context, store db.Storage, defaultTimezone str
 			Blocked:         rel.ActivelyBlocked,
 			ScheduledOnDate: scheduledOnDate,
 			DeadlineOnDate:  deadlineOnDate,
+		}
+		if row.Successor, err = closeSuccessor(ctx, store, names, iss); err != nil {
+			return nil, err
 		}
 		if rel.ParentIssueID != nil {
 			if peer, ok := peerCache[*rel.ParentIssueID]; ok {
