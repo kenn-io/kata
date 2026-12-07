@@ -103,8 +103,8 @@ underscore MCP tool names, and the schema 59 upgrade requirements.
 ## 05 / Supervision: humans steer over the same ledger
 
 `kata tui` keeps triage in the terminal. `kata ui` opens the daemon's own
-browser workspace with projects, collections, relationships, recurrences, and
-issue editing, over the same data.
+browser workspace with a list, status board, Needs attention queue,
+relationships, recurrences, and inline issue editing, over the same data.
 
 ## 06 / Interfaces: one ledger across every surface
 

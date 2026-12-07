@@ -45,7 +45,7 @@ mkdir -p "$output_dir/web-ui"
     bun run test:e2e -- tests/docs-screenshots.spec.ts
 )
 
-for image in workspace issue-detail relationships daemon-switcher; do
+for image in workspace board issue-detail relationships daemon-switcher; do
   path="$output_dir/web-ui/$image.png"
   if [[ ! -s "$path" ]]; then
     printf 'ERROR: Web UI screenshot is missing or empty: %s\n' "$path" >&2

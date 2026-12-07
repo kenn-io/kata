@@ -24,6 +24,7 @@ var docsAssets = []string{
 	"federation-tui/preview.svg",
 	"federation-tui/result.svg",
 	"web-ui/workspace.png",
+	"web-ui/board.png",
 	"web-ui/issue-detail.png",
 	"web-ui/relationships.png",
 	"web-ui/daemon-switcher.png",
@@ -285,7 +286,7 @@ func TestWebScreenshotGeneratorRunsFocusedCapture(t *testing.T) {
 set -euo pipefail
 printf '%s\n' "$*" >"$KATA_FAKE_BUN_ARGS"
 mkdir -p "$KATA_DOCS_SCREENSHOT_DIR/web-ui"
-for image in workspace issue-detail relationships daemon-switcher; do
+for image in workspace board issue-detail relationships daemon-switcher; do
   printf 'synthetic png\n' >"$KATA_DOCS_SCREENSHOT_DIR/web-ui/$image.png"
 done
 `), 0o700))
@@ -303,7 +304,7 @@ done
 	args, err := os.ReadFile(argsLog) //nolint:gosec // test-owned path under TempDir
 	require.NoError(t, err)
 	assert.Equal(t, "run test:e2e -- tests/docs-screenshots.spec.ts\n", string(args))
-	for _, image := range []string{"workspace", "issue-detail", "relationships", "daemon-switcher"} {
+	for _, image := range []string{"workspace", "board", "issue-detail", "relationships", "daemon-switcher"} {
 		info, err := os.Stat(filepath.Join(outputDir, "web-ui", image+".png"))
 		require.NoError(t, err)
 		assert.Positive(t, info.Size())
@@ -461,7 +462,7 @@ done
 set -euo pipefail
 [[ "${1:-}" == "--out" && -n "${2:-}" ]]
 mkdir -p "$2/web-ui"
-for image in workspace issue-detail relationships daemon-switcher; do
+for image in workspace board issue-detail relationships daemon-switcher; do
   printf 'png\n' >"$2/web-ui/$image.png"
 done
 `,
