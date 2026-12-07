@@ -38,6 +38,15 @@ func (d *Store) ListDueNotificationIssueIDs(ctx context.Context, now time.Time) 
 				  WHERE entry.key LIKE 'notify.%'
 				    AND CASE WHEN entry.type = 'object' THEN json_extract(entry.value, '$.from') END = 'system'
 			 )
+			 OR (json_extract(i.metadata, '$.notify_on_unblock') = 1
+			  AND EXISTS (SELECT 1 FROM links l WHERE l.type = 'blocks' AND l.to_issue_id = i.id)
+			  AND NOT EXISTS (
+				 SELECT 1 FROM links l
+				   JOIN issues blocker ON blocker.id = l.from_issue_id
+				   JOIN projects bp ON bp.id = blocker.project_id
+				  WHERE l.type = 'blocks' AND l.to_issue_id = i.id
+				    AND blocker.status = 'open' AND blocker.deleted_at IS NULL AND bp.deleted_at IS NULL
+			 ))
 		   )
 		 ORDER BY i.id`, metadata.ScheduleDueCutoff(now), metadata.ScheduleDueCutoff(now))
 	if err != nil {
@@ -110,9 +119,15 @@ func (d *Store) reconcileDueNotification(ctx context.Context, in db.ReconcileDue
 			return out, err
 		}
 	}
+	unblockedBy := ""
+	if db.NotifyOnUnblock(jsontext.Value(issue.Metadata)) {
+		if unblockedBy, err = unblockedByTx(ctx, tx, issue.ID, issue.ProjectID); err != nil {
+			return out, err
+		}
+	}
 	patch, err := db.PlanDueNotification(
 		jsontext.Value(issue.Metadata), owner, issue.Author, in.Now,
-		in.DefaultTimezone, scheduledTimezone, history,
+		in.DefaultTimezone, scheduledTimezone, history, unblockedBy,
 	)
 	if err != nil {
 		// The reached event needs no recipient, so record it regardless.
@@ -207,6 +222,46 @@ func enabledSpokeProjectTx(ctx context.Context, tx *sql.Tx, projectID int64) (bo
 		return false, fmt.Errorf("check due notification federation role: %w", err)
 	}
 	return enabled == 1 && role == string(db.FederationRoleSpoke), nil
+}
+
+// unblockedBySQL lists every blocker of one issue, newest departure first, with
+// whether it still blocks. It applies the ready-queue predicate without actor
+// authorization because the sweeper runs as the system.
+const unblockedBySQL = `
+	SELECT (blocker.status = 'open' AND blocker.deleted_at IS NULL AND bp.deleted_at IS NULL),
+	       CASE WHEN blocker.project_id = ? THEN blocker.short_id ELSE bp.name || '#' || blocker.short_id END
+	  FROM links l
+	  JOIN issues blocker ON blocker.id = l.from_issue_id
+	  JOIN projects bp ON bp.id = blocker.project_id
+	 WHERE l.type = 'blocks' AND l.to_issue_id = ?
+	 ORDER BY COALESCE(blocker.closed_at, blocker.deleted_at, blocker.updated_at) DESC, blocker.id DESC`
+
+// unblockedByTx returns the display ref of the blocker that closed last, or ""
+// when the issue has no blockers or any of them is still open.
+func unblockedByTx(ctx context.Context, tx *sql.Tx, issueID, projectID int64) (string, error) {
+	rows, err := tx.QueryContext(ctx, unblockedBySQL, projectID, issueID)
+	if err != nil {
+		return "", fmt.Errorf("read due notification blockers: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	last := ""
+	for rows.Next() {
+		var open bool
+		var ref string
+		if err := rows.Scan(&open, &ref); err != nil {
+			return "", fmt.Errorf("scan due notification blocker: %w", err)
+		}
+		if open {
+			return "", nil
+		}
+		if last == "" {
+			last = ref
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return "", fmt.Errorf("read due notification blockers: %w", err)
+	}
+	return last, nil
 }
 
 func issueMetadataHistoryTx(ctx context.Context, tx *sql.Tx, issueID int64, issueUID string) ([]db.Event, error) {

@@ -121,6 +121,12 @@ stores no separate reminder record. A reached `scheduled_on` also records an
 `issue.scheduled_reached` event for adapters; see
 [Reached schedules](cron.md#reached-schedules).
 
+Set `notify_on_unblock` to `true` on an issue to have the daemon send its owner
+(or its author when it is unowned) an inbox request once no open issue blocks it
+any more. The request names the blocker that closed last. A new blocker clears
+an unread request, and the issue is notified again when that blocker closes
+too. Existing manual inbox content wins until cleared.
+
 `attachment.*` keys hold
 [Docbank file references](../guide/attachments.md#read-references-as-metadata).
 The browser checks field types for display, and the daemon validates the full

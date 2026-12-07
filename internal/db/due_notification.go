@@ -18,8 +18,19 @@ type dueNotificationSource struct {
 	due     bool
 }
 
+// NotifyOnUnblock reports whether the issue metadata opts in to an inbox
+// request when its last open blocker closes.
+func NotifyOnUnblock(current jsontext.Value) bool {
+	var values struct {
+		Enabled bool `json:"notify_on_unblock"`
+	}
+	return len(current) > 0 && json.Unmarshal(current, &values) == nil && values.Enabled
+}
+
 // PlanDueNotification returns an ordinary issue metadata patch. An empty map
 // means the issue's current inbox state already matches its planning dates.
+// unblockedBy is the display ref of the blocker that closed last, or empty
+// when the issue is not opted in or still has an open blocker.
 // Only scheduled dates use scheduledDefaultTimezone's recurrence fallback.
 func PlanDueNotification(
 	current jsontext.Value,
@@ -29,6 +40,7 @@ func PlanDueNotification(
 	defaultTimezone string,
 	scheduledDefaultTimezone string,
 	history []Event,
+	unblockedBy string,
 ) (map[string]jsontext.Value, error) {
 	recipient := owner
 	if recipient == "" {
@@ -45,7 +57,7 @@ func PlanDueNotification(
 			return nil, fmt.Errorf("decode issue metadata: %w", err)
 		}
 	}
-	sources := make([]dueNotificationSource, 0, 2)
+	sources := make([]dueNotificationSource, 0, 3)
 	for _, kind := range []notification.Kind{notification.Scheduled, notification.Deadline} {
 		timezone := defaultTimezone
 		if kind == notification.Scheduled {
@@ -59,6 +71,11 @@ func PlanDueNotification(
 		}
 		sources = append(sources, dueNotificationSource{kind: kind, value: value, present: present, due: due})
 	}
+
+	sources = append(sources, dueNotificationSource{
+		kind: notification.Unblocked, value: unblockedBy,
+		present: unblockedBy != "", due: unblockedBy != "",
+	})
 
 	patch := make(map[string]jsontext.Value)
 	targetKey := notification.MetadataKey(recipient)

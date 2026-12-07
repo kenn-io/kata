@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -489,5 +490,159 @@ func checkDueNotificationCandidates(t *testing.T, store db.Storage) error {
 			}
 		})
 	}
+	return nil
+}
+
+func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
+	t.Helper()
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "unblock-project")
+	require.NoError(t, err)
+	other, err := store.CreateProject(ctx, "unblock-other-project")
+	require.NoError(t, err)
+	now := time.Date(2026, 9, 16, 10, 0, 0, 0, time.UTC)
+	worker := "worker"
+	optIn := map[string]jsontext.Value{"notify_on_unblock": jsontext.Value(`true`)}
+	create := func(projectID int64, title string, metadata map[string]jsontext.Value) db.Issue {
+		t.Helper()
+		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+			ProjectID: projectID, Title: title, Author: "coordinator", Owner: &worker, Metadata: metadata,
+		})
+		require.NoError(t, err)
+		return issue
+	}
+	block := func(blocker, blocked db.Issue) {
+		t.Helper()
+		_, err := store.CreateLink(ctx, db.CreateLinkParams{
+			FromIssueID: blocker.ID, ToIssueID: blocked.ID, Type: "blocks", Author: "coordinator",
+		})
+		require.NoError(t, err)
+	}
+	reconcile := func(issue db.Issue) db.ReconcileDueNotificationOut {
+		t.Helper()
+		out, err := store.ReconcileDueNotification(ctx, db.ReconcileDueNotificationIn{
+			IssueID: issue.ID, Now: now, DefaultTimezone: "UTC",
+		})
+		require.NoError(t, err)
+		return out
+	}
+	candidate := func(issue db.Issue) bool {
+		t.Helper()
+		ids, err := store.ListDueNotificationIssueIDs(ctx, now)
+		require.NoError(t, err)
+		return slices.Contains(ids, issue.ID)
+	}
+	slot := func(issue db.Issue) (string, bool) {
+		t.Helper()
+		got, err := store.IssueByID(ctx, issue.ID)
+		require.NoError(t, err)
+		var values map[string]jsontext.Value
+		require.NoError(t, json.Unmarshal([]byte(got.Metadata), &values))
+		raw, ok := values[notification.MetadataKey(worker)]
+		if !ok {
+			return "", false
+		}
+		var value notification.Value
+		require.NoError(t, json.Unmarshal(raw, &value))
+		return value.Message, true
+	}
+	closeIssue := func(issue db.Issue) {
+		t.Helper()
+		_, _, _, err := store.CloseIssue(ctx, issue.ID, "done", "coordinator", "", nil)
+		require.NoError(t, err)
+	}
+	const prefix = "No open blockers remain; last blocker closed: "
+
+	blocked := create(project.ID, "blocked work", optIn)
+	first := create(project.ID, "first blocker", nil)
+	second := create(project.ID, "second blocker", nil)
+	block(first, blocked)
+	block(second, blocked)
+
+	assert.False(t, candidate(blocked), "an issue with open blockers is not a candidate")
+	assert.False(t, reconcile(blocked).Changed)
+
+	closeIssue(first)
+	assert.False(t, candidate(blocked), "one open blocker still blocks")
+	assert.False(t, reconcile(blocked).Changed)
+	_, ok := slot(blocked)
+	assert.False(t, ok)
+
+	closeIssue(second)
+	require.True(t, candidate(blocked))
+	out := reconcile(blocked)
+	require.True(t, out.Changed)
+	require.NotNil(t, out.Event)
+	assert.Equal(t, "issue.metadata_updated", out.Event.Type)
+	message, ok := slot(blocked)
+	require.True(t, ok)
+	assert.Equal(t, prefix+second.ShortID, message)
+	assert.False(t, reconcile(blocked).Changed, "reconciling again writes nothing")
+
+	// A new open blocker clears the unread request; its close sends a new one.
+	third := create(other.ID, "cross-project blocker", nil)
+	block(third, blocked)
+	require.True(t, candidate(blocked), "a stale request must be cleaned up")
+	require.True(t, reconcile(blocked).Changed)
+	_, ok = slot(blocked)
+	assert.False(t, ok)
+	closeIssue(third)
+	require.True(t, reconcile(blocked).Changed)
+	message, ok = slot(blocked)
+	require.True(t, ok)
+	assert.Equal(t, prefix+"unblock-other-project#"+third.ShortID, message)
+
+	// A soft-deleted blocker no longer blocks.
+	deletedBlocked := create(project.ID, "blocked by a deleted issue", optIn)
+	doomed := create(project.ID, "doomed blocker", nil)
+	block(doomed, deletedBlocked)
+	assert.False(t, reconcile(deletedBlocked).Changed)
+	_, _, _, err = store.SoftDeleteIssue(ctx, doomed.ID, "coordinator", "")
+	require.NoError(t, err)
+	require.True(t, reconcile(deletedBlocked).Changed)
+	message, ok = slot(deletedBlocked)
+	require.True(t, ok)
+	assert.Equal(t, prefix+doomed.ShortID, message)
+
+	// A blocker in an archived project no longer blocks.
+	archivedBlocked := create(project.ID, "blocked by an archived project", optIn)
+	archivedProject, err := store.CreateProject(ctx, "unblock-archived-project")
+	require.NoError(t, err)
+	archivedBlocker := create(archivedProject.ID, "archived blocker", nil)
+	block(archivedBlocker, archivedBlocked)
+	assert.False(t, reconcile(archivedBlocked).Changed)
+	_, _, err = store.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: archivedProject.ID, Actor: "coordinator", Force: true})
+	require.NoError(t, err)
+	require.True(t, reconcile(archivedBlocked).Changed)
+	message, ok = slot(archivedBlocked)
+	require.True(t, ok)
+	assert.Equal(t, prefix+"unblock-archived-project#"+archivedBlocker.ShortID, message)
+
+	// Without the opt-in nothing is sent, and the issue is never a candidate.
+	plain := create(project.ID, "not opted in", nil)
+	plainBlocker := create(project.ID, "plain blocker", nil)
+	block(plainBlocker, plain)
+	closeIssue(plainBlocker)
+	assert.False(t, candidate(plain))
+	assert.False(t, reconcile(plain).Changed)
+	_, ok = slot(plain)
+	assert.False(t, ok)
+
+	// An enabled spoke only receives the hub's metadata events.
+	spokeProject, err := store.CreateProject(ctx, "unblock-spoke-project")
+	require.NoError(t, err)
+	spokeIssue := create(spokeProject.ID, "spoke work", optIn)
+	spokeBlocker := create(spokeProject.ID, "spoke blocker", nil)
+	block(spokeBlocker, spokeIssue)
+	closeIssue(spokeBlocker)
+	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: spokeProject.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+		HubProjectID: 42, HubProjectUID: spokeProject.UID, Actor: "member", Enabled: true,
+	})
+	require.NoError(t, err)
+	assert.False(t, candidate(spokeIssue))
+	assert.False(t, reconcile(spokeIssue).Changed)
+	_, ok = slot(spokeIssue)
+	assert.False(t, ok)
 	return nil
 }

@@ -39,7 +39,7 @@ func TestPlanDueNotificationRoutesAndOrdersExistingInboxValues(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			patch, err := PlanDueNotification(json.RawMessage(test.metadata), test.owner, test.author, now, "UTC", "UTC", nil)
+			patch, err := PlanDueNotification(json.RawMessage(test.metadata), test.owner, test.author, now, "UTC", "UTC", nil, "")
 			require.NoError(t, err)
 			require.Len(t, patch, 1)
 			assert.JSONEq(t, test.wantValue, string(patch[test.wantKey]))
@@ -53,7 +53,7 @@ func TestPlanDueNotificationPreservesManualSlotAndCleansOnlyStaleAutomaticValues
 	manual := `{"from":"coordinator","message":"Please review"}`
 	patch, err := PlanDueNotification(
 		json.RawMessage(`{"scheduled_on":"2026-09-16","`+key+`":`+manual+`}`),
-		"worker-a", "coordinator", now, "UTC", "UTC", nil,
+		"worker-a", "coordinator", now, "UTC", "UTC", nil, "",
 	)
 	require.NoError(t, err)
 	assert.Empty(t, patch)
@@ -62,7 +62,7 @@ func TestPlanDueNotificationPreservesManualSlotAndCleansOnlyStaleAutomaticValues
 	patch, err = PlanDueNotification(
 		json.RawMessage(`{"scheduled_on":"2026-09-16","`+oldKey+`":`+
 			`{"from":"system","message":"Scheduled date reached: 2026-09-16"}}`),
-		"worker-a", "coordinator", now, "UTC", "UTC", nil,
+		"worker-a", "coordinator", now, "UTC", "UTC", nil, "",
 	)
 	require.NoError(t, err)
 	assert.Equal(t, json.RawMessage("null"), patch[oldKey])
@@ -81,7 +81,7 @@ func TestPlanDueNotificationTreatsWrittenAndClearedValuesAsDelivered(t *testing.
 	}
 	patch, err := PlanDueNotification(
 		json.RawMessage(`{"scheduled_on":"2026-09-16"}`),
-		"worker-a", "coordinator", now, "UTC", "UTC", history,
+		"worker-a", "coordinator", now, "UTC", "UTC", history, "",
 	)
 	require.NoError(t, err)
 	assert.Empty(t, patch)
@@ -91,7 +91,7 @@ func TestPlanDueNotificationTreatsWrittenAndClearedValuesAsDelivered(t *testing.
 	}
 	patch, err = PlanDueNotification(
 		json.RawMessage(`{"scheduled_on":"2026-09-16"}`),
-		"worker-a", "coordinator", now, "UTC", "UTC", history,
+		"worker-a", "coordinator", now, "UTC", "UTC", history, "",
 	)
 	require.NoError(t, err)
 	assert.Empty(t, patch)
@@ -104,7 +104,7 @@ func TestPlanDueNotificationTreatsWrittenAndClearedValuesAsDelivered(t *testing.
 	}
 	patch, err = PlanDueNotification(
 		json.RawMessage(`{"scheduled_on":"2026-09-16"}`),
-		"worker-a", "coordinator", now, "UTC", "UTC", history,
+		"worker-a", "coordinator", now, "UTC", "UTC", history, "",
 	)
 	require.NoError(t, err)
 	assert.Empty(t, patch)
@@ -118,7 +118,7 @@ func TestPlanDueNotificationRearmsChangedValueAndRejectsInvalidRecipient(t *test
 
 	patch, err := PlanDueNotification(
 		json.RawMessage(`{"scheduled_on":"2026-09-17"}`),
-		"worker-a", "coordinator", now, "UTC", "UTC", history,
+		"worker-a", "coordinator", now, "UTC", "UTC", history, "",
 	)
 	require.NoError(t, err)
 	assert.JSONEq(t,
@@ -126,6 +126,63 @@ func TestPlanDueNotificationRearmsChangedValueAndRejectsInvalidRecipient(t *test
 		string(patch[key]),
 	)
 
-	_, err = PlanDueNotification(json.RawMessage(`{"scheduled_on":"2026-09-17"}`), "bad\nowner", "coordinator", now, "UTC", "UTC", nil)
+	_, err = PlanDueNotification(json.RawMessage(`{"scheduled_on":"2026-09-17"}`), "bad\nowner", "coordinator", now, "UTC", "UTC", nil, "")
 	require.Error(t, err)
+}
+
+func TestPlanDueNotificationUnblocked(t *testing.T) {
+	now := time.Date(2026, 9, 16, 10, 0, 0, 0, time.UTC)
+	key := notification.MetadataKey("worker-a")
+	sent := `{"from":"system","message":"No open blockers remain; last blocker closed: abcd"}`
+	plan := func(metadata, owner, blocker string, history []Event) map[string]json.RawMessage {
+		t.Helper()
+		patch, err := PlanDueNotification(json.RawMessage(metadata), owner, "coordinator", now, "UTC", "UTC", history, blocker)
+		require.NoError(t, err)
+		out := make(map[string]json.RawMessage, len(patch))
+		for k, v := range patch {
+			out[k] = json.RawMessage(v)
+		}
+		return out
+	}
+
+	t.Run("sends to the owner naming the blocker", func(t *testing.T) {
+		patch := plan(`{"notify_on_unblock":true}`, "worker-a", "abcd", nil)
+		require.Len(t, patch, 1)
+		assert.JSONEq(t, sent, string(patch[key]))
+	})
+	t.Run("unowned issue notifies its author", func(t *testing.T) {
+		patch := plan(`{"notify_on_unblock":true}`, "", "abcd", nil)
+		assert.JSONEq(t, sent, string(patch[notification.MetadataKey("coordinator")]))
+	})
+	t.Run("keeps an unread request for the same blocker", func(t *testing.T) {
+		assert.Empty(t, plan(`{"notify_on_unblock":true,"`+key+`":`+sent+`}`, "worker-a", "abcd", nil))
+	})
+	t.Run("clears an unread request once a blocker is open again", func(t *testing.T) {
+		patch := plan(`{"notify_on_unblock":true,"`+key+`":`+sent+`}`, "worker-a", "", nil)
+		assert.Equal(t, json.RawMessage("null"), patch[key])
+	})
+	t.Run("clears a request when no blocker link remains", func(t *testing.T) {
+		patch := plan(`{"`+key+`":`+sent+`}`, "worker-a", "", nil)
+		assert.Equal(t, json.RawMessage("null"), patch[key])
+	})
+	t.Run("does not resend after the recipient cleared it", func(t *testing.T) {
+		history := []Event{{Type: "issue.metadata_updated", Payload: `{"diff":{"` + key + `":{"from":` + sent + `,"to":null}}}`}}
+		assert.Empty(t, plan(`{"notify_on_unblock":true}`, "worker-a", "abcd", history))
+	})
+	t.Run("names a new blocker after an earlier request was cleared", func(t *testing.T) {
+		history := []Event{{Type: "issue.metadata_updated", Payload: `{"diff":{"` + key + `":{"from":` + sent + `,"to":null}}}`}}
+		patch := plan(`{"notify_on_unblock":true}`, "worker-a", "efgh", history)
+		assert.JSONEq(t, `{"from":"system","message":"No open blockers remain; last blocker closed: efgh"}`, string(patch[key]))
+	})
+	t.Run("manual request wins until cleared", func(t *testing.T) {
+		manual := `{"from":"coordinator","message":"Please review"}`
+		assert.Empty(t, plan(`{"notify_on_unblock":true,"`+key+`":`+manual+`}`, "worker-a", "abcd", nil))
+	})
+}
+
+func TestNotifyOnUnblock(t *testing.T) {
+	assert.True(t, NotifyOnUnblock(json.RawMessage(`{"notify_on_unblock":true}`)))
+	assert.False(t, NotifyOnUnblock(json.RawMessage(`{"notify_on_unblock":false}`)))
+	assert.False(t, NotifyOnUnblock(json.RawMessage(`{}`)))
+	assert.False(t, NotifyOnUnblock(nil))
 }

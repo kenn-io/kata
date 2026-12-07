@@ -71,3 +71,22 @@ func TestParseAutomaticRequiresTheCompleteCanonicalShape(t *testing.T) {
 	_, ok := ParseAutomatic("notify.not-base64!", json.RawMessage(valid[0].raw))
 	assert.False(t, ok)
 }
+
+func TestUnblockedValueRoundTripsAndRejectsUnsafeRefs(t *testing.T) {
+	key := MetadataKey("worker-a")
+	for _, ref := range []string{"abcd", "other-project#abcd"} {
+		raw, err := MarshalSystem(Unblocked, ref)
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"from":"system","message":"No open blockers remain; last blocker closed: `+ref+`"}`, string(raw))
+		got, ok := ParseAutomatic(key, raw)
+		require.True(t, ok)
+		assert.Equal(t, Unblocked, got.Kind)
+		assert.Equal(t, ref, got.SourceValue)
+	}
+	for _, ref := range []string{"", "two words", "tab\there", "line\nbreak", strings.Repeat("a", RecipientMaxBytes+1)} {
+		_, err := MarshalSystem(Unblocked, ref)
+		require.Error(t, err, ref)
+	}
+	_, ok := ParseAutomatic(key, json.RawMessage(`{"from":"system","message":"No open blockers remain; last blocker closed: two words"}`))
+	assert.False(t, ok)
+}

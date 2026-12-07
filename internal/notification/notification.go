@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/teammate"
+	"go.kenn.io/kata/internal/textsafe"
 )
 
 const (
@@ -32,6 +33,9 @@ const (
 	Scheduled Kind = "scheduled_on"
 	// Deadline identifies a notification generated from deadline_on.
 	Deadline Kind = "deadline_on"
+	// Unblocked identifies a notification generated when an opted-in issue
+	// loses its last open blocker. Its source value is the blocker display ref.
+	Unblocked Kind = "unblocked"
 )
 
 // Value is the JSON payload stored in a notify.* metadata entry.
@@ -131,7 +135,7 @@ func ParseAutomatic(key string, raw jsontext.Value) (Automatic, bool) {
 	if json.Unmarshal(raw, &value) != nil || value.From != "system" || value.Teammate != "" {
 		return Automatic{}, false
 	}
-	for _, kind := range []Kind{Scheduled, Deadline} {
+	for _, kind := range []Kind{Scheduled, Deadline, Unblocked} {
 		prefix, _ := messagePrefix(kind)
 		sourceValue, found := strings.CutPrefix(value.Message, prefix)
 		if found && validSourceValue(kind, sourceValue) {
@@ -155,6 +159,10 @@ func recipientFromKey(key string) (string, bool) {
 }
 
 func validSourceValue(kind Kind, value string) bool {
+	if kind == Unblocked {
+		return value != "" && len(value) <= RecipientMaxBytes &&
+			!strings.ContainsAny(value, " \t") && textsafe.Line(value) == value
+	}
 	encoded, err := json.Marshal(value)
 	if err != nil {
 		return false
@@ -168,6 +176,8 @@ func messagePrefix(kind Kind) (string, bool) {
 		return "Scheduled date reached: ", true
 	case Deadline:
 		return "Deadline reached: ", true
+	case Unblocked:
+		return "No open blockers remain; last blocker closed: ", true
 	default:
 		return "", false
 	}
