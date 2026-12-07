@@ -1,7 +1,7 @@
 ---
 title: Cron
 description: Recurring child issues, shared job definitions, and attributed run evidence.
-last_edited: 2026-12-06
+last_edited: 2026-12-07
 ---
 
 Kata creates recurring child issues and inbox requests from enabled native notification jobs, and stores portable job definitions, workflow definitions, and independent run observations.
@@ -695,7 +695,7 @@ support is tracked in [issue 1072](https://github.com/kenn-io/kata/issues/1072).
 
 ### Upgrade limits
 
-On unreleased main, replica daemons default execution to `none`. After
+In Kata 0.25.0 and later, replica daemons default execution to `none`. After
 upgrading a spoke or relay, configure `[[cron.project]] execute = "all"` or
 `"owned"` and restart the daemon before resuming local adapter execution. A newly
 reported run can be refused even when its evidence was buffered before the
@@ -909,7 +909,7 @@ An adapter can start date-driven work from the event stream instead of polling. 
 Adapters must exclude `notify` jobs with `issue.kind: "per-run"` from their schedulers; those jobs belong to the native hub. Existing strict decoders reject the new `parent_uid` shape instead of scheduling it.
 
 Shared `enabled` configuration does not activate an adapter installation.
-On unreleased main, spokes and relays also require a daemon-local execution
+In Kata 0.25.0 and later, spokes and relays also require a daemon-local execution
 opt-in in `<KATA_HOME>/config.toml`:
 
 ```toml

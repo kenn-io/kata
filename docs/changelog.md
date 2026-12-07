@@ -1,112 +1,509 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-06
+last_edited: 2026-12-07
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
 0.5.0; earlier entries are a retroactive project history grouped by ISO week.
 
-## Unreleased
-
-- See live cost for a recorded cron run with `kata cron run usage` when the serving daemon is configured for AgentsView v0.47.0 or v0.48.0. Doctor checks the configured source.
-
-- Follow exact-recipient attention requests with `kata inbox --watch` (polling every 5s by default, configurable down to 1s with `--interval`). Watch emits the initial backlog and changed requests as NDJSON with `--json` (including stable `issue_uid` and `project_uid`), coalesces unchanged requests and repeated warnings, surfaces oversized rows with `oversized: true` / `oversized=true`, and requires daemon API 0.43.0 or newer. See [watch an exact inbox](reference/cli.md#watch-an-exact-inbox).
-- Flag stale running cron runs with advisory `staleness` on list and show reads
-  in the CLI, HTTP API, MCP, and TUI (daemon API 0.95.0). See
-  [stale running runs](reference/cron.md#stale-running-runs).
-- Each `kata` CLI call now uses about half the CPU (for example,
-  `kata show --json` drops from ~20 ms to ~10 ms on Linux), because package
-  initialisation no longer triggers garbage collection or compiles regular
-  expressions the command never uses. Output is unchanged. Until its first
-  garbage collection, a `kata` process, the daemon included, lets its heap grow
-  to at least 16 MB instead of its `GOGC` goal (4 MB by default): a `GOGC` below
-  400 takes effect after that first collection, 400 or more applies at once, and
-  `GOGC=off` and `GOMEMLIMIT` still apply.
-- Validate unsaved cron jobs and workflows through the CLI, HTTP API, or MCP
-  before saving. See normalized definitions, staged errors, hypothetical next
-  fires, and bounded job collision previews. Requires daemon API 0.94.0 or later.
-  See [Validate before saving](reference/cron.md#validate-before-saving).
-- `kata whoami` now reports the actor the daemon attributes writes to when the token carries one, such as in identity mode: `actor=member source=daemon auth=db_token`, plus `client_actor` and `client_source` when the client-side actor differs. Without a reachable daemon or a token actor it still prints the client-resolved actor.
-- Record cron runs that were due but deliberately not run with the new `skipped` status, and list them with `kata cron run list --status skipped`; `--status` can be repeated to list several statuses. A skipped run is final. `kata tui` leaves skipped runs out of a job's last run (it shows — when the job has none) and keeps them from crowding out real runs on 0.92.0+ daemons. Adapters check for `cron_run_skipped_v1` in `kata cron capabilities` first; old peers refuse a project once it holds a skipped run, not only the run, so upgrade the hub first. This is schema 59: SQLite upgrades in place, and PostgreSQL needs `kata storage postgres migrate`; see the [schema 59 notes](development/postgres-migrations.md#schema-59-unchecked-cron-run-status).
-- Request and clear attention through `kata_notify`, and wait for attention or
-  replies with `kata_wait` in MCP. See [attention requests and waits](reference/mcp.md#attention-requests-and-waits).
-- Summarize retained cron runs by status, duration, and day with CLI, HTTP, and MCP statistics (daemon API 0.89.0). See [cron statistics](reference/cron.md#run-statistics).
-- `kata digest` now rejects mixed day durations such as `1h1d`. Use `48h` or `2d` for the former `1h1d` result. It also rejects day durations that overflow.
-- Inspect locally retained cron job and workflow versions with the CLI or HTTP API, and compare adjacent versions with the CLI.
-- Polling with `kata events --after` and the events endpoints now returns `reset_required` with the daemon's current head when given a cursor past the head, so pollers recover after a daemon reset or restore.
-- One-shot `kata events` now includes the follow-up `--after <reset_after_id>`
-  command when a cursor predates a purge or scope reset: human output prints the
-  command, `--agent` appends `next="..."`, and `--json` adds a `reset_required`
-  entry to `hints` with `message` and `next`. `kata events --help` and
-  `kata quickstart` now state that `reset_required` returns no events.
-- List, upload, save, and unlink an issue's attachments in `kata tui` when the daemon offers attachments: press `U` to attach a file, and `w` or `delete`/`backspace` on a focused attachment to save or unlink it. See [attachments in the TUI](guide/attachments.md#use-attachments-in-kata-tui).
-- The Web UI's new **Needs attention** view lists open tasks marked `stuck` or
-  `needs-human`, tasks with `kata notify` requests for you, and tasks labelled
-  `needs-review`, grouped by urgency. See
-  [Navigate projects and collections](guide/web-ui.md#navigate-projects-and-collections).
-- Switch a Web UI project or **All open** to **Board** to see its tasks in Open, In progress,
-  Needs attention, and Done columns. Moving a card by drag, its menu, or
-  **Alt+←**/**Alt+→** runs the matching Kata action: claim, release, mark
-  handled, reopen, or close through the completion form. **Ask…** sends the
-  owner a `kata notify` request. Done loads closed issues 30 at a time (daemon
-  API 0.96.0). See [Work on a board](guide/web-ui.md#work-on-a-board).
-
 ## 0.25.0
-<small>2026-12-04</small>
+<small>2026-12-07</small>
 
-- `kata events --tail` and `GET /api/v1/events/stream` now emit `sync.reset_required` with the daemon's current head when given a cursor past the head, so streaming clients recover and keep receiving new events after a daemon reset or restore.
-- Federation resumes syncing after PostgreSQL stops refusing its runner lock, without a daemon restart. Failed attempts are logged and retry at intervals of up to one minute.
-- Preview native `agent-hook install` and `uninstall` with `--dry` before changing hook files.
-- Use Kata MCP tools with clients that reject periods in tool names, including
-  Antigravity. Tool names now use underscores, such as `kata_search`; update
-  scripts, saved instructions, and client allowlists or blocklists that name
-  tools. In workspaces already using MCP-only instructions, run
-  `kata init --with-agents --agent-mode=mcp` again to refresh them. Assistants
-  without a shell can request `setup` through `kata_skills` and follow the
-  [installation instructions](reference/mcp.md#install-mcp-only-instructions).
-- A spoke reports when its hub is behind its cursor after a restore. See [reconnecting spokes](operations/backup-restore.md#reconnect-spokes-after-restoring-a-hub).
-- Members can now choose which company cron jobs their own adapters execute.
-  Spoke and relay daemons default to `none`; operators who execute jobs locally
-  must upgrade the daemon, set `[[cron.project]] execute = "owned"` or `"all"`,
-  and restart before resuming local adapter execution. Capabilities advertise
-  the local policy, and new excluded run observations return
-  `403 cron_execution_not_enabled`. Adapters must admit a
-  fresh run before launch; existing-run updates and replicated ingest continue.
-  `owned` runs only jobs and workflows whose stored creator is this replica's member actor; the creator is preserved across edits, so a colleague's edit on the hub does not change eligibility.
-  See the [adapter contract](reference/cron.md#adapter-responsibilities).
-- Preview a saved job’s next times with `kata cron job next`. `Local` times display in UTC; adapter cron schedules with `Local` or no timezone are unavailable. See [Cron](reference/cron.md#preview-saved-jobs).
+Kata 0.25.0 adds a web Status Board and Needs attention view, empty-Inbox
+onboarding with GitHub import and local checkout linking, web Access token
+management, and daemon time zone and backup controls in Settings. The TUI gains
+Docbank attachment management, daemon-backed search, a configurable issue limit,
+and cron schedule presets. Cron expands with run controls, pause and resume,
+validation and next-fire previews, definition history, run statistics, staleness
+flags, skipped runs, declared inputs, replica execution opt-in, agent session
+evidence, live AgentsView run costs, and a team operations guide. This release
+also adds Unix socket activation, `If-Match` write guards, MCP attention
+requests and waits with underscore tool names, faster CLI startup and scoped
+federation sync, and schema 59.
 
-- Receive hub updates on a direct spoke while its pending push waits for a hub upgrade or an operator to retry a quarantined batch.
+[Release downloads](https://github.com/kenn-io/kata/releases/tag/v0.25.0)
+· [Changes since 0.24.0](https://github.com/kenn-io/kata/compare/v0.24.0...v0.25.0)
 
-- Restart the daemon and view search preparation errors in Settings without using commands. The same tab reconnects after restart when its previous port is available.
+**Before upgrading**
 
-- Choose common cron schedules from the `kata tui` job form's Preset field.
-  The Jobs list shows readable schedule labels, and the detail keeps the raw
-  expression. Custom drafts survive cycling through presets; the time zone
-  stays unchanged. See the [CLI reference](reference/cli.md#daemon-and-diagnostics).
+- Keep a [backup](operations/backup-restore.md) from before the upgrade. Kata
+  0.25.0 upgrades the database from schema 55 to schema 59, and older binaries
+  cannot open the result. Rollback requires that backup and its matching binary.
+- SQLite: stop every running daemon of the older version before starting the
+  0.25.0 binary. The upgrade runs in place at startup: schema 57 adds
+  `accepted_upstream` to `pending_claim_requests`, schema 58 sets aside claims
+  still pending at upgrade (active requesters can claim again), and schema 59
+  rebuilds `cron_runs` without its status check constraint and adds
+  `idx_cron_runs_project_skipped`. The rebuild cannot stop older processes that
+  still hold the database open, and it refuses to run (leaving the database at
+  schema 58) if another table's foreign key, trigger, or view references
+  `cron_runs`. See
+  [Slow or interrupted upgrade startup](operations/backup-restore.md#slow-or-interrupted-upgrade-startup).
+- PostgreSQL: stop daemons and imports, then run
+  `kata storage postgres migrate` with schema-owner credentials. Schema 56
+  builds the `idx_issues_metadata` GIN index on `issues` (blocking issue writes
+  for roughly half a second per million issues), schemas 57 and 58 update
+  `pending_claim_requests` and set aside queued claims pending at upgrade, and
+  schema 59 drops `cron_runs_status_check` and adds
+  `idx_cron_runs_project_skipped`. Existing runtime role grants stay sufficient
+  when upgrading from schema 50 or later because schemas 56 through 59 add no
+  new tables, sequences, or functions; if upgrading from before schema 50,
+  reapply runtime grants per the
+  [upgrade procedure](operations/postgres.md#upgrade-ceremony). Budget up to 58
+  PostgreSQL connections per daemon process (up from 54) for the two-connection
+  event-clock reader pool. See the
+  [schema 56](development/postgres-migrations.md#schema-56-issue-metadata-index),
+  [schema 57](development/postgres-migrations.md#schema-57-accepted-federation-claims),
+  [schema 58](development/postgres-migrations.md#schema-58-set-aside-queued-claims),
+  and [schema 59](development/postgres-migrations.md#schema-59-unchecked-cron-run-status)
+  migration requirements.
+- MCP tool names: Kata MCP tools now use underscores instead of periods (for
+  example, `kata_skills`, `kata_search_tools`, and `kata_search`), and the
+  dotted names stop working. Update scripts, saved instructions, and client
+  allowlists or blocklists. In workspaces using MCP-only instructions, run
+  `kata init --with-agents --agent-mode=mcp` again to refresh them.
+- Replica cron execution: spoke and relay daemons now default
+  `[cron].replica_execute` to `none` (local and hub-role projects stay `all`).
+  Operators who run shared cron jobs locally on a spoke or relay must upgrade
+  the daemon, set `[cron].replica_execute` or `[[cron.project]] execute` to
+  `"owned"` or `"all"` in `<KATA_HOME>/config.toml`, and restart before
+  resuming local adapter execution. Adapters must also have a `running`
+  observation admitted before launching work instead of reporting afterward.
+- Federated cron upgrades: upgrade hubs before spokes, relays, and adapters
+  before recording `skipped` runs (`cron_run_skipped_v1`: older peers refuse a
+  project once it holds a skipped run), recording agent sessions on run
+  summaries (API `0.97.0`), or relying on pause, `--discard-missed`, and
+  runtime run or cancel requests (API `0.91.0`).
+- Scripts: `kata digest --since` now rejects mixed day durations such as `1h1d`
+  and overflowing day durations. Use `48h` or `2d` instead.
+- Muse skill location: `kata agent-hook` now installs the Muse skill under
+  `workspace/custom-skills/kata/` and moves copies left in
+  `workspace/skills/kata/` by Kata 0.24.0 and earlier. Pass `--skills-dir` to
+  choose another relative folder.
 
-- Read every active project's aliases in one request with `GET /api/v1/projects?include=aliases` (combinable with `stats` and `archived`) on daemon API 0.77.0 or newer. CLI project selection now uses this batch read, removing its per-project `GET /api/v1/projects/{project_id}` loop.
+**New features**
 
-- Send a [request without replacing one](reference/cli.md#teammate-requests) the recipient still holds with `kata notify --no-replace`, and clear a request only while its stored `from` field is a given actor with `kata notify --clear --if-from <actor>`. `--no-replace` does not combine with `--broadcast` or `--clear`; `--if-from` needs `--clear`, compares the stored `from` and does not verify who wrote the request, and a plain `--clear` still clears unconditionally. If no visible request has a matching stored `from`, or the request changes before the clear, the request is left unchanged. `--no-replace` needs a daemon on API 0.78.0 or newer.
+- Switch a Web UI project or **All open** to **Board** to work across Open, In
+  progress, Needs attention, and Done columns, moving cards by drag, from the
+  card menu, or with **Alt+←** and **Alt+→** using the same claim, release,
+  mark-handled, reopen, and close actions as the CLI. **Ask…** sends the owner
+  a `kata notify` request without replacing an unread one (API `0.78.0`), and
+  Done pages closed issues 30 at a time (API `0.96.0`). See
+  [Work on a board](guide/web-ui.md#work-on-a-board).
+- Open **Needs attention** in the Web UI sidebar to see open tasks waiting on a
+  human, grouped by `stuck`, `needs-human`, `kata notify` requests, and
+  `needs-review`. See
+  [Navigate projects and collections](guide/web-ui.md#navigate-projects-and-collections).
+- Link a local checkout to a project from the empty project list or sidebar
+  (**Add repository**) in the local web app (API `0.99.0`). Choose a folder,
+  optionally name the project, and open it; the folder picker requires a direct
+  local daemon session.
+- Add a first task directly in an empty web Inbox by typing it and pressing
+  Enter; Kata creates an Inbox project and saves the task. **Show me around**
+  adds a Getting started project with two lessons.
+- Import a GitHub repository's issues from an empty web Inbox by choosing
+  **Bring in GitHub issues** and entering `owner/repo` (API `0.88.0`). Kata
+  imports them into a matching project, keeps them in sync, and shows open
+  issues in Inbox using the daemon's GitHub CLI sign-in.
+- Create, copy, and revoke per-person API tokens from **Settings** > **Access**
+  in the web UI without using the CLI. A new token's secret appears once,
+  existing token audit filters remain available, and `?view=credentials` links
+  open **Access**. See [Manage access](guide/web-ui.md#manage-access).
+- Set a local daemon's default time zone and its backup folder, schedule, and
+  retention count from web **Settings** without editing `config.toml` or
+  restarting (API `0.80.0`). The Appearance tab is now **General**, and
+  existing repeating tasks keep their time zone.
+- Embed Kata's web UI with `data-kit-theme="quiet"` on `<html>` so desktop
+  apps and embedding pages share the same Quiet palette as other kit-ui apps.
+  Kata's default theme stays unchanged.
+- List, upload, save, and unlink an issue's attachments in `kata tui` when the
+  daemon has Docbank configured. Issue detail shows an **Attachments** section
+  with each file's name, media type, and size. Press `U` to attach a file from
+  a path, and on a focused attachment press `w` to save it or `delete` /
+  `backspace` to unlink it after confirming. See
+  [Use attachments in `kata tui`](guide/attachments.md#use-attachments-in-kata-tui).
+- Search the daemon from the `kata tui` search bar: in a single-project view,
+  press `/` then `ctrl+t` to switch from filtering loaded rows to ranked daemon
+  search (`kata search`), listing the best 50 hits among the loaded issues in
+  daemon order while keeping active list filters. See
+  [Search by meaning in the TUI](guide/semantic-search.md#search-by-meaning-in-the-tui).
+- Set how many issues `kata tui` loads with `[tui] limit` in `config.toml` or
+  `kata tui --limit N` for one run. The default stays 2,000, and `0` loads all
+  matching issues.
+- Request and clear attention with `kata_notify` and wait for `closed`,
+  `attention`, `needs-human`, `stuck`, or `reply` outcomes with `kata_wait` in
+  MCP-only assistants (API `0.90.0` for project notification actor resolution).
+  `kata_wait` defaults to 30 seconds and accepts up to 300. See
+  [Attention requests and waits](reference/mcp.md#attention-requests-and-waits).
+- Follow attention requests for one exact actor or teammate with
+  `kata inbox --for <recipient> --watch`, which prints the initial backlog and
+  then each changed request (NDJSON with `--json`). Polling defaults to 5
+  seconds and `--interval` accepts 1 second or longer. See
+  [Watch an exact inbox](reference/cli.md#watch-an-exact-inbox).
+- Keep an unread attention request in place with `kata notify --no-replace`
+  (API `0.78.0`), which returns a conflict instead of overwriting it, and clear
+  a request only while its stored sender matches with
+  `kata notify --clear --if-from <actor>`. See
+  [Teammate requests](reference/cli.md#teammate-requests).
+- Record why an issue was deleted with `kata delete --reason <text>` (API
+  `0.73.0`). The reason is stored on the `issue.soft_deleted` event and appears
+  in API history, web history, and a `reason:` row in `kata tui`.
+- Guard issue edits, reopens, owner changes, and priority, label, and link
+  writes with `If-Match: "rev-N"` (API `0.75.0`), returning HTTP 412
+  `revision_conflict` without writing when stale. Priority, label, and link
+  writes now advance `issues.revision`.
+- Point `KATA_SERVER`, workspace `server.url`, or a daemon catalog `url` at an
+  explicit Unix socket with `unix:///absolute/path/daemon.sock`. On Linux with
+  systemd, set `socket_activation = "systemd"` in `config.toml` so the daemon
+  adopts the service manager's socket and Kata no longer starts or restarts it.
+  See [Unix socket activation](operations/socket-activation.md).
+- Search by meaning through a shared embedding server that lists Kata on the
+  next daemon start. A provider configured in Kata takes precedence, all SQLite
+  projects on the daemon share the choice, and **Settings** displays the
+  endpoint, model, and dimensions. See
+  [Enabling semantic search](guide/semantic-search.md#enabling-it).
+- Read each hub error by code in `kata federation status` through the new
+  `last_hub_errors` field (API `0.87.0`), which lists each hub's `code`,
+  `message`, `hint`, and `data` in order. Passing `omit_errors=true` omits it.
+- Let a service supervisor restart a daemon that stays alive but stops
+  answering: after three consecutive failed `/api/v1/ping` probes, the daemon
+  writes all goroutine stacks to `daemon.log`, removes its runtime record, and
+  exits with status 1.
+- Preview what `kata agent-hook install` or `uninstall` will change in each
+  agent's configuration with `--dry` without writing files, including JSON
+  output for agents.
+- Keep a fixed number of recent backups by setting `retain` to a count such as
+  `retain = "7"` in `[backup]` or `KATA_BACKUP_RETAIN`. Duration values such as
+  `720h` remain supported and stay the default. See
+  [Scheduled backups](operations/backup-restore.md#scheduled-backups).
+- See what a recorded cron run cost from its agent sessions' live AgentsView
+  usage with `kata cron run usage <run-uid>` (API `0.100.0`). Configure
+  `[agentsview]` with `url` and an optional `token_file` on the serving daemon,
+  and verify connectivity with the `daemon.agentsview` check in `kata doctor`.
+  Kata supports AgentsView v0.47.0 and v0.48.0. See
+  [Live run cost](reference/cron.md#live-run-cost).
+- Record the agent sessions a cron run used by adding `sessions` and
+  `sessions_incomplete` to the run summary in `kata cron run observe` (API
+  `0.97.0`), and read them back with `kata cron run show`. An observation
+  replaces the whole summary, so resend both fields to preserve them. See
+  [Agent session evidence](reference/cron.md#agent-session-evidence).
+- Record a due cron occurrence that an adapter or scheduler deliberately did
+  not run as status `skipped`, and filter runs with
+  `kata cron run list --status` (repeatable, API `0.92.0`, schema 59). Skipped
+  runs do not count as failures, and `kata tui` omits them from its Runs tab
+  and last-run column when the daemon is on API `0.92.0` or newer.
+- Pause one cron job with `kata cron job pause` or a whole project's cron
+  delivery with `kata cron pause` (spokes can pause jobs only), resume with
+  `--discard-missed` to drop runs missed while paused, and request an immediate
+  run or cancellation with `kata cron job request-run` and
+  `kata cron run request-cancel` (CLI, MCP, and `kata tui`, API `0.91.0`).
+  Adapters honor pause, discard, and requests voluntarily. See
+  [Pause, discard, and runtime requests](reference/cron.md#pause-discard-and-runtime-requests).
+- Validate an unsaved cron job or workflow with
+  `kata cron job validate --file job.json` or
+  `kata cron workflow validate --file workflow.json` (CLI, HTTP API, and MCP,
+  API `0.94.0`). Results show the normalized definition, errors, and
+  hypothetical next fires, plus same-project collisions over the next seven
+  days for jobs, without modifying daemon state. See
+  [Validate before saving](reference/cron.md#validate-before-saving).
+- Preview a saved cron job's upcoming fires with `kata cron job next <job-uid>`
+  (`--count` 1 to 100, default 3; `--from` sets an RFC 3339 start time). Paused
+  jobs and closed parents return no occurrences. See
+  [Preview saved jobs](reference/cron.md#preview-saved-jobs).
+- Summarize cron runs over a time window with `kata cron run stats` (CLI, HTTP
+  API, and MCP, API `0.89.0`), reporting status counts, success rate, duration
+  percentiles, daily buckets, and failure streaks. See
+  [Run statistics](reference/cron.md#run-statistics).
+- Inspect retained cron job and workflow versions with `kata cron job history`
+  and `kata cron workflow history` (API `0.86.0`), including authors,
+  timestamps, operations, and field diffs between adjacent versions. See
+  [Definition history](reference/cron.md#definition-history).
+- Spot cron runs left `running` by a dead runtime: running runs in CLI, HTTP,
+  MCP, and TUI reads carry an advisory `staleness` warning once they pass the
+  job's timeout plus 15 minutes (or 24 hours by default, API `0.95.0`), and
+  `kata tui` marks stale runs and shows their deadline. See
+  [Stale running runs](reference/cron.md#stale-running-runs).
+- Declare typed cron job inputs in `options.inputs` and pin values in
+  `options.input_values`, which adapters resolve through
+  `GET .../cron/jobs/{cron_uid}/inputs` (API `0.76.0`). Input values replicate
+  as plain text to project peers, so keep credentials and personal data out of
+  them. See [Declared inputs](reference/cron.md#declared-inputs).
+- Control which replicated cron jobs local adapters may launch with
+  `[cron].replica_execute` or `[[cron.project]]` set to `none`, `owned`, or
+  `all` (API `0.79.0`). Replicas default to `none`, and excluded jobs fail
+  admission with `403 cron_execution_not_enabled`. See
+  [Adapter responsibilities](reference/cron.md#adapter-responsibilities) and the
+  new [Cron for teams](operations/cron-teams.md) operations guide.
+- Pick Hourly, Daily 09:00, Weekdays 09:00, Mondays 09:00, or Fridays 17:00 as
+  a schedule preset in the `kata tui` cron job form. The Jobs list shows common
+  schedules in words, and job detail keeps the raw expression beside the label.
+- Cap per-process PostgreSQL connections when embedding Kata in Go with
+  `MaxOpenConns`, `MaxIdleConns`, `FederationLockMaxOpenConns`, and
+  `IdempotencyMaxOpenConns` (zero keeps existing defaults; serving needs at
+  least 3 primary connections, or 4 with embeddings enabled). See
+  [Embedding kata in Go](development/embedding.md).
+- Identify which of two host members with the same display name closed an issue
+  in embedded Go hosts: `issue.closed` events carry the host principal subject
+  as `actor_subject` for project-scoped readers (API `0.84.0`).
 
-- Declare and resolve typed cron job inputs through a paired CLI or the HTTP API on daemon API 0.76.0 or newer. See [declared inputs](reference/cron.md#declared-inputs).
+**Improvements**
 
-- Operate cron across a company hub, personal hubs and multiple adapter
-  runtimes with the [team operations guide](operations/cron-teams.md).
+- Read hub errors and recovery steps in `kata federation status` in the CLI and
+  TUI: recognized hub errors now display as `code: message. hint` instead of a
+  raw JSON body.
+- Detect when a spoke is ahead of its hub's retained history: federation event
+  polls now return `409 federation_cursor_ahead` (API `0.81.0`) with recovery
+  guidance to reconnect after a restore or retry after an interrupted reset.
+  See [Reconnect spokes after restoring a hub](operations/backup-restore.md#reconnect-spokes-after-restoring-a-hub).
+- Start newly added provider mappings sooner on spokes with many connected
+  `[[federation.project]]` entries because daemon startup skips mappings that
+  are already connected. Failing credential helpers now report
+  `provider_failed` instead of `hub_unavailable`, and `kata federation status`
+  prints a `reconciliation:` line for each pending or conflicted mapping (API
+  `0.93.0`).
+- Stop flooding failing or silent hubs with retries: each project backs off
+  after each failure up to 5 minutes, clearing on the first success.
+  `kata federation status` reports why and when it will retry next, and
+  `sync_retry` reports 500, 502, and 504 responses as `unavailable` (API
+  `0.82.0`).
+- Apply federation pushes, spoke pulls, push acknowledgements, and relay
+  deliveries by reconciling only the touched issues instead of rebuilding the
+  whole project on PostgreSQL and on SQLite projects with moved issues. On a
+  copy of a 56-project SQLite database, pulling a single-issue edit into the
+  largest spoke dropped from 1.85 s to 13.9 ms.
+- Prepare catch-up federation push batches faster after a long offline spell:
+  sizing a 1,000-event batch dropped from 613 ms to 1.75 ms in a synthetic
+  workload while preserving batch boundaries.
+- Wake only the changed project's binding on a local write while keeping full
+  interval passes across every binding. On a 50-project SQLite spoke in one
+  test process, local write-to-sync time dropped from 49.2 ms to 26.8 ms.
+- Send fewer plain polls to hubs with quiet spokes: interval passes skip the
+  pull while a held poll covers the binding, and each plain poll logs its
+  reason at debug level.
+- Push newly created and moved issues to the hub within the wake debounce by
+  retrying the refused move in the same pass once the source project pushes,
+  including chains of moves.
+- Keep resumed empty federation polls on PostgreSQL hubs fast after a long gap
+  of unrelated hub writes, even after PostgreSQL analyzes `events` or switches
+  to a generic plan.
+- Surface hub capacity refusals clearly: CLI commands retry up to three times,
+  honor `Retry-After`, then print a readable message such as
+  `127.0.0.1 is busy; try again in a minute` and exit 7. `KATA_HTTP_TIMEOUT`
+  bounds the retry window, and a daemon forwarding to a busy hub returns
+  `429 server_busy` naming the hub (API `0.72.0`).
+- Start the daemon faster: on an idle host over 10 starts, median time from
+  `kata daemon start --foreground --listen` to `/api/v1/ping` dropped from
+  130 ms to 47 ms.
+- Show `limited` in the embedding headline of `kata federation status`, agent
+  output, and the web Embeddings row when status fills its 32-item checked
+  window instead of reporting `generated` or `reused`.
+- Restart the server from **Settings** > **Search by meaning** with
+  **Restart server…** on local and remote servers instead of running
+  `kata daemon restart`. **Settings** now explains known indexing failures in
+  plain language with next steps for disk-space, quota, and provider-access
+  errors (API `0.101.0`).
+- Inspect the embedding provider's endpoint, model, and dimensions in search
+  status (API `0.85.0`). Administrators of a writable daemon and the local
+  owner of an `--insecure-readonly` daemon see them; read-only web sessions on
+  a writable daemon, issue-scoped credentials, and web gateway viewers of a
+  remote daemon do not.
+- Read every active project's aliases in one request with
+  `GET /api/v1/projects?include=aliases` (API `0.77.0`). CLI project selection
+  uses this batch read on 0.77.0+ daemons instead of issuing one request per
+  project.
+- Filter by metadata key with `kata list --meta <key>` faster on PostgreSQL
+  (schema 56): with 1,000,000 issues in 100 projects and 2,000 matches,
+  `kata list --all --status all --meta work.attention` dropped from about
+  121 ms to about 43 ms.
+- Run `kata` CLI commands with roughly half the startup CPU (mean CPU across 29
+  measured commands on linux/amd64 dropped from 21.9 ms to 11.3 ms). Until its
+  first garbage collection, a `kata` process, including the daemon, uses a GC
+  goal of at least 16 MB instead of its `GOGC` goal.
+- Run workspace-scoped commands such as `kata list`, `show`, and `create`
+  without spawning `git` subprocesses in ordinary repositories and linked
+  worktrees, and parse `config.toml` once per command. With an empty
+  `config.toml`, `kata list --limit 5 --json` dropped from 33.84 ms to
+  19.98 ms wall time.
+- Reuse one daemon HTTP client across the steps of commands such as `list`,
+  `show`, `create`, `edit`, and `close`, avoiding extra TCP and TLS handshakes
+  against remote HTTPS daemons. On Linux, CLI startup no longer reads
+  `/proc/stat`.
+- Switch projects faster in the web UI: on the local benchmark, switches
+  dropped from 59 to 60 ms at p95 (76 to 80 ms max) to 33 to 38 ms at p95
+  (44 to 58 ms max).
+- Use the full pane width in web lists, dialogs, settings, and popovers with
+  overlay scrollbars instead of native scrollbar gutters on Linux and Windows,
+  preventing column shifts when content overflows.
+- Use darker grays in web dark mode, both standalone and in a host's Quiet
+  theme: `#0c0d10` for the page and sidebar with `#14151a` for the task list.
+- Sign in directly from a signed-out web tab with a **Sign in** button instead
+  of being told to run `kata ui`, with clear explanations when sign-in fails,
+  when Kata refuses a browser on another computer, or when the server has no
+  browser sign-in.
+- Print the follow-up `--after <reset_after_id>` command after a reset in every
+  one-shot `kata events` output format: human output prints it, `--agent` adds
+  `next="..."`, and `--json` adds a `reset_required` hint. `kata events --help`
+  and `kata quickstart` also note that reset pages return no events.
+- Sync unchanged external imports faster on SQLite and PostgreSQL: on a
+  2,001-issue synthetic archive on SQLite, an unchanged import dropped from
+  1,443 ms to 609 ms excluding provider network time.
+- Replay parent links faster during federation ingest on large projects: on
+  20,000 issues with 700 parent link changes, folding dropped from 3.54 s to
+  108 ms.
 
-- Say why you delete an issue with `kata delete --reason <text>`. The reason
-  is recorded on the `issue.soft_deleted` event, so the deleted issue's
-  history in the API, `kata tui` and the web UI shows who deleted it, when and
-  why. `POST .../actions/delete` and the MCP `kata_delete` tool already
-  accepted a `reason`, and a daemon on API 0.73.0 or newer now keeps it;
-  `kata delete --reason` refuses to delete through an older daemon.
-- Find an issue in `kata tui` by what it is about: press `/` in a project, then
-  `ctrl+t` to ask the daemon for ranked results instead of filtering the loaded
-  rows. Of the daemon's best 50 hits, the TUI shows those among the issues it
-  has loaded (up to 2,000 per project); a note shows whether the daemon ranked
-  by words and meaning or by words only, and counts the hits beyond them.
-  See [search by meaning in the TUI](guide/semantic-search.md#search-by-meaning-in-the-tui).
+**Bug fixes**
+
+- Report a problem in the embedding headline of `kata federation status`, the
+  TUI, and the web sync panel whenever any checked issue lacks a healthy
+  embedding, instead of reporting `generated` when the first checked embedding
+  was healthy.
+- Rename Kata's MCP tools to use underscores (for example, `kata_skills`) so
+  clients such as Antigravity that reject periods in tool names can call them.
+  See [Install MCP-only instructions](reference/mcp.md#install-mcp-only-instructions).
+- Report the daemon's token actor in `kata whoami` in token identity mode: when
+  the daemon is reachable and its token carries an actor, `whoami` prints that
+  actor with `source=daemon` and adds `client_actor` and `client_source` when
+  the client-side actor differs. `whoami` never starts a daemon.
+- Recover edits made on connected computers after a team restores its Kata root
+  from a backup (API `0.98.0`, `relay_receipt_revision_v1`), crediting the
+  recovered edits to their authors. Syncing still stalls when a relay is
+  several reset steps ahead.
+- Finish `kata federation join --adopt-existing` and `kata federation enable`
+  on hubs with many federated projects instead of timing out with
+  `daemon_unavailable` and rolling back.
+- Apply Linear reassignments to the Kata mirror even when someone commented on
+  the mirror before the next sync, and let an unseen Linear version replace a
+  later local claim on the mirror. Mirrors missed before this fix receive their
+  owner on the next Linear edit.
+- Keep timed claims made while a spoke cannot reach its hub (schema 57):
+  credential errors and 404 responses keep the claim pending and retry at most
+  every 15 minutes without failing sync, setting aside a claim still refused
+  after seven days unless a forwarding hub answered `pending`.
+- Stop granting queued claims older than the lock limit (schema 58, API
+  `0.83.0`), preventing an issue from being locked by someone who left more
+  than a day earlier.
+- Keep pulling hub tasks on a direct spoke while its outbound push waits for a
+  hub upgrade or an operator to retry a quarantined batch;
+  `kata federation status` explains why outbound edits are waiting.
+- Push unrelated edits from a direct spoke in a joined project even when an
+  older edit in the batch targets an issue moved to a project the spoke has not
+  joined (API `0.74.0`). The hub accepts the rest of the batch and holds only
+  the refused events until the spoke joins that project or the issue moves
+  back. Older hubs still refuse the full batch.
+- Allow `kata claim <ref> --ttl <duration>` on a newly created or moved issue
+  in a direct-spoke project without failing with `not_found`: the daemon pushes
+  the issue first and returns `503 federation_offline` if it cannot.
+- Keep `kata claim --ttl` on large SQLite spokes from timing out with
+  `daemon_unavailable` by reconciling only the issues touched by the hub's
+  events unless a touched issue has move history.
+- Keep SQLite writes responsive while `kata federation status` or the TUI
+  federation view measures relay checkpoints: with 53,000 events and four
+  concurrent status calls, an unrelated `kata create` dropped from 4.77 s to
+  0.05 s.
+- Keep leaves under a relay pulling issues when the relay's upstream returns
+  404 only to artifact requests, surfacing the failure on the project's
+  `last error:` line instead of revoking the relay.
+- Fetch relay search artifacts 16 at a time so hub search results work through
+  relays behind proxies with URL length limits.
+- Keep federation sync running when PostgreSQL briefly refuses a runner lock
+  connection, retrying after 1, 2, and 4 seconds and doubling up to one minute.
+- Keep federation members reaching the hub while other members hold event polls
+  open: the hub no longer caps its private listener at 16 connections, and held
+  polls are bounded to 256 total, 32 per CPU, and 32 per enrollment.
+- Start and auto-start the daemon from the CLI without timing out when startup
+  competes with background work. While a PostgreSQL migration holds its lock,
+  CLI waits and `kata daemon diagnose` report `storage_busy` instead of a
+  generic restart error.
+- Report the real error when a daemon fails after accepting a restart request,
+  and stop a failed startup from closing storage while background workers are
+  still running.
+- Install, check, and remove Kata's Antigravity hooks when `hooks.json` already
+  has a `SessionStart` entry. The contract now arrives once per conversation on
+  `SessionStart` as a `systemMessage`, and `SessionStart` also starts native
+  attention.
+- Install Kata's Muse skill under `workspace/custom-skills/kata/`, where Muse
+  looks for it, moving copies left in `workspace/skills/kata/` by Kata 0.24.0
+  and earlier; `--skills-dir` selects another relative folder.
+- Finish `kata agent-hook instructions install muse` and `uninstall muse` when
+  Muse's runtime-managed `AGENTS.md` refuses rename-over by writing the file in
+  place on Linux and macOS.
+- Upgrade older SQLite databases holding kind-only argv workflows while keeping
+  the daemon available; those workflows remain unavailable to adapters and new
+  execution references while workflow lists continue returning supported ones.
+- Recover `kata events --tail`, `GET /api/v1/events/stream`, and
+  `kata events --after` polls whose cursor sits past the daemon's head (such as
+  after restoring an older database) by returning `reset_required` with the
+  current head instead of silently skipping events.
+- Reduce PostgreSQL serialization retries when concurrent creates in different
+  projects read the event clock: in a small-table write run, 8 writers rose
+  from 249 to 554 creates per second. Each daemon process opens a
+  two-connection clock reader pool, raising the per-process connection budget
+  from 54 to 58.
+
+**Dependency updates**
+
+- Update DOMPurify to 3.5.0 for security advisories.
+
+**Acknowledgements**
+
+- Thanks to [Rod Boev](https://github.com/rodboev) for web empty-Inbox
+  onboarding, browser GitHub issue import, local checkout linking, web Access
+  token creation and revocation, Settings time zone and backup controls,
+  Settings search restart and failure explanations, signed-out tab sign-in,
+  updated dark-mode palette, shared embedding server discovery, search provider
+  status reporting, host principal close subjects, backup count retention,
+  relay restore recovery, hub capacity and readable error reporting, spoke
+  backoff and queued-claim resilience, faster push batch sizing and SQLite
+  checkpoint reads, underscore MCP tool names, and faster unchanged imports.
+- Thanks to [Wes McKinney](https://github.com/wesm) for scoped SQLite and
+  PostgreSQL federation reconciliation, CLI startup and HTTP client reuse
+  speedups, PostgreSQL metadata key indexing (schema 56) and candidate lookup
+  fixes, faster join adoption and parent-link folding, provider-mapping startup
+  skip and helper failure diagnostics, faster web project switching,
+  configurable TUI issue limits, Antigravity `SessionStart` hook fixes, SSE
+  past-head resets and one-shot reset hints, board focus fixes, and test
+  determinism improvements.
+- Thanks to [Phillip Cloud](https://github.com/cpcloud) for the daemon liveness
+  watchdog and non-blocking startup/migration handling, `If-Match` write guards
+  and revision tracking, `GET /api/v1/projects?include=aliases`, structured
+  `last_hub_errors` in federation status, optional PostgreSQL connection pool
+  caps, partial direct-spoke ingest past unenrolled moves, targeted local-write
+  wakes and held-poll savings, move-chain retries, link timestamp preservation,
+  overlay scrollbars in the web UI, `0.24.0` release documentation, and
+  benchmark test discipline.
+- Thanks to [Rusty Shackleford](https://github.com/salmonumbrella) for cron run
+  pause/resume/discard and runtime request controls, unsaved job and workflow
+  validation, saved-job next-fire previews, definition version history, run
+  statistics, stale running-run flags, declared job inputs, replica cron
+  execution opt-in, agent session evidence, live AgentsView run cost and
+  doctor checks, TUI schedule presets, reserved argv workflow fencing, the
+  [Cron for teams](operations/cron-teams.md) guide, `kata inbox --watch`, and
+  native MCP `kata_notify` and `kata_wait`.
+- Thanks to [Marius van Niekerk](https://github.com/mariusvniekerk) for
+  `kata agent-hook --dry` previews, the web Quiet theme pack, type-aware web
+  linting and Vite+ 1.8 toolchain migration, cached NilAway linting, concise
+  `AGENTS.md` guidance, the branded Open Graph social card, mobile header and
+  outlined カタ mark improvements, and test suite cleanup.
+- Thanks to [Dangerboi](https://github.com/Dangerboi) for TUI attachment
+  management, TUI daemon-backed search, `kata delete --reason`,
+  `kata notify --no-replace` and `--if-from`, `skipped` cron runs and status
+  filtering (schema 59), and halving CLI startup CPU.
+- Thanks to [Georges](https://github.com/freivokh) for installing the Muse
+  skill in `workspace/custom-skills/kata/` and writing Muse's `AGENTS.md` in
+  place when rename-over is refused.
+- Thanks to [John Sides](https://github.com/jseiden12) for reporting the
+  daemon's token actor in `kata whoami` and resetting `kata events` polls whose
+  cursor sits past the daemon head.
+- Thanks to [Alex Wicks](https://github.com/aw1cks) for explicit `unix://`
+  socket targets and Linux systemd socket activation.
+- Thanks to [Alexander Jeurissen](https://github.com/alexanderjeurissen) for
+  applying Linear assignee changes after newer local comments or claims.
+- Thanks to [Drew Robinson](https://github.com/ocean) for the Web UI Status
+  Board and Needs attention view.
+- Thanks to [Ellis Nieuwpoort](https://github.com/enieuwy) for reading the
+  PostgreSQL event clock outside the serializable snapshot to cut write
+  contention.
 
 ## 0.24.0
 <small>2026-11-27</small>
