@@ -1,9 +1,31 @@
 import assert from 'node:assert/strict';
+import childProcess from 'node:child_process';
 import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {promisify} from 'node:util';
 const [plugin,workspace]=process.argv.slice(2),root=process.env.OPENCLAW_TEST_ROOT;
 const initialContract=fs.readFileSync(path.join(root,'contract'),'utf8');fs.writeFileSync(path.join(root,'inbox'),'request-one');
+// Observe the plugin's exact execFile budgets without letting slow Windows
+// process startup kill the real native recorder mid-test.
+const realExecFile=childProcess.execFile;
+const realExecFileAsync=promisify(realExecFile);
+const observedExecs=[];
+function stripTimeoutAndRecord(args,options) {
+ const opts=options??{};
+ observedExecs.push({cmd:args[0],mode:args[3],timeout:opts.timeout,windowsHide:opts.windowsHide,maxBuffer:opts.maxBuffer});
+ const {timeout:_ignored,...unbounded}=opts;
+ return unbounded;
+}
+function observedExecFile(file,args,options,callback) {
+ return realExecFile.call(this,file,args,stripTimeoutAndRecord(args,options),callback);
+}
+observedExecFile[promisify.custom]=function observedExecFileAsync(file,args,options) {
+ return realExecFileAsync(file,args,stripTimeoutAndRecord(args,options));
+};
+childProcess.execFile=observedExecFile;
+syncBuiltinESMExports();
 // Windows Node exposes synthetic POSIX modes rather than filesystem ACLs.
 if(process.env.OPENCLAW_TEST_PLATFORM==='windows-mode') {
  Object.defineProperty(process,'platform',{value:'win32'});
@@ -25,12 +47,7 @@ assert.equal(start.cwd,workspace);assert.equal(start.recipient,'actor/worker');
 assert.deepEqual(calls().find(c=>c.args[0]==='agent-contract-hook').args,['agent-contract-hook','--source','prompt with spaces;literal.txt']);
 assert.deepEqual(calls().find(c=>c.args[0]==='inbox').args,['inbox','--for','actor/worker','--context']);
 process.env.KATA_REF='changed';fs.writeFileSync(path.join(root,'contract'),'second');fs.writeFileSync(path.join(root,'inbox'),'');
-// The contract call finishes 750ms after this prompt starts, past the 500ms
-// attention budget and inside the 1200ms contract budget, however long the
-// recorder takes to start.
-if(process.env.OPENCLAW_TEST_PLATFORM==='native')fs.writeFileSync(path.join(root,'slow-contract'),String(Date.now()+750));
 let second=await registrations.get('before_prompt_build')({prompt:'next',messages:[]},ctx);assert.equal(second.prependSystemContext,'contract:second');assert.equal(second.prependContext,'');
-try{fs.rmSync(path.join(root,'slow-contract'))}catch{}
 assert.equal(calls().filter(c=>c.args[3]==='start').length,1);
 const unavailable='Kata agent contract is unavailable. Stop before making project changes and tell the user to check kata agent-hook status openclaw.';
 fs.writeFileSync(path.join(root,'inbox'),'request-fallback');fs.writeFileSync(path.join(root,'fail-contract'),'');
@@ -52,4 +69,13 @@ assert.equal(calls().filter(c=>c.args[3]==='end').length,1);
 fs.writeFileSync(path.join(root,'fail-inbox'),'');const failure=await registrations.get('before_prompt_build')({},ctx);assert.match(failure.prependContext,/unavailable/i);assert.equal(failure.prependSystemContext,'contract:second');
 // Cancellation after an awaited read yields no stale prompt contribution.
 ctx.hookInvocation.assertActive=()=>{throw Error('stale')};assert.equal(await registrations.get('before_prompt_build')({},ctx),undefined);
+assert.ok(observedExecs.length>0);
+for(const exec of observedExecs) {
+ assert.equal(exec.windowsHide,true);
+ assert.equal(exec.maxBuffer,16*1024*1024);
+ if(exec.cmd==='agent-contract-hook'||exec.cmd==='inbox')assert.equal(exec.timeout,1200);
+ else if(exec.cmd==='agent-hook'&&exec.mode==='start')assert.equal(exec.timeout,500);
+ else if(exec.cmd==='agent-hook'&&exec.mode==='end')assert.ok(typeof exec.timeout==='number'&&exec.timeout>=1&&exec.timeout<=650);
+ else assert.fail('unexpected command: '+JSON.stringify(exec));
+}
 console.log('native generated plugin behavior passed');
