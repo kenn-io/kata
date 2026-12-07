@@ -200,8 +200,9 @@ in batches of at most 100 issues. GitLab does not advance a child's
 `updated_at` when only its parent changes, so an incremental run cannot see that
 change. Kata therefore runs a full parent rescan on the first run and then once
 every 24 hours. The rescan lists every eligible issue and reads its parent. It
-fetches notes only for issues changed since the cursor, and it never resets the
-content cursor. A parent-only change can take up to 24 hours to appear, or
+fetches notes for issues changed since the cursor, and for any issue newer than
+the version Kata last imported. That recovers notes an incremental run missed
+when GitLab pagination shifted. The rescan never resets the content cursor. A parent-only change can take up to 24 hours to appear, or
 sooner if either issue changes for another reason. A failed rescan retries on
 the next run.
 

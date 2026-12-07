@@ -440,6 +440,55 @@ func TestIssueMissedByPageShiftImportsCompleteNotesOnRescan(t *testing.T) {
 	assert.Len(t, comments, 2)
 }
 
+func TestImportedIssueMissedByPageShiftImportsNewCommentOnRescan(t *testing.T) {
+	h := newRunnerHarness(t, true, "")
+	h.seed()
+	_, err := h.run()
+	require.NoError(t, err)
+
+	// Between polls issues 5 and 4 change, then issue 3 gains a comment.
+	h.fake.update(5, func(i *Issue) { i.Title = "Quiet, retitled"; i.UpdatedAt = new(h.now.Add(time.Minute)) })
+	h.fake.update(4, func(i *Issue) { i.Title = "Epic child, retitled"; i.UpdatedAt = new(h.now.Add(2 * time.Minute)) })
+	commentedAt := h.now.Add(3 * time.Minute)
+	h.fake.notes[3] = []Note{{ID: 91, Body: "new comment on an imported issue", CreatedAt: new(commentedAt)}}
+	h.fake.update(3, func(i *Issue) { i.UserNotesCount = 1; i.UpdatedAt = new(commentedAt) })
+	// Issue 5 updates after page 1, so page 2 skips issue 3.
+	var shifted atomic.Bool
+	h.fake.hold = func(m, p string, r *http.Request) {
+		if m == http.MethodGet && p == "/api/v4/projects/4242/issues" && r.URL.Query().Get("page") == "2" && shifted.CompareAndSwap(false, true) {
+			h.fake.update(5, func(i *Issue) { i.UpdatedAt = new(h.now) })
+		}
+	}
+	_, err = h.run()
+	require.NoError(t, err)
+	require.True(t, shifted.Load())
+	h.fake.hold = nil
+	comments, err := h.store.CommentsByIssue(t.Context(), h.issue(3).ID)
+	require.NoError(t, err)
+	require.Empty(t, comments, "the page shift hid the commented issue")
+	_, err = h.run()
+	require.NoError(t, err)
+	require.True(t, h.cursor().Add(-2*time.Minute).After(commentedAt), "the cursor moved past the missed update")
+
+	h.now = h.now.Add(ParentRescanInterval)
+	result, err := h.run()
+	require.NoError(t, err)
+	assert.Equal(t, 1, result.Import.Comments)
+	comments, err = h.store.CommentsByIssue(t.Context(), h.issue(3).ID)
+	require.NoError(t, err)
+	require.Len(t, comments, 1, "the rescan recovers the missed comment")
+
+	h.now = h.now.Add(ParentRescanInterval)
+	notesBefore := len(h.fake.requestsTo(http.MethodGet, "/api/v4/projects/4242/issues/3/notes"))
+	result, err = h.run()
+	require.NoError(t, err)
+	assert.Zero(t, result.Import.Comments)
+	assert.Len(t, h.fake.requestsTo(http.MethodGet, "/api/v4/projects/4242/issues/3/notes"), notesBefore, "an imported version fetches no notes again")
+	comments, err = h.store.CommentsByIssue(t.Context(), h.issue(3).ID)
+	require.NoError(t, err)
+	assert.Len(t, comments, 1)
+}
+
 func TestFailedRescanRetriesOnNextRun(t *testing.T) {
 	h := newRunnerHarness(t, true, "")
 	h.seed()
@@ -701,4 +750,17 @@ func TestTitlePrefixToggleRefreshesTitlesAndSourceTag(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, labelNames(labels), "gitlab")
 	assert.Equal(t, 5, h.count())
+}
+
+// Kata stores source versions at millisecond precision, so a finer upstream
+// timestamp for the imported version is not a newer version.
+func TestNewerThanImportComparesAtStoredPrecision(t *testing.T) {
+	updated := time.Date(2026, 11, 20, 12, 0, 0, 123456789, time.UTC)
+	stored := updated.Truncate(time.Millisecond)
+	issue := Issue{ID: 900003, UpdatedAt: &updated}
+	assert.False(t, newerThanImport(issue, map[string]*time.Time{IssueExternalID(issue.ID): &stored}))
+	assert.True(t, newerThanImport(issue, map[string]*time.Time{IssueExternalID(issue.ID): new(stored.Add(-time.Millisecond))}))
+	assert.True(t, newerThanImport(issue, map[string]*time.Time{IssueExternalID(issue.ID): nil}), "an unknown version counts as newer")
+	assert.True(t, newerThanImport(issue, map[string]*time.Time{}), "an unimported issue counts as newer")
+	assert.False(t, newerThanImport(issue, nil), "only rescans compare versions")
 }

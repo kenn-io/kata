@@ -142,7 +142,7 @@ func (a *Adapter) Prepare(ctx context.Context, binding db.IssueSyncBinding, star
 		return prepared, err
 	}
 	issues = eligibleIssues(issues, cutoff)
-	var mapped map[string]bool
+	var mapped map[string]*time.Time
 	var excluded []Issue
 	if rescan {
 		if mapped, err = a.mappedIssues(ctx, binding); err != nil {
@@ -221,16 +221,17 @@ func eligibleIssues(issues []Issue, cutoff *time.Time) []Issue {
 	return eligible
 }
 
-// mappedIssues returns the external IDs of issues this binding has imported.
-func (a *Adapter) mappedIssues(ctx context.Context, binding db.IssueSyncBinding) (map[string]bool, error) {
+// mappedIssues returns the issues this binding has imported, keyed by external
+// ID, with the GitLab updated_at each was last imported at (nil if unknown).
+func (a *Adapter) mappedIssues(ctx context.Context, binding db.IssueSyncBinding) (map[string]*time.Time, error) {
 	mappings, err := a.store.ImportMappingsByProjectSource(ctx, binding.ProjectID, binding.SourceKey)
 	if err != nil {
 		return nil, fmt.Errorf("lookup gitlab imports: %w", err)
 	}
-	out := make(map[string]bool, len(mappings))
+	out := make(map[string]*time.Time, len(mappings))
 	for _, m := range mappings {
 		if m.ObjectType == "issue" && m.IssueID != nil {
-			out[m.ExternalID] = true
+			out[m.ExternalID] = m.SourceUpdatedAt
 		}
 	}
 	return out, nil
@@ -239,7 +240,7 @@ func (a *Adapter) mappedIssues(ctx context.Context, binding db.IssueSyncBinding)
 // excludedImports lists imported issues that the cutoff now excludes, so a
 // rescan still reconciles their parents. It lists the full project only when
 // some imported issue is missing from the eligible selection.
-func excludedImports(ctx context.Context, session Session, eligible []Issue, mapped map[string]bool, cutoff *time.Time) ([]Issue, error) {
+func excludedImports(ctx context.Context, session Session, eligible []Issue, mapped map[string]*time.Time, cutoff *time.Time) ([]Issue, error) {
 	if cutoff == nil {
 		return nil, nil
 	}
@@ -264,7 +265,7 @@ func excludedImports(ctx context.Context, session Session, eligible []Issue, map
 	var out []Issue
 	for _, issue := range all {
 		id := IssueExternalID(issue.ID)
-		if mapped[id] && !selected[id] {
+		if _, ok := mapped[id]; ok && !selected[id] {
 			out = append(out, issue)
 		}
 	}
@@ -303,14 +304,15 @@ func (a *Adapter) appendParentReconcileItems(ctx context.Context, batch db.Impor
 }
 
 // fetchNotes reads notes for commented issues updated after changedSince, for
-// every commented issue when changedSince is nil, and for any issue not yet
-// imported, whose first import needs its complete history.
-func fetchNotes(ctx context.Context, session Session, issues []Issue, changedSince *time.Time, mapped map[string]bool) (map[int][]Note, error) {
+// every commented issue when changedSince is nil, and, when a rescan supplies
+// mapped, for any issue newer than its imported version. A page shift can hide
+// an update from the incremental window; the rescan then catches it, whether
+// the issue was never imported or gained comments since its last import.
+func fetchNotes(ctx context.Context, session Session, issues []Issue, changedSince *time.Time, mapped map[string]*time.Time) (map[int][]Note, error) {
 	var commented []Issue
 	for _, issue := range issues {
 		changed := changedSince == nil || (issue.UpdatedAt != nil && issue.UpdatedAt.After(*changedSince))
-		firstImport := mapped != nil && !mapped[IssueExternalID(issue.ID)]
-		if !changed && !firstImport {
+		if !changed && !newerThanImport(issue, mapped) {
 			continue
 		}
 		if issue.UserNotesCount > 0 {
@@ -328,6 +330,17 @@ func fetchNotes(ctx context.Context, session Session, issues []Issue, changedSin
 		issuesync.ReportProgress(ctx, "comments", i+1, len(commented))
 	}
 	return out, nil
+}
+
+// newerThanImport reports whether a rescan sees issue at a version it has not
+// imported, at the millisecond precision Kata stores. An unknown version on
+// either side counts as newer.
+func newerThanImport(issue Issue, mapped map[string]*time.Time) bool {
+	if mapped == nil {
+		return false
+	}
+	imported, ok := mapped[IssueExternalID(issue.ID)]
+	return !ok || imported == nil || issue.UpdatedAt == nil || issue.UpdatedAt.Truncate(time.Millisecond).After(*imported)
 }
 
 // refreshPath records a renamed or transferred project's current path while
