@@ -116,6 +116,9 @@ type cronCLIOptions struct {
 	author                                      *cronAuthorOptions
 	from                                        string
 	workflowUID, since, until, bucket, timezone string
+	// delivery requests the delivery view; only user-facing job show and list
+	// set it, so internal reads (next, edit) keep working with older daemons.
+	delivery bool
 }
 
 func (o cronCLIOptions) mutation() bool {
@@ -857,6 +860,7 @@ func (o cronCLIOptions) call(a daemonAPI, c *kataclient.Client, projectID int64,
 		}
 		return o.callHistory(a.ctx, c, projectID)
 	case o.action == "list" || o.action == "show" || o.action == "inputs" || o.action == "stats":
+		o.delivery = o.resource == "job" && o.action != "inputs"
 		return o.callRead(a, c, projectID)
 	case o.action == "pause" || o.action == "resume":
 		if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, cron.APIVersionControls, "cron pause, discard, and runtime requests"); err != nil {
@@ -871,11 +875,12 @@ func (o cronCLIOptions) call(a daemonAPI, c *kataclient.Client, projectID int64,
 }
 
 func (o cronCLIOptions) callRead(a daemonAPI, c *kataclient.Client, projectID int64) ([]byte, error) {
-	include := "delivery"
-	if o.resource == "job" && (o.action == "list" || o.action == "show") {
+	var include *string
+	if o.delivery {
 		if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, apiVersionCronDelivery, "cron job delivery"); err != nil {
 			return nil, err
 		}
+		include = new("delivery")
 	}
 	switch {
 	case o.resource == "run" && o.action == "stats":
@@ -888,7 +893,7 @@ func (o cronCLIOptions) callRead(a daemonAPI, c *kataclient.Client, projectID in
 		}
 		return cronCLIResponse(response.StatusCode, response.Body, err)
 	case o.resource == "job" && o.action == "list":
-		response, err := c.ListCronJobsWithResponse(a.ctx, &generated.ListCronJobsRequestOptions{PathParams: &generated.ListCronJobsPath{ProjectID: projectID}, Query: &generated.ListCronJobsQuery{IncludeDeleted: &o.includeDeleted, Include: &include}})
+		response, err := c.ListCronJobsWithResponse(a.ctx, &generated.ListCronJobsRequestOptions{PathParams: &generated.ListCronJobsPath{ProjectID: projectID}, Query: &generated.ListCronJobsQuery{IncludeDeleted: &o.includeDeleted, Include: include}})
 		if response == nil {
 			return nil, externalCLITransportError(response, err)
 		}
@@ -900,7 +905,7 @@ func (o cronCLIOptions) callRead(a daemonAPI, c *kataclient.Client, projectID in
 		}
 		return cronCLIResponse(response.StatusCode, response.Body, err)
 	case o.resource == "job" && o.action == "show":
-		response, err := c.ShowCronJobWithResponse(a.ctx, &generated.ShowCronJobRequestOptions{PathParams: &generated.ShowCronJobPath{ProjectID: projectID, CronUID: o.identity}, Query: &generated.ShowCronJobQuery{Include: &include}})
+		response, err := c.ShowCronJobWithResponse(a.ctx, &generated.ShowCronJobRequestOptions{PathParams: &generated.ShowCronJobPath{ProjectID: projectID, CronUID: o.identity}, Query: &generated.ShowCronJobQuery{Include: include}})
 		if response == nil {
 			return nil, externalCLITransportError(response, err)
 		}
