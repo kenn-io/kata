@@ -64,10 +64,6 @@ func (d *Store) mergeProjects(ctx context.Context, p db.MergeProjectsParams) (db
 			return db.ProjectMergeResult{}, err
 		}
 	}
-	cronEvent, err := d.cronSQL().MergeProjects(ctx, tx, source, target, p.Actor)
-	if err != nil {
-		return db.ProjectMergeResult{}, err
-	}
 	if err := rejectFederatedProjectMerge(ctx, tx, source.ID, target.ID); err != nil {
 		return db.ProjectMergeResult{}, err
 	}
@@ -78,6 +74,11 @@ func (d *Store) mergeProjects(ctx context.Context, p db.MergeProjectsParams) (db
 		return db.ProjectMergeResult{}, err
 	}
 	if err := rejectIssueSyncProjectMerge(ctx, tx, source.ID, target.ID); err != nil {
+		return db.ProjectMergeResult{}, err
+	}
+	// Bindings refuse the merge before tally evidence is read.
+	cronEvent, err := d.cronSQL().MergeProjects(ctx, tx, source, target, p.Actor)
+	if err != nil {
 		return db.ProjectMergeResult{}, err
 	}
 	if err := lockAndRejectFreshExternalRootClaimsForProjectTx(

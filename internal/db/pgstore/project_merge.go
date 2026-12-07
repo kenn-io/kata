@@ -66,11 +66,12 @@ func (s *Store) MergeProjects(ctx context.Context, params db.MergeProjectsParams
 				return mapSQLError(err, nil)
 			}
 		}
-		cronEvent, err := s.cronSQL().MergeProjects(ctx, tx, source, target, params.Actor)
-		if err != nil {
+		if err := rejectProjectMergeBindingsTx(ctx, tx, source.ID, target.ID); err != nil {
 			return err
 		}
-		if err := rejectProjectMergeBindingsTx(ctx, tx, source.ID, target.ID); err != nil {
+		// Bindings refuse the merge before tally evidence is read.
+		cronEvent, err := s.cronSQL().MergeProjects(ctx, tx, source, target, params.Actor)
+		if err != nil {
 			return err
 		}
 		if err := db.CheckFederationProjectIdentityRetirement(ctx, tx, source); err != nil {
