@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -206,16 +207,84 @@ func TestCredentialsAreHostScoped(t *testing.T) {
 }
 
 func TestGlabOAuthRefreshesBeforeReadingAndMissingTokenFailsCleanly(t *testing.T) {
-	runner := &recordingRunner{output: map[string]string{"glab config get is_oauth2 --host gitlab.com -g": "true", "glab config get token --host gitlab.com -g": "oauth-token"}} //nolint:gosec // G101: fake fixture value.
+	runner := &recordingRunner{output: map[string]string{ //nolint:gosec // G101: fake fixture value.
+		"glab config get is_oauth2 --host gitlab.com -g":    "true",
+		"glab config get api_host --host gitlab.com -g":     "gitlab.com\n",
+		"glab config get api_protocol --host gitlab.com -g": "https\n",
+		"glab config get token --host gitlab.com -g":        "oauth-token",
+	}}
 	r := NewCredentialResolver(config.GitLabSyncConfig{}, runner)
 	kind, err := r.ResolveKind(t.Context(), Binding{Host: "gitlab.com", ProjectPath: "example-group/example-project"})
 	require.NoError(t, err)
 	assert.Equal(t, CredentialKindGlab, kind)
-	assert.Equal(t, []string{"glab", "auth", "status", "--hostname", "gitlab.com"}, runner.calls[1])
+	assert.Contains(t, runner.calls, []string{"glab", "auth", "status", "--hostname", "gitlab.com"}, "glab refreshes an expiring OAuth token")
+	assert.Equal(t, []string{"glab", "config", "get", "token", "--host", "gitlab.com", "-g"}, runner.calls[len(runner.calls)-1], "the token is read after refresh")
 
 	empty := NewCredentialResolver(config.GitLabSyncConfig{}, &recordingRunner{fail: map[string]bool{"glab config get token --host gitlab.com -g": true}})
 	_, err = empty.ResolveKind(t.Context(), Binding{Host: "gitlab.com", ProjectPath: "example-group/example-project"})
 	require.ErrorContains(t, err, "glab auth login --hostname gitlab.com")
+}
+
+// glab's OAuth probe calls the API endpoint from its config. Kata runs it only
+// when that endpoint is https on the exact binding host, the same origin its
+// own guarded transport would use.
+func TestGlabOAuthProbeRunsOnlyWhenPinnedToBindingHost(t *testing.T) {
+	for name, tc := range map[string]struct {
+		apiHost, protocol string
+		allowed           bool
+	}{
+		"unset":          {"", "https", true},
+		"same host":      {"GitLab.com", "https", true},
+		"other host":     {"gitlab.example", "https", false},
+		"plain http":     {"gitlab.com", "http", false},
+		"host with port": {"gitlab.com:8443", "https", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			runner := &recordingRunner{output: map[string]string{ //nolint:gosec // G101: fake fixture value.
+				"glab config get is_oauth2 --host gitlab.com -g":    "true\n",
+				"glab config get api_host --host gitlab.com -g":     tc.apiHost + "\n",
+				"glab config get api_protocol --host gitlab.com -g": tc.protocol + "\n",
+				"glab config get token --host gitlab.com -g":        "oauth-token\n",
+			}}
+			_, err := NewCredentialResolver(config.GitLabSyncConfig{}, runner).ResolveKind(t.Context(), Binding{Host: "gitlab.com", ProjectPath: "example-group/example-project"})
+			probed := slices.ContainsFunc(runner.calls, func(c []string) bool { return len(c) > 1 && c[1] == "auth" })
+			if tc.allowed {
+				require.NoError(t, err)
+				assert.True(t, probed)
+				return
+			}
+			require.ErrorContains(t, err, "glab sends gitlab.com API calls to")
+			assert.False(t, probed, "an unpinned endpoint never receives the credential")
+		})
+	}
+}
+
+// The broker passes glab only the environment it needs to find its config,
+// and runs it outside any repository so local configuration cannot apply.
+func TestGlabBrokerIsolatesEnvironmentAndWorkingDirectory(t *testing.T) {
+	bin := t.TempDir()
+	script := "#!/bin/sh\nenv | cut -d= -f1 | sort\necho \"PWD=$(pwd)\"\nif [ -e .git ]; then echo REPO; fi\n"
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "glab"), []byte(script), 0o700)) // #nosec G306 -- test helper executable
+	repo := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".git", "glab-cli"), 0o700))
+	t.Chdir(repo)
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	for _, name := range []string{"GITLAB_API_HOST", "GITLAB_TOKEN", "GITLAB_URI", "GLAB_DEBUG_HTTP", "CI_JOB_TOKEN", "GLAB_ENABLE_CI_AUTOLOGIN", "NO_PROMPT", "GITLAB_SUBFOLDER"} {
+		t.Setenv(name, "example-value")
+	}
+	t.Setenv("GLAB_CONFIG_DIR", t.TempDir())
+	t.Setenv("GITLAB_CLIENT_ID", "example-client")
+	out, err := execCommandRunner{}.Run(t.Context(), "glab", "config", "get", "token", "--host", "gitlab.com", "-g")
+	require.NoError(t, err)
+	names := strings.Fields(string(out))
+	for _, name := range []string{"GITLAB_API_HOST", "GITLAB_TOKEN", "GITLAB_URI", "GLAB_DEBUG_HTTP", "CI_JOB_TOKEN", "GLAB_ENABLE_CI_AUTOLOGIN", "NO_PROMPT", "GITLAB_SUBFOLDER"} {
+		assert.NotContains(t, names, name)
+	}
+	for _, name := range []string{"PATH", "GLAB_CONFIG_DIR", "GITLAB_CLIENT_ID", "GLAB_NO_PROMPT", "GLAB_CHECK_UPDATE", "GLAB_SEND_TELEMETRY"} {
+		assert.Contains(t, names, name)
+	}
+	assert.NotContains(t, names, "REPO", "glab runs outside any repository")
+	assert.NotContains(t, string(out), "PWD="+repo)
 }
 
 func TestGlabBrokerDropsEnvTokensThatIgnoreHost(t *testing.T) {
@@ -270,4 +339,38 @@ func TestGlabBrokerReadsTokenPastStdoutWarnings(t *testing.T) {
 	_, err = bad.resolve(t.Context(), Binding{Host: "gitlab.com", ProjectPath: "example-group/example-project", ProjectID: 1})
 	require.ErrorContains(t, err, "glab returned an unusable token")
 	assert.NotContains(t, err.Error(), "two words")
+}
+
+// syntheticOAuthToken has no glpat- style prefix, like a glab OAuth token.
+const syntheticOAuthToken = "0f3c9a1b7d2e4f60a8b1c3d5e7f90123456789abcdef0123456789abcdef0123" //nolint:gosec // G101: synthetic fixture value.
+
+type failingTransport struct{ message string }
+
+func (t failingTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New(t.message)
+}
+
+func TestUnprefixedCredentialNeverAppearsInErrors(t *testing.T) {
+	f := newFakeGitLab(t)
+	f.token = syntheticOAuthToken
+	s := boundSession(t, f)
+
+	f.fail(http.MethodGet, "/api/v4/projects/4242", http.StatusForbidden)
+	_, err := s.Project(t.Context())
+	require.ErrorContains(t, err, "HTTP 403")
+	assert.NotContains(t, err.Error(), syntheticOAuthToken, "REST error detail")
+
+	f.graphQLError = "token " + syntheticOAuthToken + " is not valid for workItems"
+	_, err = s.Parents(t.Context(), f.project.PathWithNamespace, []int{1})
+	require.ErrorContains(t, err, "GitLab hierarchy query failed")
+	assert.NotContains(t, err.Error(), syntheticOAuthToken, "GraphQL error message")
+
+	t.Setenv("EXAMPLE_GITLAB_TOKEN", syntheticOAuthToken)
+	resolver := NewCredentialResolver(config.GitLabSyncConfig{TokenEnv: "EXAMPLE_GITLAB_TOKEN", TokenHost: f.host}, failingRunner{t: t}) //nolint:gosec // G101: env var name and host selector.
+	broken := NewHTTPFetcher(HTTPFetcherConfig{Client: &http.Client{Transport: failingTransport{message: "proxy rejected access_token=" + syntheticOAuthToken}}, Credentials: resolver, Sleep: func(context.Context, time.Duration) error { return nil }})
+	session, err := broken.ForBinding(t.Context(), f.config(true, "").Binding())
+	require.NoError(t, err)
+	_, err = session.Project(t.Context())
+	require.ErrorContains(t, err, "request failed")
+	assert.NotContains(t, err.Error(), syntheticOAuthToken, "transport error")
 }

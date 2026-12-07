@@ -38,10 +38,20 @@ Credentials resolve per binding host, in this order:
    and only for the host named by `[gitlab_sync].token_host`, which defaults to
    `gitlab.com`. The token never reaches any other host.
 2. The `glab` credential stored for the exact binding host. Kata runs
-   `glab config get token --host <host> -g` with glab's own environment token
-   variables removed, because glab otherwise returns `GITLAB_TOKEN` for every
-   host. For an OAuth login, Kata first runs `glab auth status --hostname
-   <host>` so glab can refresh an expiring token.
+   `glab config get token --host <host> -g` from an empty temporary directory,
+   so repository-local glab configuration cannot apply. glab gets only the
+   environment it needs to find its global config and reach the network:
+   `PATH`, home and config directories, `GLAB_CONFIG_DIR`, `GITLAB_CLIENT_ID`,
+   proxy and CA settings, and locale. Kata drops every other variable,
+   including `GITLAB_TOKEN`, which glab returns for every host, and
+   `GITLAB_API_HOST`, which redirects glab's API calls.
+   For an OAuth login, Kata first runs `glab auth status --hostname <host>`,
+   which refreshes an expiring token at `https://<host>/oauth/token` and then
+   calls glab's configured API endpoint with it. Kata runs that probe only when
+   glab's `api_host` for the host is unset or the host itself and its
+   `api_protocol` is `https`. Otherwise credential resolution fails and names
+   the setting. Use the environment token for such a host, or fix its glab
+   config.
 
 ```toml
 [gitlab_sync]
@@ -52,8 +62,9 @@ token_host = "gitlab.example"
 One-way sync needs `read_api`. Two-way status needs `api`, because GitLab has
 no narrower write scope for issues. Kata sends tokens as
 `Authorization: Bearer`, never follows redirects, and refuses any request
-outside the bound project's API paths before the token is attached. Error
-messages redact token material.
+outside the bound project's API paths before the token is attached. Errors
+from REST, GraphQL, and the transport remove the exact credential, including
+OAuth tokens with no recognizable prefix, before Kata returns or stores them.
 
 Binding config never holds credentials. A remote client can run `kata sync
 gitlab enable`, but validation and polling succeed only when the daemon host has

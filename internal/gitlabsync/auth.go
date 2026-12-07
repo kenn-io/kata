@@ -35,9 +35,30 @@ type CommandRunner interface {
 	Run(ctx context.Context, name string, args ...string) ([]byte, error)
 }
 
-// glabEnvTokenVars make glab answer with one token for every host, so the
-// broker removes them and reads only the stored per-host credential.
-var glabEnvTokenVars = []string{"GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "OAUTH_TOKEN", "GITLAB_HOST", "GL_HOST", "GITLAB_URI"}
+// glabEnvAllow is the only environment glab inherits: enough to locate its
+// global config, reach the network through the operator's proxy, and refresh
+// OAuth with a custom client ID. Token, endpoint, CI, and debug variables are
+// dropped. GITLAB_TOKEN answers for every host and GITLAB_API_HOST redirects
+// the credential-bearing OAuth probe, both verified against glab 1.87.
+var glabEnvAllow = []string{
+	"PATH", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "GLAB_CONFIG_DIR", "GITLAB_CLIENT_ID",
+	"SYSTEMROOT", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL",
+	"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR",
+}
+
+// glabEnvFixed disables prompts, update checks, and telemetry egress.
+var glabEnvFixed = []string{"GLAB_NO_PROMPT=1", "GLAB_CHECK_UPDATE=false", "GLAB_SEND_TELEMETRY=false"}
+
+func glabEnv() []string {
+	env := make([]string, 0, len(glabEnvAllow)+len(glabEnvFixed))
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		if slices.ContainsFunc(glabEnvAllow, func(allowed string) bool { return strings.EqualFold(allowed, name) }) {
+			env = append(env, kv)
+		}
+	}
+	return append(env, glabEnvFixed...)
+}
 
 type execCommandRunner struct{}
 
@@ -49,16 +70,16 @@ func (execCommandRunner) Run(ctx context.Context, name string, args ...string) (
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, path, args...) // #nosec G204 -- name is fixed to glab and path comes from exec.LookPath.
-	env := make([]string, 0, len(os.Environ()))
-	for _, kv := range os.Environ() {
-		name, _, _ := strings.Cut(kv, "=")
-		if !slices.Contains(glabEnvTokenVars, name) && name != "NO_PROMPT" {
-			env = append(env, kv)
-		}
+	// An empty working directory keeps repository-local glab configuration,
+	// such as .git/glab-cli/config.yml, out of reach.
+	dir, err := os.MkdirTemp("", "kata-glab-")
+	if err != nil {
+		return nil, err
 	}
-	// NO_PROMPT is deprecated and makes glab print a warning on stdout.
-	cmd.Env = append(env, "GLAB_NO_PROMPT=1")
+	defer func() { _ = os.RemoveAll(dir) }()
+	cmd := exec.CommandContext(ctx, path, args...) // #nosec G204 -- name is fixed to glab and path comes from exec.LookPath.
+	cmd.Dir = dir
+	cmd.Env = glabEnv()
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = nil
@@ -123,9 +144,13 @@ func (r *CredentialResolver) glabToken(ctx context.Context, host string) (string
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return "", ctxErr
 	}
-	if err == nil && strings.TrimSpace(string(oauth)) == "true" {
-		// glab refreshes an expired OAuth token when it builds an API client
-		// for the host; status is its read-only way to do that.
+	if err == nil && glabValue(oauth) == "true" {
+		// glab refreshes an expired OAuth token at https://<host>/oauth/token,
+		// then calls its configured API endpoint with the token. Run that
+		// probe only when the endpoint is https on the binding host itself.
+		if err := r.glabEndpointPinned(ctx, host); err != nil {
+			return "", err
+		}
 		_, _ = r.runner.Run(ctx, "glab", "auth", "status", "--hostname", host)
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return "", ctxErr
@@ -139,6 +164,44 @@ func (r *CredentialResolver) glabToken(ctx context.Context, host string) (string
 		return "", nil
 	}
 	return glabTokenLine(stdout)
+}
+
+// glabEndpointPinned refuses an OAuth probe whose API endpoint, from glab's
+// global per-host api_host and api_protocol, is not https on host.
+func (r *CredentialResolver) glabEndpointPinned(ctx context.Context, host string) error {
+	read := func(key string) (string, error) {
+		out, err := r.runner.Run(ctx, "glab", "config", "get", key, "--host", host, "-g")
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", ctxErr
+		}
+		if err != nil {
+			return "", fmt.Errorf("read glab %s for %s: %w", key, host, err)
+		}
+		return glabValue(out), nil
+	}
+	apiHost, err := read("api_host")
+	if err != nil {
+		return err
+	}
+	protocol, err := read("api_protocol")
+	if err != nil {
+		return err
+	}
+	if (apiHost == "" || strings.EqualFold(apiHost, host)) && (protocol == "" || protocol == "https") {
+		return nil
+	}
+	if protocol == "" {
+		protocol = "https"
+	}
+	return fmt.Errorf("glab sends %s API calls to %s://%s, so Kata will not run glab's OAuth refresh; "+
+		"set glab's api_host for %s to the host itself, or use %s with [gitlab_sync].token_host",
+		host, protocol, apiHost, host, r.cfg.TokenEnv)
+}
+
+// glabValue reads the last non-empty stdout line of a glab config value.
+func glabValue(stdout []byte) string {
+	lines := strings.Split(strings.TrimSpace(string(stdout)), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
 }
 
 // glabTokenLine takes the last non-empty stdout line, because glab can print
@@ -197,6 +260,15 @@ type bearerTransport struct {
 	next  http.RoundTripper
 }
 
+// redactSecret removes the exact credential, whatever its format. OAuth
+// tokens carry no recognizable prefix, so patterns alone cannot catch them.
+func (t *bearerTransport) redactSecret(s string) string {
+	if t.token == "" {
+		return s
+	}
+	return strings.ReplaceAll(s, t.token, "[redacted]")
+}
+
 func (t *bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	clone := req.Clone(req.Context())
 	clone.Header = req.Header.Clone()
@@ -220,6 +292,18 @@ func (t *originGuardTransport) RoundTrip(req *http.Request) (*http.Response, err
 			req.Method, redactURL(req.URL), t.binding.Host, t.binding.scopeLabel())
 	}
 	return t.next.RoundTrip(req)
+}
+
+func (t *originGuardTransport) redactSecret(s string) string {
+	if r, ok := t.next.(secretRedactor); ok {
+		return r.redactSecret(s)
+	}
+	return s
+}
+
+// secretRedactor is implemented by transports that attach a credential.
+type secretRedactor interface {
+	redactSecret(string) string
 }
 
 func (b Binding) scopeLabel() string {
@@ -273,6 +357,7 @@ var tokenRedactions = sync.OnceValue(func() []*regexp.Regexp {
 		regexp.MustCompile(`gl[a-z]{2,6}-[A-Za-z0-9_.\-]+`),
 		regexp.MustCompile(`(?i)(authorization:\s*(?:bearer|token)\s+)\S+`),
 		regexp.MustCompile(`(?i)((?:bearer|private-token:?)\s+)\S+`),
+		regexp.MustCompile(`(?i)((?:access|refresh|private|oauth|id)[_-]?token["']?\s*[:=]\s*["']?)[^\s"'&,;}]+`),
 	}
 })
 

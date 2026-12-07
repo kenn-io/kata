@@ -258,7 +258,7 @@ func (s *httpSession) do(ctx context.Context, r request) (http.Header, error) {
 			}
 			return nil, ctxErr
 		}
-		return nil, &issuesync.StatusError{Message: fmt.Sprintf("%s request failed: %s", r.resource, redactTokenMaterial(transportReason(err))), Ambiguous: mutation && sent(), Cause: errTransport}
+		return nil, &issuesync.StatusError{Message: fmt.Sprintf("%s request failed: %s", r.resource, s.redact(transportReason(err))), Ambiguous: mutation && sent(), Cause: errTransport}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
@@ -283,7 +283,7 @@ func (s *httpSession) do(ctx context.Context, r request) (http.Header, error) {
 	message := fmt.Sprintf("%s request failed: HTTP %d", r.resource, resp.StatusCode)
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		message += " (redirect refused; GitLab credentials never follow redirects)"
-	} else if detail := errorDetail(raw); detail != "" {
+	} else if detail := errorDetail(raw, s.redact); detail != "" {
 		message += ": " + detail
 	}
 	retryable := limited || resp.StatusCode >= 500
@@ -311,7 +311,15 @@ func transportReason(err error) string {
 	return err.Error()
 }
 
-func errorDetail(raw []byte) string {
+// redact removes the session's exact credential, then known token shapes.
+func (s *httpSession) redact(text string) string {
+	if r, ok := s.client.Transport.(secretRedactor); ok {
+		text = r.redactSecret(text)
+	}
+	return redactTokenMaterial(text)
+}
+
+func errorDetail(raw []byte, redact func(string) string) string {
 	var body struct {
 		Message jsontext.Value `json:"message"`
 		Error   string         `json:"error"`
@@ -328,7 +336,7 @@ func errorDetail(raw []byte) string {
 			detail = body.Error
 		}
 	}
-	detail = strings.Join(strings.Fields(redactTokenMaterial(detail)), " ")
+	detail = strings.Join(strings.Fields(redact(detail)), " ")
 	if len(detail) > maxErrorDetailBytes {
 		detail = detail[:maxErrorDetailBytes] + "…"
 	}

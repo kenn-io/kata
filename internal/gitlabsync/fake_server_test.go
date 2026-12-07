@@ -48,6 +48,10 @@ type fakeGitLab struct {
 	// answerProjectID, when set, is the ID a successful project read returns
 	// while routes stay on project.ID, like a host serving another project.
 	answerProjectID int64
+	// token is the credential the fixture accepts; it defaults to fakeToken.
+	token string
+	// graphQLError, when set, is returned as a GraphQL error message.
+	graphQLError string
 }
 
 type fakeRequest struct {
@@ -68,6 +72,7 @@ func newFakeGitLab(t *testing.T) *fakeGitLab {
 		failures: map[string][]int{},
 		now:      time.Now,
 		pageSize: 2,
+		token:    fakeToken,
 	}
 	f.server = httptest.NewTLSServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.server.Close)
@@ -81,7 +86,7 @@ func newFakeGitLab(t *testing.T) *fakeGitLab {
 // fetcher returns the real client wired to the fixture with an env token and
 // a fake clock that sleeps advance.
 func (f *fakeGitLab) fetcher(t *testing.T) *HTTPFetcher {
-	t.Setenv("EXAMPLE_GITLAB_TOKEN", fakeToken)
+	t.Setenv("EXAMPLE_GITLAB_TOKEN", f.token)
 	resolver := NewCredentialResolver(config.GitLabSyncConfig{TokenEnv: "EXAMPLE_GITLAB_TOKEN", TokenHost: f.host}, failingRunner{t: t}) //nolint:gosec // G101: env var name and host selector, not credentials.
 	var clockMu sync.Mutex
 	clock := time.Now()
@@ -158,7 +163,7 @@ func (f *fakeGitLab) serve(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	path := r.URL.EscapedPath()
 	f.requests = append(f.requests, fakeRequest{Method: r.Method, Path: path, Query: r.URL.Query(), Auth: r.Header.Get("Authorization")})
-	if r.Header.Get("Authorization") != "Bearer "+fakeToken {
+	if r.Header.Get("Authorization") != "Bearer "+f.token {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"message": "401 Unauthorized"})
 		return
 	}
@@ -174,7 +179,8 @@ func (f *fakeGitLab) serve(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Location", "https://elsewhere.example/api/v4/projects/1")
 			w.WriteHeader(code)
 		default:
-			writeJSON(w, code, map[string]string{"message": "fixture failure with Bearer " + fakeToken})
+			// Upstream errors can echo a credential in many shapes.
+			writeJSON(w, code, map[string]string{"message": "fixture failure with Bearer " + f.token + " access_token=" + f.token + " raw " + f.token})
 		}
 		return
 	}
@@ -316,6 +322,10 @@ func (f *fakeGitLab) graphQL(w http.ResponseWriter, r *http.Request) {
 	raw, _ := io.ReadAll(r.Body)
 	require.NoError(f.t, json.Unmarshal(raw, &body))
 	require.Equal(f.t, hierarchyQuery, body.Query)
+	if f.graphQLError != "" {
+		writeJSON(w, http.StatusOK, map[string]any{"errors": []map[string]string{{"message": f.graphQLError}}})
+		return
+	}
 	if f.noHierarchy {
 		writeJSON(w, http.StatusOK, map[string]any{"errors": []map[string]string{{"message": "Field 'workItems' doesn't exist on type 'Project'"}}})
 		return

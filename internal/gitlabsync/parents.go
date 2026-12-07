@@ -132,7 +132,7 @@ func (s *httpSession) Parents(ctx context.Context, projectPath string, iids []in
 			if hierarchyUnsupported(resp) {
 				return ParentData{Scan: ParentScanUnsupported}, nil
 			}
-			return ParentData{}, fmt.Errorf("GitLab hierarchy query failed: %s", redactTokenMaterial(resp.Errors[0].Message))
+			return ParentData{}, fmt.Errorf("GitLab hierarchy query failed: %s", s.redact(resp.Errors[0].Message))
 		}
 		if resp.Data == nil || resp.Data.Project == nil || resp.Data.Project.WorkItems == nil {
 			return ParentData{}, fmt.Errorf("GitLab hierarchy query returned no project")

@@ -213,6 +213,31 @@ func TestPartialFailureKeepsCursorAndRecoversWithoutDuplicates(t *testing.T) {
 	assert.Equal(t, 5, h.count())
 }
 
+func TestLastErrorNeverPersistsUnprefixedCredential(t *testing.T) {
+	t.Setenv("KATA_HOME", t.TempDir())
+	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	project, err := store.CreateProject(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	fake := newFakeGitLab(t)
+	fake.token = syntheticOAuthToken
+	cfg := fake.config(true, "")
+	raw, err := EncodeConfig(cfg)
+	require.NoError(t, err)
+	b, err := store.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: Provider, SourceKey: cfg.SourceKey(), RemoteID: cfg.RemoteID(), DisplayName: cfg.DisplayName(), Config: raw, IntervalSeconds: 300, ExpectedBinding: &db.IssueSyncBindingPrecondition{}})
+	require.NoError(t, err)
+	fake.fail(http.MethodGet, "/api/v4/projects/4242", http.StatusUnauthorized)
+	runner := NewRunner(RunnerConfig{Store: store, Fetcher: fake.fetcher(t), Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	_, err = runner.RunOnce(t.Context(), b.ID)
+	require.ErrorContains(t, err, "HTTP 401")
+	assert.NotContains(t, err.Error(), syntheticOAuthToken)
+	status, err := store.IssueSyncStatusByProject(t.Context(), project.ID)
+	require.NoError(t, err)
+	assert.Contains(t, status.LastError, "HTTP 401")
+	assert.NotContains(t, status.LastError, syntheticOAuthToken, "persisted LastError")
+}
+
 func TestSourceIdentityMismatchFailsClosed(t *testing.T) {
 	h := newRunnerHarness(t, true, "")
 	h.seed()
