@@ -683,10 +683,16 @@ func attachRun(
 	group.Hold()
 	for _, worker := range workers {
 		group.Go(worker.Name, func() {
+			// The group recovers a worker that panics and logs the panic.
+			// Deferred so that worker still reports a result and ends the run.
+			result := fmt.Errorf("kata: %s worker panicked", worker.Name)
+			defer func() {
+				workerErrs <- result
+				// The run's shutdowner never fails.
+				_ = shutdown.Shutdown()
+			}()
 			err := worker.Run(runCtx)
-			workerErrs <- workerResult(worker.Name, err, runCtx.Err())
-			// The run's shutdowner never fails.
-			_ = shutdown.Shutdown()
+			result = workerResult(worker.Name, err, runCtx.Err())
 		})
 	}
 	group.Attach(lc)

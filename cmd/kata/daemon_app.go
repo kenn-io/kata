@@ -714,6 +714,8 @@ type daemonServeParams struct {
 // step does.
 type daemonRun struct {
 	workers *lifecycle.Workers
+	// shutdown asks the daemon to stop.
+	shutdown func()
 	// producers keeps accepting hook jobs from handlers and workers that
 	// commit while they wind down.
 	producers interface{ BeginProducerDrain() }
@@ -728,14 +730,28 @@ type daemonRun struct {
 	stopServing func(context.Context) error
 }
 
-// register hands fx three hooks in the order it starts them: serve and
-// publish readiness, start the background workers, and (stop only) begin the
-// drain. fx stops them in the reverse order, so the drain begins first, and
-// handlers and workers are joined before any component they use is stopped.
+// register hands fx its hooks in the order it starts them: serve and publish
+// readiness, start the background workers, and (stop only) begin the drain.
+// fx stops them in the reverse order, so the drain begins first, and handlers
+// and workers are joined before any component they use is stopped.
+//
+// The worker group recovers a worker that panics and leaves the rest running.
+// The daemon stops when that happens, so it never serves without one of its
+// workers, and reports the failure once the workers are joined.
 func (r daemonRun) register(lc fx.Lifecycle) {
+	lc.Append(fx.StopHook(r.workers.Err))
 	lc.Append(fx.StartHook(r.serve))
+	draining := make(chan struct{})
+	r.workers.Go("worker-failures", func() {
+		select {
+		case <-r.workers.Failure():
+			r.shutdown()
+		case <-draining:
+		}
+	})
 	r.workers.Attach(lc)
 	lc.Append(fx.StopHook(func(ctx context.Context) error {
+		close(draining)
 		// Producers may commit work after cancellation. Keep their hook handoff
 		// path open before sealing top-level idle admission.
 		r.producers.BeginProducerDrain()
@@ -751,7 +767,11 @@ func serveDaemon(in daemonServeParams) {
 	launch, life, workers := in.Base.Launch, in.Base.Life, in.Base.Workers
 	var serving *daemon.Serving
 	var runtimeFile string
-	run := daemonRun{workers: workers, producers: in.Hooks, cancel: life.cancel}
+	run := daemonRun{
+		workers: workers, producers: in.Hooks, cancel: life.cancel,
+		// The daemon's shutdowner never fails.
+		shutdown: func() { _ = in.Shutdown.Shutdown() },
+	}
 	if controller := in.Base.Idle.controller; controller != nil {
 		run.stopAdmission = controller.Stop
 	}

@@ -125,7 +125,7 @@ func Run(ctx context.Context, opts Options) error {
 		startSSE(sseCtx, sseHC, endpoint, sseProjectScope(bi.scope), m.sseCh, m.connGen)
 	}
 	started := time.Now()
-	err = runProgram(ctx, tea.NewProgram(m, programOpts(opts)...))
+	err = runProgram(ctx, tea.NewProgram(m, programOpts(opts)...), streams)
 	c.ReportSessionEnded(time.Since(started))
 	return err
 }
@@ -135,10 +135,25 @@ func Run(ctx context.Context, opts Options) error {
 // joins its input reader before it restores the terminal. tea.WithContext
 // kills the program instead, which closes the input reader while its read
 // loop is still using it.
-func runProgram(ctx context.Context, p *tea.Program) error {
+//
+// streams recovers a stream that panics and leaves the program running
+// without live updates. runProgram quits the program and returns the failure.
+func runProgram(ctx context.Context, p *tea.Program, streams *lifecycle.Workers) error {
 	stop := context.AfterFunc(ctx, p.Quit)
 	defer stop()
+	ended := make(chan struct{})
+	streams.Go("stream failures", func() {
+		select {
+		case <-streams.Failure():
+			p.Quit()
+		case <-ended:
+		}
+	})
 	_, err := p.Run()
+	close(ended)
+	if failure := streams.Err(); failure != nil {
+		return failure
+	}
 	if err == nil && ctx.Err() != nil {
 		// Report the cancellation as Bubble Tea reports a context that kills it.
 		return fmt.Errorf("%w: %w", tea.ErrProgramKilled, ctx.Err())

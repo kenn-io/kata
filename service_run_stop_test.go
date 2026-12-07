@@ -8,10 +8,15 @@ import (
 	"fmt"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/fx"
+
+	"go.kenn.io/kata/internal/components"
+	"go.kenn.io/kit/lifecycle"
 )
 
 func TestServiceRunTreatsCallerDeadlineAsCleanShutdown(t *testing.T) {
@@ -225,5 +230,24 @@ func TestFenceRecorderPreservesStopPriorityAcrossInternalUnwind(t *testing.T) {
 			fence, runStop{reason: stopContextDone, err: context.Canceled}, []error{nil})
 		require.ErrorIs(t, err, context.Canceled)
 		assert.ErrorContains(t, err, "worker transaction fence")
+	})
+}
+
+// The worker group recovers a worker that panics, so that worker never
+// returns to report its result. Run waits for one result from every worker.
+func TestRunEndsAndReportsAWorkerThatPanics(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var results <-chan error
+		app, err := lifecycle.New(t.Context(), nil, fx.Invoke(func(lc fx.Lifecycle, shutdown fx.Shutdowner) {
+			results = attachRun(t.Context(), lc, shutdown, &fenceRecorder{cancel: func() {}}, []components.Worker{
+				{Name: "sync", Run: func(context.Context) error { panic("boom") }},
+			})
+		}))
+		require.NoError(t, err)
+		require.NoError(t, app.Start(t.Context()))
+
+		<-app.Done()
+		require.EqualError(t, <-results, "kata: sync worker panicked")
+		require.NoError(t, app.Stop(t.Context()))
 	})
 }

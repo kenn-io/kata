@@ -26,7 +26,9 @@ type daemonRunFixture struct {
 	// past cancellation until closed.
 	releaseWorker   chan struct{}
 	releaseHandlers chan struct{}
-	app             *lifecycle.App
+	// crash makes the backup worker panic.
+	crash chan struct{}
+	app   *lifecycle.App
 }
 
 func (f *daemonRunFixture) record(event string) {
@@ -45,7 +47,9 @@ func (f *daemonRunFixture) BeginProducerDrain() { f.record("hook producers drain
 
 func newDaemonRunFixture(t *testing.T) *daemonRunFixture {
 	t.Helper()
-	f := &daemonRunFixture{releaseWorker: make(chan struct{}), releaseHandlers: make(chan struct{})}
+	f := &daemonRunFixture{
+		releaseWorker: make(chan struct{}), releaseHandlers: make(chan struct{}), crash: make(chan struct{}),
+	}
 	f.life, f.cancel = context.WithCancel(t.Context())
 	workers := lifecycle.NewWorkers()
 	workers.Hold()
@@ -55,10 +59,18 @@ func newDaemonRunFixture(t *testing.T) *daemonRunFixture {
 		<-f.releaseWorker
 		f.record("worker exited")
 	})
-	app, err := lifecycle.New(t.Context(), nil, fx.StopTimeout(time.Minute), fx.Invoke(func(lc fx.Lifecycle) {
+	workers.Go("backup", func() {
+		select {
+		case <-f.crash:
+			panic("boom")
+		case <-f.life.Done():
+		}
+	})
+	app, err := lifecycle.New(t.Context(), nil, fx.StopTimeout(time.Minute), fx.Invoke(func(lc fx.Lifecycle, shutdown fx.Shutdowner) {
 		lc.Append(fx.StopHook(func() { f.record("hooks stopped") }))
 		daemonRun{
 			workers:       workers,
+			shutdown:      func() { _ = shutdown.Shutdown() },
 			producers:     f,
 			stopAdmission: func() { f.record("idle admission sealed") },
 			cancel: func() {
@@ -151,4 +163,20 @@ func TestDaemonKeepsHooksRunningWhenProducerOutlivesShutdownDeadline(t *testing.
 			})
 		})
 	}
+}
+
+func TestDaemonStopsAndReportsAWorkerThatPanics(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newDaemonRunFixture(t)
+		close(f.releaseWorker)
+		close(f.releaseHandlers)
+		done := make(chan error, 1)
+		go func() { done <- f.app.Run(t.Context()) }()
+		synctest.Wait()
+
+		close(f.crash)
+
+		require.ErrorContains(t, <-done, "worker backup: panic: boom")
+		require.Contains(t, f.recorded(), "hooks stopped", "the daemon must stop every component in order")
+	})
 }

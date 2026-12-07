@@ -104,8 +104,12 @@ once as an fx constructor and collects the workers in a value group. A host
 supplies the store, the event publisher, the integrations, and a
 `components.Host` value for what differs between hosts, such as idle admission
 and sync intervals. The daemon logs a worker that fails and keeps running. The
-Service ends its `Run` and returns the failure. A new background worker goes in
-`internal/components` so both hosts get it.
+Service ends its `Run` and returns the failure. A worker that panics does not
+crash the process: kit's worker group recovers the panic and logs it with its
+stack. The daemon then shuts down in the usual order and exits with the
+failure, the Service ends its `Run` with an error that names the worker, and
+the TUI quits and reports a panic in an event stream. A new background worker
+goes in `internal/components` so both hosts get it.
 
 A CLI command that runs once builds a small graph through `lifecycle.OneShot`
 (`cmd/kata/cli_graph.go`). The command body asks for what it needs, such as a
