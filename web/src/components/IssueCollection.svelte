@@ -1566,7 +1566,11 @@
     {/if}
     {#if showIDHover}
       <div class="id-hover">
-        <CopyValue value={issue.short_id} label={`task ID ${issue.short_id}`} />
+        <CopyValue
+          value={issue.short_id}
+          label="task ID"
+          ariaLabel={`Copy task ID ${issue.short_id}`}
+        />
       </div>
     {/if}
     {#if onOpenGraph}

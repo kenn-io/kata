@@ -419,7 +419,11 @@
       <header class="detail-top">
         <div class="detail-heading">
           <div class="detail-kicker">
-            <CopyValue value={issue.issue.short_id} label={`task ID ${issue.issue.short_id}`} />
+            <CopyValue
+              value={issue.issue.short_id}
+              label="task ID"
+              ariaLabel={`Copy task ID ${issue.issue.short_id}`}
+            />
           </div>
           <div class="detail-actions">
             {#if onOpenGraph}

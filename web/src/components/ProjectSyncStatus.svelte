@@ -473,10 +473,4 @@
     min-width: 0;
     color: var(--text-primary);
   }
-  code {
-    flex: 1;
-    font-size: var(--font-size-xs);
-    overflow-wrap: anywhere;
-    min-width: 0;
-  }
 </style>
