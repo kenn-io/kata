@@ -14,13 +14,13 @@ import (
 // Unblocked describes the blocker that left an opted-in issue unblocked. The
 // zero value means the issue is not unblocked.
 type Unblocked struct {
-	// By is the display ref of the blocker that closed last.
+	// By is the display ref of the blocker LastUnblocker picked.
 	By string
-	// AfterEventID is the local event id at which that blocker stopped
-	// blocking: the earliest of its latest issue.closed, issue.soft_deleted
-	// and project.removed events that still hold, or 0 when the local log
-	// holds none. A blocker closed by connector sync, re-run import or
-	// snapshot restatement keeps whatever id it had (0, or an earlier close
+	// AfterEventID is that blocker's departure: the smallest of the latest
+	// issue.closed, issue.soft_deleted and project.removed event ids among the
+	// states it is in, or 0 when the local log holds none. There is no check
+	// for a later reopen, so a blocker closed by connector sync, re-run import
+	// or snapshot restatement keeps whatever id it had (0, or an earlier close
 	// before a reopen). A person's clear by a later local event suppresses a
 	// new request.
 	AfterEventID int64
@@ -83,7 +83,7 @@ func NotifyOnUnblock(current jsontext.Value) bool {
 
 // PlanDueNotification returns an ordinary issue metadata patch. An empty map
 // means the issue's current inbox state already matches its planning dates.
-// unblocked names the blocker that closed last, or is the zero value when the
+// unblocked names the blocker LastUnblocker picked, or is the zero value when the
 // issue is not opted in or still has an open blocker. While the issue is
 // unblocked and the slot is empty, an unblock request is written unless a
 // non-system actor cleared one after that blocker departed. A request the
