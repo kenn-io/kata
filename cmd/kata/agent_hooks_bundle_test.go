@@ -19,14 +19,6 @@ func TestKitAgentHookAttentionBundle(t *testing.T) {
 			opts := nativeAgentHookOptions{Agent: target, Scope: "user", ConfigPath: path, Executable: "kata", Contract: true, Attention: true}
 			plan, err := planKitAgentHooks(opts, false)
 			require.NoError(t, err)
-			if target == "codex" || target == "claude" {
-				endTimeout := 10 * time.Second
-				if target == "codex" {
-					endTimeout = 3 * time.Second
-				}
-				require.Equal(t, 10*time.Second, kitAgentHookRegistration(opts, attentionStartHook).Hooks[0].Timeout)
-				require.Equal(t, endTimeout, kitAgentHookRegistration(opts, attentionEndHook).Hooks[0].Timeout)
-			}
 			require.True(t, plan.Contract)
 			require.True(t, plan.AttentionStart)
 			require.True(t, plan.AttentionEnd)
@@ -52,21 +44,6 @@ func TestKitAgentHookAttentionBundle(t *testing.T) {
 			// independently installed lifecycle directions present.
 			before, err := os.ReadFile(path) //nolint:gosec // G304: isolated native configuration fixture under TempDir.
 			require.NoError(t, err)
-			if target == "codex" {
-				legacy := bytes.Replace(before, []byte(`"timeout": 3`), []byte(`"timeout": 10`), 1)
-				require.NotEqual(t, before, legacy)
-				require.NoError(t, os.WriteFile(path, legacy, 0o600))
-				upgrade, err := planKitAgentHooks(opts, false)
-				require.NoError(t, err)
-				changed, err := publishNativeAgentHookPlan(upgrade)
-				require.NoError(t, err)
-				require.True(t, changed)
-				again, err := planKitAgentHooks(opts, false)
-				require.NoError(t, err)
-				changed, err = publishNativeAgentHookPlan(again)
-				require.NoError(t, err)
-				require.False(t, changed)
-			}
 			opts.Attention = false
 			again, err := planKitAgentHooks(opts, false)
 			require.NoError(t, err)
@@ -93,6 +70,46 @@ func TestKitAgentHookAttentionBundle(t *testing.T) {
 			require.Empty(t, entries)
 		})
 	}
+}
+
+func TestKitAgentHookAttentionTimeouts(t *testing.T) {
+	for _, tc := range []struct {
+		agent string
+		end   time.Duration
+	}{{"codex", 3 * time.Second}, {"claude", 10 * time.Second}} {
+		t.Run(tc.agent, func(t *testing.T) {
+			opts := nativeAgentHookOptions{Agent: tc.agent}
+			require.Equal(t, 10*time.Second, kitAgentHookRegistration(opts, attentionStartHook).Hooks[0].Timeout)
+			require.Equal(t, tc.end, kitAgentHookRegistration(opts, attentionEndHook).Hooks[0].Timeout)
+		})
+	}
+}
+
+func TestKitAgentHookCodexEndTimeoutUpgrade(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hooks.json")
+	opts := nativeAgentHookOptions{Agent: "codex", Scope: "user", ConfigPath: path, Executable: "kata", Contract: true, Attention: true}
+	plan, err := planKitAgentHooks(opts, false)
+	require.NoError(t, err)
+	_, err = publishNativeAgentHookPlan(plan)
+	require.NoError(t, err)
+	before, err := os.ReadFile(path)
+	require.NoError(t, err)
+	legacy := bytes.Replace(before, []byte(`"timeout": 3`), []byte(`"timeout": 10`), 1)
+	require.NotEqual(t, before, legacy)
+	require.NoError(t, os.WriteFile(path, legacy, 0o600))
+	plan, err = planKitAgentHooks(opts, false)
+	require.NoError(t, err)
+	changed, err := publishNativeAgentHookPlan(plan)
+	require.NoError(t, err)
+	require.True(t, changed)
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	plan, err = planKitAgentHooks(opts, false)
+	require.NoError(t, err)
+	changed, err = publishNativeAgentHookPlan(plan)
+	require.NoError(t, err)
+	require.False(t, changed)
 }
 
 func TestKitAgentHookClaudeAttentionUsesLifecycleMatchers(t *testing.T) {

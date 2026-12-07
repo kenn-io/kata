@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"os"
@@ -55,11 +54,6 @@ func TestAgentHooksSetupDefaultsAndComponentSelection(t *testing.T) {
 						require.Equal(t, jsontext.Value("3"), entry.Fields["timeout"])
 					}
 				}
-				data, err := os.ReadFile(path)
-				require.NoError(t, err)
-				require.NoError(t, os.WriteFile(path, bytes.Replace(data, []byte(`"timeout": 3`), []byte(`"timeout": 10`), 1), 0o600))
-				requireCodexComponents(t, path, true, true, false)
-				require.NoError(t, os.WriteFile(path, data, 0o600))
 			}
 			_, err = runHookSetup(t, "install", "codex", "--scope", "project", "--workspace", dir, "--executable", os.Args[0], "--contract-only")
 			require.NoError(t, err)
@@ -70,6 +64,25 @@ func TestAgentHooksSetupDefaultsAndComponentSelection(t *testing.T) {
 			_, err = runHookSetup(t, "uninstall", "codex", "--scope", "project", "--workspace", dir)
 			require.NoError(t, err)
 			requireCodexComponents(t, path, false, false, false)
+		})
+	}
+}
+
+func TestCodexSessionEndTimeoutConfigured(t *testing.T) {
+	for _, tc := range []struct {
+		name, timeout string
+		configured    bool
+	}{
+		{"three seconds", `,"timeout":3`, true},
+		{"five seconds", `,"timeout":5`, false},
+		{"legacy timeout", `,"timeout":10`, false},
+		{"missing timeout", ``, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "hooks.json")
+			data := `{"hooks":{"SessionEnd":[{"hooks":[{"type":"command","command":"kata agent-hook attention-native codex end","commandWindows":"kata agent-hook attention-native codex end"` + tc.timeout + `}]}]}}`
+			require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+			requireCodexComponents(t, path, false, false, tc.configured)
 		})
 	}
 }
