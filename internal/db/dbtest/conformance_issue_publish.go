@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -608,8 +609,9 @@ func checkIssuePublishFederatedMove(t *testing.T, store db.Storage, _ Backend) e
 	require.NoError(t, err)
 
 	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: target.ID, SpokeInstanceUID: move.OriginInstanceUID, BoundActor: "worker", EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: move}}})
-	var pendingErr *db.IssuePublicationPendingError
-	require.ErrorAs(t, err, &pendingErr, "a pushed move of the pending issue must be refused")
+	pendingErr, ok := errors.AsType[*db.IssuePublicationPendingError](err)
+	require.True(t, ok, "a pushed move of the pending issue must be refused: %v", err)
+	require.NotNil(t, pendingErr)
 	require.Equal(t, pending.AttemptUID, pendingErr.AttemptUID)
 	got, err := store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
