@@ -57,7 +57,7 @@ func registerCronJobEnabledHandlers(h huma.API, cfg ServerConfig, put func(conte
 			}
 		}
 		if discard {
-			result, err := cfg.DB.ResumeCronJob(ctx, db.ResumeCronJobIn{ProjectID: projectID, UID: id, Actor: actor, ExpectedEventUID: body.ExpectedEventUID, DiscardMissed: true})
+			result, err := cfg.DB.ResumeCronJob(ctx, db.ResumeCronJobIn{ProjectID: projectID, UID: id, Actor: actor, ExpectedEventUID: body.ExpectedEventUID, DiscardMissed: true, Access: cronRequestAccess(ctx)})
 			if err != nil {
 				return nil, cronAPIError(ctx, cfg, err, projectID, id, true)
 			}

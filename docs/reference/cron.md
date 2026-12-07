@@ -671,7 +671,8 @@ release. Existing projects allow both operations until the owner sets a policy.
 
 A job change that only sets `enabled` from `true` to `false` remains available
 to ordinary project writers. Changing its name, lifecycle or any other field
-requires `define`. Notification jobs use ordinary project write authority.
+requires `define`, and so does resuming an `execute` job, with or without
+`discard_missed`. Notification jobs use ordinary project write authority.
 
 Each grant uses `any`, which permits ordinary project writers, or `teams`,
 which permits members of any listed team. `teams` with no teams denies that

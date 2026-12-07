@@ -82,6 +82,22 @@ func TestCronAccessAdministrationAndEnforcement(t *testing.T) {
 		paused.Enabled = false
 		code, _, raw = f.request(t, http.MethodPut, base+"/jobs/"+job.Job.UID, "member", map[string]any{"actor": "member", "name": job.Job.Name, "definition": paused, "expected_event_uid": job.Job.DefinitionEventUID}, nil)
 		require.Equal(t, 200, code, string(raw), "pure pause remains permitted")
+		require.NoError(t, json.Unmarshal(raw, &job))
+		// Resuming an execute job re-enables it, so it needs the define grant on
+		// both resume paths, and a refused discard leaves no missed-run cutoff.
+		for _, discard := range []bool{false, true} {
+			resume := map[string]any{"actor": "member", "expected_event_uid": job.Job.DefinitionEventUID, "discard_missed": discard}
+			code, _, raw = f.request(t, http.MethodPost, base+"/jobs/"+job.Job.UID+"/resume", "member", resume, nil)
+			require.Equalf(t, 403, code, "discard=%v: %s", discard, raw)
+			require.Contains(t, string(raw), "define grant")
+		}
+		stored, err := store.CronJob(ctx, f.public.ID, job.Job.UID)
+		require.NoError(t, err)
+		require.False(t, stored.Definition.Enabled)
+		require.Equal(t, job.Job.DefinitionEventUID, stored.DefinitionEventUID)
+		project, err := store.ProjectByID(ctx, f.public.ID)
+		require.NoError(t, err)
+		require.NotContains(t, string(project.Metadata), db.CronPassoverMetadataPrefix+job.Job.UID)
 	})
 }
 
