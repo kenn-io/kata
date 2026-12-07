@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/federationpublication"
+	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kata/internal/uid"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -359,6 +360,13 @@ func ResumeFederationAdoption(ctx context.Context, cfg ServerConfig, in *api.Con
 		if err != nil {
 			return body, err
 		}
+		signing, err := federationBridgeSigningSource(ctx, cfg, in, hub.origin, op.ProjectUID, hub.signingRequired)
+		if err != nil {
+			return body, err
+		}
+		if credential, err = adoptionCredentialWithSigning(ctx, cfg.federationCredentialStore(), op.ProjectUID, credential, signing); err != nil {
+			return body, err
+		}
 		if binding.RelayConfig.UpstreamRevoked {
 			if err := reauthorizeAdoptionParent(ctx, cfg, in, hub, op, binding, credential); err != nil {
 				return body, err
@@ -614,6 +622,9 @@ func attachAdoption(ctx context.Context, cfg ServerConfig, in *api.ConnectFedera
 		if !candidate.ManagedByConfig || candidate.Provider != nil || candidate.LeavePending || candidate.HubURL != op.TargetOrigin || candidate.HubProjectID != op.HubProjectID || candidate.Actor != op.Account || candidate.HubCatalog != op.CatalogName || candidate.SpokeProjectName != op.ProjectName || candidate.RequestedActor != strings.TrimSpace(in.Body.Actor) || candidate.Token == "" || candidate.Capabilities != "claim,pull,push" {
 			return empty, candidate, adoptionConflict("saved adoption credential selects a different bridge")
 		}
+		if candidate, err = adoptionCredentialWithSigning(ctx, credentials, op.ProjectUID, candidate, signing); err != nil {
+			return empty, candidate, err
+		}
 	} else {
 		token, err := newPlaintextToken()
 		if err != nil {
@@ -679,6 +690,30 @@ func attachAdoption(ctx context.Context, cfg ServerConfig, in *api.ConnectFedera
 		return result.Binding, candidate, federationReplicaAPIError(err)
 	}
 	return result.Binding, active, nil
+}
+
+// adoptionCredentialWithSigning saves a signing source chosen on a retry onto
+// the retained adoption credential, which an interrupted attempt may have
+// saved before the hub required signing. A retained source already won
+// selection, so only an unsigned credential changes.
+func adoptionCredentialWithSigning(ctx context.Context, credentials config.FederationCredentialStore, projectUID string, credential config.FederationCredential, signing *signingpolicy.Source) (config.FederationCredential, error) {
+	if signing == nil || credential.Signing != nil {
+		return credential, nil
+	}
+	replacer, ok := credentials.(config.FederationCredentialReplacer)
+	if !ok {
+		return credential, api.NewError(http.StatusServiceUnavailable, "federation_credentials_unavailable", "exact bridge credential replacement unavailable", "", nil)
+	}
+	source := *signing
+	replacement := credential
+	replacement.Signing = &source
+	if err := replacer.ReplaceFederationCredential(ctx, config.FederationCredentialReplacement{ProjectUID: projectUID, Expected: credential, Replacement: replacement}); err != nil {
+		if errors.Is(err, config.ErrFederationCredentialConflict) {
+			return credential, adoptionConflict("saved adoption credential changed during the retry")
+		}
+		return credential, credentialIOError("save adoption signing source")
+	}
+	return replacement, nil
 }
 
 // adoptionCredentialProof is called inside the native transaction while the
