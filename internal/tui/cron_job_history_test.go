@@ -11,6 +11,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -650,4 +651,42 @@ func TestCronJobHistoryBackFallsBackWhenRunDisappears(t *testing.T) {
 	require.Equal(t, position, *m.cronCursor())
 	_, refs := historyView(m)
 	require.NotContains(t, refs, cronRef{cronRuns, "r1"})
+}
+
+func TestCronJobHistoryRunCancelsOutsideProjectRuns(t *testing.T) {
+	m, api := runtimeFixture(t, false)
+	m, _ = pressEnter(m)
+	require.Equal(t, cronJobs, m.cron.stack[0].ref.kind)
+	// The project's newest runs lack this job's still-running older run.
+	old := historyRun("old-run", "running", "Still going", 900*time.Hour)
+	old.JobUID, old.Revision = new(api.shown.UID), 3
+	m = withJobHistory(m, []generated.CronRun{old})
+	require.False(t, slices.ContainsFunc(m.cron.data.runs, func(r generated.CronRun) bool { return r.UID == "old-run" }))
+	m = cursorOn(t, m, cronRef{cronRuns, "old-run"})
+	m, _ = pressEnter(m)
+	api.run = db.CronRun{UID: "old-run", ProjectID: 7, Status: "running", Revision: 3}
+	m = runtimeDialog(t, m, 'X')
+	m, cmd := m.routeModalKey(keyRune('y'))
+	runtimeDone(t, m, cmd)
+	require.Len(t, api.calls, 1)
+	require.Equal(t, runtimeRequestCall{7, api.calls[0].id, "cancel", "old-run", "operator"}, api.calls[0])
+}
+
+func TestCronJobDetailReloadRetriesProjectReads(t *testing.T) {
+	m, fixture := historyFixture(t, map[string]cronTestPage{
+		historyJob + "@": {runs: []generated.CronRun{historyRun("r1", "succeeded", "Newest", time.Hour)}},
+	})
+	a := &cronReloadReadAPI{cronReadTestAPI: fixture}
+	m.api = a
+	// The last project read failed; the daemon is reachable again.
+	m.cron.data.jobsErr = errors.New("connection refused")
+	m, cmd := pressEnter(m)
+	m = drainCron(m, cmd)
+	require.Zero(t, a.calls)
+	m, cmd = updateModel(m, tea.KeyPressMsg{Code: 'r', Text: "r"})
+	m = drainCron(m, cmd)
+	require.Equal(t, 1, a.calls, "r rereads the job definitions")
+	require.NoError(t, m.cron.data.jobsErr)
+	require.Zero(t, a.projectRunReads, "job reload must not read project-wide runs")
+	require.Equal(t, []string{historyJob + "@", historyJob + "@"}, a.jobReads)
 }

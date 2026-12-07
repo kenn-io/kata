@@ -40,6 +40,7 @@ type cronData struct {
 	project                           cronProjectState
 	projectErr                        error
 	conn, scope, events, parentEvents uint64
+	runEvents                         uint64 // the run events its runs were read at
 	jobs                              []generated.CronJob
 	passovers                         map[string]*db.CronPassoverState
 	workflows                         []generated.CronWorkflow
@@ -107,12 +108,18 @@ func (m Model) fetchCron() tea.Cmd {
 	// goroutine, and Update may replace m.cron.data meanwhile.
 	var progress map[string]cron.RecurringProgress
 	var parentOpen map[string]bool
-	readParents := true
+	readParents, readRuns := true, true
+	data := cronData{conn: m.connGen, scope: m.scopeGen, events: m.cron.events, parentEvents: m.cron.parentEvents, runEvents: m.cron.runEvents}
 	if previous := m.cron.data; previous != nil {
 		progress, parentOpen = previous.progress, previous.parentOpen
 		readParents = parentOpen == nil || previous.parentsIncomplete || previous.parentEvents != m.cron.parentEvents
+		// A job detail reads its own runs, so its refresh keeps the project's
+		// runs until a run event changes them.
+		readRuns = m.cronOpenJob() == "" || previous.runsErr != nil || previous.runEvents != m.cron.runEvents
+		if !readRuns {
+			data.runs, data.skippedLeftOut = previous.runs, previous.skippedLeftOut
+		}
 	}
-	data := cronData{conn: m.connGen, scope: m.scopeGen, events: m.cron.events, parentEvents: m.cron.parentEvents}
 	return func() tea.Msg {
 		data.project, data.projectErr = cronRead(reader.readCronProjectState, id)
 		if slices.Contains(data.project.controls, "run_request") || slices.Contains(data.project.controls, "cancel_request") {
@@ -121,8 +128,10 @@ func (m Model) fetchCron() tea.Cmd {
 		jobs, err := cronRead(reader.ListCronJobs, id)
 		data.jobs, data.passovers, data.jobsErr = jobs.Jobs, jobs.Passovers, err
 		data.workflows, data.workflowsErr = cronRead(reader.ListCronWorkflows, id)
-		list, err := cronRead(reader.ListCronRuns, id)
-		data.runs, data.skippedLeftOut, data.runsErr = list.runs, list.filtered, err
+		if readRuns {
+			list, err := cronRead(reader.ListCronRuns, id)
+			data.runs, data.skippedLeftOut, data.runsErr = list.runs, list.filtered, err
+		}
 		switch {
 		case data.jobsErr != nil:
 			// Without jobs no parent is known; show previews as unavailable and
@@ -352,11 +361,12 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		}
 	case key == "/" && len(m.cron.stack) == 0:
 		m.cron.filtering = true
-	case key == "r" && m.cronOpenJob() != "":
-		m, cmd = m.cronReadHistory("")
 	case key == "r":
 		m.cron.events++
 		m.invalidateCronParentCache()
+		if m.cronOpenJob() != "" {
+			m, cmd = m.cronReadHistory("")
+		}
 	}
 	*cursor = min(max(*cursor, 0), max(len(lines)-1, 0))
 	return m, cmd

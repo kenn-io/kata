@@ -152,6 +152,19 @@ func (m Model) cronKeepJobRunSelection(old Model) Model {
 	return m
 }
 
+// cronShownRun is the run a run detail shows: the observation opened from a
+// job's pages, else the project's loaded run.
+func (m Model) cronShownRun(uid string) (generated.CronRun, bool) {
+	if n := len(m.cron.stack); n > 0 && m.cron.stack[n-1].run != nil && m.cron.stack[n-1].ref == (cronRef{cronRuns, uid}) {
+		return *m.cron.stack[n-1].run, true
+	}
+	i := slices.IndexFunc(m.cron.data.runs, func(r generated.CronRun) bool { return r.UID == uid })
+	if i < 0 || m.cron.data.runsErr != nil {
+		return generated.CronRun{}, false
+	}
+	return m.cron.data.runs[i], true
+}
+
 // cronJobRuns renders the loaded pages and marks possible changes since their read.
 func cronJobRuns(d *cronDoc, h *cronJobHistory, job string, events uint64) {
 	d.section("Run history of this job")
