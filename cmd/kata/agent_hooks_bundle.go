@@ -100,6 +100,9 @@ func kitAgentHookRegistration(opts nativeAgentHookOptions, kind agentHookKind) a
 		hook = agenthook.Hook{Event: agenthook.EventSessionStart, Timeout: 10 * time.Second}
 		if kind == attentionEndHook {
 			hook.Event = agenthook.EventSessionEnd
+			if agent == agenthook.AgentCodex {
+				hook.Timeout = codexSessionEndTimeout
+			}
 		}
 		if agent == agenthook.AgentClaude {
 			for _, spec := range claudeHookSpecs() {

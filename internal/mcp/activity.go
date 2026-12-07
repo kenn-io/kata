@@ -240,7 +240,7 @@ type StreamEvent struct {
 	IssueShortID        string `json:"issue_short_id,omitempty"`
 	RelatedIssueUID     string `json:"related_issue_uid,omitempty"`
 	RelatedIssueShortID string `json:"related_issue_short_id,omitempty"`
-	Payload             any    `json:"payload,omitempty"`
+	Payload             any    `json:"payload,omitempty" jsonschema:"Event-type-specific JSON payload"`
 }
 
 func registerActivityTools(server *sdkmcp.Server, handlers toolHandlers) {

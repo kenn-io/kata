@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
-	"go.kenn.io/kata/internal/testenv"
 )
 
 func pgDatabaseDeadlocks(ctx context.Context, t *testing.T, store *pgstore.Store) int64 {
@@ -78,15 +77,10 @@ func TestSharedTargetLinkWritesDoNotDeadlockOnLockUpgrade(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	pgstore.ParallelTestSlot(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
-	t.Cleanup(cleanup)
-
-	store, err := pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{
-		Schema: "atomic_edit_lock_order_store", SchemaMode: pgstore.SchemaModeBootstrap,
-	})
-	require.NoError(t, err)
+	store, _ := openConformanceStore(t)
 	t.Cleanup(func() { _ = store.Close() })
 
 	project, err := store.CreateProject(ctx, "spoke-project")
@@ -180,15 +174,10 @@ func TestLinkWritesFollowProjectBeforeIssueLockOrder(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	pgstore.ParallelTestSlot(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
-	t.Cleanup(cleanup)
-
-	store, err := pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{
-		Schema: "link_project_lock_order_store", SchemaMode: pgstore.SchemaModeBootstrap,
-	})
-	require.NoError(t, err)
+	store, _ := openConformanceStore(t)
 	t.Cleanup(func() { _ = store.Close() })
 
 	project, err := store.CreateProject(ctx, "spoke-project")

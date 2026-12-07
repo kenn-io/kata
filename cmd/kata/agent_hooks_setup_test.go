@@ -56,6 +56,23 @@ func TestAgentHooksSetupDefaultsAndComponentSelection(t *testing.T) {
 	}
 }
 
+func TestCodexSessionEndTimeoutConfigured(t *testing.T) {
+	for _, tc := range []struct {
+		name, timeout string
+		configured    bool
+	}{
+		{"three seconds", `,"timeout":3`, true},
+		{"legacy timeout", `,"timeout":10`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "hooks.json")
+			data := `{"hooks":{"SessionEnd":[{"hooks":[{"type":"command","command":"kata agent-hook attention-native codex end","commandWindows":"kata agent-hook attention-native codex end"` + tc.timeout + `}]}]}}`
+			require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+			requireCodexComponents(t, path, false, false, tc.configured)
+		})
+	}
+}
+
 func TestAgentHooksSetupLocalAndConflictsBeforeWrites(t *testing.T) {
 	for _, args := range [][]string{{"--local", "--scope", "user"}, {"--contract-only", "--attention"}, {"--contract-only", "--managed-attention"}} {
 		t.Run(strings.Join(args, "_"), func(t *testing.T) {
