@@ -1856,6 +1856,10 @@ components:
           items:
             type: string
           type: array
+        argv:
+          items:
+            type: string
+          type: array
         command:
           type: string
         key:
@@ -1877,6 +1881,10 @@ components:
     CronWorkflowStepResponse:
       properties:
         after:
+          items:
+            type: string
+          type: array
+        argv:
           items:
             type: string
           type: array
@@ -8661,7 +8669,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.102.0
+  version: 0.103.0
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:

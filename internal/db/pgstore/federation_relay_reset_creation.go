@@ -28,6 +28,10 @@ func (b relayResetBackend) RequireProjectEventFeatures(ctx context.Context, proj
 	return db.RequireProjectEventFeatures(ctx, b.tx, projectUID, true)
 }
 
+func (b relayResetBackend) RequireRepresentableWorkflows(ctx context.Context, projectID int64) error {
+	return db.RequireRepresentableWorkflows(ctx, b.tx, projectID)
+}
+
 func (b relayResetBackend) relayReleaseLookup(ctx context.Context) *db.EventIssueLookup {
 	return eventIssueLookup(db.WithoutIssueRegistries(db.WithAuthorizedProjects(ctx, nil)), b.tx)
 }

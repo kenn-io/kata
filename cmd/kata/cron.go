@@ -959,6 +959,14 @@ func (o cronCLIOptions) callWrite(a daemonAPI, c *kataclient.Client, projectID i
 		return cronCLIResponse(response.StatusCode, response.Body, err)
 	}
 	if o.resource == "workflow" && (o.action == "create" || o.action == "update") {
+		var envelope struct {
+			Definition jsontext.Value `json:"definition"`
+		}
+		if err := json.Unmarshal(raw, &envelope); err == nil && len(envelope.Definition) > 0 {
+			if err := cron.CheckWorkflowNullShapes(envelope.Definition); err != nil {
+				return nil, cronCLIValidation(err.Error())
+			}
+		}
 		var body generated.PutCronWorkflowBody
 		if err := decodeCronCLIRequest(raw, &body); err != nil {
 			return nil, err

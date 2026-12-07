@@ -69,8 +69,9 @@ const cronCommandRequestExample = `  # Adapter command job: save as command.json
 func cronRequestHelp(resource string) string {
 	if resource == "workflow" {
 		return `Both name and definition are required. The definition needs version: 1 and
-a nonempty steps array. Each step needs a unique key, kind, and the matching
-command or prompt. after names earlier step keys.`
+a nonempty steps array. Each step needs a unique key, kind ("command", "argv",
+or "prompt"), and the matching command, argv array, or prompt. after names
+earlier step keys.`
 	}
 	return `Both name and definition are required. A job definition needs version: 1,
 kind: "job", trigger, action, overlap, and catchup. enabled defaults to false.

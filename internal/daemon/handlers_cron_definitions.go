@@ -26,6 +26,8 @@ func cronAPIError(ctx context.Context, cfg ServerConfig, err error, projectID in
 		return apiErr
 	}
 	switch {
+	case errors.Is(err, db.ErrUnsupportedEventFeatures):
+		return federationFeatureError(err)
 	case errors.Is(err, db.ErrNotFound):
 		return api.NewError(404, "not_found", "cron not found", "", nil)
 	case errors.Is(err, cron.ErrInvalid):
@@ -365,12 +367,24 @@ func registerCronWorkflowHandlers(h huma.API, cfg ServerConfig) {
 		if _, err := activeProjectByID(ctx, cfg.DB, projectID); err != nil {
 			return nil, err
 		}
+		definition := body.Definition.Native()
 		if validate {
-			if err := cron.ValidateWorkflowInputs(body.Definition.Native().Options); err != nil {
+			if err := definition.Validate(); err != nil {
+				return nil, cronAPIError(ctx, cfg, err, projectID, id, false)
+			}
+			if err := cron.ValidateWorkflowInputs(definition.Options); err != nil {
 				return nil, cronAPIError(ctx, cfg, err, projectID, id, false)
 			}
 		}
-		value, event, err := cfg.DB.PutCronWorkflow(ctx, db.PutCronWorkflow{ProjectID: projectID, UID: id, ExpectedEventUID: body.ExpectedEventUID, Name: body.Name, Definition: body.Definition.Native(), Actor: actor, Deleted: deleted})
+		if definition.HasArgvSteps() {
+			var release func()
+			ctx, release, err = admitCronWorkflowArgv(ctx, cfg, projectID)
+			if err != nil {
+				return nil, err
+			}
+			defer release()
+		}
+		value, event, err := cfg.DB.PutCronWorkflow(ctx, db.PutCronWorkflow{ProjectID: projectID, UID: id, ExpectedEventUID: body.ExpectedEventUID, Name: body.Name, Definition: definition, Actor: actor, Deleted: deleted})
 		if err != nil {
 			return nil, cronAPIError(ctx, cfg, err, projectID, id, false)
 		}
