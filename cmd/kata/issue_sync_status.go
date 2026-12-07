@@ -72,6 +72,9 @@ func issueSyncPrintStatus(w io.Writer, provider, action string, status generated
 		if provider == "linear" {
 			fields = []struct{ key, label string }{{"workspace_id", "Workspace"}, {"team_id", "Team"}, {"project_id", "Linear project"}, {"closed_state_id", "Closed target"}, {"open_state_id", "Open target"}, {"since", "Since"}, {"title_prefix", "Title prefix"}}
 		}
+		if provider == "gitlab" {
+			fields = []struct{ key, label string }{{"host", "Host"}, {"project_path", "GitLab project"}, {"project_id", "Project ID"}, {"since", "Since"}, {"title_prefix", "Title prefix"}}
+		}
 		if provider == "ticktick" {
 			fields = []struct{ key, label string }{{"project_id", "TickTick project"}, {"title_prefix", "Title prefix"}}
 		}
@@ -159,6 +162,9 @@ func issueSyncConfigValue(config map[string]any, key string) string {
 	}
 	if value, ok := config[key].(string); ok {
 		return value
+	}
+	if value, ok := config[key].(float64); ok {
+		return strconv.FormatFloat(value, 'f', -1, 64)
 	}
 	if values, ok := config[key].([]any); ok {
 		var labels []string

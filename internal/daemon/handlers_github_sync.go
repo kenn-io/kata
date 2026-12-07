@@ -218,6 +218,8 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 				tracker = cfg.TwentySyncProgress
 			case issueSyncProviderTickTick:
 				tracker = cfg.TickTickSyncProgress
+			case issueSyncProviderGitLab:
+				tracker = cfg.GitLabSyncProgress
 			}
 			if progress := tracker.Snapshot(binding.ID, *status.SyncStartedAt); progress != nil {
 				body.Status.Progress = &api.IssueSyncProgressOut{Phase: progress.Phase, Completed: progress.Completed, Total: progress.Total, StartedAt: progress.StartedAt, UpdatedAt: progress.UpdatedAt}
@@ -268,6 +270,8 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 			runner = twentySyncRunner(cfg)
 		case issueSyncProviderTickTick:
 			runner = tickTickSyncRunner(cfg)
+		case issueSyncProviderGitLab:
+			runner = gitlabSyncRunner(cfg)
 		default:
 			runner = githubSyncRunner(cfg)
 		}
@@ -319,6 +323,8 @@ func upsertAndWakeIssueSync(ctx context.Context, cfg ServerConfig, provider stri
 		wake = cfg.TwentySyncWake
 	case issueSyncProviderTickTick:
 		wake = cfg.TickTickSyncWake
+	case issueSyncProviderGitLab:
+		wake = cfg.GitLabSyncWake
 	}
 	if wake != nil {
 		wake()
@@ -331,7 +337,7 @@ func validateIssueSyncProvider(provider string) (string, error) {
 	if provider == "" {
 		return "", api.NewError(http.StatusBadRequest, "validation", "issue sync provider is required", "", nil)
 	}
-	if provider != issueSyncProviderGitHub && provider != issueSyncProviderNotion && provider != issueSyncProviderPlane && provider != issueSyncProviderLinear && provider != issueSyncProviderTwenty && provider != issueSyncProviderTodoist && provider != issueSyncProviderTickTick {
+	if provider != issueSyncProviderGitHub && provider != issueSyncProviderNotion && provider != issueSyncProviderPlane && provider != issueSyncProviderLinear && provider != issueSyncProviderTwenty && provider != issueSyncProviderTodoist && provider != issueSyncProviderTickTick && provider != issueSyncProviderGitLab {
 		return "", api.NewError(http.StatusBadRequest, "validation", fmt.Sprintf("issue sync provider %q is not supported", provider), "", nil)
 	}
 	return provider, nil
@@ -353,6 +359,8 @@ func issueSyncEnableParams(ctx context.Context, cfg ServerConfig, provider strin
 		return twentySyncEnableParams(ctx, cfg, in)
 	case issueSyncProviderTickTick:
 		return tickTickSyncEnableParams(ctx, cfg, in)
+	case issueSyncProviderGitLab:
+		return gitlabSyncEnableParams(ctx, cfg, in)
 	default:
 		return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusBadRequest, "validation", fmt.Sprintf("issue sync provider %q is not supported", provider), "", nil)
 	}
@@ -588,6 +596,8 @@ func issueSyncStorageError(err error, provider string) error {
 			name = "Twenty"
 		case issueSyncProviderTickTick:
 			name = "TickTick"
+		case issueSyncProviderGitLab:
+			name = "GitLab"
 		}
 		return api.NewError(http.StatusConflict, "issue_sync_federation_conflict",
 			fmt.Sprintf("project is a federation spoke; enable %s sync on the hub project so federation can replicate %s issues to spokes", name, name), "", nil)

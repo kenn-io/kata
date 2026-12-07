@@ -63,9 +63,10 @@ Durable storage and HTTP lifecycle endpoints use the provider-neutral
 `issue_sync_*` model and `/issue-sync/{provider}/...` routes; the GitHub
 implementation is the first provider adapter on top of that model.
 
-GitLab, Linear, or other providers need their own credential design before
-implementation: issue sync config is allowed to carry provider identity, but it
-must not store raw API tokens.
+Other providers bring their own credential design. Issue sync config may carry
+provider identity, but it must not store raw API tokens. GitLab, for example,
+scopes an environment token to one host and otherwise reads `glab` credentials
+for the exact binding host; see [GitLab sync](../operations/gitlab-sync.md).
 
 ## Commands
 

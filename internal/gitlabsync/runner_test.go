@@ -1,0 +1,503 @@
+package gitlabsync
+
+import (
+	"io"
+	"log/slog"
+	"net/http"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/sqlitestore"
+	"go.kenn.io/kata/internal/issuesync"
+)
+
+type runnerHarness struct {
+	t        *testing.T
+	fake     *fakeGitLab
+	store    *sqlitestore.Store
+	project  db.Project
+	binding  db.IssueSyncBinding
+	runner   *issuesync.Runner
+	now      time.Time
+	warnings []string
+}
+
+func newRunnerHarness(t *testing.T, prefix bool, mode string) *runnerHarness {
+	t.Helper()
+	t.Setenv("KATA_HOME", t.TempDir())
+	ctx := t.Context()
+	store, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "kata.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	project, err := store.CreateProject(ctx, "spoke-project")
+	require.NoError(t, err)
+	h := &runnerHarness{t: t, fake: newFakeGitLab(t), store: store, project: project, now: time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)}
+	h.fake.now = func() time.Time { return h.now }
+	h.bind(h.fake.config(prefix, mode), nil)
+	h.runner = NewRunner(RunnerConfig{Store: store, Fetcher: h.fake.fetcher(t), Clock: func() time.Time { return h.now }, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	return h
+}
+
+func (h *runnerHarness) bind(cfg Config, expected *db.IssueSyncBindingPrecondition) {
+	h.t.Helper()
+	raw, err := EncodeConfig(cfg)
+	require.NoError(h.t, err)
+	b, err := h.store.UpsertIssueSyncBinding(h.t.Context(), db.UpsertIssueSyncBindingParams{
+		ProjectID: h.project.ID, Provider: Provider, SourceKey: cfg.SourceKey(), RemoteID: cfg.RemoteID(),
+		DisplayName: cfg.DisplayName(), Config: raw, IntervalSeconds: 300, ExpectedBinding: expected,
+	})
+	require.NoError(h.t, err)
+	h.binding = b
+}
+
+func (h *runnerHarness) rebind(mutate func(*Config)) {
+	h.t.Helper()
+	current, err := h.store.IssueSyncBindingByProject(h.t.Context(), h.project.ID)
+	require.NoError(h.t, err)
+	cfg, err := DecodeConfig(current.Config)
+	require.NoError(h.t, err)
+	mutate(&cfg)
+	h.bind(cfg, &db.IssueSyncBindingPrecondition{ID: current.ID, Config: current.Config, IntervalSeconds: current.IntervalSeconds})
+}
+
+func (h *runnerHarness) run() (issuesync.RunResult, error) {
+	h.now = h.now.Add(10 * time.Minute)
+	result, err := h.runner.RunOnce(h.t.Context(), h.binding.ID)
+	if err != nil && issuesync.IsBlockedStatusWarning(err) {
+		// The daemon reports blocked status items as warnings on a successful run.
+		h.warnings = append(h.warnings, err.Error())
+		return result, nil
+	}
+	return result, err
+}
+
+func (h *runnerHarness) issue(iid int) db.Issue {
+	h.t.Helper()
+	m, err := h.store.ImportMappingBySource(h.t.Context(), h.project.ID, h.binding.SourceKey, "issue", IssueExternalID(int64(900000+iid)))
+	require.NoError(h.t, err)
+	issue, err := h.store.IssueByID(h.t.Context(), *m.IssueID)
+	require.NoError(h.t, err)
+	return issue
+}
+
+func (h *runnerHarness) count() int {
+	h.t.Helper()
+	issues, err := h.store.ListIssues(h.t.Context(), db.ListIssuesParams{ProjectID: h.project.ID})
+	require.NoError(h.t, err)
+	return len(issues)
+}
+
+func (h *runnerHarness) cursor() *time.Time {
+	h.t.Helper()
+	b, err := h.store.IssueSyncBindingByProject(h.t.Context(), h.project.ID)
+	require.NoError(h.t, err)
+	return b.LastCursorAt
+}
+
+func (h *runnerHarness) seed() {
+	upstream := h.now.Add(-time.Hour)
+	h.fake.addIssue(1, "Parent issue", "opened", upstream)
+	h.fake.addIssue(2, "Child task", "opened", upstream.Add(time.Minute)).IssueType = "task"
+	h.fake.addIssue(3, "Shipped", "closed", upstream.Add(2*time.Minute))
+	h.fake.addIssue(4, "Epic child", "opened", upstream.Add(3*time.Minute))
+	h.fake.addIssue(5, "Quiet", "opened", upstream.Add(4*time.Minute))
+	h.fake.parents[2] = "gid://gitlab/WorkItem/900001"
+	h.fake.parents[4] = "gid://gitlab/WorkItem/12"
+	h.fake.external[4] = true
+	h.fake.notes[1] = []Note{
+		{ID: 71, Body: "first user note", Author: &User{Username: "example-commenter"}, CreatedAt: new(upstream)},
+		{ID: 72, Body: "added label", System: true, CreatedAt: new(upstream)},
+		{ID: 73, Body: "internal only", Internal: true, CreatedAt: new(upstream)},
+		{ID: 74, Body: "second user note", CreatedAt: new(upstream.Add(time.Second))},
+	}
+	h.fake.update(1, func(i *Issue) { i.UserNotesCount = 3 })
+}
+
+func TestInitialSyncImportsIssuesNotesParentsAndAdvancesCursor(t *testing.T) {
+	h := newRunnerHarness(t, true, "")
+	h.seed()
+	result, err := h.run()
+	require.NoError(t, err)
+	assert.Equal(t, 5, result.Import.Created)
+	assert.Equal(t, 2, result.Import.Comments, "system and internal notes stay out")
+	require.NotNil(t, h.cursor())
+	assert.Equal(t, h.now, *h.cursor())
+
+	parent, child, closed := h.issue(1), h.issue(2), h.issue(3)
+	assert.Equal(t, "[GitLab #1] Parent issue", parent.Title)
+	assert.Equal(t, "Body of Parent issue\n---\nImported from GitLab: https://gitlab.example/example-group/sub-group/example-project/-/issues/1", parent.Body)
+	assert.Equal(t, "example-author", parent.Author)
+	require.NotNil(t, parent.Owner)
+	assert.Equal(t, "example-owner", *parent.Owner, "first assignee only")
+	assert.Equal(t, "closed", closed.Status)
+	require.NotNil(t, closed.ClosedReason)
+	assert.Equal(t, "done", *closed.ClosedReason)
+	labels, err := h.store.LabelsByIssue(t.Context(), parent.ID)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"bug", "priority::high"}, labelNames(labels))
+	links, err := h.store.LinksByIssue(t.Context(), child.ID)
+	require.NoError(t, err)
+	require.Len(t, links, 1)
+	assert.Equal(t, "parent", links[0].Type)
+	assert.Equal(t, parent.ID, links[0].ToIssueID)
+	epicChildLinks, err := h.store.LinksByIssue(t.Context(), h.issue(4).ID)
+	require.NoError(t, err)
+	assert.Empty(t, epicChildLinks, "an epic parent outside the project is not imported")
+	comments, err := h.store.CommentsByIssue(t.Context(), parent.ID)
+	require.NoError(t, err)
+	require.Len(t, comments, 2)
+	assert.Equal(t, "first user note", comments[0].Body)
+	assert.Equal(t, "example-commenter", comments[0].Author)
+	assert.Equal(t, "gitlab-ghost", comments[1].Author)
+}
+
+func TestRepeatedSyncIsUnchangedAndUsesCursorOverlap(t *testing.T) {
+	h := newRunnerHarness(t, true, "")
+	h.seed()
+	_, err := h.run()
+	require.NoError(t, err)
+	firstCursor := *h.cursor()
+	result, err := h.run()
+	require.NoError(t, err)
+	assert.Zero(t, result.Import.Created+result.Import.Updated+result.Import.Comments)
+	assert.Equal(t, 5, h.count())
+	reqs := h.fake.requestsTo(http.MethodGet, "/api/v4/projects/4242/issues")
+	last := reqs[len(reqs)-1]
+	assert.Equal(t, firstCursor.Add(-2*time.Minute).Format(time.RFC3339), last.Query.Get("updated_after"))
+
+	// Upstream edits and a new note replay idempotently.
+	h.fake.update(5, func(i *Issue) {
+		i.Title = "Quiet renamed"
+		i.UpdatedAt = new(h.now.Add(time.Minute))
+		i.UserNotesCount = 1
+	})
+	h.fake.notes[5] = []Note{{ID: 91, Body: "late note", CreatedAt: new(h.now)}}
+	result, err = h.run()
+	require.NoError(t, err)
+	assert.Equal(t, 1, result.Import.Updated)
+	assert.Equal(t, 1, result.Import.Comments)
+	assert.Equal(t, "[GitLab #5] Quiet renamed", h.issue(5).Title)
+	h.fake.update(5, func(i *Issue) { i.UpdatedAt = new(h.now.Add(time.Minute)) })
+	_, err = h.run()
+	require.NoError(t, err)
+	comments, err := h.store.CommentsByIssue(t.Context(), h.issue(5).ID)
+	require.NoError(t, err)
+	assert.Len(t, comments, 1, "a re-read note is not duplicated")
+	assert.Equal(t, 5, h.count())
+}
+
+func TestPartialFailureKeepsCursorAndRecoversWithoutDuplicates(t *testing.T) {
+	h := newRunnerHarness(t, true, "")
+	h.seed()
+	h.fake.fail(http.MethodGet, "/api/v4/projects/4242/issues/1/notes", 500, 500, 500, 500)
+	_, err := h.run()
+	require.ErrorContains(t, err, "HTTP 500")
+	assert.Nil(t, h.cursor(), "a failed run never advances the cursor")
+	status, err := h.store.IssueSyncStatusByProject(t.Context(), h.project.ID)
+	require.NoError(t, err)
+	assert.Contains(t, status.LastError, "HTTP 500")
+	assert.NotContains(t, status.LastError, fakeToken)
+	assert.Zero(t, h.count(), "preparation failed before any import")
+
+	result, err := h.run()
+	require.NoError(t, err)
+	assert.Equal(t, 5, result.Import.Created)
+	_, err = h.run()
+	require.NoError(t, err)
+	assert.Equal(t, 5, h.count())
+}
+
+func TestSourceIdentityMismatchFailsClosed(t *testing.T) {
+	h := newRunnerHarness(t, true, "")
+	h.seed()
+	h.fake.project.ID = 999 // the project at this host now answers as another ID
+	_, err := h.run()
+	require.Error(t, err)
+	assert.Zero(t, h.count())
+
+	h2 := newRunnerHarness(t, true, "")
+	raw, err := EncodeConfig(h2.fake.config(true, ""))
+	require.NoError(t, err)
+	_, err = h2.store.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{
+		ProjectID: h2.project.ID, Provider: Provider, SourceKey: "gitlab:" + h2.fake.host + ":1", RemoteID: "1", DisplayName: "x/y", Config: raw, IntervalSeconds: 300,
+		ExpectedBinding: &db.IssueSyncBindingPrecondition{ID: h2.binding.ID, Config: h2.binding.Config, IntervalSeconds: h2.binding.IntervalSeconds},
+	})
+	require.Error(t, err, "storage refuses to switch an existing binding to another source")
+}
+
+func TestProjectRenameRefreshesPathAndKeepsIdentity(t *testing.T) {
+	h := newRunnerHarness(t, true, "")
+	h.seed()
+	_, err := h.run()
+	require.NoError(t, err)
+	h.fake.project.PathWithNamespace = "example-group/renamed-project"
+	h.fake.update(2, func(i *Issue) { i.UpdatedAt = new(h.now.Add(time.Minute)) })
+	result, err := h.run()
+	require.NoError(t, err)
+	assert.Equal(t, "example-group/renamed-project", result.Binding.DisplayName)
+	cfg, err := DecodeConfig(result.Binding.Config)
+	require.NoError(t, err)
+	assert.Equal(t, "example-group/renamed-project", cfg.ProjectPath)
+	assert.Equal(t, h.binding.SourceKey, result.Binding.SourceKey)
+	assert.Equal(t, 5, h.count())
+}
+
+func TestSinceCutoffAndTitlePrefixOff(t *testing.T) {
+	h := newRunnerHarness(t, false, "")
+	h.seed()
+	h.rebind(func(c *Config) { c.Since = h.now.Add(-time.Hour + 90*time.Second).Format(time.RFC3339) })
+	result, err := h.run()
+	require.NoError(t, err)
+	assert.Equal(t, 3, result.Import.Created, "only issues updated after the cutoff")
+	issue := h.issue(3)
+	assert.Equal(t, "Shipped", issue.Title)
+	labels, err := h.store.LabelsByIssue(t.Context(), issue.ID)
+	require.NoError(t, err)
+	assert.Contains(t, labelNames(labels), "gitlab")
+}
+
+func TestUnsupportedHierarchyPreservesParentLinks(t *testing.T) {
+	h := newRunnerHarness(t, true, "")
+	h.seed()
+	_, err := h.run()
+	require.NoError(t, err)
+	h.fake.noHierarchy = true
+	h.fake.parents[2] = ""
+	h.fake.update(2, func(i *Issue) { i.UpdatedAt = new(h.now.Add(time.Minute)) })
+	_, err = h.run()
+	require.NoError(t, err)
+	links, err := h.store.LinksByIssue(t.Context(), h.issue(2).ID)
+	require.NoError(t, err)
+	assert.Len(t, links, 1)
+
+	h.fake.noHierarchy = false
+	h.fake.update(2, func(i *Issue) { i.UpdatedAt = new(h.now.Add(time.Minute)) })
+	_, err = h.run()
+	require.NoError(t, err)
+	links, err = h.store.LinksByIssue(t.Context(), h.issue(2).ID)
+	require.NoError(t, err)
+	assert.Empty(t, links, "a supported read with no parent removes the source-managed link")
+}
+
+func TestRelationshipOnlyParentChangeReconcilesOnPeriodicRescan(t *testing.T) {
+	h := newRunnerHarness(t, true, "")
+	h.seed()
+	_, err := h.run()
+	require.NoError(t, err)
+	issuesPath, notesPath := "/api/v4/projects/4242/issues", "/api/v4/projects/4242/issues/1/notes"
+	notesBefore := len(h.fake.requestsTo(http.MethodGet, notesPath))
+
+	// GitLab moves the task under another parent without advancing updated_at.
+	h.fake.parents[2] = ""
+	h.fake.parents[5] = "gid://gitlab/WorkItem/900001"
+	_, err = h.run()
+	require.NoError(t, err)
+	reqs := h.fake.requestsTo(http.MethodGet, issuesPath)
+	assert.NotEmpty(t, reqs[len(reqs)-1].Query.Get("updated_after"), "inside the rescan interval the run stays incremental")
+	links, err := h.store.LinksByIssue(t.Context(), h.issue(2).ID)
+	require.NoError(t, err)
+	assert.Len(t, links, 1, "an incremental window cannot see a relationship-only change")
+
+	h.now = h.now.Add(ParentRescanInterval)
+	result, err := h.run()
+	require.NoError(t, err)
+	reqs = h.fake.requestsTo(http.MethodGet, issuesPath)
+	assert.Empty(t, reqs[len(reqs)-1].Query.Get("updated_after"), "the rescan lists every eligible issue")
+	assert.Zero(t, result.Import.Created+result.Import.Comments)
+	assert.Equal(t, 5, h.count())
+	assert.Len(t, h.fake.requestsTo(http.MethodGet, notesPath), notesBefore, "the rescan reads notes only for changed issues")
+	links, err = h.store.LinksByIssue(t.Context(), h.issue(2).ID)
+	require.NoError(t, err)
+	assert.Empty(t, links, "the rescan removes the stale source parent")
+	links, err = h.store.LinksByIssue(t.Context(), h.issue(5).ID)
+	require.NoError(t, err)
+	require.Len(t, links, 1)
+	assert.Equal(t, h.issue(1).ID, links[0].ToIssueID)
+	require.NotNil(t, h.cursor())
+	assert.Equal(t, h.now, *h.cursor(), "the rescan checkpoint never resets the content cursor")
+
+	_, err = h.run()
+	require.NoError(t, err)
+	reqs = h.fake.requestsTo(http.MethodGet, issuesPath)
+	assert.NotEmpty(t, reqs[len(reqs)-1].Query.Get("updated_after"), "the next run is incremental again")
+}
+
+func TestFailedRescanRetriesOnNextRun(t *testing.T) {
+	h := newRunnerHarness(t, true, "")
+	h.seed()
+	_, err := h.run()
+	require.NoError(t, err)
+	h.now = h.now.Add(ParentRescanInterval)
+	h.fake.fail(http.MethodPost, "/api/graphql", 500, 500, 500, 500)
+	_, err = h.run()
+	require.ErrorContains(t, err, "HTTP 500")
+	h.fake.parents[2] = ""
+	_, err = h.run()
+	require.NoError(t, err)
+	reqs := h.fake.requestsTo(http.MethodGet, "/api/v4/projects/4242/issues")
+	assert.Empty(t, reqs[len(reqs)-1].Query.Get("updated_after"), "a failed rescan is not recorded as done")
+	links, err := h.store.LinksByIssue(t.Context(), h.issue(2).ID)
+	require.NoError(t, err)
+	assert.Empty(t, links)
+}
+
+func TestOneWayImportsUpstreamStatusAndNeverWrites(t *testing.T) {
+	h := newRunnerHarness(t, true, "")
+	h.seed()
+	_, err := h.run()
+	require.NoError(t, err)
+	_, _, _, err = h.store.CloseIssue(t.Context(), h.issue(5).ID, "done", "worker", "local close", nil)
+	require.NoError(t, err)
+	h.fake.update(4, func(i *Issue) { i.State = "closed"; i.ClosedAt = new(h.now); i.UpdatedAt = new(h.now) })
+	result, err := h.run()
+	require.NoError(t, err)
+	assert.Zero(t, result.StatusUpdated)
+	assert.Empty(t, h.fake.writes)
+	assert.Equal(t, "closed", h.issue(4).Status)
+	assert.Empty(t, h.fake.requestsTo(http.MethodPut, "/"))
+}
+
+func pending(t *testing.T, h *runnerHarness) int {
+	t.Helper()
+	n, err := h.store.CountPendingIssueStatuses(t.Context(), h.binding.ID)
+	require.NoError(t, err)
+	return n
+}
+
+func TestTwoWayDeliversLocalCloseAndReopenOnce(t *testing.T) {
+	h := newRunnerHarness(t, true, "two-way")
+	h.seed()
+	_, err := h.run()
+	require.NoError(t, err)
+	_, _, _, err = h.store.CloseIssue(t.Context(), h.issue(5).ID, "wontfix", "worker", "local close", nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, pending(t, h))
+	_, err = h.run()
+	require.NoError(t, err)
+	assert.Equal(t, []string{"5:close"}, h.fake.writes)
+	assert.Zero(t, pending(t, h))
+	issue := h.issue(5)
+	assert.Equal(t, "closed", issue.Status)
+	require.NotNil(t, issue.ClosedReason)
+	assert.Equal(t, "wontfix", *issue.ClosedReason, "delivery acknowledgement keeps the local close reason")
+
+	_, err = h.run()
+	require.NoError(t, err)
+	assert.Len(t, h.fake.writes, 1, "a verified delivery is not repeated")
+
+	_, _, _, err = h.store.ReopenIssue(t.Context(), issue.ID, "worker")
+	require.NoError(t, err)
+	_, err = h.run()
+	require.NoError(t, err)
+	assert.Equal(t, []string{"5:close", "5:reopen"}, h.fake.writes)
+}
+
+func TestTwoWayRetriesAmbiguousWriteAndImportsUpstreamClose(t *testing.T) {
+	h := newRunnerHarness(t, true, "two-way")
+	h.seed()
+	_, err := h.run()
+	require.NoError(t, err)
+	_, _, _, err = h.store.CloseIssue(t.Context(), h.issue(5).ID, "done", "worker", "local close", nil)
+	require.NoError(t, err)
+	h.fake.fail(http.MethodPut, "/api/v4/projects/4242/issues/5", http.StatusBadGateway)
+	_, _ = h.run()
+	assert.Empty(t, h.fake.writes, "the gateway failed before GitLab applied the change")
+	assert.Len(t, h.fake.requestsTo(http.MethodPut, "/api/v4/projects/4242/issues/5"), 1, "mutations are never retried inside one run")
+	assert.Equal(t, 1, pending(t, h))
+	_, err = h.run()
+	require.ErrorIs(t, err, db.ErrIssueSyncAlreadyRunning, "an ambiguous write fences the binding until the stale claim expires")
+	h.now = h.now.Add(issuesync.DefaultStaleLockTTL)
+	// The interrupted lap resumes after the ambiguous item; the next lap
+	// re-reads GitLab, finds it still open, and delivers once.
+	for range 2 {
+		_, err = h.run()
+		require.NoError(t, err)
+	}
+	assert.Equal(t, []string{"5:close"}, h.fake.writes)
+	assert.Zero(t, pending(t, h))
+
+	h.fake.update(4, func(i *Issue) { i.State = "closed"; i.ClosedAt = new(h.now); i.UpdatedAt = new(h.now) })
+	result, err := h.run()
+	require.NoError(t, err)
+	assert.Equal(t, 1, result.StatusUpdated)
+	assert.Equal(t, "closed", h.issue(4).Status)
+}
+
+func TestModeTransitionsHonourDisableAndCancellation(t *testing.T) {
+	h := newRunnerHarness(t, true, "two-way")
+	h.seed()
+	_, err := h.run()
+	require.NoError(t, err)
+	_, err = h.store.DisableIssueSyncBinding(t.Context(), h.project.ID)
+	require.NoError(t, err)
+	_, _, _, err = h.store.CloseIssue(t.Context(), h.issue(5).ID, "done", "worker", "paused close", nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, pending(t, h), "a paused two-way binding retains intent")
+	_, err = h.run()
+	require.Error(t, err, "a disabled binding does not run")
+	assert.Empty(t, h.fake.writes)
+
+	h.rebind(func(c *Config) { c.StatusSync = "one-way" })
+	assert.Zero(t, pending(t, h), "switching to one-way cancels pending intent")
+	_, err = h.run()
+	require.NoError(t, err)
+	h.rebind(func(c *Config) { c.StatusSync = "two-way" })
+	_, err = h.run()
+	require.NoError(t, err)
+	assert.Empty(t, h.fake.writes, "returning to two-way does not replay historical closes")
+}
+
+func TestTwoWayBackfillsLocatorsForIssuesImportedBefore(t *testing.T) {
+	h := newRunnerHarness(t, true, "")
+	h.seed()
+	_, err := h.run()
+	require.NoError(t, err)
+	h.rebind(func(c *Config) { c.StatusSync = "two-way" })
+	// No upstream change: content fetches nothing new, so locators come from
+	// the bounded locator scan.
+	_, _, _, err = h.store.CloseIssue(t.Context(), h.issue(5).ID, "done", "worker", "local close", nil)
+	require.NoError(t, err)
+	for range 3 {
+		_, err = h.run()
+		require.NoError(t, err)
+	}
+	assert.NotEmpty(t, h.warnings, "intent waits, blocked, until a verified locator exists")
+	assert.Equal(t, []string{"5:close"}, h.fake.writes)
+}
+
+func labelNames(labels []db.IssueLabel) []string {
+	out := make([]string, 0, len(labels))
+	for _, l := range labels {
+		out = append(out, l.Label)
+	}
+	return out
+}
+
+func TestTitlePrefixToggleRefreshesTitlesAndSourceTag(t *testing.T) {
+	h := newRunnerHarness(t, true, "")
+	h.seed()
+	_, err := h.run()
+	require.NoError(t, err)
+	assert.Equal(t, "[GitLab #5] Quiet", h.issue(5).Title)
+
+	h.rebind(func(c *Config) { c.TitlePrefix = new(false) })
+	_, err = h.run()
+	require.NoError(t, err)
+	assert.Equal(t, "Quiet", h.issue(5).Title)
+	labels, err := h.store.LabelsByIssue(t.Context(), h.issue(5).ID)
+	require.NoError(t, err)
+	assert.Contains(t, labelNames(labels), "gitlab")
+
+	h.rebind(func(c *Config) { c.TitlePrefix = new(true) })
+	_, err = h.run()
+	require.NoError(t, err)
+	assert.Equal(t, "[GitLab #5] Quiet", h.issue(5).Title)
+	labels, err = h.store.LabelsByIssue(t.Context(), h.issue(5).ID)
+	require.NoError(t, err)
+	assert.NotContains(t, labelNames(labels), "gitlab")
+	assert.Equal(t, 5, h.count())
+}

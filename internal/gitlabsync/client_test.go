@@ -1,0 +1,273 @@
+package gitlabsync
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/issuesync"
+)
+
+func boundSession(t *testing.T, f *fakeGitLab) *httpSession {
+	t.Helper()
+	s, err := f.fetcher(t).ForBinding(t.Context(), f.config(true, "").Binding())
+	require.NoError(t, err)
+	return s.(*httpSession)
+}
+
+func TestResolveProjectByNestedPathThenAddressByNumericID(t *testing.T) {
+	f := newFakeGitLab(t)
+	s, err := f.fetcher(t).ForBinding(t.Context(), Binding{Host: f.host, ProjectPath: "Example-Group/sub-group/example-project.git"})
+	require.NoError(t, err)
+	p, err := s.Project(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, int64(4242), p.ID)
+	assert.Equal(t, "example-group/sub-group/example-project", p.PathWithNamespace)
+	require.Len(t, f.requests, 1)
+	assert.Equal(t, "/api/v4/projects/Example-Group%2Fsub-group%2Fexample-project", f.requests[0].Path)
+	_, err = s.Issues(t.Context(), nil)
+	require.ErrorContains(t, err, "no verified project ID", "a path-only session cannot list issues")
+}
+
+func TestIssuesFollowPaginationWithScopedBearer(t *testing.T) {
+	f := newFakeGitLab(t)
+	base := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	for i := 1; i <= 5; i++ {
+		f.addIssue(i, "issue", "opened", base.Add(time.Duration(i)*time.Minute))
+	}
+	f.addIssue(6, "secret", "opened", base).Confidential = true
+	issues, err := boundSession(t, f).Issues(t.Context(), new(base.Add(90*time.Second)))
+	require.NoError(t, err)
+	var iids []int
+	for _, issue := range issues {
+		iids = append(iids, issue.IID)
+	}
+	assert.Equal(t, []int{2, 3, 4, 5}, iids)
+	reqs := f.requestsTo(http.MethodGet, "/api/v4/projects/4242/issues")
+	require.Len(t, reqs, 2, "two pages of two")
+	for _, r := range reqs {
+		assert.Equal(t, "Bearer "+fakeToken, r.Auth)
+		assert.Equal(t, "2026-11-01T00:01:30Z", r.Query.Get("updated_after"))
+		assert.Equal(t, "false", r.Query.Get("confidential"))
+		assert.Equal(t, "all", r.Query.Get("state"))
+	}
+}
+
+func TestIssuesRejectRowsFromAnotherProject(t *testing.T) {
+	f := newFakeGitLab(t)
+	f.addIssue(1, "moved", "opened", time.Now()).ProjectID = 1
+	_, err := boundSession(t, f).Issues(t.Context(), nil)
+	require.ErrorContains(t, err, "outside the bound project")
+}
+
+func TestGuardRefusesOtherProjectsHostsAndQueries(t *testing.T) {
+	f := newFakeGitLab(t)
+	s := boundSession(t, f)
+	for _, target := range []string{
+		"https://" + f.host + "/api/v4/projects/1/issues",
+		"https://" + f.host + "/api/v4/projects/example-group%2Fother",
+		"https://" + f.host + "/api/v4/user",
+		"https://" + f.host + "/api/v4/projects/4242/../1",
+		"http://" + f.host + "/api/v4/projects/4242",
+		"https://gitlab.com/api/v4/projects/4242",
+	} {
+		var out any
+		_, err := s.do(t.Context(), request{method: http.MethodGet, url: target, out: &out, resource: "probe"})
+		require.ErrorContains(t, err, "egress blocked", target)
+		assert.NotContains(t, err.Error(), fakeToken)
+	}
+	var out any
+	_, err := s.do(t.Context(), request{method: http.MethodPost, url: "https://" + f.host + "/api/graphql", body: graphQLBody{Query: "query { currentUser { id } }", Variables: map[string]any{"fullPath": f.project.PathWithNamespace, "iids": []string{"1"}}}, out: &out, resource: "probe"})
+	require.ErrorContains(t, err, "egress blocked")
+	_, err = s.do(t.Context(), request{method: http.MethodPost, url: "https://" + f.host + "/api/graphql", body: graphQLBody{Query: hierarchyQuery, Variables: map[string]any{"fullPath": "example-group/other", "iids": []string{"1"}}}, out: &out, resource: "probe"})
+	require.ErrorContains(t, err, "egress blocked")
+	assert.Empty(t, f.requests, "no blocked request reached the server")
+}
+
+func TestRedirectIsNeverFollowed(t *testing.T) {
+	f := newFakeGitLab(t)
+	f.fail(http.MethodGet, "/api/v4/projects/4242", http.StatusMovedPermanently)
+	_, err := boundSession(t, f).Project(t.Context())
+	require.ErrorContains(t, err, "redirect refused")
+	assert.Len(t, f.requests, 1)
+}
+
+func TestReadsRetryRateLimitsAndServerErrorsWithinBudget(t *testing.T) {
+	f := newFakeGitLab(t)
+	f.addIssue(1, "one", "opened", time.Now())
+	f.fail(http.MethodGet, "/api/v4/projects/4242/issues", http.StatusTooManyRequests, http.StatusBadGateway)
+	issues, err := boundSession(t, f).Issues(t.Context(), nil)
+	require.NoError(t, err)
+	assert.Len(t, issues, 1)
+	assert.Len(t, f.requestsTo(http.MethodGet, "/api/v4/projects/4242/issues"), 3)
+	assert.Equal(t, []time.Duration{time.Second, 2 * time.Second}, f.slept, "Retry-After honoured, then linear backoff")
+
+	f.fail(http.MethodGet, "/api/v4/projects/4242/issues", 500, 500, 500, 500)
+	_, err = boundSession(t, f).Issues(t.Context(), nil)
+	var status *issuesync.StatusError
+	require.ErrorAs(t, err, &status)
+	assert.Equal(t, 500, status.HTTPStatus)
+}
+
+func TestErrorDetailsAreRedacted(t *testing.T) {
+	f := newFakeGitLab(t)
+	f.fail(http.MethodGet, "/api/v4/projects/4242", http.StatusForbidden)
+	_, err := boundSession(t, f).Project(t.Context())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "HTTP 403")
+	assert.Contains(t, err.Error(), "[redacted]")
+	assert.NotContains(t, err.Error(), fakeToken)
+	var status *issuesync.StatusError
+	require.ErrorAs(t, err, &status)
+	assert.True(t, status.AuthFailure)
+}
+
+func TestNotesPaginateInCreationOrder(t *testing.T) {
+	f := newFakeGitLab(t)
+	f.addIssue(1, "one", "opened", time.Now())
+	for i := int64(1); i <= 3; i++ {
+		f.notes[1] = append(f.notes[1], Note{ID: i, Body: "note", Author: &User{Username: "example-author"}})
+	}
+	notes, err := boundSession(t, f).Notes(t.Context(), 1)
+	require.NoError(t, err)
+	assert.Len(t, notes, 3)
+	reqs := f.requestsTo(http.MethodGet, "/api/v4/projects/4242/issues/1/notes")
+	require.Len(t, reqs, 2)
+	assert.Equal(t, "asc", reqs[0].Query.Get("sort"))
+}
+
+func TestParentsDistinguishLocalExternalAndUnsupported(t *testing.T) {
+	f := newFakeGitLab(t)
+	f.addIssue(1, "parent", "opened", time.Now())
+	f.addIssue(2, "task", "opened", time.Now())
+	f.addIssue(3, "epic child", "opened", time.Now())
+	f.parents[2] = "gid://gitlab/WorkItem/900001"
+	f.parents[3] = "gid://gitlab/WorkItem/77"
+	f.external[3] = true
+	data, err := boundSession(t, f).Parents(t.Context(), f.project.PathWithNamespace, []int{1, 2, 3, 99})
+	require.NoError(t, err)
+	assert.Equal(t, ParentScanComplete, data.Scan)
+	assert.Equal(t, map[int]int64{2: 900001}, data.ParentOf)
+	assert.True(t, data.Authoritative(1))
+	assert.True(t, data.Authoritative(2))
+	assert.False(t, data.Authoritative(3), "an epic or cross-project parent keeps the existing link")
+	assert.False(t, data.Authoritative(99), "an unreadable child is not scanned")
+
+	f.noHierarchy = true
+	data, err = boundSession(t, f).Parents(t.Context(), f.project.PathWithNamespace, []int{1})
+	require.NoError(t, err)
+	assert.Equal(t, ParentScanUnsupported, data.Scan)
+}
+
+type recordingRunner struct {
+	calls  [][]string
+	output map[string]string
+	fail   map[string]bool
+}
+
+func (r *recordingRunner) Run(_ context.Context, name string, args ...string) ([]byte, error) {
+	call := append([]string{name}, args...)
+	r.calls = append(r.calls, call)
+	key := strings.Join(call, " ")
+	if r.fail[key] {
+		return nil, errors.New("exit status 1")
+	}
+	return []byte(r.output[key]), nil
+}
+
+func TestCredentialsAreHostScoped(t *testing.T) {
+	t.Setenv(AllowedHostsEnv, "gitlab.example")
+	t.Setenv("KATA_GITLAB_TOKEN", "glpat-env-secret")
+	runner := &recordingRunner{output: map[string]string{ //nolint:gosec // G101: fake fixture value, not a credential.
+		"glab config get token --host gitlab.example -g":     "glpat-stored-example\n",
+		"glab config get is_oauth2 --host gitlab.example -g": "false\n",
+	}}
+	r := NewCredentialResolver(config.GitLabSyncConfig{}, runner)
+	kind, err := r.ResolveKind(t.Context(), Binding{Host: "gitlab.com", ProjectPath: "example-group/example-project"})
+	require.NoError(t, err)
+	assert.Equal(t, CredentialKindEnv, kind)
+	assert.Empty(t, runner.calls, "the env token for gitlab.com needs no broker")
+
+	c, err := r.resolve(t.Context(), Binding{Host: "gitlab.example"})
+	require.NoError(t, err)
+	assert.Equal(t, resolvedCredential{kind: CredentialKindGlab, token: "glpat-stored-example"}, c, "the gitlab.com env token never reaches another host") //nolint:gosec // G101: fake fixture value.
+	assert.Equal(t, [][]string{{"glab", "config", "get", "is_oauth2", "--host", "gitlab.example", "-g"}, {"glab", "config", "get", "token", "--host", "gitlab.example", "-g"}}, runner.calls)
+
+	_, err = r.ResolveKind(t.Context(), Binding{Host: "untrusted.example", ProjectPath: "example-group/example-project"})
+	require.ErrorContains(t, err, "not trusted")
+}
+
+func TestGlabOAuthRefreshesBeforeReadingAndMissingTokenFailsCleanly(t *testing.T) {
+	runner := &recordingRunner{output: map[string]string{"glab config get is_oauth2 --host gitlab.com -g": "true", "glab config get token --host gitlab.com -g": "oauth-token"}} //nolint:gosec // G101: fake fixture value.
+	r := NewCredentialResolver(config.GitLabSyncConfig{}, runner)
+	kind, err := r.ResolveKind(t.Context(), Binding{Host: "gitlab.com", ProjectPath: "example-group/example-project"})
+	require.NoError(t, err)
+	assert.Equal(t, CredentialKindGlab, kind)
+	assert.Equal(t, []string{"glab", "auth", "status", "--hostname", "gitlab.com"}, runner.calls[1])
+
+	empty := NewCredentialResolver(config.GitLabSyncConfig{}, &recordingRunner{fail: map[string]bool{"glab config get token --host gitlab.com -g": true}})
+	_, err = empty.ResolveKind(t.Context(), Binding{Host: "gitlab.com", ProjectPath: "example-group/example-project"})
+	require.ErrorContains(t, err, "glab auth login --hostname gitlab.com")
+}
+
+func TestGlabBrokerDropsEnvTokensThatIgnoreHost(t *testing.T) {
+	dir := t.TempDir()
+	script := "#!/bin/sh\nif [ -n \"$GITLAB_TOKEN$GITLAB_ACCESS_TOKEN$OAUTH_TOKEN$GITLAB_HOST\" ]; then echo leaked; else echo \"$*\"; fi\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "glab"), []byte(script), 0o700)) // #nosec G306 -- test helper executable
+	t.Setenv("PATH", dir)
+	t.Setenv("GITLAB_TOKEN", "glpat-env")
+	t.Setenv("GITLAB_HOST", "gitlab.example")
+	out, err := execCommandRunner{}.Run(t.Context(), "glab", "config", "get", "token", "--host", "gitlab.com", "-g")
+	require.NoError(t, err)
+	assert.Equal(t, "config get token --host gitlab.com -g\n", string(out))
+	_, err = execCommandRunner{}.Run(t.Context(), "sh", "-c", "true")
+	require.Error(t, err)
+}
+
+func TestParseRemoteSupportsNestedGroupsAndTrust(t *testing.T) {
+	t.Setenv(AllowedHostsEnv, "gitlab.example:8443")
+	for remote, want := range map[string]Binding{
+		"git@gitlab.com:example-group/sub/example-project.git":          {Host: "gitlab.com", ProjectPath: "example-group/sub/example-project"},
+		"https://gitlab.com/example-group/example-project.git":          {Host: "gitlab.com", ProjectPath: "example-group/example-project"},
+		"ssh://git@gitlab.com:2222/example-group/example-project.git":   {Host: "gitlab.com", ProjectPath: "example-group/example-project"},
+		"https://gitlab.example:8443/example-group/a/b/example-project": {Host: "gitlab.example:8443", ProjectPath: "example-group/a/b/example-project"},
+		"gitlab.com/example-group/example-project":                      {Host: "gitlab.com", ProjectPath: "example-group/example-project"},
+	} {
+		got, err := ParseRemote(remote)
+		require.NoError(t, err, remote)
+		assert.Equal(t, want, got, remote)
+	}
+	for _, remote := range []string{"git@github.com:example-org/example-repo.git", "https://gitlab.example/example-group/example-project", "https://gitlab.com/example-project", "https://gitlab.com/a/../b"} {
+		_, err := ParseRemote(remote)
+		assert.Error(t, err, remote)
+	}
+}
+
+// glab 1.87 writes a NO_PROMPT deprecation warning to stdout ahead of the
+// token, which once produced an invalid Authorization header.
+func TestGlabBrokerReadsTokenPastStdoutWarnings(t *testing.T) {
+	dir := t.TempDir()
+	script := "#!/bin/sh\n" +
+		"if [ -n \"$NO_PROMPT\" ]; then echo 'DEPRECATION WARNING: The environment variable NO_PROMPT has been deprecated.'; fi\n" +
+		"case \"$*\" in *is_oauth2*) echo false ;; *token*) echo 'GLAB WARNING: example notice'; echo glpat-stored-example ;; esac\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "glab"), []byte(script), 0o700)) // #nosec G306 -- test helper executable
+	t.Setenv("PATH", dir)
+	t.Setenv("NO_PROMPT", "1") // inherited by the daemon; the broker strips it
+	r := NewCredentialResolver(config.GitLabSyncConfig{}, nil)
+	c, err := r.resolve(t.Context(), Binding{Host: "gitlab.com", ProjectPath: "example-group/example-project", ProjectID: 1})
+	require.NoError(t, err)
+	assert.Equal(t, "glpat-stored-example", c.token)
+
+	bad := NewCredentialResolver(config.GitLabSyncConfig{}, &recordingRunner{output: map[string]string{"glab config get token --host gitlab.com -g": "two words\n"}})
+	_, err = bad.resolve(t.Context(), Binding{Host: "gitlab.com", ProjectPath: "example-group/example-project", ProjectID: 1})
+	require.ErrorContains(t, err, "glab returned an unusable token")
+	assert.NotContains(t, err.Error(), "two words")
+}

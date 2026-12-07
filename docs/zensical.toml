@@ -54,6 +54,7 @@ nav = [
     {"Local daemon profiles" = "operations/local-daemon-profiles.md"},
     {"Unix socket activation" = "operations/socket-activation.md"},
     {"GitHub sync" = "operations/github-sync.md"},
+    {"GitLab sync" = "operations/gitlab-sync.md"},
     {"Forgejo connector" = "operations/forgejo-connector.md"},
     {"Notion sync" = "operations/notion-sync.md"},
     {"Plane sync" = "operations/plane-sync.md"},

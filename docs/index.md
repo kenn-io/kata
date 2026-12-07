@@ -140,6 +140,7 @@ side. See [Comparisons](guide/comparisons.md) for the trade-offs.
 -   [__Local daemon profiles__](operations/local-daemon-profiles.md). Keep personal
     and work spokes separate and recover their existing data.
 -   [__GitHub sync__](operations/github-sync.md). Bring GitHub issues into kata.
+-   [__GitLab sync__](operations/gitlab-sync.md). Mirror a GitLab project with optional two-way status.
 -   [__Notion sync__](operations/notion-sync.md). Mirror a Notion task data source with optional two-way status.
 -   [__Twenty sync__](operations/twenty-sync.md). Mirror Twenty workspace tasks with optional two-way status.
 -   [__TickTick sync__](operations/ticktick-sync.md). Import a task project and send completion back.

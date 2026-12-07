@@ -1,0 +1,284 @@
+package gitlabsync
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+
+	"go.kenn.io/kit/consolewindow"
+
+	"go.kenn.io/kata/internal/config"
+)
+
+// CredentialKind identifies the credential source selected for a binding.
+type CredentialKind string
+
+const (
+	// CredentialKindEnv selects the explicit host-scoped environment token.
+	CredentialKindEnv CredentialKind = "env"
+	// CredentialKindGlab selects the token glab stored for the exact host.
+	CredentialKindGlab CredentialKind = "glab"
+)
+
+// CommandRunner executes a command and returns stdout and the command error.
+type CommandRunner interface {
+	Run(ctx context.Context, name string, args ...string) ([]byte, error)
+}
+
+// glabEnvTokenVars make glab answer with one token for every host, so the
+// broker removes them and reads only the stored per-host credential.
+var glabEnvTokenVars = []string{"GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "OAUTH_TOKEN", "GITLAB_HOST", "GL_HOST", "GITLAB_URI"}
+
+type execCommandRunner struct{}
+
+func (execCommandRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	if name != "glab" {
+		return nil, fmt.Errorf("unsupported command %q", name)
+	}
+	path, err := exec.LookPath("glab")
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, path, args...) // #nosec G204 -- name is fixed to glab and path comes from exec.LookPath.
+	env := make([]string, 0, len(os.Environ()))
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		if !slices.Contains(glabEnvTokenVars, name) && name != "NO_PROMPT" {
+			env = append(env, kv)
+		}
+	}
+	// NO_PROMPT is deprecated and makes glab print a warning on stdout.
+	cmd.Env = append(env, "GLAB_NO_PROMPT=1")
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = nil
+	consolewindow.Hide(cmd)
+	err = cmd.Run()
+	return stdout.Bytes(), err
+}
+
+// CredentialResolver resolves daemon-owned GitLab credentials for one host.
+// The explicit env token reaches only [gitlab_sync].token_host; otherwise glab
+// acts as a local broker for the stored credential of the exact binding host.
+type CredentialResolver struct {
+	cfg    config.GitLabSyncConfig
+	runner CommandRunner
+	mu     sync.Mutex
+}
+
+// NewCredentialResolver returns a resolver. A nil runner uses the real glab.
+func NewCredentialResolver(cfg config.GitLabSyncConfig, runner CommandRunner) *CredentialResolver {
+	if normalized, err := config.NormalizeGitLabSyncConfig(cfg); err == nil {
+		cfg = normalized
+	} else {
+		cfg = config.GitLabSyncConfig{TokenEnv: config.DefaultGitLabSyncTokenEnv, TokenHost: config.DefaultGitLabSyncTokenHost}
+	}
+	if runner == nil {
+		runner = execCommandRunner{}
+	}
+	return &CredentialResolver{cfg: cfg, runner: runner}
+}
+
+type resolvedCredential struct {
+	kind  CredentialKind
+	token string
+}
+
+func (r *CredentialResolver) resolve(ctx context.Context, binding Binding) (resolvedCredential, error) {
+	if binding.Host == r.cfg.TokenHost {
+		if token := strings.TrimSpace(os.Getenv(r.cfg.TokenEnv)); token != "" {
+			if !headerSafeToken(token) {
+				return resolvedCredential{}, fmt.Errorf("%s holds an unusable token", r.cfg.TokenEnv)
+			}
+			return resolvedCredential{kind: CredentialKindEnv, token: token}, nil
+		}
+	}
+	token, err := r.glabToken(ctx, binding.Host)
+	if err != nil {
+		return resolvedCredential{}, err
+	}
+	if token != "" {
+		return resolvedCredential{kind: CredentialKindGlab, token: token}, nil
+	}
+	return resolvedCredential{}, fmt.Errorf(
+		"no GitLab credentials for %s: set %s with [gitlab_sync].token_host = %q, or run `glab auth login --hostname %s`",
+		binding.Host, r.cfg.TokenEnv, binding.Host, binding.Host)
+}
+
+func (r *CredentialResolver) glabToken(ctx context.Context, host string) (string, error) {
+	// Serialize glab use so concurrent sessions cannot race an OAuth refresh.
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	oauth, err := r.runner.Run(ctx, "glab", "config", "get", "is_oauth2", "--host", host, "-g")
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return "", ctxErr
+	}
+	if err == nil && strings.TrimSpace(string(oauth)) == "true" {
+		// glab refreshes an expired OAuth token when it builds an API client
+		// for the host; status is its read-only way to do that.
+		_, _ = r.runner.Run(ctx, "glab", "auth", "status", "--hostname", host)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", ctxErr
+		}
+	}
+	stdout, err := r.runner.Run(ctx, "glab", "config", "get", "token", "--host", host, "-g")
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", ctxErr
+		}
+		return "", nil
+	}
+	return glabTokenLine(stdout)
+}
+
+// glabTokenLine takes the last non-empty stdout line, because glab can print
+// notices before the value, and accepts only a header-safe token.
+func glabTokenLine(stdout []byte) (string, error) {
+	lines := strings.Split(strings.TrimSpace(string(stdout)), "\n")
+	token := strings.TrimSpace(lines[len(lines)-1])
+	if token == "" {
+		return "", nil
+	}
+	if !headerSafeToken(token) {
+		return "", fmt.Errorf("glab returned an unusable token; check `glab config get token` output")
+	}
+	return token, nil
+}
+
+// headerSafeToken reports whether a token is visible ASCII with no spaces, so
+// it can travel in an Authorization header.
+func headerSafeToken(token string) bool {
+	for i := 0; i < len(token); i++ {
+		if token[i] <= ' ' || token[i] > '~' {
+			return false
+		}
+	}
+	return token != ""
+}
+
+// ResolveKind reports which credential source a binding would use.
+func (r *CredentialResolver) ResolveKind(ctx context.Context, binding Binding) (CredentialKind, error) {
+	binding, err := normalizeBinding(binding)
+	if err != nil {
+		return "", err
+	}
+	c, err := r.resolve(ctx, binding)
+	return c.kind, err
+}
+
+// Transport returns a bearer transport guarded to the binding's API scope.
+func (r *CredentialResolver) Transport(ctx context.Context, binding Binding, base http.RoundTripper) (http.RoundTripper, error) {
+	binding, err := normalizeBinding(binding)
+	if err != nil {
+		return nil, err
+	}
+	c, err := r.resolve(ctx, binding)
+	if err != nil {
+		return nil, err
+	}
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	return &originGuardTransport{binding: binding, next: &bearerTransport{token: c.token, next: base}}, nil
+}
+
+type bearerTransport struct {
+	token string
+	next  http.RoundTripper
+}
+
+func (t *bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	clone := req.Clone(req.Context())
+	clone.Header = req.Header.Clone()
+	clone.Header.Set("Authorization", "Bearer "+t.token)
+	return t.next.RoundTrip(clone)
+}
+
+// originGuardTransport refuses any request outside the bound project's API
+// scope before the bearer token is attached.
+type originGuardTransport struct {
+	binding Binding
+	next    http.RoundTripper
+}
+
+func (t *originGuardTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req == nil || req.URL == nil {
+		return nil, errors.New("GitLab credential egress blocked: nil request URL")
+	}
+	if !allowedRequest(t.binding, req) {
+		return nil, fmt.Errorf("GitLab credential egress blocked: refusing %s %s for %s project %s",
+			req.Method, redactURL(req.URL), t.binding.Host, t.binding.scopeLabel())
+	}
+	return t.next.RoundTrip(req)
+}
+
+func (b Binding) scopeLabel() string {
+	if b.ProjectID > 0 {
+		return strconv.FormatInt(b.ProjectID, 10)
+	}
+	return b.ProjectPath
+}
+
+func redactURL(u *url.URL) string {
+	c := *u
+	c.User = nil
+	c.RawQuery = ""
+	return c.String()
+}
+
+// allowedRequest permits only:
+//   - GET /api/v4/projects/<url-encoded path> while resolving a path (no ID yet);
+//   - /api/v4/projects/<id>[/...] for the bound numeric project;
+//   - POST /api/graphql after body checks in the GraphQL session.
+func allowedRequest(b Binding, req *http.Request) bool {
+	u := req.URL
+	if u.Scheme != "https" || !strings.EqualFold(u.Host, b.Host) || u.User != nil || u.Fragment != "" {
+		return false
+	}
+	raw := strings.Split(strings.Trim(u.EscapedPath(), "/"), "/")
+	if len(raw) == 2 && raw[0] == "api" && raw[1] == "graphql" {
+		return req.Method == http.MethodPost && b.ProjectID > 0 && graphQLRequestScoped(req, b)
+	}
+	if len(raw) < 4 || raw[0] != "api" || raw[1] != "v4" || raw[2] != "projects" {
+		return false
+	}
+	for _, segment := range raw[4:] {
+		decoded, err := url.PathUnescape(segment)
+		if err != nil || decoded == "" || decoded == "." || decoded == ".." || strings.Contains(decoded, "/") {
+			return false
+		}
+	}
+	project, err := url.PathUnescape(raw[3])
+	if err != nil {
+		return false
+	}
+	if b.ProjectID > 0 && project == strconv.FormatInt(b.ProjectID, 10) {
+		return true
+	}
+	return b.ProjectID == 0 && len(raw) == 4 && req.Method == http.MethodGet && strings.EqualFold(project, b.ProjectPath)
+}
+
+var tokenRedactions = sync.OnceValue(func() []*regexp.Regexp {
+	return []*regexp.Regexp{
+		regexp.MustCompile(`gl[a-z]{2,6}-[A-Za-z0-9_.\-]+`),
+		regexp.MustCompile(`(?i)(authorization:\s*(?:bearer|token)\s+)\S+`),
+		regexp.MustCompile(`(?i)((?:bearer|private-token:?)\s+)\S+`),
+	}
+})
+
+func redactTokenMaterial(s string) string {
+	for _, pattern := range tokenRedactions() {
+		s = pattern.ReplaceAllString(s, "${1}[redacted]")
+	}
+	return s
+}

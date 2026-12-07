@@ -59,6 +59,8 @@ for machine readers.
   Bind Forgejo issues through the built-in Go connector.
 - [GitHub sync](https://katatracker.com/docs/operations/github-sync.md):
   mirror upstream issues into kata
+- [GitLab sync](https://katatracker.com/docs/operations/gitlab-sync.md):
+  mirror one GitLab project with host-scoped credentials and optional two-way status
 - [Notion sync](https://katatracker.com/docs/operations/notion-sync.md):
   mirror one task data source with daemon polling and optional two-way status sync
 - [Configuration](https://katatracker.com/docs/reference/configuration.md):

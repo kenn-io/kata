@@ -12,7 +12,7 @@ import (
 var _ db.IssueStatusLocatorStore = (*Store)(nil)
 
 func saveIssueStatusLocatorTx(ctx context.Context, tx *sql.Tx, guard db.IssueSyncImportGuard, locator db.IssueStatusLocator) (bool, error) {
-	if guard.Provider != "github" || locator.ExternalID == "" || locator.Locator == "" || len(locator.LegacyExternalIDs) > 2 {
+	if (guard.Provider != "github" && guard.Provider != "gitlab") || locator.ExternalID == "" || locator.Locator == "" || len(locator.LegacyExternalIDs) > 2 {
 		return false, fmt.Errorf("%w: invalid verified status locator", db.ErrImportValidation)
 	}
 	b, err := statusReadBindingTx(ctx, tx, guard)

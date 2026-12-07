@@ -97,7 +97,7 @@ func NewReporter(opts Options) (*Reporter, error) {
 			posthog.RequireProperty("kind", outcomeValues("issue_created", "issue_closed")),
 		),
 		posthog.WithAllowedEvent("sync_failed",
-			posthog.RequireProperty("sync_source", outcomeValues("github", "linear", "notion", "plane", "ticktick", "todoist", "twenty", "federation")),
+			posthog.RequireProperty("sync_source", outcomeValues("github", "gitlab", "linear", "notion", "plane", "ticktick", "todoist", "twenty", "federation")),
 			posthog.RequireProperty("reason", outcomeValues("auth", "rate_limit", "server", "network", "timeout")),
 		),
 		posthog.WithAllowedEvent("session_ended",

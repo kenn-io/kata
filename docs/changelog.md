@@ -1,13 +1,15 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-06
+last_edited: 2026-12-07
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
 0.5.0; earlier entries are a retroactive project history grouped by ISO week.
 
 ## Unreleased
+
+- Mirror a GitLab project's issues, user notes, and same-project parent links into Kata with `kata sync gitlab enable`, including nested groups and self-managed hosts. Status is one-way by default; `--status-sync=two-way` sends explicit close and reopen back. Credentials stay host-scoped: an environment token reaches one host, and `glab` supplies the rest. See [GitLab sync](operations/gitlab-sync.md).
 
 - See live cost for a recorded cron run with `kata cron run usage` when the serving daemon is configured for AgentsView v0.47.0 or v0.48.0. Doctor checks the configured source.
 

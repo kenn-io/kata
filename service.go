@@ -30,6 +30,7 @@ import (
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/githubsync"
+	"go.kenn.io/kata/internal/gitlabsync"
 	"go.kenn.io/kata/internal/hooks"
 	"go.kenn.io/kata/internal/issuesync"
 	"go.kenn.io/kata/internal/linearsync"
@@ -136,6 +137,11 @@ type TodoistSyncConfig struct{ APIOrigin, TokenEnv string }
 // Credentials are never accepted from binding config.
 type TickTickSyncConfig struct{ TokenEnv string }
 
+// GitLabSyncConfig selects the explicit GitLab token variable and the one host
+// allowed to receive it. Empty fields use KATA_GITLAB_TOKEN and gitlab.com;
+// other hosts fall back to the glab credential stored for that exact host.
+type GitLabSyncConfig struct{ TokenEnv, TokenHost string }
+
 // NotionSyncConfig selects the daemon-owned Notion token environment variable.
 // Empty TokenEnv uses KATA_NOTION_TOKEN; credentials are resolved only for runs.
 type NotionSyncConfig struct {
@@ -217,6 +223,7 @@ type Config struct {
 	TwentySync   TwentySyncConfig
 	TodoistSync  TodoistSyncConfig
 	TickTickSync TickTickSyncConfig
+	GitLabSync   GitLabSyncConfig
 	Docbank      DocbankConfig
 	// CronExecution is explicit local policy; services never read config.toml.
 	CronExecution CronExecutionConfig
@@ -271,6 +278,7 @@ type serviceDeps struct {
 	todoistSyncFetcherFactory  func(config.TodoistSyncConfig) todoistsync.Fetcher
 	tickTickSyncFetcher        tickticksync.Fetcher
 	tickTickSyncFetcherFactory func(config.TickTickSyncConfig) tickticksync.Fetcher
+	gitLabSyncFetcher          gitlabsync.Fetcher
 	// mcpEventsWebhook replaces the production webhook client in tests.
 	mcpEventsWebhook *mcpevents.WebhookClient
 }
@@ -293,6 +301,9 @@ type Service struct {
 	tickTickSyncWake       chan struct{}
 	tickTickSyncFetcher    tickticksync.Fetcher
 	tickTickSyncProgress   *issuesync.ProgressTracker
+	gitLabSyncWake         chan struct{}
+	gitLabSyncFetcher      gitlabsync.Fetcher
+	gitLabSyncProgress     *issuesync.ProgressTracker
 	planeSyncWake          chan struct{}
 	twentySyncWake         chan struct{}
 	planeSyncFetcher       planesync.Fetcher
@@ -412,6 +423,10 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 	tickTickSyncConfig, err := config.NormalizeTickTickSyncConfig(config.TickTickSyncConfig{TokenEnv: cfg.TickTickSync.TokenEnv})
 	if err != nil {
 		return nil, fmt.Errorf("kata: TickTick sync config: %w", err)
+	}
+	gitLabSyncConfig, err := config.NormalizeGitLabSyncConfig(config.GitLabSyncConfig{TokenEnv: cfg.GitLabSync.TokenEnv, TokenHost: cfg.GitLabSync.TokenHost})
+	if err != nil {
+		return nil, fmt.Errorf("kata: GitLab sync config: %w", err)
 	}
 	publicFederationCredentials := cfg.FederationCredentials
 	if publicFederationCredentials == nil {
@@ -581,6 +596,13 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 		tickTickSyncFetcher = factory(tickTickSyncConfig)
 	}
 	tickTickSyncProgress := issuesync.NewProgressTracker()
+	gitLabSyncWake := make(chan struct{}, 1)
+	wakeGitLabSync := func() { signalWake(gitLabSyncWake) }
+	gitLabSyncFetcher := deps.gitLabSyncFetcher
+	if gitLabSyncFetcher == nil {
+		gitLabSyncFetcher = gitlabsync.NewHTTPFetcher(gitlabsync.HTTPFetcherConfig{Credentials: gitlabsync.NewCredentialResolver(gitLabSyncConfig, nil)})
+	}
+	gitLabSyncProgress := issuesync.NewProgressTracker()
 	var hostAccess daemon.HostAccessController
 	if cfg.Access != nil {
 		hostAccess = hostAccessControllerAdapter{controller: cfg.Access}
@@ -628,6 +650,10 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 		TickTickSyncProgress:      tickTickSyncProgress,
 		TickTickSyncConfig:        tickTickSyncConfig,
 		TickTickSyncWake:          wakeTickTickSync,
+		GitLabSyncFetcher:         gitLabSyncFetcher,
+		GitLabSyncProgress:        gitLabSyncProgress,
+		GitLabSyncConfig:          gitLabSyncConfig,
+		GitLabSyncWake:            wakeGitLabSync,
 		PlaneSyncFetcher:          planeSyncFetcher,
 		TwentySyncFetcher:         twentySyncFetcher,
 		PlaneSyncProgress:         planeSyncProgress,
@@ -689,6 +715,9 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 		tickTickSyncWake:       tickTickSyncWake,
 		tickTickSyncFetcher:    tickTickSyncFetcher,
 		tickTickSyncProgress:   tickTickSyncProgress,
+		gitLabSyncWake:         gitLabSyncWake,
+		gitLabSyncFetcher:      gitLabSyncFetcher,
+		gitLabSyncProgress:     gitLabSyncProgress,
 		planeSyncWake:          planeSyncWake,
 		twentySyncWake:         twentySyncWake,
 		planeSyncFetcher:       planeSyncFetcher,
@@ -1193,6 +1222,18 @@ func (s *Service) serviceWorkers() []namedWorker {
 			return nil
 		},
 	})
+	gitLabSyncRunner := gitlabsync.NewRunner(gitlabsync.RunnerConfig{
+		Progress: s.gitLabSyncProgress,
+		Store:    s.store,
+		Fetcher:  s.gitLabSyncFetcher,
+		Logger:   s.logger,
+		Interval: 30 * time.Second,
+		Wake:     s.gitLabSyncWake,
+		EventSink: func(_ context.Context, projectID int64, events []db.Event) error {
+			s.publishWorkerEvents(projectID, events)
+			return nil
+		},
+	})
 	sweeper := daemon.NewTimedClaimSweeper(s.store, s.publish)
 	sweeper.OnError = func(err error) {
 		s.logger.Error("kata timed-claim worker", "err", err)
@@ -1214,6 +1255,7 @@ func (s *Service) serviceWorkers() []namedWorker {
 		{name: "twenty-sync", run: twentySyncRunner.Run},
 		{name: "todoist-sync", run: todoistSyncRunner.Run},
 		{name: "ticktick-sync", run: tickTickSyncRunner.Run},
+		{name: "gitlab-sync", run: gitLabSyncRunner.Run},
 		{name: "timed-claim", run: sweeper.Run},
 		{name: "due-notification", run: dueNotificationSweeper.Run},
 		{name: "assignment-expiry", run: assignmentSweeper.Run},
