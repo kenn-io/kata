@@ -121,6 +121,23 @@ func TestIssuePublishStatusAndLifecycleExposeOnlyRecoveryIdentity(t *testing.T) 
 	require.NotContains(t, string(deleted.body), "Private")
 	_, err = h.store.DisableIssueSyncBinding(t.Context(), b.ProjectID)
 	require.NoError(t, err)
+	// Rerunning a resolution for an older attempt must not hand back a ready
+	// command for the newer attempt, whose provider state is uninspected.
+	response, body = postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "github", "publish"), map[string]any{"issue_ref": i.ShortID, "actor": "worker", "resolve_not_created": true, "attempt": "01K00000000000000000000000", "message": "Inspected an earlier attempt"})
+	require.Equal(t, http.StatusConflict, response.StatusCode, string(body))
+	var mismatch struct {
+		Error struct {
+			Code    string         `json:"code"`
+			Message string         `json:"message"`
+			Data    map[string]any `json:"data"`
+		} `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal(body, &mismatch), string(body))
+	require.Equal(t, "publication_attempt_mismatch", mismatch.Error.Code, string(body))
+	require.Contains(t, mismatch.Error.Message, "01K00000000000000000000000")
+	require.NotContains(t, string(body), "--attempt "+p.AttemptUID, "a stale resolution must not suggest resolving the newer attempt")
+	require.Equal(t, p.AttemptUID, mismatch.Error.Data["attempt_uid"])
+	require.Equal(t, i.UID, mismatch.Error.Data["issue_uid"])
 	sub := h.broadcaster.Subscribe(daemon.SubFilter{ProjectID: h.project.ID})
 	defer sub.Unsub()
 	response, body = postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "github", "publish"), map[string]any{"issue_ref": i.ShortID, "actor": "worker", "resolve_not_created": true, "attempt": p.AttemptUID, "message": "Inspected source and found no matching item"})

@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -53,7 +54,7 @@ func registerIssuePublishHandlers(humaAPI huma.API, cfg ServerConfig) {
 		}
 		result, err := publisher.Publish(ctx, issuesync.PublishRequest{ProjectID: in.ProjectID, IssueID: issue.ID, Provider: provider, Actor: actor, Adopt: adopt, ResolveNotCreated: b.ResolveNotCreated, AttemptUID: b.Attempt, Message: b.Message})
 		if err != nil {
-			return nil, issuePublishError(err, provider)
+			return nil, issuePublishError(err, provider, b.Attempt)
 		}
 		return &api.PublishIssueResponse{Body: api.PublishIssueResponseBody{Provider: result.Provider, IssueUID: result.IssueUID, IssueRef: result.IssueRef, SourceKey: result.SourceKey, ExternalID: result.ExternalID, URL: result.URL, Result: result.Result}}, nil
 	})
@@ -78,7 +79,10 @@ func issuePublishAdapter(cfg ServerConfig, provider string) issuesync.PublishAda
 		return nil
 	}
 }
-func issuePublishError(err error, provider string) error {
+func issuePublishError(err error, provider, attempt string) error {
+	if publication, ok := errors.AsType[*issuesync.PublishError](err); ok && publication.Code == "publication_attempt_mismatch" {
+		return issuePublicationAttemptMismatchError(attempt, publication.Pending)
+	}
 	if pending, ok := errors.AsType[*db.IssuePublicationPendingError](err); ok {
 		return issuePublicationPendingError(pending)
 	}
@@ -100,6 +104,19 @@ func issuePublishError(err error, provider string) error {
 	}
 	return issueSyncStorageError(err, provider)
 }
+
+// issuePublicationAttemptMismatchError keeps a stale resolution from turning
+// into a ready command for a newer attempt whose provider state is uninspected.
+func issuePublicationAttemptMismatchError(attempt string, p *db.IssuePublicationPendingError) error {
+	if p == nil {
+		return api.NewError(http.StatusConflict, "publication_attempt_mismatch", fmt.Sprintf("Attempt %s is not pending; nothing needs resolving.", attempt), "Inspect sync status before retrying.", nil)
+	}
+	return api.NewError(http.StatusConflict, "publication_attempt_mismatch",
+		fmt.Sprintf("Attempt %s is not the pending publication (%s, %s).", attempt, p.AttemptUID, p.Phase),
+		"Inspect the provider for the pending attempt before resolving it; evidence about an earlier attempt does not cover it.",
+		map[string]any{"attempt_uid": p.AttemptUID, "provider": p.Provider, "issue_uid": p.IssueUID, "phase": p.Phase})
+}
+
 func issuePublicationPendingError(p *db.IssuePublicationPendingError) error {
 	return api.NewError(http.StatusConflict, "issue_publication_pending", p.Error(), "Inspect the provider first.", map[string]any{"attempt_uid": p.AttemptUID, "provider": p.Provider, "issue_uid": p.IssueUID, "phase": p.Phase})
 }
