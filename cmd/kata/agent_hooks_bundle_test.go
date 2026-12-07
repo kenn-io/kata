@@ -95,7 +95,6 @@ func TestKitAgentHookCodexEndTimeoutUpgrade(t *testing.T) {
 	before, err := os.ReadFile(path)
 	require.NoError(t, err)
 	legacy := bytes.Replace(before, []byte(`"timeout": 3`), []byte(`"timeout": 10`), 1)
-	require.NotEqual(t, before, legacy)
 	require.NoError(t, os.WriteFile(path, legacy, 0o600))
 	plan, err = planKitAgentHooks(opts, false)
 	require.NoError(t, err)

@@ -553,8 +553,7 @@ func effectiveAgentHookDefault(agent agenthook.Agent, entry agentHookEntry) bool
 		}
 	}
 	if agent == agenthook.AgentCodex {
-		timeout, exists := entry.Fields["timeout"]
-		if (!exists && entry.Kind == attentionEndHook) || (exists && !sufficientCodexHookTimeout(timeout, entry.Kind)) {
+		if timeout, exists := entry.Fields["timeout"]; exists && !sufficientCodexHookTimeout(timeout, entry.Kind) {
 			return false
 		}
 		windows, _ := entry.Fields["commandWindows"].(string)
