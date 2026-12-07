@@ -359,7 +359,7 @@ API contract versions advance independently of Kata release versions:
   `kata notify --no-replace` requires `0.78.0`, replica cron execution policy
   requires `0.79.0`, daemon settings require `0.80.0`, cron pause and runtime
   requests require `0.91.0`, `skipped` cron runs require `0.92.0`, cron
-  validation requires `0.94.0`, board Done paging requires `0.96.0`, and live
+  validation requires `0.94.0`, board closed-issue paging requires `0.96.0`, and live
   AgentsView run usage requires `0.100.0`.
 - Kata 0.24.0 includes API `0.71.0` (the changes from `0.44.0` through `0.71.0`
   below). Direct-spoke hub semantic search requires `0.55.0`, held federation

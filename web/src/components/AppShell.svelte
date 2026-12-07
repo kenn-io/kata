@@ -945,7 +945,7 @@
 
   function scopeLabel(): string {
     if (selectedProject) return selectedProject.name
-    // Its Done column holds closed tasks, so "All open" would be wrong.
+    // Its Closed column holds closed tasks, so "All open" would be wrong.
     if (boardRoute) return 'All tasks'
     return viewLabel()
   }

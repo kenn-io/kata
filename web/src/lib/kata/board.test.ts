@@ -97,7 +97,7 @@ describe('buildBoard', () => {
       ['open', 'Open'],
       ['in-progress', 'In progress'],
       ['attention', 'Needs attention'],
-      ['done', 'Done'],
+      ['done', 'Closed'],
     ])
     expect(boardColumnTitles.attention).toBe('Needs attention')
   })

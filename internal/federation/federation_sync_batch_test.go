@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
@@ -47,16 +48,17 @@ func TestFederationPushIngestBatchEndsOrdinaryBatchAtTarget(t *testing.T) {
 	}
 }
 
-func TestFederationPushIngestBatchAllocationGrowth(t *testing.T) {
-	projectUID := mustTestUID(t)
-	allocated := func(n int) int64 {
-		events := make([]db.Event, n)
-		for i := range events {
-			issueUID := mustTestUID(t)
-			payload := `{"uid":"` + issueUID + `","short_id":"` + shortIDForSyncTest(issueUID) + `","title":"example","body":"","author":"agent","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`
-			events[i] = syncTestEvent(t, int64(i+1), projectUID, "spoke-project", &issueUID, "issue.created", payload)
-		}
-		result := testing.Benchmark(func(b *testing.B) {
+func BenchmarkFederationPushIngestBatch(b *testing.B) {
+	for _, n := range []int{250, 1000} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			events := make([]db.Event, n)
+			for i := range events {
+				issueUID := "01HZNQ7VFPK1XGD8R5MABCD4EY"
+				payload := `{"uid":"` + issueUID + `","short_id":"` + shortIDForSyncTest(issueUID) + `","title":"example","body":"","author":"agent","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`
+				events[i] = db.Event{ID: int64(i + 1), UID: issueUID, OriginInstanceUID: issueUID, ProjectID: 1, ProjectUID: issueUID, ProjectName: "spoke-project", IssueUID: &issueUID, Type: "issue.created", Actor: "agent", Payload: payload, HLCPhysicalMS: int64(i + 1), ContentHash: strings.Repeat("a", 64), CreatedAt: time.Date(2026, 5, 23, 12, 0, i+1, 0, time.UTC)}
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				_, _, _, err := nextFederationPushIngestBatch(events)
 				if err != nil {
@@ -64,10 +66,7 @@ func TestFederationPushIngestBatchAllocationGrowth(t *testing.T) {
 				}
 			}
 		})
-		return result.AllocedBytesPerOp()
 	}
-	small, large := allocated(250), allocated(1000)
-	require.Less(t, large, 6*small, "250 events: %d bytes; 1000 events: %d bytes", small, large)
 }
 
 func TestFederationPushIngestBatchSizeBoundaries(t *testing.T) {

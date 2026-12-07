@@ -114,7 +114,7 @@ test('Ask… sends the owner a kata notify request and leaves the card where it 
     .toMatchObject({ message: 'Is this ready for review?' })
 })
 
-test('Done asks for the usual completion evidence before it closes a card', async ({
+test('Closed asks for the usual completion evidence before it closes a card', async ({
   page,
   kata,
 }) => {
@@ -123,10 +123,10 @@ test('Done asks for the usual completion evidence before it closes a card', asyn
   await openBoard(page, kata)
 
   await page.getByRole('button', { name: `Actions for ${issue.title}` }).click()
-  await page.getByRole('menuitem', { name: 'Move to Done' }).click()
+  await page.getByRole('menuitem', { name: 'Move to Closed' }).click()
   const dialog = page.getByRole('dialog', { name: 'Complete task' })
   const complete = dialog.getByRole('button', { name: 'Complete' })
-  // A good note alone is not enough: Done still needs evidence.
+  // A good note alone is not enough: closing still needs evidence.
   await dialog
     .getByRole('textbox', { name: /Completion note/ })
     .fill('Documented the board columns and moves; the docs check passes.')
@@ -136,7 +136,7 @@ test('Done asks for the usual completion evidence before it closes a card', asyn
   await complete.click()
 
   await expect(
-    column(page, 'Done').getByRole('button', { name: issue.title, exact: true }),
+    column(page, 'Closed').getByRole('button', { name: issue.title, exact: true }),
   ).toBeVisible()
   await expect
     .poll(async () => (await issueState(page, kata, credentials, issue.uid)).status)
@@ -179,7 +179,7 @@ test('the card actions menu, and Ask… in it, can be reached from the keyboard'
   await expect(page.getByRole('menuitem', { name: 'Ask user-a…' })).toBeVisible()
 })
 
-test('moving a Done card with an old signal reopens it and clears the signal', async ({
+test('moving a Closed card with an old signal reopens it and clears the signal', async ({
   page,
   kata,
 }) => {
@@ -204,7 +204,7 @@ test('moving a Done card with an old signal reopens it and clears the signal', a
   expect(closed.ok()).toBe(true)
   await openBoard(page, kata)
 
-  await column(page, 'Done').getByRole('button', { name: issue.title, exact: true }).focus()
+  await column(page, 'Closed').getByRole('button', { name: issue.title, exact: true }).focus()
   await page.keyboard.press('Alt+ArrowLeft')
 
   await expect(
