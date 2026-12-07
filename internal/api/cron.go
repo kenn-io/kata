@@ -11,7 +11,7 @@ import (
 )
 
 // CronDispatchAPIMinVersion is the first daemon API version with dispatch explanations.
-const CronDispatchAPIMinVersion = "0.103.0"
+const CronDispatchAPIMinVersion = "0.118.0"
 
 // CronJobDefinition is the portable job document exposed by the API.
 type CronJobDefinition struct {

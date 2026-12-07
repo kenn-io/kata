@@ -57,7 +57,7 @@ func TestCronJobShowWhyRejectsUnsupportedResponses(t *testing.T) {
 		oldAPI bool
 		want   string
 	}{
-		{name: "old daemon", oldAPI: true, want: "requires daemon API 0.103.0 or newer"},
+		{name: "old daemon", oldAPI: true, want: "requires daemon API 0.118.0 or newer"},
 		{name: "null show response", want: "cron job show response must be a JSON object"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -442,7 +442,7 @@ Explain one job's current eligibility and this daemon's retained observation:
 kata cron job show <job-uid> --why
 ```
 
-`--why` requires daemon API 0.103.0 and adds a top-level `dispatch` object to the
+`--why` requires daemon API 0.118.0 and adds a top-level `dispatch` object to the
 normal show response. Without it, show output is unchanged. If the stored
 definition cannot be decoded, show reports its ordinary decode error before
 requesting the explanation; the daemon endpoint remains available for
