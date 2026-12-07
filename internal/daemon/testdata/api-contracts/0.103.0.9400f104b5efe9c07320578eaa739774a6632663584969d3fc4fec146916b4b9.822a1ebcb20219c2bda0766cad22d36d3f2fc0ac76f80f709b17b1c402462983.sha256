@@ -1,0 +1,1 @@
+Workflow step request and response schemas reserve an optional argv string array.

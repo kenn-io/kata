@@ -652,6 +652,17 @@ func (o *cronCLIOptions) decodeRequest(raw []byte) (map[string]jsontext.Value, e
 	if err != nil {
 		return nil, err
 	}
+	if o.resource == "workflow" && (o.action == "create" || o.action == "update") {
+		if rawDefinition, ok := fields["definition"]; ok {
+			definition := rawDefinition.Clone()
+			if err := definition.Compact(); err != nil {
+				return nil, cronCLIValidation("invalid workflow definition: " + err.Error())
+			}
+			if _, err := cron.DecodeHistoricalWorkflow(definition); err != nil {
+				return nil, cronCLIValidation("invalid workflow definition: " + err.Error())
+			}
+		}
+	}
 	if err := json.Unmarshal(raw, shape, json.RejectUnknownMembers(true)); err != nil {
 		return nil, cronCLIValidation("invalid cron request: " + err.Error())
 	}
