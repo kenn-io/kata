@@ -27,7 +27,7 @@ type importParentBackend struct {
 	project int64
 }
 
-func importParentBackends(t *testing.T) map[string]func(*testing.T) importParentBackend {
+func importParentBackends() map[string]func(*testing.T) importParentBackend {
 	return map[string]func(*testing.T) importParentBackend{
 		"sqlite": func(t *testing.T) importParentBackend {
 			env := testenv.New(t)
@@ -157,7 +157,7 @@ func (b importParentBackend) requireImportRefusedUnchanged(
 // refused as invalid input, the same answer POST /links gives, and writes
 // nothing. SQLite used to store the loop; PostgreSQL answered with a 500.
 func TestImportEndpoint_ParentCycleIsValidationAndWritesNothing(t *testing.T) {
-	for name, open := range importParentBackends(t) {
+	for name, open := range importParentBackends() {
 		t.Run(name, func(t *testing.T) {
 			b := open(t)
 			issues := b.importItems(t,
@@ -181,7 +181,7 @@ func TestImportEndpoint_ParentCycleIsValidationAndWritesNothing(t *testing.T) {
 // same answer POST /links gives without replace, and writes nothing. Both
 // backends answered with a 500.
 func TestImportEndpoint_ParentAlreadySetIsConflictAndWritesNothing(t *testing.T) {
-	for name, open := range importParentBackends(t) {
+	for name, open := range importParentBackends() {
 		t.Run(name, func(t *testing.T) {
 			b := open(t)
 			issues := b.importItems(t,
