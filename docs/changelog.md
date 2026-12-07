@@ -9,6 +9,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Preserve explicit teammate contribution on native issue and existing live claim
+  events in raw event JSON, independently of comment addressing and the
+  accountable actor. CLI, Go-client, and per-call MCP selections use the optional
+  request header; older daemons still accept writes. See
+  [Request contribution](reference/http-api.md#request-contribution).
+
 - Record structured cron run reasons, triggers, steps, usage and log references,
   inspect them in the TUI, and filter history by reason through the CLI, API
   and MCP. Reason filtering requires daemon API `0.102.0` or newer; the CLI
