@@ -114,7 +114,7 @@ func (c *featureProbeConn) QueryContext(_ context.Context, query string, _ []dri
 		c.state.probeQueries++
 		return &featureProbeRows{}, nil
 	}
-	if strings.Contains(query, "cron.run.observed") {
+	if strings.Contains(query, "cron.run.observed") || strings.Contains(query, "FROM cron_workflows") {
 		return &featureProbeRows{empty: true}, nil
 	}
 	return nil, errors.New("unexpected feature probe query")

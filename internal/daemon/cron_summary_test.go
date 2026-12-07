@@ -30,7 +30,7 @@ func TestCronSummaryCapabilitiesAndAPI(t *testing.T) {
 		EventFeatures []string `json:"event_features"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &caps))
-	require.ElementsMatch(t, []string{"cron_run_summary_v2", "cron_v1", "cron_run_skipped_v1", "cron_run_sessions_v1"}, caps.EventFeatures)
+	require.ElementsMatch(t, []string{"cron_run_summary_v2", "cron_v1", "cron_run_skipped_v1", "cron_run_sessions_v1", "cron_workflow_argv_v1"}, caps.EventFeatures)
 	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Actor: "operator", Name: "Review", Definition: cronHTTPDefinition(t)})
 	require.NoError(t, err)
 	summary := map[string]any{"version": 1, "reason": "agent_quota", "trigger": "request", "usage": map[string]any{"model": "model-large", "cost_micros": 0, "currency": "USD"}, "steps": []any{map[string]any{"key": "review", "status": "failed", "exit_code": 0}}, "log_ref": "urn:example:run"}

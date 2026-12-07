@@ -49,7 +49,7 @@ Adapters must resolve inputs before launching a job with these option keys, or a
 | Name | Meaning |
 | --- | --- |
 | Job | Configured work: its trigger, action, and execution settings. |
-| Workflow | Reusable command or prompt steps and their dependencies. |
+| Workflow | Reusable command, argv, or prompt steps and their dependencies. |
 | Run | One execution and its reported status and results. |
 
 An execution job can invoke a workflow or supply a single prompt, and each execution has its own run UID. A run can also reference a workflow directly.
@@ -457,7 +457,8 @@ options). Workflow-level `options.inputs` declares inputs; see [declared inputs]
 | Field | Rule |
 | --- | --- |
 | `key` | Required portable name, unique within the workflow. |
-| `kind` | `command` (requires `command`, no `prompt`) or `prompt` (requires `prompt`, no `command`). |
+| `kind` | `command` (requires nonblank `command`, no `prompt` or `argv`), `argv` (requires `argv`, no `command` or `prompt`), or `prompt` (requires nonblank `prompt`, no `command` or `argv`). |
+| `argv` | Required for `kind: "argv"`: a non-empty array of strings where `argv[0]` is a non-empty executable name or path and no element contains a NUL byte (`\u0000`). Later elements may be empty strings, whitespace, quotes, Unicode, shell metacharacters, or newlines. |
 | `after` | Optional keys of earlier steps this step depends on. |
 | `retries` | Optional; 0–100. |
 | `options` | Optional JSON object for the adapter. |
@@ -469,11 +470,26 @@ options). Workflow-level `options.inputs` declares inputs; see [declared inputs]
     "version": 1,
     "steps": [
       {"key": "check", "kind": "command", "command": "git diff --check"},
-      {"key": "test", "kind": "command", "command": "go test ./...", "after": ["check"]}
+      {"key": "test", "kind": "argv", "argv": ["go", "test", "./..."], "after": ["check"]}
     ]
   }
 }
 ```
+
+Choose the step kind that matches what the adapter should execute:
+
+- `command` stores a shell command string for shell execution.
+- `argv` stores a literal program and argument vector (`argv[0]` and `argv[1:]`). Kata stores each element verbatim without joining, trimming, quoting, or shell expansion. Use an explicit shell vector such as `["sh", "-c", "printf '%s' \"$1\"", "--", "value"]` when a shell is intended.
+- `prompt` stores text for an agent prompt step.
+
+Literal `argv` steps require daemon API `0.107.0` or later and event feature `cron_workflow_argv_v1`, advertised in `kata cron capabilities --json` (`event_features`) and `X-Kata-Event-Features`. Upgrade hubs, spokes, relays, and adapters before authoring `argv` workflows:
+
+- A direct push-enabled spoke checks that its hub advertises `cron_workflow_argv_v1` before saving an `argv` workflow write; disabled, push-disabled, and relayed spokes refuse `argv` workflow writes so local commits cannot stall sync.
+- Hubs and relays refuse to deliver `argv` workflow history or reset checkpoints to peers that do not advertise `cron_workflow_argv_v1`, returning `409 unsupported_event_features` without advancing cursors.
+- Adoption and direct push-enabled rejoin verify hub `cron_workflow_argv_v1` support before modifying local state when the project carries `argv` workflows.
+- Upgrade spokes before authoring `argv` workflows on a hub; an older spoke cannot pull `argv` history, and an offline edit from an older spoke to the same workflow UID still follows last-writer-wins.
+
+Adapters executing a workflow with `argv` steps must preflight every step before launching work. If any step kind is unsupported, the adapter launches zero steps and records a `failed` run with reason `unsupported_step`. For supported `argv` steps, the adapter invokes `argv[0]` directly with `argv[1:]` preserved exactly (no shell fallback, string joining, or interpolation) and exports declared inputs through `KATA_INPUT_<NAME>` environment variables.
 
 ### Adapter command jobs
 
@@ -669,16 +685,17 @@ local activation behavior against those daemons.
 
 ### Held legacy workflows
 
-Older databases can contain workflows with a reserved `argv` step or a null
-definition, steps array, step, or step kind. Owner backup and restore preserve
+Older databases can contain workflows with a legacy kind-only `argv` step (missing its `argv` array) or a null
+definition, steps array, step, or step kind. Valid `argv` workflows are supported; these incomplete or null-shaped records remain held. Owner backup and restore preserve
 historically decodable documents and their event evidence; JSON formatting may
-change. These workflows remain unavailable to adapters and cannot be shown or
+change. Held workflows remain unavailable to adapters and cannot be shown or
 used in new jobs or fresh running observations. Terminal run evidence can still
 reference an exact held revision. Ordinary workflow lists omit held workflows and
-show supported siblings. Federation snapshots and adoption fail when a held
-workflow row or retained unsupported workflow event exists. Project merge also
-refuses retained unsupported workflow events. `kata cron workflow show` reports
-a validation failure for a held definition.
+show supported siblings. Federation snapshots, resets, adoption, and project merge
+refuse to discard or republish a held workflow row or retained unsupported workflow
+event. `kata cron workflow show` reports a validation failure for a held definition.
+Pushing a legacy kind-only `argv` event to a hub that supports `cron_workflow_argv_v1`
+fails validation and quarantines the event rather than waiting for an upgrade.
 
 Retained events whose definitions cannot be represented in storage, or whose
 future fields cannot be decoded, can block cron rematerialization for their
@@ -694,9 +711,11 @@ held row, use its `cron_workflow.definition_event_uid` from the owner backup as
 `expected_event_uid` or `--expected-event-uid`. In a retained snapshot,
 `definition_event_uid` identifies the original revision, not the snapshot
 envelope's event UID. Retained unsupported events continue to block federation
-snapshots, adoption, and project merge after replacement. Preserve the backup and
-evidence for recovery with a compatible version. The remaining work for argv
-support is tracked in [issue 1072](https://github.com/kenn-io/kata/issues/1072).
+snapshots, resets, adoption, and project merge after replacement. Preserve the backup and
+evidence for recovery. If a replica cannot accept a reset because retained held events
+remain on that replica, preserve the owner backup, leave the federation binding
+(`kata federation leave` or `kata federation bridge disconnect`), and rejoin into a
+fresh replica once any needed workflows have been recreated.
 
 ### Upgrade limits
 
