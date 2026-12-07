@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -285,6 +286,37 @@ func TestGlabBrokerIsolatesEnvironmentAndWorkingDirectory(t *testing.T) {
 	}
 	assert.NotContains(t, names, "REPO", "glab runs outside any repository")
 	assert.NotContains(t, string(out), "PWD="+repo)
+}
+
+// glab finds repository-local config through git's upward discovery, so a
+// TMPDIR inside a repository must not place the broker's directory in it.
+func TestGlabBrokerStopsRepositoryDiscoveryAboveTempDir(t *testing.T) {
+	git, err := exec.LookPath("git")
+	require.NoError(t, err)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("GLAB_CONFIG_DIR", t.TempDir())
+	repo := t.TempDir()
+	initCmd := exec.CommandContext(t.Context(), git, "init", "-q", repo) // #nosec G204 -- fixed test command.
+	require.NoError(t, initCmd.Run())
+	tmp := filepath.Join(repo, "tmp")
+	require.NoError(t, os.Mkdir(tmp, 0o700))
+	t.Setenv("TMPDIR", tmp)
+
+	bin := t.TempDir()
+	script := "#!/bin/sh\nif " + git + " rev-parse --show-toplevel >/dev/null 2>&1; then echo REPO; else echo NOREPO; fi\n"
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "glab"), []byte(script), 0o700)) // #nosec G306 -- test helper executable
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+
+	control := exec.CommandContext(t.Context(), filepath.Join(bin, "glab")) // #nosec G204 -- fixed test command.
+	control.Dir = tmp
+	out, err := control.Output()
+	require.NoError(t, err)
+	require.Equal(t, "REPO\n", string(out), "control: git discovers the repository above TMPDIR")
+
+	out, err = execCommandRunner{}.Run(t.Context(), "glab", "config", "get", "token", "--host", "gitlab.com", "-g")
+	require.NoError(t, err)
+	assert.Equal(t, "NOREPO\n", string(out), "glab cannot discover a repository above its working directory")
 }
 
 func TestGlabBrokerDropsEnvTokensThatIgnoreHost(t *testing.T) {

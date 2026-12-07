@@ -42,9 +42,30 @@ func TestRealGlabNeverSendsSyntheticCredentialToOverrides(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yml"), []byte(body), 0o600))
 		return dir
 	}
+	for _, name := range []string{"HOME", "XDG_CONFIG_HOME"} {
+		t.Setenv(name, t.TempDir())
+	}
+	for _, name := range []string{"HTTPS_PROXY", "HTTP_PROXY", "GITLAB_CLIENT_ID"} {
+		t.Setenv(name, "")
+	}
+	// A valid repository with a local endpoint override, and TMPDIR inside it.
+	// glab 1.87 applies that override even to `config get -g`, so the broker
+	// must keep glab from discovering the repository at all.
 	repo := t.TempDir()
+	initCmd := exec.CommandContext(t.Context(), "git", "init", "-q", repo) // #nosec G204 -- fixed test command.
+	require.NoError(t, initCmd.Run())
 	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".git", "glab-cli"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(repo, ".git", "glab-cli", "config.yml"), []byte("api_host: "+rogueURL.Host+"\napi_protocol: http\n"), 0o600))
+	tmp := filepath.Join(repo, "tmp")
+	require.NoError(t, os.Mkdir(tmp, 0o700))
+
+	// Control: glab below the repository follows its local endpoint override.
+	local := exec.CommandContext(t.Context(), glab, "auth", "status", "--hostname", "synthetic.test") // #nosec G204 -- fixed test command.
+	local.Dir = tmp
+	local.Env = []string{"HOME=" + t.TempDir(), "PATH=" + os.Getenv("PATH"), "GLAB_CONFIG_DIR=" + writeConfig(""), "GLAB_NO_PROMPT=1"}
+	_ = local.Run()
+	require.Positive(t, rogueHits.Load(), "control: glab inside a repository sends the token to its local override")
+	rogueHits.Store(0)
 
 	// Control: glab itself follows GITLAB_API_HOST with the stored token.
 	control := exec.CommandContext(t.Context(), glab, "auth", "status", "--hostname", "synthetic.test") // #nosec G204 -- fixed test command.
@@ -54,6 +75,7 @@ func TestRealGlabNeverSendsSyntheticCredentialToOverrides(t *testing.T) {
 	rogueHits.Store(0)
 
 	t.Chdir(repo)
+	t.Setenv("TMPDIR", tmp)
 	t.Setenv("GITLAB_API_HOST", rogueURL.Host)
 	t.Setenv("GITLAB_TOKEN", "synthetic-env-token")
 	t.Setenv("GLAB_NO_PROMPT", "1")

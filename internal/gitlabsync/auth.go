@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -77,9 +78,15 @@ func (execCommandRunner) Run(ctx context.Context, name string, args ...string) (
 		return nil, err
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
+	// TMPDIR may sit inside a repository, and git searches parent
+	// directories. A ceiling at the directory's parent stops that search.
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, err
+	}
 	cmd := exec.CommandContext(ctx, path, args...) // #nosec G204 -- name is fixed to glab and path comes from exec.LookPath.
-	cmd.Dir = dir
-	cmd.Env = glabEnv()
+	cmd.Dir = resolved
+	cmd.Env = append(glabEnv(), "GIT_CEILING_DIRECTORIES="+filepath.Dir(resolved))
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = nil
