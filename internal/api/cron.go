@@ -119,6 +119,12 @@ type ListCronDefinitionsRequest struct {
 	IncludeDeleted bool  `query:"include_deleted"`
 }
 
+// ListCronJobsRequest selects jobs by the status of their latest run.
+type ListCronJobsRequest struct {
+	ListCronDefinitionsRequest
+	Statuses []string `query:"status,explode" maxItems:"7" enum:"running,succeeded,failed,cancelled,unknown,skipped,never_ran" doc:"List only jobs whose latest run has any of these statuses, or never_ran for jobs without runs; repeat the parameter for several"`
+}
+
 // CronDefinitionActionBody attributes a lifecycle change and supplies its expected revision.
 type CronDefinitionActionBody struct {
 	Actor            string `json:"actor,omitempty"`
@@ -211,6 +217,7 @@ type CronJobResponse struct {
 	Body struct {
 		Job      CronJob       `json:"job"`
 		Passover *CronPassover `json:"passover"`
+		LastRun  *CronLastRun  `json:"last_run" doc:"The job's latest run by creation time, then UID; null when it never ran"`
 		Events   []db.Event    `json:"events,omitempty"`
 	}
 }
@@ -250,6 +257,7 @@ type ListCronJobsResponse struct {
 	Body struct {
 		Jobs         []CronJob                `json:"jobs"`
 		Passovers    map[string]*CronPassover `json:"passovers"`
+		LastRuns     map[string]CronRun       `json:"last_runs" doc:"Each listed job's latest run by creation time, then UID, keyed by job UID; a job that never ran has no entry"`
 		ProjectPause *CronProjectPause        `json:"project_pause"`
 		Controls     []string                 `json:"controls,omitempty"`
 	}

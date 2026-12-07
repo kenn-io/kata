@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -76,10 +77,39 @@ func cronJobControlResponse(ctx context.Context, cfg ServerConfig, projectID int
 	if err != nil {
 		return nil, cronAPIError(ctx, cfg, err, projectID, id, true)
 	}
+	lastRuns, err := cronJobLastRuns(ctx, cfg, []db.CronJobControlRead{read})
+	if err != nil {
+		return nil, cronAPIError(ctx, cfg, err, projectID, id, true)
+	}
 	out := &api.CronJobResponse{}
 	out.Body.Job = api.CronJobFrom(read.Job)
 	out.Body.Passover = api.CronPassoverFrom(read.Passover)
+	if last, ok := lastRuns[read.Job.UID]; ok {
+		out.Body.LastRun = (*api.CronLastRun)(&last)
+	}
 	out.Body.Events = events
+	return out, nil
+}
+
+// cronJobLastRuns maps each read job that ran to its latest run, with the
+// staleness a run listing reports for it.
+func cronJobLastRuns(ctx context.Context, cfg ServerConfig, reads []db.CronJobControlRead) (map[string]api.CronRun, error) {
+	runs := []db.CronRunView{}
+	for _, read := range reads {
+		if read.LastRun != nil {
+			runs = append(runs, *read.LastRun)
+		}
+	}
+	values, err := cronRunsWithStaleness(ctx, cfg, runs)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]api.CronRun, len(values))
+	for _, value := range values {
+		if value.JobUID != nil {
+			out[*value.JobUID] = value
+		}
+	}
 	return out, nil
 }
 
@@ -302,7 +332,7 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 		out.Body.Errors = result.Errors
 		return out, nil
 	})
-	huma.Register(h, huma.Operation{OperationID: "listCronJobs", Method: http.MethodGet, Path: path}, func(ctx context.Context, in *api.ListCronDefinitionsRequest) (*api.ListCronJobsResponse, error) {
+	huma.Register(h, huma.Operation{OperationID: "listCronJobs", Method: http.MethodGet, Path: path}, func(ctx context.Context, in *api.ListCronJobsRequest) (*api.ListCronJobsResponse, error) {
 		project, err := activeProjectByID(ctx, cfg.DB, in.ProjectID)
 		if err != nil {
 			return nil, err
@@ -316,12 +346,28 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 		if out.Body.Controls, err = cronControls(ctx, cfg, in.ProjectID); err != nil {
 			return nil, err
 		}
+		lastRuns, err := cronJobLastRuns(ctx, cfg, values)
+		if err != nil {
+			return nil, cronAPIError(ctx, cfg, err, in.ProjectID, "", true)
+		}
 		out.Body.Jobs = []api.CronJob{}
 		out.Body.Passovers = map[string]*api.CronPassover{}
+		out.Body.LastRuns = map[string]api.CronRun{}
 		for _, value := range values {
+			last, ran := lastRuns[value.Job.UID]
+			status := "never_ran"
+			if ran {
+				status = last.Status
+			}
+			if len(in.Statuses) > 0 && !slices.Contains(in.Statuses, status) {
+				continue
+			}
 			out.Body.Jobs = append(out.Body.Jobs, api.CronJobFrom(value.Job))
 			if value.Passover != nil {
 				out.Body.Passovers[value.Job.UID] = api.CronPassoverFrom(value.Passover)
+			}
+			if ran {
+				out.Body.LastRuns[value.Job.UID] = last
 			}
 		}
 		return out, nil

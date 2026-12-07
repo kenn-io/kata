@@ -801,6 +801,22 @@ A new observation uses expected revision 0, while a changed observation requires
 
 Responses contain `run`, the exact committed `events`, and `replayed`. Run listing is project-scoped, accepts `--job-uid` to list one job's runs, and orders results by creation time and UID descending. Each run row also carries `job_name`, `workflow_name`, and `issue_short_id`, resolved when the row is read from the current job, workflow, and issue rows. A deleted job, workflow, or issue still names its runs, and a name is omitted when the run has no such reference. Kata does not store, export, or federate these names. Pass `next_before_uid` with `--before-uid` for another page. Ordinary federation publishes observations from spokes, folds evidence by original event provenance per run UID, and preserves independent runs in baselines and backup. Run identity conflicts fail rather than replacing a run.
 
+### Latest run per job
+
+Job reads (show, list, and the job a mutation returns) carry each job's latest
+run, picked by creation time, then UID, from the project's whole run history.
+A run that started earlier but finished later doesn't replace a newer one. Show
+returns it as `last_run`, or `null` when the job never ran. List returns
+`last_runs`, keyed by job UID, with no entry for a job that never ran. A running
+latest run carries the same advisory `staleness` as in run listings.
+
+`GET .../cron/jobs` accepts a repeatable `status` filter matched against each
+job's latest run: `running`, `succeeded`, `failed`, `cancelled`, `unknown`,
+`skipped`, or `never_ran` for jobs without runs, as in
+`?status=failed&status=never_ran`. Invalid values return 400 `validation`. Both
+need daemon API `0.108.0` or newer; older daemons omit `last_run` and
+`last_runs` and ignore the filter.
+
 ### Filter runs by reason
 
 `kata cron run list --reason agent_quota --limit 20 --json` selects one reason

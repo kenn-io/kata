@@ -1067,6 +1067,28 @@ func (s ShowIssueByUIDQueryKind) Validate() error {
 	}
 }
 
+type ListCronJobsQueryStatus string
+
+const (
+	ListCronJobsQueryStatusCancelled ListCronJobsQueryStatus = "cancelled"
+	ListCronJobsQueryStatusFailed    ListCronJobsQueryStatus = "failed"
+	ListCronJobsQueryStatusRunning   ListCronJobsQueryStatus = "running"
+	ListCronJobsQueryStatusSkipped   ListCronJobsQueryStatus = "skipped"
+	ListCronJobsQueryStatusSucceeded ListCronJobsQueryStatus = "succeeded"
+	ListCronJobsQueryStatusUnknown   ListCronJobsQueryStatus = "unknown"
+	NeverRan                         ListCronJobsQueryStatus = "never_ran"
+)
+
+// Validate checks if the ListCronJobsQueryStatus value is valid
+func (l ListCronJobsQueryStatus) Validate() error {
+	switch l {
+	case ListCronJobsQueryStatusCancelled, ListCronJobsQueryStatusFailed, ListCronJobsQueryStatusRunning, ListCronJobsQueryStatusSkipped, ListCronJobsQueryStatusSucceeded, ListCronJobsQueryStatusUnknown, NeverRan:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid ListCronJobsQueryStatus value, got: %v", l))
+	}
+}
+
 type ListCronRequestsQueryState string
 
 const (
