@@ -31,7 +31,7 @@ func (a CronSQL) JobControlReads(ctx context.Context, projectID int64, includeDe
 func (a CronSQL) jobControlReads(ctx context.Context, projectID int64, id string, includeDeleted bool) ([]CronJobControlRead, error) {
 	// One joined statement supplies both records under one database snapshot,
 	// including PostgreSQL's default statement isolation and SQLite WAL reads.
-	query := "SELECT j." + strings.ReplaceAll(cronDefinitionColumns, ",", ",j.") + ",p.metadata FROM cron_jobs j JOIN projects p ON p.id=j.project_id WHERE j.project_id=$1 AND p.deleted_at IS NULL"
+	query := "SELECT j." + strings.ReplaceAll(cronDefinitionColumns, ",", ",j.") + ",p.metadata,e.actor FROM cron_jobs j JOIN projects p ON p.id=j.project_id LEFT JOIN events e ON e.uid=j.definition_event_uid AND e.project_id=j.project_id WHERE j.project_id=$1 AND p.deleted_at IS NULL"
 	args := []any{projectID}
 	if id != "" {
 		query += " AND j.uid=$2"
@@ -49,7 +49,7 @@ func (a CronSQL) jobControlReads(ctx context.Context, projectID int64, id string
 	values := []CronJobControlRead{}
 	for rows.Next() {
 		var metadata JSONBlob
-		row, err := scanCron(rows, &metadata)
+		row, err := scanCronRead(rows, &metadata)
 		if err != nil {
 			return nil, err
 		}

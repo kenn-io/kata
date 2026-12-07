@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -22,15 +21,16 @@ type federationGroupFixture struct {
 	origin string
 }
 
-func newFederationGroupFixture(t *testing.T, schema string) *federationGroupFixture {
+func newFederationGroupFixture(t *testing.T) *federationGroupFixture {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := defaultSchemaTemplate.NewDatabase(t, ctx)
 	t.Cleanup(cleanup)
-	store, err := OpenWithConfig(ctx, dsn, Config{Schema: schema, SchemaMode: SchemaModeBootstrap})
+	store, err := Open(ctx, dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
@@ -74,7 +74,7 @@ func (f *federationGroupFixture) seedIssue(t *testing.T, project db.Project, cou
 // failure mode of the shared event cache: handing the group-wide projection to
 // a per-project reconciler.
 func TestMaterializeFederatedProjectLeavesSiblingUntouched(t *testing.T) {
-	fixture := newFederationGroupFixture(t, "materialize_sibling")
+	fixture := newFederationGroupFixture(t)
 	ctx := t.Context()
 	firstUID := fixture.seedIssue(t, fixture.first, 1)
 	secondUID := fixture.seedIssue(t, fixture.second, 2)
@@ -109,7 +109,7 @@ func TestMaterializeFederatedProjectLeavesSiblingUntouched(t *testing.T) {
 // Re-materializing with no new events must be a no-op. If the cache changed
 // any reconcile decision, a revision would move.
 func TestMaterializeFederatedProjectTwiceBumpsNoRevisions(t *testing.T) {
-	fixture := newFederationGroupFixture(t, "materialize_idempotent")
+	fixture := newFederationGroupFixture(t)
 	ctx := t.Context()
 	issueUID := fixture.seedIssue(t, fixture.first, 1)
 
@@ -138,7 +138,7 @@ func TestMaterializeFederatedProjectTwiceBumpsNoRevisions(t *testing.T) {
 // project's event log: federationBindingGroupProjectIDs includes the caller,
 // so the group fold used to re-read and re-fold it. Count the reads.
 func TestMaterializeFederatedProjectReadsEachEventLogOnce(t *testing.T) {
-	fixture := newFederationGroupFixture(t, "materialize_fold_count")
+	fixture := newFederationGroupFixture(t)
 	ctx := t.Context()
 	fixture.seedIssue(t, fixture.first, 1)
 	fixture.seedIssue(t, fixture.second, 2)
@@ -162,7 +162,7 @@ func TestMaterializeFederatedProjectReadsEachEventLogOnce(t *testing.T) {
 // set is drawn from the pre-insert snapshot, so this pins the equivalence
 // argument for that substitution.
 func TestMaterializeFederatedProjectDoesNotPruneJustInsertedIssues(t *testing.T) {
-	fixture := newFederationGroupFixture(t, "materialize_prune_fresh")
+	fixture := newFederationGroupFixture(t)
 	ctx := t.Context()
 	firstUID := fixture.seedIssue(t, fixture.first, 1)
 
@@ -188,7 +188,7 @@ func TestMaterializeFederatedProjectDoesNotPruneJustInsertedIssues(t *testing.T)
 // must decide that per issue rather than for the batch. Seed two orphan
 // candidates where one is still referenced by an event.
 func TestMaterializeFederatedProjectPrunesOnlyUnreferencedOrphans(t *testing.T) {
-	fixture := newFederationGroupFixture(t, "materialize_prune_split")
+	fixture := newFederationGroupFixture(t)
 	ctx := t.Context()
 	keptUID := fixture.seedIssue(t, fixture.first, 1)
 	droppedUID := fixture.seedIssue(t, fixture.first, 2)
@@ -234,7 +234,7 @@ func TestMaterializeFederatedProjectPrunesOnlyUnreferencedOrphans(t *testing.T) 
 // Round-tripping the value through time parsing/formatting would rewrite the
 // persisted bytes; this pins the raw TEXT for both write paths.
 func TestMaterializeFederatedProjectPersistsCanonicalAssignmentExpiryText(t *testing.T) {
-	fixture := newFederationGroupFixture(t, "materialize_expiry_text")
+	fixture := newFederationGroupFixture(t)
 	ctx := t.Context()
 	issueUID, err := uid.New()
 	require.NoError(t, err)

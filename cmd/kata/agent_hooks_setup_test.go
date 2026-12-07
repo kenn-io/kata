@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kit/agenthook"
 )
 
@@ -52,6 +53,23 @@ func TestAgentHooksSetupDefaultsAndComponentSelection(t *testing.T) {
 			_, err = runHookSetup(t, "uninstall", "codex", "--scope", "project", "--workspace", dir)
 			require.NoError(t, err)
 			requireCodexComponents(t, path, false, false, false)
+		})
+	}
+}
+
+func TestCodexSessionEndTimeoutConfigured(t *testing.T) {
+	for _, tc := range []struct {
+		name, timeout string
+		configured    bool
+	}{
+		{"three seconds", `,"timeout":3`, true},
+		{"legacy timeout", `,"timeout":10`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "hooks.json")
+			data := `{"hooks":{"SessionEnd":[{"hooks":[{"type":"command","command":"kata agent-hook attention-native codex end","commandWindows":"kata agent-hook attention-native codex end"` + tc.timeout + `}]}]}}`
+			require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+			requireCodexComponents(t, path, false, false, tc.configured)
 		})
 	}
 }
@@ -141,4 +159,158 @@ func TestAgentHooksSetupBareStatusBothScopes(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(out), &report))
 	require.Len(t, report.Harnesses, 1)
 	require.Equal(t, "user", report.Harnesses[0].Scope)
+}
+
+func TestAgentHooksContractFalseInstallUninstallAndPreferences(t *testing.T) {
+	t.Run("user install removes owned contract, preserves foreign, records and clears preference", func(t *testing.T) {
+		home := isolateAgentHookHomes(t)
+		path := filepath.Join(home, "claude", "settings.json")
+		foreign := map[string]any{"type": "command", "command": "custom-contract-tool"}
+		writeAgentHookConfig(t, path, map[string]any{
+			"hooks": map[string]any{
+				"SessionStart": []any{map[string]any{"hooks": []any{foreign}}},
+			},
+		})
+		_, err := runHookSetup(t, "install", "claude", "--executable", os.Args[0])
+		require.NoError(t, err)
+		cfgPath, err := config.DaemonConfigPath()
+		require.NoError(t, err)
+		require.NoFileExists(t, cfgPath)
+
+		out, err := runHookSetup(t, "install", "claude", "--contract=false", "--executable", os.Args[0], "--dry", "--json")
+		require.NoError(t, err)
+		var dry struct {
+			Results []agentHookMutation `json:"results"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(out), &dry))
+		require.Len(t, dry.Results, 1)
+		require.False(t, dry.Results[0].Selected.Contract)
+		require.True(t, dry.Results[0].Selected.Attention)
+		require.True(t, dry.Results[0].Before.Contract)
+		require.False(t, dry.Results[0].After.Contract)
+		require.True(t, dry.Results[0].After.AttentionStart)
+		require.True(t, dry.Results[0].After.AttentionEnd)
+		require.NoFileExists(t, cfgPath)
+
+		out, err = runHookSetup(t, "install", "claude", "--contract=false", "--executable", os.Args[0])
+		require.NoError(t, err)
+		require.Contains(t, out, "installed")
+		entries, err := inspectAgentHookEntries(agenthook.AgentClaude, path)
+		require.NoError(t, err)
+		contract, start, end := kitAgentHookConfigured(agenthook.AgentClaude, entries)
+		require.False(t, contract)
+		require.True(t, start)
+		require.True(t, end)
+		var foreignFound bool
+		for _, entry := range entries {
+			if entry.Command == "custom-contract-tool" {
+				foreignFound = true
+			}
+		}
+		require.True(t, foreignFound, "foreign hook must be preserved")
+		prefs, err := config.ReadAgentHooksConfig()
+		require.NoError(t, err)
+		require.False(t, prefs.ContractEnabled("claude"))
+
+		// Second attention-only install is idempotent.
+		out, err = runHookSetup(t, "install", "claude", "--contract=false", "--executable", os.Args[0])
+		require.NoError(t, err)
+		require.Contains(t, out, "unchanged")
+
+		// Default reinstall restores contract hook and clears contract = false.
+		out, err = runHookSetup(t, "install", "claude", "--executable", os.Args[0])
+		require.NoError(t, err)
+		require.Contains(t, out, "installed")
+		entries, err = inspectAgentHookEntries(agenthook.AgentClaude, path)
+		require.NoError(t, err)
+		contract, start, end = kitAgentHookConfigured(agenthook.AgentClaude, entries)
+		require.True(t, contract)
+		require.True(t, start)
+		require.True(t, end)
+		prefs, err = config.ReadAgentHooksConfig()
+		require.NoError(t, err)
+		require.True(t, prefs.ContractEnabled("claude"))
+	})
+
+	t.Run("uninstall --contract=false removes attention only and leaves config.toml untouched", func(t *testing.T) {
+		home := isolateAgentHookHomes(t)
+		path := filepath.Join(home, "claude", "settings.json")
+		_, err := runHookSetup(t, "install", "claude", "--executable", os.Args[0])
+		require.NoError(t, err)
+		_, err = runHookSetup(t, "uninstall", "claude", "--contract=false")
+		require.NoError(t, err)
+		entries, err := inspectAgentHookEntries(agenthook.AgentClaude, path)
+		require.NoError(t, err)
+		contract, start, end := kitAgentHookConfigured(agenthook.AgentClaude, entries)
+		require.True(t, contract)
+		require.False(t, start)
+		require.False(t, end)
+		cfgPath, err := config.DaemonConfigPath()
+		require.NoError(t, err)
+		require.NoFileExists(t, cfgPath)
+	})
+
+	t.Run("project scope and explicit --config do not write user preference", func(t *testing.T) {
+		isolateAgentHookHomes(t)
+		dir := t.TempDir()
+		_, err := runHookSetup(t, "install", "codex", "--local", "--workspace", dir, "--contract=false", "--executable", os.Args[0])
+		require.NoError(t, err)
+		requireCodexComponents(t, filepath.Join(dir, ".codex", "hooks.json"), false, true, true)
+		cfgPath, err := config.DaemonConfigPath()
+		require.NoError(t, err)
+		require.NoFileExists(t, cfgPath)
+
+		explicit := filepath.Join(t.TempDir(), "custom-hooks.json")
+		_, err = runHookSetup(t, "install", "codex", "--config", explicit, "--contract=false", "--executable", os.Args[0])
+		require.NoError(t, err)
+		requireCodexComponents(t, explicit, false, true, true)
+		require.NoFileExists(t, cfgPath)
+	})
+
+	t.Run("pi and extra providers honor --contract=false on install and uninstall", func(t *testing.T) {
+		home := isolateAgentHookHomes(t)
+		_, err := runHookSetup(t, "install", "pi", "--executable", os.Args[0])
+		require.NoError(t, err)
+		piPath := filepath.Join(home, ".pi", "agent", "extensions", "kata.js")
+		_, err = runHookSetup(t, "install", "pi", "--contract=false", "--executable", os.Args[0])
+		require.NoError(t, err)
+		data, err := os.ReadFile(piPath) //nolint:gosec // G304: isolated test fixture.
+		require.NoError(t, err)
+		meta, err := parsePiAgentHookMetadata(data)
+		require.NoError(t, err)
+		require.False(t, meta.Contract)
+		require.True(t, meta.Attention)
+
+		_, err = runHookSetup(t, "install", "pi", "--executable", os.Args[0])
+		require.NoError(t, err)
+		_, err = runHookSetup(t, "uninstall", "pi", "--contract=false")
+		require.NoError(t, err)
+		data, err = os.ReadFile(piPath) //nolint:gosec // G304: isolated test fixture.
+		require.NoError(t, err)
+		meta, err = parsePiAgentHookMetadata(data)
+		require.NoError(t, err)
+		require.True(t, meta.Contract)
+		require.False(t, meta.Attention)
+	})
+
+	t.Run("conflicting flags fail before writes", func(t *testing.T) {
+		for _, args := range [][]string{
+			{"install", "claude", "--contract=false", "--attention=false"},
+			{"install", "claude", "--contract-only", "--contract=false"},
+			{"install", "pi", "--contract=false", "--source", "prompt.txt"},
+			{"install", "openclaw", "--contract=false", "--share-inbox"},
+			{"uninstall", "claude", "--contract=false", "--attention=false"},
+			{"uninstall", "claude", "--contract-only", "--contract=false"},
+		} {
+			t.Run(strings.Join(args, "_"), func(t *testing.T) {
+				home := isolateAgentHookHomes(t)
+				_, err := runHookSetup(t, args...)
+				require.Error(t, err)
+				require.NoDirExists(t, filepath.Join(home, "claude"))
+				cfgPath, cfgErr := config.DaemonConfigPath()
+				require.NoError(t, cfgErr)
+				require.NoFileExists(t, cfgPath)
+			})
+		}
+	})
 }

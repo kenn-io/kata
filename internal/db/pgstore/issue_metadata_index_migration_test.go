@@ -84,6 +84,7 @@ func TestIssueMetadataIndexAndClaimAcceptanceMigrationsUpgradeVersion55(t *testi
 	if testing.Short() {
 		t.Skip("requires PostgreSQL")
 	}
+	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
 	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)

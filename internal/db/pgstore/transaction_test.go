@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestIsTransientUsesRetrySafeSQLStates(t *testing.T) {
@@ -80,14 +79,12 @@ func TestTransactionHelpersRollbackRetryAndReserveIdentityValues(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := defaultSchemaTemplate.NewDatabase(t, ctx)
 	t.Cleanup(cleanup)
 
-	store, err := OpenWithConfig(ctx, dsn, Config{
-		Schema:     "transaction_store",
-		SchemaMode: SchemaModeBootstrap,
-	})
+	store, err := Open(ctx, dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	_, err = store.ExecContext(ctx, `CREATE TABLE transaction_probe (value integer PRIMARY KEY)`)
@@ -142,12 +139,11 @@ func TestPurgeWaitsForEventSequenceFence(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := defaultSchemaTemplate.NewDatabase(t, ctx)
 	t.Cleanup(cleanup)
-	store, err := OpenWithConfig(ctx, dsn, Config{
-		Schema: "event_fence_store", SchemaMode: SchemaModeBootstrap,
-	})
+	store, err := Open(ctx, dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	project, err := store.CreateProject(ctx, "event-fence-project")
@@ -189,12 +185,11 @@ func TestTransactionFencePostgresFailureKeepsErrorCategory(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := defaultSchemaTemplate.NewDatabase(t, ctx)
 	t.Cleanup(cleanup)
-	store, err := OpenWithConfig(ctx, dsn, Config{
-		Schema: "fence_error_store", SchemaMode: SchemaModeBootstrap,
-	})
+	store, err := Open(ctx, dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	authorizationUnavailable := errors.New("authorization unavailable")
@@ -231,10 +226,11 @@ func TestTransactionFencePostgresFailureKeepsErrorCategory(t *testing.T) {
 // R5: a receipt reset and ordinary source events share commit ordering as well
 // as an identity sequence. Otherwise a later event can hide a late proof reset.
 func TestAttributionUIResetWaitsForEventSequenceFence(t *testing.T) {
+	ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := defaultSchemaTemplate.NewDatabase(t, ctx)
 	t.Cleanup(cleanup)
-	store, err := OpenWithConfig(ctx, dsn, Config{Schema: "receipt_fence_store", SchemaMode: SchemaModeBootstrap})
+	store, err := Open(ctx, dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	project, err := store.CreateProject(ctx, "receipt-fence-project")

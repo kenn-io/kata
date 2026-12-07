@@ -12,6 +12,7 @@ import (
 )
 
 func TestRelayRootAcceptanceParent(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(t.Context(), dsn)
@@ -21,6 +22,7 @@ func TestRelayRootAcceptanceParent(t *testing.T) {
 }
 
 func TestRelayFreshTargetPolicyEpoch(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(t.Context(), dsn)
@@ -30,6 +32,7 @@ func TestRelayFreshTargetPolicyEpoch(t *testing.T) {
 }
 
 func TestRelayLegacyGrantIsolation(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(t.Context(), dsn)
@@ -39,6 +42,7 @@ func TestRelayLegacyGrantIsolation(t *testing.T) {
 }
 
 func TestRelayIngressClaimLifecycle(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(t.Context(), dsn)
@@ -48,6 +52,7 @@ func TestRelayIngressClaimLifecycle(t *testing.T) {
 }
 
 func TestRelayDownstreamOrigin(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(t.Context(), dsn)
@@ -57,6 +62,7 @@ func TestRelayDownstreamOrigin(t *testing.T) {
 }
 
 func TestRelayIngestValidatesCronReplay(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(t.Context(), dsn)
@@ -66,6 +72,7 @@ func TestRelayIngestValidatesCronReplay(t *testing.T) {
 }
 
 func TestRelayUpstreamLocalAuthority(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(t.Context(), dsn)
@@ -75,6 +82,7 @@ func TestRelayUpstreamLocalAuthority(t *testing.T) {
 }
 
 func TestRelayAuthorityDepth(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(t.Context(), dsn)
@@ -84,6 +92,7 @@ func TestRelayAuthorityDepth(t *testing.T) {
 }
 
 func TestRelayEnrollmentBootstrap(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
 	t.Cleanup(cleanup)
 	s, err := pgstore.Open(t.Context(), dsn)
@@ -93,6 +102,7 @@ func TestRelayEnrollmentBootstrap(t *testing.T) {
 }
 
 func TestRelayEnrollmentBootstrapCompactedArtifacts(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(t.Context(), dsn)

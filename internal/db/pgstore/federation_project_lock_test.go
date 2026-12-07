@@ -12,6 +12,7 @@ import (
 )
 
 func TestFederationProjectAdvisoryLockCoordinatesStores(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	dsn, cleanup := pgstoretest.NewDatabase(t, ctx)
@@ -77,6 +78,7 @@ func TestFederationProjectAdvisoryLockCoordinatesStores(t *testing.T) {
 }
 
 func TestFederationProjectTrySharedLock(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	dsn, cleanup := pgstoretest.NewDatabase(t, ctx)

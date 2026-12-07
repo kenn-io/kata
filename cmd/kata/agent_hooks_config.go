@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.kenn.io/kata/internal/jsonutil"
 	"go.kenn.io/kit/agenthook"
@@ -552,7 +553,7 @@ func effectiveAgentHookDefault(agent agenthook.Agent, entry agentHookEntry) bool
 		}
 	}
 	if agent == agenthook.AgentCodex {
-		if timeout, exists := entry.Fields["timeout"]; exists && !sufficientCodexContractTimeout(timeout) {
+		if timeout, exists := entry.Fields["timeout"]; exists && !sufficientCodexHookTimeout(timeout, entry.Kind) {
 			return false
 		}
 		windows, _ := entry.Fields["commandWindows"].(string)
@@ -566,13 +567,19 @@ func effectiveAgentHookDefault(agent agenthook.Agent, entry agentHookEntry) bool
 	return entry.Command != ""
 }
 
-func sufficientCodexContractTimeout(value any) bool {
+func sufficientCodexHookTimeout(value any, kind agentHookKind) bool {
 	raw, ok := value.(jsontext.Value)
 	if !ok {
 		return false
 	}
 	seconds, err := strconv.ParseInt(string(raw), 10, 64)
-	return err == nil && seconds >= codexDefaultContractTimeoutSecs
+	if err != nil {
+		return false
+	}
+	if kind == attentionEndHook {
+		return seconds == int64(codexSessionEndTimeout/time.Second)
+	}
+	return seconds >= codexDefaultContractTimeoutSecs
 }
 
 func ownedAgentHookEntriesMatch(current, desired []agentHookEntry, kind agentHookKind) bool {

@@ -262,6 +262,8 @@ func TestCronSpokeForwardConflictAndUncertainResponse(t *testing.T) {
 	normalized.Revision = 0
 	normalized.ProjectID = f.sp.ID
 	require.Equal(t, normalized, created.Body.Job)
+	require.NotNil(t, created.Body.Job.UpdatedBy)
+	require.Equal(t, "tester", *created.Body.Job.UpdatedBy)
 
 	response, raw = f.put(t, uid, "")
 	require.Equalf(t, 409, response.StatusCode, "%s", raw)

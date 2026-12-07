@@ -44,7 +44,7 @@ func planExtraTOMLHooks(opts nativeAgentHookOptions, remove bool, path string) (
 	}
 	var appended bytes.Buffer
 	for _, kind := range []agentHookKind{contractHook, attentionStartHook, attentionEndHook} {
-		selected := opts.Contract
+		selected := opts.Contract || (opts.RemoveContract && !remove)
 		if kind != contractHook {
 			selected = opts.Attention
 		}

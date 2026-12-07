@@ -28,6 +28,14 @@ var sharedPostgresServers = struct {
 	byImage map[string]sharedPostgresServer
 }{byImage: map[string]sharedPostgresServer{}}
 
+// sharedPostgresAdminPools reuses one small admin pool per server DSN across
+// isolated test databases so tests do not fork and hold a dedicated admin
+// backend for every database they create.
+var sharedPostgresAdminPools = struct {
+	sync.Mutex
+	byDSN map[string]*sql.DB
+}{byDSN: map[string]*sql.DB{}}
+
 type sharedPostgresServer struct {
 	dsn string
 	err error
@@ -302,6 +310,23 @@ func skipAutomaticPostgresContainer(goos, autostart string) bool {
 	return goos == "windows" || autostart == "0"
 }
 
+func sharedPostgresAdminPool(baseDSN string) (*sql.DB, error) {
+	sharedPostgresAdminPools.Lock()
+	defer sharedPostgresAdminPools.Unlock()
+	if pool, ok := sharedPostgresAdminPools.byDSN[baseDSN]; ok {
+		return pool, nil
+	}
+	pool, err := sql.Open("pgx", baseDSN)
+	if err != nil {
+		return nil, fmt.Errorf("open PostgreSQL test server: %w", err)
+	}
+	pool.SetMaxIdleConns(4)
+	pool.SetMaxOpenConns(16)
+	pool.SetConnMaxIdleTime(time.Minute)
+	sharedPostgresAdminPools.byDSN[baseDSN] = pool
+	return pool, nil
+}
+
 // newIsolatedPostgresDatabase turns a server DSN, from the explicit CI service
 // or the shared container, into one database per test. Unlike a container
 // that fails to start, an unusable server is fatal: CI must never report
@@ -316,25 +341,19 @@ func newIsolatedPostgresDatabase(ctx context.Context, t testing.TB, baseDSN, tem
 	if err != nil {
 		t.Fatalf("%v", err)
 	}
-	admin, err := sql.Open("pgx", baseDSN)
+	admin, err := sharedPostgresAdminPool(baseDSN)
 	if err != nil {
-		t.Fatalf("open PostgreSQL test server: %v", err)
-	}
-	if err := admin.PingContext(ctx); err != nil {
-		_ = admin.Close()
-		t.Fatalf("connect PostgreSQL test server: %v", err)
+		t.Fatalf("%v", err)
 	}
 	create := `CREATE DATABASE "` + databaseName + `"` //nolint:gosec // G202: generated test database name, not input.
 	if template != "" {
 		create += ` TEMPLATE "` + template + `"`
 	}
 	if _, err := admin.ExecContext(ctx, create); err != nil {
-		_ = admin.Close()
 		t.Fatalf("create isolated Postgres test database: %v", err)
 	}
 	cleanup := func() {
 		_, _ = admin.ExecContext(context.Background(), `DROP DATABASE "`+databaseName+`" WITH (FORCE)`)
-		_ = admin.Close()
 	}
 	return u.String(), cleanup
 }
