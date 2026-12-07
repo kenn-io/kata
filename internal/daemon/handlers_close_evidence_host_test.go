@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/fileevidence"
 )
 
 type closeEvidenceHostAccess struct {
@@ -121,7 +124,10 @@ func TestMovedCloseEvidenceRequiresOriginalProjectHostAccess(t *testing.T) {
 			issue, _, err := dbh.db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "Moved after close", Author: "agent"})
 			require.NoError(t, err)
 			access := &movedCloseHostAccess{}
-			server := daemon.NewServer(daemon.ServerConfig{DB: dbh.db, StartedAt: dbh.now, HostAccess: access})
+			root := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(root, "report.md"), []byte("source-only bytes"), 0o600))
+			server := daemon.NewServer(daemon.ServerConfig{DB: dbh.db, StartedAt: dbh.now, HostAccess: access,
+				FileEvidence: fileevidence.Config{Sources: map[string]fileevidence.Source{"notes": {Root: root}}}})
 			t.Cleanup(func() { _ = server.Close() })
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				ctx := daemon.WithPrincipal(r.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Subject: "host-user", Actor: "agent"})
@@ -130,7 +136,10 @@ func TestMovedCloseEvidenceRequiresOriginalProjectHostAccess(t *testing.T) {
 			t.Cleanup(ts.Close)
 			closed := postWithHeader(t, ts, issueURLRef(source.ID, issue.ShortID, "actions/close"), nil, map[string]any{
 				"actor": "agent", "reason": "done", "message": "Completed the requested change and checked it in the focused suite.",
-				"evidence": []map[string]any{{"type": "test", "command": "go test ./source-only-check"}},
+				"evidence": []map[string]any{
+					{"type": "test", "command": "go test ./source-only-check"},
+					{"type": "file", "file": map[string]any{"source": "notes", "path": "report.md"}},
+				},
 			})
 			require.Equal(t, http.StatusOK, closed.status, string(closed.body))
 			live, err := dbh.db.IssueByID(t.Context(), issue.ID)
@@ -143,9 +152,23 @@ func TestMovedCloseEvidenceRequiresOriginalProjectHostAccess(t *testing.T) {
 				access.denied = &source
 			}
 
+			closes, err := dbh.db.EventsAfter(t.Context(), db.EventsAfterParams{IssueUID: issue.UID, Types: []string{"issue.closed"}, Limit: 10})
+			require.NoError(t, err)
+			require.Len(t, closes, 1)
+
 			resp, body := getStatusBody(t, ts, issueURLRef(target.ID, moved.ShortID, ""))
 			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 			require.Contains(t, string(body), "Moved after close", "the current issue stays readable")
+			for _, selection := range []string{"", "&event_uid=" + closes[0].UID} {
+				fileResp, fileBody := getStatusBody(t, ts, issueURLRef(target.ID, moved.ShortID, "file-evidence?index=0&content=true"+selection))
+				if denied {
+					require.Equal(t, http.StatusNotFound, fileResp.StatusCode, "selection %q: %s", selection, fileBody)
+					require.NotContains(t, string(fileBody), "report.md")
+					continue
+				}
+				require.Equal(t, http.StatusOK, fileResp.StatusCode, "selection %q: %s", selection, fileBody)
+				require.Contains(t, string(fileBody), "report.md")
+			}
 			if denied {
 				require.NotContains(t, string(body), "source-only-check", "the denied project's close evidence stays hidden")
 				return

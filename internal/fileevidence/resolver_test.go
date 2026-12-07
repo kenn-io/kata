@@ -160,6 +160,14 @@ func TestResolverProcess(t *testing.T) {
 	case "environment":
 		response["content_base64"] = base64.StdEncoding.EncodeToString([]byte(os.Getenv("KATA_FILE_EVIDENCE_SYNTHETIC_SECRET")))
 	case "wait":
+		if readyPath := os.Getenv(resolverRequestLogEnv); readyPath != "" {
+			readyDir, err := os.OpenRoot(filepath.Dir(readyPath))
+			if err != nil {
+				os.Exit(2)
+			}
+			_ = readyDir.WriteFile(filepath.Base(readyPath), []byte("waiting\n"), 0o600)
+			_ = readyDir.Close()
+		}
 		<-t.Context().Done()
 	case "missing", "history-unavailable", "unreachable":
 		response["status"] = request.Path
@@ -240,13 +248,40 @@ func TestRequestedContentProperty(t *testing.T) {
 }
 
 func TestAdapterCallerCancellation(t *testing.T) {
-	cfg := Config{Sources: map[string]Source{"remote": {Command: []string{os.Args[0], "-test.run=^TestResolverProcess$"}}}}
-	// Where the resolver blocks until killed, a missed cancellation hangs
-	// this test until the go test deadline instead of returning.
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	cfg := Config{Sources: map[string]Source{"remote": {Command: []string{os.Args[0], "-test.run=^TestResolverProcess$"}, Env: []string{resolverRequestLogEnv}}}}
+	ready := filepath.Join(t.TempDir(), "ready")
+	t.Setenv(resolverRequestLogEnv, ready)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	_, err := cfg.Capture(ctx, Reference{Source: "remote", Path: "wait"}, "origin")
-	require.ErrorContains(t, err, "unreachable")
+	done := make(chan error, 1)
+	go func() {
+		_, err := cfg.Capture(ctx, Reference{Source: "remote", Path: "wait"}, "origin")
+		done <- err
+	}()
+	// The watchdog is shorter than the adapter's own 15-second limit, so only
+	// the caller's cancellation can end the read before it fires.
+	watchdog := time.NewTimer(10 * time.Second)
+	defer watchdog.Stop()
+	poll := time.NewTicker(10 * time.Millisecond)
+	defer poll.Stop()
+	for started := false; !started; {
+		select {
+		case err := <-done:
+			t.Skipf("the resolver exited before it started waiting, so cancellation is untested here: %v", err)
+		case <-watchdog.C:
+			t.Fatal("the resolver never signalled that it was waiting")
+		case <-poll.C:
+			_, statErr := os.Stat(ready)
+			started = statErr == nil
+		}
+	}
+	cancel()
+	select {
+	case err := <-done:
+		require.ErrorContains(t, err, "unreachable")
+	case <-watchdog.C:
+		t.Fatal("cancelling the caller did not end the resolver read")
+	}
 }
 
 func TestFileReferenceRoundTripProperty(t *testing.T) {

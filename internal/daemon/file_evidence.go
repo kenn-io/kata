@@ -102,6 +102,17 @@ func registerFileEvidenceHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, internalAPIError(err)
 		}
+		// Either selection may name a close recorded before the issue moved; the
+		// embedded host must allow that original project too.
+		if event != nil && event.ProjectUID != "" && event.ProjectUID != issue.ProjectUID {
+			allowed, accessErr := hostAccessAllowsProjectUID(ctx, event.ProjectUID)
+			if accessErr != nil {
+				return nil, accessErr
+			}
+			if !allowed {
+				event = nil
+			}
+		}
 		canonicalOrigin := ""
 		if event != nil {
 			// Scoped projection redacts envelope identity; validate provenance
