@@ -12,6 +12,9 @@ You can browse jobs, runs, and workflows for the current project in `kata tui` u
 
 For a run organized as dependent issues with human approval, see [Gated workflows](../workflows/gated-workflows.md).
 
+Before authoring a job, read [Author cron jobs with an agent](../guide/cron-authoring.md)
+or run `kata cron guide` for decision rules matched to your CLI.
+
 ## Declared inputs
 
 For example, a workflow definition can include:
@@ -71,6 +74,8 @@ kata cron workflow list --json
 kata cron job update <job-uid> --expected-event-uid <event-uid> --file replacement.json --json
 kata cron job delete <job-uid> --expected-event-uid <event-uid> --json
 ```
+
+Job and workflow responses include `author`, the original creator, and `updated_by`, the recorded actor of the winning definition event. Creating, editing, deleting, or restoring a definition updates its editor. `updated_by` is `null` when that event is not held locally, such as after a federation baseline replaces the original history. These fields are available in API, CLI JSON and MCP tool results.
 
 You do not pass an expected event UID when creating a definition. Updates, deletion, and restoration require the current `definition_event_uid` returned by `show`, passed either as `--expected-event-uid` or as `expected_event_uid` in the request body. When both are present, they must match. A stale value fails with a conflict. Re-read `show` before retrying an edit.
 
@@ -477,7 +482,7 @@ Choose the step kind that matches what the adapter should execute:
 - `argv` stores a literal program and argument vector (`argv[0]` and `argv[1:]`). Kata stores each element verbatim without joining, trimming, quoting, or shell expansion. Use an explicit shell vector such as `["sh", "-c", "printf '%s' \"$1\"", "--", "value"]` when a shell is intended.
 - `prompt` stores text for an agent prompt step.
 
-Literal `argv` steps require daemon API `0.103.0` or later and event feature `cron_workflow_argv_v1`, advertised in `kata cron capabilities --json` (`event_features`) and `X-Kata-Event-Features`. Upgrade hubs, spokes, relays, and adapters before authoring `argv` workflows:
+Literal `argv` steps require daemon API `0.107.0` or later and event feature `cron_workflow_argv_v1`, advertised in `kata cron capabilities --json` (`event_features`) and `X-Kata-Event-Features`. Upgrade hubs, spokes, relays, and adapters before authoring `argv` workflows:
 
 - A direct push-enabled spoke checks that its hub advertises `cron_workflow_argv_v1` before saving an `argv` workflow write; disabled, push-disabled, and relayed spokes refuse `argv` workflow writes so local commits cannot stall sync.
 - Hubs and relays refuse to deliver `argv` workflow history or reset checkpoints to peers that do not advertise `cron_workflow_argv_v1`, returning `409 unsupported_event_features` without advancing cursors.
