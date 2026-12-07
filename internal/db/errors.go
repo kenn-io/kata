@@ -343,8 +343,9 @@ var (
 )
 
 // LinkServerMismatchError identifies projects that cannot sync a link. From is
-// the spoke project whose hub is the reference; To is the project that must
-// join that hub. Neither field is the link direction.
+// a spoke project of the link: the link's source when both are spokes of
+// different hubs. To is the project the message asks to connect to From's hub.
+// The fields do not otherwise give the link direction.
 type LinkServerMismatchError struct {
 	From, To string
 }
