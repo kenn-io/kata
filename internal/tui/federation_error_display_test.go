@@ -46,5 +46,6 @@ func TestFederationDetailScrollsRestoredHubError(t *testing.T) {
 	require.Contains(t, seen, "final recovery instruction")
 	require.Contains(t, seen, "last sync success:")
 	model, _ = model.routeFederationViewKey(tea.KeyPressMsg{Code: tea.KeyUp})
-	require.NotContains(t, stripANSI(renderFederation(model)), "kata / federation")
+	// The title row stays under the tab header; the first scrolled row does not.
+	require.NotContains(t, stripANSI(renderFederation(model)), "Federation for active daemon")
 }

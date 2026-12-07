@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kit/tui/splitlayout"
 )
 
@@ -172,14 +173,12 @@ func TestSharedTabHeaderKeepsShortDetailContent(t *testing.T) {
 }
 
 func TestConnectionRowMovesMouseTargets(t *testing.T) {
-	for _, split := range []bool{false, true} {
-		t.Run(fmt.Sprint(split), func(t *testing.T) {
+	for _, layout := range []splitlayout.Mode{splitlayout.Stacked, splitlayout.Split} {
+		t.Run(fmt.Sprint(layout), func(t *testing.T) {
 			m := resizeModel(newTestModel(), 160, 40)
 			m.opts.Mouse = true
 			m.list.issues = makeTestIssues(5)
-			if split {
-				m.layout = splitlayout.Split
-			}
+			m.layout = layout
 			healthy, _ := updateModel(m, mouseLeftClick(4, 6))
 			m.sseStatus = sseReconnecting
 			unhealthy, _ := updateModel(m, mouseLeftClick(4, 7))
@@ -228,4 +227,40 @@ func TestConnectionRowKeepsScrolledFederationMouseWindow(t *testing.T) {
 	// A cursor at 20 shows 18..25, so the first row must select index 18.
 	m, _ = updateModel(m, mouseLeftClick(4, federationFirstRowY+1))
 	require.Equal(t, 18, m.federation.cursor)
+}
+
+func TestCronPauseBannerKeepsFooterOnScreen(t *testing.T) {
+	m := cronFixture(t)
+	m.width, m.height = 80, 24
+	m.cron.data.project.pause = &db.CronProjectPause{PausedBy: "operator", Reason: "Maintenance"}
+	lines := strings.Split(stripANSI(m.View().Content), "\n")
+	require.LessOrEqual(t, len(lines), m.height)
+	require.Contains(t, strings.Join(lines[len(lines)-2:], "\n"), "? help")
+}
+
+func TestFederationDetailKeepsReadableRowUnderTabHeader(t *testing.T) {
+	m := setupFederationViewWithStatuses(federationStatusFixture("shared-project", "spoke"))
+	m.federation.mode = federationModeDetail
+	m.width, m.height = 80, 3
+	var shown []string
+	for scroll := range 12 {
+		m.federation.detailScroll = scroll
+		lines := strings.Split(stripANSI(m.viewBody()), "\n")
+		require.Len(t, lines, 3)
+		require.Contains(t, lines[0], "[kata]")
+		require.NotEqual(t, "...", strings.TrimSpace(lines[1]), "scroll %d", scroll)
+		shown = append(shown, lines[1])
+	}
+	require.Contains(t, strings.Join(shown, "\n"), "hub project UID:", "scrolling reaches detail rows under the header")
+}
+
+func TestLeavingInboxRefreshesRestoredDetailViewport(t *testing.T) {
+	m := resizeModel(newTestModel(), 120, 30)
+	iss := testIssue("abc1")
+	m.inboxReturn = &inboxReturnState{scope: homedScope(7, "example-project"), view: viewDetail,
+		detail: detailModel{issue: &iss, lastTermWidth: 120, lastTermHeight: 30}}
+	m.sseStatus = sseReconnecting
+	m.connectionRows = m.connectionHeaderRows()
+	out, _ := m.leaveInbox()
+	require.Equal(t, 29, out.detail.lastTermHeight)
 }

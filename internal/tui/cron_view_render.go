@@ -639,6 +639,9 @@ func cronListViewportRows(m Model, header string, errors []string) int {
 	if header != "" {
 		bodyRows++
 	}
+	if cronProjectBanner(m) != "" {
+		bodyRows++
+	}
 	return max(m.height-bodyRows-max(len(errors), 1)-helpLines(cronHelpRows(m), m.width)-cronNoticeRows(m), 1)
 }
 

@@ -792,7 +792,14 @@ func renderFederationDetail(m Model, rows []FederationProjectStatus, cursor int)
 		footerText = "[↑↓] scroll  [esc] back\n[r] refresh  [q] quit  [?] help"
 	}
 	footer := strings.Split(renderAuxiliaryFooter(m, footerText), "\n")
-	return renderFederationDetailWindow(body, footer, m.height, m.federation.detailScroll)
+	if m.height <= 0 {
+		return renderFederationDetailWindow(body, footer, m.height, m.federation.detailScroll)
+	}
+	if m.height == 1 {
+		return body[0]
+	}
+	// The tab header replaces the title row, so scroll only the rows below it.
+	return body[0] + "\n" + renderFederationDetailWindow(body[1:], footer, m.height-1, m.federation.detailScroll)
 }
 
 func renderFederationDetailWindow(body, footer []string, height, offset int) string {
@@ -802,11 +809,15 @@ func renderFederationDetailWindow(body, footer []string, height, offset int) str
 	if len(footer) >= height {
 		return strings.Join(footer[len(footer)-height:], "\n")
 	}
-	budget := max(0, height-len(footer)-1)
+	// Keep one readable row ahead of the "..." marker when the window is tiny.
+	budget, ellipsis := height-len(footer)-1, true
+	if budget < 1 {
+		budget, ellipsis = height-len(footer), false
+	}
 	start := min(max(0, offset), max(0, len(body)-budget))
 	end := min(len(body), start+budget)
 	visible := append([]string(nil), body[start:end]...)
-	if end < len(body) {
+	if ellipsis && end < len(body) {
 		visible = append(visible, subtleStyle.Render("..."))
 	}
 	for len(visible)+len(footer) < height {
