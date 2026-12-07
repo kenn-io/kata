@@ -690,7 +690,7 @@ func TestCreateAndCommentRequireIdempotencyKeys(t *testing.T) {
 }
 
 func TestCloseInputSchemaMirrorsDaemonEvidenceMatrix(t *testing.T) {
-	schema, err := inputSchemaFor[CloseInput]("kata_close").Resolve(nil)
+	schema, err := inputSchemaFor[CloseInput]("kata.close").Resolve(nil)
 	require.NoError(t, err)
 	message40 := strings.Repeat("a", 40)
 	message60 := strings.Repeat("b", 60)

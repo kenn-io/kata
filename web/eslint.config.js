@@ -9,13 +9,6 @@ export default tseslint.config(
   ...tseslint.configs.recommendedTypeChecked,
   ...svelte.configs.recommended,
   {
-    files: ['src/lib/api/generated/**/*.ts'],
-    rules: {
-      // Orval emits `any` in its distributive union helpers for read-only schemas.
-      '@typescript-eslint/no-explicit-any': 'off',
-    },
-  },
-  {
     languageOptions: {
       globals: globals.browser,
       parserOptions: {
@@ -52,6 +45,13 @@ export default tseslint.config(
       '@typescript-eslint/no-unsafe-call': 'error',
       '@typescript-eslint/no-unsafe-member-access': 'error',
       '@typescript-eslint/no-unsafe-return': 'error',
+    },
+  },
+  {
+    files: ['src/lib/api/generated/**/*.ts'],
+    rules: {
+      // Orval emits `any` in its distributive union helpers for read-only schemas.
+      '@typescript-eslint/no-explicit-any': 'off',
     },
   },
   {
