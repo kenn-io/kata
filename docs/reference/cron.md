@@ -694,7 +694,7 @@ mode selects `teams`. A grant omitted from `set` keeps its current value.
 Use `--define teams` or `--observe teams` without team flags to clear that
 grant's team list. `--json` returns the policy and the write's audit event;
 `--agent` returns an `OK cron-access` line. The commands require daemon API
-`0.107.0` or newer and refuse older daemons before sending a request.
+`0.115.0` or newer and refuse older daemons before sending a request.
 
 Owner-only `GET` and `PUT /api/v1/projects/{project_id}/cron/access` read or
 replace both grants. A PUT requires `define`, `observe` and the current
