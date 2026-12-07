@@ -9,6 +9,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Author cron jobs with version-matched decision rules from `kata cron guide`
+  or `kata_skills {"name":"cron"}`. The shared guide covers job kinds, known
+  identifiers, agent and model selection, staggered schedules, delivery checks
+  and reporting the next occurrence. See the
+  [authoring guide](guide/cron-authoring.md).
 - Cite configured local or remote files when closing an issue, optionally record
   SHA-256 of their complete raw bytes, and retrieve or compare the retained
   reference through CLI and MCP. Sources stay on their owning daemon; a digest
@@ -22,7 +27,6 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `confirmed` and `refuted` evidence types. Refuted claim evidence is optional
   on retirement; edited or withdrawn confirmations cannot certify replacement
   text. See [Verified claims](workflows/agents.md#verified-claims).
-
 - Record structured cron run reasons, triggers, steps, usage and log references,
   inspect them in the TUI, and filter history by reason through the CLI, API
   and MCP. Reason filtering requires daemon API `0.102.0` or newer; the CLI

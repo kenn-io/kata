@@ -101,16 +101,43 @@ func TestDoctorClaudeHooksAndAbsentCodex(t *testing.T) {
 		delete(doc, "disableAllHooks")
 		writeAgentHookConfig(t, path, doc)
 	})
-	t.Run("outdated", func(t *testing.T) {
+	t.Run("missing attention end", func(t *testing.T) {
 		doc := readAgentHookConfig(t, path)
 		delete(doc["hooks"].(map[string]any), "SessionEnd")
 		writeAgentHookConfig(t, path, doc)
 		check := doctorAgent(t.Context(), "claude")
 		require.Equal(t, "warn", string(check.Status), check.Summary)
-		require.Contains(t, check.Summary, "Kata hooks need updating")
+		require.Contains(t, check.Summary, "attention end hook is not installed")
+		require.Equal(t, "kata agent setup", check.Fix)
 	})
 	t.Run("absent codex", func(t *testing.T) {
 		require.Equal(t, "info", string(doctorAgent(t.Context(), "codex").Status))
+	})
+}
+
+func TestDoctorAgentAttentionOnlyAndMissingContract(t *testing.T) {
+	t.Run("attention-only with preference is ok", func(t *testing.T) {
+		isolateAgentHookHomes(t)
+		installClaudeAgentFixture(t)
+		_, err := runHookSetup(t, "install", "claude", "--contract=false")
+		require.NoError(t, err)
+		check := doctorAgent(t.Context(), "claude")
+		require.Equal(t, "ok", string(check.Status), check.Summary)
+		require.Equal(t, "Claude Code: Kata hooks are ready (contract supplied elsewhere)", check.Summary)
+		require.Empty(t, check.Fix)
+	})
+
+	t.Run("missing contract without preference names contract hook and specific fix", func(t *testing.T) {
+		isolateAgentHookHomes(t)
+		installClaudeAgentFixture(t)
+		_, err := runHookSetup(t, "install", "claude")
+		require.NoError(t, err)
+		_, err = runHookSetup(t, "uninstall", "claude", "--contract-only")
+		require.NoError(t, err)
+		check := doctorAgent(t.Context(), "claude")
+		require.Equal(t, "warn", string(check.Status), check.Summary)
+		require.Equal(t, "Claude Code: contract hook is not installed", check.Summary)
+		require.Equal(t, "kata agent-hook install claude --contract-only", check.Fix)
 	})
 }
 
@@ -126,6 +153,7 @@ func TestDoctorAgentContractOnly(t *testing.T) {
 	require.NoError(t, err)
 	check := doctorAgent(t.Context(), "claude")
 	require.Equal(t, "warn", string(check.Status), check.Summary)
+	require.Equal(t, "Claude Code: attention hooks are not installed", check.Summary)
 	require.Equal(t, "kata agent setup", check.Fix)
 }
 
@@ -146,6 +174,7 @@ func TestDoctorAgentRepairsIneffectiveAttention(t *testing.T) {
 	writeAgentHookConfig(t, path, doc)
 	check := doctorAgent(t.Context(), "claude")
 	require.Equal(t, "warn", string(check.Status), check.Summary)
+	require.Equal(t, "Claude Code: Kata hooks need updating", check.Summary)
 	require.Equal(t, "kata agent setup", check.Fix)
 	_, err = runAgentSetup(t, "claude")
 	require.NoError(t, err)

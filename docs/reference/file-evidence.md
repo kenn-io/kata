@@ -6,7 +6,7 @@ last_edited: 2026-11-15
 
 # File evidence
 
-File evidence requires daemon API 0.103.0 or newer. Close an issue with a
+File evidence requires daemon API 0.117.0 or newer. Close an issue with a
 portable file reference, then retrieve or compare its bytes later. The daemon
 records the source alias, relative path, its origin instance UID, byte count,
 optional SHA-256, and an optional source revision in the close event. File

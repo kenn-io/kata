@@ -65,7 +65,7 @@ func registerCronTools(server *sdkmcp.Server, h toolHandlers) {
 	addCronTool(server, "kata.cron_jobs", "List cron jobs", "List native notification and adapter execution definitions. Execution jobs need an external adapter; listing launches no work.", read, h.cronJobs)
 	addCronTool(server, "kata.cron_job", "Read cron job", "Read one retained job UID, including its current definition_event_uid and reversible tombstone.", read, h.cronJob)
 	addCronTool(server, "kata.cron_job_inputs", "Resolve cron job inputs", "Read resolved declarations, fixed values, and launch errors for one job.", read, h.cronJobInputs)
-	addCronTool(server, "kata.cron_job_create", "Create cron job", "Create a typed job with a caller-retained UID from kata_cron_new_uid. Native notification jobs use daemon delivery; execution jobs require an external adapter. Retry retains UID and daemon conflicts.", toolHints(false, false, false), h.cronJobCreate)
+	addCronTool(server, "kata.cron_job_create", "Create cron job", "Create a typed job with a caller-retained UID from kata_cron_new_uid. Native notification jobs use daemon delivery; execution jobs require an external adapter. Retry retains UID and daemon conflicts. Read kata_skills {\"name\":\"cron\"} first.", toolHints(false, false, false), h.cronJobCreate)
 	addCronTool(server, "kata.cron_job_update", "Replace cron job", "Replace a complete definition using its current expected_event_uid. Native parent bindings cannot change. Never launches an execution adapter.", toolHints(false, true, false), h.cronJobUpdate)
 	addCronTool(server, "kata.cron_job_delete", "Archive cron job", "Reversibly tombstone a cron definition using its current expected_event_uid.", toolHints(false, true, false), h.cronJobDelete)
 	addCronTool(server, "kata.cron_job_pause", "Pause cron job", "Pause a job without replacing its definition. Optional expected_event_uid guards a known revision.", toolHints(false, false, false), h.cronJobPause)
@@ -91,17 +91,21 @@ func cronResult[T any](value *T, err error) (*sdkmcp.CallToolResult, T, error) {
 	switch response := any(value).(type) {
 	case *generated.CronJobResponseBody:
 		response.Job.Author = authorname.Display(response.Job.Author)
+		response.Job.UpdatedBy = displayOptional(response.Job.UpdatedBy)
 		displayCronEvents(response.Events)
 	case *generated.ListCronJobsResponseBody:
 		for i := range response.Jobs {
 			response.Jobs[i].Author = authorname.Display(response.Jobs[i].Author)
+			response.Jobs[i].UpdatedBy = displayOptional(response.Jobs[i].UpdatedBy)
 		}
 	case *generated.CronWorkflowResponseBody:
 		response.Workflow.Author = authorname.Display(response.Workflow.Author)
+		response.Workflow.UpdatedBy = displayOptional(response.Workflow.UpdatedBy)
 		displayCronEvents(response.Events)
 	case *generated.ListCronWorkflowsResponseBody:
 		for i := range response.Workflows {
 			response.Workflows[i].Author = authorname.Display(response.Workflows[i].Author)
+			response.Workflows[i].UpdatedBy = displayOptional(response.Workflows[i].UpdatedBy)
 		}
 	case *generated.CronRunResponseBody:
 		response.Run.Actor = authorname.Display(response.Run.Actor)
@@ -114,6 +118,15 @@ func cronResult[T any](value *T, err error) (*sdkmcp.CallToolResult, T, error) {
 		displayCronEvents(response.Events)
 	}
 	return successResult(), *value, nil
+}
+
+// displayOptional formats a nullable actor and keeps null as null.
+func displayOptional(actor *string) *string {
+	if actor == nil {
+		return nil
+	}
+	display := authorname.Display(*actor)
+	return &display
 }
 
 func displayCronEvents(events []generated.Event) {

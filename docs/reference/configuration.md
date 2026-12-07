@@ -530,6 +530,33 @@ Because retries compare the effective priority, a retry whose effective
 priority changed, for example because the default changed between attempts,
 gets `idempotency_mismatch`; see [the CLI reference](cli.md).
 
+## Agent hook preferences
+
+When another plugin or tool already delivers the Kata contract for an agent and
+you only want Kata's user-scope attention hooks, configure `[agent_hooks.<agent>]`
+in `<KATA_HOME>/config.toml`:
+
+```toml
+[agent_hooks.claude]
+contract = false
+```
+
+`kata agent-hook install <agent> --contract=false` writes this setting
+automatically in user scope (unless `--config` is passed), and a later user-scope
+`kata agent-hook install <agent>` with contracts enabled clears it. You can also
+set it by hand when another tool manages the agent's hook files.
+
+With `contract = false` set for an agent, `kata agent setup --check` and
+`kata doctor` report `ok` with a `contract supplied elsewhere` note when the
+attention hooks are current, and `kata agent setup` does not add the contract
+hook back. Each table name must be a canonical harness name (such as `claude` or
+`codex`), and `contract` must be a boolean; omitting `contract` defaults to
+`true`.
+
+The daemon ignores `[agent_hooks]`, `kata doctor` validates it alongside other
+client sections in `<KATA_HOME>/config.toml`, and TOML syntax errors still fail
+common config parsing.
+
 ## TUI preferences
 
 You can configure the terminal UI in `<KATA_HOME>/config.toml`:

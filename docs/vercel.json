@@ -86,6 +86,16 @@
       "permanent": true
     },
     {
+      "source": "/guide/cron-authoring/",
+      "destination": "/docs/guide/cron-authoring/",
+      "permanent": true
+    },
+    {
+      "source": "/guide/cron-authoring.md",
+      "destination": "/docs/guide/cron-authoring.md",
+      "permanent": true
+    },
+    {
       "source": "/guide/semantic-search/",
       "destination": "/docs/guide/semantic-search/",
       "permanent": true

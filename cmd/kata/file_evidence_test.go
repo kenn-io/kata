@@ -30,9 +30,9 @@ func TestParseFileEvidence(t *testing.T) {
 }
 
 func TestFileEvidenceDaemonCompatibility(t *testing.T) {
-	for _, version := range []string{"0.102.0", "0.103.0"} {
+	for _, version := range []string{"0.102.0", "0.117.0"} {
 		for _, operation := range []string{"read", "file", "file-sha256", "file-no-sha256", "file-with-docbank"} {
-			if version == "0.103.0" && operation == "file-with-docbank" {
+			if version == "0.117.0" && operation == "file-with-docbank" {
 				continue // Attachment creation is covered by its existing integration tests.
 			}
 			t.Run(version+"/"+operation, func(t *testing.T) {
@@ -71,7 +71,7 @@ func TestFileEvidenceDaemonCompatibility(t *testing.T) {
 				}
 				_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), args...)
 				if version == "0.102.0" {
-					require.ErrorContains(t, err, "requires daemon API 0.103.0 or newer")
+					require.ErrorContains(t, err, "requires daemon API 0.117.0 or newer")
 					require.Zero(t, operations.Load(), "reject before file read, close or attachment side effects")
 				} else {
 					require.NoError(t, err)

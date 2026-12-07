@@ -147,7 +147,7 @@ func newNativeAgentHooksMutationCmd(remove bool) *cobra.Command {
 }
 
 func newNativeAgentHooksMutationCmdWithTerminalCheck(remove bool, isTerminal func(io.Reader) bool) *cobra.Command {
-	var all, attention, managed, local, contractOnly, shareInbox, dryRun bool
+	var all, contract, attention, managed, local, contractOnly, shareInbox, dryRun bool
 	var scope, config, executable, source, api string
 	verb := "install"
 	short := "Install contract and available attention hooks for configured or named agents"
@@ -165,7 +165,7 @@ func newNativeAgentHooksMutationCmdWithTerminalCheck(remove bool, isTerminal fun
 		if err != nil {
 			return err
 		}
-		attention, err = resolveNativeAgentHookAttention(cmd, attention, contractOnly, managed)
+		contract, attention, err = resolveNativeAgentHookSelection(cmd, contract, attention, contractOnly, managed)
 		if err != nil {
 			return err
 		}
@@ -174,6 +174,9 @@ func newNativeAgentHooksMutationCmdWithTerminalCheck(remove bool, isTerminal fun
 		}
 		if !remove && cmd.Flags().Changed("executable") && executable == "" {
 			return agentHookUsage("--executable must not be empty")
+		}
+		if !remove && cmd.Flags().Changed("source") && !contract {
+			return agentHookUsage("--source conflicts with --contract=false")
 		}
 		if !remove && cmd.Flags().Changed("source") && source == "" {
 			return agentHookUsage("--source must not be empty")
@@ -189,6 +192,9 @@ func newNativeAgentHooksMutationCmdWithTerminalCheck(remove bool, isTerminal fun
 			return err
 		}
 		if !remove && cmd.Flags().Changed("share-inbox") {
+			if !contract {
+				return agentHookUsage("--share-inbox conflicts with --contract=false")
+			}
 			if all || len(args) != 1 {
 				return agentHookUsage("--share-inbox requires exactly one explicit OpenClaw target")
 			}
@@ -241,6 +247,7 @@ func newNativeAgentHooksMutationCmdWithTerminalCheck(remove bool, isTerminal fun
 			}
 		}
 		results := make([]agentHookMutation, 0, len(targets))
+		prefUpdates := map[string]bool{}
 		combined := nativeAgentHookPlan{}
 		if scope == "project" && config == "" {
 			combined.ProjectRoot = dir
@@ -249,7 +256,7 @@ func newNativeAgentHooksMutationCmdWithTerminalCheck(remove bool, isTerminal fun
 			result := agentHookMutation{Harness: target.capability.Name, ConfigPath: target.path, State: "unchanged", Warnings: []string{}}
 			if dryRun {
 				changes := []agentHookMutationChange{}
-				result.Scope, result.Selected, result.Changes = scope, &agentHookSelection{Contract: target.capability.Contract, Attention: attention}, &changes
+				result.Scope, result.Selected, result.Changes = scope, &agentHookSelection{Contract: contract && target.capability.Contract, Attention: attention}, &changes
 			}
 			if target.skip != "" {
 				result.State = "skipped"
@@ -259,7 +266,8 @@ func newNativeAgentHooksMutationCmdWithTerminalCheck(remove bool, isTerminal fun
 			}
 			opts := target.options
 			opts.Executable = executable
-			opts.Contract = target.capability.Contract
+			opts.Contract = contract && target.capability.Contract
+			opts.RemoveContract = !remove && !contract && target.capability.Contract
 			opts.Attention = attention
 			opts.ManagedAttention = managed
 			opts.ShareInbox = shareInbox
@@ -310,9 +318,16 @@ func newNativeAgentHooksMutationCmdWithTerminalCheck(remove bool, isTerminal fun
 				}
 				if !opts.ManagedAttention {
 					opts.Attention = false
-					result.Reason = "contract configured; attention permission needed: kata agent-hook install muse --managed-attention (user scope)"
-					if dryRun {
-						result.Reason = "would configure contract; attention permission needed: kata agent-hook install muse --managed-attention (user scope)"
+					if opts.Contract {
+						result.Reason = "contract configured; attention permission needed: kata agent-hook install muse --managed-attention (user scope)"
+						if dryRun {
+							result.Reason = "would configure contract; attention permission needed: kata agent-hook install muse --managed-attention (user scope)"
+						}
+					} else {
+						result.Reason = "attention permission needed: kata agent-hook install muse --contract=false --managed-attention (user scope)"
+						if dryRun {
+							result.Reason = "would need attention permission: kata agent-hook install muse --contract=false --managed-attention (user scope)"
+						}
 					}
 				}
 				plan, err = planNativeAgentHooks(opts, false)
@@ -367,18 +382,26 @@ func newNativeAgentHooksMutationCmdWithTerminalCheck(remove bool, isTerminal fun
 				result.State = "partial"
 			}
 			if !remove && agentHookUsesKit(opts.Agent) {
-				hint, err := agentHookDuplicateHint(cmd.Context(), agenthook.Agent(opts.Agent), plan.Path, dir)
-				if err != nil {
-					result.Warnings = append(result.Warnings, err.Error())
-				}
-				if hint != "" {
-					result.Warnings = append(result.Warnings, hint)
+				if plan.Contract {
+					hint, err := agentHookDuplicateHint(cmd.Context(), agenthook.Agent(opts.Agent), plan.Path, dir)
+					if err != nil {
+						result.Warnings = append(result.Warnings, err.Error())
+					}
+					if hint != "" {
+						result.Warnings = append(result.Warnings, hint)
+					}
 				}
 				if result.Changed && plan.CurrentOwnedContract {
+					action := "replaced"
+					dryAction := "would replace"
+					if !plan.Contract {
+						action = "removed"
+						dryAction = "would remove"
+					}
 					if dryRun {
-						result.Warnings = append(result.Warnings, "would replace owned contract hooks; the harness may ask to re-trust")
+						result.Warnings = append(result.Warnings, dryAction+" owned contract hooks; the harness may ask to re-trust")
 					} else {
-						result.Warnings = append(result.Warnings, "replaced owned contract hooks; the harness may ask to re-trust")
+						result.Warnings = append(result.Warnings, action+" owned contract hooks; the harness may ask to re-trust")
 					}
 				}
 				if result.Changed && opts.Agent == "codex" {
@@ -392,8 +415,36 @@ func newNativeAgentHooksMutationCmdWithTerminalCheck(remove bool, isTerminal fun
 			if remove && result.Changed && opts.Agent == "codex" {
 				result.Warnings = append(result.Warnings, "workspaces initialized while the user hook existed may have no contract hook; run kata init --with-codex-hooks there to restore it")
 			}
+			if !remove && scope == "user" && config == "" && target.capability.Contract && (opts.Contract || opts.Attention) {
+				prefUpdates[target.capability.Name] = contract
+			}
 			combined.Changes = append(combined.Changes, plan.Changes...)
 			results = append(results, result)
+		}
+		if len(prefUpdates) > 0 {
+			prefChange, prefChangedAgents, err := planAgentHookPreferencesChange(prefUpdates)
+			if err != nil {
+				return fmt.Errorf("plan hook preferences: %w", err)
+			}
+			if len(prefChangedAgents) > 0 {
+				combined.Changes = append(combined.Changes, prefChange)
+				action := "update"
+				if !prefChange.OriginalExists {
+					action = "create"
+				}
+				for i := range results {
+					if _, ok := prefChangedAgents[results[i].Harness]; !ok {
+						continue
+					}
+					results[i].Changed = true
+					if results[i].State == "unchanged" {
+						results[i].State = "installed"
+					}
+					if dryRun && results[i].Changes != nil {
+						*results[i].Changes = append(*results[i].Changes, agentHookMutationChange{Path: prefChange.Path, Action: action})
+					}
+				}
+			}
 		}
 		if dryRun {
 			if _, _, err := prepareNativeAgentHookPlan(combined); err != nil {
@@ -410,6 +461,11 @@ func newNativeAgentHooksMutationCmdWithTerminalCheck(remove bool, isTerminal fun
 	cmd.Flags().BoolVar(&contractOnly, "contract-only", false, "select only contract hooks; preserve existing attention on install")
 	cmd.Flags().StringVar(&scope, "scope", "user", "installation scope: user or project")
 	cmd.Flags().StringVar(&config, "config", "", "explicit native config file; requires exactly one supported command target")
+	contractHelp := "include contract hooks; --contract=false selects attention only and removes owned contract hooks"
+	if remove {
+		contractHelp = "include contract hooks; --contract=false removes attention hooks only"
+	}
+	cmd.Flags().BoolVar(&contract, "contract", true, contractHelp)
 	cmd.Flags().BoolVar(&attention, "attention", true, "include available attention directions; --attention=false selects contract only")
 	if !remove {
 		cmd.Flags().StringVar(&executable, "executable", "", "existing executable path or command on PATH; bare kata/kata.exe is recorded as given")

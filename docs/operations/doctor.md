@@ -56,8 +56,8 @@ from the selected daemon.
 
 | Check ID | What it checks | Suggested next step |
 | --- | --- | --- |
-| `agent.claude`, `agent.codex` | User-scope hook configuration and readiness; project hooks from `kata init --agent-hooks` do not clear it | Run `kata agent setup`; for untrusted Codex hooks, open Codex and run `/hooks`. |
-| `config.daemon` | Local daemon/display config and environment overrides | Check spelling, types, URLs and supported fields in `<KATA_HOME>/config.toml`. |
+| `agent.claude`, `agent.codex` | User-scope hook configuration and readiness (respecting `[agent_hooks.<agent>].contract = false`); project hooks from `kata init --agent-hooks` do not clear it | Run the suggested install/setup command (`kata agent setup`, or `kata agent-hook install <agent> --contract-only` when only the contract hook is absent); for untrusted Codex hooks, open Codex and run `/hooks`. |
+| `config.daemon` | Local daemon/client config (`[display]`, `[create]`, `[agent_hooks]`) and environment overrides | Check spelling, types, URLs and supported fields in `<KATA_HOME>/config.toml`. |
 | `config.workspace` | Workspace path, project binding and local override syntax; ignored keys | Correct `.kata.toml`/`.kata.local.toml`, or supply `--project`. |
 | `config.hooks` | Local `hooks.toml` validation, including events that can fire | Correct events, commands, timeouts and tunable fields. |
 | `config.federation_signing` | No two available, unexpired federation signing keys share a secret | Give each key its own secret and rotate the shared secret. |
