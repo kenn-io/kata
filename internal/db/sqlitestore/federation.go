@@ -1488,7 +1488,7 @@ func (d *Store) materializeFederatedProjectScopedTx(
 		return err
 	}
 	db.RestrictFoldProject(&projection, projectUID)
-	if err := ensurePublicationProjectionTx(ctx, tx, projectID, projection); err != nil {
+	if err := ensurePublicationProjectionTx(ctx, tx, projectID, projection, opts.issueScope); err != nil {
 		return err
 	}
 
@@ -1630,6 +1630,13 @@ func (d *Store) rehomeFederatedMovedIssues(ctx context.Context, tx *sql.Tx, move
 			return err
 		}
 		if err := rejectIssueMoveExternalRootIssueSyncTx(ctx, tx, id, source, target); err != nil {
+			return err
+		}
+		// A pulled move obeys the same publication recovery limits as a local move.
+		if err := ensureNoPendingIssuePublicationTx(ctx, tx, source, id); err != nil {
+			return err
+		}
+		if err := ensurePublicationMoveAllowedTx(ctx, tx, id, source, target); err != nil {
 			return err
 		}
 		collisions, err := issueMoveImportMappingCollisions(ctx, tx, id, source, target)

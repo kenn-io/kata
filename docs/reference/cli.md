@@ -1728,10 +1728,12 @@ federation spokes, conflicting external ownership, and a mismatched provider
 are rejected. The daemon keeps credentials; browser local-web authority cannot
 administer integrations or publish issues.
 
-The command attaches the remote identity to the original Kata UID. Ordinary
-imports then manage its content using that provider's existing formatting and
-source-newer rules. Publishing does not change the status-sync mode, add a
-binding, or enable later outbound title/body edits. Assignees, labels, comments,
+The command attaches the remote identity to the original Kata UID and records
+an `issue.published` event naming the actor, provider, and remote identity.
+Repeating a completed adoption records nothing. Ordinary imports then manage
+its content using that provider's existing formatting and source-newer rules.
+Publishing does not change the status-sync mode, add a binding, or enable later
+outbound title/body edits. Assignees, labels, comments,
 parents, dates, and custom fields are not copied.
 
 A completed mapping returns `already_published` without another remote create,

@@ -8,6 +8,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -324,8 +325,10 @@ func (s *Store) RecordIssuePublicationCreated(ctx context.Context, g db.IssuePub
 // AttachIssuePublication atomically attaches the verified identity to the original issue.
 func (s *Store) AttachIssuePublication(ctx context.Context, params db.IssuePublicationAttach) (db.ImportMapping, []db.Event, error) {
 	var mapping db.ImportMapping
+	var events []db.Event
 	g := params.Guard
 	err := s.publicationTx(ctx, g.ProjectID, func(tx *sql.Tx) error {
+		events = nil
 		b, err := publicationBindingTx(ctx, tx, g)
 		if err != nil {
 			return err
@@ -444,11 +447,32 @@ func (s *Store) AttachIssuePublication(ctx context.Context, params db.IssuePubli
 			}
 		}
 		if p != nil {
-			_, err = tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1`, db.IssuePublicationMetaPrefix+g.ProjectUID)
+			if _, err = tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1`, db.IssuePublicationMetaPrefix+g.ProjectUID); err != nil {
+				return err
+			}
+		} else if found {
+			// A repeated restore adoption already holds this link.
+			return nil
 		}
-		return err
+		actor := params.Actor
+		if actor == "" && p != nil {
+			actor = p.Actor
+		}
+		if strings.TrimSpace(actor) == "" {
+			return db.ErrImportValidation
+		}
+		payload, err := db.IssuePublishedPayload(params.AttemptUID, b.Provider, remote.ExternalID, remote.URL, p == nil)
+		if err != nil {
+			return err
+		}
+		event, err := s.insertEventTx(ctx, tx, eventInsert{ProjectID: g.ProjectID, ProjectUID: g.ProjectUID, IssueID: &g.IssueID, IssueUID: &g.IssueUID, Type: db.IssuePublishedEventType, Actor: actor, Payload: payload, SkipRelay: true})
+		if err != nil {
+			return err
+		}
+		events = []db.Event{event}
+		return nil
 	})
-	return mapping, nil, err
+	return mapping, events, err
 }
 
 // ReleaseIssuePublication releases the active claim, optionally retaining its recovery record.
@@ -605,7 +629,9 @@ func ensurePublicationReplayAllowedTx(ctx context.Context, tx db.Transaction) er
 }
 
 // Federation applies the same lifecycle rule without blocking ordinary edits.
-func ensurePublicationProjectionTx(ctx context.Context, tx *sql.Tx, projectID int64, projection db.FoldProjection) error {
+// A scoped rebuild checks the pending issue only when its scope includes it;
+// unrelated issues stay writable.
+func ensurePublicationProjectionTx(ctx context.Context, tx *sql.Tx, projectID int64, projection db.FoldProjection, scope []string) error {
 	var projectUID string
 	if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=$1`, projectID).Scan(&projectUID); err != nil {
 		return err
@@ -613,6 +639,9 @@ func ensurePublicationProjectionTx(ctx context.Context, tx *sql.Tx, projectID in
 	pending, err := pendingPublicationTx(ctx, tx, projectUID)
 	if err != nil || pending == nil {
 		return err
+	}
+	if len(scope) > 0 && !slices.Contains(scope, pending.IssueUID) {
+		return nil
 	}
 	issue, ok := projection.Issues[pending.IssueUID]
 	if !ok || issue.DeletedAt != nil {

@@ -273,7 +273,7 @@ func (p *Publisher) Publish(ctx context.Context, r PublishRequest) (PublishResul
 	if pending != nil {
 		attempt = pending.AttemptUID
 	}
-	mapping, events, err := store.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: claim.Guard, AttemptUID: attempt, Remote: remote, RestoreAdoption: pending == nil && r.Adopt != ""})
+	mapping, events, err := store.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: claim.Guard, AttemptUID: attempt, Remote: remote, Actor: r.Actor, RestoreAdoption: pending == nil && r.Adopt != ""})
 	if err != nil {
 		return zero, failure("publication_attachment_failed", pending)
 	}

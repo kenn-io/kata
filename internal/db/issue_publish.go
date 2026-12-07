@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"time"
 )
@@ -64,10 +65,30 @@ type IssuePublicationResolve struct {
 
 // IssuePublicationAttach binds a verified remote identity to the guarded native issue.
 type IssuePublicationAttach struct {
-	Guard           IssuePublicationGuard
-	AttemptUID      string
-	Remote          IssuePublicationRemote
+	Guard      IssuePublicationGuard
+	AttemptUID string
+	Remote     IssuePublicationRemote
+	// Actor is recorded on the publication event. A pending attempt supplies
+	// its own actor when this is empty.
+	Actor           string
 	RestoreAdoption bool
+}
+
+// IssuePublishedEventType records that a native issue was linked to the
+// upstream object its publication created or adopted.
+const IssuePublishedEventType = "issue.published"
+
+// IssuePublishedPayload is the audit payload for IssuePublishedEventType. It
+// names the upstream object, never credentials or the frozen content.
+func IssuePublishedPayload(attemptUID, provider, externalID, url string, adopted bool) (string, error) {
+	raw, err := json.Marshal(struct {
+		AttemptUID string `json:"attempt_uid,omitempty"`
+		Provider   string `json:"provider"`
+		ExternalID string `json:"external_id"`
+		URL        string `json:"url,omitempty"`
+		Adopted    bool   `json:"adopted"`
+	}{attemptUID, provider, externalID, url, adopted})
+	return string(raw), err
 }
 
 // IssuePublicationGuard fences an operation to the exact source and claim.

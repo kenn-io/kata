@@ -3,6 +3,7 @@ package dbtest
 import (
 	"context"
 	"database/sql"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/uid"
 )
 
 // Publication status is a read of committed recovery state, even while another
@@ -111,10 +113,15 @@ func checkIssuePublishAttach(t *testing.T, store db.Storage, _ Backend) error {
 	require.NoError(t, err)
 	_, latest, _, err := store.ReopenIssue(ctx, claim.Issue.ID, "worker")
 	require.NoError(t, err)
-	mapping, _, err := p.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: claim.Guard, AttemptUID: pending.AttemptUID, Remote: remote})
+	mapping, events, err := p.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: claim.Guard, AttemptUID: pending.AttemptUID, Remote: remote})
 	require.NoError(t, err)
 	require.Equal(t, claim.Issue.ID, *mapping.IssueID)
 	require.Equal(t, claim.Binding.SourceKey, mapping.Source)
+	require.Len(t, events, 1, "a publication is audited")
+	require.Equal(t, db.IssuePublishedEventType, events[0].Type)
+	require.Equal(t, "worker", events[0].Actor, "the attempt's actor publishes it")
+	require.Equal(t, claim.Issue.UID, *events[0].IssueUID)
+	require.NotContains(t, string(events[0].Payload), "Native title", "the frozen content stays private")
 	require.Equal(t, remote.ExternalID, mapping.ExternalID)
 	updatedBinding, err := store.IssueSyncBindingByProject(ctx, claim.Issue.ProjectID)
 	require.NoError(t, err)
@@ -166,7 +173,7 @@ func checkIssuePublishLegacyAliasCollision(t *testing.T, store db.Storage, _ Bac
 	require.NoError(t, err)
 	var remote db.IssuePublicationRemote
 	require.NoError(t, json.Unmarshal([]byte(`{"external_id":"issue-id:456","legacy_external_ids":["issue-number:7"],"status":"open"}`), &remote))
-	_, _, err = publication.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: claim.Guard, Remote: remote, RestoreAdoption: true})
+	_, _, err = publication.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: claim.Guard, Remote: remote, Actor: "worker", RestoreAdoption: true})
 	require.Error(t, err, "adoption must reject a legacy GitHub identity already owned by another issue")
 	require.NoError(t, publication.ReleaseIssuePublication(ctx, claim.Guard, false))
 	_, err = store.ImportMappingBySource(ctx, fixture.Project.ID, binding.SourceKey, "issue", "issue-id:456")
@@ -277,7 +284,7 @@ func checkIssuePublishDisabledAdoption(t *testing.T, store db.Storage, _ Backend
 	ctx := t.Context()
 	_, err := p.ResolveIssuePublication(ctx, db.IssuePublicationResolve{Guard: claim.Guard, AttemptUID: pending.AttemptUID, Actor: "worker", Message: "Preparation never dispatched; restoring known upstream identity instead."})
 	require.NoError(t, err)
-	_, _, err = p.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: claim.Guard, Remote: publicationRemote(), RestoreAdoption: true})
+	_, _, err = p.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: claim.Guard, Remote: publicationRemote(), Actor: "worker", RestoreAdoption: true})
 	require.Error(t, err, "adoption without pending requires disabled binding")
 	_, err = store.DisableIssueSyncBinding(ctx, claim.Issue.ProjectID)
 	require.NoError(t, err)
@@ -286,9 +293,16 @@ func checkIssuePublishDisabledAdoption(t *testing.T, store db.Storage, _ Backend
 	recovery, err := p.ClaimIssuePublication(ctx, claim.Issue.ProjectID, claim.Issue.ID, "notion", now, now.Add(-time.Hour), true)
 	require.NoError(t, err)
 	require.Nil(t, recovery.Pending)
-	mapping, _, err := p.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: recovery.Guard, Remote: publicationRemote(), RestoreAdoption: true})
+	mapping, events, err := p.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: recovery.Guard, Remote: publicationRemote(), Actor: "restorer", RestoreAdoption: true})
 	require.NoError(t, err)
 	require.Equal(t, claim.Issue.ID, *mapping.IssueID)
+	require.Len(t, events, 1, "an adoption is audited")
+	require.Equal(t, db.IssuePublishedEventType, events[0].Type)
+	require.Equal(t, "restorer", events[0].Actor)
+	require.JSONEq(t, `{"provider":"notion","external_id":"page:example-page","url":"https://www.notion.so/example-page","adopted":true}`, string(events[0].Payload))
+	_, replayed, err := p.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: recovery.Guard, Remote: publicationRemote(), Actor: "restorer", RestoreAdoption: true})
+	require.NoError(t, err)
+	require.Empty(t, replayed, "a repeated adoption records nothing")
 	b, err := store.IssueSyncBindingByProject(ctx, claim.Issue.ProjectID)
 	require.NoError(t, err)
 	require.False(t, b.Enabled)
@@ -576,5 +590,69 @@ func checkIssuePublishCapacityRecovery(t *testing.T, store db.Storage, backend B
 	raw, err := json.Marshal(saved)
 	require.NoError(t, err)
 	require.LessOrEqual(t, len(raw), 2*1024*1024)
+	return nil
+}
+
+// A connected spoke's move obeys the same publication recovery limits as a
+// local move: the pending issue keeps its project and its recovery record.
+func checkIssuePublishFederatedMove(t *testing.T, store db.Storage, _ Backend) error {
+	ctx := t.Context()
+	source, target, issue, move := federatedRehomeFixture(t, store, "publication")
+	_, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: source.ID, Provider: "notion", SourceKey: "notion:example-source", RemoteID: "example-source", DisplayName: "Example", Config: []byte(`{}`), IntervalSeconds: 60})
+	require.NoError(t, err)
+	p := store.(db.IssuePublicationStore)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	claim, err := p.ClaimIssuePublication(ctx, source.ID, issue.ID, "notion", now, now.Add(-time.Hour), false)
+	require.NoError(t, err)
+	pending, err := p.BeginIssuePublication(ctx, db.IssuePublicationBegin{Guard: claim.Guard, Publication: db.IssuePublication{AttemptUID: "01ARZ3NDEKTSV4RRFFQ69G5FAV", Actor: "worker", Revision: issue.Revision, Payload: []byte(`{"title":"Original vectors","markdown":""}`)}})
+	require.NoError(t, err)
+
+	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: target.ID, SpokeInstanceUID: move.OriginInstanceUID, BoundActor: "worker", EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: move}}})
+	var pendingErr *db.IssuePublicationPendingError
+	require.ErrorAs(t, err, &pendingErr, "a pushed move of the pending issue must be refused")
+	require.Equal(t, pending.AttemptUID, pendingErr.AttemptUID)
+	got, err := store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, source.ID, got.ProjectID, "the pending issue stays in its project")
+	saved, err := p.PendingIssuePublication(ctx, source.ID)
+	require.NoError(t, err)
+	require.NotNil(t, saved)
+	require.Equal(t, pending.AttemptUID, saved.AttemptUID)
+	return nil
+}
+
+// A pending publication protects only its own issue: a connected spoke's edit
+// to an unrelated issue in the same project still applies.
+func checkIssuePublishUnrelatedFederatedEdit(t *testing.T, store db.Storage, _ Backend) error {
+	ctx := t.Context()
+	f, err := createIssueFixture(ctx, store, "publication-hub", "Pending publication", "worker", nil)
+	require.NoError(t, err)
+	other, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: f.Project.ID, Title: "Unrelated", Author: "worker"})
+	require.NoError(t, err)
+	_, err = store.EnableProjectFederation(ctx, f.Project.ID, "worker")
+	require.NoError(t, err)
+	_, err = store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: f.Project.ID, Provider: "notion", SourceKey: "notion:example-source", RemoteID: "example-source", DisplayName: "Example", Config: []byte(`{}`), IntervalSeconds: 60})
+	require.NoError(t, err)
+	p := store.(db.IssuePublicationStore)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	claim, err := p.ClaimIssuePublication(ctx, f.Project.ID, f.Issue.ID, "notion", now, now.Add(-time.Hour), false)
+	require.NoError(t, err)
+	pending, err := p.BeginIssuePublication(ctx, db.IssuePublicationBegin{Guard: claim.Guard, Publication: db.IssuePublication{AttemptUID: "01ARZ3NDEKTSV4RRFFQ69G5FAV", Actor: "worker", Revision: f.Issue.Revision, Payload: []byte(`{"title":"Pending publication","markdown":""}`)}})
+	require.NoError(t, err)
+
+	origin, err := uid.New()
+	require.NoError(t, err)
+	payload, err := json.Marshal(map[string]any{"uid": other.UID, "title": "Edited by a spoke"})
+	require.NoError(t, err)
+	edit := newRemoteEvent(t, f.Project, &other.UID, "issue.updated", "worker", origin, time.Now().Add(time.Hour).UnixMilli(), jsontext.Value(payload))
+	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: f.Project.ID, SpokeInstanceUID: origin, BoundActor: "worker", EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: edit}}})
+	require.NoError(t, err, "an unrelated issue's edit must not wait for the pending publication")
+	got, err := store.IssueByID(ctx, other.ID)
+	require.NoError(t, err)
+	require.Equal(t, "Edited by a spoke", got.Title)
+	saved, err := p.PendingIssuePublication(ctx, f.Project.ID)
+	require.NoError(t, err)
+	require.NotNil(t, saved)
+	require.Equal(t, pending.AttemptUID, saved.AttemptUID)
 	return nil
 }
