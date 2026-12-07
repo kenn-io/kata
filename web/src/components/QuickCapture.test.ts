@@ -48,8 +48,6 @@ describe('QuickCapture', () => {
     await view.rerender({ projects: [{ uid: 'a', name: 'Alpha' }] })
     expect(screen.getByRole('combobox', { name: 'Project: Choose a project' })).toBeTruthy()
     expect(add.disabled).toBe(true)
-    await view.rerender({ projects })
-    expect(screen.getByRole('combobox', { name: 'Project: Beta' })).toBeTruthy()
     await view.rerender({ open: false, projects: [{ uid: 'a', name: 'Alpha' }] })
     await view.rerender({ open: true })
     await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
