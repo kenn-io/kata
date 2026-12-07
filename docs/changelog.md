@@ -11,10 +11,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 - Wake an agent when its work is unblocked: set `notify_on_unblock` to `true`
   on an issue, and once no open issue blocks it, its owner (or author) gets an
-  inbox request naming the blocker that departed last. Closes, deletes and
-  archived projects count, including closes from another instance; a new or
-  reopened blocker withdraws an unread request. See
-  [issue metadata](reference/metadata.md).
+  inbox request naming the blocker that stopped blocking last. Closing or
+  deleting a blocker, or archiving its project, counts, including a close from
+  another instance; a new or reopened blocker withdraws an unread request. The
+  daemon that runs the sweep needs this release, so a federated project's hub
+  must be upgraded. See [issue metadata](reference/metadata.md).
 - Author cron jobs with version-matched decision rules from `kata cron guide`
   or `kata_skills {"name":"cron"}`. The shared guide covers job kinds, known
   identifiers, agent and model selection, staggered schedules, delivery checks

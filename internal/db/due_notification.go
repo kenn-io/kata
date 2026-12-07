@@ -16,12 +16,13 @@ import (
 type Unblocked struct {
 	// By is the display ref of the blocker that closed last.
 	By string
-	// AfterEventID is the local event id of the latest issue.closed,
-	// issue.soft_deleted or project.removed event that holds for that blocker,
-	// or 0 when the local log holds none. A blocker closed by connector sync,
-	// re-run import or snapshot restatement keeps whatever id it had (0, or an
-	// earlier close before a reopen). A person's clear by a later local event
-	// suppresses a new request.
+	// AfterEventID is the local event id at which that blocker stopped
+	// blocking: the earliest of its latest issue.closed, issue.soft_deleted
+	// and project.removed events that still hold, or 0 when the local log
+	// holds none. A blocker closed by connector sync, re-run import or
+	// snapshot restatement keeps whatever id it had (0, or an earlier close
+	// before a reopen). A person's clear by a later local event suppresses a
+	// new request.
 	AfterEventID int64
 }
 

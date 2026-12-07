@@ -124,9 +124,10 @@ stores no separate reminder record. A reached `scheduled_on` also records an
 
 Set `notify_on_unblock` to `true` on an issue to have the daemon send its owner
 (or its author when it is unowned) an inbox request once no open issue blocks it
-any more. The request names the blocker whose latest close, delete or archive
-event in this daemon's log is newest. A blocker closed only by a connector sync,
-a re-run import or a federation snapshot has no such event, so it is named only
+any more. The request names the blocker that stopped blocking last: each
+blocker stopped blocking at its earliest close, delete or archive event that
+still holds in this daemon's log. A blocker closed only by a connector sync, a
+re-run import or a federation snapshot has no such event, so it is named only
 when no other blocker has one. A new blocker, or a reopened one, clears an
 unread request, and the issue is notified again when its last blocker closes.
 Existing manual inbox content wins until cleared. Closing, deleting or
