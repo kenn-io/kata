@@ -50,6 +50,7 @@ func checkRelayArgvWorkflowFence(t *testing.T, store db.Storage, backend Backend
 		{name: "escaped retained event", event: `{"definition":` + escaped + `}`},
 		{name: "tombstoned projection", projection: argv, deleted: "2026-11-08T12:00:00Z"},
 		{name: "null-shaped projection", projection: `{"version":1,"steps":null}`, held: true},
+		{name: "argv projection beside held event", projection: argv, event: `{"definition":{"version":1,"steps":null}}`, held: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.event != "" {

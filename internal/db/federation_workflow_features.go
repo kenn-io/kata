@@ -117,6 +117,8 @@ UNION ALL SELECT type,payload FROM events WHERE project_id=(SELECT id FROM proje
 		return false, err
 	}
 	defer func() { _ = rows.Close() }()
+	// Read every candidate: held history anywhere outranks argv elsewhere.
+	argv := false
 	for rows.Next() {
 		var kind, payload string
 		if err := rows.Scan(&kind, &payload); err != nil {
@@ -125,15 +127,13 @@ UNION ALL SELECT type,payload FROM events WHERE project_id=(SELECT id FROM proje
 		if kind == "projection" {
 			kind, payload = "cron.workflow.snapshot", `{"definition":`+payload+`}`
 		}
-		argv, err := payloadHasArgvWorkflow(kind, payload)
+		found, err := payloadHasArgvWorkflow(kind, payload)
 		if err != nil {
 			return false, ErrHeldWorkflowEvidence
 		}
-		if argv {
-			return true, nil
-		}
+		argv = argv || found
 	}
-	return false, rows.Err()
+	return argv, rows.Err()
 }
 
 // An explicit escape keeps backslash literal on both SQLite and PostgreSQL.
