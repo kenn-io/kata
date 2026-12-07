@@ -14,7 +14,6 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/testenv"
 )
 
 type runnerLockTracer struct {
@@ -35,8 +34,9 @@ func TestFederationRunnerLeaseReportsStandby(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := defaultSchemaTemplate.NewDatabase(t, ctx)
 	t.Cleanup(cleanup)
 	leader, err := Open(ctx, dsn)
 	require.NoError(t, err)
@@ -101,8 +101,9 @@ func TestFederationRunnerLeaseReturnsPermanentConnectionFailure(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := defaultSchemaTemplate.NewDatabase(t, ctx)
 	t.Cleanup(cleanup)
 	store, err := Open(ctx, dsn)
 	require.NoError(t, err)
@@ -118,8 +119,9 @@ func TestFederationRunnerLeaseReleaseAfterQueryCancellation(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := defaultSchemaTemplate.NewDatabase(t, ctx)
 	t.Cleanup(cleanup)
 	store, err := Open(ctx, dsn)
 	require.NoError(t, err)

@@ -135,7 +135,7 @@ func checkFederatedQuietPollFeedWith(t *testing.T, store db.Storage, backend Bac
 
 	// An event stamped to another project about an issue the project owns,
 	// arriving after the hub wrote more than one page window past the cursor.
-	appendUnrelatedEvents(t, writer, busy, busyIssue, extraIssues*10000, 1100)
+	appendUnrelatedEvents(t, writer, backend.Name == "postgres", busy, busyIssue, extraIssues*10000, 1100)
 	foreignUID := fmt.Sprintf("01M8%022d", extraIssues)
 	_, err = executor.ExecContext(ctx, `INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash)
  VALUES($5,$1,$2,$6,$3,'issue.updated','tester','{}',1,0,$4)`, writer.InstanceUID(), busy.ID, owned.UID, strings.Repeat("a", 64), foreignUID, busy.Name)

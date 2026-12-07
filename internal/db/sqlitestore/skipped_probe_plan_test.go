@@ -33,7 +33,7 @@ func TestProjectProbeSkippedRunUsesPartialIndex(t *testing.T) {
 	project, err := store.CreateProject(ctx, "probe-plan")
 	require.NoError(t, err)
 	probe := &recordingProbe{Store: store}
-	_, err = db.ProjectRequiredEventFeatures(ctx, probe, project.UID)
+	_, err = db.ProjectRequiredEventFeatures(ctx, probe, project.UID, false)
 	require.NoError(t, err)
 	var query string
 	for _, q := range probe.queries {

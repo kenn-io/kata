@@ -47,6 +47,10 @@ func postgresBlockFetches(t *testing.T, stores func() []*pgstore.Store) growthte
 }
 
 func TestCreateIssueHistoryGrowth(t *testing.T) {
+	if testing.Short() {
+		t.Skip("growthtest: growth checks skip under -short")
+	}
+	pgstore.ParallelTestSlot(t)
 	var current *pgstore.Store
 	dbtest.RunCreateIssueHistoryGrowth(t, func(t *testing.T) db.Storage {
 		store, _ := openConformanceStore(t)

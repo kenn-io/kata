@@ -11,16 +11,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/testenv"
 )
 
-func openEventClockStore(t *testing.T, schema string) *Store {
+func openEventClockStore(t *testing.T) *Store {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := defaultSchemaTemplate.NewDatabase(t, ctx)
 	t.Cleanup(cleanup)
 	// A table this small is scanned sequentially, and a sequential scan takes a
 	// serializable lock on the whole table. Index scans match real databases.
@@ -31,7 +31,7 @@ EXECUTE format('ALTER DATABASE %I SET enable_seqscan = off', current_database())
 END $$`)
 	require.NoError(t, err)
 	require.NoError(t, setup.Close())
-	store, err := OpenWithConfig(ctx, dsn, Config{Schema: schema, SchemaMode: SchemaModeBootstrap})
+	store, err := Open(ctx, dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	return store
@@ -41,7 +41,7 @@ END $$`)
 // a predicate lock on the clock index. Any concurrent event insert then
 // conflicts with the writer, and PostgreSQL aborts one of them with 40001.
 func TestCreateIssueTakesNoSerializableLockOnEventClock(t *testing.T) {
-	store := openEventClockStore(t, "event_clock_predicate")
+	store := openEventClockStore(t)
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)
@@ -78,7 +78,7 @@ WHERE mode = 'SIReadLock'
 // A local event follows a supplied timestamp inserted earlier in its own
 // transaction, even when that timestamp is ahead of wall time.
 func TestEventClockFollowsSuppliedTimestampInSameTransaction(t *testing.T) {
-	store := openEventClockStore(t, "event_clock_supplied")
+	store := openEventClockStore(t)
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)
@@ -109,7 +109,7 @@ func clockOf(event db.Event) db.EventHLCTimestamp {
 }
 
 func TestEventClockRelayResetInSameTransaction(t *testing.T) {
-	store := openEventClockStore(t, "event_clock_reset")
+	store := openEventClockStore(t)
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)
@@ -135,7 +135,7 @@ func TestEventClockRelayResetInSameTransaction(t *testing.T) {
 }
 
 func TestEventClockQueuedDDLIsRetryable(t *testing.T) {
-	store := openEventClockStore(t, "event_clock_ddl")
+	store := openEventClockStore(t)
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)
@@ -175,7 +175,7 @@ func TestEventClockQueuedDDLIsRetryable(t *testing.T) {
 			defer ticker.Stop()
 			for {
 				var count int
-				if err := store.QueryRowContext(waitCtx, `SELECT count(*) FROM pg_locks WHERE relation='events'::regclass AND mode='AccessExclusiveLock' AND NOT granted`).Scan(&count); err != nil {
+				if err := store.QueryRowContext(waitCtx, `SELECT count(*) FROM pg_locks WHERE database=(SELECT oid FROM pg_catalog.pg_database WHERE datname=current_database()) AND relation='events'::regclass AND mode='AccessExclusiveLock' AND NOT granted`).Scan(&count); err != nil {
 					return err
 				}
 				if count > 0 {
@@ -205,7 +205,7 @@ func TestEventClockQueuedDDLIsRetryable(t *testing.T) {
 }
 
 func TestEventClockRollbackClearsTransactionSetting(t *testing.T) {
-	store := openEventClockStore(t, "event_clock_rollback")
+	store := openEventClockStore(t)
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)
@@ -222,7 +222,7 @@ func TestEventClockRollbackClearsTransactionSetting(t *testing.T) {
 }
 
 func TestEventClockFollowsReplay(t *testing.T) {
-	store := openEventClockStore(t, "event_clock_replay")
+	store := openEventClockStore(t)
 	ctx := t.Context()
 	const projectUID = "01KATA00000000000000000012"
 	const eventUID = "01KATA00000000000000000013"
@@ -237,7 +237,7 @@ func TestEventClockFollowsReplay(t *testing.T) {
 		&db.ProjectExport{ID: 12, UID: projectUID, Name: "spoke-project", CreatedAt: createdAt, Metadata: jsontext.Value(`{}`), Revision: 1},
 		&db.EventExport{ID: 13, UID: eventUID, OriginInstanceUID: instanceUID, ProjectID: 12, ProjectUID: projectUID, ProjectName: "spoke-project", Type: "project.created", Actor: "example-actor", Payload: payload, HLCPhysicalMS: future, ContentHash: hash, CreatedAt: createdAt},
 	}, db.ImportOptions{}))
-	other, err := OpenWithConfig(ctx, store.dsn, Config{Schema: "event_clock_replay", SchemaMode: SchemaModeBootstrap})
+	other, err := Open(ctx, store.dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		if other != nil {
@@ -248,7 +248,7 @@ func TestEventClockFollowsReplay(t *testing.T) {
 	require.NoError(t, err)
 	require.Greater(t, db.CompareEventHLC(clockOf(event), db.EventHLCTimestamp{PhysicalMS: future}), 0)
 	require.NoError(t, other.Close())
-	other, err = OpenWithConfig(ctx, store.dsn, Config{Schema: "event_clock_replay", SchemaMode: SchemaModeBootstrap})
+	other, err = Open(ctx, store.dsn)
 	require.NoError(t, err)
 	_, reopened, err := other.CreateIssue(ctx, db.CreateIssueParams{ProjectID: 12, Title: "after reopen", Author: "example-actor"})
 	require.NoError(t, err)

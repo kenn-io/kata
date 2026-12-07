@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-05
+last_edited: 2026-12-07
 ---
 
 # CLI reference
@@ -2321,7 +2321,7 @@ shows `started: automatically by a kata command` and JSON includes
 the startup origin is unknown. Agent output includes `auto_started=true` when
 there is exactly one process and it was automatically started, and omits the
 field when multiple processes are listed. An existing process's startup marker
-survives an in-place restart or re-exec. Not in the latest release yet: a daemon started
+survives an in-place restart or re-exec. A daemon started
 by systemd socket activation shows `managed: systemd socket activation` in
 human output, `socket_activation: "systemd"` in JSON, and
 `socket_activation=systemd` in agent output when it is the only process. The command exits 0 only when the
@@ -2886,7 +2886,7 @@ kata cron request list [--state pending|answered|expired] --json
 kata cron new-uid --json
 kata cron capabilities --json
 kata cron run observe <run-uid> --json-input observation.json --json
-kata cron run list [--limit 100] [--before-uid <uid>] [--job-uid <job-uid>] [--status <status>[,<status>...]] --json
+kata cron run list [--limit 100] [--before-uid <uid>] [--job-uid <job-uid>] [--status <status>[,<status>...]] [--reason <code>] --json
 kata cron run show <run-uid> --json
 kata cron run stats [--job-uid <uid> | --workflow-uid <uid>] [--since <RFC3339|Nd|Nh>] [--until <RFC3339>] [--bucket day] [--timezone <IANA>] --json
 kata cron run usage <run-uid> [--json|--agent]
@@ -2901,6 +2901,11 @@ inspect it rather than assuming a create conflict is successful. Mutable
 definitions require the current expected event UID from `--expected-event-uid`
 or the request body. Independent runs use a retained run UID, exact same-write
 retry idempotency, and ordinary revision CAS for changed evidence.
+Use `run list --reason <code>` to filter by a structured reason or an exact
+legacy `reason: <code>` first line before pagination. Structured reasons take
+precedence. Reason filtering requires daemon API `0.102.0` or newer; the CLI
+refuses older daemons with an upgrade message. See
+[run summaries](cron.md#structured-run-summaries) for the reason grammar.
 See [Run statistics](cron.md#run-statistics) for window and truncation rules.
 The planning-date read returns native resolved dates without changing readiness.
 

@@ -34,19 +34,22 @@ powershell -ExecutionPolicy ByPass -c "irm https://katatracker.com/install.ps1 |
 ```
 </section>
 
-## New in 0.24.0
+## New in 0.25.0
 
-The web UI moves navigation and tabbed **Settings** into a resizable,
-collapsible sidebar, keeps the task list beside the open task, and lets you
-edit fields in place. Direct spokes receive hub changes almost immediately
-through held polls and search shared projects by meaning through the hub, while
-hosts can embed with Vertex AI (`gemini-embedding-001`). You can also install
-Claude Code and Codex hooks with `kata agent setup`, move up to 5,000 issues at
-once, and create recurring cron jobs with typed flags. Read the
-[0.24.0 release notes](changelog.md#0240) for the schema 55 upgrade, the
-PostgreSQL migration, and contributor credits, and see
-[Updating Kata](get-started/install.md#updating-kata) for installation and
-federation upgrade guidance.
+The web UI adds a **Board** view for projects and **All open**, a **Needs
+attention** sidebar view, empty-Inbox onboarding with GitHub import, local
+checkout linking, per-person API token creation in **Settings** > **Access**,
+and daemon time zone and backup settings. `kata tui` gains Docbank attachment
+management, daemon-backed search, a configurable issue limit, and cron schedule
+presets. Cron adds pause and runtime controls, validation, history, statistics,
+staleness flags, skipped runs, declared inputs, replica execution opt-in, agent
+session evidence, and live AgentsView run costs. This release also adds Linux
+systemd Unix socket activation, `If-Match` write guards, MCP attention requests
+and waits with underscore tool names, and faster CLI startup and federation
+sync. Read the [0.25.0 release notes](changelog.md#0250) for the schema 59
+upgrade, breaking MCP tool-name and replica cron changes, and contributor
+credits, and see [Updating Kata](get-started/install.md#updating-kata) for
+installation and federation upgrade guidance.
 
 ## Quickstart
 

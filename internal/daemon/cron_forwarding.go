@@ -142,28 +142,37 @@ func cronFederationTransport(ctx context.Context, cfg ServerConfig, projectID in
 	if err != nil {
 		return empty, noCredential, nil, "", err
 	}
-	cred, found, err := cfg.federationCredentialStore().FederationCredential(ctx, project.UID)
+	client, cred, bindingOrigin, err := resolveCronHubTransport(ctx, cfg, project.UID, binding)
+	if err != nil {
+		return empty, noCredential, nil, "", err
+	}
+	observeHubBusy(client)
+	return project, cred, client, bindingOrigin, nil
+}
+
+// resolveCronHubTransport pins credentials to the binding and keeps shared clients immutable.
+func resolveCronHubTransport(ctx context.Context, cfg ServerConfig, projectUID string, binding db.FederationBinding) (*http.Client, config.FederationCredential, string, error) {
+	cred, found, err := cfg.federationCredentialStore().FederationCredential(ctx, projectUID)
 	if err != nil || !found || cred.Token == "" || cred.RelayEnrollmentPending || cred.LeavePending {
-		return empty, noCredential, nil, "", cronForwardUnavailable("federation push credentials are unavailable")
+		return nil, cred, "", cronForwardUnavailable("federation push credentials are unavailable")
 	}
 	credentialOrigin, e1 := httpurl.CanonicalHTTPBaseURL(cred.HubURL)
 	bindingOrigin, e2 := httpurl.CanonicalHTTPBaseURL(binding.HubURL)
 	if e1 != nil || e2 != nil || credentialOrigin != bindingOrigin || cred.HubProjectID != binding.HubProjectID {
-		return empty, noCredential, nil, "", cronForwardUnavailable("federation credential target differs from the binding; reconnect before retrying")
-	}
-	if cfg.FederationHubClient == nil {
-		return empty, noCredential, nil, "", cronForwardUnavailable("federation transport is unavailable")
+		return nil, cred, "", cronForwardUnavailable("federation credential target differs from the binding; reconnect before retrying")
 	}
 	cred = config.FederationTransportCredential(binding.HubURL, binding.HubProjectID, binding.AllowInsecure, cred)
-	client, err := cfg.FederationHubClient(ctx, cred)
-	if err != nil {
-		return empty, noCredential, nil, "", cronForwardUnavailable("federation transport is unavailable")
+	if cfg.FederationHubClient == nil {
+		return nil, cred, "", cronForwardUnavailable("federation transport is unavailable")
 	}
-	observeHubBusy(client)
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return project, cred, client, bindingOrigin, nil
+	client, err := cfg.FederationHubClient(ctx, cred)
+	if err != nil || client == nil {
+		return nil, cred, "", cronForwardUnavailable("federation transport is unavailable")
+	}
+	local := *client
+	local.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &local, cred, bindingOrigin, nil
 }
-
 func cronForwardAdmission(ctx context.Context, store db.Storage, projectID int64, projectUID string) error {
 	beginner, ok := store.(interface {
 		BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)

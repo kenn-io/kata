@@ -11,6 +11,7 @@ import (
 )
 
 func TestFederationCursorFenceMigrationUpgradesVersion53(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
 	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)

@@ -1,6 +1,8 @@
 package dbtest
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -92,7 +94,8 @@ func checkSkippedRunRoundTrip(t *testing.T, store db.Storage) error {
 	require.NotEqual(t, first[0].UID, second[0].UID)
 
 	// The project probe reports the feature while a skipped run exists.
-	features, err := db.ProjectRequiredEventFeatures(ctx, store.(recurringProbeQuerier), project.UID)
+	postgres := strings.Contains(fmt.Sprintf("%T", store), "pgstore")
+	features, err := db.ProjectRequiredEventFeatures(ctx, store.(recurringProbeQuerier), project.UID, postgres)
 	require.NoError(t, err)
 	require.Contains(t, features, db.CronRunSkippedEventFeature)
 	other, err := store.CreateProject(ctx, "no-skipped-project")
@@ -100,7 +103,7 @@ func checkSkippedRunRoundTrip(t *testing.T, store db.Storage) error {
 	otherJob, _ := nativeFederationDefinitions(t, store, other)
 	_, err = store.ObserveCronRun(ctx, db.ObserveCronRun{ProjectID: other.ID, UID: mustUID(t), JobUID: &otherJob.UID, DefinitionEventUID: &otherJob.DefinitionEventUID, Actor: "worker", Status: "succeeded", Summary: cron.Summary{Version: 1}, StartedAt: &started, EndedAt: &decided})
 	require.NoError(t, err)
-	features, err = db.ProjectRequiredEventFeatures(ctx, store.(recurringProbeQuerier), other.UID)
+	features, err = db.ProjectRequiredEventFeatures(ctx, store.(recurringProbeQuerier), other.UID, postgres)
 	require.NoError(t, err)
 	require.NotContains(t, features, db.CronRunSkippedEventFeature)
 	return nil

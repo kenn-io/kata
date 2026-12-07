@@ -77,6 +77,7 @@ func rematchRange(t *testing.T, store *pgstore.Store) [2]int64 {
 // A pull commits a wider range after a worker read the record but before its
 // partial acknowledgment writes. The acknowledgment must not replace it.
 func TestMCPEventsRematchAcknowledgmentKeepsAPullCommittedMeanwhile(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	store, events := rematchRaceStore(t)
 	ctx := t.Context()
 	require.NoError(t, recordRematch(t, store, events[0], events[1]).Commit())
@@ -104,6 +105,7 @@ func TestMCPEventsRematchAcknowledgmentKeepsAPullCommittedMeanwhile(t *testing.T
 // Two pulls apply events at once. The second waits for the first and keeps
 // both ranges, whether or not a record existed before either.
 func TestMCPEventsRematchConcurrentPullsKeepBothRanges(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	for _, existing := range []bool{false, true} {
 		t.Run(map[bool]string{false: "no record", true: "existing record"}[existing], func(t *testing.T) {
 			store, events := rematchRaceStore(t)

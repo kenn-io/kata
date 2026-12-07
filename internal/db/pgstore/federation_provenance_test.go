@@ -11,6 +11,7 @@ import (
 )
 
 func TestRootNativeAttribution(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
 	t.Cleanup(cleanup)
 	s, err := pgstore.Open(t.Context(), dsn)
@@ -20,6 +21,7 @@ func TestRootNativeAttribution(t *testing.T) {
 }
 
 func TestAttributionReceiptBeforeEvent(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
 	t.Cleanup(cleanup)
 	s, err := pgstore.Open(t.Context(), dsn)
@@ -29,6 +31,7 @@ func TestAttributionReceiptBeforeEvent(t *testing.T) {
 }
 
 func TestRootKeyRotationReplicaAuthority(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
 	t.Cleanup(cleanup)
 	s, err := pgstore.Open(t.Context(), dsn)
@@ -38,6 +41,7 @@ func TestRootKeyRotationReplicaAuthority(t *testing.T) {
 }
 
 func TestRootSigningKeyUnavailable(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
 	t.Cleanup(cleanup)
 	s, err := pgstore.Open(t.Context(), dsn)
@@ -47,6 +51,7 @@ func TestRootSigningKeyUnavailable(t *testing.T) {
 }
 
 func TestRootKeyRepin(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
 	t.Cleanup(cleanup)
 	s, err := pgstore.Open(t.Context(), dsn)

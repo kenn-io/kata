@@ -15,15 +15,27 @@ import (
 )
 
 // admitCronSessions holds the federation admission until the local write ends.
-func admitCronSessions(ctx context.Context, cfg ServerConfig, projectID int64) (func(), error) {
+// When requireSummaryV2 is also true, the same hub probe confirms
+// cron_run_summary_v2 and binds the endpoint fence so the write commits without
+// re-acquiring the sync lock.
+func admitCronSessions(ctx context.Context, cfg ServerConfig, projectID int64, requireSummaryV2 bool) (context.Context, func(), error) {
 	release, err := federationcoord.TryBeginSync(ctx, federationcoord.Key(cfg.DB.InstanceUID(), projectID), cfg.DB, projectID)
 	if err != nil {
-		return nil, cronForwardUnavailable("federation endpoint is busy; retry shortly")
+		return ctx, nil, cronForwardUnavailable("federation endpoint is busy; retry shortly")
 	}
-	fail := func(err error) (func(), error) { release(); return nil, err }
+	fail := func(err error) (context.Context, func(), error) { release(); return ctx, nil, err }
 	binding, err := cfg.DB.FederationBindingByProject(ctx, projectID)
-	if errors.Is(err, db.ErrNotFound) || (err == nil && binding.Role != db.FederationRoleSpoke) {
-		return release, nil
+	if errors.Is(err, db.ErrNotFound) {
+		if requireSummaryV2 {
+			ctx = db.WithCronSummaryBinding(ctx, nil)
+		}
+		return ctx, release, nil
+	}
+	if err == nil && binding.Role != db.FederationRoleSpoke {
+		if requireSummaryV2 {
+			ctx = db.WithCronSummaryBinding(ctx, &binding)
+		}
+		return ctx, release, nil
 	}
 	if err != nil {
 		return fail(cronForwardUnavailable("federation binding is unavailable"))
@@ -50,11 +62,19 @@ func admitCronSessions(ctx context.Context, cfg ServerConfig, projectID int64) (
 	if err := db.RequireEventFeatures(features, db.CronRunSessionsEventFeature); err != nil {
 		return fail(federationFeatureError(err))
 	}
+	if requireSummaryV2 {
+		if err := db.RequireEventFeatures(features, db.CronRunSummaryV2Feature); err != nil {
+			return fail(cronSummaryUnsupported())
+		}
+	}
 	current, err := cfg.DB.FederationBindingByProject(ctx, projectID)
 	if err != nil || !current.Enabled || !current.PushEnabled || current.Role != binding.Role || current.RelayConfig != nil || current.HubURL != binding.HubURL || current.HubProjectID != binding.HubProjectID || current.HubProjectUID != binding.HubProjectUID || current.AllowInsecure != binding.AllowInsecure {
 		return fail(cronForwardUnavailable("federation binding changed; retry with fresh credentials"))
 	}
-	return release, nil
+	if requireSummaryV2 {
+		ctx = db.WithCronSummaryBinding(ctx, &current)
+	}
+	return ctx, release, nil
 }
 
 var errFederationReplicaSigningRequired = errors.New("hub requires signed federation requests")

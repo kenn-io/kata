@@ -9,11 +9,13 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/pgstore"
 )
 
 // Validation must complete while a writer holds both project and parent rows.
 // A FOR UPDATE or LockCronProject in its read path would wait and time out.
 func TestCronValidateDoesNotLockParent(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	store, _ := openConformanceStore(t)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(t.Context(), "example-project")

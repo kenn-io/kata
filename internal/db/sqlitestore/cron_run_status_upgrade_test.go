@@ -76,11 +76,13 @@ func TestUpgradeInPlaceRebuildsCronRunsWithoutStatusCheck(t *testing.T) {
 	_, err = d.ExecContext(ctx, legacy)
 	require.NoError(t, err)
 	for name, statement := range fresh {
-		if name != "cron_runs" && name != "idx_cron_runs_project_skipped" {
+		if name != "cron_runs" && name != "idx_cron_runs_project_skipped" && name != "idx_cron_runs_summary_v2" {
 			_, err = d.ExecContext(ctx, statement)
 			require.NoError(t, err)
 		}
 	}
+	_, err = d.ExecContext(ctx, `DROP INDEX idx_events_cron_summary_v2`)
+	require.NoError(t, err)
 	for i, status := range []string{"running", "failed"} {
 		_, err = d.ExecContext(ctx, `INSERT INTO cron_runs(uid,project_id,job_uid,definition_event_uid,occurrence_key,actor,teammate,executor_label,status,summary_json,revision,created_at,started_at,ended_at,updated_at)
 			VALUES(?,?,?,?,?,'worker','reviewer','host-a',?,?,?,?,?,?,?)`,
@@ -129,8 +131,10 @@ func stage58(t *testing.T, prepare func(ctx context.Context, d *sqlitestore.Stor
 	path := filepath.Join(t.TempDir(), "kata.db")
 	d, err := sqlitestore.Open(ctx, path)
 	require.NoError(t, err)
-	_, err = d.ExecContext(ctx, `DROP INDEX idx_cron_runs_project_skipped`)
-	require.NoError(t, err)
+	for _, name := range []string{"idx_cron_runs_project_skipped", "idx_events_cron_summary_v2", "idx_cron_runs_summary_v2"} {
+		_, err = d.ExecContext(ctx, `DROP INDEX `+name)
+		require.NoError(t, err)
+	}
 	prepare(ctx, d)
 	_, err = d.ExecContext(ctx, `UPDATE meta SET value='58' WHERE key='schema_version'`)
 	require.NoError(t, err)

@@ -8,7 +8,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -16,8 +15,9 @@ import (
 // session holds the table must fail with the lock error, which the relay
 // transaction helpers retry. Only a missing project is a denial.
 func TestRelayProjectLookupKeepsLockErrorsRetryable(t *testing.T) {
+	ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := defaultSchemaTemplate.NewDatabase(t, ctx)
 	t.Cleanup(cleanup)
 	store, err := Open(ctx, dsn)
 	require.NoError(t, err)
