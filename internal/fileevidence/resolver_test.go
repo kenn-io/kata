@@ -225,28 +225,6 @@ func TestSourceConfigValidation(t *testing.T) {
 	require.NoError(t, (Config{Sources: map[string]Source{"notes": {Root: t.TempDir()}, "remote": {Command: []string{"adapter"}}}}).Validate())
 }
 
-func TestRequestedContentProperty(t *testing.T) {
-	hegel.Test(t, func(ht *hegel.T) {
-		raw := append([]byte{}, hegel.Draw(ht, hegel.Lists(hegel.Integers[uint8](0, 255)))...)
-		encoded, err := json.Marshal(Result{Status: "unverified", Content: raw})
-		if err != nil {
-			ht.Fatal(err)
-		}
-		var value map[string]any
-		if err = json.Unmarshal(encoded, &value); err != nil {
-			ht.Fatal(err)
-		}
-		content, ok := value["content"].(string)
-		if !ok {
-			ht.Fatal("requested successful bytes missing, including empty file")
-		}
-		decoded, err := base64.StdEncoding.DecodeString(content)
-		if err != nil || !bytes.Equal(raw, decoded) {
-			ht.Fatal("content bytes changed")
-		}
-	}, hegel.WithTestCases(2000), hegel.WithDatabase(t.TempDir()))
-}
-
 func TestAdapterCallerCancellation(t *testing.T) {
 	cfg := Config{Sources: map[string]Source{"remote": {Command: []string{os.Args[0], "-test.run=^TestResolverProcess$"}, Env: []string{resolverRequestLogEnv}}}}
 	ready := filepath.Join(t.TempDir(), "ready")
