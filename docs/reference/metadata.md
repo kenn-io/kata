@@ -126,6 +126,9 @@ Set `notify_on_unblock` to `true` on an issue to have the daemon send its owner
 any more. The request names the blocker that closed last. A new blocker, or a
 reopened one, clears an unread request, and the issue is notified again when
 its last blocker closes. Existing manual inbox content wins until cleared.
+Closing, deleting or archiving a blocker counts; removing a `blocks` link does
+not. An issue whose only blocker link is removed gets no request, and one left
+with closed blockers only names the blocker among them that closed last.
 
 `attachment.*` keys hold
 [Docbank file references](../guide/attachments.md#read-references-as-metadata).
