@@ -43,6 +43,7 @@ var inPlaceUpgrades = []struct {
 	{56, 57, nil, nil, nil, []string{`ALTER TABLE pending_claim_requests ADD COLUMN accepted_upstream INTEGER NOT NULL DEFAULT 0`, `UPDATE pending_claim_requests SET accepted_upstream = 1 WHERE last_attempt_at IS NOT NULL AND rejected_at IS NULL AND resolved_at IS NULL`}, nil},
 	{57, 58, nil, nil, nil, []string{`UPDATE pending_claim_requests SET rejected_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), last_attempt_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), last_error = 'set aside at upgrade' WHERE rejected_at IS NULL AND resolved_at IS NULL`}, nil},
 	{58, 59, nil, []string{"idx_cron_runs_project_skipped"}, nil, nil, []string{"cron_runs"}},
+	{59, 60, nil, []string{"idx_events_cron_summary_v2", "idx_cron_runs_summary_v2"}, nil, nil, nil},
 }
 
 // UpgradesInPlace reports whether in-place steps reach the current schema.

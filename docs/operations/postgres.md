@@ -223,7 +223,10 @@ and [schema 58](../development/postgres-migrations.md#schema-58-set-aside-queued
 migration requirements. Schema 59 drops `cron_runs_status_check` so cron runs
 can record `skipped` and adds `idx_cron_runs_project_skipped`; see the
 [schema 59 migration requirements](../development/postgres-migrations.md#schema-59-unchecked-cron-run-status).
-Schemas 56 through 59 add no new tables, sequences, or functions, so existing
+Schema 60 adds the partial indexes `idx_events_cron_summary_v2` and
+`idx_cron_runs_summary_v2` for structured cron run evidence; see the
+[schema 60 migration requirements](../development/postgres-migrations.md#schema-60-cron-run-summary-indexes).
+Schemas 56 through 60 add no new tables, sequences, or functions, so existing
 runtime role grants remain sufficient when upgrading from schema 50 or later.
 
 Once the schema is prepared, grant the runtime role DML access and set default

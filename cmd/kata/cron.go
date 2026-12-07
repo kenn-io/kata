@@ -87,7 +87,7 @@ type cronCLIOptions struct {
 	includeDeleted                              bool
 	discardMissed                               bool
 	limit                                       int64
-	beforeUID, jobUID                           string
+	beforeUID, jobUID, reason                   string
 	status                                      []string
 	beforeEventUID                              string
 	diff                                        bool
@@ -168,6 +168,7 @@ func newCronOperationCmd(resource, action string) *cobra.Command {
 		command.Flags().StringVar(&options.beforeUID, "before-uid", "", "run UID cursor from next_before_uid")
 		command.Flags().StringVar(&options.jobUID, "job-uid", "", "list only runs of this job")
 		command.Flags().StringSliceVar(&options.status, "status", nil, "list only runs with any of these statuses (running, succeeded, failed, cancelled, unknown, skipped); repeat or comma-separate")
+		command.Flags().StringVar(&options.reason, "reason", "", "list only runs with this reason code")
 	}
 	if resource == "job" && action == "next" {
 		command.Short = "preview future occurrences of a saved job without changing it"
@@ -195,7 +196,8 @@ func cronOperationHelp(resource, action string) (string, string) {
 	case "capabilities show":
 		return `Show whether the daemon supports shared cron and recurring child issues for
 this project (cron_v1 covers cron and recurring child issues; cron_run_skipped_v1
-means runs may be skipped), plus its local execution policy.
+means runs may be skipped; cron_run_summary_v2 covers structured run summaries),
+plus its local execution policy.
 Read before each execution, then record a fresh running observation and wait for
 admission before launching. Reads only; creates no cron state.`, "  kata cron capabilities --json"
 	case "run stats":
@@ -344,6 +346,9 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 			}
 			*value = normalized
 		}
+	}
+	if o.reason != "" && !cron.ValidReason(o.reason) {
+		return cronCLIValidation("invalid reason code")
 	}
 	if o.limit < 1 || o.limit > 100 {
 		if o.action == "next" {
@@ -881,7 +886,12 @@ func (o cronCLIOptions) callRead(a daemonAPI, c *kataclient.Client, projectID in
 		if err != nil {
 			return nil, cronCLIValidation(err.Error())
 		}
-		response, err := c.ListCronRunsWithResponse(a.ctx, &generated.ListCronRunsRequestOptions{PathParams: &generated.ListCronRunsPath{ProjectID: projectID}, Query: &generated.ListCronRunsQuery{Limit: &o.limit, BeforeUID: &o.beforeUID, JobUID: &o.jobUID, Status: statuses}})
+		if o.reason != "" {
+			if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, api.CronRunReasonAPIVersion, "cron run list --reason"); err != nil {
+				return nil, err
+			}
+		}
+		response, err := c.ListCronRunsWithResponse(a.ctx, &generated.ListCronRunsRequestOptions{PathParams: &generated.ListCronRunsPath{ProjectID: projectID}, Query: &generated.ListCronRunsQuery{Reason: optionalString(o.reason), Limit: &o.limit, BeforeUID: &o.beforeUID, JobUID: &o.jobUID, Status: statuses}})
 		if response == nil {
 			return nil, externalCLITransportError(response, err)
 		}

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/metadata"
 )
 
@@ -21,6 +22,9 @@ const CronEventFeature = "cron_v1"
 
 // CronRunSessionsEventFeature identifies session-bearing run summaries.
 const CronRunSessionsEventFeature = "cron_run_sessions_v1"
+
+// CronRunSummaryV2Feature protects structured run evidence from older readers.
+const CronRunSummaryV2Feature = "cron_run_summary_v2"
 
 // IssueMoveEventFeature identifies support for moving issues between projects.
 const IssueMoveEventFeature = "issue_move_v1"
@@ -42,7 +46,7 @@ const RelayCrossLinksEventFeature = "relay_cross_links_v1"
 const RelayReceiptRevisionFeature = "relay_receipt_revision_v1"
 
 // SupportedEventFeatures lists event capabilities understood by this daemon.
-const SupportedEventFeatures = CronEventFeature + "," + CronRunSessionsEventFeature + "," + DocbankOriginEventFeature + "," + IssueMoveEventFeature + "," + RepeatedAdoptionEventFeature + "," + IssueDateZoneEventFeature + "," + RelayCrossLinksEventFeature + "," + CronRunSkippedEventFeature + "," + RelayReceiptRevisionFeature
+const SupportedEventFeatures = CronRunSummaryV2Feature + "," + CronEventFeature + "," + CronRunSessionsEventFeature + "," + DocbankOriginEventFeature + "," + IssueMoveEventFeature + "," + RepeatedAdoptionEventFeature + "," + IssueDateZoneEventFeature + "," + RelayCrossLinksEventFeature + "," + CronRunSkippedEventFeature + "," + RelayReceiptRevisionFeature
 
 // Native cron job projections are immutable and retained as tombstones, so a
 // positive job result remains valid for that project UID's lifetime.
@@ -77,13 +81,14 @@ func PayloadRequiredFeatures(kind, payload string) (string, error) {
 	origin, originErr := payloadDocbankOriginFeature(kind, payload)
 	skipped, skippedErr := payloadCronRunSkippedFeature(kind, payload)
 	sessions, sessionsErr := runSessionFeature(kind, payload)
-	if err := cmp.Or(argvErr, nativeErr, zoneErr, originErr, skippedErr, sessionsErr); err != nil {
+	summary, summaryErr := payloadCronRunSummaryFeature(kind, payload)
+	if err := cmp.Or(argvErr, nativeErr, zoneErr, originErr, skippedErr, sessionsErr, summaryErr); err != nil {
 		return "", err
 	}
 	if native {
 		zone = MergeEventFeatures(zone, CronEventFeature)
 	}
-	required := MergeEventFeatures(EventRequiredFeatures(kind), zone, origin, skipped, sessions)
+	required := MergeEventFeatures(EventRequiredFeatures(kind), zone, origin, skipped, sessions, summary)
 	if argv {
 		required = MergeEventFeatures(required, CronWorkflowArgvEventFeature)
 	}
@@ -113,6 +118,48 @@ func runSessionFeature(kind, payload string) (string, error) {
 	return "", nil
 }
 
+// payloadCronRunSummaryFeature requires the structured summary capability for
+// run payloads whose summary uses any v2 evidence.
+func payloadCronRunSummaryFeature(kind, payload string) (string, error) {
+	if kind != "cron.run.observed" && kind != "cron.run.snapshot" {
+		return "", nil
+	}
+	if payload == "" {
+		payload = "{}"
+	}
+	var body struct {
+		Summary jsontext.Value `json:"summary"`
+	}
+	// An unparsable payload names no feature; the run validators report it.
+	if err := json.Unmarshal([]byte(payload), &body); err != nil {
+		return "", nil
+	}
+	if len(body.Summary) == 0 || string(body.Summary) == "null" {
+		return "", nil
+	}
+	var fields map[string]jsontext.Value
+	if err := json.Unmarshal(body.Summary, &fields); err != nil {
+		return "", nil
+	}
+	hasV2 := false
+	for _, key := range []string{"reason", "trigger", "usage", "steps", "log_ref"} {
+		if _, ok := fields[key]; ok {
+			hasV2 = true
+			break
+		}
+	}
+	if !hasV2 {
+		return "", nil
+	}
+	summary, err := cron.ParseSummaryCanonical(body.Summary)
+	if err != nil {
+		return "", err
+	}
+	if summary.UsesV2() {
+		return CronRunSummaryV2Feature, nil
+	}
+	return "", nil
+}
 func payloadZonedDateFeature(kind, payload string) (string, error) {
 	if !strings.HasPrefix(kind, "issue.") && kind != "projection.issue" {
 		return "", nil
@@ -262,7 +309,7 @@ func EventRequiredFeatures(kind string) string {
 func ProjectRequiredEventFeatures(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}, projectUID string) (string, error) {
+}, projectUID string, postgres bool) (string, error) {
 	var cronPresent, issueMoved, skippedRun bool
 	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM projects p WHERE p.uid=$1 AND (
  EXISTS(SELECT 1 FROM cron_jobs WHERE project_id=p.id) OR
@@ -284,6 +331,13 @@ func ProjectRequiredEventFeatures(ctx context.Context, q interface {
 	}
 	if cronPresent {
 		required = MergeEventFeatures(required, CronEventFeature)
+		structured, err := projectSummaryRequired(ctx, q, projectUID, postgres)
+		if err != nil {
+			return "", err
+		}
+		if structured {
+			required = MergeEventFeatures(required, CronRunSummaryV2Feature)
+		}
 		if _, cached := nativeProjectFeatureCache.Load(projectUID); cached {
 			return MergeEventFeatures(required, CronEventFeature), nil
 		}
@@ -427,7 +481,7 @@ func QuietFederationPoll(ctx context.Context, q interface {
 		return out, true, ErrFederationCursorAhead
 	}
 	out = FederationReadResult{Events: []Event{}, NextAfterID: max(in.AfterID, newest)}
-	out.RequiredFeatures, err = ProjectRequiredEventFeatures(ctx, q, uid)
+	out.RequiredFeatures, err = ProjectRequiredEventFeatures(ctx, q, uid, postgres)
 	if err == nil {
 		err = RequireEventFeatures(in.Features, out.RequiredFeatures)
 	}
@@ -436,10 +490,10 @@ func QuietFederationPoll(ctx context.Context, q interface {
 
 // ReadFederationTransaction supplies common decisions while each backend owns
 // its isolation/retry/fences, baseline event writer and event row decoder.
-func ReadFederationTransaction(ctx context.Context, tx *sql.Tx, in FederationReadParams, project Project, binding FederationBinding, refresh func() (FederationBinding, error), readEvents func(int64, int) ([]Event, error)) (FederationReadResult, error) {
+func ReadFederationTransaction(ctx context.Context, tx *sql.Tx, in FederationReadParams, project Project, binding FederationBinding, refresh func() (FederationBinding, error), readEvents func(int64, int) ([]Event, error), postgres bool) (FederationReadResult, error) {
 	out := FederationReadResult{Project: project, Binding: binding, Events: []Event{}, NextAfterID: in.AfterID}
 	var err error
-	out.RequiredFeatures, err = ProjectRequiredEventFeatures(ctx, tx, project.UID)
+	out.RequiredFeatures, err = ProjectRequiredEventFeatures(ctx, tx, project.UID, postgres)
 	if err != nil {
 		return out, err
 	}
