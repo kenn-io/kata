@@ -142,7 +142,7 @@ describe('AppShell', () => {
         'Open, 1 card',
         'In progress, 0 cards',
         'Needs attention, 0 cards',
-        'Done, 0 cards',
+        'Closed, 0 cards',
       ])
       expect(screen.queryByRole('button', { name: 'Edit board columns' })).toBeNull()
     })
@@ -261,7 +261,7 @@ describe('AppShell', () => {
       expect(onNavigate.mock.lastCall?.[0]).toMatchObject({ filters: { status: [] } })
     })
 
-    test('warns before a board card that blocks open tasks is moved to Done', async () => {
+    test('warns before a board card that blocks open tasks is moved to Closed', async () => {
       const current = snapshot()
       const blockerUID = '01J00000000000000000000001' // the fixture's Example issue
       // Blocks one open task the board shows nothing of, and one closed task.
@@ -295,7 +295,7 @@ describe('AppShell', () => {
       })
 
       await fireEvent.click(screen.getByRole('button', { name: 'Actions for Example issue' }))
-      await fireEvent.click(screen.getByRole('menuitem', { name: 'Move to Done' }))
+      await fireEvent.click(screen.getByRole('menuitem', { name: 'Move to Closed' }))
 
       const dialog = await screen.findByRole('dialog', { name: 'Complete task' })
       expect(within(dialog).getByText(/1 open task\s+loses this blocker\./)).toBeTruthy()
@@ -369,7 +369,7 @@ describe('AppShell', () => {
         },
       })
 
-      expect(screen.getByRole('region', { name: 'Done, 45 cards' })).toBeTruthy()
+      expect(screen.getByRole('region', { name: 'Closed, 45 cards' })).toBeTruthy()
       await fireEvent.click(screen.getByRole('button', { name: 'Show 15 more' }))
       expect(onShowMoreBoardDone).toHaveBeenCalledOnce()
     })
@@ -482,7 +482,7 @@ describe('AppShell', () => {
       ).toBe(true)
     })
 
-    test('remembers a collapsed Done column', async () => {
+    test('remembers a collapsed Closed column', async () => {
       const onPreferencesChange = vi.fn()
       render(AppShell, {
         props: {
@@ -496,7 +496,7 @@ describe('AppShell', () => {
         },
       })
 
-      await fireEvent.click(screen.getByRole('button', { name: 'Collapse Done' }))
+      await fireEvent.click(screen.getByRole('button', { name: 'Collapse Closed' }))
 
       expect(onPreferencesChange).toHaveBeenCalledWith(
         expect.objectContaining({ collapsedBoardColumns: ['done'] }),

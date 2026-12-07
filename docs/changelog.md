@@ -33,6 +33,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
   slow down as run history grows. Existing stores upgrade to schema 60 in place
   on SQLite or through the
   [offline PostgreSQL migration](development/postgres-migrations.md#schema-60-cron-run-summary-indexes).
+- The Web UI Status Board's Done column is now called Closed, matching Kata's
+  `closed` status, and each closed card shows why it was closed: Done, Won't
+  do, Duplicate, Superseded, or No change needed. See
+  [Work on a board](guide/web-ui.md#work-on-a-board).
 
 ## 0.25.0
 <small>2026-12-07</small>
