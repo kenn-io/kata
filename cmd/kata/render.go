@@ -181,8 +181,12 @@ func closedStatusLabel(reason *string, successor string) string {
 }
 
 // closedRowLabel is closedStatusLabel without its leading "closed", for list
-// rows whose glyph already says closed.
+// rows whose glyph already says closed. It is empty for a close without a
+// reason.
 func closedRowLabel(reason *string, successor string) string {
+	if reason == nil || *reason == "" {
+		return ""
+	}
 	return strings.TrimPrefix(closedStatusLabel(reason, successor), "closed ")
 }
 
