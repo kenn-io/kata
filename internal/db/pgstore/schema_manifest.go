@@ -13,7 +13,7 @@ import (
 const (
 	canonicalColumnFingerprint     = "53ce24528206f78bd1d2fc9381fe0fbe4e4431bf941c51b44583d5930c3a1467"
 	canonicalConstraintFingerprint = "48e44e50b048a99e105d6fa1724eb3d7cce06278e1f4ffc46cf4f7de5da82f04"
-	canonicalIndexFingerprint      = "ffbdb5fe990f379276242078bc40a189076ef640754df59917bdddc59121ab93"
+	canonicalIndexFingerprint      = "9fff67de4d0d70ef34e939eb01985ca0bc2004988634dceda5ee5e62e4306a04"
 	vectorColumnFingerprint        = "fee1ce70eef6dbbf6bb0bb4bc609d03ddbdedde3b7450b34968a146ff1a58502"
 	vectorConstraintFingerprint    = "f6b16cccad4298a1b9c6ee173c3795c08b2c1f9d92a6ede2f51da4ea53318bd7"
 	vectorIndexFingerprint         = "5c1dfd69d86bac3e4936fdf3ac3197ba3107684a2dff560649110c9b6df47f67"
@@ -75,7 +75,7 @@ var optionalVectorTableColumns = map[string]string{
 
 var canonicalIndexes = strings.Fields(`
 idx_mcp_event_subscriptions_due idx_mcp_event_subscriptions_principal_callback idx_mcp_event_subscriptions_ended
-idx_cron_jobs_project_name idx_cron_workflows_project_name idx_cron_runs_project_time idx_cron_runs_job_time idx_cron_runs_project_skipped idx_events_project_cron idx_events_cron_run_uid
+idx_cron_jobs_project_name idx_cron_workflows_project_name idx_cron_runs_project_time idx_cron_runs_job_time idx_cron_runs_project_skipped idx_cron_runs_summary_v2 idx_events_project_cron idx_events_cron_run_uid idx_events_cron_summary_v2
 idx_embedding_artifacts_input idx_embedding_artifacts_staging
 idx_relay_outbox_pending idx_relay_inbox_prefix
 uniq_federation_root_active

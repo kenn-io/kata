@@ -649,7 +649,8 @@ func checkRecurringMovedChildAdoptionRefusal(t *testing.T, s db.Storage) error {
 }
 
 // Coarse probes must retain escaped native JSON without decoding ordinary rows.
-func checkRecurringFeatureProbeCandidates(t *testing.T, s db.Storage) error {
+func checkRecurringFeatureProbeCandidates(t *testing.T, s db.Storage, backend Backend) error {
+	postgres := backend.Name == "postgres"
 	ctx := t.Context()
 	p, err := s.CreateProject(ctx, "probe-project")
 	require.NoError(t, err)
@@ -658,8 +659,8 @@ func checkRecurringFeatureProbeCandidates(t *testing.T, s db.Storage) error {
 	definition := adapterNotifyDefinition(parent.UID)
 	_, _, err = s.PutCronJob(ctx, db.PutCronJob{ProjectID: p.ID, Name: "Adapter review", Actor: "operator", Definition: definition})
 	require.NoError(t, err)
-	probe := &recurringCountingProbe{recurringProbeQuerier: s.(recurringProbeQuerier)}
-	features, err := db.ProjectRequiredEventFeatures(ctx, probe, p.UID)
+	probe := &recurringCountingProbe{recurringProbeQuerier: s.(recurringProbeQuerier), nativeOnly: true}
+	features, err := db.ProjectRequiredEventFeatures(ctx, probe, p.UID, postgres)
 	require.NoError(t, err)
 	require.Equal(t, db.CronEventFeature, features)
 	require.Equal(t, []int{0}, probe.candidates, "ordinary jobs must not reach JSON decoding")
@@ -675,7 +676,7 @@ func checkRecurringFeatureProbeCandidates(t *testing.T, s db.Storage) error {
 	}).ExecContext(ctx, `UPDATE cron_jobs SET definition_json=$1 WHERE uid=$2`, escaped, job.UID)
 	require.NoError(t, err)
 	probe.candidates = nil
-	features, err = db.ProjectRequiredEventFeatures(ctx, probe, p.UID)
+	features, err = db.ProjectRequiredEventFeatures(ctx, probe, p.UID, postgres)
 	require.NoError(t, err)
 	require.Equal(t, db.CronEventFeature, features)
 	require.Equal(t, []int{1}, probe.candidates, "escaped native definition remains the only candidate")
@@ -690,6 +691,7 @@ type recurringProbeQuerier interface {
 type recurringCountingProbe struct {
 	recurringProbeQuerier
 	candidates []int
+	nativeOnly bool
 }
 
 func (p *recurringCountingProbe) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
@@ -709,7 +711,9 @@ func (p *recurringCountingProbe) QueryContext(ctx context.Context, query string,
 	if closeErr != nil {
 		return nil, closeErr
 	}
-	p.candidates = append(p.candidates, count)
+	if !p.nativeOnly || strings.Contains(query, "'projection.job'") {
+		p.candidates = append(p.candidates, count)
+	}
 	return p.recurringProbeQuerier.QueryContext(ctx, query, args...)
 }
 

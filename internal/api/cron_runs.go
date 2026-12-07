@@ -8,6 +8,9 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
+// CronRunReasonAPIVersion is the first daemon API that applies run reason filters.
+const CronRunReasonAPIVersion = "0.102.0"
+
 // CronRun is flat, bounded, independently attributed public evidence.
 type CronRun struct {
 	db.CronRunView `json:",inline"`
@@ -97,6 +100,7 @@ type ObserveCronRunResponse struct {
 
 // CronRunsRequest selects a bounded project-scoped history page.
 type CronRunsRequest struct {
+	Reason string `query:"reason" doc:"Structured reason code, or an exact legacy reason first line"`
 	CronProjectRequest
 	JobUID    string   `query:"job_uid"`
 	Statuses  []string `query:"status,explode" maxItems:"6" enum:"running,succeeded,failed,cancelled,unknown,skipped" doc:"List only runs with any of these statuses; repeat the parameter for several"`

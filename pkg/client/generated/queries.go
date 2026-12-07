@@ -211,6 +211,8 @@ func (l ListCronRequestsQuery) Validate() error {
 }
 
 type ListCronRunsQuery struct {
+	// Reason Structured reason code, or an exact legacy reason first line
+	Reason *string `json:"reason,omitempty"`
 	JobUID *string `json:"job_uid,omitempty"`
 
 	// Status List only runs with any of these statuses; repeat the parameter for several

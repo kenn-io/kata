@@ -608,3 +608,22 @@ A federated project that holds a skipped run requires the
 Upgrade every peer before skipped runs are recorded. Start the matching schema
 59 binary after migration. Older binaries cannot open schema 59; rollback
 requires the pre-upgrade backup and matching older binary.
+
+## Schema 60: cron run summary indexes
+
+Federation reads and ingest check whether a cron project holds structured run
+evidence. That check read every retained run event and current run row in the
+table, so it slowed down as run history grew. The 59→60 migration adds two partial
+indexes, `idx_events_cron_summary_v2` on `events(project_id)` and
+`idx_cron_runs_summary_v2` on `cron_runs(project_id)`. They contain only rows
+whose summary has a structured member, then the migration runs `ANALYZE` on
+both tables. Fresh PostgreSQL and SQLite databases include the same indexes.
+
+Stop serving daemons and imports, back up the database, and run
+`kata storage postgres migrate` with schema-owner credentials. Building the
+indexes reads `events` and `cron_runs` once and blocks writes to both tables
+while it runs, so allow an offline window that fits their size. Existing table
+grants remain sufficient, and runtime credentials cannot migrate. SQLite
+upgrades in place. Start the matching schema 60 binary after migration. Older
+binaries cannot open schema 60; rollback requires the pre-upgrade backup and
+matching older binary.

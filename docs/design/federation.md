@@ -492,17 +492,45 @@ the original winning definition event UID and HLC. Enabling federation,
 adopting a project, joining a second peer, and rebuilding after a purge all carry
 pre-existing cron definitions and portable run history.
 
-Upgrade hubs before publishing cron. Federation clients advertise
-`X-Kata-Event-Features: cron_v1`. Successful metadata, event-poll, and
-ingest responses advertise server support in that same header. A project's
-`X-Kata-Required-Event-Features: cron_v1` header instead means that its
-history requires the feature. This requirement latches after the first event
-requiring `cron_v1` and survives deletion of its definitions. Missing support causes
-HTTP 409 `unsupported_event_features` before returning events or a reset cursor,
-or accepting a push. An unknown required response feature stops the new client
-before it accepts any response cursor. An empty requirement from an unused old
-hub does not prove support: cron publication first fetches metadata and
-requires the server's positive support advertisement.
+Upgrade hubs before publishing cron. Federation clients list every event
+format they support in `X-Kata-Event-Features`, including `cron_v1` and
+`cron_run_summary_v2`.
+Successful metadata, event-poll and ingest responses advertise server support in
+that same header. A project's `X-Kata-Required-Event-Features` header reports
+its exact requirements from retained events and current projections. Cron
+history requires `cron_v1`; structured run evidence additionally requires
+`cron_run_summary_v2`. Retained v2 events still require that feature after a
+v1 replacement. A baseline that removes the last evidence can remove a
+requirement; it is not a persisted latch.
+
+Metadata reads, event polls and ingest compute this requirement for every
+cron project; relay offers and resets do the same for peers without v2 support.
+Schema 60 keeps the cost independent of run history. Two partial indexes,
+`idx_events_cron_summary_v2` and `idx_cron_runs_summary_v2`, hold only rows
+whose summary has a structured member (`reason`, `trigger`, `usage`, `steps` or
+`log_ref`); JSON path lookups decode escaped member names. One statement reads
+both indexes for the project, so retained events and current rows share a
+snapshot, and v1 history is never read. Each candidate is still classified by
+the same Go summary decoder. Because the database maintains the indexes in the
+writing transaction, removing the last structured evidence removes the
+requirement at commit, and a rollback keeps it. Adding a structured summary
+member requires a migration that rebuilds both indexes.
+
+Missing support causes HTTP 409 `unsupported_event_features` before returning
+events or a reset cursor, accepting a push, or advancing relay progress.
+Relay offers, retained envelopes and checkpoints refuse peers missing
+`cron_run_summary_v2` when they would disclose structured evidence. V1 relay
+reads retain their existing behavior, including for peers without feature headers.
+An unknown required response feature stops the client before it accepts any
+response cursor. An empty requirement from an unused old hub does not prove
+support: cron publication first fetches metadata and requires the server's
+positive support advertisement.
+
+Before an adapter writes v2, upgrade every peer of the project, including
+sibling spokes and relays. Admission checks the configured upstream hub; it
+does not certify other peers. Older peers cannot synchronize the project once
+its history requires v2, including issue events. See the
+[cron upgrade and retry contract](../reference/cron.md#structured-run-summaries).
 
 Wire envelope compatibility is independent of database schema upgrades.
 `db.FederationEventWireVersion` explicitly maps the supported legacy publication
@@ -516,7 +544,7 @@ This keeps ordinary traffic compatible with actual schema30 daemons, whose
 ingest handler refuses newer envelope versions before inspecting their events.
 
 `Storage.ReadFederation(ctx, db.FederationReadParams)` captures the project,
-binding, required feature latch, purge boundary, baseline and event cursor in one
+binding, required features, purge boundary, baseline and event cursor in one
 backend transaction. It also checks the features of the actual event page.
 The result is a consistent read. Scheduling and execution remain local to the
 plugin.

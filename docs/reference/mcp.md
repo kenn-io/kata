@@ -570,14 +570,21 @@ collisions do not change validity or tool success.
 and returns `next_before_uid` to pass back as `before_uid` for the next page.
 Use `job_uid` to filter history and `status` (an array of statuses; a run matches any of them) to keep only runs with those statuses, such as `["succeeded", "failed"]` to leave out `skipped`, and see
 [Run list page size](cron.md#run-list-page-size) for the HTTP, CLI, and TUI
-defaults. On daemon API `0.95.0` or newer, running runs returned by
-`kata_cron_runs` and `kata_cron_run` include advisory `staleness` (see
-[Stale running runs](cron.md#stale-running-runs)). `kata_cron_run_observe` requires a caller-retained run UID,
-`expected_revision` (`0` for new evidence), a job or workflow reference with
-its definition event UID, status, and a versioned summary. Identical retries
-return `replayed: true`, while distinct run UIDs for one scheduled occurrence
-remain separate observations. Recording evidence does not launch execution,
-claim an issue, or change its status.
+defaults. The optional `reason` input filters by structured reason, or an exact
+legacy `reason: <code>` first line, before pagination; structured reasons take
+precedence. Each reason-filtered call requires daemon API `0.102.0` or newer and
+refuses an older daemon before listing runs. On daemon API `0.95.0` or newer,
+running runs returned by `kata_cron_runs` and `kata_cron_run` include advisory
+`staleness` (see [Stale running runs](cron.md#stale-running-runs)).
+`kata_cron_run_observe` requires a caller-retained run UID, `expected_revision`
+(`0` for new evidence), a job or workflow reference with its definition event
+UID, status, and a versioned summary. Identical retries return `replayed: true`,
+while distinct run UIDs for one scheduled occurrence remain separate
+observations. Recording evidence does not launch execution, claim an issue, or
+change its status. Summaries can include structured reasons, triggers, steps,
+usage and inert log references; see
+[run summaries](cron.md#structured-run-summaries) for validation, retry and
+coordinated peer-upgrade rules.
 
 Enabled native `notify` jobs activate the existing daemon delivery, while
 execution jobs and workflows require an installed external adapter. Call
