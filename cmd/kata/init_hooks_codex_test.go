@@ -41,7 +41,7 @@ func expectedCodexWindowsCommand(args ...string) string {
 }
 
 func expectedCodexSessionEndGroups() []any {
-	return []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": "kata attention-hook end", "commandWindows": expectedCodexWindowsCommand("attention-hook", "end"), "timeout": json.Number("10")}}}}
+	return []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": "kata attention-hook end", "commandWindows": expectedCodexWindowsCommand("attention-hook", "end"), "timeout": json.Number("3")}}}}
 }
 
 func expectedCodexContractHandler() map[string]any {
@@ -79,7 +79,7 @@ func TestApplyCodexHooks_AdoptsPreviousCommand(t *testing.T) {
 	dir := t.TempDir()
 	codexDir := filepath.Join(dir, ".codex")
 	require.NoError(t, os.MkdirAll(codexDir, 0o750))
-	legacy := `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"kata attention-hook start","timeout":10},{"type":"command","command":"kata attention-hook start","commandWindows":"kata attention-hook start","timeout":10}]}]}}`
+	legacy := `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"kata attention-hook start","timeout":10},{"type":"command","command":"kata attention-hook start","commandWindows":"kata attention-hook start","timeout":10}]}],"SessionEnd":[{"hooks":[{"type":"command","command":"kata attention-hook end","timeout":10}]}]}}`
 	require.NoError(t, os.WriteFile(filepath.Join(codexDir, "hooks.json"), []byte(legacy), 0o644)) //nolint:gosec // test fixture under TempDir
 
 	changed, warnings, err := applyCodexHooks(t.Context(), dir)
@@ -92,6 +92,9 @@ func TestApplyCodexHooks_AdoptsPreviousCommand(t *testing.T) {
 			"SessionEnd":   expectedCodexSessionEndGroups(),
 		},
 	}, readCodexHooks(t, dir))
+	changed, _, err = applyCodexHooks(t.Context(), dir)
+	require.NoError(t, err)
+	require.False(t, changed)
 }
 
 func TestApplyCodexHooks_UpgradesManagedCommands(t *testing.T) {
