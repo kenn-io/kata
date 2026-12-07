@@ -21,14 +21,14 @@ reviews.
 
 Start with kata_skills {"name":"workflow"}; use
 kata_skills {"name":"quickstart"} for examples and topic guides.
-The connection fixes actor and project scope; read its server instructions.
+Read the connection's actor and project scope.
 Use project#ref for existing issues in multi-project scope. Supply project only
 where the schema allows it; never guess another connection's scope.
 
-Call kata_load_* and refresh the tool list before using its tools.
+Use listed tools. If absent, call the kata_load_* section loader and refresh.
 Search with kata_search before creating; reuse matching open work, or call
 kata_create with a stable idempotency_key. Link related work or a parent.
-Inspect/reuse look-alikes; force_new is for different work.
+Reuse look-alikes; force_new is for different requested work.
 Create only requested work.
 Never add p0-p4 or priority: labels; set priority.
 
