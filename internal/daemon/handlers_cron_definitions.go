@@ -417,13 +417,14 @@ func registerCronWorkflowHandlers(h huma.API, cfg ServerConfig) {
 		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
-		values, err := cfg.DB.ListCronWorkflows(ctx, db.CronList{ProjectID: in.ProjectID, IncludeDeleted: in.IncludeDeleted})
+		catalog, err := cfg.DB.ListCronWorkflowCatalog(ctx, db.CronList{ProjectID: in.ProjectID, IncludeDeleted: in.IncludeDeleted})
 		if err != nil {
 			return nil, cronAPIError(ctx, cfg, err, in.ProjectID, "", false)
 		}
 		out := &api.ListCronWorkflowsResponse{}
 		out.Body.Workflows = []api.CronWorkflow{}
-		for _, value := range values {
+		out.Body.HeldWorkflowUIDs = catalog.HeldUIDs
+		for _, value := range catalog.Workflows {
 			out.Body.Workflows = append(out.Body.Workflows, api.CronWorkflowFrom(value))
 		}
 		return out, nil

@@ -94,7 +94,7 @@ kata_skills {"name":"cron"}.`,
 			return err
 		},
 	}
-	command.AddCommand(runs, capabilities, newCronProjectPauseCmd(true), newCronProjectPauseCmd(false), newCronNewUIDCmd(), guide)
+	command.AddCommand(runs, capabilities, newCronProjectPauseCmd(true), newCronProjectPauseCmd(false), newCronNewUIDCmd(), guide, newCronExportCmd())
 	return command
 }
 

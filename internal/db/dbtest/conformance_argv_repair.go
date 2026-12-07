@@ -466,6 +466,10 @@ func checkArgvSnapshotHeldRevision(t *testing.T, store db.Storage, backend Backe
 		}
 		assert.NotContains(t, ids, workflow.UID, "held workflow omitted, include deleted %t", includeDeleted)
 		assert.Contains(t, ids, sibling.UID, "healthy sibling included, include deleted %t", includeDeleted)
+		catalog, catalogErr := store.ListCronWorkflowCatalog(ctx, db.CronList{ProjectID: project.ID, IncludeDeleted: includeDeleted})
+		require.NoError(t, catalogErr)
+		assert.Equal(t, listed, catalog.Workflows, "catalog workflows match the ordinary list, include deleted %t", includeDeleted)
+		assert.Equal(t, []string{workflow.UID}, catalog.HeldUIDs, "catalog reports the held revision, include deleted %t", includeDeleted)
 	}
 	siblingJob := job.Definition
 	siblingJob.Action.WorkflowUID = sibling.UID

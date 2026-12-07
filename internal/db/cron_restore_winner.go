@@ -34,9 +34,7 @@ func ReconcileOwnerCronWorkflowReplay(records []ImportRecord) []ImportRecord {
 		} // Original input has already been validated.
 		k := key{projectUID, in.UID}
 		current, exists := winners[k]
-		order := compareClock(cronDefinitionClock(value), cronDefinitionClock(current.value))
-		// Tied evidence names one revision; unsupported originals outrank their normalized snapshot in any order.
-		if !exists || order > 0 || (order == 0 && workflowDocumentHeld(string(in.Definition)) && !workflowDocumentHeld(string(current.document))) {
+		if !exists || retainedWorkflowRevisionWins(value, in.Definition, current.value, current.document) {
 			winners[k] = winner{value: value, document: in.Definition}
 		}
 	}
@@ -72,6 +70,14 @@ func ReconcileOwnerCronWorkflowReplay(records []ImportRecord) []ImportRecord {
 		result = append(result, &replacement)
 	}
 	return result
+}
+
+// retainedWorkflowRevisionWins reports whether a retained workflow revision
+// replaces the current winner for the same workflow. Tied evidence names one
+// revision; an unsupported original outranks its normalized snapshot in any order.
+func retainedWorkflowRevisionWins(candidate CronDefinition, document jsontext.Value, current CronDefinition, currentDocument jsontext.Value) bool {
+	order := compareClock(cronDefinitionClock(candidate), cronDefinitionClock(current))
+	return order > 0 || (order == 0 && workflowDocumentHeld(string(document)) && !workflowDocumentHeld(string(currentDocument)))
 }
 
 func sameRetainedDocument(a, b jsontext.Value) bool {
