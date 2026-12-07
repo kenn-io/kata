@@ -84,14 +84,21 @@ func TestSearch_ContinuationRendering(t *testing.T) {
 // the rendering contract (header rule, score precision, agent field order) from
 // daemon round-trips, mirroring the cobra output-capture pattern used by the
 // other cmd/kata tests.
-func renderSearch(t *testing.T, mode outputMode, body string, project ...string) string {
+func renderSearch(t *testing.T, mode outputMode, body string) string {
+	t.Helper()
+	return renderSearchIn(t, mode, body, "")
+}
+
+// renderSearchIn is renderSearch for a search run inside the named project,
+// which decides whether a closed row's successor prints bare or qualified.
+func renderSearchIn(t *testing.T, mode outputMode, body, project string) string {
 	t.Helper()
 	resetFlags(t)
 	flags.Mode = mode
 	cmd := &cobra.Command{}
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
-	require.NoError(t, printSearchResults(cmd, []byte(body), strings.Join(project, "")))
+	require.NoError(t, printSearchResults(cmd, []byte(body), project))
 	return buf.String()
 }
 

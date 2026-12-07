@@ -14,8 +14,9 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-// A host that may read the closed issue's project but not the successor's
-// project still gets the issue back, without the successor.
+// A host principal never gets a cross-project successor, whether or not the
+// host would allow the successor's project, and the read still succeeds. A
+// successor in the closed issue's own project is still returned.
 func TestClosedIssueReadsOmitSuccessorHostDenied(t *testing.T) {
 	for _, allowed := range []bool{false, true} {
 		t.Run(map[bool]string{false: "denied", true: "allowed"}[allowed], func(t *testing.T) {
@@ -34,6 +35,18 @@ func TestClosedIssueReadsOmitSuccessorHostDenied(t *testing.T) {
 			require.NoError(t, err)
 			_, _, changed, err := dbh.db.CloseIssueWithEvents(t.Context(), closing.ID, "superseded", "agent",
 				"Replaced by a newer plan.", []db.Evidence{{Type: "superseded-by", IssueRef: peer.UID}})
+			require.NoError(t, err)
+			require.True(t, changed)
+			sibling, _, err := dbh.db.CreateIssue(t.Context(), db.CreateIssueParams{
+				ProjectID: source.ID, Title: "Sibling plan", Author: "agent",
+			})
+			require.NoError(t, err)
+			inProject, _, err := dbh.db.CreateIssue(t.Context(), db.CreateIssueParams{
+				ProjectID: source.ID, Title: "Narwhal ledger", Author: "agent",
+			})
+			require.NoError(t, err)
+			_, _, changed, err = dbh.db.CloseIssueWithEvents(t.Context(), inProject.ID, "superseded", "agent",
+				"Replaced by the sibling plan.", []db.Evidence{{Type: "superseded-by", IssueRef: sibling.UID}})
 			require.NoError(t, err)
 			require.True(t, changed)
 
@@ -72,24 +85,29 @@ func TestClosedIssueReadsOmitSuccessorHostDenied(t *testing.T) {
 				Issues []successorProbe `json:"issues"`
 			}
 			require.NoError(t, json.Unmarshal(get("/api/v1/projects/"+strconv.FormatInt(source.ID, 10)+"/issues?status=closed"), &list))
-			require.Len(t, list.Issues, 1)
+			require.Len(t, list.Issues, 2)
 			var search struct {
 				Results []successorProbe `json:"results"`
 			}
 			require.NoError(t, json.Unmarshal(get("/api/v1/projects/"+strconv.FormatInt(source.ID, 10)+"/search?q=zebrafish"), &search))
 			require.Len(t, search.Results, 1)
 
-			for name, got := range map[string]*struct {
-				ShortID     string `json:"short_id"`
-				QualifiedID string `json:"qualified_id"`
-			}{"show": show.Issue.Successor, "list": list.Issues[0].Successor, "search": search.Results[0].Successor} {
-				if allowed {
-					if assert.NotNil(t, got, name) {
-						assert.Equal(t, "target-project#"+peer.ShortID, got.QualifiedID, name)
-					}
+			assert.Nil(t, show.Issue.Successor, "show")
+			assert.Nil(t, search.Results[0].Successor, "search")
+			for _, row := range list.Issues {
+				if row.ShortID == closing.ShortID {
+					assert.Nil(t, row.Successor, "list")
 				} else {
-					assert.Nil(t, got, name)
+					assert.NotNil(t, row.Successor, "list same-project")
 				}
+			}
+
+			var sameProject struct {
+				Issue successorProbe `json:"issue"`
+			}
+			require.NoError(t, json.Unmarshal(get(issueURLRef(source.ID, inProject.ShortID, "")), &sameProject))
+			if assert.NotNil(t, sameProject.Issue.Successor) {
+				assert.Equal(t, "source-project#"+sibling.ShortID, sameProject.Issue.Successor.QualifiedID)
 			}
 		})
 	}

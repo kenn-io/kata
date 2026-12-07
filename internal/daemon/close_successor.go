@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
-	"net/http"
 	"slices"
 
 	"go.kenn.io/kata/internal/api"
@@ -53,14 +52,8 @@ func closeSuccessor(ctx context.Context, store db.Storage, names *projectNames, 
 	if err != nil {
 		return nil, err
 	}
-	// Probe the target's project on an isolated host decision: a denied probe
-	// must neither fail the request nor widen the request's host scope.
-	if err := authorizeCommentEndpoint(ctx, target.ProjectID); err != nil {
-		var apiErr *api.APIError
-		if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound {
-			return nil, nil
-		}
-		return nil, err
+	if target.ProjectID != issue.ProjectID && !callerReadsEveryProject(ctx) {
+		return nil, nil
 	}
 	name, err := names.name(ctx, target.ProjectID)
 	if err != nil {
@@ -68,6 +61,18 @@ func closeSuccessor(ctx context.Context, store db.Storage, names *projectNames, 
 	}
 	ref := issueRefFromDB(target, name)
 	return &ref, nil
+}
+
+// callerReadsEveryProject reports whether the caller is unrestricted in the
+// project catalog: no authorized-project list, no mounted host access state,
+// and no non-owner or fixed-project access decision. A successor in another
+// project is only safe to name to such callers, since no per-project probe
+// is made here.
+func callerReadsEveryProject(ctx context.Context) bool {
+	if _, restricted := db.AuthorizedProjects(ctx); restricted {
+		return false
+	}
+	return !restrictedProjectLookup(ctx)
 }
 
 // closeEvidenceTarget resolves the issue a close's evidence names. Current

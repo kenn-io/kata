@@ -834,20 +834,22 @@ than API `0.36.0` omit these fields. The web UI snapshot uses the same field
 names, but it reads RFC 3339 instants in the viewer's zone. See
 [Calendar dates on issue rows](metadata.md#calendar-dates-on-issue-rows).
 
-Closed issues show why they closed in `kata show`, `kata search` and
-`kata list`. `kata show` prints `[closed · done]` after the title, or
-`[closed · superseded by abcd]` and `[closed · duplicate of abcd]` when the close
-named a successor. `kata search` puts the same text in its status column. `kata list` appends
-`· superseded by abcd` after a closed row's owner. A successor in the same
-project prints bare; one in another project is qualified
-(`example-project#abcd`), and `kata list --all` always qualifies it. With `--agent`,
-`show` adds `Reason` and `Successor` fields, and `search` and `list` rows add
-`reason` and `successor` keys. JSON carries `closed_reason` on each issue, and
-`successor` on the issue in `show` and `list`, or on each `results[]` entry
-beside `issue` in `search` (see the [HTTP API](http-api.md#version-history), API `0.104.0`).
-The daemon omits the successor from issue-scoped tokens and when the caller
-cannot see the successor's project, so older daemons and those callers see the
-reason alone.
+Closed issues show why they closed in `kata show`, `kata search` and `kata
+list`. `kata show` prints `[closed · done]` after the title, or `[closed ·
+superseded by abcd]` and `[closed · duplicate of abcd]` when the close named a
+successor. `kata search` puts the same text in its status column. `kata list`
+appends `· superseded by abcd` after a closed row's owner. A successor in the
+same project prints bare; one in another project is qualified
+(`example-project#abcd`), and `kata list --all` always qualifies it. With
+`--agent`, `show` adds `Reason` and `Successor` fields, and `search` and `list`
+rows add `reason` and `successor` keys. JSON carries `closed_reason` on each
+issue, and `successor` on the issue in `show` and `list`, or on each `results[]`
+entry beside `issue` in `search` (see [Closed issue
+successor](http-api.md#closed-issue-successor), API `0.104.0`). The daemon
+returns a same-project successor to anyone who can read the closed issue, and a
+cross-project successor only to callers that can read every project. It omits
+the successor for issue-scoped tokens, so older daemons and those callers see
+the reason alone.
 
 If an issue belongs to a recurrence, `kata show` prints a `repeat:` line with
 the rule, start, timezone, and next occurrence, and `kata show --json` returns

@@ -886,8 +886,10 @@ also carry `successor`; a search hit carries it on the result beside `issue`. It
 issue reference (`uid`, `short_id`, `qualified_id`, `title`, `status`) for the
 issue its effective close names. The daemon computes it on read from that close
 event. It is omitted when the close names no issue, when the issue no longer
-exists, when the caller cannot see the target's project, and for every
-issue-scoped token. Requires API 0.104.0.
+exists, and for every issue-scoped token. A successor in the same project as
+the closed issue goes to any caller who can read that issue; one in another
+project goes only to callers that can read every project, so it is omitted
+for callers limited to some projects, including host principals. Requires API 0.104.0.
 
 ## Listing issues
 
