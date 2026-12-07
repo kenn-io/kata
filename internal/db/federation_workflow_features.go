@@ -110,9 +110,7 @@ func payloadHasArgvWorkflow(kind, payload string) (argv bool, err error) {
 func projectWorkflowArgvRequired(ctx context.Context, q interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }, projectUID string) (bool, error) {
-	query := `SELECT 'projection',definition_json FROM cron_workflows WHERE project_id=(SELECT id FROM projects WHERE uid=$1) AND (` + workflowArgvCandidate("definition_json") + `)
-UNION ALL SELECT type,payload FROM events WHERE project_id=(SELECT id FROM projects WHERE uid=$1) AND type IN (` + cronWorkflowEventTypesSQL() + `) AND (` + workflowArgvCandidate("payload") + `)`
-	rows, err := q.QueryContext(ctx, query, projectUID)
+	rows, err := q.QueryContext(ctx, projectWorkflowHistorySQL(), projectUID)
 	if err != nil {
 		return false, err
 	}
@@ -134,6 +132,14 @@ UNION ALL SELECT type,payload FROM events WHERE project_id=(SELECT id FROM proje
 		argv = argv || found
 	}
 	return argv, rows.Err()
+}
+
+// projectWorkflowHistorySQL selects a project's candidate workflow rows and
+// definition events. The leading type LIKE 'cron.%' term matches the partial
+// idx_events_project_cron, so a relay poll never reads ordinary history.
+func projectWorkflowHistorySQL() string {
+	return `SELECT 'projection',definition_json FROM cron_workflows WHERE project_id=(SELECT id FROM projects WHERE uid=$1) AND (` + workflowArgvCandidate("definition_json") + `)
+UNION ALL SELECT type,payload FROM events WHERE project_id=(SELECT id FROM projects WHERE uid=$1) AND type LIKE 'cron.%' AND type IN (` + cronWorkflowEventTypesSQL() + `) AND (` + workflowArgvCandidate("payload") + `)`
 }
 
 // An explicit escape keeps backslash literal on both SQLite and PostgreSQL.

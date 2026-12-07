@@ -48,3 +48,12 @@ func TestWorkflowRevisionSupportLooksUpRevisions(t *testing.T) {
 	require.Contains(t, plan, "idx_events_cron_run_uid", "plan: %s", plan)
 	require.NotContains(t, plan, "USING INDEX idx_events_project_cron (project_id=?)", "plan: %s", plan)
 }
+
+// The relay gate runs on every poll. It must read only the project's cron
+// events, not its whole issue and comment history.
+func TestProjectWorkflowScanReadsOnlyCronEvents(t *testing.T) {
+	plan := sqliteCronPlan(t, projectWorkflowHistorySQL(), "01ARZ3NDEKTSV4RRFFQ69G5FAX")
+	require.Contains(t, plan, "SEARCH events USING INDEX idx_events_cron", "plan: %s", plan)
+	require.NotContains(t, plan, "SCAN events", "plan: %s", plan)
+	require.NotContains(t, plan, "idx_events_project (", "plan: %s", plan)
+}
