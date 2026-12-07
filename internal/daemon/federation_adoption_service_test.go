@@ -26,6 +26,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federationpublication"
 )
@@ -1375,4 +1376,49 @@ func TestAdoptionSyncFailureGuidanceDistinguishesCause(t *testing.T) {
 			assert.NotContains(t, body.Warning, tc.reject)
 		})
 	}
+}
+
+// Writes pause before the first publication file is saved, so a preparation
+// failure must name the cancellation that releases them, never a backup that
+// was never made.
+func TestAdoptionPreparationFailureNamesCancellation(t *testing.T) {
+	type failure struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+			Hint    string `json:"hint"`
+		} `json:"error"`
+	}
+	disconnect := "kata federation bridge disconnect --project shared-replica"
+	t.Run("first_save", func(t *testing.T) {
+		f := newAdoptionFixture(t, nil)
+		require.NoError(t, os.MkdirAll(filepath.Join(f.home, "federation"), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(f.home, "federation", "adoptions"), nil, 0o600))
+		status, raw := adoptionConnect(t, f, false)
+		require.GreaterOrEqual(t, status, 400, string(raw))
+		var body failure
+		require.NoError(t, json.Unmarshal(raw, &body), string(raw))
+		assert.NotEqual(t, "federation_adoption_recovery_required", body.Error.Code)
+		assert.Contains(t, body.Error.Message, "has not started")
+		assert.Contains(t, body.Error.Hint, disconnect)
+		assert.NotContains(t, string(raw), "backup")
+	})
+	t.Run("oversized_source", func(t *testing.T) {
+		f := newAdoptionFixture(t, nil)
+		hubURL := f.localOrigin(t)
+		limited, err := sqlitestore.Open(t.Context(), f.store.(*sqlitestore.Store).Path(), db.WithRelayCheckpointCapacity(1))
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, limited.Close()) })
+		f.store = limited
+		f.local = newAdoptionLocalDaemon(t, limited, f.hub.catalog(hubURL))
+		status, raw := adoptionConnect(t, f, true)
+		require.Equal(t, http.StatusRequestEntityTooLarge, status, string(raw))
+		assert.NotContains(t, string(raw), "disconnect", "preflight pauses nothing, so it needs no cancellation")
+		status, raw = adoptionConnect(t, f, false)
+		require.Equal(t, http.StatusRequestEntityTooLarge, status, string(raw))
+		var body failure
+		require.NoError(t, json.Unmarshal(raw, &body), string(raw))
+		assert.Equal(t, "federation_publication_too_large", body.Error.Code)
+		assert.Contains(t, body.Error.Hint, disconnect, "edits that shrink the source need the pause released first")
+	})
 }

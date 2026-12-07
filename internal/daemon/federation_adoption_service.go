@@ -29,7 +29,7 @@ func adoptionConflict(message string) error {
 }
 
 func adoptionPublicationRejected(projectName string) error {
-	return api.NewError(409, "federation_adoption_rejected", "publication was definitely rejected; disconnect this unused adoption before starting again", "kata federation bridge disconnect --project "+projectName, nil)
+	return api.NewError(409, "federation_adoption_rejected", "publication was definitely rejected; disconnect this unused adoption before starting again", adoptionDisconnectCommand(projectName), nil)
 }
 
 func adoptionLeavePreparedError() error {
@@ -47,6 +47,21 @@ func rejectAdoptionDuringPreparedFederationLeave(ctx context.Context, cfg Server
 		return adoptionLeavePreparedError()
 	}
 	return nil
+}
+
+func adoptionDisconnectCommand(projectName string) string {
+	return "kata federation bridge disconnect --project " + projectName
+}
+
+// adoptionPausedPreparationError names the cancellation that releases a pause
+// installed before preparation failed; editing the source needs it first.
+func adoptionPausedPreparationError(err error, projectName string) error {
+	failure, ok := errors.AsType[*api.APIError](err)
+	if !ok {
+		return err
+	}
+	return api.NewError(failure.Status, failure.Code, failure.Message+"; source writes are paused",
+		"cancel with `"+adoptionDisconnectCommand(projectName)+"` to release them, then "+failure.Hint, failure.Data)
 }
 
 func adoptionRecoveryError() error {
@@ -282,15 +297,17 @@ func ResumeFederationAdoption(ctx context.Context, cfg ServerConfig, in *api.Con
 	if op.Phase == "preparing" {
 		document, err := captureAdoption(ctx, cfg.DB, op)
 		if err != nil {
-			return body, err
+			return body, adoptionPausedPreparationError(err, project.Name)
 		}
 		raw, err := federationpublication.Encode(document)
 		if err != nil {
-			return body, adoptionSourceError(err)
+			return body, adoptionPausedPreparationError(adoptionSourceError(err), project.Name)
 		}
 		path, err := config.WriteFederationAdoptionEnvelope(home, op.OperationUID, raw)
 		if err != nil {
-			return body, adoptionRecoveryError()
+			return body, api.NewError(http.StatusInternalServerError, "federation_adoption_save_failed",
+				"could not save the private adoption publication file; publication has not started and source writes remain paused",
+				"repair the daemon's data directory, then "+adoptionRetryHint+"; or cancel with `"+adoptionDisconnectCommand(project.Name)+"`", nil)
 		}
 		next := op
 		next.EnvelopePath = path
