@@ -1,0 +1,40 @@
+ Project: ex…
+kata カタ [jobs] runs workflows
+ jobs / Dail…
+
+▶ State:    en
+            ab
+            le
+            d
+  Schedule: Da
+            il
+            y
+            07
+            :0
+            0
+            ·
+            0
+            7
+            *
+            *
+            *
+  Triggers: 20
+            26
+            -0
+            5-
+            02
+            07
+            :0
+            0
+            UT
+            C
+
+ j/k move   …
+ ↵/l follow …
+ h/esc back …
+ n/e new/edi…
+ p pause/res…
+ r refresh  …
+ 1-4 tabs   …
+ ? help     …
+ q quit     …

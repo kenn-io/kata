@@ -7,6 +7,12 @@ last_edited: 2026-12-08
 All notable changes to kata, grouped by release. Versioned releases start with
 0.5.0; earlier entries are a retroactive project history grouped by ISO week.
 
+## Unreleased
+
+- See a job's 30-day run count, success rate, median and p95 duration, and
+  failure streak in its `kata tui` job detail. Requires daemon API `0.89.0` or
+  newer. See [cron statistics](reference/cron.md#run-statistics).
+
 ## 0.26.0
 <small>2026-12-08</small>
 

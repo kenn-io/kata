@@ -149,6 +149,7 @@ func (c *Client) CronRunStats(ctx context.Context, projectID int64, jobUID strin
 		return nil, err
 	}
 	if err := requireAPIVersion(ctx, client, kataapi.CronRunStatsAPIVersion, "run statistics require daemon API "+kataapi.CronRunStatsAPIVersion+" or newer"); err != nil {
+		// A failed health check says nothing about the daemon's version.
 		if _, ok := errors.AsType[apiVersionError](err); !ok {
 			err = fmt.Errorf("check daemon API version: %w", errors.Unwrap(err))
 		}

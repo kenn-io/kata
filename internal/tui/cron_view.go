@@ -102,6 +102,8 @@ func (m Model) cronSync() (Model, tea.Cmd) {
 		return m.cronStatsBegin()
 	}
 	m.cron.out = true
+	// An open job detail's statistics refresh with the runs, as a separate
+	// read so a slow statistics answer never holds the lists.
 	fetch := m.fetchCron()
 	m, stats := m.cronStatsBegin()
 	return m, tea.Batch(fetch, stats)
