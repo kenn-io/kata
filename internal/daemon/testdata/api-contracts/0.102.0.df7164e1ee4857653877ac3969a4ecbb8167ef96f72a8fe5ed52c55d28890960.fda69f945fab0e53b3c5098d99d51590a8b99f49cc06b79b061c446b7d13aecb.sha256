@@ -1,0 +1,1 @@
+Cron run summaries accept structured reason, trigger, usage, steps and log_ref; cron run lists accept a reason filter.

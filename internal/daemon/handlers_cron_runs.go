@@ -15,6 +15,9 @@ import (
 )
 
 func cronRunAPIError(ctx context.Context, cfg ServerConfig, err error, projectID int64, id string) error {
+	if errors.Is(err, db.ErrUnsupportedEventFeatures) {
+		return cronSummaryUnsupported()
+	}
 	if errors.Is(err, db.ErrCronConflict) {
 		data := map[string]any{}
 		if current, readErr := cfg.DB.CronRun(ctx, projectID, id); readErr == nil {
@@ -34,7 +37,7 @@ func registerCronRunHandlers(h huma.API, cfg ServerConfig) {
 		out := &api.CronCapabilitiesResponse{EventFeatures: db.SupportedEventFeatures}
 		out.Body.ProjectUID = project.UID
 		out.Body.ProjectRevision = project.Revision
-		out.Body.EventFeatures = []string{db.CronEventFeature, db.CronRunSkippedEventFeature, db.CronRunSessionsEventFeature}
+		out.Body.EventFeatures = []string{db.CronRunSummaryV2Feature, db.CronEventFeature, db.CronRunSkippedEventFeature, db.CronRunSessionsEventFeature}
 		out.Body.Usage = &api.CronUsageSource{Source: "none"}
 		if cfg.AgentsView != nil && cfg.AgentsView.Enabled() {
 			out.Body.Usage.Source = "agentsview"
@@ -103,13 +106,23 @@ func registerCronRunHandlers(h huma.API, cfg ServerConfig) {
 				out.Body.Replayed = true
 				return out, nil
 			}
-			release, err := admitCronSessions(ctx, cfg, in.ProjectID)
+			var release func()
+			ctx, release, err = admitCronSessions(ctx, cfg, in.ProjectID, in.Body.Summary.UsesV2())
 			if err != nil {
 				return nil, err
 			}
 			defer release()
 		}
 		result, err := cfg.DB.ObserveCronRun(ctx, observation)
+		if !in.Body.Summary.HasSessions() && errors.Is(err, db.ErrCronSummaryAdmissionRequired) && !errors.Is(err, db.ErrTransactionFinalizationFailed) {
+			var release func()
+			ctx, release, err = admitCronSummary(ctx, cfg, in.ProjectID)
+			if err != nil {
+				return nil, err
+			}
+			defer release()
+			result, err = cfg.DB.ObserveCronRun(ctx, observation)
+		}
 		if err != nil {
 			return nil, cronRunAPIError(ctx, cfg, err, in.ProjectID, in.RunUID)
 		}
@@ -191,7 +204,7 @@ func registerCronRunHandlers(h huma.API, cfg ServerConfig) {
 		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
-		runs, err := cfg.DB.ListCronRuns(ctx, db.CronRunList{ProjectID: in.ProjectID, JobUID: in.JobUID, Statuses: in.Statuses, Limit: in.Limit, BeforeUID: in.BeforeUID})
+		runs, err := cfg.DB.ListCronRuns(ctx, db.CronRunList{ProjectID: in.ProjectID, JobUID: in.JobUID, Statuses: in.Statuses, Reason: in.Reason, Limit: in.Limit, BeforeUID: in.BeforeUID})
 		if err != nil {
 			return nil, cronRunAPIError(ctx, cfg, err, in.ProjectID, "")
 		}

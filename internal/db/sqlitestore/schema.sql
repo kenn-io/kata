@@ -746,6 +746,8 @@ CREATE INDEX idx_cron_runs_project_time ON cron_runs(project_id,created_at,uid);
 CREATE INDEX idx_cron_runs_job_time ON cron_runs(project_id,job_uid,created_at,uid);
 CREATE INDEX idx_cron_runs_project_skipped ON cron_runs(project_id) WHERE status='skipped';
 CREATE INDEX idx_events_project_cron ON events(project_id) WHERE type LIKE 'cron.%';
+CREATE INDEX idx_events_cron_summary_v2 ON events(project_id) WHERE type IN ('cron.run.observed','cron.run.snapshot') AND (json_type(payload,'$.summary.reason') IS NOT NULL OR json_type(payload,'$.summary.trigger') IS NOT NULL OR json_type(payload,'$.summary.usage') IS NOT NULL OR json_type(payload,'$.summary.steps') IS NOT NULL OR json_type(payload,'$.summary.log_ref') IS NOT NULL);
+CREATE INDEX idx_cron_runs_summary_v2 ON cron_runs(project_id) WHERE (json_type(summary_json,'$.reason') IS NOT NULL OR json_type(summary_json,'$.trigger') IS NOT NULL OR json_type(summary_json,'$.usage') IS NOT NULL OR json_type(summary_json,'$.steps') IS NOT NULL OR json_type(summary_json,'$.log_ref') IS NOT NULL);
 CREATE INDEX idx_events_cron_run_uid ON events(project_id, type, json_extract(payload,'$.uid')) WHERE type LIKE 'cron.%';
 
 -- Teams are daemon-local actor groups; restricted empty policies stay restricted.

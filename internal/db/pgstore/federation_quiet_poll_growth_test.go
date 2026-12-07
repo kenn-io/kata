@@ -11,15 +11,23 @@ import (
 )
 
 func TestQuietFederationPollGrowth(t *testing.T) {
+	if testing.Short() {
+		t.Skip("growthtest: growth checks skip under -short")
+	}
+	pgstore.ParallelTestSlot(t)
 	open, measure := postgresQuietPollGrowth(t)
 	open, measure = vacuumFirst(t, open, measure)
-	dbtest.RunQuietFederationPollGrowth(t, open, measure, 1)
+	dbtest.RunQuietFederationPollGrowth(t, open, true, measure, 1)
 }
 
 func TestResumedFederationPollGrowth(t *testing.T) {
+	if testing.Short() {
+		t.Skip("growthtest: growth checks skip under -short")
+	}
+	pgstore.ParallelTestSlot(t)
 	open, measure := postgresQuietPollGrowth(t)
 	open, measure = vacuumFirst(t, open, measure)
-	dbtest.RunResumedFederationPollGrowth(t, open, measure, 1)
+	dbtest.RunResumedFederationPollGrowth(t, open, true, measure, 1)
 }
 
 // postgresQuietPollGrowth opens single-connection stores and measures the

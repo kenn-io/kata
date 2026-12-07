@@ -16,6 +16,7 @@ func TestRemoveFreshSchemaWaitsForServingLease(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
 	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
@@ -33,7 +34,8 @@ func TestRemoveFreshSchemaWaitsForServingLease(t *testing.T) {
 		err := serving.QueryRowContext(ctx, `
 			SELECT EXISTS (
 				SELECT 1 FROM pg_catalog.pg_locks
-				WHERE locktype = 'advisory'
+				WHERE database = (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database())
+				  AND locktype = 'advisory'
 				  AND mode = 'ExclusiveLock'
 				  AND NOT granted
 			)`).Scan(&waiting)
@@ -60,6 +62,7 @@ func TestRemoveFreshSchemaRefusesChangedIdentityOrDomainState(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
 	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
@@ -87,6 +90,7 @@ func TestRemoveFreshSchemaRefusesExternalDependents(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
 	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
@@ -126,6 +130,7 @@ func TestRemoveFreshSchemaRefusesExternalFunctionDependents(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
 	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
@@ -22,7 +23,30 @@ func TestCronValidateDiscovery(t *testing.T) {
 		raw := mustJSON(t, tool.OutputSchema)
 		var schema struct{ Properties map[string]json.RawMessage }
 		require.NoError(t, json.Unmarshal(raw, &schema))
-		require.JSONEq(t, `true`, string(schema.Properties["definition"]), "the definition schema permits raw JSON")
+		var defSchema map[string]any
+		require.NoError(t, json.Unmarshal(schema.Properties["definition"], &defSchema), "definition schema must be a JSON object")
+		require.Equal(t, []any{"null", "object"}, defSchema["type"])
+
+		var outputSchema jsonschema.Schema
+		require.NoError(t, json.Unmarshal(raw, &outputSchema))
+		resolved, err := outputSchema.Resolve(nil)
+		require.NoError(t, err)
+		for _, def := range []any{map[string]any{"version": float64(1)}, nil} {
+			require.NoError(t, resolved.Validate(map[string]any{
+				"valid":      def != nil,
+				"name":       "Review",
+				"definition": def,
+				"errors":     []any{},
+				"warnings":   []any{},
+			}))
+		}
+		require.Error(t, resolved.Validate(map[string]any{
+			"valid":      false,
+			"name":       "Review",
+			"definition": "not-an-object",
+			"errors":     []any{},
+			"warnings":   []any{},
+		}))
 		if tool.Name != "kata_cron_job_validate" {
 			continue
 		}

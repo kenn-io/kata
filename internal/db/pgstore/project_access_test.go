@@ -20,6 +20,7 @@ import (
 var projectAccessSchema30 string
 
 func TestProjectAccessMigrationUpgradesVersion30(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
 	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)

@@ -47,6 +47,7 @@ func TestReadFederationQuietPageBudget(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	pgstore.ParallelTestSlot(t)
 	store, project, issue, after := seedReadFederationQuiet(t, 5_000)
 
 	for _, analyzed := range []bool{false, true} {
@@ -141,6 +142,7 @@ func TestFederationFoldEventsBudget(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
 	store, _ := openConformanceStore(t)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
@@ -214,6 +216,7 @@ func TestReadFederationBulkMovePageBudget(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	pgstore.ParallelTestSlot(t)
 	for _, interleaved := range []bool{false, true} {
 		t.Run(fmt.Sprintf("interleaved=%t", interleaved), func(t *testing.T) {
 			store, _ := openConformanceStore(t)
@@ -243,6 +246,7 @@ func TestPGFederationFoldScopedUnrelatedProjectBudget(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
 	store, _ := openConformanceStore(t)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
@@ -286,6 +290,7 @@ func TestPGFederationFoldScopedMovedHistoryBudget(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
 	store, _ := openConformanceStore(t)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })

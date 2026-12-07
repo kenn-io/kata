@@ -30,7 +30,7 @@ func TestCronCapabilitiesEmptyProjectReadOnly(t *testing.T) {
 		EventFeatures []string `json:"event_features"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &body))
-	require.ElementsMatch(t, []string{"cron_v1", "cron_run_skipped_v1", "cron_run_sessions_v1"}, body.EventFeatures)
+	require.ElementsMatch(t, []string{db.CronRunSummaryV2Feature, db.CronEventFeature, db.CronRunSkippedEventFeature, db.CronRunSessionsEventFeature}, body.EventFeatures)
 	require.Contains(t, string(raw), project.UID)
 	after, err := env.DB.UIEventCursor(t.Context())
 	require.NoError(t, err)

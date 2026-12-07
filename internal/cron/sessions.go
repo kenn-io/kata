@@ -36,25 +36,10 @@ func (s *Session) UnmarshalJSON(input []byte) error {
 	return nil
 }
 
-// UnmarshalJSON preserves field presence so explicit null session values are rejected.
-func (s *Summary) UnmarshalJSON(input []byte) error {
-	type wireSummary Summary
-	var value wireSummary
-	if err := json.Unmarshal(input, &value, json.RejectUnknownMembers(true)); err != nil {
-		return err
-	}
-	*s = Summary(value)
-	return s.validateSessions(input)
-}
-
 // HasSessions reports whether the summary uses the session feature.
 func (s Summary) HasSessions() bool { return s.Sessions != nil || s.SessionsIncomplete != nil }
 
-func (s Summary) validateSessions(input []byte) error {
-	var fields map[string]jsontext.Value
-	if err := json.Unmarshal(input, &fields); err != nil {
-		return err
-	}
+func (s Summary) validateSessions(fields map[string]jsontext.Value) error {
 	if raw, ok := fields["sessions"]; ok && (string(raw) == "null" || s.Sessions == nil || len(*s.Sessions) == 0 || len(*s.Sessions) > 64) {
 		return invalid("sessions must contain 1 to 64 entries")
 	}

@@ -1,7 +1,7 @@
 ---
 title: Web UI
 description: Browse and manage Kata projects and issues in the daemon-served browser application.
-last_edited: 2026-11-27
+last_edited: 2026-12-07
 ---
 
 # Web UI
@@ -103,8 +103,10 @@ The sidebar lists **Inbox**, **Needs attention**, **Today**, **Scheduled**, **De
   projects without an `area` appear under **Projects**. Select **New project**
   to create a daemon project without changing any workspace files. In a direct
   local session, select **Add repository** to link a checkout to a project.
-- **Settings** contains Appearance, Search by meaning, and Access. It opens on
-  Search by meaning. Sections use `?view=settings&section=…`.
+- **Settings** contains **General** (theme, and default time zone on a local
+  daemon), **Search by meaning**, **Backups** (on a local daemon), and
+  **Access** (for administrators). It opens on **Search by meaning**. Sections
+  use `?view=settings&section=…`.
   A project with no selected teams is visible only to server owners.
 
 Search and **Status** sit above each collection. The **Filter** menu holds
@@ -236,6 +238,8 @@ on one line; hover a compact card in Needs attention to read its reasons. Done, 
 collapse button in its header that shrinks the column to a narrow strip with its
 count; a collapsed column still accepts dropped cards. The browser remembers
 these choices.
+
+![Kata Web UI status board showing Open, In progress, Needs attention, and Done columns](/docs/assets/screenshots/web-ui/board.png)
 
 ## Manage an issue
 

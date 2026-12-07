@@ -44,6 +44,7 @@ func mcpEventSubscriptionsShape(ctx context.Context, t *testing.T, admin *sql.DB
 }
 
 func TestMCPEventSubscriptionsMigrationMatchesFreshSchema(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
 	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)

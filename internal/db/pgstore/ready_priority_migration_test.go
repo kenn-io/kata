@@ -16,6 +16,7 @@ func TestReadyIndexMigrationUpgrades(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires PostgreSQL")
 	}
+	pgstore.ParallelTestSlot(t)
 	for _, sourceVersion := range []int{45, 46, 48} {
 		t.Run(fmt.Sprint(sourceVersion), func(t *testing.T) {
 			ctx := t.Context()

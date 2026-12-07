@@ -19,6 +19,7 @@ func TestImportReplayFreshTargetRejectsConcurrentWriter(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
 	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
@@ -57,7 +58,8 @@ func TestImportReplayFreshTargetRejectsConcurrentWriter(t *testing.T) {
 				FROM pg_catalog.pg_locks AS lock
 				JOIN pg_catalog.pg_class AS relation ON relation.oid = lock.relation
 				JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
-				WHERE namespace.nspname = 'kata'
+				WHERE lock.database = (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database())
+				  AND namespace.nspname = 'kata'
 				  AND relation.relname = 'projects'
 				  AND lock.mode = 'AccessExclusiveLock'
 				  AND NOT lock.granted
@@ -83,6 +85,7 @@ func TestImportReplayWaitsForConcurrentSchemaMigration(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
 	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
@@ -120,7 +123,8 @@ func TestImportReplayWaitsForConcurrentSchemaMigration(t *testing.T) {
 		err := migrator.QueryRowContext(ctx, `
 			SELECT EXISTS (
 				SELECT 1 FROM pg_catalog.pg_locks
-				WHERE locktype = 'advisory' AND NOT granted
+				WHERE database = (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database())
+				  AND locktype = 'advisory' AND NOT granted
 			)`).Scan(&waiting)
 		return err == nil && waiting
 	}, 5*time.Second, 10*time.Millisecond, "replay did not wait for the schema migration lock")
@@ -142,6 +146,7 @@ func TestImportReplayWaitsForServingDaemonAcrossConnections(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
 	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
@@ -164,7 +169,8 @@ func TestImportReplayWaitsForServingDaemonAcrossConnections(t *testing.T) {
 		err := restore.QueryRowContext(ctx, `
 			SELECT EXISTS (
 				SELECT 1 FROM pg_catalog.pg_locks
-				WHERE locktype = 'advisory' AND mode = 'ExclusiveLock' AND NOT granted
+				WHERE database = (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database())
+				  AND locktype = 'advisory' AND mode = 'ExclusiveLock' AND NOT granted
 			)`).Scan(&waiting)
 		return err == nil && waiting
 	}, 5*time.Second, 10*time.Millisecond, "restore did not wait for the serving lease")
@@ -184,6 +190,7 @@ func TestImportReplayRefusesCrossSchemaCascade(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
 	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
@@ -227,6 +234,7 @@ func TestImportReplayClearsTargetOnlyMetadata(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
 	dsn, cleanup := pgstoretest.NewDatabase(t, ctx)
 	t.Cleanup(cleanup)
@@ -257,6 +265,7 @@ func TestImportReplayPreservesHistoricalEventProjectName(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
 	dsn, cleanup := pgstoretest.NewDatabase(t, ctx)
 	t.Cleanup(cleanup)
