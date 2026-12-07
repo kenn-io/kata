@@ -802,7 +802,7 @@ kata show <issue-ref> [--thread COMMENT | --inbound[=AUTHOR[/TEAMMATE]]]
 kata status <issue-ref>
 kata search <query> [--limit N] [--include-deleted]
 kata search <query> [--lexical [--cursor CURSOR] | --hybrid | --semantic]
-kata search <query> [--status open|closed] [--label LABEL] [--no-label LABEL]
+kata search <query> [--status open|closed|all] [--label LABEL] [--no-label LABEL]
 ```
 
 `kata show --render` renders Markdown only in issue descriptions and comment

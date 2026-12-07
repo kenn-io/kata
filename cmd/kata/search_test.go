@@ -530,3 +530,42 @@ func TestSearchSuggestsSettings(t *testing.T) {
 		})
 	}
 }
+
+func TestSearchDefaultStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name, config string
+		args         []string
+		wantOpen     bool
+		wantClosed   bool
+		wantErr      string
+	}{
+		{name: "no config", wantOpen: true, wantClosed: true},
+		{name: "default open", config: "[search]\ndefault_status = 'open'", wantOpen: true},
+		{name: "default closed", config: "[search]\ndefault_status = 'closed'", wantClosed: true},
+		{name: "default all", config: "[search]\ndefault_status = 'all'", wantOpen: true, wantClosed: true},
+		{name: "flag all overrides", config: "[search]\ndefault_status = 'open'", args: []string{"--status", "all"}, wantOpen: true, wantClosed: true},
+		{name: "flag closed overrides", config: "[search]\ndefault_status = 'open'", args: []string{"--status", "closed"}, wantClosed: true},
+		{name: "invalid default", config: "[search]\ndefault_status = 'bogus'", wantErr: "search.default_status must be open, closed or all"},
+		{name: "explicit status skips invalid default", config: "[search]\ndefault_status = 'bogus'", args: []string{"--status", "open"}, wantOpen: true},
+		{name: "invalid flag", args: []string{"--status", "bogus"}, wantErr: "--status must be open, closed or all"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, dir, pid := setupCLIWorkspace(t)
+			if tc.config != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(env.Home, "config.toml"), []byte(tc.config), 0o600))
+			}
+			createIssue(t, env, pid, "needle still open")
+			closedRef := createIssue(t, env, pid, "needle already closed")
+			runCLI(t, env, dir, "close", closedRef, "--done", "--message", "finished the example work for this fixture", "--commit", "deadbeef")
+			args := append([]string{"search", "needle", "--json"}, tc.args...)
+			out, _, err := runCLIWithErr(t, env, dir, args...)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantOpen, strings.Contains(out, "needle still open"), out)
+			assert.Equal(t, tc.wantClosed, strings.Contains(out, "needle already closed"), out)
+		})
+	}
+}

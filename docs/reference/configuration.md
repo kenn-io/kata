@@ -530,6 +530,27 @@ Because retries compare the effective priority, a retry whose effective
 priority changed, for example because the default changed between attempts,
 gets `idempotency_mismatch`; see [the CLI reference](cli.md).
 
+## Default status for search
+
+To make `kata search` skip closed issues by default, add `[search]` to the
+invoking CLI client's `<KATA_HOME>/config.toml`:
+
+```toml
+[search]
+default_status = "open"
+```
+
+Valid values are `open`, `closed` and `all`. An explicit `--status` overrides
+the default, so `--status closed` searches closed issues and `--status all`
+searches both again. Without this setting, `kata search` finds open and closed
+issues.
+
+The CLI reads this setting for each search, so you do not need to restart the
+daemon. It uses the invoking client's config even when connecting to a remote
+or named daemon, and it applies only to `kata search`. When `--status` is
+omitted, an invalid value makes `kata search` fail before it contacts the
+daemon. The daemon ignores `default_status`, and `kata doctor` checks it.
+
 ## Agent hook preferences
 
 When another plugin or tool already delivers the Kata contract for an agent and

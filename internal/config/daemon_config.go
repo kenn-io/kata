@@ -166,10 +166,13 @@ func (c DaemonConfig) AutostartIdleTimeoutDuration() (time.Duration, error) {
 	return duration, nil
 }
 
-// SearchConfig is the [search] block of <KATA_HOME>/config.toml. Today it only
-// nests [search.embeddings]; lexical FTS needs no configuration.
+// SearchConfig is the [search] block of <KATA_HOME>/config.toml: the CLI's
+// default status and [search.embeddings]; lexical FTS needs no configuration.
 type SearchConfig struct {
-	Embeddings EmbeddingsConfig `toml:"embeddings"`
+	// DefaultStatus is a CLI-only default for `kata search --status`; the
+	// daemon ignores it.
+	DefaultStatus string           `toml:"default_status"`
+	Embeddings    EmbeddingsConfig `toml:"embeddings"`
 }
 
 // EmbeddingsConfig opts into semantic search with Local or a BaseURL and Model.

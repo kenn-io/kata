@@ -35,6 +35,7 @@ func TestDoctorLocalConfiguration(t *testing.T) {
 		{"untrusted web origin", "config.toml", untrustedWebConfig, "config.daemon", "fail", ""},
 		{"invalid display config", "config.toml", "[display]\nmarkdown_renderer=['']", "config.daemon", "fail", ""},
 		{"invalid create config", "config.toml", "[create]\ndefault_priority=5", "config.daemon", "fail", ""},
+		{"invalid search default_status", "config.toml", "[search]\ndefault_status='bogus'", "config.daemon", "fail", ""},
 		{"valid agent_hooks config", "config.toml", "[agent_hooks.claude]\ncontract=false", "config.daemon", "ok", ""},
 		{"invalid agent_hooks config", "config.toml", "[agent_hooks.claud]\ncontract=false", "config.daemon", "fail", ""},
 		{"unknown hook key", "hooks.toml", "[hooks]\npol_size=2", "config.hooks", "fail", ""},
