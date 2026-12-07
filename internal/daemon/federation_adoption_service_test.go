@@ -1341,3 +1341,38 @@ func TestAdoptionHubCredentialFollowsCatalogPrecedence(t *testing.T) {
 		})
 	}
 }
+
+// A failed first sync must not read like progress that a plain retry finishes.
+func TestAdoptionSyncFailureGuidanceDistinguishesCause(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		syncErr error
+		want    []string
+		reject  string
+	}{
+		{"unfinished_turn", nil, []string{"Source writes remain paused", "still in progress"}, "failed"},
+		{"signing_rejected", &federation.HubStatusError{Path: "/api/v1/federation/pull", StatusCode: http.StatusUnauthorized, Body: `{"status":401,"error":{"code":"signature_invalid","message":"federation signature rejected"}}`},
+			[]string{"Source writes remain paused", "request signature", "kata federation signing configure"}, "still in progress"},
+		{"hub_refused", &federation.HubStatusError{Path: "/api/v1/federation/pull", StatusCode: http.StatusForbidden, Body: `{"status":403,"error":{"code":"forbidden","message":"private hub detail"}}`},
+			[]string{"Source writes remain paused", "403", "forbidden"}, "private hub detail"},
+		{"local_failure", errors.New("private local detail"), []string{"Source writes remain paused", "daemon log"}, "private local detail"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newAdoptionFixture(t, nil)
+			f.local = newAdoptionLocalDaemonUsing(t, f.store, f.hub.catalog(f.localOrigin(t)), config.DefaultFederationCredentialStore(), func(cfg *daemon.ServerConfig) {
+				cfg.FederationAdoptionSync = func(context.Context, db.FederationBinding, config.FederationCredential, func(int64, []db.Event), func(context.Context, db.FederationBinding) error) error {
+					return tc.syncErr
+				}
+			})
+			status, raw := adoptionConnect(t, f, false)
+			require.Equal(t, http.StatusOK, status, string(raw))
+			var body api.FederationBridgeBody
+			require.NoError(t, json.Unmarshal(raw, &body))
+			require.True(t, body.SourcePaused, string(raw))
+			for _, want := range tc.want {
+				assert.Contains(t, body.Warning, want)
+			}
+			assert.NotContains(t, body.Warning, tc.reject)
+		})
+	}
+}

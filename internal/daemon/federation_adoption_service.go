@@ -2,7 +2,9 @@ package daemon
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"reflect"
@@ -498,11 +500,45 @@ func syncAdoption(ctx context.Context, cfg ServerConfig, body api.FederationBrid
 		return body, internalAPIError(err)
 	}
 	body.Phase = remaining.Phase
-	body.Warning = "Source writes remain paused; " + adoptionRetryHint
+	body.Warning = adoptionSyncWarning(syncErr, body.HubProjectUID)
 	if syncErr != nil && cfg.FederationWake != nil {
 		cfg.FederationWake()
 	}
 	return body, nil
+}
+
+// adoptionHubFailure is the hub response a failed sync carries, without the
+// federation client type, which depends on this package.
+type adoptionHubFailure interface {
+	error
+	HTTPStatus() int
+	HTTPBody() string
+}
+
+// adoptionSyncWarning separates a turn that ran out of time, which a retry
+// continues, from a failure a retry would repeat. It names only the hub's
+// status and code, never its message or a local error's text.
+func adoptionSyncWarning(syncErr error, hubProjectUID string) string {
+	const paused = "Source writes remain paused; "
+	if syncErr == nil || errors.Is(syncErr, context.DeadlineExceeded) || errors.Is(syncErr, context.Canceled) {
+		return paused + "the first sync is still in progress and the background runner continues it; to finish now, " + adoptionRetryHint
+	}
+	hub, ok := errors.AsType[adoptionHubFailure](syncErr)
+	if !ok {
+		return paused + "the first sync failed on this daemon; check the daemon log, fix the cause, then " + adoptionRetryHint
+	}
+	var envelope api.ErrorEnvelope
+	code := ""
+	if json.Unmarshal([]byte(hub.HTTPBody()), &envelope) == nil {
+		code = strings.TrimSpace(envelope.Error.Code)
+	}
+	if code == "signature_invalid" || code == "hub_signing_required" {
+		return fmt.Sprintf("%sthe hub rejected this bridge's request signature; select the key the hub registered with `kata federation signing configure --project-uid %s --key-id <key-id> --key-env <var>`, then %s", paused, hubProjectUID, adoptionRetryHint)
+	}
+	if code == "" {
+		code = "unknown"
+	}
+	return fmt.Sprintf("%sthe first sync failed: the hub returned %d (%s); fix that, then %s", paused, hub.HTTPStatus(), code, adoptionRetryHint)
 }
 
 func requireAdoptionActorProjectAccess(ctx context.Context, store db.Storage, actor, projectUID string) error {
