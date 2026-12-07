@@ -389,7 +389,7 @@ typed tools for your current task in the model context instead of loading
 every tool up front.
 
 The first `tools/list` from the workspace-bound default `kata mcp serve` is
-about 92 KB for 37 tools. With every default-available section loaded, it
+about 86 KB for 37 tools. With every default-available section loaded, it
 grows to about 271 KB for 112 tools, with output schemas accounting for about
 two thirds. Detailed storage, team, and token tools require startup flags and
 fall outside these default catalogs.
