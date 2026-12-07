@@ -1046,11 +1046,12 @@ export default Plugin.define({
         } catch { /* best effort: unresolved sessions cannot claim attention */ }
       })); adapter.enabled.attention = true; }
       if (options.contract) { registrations.push(await ctx.session.hook("context", async event => {
-        let session;
-        try { session = await sessionInfo(event.sessionID); }
-        catch { return; /* Unresolved adapters must leave existing context intact. */ }
-        if (session.parentID) return;
-        const cwd = nativeDirectory(session.location.directory);
+        let cwd;
+        try {
+          const session = await sessionInfo(event.sessionID);
+          if (session.parentID) return;
+          cwd = nativeDirectory(session.location.directory);
+        } catch { return; /* Unresolved adapters must leave existing context intact. */ }
         if (!selected(adapter, cwd, "contract")) return;
         const text = await readContext(cwd, true);
         if (selected(adapter, cwd, "contract")) appendContext(event.system, text, true);

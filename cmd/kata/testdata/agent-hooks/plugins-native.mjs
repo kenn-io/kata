@@ -23,6 +23,8 @@ const user=await import(pathToFileURL(userFile));const project=await import(path
 async function sessionInfo(id){
  if(id==='lookup-failure')throw new Error('native lookup failed');
  if(id==='lookup-missing')return undefined;
+ if(id==='no-location')return {id};
+ if(id==='relative-location')return {id,location:{directory:'relative/dir'}};
  return {id,parentID:id==='child-session'?'native-session':undefined,location:{directory:id==='other-session'?otherWorkspace:workspace}};
 }
 const v1Client={session:{get:async input=>{assert.ok(input.path.id);assert.equal(input.query.directory,workspace);return {data:await sessionInfo(input.path.id)}}}};
@@ -83,7 +85,7 @@ if(api!=='amp'){
  assert.deepEqual(await attentionCalls(),parentCalls,'child or unresolved sessions cannot replace parent attention ownership');
  assert.deepEqual(await contextMessages('child-session'),[],'a child session gets neither the contract nor the inbox');
  if(api==='v1'){for(const id of ['lookup-failure','lookup-missing'])assert.match(await prompt(id),/contract:source/,'an unresolved v1 lookup keeps the contract');}
- else assert.deepEqual(await contextMessages('lookup-failure'),[],'an unresolved v2 lookup leaves context untouched');
+ else for(const id of ['lookup-failure','no-location','relative-location'])assert.deepEqual(await contextMessages(id),[],'an unresolved v2 lookup leaves context untouched');
 }
 if(api==='amp'&&mode==='single-user-contract-retry'){
  const concurrent=await Promise.all([prompt('native-session'),prompt('native-session')]);
