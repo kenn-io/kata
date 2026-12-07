@@ -87,7 +87,7 @@ func renderCronRunCounts(out io.Writer, result db.CronRunCountsResult) error {
 			return err
 		}
 		r, p := group.Retained, group.PrunedSinceTracking
-		if _, err := fmt.Fprintf(out, "  Retained: running=%d succeeded=%d failed=%d cancelled=%d unknown=%d\n", r.Running, r.Succeeded, r.Failed, r.Cancelled, r.Unknown); err != nil {
+		if _, err := fmt.Fprintf(out, "  Retained: running=%d succeeded=%d failed=%d cancelled=%d unknown=%d skipped=%d\n", r.Running, r.Succeeded, r.Failed, r.Cancelled, r.Unknown, r.Skipped); err != nil {
 			return err
 		}
 		if group.CountsUnavailable {

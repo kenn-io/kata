@@ -6,6 +6,7 @@ export interface CronRunRetainedCounts {
   cancelled: number
   failed: number
   running: number
+  skipped: number
   succeeded: number
   unknown: number
   [key: string]: unknown

@@ -2183,6 +2183,7 @@ type CronRunRetainedCounts struct {
 	Cancelled int64 `json:"cancelled"`
 	Failed    int64 `json:"failed"`
 	Running   int64 `json:"running"`
+	Skipped   int64 `json:"skipped"`
 	Succeeded int64 `json:"succeeded"`
 	Unknown   int64 `json:"unknown"`
 }

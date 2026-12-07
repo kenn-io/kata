@@ -1296,8 +1296,8 @@ kata cron run counts --job <job-uid> --json
 kata cron run counts --workflow <workflow-uid> --agent
 ```
 
-Each group reports `retained` counts for all five statuses and
-`pruned_since_tracking` counts for the four terminal statuses. When a key is
+Each group reports `retained` counts for all six statuses and
+`pruned_since_tracking` counts for the four statuses pruning removes. When a key is
 occupied by an unreadable value, `counts_unavailable` is true and
 `pruned_since_tracking` is omitted. Groups come
 from retained runs or pruning records, including groups whose definition was

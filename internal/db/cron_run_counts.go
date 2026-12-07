@@ -25,6 +25,7 @@ type CronRunRetainedCounts struct {
 	Failed    int64 `json:"failed"`
 	Cancelled int64 `json:"cancelled"`
 	Unknown   int64 `json:"unknown"`
+	Skipped   int64 `json:"skipped"`
 }
 
 // CronRunCountGroup separates current evidence from recorded pruning actions.
@@ -115,6 +116,8 @@ func ReadCronRunCounts(ctx context.Context, tx cronEventQuery, in CronRunCountsQ
 			group.Retained.Cancelled = count
 		case "unknown":
 			group.Retained.Unknown = count
+		case "skipped":
+			group.Retained.Skipped = count
 		default:
 			_ = rows.Close()
 			return CronRunCountsResult{}, fmt.Errorf("%w: unknown stored run status %q", cron.ErrInvalid, status)

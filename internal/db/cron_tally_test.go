@@ -302,3 +302,13 @@ func TestCronTallyAdoptionMixedOpaqueCollision(t *testing.T) {
 	require.JSONEq(t, other, string(patch[CronTallyPrefix+otherUID]))
 	require.JSONEq(t, valid, string(patch[tallyTestKey]))
 }
+
+// An adoption batch carrying totals in an unsupported newer version is
+// refused before acknowledgement instead of being ignored and overwritten.
+func TestCronTallyAdoptionRefusesNewerTotals(t *testing.T) {
+	valid := `{"version":1,"groups":{"job":` + tallyTestEntry("job", "1") + `}}`
+	payload := fmt.Sprintf(`{"diff":{%q:{"from":null,"to":{"version":2,"groups":{"job":{"count":9}}}}}}`, tallyTestKey)
+	event := RemoteEvent{ProjectUID: "project", Type: "project.metadata_updated", Payload: jsontext.Value(payload)}
+	_, err := CronTallyAdoptionPatch(tallyTestMetadata(valid), []RemoteEvent{event})
+	require.ErrorIs(t, err, ErrCronTallyConflict)
+}

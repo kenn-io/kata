@@ -407,7 +407,9 @@ func CronTallyAdoptionPatch(current JSONBlob, events []RemoteEvent) (map[string]
 			replay = applyProjectMetadataDiff(replay, payload["diff"])
 			legacyReplay = applyMetadataDiff(legacyReplay, payload["diff"])
 		}
-		additions, err := mergeCronTallyMetadata(current, incoming)
+		// Refuse totals this daemon cannot interpret before the batch is
+		// acknowledged, as a project merge does.
+		additions, err := MergeCronTallyMetadata(current, incoming)
 		if err != nil {
 			return nil, err
 		}

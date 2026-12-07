@@ -73,6 +73,9 @@ func (f cronTallyFixture) add(ctx context.Context, t require.TestingT, kind, sta
 	if kind == "job" {
 		in.JobUID, in.DefinitionEventUID = &f.job.UID, &f.job.DefinitionEventUID
 	}
+	if status == "skipped" {
+		in.EndedAt = &created
+	}
 	result, err := f.store.ObserveCronRun(ctx, in)
 	require.NoError(t, err)
 	_, err = f.q.ExecContext(ctx, `UPDATE cron_runs SET created_at=$1,updated_at=$2 WHERE uid=$3`, created.Format(db.CronRunCreatedAtFormat), created.Format(time.RFC3339Nano), id)
@@ -259,7 +262,7 @@ func checkCronRunCounts(t *testing.T, store db.Storage) error {
 	counts, err := store.CronRunCounts(ctx, db.CronRunCountsQuery{ProjectID: f.project.ID})
 	require.NoError(t, err)
 	require.Empty(t, counts.Groups, "definitions without runs/tallies are not enumerated")
-	for i, status := range []string{"running", "succeeded", "failed", "cancelled", "unknown"} {
+	for i, status := range []string{"running", "succeeded", "failed", "cancelled", "unknown", "skipped"} {
 		f.add(ctx, t, "job", status, f.before.Add(time.Duration(i-10)*time.Minute), "")
 	}
 	f.add(ctx, t, "workflow", "failed", f.before.Add(-time.Minute), "")
@@ -272,7 +275,10 @@ func checkCronRunCounts(t *testing.T, store db.Storage) error {
 	require.Nil(t, counts.Groups[0].CoverageStartedAt)
 	counts, err = store.CronRunCounts(ctx, db.CronRunCountsQuery{ProjectID: f.project.ID, JobUID: f.job.UID})
 	require.NoError(t, err)
-	require.Equal(t, db.CronRunRetainedCounts{Running: 1, Succeeded: 1, Failed: 1, Cancelled: 1, Unknown: 1}, counts.Groups[0].Retained)
+	require.Equal(t, db.CronRunRetainedCounts{Running: 1, Succeeded: 1, Failed: 1, Cancelled: 1, Unknown: 1, Skipped: 1}, counts.Groups[0].Retained)
+	counts, err = store.CronRunCounts(ctx, db.CronRunCountsQuery{ProjectID: f.project.ID})
+	require.NoError(t, err)
+	require.Len(t, counts.Groups, 2, "unfiltered counts include the skipped run's group")
 	_, err = f.q.ExecContext(ctx, `UPDATE cron_jobs SET deleted_at=$1 WHERE uid=$2`, f.before.Format(time.RFC3339Nano), f.job.UID)
 	require.NoError(t, err)
 	counts, err = store.CronRunCounts(ctx, db.CronRunCountsQuery{ProjectID: f.project.ID, JobUID: f.job.UID})
