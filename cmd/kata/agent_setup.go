@@ -133,7 +133,7 @@ func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opt
 		}
 		state := agentsetup.State(result.State)
 		if result.State == agenthook.CheckForeign {
-			result.NextStep = "kata agent setup " + name
+			state = agentsetup.StateOutdated
 		}
 		if state == agentsetup.StateUntrusted {
 			if status.State == agentsetup.StateOK {
@@ -205,10 +205,6 @@ func newAgentSetupCmd() *cobra.Command {
 			cmd.PrintErrln(warning)
 		}
 		for i, row := range report.Rows {
-			if row.State == agentsetup.StateForeign {
-				report.Rows[i].NextStep = "kata agent setup " + row.Agent
-				continue
-			}
 			if names, ok := strings.CutPrefix(row.NextStep, "kata agent setup --agent "); ok {
 				report.Rows[i].NextStep = "kata agent setup " + strings.ReplaceAll(names, ",", " ")
 			}

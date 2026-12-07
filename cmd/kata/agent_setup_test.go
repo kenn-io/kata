@@ -242,11 +242,11 @@ func TestAgentSetupMovedExecutableGuidance(t *testing.T) {
 
 	report, err := runAgentSetup(t, "claude", "--check")
 	require.Error(t, err)
-	require.Equal(t, "foreign", report.Rows[0].State)
-	require.Equal(t, "kata agent setup claude", report.Rows[0].NextStep)
+	require.Equal(t, "outdated", report.Rows[0].State)
+	require.Equal(t, "kata agent setup", report.Rows[0].NextStep)
 	check := doctorAgent(t.Context(), "claude")
 	require.Equal(t, "warn", string(check.Status), check.Summary)
-	require.Equal(t, "kata agent setup claude", check.Fix)
+	require.Equal(t, "kata agent setup", check.Fix)
 
 	report, err = runAgentSetup(t, "claude")
 	require.NoError(t, err, report.Rows)
