@@ -9,6 +9,7 @@ export interface CronCapabilitiesResponseBody {
   controls?: string[]
   event_features: string[]
   execution?: CronExecutionPolicy
+  features?: string[]
   /** @nullable */
   project_pause: CronCapabilitiesResponseBodyProjectPause
   project_revision: number

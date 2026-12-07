@@ -44,6 +44,7 @@ type CronCapabilitiesResponse struct {
 		ProjectPause    *CronProjectPause    `json:"project_pause"`
 		Controls        []string             `json:"controls,omitempty"`
 		Usage           *CronUsageSource     `json:"usage,omitempty"`
+		Features        []string             `json:"features,omitempty"`
 	}
 }
 

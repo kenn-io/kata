@@ -1102,6 +1102,14 @@ are counted once.
 Every open fetches current usage from AgentsView. If a session has not been
 indexed yet, it reads “not in AgentsView yet”; run the command again.
 
+## Runtime observations
+
+Adapters can report their local liveness with `kata cron runtime beat` and operators can inspect the selected daemon's inventory with `kata cron runtime list`. Each heartbeat uses a stable runtime ULID, a label, an adapter name, and an optional interval from 10 to 3600 seconds (default 60). Use `kata cron runtime beat --help` for the request body. A stopping report expires immediately; otherwise a report expires after three intervals. Expired reports remain for up to 24 hours, subject to inventory limits.
+
+The inventory is project-scoped and held in daemon memory. A restart clears it. Its `unknown`, `warming`, and `ready` states describe local observations, not complete coverage. The reporter is the attributed actor on the latest accepted heartbeat for that runtime. The inventory can show version differences among observed live runtimes. Reports do not establish eligibility or authorize execution. For execute jobs, the detail count shows matching live reports on this daemon as of the last successful inventory read. Only `options.adapter` filters reports: a string value must exactly match the runtime adapter name, with case-sensitive comparison. A missing, non-string, or whitespace-only adapter option is absent; other values are compared without trimming. `options.executor` is owned by the adapter and does not filter reports. When no observation history is retained, the detail shows the count as unknown. The count does not say which runtime will run the job.
+
+The API routes are `PUT /api/v1/projects/{project_id}/cron/runtimes/{runtime_uid}` and `GET /api/v1/projects/{project_id}/cron/runtimes`. Reports are local to the receiving daemon and are not forwarded.
+
 ## Native issue planning dates
 
 Run `kata show <issue-ref> --planning-dates --json` or send a GET request to `/api/v1/projects/{project_id}/issues/{ref}/planning-dates` to read one consistent issue revision with required nullable `scheduled_on` and `deadline_on` objects. Each present object contains `field`, raw `value`, resolved `timezone`, and a UTC `instant`. The flat response also contains `project_id`, `issue_uid`, and ordinary `revision`.

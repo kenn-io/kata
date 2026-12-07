@@ -52,6 +52,7 @@ func registerCronRunHandlers(h huma.API, cfg ServerConfig) {
 		if out.Body.Controls, err = cronControls(ctx, cfg, in.ProjectID); err != nil {
 			return nil, err
 		}
+		out.Body.Features = []string{"cron_runtimes_v1"}
 		return out, nil
 	})
 	huma.Register(h, huma.Operation{OperationID: "getCronRunUsage", Method: http.MethodGet, Path: base + "/runs/{run_uid}/usage", Middlewares: huma.Middlewares{func(ctx huma.Context, next func(huma.Context)) {

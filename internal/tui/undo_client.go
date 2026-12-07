@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/pkg/client/generated"
 )
 
 // undoAttempt travels on a mutation response, even when the write failed.
@@ -63,6 +64,14 @@ func (m *Model) advanceMutationEpoch() {
 }
 
 func newUndoClient(base KataAPI) *undoClient { return &undoClient{KataAPI: base} }
+
+func (c *undoClient) ListCronRuntimes(ctx context.Context, projectID int64) (*generated.RuntimeInventory, error) {
+	reader, ok := c.KataAPI.(cronRuntimeAPI)
+	if !ok {
+		return nil, errors.New("cron runtime client unavailable")
+	}
+	return reader.ListCronRuntimes(ctx, projectID)
+}
 
 func (c *undoClient) CheckDateFilter(ctx context.Context) error {
 	api, ok := c.KataAPI.(dateFilterAPI)

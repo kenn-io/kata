@@ -42,12 +42,14 @@ type cronData struct {
 	passovers                         map[string]*db.CronPassoverState
 	workflows                         []generated.CronWorkflow
 	runs                              []generated.CronRun
+	runtimes                          *generated.RuntimeInventory
 	progress                          map[string]cron.RecurringProgress
 	parentOpen                        map[string]bool
 	parentsIncomplete                 bool
 	jobsErr                           error
 	workflowsErr                      error
 	runsErr                           error
+	runtimesErr                       error
 	skippedLeftOut                    bool
 }
 type cronLoadedMsg cronData
@@ -118,6 +120,9 @@ func (m Model) fetchCron() tea.Cmd {
 		data.workflows, data.workflowsErr = cronRead(reader.ListCronWorkflows, id)
 		list, err := cronRead(reader.ListCronRuns, id)
 		data.runs, data.skippedLeftOut, data.runsErr = list.runs, list.filtered, err
+		if runtimeReader, ok := reader.(cronRuntimeAPI); ok {
+			data.runtimes, data.runtimesErr = cronRead(runtimeReader.ListCronRuntimes, id)
+		}
 		switch {
 		case data.jobsErr != nil:
 			// Without jobs no parent is known; show previews as unavailable and
@@ -193,6 +198,9 @@ func (m Model) cronLoaded(msg cronLoadedMsg) Model {
 		}
 		if data.runsErr != nil {
 			data.runs = previous.runs
+		}
+		if data.runtimesErr != nil {
+			data.runtimes = previous.runtimes
 		}
 	}
 	return m.cronReplaceData(&data)

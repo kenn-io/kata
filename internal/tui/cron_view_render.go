@@ -326,6 +326,9 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 				d.fields(label, times)
 			}
 			d.field("Action", cronAction(p, *j))
+			if text := observedRuntimesLine(p, *j); text != "" {
+				d.field("Observed runtimes", text)
+			}
 			if uid := deref(j.Definition.Action.WorkflowUID); uid != "" {
 				cronDefinitionLink(&d, p, uid, "", "", true)
 			}
@@ -770,4 +773,79 @@ func cronProjectBanner(m Model) string {
 		}
 	}
 	return errorStyle.Render(truncate(sanitizeForLine(text), m.width))
+}
+
+// supportedCronJobVersion is the only job definition version this view
+// interprets; its action and options mean something else in a newer one.
+const supportedCronJobVersion = 1
+
+// runtimeAdapter is the exact options.adapter selector; blank means none.
+func runtimeAdapter(job generated.CronJob) string {
+	adapter, _ := job.Definition.Options["adapter"].(string)
+	if strings.TrimSpace(adapter) == "" {
+		return ""
+	}
+	return adapter
+}
+
+func observedRuntimeCount(runtimes []generated.Runtime, job generated.CronJob) int {
+	adapter := runtimeAdapter(job)
+	count := 0
+	for _, runtime := range runtimes {
+		if runtime.Status == generated.CronRuntimeLive && (adapter == "" || runtime.Adapter == adapter) {
+			count++
+		}
+	}
+	return count
+}
+
+// observedRuntimesLine adds the last read outcome to an execute job's inventory
+// text. It is empty until a read was attempted. Transport errors stay out of it.
+func observedRuntimesLine(p cronData, job generated.CronJob) string {
+	switch {
+	case job.Definition.Action.Kind != "execute" || (p.runtimes == nil && p.runtimesErr == nil):
+		return ""
+	case p.runtimes == nil:
+		return "unavailable (inventory read failed)"
+	case p.runtimesErr != nil:
+		return observedRuntimesText(p.runtimes, job) + " · last refresh failed"
+	}
+	return observedRuntimesText(p.runtimes, job)
+}
+
+// observedRuntimesText describes the retained inventory for an execute job.
+func observedRuntimesText(inventory *generated.RuntimeInventory, job generated.CronJob) string {
+	switch {
+	case job.Definition.Version != supportedCronJobVersion:
+		return "unavailable (unsupported job definition version)"
+	case !supportedRuntimeInventory(inventory):
+		return "unavailable (unsupported inventory or runtime state)"
+	case inventory.Inventory.State == generated.CronRuntimeInventoryUnknown:
+		return "unknown (no retained observation history) as of last successful inventory read"
+	}
+	count, noun, qualifier := observedRuntimeCount(inventory.Runtimes, job), "runtimes", "live"
+	if count == 1 {
+		noun = "runtime"
+	}
+	if runtimeAdapter(job) != "" {
+		qualifier = "matching live"
+	}
+	return fmt.Sprintf("%d %s %s here as of last successful inventory read", count, qualifier, noun)
+}
+
+// supportedRuntimeInventory avoids interpreting future protocol states as a count.
+func supportedRuntimeInventory(inventory *generated.RuntimeInventory) bool {
+	switch inventory.Inventory.State {
+	case generated.CronRuntimeInventoryUnknown, generated.CronRuntimeInventoryWarming, generated.CronRuntimeInventoryReady:
+	default:
+		return false
+	}
+	for _, runtime := range inventory.Runtimes {
+		switch runtime.Status {
+		case generated.CronRuntimeLive, generated.CronRuntimeExpired:
+		default:
+			return false
+		}
+	}
+	return true
 }
