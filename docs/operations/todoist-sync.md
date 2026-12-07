@@ -1,7 +1,7 @@
 ---
 title: Todoist sync
 description: Import one Todoist project and optionally synchronize standalone task completion and reopening.
-last_edited: 2026-11-20
+last_edited: 2026-12-07
 ---
 
 # Todoist sync
@@ -11,6 +11,34 @@ daemon imports active tasks and completion history every five minutes. If you
 enable two-way status sync, explicit close and reopen actions in Kata also
 update standalone, non-recurring tasks in Todoist. All other fields remain
 incoming-only.
+
+## Publish a native issue
+
+The CLI and selected daemon must support issue publishing.
+
+Use the existing Todoist binding to publish one open, native Kata issue:
+
+```sh
+kata sync todoist publish abc4
+kata sync todoist status
+```
+
+The binding must be enabled for a new publication. Only the initial title and
+body are sent. Todoist then owns the imported content: the next ordinary sync
+updates the same Kata issue UID, with the existing source formatting and
+source-newer rules. Later local content edits stay local. Publishing preserves
+the binding's one-way or two-way status setting and adds no second binding.
+
+The daemon token needs task-create access to the bound account and project. The project must be active.
+
+If the result is uncertain, inspect the pending attempt in `status` and inspect
+Todoist before acting. To attach a confirmed object without creating another,
+use `kata sync todoist publish abc4 --adopt <remote-id>`, where
+`<remote-id>` is the task ID. Recovery can run with the binding disabled.
+See [publication recovery](../reference/cli.md#publish-a-native-issue) for
+attempt resolution and the in-flight request wait. After restoring a backup,
+keep the binding disabled and [reconcile remote creations](backup-restore.md#restore-with-published-issues)
+before resuming sync or publishing.
 
 ## Configure the daemon
 
@@ -83,7 +111,7 @@ broadening an existing binding.
 | Title, description, labels, priority, author and assignee | Imported from Todoist under Kata's existing import conflict rules; local edits are never sent upstream. |
 | Open/closed status | Incoming in one-way mode; explicit Kata close/reopen events also deliver in two-way mode. |
 | Due dates, deadlines, recurrence, reminders, comments, sections and parent relationships | Remain in Todoist; not projected or written back. |
-| Task creation, deletion and project membership | Remain in Todoist; Kata never creates, deletes or moves provider tasks. |
+| Task creation, deletion and project membership | Remain in Todoist; Kata never deletes or moves provider tasks and creates one only through `kata sync todoist publish`. |
 
 Todoist priority 4 maps to Kata priority 1, and Todoist priority 1 maps to Kata
 priority 4. Imported labels use Kata's canonical import spelling: lowercase

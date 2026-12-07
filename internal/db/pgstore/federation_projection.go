@@ -946,6 +946,9 @@ func (s *Store) materializeFederatedProjectScopedTx(
 		return err
 	}
 	db.RestrictFoldProject(&projection, projectUID)
+	if err := ensurePublicationProjectionTx(ctx, tx, projectID, projection); err != nil {
+		return err
+	}
 
 	runCron := opts.reconcileCron
 	if len(opts.issueScope) == 0 {
