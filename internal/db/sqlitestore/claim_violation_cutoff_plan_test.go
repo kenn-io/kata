@@ -41,6 +41,14 @@ func TestClaimViolationCutoffSeeksIssueEvents(t *testing.T) {
 	joined := explainQueryPlan(t, store, capture.query, capture.args...)
 	require.NotContains(t, joined, "idx_events_project", "cutoff must not walk the project's events: %s", joined)
 	require.Equal(t, 2, strings.Count(joined, "USING INDEX idx_events_issue_uid"), "both cutoff subqueries must seek the issue's events: %s", joined)
+
+	countCapture := &capturedCutoffQuery{store: store}
+	count, err := countUnresolvedClaimViolationsForIssue(ctx, countCapture, project.ID, "01ARZ3NDEKTSV4RRFFQ69AAA11", 1)
+	require.NoError(t, err)
+	require.Zero(t, count)
+	joined = explainQueryPlan(t, store, countCapture.query, countCapture.args...)
+	require.NotContains(t, joined, "idx_events_project", "violation count must not walk the project's events: %s", joined)
+	require.Contains(t, joined, "USING INDEX idx_events_issue_uid", "violation count must seek the issue's events: %s", joined)
 }
 
 // Once an issue has a claim history the cutoff is a real event id, and the

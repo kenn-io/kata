@@ -1710,10 +1710,11 @@ func countUnresolvedClaimViolationsForIssue(
 	cutoff int64,
 ) (int64, error) {
 	var count int64
+	// Unary + keeps the count on the issue's events after the cutoff.
 	err := q.QueryRowContext(ctx, `
 		SELECT COUNT(*)
 		  FROM events
-		 WHERE project_id = ?
+		 WHERE +project_id = ?
 		   AND issue_uid = ?
 		   AND type = 'claim.violated'
 		   AND id > ?`, projectID, issueUID, cutoff).Scan(&count)
