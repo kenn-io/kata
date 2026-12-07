@@ -47,6 +47,9 @@ func (d *Store) moveIssueProject(ctx context.Context, in db.MoveIssueProjectIn) 
 	if err != nil {
 		return out, err
 	}
+	if err := lockAdoptionMoveTx(ctx, tx, in.FromProjectID, in.ToProjectID, db.MovedIssueIDs(inputs)); err != nil {
+		return out, err
+	}
 	for _, item := range inputs {
 		result, err := d.moveIssueProjectTx(ctx, tx, item.In)
 		if err != nil {

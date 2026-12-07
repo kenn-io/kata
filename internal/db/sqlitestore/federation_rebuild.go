@@ -35,6 +35,10 @@ func (d *Store) prepareFederationRebuild(ctx context.Context, projectID int64) (
 		return preparedFederationRebuild{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	// Refuse a paused adoption before folding; the apply transaction rechecks.
+	if err := d.checkAdoptionSyncTx(ctx, tx, projectID); err != nil {
+		return preparedFederationRebuild{}, err
+	}
 	result := preparedFederationRebuild{moved: map[string]db.FederatedMoveDecision{}}
 	moveOwners := map[string]string{}
 	prepare := func(id int64) ([]int64, error) {
@@ -201,6 +205,9 @@ func (d *Store) applyFederationRebuildRematch(ctx context.Context, prepared prep
 		}
 		for _, p := range prepared.projects {
 			if err := db.LockCronProject(ctx, tx, p.id); err != nil {
+				return err
+			}
+			if err := d.checkAdoptionSyncTx(ctx, tx, p.id); err != nil {
 				return err
 			}
 			if err := checkFullPullPreparation(ctx, tx, p.id, p.materialization); err != nil {

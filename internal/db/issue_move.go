@@ -294,3 +294,12 @@ func MovedIssueUID(ctx context.Context, q interface {
 	}
 	return uid, nil
 }
+
+// MovedIssueIDs lists every issue a tree move rehomes, root first.
+func MovedIssueIDs(items []IssueMoveTreeItem) []int64 {
+	ids := make([]int64, 0, len(items))
+	for _, item := range items {
+		ids = append(ids, item.In.IssueID)
+	}
+	return ids
+}

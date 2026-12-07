@@ -16,6 +16,9 @@ type rowQueryer interface {
 // ensureProjectWritableTx applies the generic spoke write gate. A spoke may
 // accept local writes only after push has been explicitly enabled.
 func ensureProjectWritableTx(ctx context.Context, query rowQueryer, projectID int64) error {
+	if err := ensureAdoptionWritableTx(ctx, query, projectID); err != nil {
+		return err
+	}
 	var role string
 	var enabled int
 	var pushEnabled int
@@ -38,12 +41,20 @@ func ensureFederatedMoveAllowedTx(ctx context.Context, query rowQueryer, project
 	if projectIDs == nil || len(projectIDs) != 2 {
 		return fmt.Errorf("issue move requires source and target projects, got %d", len(projectIDs))
 	}
+	for _, id := range projectIDs {
+		if err := ensureAdoptionWritableTx(ctx, query, id); err != nil {
+			return err
+		}
+	}
 	return db.CheckFederatedIssueMove(ctx, query, projectIDs[0], projectIDs[1])
 }
 
 // ensureFederatedSpokeUnsupportedTx rejects operations whose projection
 // semantics cannot be reconciled on a replica, even when general push is on.
 func ensureFederatedSpokeUnsupportedTx(ctx context.Context, query rowQueryer, projectID int64) error {
+	if err := ensureAdoptionWritableTx(ctx, query, projectID); err != nil {
+		return err
+	}
 	var role string
 	var enabled int
 	err := query.QueryRowContext(ctx,

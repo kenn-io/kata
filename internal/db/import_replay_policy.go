@@ -39,12 +39,18 @@ func ValidateImportReplay(records []ImportRecord, opts ImportOptions) error {
 	}
 	if opts.NewInstance {
 		for i, record := range records {
-			if meta, ok := record.(*MetaKV); ok && meta.Key == "instance_uid" && !uid.Valid(meta.Value) {
-				return fmt.Errorf("import record %d: invalid source instance UID", i)
-			}
-			binding, ok := record.(*FederationBindingExport)
-			if ok && binding.RelayConfig != nil {
-				return errors.New("--new-instance cannot restore negotiated relay configuration; use --as-standalone to detach the copy")
+			switch value := record.(type) {
+			case *FederationBindingExport:
+				if value.RelayConfig != nil {
+					return errors.New("--new-instance cannot restore negotiated relay configuration; use --as-standalone to detach the copy")
+				}
+			case *MetaKV:
+				if value.Key == "instance_uid" && !uid.Valid(value.Value) {
+					return fmt.Errorf("import record %d: invalid source instance UID", i)
+				}
+				if strings.HasPrefix(value.Key, FederationAdoptionPrefix) {
+					return errors.New("--new-instance cannot restore a pending relay adoption; use --as-standalone to detach the copy")
+				}
 			}
 		}
 	}

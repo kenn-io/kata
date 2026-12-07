@@ -17,6 +17,12 @@ const FederationRetainedProjectPrefix = "federation_retained_project."
 // FederationLeaveFencePrefix records a prepared replica leave.
 const FederationLeaveFencePrefix = "federation_leave_fence."
 
+// FederationPublicationPrefix keys a hub's record of one accepted publication.
+const FederationPublicationPrefix = "federation.publication.v1/"
+
+// FederationAdoptionPrefix keys a source project's pending relay adoption.
+const FederationAdoptionPrefix = "federation.adoption.v1/"
+
 // IsFederationLocalMetaKey identifies federation state tied to this instance.
 func IsFederationLocalMetaKey(key string) bool {
 	return strings.HasPrefix(key, FederationSpokeNamePrefix) ||
@@ -24,7 +30,9 @@ func IsFederationLocalMetaKey(key string) bool {
 		strings.HasPrefix(key, FederationAcknowledgedEventPrefix) ||
 		strings.HasPrefix(key, DisplacedRelayReceiptPrefix) ||
 		strings.HasPrefix(key, FederationAcceptedCommentPrefix) ||
-		strings.HasPrefix(key, FederationLeaveFencePrefix)
+		strings.HasPrefix(key, FederationLeaveFencePrefix) ||
+		strings.HasPrefix(key, FederationPublicationPrefix) ||
+		strings.HasPrefix(key, FederationAdoptionPrefix)
 }
 
 // IsFederationRetainedProject reports whether the identity is a placeholder.

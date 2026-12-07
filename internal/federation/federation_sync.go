@@ -155,6 +155,23 @@ func SyncFederationPullOnlyOnceWithPulledEvents(
 	return syncFederationOnceWithPulledEvents(ctx, store, binding, creds, opts, false, onPulledEvents, credentialStores...)
 }
 
+// RelayDrainedCallback runs under project sync coordination after an exact
+// relay binding has observed every stream empty. It must revalidate durable
+// credentials and pending native work transactionally before releasing a fence.
+// It may run again on a later drained turn and must be idempotent.
+type RelayDrainedCallback func(context.Context, db.FederationBinding) error
+
+// SyncFederationOnceWithCallbacks runs one bounded sync turn. An exhausted
+// relay turn leaves finalization to the runner or an exact retry. The other
+// entry points keep their drain-to-completion behavior.
+func SyncFederationOnceWithCallbacks(
+	ctx context.Context, store db.Storage, binding db.FederationBinding,
+	creds config.FederationCredential, opts clientpkg.Opts,
+	onPulledEvents func(int64, []db.Event), onRelayDrained RelayDrainedCallback,
+) error {
+	return syncFederationTurns(ctx, store, binding, creds, opts, true, onPulledEvents, onRelayDrained, false)
+}
+
 func syncFederationOnceWithPulledEvents(
 	ctx context.Context,
 	store db.Storage,
@@ -163,6 +180,21 @@ func syncFederationOnceWithPulledEvents(
 	opts clientpkg.Opts,
 	allowPush bool,
 	onPulledEvents func(projectID int64, events []db.Event),
+	credentialStores ...config.FederationCredentialStore,
+) error {
+	return syncFederationTurns(ctx, store, binding, creds, opts, allowPush, onPulledEvents, nil, true, credentialStores...)
+}
+
+func syncFederationTurns(
+	ctx context.Context,
+	store db.Storage,
+	binding db.FederationBinding,
+	creds config.FederationCredential,
+	opts clientpkg.Opts,
+	allowPush bool,
+	onPulledEvents func(projectID int64, events []db.Event),
+	onRelayDrained RelayDrainedCallback,
+	drain bool,
 	credentialStores ...config.FederationCredentialStore,
 ) error {
 	finish, err := federationcoord.BeginSync(
@@ -189,8 +221,8 @@ func syncFederationOnceWithPulledEvents(
 	binding = current
 	for {
 		pushThisTurn := allowPush && binding.PushEnabled
-		remaining, _, err := syncFederationOnceWithFence(ctx, store, binding, creds, pushThisTurn, opts, onPulledEvents, nil, credentialStores...)
-		if err != nil || !remaining {
+		remaining, _, err := syncFederationOnceWithFence(ctx, store, binding, creds, pushThisTurn, opts, onPulledEvents, nil, onRelayDrained, credentialStores...)
+		if err != nil || !remaining || !drain {
 			return err
 		}
 		// A turn can change the stored binding, for example by clearing a
@@ -220,6 +252,7 @@ func syncFederationOnceWithFence(
 	opts clientpkg.Opts,
 	onPulledEvents func(projectID int64, events []db.Event),
 	validateLease func(context.Context) error,
+	onRelayDrained RelayDrainedCallback,
 	credentialStores ...config.FederationCredentialStore,
 ) (bool, bool, error) {
 	if creds.RelayEnrollmentPending {
@@ -271,6 +304,11 @@ func syncFederationOnceWithFence(
 			}
 			err = recordRelayUpstreamRejection(ctx, store, binding, err)
 			return false, false, recordFederationSyncError(ctx, store, binding.ProjectID, err)
+		}
+		if onRelayDrained != nil && !turn.remaining && turn.completedBinding != nil {
+			if err := finalizeDrainedRelayTurn(ctx, store, client, hubProjectID, turn, validateLease, onRelayDrained); err != nil {
+				return false, false, recordFederationSyncError(ctx, store, binding.ProjectID, err)
+			}
 		}
 		return turn.remaining, true, nil
 	}
@@ -2231,6 +2269,8 @@ type Runner struct {
 	// OnSyncComplete wakes local reconciliation after a sync attempt. A failed
 	// acknowledgement can leave valid artifacts durably committed.
 	OnSyncComplete func()
+	// OnRelayDrained finalizes work waiting for a relay binding to drain.
+	OnRelayDrained RelayDrainedCallback
 	OnPulledEvents func(projectID int64, events []db.Event)
 	// OnPulledEventsFrom takes precedence over OnPulledEvents and receives the
 	// fork source for hook jobs caused by this admitted spoke pass. The source
@@ -2865,7 +2905,19 @@ func (r *Runner) runSpoke(
 	opts := r.clientOpts()
 	var errs []error
 	onPulledEvents := r.pulledEventsCallback(drain)
-	remaining, pushed, syncErr := syncFederationOnceWithFence(ctx, r.DB, binding, cred, binding.PushEnabled, opts, onPulledEvents, validateLease, credentialStore)
+	onRelayDrained := r.OnRelayDrained
+	if onRelayDrained != nil {
+		// Finalizing a drained relay can resume a paused source's writes, so it
+		// waits until queued claims have reached the hub.
+		onRelayDrained = func(ctx context.Context, drained db.FederationBinding) error {
+			pending, err := r.DB.ListPendingClaimRequests(ctx, drained.ProjectID, 1)
+			if err != nil || len(pending) != 0 {
+				return err
+			}
+			return r.OnRelayDrained(ctx, drained)
+		}
+	}
+	remaining, pushed, syncErr := syncFederationOnceWithFence(ctx, r.DB, binding, cred, binding.PushEnabled, opts, onPulledEvents, validateLease, onRelayDrained, credentialStore)
 	if r.OnSyncComplete != nil {
 		r.OnSyncComplete()
 	}

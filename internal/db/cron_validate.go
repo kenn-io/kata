@@ -91,7 +91,7 @@ func (a CronSQL) Validate(ctx context.Context, in CronValidationInput, job bool)
 		readOnlyWarned := false
 		// A read-only spoke answers from its replica, so the write gate warns
 		// instead of refusing; the verdict stays about the definition.
-		if err := a.WriteGate(ctx, tx, in.ProjectID); errors.Is(err, ErrFederatedReadOnly) {
+		if err := a.WriteGate(ReadOnlyGate(ctx), tx, in.ProjectID); errors.Is(err, ErrFederatedReadOnly) {
 			readOnlyWarned = true
 			out.Warnings = append(out.Warnings, CronValidationWarning{Code: "read_only", Message: "project is a read-only spoke replica; saving is refused until push is enabled"})
 		} else if err != nil {

@@ -162,6 +162,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		out.Body.Bounded = res.DegradedReason == filterCeilingReason
 		return out, nil
 	})
+	registerFederationPublication(humaAPI, cfg)
 	registerFederationSigningHandlers(humaAPI, cfg)
 	registerRelayHandlers(humaAPI, cfg)
 	registerFederationBridgeConnect(humaAPI, cfg)
@@ -750,6 +751,9 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		actor, err := attributedActor(ctx, in.Body.Actor)
 		if err != nil {
 			return nil, err
+		}
+		if err := rejectLeaveDuringFederationAdoption(ctx, cfg.DB, in.ProjectID); err != nil {
+			return nil, internalAPIError(err)
 		}
 		preparationID := strings.TrimSpace(in.Body.PreparationID)
 		if in.Body.Abort {

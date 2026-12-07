@@ -27,6 +27,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/agentsview"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
@@ -1918,8 +1919,18 @@ func runDaemonProcess(
 		FederationPullOnce: func(ctx context.Context, binding db.FederationBinding, credential config.FederationCredential) error {
 			return federation.SyncFederationPullOnlyOnceWithPulledEvents(ctx, store, binding, credential, client.Opts{}, publisher.Events)
 		},
-		EmbeddingWake:          embeddingWake,
-		FederationCatalog:      append([]config.CatalogDaemonConfig(nil), dcfg.Daemons...),
+		EmbeddingWake:     embeddingWake,
+		FederationCatalog: append([]config.CatalogDaemonConfig(nil), dcfg.Daemons...),
+		FederationAdoptionPublish: func(ctx context.Context, c config.CatalogDaemonConfig, raw []byte, preview bool) (api.FederationPublicationBody, error) {
+			h, err := federation.NewHubClient(ctx, c)
+			if err != nil {
+				return api.FederationPublicationBody{}, err
+			}
+			return h.PublishFederationProject(ctx, raw, preview)
+		},
+		FederationAdoptionSync: func(ctx context.Context, b db.FederationBinding, c config.FederationCredential, pulled func(int64, []db.Event), drained func(context.Context, db.FederationBinding) error) error {
+			return federation.SyncFederationOnceWithCallbacks(ctx, store, b, c, client.Opts{}, pulled, drained)
+		},
 		WebDaemons:             append([]config.CatalogDaemonConfig(nil), dcfg.Daemons...),
 		WebSyncHubs:            dcfg.WebSyncHubs(),
 		ActiveWebDaemon:        dcfg.ActiveDaemon,
@@ -2302,11 +2313,14 @@ func startFederationRunner(
 	forwardWakes := daemon.SubscribeFederationWakes(publisher.Broadcaster, store, wake.WakeProject, wake.WakeAll)
 	workers.Go(func() { forwardWakes(ctx) })
 	runner := &federation.Runner{
-		DB:                store,
-		Interval:          federationRunnerInterval(),
-		Wake:              wake,
-		DrainAdmission:    drainAdmission,
-		Retries:           retries,
+		DB: store,
+		OnRelayDrained: func(ctx context.Context, b db.FederationBinding) error {
+			return daemon.FinalizeFederationAdoptionAfterSync(ctx, daemon.ServerConfig{DB: store, FederationCredentials: config.DefaultFederationCredentialStore()}, b)
+		},
+		Interval: federationRunnerInterval(),
+		Wake: wake,
+		DrainAdmission: drainAdmission,
+		Retries: retries,
 		OnProviderRefused: onProviderRefused,
 		OnError: func(err error) {
 			daemonLog.Printf("federation: %v", err)

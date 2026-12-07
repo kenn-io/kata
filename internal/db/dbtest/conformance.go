@@ -88,6 +88,50 @@ var storageScenarios = []scenario{
 	{name: "cron discard relay", methods: []string{"ResumeCronJob", "PutCronJob", "PutCronWorkflow", "CreateProject", "CreateProjectWithUID", "EnableProjectFederation", "PinRootAuthority", "UpsertFederationBinding", "CreateAPIToken", "CreateRelayEnrollment", "SetRelayBindingConfig", "PendingRelayDeliveries", "AcceptRelayDeliveries", "AckRelayDeliveries", "CronJob", "ProjectByID"}, runWithBackend: checkCronDiscardRelay},
 	{name: "cron passover merge", methods: []string{"DispatchRecurringCron", "CreateProject", "CreateIssue", "PutCronJob", "IssueByID", "ProjectByID", "CloseIssue", "ReopenIssue", "ResumeCronJob", "MergeProjects", "ChildrenOfIssue", "CronJob"}, runWithBackend: checkCronPassoverMerge},
 	{name: "cron control ingress", methods: []string{"CreateProject", "UpsertFederationBinding", "IngestFederationEvents", "ProjectByID", "PinRootAuthority", "SetRelayBindingConfig", "CreateAPIToken", "CreateRelayEnrollment", "AcceptRelayDeliveries"}, run: checkCronControlIngress},
+	{name: "FederationAdoptionFence", run: func(t *testing.T, store db.Storage) error {
+		RunFederationAdoptionFence(t, store)
+		return nil
+	}},
+	{name: "FederationAdoptionCAS", run: func(t *testing.T, store db.Storage) error {
+		RunFederationAdoptionCAS(t, store)
+		return nil
+	}},
+	{name: "FederationAdoptionFinalization", run: func(t *testing.T, store db.Storage) error {
+		RunFederationAdoptionFinalization(t, store)
+		return nil
+	}},
+	{name: "FederationAdoptionEligibility", run: func(t *testing.T, store db.Storage) error {
+		RunFederationAdoptionEligibility(t, store)
+		return nil
+	}},
+	{name: "FederationAdoptionResetRecovery", run: func(t *testing.T, store db.Storage) error {
+		RunFederationAdoptionResetRecovery(t, store)
+		return nil
+	}},
+	{name: "FederationAdoptionRevocationRecovery", run: func(t *testing.T, store db.Storage) error {
+		RunFederationAdoptionRevocationRecovery(t, store)
+		return nil
+	}},
+	{name: "FederationPublicationCapacity", runWithBackend: func(t *testing.T, store db.Storage, backend Backend) error {
+		RunFederationPublicationCapacity(t, store, backend)
+		return nil
+	}},
+	{name: "FederationPublicationCapacityIncludesFederationEnable", runWithBackend: func(t *testing.T, store db.Storage, backend Backend) error {
+		RunFederationPublicationCapacityIncludesFederationEnable(t, store, backend)
+		return nil
+	}},
+	{name: "FederationPublicationRollback", runWithBackend: func(t *testing.T, store db.Storage, backend Backend) error {
+		RunFederationPublicationRollback(t, store, backend)
+		return nil
+	}},
+	{name: "FederationPublication", runWithBackend: func(t *testing.T, store db.Storage, backend Backend) error {
+		RunFederationPublication(t, store, backend)
+		return nil
+	}},
+	{name: "FederationPublicationRelatedEndpointOrder", runWithBackend: func(t *testing.T, store db.Storage, _ Backend) error {
+		RunFederationPublicationRelatedEndpointOrder(t, store)
+		return nil
+	}},
 	{name: "setup finished delivery", methods: []string{"PrepareSetupFinished", "CompleteSetupFinished", "SystemProject", "CloseIssue", "SoftDeleteIssue", "RemoveProject"}, runWithBackend: checkSetupFinishedDelivery},
 	{name: "comment graph project access", methods: []string{"CreateProject", "CreateIssue", "CreateComment", "MoveIssueProject", "ReadCommentGraph"}, run: checkCommentGraphProjectAccess},
 	{name: "recurring adoption snapshots", run: checkRecurringAdoptionSnapshots},

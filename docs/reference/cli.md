@@ -2787,7 +2787,9 @@ Pass `--as-standalone` to create an independent copy with a new instance
 identity and no source federation or API-token authority. It keeps content and
 cross-project links from a full export, requires a fresh target, and cannot be
 combined with `--force` or `--merge`. An ordinary restore, including
-`--new-instance`, retains source authority. See
+`--new-instance`, retains source authority. `--new-instance` refuses backups
+with a pending relay adoption because the source write pause cannot be resumed
+under a different instance identity. Use `--as-standalone` for that copy. See
 [Make an independent copy](../operations/backup-restore.md#make-an-independent-copy-of-a-federated-hub)
 for the exact retained and omitted data and an isolated-home example.
 
@@ -2967,7 +2969,7 @@ start with [Share projects between hubs](../guide/project-relays.md).
 kata federation identity
 kata federation embedding-recipe
 kata federation bridge connect --project <local-project> --hub-daemon <catalog-name> \
-  --hub-project <hub-project> [--preflight] [--serve-downstream] \
+  --hub-project <hub-project> [--preflight] [--adopt-existing] [--serve-downstream] \
   [--signing-key-id <id> (--signing-key-env <var> | --signing-key-file <path>)]
 kata federation bridge status --project <local-project>
 kata federation bridge disconnect --project <local-project> [--preflight] [--local-only]
@@ -3029,6 +3031,23 @@ reuse the retained narrow enrollment token. See the
 [federation guide](../operations/federation.md#connect-a-project-through-the-daemon-catalog)
 and [Bridges](../operations/federation-signing.md#bridges).
 
+On newer `main`, `--adopt-existing` publishes a populated standalone local
+project before connecting its exact identity. It requires source API `0.32.0`
+and a hub advertising `relay_publication_version: 1`. Use the same local and
+hub project name and an ordinary writable, unscoped hub account with project
+creation permission. Preflight previews native visibility, content counts and
+the source pause without persisting anything. Commit pauses writes until the
+first baseline and retained relay work are fully drained; it preserves IDs,
+comment lineage and original history. See [Publish your existing local project](../guide/project-relays.md#publish-your-existing-local-project)
+for eligibility limits and the exact commands.
+
+Retry the identical adoption command after response loss or credential-write
+failure. `pending` and `source_paused: true` mean cutover is unfinished;
+ordinary sync or the same connect completes it. Keep the frozen artifact and
+candidate credential. An unused or definitely rejected operation may disconnect;
+an uncertain or known-published operation must resume and drain first. See
+[publication recovery](../operations/federation.md#retry-or-disconnect-publication).
+
 `kata federation bridge status --project <local-project>` reads the selected
 bridge's locally recorded state without contacting its hub, and it also shows a
 retained pending enrollment before the local replica exists. JSON output
@@ -3036,6 +3055,8 @@ includes the negotiated path and existing sync diagnostics, and it returns no
 token values. When you assess an observed connection state, check the sync
 timestamps. A `signing_rejected` state means the hub refused this bridge's
 request signature, while the grant remains intact.
+An unfinished publication reports `adoption_pending`, `operation_uid`, `phase`
+and `source_paused`, including before a binding exists.
 
 `kata federation bridge disconnect --project <local-project>` revokes the
 retained narrow grant and detaches the bridge while preserving local data.

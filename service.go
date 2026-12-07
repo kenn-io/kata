@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
@@ -610,10 +611,20 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 		FederationPullOnce: func(ctx context.Context, binding db.FederationBinding, credential config.FederationCredential) error {
 			return federation.SyncFederationPullOnlyOnceWithPulledEvents(ctx, store, binding, credential, clientpkg.Opts{}, publisher.Events, federationCredentials)
 		},
-		FederationCredentials:     federationCredentials,
-		FederationPushPending:     federation.DirectSpokePushPending(store, publisher.Events, federationCredentials),
-		FederationHubClient:       federation.CredentialHTTPClient,
-		FederationSyncRetry:       federationRetries.FederationSyncRetry,
+		FederationCredentials: federationCredentials,
+		FederationPushPending: federation.DirectSpokePushPending(store, publisher.Events, federationCredentials),
+		FederationHubClient:   federation.CredentialHTTPClient,
+		FederationSyncRetry:   federationRetries.FederationSyncRetry,
+		FederationAdoptionPublish: func(ctx context.Context, c config.CatalogDaemonConfig, raw []byte, preview bool) (api.FederationPublicationBody, error) {
+			h, err := federation.NewHubClient(ctx, c)
+			if err != nil {
+				return api.FederationPublicationBody{}, err
+			}
+			return h.PublishFederationProject(ctx, raw, preview)
+		},
+		FederationAdoptionSync: func(ctx context.Context, b db.FederationBinding, c config.FederationCredential, pulled func(int64, []db.Event), drained func(context.Context, db.FederationBinding) error) error {
+			return federation.SyncFederationOnceWithCallbacks(ctx, store, b, c, clientpkg.Opts{}, pulled, drained)
+		},
 		DisableFederationRebind:   true,
 		EmbeddingProjectAllowed:   cfg.EmbeddingProjectAllowed,
 		GitHubSyncFetcher:         gitHubSyncFetcher,
@@ -1097,7 +1108,10 @@ func (s *Service) runWorkers(ctx context.Context, selection workerSelection) err
 
 func (s *Service) serviceWorkers() []namedWorker {
 	runner := &federation.Runner{
-		DB:          s.store,
+		DB: s.store,
+		OnRelayDrained: func(ctx context.Context, b db.FederationBinding) error {
+			return daemon.FinalizeFederationAdoptionAfterSync(ctx, daemon.ServerConfig{DB: s.store, FederationCredentials: s.federationCredentials}, b)
+		},
 		Credentials: s.federationCredentials,
 		Interval:    30 * time.Second,
 		Wake:        s.federationWake,

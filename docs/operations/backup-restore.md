@@ -315,6 +315,10 @@ To copy a hub's data for a rehearsal or a move to a different hub, use
 recreates the source's federation bindings, enrollments, and database-managed
 API tokens, and `--new-instance` changes the instance identity while keeping
 that authority. Neither option detaches a federated hub.
+`--new-instance` refuses a backup with a pending relay adoption because its
+write pause belongs to the source instance. Use `--as-standalone` to make an
+independent copy; standalone import removes the adoption marker and leaves the
+copy writable.
 
 Start with a full JSONL export that includes deleted rows, and keep that
 protected original export. It contains the source's credential hashes and token
