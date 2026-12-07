@@ -1307,3 +1307,37 @@ func TestAdoptionFinalizationRevalidatesCredentialAtCommit(t *testing.T) {
 	_, err = f.store.(db.FederationAdoptionStore).FederationAdoption(t.Context(), f.project.ID)
 	require.ErrorIs(t, err, db.ErrNotFound)
 }
+
+// Adoption selects the hub credential exactly as bridge connect does:
+// token > token_file > token_env, with no fallback from a failed source.
+func TestAdoptionHubCredentialFollowsCatalogPrecedence(t *testing.T) {
+	f := newAdoptionFixture(t, nil)
+	hubURL := f.localOrigin(t)
+	tokenFile := filepath.Join(t.TempDir(), "hub-token")
+	require.NoError(t, os.WriteFile(tokenFile, []byte("member-test-token\n"), 0o600))
+	t.Setenv("KATA_TEST_ADOPTION_HUB_TOKEN", "wrong-test-token")
+	missing := filepath.Join(t.TempDir(), "missing-token")
+	for _, tc := range []struct {
+		name   string
+		mutate func(*config.CatalogDaemonConfig)
+		status int
+	}{
+		{"token_file", func(c *config.CatalogDaemonConfig) { c.Token, c.TokenFile = "", tokenFile }, http.StatusOK},
+		{"inline_over_env", func(c *config.CatalogDaemonConfig) { c.TokenEnv = "KATA_TEST_ADOPTION_HUB_TOKEN" }, http.StatusOK},
+		{"failed_file_does_not_fall_back", func(c *config.CatalogDaemonConfig) {
+			c.Token, c.TokenFile, c.TokenEnv = "", missing, "KATA_TEST_ADOPTION_HUB_TOKEN"
+		}, http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			catalog := f.hub.catalog(hubURL)
+			tc.mutate(&catalog[0])
+			f.local = newAdoptionLocalDaemon(t, f.store, catalog)
+			status, raw := adoptionConnect(t, f, true)
+			require.Equal(t, tc.status, status, string(raw))
+			if tc.status != http.StatusOK {
+				require.Equal(t, "hub_credential_required", bridgeErrorCode(t, raw))
+				require.NotContains(t, string(raw), missing, "the daemon-host credential path stays private")
+			}
+		})
+	}
+}

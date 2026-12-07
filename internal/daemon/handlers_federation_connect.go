@@ -54,18 +54,9 @@ func registerFederationBridgeConnect(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil || baseErr != nil || base != hubURL || catalog.Local {
 			return nil, api.NewError(400, "validation", "hub_catalog must select a remote root HTTP(S) origin", "", nil)
 		}
-		token, err := catalog.ClientToken()
+		token, err := federationHubUserToken(catalog)
 		if err != nil {
-			message := "selected hub user credential is unavailable"
-			// Source names a daemon-host file or variable; only the reason is
-			// safe to return to the client.
-			if source, ok := errors.AsType[*config.CredentialSourceError](err); ok {
-				message += ": " + source.Reason
-			}
-			return nil, api.NewError(400, "hub_credential_required", message, "", nil)
-		}
-		if token == "" {
-			return nil, api.NewError(400, "hub_credential_required", "selected hub has no user credential", "", nil)
+			return nil, err
 		}
 		// Pin both the authorization header and secret-bearing enrollment body.
 		// No redirect is needed for the canonical root API paths.
@@ -451,4 +442,22 @@ func decodeFederationBridgeResponse(raw []byte, callErr error, output any) error
 		return api.NewError(502, "invalid_hub_response", "selected hub returned an invalid response", "", nil)
 	}
 	return nil
+}
+
+// federationHubUserToken resolves the selected hub's user credential with the
+// catalog's token > token_file > token_env precedence. A failed selected source
+// never falls back, and its host path or variable name stays on the daemon.
+func federationHubUserToken(catalog config.CatalogDaemonConfig) (string, error) {
+	token, err := catalog.ClientToken()
+	if err != nil {
+		message := "selected hub user credential is unavailable"
+		if source, ok := errors.AsType[*config.CredentialSourceError](err); ok {
+			message += ": " + source.Reason
+		}
+		return "", api.NewError(400, "hub_credential_required", message, "", nil)
+	}
+	if token == "" {
+		return "", api.NewError(400, "hub_credential_required", "selected hub has no user credential", "", nil)
+	}
+	return token, nil
 }

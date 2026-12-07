@@ -72,12 +72,9 @@ func resolveAdoptionHub(ctx context.Context, cfg ServerConfig, in *api.ConnectFe
 	if err != nil || baseErr != nil || base != origin || catalog.Local {
 		return out, api.NewError(400, "validation", "hub_catalog must select a remote root HTTP(S) origin", "", nil)
 	}
-	token := strings.TrimSpace(catalog.Token)
-	if catalog.TokenEnv != "" {
-		token = strings.TrimSpace(os.Getenv(catalog.TokenEnv))
-	}
-	if token == "" {
-		return out, api.NewError(400, "hub_credential_required", "selected hub has no user credential", "", nil)
+	token, err := federationHubUserToken(catalog)
+	if err != nil {
+		return out, err
 	}
 	transport := &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	if err := (config.BearerPolicy{AllowInsecurePlaintext: catalog.AllowInsecure}).ConfigureClient(transport, origin, token); err != nil {
