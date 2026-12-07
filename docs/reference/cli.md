@@ -848,8 +848,8 @@ entry beside `issue` in `search` (see [Closed issue
 successor](http-api.md#closed-issue-successor), API `0.108.0`). The daemon
 returns the successor to any caller who can read both the project the issue was
 closed in and the successor's project. Embedded hosts are the exception and get
-only a successor in the closed issue's own project; issue-scoped tokens get
-none. Older daemons and those callers show the reason alone.
+a successor only when it is in the closed issue's own project; issue-scoped
+tokens get none. Older daemons and those callers show the reason alone.
 
 If an issue belongs to a recurrence, `kata show` prints a `repeat:` line with
 the rule, start, timezone, and next occurrence, and `kata show --json` returns

@@ -30,7 +30,7 @@ function task(overrides: Partial<KataTaskSummary>): KataTaskSummary {
 }
 
 // One card per state: Open (unclaimed), In progress (owned), Needs attention
-// (an agent asked for a human), and Done (closed).
+// (an agent asked for a human), and Closed.
 const triage = task({ id: 1, uid: 'u-triage', short_id: 'tri1', title: 'Triage inbox' })
 const doing = task({
   id: 2,
@@ -140,11 +140,41 @@ describe('IssueBoard columns', () => {
       within(screen.getByRole('region', { name: 'Issue board' }))
         .getAllByRole('region')
         .map((region) => region.getAttribute('aria-label')),
-    ).toEqual(['Open, 1 card', 'In progress, 1 card', 'Needs attention, 1 card', 'Done, 1 card'])
+    ).toEqual(['Open, 1 card', 'In progress, 1 card', 'Needs attention, 1 card', 'Closed, 1 card'])
     expect(within(column('Open')).getByText('Triage inbox')).toBeTruthy()
     expect(within(column('In progress')).getByText('Write the parser')).toBeTruthy()
     expect(within(column('Needs attention')).getByText('Choose a schema')).toBeTruthy()
-    expect(within(column('Done')).getByText('Ship the release')).toBeTruthy()
+    expect(within(column('Closed')).getByText('Ship the release')).toBeTruthy()
+  })
+
+  it('says why each closed card was closed', () => {
+    const closed = (id: number, title: string, closed_reason?: KataTaskSummary['closed_reason']) =>
+      task({
+        id,
+        uid: `u-closed-${id}`,
+        short_id: `cls${id}`,
+        title,
+        status: 'closed',
+        closed_at: `2026-05-0${id}T00:00:00Z`,
+        ...(closed_reason ? { closed_reason } : {}),
+      })
+    renderBoard({
+      issues: [
+        closed(1, 'Ship the release', 'done'),
+        closed(2, 'Rewrite in another language', 'wontfix'),
+        closed(3, 'Fix the same crash', 'duplicate'),
+        closed(4, 'Plan the old migration', 'superseded'),
+        closed(5, 'Imported without a reason'),
+      ],
+    })
+
+    const card = (title: string) =>
+      within(column('Closed')).getByRole('button', { name: new RegExp(`^${title}`) }).parentElement!
+    expect(within(card('Ship the release')).getByText('Done')).toBeTruthy()
+    expect(within(card('Rewrite in another language')).getByText("Won't do")).toBeTruthy()
+    expect(within(card('Fix the same crash')).getByText('Duplicate')).toBeTruthy()
+    expect(within(card('Plan the old migration')).getByText('Superseded')).toBeTruthy()
+    expect(within(card('Imported without a reason')).queryByText(/Closed as/)).toBeNull()
   })
 
   it('shows priority, owner, and labels on the card', () => {
@@ -257,7 +287,7 @@ describe('IssueBoard column strip', () => {
       'Open 1',
       'In progress 1',
       'Needs attention 1',
-      'Done 1',
+      'Closed 1',
     ])
     expect(buttons.map((button) => button.getAttribute('aria-current'))).toEqual([
       'true',
@@ -277,16 +307,16 @@ describe('IssueBoard column strip', () => {
     renderBoard()
 
     const strip = screen.getByRole('navigation', { name: 'Board columns' })
-    await fireEvent.click(within(strip).getByRole('button', { name: 'Done 1' }))
+    await fireEvent.click(within(strip).getByRole('button', { name: 'Closed 1' }))
 
-    // The strip also scrolls its own names; only the Done column moves the board.
+    // The strip also scrolls its own names; only the Closed column moves the board.
     const columns = scrolled.filter(([element]) => element.matches('section'))
     expect(columns).toEqual([
-      [column('Done'), expect.objectContaining({ inline: 'start', block: 'nearest' })],
+      [column('Closed'), expect.objectContaining({ inline: 'start', block: 'nearest' })],
     ])
-    expect(within(strip).getByRole('button', { name: 'Done 1' }).getAttribute('aria-current')).toBe(
-      'true',
-    )
+    expect(
+      within(strip).getByRole('button', { name: 'Closed 1' }).getAttribute('aria-current'),
+    ).toBe('true')
     scrollIntoView.mockRestore()
   })
 })
@@ -300,7 +330,7 @@ describe('IssueBoard collapsed column from the strip', () => {
     renderBoard({ collapsedColumns: ['done'], onToggleColumn })
 
     const strip = screen.getByRole('navigation', { name: 'Board columns' })
-    await fireEvent.click(within(strip).getByRole('button', { name: 'Done 1' }))
+    await fireEvent.click(within(strip).getByRole('button', { name: 'Closed 1' }))
 
     expect(onToggleColumn).toHaveBeenCalledWith('done')
     await fireEvent.click(within(strip).getByRole('button', { name: 'Open 1' }))
@@ -503,10 +533,10 @@ describe('IssueBoard moves', () => {
     expect(within(column('Open')).getByText('Triage inbox')).toBeTruthy()
   })
 
-  it('asks for a completion note before a card dropped on Done closes', async () => {
+  it('asks for a completion note before a card dropped on Closed closes', async () => {
     const props = renderBoard()
 
-    await dragTo('Triage inbox', 'Done', 'u-triage')
+    await dragTo('Triage inbox', 'Closed', 'u-triage')
 
     expect(props.onMoveIssue).not.toHaveBeenCalled()
     const dialog = screen.getByRole('dialog', { name: 'Complete task' })
@@ -527,7 +557,7 @@ describe('IssueBoard moves', () => {
     const note = 'No longer needed because the inbox flow was replaced last week.'
     const props = renderBoard({ onCompleteIssue: vi.fn(async () => false) })
 
-    await dragTo('Triage inbox', 'Done', 'u-triage')
+    await dragTo('Triage inbox', 'Closed', 'u-triage')
     const dialog = screen.getByRole('dialog', { name: 'Complete task' })
     await fireEvent.click(within(dialog).getByRole('radio', { name: /Won't do/ }))
     await fireEvent.input(within(dialog).getByRole('textbox'), { target: { value: note } })
@@ -542,7 +572,7 @@ describe('IssueBoard moves', () => {
   it('closes the completion form once the daemon accepts the close', async () => {
     renderBoard()
 
-    await dragTo('Triage inbox', 'Done', 'u-triage')
+    await dragTo('Triage inbox', 'Closed', 'u-triage')
     const dialog = screen.getByRole('dialog', { name: 'Complete task' })
     await fireEvent.click(within(dialog).getByRole('radio', { name: /Won't do/ }))
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Complete' }))
@@ -551,7 +581,7 @@ describe('IssueBoard moves', () => {
   })
 
   // Completing from the keyboard or the card menu removes the card that
-  // opened the form, so focus must follow it to Done.
+  // opened the form, so focus must follow it to Closed.
   function renderCompleting(overrides: Partial<Props> = {}) {
     const view = render(IssueBoard, { props: baseProps(overrides) })
     const closed = { ...doing, status: 'closed' as const, closed_at: '2026-05-04T00:00:00Z' }
@@ -571,7 +601,7 @@ describe('IssueBoard moves', () => {
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Complete' }))
   }
 
-  it('puts focus on a card completed with Alt+ArrowRight in Done', async () => {
+  it('puts focus on a card completed with Alt+ArrowRight in Closed', async () => {
     const { onCompleteIssue } = renderCompleting()
 
     cardButton('Write the parser').focus()
@@ -580,10 +610,10 @@ describe('IssueBoard moves', () => {
 
     await waitFor(() => expect(onCompleteIssue).toHaveBeenCalledOnce())
     await waitFor(() => expect(document.activeElement).toBe(cardButton('Write the parser')))
-    expect(column('Done').contains(document.activeElement)).toBe(true)
+    expect(column('Closed').contains(document.activeElement)).toBe(true)
   })
 
-  it('puts focus on a collapsed Done column after a menu completion', async () => {
+  it('puts focus on a collapsed Closed column after a menu completion', async () => {
     const { onCompleteIssue } = renderCompleting({
       collapsedColumns: ['done'],
       onToggleColumn: vi.fn(),
@@ -591,17 +621,17 @@ describe('IssueBoard moves', () => {
 
     await fireEvent.click(screen.getByRole('button', { name: 'Actions for Write the parser' }))
     await fireEvent.click(
-      within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Move to Done' }),
+      within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Move to Closed' }),
     )
     await completeWontDo()
 
     await waitFor(() => expect(onCompleteIssue).toHaveBeenCalledOnce())
     await waitFor(() =>
-      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Expand Done' })),
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Expand Closed' })),
     )
   })
 
-  it('reopens and claims a Done card dragged into In progress', async () => {
+  it('reopens and claims a Closed card dragged into In progress', async () => {
     const props = renderBoard()
 
     await dragTo('Ship the release', 'In progress', 'u-shipped')
@@ -618,7 +648,7 @@ describe('IssueBoard moves', () => {
       within(menu)
         .getAllByRole('menuitem')
         .map((item) => item.textContent?.trim()),
-    ).toEqual(['Move to In progress', 'Move to Done', 'Ask user-a…'])
+    ).toEqual(['Move to In progress', 'Move to Closed', 'Ask user-a…'])
     await fireEvent.click(within(menu).getByRole('menuitem', { name: 'Move to In progress' }))
 
     expect(props.onMoveIssue).toHaveBeenCalledWith(triage, { claim: true })
@@ -711,7 +741,7 @@ describe('IssueBoard moves', () => {
 
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Complete task' })).toBeNull())
     expect(await screen.findByText('Write the parser is closed.')).toBeTruthy()
-    expect(within(column('Done')).getByText('Write the parser')).toBeTruthy()
+    expect(within(column('Closed')).getByText('Write the parser')).toBeTruthy()
     expect(onCompleteIssue).toHaveBeenCalledOnce()
   })
 
@@ -974,7 +1004,7 @@ describe('IssueBoard epics and subtasks', () => {
   })
 })
 
-describe('IssueBoard Done paging', () => {
+describe('IssueBoard Closed paging', () => {
   const closed = Array.from({ length: 35 }, (_, n) =>
     task({
       id: 100 + n,
@@ -985,30 +1015,30 @@ describe('IssueBoard Done paging', () => {
     }),
   )
 
-  it('shows only the newest Done cards until asked for more', async () => {
+  it('shows only the newest Closed cards until asked for more', async () => {
     // Given oldest first, as an older daemon without closed paging sends them.
     renderBoard({ issues: closed })
 
-    const shown = within(column('Done'))
+    const shown = within(column('Closed'))
       .getAllByRole('listitem')
       .map((card) => card.querySelector('.card-title')?.textContent)
     expect(shown).toHaveLength(30)
     expect(shown[0]).toBe('Closed 34')
     expect(shown).not.toContain('Closed 4')
     await fireEvent.click(screen.getByRole('button', { name: 'Show 5 more' }))
-    expect(within(column('Done')).getAllByRole('listitem')).toHaveLength(35)
+    expect(within(column('Closed')).getAllByRole('listitem')).toHaveLength(35)
   })
 
   it('reports the server total and asks the server for the next page', async () => {
     const onShowMoreDone = vi.fn()
     renderBoard({ issues: closed.slice(0, 30), doneTotal: 75, onShowMoreDone })
 
-    expect(column('Done').getAttribute('aria-label')).toBe('Done, 75 cards')
+    expect(column('Closed').getAttribute('aria-label')).toBe('Closed, 75 cards')
     await fireEvent.click(screen.getByRole('button', { name: 'Show 30 more' }))
     expect(onShowMoreDone).toHaveBeenCalledOnce()
   })
 
-  it('points to Logbook once Done holds the most closed cards the daemon pages', async () => {
+  it('points to Logbook once Closed holds the most closed cards the daemon pages', async () => {
     const page = Array.from({ length: maxDoneLimit }, (_, n) =>
       task({ id: 1000 + n, uid: `u-page-${n}`, title: `Paged ${n}`, status: 'closed' }),
     )
@@ -1017,8 +1047,8 @@ describe('IssueBoard Done paging', () => {
     renderBoard({ issues: page, doneTotal: maxDoneLimit + 250, onShowMoreDone, onOpenLogbook })
 
     expect(screen.queryByRole('button', { name: /^Show \d+ more$/ })).toBeNull()
-    expect(within(column('Done')).getByText(/Showing the newest 1,000/)).toBeTruthy()
-    await fireEvent.click(within(column('Done')).getByRole('button', { name: 'Open Logbook' }))
+    expect(within(column('Closed')).getByText(/Showing the newest 1,000/)).toBeTruthy()
+    await fireEvent.click(within(column('Closed')).getByRole('button', { name: 'Open Logbook' }))
     expect(onOpenLogbook).toHaveBeenCalledOnce()
     expect(onShowMoreDone).not.toHaveBeenCalled()
   }, 20_000)
@@ -1147,10 +1177,10 @@ describe('IssueBoard density, collapsing, and comments', () => {
     expect(
       screen.getAllByRole('button', { name: /^Collapse/ }).map((button) => button.textContent),
     ).toHaveLength(1)
-    expect(screen.getByRole('button', { name: 'Collapse Done' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Collapse Closed' })).toBeTruthy()
   })
 
-  it('offers to collapse Done and empty columns, and a collapsed column still takes drops', async () => {
+  it('offers to collapse Closed and empty columns, and a collapsed column still takes drops', async () => {
     const props = renderBoard({
       issues: [triage, shipped],
       collapsedColumns: ['done'],
@@ -1161,11 +1191,11 @@ describe('IssueBoard density, collapsing, and comments', () => {
       within(column('In progress')).getByRole('button', { name: 'Collapse In progress' }),
     ).toBeTruthy()
     expect(within(column('Open')).queryByRole('button', { name: /^Collapse/ })).toBeNull()
-    expect(within(column('Done')).queryAllByRole('listitem')).toHaveLength(0)
-    await fireEvent.click(within(column('Done')).getByRole('button', { name: 'Expand Done' }))
+    expect(within(column('Closed')).queryAllByRole('listitem')).toHaveLength(0)
+    await fireEvent.click(within(column('Closed')).getByRole('button', { name: 'Expand Closed' }))
     expect(props.onToggleColumn).toHaveBeenCalledWith('done')
 
-    await dragTo('Triage inbox', 'Done', 'u-triage')
+    await dragTo('Triage inbox', 'Closed', 'u-triage')
     expect(screen.getByRole('dialog', { name: 'Complete task' })).toBeTruthy()
   })
 

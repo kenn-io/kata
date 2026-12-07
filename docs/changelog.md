@@ -9,11 +9,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
-- See why a closed issue closed in `kata show`, `kata search` and `kata list`:
-  `[closed · done]`, or `[closed · superseded by abcd]` and
-  `[closed · duplicate of abcd]` when the close named a successor. `--agent`
-  output adds the reason and successor, and show, list and search responses
-  carry `successor` (API `0.108.0`; older daemons omit it and the CLI prints
+- See why a closed issue closed: `kata show` prints `[closed · done]`, or
+  `[closed · superseded by abcd]` and `[closed · duplicate of abcd]` when the
+  close named a successor, and `kata search` and `kata list` show the same
+  reason and successor on closed rows. `--agent` output adds the reason and
+  successor, and show, list and search responses carry `successor` when the
+  caller may read it (API `0.108.0`; older daemons omit it and the CLI prints
   the reason alone). See
   [Closed issue successor](reference/http-api.md#closed-issue-successor).
 - Author cron jobs with version-matched decision rules from `kata cron guide`
@@ -32,6 +33,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
   slow down as run history grows. Existing stores upgrade to schema 60 in place
   on SQLite or through the
   [offline PostgreSQL migration](development/postgres-migrations.md#schema-60-cron-run-summary-indexes).
+- The Web UI Status Board's Done column is now called Closed, matching Kata's
+  `closed` status, and each closed card shows why it was closed: Done, Won't
+  do, Duplicate, Superseded, or No change needed. See
+  [Work on a board](guide/web-ui.md#work-on-a-board).
 
 ## 0.25.0
 <small>2026-12-07</small>

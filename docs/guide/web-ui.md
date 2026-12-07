@@ -146,9 +146,10 @@ other browser preferences.
 On a project or **All open**, switch the **List**/**Board** control at the top
 of the list to **Board** to see that project, or all work across projects,
 as columns of cards. Other views have no board, so they do not show the
-control. A board across projects is titled **All tasks**, because Done holds
+control. A board across projects is titled **All tasks**, because Closed holds
 closed issues. Each card
-shows its ID, priority, title, owner, subtask progress, deadline, and labels.
+shows its ID, priority, title, owner, subtask progress, deadline, and labels;
+a closed card also shows why it was closed, such as **Done** or **Won't do**.
 The layout stays in the URL as `layout=board`, so a board is bookmarkable. Choosing a
 project or **All open** in the sidebar keeps the board; choosing any other view
 returns to the list.
@@ -161,7 +162,7 @@ It adds no workflow vocabulary of its own, so there is nothing to configure:
 | Open | Open issues nobody has claimed, or whose claim has expired | Releases the owner |
 | In progress | Open issues with an owner whose claim has not expired | Claims the issue for you if nobody owns it |
 | Needs attention | Open issues waiting on a human: an agent's `stuck` or `needs-human` signal, a `kata notify` request, or the `needs-review` label, as in the [Needs attention](#navigate-projects-and-collections) view | Not a move target; see below |
-| Done | Closed issues, newest first; the daemon sends 30 at a time and **Show more** loads the next 30, up to the newest 1,000, after which **Open Logbook** lists the rest | Opens the **Complete task** form, which asks for a reason, note, and evidence before closing |
+| Closed | Closed issues, newest first, each card naming its close reason; the daemon sends 30 at a time and **Show more** loads the next 30, up to the newest 1,000, after which **Open Logbook** lists the rest | Opens the **Complete task** form, which asks for a reason, note, and evidence before closing |
 
 Open, In progress, and Needs attention show 50 cards at a time; **Show more**
 adds the next 50. A card you move into a column stays in view below the
@@ -175,7 +176,7 @@ describe: `work.attention` becomes `ok` (In progress) or is removed (Open),
 `work.attention_msg` is removed, the requests you were reading are cleared as
 `kata notify --clear` would, and the `needs-review` label comes off. The
 card's menu says so (**Mark handled and move to In progress**), and so does
-the message after the move. Moving a card out of Done reopens it, then clears
+the message after the move. Moving a card out of Closed reopens it, then clears
 any of those signals left from before it closed, so it lands where you
 dropped it. If the reopen is refused, the signals stay. Each step of a move checks that the issue, labels included, is
 still as the board showed it or as the step before left it. If someone changed
@@ -236,12 +237,12 @@ the board but do not move cards.
 
 The board's **Display** menu, in the same place as the list's, chooses
 comfortable cards or compact cards, which show only the ID, priority, and title
-on one line; hover a compact card in Needs attention to read its reasons. Done, and any empty column while other columns have cards, has a
+on one line; hover a compact card in Needs attention to read its reasons. Closed, and any empty column while other columns have cards, has a
 collapse button in its header that shrinks the column to a narrow strip with its
 count; a collapsed column still accepts dropped cards. The browser remembers
 these choices.
 
-![Kata Web UI status board showing Open, In progress, Needs attention, and Done columns](/docs/assets/screenshots/web-ui/board.png)
+![Kata Web UI status board showing Open, In progress, Needs attention, and Closed columns](/docs/assets/screenshots/web-ui/board.png)
 
 ## Manage an issue
 
