@@ -96,6 +96,14 @@ func TestRenderRowShowsClosedLabelAfterTitle(t *testing.T) {
 	assert.Equal(t, "✓ abc1        done deal (carol) · wontfix\n", buf.String())
 }
 
+func TestClosedRowLabelWithoutReasonIsEmpty(t *testing.T) {
+	empty := ""
+	assert.Empty(t, closedRowLabel(nil, ""))
+	assert.Empty(t, closedRowLabel(&empty, "abcd"))
+	done := "done"
+	assert.Equal(t, "· done", closedRowLabel(&done, ""))
+}
+
 func TestClosedReasonAndSuccessorReachShowSearchAndList(t *testing.T) {
 	env, dir, pid := setupCLIWorkspace(t)
 	old := createIssue(t, env, pid, "zebrafish ledger")
