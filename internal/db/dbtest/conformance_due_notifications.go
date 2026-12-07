@@ -551,12 +551,18 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 		_, _, _, err := store.CloseIssue(ctx, issue.ID, "done", "coordinator", "", nil)
 		require.NoError(t, err)
 	}
+	// The stores stamp closes and events with the wall clock at millisecond
+	// precision, and the unblock rule compares those stamps, so steps that
+	// must order by time wait for the next millisecond.
+	nextMillisecond := func() {
+		time.Sleep(5 * time.Millisecond) //nolint:kennlint // sleeptest: the stores read the wall clock; distinct millisecond stamps are the input under test
+	}
 	const prefix = "No open blockers remain; last blocker closed: "
 
 	lateProject, err := store.CreateProject(ctx, "unblock-late-project")
 	require.NoError(t, err)
 	lateBlocker := create(lateProject.ID, "late blocker, never touched", nil)
-	time.Sleep(5 * time.Millisecond)
+	nextMillisecond()
 
 	blocked := create(project.ID, "blocked work", optIn)
 	first := create(project.ID, "first blocker", nil)
@@ -601,13 +607,13 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	// sends a new one naming it.
 	// Timestamps have millisecond precision; keep the second close apart from
 	// the first request.
-	time.Sleep(5 * time.Millisecond)
+	nextMillisecond()
 	_, _, _, err = store.ReopenIssue(ctx, third.ID, "coordinator")
 	require.NoError(t, err)
 	require.True(t, reconcile(blocked).Changed)
 	_, ok = slot(blocked)
 	assert.False(t, ok)
-	time.Sleep(5 * time.Millisecond)
+	nextMillisecond()
 	closeIssue(third)
 	require.True(t, reconcile(blocked).Changed)
 	message, ok = slot(blocked)
@@ -665,19 +671,19 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	rankedBlocked := create(project.ID, "ranked by archive time", optIn)
 	rankedFirst := create(project.ID, "ranked first blocker", nil)
 	block(rankedFirst, rankedBlocked)
-	time.Sleep(5 * time.Millisecond)
+	nextMillisecond()
 	closeIssue(rankedFirst)
-	time.Sleep(5 * time.Millisecond)
+	nextMillisecond()
 	require.True(t, reconcile(rankedBlocked).Changed)
 	message, ok = slot(rankedBlocked)
 	require.True(t, ok)
 	assert.Equal(t, prefix+rankedFirst.ShortID, message)
-	time.Sleep(5 * time.Millisecond)
+	nextMillisecond()
 	block(lateBlocker, rankedBlocked)
 	require.True(t, reconcile(rankedBlocked).Changed, "a new open blocker clears the unread request")
 	_, ok = slot(rankedBlocked)
 	assert.False(t, ok)
-	time.Sleep(5 * time.Millisecond)
+	nextMillisecond()
 	_, _, err = store.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: lateProject.ID, Actor: "coordinator", Force: true})
 	require.NoError(t, err)
 	require.True(t, reconcile(rankedBlocked).Changed)
