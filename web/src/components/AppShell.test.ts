@@ -2833,6 +2833,7 @@ describe('AppShell', () => {
         ...mutationProps(),
         daemons: [{ ...local, health: 'connected' as const }],
         activeDaemonID: 'local',
+        repositoryLinkingAllowed: true,
         onNavigate: vi.fn(),
         onCreateProject: vi.fn(async () => ({ changed: true })),
       },
@@ -2869,6 +2870,39 @@ describe('AppShell', () => {
     expect(setup().every((element) => element === null)).toBe(true)
   })
 
+  test('hides repository and agent setup when the CLI defaults to another daemon', () => {
+    // Plain `kata init` follows config.toml's active daemon, not the daemon this
+    // page selected, so a remote CLI default would put the project elsewhere.
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    render(AppShell, {
+      props: {
+        route: inboxRoute(),
+        snapshot: empty,
+        loading: false,
+        ...mutationProps(),
+        daemons: [
+          { id: 'local', url: '', local: true, default: false, auth: 'none', health: 'connected' },
+          {
+            id: 'remote',
+            url: 'https://daemon.example',
+            default: true,
+            auth: 'token',
+            health: 'connected',
+          },
+        ],
+        activeDaemonID: 'local',
+        repositoryLinkingAllowed: false,
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      },
+    })
+    expect(screen.getByRole('region', { name: 'Add a task' })).not.toBeNull()
+    expect(screen.queryByRole('region', { name: 'Link a Git repository' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Set up with your coding agent' })).toBeNull()
+  })
+
   test('hides repository and agent setup on a server opened by its network address', () => {
     // A server with no daemon catalog lists itself as its own local daemon.
     vi.stubGlobal('location', new URL('http://192.0.2.10:7777/kata?view=inbox'))
@@ -2885,6 +2919,7 @@ describe('AppShell', () => {
           { id: 'local', url: '', local: true, default: true, auth: 'none', health: 'connected' },
         ],
         activeDaemonID: 'local',
+        repositoryLinkingAllowed: true,
         onNavigate: vi.fn(),
         onCreateProject: vi.fn(async () => ({ changed: true })),
       },

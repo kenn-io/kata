@@ -294,10 +294,12 @@
     return () => clearInterval(timer)
   })
   let activeConnection = $derived(daemons.find((daemon) => daemon.id === activeDaemonID))
-  // `kata init` and agent setup reach only a daemon on this machine. A server
-  // opened directly also reports itself as its own local daemon.
+  // `kata init` and agent setup reach only a daemon on this machine, and only
+  // when the CLI's active daemon is that one too. A server opened directly also
+  // reports itself as its own local daemon.
   let localDaemon = $derived(
-    (activeConnection ? activeConnection.local === true : !activeDaemonID) &&
+    repositoryLinkingAllowed &&
+      (activeConnection ? activeConnection.local === true : !activeDaemonID) &&
       loopbackHost(globalThis.location?.hostname ?? ''),
   )
   let credentialExpired = $derived(
