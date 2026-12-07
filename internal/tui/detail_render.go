@@ -483,8 +483,6 @@ func renderInfoPrompt(s inputState, innerWidth int) string {
 // is itself wider than the row.
 const promptTitleFloor = 8
 
-const detailMinTabRows = 3
-
 // detailAnchors records the document row index where each section
 // begins, plus the document row of the section cursor. Tab and j/k
 // use these to scroll the unified viewport so the focused section /
