@@ -881,7 +881,8 @@ continue using numeric IDs.
 ## Closed issue successor
 
 Issue rows in show, list and search responses carry `closed_reason`. For an
-issue closed as `duplicate` or `superseded`, they also carry `successor`, an
+issue closed as `duplicate` or `superseded`, the show issue and each list row
+also carry `successor`; a search hit carries it on the result beside `issue`. It is an
 issue reference (`uid`, `short_id`, `qualified_id`, `title`, `status`) for the
 issue its effective close names. The daemon computes it on read from that close
 event. It is omitted when the close names no issue, when the issue no longer

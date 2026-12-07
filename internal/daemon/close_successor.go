@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"net/http"
 	"slices"
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/shortid"
 )
 
 // closeSuccessor resolves the issue named by the effective close of a
@@ -40,13 +42,24 @@ func closeSuccessor(ctx context.Context, store db.Storage, names *projectNames, 
 	if idx < 0 {
 		return nil, nil
 	}
-	// IssueByUID applies the caller's authorized projects, so a target in a
-	// project the caller may not read comes back as not found.
-	target, err := store.IssueByUID(ctx, payload.Evidence[idx].IssueRef, db.IncludeDeletedNo)
+	// Two layers keep a hidden target out: effectiveIssueCloseEvent already
+	// hides closes whose evidence names a project a restricted caller cannot
+	// read, and the lookups below filter by the caller's authorized projects
+	// too.
+	target, err := closeEvidenceTarget(ctx, store, *event, payload.Evidence[idx].IssueRef)
 	if errors.Is(err, db.ErrNotFound) {
 		return nil, nil
 	}
 	if err != nil {
+		return nil, err
+	}
+	// Probe the target's project on an isolated host decision: a denied probe
+	// must neither fail the request nor widen the request's host scope.
+	if err := authorizeCommentEndpoint(ctx, target.ProjectID); err != nil {
+		var apiErr *api.APIError
+		if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound {
+			return nil, nil
+		}
 		return nil, err
 	}
 	name, err := names.name(ctx, target.ProjectID)
@@ -55,4 +68,26 @@ func closeSuccessor(ctx context.Context, store db.Storage, names *projectNames, 
 	}
 	ref := issueRefFromDB(target, name)
 	return &ref, nil
+}
+
+// closeEvidenceTarget resolves the issue a close's evidence names. Current
+// closes store the target UID; closes written before evidence refs were
+// normalized hold the ref as typed (`abcd` or `project#abcd`), resolved
+// against the close event's project.
+func closeEvidenceTarget(ctx context.Context, store db.Storage, event db.Event, ref string) (db.Issue, error) {
+	parsed, err := shortid.Parse(ref)
+	if err != nil {
+		return db.Issue{}, db.ErrNotFound
+	}
+	if parsed.ULID != "" {
+		return store.IssueByUID(ctx, parsed.ULID, db.IncludeDeletedNo)
+	}
+	target, err := newProjectScopeEventIssueLookup(ctx, store).IssueByRef(event.ProjectUID, ref)
+	if err != nil {
+		return db.Issue{}, err
+	}
+	if target.DeletedAt != nil {
+		return db.Issue{}, db.ErrNotFound
+	}
+	return target, nil
 }

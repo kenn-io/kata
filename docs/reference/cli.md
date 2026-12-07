@@ -837,13 +837,14 @@ names, but it reads RFC 3339 instants in the viewer's zone. See
 Closed issues show why they closed in `kata show`, `kata search` and
 `kata list`. `kata show` prints `[closed · done]` after the title, or
 `[closed · superseded by abcd]` and `[closed · duplicate of abcd]` when the close
-named a successor. `kata search` puts the same text in its status column, with
-a qualified successor such as `example-project#abcd`. `kata list` appends
-`· superseded by abcd` after a closed row's owner. A successor in another
-project is qualified, and `kata list --all` always qualifies it. With `--agent`,
+named a successor. `kata search` puts the same text in its status column. `kata list` appends
+`· superseded by abcd` after a closed row's owner. A successor in the same
+project prints bare; one in another project is qualified
+(`example-project#abcd`), and `kata list --all` always qualifies it. With `--agent`,
 `show` adds `Reason` and `Successor` fields, and `search` and `list` rows add
-`reason` and `successor` keys. JSON carries `closed_reason` and `successor` on
-each issue (see the [HTTP API](http-api.md#version-history), API `0.104.0`).
+`reason` and `successor` keys. JSON carries `closed_reason` on each issue, and
+`successor` on the issue in `show` and `list`, or on each `results[]` entry
+beside `issue` in `search` (see the [HTTP API](http-api.md#version-history), API `0.104.0`).
 The daemon omits the successor from issue-scoped tokens and when the caller
 cannot see the successor's project, so older daemons and those callers see the
 reason alone.
