@@ -316,8 +316,8 @@ registration ownership if its generated entrypoint is missing, so repair and
 removal can recover safely, while edited or ambiguous artifacts stay untouched.
 A session OpenCode starts with a parent, such as a task-tool subagent, gets
 neither the contract nor the inbox; its lead keeps both. With v1 plugins on
-OpenCode releases whose system-transform hook passes no session id, children
-still receive them.
+OpenCode releases whose system-transform hook passes no session id, or when the
+session lookup fails, children still receive them.
 
 OpenClaw installs a native package along with its discovery and permission
 registration. Prompt and workspace capture must be authorized even for
