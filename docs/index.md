@@ -150,6 +150,7 @@ side. See [Comparisons](guide/comparisons.md) for the trade-offs.
 -   [__Cron__](reference/cron.md). Share job definitions and create recurring child issues.
 -   [__Cron for teams__](operations/cron-teams.md). Operate cron across hubs, devices and adapter runtimes.
 -   [__Cron failure alerts__](guide/cron-failure-alerts.md). Notify an inbox when a run fails.
+-   [__Author cron jobs__](guide/cron-authoring.md). Choose job settings and verify delivery with an agent.
 -   [__Plane sync__](operations/plane-sync.md). Mirror a Plane project into native issues.
 -   [__Linear sync__](operations/linear-sync.md). Import a selected team and synchronize completion and reopen.
 -   [__Todoist sync__](operations/todoist-sync.md). Mirror a Todoist project and sync task completion.

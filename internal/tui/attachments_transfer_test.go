@@ -108,8 +108,19 @@ func startStalledSave(t *testing.T) (m Model, dir string, finished <-chan tea.Ms
 	m, cmd := enterPath(t, m, 'w', filepath.Join(dir, "saved"))
 	require.NotNil(t, cmd)
 	require.True(t, m.input.saving)
+	transfer := m.transfer
 	out := make(chan tea.Msg, 1)
-	go func() { out <- cmd() }()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		out <- cmd()
+	}()
+	t.Cleanup(func() {
+		if transfer != nil {
+			transfer.cancel()
+		}
+		<-done
+	})
 	select {
 	case <-started:
 	case <-time.After(5 * time.Second):
@@ -151,13 +162,7 @@ func TestQuitKeysStayReachableDuringARunningTransfer(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			m, _, finished := startStalledSave(t)
-			t.Cleanup(func() {
-				if m.transfer != nil {
-					m.transfer.cancel()
-				}
-				<-finished
-			})
+			m, _, _ := startStalledSave(t)
 
 			var cmd tea.Cmd
 			for _, key := range tt.keys {
@@ -195,8 +200,19 @@ func startStalledUpload(t *testing.T) (m Model, finished <-chan tea.Msg) {
 	require.NoError(t, os.WriteFile(src, []byte("hello"), 0o600))
 	m, cmd := enterPath(t, m, 'U', src)
 	require.NotNil(t, cmd)
+	transfer := m.transfer
 	out := make(chan tea.Msg, 1)
-	go func() { out <- cmd() }()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		out <- cmd()
+	}()
+	t.Cleanup(func() {
+		if transfer != nil {
+			transfer.cancel()
+		}
+		<-done
+	})
 	select {
 	case <-started:
 	case <-time.After(5 * time.Second):
@@ -382,12 +398,13 @@ func TestSavePromptShrinksALongNameBeforeTheTypedPath(t *testing.T) {
 }
 
 func TestSavingPromptHintsAtEscAndShowsCancelling(t *testing.T) {
-	m, _, _ := startStalledSave(t)
+	m, _, finished := startStalledSave(t)
 	width := titleBarInnerWidth(80)
 	assert.Contains(t, stripANSI(renderInfoPrompt(m.input, width)), "esc cancels")
 
 	m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyEscape})
 	assert.Contains(t, stripANSI(renderInfoPrompt(m.input, width)), "cancelling")
+	awaitMsg(t, finished, "esc did not stop the transfer")
 }
 
 // heldCleanupAPI is a client whose save writes a temp file beside dest, then
@@ -498,16 +515,16 @@ func TestUploadRequiresA2xxResponseNamingTheAttachment(t *testing.T) {
 
 func recoveryClient(t *testing.T, refreshed *atomic.Bool, recovered http.RoundTripper) *Client {
 	t.Helper()
-	oldRefresh, oldLog := refreshLocalHTTPClientForTUI, tuiClientLogPathForTUI
-	t.Cleanup(func() { refreshLocalHTTPClientForTUI, tuiClientLogPathForTUI = oldRefresh, oldLog })
-	tuiClientLogPathForTUI = func() (string, error) { return filepath.Join(t.TempDir(), "tui.log"), nil }
-	refreshLocalHTTPClientForTUI = func(context.Context) (*http.Client, error) {
-		refreshed.Store(true)
-		return &http.Client{Timeout: time.Second, Transport: recovered}, nil
-	}
-	return NewClient(clientpkg.UnixBase, &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+	logPath := filepath.Join(t.TempDir(), "tui.log")
+	c := NewClient(clientpkg.UnixBase, &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return nil, errors.New("dial unix /tmp/missing.sock: connect: no such file or directory")
 	})})
+	c.tuiClientLogPath = func() (string, error) { return logPath, nil }
+	c.setLocalHTTPClientRefresh(func(context.Context) (*http.Client, error) {
+		refreshed.Store(true)
+		return &http.Client{Timeout: time.Second, Transport: recovered}, nil
+	})
+	return c
 }
 
 func TestSaveRecoversFromALocalDaemonRestart(t *testing.T) {

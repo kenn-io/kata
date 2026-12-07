@@ -2865,7 +2865,8 @@ and revoke the token during teardown.
 ## Cron
 
 `kata cron` stores shared jobs, workflows, and independent attributed run
-evidence. Its commands return JSON; run usage also has human and agent output.
+evidence. Its definition and evidence commands return JSON; run usage also has
+human and agent output.
 External adapters schedule and launch their own work. See [Cron](cron.md) for
 bounded documents, retry semantics,
 [saved job previews](cron.md#preview-saved-jobs), and
@@ -2876,6 +2877,10 @@ For common native child jobs and adapter prompt jobs, use
 You must supply explicit `--enabled`, `--catchup`, `--overlap`, schedule, and
 action choices. Advanced definitions and all updates still use the JSON file
 route.
+
+`kata cron guide` prints the embedded [authoring guide](../guide/cron-authoring.md)
+as Markdown without contacting a daemon. It matches the installed CLI version
+and covers job choices, adapter options, schedules, and delivery checks.
 
 ```sh
 kata cron job create --uid <job-uid> --file job.json --json
@@ -2901,6 +2906,7 @@ kata cron run request-cancel <run-uid> [--request-uid <uid>] [--ttl 600] --json
 kata cron request list [--state pending|answered|expired] --json
 kata cron new-uid --json
 kata cron capabilities --json
+kata cron guide
 kata cron run observe <run-uid> --json-input observation.json --json
 kata cron run list [--limit 100] [--before-uid <uid>] [--job-uid <job-uid>] [--status <status>[,<status>...]] [--reason <code>] --json
 kata cron run show <run-uid> --json

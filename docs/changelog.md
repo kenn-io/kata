@@ -9,10 +9,19 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Author cron jobs with version-matched decision rules from `kata cron guide`
+  or `kata_skills {"name":"cron"}`. The shared guide covers job kinds, known
+  identifiers, agent and model selection, staggered schedules, delivery checks
+  and reporting the next occurrence. See the
+  [authoring guide](guide/cron-authoring.md).
 - Record structured cron run reasons, triggers, steps, usage and log references,
   inspect them in the TUI, and filter history by reason through the CLI, API
-  and MCP. Reason filtering requires daemon API `0.102.0` or newer; the CLI
-  and MCP refuse older daemons. Existing v1 summaries remain supported. Upgrade
+  and MCP. Structured summaries and reason filtering require daemon API
+  `0.102.0` or newer; the CLI and MCP refuse older daemons with an upgrade
+  message. Before sending structured fields, adapters check
+  `cron_run_summary_v2` in `kata cron capabilities --json`: `event_features`
+  covers the daemon and `cli_features` covers the local CLI. Existing v1
+  summaries remain supported. Upgrade
   every project peer before enabling adapter v2 writes; older Kata versions
   cannot read stored v2 summaries after a downgrade. See
   [run summaries](reference/cron.md#structured-run-summaries). Hubs check
@@ -20,6 +29,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
   slow down as run history grows. Existing stores upgrade to schema 60 in place
   on SQLite or through the
   [offline PostgreSQL migration](development/postgres-migrations.md#schema-60-cron-run-summary-indexes).
+- The Web UI Status Board's Done column is now called Closed, matching Kata's
+  `closed` status, and each closed card shows why it was closed: Done, Won't
+  do, Duplicate, Superseded, or No change needed. See
+  [Work on a board](guide/web-ui.md#work-on-a-board).
 
 ## 0.25.0
 <small>2026-12-07</small>

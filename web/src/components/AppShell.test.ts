@@ -142,7 +142,7 @@ describe('AppShell', () => {
         'Open, 1 card',
         'In progress, 0 cards',
         'Needs attention, 0 cards',
-        'Done, 0 cards',
+        'Closed, 0 cards',
       ])
       expect(screen.queryByRole('button', { name: 'Edit board columns' })).toBeNull()
     })
@@ -261,7 +261,7 @@ describe('AppShell', () => {
       expect(onNavigate.mock.lastCall?.[0]).toMatchObject({ filters: { status: [] } })
     })
 
-    test('warns before a board card that blocks open tasks is moved to Done', async () => {
+    test('warns before a board card that blocks open tasks is moved to Closed', async () => {
       const current = snapshot()
       const blockerUID = '01J00000000000000000000001' // the fixture's Example issue
       // Blocks one open task the board shows nothing of, and one closed task.
@@ -295,7 +295,7 @@ describe('AppShell', () => {
       })
 
       await fireEvent.click(screen.getByRole('button', { name: 'Actions for Example issue' }))
-      await fireEvent.click(screen.getByRole('menuitem', { name: 'Move to Done' }))
+      await fireEvent.click(screen.getByRole('menuitem', { name: 'Move to Closed' }))
 
       const dialog = await screen.findByRole('dialog', { name: 'Complete task' })
       expect(within(dialog).getByText(/1 open task\s+loses this blocker\./)).toBeTruthy()
@@ -369,7 +369,7 @@ describe('AppShell', () => {
         },
       })
 
-      expect(screen.getByRole('region', { name: 'Done, 45 cards' })).toBeTruthy()
+      expect(screen.getByRole('region', { name: 'Closed, 45 cards' })).toBeTruthy()
       await fireEvent.click(screen.getByRole('button', { name: 'Show 15 more' }))
       expect(onShowMoreBoardDone).toHaveBeenCalledOnce()
     })
@@ -482,7 +482,7 @@ describe('AppShell', () => {
       ).toBe(true)
     })
 
-    test('remembers a collapsed Done column', async () => {
+    test('remembers a collapsed Closed column', async () => {
       const onPreferencesChange = vi.fn()
       render(AppShell, {
         props: {
@@ -496,7 +496,7 @@ describe('AppShell', () => {
         },
       })
 
-      await fireEvent.click(screen.getByRole('button', { name: 'Collapse Done' }))
+      await fireEvent.click(screen.getByRole('button', { name: 'Collapse Closed' }))
 
       expect(onPreferencesChange).toHaveBeenCalledWith(
         expect.objectContaining({ collapsedBoardColumns: ['done'] }),
@@ -2820,6 +2820,140 @@ describe('AppShell', () => {
       }
     },
   )
+  test('offers repository and agent setup only for an empty workspace on a local daemon', async () => {
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    const local = { id: 'local', url: '', local: true, default: true, auth: 'none' as const }
+    const view = render(AppShell, {
+      props: {
+        route: inboxRoute(),
+        snapshot: empty,
+        loading: false,
+        ...mutationProps(),
+        daemons: [{ ...local, health: 'connected' as const }],
+        activeDaemonID: 'local',
+        repositoryLinkingAllowed: true,
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      },
+    })
+    const setup = () => [
+      screen.queryByRole('region', { name: 'Link a Git repository' }),
+      screen.queryByRole('region', { name: 'Set up with your coding agent' }),
+      screen.queryByRole('navigation', { name: 'Kata documentation' }),
+    ]
+    expect(setup().every((element) => element !== null)).toBe(true)
+    expect(screen.getByRole('region', { name: 'Add a task' })).not.toBeNull()
+
+    // `kata init` on this machine cannot reach a remote daemon.
+    await view.rerender({
+      daemons: [
+        {
+          id: 'remote',
+          url: 'https://daemon.example',
+          default: true,
+          auth: 'token',
+          health: 'connected',
+        },
+      ],
+      activeDaemonID: 'remote',
+    })
+    expect(setup().every((element) => element === null)).toBe(true)
+    expect(screen.getByRole('textbox', { name: 'Quick capture' })).not.toBeNull()
+
+    await view.rerender({
+      daemons: [{ ...local, health: 'connected' }],
+      activeDaemonID: 'local',
+      snapshot: snapshot(),
+    })
+    expect(setup().every((element) => element === null)).toBe(true)
+  })
+
+  test('hides repository and agent setup when the CLI defaults to another daemon', () => {
+    // Plain `kata init` follows config.toml's active daemon, not the daemon this
+    // page selected, so a remote CLI default would put the project elsewhere.
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    render(AppShell, {
+      props: {
+        route: inboxRoute(),
+        snapshot: empty,
+        loading: false,
+        ...mutationProps(),
+        daemons: [
+          { id: 'local', url: '', local: true, default: false, auth: 'none', health: 'connected' },
+          {
+            id: 'remote',
+            url: 'https://daemon.example',
+            default: true,
+            auth: 'token',
+            health: 'connected',
+          },
+        ],
+        activeDaemonID: 'local',
+        repositoryLinkingAllowed: false,
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      },
+    })
+    expect(screen.getByRole('region', { name: 'Add a task' })).not.toBeNull()
+    expect(screen.queryByRole('region', { name: 'Link a Git repository' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Set up with your coding agent' })).toBeNull()
+  })
+
+  test('hides repository and agent setup on a server opened by its network address', () => {
+    // A server with no daemon catalog lists itself as its own local daemon.
+    vi.stubGlobal('location', new URL('http://192.0.2.10:7777/kata?view=inbox'))
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    render(AppShell, {
+      props: {
+        route: inboxRoute(),
+        snapshot: empty,
+        loading: false,
+        ...mutationProps(),
+        daemons: [
+          { id: 'local', url: '', local: true, default: true, auth: 'none', health: 'connected' },
+        ],
+        activeDaemonID: 'local',
+        repositoryLinkingAllowed: true,
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      },
+    })
+    expect(screen.getByRole('region', { name: 'Add a task' })).not.toBeNull()
+    expect(screen.queryByRole('region', { name: 'Link a Git repository' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Set up with your coding agent' })).toBeNull()
+  })
+
+  test('keeps a first-task draft focused when the first task arrives', async () => {
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    const view = render(AppShell, {
+      props: {
+        route: inboxRoute(),
+        snapshot: empty,
+        loading: false,
+        ...mutationProps(),
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      },
+    })
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
+    input.focus()
+    await fireEvent.input(input, { target: { value: 'Example draft' } })
+
+    await view.rerender({ snapshot: snapshot() })
+
+    expect(screen.queryByRole('region', { name: 'Add a task' })).toBeNull()
+    expect(document.activeElement).toBe(input)
+    expect(input.value).toBe('Example draft')
+  })
+
   test('keeps a GitHub retry available when a partial import adds tasks', async () => {
     const empty = snapshot()
     empty.collection = []

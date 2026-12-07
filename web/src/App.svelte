@@ -210,7 +210,7 @@
         : 'unavailable',
   )
   let preferences = $state(loadPreferences())
-  // How many closed issues the board's Done column has loaded from the server.
+  // How many closed issues the board's Closed column has loaded from the server.
   let boardClosedLimit = defaultDoneLimit
   let versionMismatch = $state(false)
   let liveUpdatesReconnecting = $state(false)
