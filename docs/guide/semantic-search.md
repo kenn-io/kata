@@ -276,8 +276,10 @@ the search mode:
   503 so callers asking for semantic results know they did not get them. When
   embeddings are not configured at all, these modes return HTTP 400.
 
-Search accepts `--status open` or `--status closed` in every mode, and omitting
-the flag searches both statuses. Both retrieval legs filter before applying
+Search accepts `--status open`, `--status closed` or `--status all` in every
+mode. Omitting the flag uses `[search].default_status` from the client's config
+(see [Default status for search](../reference/configuration.md#default-status-for-search))
+and otherwise searches both statuses. Both retrieval legs filter before applying
 their result limits. Because the vector leg checks the current issue status,
 closing or reopening an issue takes effect without waiting for embeddings to
 refresh. Comments remain lexical-only matches.

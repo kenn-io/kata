@@ -66,10 +66,17 @@ per match.`,
 					}
 					return &cliError{Message: err.Error(), Kind: kindValidation, ExitCode: ExitValidation}
 				}
-				issueStatus = configured
+				if configured != "" {
+					// Marking the flag changed lets continuation commands keep the
+					// effective status.
+					if err := cmd.Flags().Set("status", configured); err != nil {
+						return err
+					}
+				}
 			}
-			if issueStatus == "all" {
-				issueStatus = ""
+			statusFilter := issueStatus
+			if statusFilter == "all" {
+				statusFilter = ""
 			}
 			modeFlags := 0
 			for _, b := range []bool{lexical, hybrid, semantic} {
@@ -119,7 +126,7 @@ per match.`,
 				if err := requireDaemonAPIVersion(ctx, client, baseURL, apiVersionDiscoveryPagination, "lexical search pagination"); err != nil {
 					return err
 				}
-			} else if issueStatus != "" {
+			} else if statusFilter != "" {
 				if err := requireDaemonAPIVersion(ctx, client, baseURL, apiVersionSearchStatus, "status-filtered search"); err != nil {
 					return err
 				}
@@ -140,8 +147,8 @@ per match.`,
 			if cursor != "" {
 				params.Cursor = &cursor
 			}
-			if issueStatus != "" {
-				params.Status = new(generated.SearchIssuesQueryStatus(issueStatus))
+			if statusFilter != "" {
+				params.Status = new(generated.SearchIssuesQueryStatus(statusFilter))
 			}
 			if includeDeleted {
 				params.IncludeDeleted = &includeDeleted

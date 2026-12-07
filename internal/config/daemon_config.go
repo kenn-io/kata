@@ -166,13 +166,11 @@ func (c DaemonConfig) AutostartIdleTimeoutDuration() (time.Duration, error) {
 	return duration, nil
 }
 
-// SearchConfig is the [search] block of <KATA_HOME>/config.toml: the CLI's
-// default status and [search.embeddings]; lexical FTS needs no configuration.
+// SearchConfig is the [search.embeddings] block of <KATA_HOME>/config.toml;
+// lexical FTS needs no configuration. [search].default_status is a client-only
+// key read by ReadSearchDefaultStatus and skipped by daemon decoding.
 type SearchConfig struct {
-	// DefaultStatus is a CLI-only default for `kata search --status`; the
-	// daemon ignores it.
-	DefaultStatus string           `toml:"default_status"`
-	Embeddings    EmbeddingsConfig `toml:"embeddings"`
+	Embeddings EmbeddingsConfig `toml:"embeddings"`
 }
 
 // EmbeddingsConfig opts into semantic search with Local or a BaseURL and Model.
@@ -806,7 +804,7 @@ func decodeSectionData(data []byte, name string, dst any) error {
 func checkUndecodedSection(undecoded []toml.Key, name string) error {
 	var unknown []string
 	for _, key := range undecoded {
-		if len(key) > 0 && key[0] == name {
+		if len(key) > 0 && key[0] == name && !isSearchClientKey(key) {
 			unknown = append(unknown, key.String())
 		}
 	}
@@ -816,7 +814,14 @@ func checkUndecodedSection(undecoded []toml.Key, name string) error {
 	return nil
 }
 
+func isSearchClientKey(key toml.Key) bool {
+	return len(key) == 2 && key[0] == "search" && key[1] == "default_status"
+}
+
 func isClientConfigKey(key toml.Key) bool {
+	if isSearchClientKey(key) {
+		return true
+	}
 	return len(key) > 0 && (key[0] == "display" || key[0] == "create" || key[0] == "agent_hooks")
 }
 

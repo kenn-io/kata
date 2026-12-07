@@ -948,6 +948,11 @@ query word. If the first page of a multi-word lexical search finds nothing,
 even when status or label filters are set. `--quiet` suppresses this hint. JSON
 output adds a `hints` entry with code `every_word_required` and that message.
 
+`--status` takes `open`, `closed` or `all`. When you omit it, `kata search` uses
+`[search].default_status` from your config and otherwise searches both statuses;
+see [Default status for search](configuration.md#default-status-for-search). A
+continuation command keeps the status that applied.
+
 When a local daemon has search by meaning turned off, the first page of
 `kata search` prints a setup hint to stderr, including with `--lexical`, naming
 **Settings** and `kata daemon local-embeddings`. `--quiet` and `--agent`

@@ -12,10 +12,13 @@ bindings, local per-machine overrides, and daemon settings.
 ## Validation by command
 
 Several commands read only the configuration sections they use: TUI preferences
-and connection, federation spoke authentication,
-`kata federation embedding-recipe`, and `kata doctor`'s daemon lookup. Those
+and connection, federation spoke authentication, `kata search`'s
+`[search].default_status`, `kata federation embedding-recipe`, and
+`kata doctor`'s daemon lookup. Those
 commands still reject bad values and unknown keys in the sections they read,
-including `[tui]`, `[search]`, and the daemon catalog. Only `kata doctor`'s
+including `[tui]`, `[search]`, and the daemon catalog. `kata search` validates
+only `default_status`, and only when `--status` is omitted; it leaves
+`[search.embeddings]` to the daemon. Only `kata doctor`'s
 configuration check and `kata daemon start` validate the full configuration.
 
 ## Closing-session transcripts

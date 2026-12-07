@@ -569,3 +569,35 @@ func TestSearchDefaultStatus(t *testing.T) {
 		})
 	}
 }
+
+func TestSearch_ContinuationKeepsEffectiveStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name, config string
+		args         []string
+		want         string
+	}{
+		{name: "config default", config: "[search]\ndefault_status = 'open'", want: "--status open"},
+		{name: "explicit all over config", config: "[search]\ndefault_status = 'open'", args: []string{"--status", "all"}, want: "--status all"},
+		{name: "no status", want: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, dir, pid := setupCLIWorkspace(t)
+			if tc.config != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(env.Home, "config.toml"), []byte(tc.config), 0o600))
+			}
+			for _, title := range []string{"paging first", "paging second"} {
+				createIssue(t, env, pid, title)
+			}
+			args := append([]string{"search", "paging", "--lexical", "--limit", "1"}, tc.args...)
+			_, stderr, err := runCLIWithErr(t, env, dir, args...)
+			require.NoError(t, err, stderr)
+			_, command, ok := strings.Cut(stderr, "continue with ")
+			require.True(t, ok, stderr)
+			if tc.want == "" {
+				assert.NotContains(t, command, "--status")
+			} else {
+				assert.Contains(t, command, tc.want)
+			}
+		})
+	}
+}

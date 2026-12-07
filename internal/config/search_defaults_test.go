@@ -24,7 +24,9 @@ func TestReadSearchDefaultStatus(t *testing.T) {
 		{name: "all", text: "[search]\ndefault_status = 'all'", want: "all"},
 		{name: "bogus", text: "[search]\ndefault_status = 'bogus'", wantErr: "search.default_status must be open, closed or all"},
 		{name: "with embeddings", text: "[search]\ndefault_status = 'open'\n[search.embeddings]\nmodel = 'example-model'", want: "open"},
-		{name: "unknown key", text: "[search]\ndefault_stat = 'open'", wantErr: "search.default_stat"},
+		{name: "integer", text: "[search]\ndefault_status = 1", wantErr: "search.default_status must be open, closed or all"},
+		{name: "array", text: "[search]\ndefault_status = ['open']", wantErr: "search.default_status must be open, closed or all"},
+		{name: "stale embeddings key", text: "[search]\ndefault_status = 'open'\n[search.embeddings]\nbogus_key = true", want: "open"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -40,6 +42,24 @@ func TestReadSearchDefaultStatus(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestSearchDefaultStatusDoesNotBreakDaemonOrAuthReaders(t *testing.T) {
+	for _, value := range []string{"1", "['open']", "'open'", "'bogus'"} {
+		t.Run(value, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("KATA_HOME", home)
+			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[auth]\ntoken = 'client-token'\n[search]\ndefault_status = "+value+"\n"), 0o600))
+
+			auth, err := config.ReadAuthConfig()
+			require.NoError(t, err)
+			assert.Equal(t, "client-token", auth.Token)
+			_, err = config.ReadDaemonConfig()
+			require.NoError(t, err)
+			_, err = config.ReadSearchConfig()
+			require.NoError(t, err)
 		})
 	}
 }
