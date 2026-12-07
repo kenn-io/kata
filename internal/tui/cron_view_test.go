@@ -645,7 +645,15 @@ func TestCronStaleRunRendering(t *testing.T) {
 	for _, tab := range []rune{'2', '4'} {
 		view := sendRune(m, tab)
 		require.Contains(t, view.viewBody(), "running · stale", "last loaded run uses the same verdict")
-		view = sendKey(view, tea.KeyEnter)
+		if tab == '2' {
+			// A job's detail reads that job's own runs.
+			view.api = &cronReadTestAPI{KataAPI: &inboxTestAPI{}, data: *view.cron.data, pages: map[string]cronTestPage{historyJob + "@": {runs: []generated.CronRun{*r}}}}
+			var cmd tea.Cmd
+			view, cmd = updateModel(view, tea.KeyPressMsg{Code: tea.KeyEnter})
+			view = drainCron(view, cmd)
+		} else {
+			view = sendKey(view, tea.KeyEnter)
+		}
 		_, _, lines := cronScreen(view)
 		var history strings.Builder
 		for _, line := range lines {

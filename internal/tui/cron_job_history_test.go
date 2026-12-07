@@ -137,7 +137,7 @@ type cronReloadReadAPI struct {
 	projectRunReads int
 }
 
-func (a *cronReloadReadAPI) ListCronRuns(ctx context.Context, id int64) ([]generated.CronRun, error) {
+func (a *cronReloadReadAPI) ListCronRuns(ctx context.Context, id int64) (CronRunPage, error) {
 	a.projectRunReads++
 	return a.cronReadTestAPI.ListCronRuns(ctx, id)
 }

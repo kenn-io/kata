@@ -348,7 +348,7 @@ func TestCronClientPagesSelectedJobRuns(t *testing.T) {
 		run, err := client.ObserveCronRunWithResponse(ctx, &generated.ObserveCronRunRequestOptions{
 			PathParams: &generated.ObserveCronRunPath{ProjectID: project.ID, RunUID: fmt.Sprintf("01ARZ3NDEKTSV4RRFFQ69G5FB%d", i)},
 			Body: &generated.ObserveCronRunBody{
-				Actor: new("worker"), Status: "succeeded", JobUID: new(job), DefinitionEventUID: &shown.DefinitionEventUID,
+				Actor: new("worker"), Status: "succeeded", JobUID: new(job), DefinitionEventUID: &shown.Job.DefinitionEventUID,
 				Summary: generated.Summary{Version: 1, Message: new(fmt.Sprint("run ", i))},
 			},
 		})

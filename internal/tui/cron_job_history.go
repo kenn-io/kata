@@ -186,7 +186,7 @@ func cronJobRuns(d *cronDoc, h *cronJobHistory, job string, events uint64) {
 	d.text(cronObservationSummary(h.runs, false), cronRef{})
 	d.section("Run links · " + cronCount(len(h.runs), "loaded run"))
 	for _, r := range h.runs {
-		d.text(r.Status+" · "+r.CreatedAt.Format(time.RFC3339)+" · "+deref(r.Summary.Message), cronRef{cronRuns, r.UID})
+		d.text(cronRunStatus(r)+" · "+r.CreatedAt.Format(time.RFC3339)+" · "+deref(r.Summary.Message), cronRef{cronRuns, r.UID})
 	}
 	switch {
 	case refreshing:
