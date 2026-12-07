@@ -120,7 +120,11 @@ func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opt
 	missing := false
 	var problem agentsetup.Status
 	for _, kind := range kinds {
-		probe, cancel := context.WithTimeout(ctx, 5*time.Second)
+		probe := ctx
+		cancel := func() {}
+		if agenthook.Agent(name) != agenthook.AgentCodex {
+			probe, cancel = context.WithTimeout(ctx, 5*time.Second)
+		}
 		result, err := agenthook.Check(probe, agenthook.Agent(name), setupHookRegistration(opts, kind, workspace))
 		cancel()
 		if err != nil {

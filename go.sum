@@ -414,6 +414,8 @@ go.kenn.io/kit v0.63.1-0.20261205050613-45f5fd5b7647 h1:mCtVA13NBtY5U8E7dXQIzmoy
 go.kenn.io/kit v0.63.1-0.20261205050613-45f5fd5b7647/go.mod h1:1k0ebi/ghoVrKCovoqkPK0QrUdjDHL0oRj192xZMqI4=
 go.kenn.io/kit v0.64.1-0.20261205061925-9dd1fde40507 h1:JfxExUSVy0ZQ188uRb9zkgchEYWFjD3v1h2YLi5ghk8=
 go.kenn.io/kit v0.64.1-0.20261205061925-9dd1fde40507/go.mod h1:1k0ebi/ghoVrKCovoqkPK0QrUdjDHL0oRj192xZMqI4=
+go.kenn.io/kit v0.64.1 h1:dkcQi8SfiXQAWMHg/WaCtAex2zQ0D3hXeVCjqsAfRwg=
+go.kenn.io/kit v0.64.1/go.mod h1:1k0ebi/ghoVrKCovoqkPK0QrUdjDHL0oRj192xZMqI4=
 go.opentelemetry.io/auto/sdk v1.2.1 h1:jXsnJ4Lmnqd11kwkBV2LgLoFMZKizbCi5fNZ/ipaZ64=
 go.opentelemetry.io/auto/sdk v1.2.1/go.mod h1:KRTj+aOaElaLi+wW1kO/DZRXwkF4C5xPbEe3ZiIhN7Y=
 go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.72.0 h1:LxwW/9ctSCv+QkE/cLR7M91ZIkXNMqJtEMi1vCw9U8s=

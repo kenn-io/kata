@@ -194,12 +194,28 @@ func TestAgentSetupCodexTrustAndDeadlines(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "ok", string(status.State), status.Reason)
 	t.Setenv("KATA_TEST_CODEX_AGENT", "hang")
-	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	status, err = checkAgentSetup(ctx, "codex")
 	require.NoError(t, err)
-	require.NoError(t, ctx.Err(), "codex probe must enforce its own deadline before the caller timeout")
+	require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
 	require.Contains(t, status.Reason, "deadline exceeded")
+}
+
+func TestAgentSetupCodexSlowFirstStart(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	installCodexAgentFixture(t, "cold")
+	t.Setenv("TEST_HOOK_TRUST", "trusted")
+
+	report, err := runAgentSetup(t, "codex")
+	require.NoError(t, err, report.Rows)
+	require.Len(t, report.Rows, 1)
+	require.Equal(t, "ok", report.Rows[0].State)
+	require.Equal(t, 3, report.Rows[0].HookCount)
+
+	require.NoError(t, os.Remove(filepath.Join(home, "codex", "cold-started")))
+	check := doctorAgent(t.Context(), "codex")
+	require.Equal(t, "ok", string(check.Status), check.Summary)
 }
 
 func TestAgentSetupKeepsTrustedForeignCodexHook(t *testing.T) {
