@@ -144,6 +144,7 @@ func TestPlanDueNotificationUnblocked(t *testing.T) {
 	setEvent := func(id int64, from, to string) Event {
 		return Event{
 			ID:      id,
+			Actor:   "worker-a",
 			Type:    "issue.metadata_updated",
 			Payload: `{"diff":{"` + key + `":{"from":` + from + `,"to":` + to + `}}}`,
 		}
@@ -206,28 +207,38 @@ func TestPlanDueNotificationUnblocked(t *testing.T) {
 		patch := plan(`{"notify_on_unblock":true}`, "worker-a", "abcd", history)
 		assert.JSONEq(t, sent, string(patch[key]))
 	})
-	t.Run("a renamed blocker project does not resend a delivered request", func(t *testing.T) {
+	t.Run("a renamed blocker project does not resend a request the recipient cleared", func(t *testing.T) {
 		history := []Event{
 			setEvent(11, "null", msg("old#abcd")),
 			setEvent(12, msg("old#abcd"), "null"),
 		}
 		assert.Empty(t, plan(`{"notify_on_unblock":true}`, "worker-a", "new#abcd", history))
 	})
+	t.Run("a request the system withdrew does not count", func(t *testing.T) {
+		withdrawn := setEvent(12, sent, "null")
+		withdrawn.Actor = "system"
+		history := []Event{setEvent(11, "null", sent), withdrawn}
+		patch := plan(`{"notify_on_unblock":true}`, "worker-a", "abcd", history)
+		assert.JSONEq(t, sent, string(patch[key]))
+	})
+	t.Run("a clear by the recipient after the departure suppresses", func(t *testing.T) {
+		history := []Event{setEvent(11, "null", sent), setEvent(12, sent, "null")}
+		assert.Empty(t, plan(`{"notify_on_unblock":true}`, "worker-a", "abcd", history))
+	})
+	t.Run("a clear by the recipient before the departure does not suppress", func(t *testing.T) {
+		history := []Event{setEvent(departureEvent-2, "null", sent), setEvent(departureEvent-1, sent, "null")}
+		patch := plan(`{"notify_on_unblock":true}`, "worker-a", "abcd", history)
+		assert.JSONEq(t, sent, string(patch[key]))
+	})
+	t.Run("clearing a manual request is not a cleared unblock request", func(t *testing.T) {
+		manual := `{"from":"coordinator","message":"Please review"}`
+		history := []Event{setEvent(11, manual, "null")}
+		patch := plan(`{"notify_on_unblock":true}`, "worker-a", "abcd", history)
+		assert.JSONEq(t, sent, string(patch[key]))
+	})
 	t.Run("a renamed blocker project keeps an unread request", func(t *testing.T) {
 		old := msg("old#abcd")
 		assert.Empty(t, plan(`{"notify_on_unblock":true,"`+key+`":`+old+`}`, "worker-a", "new#abcd", nil))
-	})
-	t.Run("a request delivered in the created snapshot counts", func(t *testing.T) {
-		history := []Event{{
-			ID: 11, Type: "issue.created",
-			Payload: `{"metadata":{"` + key + `":` + sent + `}}`,
-		}}
-		assert.Empty(t, plan(`{"notify_on_unblock":true}`, "worker-a", "abcd", history))
-	})
-	t.Run("a request written before the departure does not count", func(t *testing.T) {
-		history := []Event{setEvent(departureEvent, "null", sent)}
-		patch := plan(`{"notify_on_unblock":true}`, "worker-a", "abcd", history)
-		assert.JSONEq(t, sent, string(patch[key]))
 	})
 	t.Run("a blocker ref beyond the message budget sends nothing", func(t *testing.T) {
 		assert.Empty(t, plan(`{"notify_on_unblock":true}`, "worker-a", strings.Repeat("a", notification.MessageMaxBytes), nil))

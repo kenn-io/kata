@@ -133,8 +133,10 @@ at once. An unread request keeps the blocker it named until the recipient clears
 it. Removing a `blocks` link leaves the issue blocked by the links that remain:
 if only closed blockers are left, the request names the one that closed last,
 and removing the last link withdraws an unread request. An issue with no
-`blocks` link gets no request. A request the recipient cleared is sent again
-only when a blocker closes after it.
+`blocks` link gets no request. A request Kata withdrew (a new blocker, a
+removed link, or `notify_on_unblock` set to `false`) is sent again once the
+issue is unblocked. A request the recipient cleared is not sent again until a
+blocker closes again after it.
 
 `attachment.*` keys hold
 [Docbank file references](../guide/attachments.md#read-references-as-metadata).

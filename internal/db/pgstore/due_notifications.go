@@ -196,16 +196,18 @@ func enabledSpokeProjectTx(ctx context.Context, tx *sql.Tx, projectID int64) (bo
 }
 
 // unblockedBySQL lists every blocker of one issue with the latest local event
-// that closed it, deleted it, or archived its project. It applies the
+// that closed it (an issue.closed event, or an issue.updated event whose payload
+// sets the status to closed, as import and status sync write), deleted it, or
+// archived its project. A subquery runs only for a state the blocker is in. It applies the
 // ready-queue predicate without actor authorization because the sweeper runs as
 // the system. Events match by issue id, or by uid for an event ingested
 // without a local issue row.
 const unblockedBySQL = `
 	SELECT CASE WHEN blocker.project_id = $1 THEN blocker.short_id ELSE bp.name || '#' || blocker.short_id END,
 	       blocker.status <> 'open', blocker.deleted_at IS NOT NULL, bp.deleted_at IS NOT NULL,
-	       COALESCE((SELECT MAX(e.id) FROM events e WHERE e.type = 'issue.closed' AND (e.issue_id = blocker.id OR (e.issue_id IS NULL AND e.issue_uid = blocker.uid))), 0),
-	       COALESCE((SELECT MAX(e.id) FROM events e WHERE e.type = 'issue.soft_deleted' AND (e.issue_id = blocker.id OR (e.issue_id IS NULL AND e.issue_uid = blocker.uid))), 0),
-	       COALESCE((SELECT MAX(e.id) FROM events e WHERE e.type = 'project.removed' AND e.project_id = bp.id), 0)
+	       COALESCE(CASE WHEN blocker.status <> 'open' THEN (SELECT MAX(e.id) FROM events e WHERE (e.type = 'issue.closed' OR (e.type = 'issue.updated' AND e.payload::jsonb ->> 'status' = 'closed')) AND (e.issue_id = blocker.id OR (e.issue_id IS NULL AND e.issue_uid = blocker.uid))) END, 0),
+	       COALESCE(CASE WHEN blocker.deleted_at IS NOT NULL THEN (SELECT MAX(e.id) FROM events e WHERE e.type = 'issue.soft_deleted' AND (e.issue_id = blocker.id OR (e.issue_id IS NULL AND e.issue_uid = blocker.uid))) END, 0),
+	       COALESCE(CASE WHEN bp.deleted_at IS NOT NULL THEN (SELECT MAX(e.id) FROM events e WHERE e.type = 'project.removed' AND e.project_id = bp.id) END, 0)
 	  FROM links l
 	  JOIN issues blocker ON blocker.id = l.from_issue_id
 	  JOIN projects bp ON bp.id = blocker.project_id
@@ -236,7 +238,7 @@ func unblockedByTx(ctx context.Context, tx *sql.Tx, issueID, projectID int64) (d
 
 func issueMetadataHistoryTx(ctx context.Context, tx *sql.Tx, issueID int64, issueUID string) ([]db.Event, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, uid, origin_instance_uid, type, payload, hlc_physical_ms, hlc_counter, created_at
+		SELECT id, uid, origin_instance_uid, type, actor, payload, hlc_physical_ms, hlc_counter, created_at
 		  FROM events
 		 WHERE (issue_id = $1 OR (issue_id IS NULL AND issue_uid = $2))
 		   AND type IN ('issue.created', 'issue.snapshot', 'issue.restated', 'issue.metadata_updated', 'issue.scheduled_reached', 'recurrence.materialized')
@@ -249,7 +251,7 @@ func issueMetadataHistoryTx(ctx context.Context, tx *sql.Tx, issueID int64, issu
 	for rows.Next() {
 		var event db.Event
 		var createdAt string
-		if err := rows.Scan(&event.ID, &event.UID, &event.OriginInstanceUID, &event.Type, &event.Payload,
+		if err := rows.Scan(&event.ID, &event.UID, &event.OriginInstanceUID, &event.Type, &event.Actor, &event.Payload,
 			&event.HLCPhysicalMS, &event.HLCCounter, &createdAt); err != nil {
 			return nil, fmt.Errorf("scan due notification history: %w", mapSQLError(err, nil))
 		}

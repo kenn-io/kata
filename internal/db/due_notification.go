@@ -17,8 +17,8 @@ type Unblocked struct {
 	// By is the display ref of the blocker that closed last.
 	By string
 	// AfterEventID is the local event id of the event by which that blocker
-	// stopped blocking, or 0 when the local log holds none (imported data). A
-	// request counts as sent only when it was written by a later local event.
+	// stopped blocking, or 0 when the local log holds none (imported data). Only
+	// a recipient's clear by a later local event suppresses a new request.
 	AfterEventID int64
 }
 
@@ -80,9 +80,11 @@ func NotifyOnUnblock(current jsontext.Value) bool {
 // PlanDueNotification returns an ordinary issue metadata patch. An empty map
 // means the issue's current inbox state already matches its planning dates.
 // unblocked names the blocker that closed last, or is the zero value when the
-// issue is not opted in or still has an open blocker. An unblock request counts
-// as sent once one was delivered after that blocker departed, whatever its ref
-// text, so a renamed project neither resends nor discards an unread request.
+// issue is not opted in or still has an open blocker. While the issue is
+// unblocked and the slot is empty, an unblock request is written unless a
+// non-system actor cleared one after that blocker departed. A request the
+// system withdrew does not count, and the ref text is not compared, so a renamed
+// project neither resends after a clear nor discards an unread request.
 // Only scheduled dates use scheduledDefaultTimezone's recurrence fallback.
 func PlanDueNotification(
 	current jsontext.Value,
@@ -171,7 +173,7 @@ func PlanDueNotification(
 			return nil, err
 		}
 		if source.kind == notification.Unblocked {
-			if unblockDelivered(history, targetKey, unblocked.AfterEventID) {
+			if unblockClearedByRecipient(history, targetKey, unblocked.AfterEventID) {
 				continue
 			}
 		} else if dueNotificationDelivered(history, targetKey, desired) {
@@ -219,36 +221,36 @@ func equalNotificationValue(left, right jsontext.Value) bool {
 	return bytes.Equal(metadata.NormalizeJSON(left), metadata.NormalizeJSON(right))
 }
 
-// unblockDelivered reports whether history holds an event, with a local event
-// id above after, that set key to an automatic unblock request. Local ids follow
-// the order this daemon applied events, so a close that arrived through
-// federation still precedes the request written after it.
-func unblockDelivered(history []Event, key string, after int64) bool {
-	isUnblocked := func(raw jsontext.Value) bool {
-		automatic, ok := notification.ParseAutomatic(key, raw)
-		return ok && automatic.Kind == notification.Unblocked
-	}
+// systemActor is the actor the sweeper records for its own metadata writes.
+const systemActor = "system"
+
+// unblockClearedByRecipient reports whether history holds an event, with a
+// local event id above after, by which a non-system actor cleared an automatic
+// unblock request from key. Clears by the system (a new blocker, a removed link,
+// an opt-out) withdraw a request and do not count, so the request is written
+// again once the issue is unblocked. Local ids follow the order this daemon
+// applied events, so a close that arrived through federation still precedes a
+// clear written after it.
+func unblockClearedByRecipient(history []Event, key string, after int64) bool {
 	for _, event := range history {
-		if event.ID <= after {
+		if event.ID <= after || event.Type != "issue.metadata_updated" || event.Actor == systemActor {
 			continue
 		}
-		var payload map[string]jsontext.Value
+		var payload struct {
+			Diff map[string]struct {
+				From jsontext.Value `json:"from"`
+				To   jsontext.Value `json:"to"`
+			} `json:"diff"`
+		}
 		if json.Unmarshal([]byte(event.Payload), &payload) != nil {
 			continue
 		}
-		switch event.Type {
-		case "issue.created", "issue.snapshot", RepeatedImportEventType:
-			var values map[string]jsontext.Value
-			if json.Unmarshal(payload["metadata"], &values) == nil && isUnblocked(values[key]) {
-				return true
-			}
-		case "issue.metadata_updated":
-			var diff map[string]struct {
-				To jsontext.Value `json:"to"`
-			}
-			if json.Unmarshal(payload["diff"], &diff) == nil && isUnblocked(diff[key].To) {
-				return true
-			}
+		change, ok := payload.Diff[key]
+		if !ok || (len(change.To) > 0 && string(change.To) != "null") {
+			continue
+		}
+		if automatic, ok := notification.ParseAutomatic(key, change.From); ok && automatic.Kind == notification.Unblocked {
+			return true
 		}
 	}
 	return false

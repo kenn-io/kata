@@ -704,6 +704,56 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	assert.False(t, ok)
 	assert.False(t, candidate(unlinkBlocked))
 
+	// A request the system withdrew (a new blocker, then that link removed)
+	// is written again naming the closed blocker; so is one withdrawn by an
+	// opt-out when the issue opts in again. One the recipient cleared is not.
+	withdrawBlocked := create(project.ID, "blocked, request withdrawn", optIn)
+	withdrawClosed := create(project.ID, "withdraw closed blocker", nil)
+	withdrawOpen := create(project.ID, "withdraw open blocker", nil)
+	block(withdrawClosed, withdrawBlocked)
+	closeIssue(withdrawClosed)
+	require.True(t, reconcile(withdrawBlocked).Changed)
+	message, ok = slot(withdrawBlocked)
+	require.True(t, ok)
+	assert.Equal(t, prefix+withdrawClosed.ShortID, message)
+	withdrawLink, err := store.CreateLink(ctx, db.CreateLinkParams{
+		FromIssueID: withdrawOpen.ID, ToIssueID: withdrawBlocked.ID, Type: "blocks", Author: "coordinator",
+	})
+	require.NoError(t, err)
+	require.True(t, reconcile(withdrawBlocked).Changed, "a new blocker withdraws the unread request")
+	_, ok = slot(withdrawBlocked)
+	assert.False(t, ok)
+	require.NoError(t, store.DeleteLinkByID(ctx, withdrawLink.ID))
+	require.True(t, reconcile(withdrawBlocked).Changed, "a withdrawn request is sent again once unblocked")
+	message, ok = slot(withdrawBlocked)
+	require.True(t, ok)
+	assert.Equal(t, prefix+withdrawClosed.ShortID, message)
+	setOptIn := func(issue db.Issue, value string) {
+		t.Helper()
+		_, err := store.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{
+			IssueID: issue.ID, Actor: "coordinator",
+			Patch: map[string]jsontext.Value{"notify_on_unblock": jsontext.Value(value)},
+		})
+		require.NoError(t, err)
+	}
+	setOptIn(withdrawBlocked, "false")
+	require.True(t, reconcile(withdrawBlocked).Changed, "opting out withdraws the unread request")
+	_, ok = slot(withdrawBlocked)
+	assert.False(t, ok)
+	setOptIn(withdrawBlocked, "true")
+	require.True(t, reconcile(withdrawBlocked).Changed, "opting in again sends the request again")
+	message, ok = slot(withdrawBlocked)
+	require.True(t, ok)
+	assert.Equal(t, prefix+withdrawClosed.ShortID, message)
+	_, err = store.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{
+		IssueID: withdrawBlocked.ID, Actor: "worker",
+		Patch: map[string]jsontext.Value{notification.MetadataKey(worker): jsontext.Value("null")},
+	})
+	require.NoError(t, err)
+	assert.False(t, reconcile(withdrawBlocked).Changed, "a request the recipient cleared is not sent again")
+	_, ok = slot(withdrawBlocked)
+	assert.False(t, ok)
+
 	// A manual request keeps the slot; once cleared, the unblock request follows.
 	manualBlocked := create(project.ID, "blocked with a manual request", optIn)
 	manualBlocker := create(project.ID, "manual blocker", nil)
@@ -753,6 +803,44 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	message, ok = slot(importedBlocked)
 	require.True(t, ok)
 	assert.Equal(t, prefix+"unblock-import-project#"+importedBlocker.ShortID, message)
+
+	// A blocker closed by a re-run import (an issue.updated event carrying the
+	// status) counts as a close: it is the last blocker even though a local
+	// close happened earlier.
+	rerunItem := func(externalID, status string, updated time.Time) db.ImportItem {
+		item := db.ImportItem{
+			ExternalID: externalID, Title: "Re-run " + externalID, Author: "plane-unknown",
+			Status: status, CreatedAt: closedAt.Add(-time.Hour), UpdatedAt: updated,
+		}
+		if status == "closed" {
+			item.ClosedReason, item.ClosedAt = new("done"), &updated
+		}
+		return item
+	}
+	rerun := func(item db.ImportItem) {
+		t.Helper()
+		_, _, err := store.ImportBatch(ctx, db.ImportBatchParams{
+			ProjectID: importProject.ID, Source: "plane:example", Actor: "plane-sync", Items: []db.ImportItem{item},
+		})
+		require.NoError(t, err)
+	}
+	rerun(rerunItem("work-item:rerun", "open", closedAt))
+	rerunMapping, err := store.ImportMappingBySource(ctx, importProject.ID, "plane:example", "issue", "work-item:rerun")
+	require.NoError(t, err)
+	rerunBlocker, err := store.IssueByID(ctx, *rerunMapping.IssueID)
+	require.NoError(t, err)
+	rerunLocal := create(project.ID, "closed locally before the re-run import", nil)
+	rerunBlocked := create(project.ID, "blocked by a locally closed and a re-run imported issue", optIn)
+	block(rerunLocal, rerunBlocked)
+	block(rerunBlocker, rerunBlocked)
+	closeIssue(rerunLocal)
+	assert.False(t, reconcile(rerunBlocked).Changed, "the imported blocker is still open")
+	rerun(rerunItem("work-item:rerun", "closed", closedAt.Add(time.Hour)))
+	require.True(t, reconcile(rerunBlocked).Changed)
+	message, ok = slot(rerunBlocked)
+	require.True(t, ok)
+	assert.Equal(t, prefix+"unblock-import-project#"+rerunBlocker.ShortID, message,
+		"the import close is the latest close")
 
 	// A blocker closed through federation ingest on the hub notifies the owner.
 	hubProject, err := store.CreateProject(ctx, "unblock-hub-project")
