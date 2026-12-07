@@ -96,7 +96,10 @@ func TestAdapter(t *testing.T) {
 			got = cfg.Read(t.Context(), ref, "origin", false)
 			require.Equal(t, "changed", got.Status)
 			require.Equal(t, []byte("current bytes"), got.Content)
-			raw, err := os.ReadFile(requestLog)
+			logDir, err := os.OpenRoot(filepath.Dir(requestLog))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = logDir.Close() })
+			raw, err := logDir.ReadFile(filepath.Base(requestLog))
 			require.NoError(t, err)
 			var requests []resolverTestRequest
 			for line := range strings.Lines(string(raw)) {
@@ -137,7 +140,11 @@ func TestResolverProcess(t *testing.T) {
 	}
 	response := map[string]any{"version": 1, "source": request.Source, "path": request.Path, "status": "ok", "content_base64": base64.StdEncoding.EncodeToString([]byte{0, 255, 13, 10}), "revision": "revision-one"}
 	if logPath := os.Getenv(resolverRequestLogEnv); logPath != "" && request.Path == "binary" {
-		previous, _ := os.ReadFile(logPath)
+		logDir, err := os.OpenRoot(filepath.Dir(logPath))
+		if err != nil {
+			os.Exit(2)
+		}
+		previous, _ := logDir.ReadFile(filepath.Base(logPath))
 		// After capture, current reads see newer bytes; only a historical
 		// request for the captured revision and hash gets the original back.
 		pinned := request.Mode == "historical" && request.Revision == "revision-one" && request.SHA256 != ""
@@ -146,7 +153,8 @@ func TestResolverProcess(t *testing.T) {
 			response["revision"] = "revision-two"
 		}
 		line, _ := json.Marshal(request)
-		_ = os.WriteFile(logPath, append(previous, append(line, '\n')...), 0o600)
+		_ = logDir.WriteFile(filepath.Base(logPath), append(previous, append(line, '\n')...), 0o600)
+		_ = logDir.Close()
 	}
 	switch request.Path {
 	case "environment":
@@ -233,12 +241,13 @@ func TestRequestedContentProperty(t *testing.T) {
 
 func TestAdapterCallerCancellation(t *testing.T) {
 	cfg := Config{Sources: map[string]Source{"remote": {Command: []string{os.Args[0], "-test.run=^TestResolverProcess$"}}}}
+	// The resolver blocks until killed, so a missed cancellation hangs this
+	// test until the go test deadline instead of returning.
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	start := time.Now()
 	_, err := cfg.Capture(ctx, Reference{Source: "remote", Path: "wait"}, "origin")
 	require.ErrorContains(t, err, "unreachable")
-	require.Less(t, time.Since(start), 3*time.Second)
+	require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded, "only the caller's deadline ends the read")
 }
 
 func TestFileReferenceRoundTripProperty(t *testing.T) {
