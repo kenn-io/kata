@@ -180,7 +180,9 @@ func cronOutputSchema[Out any](name string) *jsonschema.Schema {
 		versions.Items.Properties["changes"] = &jsonschema.Schema{
 			Types: []string{"array", "null"},
 			Items: &jsonschema.Schema{Type: "object", Properties: map[string]*jsonschema.Schema{
-				"op": {Type: "string"}, "path": {Type: "string"}, "before": {}, "after": {},
+				"op": {Type: "string"}, "path": {Type: "string"},
+				"before": {Description: "Value in the older version; absent when the field was added"},
+				"after":  {Description: "Value in the newer version; absent when the field was removed"},
 			}, Required: []string{"op", "path"}},
 		}
 	}
