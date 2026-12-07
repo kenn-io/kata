@@ -751,11 +751,15 @@ func (s *Service) endLive(ctx context.Context, id, actor, reason string) {
 }
 
 // terminatedBody builds the terminated control (§9.4) and its stable
-// webhook-id. The body carries no archive data.
+// webhook-id. The body carries no archive data. A dead endpoint is a
+// callback failure, not lost authority, so a receiver can tell the two apart.
 func terminatedBody(reason string) (body []byte, messageID string, err error) {
 	code := CodeForbidden
-	if reason == "event_removed" {
+	switch reason {
+	case "event_removed":
 		code = CodeNotFound
+	case "endpoint_dead":
+		code = CodeCallbackEndpoint
 	}
 	body, err = json.Marshal(map[string]any{
 		"type":  "terminated",

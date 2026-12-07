@@ -195,12 +195,62 @@ func TestAgentSetupCodexTrustAndDeadlines(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "ok", string(status.State), status.Reason)
 	t.Setenv("KATA_TEST_CODEX_AGENT", "hang")
-	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	status, err = checkAgentSetup(ctx, "codex")
 	require.NoError(t, err)
-	require.NoError(t, ctx.Err(), "codex probe must enforce its own deadline before the caller timeout")
+	require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
 	require.Contains(t, status.Reason, "deadline exceeded")
+}
+
+func TestAgentSetupCodexSlowFirstStart(t *testing.T) {
+	isolateAgentHookHomes(t)
+	installCodexAgentFixture(t, "cold")
+	t.Setenv("TEST_HOOK_TRUST", "trusted")
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	out, stderr, err := executeRootCaptureWithInput(ctx, t, "", "agent", "setup", "codex", "--json")
+	var report agentSetupReport
+	require.NoError(t, json.Unmarshal([]byte(out), &report), out)
+	require.NoError(t, err, stderr, report.Rows)
+	require.Len(t, report.Rows, 1)
+	require.Equal(t, "ok", report.Rows[0].State)
+	require.Equal(t, 3, report.Rows[0].HookCount)
+
+	doctorCtx, doctorCancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer doctorCancel()
+	check := doctorAgent(doctorCtx, "codex")
+	require.Equal(t, "ok", string(check.Status), check.Summary)
+}
+
+func TestAgentSetupMovedExecutableGuidance(t *testing.T) {
+	isolateAgentHookHomes(t)
+	installClaudeAgentFixture(t)
+	old := filepath.Join(t.TempDir(), executableName("kata"))
+	running, err := filepath.Abs(os.Args[0])
+	require.NoError(t, err)
+	if err := os.Symlink(running, old); err != nil {
+		t.Skipf("executable alias is unavailable: %v", err)
+	}
+	newDir := t.TempDir()
+	require.NoError(t, os.Symlink(running, filepath.Join(newDir, executableName("kata"))))
+	t.Setenv("PATH", newDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	_, err = runHookSetup(t, "install", "claude", "--executable", old)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(old))
+
+	report, err := runAgentSetup(t, "claude", "--check")
+	require.Error(t, err)
+	require.Equal(t, "outdated", report.Rows[0].State)
+	require.Equal(t, "kata agent setup", report.Rows[0].NextStep)
+	check := doctorAgent(t.Context(), "claude")
+	require.Equal(t, "warn", string(check.Status), check.Summary)
+	require.Equal(t, "kata agent setup", check.Fix)
+
+	report, err = runAgentSetup(t, "claude")
+	require.NoError(t, err, report.Rows)
+	require.Equal(t, "ok", report.Rows[0].State)
 }
 
 func TestAgentSetupKeepsTrustedForeignCodexHook(t *testing.T) {
@@ -421,6 +471,57 @@ func TestAgentSetupWarnsWhenCodexHookPositionsShift(t *testing.T) {
 	_, stderr, err := executeAgentHook(t, unreadableHookInput{}, "agent", "setup", "codex")
 	require.NoError(t, err)
 	require.Contains(t, stderr, "Codex will ask to re-trust shifted hooks; open Codex and run /hooks.")
+}
+
+func TestAgentSetupMovesHookOutOfForeignManagedGroup(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	installClaudeAgentFixture(t)
+	report, err := runAgentSetup(t, "claude")
+	require.NoError(t, err, report.Rows)
+
+	path := filepath.Join(home, "claude", "settings.json")
+	data, err := os.ReadFile(path) //nolint:gosec // Path is under the isolated test home.
+	require.NoError(t, err)
+	entries, err := parseAgentHookEntries(agenthook.AgentClaude, data)
+	require.NoError(t, err)
+	doc := readAgentHookConfig(t, path)
+	groups := doc["hooks"].(map[string]any)["SessionStart"].([]any)
+	sibling := map[string]any{"type": "command", "command": "other-hook"}
+	for _, entry := range entries {
+		if entry.Kind == contractHook {
+			group := groups[entry.GroupIndex].(map[string]any)
+			group["_managedBy"] = "other-manager"
+			group["hooks"] = append(group["hooks"].([]any), sibling)
+			break
+		}
+	}
+	writeAgentHookConfig(t, path, doc)
+
+	report, err = runAgentSetup(t, "claude")
+	require.NoError(t, err, report.Rows)
+	require.Equal(t, "ok", report.Rows[0].State)
+	doc = readAgentHookConfig(t, path)
+	groups = doc["hooks"].(map[string]any)["SessionStart"].([]any)
+	var tagged, untagged bool
+	for _, raw := range groups {
+		group := raw.(map[string]any)
+		if group["_managedBy"] == "other-manager" {
+			require.Equal(t, []any{sibling}, group["hooks"])
+			tagged = true
+		}
+	}
+	data, err = os.ReadFile(path) //nolint:gosec // Path is under the isolated test home.
+	require.NoError(t, err)
+	entries, err = parseAgentHookEntries(agenthook.AgentClaude, data)
+	require.NoError(t, err)
+	for _, entry := range entries {
+		if entry.Kind == contractHook {
+			require.NotContains(t, entry.GroupFields, "_managedBy")
+			untagged = true
+		}
+	}
+	require.True(t, tagged)
+	require.True(t, untagged)
 }
 
 func TestAgentSetupExplicitMixedProfiles(t *testing.T) {

@@ -1,0 +1,1 @@
+Cron job and workflow responses include nullable updated_by, the actor of the winning definition event. Older daemons omit the field.

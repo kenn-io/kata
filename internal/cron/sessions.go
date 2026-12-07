@@ -11,6 +11,10 @@ import (
 // accept bounded agent session evidence and the incomplete marker.
 const APIVersionRunSessions = "0.97.0"
 
+// APIVersionRunSummaryV2 is the first daemon API whose cron run summaries
+// accept structured reason, trigger, usage, steps, and log_ref members.
+const APIVersionRunSummaryV2 = "0.102.0"
+
 // Session identifies one agent session used by a run.
 type Session struct {
 	Agent     string  `json:"agent"`

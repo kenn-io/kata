@@ -7,14 +7,6 @@ import (
 	"go.kenn.io/kata/internal/cron"
 )
 
-type federationEventFeaturesKey struct{}
-
-// WithFederationEventFeatures carries peer support into a relay read transaction.
-// Internal callers without a peer use the local implementation's full support.
-func WithFederationEventFeatures(ctx context.Context, supported string) context.Context {
-	return context.WithValue(ctx, federationEventFeaturesKey{}, supported)
-}
-
 // RequireProjectEventFeatures fences peer reads before any relay progress write.
 func RequireProjectEventFeatures(ctx context.Context, q interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
@@ -35,9 +27,6 @@ func RequireProjectEventFeatures(ctx context.Context, q interface {
 // Existing relay clients predate feature negotiation for v1 cron and issue moves.
 // These new gates protect only structured run evidence.
 func relayNeedsSummaryGate(ctx context.Context) bool {
-	if supported, peer := ctx.Value(federationEventFeaturesKey{}).(string); peer {
-		return RequireEventFeatures(supported, CronRunSummaryV2Feature) != nil
-	}
 	if supported, peer := ctx.Value(relayPeerEventFeaturesKey{}).(string); peer {
 		return RequireEventFeatures(supported, CronRunSummaryV2Feature) != nil
 	}

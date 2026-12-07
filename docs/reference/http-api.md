@@ -434,7 +434,8 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
-| `0.104.0` | Show, list and search responses carry `successor` for issues closed as duplicate or superseded. |
+| `0.108.0` | Show, list and search responses carry `successor` for issues closed as duplicate or superseded. |
+| `0.106.0` | Cron job and workflow responses include nullable `updated_by`, the actor of the winning definition event. Older daemons omit the field. |
 | `0.102.0` | Cron run summaries accept `reason`, `trigger`, `usage`, `steps` and `log_ref`. `GET /projects/{project_id}/cron/runs` accepts `reason`; older daemons ignore this query. |
 | `0.101.0` | `GET /api/v1/embeddings/local` can report `indexing.cause` while indexing fails. |
 | `0.100.0` | Read live cron run usage, discover the configured usage source in cron capabilities, and inspect AgentsView status in doctor diagnostics. See [live run cost](cron.md#live-run-cost). |
@@ -886,11 +887,12 @@ also carry `successor`; a search hit carries it on the result beside `issue`. It
 is an issue reference (`uid`, `short_id`, `qualified_id`, `title`, `status`) for
 the issue its effective close names. The daemon computes it on read from that
 close event. It is omitted when the close names no issue, when the issue no
-longer exists, and for every issue-scoped token. It goes to any caller who can
-read both the project the issue was closed in and the successor's project, so a
-caller who cannot read the former (for example after the issue moved) gets none.
-Embedded host principals get only a successor in the closed issue's own project.
-Requires API 0.104.0.
+longer exists, and for every issue-scoped token. Otherwise it goes to any caller
+who can read both the project the issue was closed in and the successor's
+project, so such a caller who cannot read the former (for example after the
+issue moved) gets none. Embedded host principals are the exception: they get a
+successor only when it is in the closed issue's own project.
+Requires API 0.108.0.
 
 ## Listing issues
 

@@ -341,7 +341,7 @@ func TestCronInputPayloadWorkflowChangeAndProjectScope(t *testing.T) {
 	status, raw = cronHTTP(t, env, http.MethodPost, jobs, map[string]any{"actor": "worker", "name": "Inspect", "definition": job})
 	require.Equalf(t, 201, status, "%s", raw)
 	var result struct {
-		Job db.CronJob `json:"job"`
+		Job api.CronJob `json:"job"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &result))
 	definition.Options = []byte(`{"inputs":{"target":{"type":"enum","values":["staging"]}}}`)
@@ -383,7 +383,7 @@ func TestCronInputPayloadWorkflowChangeAndProjectScope(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(raw, &conflict))
 	require.Equal(t, "cron_conflict", conflict.Error.Code)
-	require.Equal(t, api.CronJobFrom(disabled), conflict.Error.Data.Current)
+	require.Equal(t, disabled, conflict.Error.Data.Current)
 	require.NotEqual(t, staleUID, conflict.Error.Data.Current.DefinitionEventUID)
 	changed = job
 	changed.TimeoutSeconds++
