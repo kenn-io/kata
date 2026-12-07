@@ -173,7 +173,7 @@ func PlanDueNotification(
 			return nil, err
 		}
 		if source.kind == notification.Unblocked {
-			if unblockClearedByRecipient(history, targetKey, unblocked.AfterEventID) {
+			if unblockClearedByPerson(history, targetKey, unblocked.AfterEventID) {
 				continue
 			}
 		} else if dueNotificationDelivered(history, targetKey, desired) {
@@ -221,19 +221,17 @@ func equalNotificationValue(left, right jsontext.Value) bool {
 	return bytes.Equal(metadata.NormalizeJSON(left), metadata.NormalizeJSON(right))
 }
 
-// systemActor is the actor the sweeper records for its own metadata writes.
-const systemActor = "system"
-
-// unblockClearedByRecipient reports whether history holds an event, with a
-// local event id above after, by which a non-system actor cleared an automatic
+// unblockClearedByPerson reports whether history holds an event, with a
+// local event id above after, by which a non-system actor (a person or agent,
+// not necessarily the recipient: spokes rewrite actors) cleared an automatic
 // unblock request from key. Clears by the system (a new blocker, a removed link,
 // an opt-out) withdraw a request and do not count, so the request is written
 // again once the issue is unblocked. Local ids follow the order this daemon
 // applied events, so a close that arrived through federation still precedes a
 // clear written after it.
-func unblockClearedByRecipient(history []Event, key string, after int64) bool {
+func unblockClearedByPerson(history []Event, key string, after int64) bool {
 	for _, event := range history {
-		if event.ID <= after || event.Type != "issue.metadata_updated" || event.Actor == systemActor {
+		if event.ID <= after || event.Type != "issue.metadata_updated" || event.Actor == SystemActor {
 			continue
 		}
 		var payload struct {

@@ -129,13 +129,13 @@ reopened one, clears an unread request, and the issue is notified again when
 its last blocker closes. Existing manual inbox content wins until cleared.
 Closing, deleting or archiving a blocker counts, including a close that arrives
 from another instance. Opting in when every blocker is already closed notifies
-at once. An unread request keeps the blocker it named until the recipient clears
+at once. An unread request keeps the blocker it named until a person or agent clears
 it. Removing a `blocks` link leaves the issue blocked by the links that remain:
 if only closed blockers are left, the request names the one that closed last,
 and removing the last link withdraws an unread request. An issue with no
 `blocks` link gets no request. A request Kata withdrew (a new blocker, a
 removed link, or `notify_on_unblock` set to `false`) is sent again once the
-issue is unblocked. A request the recipient cleared is not sent again until a
+issue is unblocked. A request a person or agent cleared is not sent again until a
 blocker closes again after it.
 
 `attachment.*` keys hold

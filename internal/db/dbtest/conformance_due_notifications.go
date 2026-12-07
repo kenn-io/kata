@@ -878,6 +878,50 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	require.True(t, ok)
 	assert.Equal(t, prefix+remoteBlocker.ShortID, message)
 
+	// A blocker that a repeated-import snapshot closes again after a reopen is
+	// a new departure, whatever event type carried the status: a request a
+	// person cleared before it is sent again.
+	restatedUID, err := uid.New()
+	require.NoError(t, err)
+	restatedShort := strings.ToLower(restatedUID[len(restatedUID)-4:])
+	grant, err := store.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
+		SpokeInstanceUID: spokeUID, ProjectID: &hubProject.ID, Capabilities: "push,pull", Actor: "operator",
+	})
+	require.NoError(t, err)
+	ingest := func(sourceEventID int64, eventType string, hlc int64, payload string) {
+		t.Helper()
+		_, err := store.IngestFederationEvents(ctx, db.FederationIngestParams{
+			ProjectID: hubProject.ID, SpokeInstanceUID: spokeUID, BoundActor: "member",
+			FederationEnrollmentID: grant.Enrollment.ID, EventFeatures: db.SupportedEventFeatures,
+			Events: []db.FederationIngestEvent{{SourceEventID: sourceEventID, Event: newRemoteEvent(
+				t, hubProject, &restatedUID, eventType, "member", spokeUID, hlc, jsontext.Value(payload),
+			)}},
+		})
+		require.NoError(t, err)
+	}
+	ingest(3, "issue.created", 310,
+		`{"uid":"`+restatedUID+`","short_id":"`+restatedShort+`","title":"restated blocker","body":"","author":"member","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`)
+	restatedBlocker, err := store.IssueByUID(ctx, restatedUID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	restatedBlocked := create(hubProject.ID, "hub work waiting on a restated issue", optIn)
+	block(restatedBlocker, restatedBlocked)
+	ingest(4, "issue.closed", 311, `{"reason":"done","closed_at":"2026-05-23T12:02:00.000Z"}`)
+	require.True(t, reconcile(restatedBlocked).Changed)
+	_, err = store.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{
+		IssueID: restatedBlocked.ID, Actor: "worker",
+		Patch: map[string]jsontext.Value{notification.MetadataKey(worker): jsontext.Value("null")},
+	})
+	require.NoError(t, err)
+	assert.False(t, reconcile(restatedBlocked).Changed)
+	ingest(5, "issue.reopened", 312, `{}`)
+	assert.False(t, reconcile(restatedBlocked).Changed)
+	ingest(6, db.RepeatedImportEventType, 313, string(IssueDocument(t, restatedUID, jsontext.Value(
+		`{"uid":"`+restatedUID+`","title":"restated blocker","author":"member","status":"closed","closed_reason":"done","closed_at":"2026-05-23T12:05:00.000Z","metadata":{}}`))))
+	require.True(t, reconcile(restatedBlocked).Changed, "a close carried by a repeated import is a new departure")
+	message, ok = slot(restatedBlocked)
+	require.True(t, ok)
+	assert.Equal(t, prefix+restatedBlocker.ShortID, message)
+
 	// An explicit false is not an opt-in.
 	declined := create(project.ID, "declined", map[string]jsontext.Value{"notify_on_unblock": jsontext.Value(`false`)})
 	declinedBlocker := create(project.ID, "declined blocker", nil)

@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"go.kenn.io/kata/internal/db"
@@ -147,7 +148,7 @@ func (d *Store) reconcileDueNotification(ctx context.Context, in db.ReconcileDue
 		}
 		event, err := d.insertEventTx(ctx, tx, eventInsert{
 			ProjectID: issue.ProjectID, ProjectName: projectName, IssueID: &issue.ID,
-			Type: db.ScheduledReachedEventType, Actor: "system", Payload: string(payload),
+			Type: db.ScheduledReachedEventType, Actor: db.SystemActor, Payload: string(payload),
 		})
 		if err != nil {
 			return out, err
@@ -189,7 +190,7 @@ func (d *Store) reconcileDueNotification(ctx context.Context, in db.ReconcileDue
 	}
 	event, err := d.insertEventTx(ctx, tx, eventInsert{
 		ProjectID: issue.ProjectID, ProjectName: projectName, IssueID: &issue.ID,
-		Type: "issue.metadata_updated", Actor: "system", Payload: string(payload),
+		Type: "issue.metadata_updated", Actor: db.SystemActor, Payload: string(payload),
 	})
 	if err != nil {
 		return out, err
@@ -225,23 +226,25 @@ func enabledSpokeProjectTx(ctx context.Context, tx *sql.Tx, projectID int64) (bo
 }
 
 // unblockedBySQL lists every blocker of one issue with the latest local event
-// that closed it (an issue.closed event, or an issue.updated event whose payload
-// sets the status to closed, as import and status sync write), deleted it, or
-// archived its project. A subquery runs only for a state the blocker is in. It applies the
-// ready-queue predicate without actor authorization because the sweeper runs as
-// the system. Events match by issue id, or by uid for an event ingested
-// without a local issue row.
-const unblockedBySQL = `
+// that closed it, deleted it, or archived its project. Closing and deleting
+// events are those of db.FoldStatusWriterEventTypes, the set the fold reads
+// status and deleted_at from: an issue.closed event, or a status writer whose
+// payload sets status closed; an issue.soft_deleted event, or a status writer
+// whose payload sets a non-null deleted_at. A subquery runs only for a state
+// the blocker is in. It applies the ready-queue predicate without actor
+// authorization because the sweeper runs as the system. Events match by issue
+// id, or by uid for an event ingested without a local issue row.
+var unblockedBySQL = strings.NewReplacer("{writers}", db.FoldStatusWriterSQLList()).Replace(`
 	SELECT CASE WHEN blocker.project_id = ? THEN blocker.short_id ELSE bp.name || '#' || blocker.short_id END,
 	       blocker.status <> 'open', blocker.deleted_at IS NOT NULL, bp.deleted_at IS NOT NULL,
-	       COALESCE(CASE WHEN blocker.status <> 'open' THEN (SELECT MAX(e.id) FROM events e WHERE (e.type = 'issue.closed' OR (e.type = 'issue.updated' AND json_extract(e.payload, '$.status') = 'closed')) AND (e.issue_id = blocker.id OR (e.issue_id IS NULL AND e.issue_uid = blocker.uid))) END, 0),
-	       COALESCE(CASE WHEN blocker.deleted_at IS NOT NULL THEN (SELECT MAX(e.id) FROM events e WHERE e.type = 'issue.soft_deleted' AND (e.issue_id = blocker.id OR (e.issue_id IS NULL AND e.issue_uid = blocker.uid))) END, 0),
+	       COALESCE(CASE WHEN blocker.status <> 'open' THEN (SELECT MAX(e.id) FROM events e WHERE (e.type = 'issue.closed' OR (e.type IN ({writers}) AND json_extract(e.payload, '$.status') = 'closed')) AND (e.issue_id = blocker.id OR (e.issue_id IS NULL AND e.issue_uid = blocker.uid))) END, 0),
+	       COALESCE(CASE WHEN blocker.deleted_at IS NOT NULL THEN (SELECT MAX(e.id) FROM events e WHERE (e.type = 'issue.soft_deleted' OR (e.type IN ({writers}) AND json_extract(e.payload, '$.deleted_at') IS NOT NULL)) AND (e.issue_id = blocker.id OR (e.issue_id IS NULL AND e.issue_uid = blocker.uid))) END, 0),
 	       COALESCE(CASE WHEN bp.deleted_at IS NOT NULL THEN (SELECT MAX(e.id) FROM events e WHERE e.type = 'project.removed' AND e.project_id = bp.id) END, 0)
 	  FROM links l
 	  JOIN issues blocker ON blocker.id = l.from_issue_id
 	  JOIN projects bp ON bp.id = blocker.project_id
 	 WHERE l.type = 'blocks' AND l.to_issue_id = ?
-	 ORDER BY blocker.id`
+	 ORDER BY blocker.id`)
 
 // unblockedByTx returns the blocker that stopped blocking last, or the zero
 // value when the issue has no blockers or any is still open.

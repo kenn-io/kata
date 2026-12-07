@@ -184,30 +184,7 @@ func TestPlanDueNotificationUnblocked(t *testing.T) {
 		patch := plan(`{"`+key+`":`+sent+`}`, "worker-a", "", nil)
 		assert.Equal(t, json.RawMessage("null"), patch[key])
 	})
-	t.Run("does not resend after the recipient cleared it", func(t *testing.T) {
-		history := []Event{
-			setEvent(11, "null", sent),
-			setEvent(12, sent, "null"),
-		}
-		assert.Empty(t, plan(`{"notify_on_unblock":true}`, "worker-a", "abcd", history))
-	})
-	t.Run("names a new blocker after an earlier request was cleared", func(t *testing.T) {
-		history := []Event{
-			setEvent(1, "null", sent),
-			setEvent(2, sent, "null"),
-		}
-		patch := plan(`{"notify_on_unblock":true}`, "worker-a", "efgh", history)
-		assert.JSONEq(t, msg("efgh"), string(patch[key]))
-	})
-	t.Run("resends when the same blocker closes again after a reopen", func(t *testing.T) {
-		history := []Event{
-			setEvent(1, "null", sent),
-			setEvent(2, sent, "null"),
-		}
-		patch := plan(`{"notify_on_unblock":true}`, "worker-a", "abcd", history)
-		assert.JSONEq(t, sent, string(patch[key]))
-	})
-	t.Run("a renamed blocker project does not resend a request the recipient cleared", func(t *testing.T) {
+	t.Run("a renamed blocker project does not resend a request a person cleared", func(t *testing.T) {
 		history := []Event{
 			setEvent(11, "null", msg("old#abcd")),
 			setEvent(12, msg("old#abcd"), "null"),
@@ -221,11 +198,11 @@ func TestPlanDueNotificationUnblocked(t *testing.T) {
 		patch := plan(`{"notify_on_unblock":true}`, "worker-a", "abcd", history)
 		assert.JSONEq(t, sent, string(patch[key]))
 	})
-	t.Run("a clear by the recipient after the departure suppresses", func(t *testing.T) {
+	t.Run("a clear by a person after the departure suppresses", func(t *testing.T) {
 		history := []Event{setEvent(11, "null", sent), setEvent(12, sent, "null")}
 		assert.Empty(t, plan(`{"notify_on_unblock":true}`, "worker-a", "abcd", history))
 	})
-	t.Run("a clear by the recipient before the departure does not suppress", func(t *testing.T) {
+	t.Run("a clear by a person before the departure does not suppress", func(t *testing.T) {
 		history := []Event{setEvent(departureEvent-2, "null", sent), setEvent(departureEvent-1, sent, "null")}
 		patch := plan(`{"notify_on_unblock":true}`, "worker-a", "abcd", history)
 		assert.JSONEq(t, sent, string(patch[key]))
