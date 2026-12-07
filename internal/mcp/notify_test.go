@@ -9,6 +9,8 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/teammate/selection"
 )
 
 // Typed sends and clears address one exact recipient.
@@ -73,8 +75,12 @@ func TestMCPNotifyForwardsFieldsToDaemon(t *testing.T) {
 		case "/api/v1/projects/1/issues/abc1/notifications":
 			var body map[string]any
 			assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+			body[selection.Header] = r.Header.Get(selection.Header)
 			requests <- body
 			writeJSON(w, map[string]any{"issue": issueJSON(1, "spoke-project", "abc1"), "changed": false, "recipients": []string{"recipient"}})
+		case "/api/v1/projects/1/issues/abc1/metadata":
+			requests <- map[string]any{selection.Header: r.Header.Get(selection.Header)}
+			writeJSON(w, map[string]any{"issue": issueJSON(1, "spoke-project", "abc1"), "changed": false})
 		default:
 			http.NotFound(w, r)
 		}
@@ -87,6 +93,12 @@ func TestMCPNotifyForwardsFieldsToDaemon(t *testing.T) {
 		want  any
 	}{
 		{"startup", map[string]any{"to": "recipient"}, "teammate", "default-worker"},
+		{"startup attribution", map[string]any{"to": "recipient"}, selection.Header, "default-worker"},
+		{"override attribution", map[string]any{"to": "recipient", "teammate": "reviewer"}, selection.Header, "reviewer"},
+		{"suppressed attribution", map[string]any{"to": "recipient", "teammate": ""}, selection.Header, ""},
+		{"clear startup attribution", map[string]any{"to": "recipient", "clear": true}, selection.Header, "default-worker"},
+		{"clear override attribution", map[string]any{"to": "recipient", "clear": true, "teammate": "reviewer"}, selection.Header, "reviewer"},
+		{"clear suppressed attribution", map[string]any{"to": "recipient", "clear": true, "teammate": ""}, selection.Header, ""},
 		{"override", map[string]any{"to": "recipient", "teammate": "reviewer"}, "teammate", "reviewer"},
 		{"suppressed", map[string]any{"to": "recipient", "teammate": ""}, "teammate", ""},
 		{"linked", map[string]any{"to": "recipient", "re": "c:abcdef"}, "re", "c:abcdef"},
@@ -95,6 +107,9 @@ func TestMCPNotifyForwardsFieldsToDaemon(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			args := map[string]any{"ref": "abc1", "message": tc.name}
 			maps.Copy(args, tc.args)
+			if args["clear"] == true {
+				delete(args, "message")
+			}
 			callAdministrationTool(t, session, "kata_notify", args)
 			body := <-requests
 			require.Equal(t, tc.want, body[tc.field])

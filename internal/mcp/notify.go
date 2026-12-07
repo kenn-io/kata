@@ -41,6 +41,13 @@ func (h toolHandlers) notify(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 			return nil, NotifyOutput{}, err
 		}
 	}
+	// The selection reaches the daemon as request attribution for both sends
+	// and clears; sends also keep it as the request's sender metadata.
+	var contributionErr error
+	ctx, contributionErr = h.contributionContext(ctx, input.Teammate)
+	if contributionErr != nil {
+		return nil, NotifyOutput{}, contributionErr
+	}
 	handle := h.options.Teammate
 	if input.Teammate != nil {
 		handle = *input.Teammate
