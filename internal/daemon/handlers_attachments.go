@@ -197,9 +197,20 @@ func registerAttachmentHandlers(h huma.API, cfg ServerConfig) {
 			if cfg.Docbank == nil {
 				return nil, attachmentError(503, "docbank_not_configured")
 			}
-			resp, err = cfg.Docbank.Content(ctx, e.DocbankVersion)
-			if err != nil {
-				return nil, docbankError(err, docbankContentErrors)
+			if e.Origin == "" {
+				// Unmarked legacy references keep their reported-size behavior.
+				resp, err = cfg.Docbank.Content(ctx, e.DocbankVersion)
+				if err != nil {
+					return nil, docbankError(err, docbankContentErrors)
+				}
+			} else {
+				version, err := cfg.Docbank.Version(ctx, e.DocbankVersion)
+				if err != nil {
+					return nil, docbankError(err, docbankContentErrors)
+				}
+				if resp, err = localOriginContent(ctx, cfg, version, e.DocbankVersion); err != nil {
+					return nil, err
+				}
 			}
 		} else {
 			project, err := activeProjectByID(ctx, cfg.DB, iss.ProjectID)
@@ -214,10 +225,10 @@ func registerAttachmentHandlers(h huma.API, cfg ServerConfig) {
 			if err != nil {
 				return nil, err
 			}
-			if resp.ContentLength != e.Size {
-				_ = resp.Body.Close()
-				return nil, attachmentError(502, "attachment_content_invalid")
-			}
+		}
+		if e.Origin != "" && resp.ContentLength != e.Size {
+			_ = resp.Body.Close()
+			return nil, attachmentError(502, "attachment_content_invalid")
 		}
 		typ, disposition := "application/octet-stream", "attachment"
 		if inlineAttachmentType(e.MediaType) {

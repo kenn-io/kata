@@ -94,7 +94,7 @@ func TestRelayDocbankContentEnrollmentRevocationStopsStream(t *testing.T) {
 }
 
 func TestRelayDocbankContentBindingDeactivationStopsStream(t *testing.T) {
-	for _, hop := range []string{"root", "relay"} {
+	for _, hop := range []string{"root", "relay", "leaf"} {
 		t.Run(hop, func(t *testing.T) {
 			testRelayDocbankContentInterruption(t, hop+"-binding-disable-after")
 		})
@@ -116,6 +116,9 @@ func testRelayDocbankContentInterruption(t *testing.T, action string) {
 		hub, child := root, relay
 		if strings.HasPrefix(action, "relay-") {
 			hub, child = relay, leaf
+		} else if strings.HasPrefix(action, "leaf-") {
+			// The reader's own upstream route is disabled mid-transfer.
+			hub, child = leaf, nil
 		}
 		if strings.Contains(action, "-binding-disable-") {
 			binding, err := hub.store.FederationBindingByProject(t.Context(), hub.project.ID)
@@ -253,6 +256,18 @@ func testRelayDocbankContentInterruption(t *testing.T, action string) {
 		root.project, issue = local, selected
 		reader, tokenText = root, root.userToken
 	}
+	var unrelated db.Project
+	if action == "unrelated-policy" {
+		// Create the unrelated project hidden before the transfer starts, so
+		// the change below never shows the reader a project that then vanishes.
+		var err error
+		unrelated, err = reader.store.CreateProject(t.Context(), "other-project")
+		require.NoError(t, err)
+		team, _, err := reader.store.CreateTeam(t.Context(), "other-team", "admin")
+		require.NoError(t, err)
+		_, _, err = reader.store.SetProjectAccessPolicy(t.Context(), db.ProjectAccessPolicy{ProjectUID: unrelated.UID, Visibility: "teams", TeamUIDs: []string{team.UID}}, "admin")
+		require.NoError(t, err)
+	}
 	changeAuthority := func() {
 		t.Helper()
 		switch {
@@ -278,19 +293,24 @@ func testRelayDocbankContentInterruption(t *testing.T, action string) {
 		case action == "subtree-move":
 			_, err := reader.store.EditIssueAtomic(rootCtx, db.EditIssueAtomicParams{IssueID: issue.ID, Actor: reader.account, RemoveParent: &scopeRoot.ID})
 			require.NoError(t, err)
-		case action == "issue-move", action == "unrelated-policy":
+		case action == "unrelated-policy":
+			// One policy write on a project the reader never sees; the reader's
+			// visible projects stay the same at every release check.
+			team, _, err := reader.store.CreateTeam(t.Context(), "replacement-team", "admin")
+			require.NoError(t, err)
+			_, _, err = reader.store.SetProjectAccessPolicy(t.Context(), db.ProjectAccessPolicy{ProjectUID: unrelated.UID, Visibility: "teams", TeamUIDs: []string{team.UID}}, "admin")
+			require.NoError(t, err)
+		case action == "issue-move":
 			other, err := reader.store.CreateProject(t.Context(), "other-project")
 			require.NoError(t, err)
 			team, _, err := reader.store.CreateTeam(t.Context(), "other-team", "admin")
 			require.NoError(t, err)
 			_, _, err = reader.store.SetProjectAccessPolicy(t.Context(), db.ProjectAccessPolicy{ProjectUID: other.UID, Visibility: "teams", TeamUIDs: []string{team.UID}}, "admin")
 			require.NoError(t, err)
-			if action == "issue-move" {
-				current, err := reader.store.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
-				require.NoError(t, err)
-				_, err = reader.store.MoveIssueProject(rootCtx, db.MoveIssueProjectIn{IssueID: current.ID, FromProjectID: reader.project.ID, ToProjectID: other.ID, IfMatchRev: current.Revision, Actor: reader.account})
-				require.NoError(t, err)
-			}
+			current, err := reader.store.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			_, err = reader.store.MoveIssueProject(rootCtx, db.MoveIssueProjectIn{IssueID: current.ID, FromProjectID: reader.project.ID, ToProjectID: other.ID, IfMatchRev: current.Revision, Actor: reader.account})
+			require.NoError(t, err)
 		case action == "host-revoke":
 			host.denied.Store(true)
 		case action == "lookup-failure":

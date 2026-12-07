@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"uuid"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/kata/internal/api"
@@ -212,18 +213,7 @@ func originDocbankContent(ctx context.Context, cfg ServerConfig, project db.Proj
 		if err := exposedDocbankNode(cfg, node); err != nil {
 			return nil, err
 		}
-		resp, err := cfg.Docbank.OriginContent(ctx, attachment.DocbankVersion)
-		if err != nil {
-			if errors.Is(err, docbank.ErrContentIntegrity) {
-				return nil, attachmentError(502, "attachment_content_invalid")
-			}
-			return nil, docbankError(err, docbankContentErrors)
-		}
-		if resp.ContentLength != version.Size {
-			_ = resp.Body.Close()
-			return nil, attachmentError(502, "attachment_content_invalid")
-		}
-		return resp, nil
+		return localOriginContent(ctx, cfg, version, attachment.DocbankVersion)
 	}
 	if err := checkDocbankOrigin(ctx, cfg, project.ID, binding, attachment.Origin); err != nil {
 		return nil, err
@@ -236,7 +226,50 @@ func originDocbankContent(ctx context.Context, cfg ServerConfig, project db.Proj
 	if err != nil {
 		return nil, attachmentError(502, "attachment_content_invalid")
 	}
+	// Leaving, disabling or rerouting the upstream stops a transfer in progress.
+	verified.Body = &routeCheckedBody{ReadCloser: verified.Body, check: func() error {
+		finish, err := beginDocbankForward(ctx, cfg, *binding)
+		if err != nil {
+			return err
+		}
+		finish()
+		return nil
+	}}
 	return verified, nil
+}
+
+// localOriginContent reads an origin-marked version from this daemon's Docbank
+// and requires the response to prove the version catalog's size.
+func localOriginContent(ctx context.Context, cfg ServerConfig, version docbank.Version, id uuid.UUID) (*http.Response, error) {
+	resp, err := cfg.Docbank.OriginContent(ctx, id)
+	if err != nil {
+		if errors.Is(err, docbank.ErrContentIntegrity) {
+			return nil, attachmentError(502, "attachment_content_invalid")
+		}
+		return nil, docbankError(err, docbankContentErrors)
+	}
+	if resp.ContentLength != version.Size {
+		_ = resp.Body.Close()
+		return nil, attachmentError(502, "attachment_content_invalid")
+	}
+	return resp, nil
+}
+
+type routeCheckedBody struct {
+	io.ReadCloser
+	check func() error
+}
+
+// Read checks the route after each read so no chunk received across a route
+// change is released.
+func (b *routeCheckedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if n > 0 {
+		if checkErr := b.check(); checkErr != nil {
+			return 0, checkErr
+		}
+	}
+	return n, err
 }
 
 func checkDocbankOrigin(ctx context.Context, cfg ServerConfig, projectID int64, binding *db.FederationBinding, origin string) error {
