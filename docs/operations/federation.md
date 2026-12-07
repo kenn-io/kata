@@ -1,7 +1,7 @@
 ---
 title: Federation
 description: Configure and operate trusted Kata hub-and-spoke federation across SQLite or PostgreSQL daemons.
-last_edited: 2026-12-05
+last_edited: 2026-12-07
 ---
 
 # Federation
@@ -3063,8 +3063,8 @@ If those trade-offs are unacceptable, use a shared daemon instead.
 
 ## Local cron execution on replicas
 
-On unreleased main, spokes and relays default local adapter execution to
-`none`, including disabled bindings. Reading company definitions does not opt
+In Kata 0.25.0 and later, spokes and relays default local adapter execution to
+`none`, including disabled bindings. Reading shared definitions does not opt
 this daemon into running them. After upgrading the daemon, choose `owned` or
 `all` in its local `[cron]` configuration and restart it before resuming local
 adapter execution. `owned` runs only jobs and workflows whose stored creator is this replica's member actor; the creator is preserved across edits, so a colleague's edit on the hub does not change eligibility.

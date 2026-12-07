@@ -1,0 +1,1 @@
+Index structured cron run summaries so feature checks skip v1 run history.

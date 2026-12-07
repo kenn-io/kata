@@ -370,7 +370,7 @@ version = 1
 url = "http://100.64.0.5:7777"
 ```
 
-Not in the latest release yet: `KATA_SERVER`, workspace `server.url`, and
+`KATA_SERVER`, workspace `server.url`, and
 catalog `url` entries also accept `unix:///absolute/path/daemon.sock`. An explicit socket is dialed
 without a runtime record and never starts a detached daemon or falls back to
 another database. Requests fail if the selected socket is unavailable. Use the
@@ -679,7 +679,7 @@ returns once startup is confirmed; for service-manager and hosted deployments,
 use `kata daemon start --foreground`. Auto-started daemons also read the
 config-file listener value.
 
-Not in the latest release yet: on Linux, `socket_activation = "systemd"` adopts
+On Linux, `socket_activation = "systemd"` adopts
 one systemd-owned Unix stream listener and requires foreground startup. It conflicts
 with API bind overrides and disables detached startup, stale-version replacement
 and Kata-controlled restart for that home, even while the daemon is stopped.
@@ -1633,7 +1633,7 @@ header.
 
 ## Replica cron execution
 
-On unreleased main, choose which company execute jobs and workflows local
+In Kata 0.25.0 and later, choose which shared execute jobs and workflows local
 adapters may run on a spoke or relay. Set these daemon-local keys in
 `<KATA_HOME>/config.toml`, then run `kata daemon restart`:
 

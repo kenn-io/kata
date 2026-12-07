@@ -56,7 +56,7 @@ func TestRecurringFeaturesCachePositiveProject(t *testing.T) {
 	projectUID, err := uid.New()
 	require.NoError(t, err)
 	for range 2 {
-		features, err := db.ProjectRequiredEventFeatures(t.Context(), database, projectUID)
+		features, err := db.ProjectRequiredEventFeatures(t.Context(), database, projectUID, false)
 		require.NoError(t, err)
 		require.Equal(t, db.CronEventFeature, features)
 	}
@@ -71,7 +71,7 @@ func TestProjectRequiredFeaturesSkippedRun(t *testing.T) {
 		state := &featureProbeState{skippedRun: skipped}
 		database := sql.OpenDB(featureProbeConnector{state: state})
 		t.Cleanup(func() { require.NoError(t, database.Close()) })
-		features, err := db.ProjectRequiredEventFeatures(t.Context(), database, projectUID)
+		features, err := db.ProjectRequiredEventFeatures(t.Context(), database, projectUID, false)
 		require.NoError(t, err)
 		if skipped {
 			require.Equal(t, "cron_run_skipped_v1,cron_v1", features)
@@ -114,12 +114,15 @@ func (c *featureProbeConn) QueryContext(_ context.Context, query string, _ []dri
 		c.state.probeQueries++
 		return &featureProbeRows{}, nil
 	}
+	if strings.Contains(query, "cron.run.observed") {
+		return &featureProbeRows{empty: true}, nil
+	}
 	return nil, errors.New("unexpected feature probe query")
 }
 
 type featureProbeRows struct {
-	presence, seen bool
-	state          *featureProbeState
+	presence, seen, empty bool
+	state                 *featureProbeState
 }
 
 func (r *featureProbeRows) Columns() []string {
@@ -130,6 +133,9 @@ func (r *featureProbeRows) Columns() []string {
 }
 func (*featureProbeRows) Close() error { return nil }
 func (r *featureProbeRows) Next(values []driver.Value) error {
+	if r.empty {
+		return io.EOF
+	}
 	if r.seen {
 		if r.presence {
 			return io.EOF

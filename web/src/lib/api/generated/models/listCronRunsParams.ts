@@ -4,6 +4,10 @@
 import type { ListCronRunsStatusItem } from './listCronRunsStatusItem.ts'
 
 export type ListCronRunsParams = {
+  /**
+   * Structured reason code, or an exact legacy reason first line
+   */
+  reason?: string
   job_uid?: string
   /**
    * List only runs with any of these statuses; repeat the parameter for several

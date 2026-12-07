@@ -1062,7 +1062,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		for _, event := range in.Body.Events {
 			required, err := db.PayloadRequiredFeatures(event.Type, string(event.Payload))
 			if err != nil {
-				return nil, federationIngestError(err)
+				return nil, federationIngestError(fmt.Errorf("%w: %w", db.ErrFederationIngestValidation, err))
 			}
 			if err := db.RequireEventFeatures(in.EventFeatures, required); err != nil {
 				return nil, federationFeatureError(err)
