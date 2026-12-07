@@ -16,8 +16,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   [authoring guide](guide/cron-authoring.md).
 - Record structured cron run reasons, triggers, steps, usage and log references,
   inspect them in the TUI, and filter history by reason through the CLI, API
-  and MCP. Reason filtering requires daemon API `0.102.0` or newer; the CLI
-  and MCP refuse older daemons. Existing v1 summaries remain supported. Upgrade
+  and MCP. Structured summaries and reason filtering require daemon API
+  `0.102.0` or newer; the CLI and MCP refuse older daemons with an upgrade
+  message. Before sending structured fields, adapters check
+  `cron_run_summary_v2` in `kata cron capabilities --json`: `event_features`
+  covers the daemon and `cli_features` covers the local CLI. Existing v1
+  summaries remain supported. Upgrade
   every project peer before enabling adapter v2 writes; older Kata versions
   cannot read stored v2 summaries after a downgrade. See
   [run summaries](reference/cron.md#structured-run-summaries). Hubs check
