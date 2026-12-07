@@ -96,3 +96,7 @@ func (b relayResetBackend) RelayOutboxMaxID(ctx context.Context, projectUID, str
 	err := b.tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(id),0) FROM federation_relay_outbox WHERE project_uid=? AND stream=?`, projectUID, stream).Scan(&latest)
 	return latest, err
 }
+
+func (b relayResetBackend) RequireRepresentableWorkflows(ctx context.Context, projectID int64) error {
+	return db.RequireRepresentableWorkflows(ctx, b.tx, projectID)
+}

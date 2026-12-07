@@ -674,7 +674,9 @@ used in new jobs or fresh running observations. Terminal run evidence can still
 reference an exact held revision. Ordinary workflow lists omit held workflows and
 show supported siblings. Federation snapshots and adoption fail when a held
 workflow row or retained unsupported workflow event exists. Project merge also
-refuses retained unsupported workflow events. `kata cron workflow show` reports
+refuses retained unsupported workflow events. A federation reset, including a
+signed relay reset install, refuses the same evidence and leaves the project's
+history, cursors and binding unchanged. `kata cron workflow show` reports
 a validation failure for a held definition.
 
 Retained events whose definitions cannot be represented in storage, or whose

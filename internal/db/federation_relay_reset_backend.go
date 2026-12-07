@@ -15,6 +15,9 @@ import (
 type RelayResetBackend interface {
 	// RequireProjectEventFeatures checks peer support inside this transaction.
 	RequireProjectEventFeatures(context.Context, string) error
+	// RequireRepresentableWorkflows refuses while the project retains
+	// workflow history this version cannot decode.
+	RequireRepresentableWorkflows(ctx context.Context, projectID int64) error
 	// AuthorizeRelayRelease checks the projects referenced by a checkpoint.
 	AuthorizeRelayRelease(ctx context.Context, projectUID string, events []RemoteEvent) error
 	// ProjectUID returns the UID of a project row.

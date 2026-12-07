@@ -85,6 +85,21 @@ func checkRetainedWorkflowSnapshots(ctx context.Context, tx *sql.Tx, project Pro
 	return rows.Err()
 }
 
+// RequireRepresentableWorkflows refuses to replace a project's history while
+// it retains a workflow document this version cannot decode, whether in an
+// event, a tombstone or only in a row an owner restore brought back. Resets
+// would otherwise delete evidence a compatible version needs for recovery.
+func RequireRepresentableWorkflows(ctx context.Context, tx *sql.Tx, projectID int64) error {
+	if err := checkRetainedWorkflowSnapshots(ctx, tx, Project{ID: projectID}); err != nil {
+		return err
+	}
+	_, err := CronSQL{Query: tx}.workflows(ctx, CronList{ProjectID: projectID, IncludeDeleted: true}, true)
+	if errors.Is(err, cron.ErrInvalid) {
+		return fmt.Errorf("%w: retained workflow row: %w", ErrFederationIngestValidation, err)
+	}
+	return err
+}
+
 // CronMaterializationNeeded reports whether a federated rebuild must rewrite
 // cron rows. Those rows derive only from cron events, so an ingest batch that
 // accepted none leaves them unchanged; nil accepted UIDs mean a full rebuild.
