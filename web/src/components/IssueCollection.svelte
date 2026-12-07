@@ -1229,7 +1229,10 @@
       <span class="kit-sr-only" aria-live="polite">Loading snapshot</span>
     {/if}
   </div>
-  {@render lead?.()}
+  {#if lead}
+    <!-- The lead keeps its content height above a task list and scrolls when it outgrows the pane. -->
+    <div class="lead" {@attach overlayScrollbars({ axis: 'y' })}>{@render lead()}</div>
+  {/if}
   {#if empty}
     <div class="table-body" {@attach overlayScrollbars({ axis: 'both' })}>{@render empty()}</div>
   {:else}
@@ -1843,6 +1846,12 @@
 
   .table--detail-beside .column-heading-project {
     visibility: hidden;
+  }
+
+  .lead {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow-y: auto;
   }
 
   .table-body {

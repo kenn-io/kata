@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	mcpserver "go.kenn.io/kata/internal/mcp"
 	"go.kenn.io/kata/internal/timeparse"
 	"go.kenn.io/kata/internal/uid"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -32,12 +33,13 @@ requests. External adapters schedule other jobs. Before each execution, they
 read kata cron capabilities, record a fresh running observation with kata cron
 run observe, and wait for admission before launching processes. They report
 results on the same run.
-Results are JSON.
+Results are JSON; kata cron guide prints Markdown unless --json is set.
 A job is configured work: its trigger, action, and execution settings.
 A workflow is reusable command or prompt steps with dependencies.
 A run is one execution and its reported status and results.
 For request bodies, see kata cron job create --help or kata cron workflow create --help.
-The full contract is in the Cron reference (docs/reference/cron.md).`,
+The full contract is in the Cron reference (docs/reference/cron.md).
+Agents: run kata cron guide before writing a job.`,
 		Example: `  kata cron capabilities --json
   kata cron job create --file job.json --json
   kata cron job list --json
@@ -72,7 +74,27 @@ The full contract is in the Cron reference (docs/reference/cron.md).`,
 	capabilities := newCronOperationCmd("capabilities", "show")
 	capabilities.Use = "capabilities"
 	capabilities.Short = "show local protocol support and execution policy"
-	command.AddCommand(runs, capabilities, newCronProjectPauseCmd(true), newCronProjectPauseCmd(false), newCronNewUIDCmd())
+	guide := &cobra.Command{
+		Use:   "guide",
+		Short: "print the cron authoring guide for this CLI version",
+		Long: `Print the cron authoring guide matched to this CLI version, without
+contacting a daemon. Default and --agent print Markdown; --json returns
+{"guide": "<markdown>"}. MCP clients read the same page through
+kata_skills {"name":"cron"}.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			body, err := mcpserver.CronGuide()
+			if err != nil {
+				return err
+			}
+			if currentOutputMode() == outputJSON {
+				return emitJSON(cmd.OutOrStdout(), map[string]string{"guide": body})
+			}
+			_, err = fmt.Fprint(cmd.OutOrStdout(), body)
+			return err
+		},
+	}
+	command.AddCommand(runs, capabilities, newCronProjectPauseCmd(true), newCronProjectPauseCmd(false), newCronNewUIDCmd(), guide)
 	return command
 }
 
@@ -937,6 +959,11 @@ func (o cronCLIOptions) callWrite(a daemonAPI, c *kataclient.Client, projectID i
 				return nil, err
 			}
 		}
+		if summary.UsesV2() {
+			if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, cron.APIVersionRunSummaryV2, "structured cron run summaries"); err != nil {
+				return nil, err
+			}
+		}
 		var body generated.ObserveCronRunBody
 		if err := decodeCronCLIRequest(raw, &body); err != nil {
 			return nil, err
@@ -1051,7 +1078,7 @@ func cronCapabilitiesCLIResponse(raw []byte, header string) ([]byte, error) {
 		return nil, err
 	}
 	body["event_features"] = encoded
-	body["cli_features"] = jsontext.Value(`["` + db.CronRunSessionsEventFeature + `"]`)
+	body["cli_features"] = jsontext.Value(`["` + db.CronRunSummaryV2Feature + `","` + db.CronRunSessionsEventFeature + `"]`)
 	return json.Marshal(body)
 }
 

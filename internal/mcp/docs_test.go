@@ -6,6 +6,9 @@ import (
 	"testing/fstest"
 
 	"github.com/stretchr/testify/require"
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/text"
 )
 
 func TestSearchAndReadBundledDocs(t *testing.T) {
@@ -91,5 +94,33 @@ func TestDocSectionsRespectClosingFences(t *testing.T) {
 			require.Equal(t, "guide/example.md#after", sections[2].id)
 			require.NotContains(t, sections[1].content, "## After")
 		})
+	}
+}
+
+// The cron guide links into the published site; each link must name an
+// embedded page, and a fragment must name one of that page's sections.
+func TestCronGuideLinksResolve(t *testing.T) {
+	sections, err := docSections()
+	require.NoError(t, err)
+	urls := map[string]bool{}
+	for _, section := range sections {
+		urls[section.url] = true
+		page, _, _ := strings.Cut(section.url, "#")
+		urls[page] = true
+	}
+	md, ok := SkillMarkdown("cron")
+	require.True(t, ok)
+	source := []byte(md)
+	var links []string
+	require.NoError(t, ast.Walk(goldmark.DefaultParser().Parse(text.NewReader(source)), func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		if link, ok := node.(*ast.Link); ok && entering {
+			links = append(links, string(link.Destination))
+		}
+		return ast.WalkContinue, nil
+	}))
+	require.NotEmpty(t, links)
+	for _, link := range links {
+		require.True(t, strings.HasPrefix(link, docsBaseURL), "guide output leaves the site, so links must be absolute: %s", link)
+		require.True(t, urls[link], "no embedded page or section for %s", link)
 	}
 }

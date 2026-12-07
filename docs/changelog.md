@@ -9,6 +9,18 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- See why a closed issue closed in `kata show`, `kata search` and `kata list`:
+  `[closed · done]`, or `[closed · superseded by abcd]` and
+  `[closed · duplicate of abcd]` when the close named a successor. `--agent`
+  output adds the reason and successor, and show, list and search responses
+  carry `successor` (API `0.108.0`; older daemons omit it and the CLI prints
+  the reason alone). See
+  [Closed issue successor](reference/http-api.md#closed-issue-successor).
+- Author cron jobs with version-matched decision rules from `kata cron guide`
+  or `kata_skills {"name":"cron"}`. The shared guide covers job kinds, known
+  identifiers, agent and model selection, staggered schedules, delivery checks
+  and reporting the next occurrence. See the
+  [authoring guide](guide/cron-authoring.md).
 - Record structured cron run reasons, triggers, steps, usage and log references,
   inspect them in the TUI, and filter history by reason through the CLI, API
   and MCP. Reason filtering requires daemon API `0.102.0` or newer; the CLI
