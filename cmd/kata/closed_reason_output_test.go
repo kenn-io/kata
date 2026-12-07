@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/colorprofile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/db"
 )
 
 func TestClosedStatusLabel(t *testing.T) {
@@ -114,8 +115,51 @@ func TestClosedReasonAndSuccessorReachShowSearchAndList(t *testing.T) {
 	assert.Contains(t, runCLI(t, env, dir, "show", old), "[closed · superseded by "+replacement+"]")
 	assert.Contains(t, runCLI(t, env, dir, "show", old, "--agent"), "Successor: "+replacement)
 	assert.Contains(t, runCLI(t, env, dir, "search", "zebrafish"), "closed · superseded by ")
-	assert.Contains(t, runCLI(t, env, dir, "search", "zebrafish"), "#"+replacement)
+	assert.Contains(t, runCLI(t, env, dir, "search", "zebrafish"), "closed · superseded by "+replacement+"  ")
 	list := runCLI(t, env, dir, "list", "--status", "closed")
 	assert.Contains(t, list, "· superseded by "+replacement)
 	assert.Contains(t, runCLI(t, env, dir, "list", "--status", "closed", "--agent"), "successor="+replacement)
+}
+
+func TestSearchBareSuccessorInSearchedProject(t *testing.T) {
+	const closed = `{"issue":{"short_id":"abc2","title":"closed one","status":"closed","closed_reason":"duplicate"},` +
+		`"successor":{"short_id":"abcd","qualified_id":"agenda#abcd"},"score":1,"matched_in":["title"]}`
+	body := `{"query":"one","mode":"lexical","results":[` + closed + `]}`
+	assert.Contains(t, renderSearch(t, outputHuman, body, "agenda"), "closed · duplicate of abcd  ")
+	assert.Contains(t, renderSearch(t, outputHuman, body, "other"), "closed · duplicate of agenda#abcd  ")
+	assert.Contains(t, renderSearch(t, outputAgent, body, "agenda"), "successor=abcd")
+}
+
+func TestClosedSuccessorFormsEndToEnd(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	other, err := env.DB.CreateProject(t.Context(), "other-project")
+	require.NoError(t, err)
+
+	dup := createIssue(t, env, pid, "quokka duplicate")
+	canonical := createIssue(t, env, pid, "quokka canonical")
+	runCLI(t, env, dir, "close", dup, "--duplicate-of", canonical,
+		"--message", "Same report as the canonical issue.")
+	assert.Contains(t, runCLI(t, env, dir, "show", dup), "[closed · duplicate of "+canonical+"]")
+
+	old := createIssue(t, env, pid, "wombat plan")
+	foreign := createIssue(t, env, pid, "wombat replacement")
+	runCLI(t, env, dir, "close", old, "--superseded-by", foreign,
+		"--message", "Replaced by the plan tracked elsewhere.")
+	moved, err := env.DB.IssueByShortID(t.Context(), pid, foreign, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	_, err = env.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{
+		IssueID: moved.ID, FromProjectID: pid, ToProjectID: other.ID,
+		IfMatchRev: moved.Revision, Actor: "tester",
+	})
+	require.NoError(t, err)
+	assert.Contains(t, runCLI(t, env, dir, "show", old), "[closed · superseded by other-project#"+foreign+"]")
+	assert.Contains(t, runCLI(t, env, dir, "search", "wombat", "--agent"),
+		"reason=superseded successor=other-project#"+foreign)
+	assert.Contains(t, runCLI(t, env, dir, "search", "quokka", "--agent"),
+		"reason=duplicate successor="+canonical)
+
+	all, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL), "list", "--all", "--status", "closed")
+	require.NoError(t, err)
+	assert.Contains(t, all, "· duplicate of kata#"+canonical)
+	assert.Contains(t, all, "· superseded by other-project#"+foreign)
 }

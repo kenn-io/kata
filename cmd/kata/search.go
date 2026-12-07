@@ -92,7 +92,7 @@ per match.`,
 				return err
 			}
 			ctx, baseURL := daemon.ctx, daemon.baseURL
-			pid, err := resolveProjectID(ctx, baseURL, start)
+			pid, projectName, err := resolveProjectIDAndName(ctx, baseURL, start)
 			if err != nil {
 				return err
 			}
@@ -148,7 +148,7 @@ per match.`,
 					}
 				}
 			}
-			if err := printSearchResults(cmd, bs); err != nil {
+			if err := printSearchResults(cmd, bs, projectName); err != nil {
 				return err
 			}
 			if r := response.JSON200; !daemon.resolved.ConfiguredRemote() && cursor == "" && r != nil && r.Mode == "lexical" && !flags.Quiet && currentOutputMode() != outputAgent {
@@ -187,8 +187,9 @@ func searchByMeaningOffHint(profile *client.LocalProfileIdentity) string {
 }
 
 // printSearchResults renders a search response in the active output mode:
-// JSON envelope, human-readable list, or "no matches" when empty.
-func printSearchResults(cmd *cobra.Command, bs []byte) error {
+// JSON envelope, human-readable list, or "no matches" when empty. A successor
+// in subjectProject, the searched project, prints bare; others are qualified.
+func printSearchResults(cmd *cobra.Command, bs []byte, subjectProject string) error {
 	mode := currentOutputMode()
 	if mode == outputJSON {
 		var buf bytes.Buffer
@@ -248,7 +249,7 @@ func printSearchResults(cmd *cobra.Command, bs []byte) error {
 		}
 		for _, r := range b.Results {
 			excerpt := searchAgentExcerpt(b.Query, r.Issue.Body)
-			successor := successorDisplay(r.Successor, "")
+			successor := successorDisplay(r.Successor, subjectProject)
 			fields := []agentField{
 				agentRowField("issue", r.Issue.ShortID),
 				agentRowFloatField("score", r.Score),
@@ -315,13 +316,12 @@ func printSearchResults(cmd *cobra.Command, bs []byte) error {
 	if b.Mode == "hybrid" || b.Mode == "semantic" {
 		scoreFmt = "%.4f"
 	}
-	// Search hits carry no project name, so a successor is always qualified.
 	statuses := make([]string, len(b.Results))
 	statusWidth := 8
 	for i, r := range b.Results {
 		statuses[i] = r.Issue.Status
 		if r.Issue.Status == "closed" {
-			statuses[i] = closedStatusLabel(r.Issue.ClosedReason, successorDisplay(r.Successor, ""))
+			statuses[i] = closedStatusLabel(r.Issue.ClosedReason, successorDisplay(r.Successor, subjectProject))
 		}
 		statusWidth = max(statusWidth, utf8.RuneCountInString(statuses[i]))
 	}
