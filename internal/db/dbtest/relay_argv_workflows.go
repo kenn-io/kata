@@ -19,6 +19,7 @@ func checkRelayArgvWorkflowFence(t *testing.T, store db.Storage, backend Backend
 	fixture := newRelayLinkBoundaryFixture(t, store, "argv-relay-project", true)
 	peer, err := uid.New()
 	require.NoError(t, err)
+	//nolint:gosec // This is a deterministic fixture credential, never an operational secret.
 	grant, err := store.CreateRelayEnrollment(ctx, db.CreateRelayEnrollmentParams{ProjectID: fixture.project.ID, ParentTokenID: fixture.parentTokenID, SpokeInstanceUID: peer, ProtocolVersion: db.RelayProtocolVersion, Token: "argv-relay-fixture-token"})
 	require.NoError(t, err)
 	binding := grant.Enrollment.RelayBindingUID
