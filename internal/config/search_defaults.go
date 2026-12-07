@@ -37,7 +37,7 @@ func ReadSearchDefaultStatus() (string, error) {
 		return "", nil
 	case string:
 		switch status {
-		case "", "open", "closed", "all":
+		case "open", "closed", "all":
 			return status, nil
 		}
 	}

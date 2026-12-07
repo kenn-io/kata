@@ -23,6 +23,7 @@ func TestReadSearchDefaultStatus(t *testing.T) {
 		{name: "closed", text: "[search]\ndefault_status = 'closed'", want: "closed"},
 		{name: "all", text: "[search]\ndefault_status = 'all'", want: "all"},
 		{name: "bogus", text: "[search]\ndefault_status = 'bogus'", wantErr: "search.default_status must be open, closed or all"},
+		{name: "empty", text: "[search]\ndefault_status = ''", wantErr: "search.default_status must be open, closed or all"},
 		{name: "with embeddings", text: "[search]\ndefault_status = 'open'\n[search.embeddings]\nmodel = 'example-model'", want: "open"},
 		{name: "integer", text: "[search]\ndefault_status = 1", wantErr: "search.default_status must be open, closed or all"},
 		{name: "array", text: "[search]\ndefault_status = ['open']", wantErr: "search.default_status must be open, closed or all"},
