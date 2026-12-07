@@ -75,7 +75,7 @@ reads, lists, snapshots and remote admission. Legacy federation push inspects th
 workflow payload and sends an argv workflow only to a target that advertises
 the feature. A relay checks the project's retained workflow events and rows,
 tombstones included, before any delivery or reset, and refuses a peer that
-lacks the feature; it never sends held history.
+lacks the feature.
 
 Workflow definitions with a null document, steps array, step or step kind are
 also invalid for execution and remote admission. Owner backup and restore retain
