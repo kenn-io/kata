@@ -28,6 +28,7 @@ type cronAPI interface {
 	ShowCronWorkflow(ctx context.Context, projectID int64, uid string) (db.CronWorkflow, error)
 	PutCronWorkflow(ctx context.Context, projectID int64, uid string, write kataapi.PutCronWorkflowBody) error
 	ListCronRuns(context.Context, int64) (CronRunPage, error)
+	CronRunStats(ctx context.Context, projectID int64, jobUID string) (*generated.CronRunStatsResponseBody, error)
 	ShowCronRun(context.Context, int64, string) (db.CronRunView, error)
 	ListCronRequests(context.Context, int64) ([]db.CronRequest, error)
 	RequestCron(ctx context.Context, projectID int64, uid, kind, target, actor string) error
@@ -138,6 +139,32 @@ func (c *Client) ListCronRuns(ctx context.Context, projectID int64) (CronRunPage
 		return CronRunPage{}, err
 	}
 	return CronRunPage{runs: wire.JSON200.Runs, filtered: filtered}, nil
+}
+
+// CronRunStats reads one job's run statistics over the daemon's default
+// window, the 30 days ending now.
+func (c *Client) CronRunStats(ctx context.Context, projectID int64, jobUID string) (*generated.CronRunStatsResponseBody, error) {
+	client, err := c.generatedClient()
+	if err != nil {
+		return nil, err
+	}
+	if err := requireAPIVersion(ctx, client, kataapi.CronRunStatsAPIVersion, "run statistics require daemon API "+kataapi.CronRunStatsAPIVersion+" or newer"); err != nil {
+		if _, ok := errors.AsType[apiVersionError](err); !ok {
+			err = fmt.Errorf("check daemon API version: %w", errors.Unwrap(err))
+		}
+		return nil, err
+	}
+	wire, callErr := client.GetCronRunStatsWithResponse(ctx, &generated.GetCronRunStatsRequestOptions{
+		PathParams: &generated.GetCronRunStatsPath{ProjectID: projectID},
+		Query:      &generated.GetCronRunStatsQuery{JobUID: &jobUID},
+	})
+	if wire == nil {
+		return nil, callErr
+	}
+	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, nil); err != nil {
+		return nil, err
+	}
+	return wire.JSON200, nil
 }
 
 // cronParent is what a native job's parent issue tells the Jobs tab: whether

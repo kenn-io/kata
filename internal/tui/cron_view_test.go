@@ -362,8 +362,12 @@ func TestCronDocumentContentAndCursor(t *testing.T) {
 // Only the read boundary is doubled; assertions exercise Update and rendering.
 type cronReadTestAPI struct {
 	KataAPI
-	data  cronData
-	calls int
+	data      cronData
+	calls     int
+	stats     map[string]*generated.CronRunStatsResponseBody
+	statsErr  error
+	statsUIDs []string
+	statsGate chan struct{}
 }
 
 func (a *cronReadTestAPI) ListCronJobs(_ context.Context, id int64) (CronJobsRead, error) {
@@ -388,6 +392,23 @@ func (a *cronReadTestAPI) ListCronRuns(_ context.Context, id int64) (CronRunPage
 		return CronRunPage{}, fmt.Errorf("unexpected project %d", id)
 	}
 	return CronRunPage{runs: slices.Clone(a.data.runs), filtered: a.data.skippedLeftOut}, a.data.runsErr
+}
+
+func (a *cronReadTestAPI) CronRunStats(_ context.Context, id int64, jobUID string) (*generated.CronRunStatsResponseBody, error) {
+	if id != 7 {
+		return nil, fmt.Errorf("unexpected project %d", id)
+	}
+	a.statsUIDs = append(a.statsUIDs, jobUID)
+	if a.statsGate != nil {
+		<-a.statsGate
+	}
+	if a.statsErr != nil {
+		return nil, a.statsErr
+	}
+	if body, ok := a.stats[jobUID]; ok {
+		return body, nil
+	}
+	return nil, fmt.Errorf("no statistics for job %s", jobUID)
 }
 
 func TestCronReturnToKata(t *testing.T) {
