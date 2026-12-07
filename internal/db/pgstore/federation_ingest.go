@@ -164,6 +164,9 @@ func (s *Store) IngestFederationEvents(
 			if !errors.Is(err, db.ErrNotFound) {
 				return err
 			}
+			if err := db.ValidateCronTallyDownstreamEvent(event, adoptionState.allowTallyTransfer); err != nil {
+				return err
+			}
 			// Exact retained history may predate an actor rebind. It is already
 			// admitted and must not be rewritten or projected again; fresh intent
 			// still requires the current enrollment's actor.
@@ -324,6 +327,7 @@ func (s *Store) IngestFederationEvents(
 			return err
 		}
 		refused := db.MergeFederationIngestRefusals(notEnrolled, sessionRefused)
+		tallyEvents := []db.RemoteEvent{}
 		if len(refused) > 0 {
 			for _, input := range prepared {
 				if input.duplicate {
@@ -399,6 +403,7 @@ func (s *Store) IngestFederationEvents(
 				continue
 			}
 			result.Accepted++
+			tallyEvents = append(tallyEvents, input.event)
 			if db.FederationEventAffectsLinks(input.event.Type) {
 				linksAffected = true
 			}
@@ -469,6 +474,22 @@ func (s *Store) IngestFederationEvents(
 			result.Accepted++
 		}
 		if result.Accepted > 0 {
+			var (
+				tallyPatch map[string]jsontext.Value
+				err        error
+			)
+			// Adoption checks collisions against the authority before refolding can
+			// drop an ordinary value that occupies an incoming tally key.
+			if adoptionState.allowTallyTransfer {
+				var current db.JSONBlob
+				if err := tx.QueryRowContext(ctx, `SELECT metadata FROM projects WHERE id=$1`, params.ProjectID).Scan(&current); err != nil {
+					return err
+				}
+				tallyPatch, err = db.CronTallyAdoptionPatch(current, tallyEvents)
+				if err != nil {
+					return err
+				}
+			}
 			// The generated claim audit events are never link-bearing, so the
 			// accepted batch alone decides whether the binding-group link fold
 			// has any work to do.
@@ -490,6 +511,17 @@ func (s *Store) IngestFederationEvents(
 					validator:         cronValidator,
 				}); err != nil {
 					return err
+				}
+			}
+
+			if len(tallyPatch) > 0 {
+				changed, err := s.patchProjectMetadata(ctx, db.PatchProjectMetadataIn{ProjectID: params.ProjectID, Actor: params.BoundActor, Patch: tallyPatch}, func(_ context.Context, run transactionFunc) error { return run(tx) }, true)
+				if err != nil {
+					return err
+				}
+				if changed.Changed {
+					result.Events = append(result.Events, changed.Event)
+					result.InsertedEventUIDs = append(result.InsertedEventUIDs, changed.Event.UID)
 				}
 			}
 		}

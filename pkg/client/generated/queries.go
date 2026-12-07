@@ -244,6 +244,11 @@ func (l ListCronRunsQuery) Validate() error {
 	return errors
 }
 
+type GetCronRunCountsQuery struct {
+	JobUID      *string `json:"job_uid,omitempty"`
+	WorkflowUID *string `json:"workflow_uid,omitempty"`
+}
+
 type GetCronRunStatsQuery struct {
 	JobUID      *string `json:"job_uid,omitempty"`
 	WorkflowUID *string `json:"workflow_uid,omitempty"`

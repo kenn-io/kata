@@ -86,27 +86,29 @@ var alreadyImplemented = map[string]bool{
 	"PrepareSetupFinished":  true, // setup_finished.go
 	"CompleteSetupFinished": true, // setup_finished.go
 
-	"ClaimScreenView":     true, // store.go
-	"ReleaseScreenView":   true, // store.go
-	"ObserveCronRun":      true,
-	"ReapCronRun":         true,
-	"IssuePlanningDates":  true,
-	"CronRun":             true,
-	"ListCronRuns":        true,
-	"CronRunStats":        true,
-	"ReadFederation":      true, // federation_read.go
-	"PutCronJob":          true,
-	"PutCronWorkflow":     true,
-	"CronJob":             true,
-	"CronWorkflow":        true,
-	"CronWorkflowMetadata": true,
-	"ListCronJobs":        true,
-	"ListCronWorkflows":   true,
-	"ListCronJobVersions": true, // cron_versions.go
+	"ClaimScreenView":          true, // store.go
+	"ReleaseScreenView":        true, // store.go
+	"ObserveCronRun":           true,
+	"ReapCronRun":              true,
+	"IssuePlanningDates":       true,
+	"CronRun":                  true,
+	"ListCronRuns":             true,
+	"CronRunStats":             true,
+	"PruneCronRuns":            true, // cron_runs.go
+	"CronRunCounts":            true,
+	"ReadFederation":           true, // federation_read.go
+	"PutCronJob":               true,
+	"PutCronWorkflow":          true,
+	"CronJob":                  true,
+	"CronWorkflow":             true,
+	"CronWorkflowMetadata":     true,
+	"ListCronJobs":             true,
+	"ListCronWorkflows":        true,
+	"ListCronJobVersions":      true, // cron_versions.go
 	"ListCronWorkflowVersions": true, // cron_versions.go
-	"ExportCronJobs":      true,
-	"ExportCronWorkflows": true,
-	"ExportCronRuns":      true,
+	"ExportCronJobs":           true,
+	"ExportCronWorkflows":      true,
+	"ExportCronRuns":           true,
 
 	"AcceptRelayDeliveries":    true, // native relay storage
 	"AckRelayDeliveries":       true, // native relay storage
@@ -145,6 +147,7 @@ var alreadyImplemented = map[string]bool{
 	"ProjectAccessRevision":                true, // project_access.go
 	"ProjectByUIDTx":                       true, // projects.go
 	"ProjectAccessTransactionFence":        true, // project_access.go
+	"ProjectAccessSnapshotCheck":           true, // project_access.go
 	"ExportProjectAccess":                  true, // project_access.go
 	"ApplyExternalFieldProjection":         true, // external_roots.go
 	"ActiveFederationQuarantine":           true, // federation_quarantine.go

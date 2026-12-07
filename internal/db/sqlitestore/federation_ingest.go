@@ -198,6 +198,9 @@ func (d *Store) ingestFederationEventsOnce(
 		if !errors.Is(err, db.ErrNotFound) {
 			return db.FederationIngestResult{}, err
 		}
+		if err := db.ValidateCronTallyDownstreamEvent(ev, adoptionSnapshotAuthorState.allowTallyTransfer); err != nil {
+			return db.FederationIngestResult{}, err
+		}
 		// Exact retained history may predate an actor rebind. It is already
 		// admitted and must not be rewritten or projected again; fresh intent
 		// still requires the current enrollment's actor.
@@ -372,6 +375,7 @@ func (d *Store) ingestFederationEventsOnce(
 		return db.FederationIngestResult{}, err
 	}
 	refused := db.MergeFederationIngestRefusals(notEnrolled, sessionRefused)
+	tallyEvents := []db.RemoteEvent{}
 	if len(refused) > 0 {
 		for _, in := range prepared {
 			if in.Duplicate {
@@ -443,6 +447,7 @@ func (d *Store) ingestFederationEventsOnce(
 			return db.FederationIngestResult{}, err
 		}
 		result.Accepted++
+		tallyEvents = append(tallyEvents, ev)
 		result.InsertedEventUIDs = append(result.InsertedEventUIDs, ev.EventUID)
 		result.Events = append(result.Events, auditEvents...)
 		for _, auditEvent := range auditEvents {
@@ -496,7 +501,22 @@ func (d *Store) ingestFederationEventsOnce(
 		result.Accepted++
 	}
 	if result.Accepted > 0 {
-		var err error
+		var (
+			tallyPatch map[string]jsontext.Value
+			err        error
+		)
+		// Adoption checks collisions against the authority before refolding can
+		// drop an ordinary value that occupies an incoming tally key.
+		if adoptionSnapshotAuthorState.allowTallyTransfer {
+			var current db.JSONBlob
+			if err := tx.QueryRowContext(ctx, `SELECT metadata FROM projects WHERE id=$1`, p.ProjectID).Scan(&current); err != nil {
+				return db.FederationIngestResult{}, err
+			}
+			tallyPatch, err = db.CronTallyAdoptionPatch(current, tallyEvents)
+			if err != nil {
+				return db.FederationIngestResult{}, err
+			}
+		}
 		switch {
 		case materialization.fullReplay:
 			err = d.materializeFederatedProjectTx(ctx, tx, p.ProjectID, true, result.InsertedEventUIDs, cronValidator)
@@ -537,6 +557,16 @@ func (d *Store) ingestFederationEventsOnce(
 		}
 		if err != nil {
 			return db.FederationIngestResult{}, err
+		}
+		if len(tallyPatch) > 0 {
+			changed, err := d.patchProjectMetadataTxReassert(ctx, tx, db.PatchProjectMetadataIn{ProjectID: p.ProjectID, Actor: p.BoundActor, Patch: tallyPatch}, true)
+			if err != nil {
+				return db.FederationIngestResult{}, err
+			}
+			if changed.Changed {
+				result.Events = append(result.Events, changed.Event)
+				result.InsertedEventUIDs = append(result.InsertedEventUIDs, changed.Event.UID)
+			}
 		}
 	}
 	// A chunk whose snapshots were all skipped still advances the adoption.
@@ -581,6 +611,7 @@ func (d *Store) ingestFederationEventsOnce(
 }
 
 type federationIngestAdoptionSnapshotAuthorState struct {
+	allowTallyTransfer           bool
 	allowAuthorPreservation      bool
 	shouldDeferMarker            bool
 	deferAuthorPreservationGrant bool
@@ -652,6 +683,7 @@ func computeFederationIngestAdoptionSnapshotAuthorState(
 		return state, nil
 	}
 
+	state.allowTallyTransfer = true
 	state.allowAuthorPreservation = true
 	return state, nil
 }
@@ -703,6 +735,7 @@ func computeFederationIngestOpenAdoptionBaselineState(
 	// A transport chunk is not the whole adoption. Preserve the grant until
 	// the recorded terminal cursor commits, including across retries.
 	state := federationIngestAdoptionSnapshotAuthorState{
+		allowTallyTransfer:           true,
 		allowAuthorPreservation:      baselineShape.hasSnapshot && marker.allowSnapshotAuthors,
 		shouldDeferMarker:            true,
 		deferAuthorPreservationGrant: marker.allowSnapshotAuthors,
@@ -743,6 +776,7 @@ func computeFederationIngestCompleteAdoptionBaselineState(
 	adoptionBaselineEndSourceEventID int64,
 ) (federationIngestAdoptionSnapshotAuthorState, error) {
 	state := federationIngestAdoptionSnapshotAuthorState{
+		allowTallyTransfer:      true,
 		allowAuthorPreservation: baselineShape.hasSnapshot && marker.allowSnapshotAuthors,
 		overrideSnapshotAuthors: baselineShape.hasSnapshot && marker.baselineOpen && !marker.allowSnapshotAuthors,
 		endSourceEventID:        adoptionBaselineEndSourceEventID,

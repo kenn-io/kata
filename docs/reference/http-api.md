@@ -13,7 +13,7 @@ generate typed clients instead of copying wire structs by hand.
 To find the endpoint and transport with the same selection rules as the CLI, use
 [`kata daemon locate`](daemon-discovery.md). If you write in Go, you can use the
 generated [Go client](go-client.md), which includes discovery. For job and
-workflow resources, see [Cron](cron.md).
+workflow resources, [run pruning](cron.md#run-retention), and [retained and pruned counts](cron.md#retained-and-pruned-counts), see [Cron](cron.md).
 
 ## Cron run usage
 
@@ -434,6 +434,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.120.0` | Adds cron run pruning and counts, reports occupied tally keys, and returns baseline refresh status after a committed prune. |
 | `0.108.0` | Adds `POST /api/v1/projects/{project_id}/cron/runs/{run_uid}/reap` so operators can record an `unknown` outcome for abandoned running runs under their own attribution. |
 | `0.106.0` | Cron job and workflow responses include nullable `updated_by`, the actor of the winning definition event. Older daemons omit the field. |
 | `0.102.0` | Cron run summaries accept `reason`, `trigger`, `usage`, `steps` and `log_ref`. `GET /projects/{project_id}/cron/runs` accepts `reason`; older daemons ignore this query. |
@@ -686,9 +687,10 @@ validators include the principal and policy revision.
 Project administration follows project access. Any credential that can access a
 project can rename it, archive it (`DELETE /api/v1/projects/{project_id}`),
 restore it, purge it, detach its aliases, purge its issues, rewrite its author
-identities, and enable, disable, inspect, or run its issue sync. Merging
-requires access to both the source and target projects. Every operation rechecks
-access to all projects it names inside its transaction.
+identities, prune its old cron runs, and enable, disable, inspect or run its
+issue sync. Merge requires access to both the source and the target project.
+Each operation rechecks access to every project it names inside its
+transaction.
 
 Daemon-owner credentials keep administration that reaches beyond a single
 project: listing, creating, and revoking tokens; managing teams and project

@@ -23,8 +23,9 @@ func TestStorageConformance(t *testing.T) {
 	}
 	var dsns sync.Map // db.Storage to its DSN; scenarios run in parallel.
 	dbtest.RunStorageConformance(t, dbtest.Backend{
-		Name:     "postgres",
-		Parallel: 4,
+		Name:           "postgres",
+		CronSQLForTest: func(store db.Storage) db.CronSQL { return pgstore.CronSQLForTest(store.(*pgstore.Store)) },
+		Parallel:       4,
 		Open: func(t *testing.T) db.Storage {
 			t.Helper()
 			store, dsn := openConformanceStore(t)

@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"maps"
 
 	"go.kenn.io/kata/internal/cron"
 )
@@ -33,7 +34,8 @@ func DeleteCronProject(ctx context.Context, q cronLifecycleQuery, projectID int6
 // MergeProjects moves cron projections in the project merge transaction. Each
 // moved job keeps its effective discard cutoff as a target job cutoff, so a
 // merge never delivers occurrences an operator discarded on the source.
-// It returns the target's metadata event when it carried any cutoff.
+// Run tallies union into the target. It returns the target's metadata event
+// when it carried any cutoff or tally.
 func (a CronSQL) MergeProjects(ctx context.Context, tx *sql.Tx, source, target Project, actor string) (*Event, error) {
 	for _, project := range []*Project{&source, &target} {
 		if err := LockCronProject(ctx, tx, project.ID); err != nil {
@@ -47,6 +49,11 @@ func (a CronSQL) MergeProjects(ctx context.Context, tx *sql.Tx, source, target P
 	if err != nil {
 		return nil, err
 	}
+	tallies, err := MergeCronTallyMetadata(target.Metadata, source.Metadata)
+	if err != nil {
+		return nil, err
+	}
+	maps.Copy(patch, tallies)
 	if err := rebindCronEventProjectUIDs(ctx, tx, source, target); err != nil {
 		return nil, err
 	}

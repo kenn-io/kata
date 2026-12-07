@@ -993,7 +993,11 @@ func (s *Store) materializeFederatedProjectScopedTx(
 		return err
 	}
 	if len(opts.issueScope) == 0 {
-		if metadata := projection.ProjectMetadata[m.binding.HubProjectUID]; len(metadata) > 0 {
+		metadata, err := db.ProjectedCronTallyMetadata(ctx, tx, projectID, m.binding.Role, projection.ProjectMetadata[m.binding.HubProjectUID])
+		if err != nil {
+			return err
+		}
+		if len(metadata) > 0 {
 			_, err := tx.ExecContext(ctx, `UPDATE projects SET metadata=$1,revision=revision+1
 WHERE id=$2 AND metadata IS DISTINCT FROM $1`, string(metadata), projectID)
 			return mapSQLError(err, nil)

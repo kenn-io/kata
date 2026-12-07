@@ -1,7 +1,7 @@
 ---
 title: Metadata
 description: Reference Kata's issue and project metadata model, reserved keys, scheduling fields, and update rules.
-last_edited: 2026-11-23
+last_edited: 2026-11-28
 ---
 
 # Metadata
@@ -58,6 +58,14 @@ values of the wrong shape. Everything else is stored verbatim.
 | `timezone` | Issue | IANA timezone name |
 | `work.attention` | Issue | `ok`, `needs-human`, or `stuck` |
 | `area` | Project | String |
+
+`cron.tally.` holds daemon-managed pruning totals. The daemon rejects public
+writes and new downstream events that target these keys, including pending
+writes from older spokes. On the project authority, remove a pre-existing
+ordinary metadata value with a `null` patch. Replicas refuse this cleanup before
+writing an event. Recognizable tallies, including newer versions, are protected
+from deletion by a metadata patch. Read recorded totals
+with `kata cron run counts`; see [Retained and pruned counts](cron.md#retained-and-pruned-counts).
 
 A date-only `scheduled_on` value becomes ready on that calendar day, and a
 local date-time (`YYYY-MM-DDTHH:MM` or `YYYY-MM-DDTHH:MM:SS`) becomes ready at

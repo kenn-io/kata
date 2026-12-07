@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -871,6 +872,14 @@ func StringSlice(raw jsontext.Value) []string {
 func stringSlice(raw jsontext.Value) []string { return StringSlice(raw) }
 
 func applyMetadataDiff(current jsontext.Value, diffRaw jsontext.Value) jsontext.Value {
+	return applyMetadataDiffWithTallies(current, diffRaw, false)
+}
+
+func applyProjectMetadataDiff(current jsontext.Value, diffRaw jsontext.Value) jsontext.Value {
+	return applyMetadataDiffWithTallies(current, diffRaw, true)
+}
+
+func applyMetadataDiffWithTallies(current jsontext.Value, diffRaw jsontext.Value, project bool) jsontext.Value {
 	var currentMap map[string]jsontext.Value
 	if len(current) > 0 && string(current) != "null" {
 		_ = json.Unmarshal(current, &currentMap)
@@ -887,6 +896,14 @@ func applyMetadataDiff(current jsontext.Value, diffRaw jsontext.Value) jsontext.
 		if len(d.To) == 0 || string(d.To) == "null" {
 			delete(currentMap, key)
 			continue
+		}
+		if project && strings.HasPrefix(key, CronTallyPrefix) {
+			if _, err := decodeCronTallyValue(key, d.To); err == nil {
+				// A recorded tally is absolute state. Recursive merging could
+				// retain an obsolete kind after a reset.
+				currentMap[key] = canonicalJSON(d.To)
+				continue
+			}
 		}
 		currentMap[key] = applyMetadataValueDiff(currentMap[key], d.From, d.To)
 	}

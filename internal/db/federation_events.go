@@ -19,7 +19,7 @@ import (
 const EventTimestampFormat = "2006-01-02T15:04:05.000Z"
 
 // ProjectMetadataAdoptionPayload encodes existing project metadata as a
-// synthetic from-empty diff for a federation adoption baseline.
+// synthetic baseline diff for federation adoption and relay checkpoints.
 func ProjectMetadataAdoptionPayload(metadata JSONBlob) (string, error) {
 	current := map[string]jsontext.Value{}
 	if len(metadata) > 0 {
@@ -36,7 +36,13 @@ func ProjectMetadataAdoptionPayload(metadata JSONBlob) (string, error) {
 		if cronControlKey(key) && value.Kind() == jsontext.KindNull {
 			continue
 		}
-		diff[key] = diffEntry{From: nil, To: value}
+		entry := diffEntry{To: value}
+		if isNewerCronTally(key, value) {
+			// Both folds use a non-null scalar source to replace the whole
+			// value. A from-empty merge drops nested nulls in newer tallies.
+			entry.From = false
+		}
+		diff[key] = entry
 	}
 	payload, err := json.Marshal(struct {
 		Diff map[string]diffEntry `json:"diff"`
@@ -91,6 +97,9 @@ func remoteEventCreatedAt(event RemoteEvent) string {
 // embedded comments and links to be JSON objects on created and snapshot events.
 // Ingest and pull paths must call it before persisting the event.
 func ValidateFederationEntries(eventType, eventUID string, payloadJSON jsontext.Value) error {
+	if err := ValidateCronTallyEvent(RemoteEvent{Type: eventType, Payload: payloadJSON}); err != nil {
+		return fmt.Errorf("%w: event %s %s: %v", ErrFederationIngestValidation, eventUID, eventType, err)
+	}
 	if err := validateFederationPlanningZones(eventType, eventUID, payloadJSON); err != nil {
 		return err
 	}

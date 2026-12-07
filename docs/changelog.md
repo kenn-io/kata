@@ -532,6 +532,14 @@ federation sync, and schema 59.
   PostgreSQL event clock outside the serializable snapshot to cut write
   contention.
 
+- Preview and remove old terminal cron run evidence with `kata cron run prune`,
+  and read retained and recorded pruning counts with `kata cron run counts`.
+  Export history first. Deletion requires `--force` and the exact confirmation.
+  Run it on an unbound project or its authority. Replicas rebuild after a
+  nonempty batch. Pruning records survive backup and federation. They count
+  deletion actions, including pruning a restored run again.
+  See [run retention](reference/cron.md#run-retention).
+
 ## 0.24.0
 <small>2026-11-27</small>
 

@@ -52,6 +52,9 @@ func InstallRelayHistoryFullScanObserverForTest(store *Store, observe func()) fu
 	return func() { store.relayHistoryFullScanObserver = previous }
 }
 
+// CronSQLForTest exposes the production transaction adapter for fault injection.
+func CronSQLForTest(store *Store) db.CronSQL { return store.cronSQL() }
+
 const EventSelectForTest = eventSelect
 
 var ScanEventForTest = scanEvent

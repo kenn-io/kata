@@ -23,8 +23,18 @@ func parseSince(s string, anchor time.Time) (time.Time, bool, error) {
 	if t, err := time.Parse(time.RFC3339, s); err == nil {
 		return t.UTC(), true, nil
 	}
-	invalid := func() (time.Time, bool, error) {
+	d, err := Duration(s)
+	if err != nil {
 		return time.Time{}, false, fmt.Errorf("invalid time spec %q: must be a duration (24h, 7d) or RFC3339 timestamp", s)
+	}
+	return anchor.Add(-d).UTC(), false, nil
+}
+
+// Duration parses a Go duration that may also use a day suffix, such as 7d
+// or 1.5d.
+func Duration(s string) (time.Duration, error) {
+	invalid := func() (time.Duration, error) {
+		return 0, fmt.Errorf("invalid duration %q", s)
 	}
 	var d time.Duration
 	if before, ok := strings.CutSuffix(s, "d"); ok {
@@ -52,7 +62,7 @@ func parseSince(s string, anchor time.Time) (time.Time, bool, error) {
 	if d == time.Duration(math.MinInt64) {
 		return invalid()
 	}
-	return anchor.Add(-d).UTC(), false, nil
+	return d, nil
 }
 
 // Window resolves a relative start against its end, using one sampled instant

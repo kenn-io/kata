@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/metadata"
 )
 
 func registerCronDefinitionHandlers(h huma.API, cfg ServerConfig) {
@@ -30,6 +31,8 @@ func cronAPIError(ctx context.Context, cfg ServerConfig, err error, projectID in
 		return federationFeatureError(err)
 	case errors.Is(err, db.ErrNotFound):
 		return api.NewError(404, "not_found", "cron not found", "", nil)
+	case errors.Is(err, metadata.ErrInvalidValue):
+		return api.NewError(409, "cron_tally_invalid", err.Error(), "check the recorded tally before retrying", nil)
 	case errors.Is(err, cron.ErrInvalid):
 		return api.NewError(400, "validation", err.Error(), "", nil)
 	case errors.Is(err, db.ErrCronConflict):

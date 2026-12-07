@@ -1543,7 +1543,7 @@ func (d *Store) materializeFederatedProjectScopedTx(
 		if err := pruneFederatedIssues(ctx, tx, projectID, issueIDs); err != nil {
 			return err
 		}
-		return updateFederatedProjectMetadataTx(ctx, tx, projectID, projection.ProjectMetadata[binding.HubProjectUID])
+		return updateFederatedProjectMetadataTx(ctx, tx, projectID, binding.Role, projection.ProjectMetadata[binding.HubProjectUID])
 	}
 	return deleteUnreferencedFederatedIssues(ctx, tx, stale)
 }
@@ -1661,7 +1661,12 @@ func (d *Store) rehomeFederatedMovedIssues(ctx context.Context, tx *sql.Tx, move
 	})
 }
 
-func updateFederatedProjectMetadataTx(ctx context.Context, tx *sql.Tx, projectID int64, raw jsontext.Value) error {
+func updateFederatedProjectMetadataTx(ctx context.Context, tx *sql.Tx, projectID int64, role db.FederationRole, raw jsontext.Value) error {
+	var err error
+	raw, err = db.ProjectedCronTallyMetadata(ctx, tx, projectID, role, raw)
+	if err != nil {
+		return err
+	}
 	if len(raw) == 0 {
 		return nil
 	}

@@ -107,14 +107,23 @@ SET metadata = $1, revision = $2, updated_at = $3 WHERE id = $4`,
 // PatchProjectMetadata applies a validated per-key patch under the project's
 // revision gate and emits the replayable diff in the same transaction.
 func (s *Store) PatchProjectMetadata(ctx context.Context, input db.PatchProjectMetadataIn) (db.PatchProjectMetadataOut, error) {
-	return s.patchProjectMetadata(ctx, input, s.withSerializableTx)
+	publicTx := func(ctx context.Context, operation transactionFunc) error {
+		return s.withSerializableTx(ctx, func(tx *sql.Tx) error {
+			var current db.JSONBlob
+			if err := tx.QueryRowContext(ctx, `SELECT metadata FROM projects WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, input.ProjectID).Scan(&current); err != nil {
+				return err
+			}
+			if err := db.ValidateProjectCronTallyPatch(ctx, tx, input.ProjectID, current, input.Patch); err != nil {
+				return err
+			}
+			return operation(tx)
+		})
+	}
+	return s.patchProjectMetadata(ctx, input, publicTx, false)
 }
 
-func (s *Store) patchProjectMetadata(
-	ctx context.Context,
-	input db.PatchProjectMetadataIn,
-	run metadataTxRunner,
-) (db.PatchProjectMetadataOut, error) {
+// Adoption may need a replay correction although the root row is unchanged.
+func (s *Store) patchProjectMetadata(ctx context.Context, input db.PatchProjectMetadataIn, run metadataTxRunner, reassertTallies bool) (db.PatchProjectMetadataOut, error) {
 	var output db.PatchProjectMetadataOut
 	if err := db.CheckCronProjectMetadataWrite(input.Patch); err != nil {
 		return output, err
@@ -154,6 +163,20 @@ func (s *Store) patchProjectMetadata(
 		if _, changed := input.Patch[db.ProjectEmbeddingMetadataKey]; changed {
 			if _, err := db.ProjectEmbeddingProducerFromMetadata(db.JSONBlob(string(updated))); err != nil {
 				return fmt.Errorf("%w: invalid embedding producer configuration", metadata.ErrInvalidValue)
+			}
+		}
+		nullRemovals, err := db.ClearedNullCronTallyKeys(current.Metadata, input.Patch)
+		if err != nil {
+			return err
+		}
+		for _, key := range nullRemovals {
+			diff[key] = metadataKeyDiffPayload{}
+		}
+		if reassertTallies {
+			for key, value := range input.Patch {
+				// A non-null scalar source selects whole-value replacement in both folds.
+				// This lets adoption reassert the exact tally, including null members.
+				diff[key] = metadataKeyDiffPayload{From: jsontext.Value(`false`), To: value}
 			}
 		}
 		if len(diff) == 0 {

@@ -116,8 +116,9 @@ func FoldCronPassover(current, next jsontext.Value) (jsontext.Value, error) {
 }
 
 func applyCronProjectMetadataDiff(current, diff jsontext.Value) jsontext.Value {
-	// Ordinary keys keep their established recursive merge behavior.
-	next := applyMetadataDiff(current, diff)
+	// Ordinary keys keep their established recursive merge behavior; run
+	// tallies replace whole values.
+	next := applyProjectMetadataDiff(current, diff)
 	var before, after map[string]jsontext.Value
 	_ = json.Unmarshal(current, &before)
 	_ = json.Unmarshal(next, &after)
