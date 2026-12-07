@@ -393,7 +393,7 @@ func TestDeliveryDeadEndpointAgesOutOnlyWithFailures(t *testing.T) {
 			}
 			require.NoError(t, json.Unmarshal(row.PendingBody, &body))
 			assert.Equal(t, "terminated", body.Type)
-			assert.Equal(t, mcpevents.CodeForbidden, body.Error.Code)
+			assert.Equal(t, mcpevents.CodeCallbackEndpoint, body.Error.Code, "a dead receiver is not lost access")
 			assert.Equal(t, "endpoint_dead", body.Error.Data.Reason)
 			assert.Equal(t, row.PendingBody, sk.all()[sk.count()-1].body, "the notice was attempted")
 		})

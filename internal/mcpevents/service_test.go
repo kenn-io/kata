@@ -329,7 +329,9 @@ func TestTerminatedBodyMessageIsTheWireName(t *testing.T) {
 		message string
 	}{
 		"principal_revoked": {mcpevents.CodeForbidden, "Forbidden"},
+		"scope_removed":     {mcpevents.CodeForbidden, "Forbidden"},
 		"event_removed":     {mcpevents.CodeNotFound, "NotFound"},
+		"endpoint_dead":     {mcpevents.CodeCallbackEndpoint, "CallbackEndpointError"},
 	} {
 		body, _, err := mcpevents.TerminatedBody(reason)
 		require.NoError(t, err)

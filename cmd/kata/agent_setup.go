@@ -144,20 +144,20 @@ func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opt
 	var missingKinds, outdatedKinds []agentHookKind
 	var missingReason string
 	for _, kind := range kinds {
-		probe, cancel := context.WithTimeout(ctx, 5*time.Second)
+		probe := ctx
+		cancel := func() {}
+		// Kit v0.64.1 bounds each Codex check at 28 seconds.
+		if agenthook.Agent(name) != agenthook.AgentCodex {
+			probe, cancel = context.WithTimeout(ctx, 5*time.Second)
+		}
 		result, err := agenthook.Check(probe, agenthook.Agent(name), setupHookRegistration(opts, kind, workspace))
 		cancel()
 		if err != nil {
 			return agentsetup.Status{}, err
 		}
 		state := agentsetup.State(result.State)
-		if state == agentsetup.StateForeign {
-			// Kit calls a marked hook foreign when it has no record of writing
-			// it. Kata writes its hooks itself and keeps no such record, so a
-			// hook from another kata version or install path lands here. Kata's
-			// installer rewrites every hook it classifies as its own, so the
-			// hook is outdated, and setup repairs it.
-			state, result.Reason = agentsetup.StateOutdated, "Kata hooks need updating"
+		if result.State == agenthook.CheckForeign {
+			state = agentsetup.StateOutdated
 		}
 		if state == agentsetup.StateUntrusted {
 			if status.State == agentsetup.StateOK {

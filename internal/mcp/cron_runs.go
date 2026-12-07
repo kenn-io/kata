@@ -233,6 +233,15 @@ func (h toolHandlers) cronRunObserve(ctx context.Context, _ *sdkmcp.CallToolRequ
 			return nil, generated.ObserveCronRunResponse{}, fmt.Errorf("cron run sessions require daemon API %s or newer; upgrade the daemon", cron.APIVersionRunSessions)
 		}
 	}
+	if summaryDoc.UsesV2() {
+		supported, err := h.daemonSupportsAPIVersion(ctx, cron.APIVersionRunSummaryV2)
+		if err != nil {
+			return nil, generated.ObserveCronRunResponse{}, err
+		}
+		if !supported {
+			return nil, generated.ObserveCronRunResponse{}, fmt.Errorf("structured cron run summaries require daemon API %s or newer; upgrade the daemon", cron.APIVersionRunSummaryV2)
+		}
+	}
 	var summary generated.Summary
 	if err := json.Unmarshal(raw, &summary); err != nil {
 		return nil, generated.ObserveCronRunResponse{}, err
