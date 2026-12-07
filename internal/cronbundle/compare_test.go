@@ -1,4 +1,4 @@
-package main
+package cronbundle
 
 import (
 	"encoding/json/jsontext"
@@ -11,7 +11,7 @@ import (
 
 func TestCronBundleDefinitionEqualityTokenSpellingAndArrayOrder(t *testing.T) {
 	for _, pair := range [][2]string{{`{"n":1}`, `{"n":1.0}`}, {`{"n":1e0}`, `{"n":1E+0}`}, {`{"n":9007199254740992}`, `{"n":9007199254740993}`}, {`{"a":[1,2]}`, `{"a":[2,1]}`}} {
-		equal, err := cronBundleDefinitionEqual([]byte(pair[0]), []byte(pair[1]))
+		equal, err := DefinitionEqual([]byte(pair[0]), []byte(pair[1]))
 		require.NoError(t, err)
 		require.False(t, equal)
 	}
@@ -41,7 +41,7 @@ func drawBundleComparison(ht *hegel.T) (jsontext.Value, jsontext.Value, jsontext
 func TestCronBundleNestedNumericNormalizationProperty(t *testing.T) {
 	hegel.Test(t, func(ht *hegel.T) {
 		left, right, _ := drawBundleComparison(ht)
-		equal, err := cronBundleDefinitionEqual(left, right)
+		equal, err := DefinitionEqual(left, right)
 		require.NoError(ht, err)
 		require.True(ht, equal)
 	}, hegel.WithTestCases(100))
@@ -49,7 +49,7 @@ func TestCronBundleNestedNumericNormalizationProperty(t *testing.T) {
 func TestCronBundleNestedNumericDistinctionProperty(t *testing.T) {
 	hegel.Test(t, func(ht *hegel.T) {
 		left, _, different := drawBundleComparison(ht)
-		equal, err := cronBundleDefinitionEqual(left, different)
+		equal, err := DefinitionEqual(left, different)
 		require.NoError(ht, err)
 		require.False(ht, equal)
 	}, hegel.WithTestCases(100))

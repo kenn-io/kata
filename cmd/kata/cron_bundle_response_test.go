@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cron"
+	"go.kenn.io/kata/internal/cronbundle"
 )
 
 func TestCronBundleRejectsIncompleteAuthoritativeCurrent(t *testing.T) {
@@ -171,13 +172,14 @@ func TestCronBundleDryRunDistinguishesMissingProject(t *testing.T) {
 			t.Cleanup(server.Close)
 			var item cron.PlannedDefinition
 			item.UID = cronCLIUID(t)
-			outcome, err := (cronImportOptions{dryRun: true}).importItem(t.Context(), daemonAPI{baseURL: server.URL, client: server.Client()}, projectRef{ID: 7}, "job", item, "operator")
+			report, err := cronbundle.Import(t.Context(), cronBundleDaemon{daemonAPI{baseURL: server.URL, client: server.Client()}}, cronbundle.Project{ID: 7}, cron.ImportPlan{Jobs: []cron.PlannedDefinition{item}}, cronbundle.ImportOptions{DryRun: true, Actor: "operator"})
+			require.Len(t, report.Items, 1)
 			if code == "not_found" {
 				require.NoError(t, err)
-				require.Equal(t, "created", outcome)
+				require.Equal(t, "created", report.Items[0].Outcome)
 			} else {
 				require.Error(t, err)
-				require.Equal(t, "failed", outcome)
+				require.Equal(t, "failed", report.Items[0].Outcome)
 			}
 		})
 	}

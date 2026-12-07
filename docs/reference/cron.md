@@ -326,6 +326,8 @@ ordinary reads; concurrent edits can change which versions are collected.
 
 ### Copy jobs and workflows
 
+Agents can also copy definitions through the [MCP bundle tools](mcp.md#native-cron-through-mcp).
+
 Import requires both catalog arrays; empty arrays are valid. It rejects unknown
 or duplicate JSON members, trailing input, noncanonical ULIDs, duplicate
 identities within one kind, and missing workflow dependencies.

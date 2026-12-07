@@ -255,6 +255,10 @@ type ListCronJobsResponse struct {
 	}
 }
 
+// CronHeldWorkflowsAPIVersion is the first daemon API whose workflow list
+// reports held_workflow_uids, so an exported "all" bundle can refuse omissions.
+const CronHeldWorkflowsAPIVersion = "0.112.0"
+
 // ListCronWorkflowsResponse returns the selected portable workflows.
 type ListCronWorkflowsResponse struct {
 	Body struct {

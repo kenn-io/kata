@@ -19,6 +19,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
 - Import cron bundles with `kata cron import`, preview them with `--dry-run`,
   and copy jobs and workflows between projects or daemons with `kata cron copy`.
   See [copy jobs and workflows](reference/cron.md#copy-jobs-and-workflows).
+- Export and copy cron jobs and workflows through MCP with `kata_cron_export`
+  and `kata_cron_import`. See the [MCP reference](reference/mcp.md#native-cron-through-mcp).
 
 ## 0.26.0
 <small>2026-12-08</small>
