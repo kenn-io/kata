@@ -16,6 +16,15 @@ func main() { os.Exit(run(os.Getenv("KATA_TEST_CODEX_AGENT"))) }
 // run answers the app-server requests agenthook.Check sends. Trust keys follow
 // Codex's group and handler indices so tests can observe index changes.
 func run(mode string) int {
+	if mode == "cold" {
+		marker := filepath.Join(os.Getenv("CODEX_HOME"), "cold-started")
+		if _, err := os.Stat(marker); os.IsNotExist(err) {
+			if err := os.WriteFile(marker, []byte("started"), 0600); err != nil {
+				return 1
+			}
+			time.Sleep(15 * time.Second)
+		}
+	}
 	time.Sleep(map[string]time.Duration{"slow": 2 * time.Second}[mode])
 	if mode == "hang" {
 		_, _ = io.Copy(io.Discard, os.Stdin)
