@@ -26,9 +26,13 @@ All notable changes to kata, grouped by release. Versioned releases start with
   on SQLite or through the
   [offline PostgreSQL migration](development/postgres-migrations.md#schema-60-cron-run-summary-indexes).
 - On SQLite, a source import (the imports API or an issue sync) now refuses a
-  parent link that would close a cycle with local parent links, returning the
-  same parent-cycle error as PostgreSQL and writing nothing from the batch.
-  Before, it stored the link and left a parent loop.
+  parent link that would close a cycle with local parent links, writing nothing
+  from the batch, as PostgreSQL already did. Before, it stored the link and
+  left a parent loop that kept both issues from closing.
+- The imports API now answers an imported parent link that would close a cycle
+  with `400 validation`, and one that targets an issue that already has a local
+  parent with `409 parent_already_set`, matching the links API. Before, both
+  backends answered these with `500`.
 
 ## 0.25.0
 <small>2026-12-07</small>
