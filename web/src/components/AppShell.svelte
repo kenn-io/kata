@@ -1042,7 +1042,7 @@
         {#if workspaceEmpty && localDaemon}
           <section class="first-run-path" aria-labelledby="first-run-repository-title">
             <h3 id="first-run-repository-title">Link a Git repository</h3>
-            <CopyCommand command="kata init" ariaLabel="Copy kata init" width="fill" />
+            <CopyCommand command="kata init" label="kata init" width="fill" />
             <p>
               Run it in the repository's folder. Coding agents working there share its task list.
             </p>

@@ -141,7 +141,11 @@ test('project readers see sync diagnostics with bounded embedding summaries at n
         if (probe.error) throw probe.error
         expect(probe.status).toBe(0)
       }
-      await region.getByRole('button', { name: `Copy ${label} command` }).click()
+      await region.getByRole('radio', { name: label, exact: true }).click()
+      const copy = region.getByRole('button', { name: new RegExp(`^Copy ${label} command:`) })
+      const expected = await copy.locator('code').innerText()
+      await copy.click()
+      await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(expected)
       const command = await page.evaluate(() => navigator.clipboard.readText())
       const diagnostic = kata.runSyncDiagnostic(shell, command)
       expect(diagnostic).toContain('example sync failure')

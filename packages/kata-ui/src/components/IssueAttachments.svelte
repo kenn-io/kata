@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, CopyButton, ImagePreview, VideoPlayer, overlayScrollbars } from '@kenn-io/kit-ui'
+  import { Button, CopyCommand, ImagePreview, VideoPlayer } from '@kenn-io/kit-ui'
   import { SvelteMap } from 'svelte/reactivity'
   import { onDestroy, untrack } from 'svelte'
   import type { KataAttachment } from '../types.js'
@@ -219,13 +219,7 @@
                 {#if entry.size > 100 << 20}
                   {#if issueRef}
                     {@const command = `kata docbank attachments get ${shellQuote(issueRef)} ${shellQuote(entry.id)}`}
-                    <code class="get-command" {@attach overlayScrollbars({ axis: 'x' })}
-                      >{command}</code
-                    >
-                    <CopyButton
-                      text={command}
-                      ariaLabel={`Copy download command for ${entry.name}`}
-                    />
+                    <CopyCommand class="get-command" width="fill" label={`download command for ${entry.name}`} {command} />
                   {:else}
                     <code>kata docbank attachments get &lt;issue&gt; {entry.id}</code>
                   {/if}
@@ -347,26 +341,13 @@
     gap: var(--space-2);
     max-width: 100%;
   }
-  /* A file too large for the browser shows the command that fetches it on
-     its own line; it scrolls sideways rather than crowding the name. */
-  .file-actions:has(.get-command) {
+  /* A large file's download command takes its own row. */
+  .file-actions:has(:global(.get-command)) {
     display: contents;
   }
-  .get-command {
-    grid-column: 1;
+  :global(.get-command) {
+    grid-column: 1 / -1;
     grid-row: 2;
-    overflow-x: auto;
-    white-space: nowrap;
-    padding: var(--space-2) var(--space-4);
-    border-radius: var(--radius-md);
-    background: var(--bg-inset);
-    color: var(--text-secondary);
-    font-size: var(--font-size-sm);
-  }
-  .file-actions:has(.get-command) :global(.kit-copy-btn) {
-    grid-column: 2;
-    grid-row: 1;
-    justify-self: end;
   }
   .preview {
     grid-column: 1 / -1;

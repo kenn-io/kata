@@ -6,6 +6,7 @@
   import {
     Chip,
     CopyCommand,
+    SegmentedControl,
     autoReposition,
     dismissable,
     floatingPopoverStyle,
@@ -36,6 +37,7 @@
     return result
   })
 
+  let shell = $state<'bash' | 'powershell'>('bash')
   let open = $state(false)
   // The chip's host: placement measures it, and Escape focuses its button.
   let trigger = $state<HTMLDivElement>()
@@ -294,15 +296,22 @@
                 >For a remote daemon, select it with its --daemon profile or KATA_SERVER.</span
               >
               {#if bashCommand === powershellCommand}
-                <CopyCommand command={bashCommand} ariaLabel="Copy command" width="fill" />
+                <CopyCommand command={bashCommand} width="fill" />
               {:else}
-                <span class="shell">Bash/Zsh</span>
-                <CopyCommand command={bashCommand} ariaLabel="Copy Bash/Zsh command" width="fill" />
-                <span class="shell">PowerShell</span>
+                <SegmentedControl
+                  class="shell-switch"
+                  ariaLabel="Shell"
+                  options={[
+                    { value: 'bash', label: 'Bash/Zsh' },
+                    { value: 'powershell', label: 'PowerShell' },
+                  ]}
+                  value={shell}
+                  onchange={(value) => (shell = value as 'bash' | 'powershell')}
+                />
                 <CopyCommand
-                  command={powershellCommand}
-                  ariaLabel="Copy PowerShell command"
                   width="fill"
+                  label={shell === 'bash' ? 'Bash/Zsh command' : 'PowerShell command'}
+                  command={shell === 'bash' ? bashCommand : powershellCommand}
                 />
               {/if}
               <span class="sync-note"
@@ -379,7 +388,7 @@
     flex-direction: column;
     gap: var(--space-5);
     /* As wide as its longest line, from 360px up to 560px; a command longer
-       than that scrolls sideways inside its own box. */
+       than that wraps inside its own box. */
     width: max-content;
     min-width: min(360px, calc(100vw - var(--space-6)));
     max-width: min(560px, calc(100vw - var(--space-6)));
@@ -441,6 +450,9 @@
     min-width: 0;
     color: var(--text-primary);
   }
+  .sync-attention :global(.shell-switch) {
+    align-self: flex-start;
+  }
   .sync-note {
     color: var(--text-secondary);
     font-size: var(--font-size-xs);
@@ -460,14 +472,6 @@
     margin: 0;
     min-width: 0;
     color: var(--text-primary);
-  }
-  .shell {
-    margin-bottom: calc(-1 * var(--space-1));
-    color: var(--text-secondary);
-    font-size: var(--font-size-xs);
-  }
-  .shell ~ .shell {
-    margin-top: var(--space-2);
   }
   code {
     flex: 1;

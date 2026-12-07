@@ -19,6 +19,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 it('loads image previews through the host fetch and revokes URLs on unmount', async () => {
@@ -101,7 +102,9 @@ it.each([
     await waitFor(() => expect(fetchAttachment).toHaveBeenCalledWith(`/attachments/${id}/content`))
   },
 )
-it('caps image previews at 20 MiB and shows the CLI hint above 100 MiB', () => {
+it('caps image previews at 20 MiB and copies the CLI command above 100 MiB', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
   render(IssueAttachments, {
     attachmentsEnabled: true,
     attachments: {
@@ -109,13 +112,13 @@ it('caps image previews at 20 MiB and shows the CLI hint above 100 MiB', () => {
       [id.slice(0, -1) + 'C']: { ...entry, name: 'large.png', size: 101 << 20 },
     },
     baseURL: '/attachments',
-    issueRef: 'example-project#abcd',
+    issueRef: 'example project#abcd',
     fetchAttachment: vi.fn(),
   })
   expect(screen.queryByRole('button', { name: /Preview/ })).toBeNull()
-  expect(
-    screen.getByText(`kata docbank attachments get example-project#abcd ${id.slice(0, -1)}C`),
-  ).toBeTruthy()
+  const command = `kata docbank attachments get 'example project#abcd' ${id.slice(0, -1)}C`
+  await fireEvent.click(screen.getByRole('button', { name: `Copy download command for large.png: ${command}` }))
+  expect(writeText).toHaveBeenCalledWith(command)
 })
 it('shows an unavailable state while preserving name, type and size', async () => {
   render(IssueAttachments, {
