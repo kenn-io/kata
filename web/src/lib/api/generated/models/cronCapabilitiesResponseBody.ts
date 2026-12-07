@@ -3,6 +3,7 @@
  */
 import type { CronCapabilitiesResponseBodyProjectPause } from './cronCapabilitiesResponseBodyProjectPause.ts'
 import type { CronExecutionPolicy } from './cronExecutionPolicy.ts'
+import type { CronUsageSource } from './cronUsageSource.ts'
 
 export interface CronCapabilitiesResponseBody {
   controls?: string[]
@@ -12,5 +13,6 @@ export interface CronCapabilitiesResponseBody {
   project_pause: CronCapabilitiesResponseBodyProjectPause
   project_revision: number
   project_uid: string
+  usage?: CronUsageSource
   [key: string]: unknown
 }

@@ -4,7 +4,6 @@ import (
 	"math"
 	"time"
 
-	"github.com/shirou/gopsutil/v4/process"
 	kitdaemon "go.kenn.io/kit/daemon"
 )
 
@@ -56,11 +55,7 @@ func runtimeCreationTimeMatches(record kitdaemon.RuntimeRecord) bool {
 	if record.StartedAt.IsZero() {
 		return true
 	}
-	proc, err := process.NewProcess(int32(record.PID))
-	if err != nil {
-		return true
-	}
-	created, err := proc.CreateTime()
+	created, err := ProcessCreateTimeMillis(record.PID)
 	if err != nil || created <= 0 {
 		return true
 	}

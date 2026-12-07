@@ -86,7 +86,7 @@ func (d *Store) ingestFederationEventsOnce(
 			return db.FederationIngestResult{}, err
 		}
 	}
-	required, err := db.ProjectRequiredEventFeatures(ctx, tx, projectUID)
+	required, err := db.ProjectRequiredEventFeatures(ctx, tx, projectUID, false)
 	if err != nil {
 		return db.FederationIngestResult{}, err
 	}
@@ -363,10 +363,15 @@ func (d *Store) ingestFederationEventsOnce(
 		!adoptionSnapshotAuthorState.allowAuthorPreservation &&
 		!adoptionSnapshotAuthorState.overrideSnapshotAuthors &&
 		!adoptionSnapshotAuthorState.duplicateOnly
-	refused, err := d.authorizeFederationCurrentIssuesTx(ctx, tx, p, freshEvents, moveSnapshots, allowPartial)
+	notEnrolled, err := d.authorizeFederationCurrentIssuesTx(ctx, tx, p, freshEvents, moveSnapshots, allowPartial)
 	if err != nil {
 		return db.FederationIngestResult{}, db.FinishTransactionRollback(ctx, err, tx.Rollback())
 	}
+	sessionRefused, err := db.RefusedCurrentRunSessionEvents(ctx, tx, p.ProjectID, p.EventFeatures, freshEvents, allowPartial, false)
+	if err != nil {
+		return db.FederationIngestResult{}, err
+	}
+	refused := db.MergeFederationIngestRefusals(notEnrolled, sessionRefused)
 	if len(refused) > 0 {
 		for _, in := range prepared {
 			if in.Duplicate {
@@ -1096,7 +1101,7 @@ func (d *Store) negotiateEmptyFederationIngest(ctx context.Context, p db.Federat
 	if err != nil {
 		return db.FederationIngestResult{}, err
 	}
-	required, err := db.ProjectRequiredEventFeatures(ctx, d, projectUID)
+	required, err := db.ProjectRequiredEventFeatures(ctx, d, projectUID, false)
 	if err != nil {
 		return db.FederationIngestResult{}, err
 	}

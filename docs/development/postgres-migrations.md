@@ -63,56 +63,6 @@ and cannot migrate. Preserve those properties in every future migration.
 See [PostgreSQL operations](../operations/postgres.md) for the production
 upgrade ceremony and role grants.
 
-## Schema 59: unchecked cron run status
-
-Cron runs gain a `skipped` status. The 58→59 migration drops the
-`cron_runs_status_check` constraint, which listed the five earlier statuses.
-Kata validates the status in Go for native writes, JSONL import and federation
-ingest, so the migration adds no replacement constraint. Existing runs are
-unchanged. Fresh PostgreSQL and SQLite databases have no status constraint.
-
-The migration also adds the partial index `idx_cron_runs_project_skipped` on
-`cron_runs(project_id) WHERE status='skipped'`. It stays small because skipped
-runs are rare, and it lets the federation feature probe find out whether a
-project holds a skipped run without scanning that project's runs.
-
-Stop serving daemons and imports, back up the database, and run
-`kata storage postgres migrate` with schema-owner credentials. Dropping the
-constraint takes a brief exclusive lock on `cron_runs`, and creating the
-partial index reads `cron_runs` and blocks writes while it runs. Existing table
-grants remain sufficient, and runtime credentials cannot
-migrate. SQLite upgrades in place: it rebuilds `cron_runs` without the
-constraint, keeping every row, the id sequence and both indexes, in the
-transaction that stamps the version, then adds the skipped-run index. The
-rebuild refuses to run, and leaves the database at schema 58, when another
-table's foreign key, a trigger or a view references `cron_runs`, or when its
-columns are not the expected ones.
-
-SQLite users must stop every running daemon of the older version before they
-start the schema 59 binary. The in-place upgrade cannot stop processes that
-already have the database open, and an older process keeps writing to the old
-table layout.
-
-A federated project that holds a skipped run requires the
-`cron_run_skipped_v1` event feature; peers without it refuse that project.
-Upgrade every peer before skipped runs are recorded. Start the matching schema
-59 binary after migration. Older binaries cannot open schema 59; rollback
-requires the pre-upgrade backup and matching older binary.
-
-## Schema 58: set aside queued claims
-
-Schema 58 sets aside requests pending at upgrade so a request whose earlier
-relay wait was unrecorded cannot create a late grant. Active requesters can ask
-again. Run `kata storage postgres migrate` with schema-owner credentials.
-
-## Schema 57: accepted federation claims
-
-Schema 57 records accepted claims separately and prevents older binaries from
-overwriting their acceptance. Stop daemons and imports, back up the database,
-and run `kata storage postgres migrate` with schema-owner credentials. Adding
-the column takes a brief table lock. SQLite upgrades in place. Rollback requires
-a pre-upgrade backup and its matching binary.
-
 ## Schema 30: issue status fields
 
 The 29→30 migration adds four nullable TEXT columns to `import_mappings`:
@@ -608,3 +558,72 @@ Existing table grants remain sufficient, and runtime credentials cannot
 migrate. SQLite upgrades in place. Start the matching schema 56 binary after
 migration. Older binaries cannot open schema 56; rollback requires the
 pre-upgrade backup and matching older binary.
+
+## Schema 57: accepted federation claims
+
+Schema 57 records accepted claims separately and prevents older binaries from
+overwriting their acceptance. Stop daemons and imports, back up the database,
+and run `kata storage postgres migrate` with schema-owner credentials. Adding
+the column takes a brief table lock. SQLite upgrades in place. Rollback requires
+a pre-upgrade backup and its matching binary.
+
+## Schema 58: set aside queued claims
+
+Schema 58 sets aside requests pending at upgrade so a request whose earlier
+relay wait was unrecorded cannot create a late grant. Active requesters can ask
+again. Run `kata storage postgres migrate` with schema-owner credentials.
+
+## Schema 59: unchecked cron run status
+
+Cron runs gain a `skipped` status. The 58→59 migration drops the
+`cron_runs_status_check` constraint, which listed the five earlier statuses.
+Kata validates the status in Go for native writes, JSONL import and federation
+ingest, so the migration adds no replacement constraint. Existing runs are
+unchanged. Fresh PostgreSQL and SQLite databases have no status constraint.
+
+The migration also adds the partial index `idx_cron_runs_project_skipped` on
+`cron_runs(project_id) WHERE status='skipped'`. It stays small because skipped
+runs are rare, and it lets the federation feature probe find out whether a
+project holds a skipped run without scanning that project's runs.
+
+Stop serving daemons and imports, back up the database, and run
+`kata storage postgres migrate` with schema-owner credentials. Dropping the
+constraint takes a brief exclusive lock on `cron_runs`, and creating the
+partial index reads `cron_runs` and blocks writes while it runs. Existing table
+grants remain sufficient, and runtime credentials cannot
+migrate. SQLite upgrades in place: it rebuilds `cron_runs` without the
+constraint, keeping every row, the id sequence and both indexes, in the
+transaction that stamps the version, then adds the skipped-run index. The
+rebuild refuses to run, and leaves the database at schema 58, when another
+table's foreign key, a trigger or a view references `cron_runs`, or when its
+columns are not the expected ones.
+
+SQLite users must stop every running daemon of the older version before they
+start the schema 59 binary. The in-place upgrade cannot stop processes that
+already have the database open, and an older process keeps writing to the old
+table layout.
+
+A federated project that holds a skipped run requires the
+`cron_run_skipped_v1` event feature; peers without it refuse that project.
+Upgrade every peer before skipped runs are recorded. Start the matching schema
+59 binary after migration. Older binaries cannot open schema 59; rollback
+requires the pre-upgrade backup and matching older binary.
+
+## Schema 60: cron run summary indexes
+
+Federation reads and ingest check whether a cron project holds structured run
+evidence. That check read every retained run event and current run row in the
+table, so it slowed down as run history grew. The 59→60 migration adds two partial
+indexes, `idx_events_cron_summary_v2` on `events(project_id)` and
+`idx_cron_runs_summary_v2` on `cron_runs(project_id)`. They contain only rows
+whose summary has a structured member, then the migration runs `ANALYZE` on
+both tables. Fresh PostgreSQL and SQLite databases include the same indexes.
+
+Stop serving daemons and imports, back up the database, and run
+`kata storage postgres migrate` with schema-owner credentials. Building the
+indexes reads `events` and `cron_runs` once and blocks writes to both tables
+while it runs, so allow an offline window that fits their size. Existing table
+grants remain sufficient, and runtime credentials cannot migrate. SQLite
+upgrades in place. Start the matching schema 60 binary after migration. Older
+binaries cannot open schema 60; rollback requires the pre-upgrade backup and
+matching older binary.

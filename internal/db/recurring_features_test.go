@@ -21,6 +21,13 @@ func TestRecurringPayloadFeatures(t *testing.T) {
 		kind, payload string
 		required      string
 	}{
+		{"cron.run.observed", `{"summary":{"version":1,"sessions":[{"agent":"codex","session_id":"00000000-0000-4000-8000-000000000001"}]}}`, "cron_run_sessions_v1,cron_v1"},
+		{"cron.run.snapshot", `{"summary":{"version":1,"sessions_incomplete":true}}`, "cron_run_sessions_v1,cron_v1"},
+		// Feature fencing runs before full ingress validation, including malformed fields.
+		{"cron.run.observed", `{"summary":{"sessions":[]}}`, "cron_run_sessions_v1,cron_v1"},
+		{"cron.run.snapshot", `{"summary":{"sessions_incomplete":false}}`, "cron_run_sessions_v1,cron_v1"},
+		{"cron.run.observed", `{"summary":{"note":"sessions"}}`, "cron_v1"},
+		{"issue.created", `{"summary":{"sessions":[]}}`, ""},
 		{"cron.job.created", `{"definition":{"action":{"kind":"notify"},"issue":{"kind":"per-run","parent_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAV"}}}`, "cron_v1"},
 		{"issue.created", `{"metadata":{"cron.occurrence":{"version":1}}}`, "cron_v1"},
 		{"issue.created", `{"metadata":{"cron.occurrence":{"version":1},"deadline_on":"2026-01-15[Europe/Paris]"}}`, "cron_v1,issue_date_zone_v1"},
@@ -49,7 +56,7 @@ func TestRecurringFeaturesCachePositiveProject(t *testing.T) {
 	projectUID, err := uid.New()
 	require.NoError(t, err)
 	for range 2 {
-		features, err := db.ProjectRequiredEventFeatures(t.Context(), database, projectUID)
+		features, err := db.ProjectRequiredEventFeatures(t.Context(), database, projectUID, false)
 		require.NoError(t, err)
 		require.Equal(t, db.CronEventFeature, features)
 	}
@@ -64,7 +71,7 @@ func TestProjectRequiredFeaturesSkippedRun(t *testing.T) {
 		state := &featureProbeState{skippedRun: skipped}
 		database := sql.OpenDB(featureProbeConnector{state: state})
 		t.Cleanup(func() { require.NoError(t, database.Close()) })
-		features, err := db.ProjectRequiredEventFeatures(t.Context(), database, projectUID)
+		features, err := db.ProjectRequiredEventFeatures(t.Context(), database, projectUID, false)
 		require.NoError(t, err)
 		if skipped {
 			require.Equal(t, "cron_run_skipped_v1,cron_v1", features)
@@ -107,12 +114,15 @@ func (c *featureProbeConn) QueryContext(_ context.Context, query string, _ []dri
 		c.state.probeQueries++
 		return &featureProbeRows{}, nil
 	}
+	if strings.Contains(query, "cron.run.observed") {
+		return &featureProbeRows{empty: true}, nil
+	}
 	return nil, errors.New("unexpected feature probe query")
 }
 
 type featureProbeRows struct {
-	presence, seen bool
-	state          *featureProbeState
+	presence, seen, empty bool
+	state                 *featureProbeState
 }
 
 func (r *featureProbeRows) Columns() []string {
@@ -123,6 +133,9 @@ func (r *featureProbeRows) Columns() []string {
 }
 func (*featureProbeRows) Close() error { return nil }
 func (r *featureProbeRows) Next(values []driver.Value) error {
+	if r.empty {
+		return io.EOF
+	}
 	if r.seen {
 		if r.presence {
 			return io.EOF

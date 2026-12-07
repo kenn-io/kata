@@ -77,7 +77,15 @@ describe('Sidebar', () => {
     renderSidebar()
 
     const navigation = screen.getByRole('region', { name: 'Kata navigation' })
-    const systemViewLabels = ['Inbox', 'Today 0', 'Scheduled', 'Delegated', 'All open', 'Logbook']
+    const systemViewLabels = [
+      'Inbox',
+      'Needs attention',
+      'Today 0',
+      'Scheduled',
+      'Delegated',
+      'All open',
+      'Logbook',
+    ]
     const systemViewButtons = systemViewLabels.map((name) =>
       within(navigation).getByRole('button', { name }),
     )
@@ -112,6 +120,29 @@ describe('Sidebar', () => {
     })
 
     expect(screen.getByRole('button', { name: 'Inbox 3' })).not.toBeNull()
+  })
+
+  it('counts issues needing attention while that view is open', async () => {
+    const onOpenView = vi.fn()
+    renderSidebar({
+      onOpenView,
+      currentView: {
+        name: 'attention',
+        groups: [
+          { id: 'attention-stuck', title: 'Stuck', issues: [{ uid: 'a' }] as never },
+          {
+            id: 'attention-request',
+            title: 'Requests',
+            issues: [{ uid: 'b' }, { uid: 'c' }] as never,
+          },
+        ],
+      },
+    })
+
+    const button = screen.getByRole('button', { name: 'Needs attention 3' })
+    expect(button.classList).toContain('active')
+    await fireEvent.click(button)
+    expect(onOpenView).toHaveBeenCalledWith('attention')
   })
 
   it('has no Inbox project selector', () => {
@@ -278,6 +309,19 @@ describe('Sidebar', () => {
     expect(input.disabled).toBe(true)
     await fireEvent.submit(input.closest('form')!)
     expect(onCreateProject).not.toHaveBeenCalled()
+  })
+
+  it('offers Add repository under New project only when linking is available', async () => {
+    const view = renderSidebar()
+    expect(screen.queryByRole('button', { name: 'Add repository' })).toBeNull()
+
+    const onAddRepository = vi.fn()
+    await view.rerender({ onAddRepository })
+    const create = screen.getByRole('button', { name: 'New project' })
+    const add = screen.getByRole('button', { name: 'Add repository' })
+    expect(create.compareDocumentPosition(add)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    await fireEvent.click(add)
+    expect(onAddRepository).toHaveBeenCalledOnce()
   })
 
   it('discards its local draft when shared project creation ends', async () => {

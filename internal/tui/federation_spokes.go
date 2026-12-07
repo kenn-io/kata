@@ -122,7 +122,7 @@ func (m Model) startFederationSpokeName(instanceUID, name string) (Model, tea.Cm
 
 func (m Model) routeFederationSpokeNameKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	if msg.String() == "ctrl+c" {
-		return m, tea.Quit
+		return m, m.quitCmd()
 	}
 	if m.federation.spokes.saving {
 		return m, nil

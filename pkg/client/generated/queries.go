@@ -211,6 +211,8 @@ func (l ListCronRequestsQuery) Validate() error {
 }
 
 type ListCronRunsQuery struct {
+	// Reason Structured reason code, or an exact legacy reason first line
+	Reason *string `json:"reason,omitempty"`
 	JobUID *string `json:"job_uid,omitempty"`
 
 	// Status List only runs with any of these statuses; repeat the parameter for several
@@ -387,6 +389,14 @@ func (o OfferRelayDeliveriesQuery) Validate() error {
 		return nil
 	}
 	return errors
+}
+
+type GetRelayResetQuery struct {
+	Epoch *int64 `json:"epoch,omitempty" validate:"omitempty,gte=0"`
+}
+
+func (g GetRelayResetQuery) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(g))
 }
 
 type SearchFederationProjectQuery struct {
@@ -672,6 +682,10 @@ func (r ReadyIssuesGlobalQuery) Validate() error {
 	return errors
 }
 
+type ListUIFoldersQuery struct {
+	Path *string `json:"path,omitempty"`
+}
+
 type ResolveUIIssueReferenceQuery struct {
 	ProjectID *int64  `json:"project_id,omitempty"`
 	Project   *string `json:"project,omitempty"`
@@ -711,6 +725,9 @@ type ReadUISnapshotQuery struct {
 	LocalDate        *string                           `json:"local_date,omitempty"`
 	TimeZone         *string                           `json:"time_zone,omitempty"`
 	Limit            *int64                            `json:"limit,omitempty"`
+
+	// ClosedLimit When set (1-1000), collection holds every matching open issue but only this many of the most recently closed matching issues, and closed_total counts every matching closed issue. Not accepted for the today, upcoming, deadlines, and delegated views.
+	ClosedLimit *int64 `json:"closed_limit,omitempty"`
 }
 
 func (r ReadUISnapshotQuery) Validate() error {

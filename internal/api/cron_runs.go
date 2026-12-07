@@ -3,9 +3,13 @@ package api
 import (
 	"time"
 
+	"go.kenn.io/kata/internal/agentsview"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 )
+
+// CronRunReasonAPIVersion is the first daemon API that applies run reason filters.
+const CronRunReasonAPIVersion = "0.102.0"
 
 // CronRun is flat, bounded, independently attributed public evidence.
 type CronRun struct {
@@ -39,6 +43,7 @@ type CronCapabilitiesResponse struct {
 		Execution       *CronExecutionPolicy `json:"execution,omitempty"`
 		ProjectPause    *CronProjectPause    `json:"project_pause"`
 		Controls        []string             `json:"controls,omitempty"`
+		Usage           *CronUsageSource     `json:"usage,omitempty"`
 	}
 }
 
@@ -95,6 +100,7 @@ type ObserveCronRunResponse struct {
 
 // CronRunsRequest selects a bounded project-scoped history page.
 type CronRunsRequest struct {
+	Reason string `query:"reason" doc:"Structured reason code, or an exact legacy reason first line"`
 	CronProjectRequest
 	JobUID    string   `query:"job_uid"`
 	Statuses  []string `query:"status,explode" maxItems:"6" enum:"running,succeeded,failed,cancelled,unknown,skipped" doc:"List only runs with any of these statuses; repeat the parameter for several"`
@@ -109,7 +115,6 @@ type CronRunsResponse struct {
 		NextBeforeUID string    `json:"next_before_uid,omitempty"`
 	}
 }
-
 // CronRunStatsRequest selects an execution-time window and optional filter.
 type CronRunStatsRequest struct {
 	CronProjectRequest
@@ -142,3 +147,16 @@ type CronRunStatsResponseBody struct {
 
 // CronRunStatsResponse wraps the statistics body.
 type CronRunStatsResponse struct{ Body CronRunStatsResponseBody }
+
+// CronUsageSource advertises whether live run cost is available.
+type CronUsageSource struct {
+	Source string `json:"source" enum:"none,agentsview"`
+}
+
+// CronUsageCacheControl protects both successful and error responses.
+const CronUsageCacheControl = "private, no-store"
+
+// CronUsageResponse is private because it spends an operator credential.
+type CronUsageResponse struct {
+	Body agentsview.RunUsage
+}

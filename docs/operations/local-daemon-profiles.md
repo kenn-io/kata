@@ -1,7 +1,7 @@
 ---
 title: Local daemon profiles
 description: Keep personal and work spokes separate and recover a stopped spoke without changing its database identity.
-last_edited: 2026-12-03
+last_edited: 2026-12-07
 ---
 
 # Local daemon profiles
@@ -200,7 +200,7 @@ KATA_HOME=/absolute/work-home kata daemon start
 KATA_HOME=/absolute/work-home kata daemon stop
 ```
 
-Not in the latest release yet: if the selected home's `socket_activation`
+If the selected home's `socket_activation`
 setting delegates ownership to a service manager, neither implicit startup nor
 profile recovery may replace it. Use the manager to start or restart that home.
 For cold activation without a runtime record, select its explicit Unix address

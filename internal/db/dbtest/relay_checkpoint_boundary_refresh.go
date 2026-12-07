@@ -15,8 +15,10 @@ import (
 func RunRelayRootCheckpointLaterBoundary(t *testing.T, store db.Storage, openReplica func(*testing.T) db.Storage, seedHistory func(*testing.T, db.Project, db.RemoteEvent)) {
 	ctx := t.Context()
 	fixture := newRelayLinkBoundaryFixture(t, store, "checkpoint-boundary", true)
-	private, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: fixture.sibling.ID, Title: "Private endpoint", Author: "member"})
+	// This short ID also occurs in the author value "member".
+	private, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: fixture.sibling.ID, UID: "0000000000000000000000MBER", Title: "Private endpoint", Author: "member"})
 	require.NoError(t, err)
+	require.Equal(t, "mber", private.ShortID)
 	writeCtx := db.WithRootAttribution(ctx, fixture.signer, "relay-member")
 	original, _, err := store.CreateIssue(writeCtx, db.CreateIssueParams{ProjectID: fixture.project.ID, Title: "Original issue", Author: "member"})
 	require.NoError(t, err)

@@ -6,19 +6,17 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestCloseIssueRetryClearsRolledBackAttemptOutput(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := defaultSchemaTemplate.NewDatabase(t, ctx)
 	t.Cleanup(cleanup)
-	store, err := OpenWithConfig(ctx, dsn, Config{
-		Schema: "lifecycle_retry_store", SchemaMode: SchemaModeBootstrap,
-	})
+	store, err := Open(ctx, dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	project, err := store.CreateProject(ctx, "lifecycle-retry")
@@ -48,12 +46,11 @@ func TestArchivedProjectRejectsIssueMutation(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := defaultSchemaTemplate.NewDatabase(t, ctx)
 	t.Cleanup(cleanup)
-	store, err := OpenWithConfig(ctx, dsn, Config{
-		Schema: "archived_mutation_store", SchemaMode: SchemaModeBootstrap,
-	})
+	store, err := Open(ctx, dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	project, err := store.CreateProject(ctx, "archived-mutation")
@@ -85,12 +82,11 @@ func TestRestoreProjectRetryClearsRolledBackAttemptOutput(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := defaultSchemaTemplate.NewDatabase(t, ctx)
 	t.Cleanup(cleanup)
-	store, err := OpenWithConfig(ctx, dsn, Config{
-		Schema: "project_restore_retry_store", SchemaMode: SchemaModeBootstrap,
-	})
+	store, err := Open(ctx, dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	project, err := store.CreateProject(ctx, "project-restore-retry")
@@ -118,12 +114,11 @@ func TestEditCommentRetryClearsRolledBackAttemptOutput(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := defaultSchemaTemplate.NewDatabase(t, ctx)
 	t.Cleanup(cleanup)
-	store, err := OpenWithConfig(ctx, dsn, Config{
-		Schema: "comment_retry_store", SchemaMode: SchemaModeBootstrap,
-	})
+	store, err := Open(ctx, dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	project, err := store.CreateProject(ctx, "comment-retry")

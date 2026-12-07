@@ -11,12 +11,20 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
+	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/metadata"
 )
 
 // CronEventFeature identifies support for all cron definitions, runs and native delivery state.
 const CronEventFeature = "cron_v1"
+
+// CronRunSessionsEventFeature identifies session-bearing run summaries.
+const CronRunSessionsEventFeature = "cron_run_sessions_v1"
+
+// CronRunSummaryV2Feature protects structured run evidence from older readers.
+const CronRunSummaryV2Feature = "cron_run_summary_v2"
 
 // IssueMoveEventFeature identifies support for moving issues between projects.
 const IssueMoveEventFeature = "issue_move_v1"
@@ -34,8 +42,11 @@ const RepeatedAdoptionEventFeature = "repeated_adoption_v1"
 // RelayCrossLinksEventFeature identifies support for cross-project relay links.
 const RelayCrossLinksEventFeature = "relay_cross_links_v1"
 
+// RelayReceiptRevisionFeature identifies support for revised receipt identities.
+const RelayReceiptRevisionFeature = "relay_receipt_revision_v1"
+
 // SupportedEventFeatures lists event capabilities understood by this daemon.
-const SupportedEventFeatures = CronEventFeature + "," + DocbankOriginEventFeature + "," + IssueMoveEventFeature + "," + RepeatedAdoptionEventFeature + "," + IssueDateZoneEventFeature + "," + RelayCrossLinksEventFeature + "," + CronRunSkippedEventFeature
+const SupportedEventFeatures = CronRunSummaryV2Feature + "," + CronEventFeature + "," + CronRunSessionsEventFeature + "," + DocbankOriginEventFeature + "," + IssueMoveEventFeature + "," + RepeatedAdoptionEventFeature + "," + IssueDateZoneEventFeature + "," + RelayCrossLinksEventFeature + "," + CronRunSkippedEventFeature + "," + RelayReceiptRevisionFeature
 
 // Native cron job projections are immutable and retained as tombstones, so a
 // positive job result remains valid for that project UID's lifetime.
@@ -69,19 +80,86 @@ func PayloadRequiredFeatures(kind, payload string) (string, error) {
 	zone, zoneErr := payloadZonedDateFeature(kind, payload)
 	origin, originErr := payloadDocbankOriginFeature(kind, payload)
 	skipped, skippedErr := payloadCronRunSkippedFeature(kind, payload)
-	if err := cmp.Or(argvErr, nativeErr, zoneErr, originErr, skippedErr); err != nil {
+	sessions, sessionsErr := runSessionFeature(kind, payload)
+	summary, summaryErr := payloadCronRunSummaryFeature(kind, payload)
+	if err := cmp.Or(argvErr, nativeErr, zoneErr, originErr, skippedErr, sessionsErr, summaryErr); err != nil {
 		return "", err
 	}
 	if native {
 		zone = MergeEventFeatures(zone, CronEventFeature)
 	}
-	required := MergeEventFeatures(EventRequiredFeatures(kind), zone, origin, skipped)
+	required := MergeEventFeatures(EventRequiredFeatures(kind), zone, origin, skipped, sessions, summary)
 	if argv {
 		required = MergeEventFeatures(required, CronWorkflowArgvEventFeature)
 	}
 	return required, nil
 }
 
+func runSessionFeature(kind, payload string) (string, error) {
+	if !strings.HasPrefix(kind, "cron.run.") {
+		return "", nil
+	}
+	if payload == "" {
+		payload = "{}"
+	}
+	var body struct {
+		Summary map[string]jsontext.Value `json:"summary"`
+	}
+	if err := json.Unmarshal([]byte(payload), &body); err != nil {
+		// Shape validation reports malformed observations. Feature classification
+		// must remain compatible with legacy callers that only need cron_v1.
+		return "", nil
+	}
+	_, sessions := body.Summary["sessions"]
+	_, incomplete := body.Summary["sessions_incomplete"]
+	if sessions || incomplete {
+		return CronRunSessionsEventFeature, nil
+	}
+	return "", nil
+}
+
+// payloadCronRunSummaryFeature requires the structured summary capability for
+// run payloads whose summary uses any v2 evidence.
+func payloadCronRunSummaryFeature(kind, payload string) (string, error) {
+	if kind != "cron.run.observed" && kind != "cron.run.snapshot" {
+		return "", nil
+	}
+	if payload == "" {
+		payload = "{}"
+	}
+	var body struct {
+		Summary jsontext.Value `json:"summary"`
+	}
+	// An unparsable payload names no feature; the run validators report it.
+	if err := json.Unmarshal([]byte(payload), &body); err != nil {
+		return "", nil
+	}
+	if len(body.Summary) == 0 || string(body.Summary) == "null" {
+		return "", nil
+	}
+	var fields map[string]jsontext.Value
+	if err := json.Unmarshal(body.Summary, &fields); err != nil {
+		return "", nil
+	}
+	hasV2 := false
+	for _, key := range []string{"reason", "trigger", "usage", "steps", "log_ref"} {
+		if _, ok := fields[key]; ok {
+			hasV2 = true
+			break
+		}
+	}
+	if !hasV2 {
+		return "", nil
+	}
+	summary, err := cron.ParseSummaryCanonical(body.Summary)
+	if err != nil {
+		return "", err
+	}
+	if summary.UsesV2() {
+		return CronRunSummaryV2Feature, nil
+	}
+	return "", nil
+}
 func payloadZonedDateFeature(kind, payload string) (string, error) {
 	if !strings.HasPrefix(kind, "issue.") && kind != "projection.issue" {
 		return "", nil
@@ -191,6 +269,10 @@ var ErrFederationNotEnabled = errors.New("project must be an enabled federation 
 // A hub restore or an interrupted legacy replica reset can both cause it.
 var ErrFederationCursorAhead = errors.New("this project last synced with newer data than the server currently has")
 
+// UnsupportedEventFeaturesCode is the API and refusal code for peers missing
+// a required federation event feature.
+const UnsupportedEventFeaturesCode = "unsupported_event_features"
+
 // ErrUnsupportedEventFeatures prevents peers from consuming unknown event formats.
 var ErrUnsupportedEventFeatures = errors.New("unsupported event features; upgrade the federation peer")
 
@@ -227,7 +309,7 @@ func EventRequiredFeatures(kind string) string {
 func ProjectRequiredEventFeatures(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}, projectUID string) (string, error) {
+}, projectUID string, postgres bool) (string, error) {
 	var cronPresent, issueMoved, skippedRun bool
 	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM projects p WHERE p.uid=$1 AND (
  EXISTS(SELECT 1 FROM cron_jobs WHERE project_id=p.id) OR
@@ -249,6 +331,13 @@ func ProjectRequiredEventFeatures(ctx context.Context, q interface {
 	}
 	if cronPresent {
 		required = MergeEventFeatures(required, CronEventFeature)
+		structured, err := projectSummaryRequired(ctx, q, projectUID, postgres)
+		if err != nil {
+			return "", err
+		}
+		if structured {
+			required = MergeEventFeatures(required, CronRunSummaryV2Feature)
+		}
 		if _, cached := nativeProjectFeatureCache.Load(projectUID); cached {
 			return MergeEventFeatures(required, CronEventFeature), nil
 		}
@@ -392,7 +481,7 @@ func QuietFederationPoll(ctx context.Context, q interface {
 		return out, true, ErrFederationCursorAhead
 	}
 	out = FederationReadResult{Events: []Event{}, NextAfterID: max(in.AfterID, newest)}
-	out.RequiredFeatures, err = ProjectRequiredEventFeatures(ctx, q, uid)
+	out.RequiredFeatures, err = ProjectRequiredEventFeatures(ctx, q, uid, postgres)
 	if err == nil {
 		err = RequireEventFeatures(in.Features, out.RequiredFeatures)
 	}
@@ -401,10 +490,10 @@ func QuietFederationPoll(ctx context.Context, q interface {
 
 // ReadFederationTransaction supplies common decisions while each backend owns
 // its isolation/retry/fences, baseline event writer and event row decoder.
-func ReadFederationTransaction(ctx context.Context, tx *sql.Tx, in FederationReadParams, project Project, binding FederationBinding, refresh func() (FederationBinding, error), readEvents func(int64, int) ([]Event, error)) (FederationReadResult, error) {
+func ReadFederationTransaction(ctx context.Context, tx *sql.Tx, in FederationReadParams, project Project, binding FederationBinding, refresh func() (FederationBinding, error), readEvents func(int64, int) ([]Event, error), postgres bool) (FederationReadResult, error) {
 	out := FederationReadResult{Project: project, Binding: binding, Events: []Event{}, NextAfterID: in.AfterID}
 	var err error
-	out.RequiredFeatures, err = ProjectRequiredEventFeatures(ctx, tx, project.UID)
+	out.RequiredFeatures, err = ProjectRequiredEventFeatures(ctx, tx, project.UID, postgres)
 	if err != nil {
 		return out, err
 	}
@@ -445,9 +534,8 @@ func ReadFederationTransaction(ctx context.Context, tx *sql.Tx, in FederationRea
 			}
 			out.Binding = binding
 		}
-		// Skipped runs need no replay scan: they are final and never deleted or
-		// moved while the project lives, so the project probe sees every one.
-		if RequireEventFeatures(in.Features, IssueDateZoneEventFeature) != nil {
+		// Skipped runs need no replay scan: they are final and never deleted or moved while the project lives, so the project probe sees every one.
+		if RequireEventFeatures(in.Features, IssueDateZoneEventFeature) != nil || RequireEventFeatures(in.Features, CronRunSessionsEventFeature) != nil {
 			if err := checkFederationReplayFeatures(in.Features, binding.ReplayHorizonEventID, readEvents); err != nil {
 				return out, err
 			}
@@ -577,4 +665,162 @@ func requireFederationEventFeatures(features string, event Event) (string, error
 		return "", err
 	}
 	return required, RequireEventFeatures(features, required)
+}
+
+// RefusedCurrentRunSessionEvents protects session-bearing runs from an older
+// direct pusher whose metadata negotiation raced a newer hub observation. It
+// gates only fresh run observations that would win LWW over the hub's current
+// session-bearing run, refusing each offending event individually when partial
+// refusal is enabled so unrelated events in the same batch are not quarantined.
+func RefusedCurrentRunSessionEvents(
+	ctx context.Context,
+	tx *sql.Tx,
+	projectID int64,
+	features string,
+	events []RemoteEvent,
+	allowPartial bool,
+	postgres bool,
+) (map[string]FederationIngestRefusedEvent, error) {
+	missingErr := RequireEventFeatures(features, CronRunSessionsEventFeature)
+	if missingErr == nil {
+		return nil, nil
+	}
+	type candidate struct {
+		event    RemoteEvent
+		observed FoldCronRun
+	}
+	var candidates []candidate
+	uidSet := map[string]struct{}{}
+	for _, event := range events {
+		if event.Type != "cron.run.observed" && event.Type != "cron.run.snapshot" {
+			continue
+		}
+		parsed, err := parseCronRunObservation(FoldEvent{
+			UID:               event.EventUID,
+			ProjectUID:        event.ProjectUID,
+			OriginInstanceUID: event.OriginInstanceUID,
+			HLCPhysicalMS:     event.HLCPhysicalMS,
+			HLCCounter:        event.HLCCounter,
+			Payload:           event.Payload,
+			Type:              event.Type,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrFederationIngestValidation, err)
+		}
+		candidates = append(candidates, candidate{event: event, observed: parsed})
+		uidSet[parsed.UID] = struct{}{}
+	}
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+	protectedUpdatedAt := map[string]time.Time{}
+	protectedUIDs := make([]string, 0, len(uidSet))
+	for runUID := range uidSet {
+		var summary string
+		var updatedAt time.Time
+		err := tx.QueryRowContext(ctx, `SELECT summary_json, updated_at FROM cron_runs WHERE project_id=$1 AND uid=$2`, projectID, runUID).Scan(&summary, cronTime{&updatedAt})
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		required, err := runSessionFeature("cron.run.observed", `{"summary":`+summary+`}`)
+		if err != nil {
+			return nil, err
+		}
+		if required == "" {
+			continue
+		}
+		protectedUpdatedAt[runUID] = updatedAt
+		protectedUIDs = append(protectedUIDs, runUID)
+	}
+	if len(protectedUIDs) == 0 {
+		return nil, nil
+	}
+	uidsJSON, err := json.Marshal(protectedUIDs)
+	if err != nil {
+		return nil, err
+	}
+	//nolint:gosec // Only fixed backend SQL is concatenated; project and run UIDs are bound.
+	rows, err := tx.QueryContext(ctx, `SELECT uid,origin_instance_uid,type,hlc_physical_ms,hlc_counter,payload FROM events WHERE project_id=$1 AND `+CronRunHistoryPredicateSQL(postgres), projectID, string(uidsJSON))
+	if err != nil {
+		return nil, err
+	}
+	winning := map[string]FoldClock{}
+	err = func() error {
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var stored FoldEvent
+			var payload string
+			if err := rows.Scan(&stored.UID, &stored.OriginInstanceUID, &stored.Type, &stored.HLCPhysicalMS, &stored.HLCCounter, &payload); err != nil {
+				return err
+			}
+			stored.Payload = []byte(payload)
+			var body struct {
+				ProjectUID string `json:"project_uid"`
+			}
+			if err := json.Unmarshal(stored.Payload, &body); err != nil {
+				return fmt.Errorf("%w: %v", ErrFederationIngestValidation, err)
+			}
+			stored.ProjectUID = body.ProjectUID
+			parsed, err := parseCronRunObservation(stored)
+			if err != nil {
+				return fmt.Errorf("%w: %v", ErrFederationIngestValidation, err)
+			}
+			clock := runObservationClock(parsed)
+			if current, exists := winning[parsed.UID]; !exists || compareClock(clock, current) > 0 {
+				winning[parsed.UID] = clock
+			}
+		}
+		return rows.Err()
+	}()
+	if err != nil {
+		return nil, err
+	}
+	var instanceUID string
+	for _, runUID := range protectedUIDs {
+		if _, exists := winning[runUID]; exists {
+			continue
+		}
+		if instanceUID == "" {
+			if err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key='instance_uid'`).Scan(&instanceUID); err != nil {
+				return nil, err
+			}
+		}
+		winning[runUID] = FoldClock{
+			HLCPhysicalMS:     protectedUpdatedAt[runUID].UnixMilli(),
+			OriginInstanceUID: instanceUID,
+			EventUID:          runUID,
+		}
+	}
+	var refused map[string]FederationIngestRefusedEvent
+	for _, c := range candidates {
+		currentClock, protected := winning[c.observed.UID]
+		if !protected {
+			continue
+		}
+		if compareClock(runObservationClock(c.observed), currentClock) <= 0 {
+			continue
+		}
+		if !allowPartial {
+			return nil, missingErr
+		}
+		if refused == nil {
+			refused = make(map[string]FederationIngestRefusedEvent)
+		}
+		// Older spokes sending partial_not_enrolled=true only accept
+		// FederationProjectNotEnrolledCode in refused_events. During the
+		// metadata-vs-ingest race (after metadata negotiation succeeded and
+		// before the spoke sees the hub's session history), refusing only this
+		// winning run observation with that code lets the spoke acknowledge
+		// unrelated events in the same batch without quarantining them. Later
+		// cron syncs still gate at metadata negotiation until the spoke
+		// upgrades, matching issue_date_zone_v1.
+		refused[c.event.EventUID] = FederationIngestRefusedEvent{
+			Code:    FederationProjectNotEnrolledCode,
+			Message: missingErr.Error(),
+		}
+	}
+	return refused, nil
 }

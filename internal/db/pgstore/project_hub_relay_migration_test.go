@@ -18,6 +18,7 @@ import (
 var projectHubRelaySchema32 string
 
 func TestProjectHubRelayMigrationUpgradesVersion32(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
 	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)

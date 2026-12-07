@@ -333,6 +333,10 @@ type RequestCronRunCancelResponse = CronRequestResponseBody
 
 type RequestCronRunCancelErrorResponse = ErrorEnvelope
 
+type GetCronRunUsageResponse = RunUsage
+
+type GetCronRunUsageErrorResponse = ErrorEnvelope
+
 type ListCronWorkflowsResponse = ListCronWorkflowsResponseBody
 
 type ListCronWorkflowsErrorResponse = ErrorEnvelope
@@ -744,6 +748,10 @@ type CreateTokenErrorResponse = ErrorEnvelope
 type RevokeTokenResponse = RevokeTokenResponseBody
 
 type RevokeTokenErrorResponse = ErrorEnvelope
+
+type ListUIFoldersResponse = UIFoldersResponseBody
+
+type ListUIFoldersErrorResponse = ErrorEnvelope
 
 type ImportGitHubProjectResponse = InitProjectResponseBody
 
@@ -1382,6 +1390,14 @@ type RequestCronRunCancelResp struct {
 	StatusCode   int
 	JSON200      *RequestCronRunCancelResponse
 	JSONDefault  *RequestCronRunCancelErrorResponse
+}
+
+type GetCronRunUsageResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *GetCronRunUsageResponse
+	JSONDefault  *GetCronRunUsageErrorResponse
 }
 
 type ListCronWorkflowsResp struct {
@@ -2337,6 +2353,14 @@ type RevokeTokenResp struct {
 	StatusCode   int
 	JSON200      *RevokeTokenResponse
 	JSONDefault  *RevokeTokenErrorResponse
+}
+
+type ListUIFoldersResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ListUIFoldersResponse
+	JSONDefault  *ListUIFoldersErrorResponse
 }
 
 type ImportGitHubProjectResp struct {

@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -27,6 +28,40 @@ func TestResolve_FailsOutsideKataTomlAndWithoutAlias(t *testing.T) {
 	})
 	envelope := assertAPIError(t, resp.StatusCode, bs, 404, "project_not_initialized")
 	assert.Empty(t, envelope.Error.Data, string(bs))
+}
+
+func TestProjectConfigErrorsDoNotExposeContents(t *testing.T) {
+	ts := newTestServer(t)
+	for _, failure := range []string{"syntax", "read"} {
+		t.Run(failure, func(t *testing.T) {
+			workspace := t.TempDir()
+			path := filepath.Join(workspace, config.ProjectConfigFilename)
+			require.NoError(t, os.WriteFile(path, []byte("version = sentinelvalue\n"), 0o600))
+			if failure == "read" {
+				require.NoError(t, os.Chmod(path, 0))
+				t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
+				if _, err := os.ReadFile(path); err == nil { //nolint:gosec // test fixture under TempDir
+					t.Skip("file permissions do not prevent reads on this platform")
+				}
+			} else {
+				_, err := config.ReadProjectConfig(workspace)
+				require.ErrorContains(t, err, "sentinelvalue")
+			}
+			for _, endpoint := range []string{"/api/v1/projects", "/api/v1/projects/resolve"} {
+				t.Run(endpoint, func(t *testing.T) {
+					payload := map[string]any{"start_path": workspace}
+					if endpoint == "/api/v1/projects" {
+						payload["actor"] = "user-a"
+					}
+					resp, body := postJSON(t, ts, endpoint, payload)
+					envelope := assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
+					assert.Equal(t, "Cannot read or parse .kata.toml", envelope.Error.Message)
+					assert.NotContains(t, string(body), "sentinelvalue")
+					assert.NotContains(t, string(body), workspace)
+				})
+			}
+		})
+	}
 }
 
 func TestInit_FromGitRemoteCreatesProject(t *testing.T) {
@@ -567,6 +602,41 @@ func TestResolve_AliasHitReturnsCanonicalName(t *testing.T) {
 	})
 	require.Equal(t, 200, resp.StatusCode, string(bs))
 	assert.Contains(t, string(bs), `"name":"new-name"`)
+}
+
+func TestProjectEndpoints_RepairSymlinkedKataToml(t *testing.T) {
+	for _, endpoint := range []string{"resolve", "init"} {
+		t.Run(endpoint, func(t *testing.T) {
+			h := newServerWithGitWorkspace(t, "https://github.com/example/repo.git")
+			ts := h.ts.(*httptest.Server)
+			resp, bs := postJSON(t, ts, "/api/v1/projects", map[string]any{"actor": "user-a", "start_path": h.dir, "name": "old"})
+			require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
+			var body struct {
+				Project struct {
+					ID int64 `json:"id"`
+				} `json:"project"`
+			}
+			require.NoError(t, json.Unmarshal(bs, &body))
+			resp, bs = patchJSON(t, ts, "/api/v1/projects/"+strconv.FormatInt(body.Project.ID, 10), map[string]any{"name": "new", "actor": "user-a"})
+			require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
+			path := filepath.Join(h.dir, config.ProjectConfigFilename)
+			require.NoError(t, os.Rename(path, filepath.Join(h.dir, "binding.toml")))
+			if err := os.Symlink("binding.toml", path); err != nil {
+				t.Skipf("symlink unavailable: %v", err)
+			}
+			url := "/api/v1/projects"
+			data := map[string]any{"actor": "user-a", "start_path": h.dir}
+			if endpoint == "resolve" {
+				url += "/resolve"
+				delete(data, "actor")
+			}
+			resp, bs = postJSON(t, ts, url, data)
+			require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
+			cfg, err := config.ReadProjectConfig(h.dir)
+			require.NoError(t, err)
+			assert.Equal(t, "new", cfg.Project.Name)
+		})
+	}
 }
 
 // TestResolve_ByAliasInput_RejectsArchivedProject guards the

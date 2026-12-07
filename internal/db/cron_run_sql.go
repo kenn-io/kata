@@ -130,6 +130,26 @@ func (a CronSQL) Runs(ctx context.Context, in CronRunList) ([]CronRunView, error
 		}
 		query += " AND status IN (" + strings.Join(slots, ",") + ")"
 	}
+	if in.Reason != "" {
+		if !cron.ValidReason(in.Reason) {
+			return nil, fmt.Errorf("%w: invalid reason", cron.ErrInvalid)
+		}
+		args = append(args, in.Reason)
+		parameter := fmt.Sprintf("$%d", len(args))
+		reason := "json_extract(summary_json,'$.reason')"
+		message := "json_extract(summary_json,'$.message')"
+		firstLine := "substr(" + message + ",1,length(" + parameter + ")+9)"
+		newline := "char(10)"
+		if a.Postgres {
+			reason = "summary_json::jsonb->>'reason'"
+			message = "summary_json::jsonb->>'message'"
+			firstLine = "left(" + message + ",length(" + parameter + ")+9)"
+			newline = "chr(10)"
+		}
+		// The newline participates in the match, so CRLF, trailing spaces and
+		// later message lines cannot become legacy reason evidence.
+		query += " AND (" + reason + "=" + parameter + " OR (" + reason + " IS NULL AND (" + message + "='reason: '||" + parameter + " OR " + firstLine + "='reason: '||" + parameter + "||" + newline + ")))"
+	}
 	if in.BeforeUID != "" {
 		if !cronUID(in.BeforeUID) {
 			return nil, fmt.Errorf("%w: invalid cursor", cron.ErrInvalid)
@@ -185,6 +205,9 @@ func (a CronSQL) observeRunTx(ctx context.Context, tx *sql.Tx, in ObserveCronRun
 	result := CronRunObservationResult{Events: []Event{}}
 	project, err := a.openCronProject(ctx, tx, in.ProjectID)
 	if err != nil {
+		if in.ReplayOnly && errors.Is(err, ErrFederatedReadOnly) {
+			return result, nil
+		}
 		return result, err
 	}
 	effectiveActor, err := a.effectiveMutationActor(ctx, tx, in.ProjectID, value.Actor)
@@ -197,6 +220,21 @@ func (a CronSQL) observeRunTx(ctx context.Context, tx *sql.Tx, in ObserveCronRun
 	fresh := errors.Is(err, sql.ErrNoRows)
 	if err != nil && !fresh {
 		return result, err
+	}
+	if in.ReplayOnly {
+		if fresh {
+			return result, nil
+		}
+		current := CronRun(prior)
+		replayed, err := continueCronRun(&value, current, in, requestedActor, effectiveActor)
+		if err != nil || !replayed {
+			return result, nil
+		}
+		if result.Run, err = a.runView(ctx, tx, current.UID); err != nil {
+			return result, err
+		}
+		result.Replayed = true
+		return result, nil
 	}
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	value.CreatedAt, value.UpdatedAt, value.Revision = now, now, 1
@@ -217,6 +255,11 @@ func (a CronSQL) observeRunTx(ctx context.Context, tx *sql.Tx, in ObserveCronRun
 				}
 			}
 			result.Replayed = replayed
+			return result, err
+		}
+	}
+	if value.Summary.UsesV2() {
+		if err := checkCronSummaryBinding(ctx, tx, in.ProjectID); err != nil {
 			return result, err
 		}
 	}

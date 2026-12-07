@@ -11,22 +11,24 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestUISnapshotGraphReachContract(t *testing.T) {
+	ParallelTestSlot(t)
 	dbtest.RunUISnapshotGraphReachContract(t, func(t *testing.T) db.Storage {
 		return openUIStore(t)
 	})
 }
 
 func TestUISnapshotMutationCursorContract(t *testing.T) {
+	ParallelTestSlot(t)
 	dbtest.RunUISnapshotMutationCursorContract(t, func(t *testing.T) db.Storage {
 		return openUIStore(t)
 	})
 }
 
 func TestReadUISnapshotPastPostgresParameterLimit(t *testing.T) {
+	ParallelTestSlot(t)
 	ctx := t.Context()
 	store := openUIStore(t)
 	project := createUIProject(t, store, "example-project")
@@ -73,30 +75,35 @@ func TestReadUISnapshotPastPostgresParameterLimit(t *testing.T) {
 }
 
 func TestUISnapshotCompletenessContract(t *testing.T) {
+	ParallelTestSlot(t)
 	dbtest.RunUISnapshotCompletenessContract(t, func(t *testing.T) db.Storage {
 		return openUIStore(t)
 	})
 }
 
 func TestUISnapshotAuthorityReuseContract(t *testing.T) {
+	ParallelTestSlot(t)
 	dbtest.RunUISnapshotAuthorityReuseContract(t, func(t *testing.T) db.Storage {
 		return openUIStore(t)
 	})
 }
 
 func TestUISnapshotScopedAuthorityContract(t *testing.T) {
+	ParallelTestSlot(t)
 	dbtest.RunUISnapshotScopedAuthorityContract(t, func(t *testing.T) db.Storage {
 		return openUIStore(t)
 	})
 }
 
 func TestUISnapshotProjectAuthorityRelationshipsContract(t *testing.T) {
+	ParallelTestSlot(t)
 	dbtest.RunUISnapshotProjectAuthorityRelationshipsContract(t, func(t *testing.T) db.Storage {
 		return openUIStore(t)
 	})
 }
 
 func TestUISnapshotAuthorityReuseSkipsProjectStats(t *testing.T) {
+	ParallelTestSlot(t)
 	ctx := t.Context()
 	store := openUIStore(t)
 	project := createUIProject(t, store, "example-project")
@@ -118,6 +125,7 @@ func TestUISnapshotAuthorityReuseSkipsProjectStats(t *testing.T) {
 }
 
 func TestUISnapshotReadsProjectStatsInOneBatch(t *testing.T) {
+	ParallelTestSlot(t)
 	ctx := t.Context()
 	store := openUIStore(t)
 	for _, name := range []string{"example-project", "example-workspace", "spoke-project"} {
@@ -142,6 +150,7 @@ func TestUISnapshotReadsProjectStatsInOneBatch(t *testing.T) {
 }
 
 func TestUISnapshotReadsCollectionLinkDetailsInOneBatch(t *testing.T) {
+	ParallelTestSlot(t)
 	ctx := t.Context()
 	store := openUIStore(t)
 	project := createUIProject(t, store, "example-project")
@@ -176,30 +185,49 @@ func TestUISnapshotReadsCollectionLinkDetailsInOneBatch(t *testing.T) {
 }
 
 func TestUISnapshotReadyAssignmentExpiryContract(t *testing.T) {
+	ParallelTestSlot(t)
 	dbtest.RunUISnapshotReadyAssignmentExpiryContract(t, func(t *testing.T) db.Storage {
 		return openUIStore(t)
 	})
 }
 
 func TestUISnapshotCollectionContract(t *testing.T) {
+	ParallelTestSlot(t)
 	dbtest.RunUISnapshotCollectionContract(t, func(t *testing.T) db.Storage {
 		return openUIStore(t)
 	})
 }
 
+func TestUISnapshotClosedPageContract(t *testing.T) {
+	ParallelTestSlot(t)
+	dbtest.RunUISnapshotClosedPageContract(t, func(t *testing.T) db.Storage {
+		return openUIStore(t)
+	})
+}
+
+func TestUISnapshotCommentCountContract(t *testing.T) {
+	ParallelTestSlot(t)
+	dbtest.RunUISnapshotCommentCountContract(t, func(t *testing.T) db.Storage {
+		return openUIStore(t)
+	})
+}
+
 func TestUISnapshotChildLinkContract(t *testing.T) {
+	ParallelTestSlot(t)
 	dbtest.RunUISnapshotChildLinkContract(t, func(t *testing.T) db.Storage {
 		return openUIStore(t)
 	})
 }
 
 func TestUISnapshotViewScopeContract(t *testing.T) {
+	ParallelTestSlot(t)
 	dbtest.RunUISnapshotViewScopeContract(t, func(t *testing.T) db.Storage {
 		return openUIStore(t)
 	})
 }
 
 func TestReadUILabelsForIssues(t *testing.T) {
+	ParallelTestSlot(t)
 	ctx := t.Context()
 	store := openUIStore(t)
 	project := createUIProject(t, store, "example-project")
@@ -228,6 +256,7 @@ func TestReadUILabelsForIssues(t *testing.T) {
 }
 
 func TestReadUISnapshotConsistent(t *testing.T) {
+	ParallelTestSlot(t)
 	ctx := t.Context()
 	store := openUIStore(t)
 	first := createUIProject(t, store, "example-project")
@@ -319,6 +348,7 @@ func TestReadUISnapshotConsistent(t *testing.T) {
 }
 
 func TestReadUIReferences(t *testing.T) {
+	ParallelTestSlot(t)
 	ctx := t.Context()
 	store := openUIStore(t)
 	first := createUIProject(t, store, "example-project")
@@ -357,6 +387,7 @@ func TestReadUIReferences(t *testing.T) {
 }
 
 func TestReadUIReferencesFiltersIssueUIDs(t *testing.T) {
+	ParallelTestSlot(t)
 	ctx := t.Context()
 	store := openUIStore(t)
 	firstProject := createUIProject(t, store, "alpha-project")
@@ -436,9 +467,9 @@ func TestReadUIReferencesFiltersIssueUIDs(t *testing.T) {
 func openUIStore(t *testing.T) *Store {
 	t.Helper()
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := defaultSchemaTemplate.NewDatabase(t, ctx)
 	t.Cleanup(cleanup)
-	store, err := OpenWithConfig(ctx, dsn, Config{Schema: "ui_test", SchemaMode: SchemaModeBootstrap})
+	store, err := Open(ctx, dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	return store
@@ -449,4 +480,46 @@ func createUIProject(t *testing.T, store *Store, name string) db.Project {
 	project, err := store.CreateProject(t.Context(), name)
 	require.NoError(t, err)
 	return project
+}
+
+// Federation sync stores a peer's closed_at text as sent, in any layout
+// parseStoredTime accepts, so a Done page must order closes by instant, not
+// text, across offsets, separators, and fractional lengths.
+func TestUISnapshotClosedPageOrdersMixedTimestampFormats(t *testing.T) {
+	ParallelTestSlot(t)
+	ctx := t.Context()
+	store := openUIStore(t)
+	project := createUIProject(t, store, "example-project")
+	names := map[string]string{}
+	for _, closed := range []struct{ name, stamp string }{
+		{"native", "2026-10-01T16:00:00.000Z"},
+		{"synced-offset", "2026-10-01 10:00:00.2-07:00"}, // 17:00:00.2Z
+		{"tenth", "2026-10-01T17:00:00.1Z"},
+		{"hundredths", "2026-10-01T17:00:00.11Z"},
+		{"oldest", "2026-10-01T15:00:00Z"},
+	} {
+		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: closed.name, Author: "user-a"})
+		require.NoError(t, err)
+		_, err = store.ExecContext(ctx, `UPDATE issues SET status='closed', closed_reason='done', closed_at=$1 WHERE id=$2`, closed.stamp, issue.ID)
+		require.NoError(t, err)
+		names[issue.UID] = closed.name
+	}
+	// An accepted closed issue can lack closed_at; it sorts after every dated close.
+	undated, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "undated", Author: "user-a"})
+	require.NoError(t, err)
+	_, err = store.ExecContext(ctx, `UPDATE issues SET status='closed', closed_reason='done', closed_at=NULL WHERE id=$1`, undated.ID)
+	require.NoError(t, err)
+	names[undated.UID] = "undated"
+
+	data, err := store.ReadUISnapshot(ctx, db.UISnapshotQuery{
+		View: "all-open", ProjectUID: project.UID, Statuses: []string{"all"}, ClosedLimit: 2,
+	})
+	require.NoError(t, err)
+	var got []string
+	for _, issue := range data.Issues {
+		got = append(got, names[issue.UID])
+	}
+	assert.ElementsMatch(t, []string{"synced-offset", "hundredths"}, got)
+	require.NotNil(t, data.ClosedTotal)
+	assert.Equal(t, 6, *data.ClosedTotal)
 }

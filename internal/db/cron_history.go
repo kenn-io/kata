@@ -62,6 +62,10 @@ type ObserveCronRun struct {
 	StartedAt                  *time.Time
 	EndedAt                    *time.Time
 	ExpectedRevision           int64
+	// ReplayOnly returns an authorized exact replay without mutating state.
+	// When the observation is fresh or differs from the stored row, ObserveRun
+	// returns Replayed=false with no error and no written events.
+	ReplayOnly bool
 }
 
 // CronRunObservationResult retains the row and exact events of one write.
@@ -73,6 +77,7 @@ type CronRunObservationResult struct {
 
 // CronRunList bounds and scopes ordinary run-history pagination.
 type CronRunList struct {
+	Reason    string
 	ProjectID int64
 	JobUID    string
 	Statuses  []string // any of; empty selects every status

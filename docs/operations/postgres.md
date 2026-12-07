@@ -1,7 +1,7 @@
 ---
 title: PostgreSQL operations
 description: Operate Kata on PostgreSQL with split migration and runtime roles, backups, upgrades, and health checks.
-last_edited: 2026-11-27
+last_edited: 2026-12-07
 ---
 
 # PostgreSQL operations
@@ -212,6 +212,22 @@ version so older binaries cannot delete held or local-only federation events
 during a reset. Existing runtime grants remain sufficient. See the
 [schema 54 migration requirements](../development/postgres-migrations.md#schema-54-held-federation-cursors)
 and [schema 55 migration requirements](../development/postgres-migrations.md#schema-55-local-federation-event-fence).
+
+The schema 55 to 56 migration adds `idx_issues_metadata`, a GIN index on
+`issues(metadata::jsonb)` for `--meta <key>` filters; see the
+[schema 56 migration requirements](../development/postgres-migrations.md#schema-56-issue-metadata-index).
+Schemas 57 and 58 add `accepted_upstream` to `pending_claim_requests` and set
+aside queued claims still pending at upgrade; see the
+[schema 57](../development/postgres-migrations.md#schema-57-accepted-federation-claims)
+and [schema 58](../development/postgres-migrations.md#schema-58-set-aside-queued-claims)
+migration requirements. Schema 59 drops `cron_runs_status_check` so cron runs
+can record `skipped` and adds `idx_cron_runs_project_skipped`; see the
+[schema 59 migration requirements](../development/postgres-migrations.md#schema-59-unchecked-cron-run-status).
+Schema 60 adds the partial indexes `idx_events_cron_summary_v2` and
+`idx_cron_runs_summary_v2` for structured cron run evidence; see the
+[schema 60 migration requirements](../development/postgres-migrations.md#schema-60-cron-run-summary-indexes).
+Schemas 56 through 60 add no new tables, sequences, or functions, so existing
+runtime role grants remain sufficient when upgrading from schema 50 or later.
 
 Once the schema is prepared, grant the runtime role DML access and set default
 privileges for objects that future migrations create:

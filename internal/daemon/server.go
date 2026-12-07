@@ -19,6 +19,7 @@ import (
 	"github.com/klauspost/compress/gzhttp"
 	kitdaemon "go.kenn.io/kit/daemon"
 
+	"go.kenn.io/kata/internal/agentsview"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
@@ -49,6 +50,7 @@ type ServerConfig struct {
 	// CronExecution is daemon-local replica execution policy.
 	CronExecution             config.CronConfig
 	EmbeddingProjectAllowed   func(context.Context, string) (bool, error)
+	AgentsView                *agentsview.Service
 	FederationSigning         *federationsigning.Verifier
 	FederationSigningRequired bool
 	DB                        db.Storage

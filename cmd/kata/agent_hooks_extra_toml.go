@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"regexp"
 	"strings"
 
 	"github.com/BurntSushi/toml"
+	"go.kenn.io/kata/internal/lazyre"
 )
 
 type extraTOMLBlock struct {
@@ -16,7 +16,7 @@ type extraTOMLBlock struct {
 	fields     map[string]any
 }
 
-var extraTOMLHookHeader = regexp.MustCompile(`^\s*\[\[hooks\]\]\s*(?:#.*)?$`)
+var extraTOMLHookHeader = lazyre.New(`^\s*\[\[hooks\]\]\s*(?:#.*)?$`)
 
 func planExtraTOMLHooks(opts nativeAgentHookOptions, remove bool, path string) (nativeAgentHookPlan, error) {
 	data, exists, err := readNativeAgentHookFile(path)

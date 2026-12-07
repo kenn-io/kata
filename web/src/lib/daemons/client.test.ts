@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from 'vitest'
 
 import { AuthenticationRequiredError } from '../auth/session'
-import { createDaemonFetch, fetchWebDaemons } from './client'
+import { createDaemonFetch, fetchWebDaemons, rosterUnavailable } from './client'
 import { requestURL } from '../../test/fetch'
 
 describe('web daemon transport', () => {
@@ -150,11 +150,14 @@ describe('web daemon transport', () => {
       }),
     )
 
-    await expect(fetchWebDaemons(fetcher, new AbortController().signal)).resolves.toEqual([
-      expect.objectContaining({ id: 'example-local', default: true, health: 'connected' }),
-      expect.objectContaining({ id: 'example-remote', auth: 'token', health: 'auth_required' }),
-      expect.objectContaining({ id: 'example-legacy', health: 'upgrade_required' }),
-    ])
+    await expect(fetchWebDaemons(fetcher, new AbortController().signal)).resolves.toEqual({
+      daemons: [
+        expect.objectContaining({ id: 'example-local', default: true, health: 'connected' }),
+        expect.objectContaining({ id: 'example-remote', auth: 'token', health: 'auth_required' }),
+        expect.objectContaining({ id: 'example-legacy', health: 'upgrade_required' }),
+      ],
+      repositoryLinkingAllowed: false,
+    })
   })
 
   test('sends the selected daemon with the roster request', async () => {
@@ -189,9 +192,37 @@ describe('web daemon transport', () => {
         ],
       }),
     )
-    const daemons = await fetchWebDaemons(fetcher, new AbortController().signal)
+    const { daemons } = await fetchWebDaemons(fetcher, new AbortController().signal)
     expect(daemons[0]).toMatchObject({ local: true })
     expect(daemons[1]).toMatchObject({ local: false })
+  })
+
+  test.each([
+    [true, true],
+    [false, false],
+    [undefined, false],
+  ])('reads repository linking permission %s from the roster', async (allowed, expected) => {
+    const fetcher = vi.fn(async () =>
+      Response.json({
+        daemons: [{ id: 'hub', url: '', default: true, auth: 'none', health: 'connected' }],
+        ...(allowed === undefined ? {} : { repository_linking_allowed: allowed }),
+      }),
+    )
+    await expect(fetchWebDaemons(fetcher, new AbortController().signal)).resolves.toMatchObject({
+      repositoryLinkingAllowed: expected,
+    })
+  })
+
+  test('rejects a non-boolean repository linking permission', async () => {
+    const fetcher = vi.fn(async () =>
+      Response.json({
+        daemons: [{ id: 'hub', url: '', default: true, auth: 'none', health: 'connected' }],
+        repository_linking_allowed: 'yes',
+      }),
+    )
+    await expect(fetchWebDaemons(fetcher, new AbortController().signal)).rejects.toThrow(
+      rosterUnavailable,
+    )
   })
 
   test('classifies authentication-required roster responses', async () => {

@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -19,6 +21,42 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 )
+
+func TestWebDaemonRosterRepositoryLinkingAllowed(t *testing.T) {
+	home := t.TempDir()
+	d := openTestDB(t)
+	t.Setenv("KATA_HOME", home)
+	server := startTestServer(t, daemon.ServerConfig{
+		DB: d.db, StartedAt: d.now, ActiveWebDaemon: "profile",
+		WebDaemons: []config.CatalogDaemonConfig{{Name: "profile", Local: true, Home: filepath.Join(home, "profile")}},
+	})
+	for _, tc := range []struct {
+		name, config string
+		want         bool
+	}{
+		{"no active daemon", "", true},
+		{"local daemon", "active_daemon = \"local\"\n[[daemon]]\nname = \"local\"\nlocal = true\n", true},
+		{"local profile", "active_daemon = \"profile\"\n[[daemon]]\nname = \"profile\"\nlocal = true\nhome = \"/example/profile\"\n", false},
+		{"remote daemon", "active_daemon = \"remote\"\n[[daemon]]\nname = \"remote\"\nurl = \"https://example.com\"\n", false},
+		{"invalid config", "[", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(tc.config), 0o600))
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/v1/ui/daemons", nil)
+			require.NoError(t, err)
+			resp, err := http.DefaultClient.Do(req)
+			require.NoError(t, err)
+			defer func() { _ = resp.Body.Close() }()
+			require.Equal(t, http.StatusOK, resp.StatusCode)
+			var roster struct {
+				RepositoryLinkingAllowed *bool `json:"repository_linking_allowed"`
+			}
+			require.NoError(t, json.NewDecoder(resp.Body).Decode(&roster))
+			require.NotNil(t, roster.RepositoryLinkingAllowed)
+			assert.Equal(t, tc.want, *roster.RepositoryLinkingAllowed)
+		})
+	}
+}
 
 type attachmentDeadlineTransport struct {
 	base   http.RoundTripper
@@ -408,6 +446,7 @@ func TestWebDaemonProxyRestrictsDownstreamOperations(t *testing.T) {
 		{name: "federation", path: "/api/v1/federation/replicas", body: `{}`, want: http.StatusForbidden},
 		{name: "GitHub import", path: "/api/v1/ui/github-import", body: `{}`, want: http.StatusForbidden},
 		{name: "purge", path: "/api/v1/projects/7/actions/purge", body: `{}`, want: http.StatusForbidden},
+		{name: "folders", method: http.MethodGet, path: "/api/v1/ui/folders", want: http.StatusForbidden},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			method := test.method

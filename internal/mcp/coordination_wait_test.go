@@ -1031,6 +1031,10 @@ func TestMCPCoordinationWaitAnyMatchesPastStalledSlots(t *testing.T) {
 				out := callAdministrationTool(t, session, "kata_wait", map[string]any{
 					"refs": refs, "until": "attention", "any": true, "timeout_seconds": tc.timeout,
 				})
+				// Wait for the server's cancelled stalled handlers to observe
+				// r.Context().Done() and record stalledTimeouts after client
+				// timeouts close their connections.
+				synctest.Wait()
 				require.Equal(t, "matched", out["reason"])
 				require.Equal(t, int64(maxWaitConcurrentPolls), peak.Load())
 				require.GreaterOrEqual(t, stalledTimeouts.Load(), tc.minStalled)

@@ -93,7 +93,7 @@ func (c *Client) sendRequest(ctx context.Context, req *http.Request, timeout tim
 	resp, err := hc.Do(req) //nolint:gosec // G704: generated requests use the daemon selected by the local TUI.
 	_, profileTransport := hc.Transport.(localProfileTransport)
 	if err != nil && !profileTransport && !isTelemetryRequest(ctx) {
-		resp, err = c.retryLocalTransportFailure(ctx, req, err)
+		resp, err = c.retryLocalTransportFailure(ctx, req, err, false)
 	}
 	if resp != nil && resp.Request == nil {
 		resp.Request = req
@@ -887,7 +887,7 @@ func buildResolveRequest(ctx context.Context, startPath string) (map[string]any,
 			if canonical == "" || canonical == current {
 				return nil
 			}
-			if err := config.WriteProjectConfig(workspaceRoot, canonical); err != nil {
+			if err := config.RepairProjectConfig(workspaceRoot, canonical); err != nil {
 				return fmt.Errorf("rewrite .kata.toml: %w", err)
 			}
 			return nil
@@ -1318,7 +1318,10 @@ func (c *Client) localHTTPClientRefresh() func(context.Context) (*http.Client, e
 	return c.refreshLocalHTTPClient
 }
 
-func (c *Client) retryLocalTransportFailure(ctx context.Context, original *http.Request, err error) (*http.Response, error) {
+// retryLocalTransportFailure refreshes the local daemon client after a
+// transport failure and replays an idempotent request. A streaming replay runs
+// without the client's overall timeout, which would cut off a long body.
+func (c *Client) retryLocalTransportFailure(ctx context.Context, original *http.Request, err error, streaming bool) (*http.Response, error) {
 	method, path := original.Method, original.URL.RequestURI()
 	refresh := c.localHTTPClientRefresh()
 	canReplay := canRetryLocalTransport(method, map[string]string{"Idempotency-Key": original.Header.Get("Idempotency-Key")})
@@ -1350,6 +1353,11 @@ func (c *Client) retryLocalTransportFailure(ctx context.Context, original *http.
 		if reqErr != nil {
 			return nil, reqErr
 		}
+	}
+	if streaming {
+		long := *hc
+		long.Timeout = 0
+		hc = &long
 	}
 	resp, retryErr := hc.Do(req) //nolint:gosec // G704: c.base built from our own daemon discovery
 	if retryErr != nil {

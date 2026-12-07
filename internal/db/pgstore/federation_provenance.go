@@ -203,6 +203,9 @@ func issueRootReceiptTx(ctx context.Context, tx *sql.Tx, projectID int64, event 
 }
 
 func persistReceiptTx(ctx context.Context, tx db.Transaction, receipt db.AttributionReceipt, refs []db.EntityProvenance, notifyUI bool) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1`, db.DisplacedRelayReceiptKey(receipt.ProjectUID, receipt.EventUID)); err != nil {
+		return err
+	}
 	previous, err := readReceipt(tx.QueryRowContext(ctx, `SELECT receipt FROM federation_event_provenance WHERE project_uid=$1 AND event_uid=$2`, receipt.ProjectUID, receipt.EventUID))
 	if err == nil {
 		oldJSON, _ := json.Marshal(previous)

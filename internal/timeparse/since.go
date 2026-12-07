@@ -5,12 +5,13 @@ import (
 	"fmt"
 	"math"
 	"math/big"
-	"regexp"
 	"strings"
 	"time"
+
+	"go.kenn.io/kata/internal/lazyre"
 )
 
-var dayQuantity = regexp.MustCompile(`^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)$`)
+var dayQuantity = lazyre.New(`^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)$`)
 
 // Since resolves a duration relative to anchor, or parses an RFC3339 instant.
 func Since(s string, anchor time.Time) (time.Time, error) {

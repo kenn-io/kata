@@ -409,7 +409,8 @@ type ImportGitHubProjectRequest struct {
 type InitProjectResponse struct {
 	Body struct {
 		ProjectResolveBody
-		Created bool `json:"created"`
+		Created bool   `json:"created"`
+		Warning string `json:"warning,omitempty"`
 	}
 }
 
@@ -1919,6 +1920,7 @@ type LocalEmbeddingsJob struct {
 
 // LocalEmbeddingsIndexing reports indexing progress.
 type LocalEmbeddingsIndexing struct {
+	Cause      string `json:"cause,omitempty"`
 	Done       int64  `json:"done"`
 	Total      int64  `json:"total"`
 	ETASeconds *int64 `json:"eta_seconds,omitempty"`

@@ -11,10 +11,10 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/db/pgstore"
-	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestRelayOfflineIntent(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(t.Context(), dsn)
@@ -28,6 +28,7 @@ func TestRelayOfflineIntent(t *testing.T) {
 }
 
 func TestRelayRootAcceptanceStatus(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(t.Context(), dsn)
@@ -40,6 +41,7 @@ func TestRelayRootAcceptanceStatus(t *testing.T) {
 }
 
 func TestSignedRelayResetCommitments(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(t.Context(), dsn)
@@ -48,7 +50,18 @@ func TestSignedRelayResetCommitments(t *testing.T) {
 	dbtest.RunSignedRelayResetCommitments(t, store)
 }
 
+func TestRelayResetRecoveryDelivery(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
+	dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
+	t.Cleanup(cleanup)
+	store, err := pgstore.Open(t.Context(), dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	dbtest.RunRelayResetRecoveryDelivery(t, store)
+}
+
 func TestCreateRelayResetAfterCompaction(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(t.Context(), dsn)
@@ -61,6 +74,7 @@ func TestCreateRelayResetAfterCompaction(t *testing.T) {
 }
 
 func TestForwardCompactedRelayCheckpointPostCheckpointIngress(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(t.Context(), dsn)
@@ -73,6 +87,7 @@ func TestForwardCompactedRelayCheckpointPostCheckpointIngress(t *testing.T) {
 }
 
 func TestRelayResetForwardsToActiveDownstream(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(t.Context(), dsn)
@@ -82,6 +97,7 @@ func TestRelayResetForwardsToActiveDownstream(t *testing.T) {
 }
 
 func TestRelayResetRepeatedBeforeDownstreamActivation(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(t.Context(), dsn)
@@ -91,6 +107,7 @@ func TestRelayResetRepeatedBeforeDownstreamActivation(t *testing.T) {
 }
 
 func TestRelayResetSupersedesArtifactOffers(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(t.Context(), dsn)
@@ -100,6 +117,7 @@ func TestRelayResetSupersedesArtifactOffers(t *testing.T) {
 }
 
 func TestRelayResetRefreshSupersedesArtifactOffers(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(t.Context(), dsn)
@@ -109,6 +127,7 @@ func TestRelayResetRefreshSupersedesArtifactOffers(t *testing.T) {
 }
 
 func TestRelayRevokedOutboxLifecycle(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(t.Context(), dsn)
@@ -118,7 +137,8 @@ func TestRelayRevokedOutboxLifecycle(t *testing.T) {
 }
 
 func TestRelayResetCarriesCronDefinitions(t *testing.T) {
-	dsn, cleanup := testenv.NewPostgresContainer(t, t.Context())
+	pgstore.ParallelTestSlot(t)
+	dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
 	t.Cleanup(cleanup)
 	root, err := pgstore.Open(t.Context(), dsn)
 	require.NoError(t, err)
@@ -133,6 +153,7 @@ func TestRelayResetCarriesCronDefinitions(t *testing.T) {
 }
 
 func TestRelayLocalDetach(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(t.Context(), dsn)
@@ -142,6 +163,7 @@ func TestRelayLocalDetach(t *testing.T) {
 }
 
 func TestRelayRevocationPrunesBindingState(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(t.Context(), dsn)
@@ -154,6 +176,7 @@ func TestRelayRevocationPrunesBindingState(t *testing.T) {
 }
 
 func TestRelayResetPreparesForSuspendedDownstream(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(t.Context(), dsn)

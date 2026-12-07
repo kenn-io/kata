@@ -1,7 +1,7 @@
 ---
 title: Cron
 description: Recurring child issues, shared job definitions, and attributed run evidence.
-last_edited: 2026-12-05
+last_edited: 2026-12-07
 ---
 
 Kata creates recurring child issues and inbox requests from enabled native notification jobs, and stores portable job definitions, workflow definitions, and independent run observations.
@@ -639,7 +639,7 @@ Each request has a ULID and a TTL of 60 to 86400 seconds (default 600). The CLI 
 
 ## Capabilities
 
-Run `kata cron capabilities --json` to read the project's UID and advertised `event_features` without changing state. The corresponding GET endpoint is `/api/v1/projects/{project_id}/cron/capabilities`. The `event_features` list advertises `cron_v1`, covering portable definitions, run observations, and native recurring child delivery, and `cron_run_skipped_v1`, covering runs recorded with status `skipped`. This route reports what the local daemon supports, not its hub. Adapters check for `cron_run_skipped_v1` in it before sending a `skipped` run; a daemon without it, such as one older than API 0.92.0, refuses skipped runs. On a federated spoke, upgrade the hub first: a skipped run recorded on a spoke whose hub lacks `cron_run_skipped_v1` holds that project's pushes until the hub upgrades. Missing, unknown, or failed advertisements remain distinct outcomes. This is an ordinary project read that creates no permissions, and ordinary authentication, project isolation, and issue-scoped route restrictions apply.
+Run `kata cron capabilities --json` to read the project's UID and advertised `event_features` without changing state. The corresponding GET endpoint is `/api/v1/projects/{project_id}/cron/capabilities`. The `event_features` list advertises `cron_v1`, covering portable definitions, run observations, and native recurring child delivery, `cron_run_summary_v2`, covering structured run summaries, `cron_run_skipped_v1`, covering runs recorded with status `skipped`, and `cron_run_sessions_v1`, covering session-bearing run summaries. The CLI command also adds `cli_features` (currently `["cron_run_sessions_v1"]`) so an adapter can check both its local CLI and its daemon before sending sessions. This route reports what the local daemon supports, not its hub. Adapters check for `cron_run_skipped_v1` in it before sending a `skipped` run (API 0.92.0 and later) and for `cron_run_sessions_v1` before sending session evidence (API 0.97.0 and later). On a federated spoke, upgrade the hub first: a skipped run recorded on a spoke whose hub lacks `cron_run_skipped_v1` holds that project's pushes until the hub upgrades, and a spoke refuses fresh session-bearing writes when its hub lacks `cron_run_sessions_v1`. Missing, unknown, or failed advertisements remain distinct outcomes. This is an ordinary project read that creates no permissions, and ordinary authentication, project isolation, and issue-scoped route restrictions apply.
 
 The response also includes daemon-local `execution` policy:
 
@@ -695,7 +695,7 @@ support is tracked in [issue 1072](https://github.com/kenn-io/kata/issues/1072).
 
 ### Upgrade limits
 
-On unreleased main, replica daemons default execution to `none`. After
+In Kata 0.25.0 and later, replica daemons default execution to `none`. After
 upgrading a spoke or relay, configure `[[cron.project]] execute = "all"` or
 `"owned"` and restart the daemon before resuming local adapter execution. A newly
 reported run can be refused even when its evidence was buffered before the
@@ -771,13 +771,217 @@ The HTTP operation is `PUT /api/v1/projects/{project_id}/cron/runs/{run_uid}`, w
 
 You must supply at least one paired job and event reference or workflow and event reference, and you can supply both pairs. References identify historical definitions, including earlier versions and tombstones, within the project. An optional issue UID identifies an ordinary existing issue in that project. Distinct run UIDs can share the same occurrence key and issue, and logging a run reserves no occurrence.
 
-UID, project, definition references, occurrence key, issue UID, attributed actor, teammate, executor label, and server-created time are immutable, while status, summary, start time, and end time are mutable evidence. Supported statuses are `running`, `succeeded`, `failed`, `cancelled`, `skipped`, and `unknown`; storage imposes no transition protocol, except that `skipped` is final. `skipped` marks an occurrence that was due and deliberately not run. A skipped run is created fresh, with a new run UID and `expected_revision` `0`; an existing run never changes to `skipped`, and a skipped run never changes to another status. An identical retry replays. Like any run, a skipped run's summary and `ended_at` can still be revised at the current revision; a stale write or a status change conflicts. Give it no `issue_uid`, no `started_at`, and `ended_at` set to the time of the decision; put the reason in the first summary line as `reason: <code>` like other reasons. A skipped run is neither a failure nor a cancellation, so failure alerts do not treat it as one. Recording one reserves nothing: Kata keeps no occurrence reservation, and an adapter that skips an occurrence must itself avoid running it later. Native recurring catch-up is unchanged. Filter run lists with `status` (API 0.92.0 and later), which you can repeat to match any of several statuses, as in `?status=succeeded&status=failed`; this lets a client list everything except `skipped`. An empty filter returns all statuses. `kata cron run list --status` accepts repeated flags or a comma list, and the MCP tool's `status` accepts an array. Adapters must follow the [launch admission contract](#adapter-responsibilities). Summary version 1 permits a message and nonnegative integer input and output token counts and is bounded to 64 KiB. The whole observation and its event are bounded to 96 KiB, and Kata rejects unknown fields. Times are RFC3339 instants, and an end cannot precede a start. An occurrence key is at most 1024 characters, and actor and optional executor label are at most 256 bytes. Teammates use Kata's existing 1 to 64 character ASCII names.
+UID, project, definition references, occurrence key, issue UID, attributed actor, teammate, executor label, and server-created time are immutable, while status, summary, start time, and end time are mutable evidence. Supported statuses are `running`, `succeeded`, `failed`, `cancelled`, `skipped`, and `unknown`; storage imposes no transition protocol, except that `skipped` is final. `skipped` marks an occurrence that was due and deliberately not run. A skipped run is created fresh, with a new run UID and `expected_revision` `0`; an existing run never changes to `skipped`, and a skipped run never changes to another status. An identical retry replays. Like any run, a skipped run's summary and `ended_at` can still be revised at the current revision; a stale write or a status change conflicts. Give it no `issue_uid`, no `started_at`, and `ended_at` set to the time of the decision; put the reason in the first summary line as `reason: <code>` like other reasons. A skipped run is neither a failure nor a cancellation, so failure alerts do not treat it as one. Recording one reserves nothing: Kata keeps no occurrence reservation, and an adapter that skips an occurrence must itself avoid running it later. Native recurring catch-up is unchanged. Filter run lists with `status` (API 0.92.0 and later), which you can repeat to match any of several statuses, as in `?status=succeeded&status=failed`; this lets a client list everything except `skipped`. An empty filter returns all statuses. `kata cron run list --status` accepts repeated flags or a comma list, and the MCP tool's `status` accepts an array. Adapters must follow the [launch admission contract](#adapter-responsibilities). Summary version 1 permits a message, nonnegative integer input and output token counts, and the optional structured fields below, and is bounded to 64 KiB. The whole observation and its event are bounded to 96 KiB, and Kata rejects unknown fields. Times are RFC3339 instants, and an end cannot precede a start. An occurrence key is at most 1024 characters, and actor and optional executor label are at most 256 bytes. Teammates use Kata's existing 1 to 64 character ASCII names.
 
 A new observation uses expected revision 0, while a changed observation requires its current revision. An identical retry of the same UID and canonical evidence returns `replayed: true`, emits no event, and changes no revision even when its expected revision is stale. A different immutable identity always conflicts. Authenticated actor attribution overrides an untrusted request actor, and Kata rechecks revocation in the write transaction. Logging does not change an issue's owner, dates, lease, status, or readiness.
 
 Responses contain `run`, the exact committed `events`, and `replayed`. Run listing is project-scoped, accepts `--job-uid` to list one job's runs, and orders results by creation time and UID descending. Each run row also carries `job_name`, `workflow_name`, and `issue_short_id`, resolved when the row is read from the current job, workflow, and issue rows. A deleted job, workflow, or issue still names its runs, and a name is omitted when the run has no such reference. Kata does not store, export, or federate these names. Pass `next_before_uid` with `--before-uid` for another page. Ordinary federation publishes observations from spokes, folds evidence by original event provenance per run UID, and preserves independent runs in baselines and backup. Run identity conflicts fail rather than replacing a run.
 
-An adapter with a machine-readable cause for a run's outcome starts `summary.message` with the line `reason: <code>`, then puts any detail on the next line. The `<code>` matches `[a-z0-9_.-]{1,64}`, and any status can carry one. Kata does not parse or validate the reason line; it treats it as ordinary message text under the summary rules above. Clients that know the convention can show the code and filter on it client-side. Each adapter defines and documents its own codes, and where two adapters mean the same thing they share the name, as `agent_quota`, `agent_login`, and `launch_unproven` do. The `reason: ` marker keeps short messages such as `admitted` from reading as codes.
+### Filter runs by reason
+
+`kata cron run list --reason agent_quota --limit 20 --json` selects one reason
+code. The REST query is `reason=agent_quota`; MCP `kata_cron_runs` accepts the
+same `reason` input. Codes must match `[a-z0-9_.-]{1,64}`. Invalid codes return
+400 `validation` from the daemon. The CLI and MCP require daemon API `0.102.0`
+or newer for reason filtering and refuse older daemons before listing runs.
+
+The structured `summary.reason` takes precedence. When it is absent, a run
+matches only if the first message line is exactly `reason: <code>`, terminated
+by LF or the end of the message. CRLF, trailing spaces and later lines do not
+match. Filtering happens before the page limit and composes with `job_uid`
+and `before_uid`; keep the same filters when following `next_before_uid`.
+The database scans summary JSON within the selected project; there is no new
+reason index.
+
+### Structured run summaries
+
+Adapters can report a reason, model usage, ordered step results, and an opaque
+log reference. “Summary v2” names the `cron_run_summary_v2` capability; the
+summary document's `version` remains `1`.
+
+```json
+{
+  "version": 1,
+  "reason": "agent_quota",
+  "trigger": "scheduled",
+  "message": "Weekly limit reached during review",
+  "input_tokens": 1200,
+  "output_tokens": 340,
+  "usage": {
+    "model": "model-large",
+    "cache_read_tokens": 9000,
+    "cache_write_tokens": 400,
+    "cost_micros": 41250,
+    "currency": "USD"
+  },
+  "steps": [
+    {"key": "fetch", "status": "succeeded", "attempts": 1, "exit_code": 0},
+    {"key": "review", "status": "failed", "attempts": 3, "reason": "agent_quota",
+     "started_at": "2026-11-03T09:00:00Z", "ended_at": "2026-11-03T09:04:10Z"}
+  ],
+  "log_ref": "https://logs.daemon.example/runs/01ARZ3NDEKTSV4RRFFQ69G5FAA"
+}
+```
+
+| Field | Contract |
+| --- | --- |
+| `reason` | Optional code matching `[a-z0-9_.-]{1,64}`. |
+| `trigger` | Optional `scheduled`, `catchup`, or `request`. |
+| `usage` | Optional object with a required `model` of 1–128 UTF-8 bytes without control characters. Cache counts are nonnegative integers and default to zero. |
+| `usage.cost_micros`, `usage.currency` | Optional pair: a nonnegative integer in millionths of the named currency and a three-letter uppercase currency code. Zero is a known cost; omission means unknown. |
+| `steps` | Optional ordered array of at most 64 steps. An explicit empty array still requires v2 support. |
+| `log_ref` | Optional absolute URI, at most 512 UTF-8 bytes. No `file` scheme, URI userinfo, whitespace, controls, backslashes, or drive-prefixed local paths. HTTP(S) requires a hostname. Kata stores the reference without opening it. |
+
+Kata rejects URI userinfo but cannot recognise credentials in a path or query.
+Adapters must leave credentials out of `log_ref`: the reference replicates to
+every project peer.
+
+Each step requires a unique workflow-style `key` and a `status` of `running`,
+`succeeded`, `failed`, `cancelled`, `unknown`, or `skipped`. `attempts` defaults
+to zero and is at most 1000. An optional `exit_code` is a signed 32-bit integer;
+zero is distinct from an omitted code. A step may also carry a `reason` under
+the same grammar, a UTF-8 `message` of at most 4096 bytes without NUL, and RFC3339
+`started_at`/`ended_at` instants. An end cannot precede a start. Steps need not
+match the current workflow definition: evidence may describe an older or ad-hoc
+workflow.
+
+The new top-level members reject `null`; an explicitly empty `reason`, `trigger`, or
+`log_ref` is invalid. Unknown members are rejected, including inside usage
+and steps. Nested optional scalars retain ordinary canonicalization: for example,
+`steps[].message: null` and an empty message decode as absent and re-encode
+without that member. Existing summary byte limits still apply.
+
+Upgrade the hub first, then every spoke and relay that must synchronize this
+project. Enable structured output in adapters only after all participating
+peers support v2. Send these fields only when `kata cron capabilities --json`
+lists `cron_run_summary_v2`; this advertisement confirms the target daemon
+supports it. Admission still depends on the project's binding and upstream:
+an enabled spoke requires push to be enabled and a reachable hub advertising
+v2. Each new or changed v2 write checks the hub without caching, with a
+15-second admission timeout. Projects containing current or retained v2 run
+evidence require both `cron_v1` and `cron_run_summary_v2`; older peers receive
+409 `unsupported_event_features` before receiving incompatible history or
+advancing relay progress. Backups containing v2 summaries require a Kata
+version that supports them. Downgrading a daemon to an older Kata also prevents
+it from reading stored v2 summaries.
+
+An identical retry of committed evidence returns `replayed: true` without an
+upstream probe, including while the hub is offline. After an uncertain outcome,
+retry the identical v2 observation first. An enabled spoke confirms its
+upstream's support before saving new or changed v2 evidence. If
+the hub is offline, lacks the feature, or the binding changes during admission,
+the write returns 409 `unsupported_event_features` without saving the run.
+For a rejected fresh write, retry the same run UID and expected revision with
+a v1 summary: remove
+`reason`, `trigger`, `usage`, `steps`, and `log_ref`, and put the reason in the legacy
+message line below. To enrich that fallback later, send v2 using the revision
+returned by the successful v1 write. V1 observations require no capability request. If another
+federation operation is changing the endpoint, admission returns 503
+`federation_busy`; retry the same observation with its v2 summary when the
+endpoint is available. Do not strip v2 fields for that response. This checks
+the current binding; operators still need to preserve compatibility when
+downgrading a hub or rebinding a project that already contains v2 evidence.
+
+A disabled binding does not check upstream support. If you record v2 evidence
+while it is disabled, confirm the hub supports `cron_run_summary_v2` before
+enabling it. Enabling it against an older hub blocks the push until the hub
+is upgraded or the project is bound to a compatible hub.
+
+The TUI Runs list prefixes messages with the structured reason code; legacy-only
+messages keep their existing display. A matching legacy first line is hidden
+when a structured reason is prefixed, and in run details after the Reason
+field. Conflicting first lines stay visible. Run details show usage, ordered steps, known-zero cost and exit values, and the log
+reference as plain text. Step blocks retain each step's own reason. A single
+step timestamp, a span too large for a duration, or subnanosecond precision
+that a duration would discard shows the original start and end instants. Costs retain exact micros with insignificant trailing zeros
+trimmed to at least two decimals; zero attempts are omitted. Log
+references are never opened or fetched. Run details show Trigger after the
+occurrence key, with `(derived)` on values inferred from older run evidence.
+Unknown triggers stay hidden. The three shared drop reasons show
+`(not launched)` after the selected reason code.
+
+### Reason codes
+
+Use `summary.reason` for a machine-readable outcome. Any status may carry one.
+When the structured field is absent, Kata also recognizes an exact first line
+`reason: <code>` in `summary.message`, followed by LF or the end of the message.
+The code must match `[a-z0-9_.-]{1,64}`; extra spaces and CRLF do not match.
+A structured reason takes precedence. Kata preserves the original message.
+The `reason: ` marker keeps short messages such as `admitted` from reading as
+codes.
+
+Adapters may define more codes. Reserve the `kata.` prefix for Kata itself.
+Use these shared names when their meaning fits:
+
+| Code | Meaning |
+| --- | --- |
+| `agent_quota` | The provider or agent's usage allowance was exhausted. |
+| `agent_login` | The agent needs authentication. |
+| `launch_unproven` | The adapter could not confirm that execution started. |
+| `timeout` | Execution exceeded its time limit. |
+| `agent_lost` | The adapter lost contact with the agent. |
+| `unsupported` | The runtime does not support the requested work. |
+| `needs-human` | Execution needs human input. |
+| `failed` | Execution failed without a more specific shared cause. |
+| `overlap_skipped` | The occurrence was not launched after exceeding the adapter's overlap deferral bound under `forbid`. |
+| `catchup_missed` | The occurrence was not launched because it fell outside the job's catch-up policy (`skip`, `latest`, or a count/age cap). |
+| `paused_passed_over` | The occurrence was not launched: it came due while paused, and resume discarded it. |
+
+Drop codes describe evidence independently of run status. The adapter chooses
+that status and whether a run groups several dropped occurrences. They work in
+both `summary.reason` and the legacy first message line.
+
+### Run trigger
+
+Adapters should set `summary.trigger` when the hub advertises
+`cron_run_summary_v2`. It records `scheduled`, `catchup`, or `request`, and an
+explicit value takes precedence over the occurrence key. It does not replace
+`occurrence_key` or prove that work launched. Answered run requests use
+`request:<uid>` keys.
+
+When the field is absent, readers derive a display hint:
+
+| Occurrence key | Derived trigger |
+| --- | --- |
+| `request:<nonempty value>` | `request` |
+| `manual:<nonempty value>` (legacy local request) | `request` |
+| RFC3339 instant, with `started_at` more than 120 seconds later | `catchup` |
+| RFC3339 instant, with `started_at` at most 120 seconds later | `scheduled` |
+| Anything else, or an instant without `started_at` | Unknown; no trigger shown. |
+
+Exactly 120 seconds is scheduled. A start before the occurrence is also
+scheduled. The fixed threshold is a display heuristic; it does not read the
+pinned definition's grace or tolerance and does not decide execution
+eligibility. A run allowed by the adapter can still show derived catchup.
+When retrying with v1, omit `trigger`; the key remains available for derivation.
+
+### Agent session evidence
+
+A version 1 run summary can record which agent sessions a run used:
+
+```json
+{
+  "version": 1,
+  "sessions": [
+    {"agent": "claude", "session_id": "00000000-0000-4000-8000-000000000001", "step": "main"}
+  ],
+  "sessions_incomplete": true
+}
+```
+
+- `sessions` is an optional array of 1 to 64 unique `(agent, session_id)` entries. `agent` and `session_id` follow Kata's transcript identity rules. `step` is an optional portable key (1 to 256 letters, digits, `-`, `_`, or `.`, excluding `.` and `..`; `null` and empty strings are rejected).
+- `sessions_incomplete` is an optional marker that accepts only `true`. Both `false` and `null` are rejected.
+- Each observation replaces the whole summary, so omitting `sessions` or `sessions_incomplete` clears them. A writer that wants to preserve recorded session evidence must resend both fields on every subsequent observation for that run.
+- Recording session evidence requires daemon API `0.97.0` or newer and event feature `cron_run_sessions_v1`. `kata cron capabilities --json` reports local daemon support in `event_features` and local CLI support in `cli_features`. CLI and MCP fail closed with an upgrade message when sending sessions to an older daemon.
+- `kata cron run show <run-uid> --json` returns full session IDs. The TUI run detail view displays the agent, the first eight characters of the session ID, and the step. Runs without sessions serialize unchanged.
+
+Upgrade order and federation limits for `cron_run_sessions_v1`:
+
+- Upgrade the hub before its spokes and relays.
+- A direct push-enabled spoke probes its hub for `cron_run_sessions_v1` before admitting a fresh or changed session-bearing write; disabled, push-disabled, and relayed spokes refuse session-bearing writes. Exact retries of an already-committed observation replay locally even when the hub is offline.
+- Older direct readers receive compatible pages of history and fail on the page that holds the first session-bearing event. Once the hub retains session history, older spokes with pending cron events fail metadata negotiation with `unsupported_event_features` until they upgrade (matching `issue_date_zone_v1` and `cron_run_skipped_v1`), while issue-only pushes skip cron metadata checks. Relays deliver the compatible prefix within a page and hold session-bearing events and resets until the receiving peer advertises `cron_run_sessions_v1`.
+- Adoption and direct push-enabled rejoin check hub support for `cron_run_sessions_v1` before changing project state when the adoption baseline or retained local-origin history contains session-bearing events (including events from before a later clear).
+- Run evidence follows last-writer-wins by observation clock. Record all updates for a given run through one daemon so a later session-free observation from an un-updated peer does not replace recorded sessions.
 
 ### Stale running runs
 
@@ -833,6 +1037,30 @@ starting processes or enforcing this protocol.
 | `unknown` | `succeeded`, `failed`, or `cancelled` | Adapter with late evidence and the current revision |
 | Other terminal outcome | Any non-`skipped` status | Store permits it; adapters should preserve a known outcome |
 
+### Live run cost
+
+Configure [AgentsView usage](configuration.md#agentsview-usage) on the serving
+daemon (API `0.100.0` or later), then run `kata cron run usage <run-uid>`. Add `--json` for the full
+response or `--agent` for agent output. Cost is read on demand and is not
+stored, federated, included in snapshots, or written to run evidence.
+
+A complete total prices every recorded session. A partial total ends in `+`
+and is a floor; the output names unpriced sessions and explains an incomplete
+session list. Unknown means no recorded session could be priced or the recorded
+list is incomplete and empty. Unsupported source versions, upstream failures,
+and an exhausted lookup budget are reported per session. A run with no sessions
+causes no AgentsView request. Zero cost is distinct from missing
+cost. Computed and mixed prices carry `~`.
+
+Each total prices exactly the recorded sessions, each by its own usage. AgentsView
+stores a subagent's transcript as a separate session. Record a child's session ID
+to include its cost, and set `sessions_incomplete` when the list may omit sessions.
+Kata never infers or counts an unrecorded session. Matching canonical session IDs
+are counted once.
+
+Every open fetches current usage from AgentsView. If a session has not been
+indexed yet, it reads “not in AgentsView yet”; run the command again.
+
 ## Native issue planning dates
 
 Run `kata show <issue-ref> --planning-dates --json` or send a GET request to `/api/v1/projects/{project_id}/issues/{ref}/planning-dates` to read one consistent issue revision with required nullable `scheduled_on` and `deadline_on` objects. Each present object contains `field`, raw `value`, resolved `timezone`, and a UTC `instant`. The flat response also contains `project_id`, `issue_uid`, and ordinary `revision`.
@@ -857,7 +1085,7 @@ An adapter can start date-driven work from the event stream instead of polling. 
 Adapters must exclude `notify` jobs with `issue.kind: "per-run"` from their schedulers; those jobs belong to the native hub. Existing strict decoders reject the new `parent_uid` shape instead of scheduling it.
 
 Shared `enabled` configuration does not activate an adapter installation.
-On unreleased main, spokes and relays also require a daemon-local execution
+In Kata 0.25.0 and later, spokes and relays also require a daemon-local execution
 opt-in in `<KATA_HOME>/config.toml`:
 
 ```toml
@@ -975,6 +1203,7 @@ All paths below are project-scoped. Prefix CLI entries with `kata cron` and MCP 
 | `GET` | `/api/v1/projects/{project_id}/cron/runs` | `listCronRuns` | `run list` | `cron_runs` |
 | `GET` | `/api/v1/projects/{project_id}/cron/runs/stats` | `getCronRunStats` | `run stats` | `cron_run_stats` |
 | `GET` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}` | `showCronRun` | `run show` | `cron_run` |
+| `GET` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}/usage` | `getCronRunUsage` | `run usage` | — |
 | `PUT` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}` | `observeCronRun` | `run observe` | `cron_run_observe` |
 | `POST` | `/api/v1/projects/{project_id}/cron/jobs/{cron_uid}/pause` | `pauseCronJob` | `job pause` | `cron_job_pause` |
 | `POST` | `/api/v1/projects/{project_id}/cron/jobs/{cron_uid}/resume` | `resumeCronJob` | `job resume` | `cron_job_resume` |

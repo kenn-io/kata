@@ -1,7 +1,7 @@
 ---
 title: Go client
 description: Connect Go programs to a Kata daemon with the typed client, CLI-compatible daemon discovery, and an in-process test server.
-last_edited: 2026-11-23
+last_edited: 2026-12-07
 ---
 
 # Go client
@@ -63,7 +63,7 @@ start a stopped local daemon for you, set
 Your first request reports whether the remote is reachable; to check sooner,
 call `api.PingWithResponse(ctx)`.
 
-Not in the latest release yet: `KATA_SERVER`, workspace `server.url`, and named
+`KATA_SERVER`, workspace `server.url`, and named
 catalog URLs accept explicit `unix:///absolute/path/daemon.sock` endpoints. Discover does not
 require a runtime record or probe that socket. The first request reports
 reachability. `StartWith` is never used for an explicit endpoint, even when the

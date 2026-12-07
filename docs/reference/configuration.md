@@ -1,7 +1,7 @@
 ---
 title: Configuration
 description: Reference Kata environment variables, workspace files, daemon settings, authentication, and integrations.
-last_edited: 2026-12-03
+last_edited: 2026-12-07
 ---
 
 # Configuration
@@ -368,7 +368,7 @@ version = 1
 url = "http://100.64.0.5:7777"
 ```
 
-Not in the latest release yet: `KATA_SERVER`, workspace `server.url`, and
+`KATA_SERVER`, workspace `server.url`, and
 catalog `url` entries also accept `unix:///absolute/path/daemon.sock`. An explicit socket is dialed
 without a runtime record and never starts a detached daemon or falls back to
 another database. Requests fail if the selected socket is unavailable. Use the
@@ -673,7 +673,7 @@ returns once startup is confirmed; for service-manager and hosted deployments,
 use `kata daemon start --foreground`. Auto-started daemons also read the
 config-file listener value.
 
-Not in the latest release yet: on Linux, `socket_activation = "systemd"` adopts
+On Linux, `socket_activation = "systemd"` adopts
 one systemd-owned Unix stream listener and requires foreground startup. It conflicts
 with API bind overrides and disables detached startup, stale-version replacement
 and Kata-controlled restart for that home, even while the daemon is stopped.
@@ -1232,6 +1232,39 @@ identifies the zero-based entry index and `origin` or `addresses` field, plus
 the address index when applicable, without logging supplied origins or
 addresses. No environment variable grants callback trust.
 
+## AgentsView usage
+
+The serving daemon can read live cost for recorded cron sessions from
+AgentsView v0.47.0 (API 15) or v0.48.0 (API 29):
+Kata refuses usage from other API versions until their contracts are supported.
+
+```toml
+[agentsview]
+url = "https://agentsview.example/archive"
+browser_url = "https://agentsview.example" # optional; defaults to url
+token_file = "/etc/kata/agentsview-token"   # optional
+token_env = "KATA_AGENTSVIEW_TOKEN"          # optional
+```
+
+Recorded agent names, including custom names, must match the names used by
+AgentsView for those sessions. A different valid agent reports an agent mismatch;
+check the recorded agent. An invalid producer identity reports usage as
+unavailable.
+
+An empty `url` turns usage off, even when other keys are set; Kata does not
+resolve the token in that case. The URL may contain a base path, but no
+credentials, query, or fragment. Use HTTPS, loopback HTTP, or a literal
+private IP with `[auth].trust_private_network = true`. The browser URL follows
+[transcript link rules](#closing-session-transcripts). It does not change the
+separate closing-session transcript configuration.
+
+When both credential sources are set, `token_file` wins. A selected missing or
+unusable credential fails daemon startup. `kata daemon reload` rereads the
+credential for the same API and browser URLs. Changing
+either URL or turning the source on or off requires a daemon restart; reload
+keeps the running source. Startup logs the source state and origin host, never
+the token. [Doctor](../operations/doctor.md) probes the selected daemon's source.
+
 ## Semantic search
 
 This section is the field reference. See the
@@ -1586,7 +1619,7 @@ header.
 
 ## Replica cron execution
 
-On unreleased main, choose which company execute jobs and workflows local
+In Kata 0.25.0 and later, choose which shared execute jobs and workflows local
 adapters may run on a spoke or relay. Set these daemon-local keys in
 `<KATA_HOME>/config.toml`, then run `kata daemon restart`:
 

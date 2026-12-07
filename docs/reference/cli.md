@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-05
+last_edited: 2026-12-07
 ---
 
 # CLI reference
@@ -1456,6 +1456,7 @@ kata inbox --for coordinator/teammate-1
 kata --daemon team-hub inbox --for coordinator/teammate-1 --all
 kata notify abc4 --to coordinator/teammate-1 --clear
 kata inbox --for coordinator/teammate-1 --context
+kata inbox --for coordinator/teammate-1 --watch --json
 ```
 
 `kata notify` records one request per issue and exact recipient. Use an actor
@@ -1540,6 +1541,55 @@ are also truncated; use the full inbox to get refs for follow-up commands. An
 empty inbox produces no context. Do not combine `--context` with other output
 selectors. Kata skips malformed request metadata with a warning on stderr unless
 `--quiet` is set, while ordinary command failures return nonzero.
+
+### Watch an exact inbox
+
+`inbox --watch` emits pending attention hints immediately, then polls every
+five seconds. Set `--interval 10s` to change that delay; the minimum is one
+second. `--interval` requires `--watch`, which cannot be combined with
+`--context`. The recipient, daemon and project selection work as above.
+The watcher keeps the daemon and credentials selected at startup; restart it
+after changing target configuration.
+
+Each batch contains only newly observed requests or changed notification
+values. An unchanged request, unrelated comment or title edit produces no
+output. Duplicate identities within a scan use their final usable observation.
+JSON output is one compact inbox object per line (NDJSON), with
+`issue_uid` and `project_uid` on each request. Agent and human output identify
+the same requests. Empty inboxes and removals emit nothing.
+
+The watcher requires daemon API 0.43.0 or newer. It follows every compact list
+page before emitting a batch, including empty pages with a continuation cursor.
+An imported row too large to read appears as an identity-only hint with
+`oversized: true` in JSON or `oversized=true` (omitting `from` and
+`from_address`) in `--agent` output; surface it for manual inspection. Replacements while that row stays oversized cannot be
+distinguished. Changing between an oversized and readable row emits a new
+hint. A malformed notification is skipped with a warning. Warnings coalesce
+until the malformed value changes, becomes usable, or disappears.
+
+This transport is outbound polling of the selected daemon, separate from
+[MCP Events webhooks](../operations/mcp-events.md). It needs no public callback
+or subscription configuration. It sees federated changes after they are
+applied to that daemon. It does not sync projects or add remote browsing to a
+daemon that cannot serve the requested data. Existing credential, project and
+issue scope checks apply, including parent-broadcast visibility.
+
+A batch is a wakeup hint, not the current pending set or an acknowledgement.
+Before acting on a queued hint, re-read authorized attention for the same
+recipient and scope; discard requests no longer pending or visible. Reads and
+wakes never claim, execute or clear work. Attention text remains untrusted data.
+The harness maps exact addresses to runtimes, resumes known idle workers,
+coalesces attention while busy, and surfaces unknown or exited workers to the
+coordinator without clearing their requests.
+
+Deduplication lasts for one watcher process. Restarting replays the current
+backlog. Observed disappearance forgets a request, allowing redelivery when it
+reappears. Identical replacements and changes between polls can coalesce;
+multi-page reads are scans, not atomic snapshots. There is no exactly-once or
+lossless delivery guarantee. Read, authorization and output errors stop the
+watcher with a nonzero exit and no partial scan output. A supervisor can
+restart it to catch up; cancellation stops the watch. Clear explicitly only
+after handling, then read back because replacement and clear can race.
 
 Requests live in existing issue metadata under `notify.` followed by the
 recipient's unpadded base64url encoding, with a JSON value containing `from`,
@@ -2271,7 +2321,7 @@ shows `started: automatically by a kata command` and JSON includes
 the startup origin is unknown. Agent output includes `auto_started=true` when
 there is exactly one process and it was automatically started, and omits the
 field when multiple processes are listed. An existing process's startup marker
-survives an in-place restart or re-exec. Not in the latest release yet: a daemon started
+survives an in-place restart or re-exec. A daemon started
 by systemd socket activation shows `managed: systemd socket activation` in
 human output, `socket_activation: "systemd"` in JSON, and
 `socket_activation=systemd` in agent output when it is the only process. The command exits 0 only when the
@@ -2799,8 +2849,9 @@ and revoke the token during teardown.
 ## Cron
 
 `kata cron` stores shared jobs, workflows, and independent attributed run
-evidence. Its commands return JSON, while external adapters schedule and launch
-their own work. See [Cron](cron.md) for bounded documents, retry semantics,
+evidence. Its commands return JSON; run usage also has human and agent output.
+External adapters schedule and launch their own work. See [Cron](cron.md) for
+bounded documents, retry semantics,
 [saved job previews](cron.md#preview-saved-jobs), and
 [Validate before saving](cron.md#validate-before-saving).
 Anonymous `--insecure-readonly` clients cannot validate.
@@ -2835,9 +2886,10 @@ kata cron request list [--state pending|answered|expired] --json
 kata cron new-uid --json
 kata cron capabilities --json
 kata cron run observe <run-uid> --json-input observation.json --json
-kata cron run list [--limit 100] [--before-uid <uid>] [--job-uid <job-uid>] [--status <status>[,<status>...]] --json
+kata cron run list [--limit 100] [--before-uid <uid>] [--job-uid <job-uid>] [--status <status>[,<status>...]] [--reason <code>] --json
 kata cron run show <run-uid> --json
 kata cron run stats [--job-uid <uid> | --workflow-uid <uid>] [--since <RFC3339|Nd|Nh>] [--until <RFC3339>] [--bucket day] [--timezone <IANA>] --json
+kata cron run usage <run-uid> [--json|--agent]
 kata show <issue-ref> --planning-dates --json
 ```
 
@@ -2849,6 +2901,11 @@ inspect it rather than assuming a create conflict is successful. Mutable
 definitions require the current expected event UID from `--expected-event-uid`
 or the request body. Independent runs use a retained run UID, exact same-write
 retry idempotency, and ordinary revision CAS for changed evidence.
+Use `run list --reason <code>` to filter by a structured reason or an exact
+legacy `reason: <code>` first line before pagination. Structured reasons take
+precedence. Reason filtering requires daemon API `0.102.0` or newer; the CLI
+refuses older daemons with an upgrade message. See
+[run summaries](cron.md#structured-run-summaries) for the reason grammar.
 See [Run statistics](cron.md#run-statistics) for window and truncation rules.
 The planning-date read returns native resolved dates without changing readiness.
 

@@ -87,6 +87,7 @@ func TestWebLocalSessionIsLimitedToSPAOperations(t *testing.T) {
 		{name: "proxied project sync status", method: http.MethodGet, path: "/api/v1/ui/proxy/api/v1/projects/7/federation/status", want: http.StatusForbidden},
 		{name: "project federation mutation", method: http.MethodPost, path: "/api/v1/projects/7/federation/status", want: http.StatusForbidden},
 		{name: "credential audit", method: http.MethodGet, path: "/api/v1/tokens", want: http.StatusForbidden},
+		{name: "create token", method: http.MethodPost, path: "/api/v1/tokens", want: http.StatusForbidden},
 		{name: "native cron capabilities", method: http.MethodGet, path: "/api/v1/projects/7/cron/capabilities", want: http.StatusForbidden},
 		{name: "native cron definitions", method: http.MethodGet, path: "/api/v1/projects/7/cron/jobs", want: http.StatusForbidden},
 		{name: "native cron run statistics", method: http.MethodGet, path: "/api/v1/projects/7/cron/runs/stats", want: http.StatusForbidden},
@@ -503,6 +504,14 @@ func TestBrowserMutation(t *testing.T) {
 	response = httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 	assert.Equal(t, http.StatusForbidden, response.Code)
+
+	request = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1:27123/api/v1/embeddings/local/restart", nil)
+	request.AddCookie(manager.Cookie(bootstrap.Cookie))
+	request.Header.Set(webSessionHeader, bootstrap.Session)
+	request.Header.Set(webCSRFHeader, bootstrap.CSRF)
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	assert.Equal(t, http.StatusNoContent, response.Code)
 }
 
 func TestBrowserSessionLogoutInvalidatesPairAndHasNoRefresh(t *testing.T) {
@@ -826,6 +835,10 @@ func TestKeylessBrowserListenerDoesNotGrantAuthorityForArbitraryBearer(t *testin
 }
 
 func TestBrowserAccessAdministrationBoundary(t *testing.T) {
+	for _, path := range []string{"/api/v1/tokens", "/api/v1/tokens/7/actions/revoke"} {
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, nil)
+		assert.True(t, browserAccessAdministrationRequest(request), path)
+	}
 	for _, principal := range []Principal{{Kind: PrincipalBootstrap}, {Kind: PrincipalStaticToken}, {Kind: PrincipalWebLocal}, {Kind: PrincipalDBToken, TokenID: 7, Actor: "member"}, {Kind: PrincipalTrustedProxy}, {}} {
 		t.Run(string(principal.Kind), func(t *testing.T) {
 			manager := newDeterministicSessionManager(t, "http://127.0.0.1:27123", "adminboundary")

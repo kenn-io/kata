@@ -7,15 +7,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
-	"slices"
 	"strings"
 	"unicode"
 
 	gitcmd "go.kenn.io/kit/git/cmd"
 	gitremote "go.kenn.io/kit/git/remote"
-	gitrepo "go.kenn.io/kit/git/repo"
 
+	"go.kenn.io/kata/internal/lazyre"
 	"go.kenn.io/kit/pathresolve"
 )
 
@@ -251,28 +249,6 @@ func ComputeAliasIdentity(ctx context.Context, d DiscoveredPaths) (AliasInfo, er
 	return AliasInfo{}, fmt.Errorf("no workspace or git root discovered")
 }
 
-// readGitRemote returns the URL of "origin" (or the first remote listed by
-// `git remote` when no origin exists). Returns ("", nil) if no remotes.
-func readGitRemote(ctx context.Context, gitRoot string) (string, error) {
-	remotes, err := gitrepo.ListRemotes(ctx, gitRoot)
-	if err != nil {
-		return "", fmt.Errorf("git remote: %w", err)
-	}
-	if len(remotes) == 0 {
-		return "", nil
-	}
-	target := "origin"
-	hasOrigin := slices.Contains(remotes, "origin")
-	if !hasOrigin {
-		target = remotes[0]
-	}
-	out, err := gitRunner.Output(ctx, gitRoot, "remote", "get-url", target)
-	if err != nil {
-		return "", fmt.Errorf("git remote get-url %s: %w", target, err)
-	}
-	return strings.TrimSpace(string(out)), nil
-}
-
 var gitRunner = gitcmd.New()
 
 // NormalizeRemoteURL strips credentials, normalizes SSH↔HTTPS, drops trailing
@@ -300,7 +276,7 @@ func NormalizeRemoteURL(raw string) (string, error) {
 	return result, nil
 }
 
-var identityCharsetRE = regexp.MustCompile(`^[A-Za-z0-9._:/\-]+$`)
+var identityCharsetRE = lazyre.New(`^[A-Za-z0-9._:/\-]+$`)
 
 // ValidateIdentity enforces the spec §2.4 charset and forbids whitespace and
 // embedded URL credentials.

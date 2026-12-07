@@ -1,22 +1,28 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
+	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/testfix"
@@ -888,4 +894,69 @@ func TestReconcileDefersProjectAfterArtifactSyncUnavailable(t *testing.T) {
 	require.NoError(t, r.reconcileOnce(ctx))
 	require.Len(t, emb.inputs(), 2)
 	require.Zero(t, r.Health().Backlog)
+}
+
+func TestReconcilerFailureCause(t *testing.T) {
+	const diskFull = "Not enough disk space to prepare search. Free space, then try again."
+	const quota = "The embedding provider's quota is exhausted. Check its billing and usage limits."
+	var logs bytes.Buffer
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+	for _, tc := range []struct {
+		name        string
+		err         error
+		want        string
+		logContains string
+		logOmits    string
+	}{
+		{name: "unknown", err: errors.New("private task text"), want: "Kata couldn't finish preparing search for an unknown reason.", logContains: "private task text"},
+		{name: "disk full", err: fmt.Errorf("write: %w", syscall.ENOSPC), want: diskFull},
+		{name: "credentials", err: &embedding.CredentialError{Reason: "no embedding API key"}, want: "Embedding credentials need attention.", logOmits: "no embedding API key"},
+		{name: "forbidden", err: &embedding.CredentialError{Reason: "env SECRET_KEY", Provider: &embedclient.APIError{StatusCode: 403}}, want: "The embedding provider denied access (403). Check provider permissions and model access."},
+		{name: "unauthorized", err: &embedding.CredentialError{Reason: "path /secret/key", Provider: &embedclient.APIError{StatusCode: 401}}, want: "The embedding provider requires valid credentials (401). Check the configured credentials."},
+		{name: "provider error", err: &embedclient.APIError{StatusCode: 500}, want: "The embedding provider returned HTTP 500."},
+		{name: "connection refused", err: &embedclient.TransportError{Err: syscall.ECONNREFUSED}, want: "The embedding provider refused the connection."},
+		{name: "postgres disk full", err: fmt.Errorf("postgres: %w", &pgconn.PgError{Code: "53100", Message: "private"}), want: diskFull},
+		{name: "sanitized postgres disk full", err: fmt.Errorf("postgres: %w", &pgstore.SQLError{Code: "53100"}), want: diskFull},
+		{name: "provider quota", err: &embedclient.APIError{StatusCode: 429, Reason: embedclient.ReasonQuotaExhausted, Message: "private"}, want: quota},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs.Reset()
+			r := &Reconciler{}
+			r.markError(tc.err)
+			require.Equal(t, tc.want, r.Health().FailureCause)
+			if tc.logContains != "" {
+				require.Contains(t, logs.String(), tc.logContains)
+			}
+			if tc.logOmits != "" {
+				require.NotContains(t, logs.String(), tc.logOmits)
+			}
+		})
+	}
+	r := &Reconciler{}
+	r.markError(errors.New("failed"))
+	require.Equal(t, "Kata couldn't finish preparing search for an unknown reason.", r.Health().FailureCause)
+	r.markSuccess()
+	require.Empty(t, r.Health().FailureCause)
+
+	var sqliteDrivers []string
+	for _, driver := range sql.Drivers() {
+		if driver == "sqlite" || driver == "sqlite3" {
+			sqliteDrivers = append(sqliteDrivers, driver)
+		}
+	}
+	require.NotEmpty(t, sqliteDrivers, "the sqlite disk-full case needs a registered sqlite driver")
+	for _, driver := range sqliteDrivers {
+		t.Run(driver, func(t *testing.T) {
+			db, err := sql.Open(driver, ":memory:")
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, db.Close()) })
+			_, err = db.ExecContext(t.Context(), "PRAGMA max_page_count=1")
+			require.NoError(t, err)
+			_, err = db.ExecContext(t.Context(), "CREATE TABLE example (value TEXT)")
+			require.Error(t, err)
+			require.Equal(t, diskFull, failureCause(fmt.Errorf("storage: %w", err)))
+		})
+	}
 }

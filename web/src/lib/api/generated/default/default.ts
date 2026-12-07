@@ -140,6 +140,7 @@ import type {
   GetCronJobInputsPathParameters,
   GetCronRunStatsParams,
   GetCronRunStatsPathParameters,
+  GetCronRunUsagePathParameters,
   GetExternalRootBridgeParams,
   GetExternalRootBridgePathParameters,
   GetFederationBridgeStatusPathParameters,
@@ -156,6 +157,7 @@ import type {
   GetProjectFederationStatusPathParameters,
   GetProjectNotificationActorParams,
   GetProjectNotificationActorPathParameters,
+  GetRelayResetParams,
   GetRelayResetPathParameters,
   HealthResponseBody,
   ImportBatchResult,
@@ -208,6 +210,7 @@ import type {
   ListRecurrencesResponseBody,
   ListTeamsResponseBody,
   ListTokensResponseBody,
+  ListUIFoldersParams,
   LocalEmbeddingsStatus,
   MCPEventsListResponseBody,
   MCPEventsSubscribeBody,
@@ -335,6 +338,7 @@ import type {
   RunIssueSyncOncePathParameters,
   RunIssueSyncOnceRequestBody,
   RunIssueSyncOnceResponseBody,
+  RunUsage,
   SearchFederationProjectParams,
   SearchFederationProjectPathParameters,
   SearchIssuesParams,
@@ -362,6 +366,7 @@ import type {
   SkipFederationQuarantinePathParameters,
   SkipFederationQuarantineRequestBody,
   TeamResponseBody,
+  UIFoldersResponseBody,
   UIIssueReferenceResponseBody,
   UILaunchTargetResponseBody,
   UIReferencesResponseBody,
@@ -3764,6 +3769,39 @@ export const requestCronRunCancel = async (
   )
 }
 
+export type getCronRunUsageResponse200 = {
+  data: RunUsage
+  status: 200
+}
+
+export type getCronRunUsageResponseDefault = {
+  data: ErrorEnvelope
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type getCronRunUsageResponseSuccess = getCronRunUsageResponse200 & {
+  headers: Headers
+}
+export type getCronRunUsageResponseError = getCronRunUsageResponseDefault & {
+  headers: Headers
+}
+
+export type getCronRunUsageResponse = getCronRunUsageResponseSuccess | getCronRunUsageResponseError
+
+export const getGetCronRunUsageUrl = ({ projectId, runUid }: GetCronRunUsagePathParameters) => {
+  return `/api/v1/projects/${encodeURIComponent(String(projectId))}/cron/runs/${encodeURIComponent(String(runUid))}/usage`
+}
+
+export const getCronRunUsage = async (
+  { projectId, runUid }: GetCronRunUsagePathParameters,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<getCronRunUsageResponse> => {
+  return orvalFetch<getCronRunUsageResponse>(getGetCronRunUsageUrl({ projectId, runUid }), {
+    ...options,
+    method: 'GET',
+  })
+}
+
 export type listCronWorkflowsResponse200 = {
   data: ListCronWorkflowsResponseBody
   status: 200
@@ -5046,15 +5084,31 @@ export type getRelayResetResponseError = getRelayResetResponseDefault & {
 
 export type getRelayResetResponse = getRelayResetResponseSuccess | getRelayResetResponseError
 
-export const getGetRelayResetUrl = ({ projectId }: GetRelayResetPathParameters) => {
-  return `/api/v1/projects/${encodeURIComponent(String(projectId))}/federation/relay/reset`
+export const getGetRelayResetUrl = (
+  { projectId }: GetRelayResetPathParameters,
+  params?: GetRelayResetParams,
+) => {
+  const normalizedParams = new URLSearchParams()
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  })
+
+  const stringifiedParams = normalizedParams.toString()
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/projects/${encodeURIComponent(String(projectId))}/federation/relay/reset?${stringifiedParams}`
+    : `/api/v1/projects/${encodeURIComponent(String(projectId))}/federation/relay/reset`
 }
 
 export const getRelayReset = async (
   { projectId }: GetRelayResetPathParameters,
+  params?: GetRelayResetParams,
   options?: Parameters<typeof orvalFetch>[1],
 ): Promise<getRelayResetResponse> => {
-  return orvalFetch<getRelayResetResponse>(getGetRelayResetUrl({ projectId }), {
+  return orvalFetch<getRelayResetResponse>(getGetRelayResetUrl({ projectId }, params), {
     ...options,
     method: 'GET',
   })
@@ -8487,6 +8541,54 @@ export const revokeToken = async (
   return orvalFetch<revokeTokenResponse>(getRevokeTokenUrl({ id }), {
     ...options,
     method: 'POST',
+  })
+}
+
+export type listUIFoldersResponse200 = {
+  data: UIFoldersResponseBody
+  status: 200
+}
+
+export type listUIFoldersResponseDefault = {
+  data: ErrorEnvelope
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type listUIFoldersResponseSuccess = listUIFoldersResponse200 & {
+  headers: Headers
+}
+export type listUIFoldersResponseError = listUIFoldersResponseDefault & {
+  headers: Headers
+}
+
+export type listUIFoldersResponse = listUIFoldersResponseSuccess | listUIFoldersResponseError
+
+export const getListUIFoldersUrl = (params?: ListUIFoldersParams) => {
+  const normalizedParams = new URLSearchParams()
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  })
+
+  const stringifiedParams = normalizedParams.toString()
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/ui/folders?${stringifiedParams}`
+    : `/api/v1/ui/folders`
+}
+
+/**
+ * @summary List local folders for the browser
+ */
+export const listUIFolders = async (
+  params?: ListUIFoldersParams,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<listUIFoldersResponse> => {
+  return orvalFetch<listUIFoldersResponse>(getListUIFoldersUrl(params), {
+    ...options,
+    method: 'GET',
   })
 }
 

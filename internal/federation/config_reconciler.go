@@ -1228,6 +1228,7 @@ func convergeLocalMapping(
 	}
 
 	params := daemon.EnsureFederationReplicaParams{
+		HubClientFactory:     CredentialHTTPClient,
 		HubURL:               preflight.hubBaseURL,
 		HubProjectID:         preflight.hubProject.ID,
 		HubProjectUID:        preflight.hubProject.UID,
@@ -1275,6 +1276,10 @@ func convergeLocalMapping(
 			)
 		case errors.Is(err, daemon.ErrFederationReplicaBindingConflict):
 			return false, reconcileError(ErrBindingConflict, "existing federation binding is incompatible")
+		case errors.Is(err, db.ErrUnsupportedEventFeatures):
+			return false, reconcileError(ErrBindingConflict, err.Error())
+		case errors.Is(err, daemon.ErrFederationReplicaHubUnavailable):
+			return false, reconcileError(ErrHubUnavailable, "hub metadata is unavailable during local convergence")
 		default:
 			return false, reconcileError(ErrLocalStorage, "ensure local federation replica")
 		}

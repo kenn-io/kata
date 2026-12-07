@@ -1,7 +1,7 @@
 ---
 title: Web UI
 description: Browse and manage Kata projects and issues in the daemon-served browser application.
-last_edited: 2026-12-05
+last_edited: 2026-12-07
 ---
 
 # Web UI
@@ -52,7 +52,7 @@ while the standalone `kata ui` command keeps its existing route.
 
 ## Navigate projects and collections
 
-The sidebar lists **Inbox**, **Today**, **Scheduled**, **Delegated**, **All open**, and **Logbook**, then individual projects. **Settings** is at the bottom:
+The sidebar lists **Inbox**, **Needs attention**, **Today**, **Scheduled**, **Delegated**, **All open**, and **Logbook**, then individual projects. **Settings** is at the bottom:
 
 - **Inbox** shows open tasks from every project. A task with a future
   `scheduled_on` stays out of Inbox until that day; a deadline never hides it.
@@ -71,6 +71,29 @@ The sidebar lists **Inbox**, **Today**, **Scheduled**, **Delegated**, **All open
   which reads
   [attention requests](../reference/cli.md#teammate-requests) for an actor or
   teammate.
+- **Needs attention** shows open tasks that someone is waiting on a human
+  for, grouped by urgency:
+  - **Stuck**: an agent set `work.attention` to `stuck`.
+  - **Needs a human**: an agent set `work.attention` to `needs-human`.
+  - **Requests**: a `kata notify` request, including the reached-date
+    requests the daemon raises for owners. A browser signed in with an account
+    shows requests to that account, like `kata inbox --for <account>`; the
+    owner-local browser has no account and shows requests to anyone. Requests
+    the browser sent and comment-reply reports, which tell an agent that
+    someone answered its comment, are left out; a request from a teammate
+    who shares your account still shows.
+  - **Needs review**: the task carries the `needs-review` label, which the
+    default agent contract asks agents to add when they stop before the work is
+    done.
+
+  A task appears once, in its most urgent group, and each group keeps its own
+  sort. Rows that need attention also carry a small badge in every list; its
+  tooltip and the row's screen-reader text give the reasons, including the
+  agent's `work.attention_msg` and each request's sender and message. Opening
+  the task shows the same reasons in full in a **Needs attention** note under
+  its title. See
+  [Orchestration conventions](../reference/metadata.md#orchestration-conventions-work-keys)
+  and [Teammate requests](../reference/metadata.md#teammate-requests-notify-keys).
 - **Today** shows tasks whose start date or deadline has arrived.
 - **Delegated** groups open teammate work by its `author/teammate` attribution.
 - **Scheduled** is the agenda of every open task with a start date or deadline:
@@ -80,10 +103,12 @@ The sidebar lists **Inbox**, **Today**, **Scheduled**, **Delegated**, **All open
   active and completed work.
 - **Projects.** Project entries scope the collection to one project, and
   projects without an `area` appear under **Projects**. Select **New project**
-  to create a daemon project without changing any workspace files.
-- **Settings** contains Appearance, Search by meaning, Credentials, and Teams
-  and visibility. It opens on Search by meaning. Credentials uses
-  `?view=credentials`; the other sections use `?view=settings&section=…`.
+  to create a daemon project without changing any workspace files. In a direct
+  local session, select **Add repository** to link a checkout to a project.
+- **Settings** contains **General** (theme, and default time zone on a local
+  daemon), **Search by meaning**, **Backups** (on a local daemon), and
+  **Access** (for administrators). It opens on **Search by meaning**. Sections
+  use `?view=settings&section=…`.
   A project with no selected teams is visible only to server owners.
 
 Search and **Status** sit above each collection. The **Filter** menu holds
@@ -115,6 +140,108 @@ fold it into a thin strip. Kata saves the width and collapsed state with your
 other browser preferences.
 
 ![Kata Web UI showing a synthetic project and issue hierarchy](/docs/assets/screenshots/web-ui/workspace.png)
+
+## Work on a board
+
+On a project or **All open**, switch the **List**/**Board** control at the top
+of the list to **Board** to see that project, or all work across projects,
+as columns of cards. Other views have no board, so they do not show the
+control. A board across projects is titled **All tasks**, because Done holds
+closed issues. Each card
+shows its ID, priority, title, owner, subtask progress, deadline, and labels.
+The layout stays in the URL as `layout=board`, so a board is bookmarkable. Choosing a
+project or **All open** in the sidebar keeps the board; choosing any other view
+returns to the list.
+
+The board has four columns, and each one shows a state Kata already records.
+It adds no workflow vocabulary of its own, so there is nothing to configure:
+
+| Column | Holds | Moving a card here |
+| --- | --- | --- |
+| Open | Open issues nobody has claimed, or whose claim has expired | Releases the owner |
+| In progress | Open issues with an owner whose claim has not expired | Claims the issue for you if nobody owns it |
+| Needs attention | Open issues waiting on a human: an agent's `stuck` or `needs-human` signal, a `kata notify` request, or the `needs-review` label, as in the [Needs attention](#navigate-projects-and-collections) view | Not a move target; see below |
+| Done | Closed issues, newest first; the daemon sends 30 at a time and **Show more** loads the next 30, up to the newest 1,000, after which **Open Logbook** lists the rest | Opens the **Complete task** form, which asks for a reason, note, and evidence before closing |
+
+Open, In progress, and Needs attention show 50 cards at a time; **Show more**
+adds the next 50. A card you move into a column stays in view below the
+cards shown, even when it sorts further down.
+
+A card in Needs attention shows a badge and the reason, such as **Needs you**
+with the agent's message. Moving it out is how you say you've handled it, and
+clears what put it there, as
+[gated workflows](../workflows/gated-workflows.md#attention-and-reminders)
+describe: `work.attention` becomes `ok` (In progress) or is removed (Open),
+`work.attention_msg` is removed, the requests you were reading are cleared as
+`kata notify --clear` would, and the `needs-review` label comes off. The
+card's menu says so (**Mark handled and move to In progress**), and so does
+the message after the move. Moving a card out of Done reopens it, then clears
+any of those signals left from before it closed, so it lands where you
+dropped it. If the reopen is refused, the signals stay. Each step of a move checks that the issue, labels included, is
+still as the board showed it or as the step before left it. If someone changed
+it in the meantime, the move stops there, so a new request, signal, or
+`needs-review` label is never cleared unread.
+
+No move puts a card into Needs attention. Attention is the working agent's
+signal, and the [orchestration convention](../operations/agent-orchestration.md)
+has one writer for it. To ask for something instead, choose **Ask…** from the
+card's actions menu. It sends a `kata notify` request to the owner, or to the
+author when nobody owns the card, the same recipient Kata uses for date
+reminders. The card stays where it is. A task holds one request per
+recipient, and **Ask…** never replaces one the recipient has not cleared yet:
+like `kata notify --no-replace`, it leaves that request in place and the dialog
+says so. **Ask…** needs a daemon on API 0.78.0 or newer; with an older one, the
+dialog asks you to upgrade it rather than send a request that would replace an
+unread one. A request holds at most 1,024 bytes; the dialog says when a
+message is longer, and shows the daemon's reason if it refuses one.
+
+Blocked and parked work keeps its column, because `kata ready` only filters it
+and does not change who owns it. A card blocked by open issues shows
+**Waiting on** with their IDs, and a card with a future schedule or `someday`
+shows **Starts** with the date, or **Someday**. You can still claim it.
+
+Cards are ordered by priority. Among cards of the same priority, the one with
+the most comments comes first, then the most recently updated, so busy issues
+rise to the top. A comfortable card with comments shows a comment icon and
+count at the right of its detail row.
+
+The board updates live as people and agents change issues. A card that someone
+else moves or adds flashes purple for a moment; your own moves flash blue. Turn
+the purple highlight off or on with **Highlight changes by others** in the
+board's **Display** menu; the browser remembers the choice.
+
+An issue with subtasks is an epic: its card carries an **Epic** badge, and
+subtasks in the same column are listed directly under it, indented one step per
+level. A subtask whose epic sits in another column shows that epic's ID beside
+its own. Subtasks still move on their own.
+
+Move a card by dragging it, from its actions menu (**…**, the next **Tab** stop
+after the card), or by focusing it and pressing **Alt+←** or **Alt+→**, which
+skip Needs attention. Arrow keys move
+focus between cards and columns. A moved card flashes briefly where it lands,
+and a banner confirms the move. Each move is one kata action, so moving the card
+back reverses it. Select a card to open its full detail in a side drawer; on a
+phone the drawer fills the screen. **Esc**, the close button, or the browser's
+back gesture closes it.
+
+On a project board, **Add card** at the foot of Open creates an issue in that
+project. Press **Enter** to add and keep typing the next card, or **Esc** to
+close the form. A new card is open and has no owner, labels, or links, so a
+**Closed** status filter or an owner, label, or relationship filter hides it,
+as does a search its title does not match. The board then says the card was
+added but is hidden, and offers **Clear filters**, which returns the board to
+every status with no other filters. The board across all projects does not offer **Add card**,
+because it has no single project to add to. Read-only and stale sessions show
+the board but do not move cards.
+
+The board's **Display** menu, in the same place as the list's, chooses
+comfortable cards or compact cards, which show only the ID, priority, and title
+on one line; hover a compact card in Needs attention to read its reasons. Done, and any empty column while other columns have cards, has a
+collapse button in its header that shrinks the column to a narrow strip with its
+count; a collapsed column still accepts dropped cards. The browser remembers
+these choices.
+
+![Kata Web UI status board showing Open, In progress, Needs attention, and Done columns](/docs/assets/screenshots/web-ui/board.png)
 
 ## Manage an issue
 
@@ -257,27 +384,13 @@ while reconnection is pending. Finite credentials show **Credential expired**
 when their lifetime ends. These summaries never show token values and do not
 load the administrator credential inventory.
 
-## Audit provisioned credentials
+## Manage access
 
-An administrator session can open **Settings** > **Credentials** to inspect
-the daemon's read-only credential ledger. The view keeps live, expired, and
-revoked credentials. Each credential is one row. The row shows its name, ID,
-actor, state, and scope. Use the ID with `kata tokens revoke <id>`. The row
-also shows when the credential was created and last used, or **Never used** if
-it has no last-use time. It shows when the credential expires or was revoked,
-if either applies. Expired and revoked credentials carry a badge. You can
-filter by state, scope, and actor or name.
-Filtering never sends credential metadata to browser storage. Last use is
-best-effort. It is not a request-by-request access log. The view never
-receives a bearer value, token hash, or provisioned token-file path.
+An administrator can open **Settings** > **Access** to manage tokens, teams, and project visibility. Under **Tokens**, select **New token**, enter an account and an optional name, and select **Create**. Copy the token before selecting **Done** or reloading: Kata shows it only once. Select **Revoke** beside a live token to cut off its access. A shared-token server cannot create per-person tokens.
 
-The **Credentials** section appears only when the daemon advertises
-`token_audit_read`. That capability is deliberately separate from ordinary issue write
-access: a bootstrap or static administrator can audit credentials even when its
-browser session cannot mutate issues, while a normal local-web, identity-token,
-scoped-worker, or proxy session cannot inspect them. Switching through the
-local daemon gateway cannot borrow a target's configured credential to gain
-this view.
+The token list includes live, expired, and revoked tokens. Filter it by state, scope, and account or name. Each row shows its name, ID, account, scope, and dates. Last use is best-effort, not a request-by-request access log. The list does not include token values, hashes, or token-file paths.
+
+A bootstrap or shared-token administrator can inspect the list even when its browser session cannot change issues. Ordinary local-web, identity-token, scoped-worker, and proxy sessions cannot inspect it. Switching through the local daemon gateway cannot borrow a target's configured credential to gain this view.
 
 ## Browser authority and deployment
 
@@ -289,6 +402,10 @@ forwarded requests, and non-loopback peers remain rejected. Browser requests
 combine the resulting tab-local credential with an HttpOnly instance cookie,
 and later mutations also require exact-origin CSRF validation. Restarting the
 daemon invalidates its browser sessions.
+
+On a shared host, any local user who can reach the browser listener can list
+and link paths as the daemon owner. Use identity or proxy authentication to
+disable the local-web session mint.
 
 Non-loopback, identity-authenticated, and proxied deployments do not receive
 local-web authority automatically. They require the configured login mechanism
@@ -305,9 +422,8 @@ adds a Content Security Policy, its `script-src` must permit `'self'` and
 compilation while keeping JavaScript eval, inline scripts, and scripts from
 other origins blocked.
 
-The Web UI exposes ordinary issue and project workflows plus the
-capability-gated, read-only credential ledger. It does not create or revoke
-tokens, and it does not expose federation, integration, purge, or
-owner-filesystem administration. For the full boundary and reverse-proxy
-requirements, see [Remote daemon](../operations/remote-daemon.md) and the
+The Web UI supports issue and project workflows and, for authorized
+administrators, token, team, and project access management. It does not expose
+federation, integration, purge, or owner-filesystem administration. For the full
+boundary and reverse-proxy requirements, see [Remote daemon](../operations/remote-daemon.md) and the
 [HTTP API browser-session reference](../reference/http-api.md#browser-ui-endpoints).

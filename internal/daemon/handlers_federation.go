@@ -636,6 +636,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 			cfg.federationCredentialStore(),
 			cfg.FederationWake,
 			EnsureFederationReplicaParams{
+				HubClientFactory:     cfg.FederationHubClient,
 				HubURL:               in.Body.HubURL,
 				HubProjectID:         in.Body.HubProjectID,
 				HubProjectUID:        in.Body.HubProjectUID,
@@ -1061,7 +1062,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		for _, event := range in.Body.Events {
 			required, err := db.PayloadRequiredFeatures(event.Type, string(event.Payload))
 			if err != nil {
-				return nil, federationIngestError(err)
+				return nil, federationIngestError(fmt.Errorf("%w: %w", db.ErrFederationIngestValidation, err))
 			}
 			if err := db.RequireEventFeatures(in.EventFeatures, required); err != nil {
 				return nil, federationFeatureError(err)
@@ -1312,6 +1313,9 @@ func federationReplicaAPIError(err error) error {
 			"federation binding is not a spoke", "", nil,
 		)
 	}
+	if errors.Is(err, db.ErrUnsupportedEventFeatures) {
+		return federationFeatureError(err)
+	}
 	var serviceErr *FederationReplicaError
 	if !errors.As(err, &serviceErr) {
 		return internalAPIError(err)
@@ -1330,6 +1334,11 @@ func federationReplicaAPIError(err error) error {
 	case errors.Is(err, ErrFederationReplicaBindingConflict):
 		return api.NewError(
 			http.StatusConflict, "federation_binding_conflict",
+			serviceErr.message, serviceErr.hint, nil,
+		)
+	case errors.Is(err, errFederationReplicaSigningRequired):
+		return api.NewError(
+			http.StatusPreconditionRequired, "hub_signing_required",
 			serviceErr.message, serviceErr.hint, nil,
 		)
 	case errors.Is(err, ErrFederationReplicaCredentialConflict):

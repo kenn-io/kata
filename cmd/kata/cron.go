@@ -65,7 +65,7 @@ The full contract is in the Cron reference (docs/reference/cron.md).`,
 	for _, action := range []string{"list", "show", "observe", "stats"} {
 		runs.AddCommand(newCronOperationCmd("run", action))
 	}
-	runs.AddCommand(newCronRequestWriteCmd(true))
+	runs.AddCommand(newCronRequestWriteCmd(true), newCronUsageCmd())
 	requests := &cobra.Command{Use: "request", Short: "inspect advisory runtime requests"}
 	requests.AddCommand(newCronRequestListCmd())
 	command.AddCommand(requests)
@@ -87,7 +87,7 @@ type cronCLIOptions struct {
 	includeDeleted                              bool
 	discardMissed                               bool
 	limit                                       int64
-	beforeUID, jobUID                           string
+	beforeUID, jobUID, reason                   string
 	status                                      []string
 	beforeEventUID                              string
 	diff                                        bool
@@ -168,6 +168,7 @@ func newCronOperationCmd(resource, action string) *cobra.Command {
 		command.Flags().StringVar(&options.beforeUID, "before-uid", "", "run UID cursor from next_before_uid")
 		command.Flags().StringVar(&options.jobUID, "job-uid", "", "list only runs of this job")
 		command.Flags().StringSliceVar(&options.status, "status", nil, "list only runs with any of these statuses (running, succeeded, failed, cancelled, unknown, skipped); repeat or comma-separate")
+		command.Flags().StringVar(&options.reason, "reason", "", "list only runs with this reason code")
 	}
 	if resource == "job" && action == "next" {
 		command.Short = "preview future occurrences of a saved job without changing it"
@@ -195,7 +196,8 @@ func cronOperationHelp(resource, action string) (string, string) {
 	case "capabilities show":
 		return `Show whether the daemon supports shared cron and recurring child issues for
 this project (cron_v1 covers cron and recurring child issues; cron_run_skipped_v1
-means runs may be skipped), plus its local execution policy.
+means runs may be skipped; cron_run_summary_v2 covers structured run summaries),
+plus its local execution policy.
 Read before each execution, then record a fresh running observation and wait for
 admission before launching. Reads only; creates no cron state.`, "  kata cron capabilities --json"
 	case "run stats":
@@ -217,6 +219,9 @@ A baseline has no known editor; history can be incomplete.`, "  " + cmd + " <" +
 or - for stdin). The adapter creates the run UID once and reuses it across
 retries; an identical retry returns replayed: true and changes nothing. A new
 run uses expected_revision 0; a changed one needs its current revision.
+Each observation replaces the whole summary, so omitting sessions clears them.
+To keep a run's sessions, send the same sessions (and sessions_incomplete) again
+in every later observation; the returned run.summary shows what was kept.
 An omitted JSON teammate inherits --teammate or KATA_TEAMMATE. Recording a run
 never changes an issue's owner, dates, lease, or status.`,
 			"  " + cmd + " <run-uid> --json-input observation.json --json"
@@ -342,6 +347,9 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 			*value = normalized
 		}
 	}
+	if o.reason != "" && !cron.ValidReason(o.reason) {
+		return cronCLIValidation("invalid reason code")
+	}
 	if o.limit < 1 || o.limit > 100 {
 		if o.action == "next" {
 			return cronCLIValidation("count must be between 1 and 100")
@@ -395,10 +403,8 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 	var project projectRef
 	if o.parent != "" {
 		project, body, err = o.applyParent(cmd, daemon, body)
-	} else if strings.TrimSpace(flags.Project) != "" {
-		project, err = resolveProjectSelectorIncludingArchived(daemon, flags.Project)
 	} else {
-		project, err = resolveProjectArgFlagOrWorkspace(daemon, nil)
+		project, err = resolveCronProject(daemon)
 	}
 	if err != nil {
 		return err
@@ -499,12 +505,7 @@ func (o *cronCLIOptions) applyParent(cmd *cobra.Command, daemon daemonAPI, raw [
 		return projectRef{}, nil, err
 	}
 	if strings.TrimSpace(flags.Project) != "" || workspaceProjectName(start) != "" {
-		var selected projectRef
-		if strings.TrimSpace(flags.Project) != "" {
-			selected, err = resolveProjectSelectorIncludingArchived(daemon, flags.Project)
-		} else {
-			selected, err = resolveProjectArgFlagOrWorkspace(daemon, nil)
-		}
+		selected, err := resolveCronProject(daemon)
 		if err != nil {
 			return projectRef{}, nil, err
 		}
@@ -885,7 +886,12 @@ func (o cronCLIOptions) callRead(a daemonAPI, c *kataclient.Client, projectID in
 		if err != nil {
 			return nil, cronCLIValidation(err.Error())
 		}
-		response, err := c.ListCronRunsWithResponse(a.ctx, &generated.ListCronRunsRequestOptions{PathParams: &generated.ListCronRunsPath{ProjectID: projectID}, Query: &generated.ListCronRunsQuery{Limit: &o.limit, BeforeUID: &o.beforeUID, JobUID: &o.jobUID, Status: statuses}})
+		if o.reason != "" {
+			if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, api.CronRunReasonAPIVersion, "cron run list --reason"); err != nil {
+				return nil, err
+			}
+		}
+		response, err := c.ListCronRunsWithResponse(a.ctx, &generated.ListCronRunsRequestOptions{PathParams: &generated.ListCronRunsPath{ProjectID: projectID}, Query: &generated.ListCronRunsQuery{Reason: optionalString(o.reason), Limit: &o.limit, BeforeUID: &o.beforeUID, JobUID: &o.jobUID, Status: statuses}})
 		if response == nil {
 			return nil, externalCLITransportError(response, err)
 		}
@@ -918,6 +924,19 @@ func (o cronCLIOptions) callCapabilities(a daemonAPI, c *kataclient.Client, proj
 
 func (o cronCLIOptions) callWrite(a daemonAPI, c *kataclient.Client, projectID int64, raw []byte) ([]byte, error) {
 	if o.resource == "run" && o.action == "observe" {
+		var fields map[string]jsontext.Value
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			return nil, cronCLIValidation("invalid cron request: " + err.Error())
+		}
+		summary, err := cron.ParseSummary(fields["summary"])
+		if err != nil {
+			return nil, cronCLIValidation("invalid run summary: " + err.Error())
+		}
+		if summary.HasSessions() {
+			if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, cron.APIVersionRunSessions, "cron run sessions"); err != nil {
+				return nil, err
+			}
+		}
 		var body generated.ObserveCronRunBody
 		if err := decodeCronCLIRequest(raw, &body); err != nil {
 			return nil, err
@@ -1032,6 +1051,7 @@ func cronCapabilitiesCLIResponse(raw []byte, header string) ([]byte, error) {
 		return nil, err
 	}
 	body["event_features"] = encoded
+	body["cli_features"] = jsontext.Value(`["` + db.CronRunSessionsEventFeature + `"]`)
 	return json.Marshal(body)
 }
 

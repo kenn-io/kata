@@ -13,6 +13,8 @@ import (
 // forward supersedes, which downstream work blocks an install, or how a
 // checkpoint is translated per hop.
 type RelayResetBackend interface {
+	// RequireProjectEventFeatures checks peer support inside this transaction.
+	RequireProjectEventFeatures(context.Context, string) error
 	// AuthorizeRelayRelease checks the projects referenced by a checkpoint.
 	AuthorizeRelayRelease(ctx context.Context, projectUID string, events []RemoteEvent) error
 	// ProjectUID returns the UID of a project row.
@@ -75,6 +77,7 @@ type RelayResetBackend interface {
 	// above the (epoch, sequence) position, each joined to its event row,
 	// ordered by position and then event UID.
 	RelayPostCheckpointReceipts(ctx context.Context, projectID int64, projectUID string, epoch, sequence int64) ([]RelayRetainedReceiptRow, error)
+	DisplacedRelayReceiptAlive(ctx context.Context, witness DisplacedRelayReceipt) (bool, error)
 	// StoredEvent loads one event row by ID.
 	StoredEvent(ctx context.Context, eventID int64) (Event, error)
 
@@ -89,6 +92,7 @@ type RelayResetBackend interface {
 	// SeedRelayArtifactManifests queues the project's artifact manifests for
 	// the grant's current epoch.
 	SeedRelayArtifactManifests(ctx context.Context, grant FederationEnrollment, projectUID string) error
+	SeedRetainedRelayEvents(ctx context.Context, grant FederationEnrollment, projectUID string, covered map[string]struct{}, stream string) error
 	// RelayAcceptedInboxPage lists accepted inbox rows of the page's stream
 	// and epoch with a hop sequence above After, in sequence order.
 	RelayAcceptedInboxPage(ctx context.Context, page RelayRetainedPage) ([]RelayRetainedEnvelopeRow, error)
