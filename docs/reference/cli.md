@@ -846,10 +846,10 @@ rows add `reason` and `successor` keys. JSON carries `closed_reason` on each
 issue, and `successor` on the issue in `show` and `list`, or on each `results[]`
 entry beside `issue` in `search` (see [Closed issue
 successor](http-api.md#closed-issue-successor), API `0.104.0`). The daemon
-returns a same-project successor to anyone who can read the closed issue, and a
-cross-project successor only to callers that can read every project. It omits
-the successor for issue-scoped tokens, so older daemons and those callers see
-the reason alone.
+returns the successor to any caller who can read both the project the issue was
+closed in and the successor's project. Embedded hosts get only a successor in
+the closed issue's own project, and issue-scoped tokens get none, so older
+daemons and those callers see the reason alone.
 
 If an issue belongs to a recurrence, `kata show` prints a `repeat:` line with
 the rule, start, timezone, and next occurrence, and `kata show --json` returns

@@ -882,14 +882,15 @@ continue using numeric IDs.
 
 Issue rows in show, list and search responses carry `closed_reason`. For an
 issue closed as `duplicate` or `superseded`, the show issue and each list row
-also carry `successor`; a search hit carries it on the result beside `issue`. It is an
-issue reference (`uid`, `short_id`, `qualified_id`, `title`, `status`) for the
-issue its effective close names. The daemon computes it on read from that close
-event. It is omitted when the close names no issue, when the issue no longer
-exists, and for every issue-scoped token. A successor in the same project as
-the closed issue goes to any caller who can read that issue; one in another
-project goes only to callers that can read every project, so it is omitted
-for callers limited to some projects, including host principals. Requires API 0.104.0.
+also carry `successor`; a search hit carries it on the result beside `issue`. It
+is an issue reference (`uid`, `short_id`, `qualified_id`, `title`, `status`) for
+the issue its effective close names. The daemon computes it on read from that
+close event. It is omitted when the close names no issue, when the issue no
+longer exists, and for every issue-scoped token. It goes to any caller who can
+read both the project the issue was closed in and the successor's project, so a
+caller who cannot read the former (for example after the issue moved) gets none.
+Embedded host principals get only a successor in the closed issue's own project.
+Requires API 0.104.0.
 
 ## Listing issues
 
