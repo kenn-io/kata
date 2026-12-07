@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kit/agenthook"
 )
 
@@ -15,6 +16,7 @@ func isolateAgentHookHomes(t *testing.T) string {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("KATA_HOME", filepath.Join(home, ".kata"))
 	for _, p := range agenthook.Profiles() {
 		if p.ConfigEnvironment != "" {
 			t.Setenv(p.ConfigEnvironment, filepath.Join(home, string(p.Agent)))
@@ -51,5 +53,11 @@ func TestAgentHooksKitContractRegistration(t *testing.T) {
 			Marker:    "--source " + legacyAgentContractHookSource, Hooks: []agenthook.Hook{hook},
 		})
 		require.NoError(t, err)
+	}
+}
+
+func TestConfigKnownAgentHookHarnessesMatchCapabilities(t *testing.T) {
+	for _, capability := range agentHookCapabilities() {
+		require.True(t, config.IsKnownAgentHookHarness(capability.Name), "missing %q in config.IsKnownAgentHookHarness", capability.Name)
 	}
 }

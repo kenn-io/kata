@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kit/agenthook"
 )
 
@@ -451,6 +452,140 @@ func TestAgentSetupInvalidConfigUsesKitRecoveryGuidance(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, retry.Rows, 1)
 	require.Equal(t, "claude", retry.Rows[0].Agent)
+}
+
+func TestAgentSetupAttentionOnlyPreferenceForClaudeAndCodex(t *testing.T) {
+	t.Run("claude install --contract=false passes check and setup does not re-add contract", func(t *testing.T) {
+		home := isolateAgentHookHomes(t)
+		installClaudeAgentFixture(t)
+		_, err := runHookSetup(t, "install", "claude", "--contract=false")
+		require.NoError(t, err)
+
+		report, err := runAgentSetup(t, "--check", "claude")
+		require.NoError(t, err)
+		require.Len(t, report.Rows, 1)
+		require.Equal(t, "ok", report.Rows[0].State)
+		require.Equal(t, 2, report.Rows[0].HookCount)
+		require.Equal(t, "contract supplied elsewhere", report.Rows[0].Reason)
+
+		textOut, stderr, err := executeAgentHook(t, unreadableHookInput{}, "agent", "setup", "--check", "claude")
+		require.NoError(t, err)
+		require.Empty(t, stderr)
+		require.Contains(t, textOut, "2 hooks in ")
+		require.Contains(t, textOut, "(contract supplied elsewhere)")
+		require.Contains(t, textOut, "Done.")
+
+		path := filepath.Join(home, "claude", "settings.json")
+		before, err := os.ReadFile(path) //nolint:gosec // G304: isolated test home.
+		require.NoError(t, err)
+
+		setupReport, err := runAgentSetup(t, "claude")
+		require.NoError(t, err)
+		require.Equal(t, "ok", setupReport.Rows[0].State)
+		require.Equal(t, 2, setupReport.Rows[0].HookCount)
+		require.Equal(t, "contract supplied elsewhere", setupReport.Rows[0].Reason)
+
+		after, err := os.ReadFile(path) //nolint:gosec // G304: isolated test home.
+		require.NoError(t, err)
+		require.Equal(t, before, after)
+	})
+
+	t.Run("manual config.toml installs only attention hooks on agent setup", func(t *testing.T) {
+		home := isolateAgentHookHomes(t)
+		installClaudeAgentFixture(t)
+		cfgPath, err := config.DaemonConfigPath()
+		require.NoError(t, err)
+		require.NoError(t, os.MkdirAll(filepath.Dir(cfgPath), 0o700))
+		require.NoError(t, os.WriteFile(cfgPath, []byte("[agent_hooks.claude]\ncontract = false\n"), 0o600))
+
+		missing, err := runAgentSetup(t, "--check", "claude")
+		require.Error(t, err)
+		require.Equal(t, "missing", missing.Rows[0].State)
+		require.Equal(t, "attention hooks are not installed", missing.Rows[0].Reason)
+		require.Equal(t, "kata agent setup", missing.Rows[0].NextStep)
+
+		installed, err := runAgentSetup(t, "claude")
+		require.NoError(t, err)
+		require.Equal(t, "ok", installed.Rows[0].State)
+		require.Equal(t, 2, installed.Rows[0].HookCount)
+		require.Equal(t, "contract supplied elsewhere", installed.Rows[0].Reason)
+
+		entries, err := inspectAgentHookEntries(agenthook.AgentClaude, filepath.Join(home, "claude", "settings.json"))
+		require.NoError(t, err)
+		contract, start, end := kitAgentHookConfigured(agenthook.AgentClaude, entries)
+		require.False(t, contract)
+		require.True(t, start)
+		require.True(t, end)
+	})
+
+	t.Run("codex install --contract=false passes check when trusted and keeps 2 hooks", func(t *testing.T) {
+		home := isolateAgentHookHomes(t)
+		installCodexAgentFixture(t, "trusted")
+		t.Setenv("TEST_HOOK_TRUST", "trusted")
+		_, err := runHookSetup(t, "install", "codex", "--contract=false")
+		require.NoError(t, err)
+
+		report, err := runAgentSetup(t, "--check", "codex")
+		require.NoError(t, err)
+		require.Equal(t, "ok", report.Rows[0].State)
+		require.Equal(t, 2, report.Rows[0].HookCount)
+		require.Equal(t, "contract supplied elsewhere", report.Rows[0].Reason)
+
+		path := filepath.Join(home, "codex", "hooks.json")
+		before, err := os.ReadFile(path) //nolint:gosec // G304: isolated test home.
+		require.NoError(t, err)
+		_, err = runAgentSetup(t, "codex")
+		require.NoError(t, err)
+		after, err := os.ReadFile(path) //nolint:gosec // G304: isolated test home.
+		require.NoError(t, err)
+		require.Equal(t, before, after)
+
+		t.Setenv("TEST_HOOK_TRUST", "untrusted")
+		untrusted, err := runAgentSetup(t, "--check", "codex")
+		require.Error(t, err)
+		require.Equal(t, "untrusted", untrusted.Rows[0].State)
+		require.Equal(t, 2, untrusted.Rows[0].HookCount)
+	})
+}
+
+func TestAgentSetupCheckNamesAbsentContractHook(t *testing.T) {
+	for _, agent := range []string{"claude", "codex"} {
+		t.Run(agent, func(t *testing.T) {
+			isolateAgentHookHomes(t)
+			if agent == "claude" {
+				installClaudeAgentFixture(t)
+			} else {
+				installCodexAgentFixture(t, "trusted")
+				t.Setenv("TEST_HOOK_TRUST", "trusted")
+			}
+			_, err := runHookSetup(t, "install", agent)
+			require.NoError(t, err)
+			_, err = runHookSetup(t, "uninstall", agent, "--contract-only")
+			require.NoError(t, err)
+
+			report, err := runAgentSetup(t, "--check", agent)
+			require.Error(t, err)
+			require.Len(t, report.Rows, 1)
+			require.Equal(t, "outdated", report.Rows[0].State)
+			require.Equal(t, 2, report.Rows[0].HookCount)
+			require.Equal(t, "contract hook is not installed", report.Rows[0].Reason)
+			require.Equal(t, "kata agent-hook install "+agent+" --contract-only", report.Rows[0].NextStep)
+
+			textOut, _, err := executeAgentHook(t, unreadableHookInput{}, "agent", "setup", "--check", agent)
+			require.Error(t, err)
+			require.Contains(t, textOut, "2 hooks: contract hook is not installed: kata agent-hook install "+agent+" --contract-only")
+			require.NotContains(t, textOut, "; kata agent setup")
+
+			// Following the suggested next step makes readiness pass.
+			_, err = runHookSetup(t, "install", agent, "--contract-only")
+			require.NoError(t, err)
+			okReport, err := runAgentSetup(t, "--check", agent)
+			require.NoError(t, err)
+			require.Equal(t, "ok", okReport.Rows[0].State)
+			require.Equal(t, 3, okReport.Rows[0].HookCount)
+			require.Empty(t, okReport.Rows[0].Reason)
+		})
+	}
 }
 
 func installClaudeAgentFixture(t *testing.T) {

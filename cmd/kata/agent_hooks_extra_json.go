@@ -164,7 +164,7 @@ func planExtraJSONHooks(opts nativeAgentHookOptions, remove bool, path string, d
 				owned = append(owned, registration)
 			}
 		}
-		selected := opts.Contract
+		selected := opts.Contract || (opts.RemoveContract && !remove)
 		if kind != contractHook {
 			selected = opts.Attention
 		}

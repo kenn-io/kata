@@ -98,6 +98,9 @@ func planPiAgentHooks(opts nativeAgentHookOptions, remove bool) (nativeAgentHook
 			meta.SourceSet = true
 		}
 		meta.Contract = meta.Contract || opts.Contract
+		if opts.RemoveContract {
+			meta.Contract = false
+		}
 		meta.Attention = meta.Attention || opts.Attention
 	} else {
 		if opts.Contract {
