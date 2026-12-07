@@ -153,7 +153,8 @@ func TestRelayResetCarriesCronDefinitions(t *testing.T) {
 }
 
 func TestRelayResetRetainedCheckpointWorkflows(t *testing.T) {
-	dsn, cleanup := testenv.NewPostgresContainer(t, t.Context())
+	pgstore.ParallelTestSlot(t)
+	dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
 	t.Cleanup(cleanup)
 	root, err := pgstore.Open(t.Context(), dsn)
 	require.NoError(t, err)

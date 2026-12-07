@@ -126,6 +126,9 @@ func retainedArgvCheckpoint(t *testing.T, raw, workflowUID string, key ed25519.P
 		}
 		var fields map[string]jsontext.Value
 		require.NoError(t, json.Unmarshal(event.Payload, &fields))
+		if fields == nil {
+			t.Fatal("expected workflow snapshot payload object")
+		}
 		require.Contains(t, string(event.Payload), workflowUID)
 		fields["definition"] = jsontext.Value(`{"version":1,"steps":[{"key":"literal","kind":"argv","argv":["true"]}]}`)
 		event.Payload, err = json.Marshal(fields)
