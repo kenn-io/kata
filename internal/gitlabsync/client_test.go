@@ -374,7 +374,7 @@ func TestGlabBrokerReadsTokenPastStdoutWarnings(t *testing.T) {
 }
 
 // syntheticOAuthToken has no glpat- style prefix, like a glab OAuth token.
-const syntheticOAuthToken = "0f3c9a1b7d2e4f60a8b1c3d5e7f90123456789abcdef0123456789abcdef0123" //nolint:gosec // G101: synthetic fixture value.
+const syntheticOAuthToken = "0f3c9a1b7d2e4f60a8b1c3d5e7f90123456789abcdef0123456789abcdef0123" //nolint:gosec // G101: synthetic fixture value. gitleaks:allow
 
 type failingTransport struct{ message string }
 

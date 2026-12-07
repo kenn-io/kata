@@ -1,0 +1,3 @@
+# Synthetic OAuth-shaped test fixture (syntheticOAuthToken), not a credential.
+# The commit that added it is immutable history; the current line carries gitleaks:allow.
+3d0bf2aae96c96e3230ef3cd7756ddb100b6245f:internal/gitlabsync/client_test.go:generic-api-key:345
