@@ -22,6 +22,26 @@ describe('QuickCapture', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
+  it('selects the only project when there is no Inbox', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    render(QuickCapture, {
+      props: {
+        open: true,
+        projects: [{ uid: 'a', name: 'Alpha' }],
+        onClose: vi.fn(),
+        onSubmit,
+      },
+    })
+    expect(screen.getByRole('combobox', { name: 'Project: Alpha' })).toBeTruthy()
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
+      target: { value: 'Draft task' },
+    })
+    const add = screen.getByRole<HTMLButtonElement>('button', { name: 'Add' })
+    expect(add.disabled).toBe(false)
+    await fireEvent.click(add)
+    expect(onSubmit).toHaveBeenCalledWith('Draft task', 'a')
+  })
+
   it('selects a project and falls back to the Inbox', async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined)
     const view = render(QuickCapture, {
