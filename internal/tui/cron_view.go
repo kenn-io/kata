@@ -27,6 +27,8 @@ type cronRef struct {
 type cronFrame struct {
 	ref    cronRef
 	cursor int
+	hist   *cronJobHistory
+	run    *generated.CronRun
 }
 type cronList struct {
 	cursor int
@@ -77,6 +79,8 @@ type cronState struct {
 	conn, scope          uint64
 	form                 *cronForm
 	editSeq              uint64
+	runEvents            uint64
+	historySeq           uint64
 }
 
 // Synchronize after every update and retain visible records during refresh.
@@ -87,14 +91,15 @@ func (m Model) cronSync() (Model, tea.Cmd) {
 		}
 		m.cron = cronState{tab: m.cron.tab, conn: m.connGen, scope: m.scopeGen}
 	}
-	if m.view != viewCron || m.scope.allProjects || m.scope.projectID == 0 || m.cron.out {
+	if m.view != viewCron || m.scope.allProjects || m.scope.projectID == 0 {
 		return m, nil
 	}
-	if m.cron.data != nil && m.cron.data.events == m.cron.events {
-		return m, nil
+	m, history := m.cronSyncHistory()
+	if m.cron.out || (m.cron.data != nil && m.cron.data.events == m.cron.events) {
+		return m, history
 	}
 	m.cron.out = true
-	return m, m.fetchCron()
+	return m, combineCmds(history, m.fetchCron())
 }
 func (m Model) fetchCron() tea.Cmd {
 	reader, id := m.api, m.scope.projectID
@@ -288,6 +293,8 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	var cmd tea.Cmd
+	m.cron.stack = slices.Clone(m.cron.stack)
 	_, _, lines := cronScreen(m)
 	cursor := m.cronCursor()
 	*cursor = min(max(*cursor, 0), max(len(lines)-1, 0))
@@ -320,8 +327,20 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			return next, cmd
 		}
 	case key == "enter" || key == "l":
-		if len(lines) > 0 && lines[*cursor].target.uid != "" {
-			m.cron.stack = append(m.cron.stack, cronFrame{ref: lines[*cursor].target})
+		if len(lines) > 0 && lines[*cursor].target.kind == cronLoadOlder {
+			if h := m.cronTopHistory(); h != nil {
+				m, cmd = m.cronReadHistory(h.next)
+			}
+		} else if len(lines) > 0 && lines[*cursor].target.kind == cronReloadNewest {
+			m, cmd = m.cronReadHistory("")
+		} else if len(lines) > 0 && lines[*cursor].target.uid != "" {
+			frame := cronFrame{ref: lines[*cursor].target}
+			if h := m.cronTopHistory(); h != nil && frame.ref.kind == cronRuns {
+				if i := slices.IndexFunc(h.runs, func(r generated.CronRun) bool { return r.UID == frame.ref.uid }); i >= 0 {
+					frame.run = &h.runs[i]
+				}
+			}
+			m.cron.stack = append(m.cron.stack, frame)
 		}
 	case key == "h" || key == "esc":
 		if len(m.cron.stack) > 0 {
@@ -333,12 +352,14 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		}
 	case key == "/" && len(m.cron.stack) == 0:
 		m.cron.filtering = true
+	case key == "r" && m.cronOpenJob() != "":
+		m, cmd = m.cronReadHistory("")
 	case key == "r":
 		m.cron.events++
 		m.invalidateCronParentCache()
 	}
 	*cursor = min(max(*cursor, 0), max(len(lines)-1, 0))
-	return m, nil
+	return m, cmd
 }
 
 func (p cronData) job(uid string) *generated.CronJob {

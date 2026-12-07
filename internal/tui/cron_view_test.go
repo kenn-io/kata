@@ -83,6 +83,9 @@ func TestCronLinkFollows(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m := sendRune(cronFixture(t), tc.tab)
 			m = sendKey(m, tea.KeyEnter)
+			if tc.tab == '2' {
+				m = withJobHistory(m, m.cron.data.runs)
+			}
 			_, _, lines := cronScreen(m)
 			index := slices.IndexFunc(lines, func(line cronLine) bool { return line.target.kind == tc.kind && line.target.uid == tc.uid })
 			require.GreaterOrEqual(t, index, 0)
@@ -132,19 +135,30 @@ func TestCronRunNameFallsBackToJobList(t *testing.T) {
 	require.Equal(t, "Daily summary", cronRunName(p, run))
 }
 
+func cronProjectReply(t *testing.T, cmd tea.Cmd) tea.Msg {
+	t.Helper()
+	for _, msg := range runCmdTree(cmd) {
+		if _, ok := msg.(cronLoadedMsg); ok {
+			return msg
+		}
+	}
+	t.Fatal("command did not return a project cron reply")
+	return nil
+}
+
 func TestCronFreshness(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		event tea.Msg
 		away  bool
 	}{
-		{"coalesce with detail open", keyRune('r'), false},
+		{"coalesce with detail open", eventReceivedMsg{eventType: "cron.job.updated", projectID: 7}, false},
 		{"reset", resetRequiredMsg{}, false},
 		{"event while away", eventReceivedMsg{eventType: "cron.job.updated", projectID: 7}, true},
 		{"project merged", eventReceivedMsg{eventType: "project.merged", projectID: 7}, false},
 		{"project merged while away", eventReceivedMsg{eventType: "project.merged", projectID: 7}, true},
 		{"reset while away", resetRequiredMsg{}, true},
-		{"disappearing record", keyRune('r'), false},
+		{"disappearing record", eventReceivedMsg{eventType: "cron.job.updated", projectID: 7}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			useInstantTicks(t)
@@ -181,7 +195,7 @@ func TestCronFreshness(t *testing.T) {
 				}
 				require.Contains(t, stripANSI(m.viewBody()), "Daily summary")
 				require.NotContains(t, stripANSI(m.viewBody()), "no longer in the loaded data")
-				first := cmd()
+				first := cronProjectReply(t, cmd)
 				require.Equal(t, 1, a.calls)
 				a.data.jobs[0].Name = "Newest title"
 				m, cmd = updateModel(m, first)
@@ -194,11 +208,7 @@ func TestCronFreshness(t *testing.T) {
 				require.Contains(t, stripANSI(m.viewBody()), "Newest title")
 				return
 			}
-			// Update appends the cron read after the existing issue/SSE commands.
-			msg := cmd()
-			if batch, ok := msg.(tea.BatchMsg); ok {
-				msg = batch[len(batch)-1]()
-			}
+			msg := cronProjectReply(t, cmd)
 			m, _ = updateModel(m, msg)
 			require.Equal(t, 1, a.calls)
 			if tc.name == "disappearing record" {
@@ -310,6 +320,7 @@ func TestCronDocumentContentAndCursor(t *testing.T) {
 	p := m.cron.data
 	p.jobs[0].Definition.Action = generated.ActionResponse{Kind: "notify", Recipient: new("reader"), Message: new("Weekly digest\nSecond line")}
 	m = sendKey(m, tea.KeyEnter)
+	m = withJobHistory(m, p.runs)
 	_, _, lines := cronScreen(m)
 	document := ""
 	for _, l := range lines {
@@ -317,7 +328,7 @@ func TestCronDocumentContentAndCursor(t *testing.T) {
 	}
 	require.Contains(t, document, `"recipient": "reader"`)
 	require.Contains(t, document, "Weekly digest\nSecond line")
-	require.Contains(t, document, "Loaded run links · newest 100")
+	require.Contains(t, document, "Run links · 1 loaded run")
 	p.jobs[0].Definition.Action = generated.ActionResponse{
 		Kind: "execute", Prompt: new("Summarize all changes\nInclude follow-up tasks."),
 	}
@@ -364,6 +375,9 @@ type cronReadTestAPI struct {
 	KataAPI
 	data  cronData
 	calls int
+	// pages answers job run reads by job@before_uid; jobReads records them.
+	pages    map[string]cronTestPage
+	jobReads []string
 }
 
 func (a *cronReadTestAPI) ListCronJobs(_ context.Context, id int64) (CronJobsRead, error) {
@@ -470,16 +484,30 @@ func TestCronIndependentFailuresAndRetainedRows(t *testing.T) {
 				require.Contains(t, stripANSI(m.viewBody()), "unknown")
 				require.NotContains(t, stripANSI(m.viewBody()), "0 jobs")
 			}
-			m = sendKey(m, tea.KeyEnter)
+			if tc.tab == '2' {
+				a.pages = map[string]cronTestPage{historyJob + "@": {runs: []generated.CronRun{historyRun("job-run", "succeeded", "Job history success", time.Hour)}}}
+				var historyCmd tea.Cmd
+				m, historyCmd = pressEnter(m)
+				require.NotNil(t, historyCmd)
+				m = drainCron(m, historyCmd)
+				require.Equal(t, []string{historyJob + "@"}, a.jobReads)
+			} else {
+				m = sendKey(m, tea.KeyEnter)
+			}
 			_, _, lines := cronScreen(m)
 			var document string
 			for _, line := range lines {
 				document += line.text + "\n"
 			}
-			if tc.jobsFail {
+			switch {
+			case tc.jobsFail:
 				require.Contains(t, document, "Used by · unavailable")
 				require.NotContains(t, document, "Used by (0)")
-			} else {
+			case tc.tab == '2':
+				// A job reads its own runs, so the project sample's failure does not apply.
+				require.Contains(t, document, "Job history success")
+				require.NotContains(t, document, "Loaded runs · unavailable")
+			default:
 				require.Contains(t, document, "Loaded runs · unavailable")
 				require.NotContains(t, document, "no loaded runs")
 			}
@@ -582,6 +610,7 @@ func TestSnapshot_Cron(t *testing.T) {
 				m = sendRune(m, '3')
 			case "job-detail":
 				m = sendKey(m, tea.KeyEnter)
+				m = withJobHistory(m, m.cron.data.runs)
 			case "run-detail":
 				m = sendRune(m, '3')
 				m = sendKey(m, tea.KeyEnter)

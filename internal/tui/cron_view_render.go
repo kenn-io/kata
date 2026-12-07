@@ -342,15 +342,17 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 			}
 			d.section("Definition")
 			d.json(def)
-			cronHistory(&d, p, ref)
+			cronJobRuns(&d, m.cronTopHistory(), ref.uid, m.cron.runEvents)
 		}
 	case cronRuns:
-		for _, r := range p.runs {
-			if r.UID != ref.uid {
-				continue
-			}
+		runs, pinned := p.runs, ""
+		if n := len(m.cron.stack); n > 0 && m.cron.stack[n-1].run != nil {
+			runs, pinned = []generated.CronRun{*m.cron.stack[n-1].run}, " · loaded observation, kept on refresh"
+		}
+		if i := slices.IndexFunc(runs, func(r generated.CronRun) bool { return r.UID == ref.uid }); i >= 0 {
+			r := runs[i]
 			name = r.UID
-			d.field("Status", cronRunStatus(r))
+			d.field("Status", cronRunStatus(r)+pinned)
 			if r.Status == "running" && r.Staleness != nil {
 				d.field("Stale at", r.Staleness.StaleAt.Format(time.RFC3339Nano))
 			}
@@ -656,7 +658,7 @@ func renderCron(m Model) string {
 		}
 	} else if query != "" {
 		right = "/" + query
-	} else if m.cron.out {
+	} else if m.cron.out || (m.cronTopHistory() != nil && m.cronTopHistory().out) {
 		right = "loading…"
 	}
 	body := []string{

@@ -28,6 +28,7 @@ type cronAPI interface {
 	ShowCronWorkflow(ctx context.Context, projectID int64, uid string) (db.CronWorkflow, error)
 	PutCronWorkflow(ctx context.Context, projectID int64, uid string, write kataapi.PutCronWorkflowBody) error
 	ListCronRuns(context.Context, int64) (CronRunPage, error)
+	ListCronJobRuns(ctx context.Context, projectID int64, jobUID, beforeUID string, limit int64) ([]generated.CronRun, string, error)
 	ShowCronRun(context.Context, int64, string) (db.CronRunView, error)
 	ListCronRequests(context.Context, int64) ([]db.CronRequest, error)
 	RequestCron(ctx context.Context, projectID int64, uid, kind, target, actor string) error
@@ -127,17 +128,39 @@ func (c *Client) ListCronRuns(ctx context.Context, projectID int64) (CronRunPage
 	if filtered {
 		query.Status = cronRealRunStatuses
 	}
+	runs, _, err := listCronRuns(ctx, client, projectID, query)
+	if err != nil {
+		return CronRunPage{}, err
+	}
+	return CronRunPage{runs: runs, filtered: filtered}, nil
+}
+
+// ListCronJobRuns reads one page of a job's runs, newest first, older than
+// beforeUID when it is set. It returns the next page's cursor, or "" at the end.
+func (c *Client) ListCronJobRuns(ctx context.Context, projectID int64, jobUID, beforeUID string, limit int64) ([]generated.CronRun, string, error) {
+	client, err := c.generatedClient()
+	if err != nil {
+		return nil, "", err
+	}
+	query := &generated.ListCronRunsQuery{JobUID: &jobUID, Limit: &limit}
+	if beforeUID != "" {
+		query.BeforeUID = &beforeUID
+	}
+	return listCronRuns(ctx, client, projectID, query)
+}
+
+func listCronRuns(ctx context.Context, client *generated.Client, projectID int64, query *generated.ListCronRunsQuery) ([]generated.CronRun, string, error) {
 	wire, callErr := client.ListCronRunsWithResponse(ctx, &generated.ListCronRunsRequestOptions{
 		PathParams: &generated.ListCronRunsPath{ProjectID: projectID},
 		Query:      query,
 	})
 	if wire == nil {
-		return CronRunPage{}, callErr
+		return nil, "", callErr
 	}
 	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, nil); err != nil {
-		return CronRunPage{}, err
+		return nil, "", err
 	}
-	return CronRunPage{runs: wire.JSON200.Runs, filtered: filtered}, nil
+	return wire.JSON200.Runs, deref(wire.JSON200.NextBeforeUID), nil
 }
 
 // cronParent is what a native job's parent issue tells the Jobs tab: whether

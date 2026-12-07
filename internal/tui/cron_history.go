@@ -10,18 +10,15 @@ import (
 )
 
 // cronProjectObservations preserves the project's loaded link order and uses
-// recorded identities only. Current definitions cannot supply a missing ID.
+// recorded workflow identities only. Current definitions cannot supply a
+// missing ID. A job detail reads its own pages instead; see cronJobRuns.
 func cronProjectObservations(runs []generated.CronRun, ref cronRef) []generated.CronRun {
 	var matching []generated.CronRun
-	if ref.uid == "" || (ref.kind != cronJobs && ref.kind != cronWorkflows) {
+	if ref.uid == "" || ref.kind != cronWorkflows {
 		return matching
 	}
 	for _, r := range runs {
-		uid := r.JobUID
-		if ref.kind == cronWorkflows {
-			uid = r.WorkflowUID
-		}
-		if uid != nil && *uid == ref.uid {
+		if uid := r.WorkflowUID; uid != nil && *uid == ref.uid {
 			matching = append(matching, r)
 		}
 	}

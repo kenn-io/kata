@@ -434,6 +434,7 @@ func initialFilter(_ Options) ListFilter {
 // comments tab — but the list sub-model is untouched on pop, preserving
 // the user's cursor and filter state across the round trip.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	previousCron := m
 	previousReads := m.detail.reads
 	previousConn, previousScope := m.connGen, m.scopeGen
 	next, cmd := m.update(msg)
@@ -468,6 +469,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	cmd = combineCmds(cmd, m.finishDetailRefresh())
 	var cronCmd tea.Cmd
 	m, cronCmd = m.cronSync()
+	m = m.cronKeepJobRunSelection(previousCron)
 	cmd = combineCmds(cmd, cronCmd)
 	screenCmd := m.screenViewCommand(visit)
 	return m, tea.Batch(cmd, screenCmd)
@@ -907,6 +909,8 @@ func (m Model) routeTopLevel(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		return next, cmd, true
 	case cronLoadedMsg:
 		return m.cronLoaded(msg), nil, true
+	case cronHistoryMsg:
+		return m.cronHistoryLoaded(msg), nil, true
 	case workflowOpenedMsg:
 		next, cmd := m.workflowOpened(msg)
 		return next, cmd, true
@@ -2931,7 +2935,11 @@ func (m Model) handleEventReceived(msg eventReceivedMsg) (tea.Model, tea.Cmd) {
 		// Count cron events even before the first load lands, so a change
 		// during that fetch still triggers a refresh. Pause, cutoffs, and
 		// requests live in project metadata.
-		parentEvent := strings.HasPrefix(msg.eventType, "cron.") || msg.eventType == "project.merged" || msg.eventType == "project.removed" || msg.eventType == "project.restored" || m.cronParentEvent(msg)
+		runEvent := strings.HasPrefix(msg.eventType, "cron.") || msg.eventType == "project.merged" || msg.eventType == "project.removed" || msg.eventType == "project.restored"
+		if runEvent {
+			m.cron.runEvents++
+		}
+		parentEvent := runEvent || m.cronParentEvent(msg)
 		if parentEvent || msg.eventType == "project.metadata_updated" {
 			m.cron.events++
 		}
@@ -3243,6 +3251,7 @@ func (m Model) handleRefetchTick() (tea.Model, tea.Cmd) {
 // cursor, so resetRequiredMsg deliberately carries no payload.
 func (m Model) handleResetRequired(_ resetRequiredMsg) (tea.Model, tea.Cmd) {
 	m = m.invalidateCronAction(eventReceivedMsg{eventType: "sync.reset_required"})
+	m.cron.runEvents++
 	m.cron.events++
 	m.invalidateCronParentCache()
 	m.cache.drop()
