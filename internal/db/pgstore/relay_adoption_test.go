@@ -60,7 +60,7 @@ func TestFederationAdoptionCoordination(t *testing.T) {
 		writer <- err
 	}()
 	pid := <-pids
-	require.Eventually(t, func() bool { //nolint:kennlint // PostgreSQL lock state is observable only through pg_blocking_pids.
+	require.Eventually(t, func() bool { //nolint:kennlint // deadlinetest: PostgreSQL lock state is observable only through pg_blocking_pids.
 		var blocked bool
 		err := s.QueryRowContext(ctx, `SELECT $1=ANY(pg_blocking_pids($2))`, blockerPID, pid).Scan(&blocked)
 		return err == nil && blocked
@@ -75,7 +75,7 @@ func TestFederationAdoptionCoordination(t *testing.T) {
 	case err := <-frozen:
 		early = true
 		assert.Fail(t, "freeze passed an admitted writer", "error: %v", err)
-	case <-time.After(100 * time.Millisecond): //nolint:kennlint // Absence window: the held native lock must keep the competing operation blocked.
+	case <-time.After(100 * time.Millisecond): //nolint:kennlint // deadlinetest: Absence window: the held native lock must keep the competing operation blocked.
 	}
 	require.NoError(t, blocker.Commit())
 	require.NoError(t, <-writer)
@@ -103,7 +103,7 @@ func TestFederationAdoptionCoordination(t *testing.T) {
 	case err := <-advanced:
 		early = true
 		assert.Fail(t, "CAS did not take exclusive operation lock", "error: %v", err)
-	case <-time.After(100 * time.Millisecond): //nolint:kennlint // Absence window: the held native lock must keep the competing operation blocked.
+	case <-time.After(100 * time.Millisecond): //nolint:kennlint // deadlinetest: Absence window: the held native lock must keep the competing operation blocked.
 	}
 	require.NoError(t, held.Commit())
 	if !early {
@@ -197,7 +197,7 @@ func TestFederationAdoptionRootPinDrainsBeforeEligibility(t *testing.T) {
 		}), db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: "00000000000000000000000012", KeyID: db.RootPublicKeyID(public), PublicKey: public})
 	}()
 	pid := <-pids
-	require.Eventually(t, func() bool { //nolint:kennlint // PostgreSQL lock state is observable only through pg_blocking_pids.
+	require.Eventually(t, func() bool { //nolint:kennlint // deadlinetest: PostgreSQL lock state is observable only through pg_blocking_pids.
 		var blocked bool
 		err := s.QueryRowContext(ctx, `SELECT $1=ANY(pg_blocking_pids($2))`, blockerPID, pid).Scan(&blocked)
 		return err == nil && blocked
@@ -210,7 +210,7 @@ func TestFederationAdoptionRootPinDrainsBeforeEligibility(t *testing.T) {
 	select {
 	case err := <-frozen:
 		t.Fatalf("Begin passed the admitted root-pin writer: %v", err)
-	case <-time.After(100 * time.Millisecond): //nolint:kennlint // Absence window while the native pin writer is blocked after admission.
+	case <-time.After(100 * time.Millisecond): //nolint:kennlint // deadlinetest: Absence window while the native pin writer is blocked after admission.
 	}
 	require.NoError(t, blocker.Commit())
 	require.NoError(t, <-writer)

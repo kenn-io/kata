@@ -91,14 +91,16 @@ type relayProcess struct {
 
 func startRelayProcess(t *testing.T, binary, home string) *relayProcess {
 	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	address := listener.Addr().String()
 	require.NoError(t, listener.Close())
 	log, err := os.Create(filepath.Join(home, "process.log")) //nolint:gosec // home is a test-owned temporary directory.
 	require.NoError(t, err)
+	// Cleanups still probe this daemon after t.Context is cancelled; the
+	// registered cleanup stops it.
 	//nolint:gosec // Runs only the compiled branch CLI in a scratch home.
-	cmd := exec.Command(binary, "daemon", "start", "--foreground", "--listen", address, "--no-auto-token")
+	cmd := exec.CommandContext(context.WithoutCancel(t.Context()), binary, "daemon", "start", "--foreground", "--listen", address, "--no-auto-token")
 	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = home, relayProcessEnvironment(home), log, log
 	cmd.Env = append(cmd.Env, "KATA_FEDERATION_PULL_INTERVAL_MS=250")
 	if err := cmd.Start(); err != nil {
@@ -125,7 +127,7 @@ func startRelayProcess(t *testing.T, binary, home string) *relayProcess {
 			t.Logf("scratch daemon log: %s", data)
 		}
 	})
-	//nolint:kennlint // Observe readiness of the actual operating-system process.
+	//nolint:kennlint // deadlinetest: Observe readiness of the actual operating-system process.
 	require.Eventually(t, p.healthy, 15*time.Second, 50*time.Millisecond)
 	return p
 }

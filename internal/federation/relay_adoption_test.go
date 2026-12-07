@@ -137,7 +137,8 @@ func TestAdoptionFinalizerRejectsUnsafeTurn(t *testing.T) {
 				}
 				calls := 0
 				runner := &federation.Runner{DB: store, Credentials: replica.credentials, Interval: time.Hour, OnRelayDrained: func(context.Context, db.FederationBinding) error { calls++; return nil }}
-				if mode == "lease_lost" {
+				switch mode {
+				case "lease_lost":
 					runCtx, cancel := context.WithCancel(ctx)
 					defer cancel()
 					failures := make(chan error, 1)
@@ -157,14 +158,14 @@ func TestAdoptionFinalizerRejectsUnsafeTurn(t *testing.T) {
 					}
 					cancel()
 					require.ErrorIs(t, <-done, context.Canceled)
-				} else if mode == "claim_error" {
+				case "claim_error":
 					// A refused claim stays queued for retry, and its relay
 					// must not finalize while it waits.
 					require.NoError(t, runner.RunOnce(ctx))
 					pending, err := replica.store.ListPendingClaimRequests(ctx, replica.project.ID, 0)
 					require.NoError(t, err)
 					require.Len(t, pending, 1)
-				} else {
+				default:
 					require.Error(t, runner.RunOnce(ctx))
 				}
 				require.Zero(t, calls)

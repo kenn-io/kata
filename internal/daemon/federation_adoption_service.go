@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -512,10 +513,8 @@ func requireAdoptionActorProjectAccess(ctx context.Context, store db.Storage, ac
 	if err != nil {
 		return internalAPIError(err)
 	}
-	for _, accessibleUID := range accessible {
-		if accessibleUID == projectUID {
-			return nil
-		}
+	if slices.Contains(accessible, projectUID) {
+		return nil
 	}
 	return projectAccessDenied()
 }

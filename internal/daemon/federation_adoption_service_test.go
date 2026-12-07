@@ -985,7 +985,7 @@ func TestRejectedAdoptionIsNotPublishedByOverlappingRetry(t *testing.T) {
 		}
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	t.Cleanup(cancel)
 	firstResult := make(chan adoptionConnectHTTPResult, 1)
 	go func() { firstResult <- postAdoptionConnect(ctx, f.local.server, f.project.Name) }()
@@ -1091,7 +1091,7 @@ func (s *adoptionActorAccessRevoker) AccessibleProjectUIDs(ctx context.Context, 
 		return nil, err
 	}
 	if actor == "local-member" && s.revoked.CompareAndSwap(false, true) {
-		_, err := s.Storage.SetTeamMembership(ctx, s.teamUID, actor, false, "admin")
+		_, err := s.SetTeamMembership(ctx, s.teamUID, actor, false, "admin")
 		if err != nil {
 			return nil, err
 		}

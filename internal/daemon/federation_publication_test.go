@@ -48,7 +48,7 @@ func publicationRequest(t *testing.T, handler http.Handler, token string, envelo
 	maps.Copy(body, extra)
 	raw, err := json.Marshal(body)
 	require.NoError(t, err)
-	req := httptest.NewRequest(http.MethodPost, publicationPath, bytes.NewReader(raw))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, publicationPath, bytes.NewReader(raw))
 	req.Header.Set("Content-Type", "application/json")
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -123,7 +123,7 @@ func TestPublicationAccountAuthorization(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, policy.Visibility, published.Visibility)
 		require.Positive(t, published.ProjectID)
-		request := httptest.NewRequest(http.MethodGet, "/api/v1/instance", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/instance", nil)
 		request.Header.Set("Authorization", "Bearer member-test-token")
 		r := httptest.NewRecorder()
 		f.handler.ServeHTTP(r, request)
@@ -344,7 +344,7 @@ func TestPublicationRequestByteLimit(t *testing.T) {
 	// rejected by the body reader before a valid envelope could be decoded.
 	maximum := db.MaxRelayEnvelopeBytes + len(`{"preflight":false,"envelope":}`)
 	for _, tc := range []struct{ size, status int }{{maximum, 400}, {maximum + 1, 413}} {
-		req := httptest.NewRequest(http.MethodPost, publicationPath, bytes.NewReader(bytes.Repeat([]byte(" "), tc.size)))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, publicationPath, bytes.NewReader(bytes.Repeat([]byte(" "), tc.size)))
 		req.Header.Set("Authorization", "Bearer member-test-token")
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()

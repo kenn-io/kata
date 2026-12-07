@@ -40,7 +40,7 @@ func TestPublicationConcurrentIDsAndServing(t *testing.T) {
 	}
 	published := make(chan outcome, 1)
 	go func() { r, e := store.PublishFederationProject(ctx, p, "publisher"); published <- outcome{r, e} }()
-	//nolint:kennlint // Native PostgreSQL lock observation cannot run inside synctest.
+	//nolint:kennlint // deadlinetest: Native PostgreSQL lock observation cannot run inside synctest.
 	require.Eventually(t, func() bool {
 		var blocked bool
 		require.NoError(t, store.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)))`, holderPID).Scan(&blocked))
