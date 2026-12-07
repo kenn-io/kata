@@ -140,11 +140,18 @@ func cronExpected(value string) (string, error) {
 func cronOutputSchema[Out any](name string) *jsonschema.Schema {
 	if name == "kata.cron_job_validate" || name == "kata.cron_workflow_validate" {
 		schema, err := jsonschema.ForType(reflect.TypeFor[Out](), &jsonschema.ForOptions{
-			TypeSchemas: map[reflect.Type]*jsonschema.Schema{reflect.TypeOf(generated.CronValidationResult{}.Definition): {}},
+			TypeSchemas: map[reflect.Type]*jsonschema.Schema{
+				reflect.TypeOf(generated.CronValidationResult{}.Definition): {
+					Types:                []string{"null", "object"},
+					AdditionalProperties: &jsonschema.Schema{},
+					Description:          "Normalized definition object, or null when document validation fails",
+				},
+			},
 		})
 		if err != nil {
 			panic(fmt.Errorf("infer MCP schema for %T: %w", *new(Out), err))
 		}
+		schema.Schema = "https://json-schema.org/draft/2020-12/schema"
 		return schema
 	}
 	schema := schemaFor[Out]()
