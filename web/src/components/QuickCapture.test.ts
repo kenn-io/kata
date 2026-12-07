@@ -24,7 +24,11 @@ describe('QuickCapture', () => {
 
   it('selects the only project when there is no Inbox', async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined)
-    render(QuickCapture, {
+    const projects = [
+      { uid: 'a', name: 'Alpha' },
+      { uid: 'b', name: 'Beta' },
+    ]
+    const view = render(QuickCapture, {
       props: {
         open: true,
         projects: [{ uid: 'a', name: 'Alpha' }],
@@ -38,7 +42,20 @@ describe('QuickCapture', () => {
     })
     const add = screen.getByRole<HTMLButtonElement>('button', { name: 'Add' })
     expect(add.disabled).toBe(false)
-    await fireEvent.click(add)
+    await view.rerender({ projects })
+    await fireEvent.click(screen.getByRole('combobox', { name: 'Project: Choose a project' }))
+    await fireEvent.click(screen.getByRole('option', { name: 'Beta' }))
+    await view.rerender({ projects: [{ uid: 'a', name: 'Alpha' }] })
+    expect(screen.getByRole('combobox', { name: 'Project: Choose a project' })).toBeTruthy()
+    expect(add.disabled).toBe(true)
+    await view.rerender({ projects })
+    expect(screen.getByRole('combobox', { name: 'Project: Beta' })).toBeTruthy()
+    await view.rerender({ open: false, projects: [{ uid: 'a', name: 'Alpha' }] })
+    await view.rerender({ open: true })
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
+      target: { value: 'Draft task' },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
     expect(onSubmit).toHaveBeenCalledWith('Draft task', 'a')
   })
 

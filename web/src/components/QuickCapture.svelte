@@ -40,7 +40,7 @@
       ? selectedProjectUID
       : projects?.some((project) => project.uid === inboxUID)
         ? inboxUID
-        : projects?.length === 1
+        : !selectedProjectUID && projects?.length === 1
           ? (projects[0]?.uid ?? '')
           : '',
   )
