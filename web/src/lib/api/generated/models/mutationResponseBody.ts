@@ -4,6 +4,8 @@
 import type { Event } from './event.ts'
 import type { Issue } from './issue.ts'
 import type { IssueRef } from './issueRef.ts'
+import type { MutationResponseBodyVerificationEndpointProjects } from './mutationResponseBodyVerificationEndpointProjects.ts'
+import type { VerificationWarning } from './verificationWarning.ts'
 
 export interface MutationResponseBody {
   changed: boolean
@@ -13,5 +15,8 @@ export interface MutationResponseBody {
   /** Open parent with no open children after this close; set only by close. */
   parent_ready?: IssueRef
   reused?: boolean
+  /** Maps each rendered verification reference to its current owning project UID so clients can enforce fixed project scopes. */
+  verification_endpoint_projects?: MutationResponseBodyVerificationEndpointProjects
+  warnings?: VerificationWarning[]
   [key: string]: unknown
 }

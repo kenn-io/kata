@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-27
+last_edited: 2026-12-07
 ---
 
 # Quickstart
@@ -402,6 +402,11 @@ managed briefing without changing the workspace. See
 [Agent contract output](../reference/cli.md#agent-contract-output) for details.
 
 ## Close with evidence
+
+To close on a reviewed claim, use `--done --confirmed c:<claim>` with a
+substantive `--message`, or `--wontfix --refuted c:<claim>` with a retirement
+message. See [Verified claims](../workflows/agents.md#verified-claims) to post
+a completion claim comment and ask another teammate or author to review it.
 
 Closing asserts completion. An open, unmerged PR is unfinished. If work is incomplete, leave the issue open, update
 `work.attention` and `work.attention_msg` with what remains, and add the

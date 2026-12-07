@@ -69,7 +69,7 @@ func connectSearchMCP(t *testing.T, cfg daemon.ServerConfig) *sdkmcp.ClientSessi
 	server := startTestServer(t, cfg)
 	client, err := kataclient.NewWithHTTPClient(server.URL, server.Client())
 	require.NoError(t, err)
-	mcp, err := mcpserver.New(mcpserver.Options{Client: client, Actor: "tester", Version: "test", Scope: mcpserver.NewAllScope(), StartupSections: []string{"issue_discovery"}})
+	mcp, err := mcpserver.New(t.Context(), mcpserver.Options{Client: client, Actor: "tester", Version: "test", Scope: mcpserver.NewAllScope(), StartupSections: []string{"issue_discovery"}})
 	require.NoError(t, err)
 	serverTransport, clientTransport := sdkmcp.NewInMemoryTransports()
 	serverSession, err := mcp.Connect(t.Context(), serverTransport, nil)

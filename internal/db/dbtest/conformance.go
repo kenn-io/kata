@@ -65,6 +65,13 @@ var storageScenarios = []scenario{
 	{name: "argv job workflow admission", runWithBackend: checkArgvJobWorkflowAdmission},
 	{name: "argv snapshot held revision", methods: []string{"CreateProject", "PutCronWorkflow", "PutCronJob", "ObserveCronRun", "EventsByUIDs", "CronWorkflow", "ListCronWorkflows"}, runWithBackend: checkArgvSnapshotHeldRevision},
 	{name: "argv projection repair", methods: []string{"CreateProject"}, runWithBackend: checkArgvProjectionRepair},
+	{name: "file close evidence", methods: []string{"CloseIssueGuarded", "EventsByUIDs", "ExportEvents", "InsertRemoteEvent", "MaterializeFederatedProject"}, run: checkFileCloseEvidence},
+	{name: "verification same millisecond", methods: []string{"CreateProject", "CreateIssue", "CreateComment", "ReadCommentGraph"}, runWithBackend: checkVerificationSameMillisecond},
+	{name: "verification late replication", methods: []string{"CreateProject", "UpsertFederationBinding", "InsertRemoteEvent", "MaterializeFederatedProject", "ReadCommentGraph", "EventsByUIDs", "IssueByUID"}, run: checkVerificationLateReplication},
+	{name: "verification nested redaction", methods: []string{"CreateProject", "CreateIssue", "CreateComment", "ReadCommentGraph", "CreateLink"}, run: checkVerificationNestedRedaction},
+	{name: "verification lifecycle", methods: []string{"CreateProject", "CreateIssue", "CreateComment", "ReadCommentGraph", "EditComment"}, runWithBackend: checkVerificationLifecycle},
+	{name: "verification moves and history", methods: []string{"CreateProject", "CreateIssue", "CreateComment", "ReadCommentGraph", "CloseIssueGuarded", "EventsAfter", "MoveIssueProject", "IssueByID", "SoftDeleteIssue"}, run: checkVerificationMovesAndHistory},
+	{name: "verification graph", methods: []string{"CreateProject", "CreateIssue", "CreateComment", "ReadCommentGraph", "SoftDeleteIssue"}, run: checkVerificationGraph},
 	{name: "attachment close evidence", methods: []string{"CloseIssueGuarded", "PatchIssueMetadata", "EventsByUIDs"}, run: checkAttachmentCloseEvidence},
 	{name: "search tokenizer words", methods: []string{"CreateProject", "CreateIssue", "SearchFTS", "SearchFTSAny"}, runWithBackend: checkSearchTokenizerWords},
 	{name: "cron definition versions", methods: []string{"ListCronJobVersions", "ListCronWorkflowVersions"}, run: checkCronDefinitionVersions},
@@ -152,6 +159,10 @@ var storageScenarios = []scenario{
 	{name: "relay archived peer reconnect", run: checkRelayArchivedPeerReconnect},
 	{name: "relay cross-link reset history", runWithBackend: func(t *testing.T, store db.Storage, backend Backend) error {
 		RunRelayCrossLinkResetHistory(t, store, backend)
+		return nil
+	}},
+	{name: "relay checkpoint close verification boundary", methods: []string{"CloseIssueGuarded", "CreateAPIToken", "CreateComment", "CreateIssue", "CreateProject", "CreateRelayEnrollment", "IssueByID", "InstanceUID", "MoveIssueProject", "PinRootAuthority", "UpsertFederationBinding"}, run: func(t *testing.T, store db.Storage) error {
+		RunRelayCheckpointCloseVerificationBoundary(t, store)
 		return nil
 	}},
 	{name: "relay checkpoint capacity", methods: []string{"CreateAPIToken", "CreateIssue", "CreateProject", "CreateRelayEnrollment", "ListFederationEnrollments", "PinRootAuthority", "UpsertFederationBinding"}, runWithBackend: func(t *testing.T, _ db.Storage, backend Backend) error {

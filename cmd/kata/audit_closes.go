@@ -117,6 +117,12 @@ func printAuditClosesTable(cmd *cobra.Command, bs []byte) error {
 			parent = r.Parent
 		}
 		flagsCol := strings.Join(r.Flags, ",")
+		for _, e := range r.VerdictEvidence {
+			flagsCol += " " + string(e.Type) + " " + e.Comment
+		}
+		if len(r.OverruledRefutations) > 0 {
+			flagsCol += " overruled=" + strings.Join(r.OverruledRefutations, ",")
+		}
 		for _, f := range r.Flags {
 			if f == "throttled" || f == "rapid-burst" {
 				flagsCol = "!! " + flagsCol
@@ -159,6 +165,12 @@ func printAuditClosesAgent(cmd *cobra.Command, bs []byte) error {
 			agentRowListField("flags", r.Flags),
 			agentRowField("actor_filter", r.Actor),
 		)
+		for _, e := range r.VerdictEvidence {
+			fields = append(fields, agentRowField(string(e.Type), e.Comment))
+		}
+		if len(r.OverruledRefutations) > 0 {
+			fields = append(fields, agentRowListField("overruled", r.OverruledRefutations))
+		}
 		if err := writeAgentKVRow(out, fields...); err != nil {
 			return err
 		}

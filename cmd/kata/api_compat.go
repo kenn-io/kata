@@ -30,6 +30,7 @@ const (
 	apiVersionDocbankProbe              = "0.54.0"
 	apiVersionFederationProjectLookup   = "0.49.0"
 	apiVersionEffectiveCloseEventUID    = "0.40.0"
+	apiVersionFileEvidence              = "0.103.0"
 	apiVersionCommentLinks              = "0.28.0"
 	apiVersionNotifyGuards              = "0.78.0"
 	apiVersionReadyAndSearchFilters     = "0.8.0"

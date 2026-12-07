@@ -286,10 +286,7 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 						return nil, internalAPIError(err)
 					}
 					recordUISnapshotDependencies(ctx, cachedDependencies)
-					out, err := snapshotResponse(ctx, cachedResponse, intent, policy, validator)
-					if err == nil && out.Body.Selected != nil {
-						out.Body.Selected.EffectiveCloseEvent = cachedCloseEvent
-					}
+					out, err := authorizedSnapshotResponse(ctx, cfg.DB, cachedResponse, cachedCloseEvent, intent, policy, validator)
 					return out, err
 				}
 			}
@@ -324,6 +321,16 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 			if err != nil {
 				return nil, err
 			}
+			var selectedClose *db.Event
+			if out.Body.Selected != nil {
+				selectedClose = out.Body.Selected.EffectiveCloseEvent
+			}
+			// The caches keep the unfiltered build; the response applies this
+			// caller's close-reference boundary.
+			response, err := authorizedSnapshotResponse(ctx, cfg.DB, data, selectedClose, intent, policy, validator)
+			if err != nil {
+				return nil, err
+			}
 			dependencies := db.ExposedIssues(buildCtx)
 			if authorityReused {
 				dependencies = slices.Concat(dependencies, authorityDependencies)
@@ -339,7 +346,7 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 				enrichmentCache.put(enrichmentKey, data, closeEvent, dependencies)
 			}
 			recordUISnapshotDependencies(ctx, dependencies)
-			return out, nil
+			return response, nil
 		})
 
 	referencesOperation := huma.Operation{
@@ -1027,4 +1034,38 @@ func nonNil[S ~[]E, E any](value S) S {
 		return S{}
 	}
 	return value
+}
+
+// authorizedSnapshotResponse applies the caller's close-reference boundary to
+// retained history and the selected issue's effective close event.
+func authorizedSnapshotResponse(ctx context.Context, store db.Storage, data db.UISnapshotData, closeEvent *db.Event, intent normalizedUISnapshotIntent, policy uiPolicy, validator string) (*api.UISnapshotResponse, error) {
+	unscoped := issueScopeFromContext(ctx) == nil
+	data.History = slices.Clone(data.History)
+	history := data.History[:0]
+	for _, event := range data.History {
+		if event.Type == "issue.closed" && unscoped {
+			projected, err := scopedMutationEvent(ctx, store, &event)
+			if err != nil {
+				return nil, err
+			}
+			if projected == nil {
+				continue
+			}
+			event = *projected
+		}
+		history = append(history, event)
+	}
+	data.History = history
+	if closeEvent != nil && unscoped {
+		projected, err := scopedMutationEvent(ctx, store, closeEvent)
+		if err != nil {
+			return nil, err
+		}
+		closeEvent = projected
+	}
+	out, err := snapshotResponse(ctx, data, intent, policy, validator)
+	if err == nil && out.Body.Selected != nil {
+		out.Body.Selected.EffectiveCloseEvent = closeEvent
+	}
+	return out, err
 }

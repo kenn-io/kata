@@ -16,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/gctune"
+	"go.kenn.io/kata/internal/textsafe"
 )
 
 // globalFlags carries the universal flags applied on every command. Sel is the
@@ -135,6 +136,7 @@ func newRootCmd() *cobra.Command {
 		newMoveCmd(),
 		newCommentCmd(),
 		newCloseCmd(),
+		newEvidenceCmd(),
 		newReopenCmd(),
 		newDeleteCmd(),
 		newRestoreCmd(),
@@ -343,15 +345,22 @@ func emitJSONError(w io.Writer, err error, runEReached bool) {
 
 func emitHumanError(w io.Writer, err error, runEReached bool) {
 	cli := cliErrorForErr(err, runEReached)
+	hint := cli.Hint
+	if cli.Code == "open_refutations" {
+		hint = textsafe.Block(hint)
+	}
 	if cli.Message != "" {
 		message := cli.Message
 		if cli.Code == "duplicate_candidates" {
 			message = appendCreateConflictRefs(message, cli)
 		}
+		if cli.Code == "open_refutations" {
+			message = textsafe.Block(message)
+		}
 		_, _ = fmt.Fprintln(w, "kata:", message) //nolint:gosec // G705: CLI stderr error text, not HTML.
 	}
-	if cli.Hint != "" {
-		_, _ = fmt.Fprintln(w, "hint:", cli.Hint)
+	if hint != "" {
+		_, _ = fmt.Fprintln(w, "hint:", hint)
 	}
 }
 

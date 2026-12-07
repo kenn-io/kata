@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"go.kenn.io/kata/internal/fileevidence"
+
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/klauspost/compress/gzhttp"
@@ -51,6 +53,7 @@ type ServerConfig struct {
 	CronExecution             config.CronConfig
 	EmbeddingProjectAllowed   func(context.Context, string) (bool, error)
 	AgentsView                *agentsview.Service
+	FileEvidence              fileevidence.Config
 	FederationSigning         *federationsigning.Verifier
 	FederationSigningRequired bool
 	DB                        db.Storage
@@ -146,6 +149,8 @@ type ServerConfig struct {
 	// CloseThrottle controls whether the opt-in sibling-burst and repeated-
 	// message guards run on close. Zero-value means "guards off".
 	CloseThrottle CloseThrottlePolicy
+	// CloseVerification selects block, warn (default), or off for disputes.
+	CloseVerification string
 
 	// Auth carries the bearer-token policy resolved at daemon start.
 	// Token == "" disables bearer auth (appropriate for Unix-socket and
@@ -834,6 +839,7 @@ func registerComments(humaAPI huma.API, cfg ServerConfig) {
 // registerActions registers close/reopen action routes.
 func registerActions(humaAPI huma.API, cfg ServerConfig) {
 	registerActionsHandlers(humaAPI, cfg)
+	registerFileEvidenceHandlers(humaAPI, cfg)
 }
 
 // registerLinks registers POST/DELETE /links routes.

@@ -129,6 +129,9 @@ func validateFederationPlanningZones(eventType, eventUID string, payloadJSON jso
 }
 
 func validateFederationEntries(eventType, eventUID string, payloadJSON jsontext.Value) error {
+	if eventType == "issue.closed" {
+		return validateFileEvidencePayload(payloadJSON)
+	}
 	if eventType == "issue.moved" {
 		snapshot := PayloadMap(payloadJSON)["snapshot"]
 		// Historical local moves have no snapshot; federation ingest separately

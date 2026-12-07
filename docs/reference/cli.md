@@ -1176,6 +1176,8 @@ kata close <ref> --done --message <text> \
   [--pr <url>] \
   [--test <command>] \
   [--reviewed <path>] \
+  [--confirmed c:<claim>] \
+  [--overrule c:<refutation>] \
   [--docbank <node-id|/path>] \
   [--evidence <type:value>] \
   [--idempotency-key <key>] \
@@ -1185,8 +1187,8 @@ kata close <ref> --done --message <text> \
 
 `kata close` removes the issue's `needs-review` label; reopening does not restore it.
 
-You can repeat `--commit`, `--pr`, `--test`, `--reviewed`, or `--evidence` to
-record more than one item, for example when a fix landed in two pull requests.
+You can repeat `--commit`, `--pr`, `--test`, `--reviewed`, `--confirmed`,
+`--refuted`, `--overrule`, or `--evidence` to record more than one item, for example when a fix landed in two pull requests.
 
 Pass `--evidence attachment:<id-or-unique-suffix>` to cite a live issue
 attachment as done evidence and freeze its descriptor in history. Repeat
@@ -1232,15 +1234,32 @@ Kata validates evidence against the close reason:
 
 | Reason | Evidence rule |
 | --- | --- |
-| `done` | One or more of `commit`, `pr`, `test`, `reviewed-paths`, `external`, or `attachment` |
-| `wontfix` | No evidence; any evidence item is rejected |
-| `duplicate` | Exactly one `duplicate-of` item |
-| `superseded` | Exactly one `superseded-by` item |
+| `done` | One or more of `commit`, `pr`, `test`, `reviewed-paths`, `external`, `attachment`, or `confirmed` |
+| `wontfix` | No evidence required; optional `refuted` evidence |
+| `duplicate` | Exactly one `duplicate-of` item, plus optional `refuted` evidence |
+| `superseded` | Exactly one `superseded-by` item, plus optional `refuted` evidence |
 | `audit-no-change` | Exactly one `no-change-audit` item; `reviewed-paths` is optional |
 
-For completed work that has no repository artifact or command to cite, use
-`external:<account>`. The value is a non-empty, free-text account of where and
-how the work was done, for example:
+`--confirmed c:<claim>` and `--refuted c:<claim>` cite a claim comment on this
+issue. Another author or teammate must have given it an unambiguous verdict;
+self-verdicts do not count. A superseded claim cannot be cited, a superseded
+confirmation is withdrawn, and a confirmation predating a body edit does not
+certify the new text. `confirmed` requires a confirmation and no open
+refutation; `refuted` requires an independent open refutation and no counting
+confirmation. A contested claim supports neither.
+
+When issue metadata `verify.required` is JSON `true`, `done` requires an
+explicit `confirmed` citation. Other values and close reasons are unaffected.
+`--overrule` names the open refutation, rather than the claim, and deliberately
+bypasses the [open-refutation policy](configuration.md#close-verification) on
+`done` or `audit-no-change`. It cannot make a contested claim valid evidence.
+The check reads a preflight snapshot; verdicts arriving after that read update
+live state, not the close decision. See [Verified claims](../workflows/agents.md#verified-claims)
+for the full workflow.
+
+Use `external:<account>` for completed work that has no repository artifact or
+command to cite. The value is a non-empty, free-text account of where and how
+the work was done, for example:
 
 ```sh
 kata close <ref> --done \
@@ -3181,3 +3200,9 @@ for the remote form. Agent output is `OK docbank-setup local=true folder=/kata c
 or `OK docbank-setup url=<url> folder=/kata changed=true`. See
 [Configure the daemon](../guide/attachments.md#configure-the-daemon) for what
 setup writes, when it refuses, and what a rerun does.
+
+## File evidence
+
+Use configured daemon-owned local roots or remote adapters with optional raw-byte SHA-256.
+See [File evidence](file-evidence.md) for configuration, commands, retrieval statuses,
+source publication grants, limits and the resolver protocol.

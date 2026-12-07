@@ -37,7 +37,7 @@ var issueScopedRoutes = sync.OnceValue(func() []scopedRouteRule {
 		scopedRoute(http.MethodGet, `/api/v1/projects/[^/]+/(?:digest|events|issues|labels|ready|search)`),
 		scopedRoute(http.MethodPost, `/api/v1/projects/[^/]+/issues`),
 		scopedRoute(http.MethodGet, `/api/v1/projects/[^/]+/issues/[^/]+`),
-		scopedRoute(http.MethodGet, `/api/v1/projects/[^/]+/issues/[^/]+/(?:metadata|planning-dates)`),
+		scopedRoute(http.MethodGet, `/api/v1/projects/[^/]+/issues/[^/]+/(?:metadata|planning-dates|file-evidence)`),
 		scopedRoute(http.MethodPatch, `/api/v1/projects/[^/]+/issues/[^/]+`),
 		scopedRoute(http.MethodPatch, `/api/v1/projects/[^/]+/issues/[^/]+/labels`),
 		scopedRoute(http.MethodPost, `/api/v1/projects/[^/]+/issues/[^/]+/actions/(?:assign|claim|close|priority|reopen|unassign)`),

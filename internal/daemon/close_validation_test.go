@@ -20,6 +20,7 @@ func TestValidateCloseInput_DoneRequiresImplementationEvidence(t *testing.T) {
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "evidence required")
 	assert.Contains(t, err.Error(), "update work.attention and work.attention_msg, and add the needs-review label")
+	assert.Contains(t, err.Error(), "file:<source>:<path>")
 	assert.NotContains(t, err.Error(), "edit <ref> --label")
 }
 

@@ -1,7 +1,7 @@
 ---
 title: Gated workflows
 description: "Coordinate agent steps and human approval with issue dependencies."
-last_edited: 2026-11-23
+last_edited: 2026-12-07
 ---
 
 # Gated workflows
@@ -129,11 +129,14 @@ When claiming a stage, follow [Claim work](agents.md#claim-work).
    ```
 
 A `--done` close requires a message of at least 40 characters and typed evidence:
-`commit:`, `pr:`, `test:`, `reviewed-paths:`, `external:`, or `attachment:`. You
-can use shortcuts like `--commit`, `--pr`, `--test`, and `--reviewed`. Kata
-checks the structure of your evidence, but it does not run the recorded test or
-inspect the artifact's contents, so record what you actually verified. See
-[closing issues](../reference/cli.md#issue-lifecycle).
+`commit:`, `pr:`, `test:`, `reviewed-paths:`, `external:`, `attachment:`, or
+`confirmed:`. Shortcuts include `--commit`, `--pr`, `--test`, `--reviewed`, and
+`--confirmed`. See [Verified claims](agents.md#verified-claims) for a completion
+claim reviewed by another teammate and the
+[evidence matrix](../reference/cli.md#issue-lifecycle) for retirement evidence.
+Kata checks the structure of your evidence, but it does not run the recorded
+test or inspect the artifact's contents, so record what you actually verified.
+See [closing issues](../reference/cli.md#issue-lifecycle).
 
 Record an open issue's PR in `work.pr_url` and attach it with `--pr <url>` when closing it as done.
 

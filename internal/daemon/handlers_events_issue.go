@@ -75,7 +75,15 @@ func pollIssueHistory(ctx context.Context, store db.Storage, afterID int64, rawL
 		for index, event := range rows {
 			out.Body.NextAfterID = event.ID
 			if visible[index] && event.Type != db.ProjectScopeResetEventType {
-				out.Body.Events = append(out.Body.Events, toEnvelopes(projected[index:index+1])...)
+				closed := &projected[index]
+				if scope == nil {
+					// Scoped batches already projected close payloads; a second pass cannot resolve their display handles.
+					closed, err = projectCloseEvent(ctx, store, closed)
+					if err != nil {
+						return nil, internalAPIError(err)
+					}
+				}
+				out.Body.Events = append(out.Body.Events, toEnvelopes([]db.Event{*closed})...)
 				if len(out.Body.Events) == limit {
 					break
 				}
@@ -108,6 +116,9 @@ func effectiveIssueCloseEventUID(ctx context.Context, store db.Storage, issue db
 	return event.UID, nil
 }
 
+// effectiveIssueCloseEvent owns status selection for history, show and file
+// retrieval. It folds all transitions before checking the selected receipt's
+// visibility, so hidden history can invalidate an older visible close.
 func effectiveIssueCloseEvent(ctx context.Context, store db.Storage, issue db.Issue) (*db.Event, error) {
 	scope := issueScopeFromContext(ctx)
 	projectUIDs, projectRestricted := db.AuthorizedProjects(ctx)

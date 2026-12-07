@@ -905,7 +905,9 @@ clients can use `server/discover`, session clients can use `initialize` and
 daemon-mounted HTTP endpoints route MCP 2026-07-28 requests to a stateless
 JSON server with Events, while legacy clients keep sessions and tool-list
 changes without Events. JSON-RPC batches are rejected, and each compact JSON
-message is limited to 8 MiB.
+request is limited to 8 MiB. Stdio responses are limited to 64 MiB so a complete
+16 MiB file can fit its base64 content in the SDK’s text and structured result
+representations.
 
 Kata advertises tools, including tool-list changes, and the webhook Events
 capability described in [Native inbox events](#native-inbox-events). It does

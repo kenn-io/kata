@@ -216,6 +216,10 @@ components:
           items:
             type: string
           type: array
+        file_evidence:
+          items:
+            $ref: "#/components/schemas/RetainedEvidence"
+          type: array
         flags:
           items:
             type: string
@@ -224,6 +228,10 @@ components:
           type: string
         message:
           type: string
+        overruled_refutations:
+          items:
+            type: string
+          type: array
         parent:
           type: string
         parent_uid:
@@ -232,6 +240,15 @@ components:
           type: string
         time:
           type: string
+        verdict_evidence:
+          items:
+            $ref: "#/components/schemas/EvidenceResponse"
+          type: array
+        verification_endpoint_projects:
+          additionalProperties:
+            type: string
+          description: Maps each rendered verification reference to its current owning project UID so clients can enforce fixed project scopes.
+          type: object
       required:
         - time
         - actor
@@ -521,6 +538,10 @@ components:
           type: array
         message:
           type: string
+        overrule:
+          items:
+            type: string
+          type: array
         reason:
           enum:
             - done
@@ -787,6 +808,18 @@ components:
           type: string
       required:
         - key_id
+      type: object
+    ConfirmedClaim:
+      additionalProperties: true
+      properties:
+        comment:
+          type: string
+        confirmations:
+          format: int64
+          type: integer
+      required:
+        - comment
+        - confirmations
       type: object
     ConnectFederationBridgeRequestBody:
       additionalProperties: false
@@ -2739,6 +2772,40 @@ components:
           type: string
         command:
           type: string
+        comment:
+          type: string
+        file:
+          $ref: "#/components/schemas/Reference"
+        issue_ref:
+          type: string
+        paths:
+          items:
+            type: string
+          type: array
+        rationale:
+          type: string
+        sha:
+          type: string
+        type:
+          type: string
+        url:
+          type: string
+      required:
+        - type
+      type: object
+    EvidenceResponse:
+      additionalProperties: true
+      properties:
+        account:
+          type: string
+        attachment_id:
+          type: string
+        command:
+          type: string
+        comment:
+          type: string
+        file:
+          $ref: "#/components/schemas/ReferenceResponse"
         issue_ref:
           type: string
         paths:
@@ -3827,6 +3894,27 @@ components:
         - nullable
         - writable
         - schema_revision
+      type: object
+    FileEvidenceBody:
+      additionalProperties: true
+      properties:
+        content:
+          contentEncoding: base64
+          type: string
+        event_uid:
+          type: string
+        index:
+          format: int64
+          type: integer
+        reference:
+          $ref: "#/components/schemas/ReferenceResponse"
+        status:
+          type: string
+      required:
+        - event_uid
+        - index
+        - status
+        - reference
       type: object
     GetIssueMetadataResponseBody:
       additionalProperties: true
@@ -5729,6 +5817,15 @@ components:
           description: Open parent with no open children after this close; set only by close.
         reused:
           type: boolean
+        verification_endpoint_projects:
+          additionalProperties:
+            type: string
+          description: Maps each rendered verification reference to its current owning project UID so clients can enforce fixed project scopes.
+          type: object
+        warnings:
+          items:
+            $ref: "#/components/schemas/VerificationWarning"
+          type: array
       required:
         - issue
         - event
@@ -5839,6 +5936,24 @@ components:
         - run
         - events
         - replayed
+      type: object
+    OpenRefutation:
+      additionalProperties: true
+      properties:
+        author:
+          type: string
+        refutation:
+          type: string
+        summary:
+          type: string
+        target:
+          type: string
+        teammate:
+          type: string
+      required:
+        - refutation
+        - target
+        - author
       type: object
     PatchIssueMetadataRequestBody:
       additionalProperties: false
@@ -6904,6 +7019,60 @@ components:
         title:
           type: string
       type: object
+    Reference:
+      additionalProperties: false
+      properties:
+        capture_sha256:
+          type: boolean
+          writeOnly: true
+        origin:
+          readOnly: true
+          type: string
+        path:
+          type: string
+        revision:
+          readOnly: true
+          type: string
+        sha256:
+          readOnly: true
+          type: string
+        size:
+          format: int64
+          readOnly: true
+          type: integer
+        source:
+          type: string
+      required:
+        - source
+        - path
+      type: object
+    ReferenceResponse:
+      additionalProperties: true
+      properties:
+        capture_sha256:
+          type: boolean
+          writeOnly: true
+        origin:
+          readOnly: true
+          type: string
+        path:
+          type: string
+        revision:
+          readOnly: true
+          type: string
+        sha256:
+          readOnly: true
+          type: string
+        size:
+          format: int64
+          readOnly: true
+          type: integer
+        source:
+          type: string
+      required:
+        - source
+        - path
+      type: object
     RelayAcceptance:
       additionalProperties: true
       properties:
@@ -7356,6 +7525,38 @@ components:
           type: string
       required:
         - actor
+      type: object
+    RetainedEvidence:
+      additionalProperties: true
+      properties:
+        account:
+          type: string
+        attachment:
+          $ref: "#/components/schemas/Attachment"
+        attachment_id:
+          type: string
+        command:
+          type: string
+        comment:
+          type: string
+        file:
+          $ref: "#/components/schemas/ReferenceResponse"
+        issue_ref:
+          type: string
+        paths:
+          items:
+            type: string
+          type: array
+        rationale:
+          type: string
+        sha:
+          type: string
+        type:
+          type: string
+        url:
+          type: string
+      required:
+        - type
       type: object
     RetryFederationQuarantineRequestBody:
       additionalProperties: false
@@ -7980,6 +8181,12 @@ components:
           items:
             $ref: "#/components/schemas/ClaimViolationOut"
           type: array
+        close_event_uid:
+          type: string
+        close_evidence:
+          items:
+            $ref: "#/components/schemas/RetainedEvidence"
+          type: array
         comments:
           items:
             $ref: "#/components/schemas/CommentOut"
@@ -8018,6 +8225,8 @@ components:
           items:
             $ref: "#/components/schemas/PendingClaimOut"
           type: array
+        verification:
+          $ref: "#/components/schemas/Verification"
         web_url:
           description: Browser URL for this issue in the owning daemon.
           type: string
@@ -8942,9 +9151,63 @@ components:
         - skipped
         - truncated
       type: object
+    VerdictEvidence:
+      additionalProperties: true
+      properties:
+        comment:
+          type: string
+        type:
+          type: string
+      required:
+        - type
+        - comment
+      type: object
+    Verification:
+      additionalProperties: true
+      properties:
+        confirmed:
+          items:
+            $ref: "#/components/schemas/ConfirmedClaim"
+          type: array
+        evidence:
+          items:
+            $ref: "#/components/schemas/VerdictEvidence"
+          type: array
+        hint:
+          type: string
+        open_refutations:
+          items:
+            $ref: "#/components/schemas/OpenRefutation"
+          type: array
+        redacted:
+          format: int64
+          type: integer
+        required:
+          type: boolean
+      required:
+        - required
+        - confirmed
+        - open_refutations
+        - redacted
+      type: object
+    VerificationWarning:
+      additionalProperties: true
+      properties:
+        code:
+          type: string
+        hint:
+          type: string
+        refutations:
+          items:
+            $ref: "#/components/schemas/OpenRefutation"
+          type: array
+      required:
+        - code
+        - refutations
+      type: object
 info:
   title: kata
-  version: 0.102.0
+  version: 0.103.0
 openapi: 3.1.0
 paths:
   /api/v1/audit/closes:
@@ -13918,6 +14181,56 @@ paths:
               schema:
                 description: Canonical project name
                 type: string
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Error
+  /api/v1/projects/{project_id}/issues/{ref}/file-evidence:
+    get:
+      operationId: readFileEvidence
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema:
+            format: int64
+            type: integer
+        - in: path
+          name: ref
+          required: true
+          schema:
+            type: string
+        - explode: false
+          in: query
+          name: event_uid
+          schema:
+            type: string
+        - explode: false
+          in: query
+          name: index
+          schema:
+            format: int64
+            minimum: 0
+            type: integer
+        - explode: false
+          in: query
+          name: historical
+          schema:
+            type: boolean
+        - explode: false
+          in: query
+          name: content
+          schema:
+            type: boolean
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileEvidenceBody"
+          description: OK
         default:
           content:
             application/json:
