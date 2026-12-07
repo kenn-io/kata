@@ -915,31 +915,54 @@ func TestDaemonDiscoveryPreservesRecordPublishedDuringProbe(t *testing.T) {
 	ns, err := daemonruntime.NewNamespace()
 	require.NoError(t, err)
 	store := kitdaemon.RuntimeStore{Dir: ns.DataDir}
-	other, _ := startLongLivedTestProcess(t)
-	replacementURL, replacementAddress := startMockDaemonPing(t, map[string]any{
-		"ok": true, "service": "kata", "version": currentVersionForEnsure(), "pid": os.Getpid(),
-	})
-	published := make(chan error, 1)
-	oldServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		// Startup publishes a fresh record at the reused PID path while
-		// discovery is waiting for the old endpoint's response.
-		_, writeErr := store.Write(kitdaemon.NewRuntimeRecord("kata", currentVersionForEnsure(),
-			kitdaemon.Endpoint{Network: "tcp", Address: replacementAddress}))
-		published <- writeErr
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok": true, "service": "kata", "version": "old-version", "pid": other.Process.Pid,
-		})
-	}))
-	t.Cleanup(oldServer.Close)
-	require.NoError(t, writeRuntimeRecordForPID(t, tmp, os.Getpid(), strings.TrimPrefix(oldServer.URL, "http://")))
+	const (
+		oldAddress         = "127.0.0.1:41001"
+		replacementAddress = "127.0.0.1:41002"
+	)
+	otherPID := 1
+	if os.Getpid() == otherPID {
+		otherPID = 2
+	}
+	require.NoError(t, writeRuntimeRecordForPID(t, tmp, os.Getpid(), oldAddress))
 
-	_, _, err = Discover(t.Context(), ns.DataDir)
+	published := false
+	scan := func(ctx context.Context, dir string) iter.Seq2[liveDaemon, error] {
+		return liveDaemonsUsing(ctx, dir, listRuntimeRecords, func(_ context.Context, address string) (string, PingInfo, error) {
+			switch address {
+			case oldAddress:
+				if published {
+					return "", PingInfo{}, errors.New("old endpoint probed more than once")
+				}
+				// Startup publishes a fresh record at the reused PID path while
+				// discovery is waiting for the old endpoint's response.
+				_, writeErr := store.Write(kitdaemon.NewRuntimeRecord("kata", currentVersionForEnsure(),
+					kitdaemon.Endpoint{Network: "tcp", Address: replacementAddress}))
+				if writeErr != nil {
+					return "", PingInfo{}, writeErr
+				}
+				published = true
+				return "http://" + oldAddress, PingInfo{
+					OK: true, Service: "kata", Version: "old-version", PID: otherPID,
+				}, nil
+			case replacementAddress:
+				return "http://" + replacementAddress, PingInfo{
+					OK: true, Service: "kata", Version: currentVersionForEnsure(), PID: os.Getpid(),
+				}, nil
+			default:
+				return "", PingInfo{}, fmt.Errorf("unexpected probe address %q", address)
+			}
+		})
+	}
+
+	_, found, err := discoverUsing(t.Context(), ns.DataDir, scan)
 	require.NoError(t, err)
-	require.NoError(t, <-published)
-	url, found, err := Discover(t.Context(), ns.DataDir)
+	require.False(t, found)
+	require.True(t, published)
+
+	url, found, err := discoverUsing(t.Context(), ns.DataDir, scan)
 	require.NoError(t, err)
 	require.True(t, found, "the newly published daemon must remain discoverable")
-	assert.Equal(t, replacementURL, url)
+	assert.Equal(t, "http://"+replacementAddress, url)
 }
 
 func TestEnsureRunningStartsAfterLegacyDaemonExits(t *testing.T) {
