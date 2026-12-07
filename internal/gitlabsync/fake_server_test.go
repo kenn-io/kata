@@ -42,6 +42,12 @@ type fakeGitLab struct {
 	now      func() time.Time
 	pageSize int
 	slept    []time.Duration
+	// hold runs inside a matching request after GitLab applied it and before
+	// the response, with the fixture lock released.
+	hold func(method, path string, r *http.Request)
+	// answerProjectID, when set, is the ID a successful project read returns
+	// while routes stay on project.ID, like a host serving another project.
+	answerProjectID int64
 }
 
 type fakeRequest struct {
@@ -176,7 +182,11 @@ func (f *fakeGitLab) serve(w http.ResponseWriter, r *http.Request) {
 	escapedPath := url.PathEscape(f.project.PathWithNamespace)
 	switch {
 	case r.Method == http.MethodGet && (path == "/api/v4/projects/"+projectID || strings.EqualFold(path, "/api/v4/projects/"+escapedPath)):
-		writeJSON(w, http.StatusOK, f.project)
+		answer := f.project
+		if f.answerProjectID != 0 {
+			answer.ID = f.answerProjectID
+		}
+		writeJSON(w, http.StatusOK, answer)
 	case r.Method == http.MethodGet && path == "/api/v4/projects/"+projectID+"/issues":
 		f.listIssues(w, r)
 	case strings.HasPrefix(path, "/api/v4/projects/"+projectID+"/issues/"):
@@ -191,7 +201,9 @@ func (f *fakeGitLab) serve(w http.ResponseWriter, r *http.Request) {
 		case len(rest) == 2 && rest[1] == "notes" && r.Method == http.MethodGet:
 			f.page(w, r, f.notes[iid])
 		case len(rest) == 1 && r.Method == http.MethodGet:
-			writeJSON(w, http.StatusOK, f.issues[idx])
+			row := f.issues[idx]
+			f.release(r)
+			writeJSON(w, http.StatusOK, row)
 		case len(rest) == 1 && r.Method == http.MethodPut:
 			var body struct {
 				StateEvent string `json:"state_event"`
@@ -207,6 +219,7 @@ func (f *fakeGitLab) serve(w http.ResponseWriter, r *http.Request) {
 				f.issues[idx].State, f.issues[idx].ClosedAt = "opened", nil
 			}
 			f.issues[idx].UpdatedAt = &now
+			f.release(r)
 			writeJSON(w, http.StatusOK, f.issues[idx])
 		default:
 			writeJSON(w, http.StatusNotFound, map[string]string{"message": "404 Not found"})
@@ -218,7 +231,20 @@ func (f *fakeGitLab) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// release runs the hold hook without the fixture lock, so the hook can block
+// until the client abandons the request.
+func (f *fakeGitLab) release(r *http.Request) {
+	if f.hold == nil {
+		return
+	}
+	hold := f.hold
+	f.mu.Unlock()
+	defer f.mu.Lock()
+	hold(r.Method, r.URL.EscapedPath(), r)
+}
+
 func (f *fakeGitLab) listIssues(w http.ResponseWriter, r *http.Request) {
+	f.release(r)
 	q := r.URL.Query()
 	rows := make([]Issue, 0, len(f.issues))
 	var after time.Time

@@ -405,24 +405,8 @@ func (r *adapter) appendScannedParentReconcileItems(ctx context.Context, batch d
 			}
 			return nil, fmt.Errorf("lookup github scanned child issue %q: %w", childExternalID, err)
 		}
-		item := db.ImportItem{
-			ExternalID: childExternalID,
-			Title:      issue.Title,
-			Body:       issue.Body,
-			Author:     issue.Author,
-			Owner:      issue.Owner,
-			Status:     issue.Status,
-			CreatedAt:  issue.CreatedAt,
-			UpdatedAt:  issue.UpdatedAt,
-			ClosedAt:   issue.ClosedAt,
-			LinkTypesAuthoritative: map[string]bool{
-				"parent": parentData.ChildScanned(number),
-			},
-		}
-		if issue.ClosedReason != nil {
-			reason := *issue.ClosedReason
-			item.ClosedReason = &reason
-		}
+		item := issuesync.LocalReconcileItem(issue, childExternalID)
+		item.LinkTypesAuthoritative = map[string]bool{"parent": parentData.ChildScanned(number)}
 		if parentID, ok := parentData.ParentID(number); ok {
 			item.Links = append(item.Links, db.ImportLink{
 				Type:             "parent",

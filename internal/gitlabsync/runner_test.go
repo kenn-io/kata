@@ -1,10 +1,12 @@
 package gitlabsync
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"net/http"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -214,10 +216,14 @@ func TestPartialFailureKeepsCursorAndRecoversWithoutDuplicates(t *testing.T) {
 func TestSourceIdentityMismatchFailsClosed(t *testing.T) {
 	h := newRunnerHarness(t, true, "")
 	h.seed()
-	h.fake.project.ID = 999 // the project at this host now answers as another ID
+	// The bound route answers HTTP 200 with another project's identity.
+	h.fake.answerProjectID = 999
 	_, err := h.run()
-	require.Error(t, err)
+	require.ErrorContains(t, err, "GitLab project identity mismatch")
 	assert.Zero(t, h.count())
+	assert.NotEmpty(t, h.fake.requestsTo(http.MethodGet, "/api/v4/projects/4242"), "the request stayed on the bound route")
+	assert.Empty(t, h.fake.requestsTo(http.MethodGet, "/api/v4/projects/4242/issues"), "nothing is listed from the wrong project")
+	assert.Nil(t, h.cursor())
 
 	h2 := newRunnerHarness(t, true, "")
 	raw, err := EncodeConfig(h2.fake.config(true, ""))
@@ -326,6 +332,89 @@ func TestRelationshipOnlyParentChangeReconcilesOnPeriodicRescan(t *testing.T) {
 	assert.NotEmpty(t, reqs[len(reqs)-1].Query.Get("updated_after"), "the next run is incremental again")
 }
 
+func TestNarrowedCutoffKeepsImportedChildrenInParentRescans(t *testing.T) {
+	h := newRunnerHarness(t, true, "")
+	h.seed()
+	_, err := h.run()
+	require.NoError(t, err)
+	// Narrow the cutoff past children 2 and 3; only 4 and 5 stay eligible.
+	h.rebind(func(c *Config) { c.Since = h.now.Add(-time.Hour + 150*time.Second).Format(time.RFC3339) })
+	_, err = h.run()
+	require.NoError(t, err)
+	child, closed := h.issue(2), h.issue(3)
+	// A local parent on an excluded issue belongs to the user, not to sync.
+	_, err = h.store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: h.issue(4).ID, ToIssueID: h.issue(5).ID, Type: "parent", Author: "worker"})
+	require.NoError(t, err)
+
+	// Relationship-only edits upstream: 2 loses its parent, 3 gains one, and
+	// 4 gets a GitLab parent that conflicts with its local parent.
+	h.fake.parents[2] = ""
+	h.fake.parents[3] = "gid://gitlab/WorkItem/900001"
+	h.fake.external[4] = false
+	h.fake.parents[4] = "gid://gitlab/WorkItem/900001"
+	notesBefore := len(h.fake.requestsTo(http.MethodGet, "/api/v4/projects/4242/issues/1/notes"))
+	h.now = h.now.Add(ParentRescanInterval)
+	result, err := h.run()
+	require.NoError(t, err)
+	assert.Zero(t, result.Import.Created+result.Import.Comments)
+	assert.Equal(t, 5, h.count())
+
+	links, err := h.store.LinksByIssue(t.Context(), child.ID)
+	require.NoError(t, err)
+	assert.Empty(t, links, "an excluded imported child still loses its stale GitLab parent")
+	links, err = h.store.LinksByIssue(t.Context(), closed.ID)
+	require.NoError(t, err)
+	require.Len(t, links, 1, "an excluded imported child gains its new GitLab parent")
+	assert.Equal(t, h.issue(1).ID, links[0].ToIssueID)
+	links, err = h.store.LinksByIssue(t.Context(), h.issue(4).ID)
+	require.NoError(t, err)
+	require.Len(t, links, 1)
+	assert.Equal(t, h.issue(5).ID, links[0].ToIssueID, "a local parent is never replaced by a GitLab parent")
+
+	assert.Equal(t, child.Title, h.issue(2).Title, "excluded content is not reimported")
+	assert.Equal(t, child.UpdatedAt, h.issue(2).UpdatedAt)
+	assert.Len(t, h.fake.requestsTo(http.MethodGet, "/api/v4/projects/4242/issues/1/notes"), notesBefore, "excluded issues fetch no notes")
+}
+
+func TestIssueMissedByPageShiftImportsCompleteNotesOnRescan(t *testing.T) {
+	h := newRunnerHarness(t, true, "")
+	h.seed()
+	h.fake.notes[3] = []Note{
+		{ID: 81, Body: "older note on the missed issue", CreatedAt: new(h.now.Add(-time.Hour))},
+		{ID: 82, Body: "second note on the missed issue", CreatedAt: new(h.now.Add(-time.Hour + time.Second))},
+	}
+	h.fake.update(3, func(i *Issue) { i.UserNotesCount = 2 })
+	// Offset pagination by updated_at: issue 1 updates after page 1, so page 2
+	// starts one row later and issue 3 is never listed in this run.
+	var shifted atomic.Bool
+	h.fake.hold = func(m, p string, r *http.Request) {
+		if m == http.MethodGet && p == "/api/v4/projects/4242/issues" && r.URL.Query().Get("page") == "2" && shifted.CompareAndSwap(false, true) {
+			h.fake.update(1, func(i *Issue) { i.UpdatedAt = new(h.now) })
+		}
+	}
+	result, err := h.run()
+	require.NoError(t, err)
+	require.True(t, shifted.Load())
+	assert.Equal(t, 4, result.Import.Created, "the page shift hid one issue")
+	h.fake.hold = nil
+
+	h.now = h.now.Add(ParentRescanInterval)
+	result, err = h.run()
+	require.NoError(t, err)
+	assert.Equal(t, 1, result.Import.Created)
+	comments, err := h.store.CommentsByIssue(t.Context(), h.issue(3).ID)
+	require.NoError(t, err)
+	require.Len(t, comments, 2, "a first import fetches its complete note history")
+
+	h.now = h.now.Add(ParentRescanInterval)
+	result, err = h.run()
+	require.NoError(t, err)
+	assert.Zero(t, result.Import.Created+result.Import.Comments)
+	comments, err = h.store.CommentsByIssue(t.Context(), h.issue(3).ID)
+	require.NoError(t, err)
+	assert.Len(t, comments, 2)
+}
+
 func TestFailedRescanRetriesOnNextRun(t *testing.T) {
 	h := newRunnerHarness(t, true, "")
 	h.seed()
@@ -425,6 +514,93 @@ func TestTwoWayRetriesAmbiguousWriteAndImportsUpstreamClose(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, result.StatusUpdated)
 	assert.Equal(t, "closed", h.issue(4).Status)
+}
+
+// cancelInside cancels the run while GitLab is serving the matching request,
+// then holds the response until the client has abandoned it.
+func cancelInside(h *runnerHarness, method, path string) (context.Context, *atomic.Int32) {
+	ctx, cancel := context.WithCancel(h.t.Context())
+	h.t.Cleanup(cancel)
+	var hits atomic.Int32
+	h.fake.hold = func(m, p string, r *http.Request) {
+		if m != method || p != path || hits.Add(1) > 1 {
+			return
+		}
+		cancel()
+		<-r.Context().Done()
+	}
+	return ctx, &hits
+}
+
+func TestCancellationAfterStatusDispatchRetainsClaim(t *testing.T) {
+	h := newRunnerHarness(t, true, "two-way")
+	h.seed()
+	_, err := h.run()
+	require.NoError(t, err)
+	_, _, _, err = h.store.CloseIssue(t.Context(), h.issue(5).ID, "done", "worker", "local close", nil)
+	require.NoError(t, err)
+	ctx, hits := cancelInside(h, http.MethodPut, "/api/v4/projects/4242/issues/5")
+	h.now = h.now.Add(10 * time.Minute)
+	_, err = h.runner.RunOnce(ctx, h.binding.ID)
+	require.ErrorIs(t, err, context.Canceled, "the cancellation stays the cause")
+	require.Equal(t, int32(1), hits.Load())
+	assert.Equal(t, []string{"5:close"}, h.fake.writes, "GitLab received and applied the PUT")
+	h.fake.hold = nil
+
+	_, err = h.run()
+	require.ErrorIs(t, err, db.ErrIssueSyncAlreadyRunning, "a dispatched write keeps the claim until stale recovery")
+	h.now = h.now.Add(issuesync.DefaultStaleLockTTL)
+	for range 2 {
+		_, err = h.run()
+		require.NoError(t, err)
+	}
+	assert.Equal(t, []string{"5:close"}, h.fake.writes, "recovery re-reads GitLab instead of resending")
+	assert.Zero(t, pending(t, h))
+}
+
+func TestCancellationBeforeStatusDispatchReleasesClaim(t *testing.T) {
+	h := newRunnerHarness(t, true, "two-way")
+	h.seed()
+	_, err := h.run()
+	require.NoError(t, err)
+	_, _, _, err = h.store.CloseIssue(t.Context(), h.issue(5).ID, "done", "worker", "local close", nil)
+	require.NoError(t, err)
+	// The pre-write status read is cancelled, so no PUT is ever sent.
+	ctx, hits := cancelInside(h, http.MethodGet, "/api/v4/projects/4242/issues/5")
+	h.now = h.now.Add(10 * time.Minute)
+	_, err = h.runner.RunOnce(ctx, h.binding.ID)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, int32(1), hits.Load())
+	assert.Empty(t, h.fake.requestsTo(http.MethodPut, "/api/v4/projects/4242/issues/5"))
+	h.fake.hold = nil
+
+	_, err = h.run()
+	require.NoError(t, err, "an undispatched write releases the claim at once")
+	// The shared runner resumes its lap after the interrupted item, so the
+	// next lap delivers.
+	_, err = h.run()
+	require.NoError(t, err)
+	assert.Equal(t, []string{"5:close"}, h.fake.writes)
+}
+
+func TestReplacementIssueWithSameIIDIsNeverWritten(t *testing.T) {
+	h := newRunnerHarness(t, true, "two-way")
+	h.seed()
+	_, err := h.run()
+	require.NoError(t, err)
+	_, _, _, err = h.store.CloseIssue(t.Context(), h.issue(5).ID, "done", "worker", "local close", nil)
+	require.NoError(t, err)
+	// GitLab deleted issue 5 and a new issue now holds the same IID.
+	h.fake.update(5, func(i *Issue) { i.ID = 900099; i.Title = "Replacement" })
+	for range 3 {
+		_, err = h.run()
+		require.NoError(t, err)
+	}
+	assert.Empty(t, h.fake.requestsTo(http.MethodPut, "/api/v4/projects/4242/issues/5"), "an IID now naming another issue is never written")
+	assert.Empty(t, h.fake.writes)
+	assert.Equal(t, 1, pending(t, h), "the intent stays pending for an operator")
+	assert.NotEmpty(t, h.warnings)
+	assert.Contains(t, h.warnings[len(h.warnings)-1], "GitLab status issue identity changed")
 }
 
 func TestModeTransitionsHonourDisableAndCancellation(t *testing.T) {

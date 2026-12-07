@@ -251,6 +251,11 @@ func (s *httpSession) do(ctx context.Context, r request) (http.Header, error) {
 	resp, err := s.client.Do(req)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
+			if mutation && sent() {
+				// GitLab may still apply the write; keep the claim fenced
+				// until stale recovery re-reads it.
+				return nil, &issuesync.StatusError{Message: r.resource + " outcome unknown after cancellation", Ambiguous: true, Cause: ctxErr}
+			}
 			return nil, ctxErr
 		}
 		return nil, &issuesync.StatusError{Message: fmt.Sprintf("%s request failed: %s", r.resource, redactTokenMaterial(transportReason(err))), Ambiguous: mutation && sent(), Cause: errTransport}
@@ -458,7 +463,10 @@ func (s *httpSession) Issues(ctx context.Context, since *time.Time) ([]Issue, er
 	if err != nil {
 		return nil, err
 	}
+	// Offset pages ordered by updated_at shift when an issue changes mid-list,
+	// so one issue can appear twice. Keep its newest row once.
 	out := rows[:0]
+	seen := make(map[int64]int, len(rows))
 	for _, row := range rows {
 		if row.Confidential {
 			continue
@@ -466,6 +474,13 @@ func (s *httpSession) Issues(ctx context.Context, since *time.Time) ([]Issue, er
 		if row.ID <= 0 || row.IID <= 0 || row.ProjectID != s.binding.ProjectID {
 			return nil, fmt.Errorf("GitLab issue row is outside the bound project or lacks identity")
 		}
+		if at, ok := seen[row.ID]; ok {
+			if row.UpdatedAt != nil && (out[at].UpdatedAt == nil || row.UpdatedAt.After(*out[at].UpdatedAt)) {
+				out[at] = row
+			}
+			continue
+		}
+		seen[row.ID] = len(out)
 		out = append(out, row)
 	}
 	return out, nil
@@ -624,7 +639,7 @@ func (s *httpSession) WriteStatus(ctx context.Context, cfg Config, issueID int64
 	}
 	observed, err = s.ReadStatus(ctx, cfg, issueID, iid)
 	if err != nil || observed.Status != desired {
-		return zero, &issuesync.StatusError{Message: "GitLab status write could not be verified", Ambiguous: true}
+		return zero, &issuesync.StatusError{Message: "GitLab status write could not be verified", Ambiguous: true, Cause: err}
 	}
 	return observed, nil
 }

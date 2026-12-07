@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -121,8 +122,8 @@ func (a *Adapter) Prepare(ctx context.Context, binding db.IssueSyncBinding, star
 	}
 	// GitLab does not advance a child's updated_at when its parent changes,
 	// so an incremental window misses relationship-only edits. A periodic
-	// rescan lists every eligible issue to reconcile parents; notes still come
-	// only from issues inside the incremental window.
+	// rescan lists every eligible issue to reconcile parents and covers
+	// imported issues a narrower cutoff now excludes.
 	var changedSince *time.Time
 	if binding.LastCursorAt != nil {
 		changedSince = new(binding.LastCursorAt.Add(-2 * time.Minute))
@@ -140,17 +141,19 @@ func (a *Adapter) Prepare(ctx context.Context, binding db.IssueSyncBinding, star
 	if err != nil {
 		return prepared, err
 	}
-	if cutoff != nil {
-		eligible := issues[:0]
-		for _, issue := range issues {
-			if issue.UpdatedAt != nil && issue.UpdatedAt.After(*cutoff) {
-				eligible = append(eligible, issue)
-			}
+	issues = eligibleIssues(issues, cutoff)
+	var mapped map[string]bool
+	var excluded []Issue
+	if rescan {
+		if mapped, err = a.mappedIssues(ctx, binding); err != nil {
+			return prepared, err
 		}
-		issues = eligible
+		if excluded, err = excludedImports(ctx, session, issues, mapped, cutoff); err != nil {
+			return prepared, err
+		}
 	}
-	iids := make([]int, 0, len(issues))
-	for _, issue := range issues {
+	iids := make([]int, 0, len(issues)+len(excluded))
+	for _, issue := range slices.Concat(issues, excluded) {
 		iids = append(iids, issue.IID)
 	}
 	parents := ParentData{}
@@ -163,7 +166,7 @@ func (a *Adapter) Prepare(ctx context.Context, binding db.IssueSyncBinding, star
 			a.logger.Warn("gitlab sync host lacks the work item hierarchy; preserving parent links", "host", cfg.Host)
 		}
 	}
-	notes, err := fetchNotes(ctx, session, issues, changedSince)
+	notes, err := fetchNotes(ctx, session, issues, changedSince, mapped)
 	if err != nil {
 		return prepared, err
 	}
@@ -172,13 +175,16 @@ func (a *Adapter) Prepare(ctx context.Context, binding db.IssueSyncBinding, star
 	batch.PreserveLocalParentConflicts = true
 	if parents.Scan == ParentScanComplete {
 		batch.ReconcileLinkTypesForUnchanged = map[string]bool{"parent": true}
+		if batch.Items, err = a.appendParentReconcileItems(ctx, batch, excluded, parents); err != nil {
+			return prepared, err
+		}
 	}
 	if batch.Items, err = a.dropUnresolvedParents(ctx, batch, cutoff != nil); err != nil {
 		return prepared, err
 	}
 	batch.Items = issuesync.OrderItemsForLinkTargets(batch.Items)
 	prepared.Batch = batch
-	for _, issue := range issues {
+	for _, issue := range slices.Concat(issues, excluded) {
 		prepared.Locators = append(prepared.Locators, db.IssueStatusLocator{ExternalID: IssueExternalID(issue.ID), Locator: strconv.Itoa(issue.IID)})
 	}
 	if rescan {
@@ -202,12 +208,109 @@ func (a *Adapter) recordParentRescan(binding db.IssueSyncBinding, startedAt time
 	}
 }
 
-// fetchNotes reads notes for commented issues updated after changedSince, or
-// for every commented issue when changedSince is nil.
-func fetchNotes(ctx context.Context, session Session, issues []Issue, changedSince *time.Time) (map[int][]Note, error) {
+func eligibleIssues(issues []Issue, cutoff *time.Time) []Issue {
+	if cutoff == nil {
+		return issues
+	}
+	eligible := issues[:0]
+	for _, issue := range issues {
+		if issue.UpdatedAt != nil && issue.UpdatedAt.After(*cutoff) {
+			eligible = append(eligible, issue)
+		}
+	}
+	return eligible
+}
+
+// mappedIssues returns the external IDs of issues this binding has imported.
+func (a *Adapter) mappedIssues(ctx context.Context, binding db.IssueSyncBinding) (map[string]bool, error) {
+	mappings, err := a.store.ImportMappingsByProjectSource(ctx, binding.ProjectID, binding.SourceKey)
+	if err != nil {
+		return nil, fmt.Errorf("lookup gitlab imports: %w", err)
+	}
+	out := make(map[string]bool, len(mappings))
+	for _, m := range mappings {
+		if m.ObjectType == "issue" && m.IssueID != nil {
+			out[m.ExternalID] = true
+		}
+	}
+	return out, nil
+}
+
+// excludedImports lists imported issues that the cutoff now excludes, so a
+// rescan still reconciles their parents. It lists the full project only when
+// some imported issue is missing from the eligible selection.
+func excludedImports(ctx context.Context, session Session, eligible []Issue, mapped map[string]bool, cutoff *time.Time) ([]Issue, error) {
+	if cutoff == nil {
+		return nil, nil
+	}
+	selected := make(map[string]bool, len(eligible))
+	for _, issue := range eligible {
+		selected[IssueExternalID(issue.ID)] = true
+	}
+	uncovered := false
+	for id := range mapped {
+		if !selected[id] {
+			uncovered = true
+			break
+		}
+	}
+	if !uncovered {
+		return nil, nil
+	}
+	all, err := session.Issues(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	var out []Issue
+	for _, issue := range all {
+		id := IssueExternalID(issue.ID)
+		if mapped[id] && !selected[id] {
+			out = append(out, issue)
+		}
+	}
+	return out, nil
+}
+
+// appendParentReconcileItems adds parent-only items for excluded imported
+// issues. Their content comes from the local issue, so the cutoff still
+// keeps GitLab content out while relationships stay current.
+func (a *Adapter) appendParentReconcileItems(ctx context.Context, batch db.ImportBatchParams, excluded []Issue, parents ParentData) ([]db.ImportItem, error) {
+	items := batch.Items
+	for _, child := range excluded {
+		externalID := IssueExternalID(child.ID)
+		mapping, err := a.store.ImportMappingBySource(ctx, batch.ProjectID, batch.Source, "issue", externalID)
+		if err != nil {
+			return nil, fmt.Errorf("lookup gitlab excluded child %q: %w", externalID, err)
+		}
+		if mapping.IssueID == nil {
+			continue
+		}
+		issue, err := a.store.IssueByID(ctx, *mapping.IssueID)
+		if errors.Is(err, db.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("lookup gitlab excluded child issue %q: %w", externalID, err)
+		}
+		item := issuesync.LocalReconcileItem(issue, externalID)
+		item.LinkTypesAuthoritative = map[string]bool{"parent": parents.Authoritative(child.IID)}
+		if id, ok := parents.ParentOf[child.IID]; ok && parents.Authoritative(child.IID) {
+			item.Links = append(item.Links, db.ImportLink{Type: "parent", TargetExternalID: IssueExternalID(id)})
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
+// fetchNotes reads notes for commented issues updated after changedSince, for
+// every commented issue when changedSince is nil, and for any issue not yet
+// imported, whose first import needs its complete history.
+func fetchNotes(ctx context.Context, session Session, issues []Issue, changedSince *time.Time, mapped map[string]bool) (map[int][]Note, error) {
 	var commented []Issue
 	for _, issue := range issues {
-		if changedSince != nil && (issue.UpdatedAt == nil || !issue.UpdatedAt.After(*changedSince)) {
+		changed := changedSince == nil || (issue.UpdatedAt != nil && issue.UpdatedAt.After(*changedSince))
+		firstImport := mapped != nil && !mapped[IssueExternalID(issue.ID)]
+		if !changed && !firstImport {
 			continue
 		}
 		if issue.UserNotesCount > 0 {
