@@ -184,7 +184,10 @@ func checkCronTallyResetInventory(t *testing.T, store db.Storage, backend Backen
 		}
 		payload, err := json.Marshal(map[string]any{"diff": diff})
 		require.NoError(t, err)
-		original := newRemoteEvent(t, fixture.project, nil, "project.metadata_updated", "operator", store.InstanceUID(), at.UnixMilli(), payload)
+		// Date the stale history after the project's earliest event, where the
+		// checkpoint's ordinary metadata record sits, so it replays over that
+		// record and only a later authoritative tally pair can replace it.
+		original := newRemoteEvent(t, fixture.project, nil, "project.metadata_updated", "operator", store.InstanceUID(), time.Now().Add(time.Minute).UnixMilli(), payload)
 		q := store.(interface {
 			ExecContext(context.Context, string, ...any) (sql.Result, error)
 		})

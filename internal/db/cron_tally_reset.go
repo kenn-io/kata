@@ -1,6 +1,7 @@
 package db
 
 import (
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"strings"
@@ -52,4 +53,22 @@ func CronTallyResetClearPayload(project Project, records RelayCheckpointRecords)
 		Diff any `json:"diff"`
 	}{diff}, json.Deterministic(true))
 	return string(raw), err
+}
+
+// CronTallyMetadata returns only the reserved tally keys of a metadata
+// document, with their stored bytes, so newer-format totals pass through.
+func CronTallyMetadata(document JSONBlob) (JSONBlob, error) {
+	current := map[string]jsontext.Value{}
+	if len(document) > 0 {
+		if err := json.Unmarshal([]byte(document), &current); err != nil {
+			return "", err
+		}
+	}
+	for key := range current {
+		if !strings.HasPrefix(key, CronTallyPrefix) {
+			delete(current, key)
+		}
+	}
+	raw, err := json.Marshal(current, json.Deterministic(true))
+	return JSONBlob(raw), err
 }

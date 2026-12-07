@@ -66,14 +66,14 @@ func RelayCaptureIssueClock(ctx context.Context, tx Transaction, projectID int64
 }
 
 // RelayCheckpointStateEvent is one current-state record checkpoint creation
-// writes into the project's history at the capture boundary's clock.
+// writes into the project's history, at Clock when set and otherwise at the
+// next local clock, after all retained history.
 type RelayCheckpointStateEvent struct {
-	UID       string
 	Project   Project
 	Type      string
 	Actor     string
 	Payload   string
-	Clock     EventHLCTimestamp
+	Clock     *EventHLCTimestamp
 	CreatedAt time.Time
 }
 
@@ -252,31 +252,28 @@ func (p RelayResetProtocol) captureRootCheckpoint(ctx context.Context, create re
 		return RelayResetCheckpoint{}, err
 	}
 	clock := EventHLCTimestamp{PhysicalMS: boundary.HLCPhysicalMS, Counter: boundary.HLCCounter}
-	state := RelayCheckpointStateEvent{Project: project, Type: "project.metadata_updated", Actor: grant.Actor, Payload: payload, Clock: clock, CreatedAt: boundary.CreatedAt}
-	if clearPayload != "" {
-		first, err := uid.New()
-		if err != nil {
-			return RelayResetCheckpoint{}, err
-		}
-		second, err := uid.New()
-		if err != nil {
-			return RelayResetCheckpoint{}, err
-		}
-		// Explicitly order the pair at the same durable boundary clock, including
-		// if the OS clock moves backward between UID generation calls.
-		if first > second {
-			first, second = second, first
-		}
-		state.UID = first
-		state.Payload = clearPayload
-		if err := p.Backend.InsertRelayCheckpointStateEvent(capture, state); err != nil {
-			return RelayResetCheckpoint{}, err
-		}
-		state.UID = second
-		state.Payload = payload
-	}
+	state := RelayCheckpointStateEvent{Project: project, Type: "project.metadata_updated", Actor: grant.Actor, Payload: payload, Clock: &clock, CreatedAt: boundary.CreatedAt}
 	if err := p.Backend.InsertRelayCheckpointStateEvent(capture, state); err != nil {
 		return RelayResetCheckpoint{}, err
+	}
+	if clearPayload != "" {
+		// Retained history replays over the ordinary record above, so the
+		// authoritative tally pair takes the next local clocks, after every
+		// retained event that could carry a stale total.
+		tallies, err := CronTallyMetadata(project.Metadata)
+		if err != nil {
+			return RelayResetCheckpoint{}, err
+		}
+		replacement, err := ProjectMetadataAdoptionPayload(tallies)
+		if err != nil {
+			return RelayResetCheckpoint{}, err
+		}
+		state.Clock, state.CreatedAt = nil, time.Now().UTC()
+		for _, state.Payload = range []string{clearPayload, replacement} {
+			if err := p.Backend.InsertRelayCheckpointStateEvent(capture, state); err != nil {
+				return RelayResetCheckpoint{}, err
+			}
+		}
 	}
 	records, err = p.Backend.RelayCheckpointRecords(ctx, project, boundary.ID, false)
 	if err != nil {

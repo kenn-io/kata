@@ -206,11 +206,21 @@ func RelayCheckpointBaselineRecords(project Project, instanceUID, actor string, 
 		return RelayCheckpointBaseline{}, err
 	}
 	if clearPayload != "" {
-		clearRecord, err := relayCheckpointEntityRecord(project, instanceUID, actor, "project.metadata_updated", nil, clearPayload)
+		tallies, err := CronTallyMetadata(project.Metadata)
 		if err != nil {
 			return RelayCheckpointBaseline{}, err
 		}
-		baseline.Entities = append([][]byte{clearRecord}, baseline.Entities...)
+		replacement, err := ProjectMetadataAdoptionPayload(tallies)
+		if err != nil {
+			return RelayCheckpointBaseline{}, err
+		}
+		for _, payload := range []string{clearPayload, replacement} {
+			record, err := relayCheckpointEntityRecord(project, instanceUID, actor, "project.metadata_updated", nil, payload)
+			if err != nil {
+				return RelayCheckpointBaseline{}, err
+			}
+			baseline.Entities = append(baseline.Entities, record)
+		}
 	}
 
 	for _, issue := range issues {

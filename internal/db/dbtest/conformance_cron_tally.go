@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"math"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,8 +20,14 @@ import (
 	"pgregory.net/rapid"
 )
 
+// cronRapidChecks serializes every use of the process-wide rapid.checks flag,
+// since conformance scenarios run in parallel.
+var cronRapidChecks sync.Mutex
+
 func checkCronRapidCases(t *testing.T, cases int, property func(*rapid.T)) {
 	t.Helper()
+	cronRapidChecks.Lock()
+	defer cronRapidChecks.Unlock()
 	checks := flag.Lookup("rapid.checks")
 	require.NotNil(t, checks, "rapid checks flag is registered")
 	previous := checks.Value.String()
