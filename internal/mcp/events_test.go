@@ -418,7 +418,7 @@ func TestSubscribeOutlivesTheOrdinaryRequestTimeout(t *testing.T) {
 // in-memory stdio-style transport and returns the decoded response.
 func stdioRPC(t *testing.T, client *kataclient.Client, request string) map[string]any {
 	t.Helper()
-	server, err := New(Options{Client: client, Scope: boundTestScope(t), Actor: "example-agent", Version: "test", Events: true})
+	server, err := New(t.Context(), Options{Client: client, Scope: boundTestScope(t), Actor: "example-agent", Version: "test", Events: true})
 	require.NoError(t, err)
 	serverTransport, clientTransport := sdkmcp.NewInMemoryTransports()
 	serverSession, err := server.Connect(t.Context(), serverTransport, nil)
