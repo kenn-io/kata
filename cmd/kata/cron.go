@@ -3,9 +3,8 @@ package main
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
-	"io"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -94,7 +93,7 @@ kata_skills {"name":"cron"}.`,
 			return err
 		},
 	}
-	command.AddCommand(runs, capabilities, newCronProjectPauseCmd(true), newCronProjectPauseCmd(false), newCronNewUIDCmd(), guide)
+	command.AddCommand(runs, capabilities, newCronProjectPauseCmd(true), newCronProjectPauseCmd(false), newCronNewUIDCmd(), newCronConformanceCmd(), guide)
 	return command
 }
 
@@ -640,25 +639,16 @@ func (o *cronCLIOptions) readRequest(cmd *cobra.Command) ([]byte, error) {
 		}
 		return nil, cronCLIValidation("--file is required; use --file - for stdin")
 	}
-	reader := cmd.InOrStdin()
-	if o.file != "-" {
-		file, err := os.Open(o.file)
-		if err != nil {
-			return nil, err
-		}
-		defer func() { _ = file.Close() }()
-		reader = file
-	}
 	limit := int64(cronDefinitionRequestLimit)
 	if o.resource == "run" {
 		limit = db.CronObservationLimit
 	}
-	raw, err := io.ReadAll(io.LimitReader(reader, limit+1))
+	raw, err := readCronInput(cmd.Context(), cmd.InOrStdin(), o.file, limit)
+	if errors.Is(err, errCronInputTooLarge) {
+		return nil, cronCLIValidation("cron request exceeds its byte limit")
+	}
 	if err != nil {
 		return nil, err
-	}
-	if int64(len(raw)) > limit {
-		return nil, cronCLIValidation("cron request exceeds its byte limit")
 	}
 	return raw, nil
 }

@@ -2915,6 +2915,8 @@ kata cron request list [--state pending|answered|expired] --json
 kata cron new-uid --json
 kata cron capabilities --json
 kata cron guide
+kata cron conformance export --dir ./adapter-vectors [--declaration declaration.json] [--schema schema]
+kata cron conformance check --answers answers.jsonl
 kata cron run observe <run-uid> --json-input observation.json --json
 kata cron run list [--limit 100] [--before-uid <uid>] [--job-uid <job-uid>] [--status <status>[,<status>...]] [--reason <code>] --json
 kata cron run show <run-uid> --json
@@ -2944,6 +2946,9 @@ The planning-date read returns native resolved dates without changing readiness.
 and writes nothing. `--apply` records an `unknown` outcome, and `--force`
 permits a run before its stale deadline. See
 [Reap abandoned evidence](cron.md#reap-abandoned-evidence).
+
+For offline adapter checks and declarations, see
+[adapter conformance](cron.md#adapter-conformance).
 
 ## Federation
 

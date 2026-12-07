@@ -76,6 +76,29 @@ func (j JobDefinition) ValidateVersion() error {
 	return nil
 }
 
+// ValidateWorkflowStepReferences checks portable keys, retry bounds and ordered dependencies.
+func ValidateWorkflowStepReferences(steps []WorkflowStep) error {
+	seen := make(map[string]bool, len(steps))
+	for i, step := range steps {
+		stepError := func(message string) error {
+			return invalid(fmt.Sprintf("step %d %q: %s", i+1, step.Key, message))
+		}
+		if !portableKey(step.Key) || seen[step.Key] {
+			return stepError("step keys must be unique portable names")
+		}
+		if step.Retries < 0 || step.Retries > 100 {
+			return stepError("retry count must be between 0 and 100")
+		}
+		for _, previous := range step.After {
+			if !seen[previous] {
+				return stepError("dependencies must name earlier steps")
+			}
+		}
+		seen[step.Key] = true
+	}
+	return nil
+}
+
 // Validate checks the portable job contract without granting execution.
 func (j JobDefinition) Validate() error {
 	if err := j.ValidateVersion(); err != nil {
@@ -212,21 +235,12 @@ func (f WorkflowDefinition) Validate() error {
 	if len(f.Steps) == 0 {
 		return invalid("workflow requires steps")
 	}
-	seen := map[string]bool{}
+	if err := ValidateWorkflowStepReferences(f.Steps); err != nil {
+		return err
+	}
 	for i, step := range f.Steps {
 		stepError := func(message string) error {
 			return invalid(fmt.Sprintf("step %d %q: %s", i+1, step.Key, message))
-		}
-		if !portableKey(step.Key) || seen[step.Key] {
-			return stepError("step keys must be unique portable names")
-		}
-		if step.Retries < 0 || step.Retries > 100 {
-			return stepError("retry count must be between 0 and 100")
-		}
-		for _, previous := range step.After {
-			if !seen[previous] {
-				return stepError("dependencies must name earlier steps")
-			}
 		}
 		switch step.Kind {
 		case "command":
@@ -247,7 +261,6 @@ func (f WorkflowDefinition) Validate() error {
 		if err := validateOptions(step.Options); err != nil {
 			return fmt.Errorf("step %d %q: %w", i+1, step.Key, err)
 		}
-		seen[step.Key] = true
 	}
 	if err := validateOptions(f.Options); err != nil {
 		return err

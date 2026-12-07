@@ -9,6 +9,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Check adapter scheduling and workflow decisions with the opt-in
+  [adapter conformance profile](reference/cron.md#adapter-conformance), public
+  Go harness and offline `kata cron conformance export|check`. Frozen v1 stays
+  the default; explicit v2 adds successful dependency and multi-parent coverage.
+  Adapters can also declare drop records and occupied-gate expiry.
 - Keep OpenCode subagents focused: a session started with a parent, such as a
   task-tool subagent, no longer gets the Kata contract or the lead's inbox in
   either generated plugin; the lead keeps both. With v1 plugins, children still
