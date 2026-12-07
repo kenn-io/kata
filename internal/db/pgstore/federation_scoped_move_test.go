@@ -15,19 +15,19 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/shortid"
-	"go.kenn.io/kata/internal/testenv"
 	katauid "go.kenn.io/kata/internal/uid"
 )
 
-func openScopedPGStore(t *testing.T, schema string) *Store {
+func openScopedPGStore(t *testing.T) *Store {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := defaultSchemaTemplate.NewDatabase(t, ctx)
 	t.Cleanup(cleanup)
-	store, err := OpenWithConfig(ctx, dsn, Config{Schema: schema, SchemaMode: SchemaModeBootstrap})
+	store, err := Open(ctx, dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	return store
@@ -74,7 +74,7 @@ func pgMovePayload(issue db.Issue, from, to db.Project, toShortID, snapshot stri
 }
 
 func TestPGMaterializeFederatedEventsScopedMoveAndForeignEnvelopeLeavesSiblingsAlone(t *testing.T) {
-	store := openScopedPGStore(t, "scoped_pull_move")
+	store := openScopedPGStore(t)
 	ctx := t.Context()
 
 	source, err := store.CreateProject(ctx, "source-project")
@@ -144,7 +144,7 @@ func TestPGMaterializeFederatedEventsScopedMoveAndForeignEnvelopeLeavesSiblingsA
 }
 
 func TestPGMaterializeFederatedEventsScopedSnapshotRelocationAndCronLeavesSiblingsAlone(t *testing.T) {
-	store := openScopedPGStore(t, "scoped_pull_reloc_cron")
+	store := openScopedPGStore(t)
 	ctx := t.Context()
 
 	source, err := store.CreateProject(ctx, "source-project")
@@ -218,7 +218,7 @@ func TestPGMaterializeFederatedEventsScopedSnapshotRelocationAndCronLeavesSiblin
 
 func TestPGIngestAckAndRelayStayScoped(t *testing.T) {
 	t.Run("ingest-move-and-edit-on-moved-issue", func(t *testing.T) {
-		store := openScopedPGStore(t, "scoped_ingest_move")
+		store := openScopedPGStore(t)
 		ctx := t.Context()
 
 		source, err := store.CreateProject(ctx, "source-project")
@@ -282,7 +282,7 @@ func TestPGIngestAckAndRelayStayScoped(t *testing.T) {
 	})
 
 	t.Run("acknowledge-push-superseded-snapshots", func(t *testing.T) {
-		store := openScopedPGStore(t, "scoped_ack_push")
+		store := openScopedPGStore(t)
 		ctx := t.Context()
 
 		project, err := store.CreateProject(ctx, "spoke-project")
@@ -348,7 +348,7 @@ func TestPGIngestAckAndRelayStayScoped(t *testing.T) {
 	})
 
 	t.Run("accept-relay-deliveries", func(t *testing.T) {
-		store := openScopedPGStore(t, "scoped_relay_ingest")
+		store := openScopedPGStore(t)
 		ctx := t.Context()
 
 		project, err := store.CreateProject(ctx, "relay-scoped-project")
@@ -439,7 +439,7 @@ func TestPGIngestAckAndRelayStayScoped(t *testing.T) {
 }
 
 func TestPGFederationFoldScopedMatchesFullQuery(t *testing.T) {
-	store := openScopedPGStore(t, "scoped_fold_equiv")
+	store := openScopedPGStore(t)
 	ctx := t.Context()
 
 	dest, err := store.CreateProject(ctx, "dest-project")
@@ -534,7 +534,7 @@ func TestPGFederationFoldScopedMatchesFullQuery(t *testing.T) {
 
 func TestPGMaterializeFederatedEventsParkedMoveAndRepeatedAdoptionStayScoped(t *testing.T) {
 	t.Run("parked-move-and-links", func(t *testing.T) {
-		store := openScopedPGStore(t, "scoped_parked_move")
+		store := openScopedPGStore(t)
 		ctx := t.Context()
 
 		source, err := store.CreateProject(ctx, "source-project")
@@ -584,7 +584,7 @@ func TestPGMaterializeFederatedEventsParkedMoveAndRepeatedAdoptionStayScoped(t *
 	})
 
 	t.Run("repeated-adoption-deltas-and-large-batch", func(t *testing.T) {
-		store := openScopedPGStore(t, "scoped_repeated_large")
+		store := openScopedPGStore(t)
 		ctx := t.Context()
 
 		project, err := store.CreateProject(ctx, "hub-project")
@@ -696,7 +696,7 @@ func pgStoreDatabaseDeadlocks(ctx context.Context, t *testing.T, store *Store) i
 // FOR SHARE -> FOR UPDATE upgrade (which withSerializableTx would otherwise
 // hide behind a retry while incrementing pg_stat_database.deadlocks).
 func TestPGScopedMoveUpgradeLockConcurrencyDoesNotDeadlock(t *testing.T) {
-	store := openScopedPGStore(t, "scoped_lock_upgrade")
+	store := openScopedPGStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 
@@ -795,7 +795,7 @@ func TestPGScopedMoveUpgradeLockConcurrencyDoesNotDeadlock(t *testing.T) {
 
 func TestPGMaterializeFederatedEventsRematchConsistentAcrossPulledSubsets(t *testing.T) {
 	ctx := t.Context()
-	store := openScopedPGStore(t, "scoped_rematch_subset")
+	store := openScopedPGStore(t)
 	project, err := store.CreateProject(ctx, "pg-rematch-source")
 	require.NoError(t, err)
 	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
@@ -830,7 +830,7 @@ func TestPGMaterializeFederatedEventsRematchConsistentAcrossPulledSubsets(t *tes
 
 func TestPGAcknowledgeSupersededFederationSnapshotsReturnsAffectedIssueUIDs(t *testing.T) {
 	ctx := t.Context()
-	store := openScopedPGStore(t, "scoped_superseded_ack")
+	store := openScopedPGStore(t)
 	project, err := store.CreateProject(ctx, "pg-superseded-ack")
 	require.NoError(t, err)
 	first, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "first", Author: "tester"})

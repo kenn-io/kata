@@ -190,27 +190,17 @@ func openInternal(
 		return nil, err
 	}
 	s.installedFreshSchema = installedFresh
+	// Secondary pools share connConfig, which sdb.PingContext and schema
+	// validation already verified; open their connections lazily on first use
+	// so idle stores do not hold extra PostgreSQL backends.
 	s.idempotencyDB = newPostgresPool(*connConfig, pools.idempotencyMaxOpen, pools.idempotencyMaxIdle)
-	if err := s.idempotencyDB.PingContext(ctx); err != nil {
-		_ = s.Close()
-		return nil, fmt.Errorf("ping postgres idempotency coordinator: %w", err)
-	}
 	s.eventClockDB = newPostgresPool(*connConfig, eventClockMaxOpenConns, eventClockMaxIdleConns)
-	if err := s.eventClockDB.PingContext(ctx); err != nil {
-		_ = s.Close()
-		return nil, fmt.Errorf("ping postgres event clock reader: %w", err)
-	}
 	s.federationLockDB = newPostgresPool(
 		*connConfig, pools.federationLockMaxOpen, pools.federationLockMaxIdle,
 	)
-	// Opened lazily: only a serving hub listens or publishes poll wakeups.
 	s.pollWakeDB = newPostgresPool(*connConfig, pollWakeMaxOpenConns, pollWakeMaxOpenConns)
 	// The store owns this context's lifetime; Close cancels it.
 	s.pollWakeCtx, s.stopPollWake = context.WithCancel(context.Background())
-	if err := s.federationLockDB.PingContext(ctx); err != nil {
-		_ = s.Close()
-		return nil, fmt.Errorf("ping postgres federation lock coordinator: %w", err)
-	}
 	if serving {
 		if err := s.acquireServingLease(ctx); err != nil {
 			_ = s.Close()

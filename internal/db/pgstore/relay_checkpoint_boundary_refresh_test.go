@@ -11,6 +11,7 @@ import (
 )
 
 func TestRelayRootCheckpointLaterBoundary(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(t.Context(), dsn)

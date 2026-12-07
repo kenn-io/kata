@@ -31,6 +31,7 @@ func (q *capturedMoveLookup) QueryRowContext(ctx context.Context, query string, 
 // Creation checks historical reservations even without a current collision.
 // Both move history and reset references must use existing event indexes.
 func TestMovedIssueLookupUsesIssueHistoryIndexes(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	store, _ := openConformanceStore(t)
 	source, err := store.CreateProject(t.Context(), "source-project")
 	require.NoError(t, err)
