@@ -64,6 +64,9 @@ func (d *Store) mergeProjects(ctx context.Context, p db.MergeProjectsParams) (db
 			return db.ProjectMergeResult{}, err
 		}
 	}
+	if err := db.CheckCronMergeCallerTx(ctx, tx, p.Access, source, target); err != nil {
+		return db.ProjectMergeResult{}, err
+	}
 	cronEvent, err := d.cronSQL().MergeProjects(ctx, tx, source, target, p.Actor)
 	if err != nil {
 		return db.ProjectMergeResult{}, err
@@ -177,6 +180,9 @@ func (d *Store) mergeProjects(ctx context.Context, p db.MergeProjectsParams) (db
 			targetName, target.ID); err != nil {
 			return db.ProjectMergeResult{}, fmt.Errorf("update target project: %w", err)
 		}
+	}
+	if err := db.DeleteCronAccessPolicyTx(ctx, tx, source.UID); err != nil {
+		return db.ProjectMergeResult{}, err
 	}
 	if err := deleteProjectRelayMetadata(ctx, tx, source.UID); err != nil {
 		return db.ProjectMergeResult{}, fmt.Errorf("delete source project relay metadata: %w", err)

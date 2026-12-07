@@ -170,6 +170,8 @@ func TestCronCapabilitiesAdvertiseUsageSource(t *testing.T) {
 			server.Handler().ServeHTTP(out, request)
 			require.Equal(t, http.StatusOK, out.Code, out.Body.String())
 			require.Contains(t, out.Body.String(), `"source":"`+tc.source+`"`)
+			// No authenticated actor can hold a cron grant.
+			require.Contains(t, out.Body.String(), `"access":{"define":false,"observe":false}`)
 		})
 	}
 }

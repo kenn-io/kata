@@ -2885,6 +2885,7 @@ For common native child jobs and adapter prompt jobs, use
 You must supply explicit `--enabled`, `--catchup`, `--overlap`, schedule, and
 action choices. Advanced definitions and all updates still use the JSON file
 route.
+See [cron permissions](cron.md#permissions) for owner-managed define and observe grants.
 
 `kata cron guide` prints the embedded [authoring guide](../guide/cron-authoring.md)
 as Markdown without contacting a daemon. It matches the installed CLI version
@@ -2915,6 +2916,8 @@ kata cron request list [--state pending|answered|expired] --json
 kata cron new-uid --json
 kata cron capabilities --json
 kata cron guide
+kata cron access show example-project --agent
+kata cron access set example-project --define teams --define-team authors --agent
 kata cron run observe <run-uid> --json-input observation.json --json
 kata cron run list [--limit 100] [--before-uid <uid>] [--job-uid <job-uid>] [--status <status>[,<status>...]] [--reason <code>] --json
 kata cron run show <run-uid> --json

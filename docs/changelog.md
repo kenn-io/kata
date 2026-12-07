@@ -48,6 +48,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 - Make issue discovery and mutation tools available at startup in
   `kata mcp serve`.
+- Let the daemon owner limit who may define cron execution jobs and who may
+  report run evidence with separate team grants, managed by `kata cron access`
+  and owner-only `GET` and `PUT /api/v1/projects/{project_id}/cron/access`.
+  Cron capabilities report the caller's effective grants. Existing projects
+  allow both until the owner sets a policy. Requires daemon API `0.115.0`. See
+  [cron permissions](reference/cron.md#permissions).
 - Close abandoned running cron runs under your own attribution with
   `kata cron run reap <run-uid>` (API `0.108.0`). Reap previews by default,
   `--apply` records an `unknown` outcome while keeping the original starter,

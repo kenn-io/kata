@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -1739,6 +1740,83 @@ func TestMergeProject_RestrictedSourceIntoOpenTargetReturns409(t *testing.T) {
 	})
 
 	assertAPIError(t, resp.StatusCode, bs, 409, "project_merge_access_policy")
+}
+
+// Identical visibility with incompatible cron grants must tell the caller which
+// cron grant to narrow, not to change the project's visibility.
+func TestMergeProject_CronGrantConflictNamesTheGrant(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		define, observe bool
+		message, hint   string
+		unwanted        string
+	}{
+		{"define", true, false, "cron define grant", "target's cron define grant", "observe"},
+		{"observe", false, true, "cron observe grant", "target's cron observe grant", "define"},
+		{"both", true, true, "cron define and observe grants", "target's cron define and observe grants", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts, h := startDefaultTestServer(t)
+			ctx := t.Context()
+			source, err := h.db.CreateProject(ctx, "source")
+			require.NoError(t, err)
+			target, err := h.db.CreateProject(ctx, "target")
+			require.NoError(t, err)
+			team, _, err := h.db.CreateTeam(ctx, "source-team", "admin")
+			require.NoError(t, err)
+			policy, err := h.db.CronAccessPolicy(ctx, source.UID)
+			require.NoError(t, err)
+			restricted := db.CronGrant{Mode: "teams", TeamUIDs: []string{team.UID}}
+			if tc.define {
+				policy.Define = restricted
+			}
+			if tc.observe {
+				policy.Observe = restricted
+			}
+			_, _, err = h.db.SetCronAccessPolicy(ctx, policy, "admin")
+			require.NoError(t, err)
+
+			resp, bs := postJSON(t, ts, "/api/v1/projects/"+strconv.FormatInt(target.ID, 10)+"/merge", map[string]any{
+				"source_project_id": source.ID, "actor": "user-a",
+			})
+
+			envelope := assertAPIError(t, resp.StatusCode, bs, 409, "project_merge_access_policy")
+			require.Contains(t, envelope.Error.Message, tc.message)
+			require.Contains(t, envelope.Error.Hint, tc.hint)
+			require.NotContains(t, envelope.Error.Hint, "teams-only access policy")
+			if tc.unwanted != "" {
+				require.NotContains(t, envelope.Error.Message+envelope.Error.Hint, tc.unwanted)
+			}
+		})
+	}
+}
+
+// The daemon owner is not constrained by cron grants, so a merge of a source
+// holding an executable workflow into a restricted target still succeeds.
+func TestMergeProject_OwnerIsNotCronConstrained(t *testing.T) {
+	ts, h := startDefaultTestServer(t)
+	ctx := t.Context()
+	source, err := h.db.CreateProject(ctx, "source")
+	require.NoError(t, err)
+	target, err := h.db.CreateProject(ctx, "target")
+	require.NoError(t, err)
+	_, _, err = h.db.PutCronWorkflow(ctx, db.PutCronWorkflow{ProjectID: source.ID, Name: "Review workflow", Actor: "user-a", Definition: cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "inspect", Kind: "command", Command: "git status"}}}})
+	require.NoError(t, err)
+	policy, err := h.db.CronAccessPolicy(ctx, target.UID)
+	require.NoError(t, err)
+	policy.Define = db.CronGrant{Mode: "teams"}
+	policy.Observe = db.CronGrant{Mode: "teams"}
+	_, _, err = h.db.SetCronAccessPolicy(ctx, policy, "admin")
+	require.NoError(t, err)
+
+	resp, bs := postJSON(t, ts, "/api/v1/projects/"+strconv.FormatInt(target.ID, 10)+"/merge", map[string]any{
+		"source_project_id": source.ID, "actor": "user-a",
+	})
+
+	require.Equal(t, 200, resp.StatusCode, string(bs))
+	workflows, err := h.db.ListCronWorkflows(ctx, db.CronList{ProjectID: target.ID})
+	require.NoError(t, err)
+	require.Len(t, workflows, 1)
 }
 
 func TestInit_MergedKataTomlNameResolvesToSurvivingProject(t *testing.T) {
