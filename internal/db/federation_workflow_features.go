@@ -101,12 +101,73 @@ func payloadHasArgvWorkflow(kind, payload string) (argv bool, err error) {
 	return argv, nil
 }
 
+// classifyRetainedWorkflow decides what a retained workflow definition event
+// needs before it may leave this daemon. Argv steps read as ordinary command
+// steps; if the definition then decodes, only the argv feature is required.
+// Anything else this version cannot decode, such as a later definition
+// version, an unknown step kind or a null shape, is held evidence.
+func classifyRetainedWorkflow(kind, payload string) (argv bool, err error) {
+	if !workflowDefinitionEvent(kind) {
+		return false, nil
+	}
+	argv, err = payloadHasArgvWorkflow(kind, payload)
+	if err != nil {
+		return false, ErrHeldWorkflowEvidence
+	}
+	if argv {
+		if payload, err = argvStepsAsCommands(payload); err != nil {
+			return false, ErrHeldWorkflowEvidence
+		}
+	}
+	if representableWorkflowEvent("", kind, payload) != nil {
+		return false, ErrHeldWorkflowEvidence
+	}
+	return argv, nil
+}
+
+// argvStepsAsCommands rewrites each argv step as a command step so the rest
+// of the definition can be checked by this version's decoder.
+func argvStepsAsCommands(payload string) (string, error) {
+	var event, definition map[string]jsontext.Value
+	if err := json.Unmarshal([]byte(payload), &event); err != nil || event == nil {
+		return "", fmt.Errorf("workflow event payload must be an object: %w", err)
+	}
+	if err := json.Unmarshal(event["definition"], &definition); err != nil || definition == nil {
+		return "", fmt.Errorf("workflow definition must be an object: %w", err)
+	}
+	var steps []map[string]jsontext.Value
+	if err := json.Unmarshal(definition["steps"], &steps); err != nil {
+		return "", err
+	}
+	for _, step := range steps {
+		if step == nil {
+			return "", fmt.Errorf("workflow step must be an object")
+		}
+		var kind string
+		if err := json.Unmarshal(step["kind"], &kind); err != nil {
+			return "", err
+		}
+		if kind == "argv" {
+			delete(step, "argv")
+			step["kind"], step["command"] = jsontext.Value(`"command"`), jsontext.Value(`"argv"`)
+		}
+	}
+	var err error
+	if definition["steps"], err = json.Marshal(steps); err != nil {
+		return "", err
+	}
+	if event["definition"], err = json.Marshal(definition); err != nil {
+		return "", err
+	}
+	encoded, err := json.Marshal(event)
+	return string(encoded), err
+}
+
 // projectWorkflowArgvRequired reports whether the project's retained workflow
 // history, its definition events (tombstones included) or its stored rows,
-// uses the reserved argv step kind. The LIKE filters keep decoding to
-// candidates: an escaped name can hide "argv", so any escape is a candidate,
-// and "null" catches the null shapes older daemons stored. History this
-// daemon cannot classify is held evidence that no peer may receive.
+// uses the reserved argv step kind. Every definition is decoded, because a
+// later version or unknown step kind leaves no textual marker; history this
+// daemon cannot decode is held evidence that no peer may receive.
 func projectWorkflowArgvRequired(ctx context.Context, q interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }, projectUID string) (bool, error) {
@@ -115,7 +176,7 @@ func projectWorkflowArgvRequired(ctx context.Context, q interface {
 		return false, err
 	}
 	defer func() { _ = rows.Close() }()
-	// Read every candidate: held history anywhere outranks argv elsewhere.
+	// Read every row: held history anywhere outranks argv elsewhere.
 	argv := false
 	for rows.Next() {
 		var kind, payload string
@@ -125,24 +186,19 @@ func projectWorkflowArgvRequired(ctx context.Context, q interface {
 		if kind == "projection" {
 			kind, payload = "cron.workflow.snapshot", `{"definition":`+payload+`}`
 		}
-		found, err := payloadHasArgvWorkflow(kind, payload)
+		found, err := classifyRetainedWorkflow(kind, payload)
 		if err != nil {
-			return false, ErrHeldWorkflowEvidence
+			return false, err
 		}
 		argv = argv || found
 	}
 	return argv, rows.Err()
 }
 
-// projectWorkflowHistorySQL selects a project's candidate workflow rows and
-// definition events. The leading type LIKE 'cron.%' term matches the partial
-// idx_events_project_cron, so a relay poll never reads ordinary history.
+// projectWorkflowHistorySQL selects every workflow row and definition event of
+// a project. The leading type LIKE 'cron.%' term matches the partial cron event
+// indexes, so a relay poll never reads ordinary history.
 func projectWorkflowHistorySQL() string {
-	return `SELECT 'projection',definition_json FROM cron_workflows WHERE project_id=(SELECT id FROM projects WHERE uid=$1) AND (` + workflowArgvCandidate("definition_json") + `)
-UNION ALL SELECT type,payload FROM events WHERE project_id=(SELECT id FROM projects WHERE uid=$1) AND type LIKE 'cron.%' AND type IN (` + cronWorkflowEventTypesSQL() + `) AND (` + workflowArgvCandidate("payload") + `)`
-}
-
-// An explicit escape keeps backslash literal on both SQLite and PostgreSQL.
-func workflowArgvCandidate(column string) string {
-	return column + ` LIKE '%argv%' OR ` + column + ` LIKE '%null%' OR ` + column + ` LIKE '%\u%' ESCAPE '!'`
+	return `SELECT 'projection',definition_json FROM cron_workflows WHERE project_id=(SELECT id FROM projects WHERE uid=$1)
+UNION ALL SELECT type,payload FROM events WHERE project_id=(SELECT id FROM projects WHERE uid=$1) AND type LIKE 'cron.%' AND type IN (` + cronWorkflowEventTypesSQL() + `)`
 }

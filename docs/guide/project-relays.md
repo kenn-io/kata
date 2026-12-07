@@ -223,8 +223,9 @@ event stream pauses at the crossing until the peer is upgraded.
 A relay also checks the project's whole retained workflow history before it
 sends any events or a reset checkpoint. History that uses the reserved `argv`
 step kind waits for a peer that advertises it, so a peer never holds part of a
-workflow's history. If the refusal names a held legacy workflow, upgrading
-cannot clear it; take an [owner backup](../operations/backup-restore.md#full-backup)
+workflow's history. If the refusal names a held workflow definition, one this
+version cannot read such as a legacy null shape or a later definition version,
+upgrading the peer cannot clear it; take an [owner backup](../operations/backup-restore.md#full-backup)
 and follow [held legacy workflow recovery](../reference/cron.md#held-legacy-workflows).
 Either refusal leaves relay cursors and the enrollment unchanged.
 

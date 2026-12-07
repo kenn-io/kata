@@ -271,7 +271,7 @@ func checkCronSummaryProbeCandidates(t *testing.T, store db.Storage, backend Bac
 	require.Equal(t, []int{1, 0}, probe.candidates)
 	probe.candidates = nil
 	require.NoError(t, db.RequireProjectEventFeatures(db.WithFederationEventFeatures(ctx, db.MergeEventFeatures(db.CronRunSummaryV2Feature, db.CronWorkflowArgvEventFeature)), probe, project.UID, postgres))
-	require.Equal(t, []int{0}, probe.candidates, "a fully capable relay gate reads no summary candidates; only the held workflow scan runs")
+	require.Equal(t, []int{2}, probe.candidates, "a fully capable relay gate reads no summary candidates; only the workflow scan reads the one workflow's row and event")
 	return nil
 }
 

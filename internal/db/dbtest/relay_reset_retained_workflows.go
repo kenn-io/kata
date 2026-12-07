@@ -42,7 +42,7 @@ func RunRelayResetRetainedCheckpointWorkflows(t *testing.T, root db.Storage, ope
 		key := db.RelayResetMetadataPrefix + fixture.project.UID + "." + binding
 		var raw string
 		require.NoError(t, q.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, key).Scan(&raw))
-		restored := retainedArgvCheckpoint(t, raw, workflow.UID, fixture.signer.PrivateKey)
+		restored := retainedWorkflowCheckpoint(t, raw, workflow.UID, argvDefinition, fixture.signer.PrivateKey)
 		_, err = q.ExecContext(ctx, `UPDATE meta SET value=$1 WHERE key=$2`, restored, key)
 		require.NoError(t, err)
 		before := relayStateForBinding(t, root, binding)
@@ -54,6 +54,12 @@ func RunRelayResetRetainedCheckpointWorkflows(t *testing.T, root db.Storage, ope
 		require.Equal(t, restored, kept)
 		_, err = resetter.CreateRelayReset(capable, binding, fixture.signer)
 		require.NoError(t, err, "a peer advertising argv still receives the retained checkpoint")
+		// A later definition version is held for every peer.
+		later := retainedWorkflowCheckpoint(t, raw, workflow.UID, `{"version":2,"steps":[{"key":"inspect","kind":"command","command":"git status"}]}`, fixture.signer.PrivateKey)
+		_, err = q.ExecContext(ctx, `UPDATE meta SET value=$1 WHERE key=$2`, later, key)
+		require.NoError(t, err)
+		_, err = resetter.CreateRelayReset(capable, binding, fixture.signer)
+		require.ErrorIs(t, err, db.ErrHeldWorkflowEvidence)
 	})
 
 	t.Run("relay keeps retained argv checkpoint", func(t *testing.T) {
@@ -91,7 +97,7 @@ func RunRelayResetRetainedCheckpointWorkflows(t *testing.T, root db.Storage, ope
 		key := db.RelayResetMetadataPrefix + fixture.project.UID
 		var installed string
 		require.NoError(t, dq.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, key).Scan(&installed))
-		restored := retainedArgvCheckpoint(t, installed, workflow.UID, fixture.signer.PrivateKey)
+		restored := retainedWorkflowCheckpoint(t, installed, workflow.UID, argvDefinition, fixture.signer.PrivateKey)
 		_, err = dq.ExecContext(ctx, `UPDATE meta SET value=$1 WHERE key=$2`, restored, key)
 		require.NoError(t, err)
 		require.ErrorIs(t, installer.InstallRelayReset(ctx, binding, next.Manifest, next.Snapshot, next.Translation), db.ErrFederationIngestValidation)
@@ -108,10 +114,12 @@ func RunRelayResetRetainedCheckpointWorkflows(t *testing.T, root db.Storage, ope
 	})
 }
 
-// retainedArgvCheckpoint rewrites the workflow's current-state record in a
-// retained checkpoint to an argv definition this version cannot decode, signed
-// as a newer root would have signed it.
-func retainedArgvCheckpoint(t *testing.T, raw, workflowUID string, key ed25519.PrivateKey) string {
+const argvDefinition = `{"version":1,"steps":[{"key":"literal","kind":"argv","argv":["true"]}]}`
+
+// retainedWorkflowCheckpoint rewrites the workflow's current-state record in a
+// retained checkpoint to a definition this version cannot decode, signed as a
+// newer root would have signed it.
+func retainedWorkflowCheckpoint(t *testing.T, raw, workflowUID, definition string, key ed25519.PrivateKey) string {
 	t.Helper()
 	var checkpoint db.RelayResetCheckpoint
 	require.NoError(t, json.Unmarshal([]byte(raw), &checkpoint))
@@ -130,7 +138,7 @@ func retainedArgvCheckpoint(t *testing.T, raw, workflowUID string, key ed25519.P
 			t.Fatal("expected workflow snapshot payload object")
 		}
 		require.Contains(t, string(event.Payload), workflowUID)
-		fields["definition"] = jsontext.Value(`{"version":1,"steps":[{"key":"literal","kind":"argv","argv":["true"]}]}`)
+		fields["definition"] = jsontext.Value(definition)
 		event.Payload, err = json.Marshal(fields)
 		require.NoError(t, err)
 		resignNativeEvent(t, &event)

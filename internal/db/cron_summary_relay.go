@@ -46,10 +46,10 @@ func RequireRelayCheckpointFeatures(ctx context.Context, snapshot RootResetSnaps
 	}
 	var required string
 	err := eachResetSourceEvent(snapshot, func(event RemoteEvent) error {
-		features, err := relayPayloadFeatures(event.Type, string(event.Payload))
-		if err != nil && workflowDefinitionEvent(event.Type) {
-			return ErrHeldWorkflowEvidence
+		if _, err := classifyRetainedWorkflow(event.Type, string(event.Payload)); err != nil {
+			return err
 		}
+		features, err := relayPayloadFeatures(event.Type, string(event.Payload))
 		required = MergeEventFeatures(required, features)
 		return err
 	})

@@ -51,6 +51,8 @@ func checkRelayArgvWorkflowFence(t *testing.T, store db.Storage, backend Backend
 		{name: "tombstoned projection", projection: argv, deleted: "2026-11-08T12:00:00Z"},
 		{name: "null-shaped projection", projection: `{"version":1,"steps":null}`, held: true},
 		{name: "argv projection beside held event", projection: argv, event: `{"definition":{"version":1,"steps":null}}`, held: true},
+		{name: "later version event", event: `{"definition":{"version":2,"steps":[{"key":"inspect","kind":"command","command":"git status"}]}}`, held: true},
+		{name: "unknown step kind event", event: `{"definition":{"version":1,"steps":[{"key":"later","kind":"future"}]}}`, held: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.event != "" {
