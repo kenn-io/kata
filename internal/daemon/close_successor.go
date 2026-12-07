@@ -41,10 +41,12 @@ func closeSuccessor(ctx context.Context, store db.Storage, names *projectNames, 
 	if idx < 0 {
 		return nil, nil
 	}
-	// Two layers keep a hidden target out: effectiveIssueCloseEvent already
-	// hides closes whose evidence names a project a restricted caller cannot
-	// read, and the lookups below filter by the caller's authorized projects
-	// too.
+	// The caller's read rule keeps a hidden target out: effectiveIssueCloseEvent
+	// hides closes recorded in a project the caller cannot read, and the
+	// lookups below filter by the caller's authorized projects. Embedded host
+	// principals are checked per project by the host controller, which no
+	// lookup here consults, so they only get successors in the closed issue's
+	// own project.
 	target, err := closeEvidenceTarget(ctx, store, *event, payload.Evidence[idx].IssueRef)
 	if errors.Is(err, db.ErrNotFound) {
 		return nil, nil
@@ -52,7 +54,7 @@ func closeSuccessor(ctx context.Context, store db.Storage, names *projectNames, 
 	if err != nil {
 		return nil, err
 	}
-	if target.ProjectID != issue.ProjectID && !callerReadsEveryProject(ctx) {
+	if target.ProjectID != issue.ProjectID && hostAccessGoverns(ctx) {
 		return nil, nil
 	}
 	name, err := names.name(ctx, target.ProjectID)
@@ -61,18 +63,6 @@ func closeSuccessor(ctx context.Context, store db.Storage, names *projectNames, 
 	}
 	ref := issueRefFromDB(target, name)
 	return &ref, nil
-}
-
-// callerReadsEveryProject reports whether the caller is unrestricted in the
-// project catalog: no authorized-project list, no mounted host access state,
-// and no non-owner or fixed-project access decision. A successor in another
-// project is only safe to name to such callers, since no per-project probe
-// is made here.
-func callerReadsEveryProject(ctx context.Context) bool {
-	if _, restricted := db.AuthorizedProjects(ctx); restricted {
-		return false
-	}
-	return !restrictedProjectLookup(ctx)
 }
 
 // closeEvidenceTarget resolves the issue a close's evidence names. Current

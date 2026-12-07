@@ -20,6 +20,54 @@ type successorProbe struct {
 	} `json:"successor"`
 }
 
+func TestFullAccessTokenReadsCrossProjectSuccessor(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
+	project, err := env.DB.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	other, err := env.DB.CreateProject(t.Context(), "other-project")
+	require.NoError(t, err)
+	old := createScopedHTTPTestIssue(t, env, project.ID, "Zebrafish ledger", nil)
+	replacement := createScopedHTTPTestIssue(t, env, other.ID, "Replacement plan", nil)
+	newScopedTokens(t, env, project, old)
+	_, _, changed, err := env.DB.CloseIssueWithEvents(t.Context(), old.ID, "superseded", "tester",
+		"Replaced by a plan in another project.", []db.Evidence{{Type: "superseded-by", IssueRef: replacement.UID}})
+	require.NoError(t, err)
+	require.True(t, changed)
+
+	coordinator := map[string]string{"Authorization": "Bearer coordinator-token"}
+	base := "/api/v1/projects/" + strconv.FormatInt(project.ID, 10)
+	get := func(path string) []byte {
+		t.Helper()
+		resp, body := envDoRaw(t, env, http.MethodGet, base+path, nil, coordinator)
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+		return body
+	}
+	want := "other-project#" + replacement.ShortID
+
+	var show struct {
+		Issue successorProbe `json:"issue"`
+	}
+	require.NoError(t, json.Unmarshal(get("/issues/"+old.ShortID), &show))
+	require.NotNil(t, show.Issue.Successor)
+	require.Equal(t, want, show.Issue.Successor.QualifiedID)
+
+	var list struct {
+		Issues []successorProbe `json:"issues"`
+	}
+	require.NoError(t, json.Unmarshal(get("/issues?status=closed"), &list))
+	require.Len(t, list.Issues, 1)
+	require.NotNil(t, list.Issues[0].Successor)
+	require.Equal(t, want, list.Issues[0].Successor.QualifiedID)
+
+	var search struct {
+		Results []successorProbe `json:"results"`
+	}
+	require.NoError(t, json.Unmarshal(get("/search?q="+url.QueryEscape("zebrafish")), &search))
+	require.Len(t, search.Results, 1)
+	require.NotNil(t, search.Results[0].Successor)
+	require.Equal(t, want, search.Results[0].Successor.QualifiedID)
+}
+
 func TestClosedIssueReadsCarrySuccessor(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
