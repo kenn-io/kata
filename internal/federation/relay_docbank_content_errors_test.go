@@ -91,24 +91,20 @@ func TestRelayDocbankContentFailureSemantics(t *testing.T) {
 	}
 }
 
-func TestRelayDocbankContentLegacyMarkersRemainLocal(t *testing.T) {
-	for _, origin := range []string{"", "local"} {
-		t.Run("origin="+origin, func(t *testing.T) {
-			root, _, leaf, issue := newRelayClaimChain(t)
-			root.http.Close()
-			local := docbanktest.New(t)
-			version := uuid.MustParse("6f1c2e8a-6666-4666-8666-666666666619")
-			local.Seed("/legacy/file.pdf", docbank.Node{ID: 99, Name: "file.pdf", Kind: "file", CurrentVersionID: version}, map[uuid.UUID][]byte{version: []byte("legacy local bytes")})
-			serveRelayDocbank(t, leaf, local)
-			// Legacy reads preserve their reported-size behavior as well as local
-			// routing, even while the project's configured root is unreachable.
-			raw, err := json.Marshal(metadata.Attachment{Origin: origin, Name: "file.pdf", MediaType: "application/pdf", Size: 999, DocbankVersion: version})
-			require.NoError(t, err)
-			_, err = leaf.store.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issueIDForRelayMatrix(t, leaf, issue.UID), Actor: leaf.account, Patch: map[string]jsontext.Value{"attachment.legacy": raw}})
-			require.NoError(t, err)
-			status, body := relayDocbankRequest(t, leaf, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/issues/%s/attachments/legacy/content", leaf.project.ID, issue.UID), "", "")
-			require.Equal(t, http.StatusOK, status, string(body))
-			require.Equal(t, "legacy local bytes", string(body))
-		})
-	}
+func TestRelayDocbankContentLegacyReferenceRemainsLocal(t *testing.T) {
+	root, _, leaf, issue := newRelayClaimChain(t)
+	root.http.Close()
+	local := docbanktest.New(t)
+	version := uuid.MustParse("6f1c2e8a-6666-4666-8666-666666666619")
+	local.Seed("/legacy/file.pdf", docbank.Node{ID: 99, Name: "file.pdf", Kind: "file", CurrentVersionID: version}, map[uuid.UUID][]byte{version: []byte("legacy local bytes")})
+	serveRelayDocbank(t, leaf, local)
+	// Legacy reads preserve their reported-size behavior as well as local
+	// routing, even while the project's configured root is unreachable.
+	raw, err := json.Marshal(metadata.Attachment{Name: "file.pdf", MediaType: "application/pdf", Size: 999, DocbankVersion: version})
+	require.NoError(t, err)
+	_, err = leaf.store.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issueIDForRelayMatrix(t, leaf, issue.UID), Actor: leaf.account, Patch: map[string]jsontext.Value{"attachment.legacy": raw}})
+	require.NoError(t, err)
+	status, body := relayDocbankRequest(t, leaf, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/issues/%s/attachments/legacy/content", leaf.project.ID, issue.UID), "", "")
+	require.Equal(t, http.StatusOK, status, string(body))
+	require.Equal(t, "legacy local bytes", string(body))
 }

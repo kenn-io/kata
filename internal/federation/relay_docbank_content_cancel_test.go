@@ -273,7 +273,7 @@ func testRelayDocbankContentInterruption(t *testing.T, action string) {
 				t.Fatal("fixture expired while waiting for token deadline")
 			}
 		case action == "token-root-delete":
-			_, _, _, err := reader.store.SoftDeleteIssue(rootCtx, scopeRoot.ID, reader.account)
+			_, _, _, err := reader.store.SoftDeleteIssue(rootCtx, scopeRoot.ID, reader.account, "")
 			require.NoError(t, err)
 		case action == "subtree-move":
 			_, err := reader.store.EditIssueAtomic(rootCtx, db.EditIssueAtomicParams{IssueID: issue.ID, Actor: reader.account, RemoveParent: &scopeRoot.ID})
@@ -331,13 +331,17 @@ func testRelayDocbankContentInterruption(t *testing.T, action string) {
 		defer func() { _ = got.response.Body.Close() }()
 		body, err := io.ReadAll(got.response.Body)
 		require.NoError(t, err)
-		want := http.StatusForbidden
+		want, code := http.StatusForbidden, ""
 		if strings.HasPrefix(action, "project-revoke") {
 			want = http.StatusNotFound
 		} else if strings.HasPrefix(action, "token-revoke") {
 			want = http.StatusUnauthorized
+		} else if strings.Contains(action, "enrollment-revoke") {
+			// An upstream hop's refusal reaches the reader as a rejected credential.
+			want, code = http.StatusBadGateway, "hub_credential_rejected"
 		}
 		require.Equal(t, want, got.response.StatusCode, "response bytes=%d", len(body))
+		require.Contains(t, string(body), code)
 		require.Empty(t, got.response.Header.Get("X-Docbank-Blob-Hash"))
 		require.Empty(t, got.response.Header.Get("X-Docbank-Blob-Size"))
 		require.NotContains(t, string(body), "SSSS")
