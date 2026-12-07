@@ -165,6 +165,50 @@ func TestAgentSetupNoDetectedAgent(t *testing.T) {
 	require.ErrorContains(t, err, "no supported agent found; install Claude Code or Codex, or name an agent")
 }
 
+func TestAgentSetupDetectsOnlyAgentsItCanSetUp(t *testing.T) {
+	isolateAgentHookHomes(t)
+	dir := t.TempDir()
+	for _, name := range []string{"claude", "agy"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, executableName(name)), []byte("fixture"), 0700)) //nolint:gosec // Executable fixture in a temporary directory.
+	}
+	t.Setenv("PATH", dir)
+
+	report, err := runAgentSetup(t, "--check")
+	require.Error(t, err)
+	require.Len(t, report.Rows, 1)
+	require.Equal(t, "claude", report.Rows[0].Agent)
+}
+
+func TestAgentSetupRepairsHooksWrittenFromAnotherInstallPath(t *testing.T) {
+	isolateAgentHookHomes(t)
+	running, err := filepath.Abs(os.Args[0])
+	require.NoError(t, err)
+	installAt := func() {
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, executableName("claude")), []byte("fixture"), 0700)) //nolint:gosec // Executable fixture in a temporary directory.
+		if err := os.Symlink(running, filepath.Join(dir, executableName("kata"))); err != nil {
+			t.Skipf("stable executable alias is unavailable: %v", err)
+		}
+		t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	}
+	installAt()
+	_, err = runAgentSetup(t, "claude")
+	require.NoError(t, err)
+
+	installAt()
+	report, err := runAgentSetup(t, "claude", "--check")
+	require.Error(t, err)
+	require.Len(t, report.Rows, 1)
+	require.Equal(t, "outdated", report.Rows[0].State)
+	require.Equal(t, "kata agent setup", report.Rows[0].NextStep)
+
+	_, err = runAgentSetup(t, "claude")
+	require.NoError(t, err)
+	report, err = runAgentSetup(t, "claude", "--check")
+	require.NoError(t, err)
+	require.Equal(t, "ok", report.Rows[0].State)
+}
+
 func TestAgentSetupUnknownAgentDoesNotInstall(t *testing.T) {
 	home := isolateAgentHookHomes(t)
 	report, err := runAgentSetup(t, "gemini")

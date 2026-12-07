@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -127,6 +129,14 @@ func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opt
 			return agentsetup.Status{}, err
 		}
 		state := agentsetup.State(result.State)
+		if state == agentsetup.StateForeign {
+			// Kit calls a marked hook foreign when it has no record of writing
+			// it. Kata writes its hooks itself and keeps no such record, so a
+			// hook from another kata version or install path lands here. Kata's
+			// installer rewrites every hook it classifies as its own, so the
+			// hook is outdated, and setup repairs it.
+			state, result.Reason = agentsetup.StateOutdated, "Kata hooks need updating"
+		}
 		if state == agentsetup.StateUntrusted {
 			if status.State == agentsetup.StateOK {
 				status.State, status.Reason, status.NextStep = state, result.Reason, result.NextStep
@@ -181,9 +191,22 @@ func newAgentSetupCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
+		// Kata sets up hooks for Claude Code and Codex. Kit's own detection also
+		// finds agents kata cannot inspect, which would fail the run for them.
+		names := args
+		if len(names) == 0 {
+			for _, name := range []string{"claude", "codex"} {
+				if _, err := exec.LookPath(name); err == nil {
+					names = append(names, name)
+				}
+			}
+			if len(names) == 0 {
+				return errors.New("no supported agent found; install Claude Code or Codex, or name an agent")
+			}
+		}
 		var warnings []string
 		report, err := agentsetup.Run(cmd.Context(), agentsetup.Options{
-			Agents: args, CheckOnly: check, SetupCommand: "kata agent setup", RepairCommand: "kata agent setup",
+			Agents: names, CheckOnly: check, SetupCommand: "kata agent setup", RepairCommand: "kata agent setup",
 			Items: func(name string) ([]agentsetup.Item, error) {
 				return agentSetupItemsWithWarnings(name, workspace, func(warning string) {
 					warnings = append(warnings, warning)
