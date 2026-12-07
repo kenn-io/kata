@@ -9,6 +9,8 @@ export interface NotifyIssueRequestBody {
   re?: string
   /** false answers 409 notification_held instead of replacing the recipient's held request; absent means true */
   replace?: boolean
+  /** Set the issue schedule atomically with the request; accepts the same dates as kata schedule. */
+  scheduled_on?: string
   teammate?: string
   teammates?: boolean
   to?: string
