@@ -718,10 +718,21 @@ func remapCachedClaimActionResponse(
 	return remote, nil
 }
 
+const defaultClaimHubHTTPTimeout = 10 * time.Second
+
 func claimForwardClient(
 	ctx context.Context,
 	cfg ServerConfig,
 	binding db.FederationBinding,
+) (*claimHubClient, config.FederationCredential, error) {
+	return claimForwardClientWithTimeout(ctx, cfg, binding, defaultClaimHubHTTPTimeout)
+}
+
+func claimForwardClientWithTimeout(
+	ctx context.Context,
+	cfg ServerConfig,
+	binding db.FederationBinding,
+	timeout time.Duration,
 ) (*claimHubClient, config.FederationCredential, error) {
 	project, err := cfg.DB.ProjectByID(ctx, binding.ProjectID)
 	if err != nil {
@@ -731,7 +742,7 @@ func claimForwardClient(
 	if err != nil {
 		return nil, config.FederationCredential{}, internalAPIError(err)
 	}
-	return newClaimForwardClient(ctx, binding, cred)
+	return newClaimForwardClientWithTimeout(ctx, binding, cred, timeout)
 }
 
 // Show classifies optional setup cancellation before API conversion loses
@@ -749,6 +760,10 @@ func showClaimForwardClient(ctx context.Context, cfg ServerConfig, binding db.Fe
 }
 
 func newClaimForwardClient(ctx context.Context, binding db.FederationBinding, cred config.FederationCredential) (*claimHubClient, config.FederationCredential, error) {
+	return newClaimForwardClientWithTimeout(ctx, binding, cred, defaultClaimHubHTTPTimeout)
+}
+
+func newClaimForwardClientWithTimeout(ctx context.Context, binding db.FederationBinding, cred config.FederationCredential, timeout time.Duration) (*claimHubClient, config.FederationCredential, error) {
 	if cred.RelayEnrollmentPending {
 		return nil, config.FederationCredential{}, api.NewError(http.StatusServiceUnavailable, "federation_offline", "relay enrollment pending", "finish bridge enrollment before forwarding claims", nil)
 	}
@@ -758,7 +773,7 @@ func newClaimForwardClient(ctx context.Context, binding db.FederationBinding, cr
 	cred = config.FederationTransportCredential(
 		binding.HubURL, binding.HubProjectID, binding.AllowInsecure, cred,
 	)
-	client, err := newClaimHubClient(ctx, cred.HubURL, cred.Token, cred.AllowInsecure, cred.Signing)
+	client, err := newClaimHubClientWithTimeout(ctx, cred.HubURL, cred.Token, cred.AllowInsecure, cred.Signing, timeout)
 	if err != nil {
 		return nil, config.FederationCredential{}, api.NewError(http.StatusServiceUnavailable, "federation_offline", err.Error(), "", nil)
 	}
@@ -876,6 +891,25 @@ func isTransportClaimError(err error) bool {
 	return !errors.As(err, &statusErr)
 }
 
+// isAmbiguousClaimError reports errors where a transmitted claim request may
+// still have committed on the hub, including transport drops and reverse-proxy
+// gateway 5xx responses that carry no Kata error envelope.
+func isAmbiguousClaimError(err error) bool {
+	if isTransportClaimError(err) {
+		return true
+	}
+	statusErr, ok := errors.AsType[*claimHubStatusError](err)
+	if !ok || statusErr == nil {
+		return false
+	}
+	switch statusErr.StatusCode {
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return hubStatusErrorCode(statusErr) == ""
+	default:
+		return false
+	}
+}
+
 type claimHubClient struct {
 	baseURL      string
 	client       *http.Client
@@ -934,12 +968,22 @@ func newClaimHubClient(
 	allowInsecure bool,
 	signing *signingpolicy.Source,
 ) (*claimHubClient, error) {
-	httpClient, err := newClaimHubHTTPClient(ctx, baseURL)
+	return newClaimHubClientWithTimeout(ctx, baseURL, token, allowInsecure, signing, defaultClaimHubHTTPTimeout)
+}
+
+func newClaimHubClientWithTimeout(
+	ctx context.Context,
+	baseURL, token string,
+	allowInsecure bool,
+	signing *signingpolicy.Source,
+	timeout time.Duration,
+) (*claimHubClient, error) {
+	httpClient, err := newClaimHubHTTPClient(ctx, baseURL, timeout)
 	if err != nil {
 		if errors.Is(err, errClaimHubTransportUnavailable) {
 			return &claimHubClient{
 				baseURL:      strings.TrimRight(baseURL, "/"),
-				client:       &http.Client{Timeout: 10 * time.Second},
+				client:       &http.Client{Timeout: timeout},
 				transportErr: err,
 			}, nil
 		}
@@ -971,9 +1015,9 @@ func configureClaimHubBearerClient(c *http.Client, baseURL, token string, allowI
 	return policy.ConfigureClient(c, baseURL, token)
 }
 
-func newClaimHubHTTPClient(ctx context.Context, baseURL string) (*http.Client, error) {
+func newClaimHubHTTPClient(ctx context.Context, baseURL string, timeout time.Duration) (*http.Client, error) {
 	if !strings.HasPrefix(baseURL, "http://kata.invalid") {
-		return &http.Client{Timeout: 10 * time.Second}, nil
+		return &http.Client{Timeout: timeout}, nil
 	}
 	ns, err := daemonruntime.NewNamespace()
 	if err != nil {
@@ -996,7 +1040,7 @@ func newClaimHubHTTPClient(ctx context.Context, baseURL string) (*http.Client, e
 		if !claimHubPing(ctx, probe) {
 			continue
 		}
-		return &http.Client{Transport: claimUnixTransport(path), Timeout: 10 * time.Second}, nil
+		return &http.Client{Transport: claimUnixTransport(path), Timeout: timeout}, nil
 	}
 	return nil, fmt.Errorf("%w: no unix-socket daemon found", errClaimHubTransportUnavailable)
 }
@@ -1055,6 +1099,7 @@ func (c *claimHubClient) ClaimIssue(
 	hubProjectID int64,
 	ref string,
 	body api.ClaimRequestBody,
+	attemptID string,
 ) (api.ClaimResponseBody, error) {
 	if c.transportErr != nil {
 		return api.ClaimResponseBody{}, c.transportErr
@@ -1070,6 +1115,9 @@ func (c *claimHubClient) ClaimIssue(
 		return api.ClaimResponseBody{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if attemptID != "" {
+		req.Header.Set(api.ClaimAttemptHeader, attemptID)
+	}
 	if err := addClaimForwardProjectScope(ctx, req); err != nil {
 		return api.ClaimResponseBody{}, err
 	}

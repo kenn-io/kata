@@ -188,6 +188,11 @@ type ServerConfig struct {
 	// and wakes held federation event polls.
 	federationPollWaits *federationPollWaits
 
+	// forwardedClaims is owned by the server NewServer builds; it tracks
+	// uncertain spoke-to-hub timed claims so a retried --if-unowned --ttl
+	// request can safely recover an earlier attempt that landed on the hub.
+	forwardedClaims *forwardedClaimTracker
+
 	// Embedder is the semantic-search embedding client. Nil means semantic
 	// search is disabled and the search handler falls back to lexical-only.
 	Embedder      *embedding.Client
@@ -423,6 +428,7 @@ func NewServer(cfg ServerConfig) *Server {
 	withExternalRootAdministration(humaAPI, cfg.Auth.AllowIdentityConnectorAdministration)
 
 	cfg.federationPollWaits = newFederationPollWaits(federationPollCPUs())
+	cfg.forwardedClaims = newForwardedClaimTracker()
 	s := &Server{
 		cfg: cfg, api: humaAPI,
 		federationIngestAdmission:   make(chan struct{}, 2),
@@ -452,7 +458,7 @@ func NewServer(cfg ServerConfig) *Server {
 		noProjectDataRoutes(humaAPI.OpenAPI()))
 	s.authPolicy = policy
 
-	s.baseHandler = withHubBusy(mux)
+	s.baseHandler = withRequestBudget(cfg, withHubBusy(mux))
 	s.handler, _ = s.HandlerFor(ListenerPolicy{Kind: ListenerSocket})
 	return s
 }

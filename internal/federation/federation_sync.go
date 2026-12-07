@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -273,6 +274,154 @@ func syncFederationOnceWithFence(
 	return false, pushed, err
 }
 
+type directPushFlight struct {
+	done     chan struct{}
+	progress chan struct{}
+	cursor   int64
+	err      error
+}
+
+func (f *directPushFlight) notifyProgress(cursor int64) {
+	if f == nil {
+		return
+	}
+	directPushFlightsMu.Lock()
+	if cursor > f.cursor {
+		f.cursor = cursor
+		close(f.progress)
+		f.progress = make(chan struct{})
+	}
+	directPushFlightsMu.Unlock()
+}
+
+var (
+	directPushFlightsMu sync.Mutex
+	directPushFlights   = map[string]*directPushFlight{}
+)
+
+// acquireDirectPushFlight serializes direct spoke pushes for one project inside
+// this daemon process so an interactive claim push joins an in-flight
+// background push instead of sending duplicate events:ingest batches.
+// It returns (flight, finish, true, nil) when this caller owns the active push
+// flight, or (nil, nil, false, err) when a coalesced flight already satisfied
+// or resolved it. Targeted waiters (through > 0) wake as soon as the leader's
+// cursor reaches through, without waiting for later pages of a background drain.
+func acquireDirectPushFlight(
+	ctx context.Context,
+	store db.Storage,
+	binding *db.FederationBinding,
+	through int64,
+) (*directPushFlight, func(error), bool, error) {
+	key := federationcoord.Key(store.InstanceUID(), binding.ProjectID)
+	for {
+		directPushFlightsMu.Lock()
+		inFlight := directPushFlights[key]
+		if inFlight == nil {
+			flight := &directPushFlight{
+				done:     make(chan struct{}),
+				progress: make(chan struct{}),
+				cursor:   binding.PushCursorEventID,
+			}
+			directPushFlights[key] = flight
+			directPushFlightsMu.Unlock()
+			finish := func(err error) {
+				flight.err = err
+				directPushFlightsMu.Lock()
+				if directPushFlights[key] == flight {
+					delete(directPushFlights, key)
+				}
+				directPushFlightsMu.Unlock()
+				close(flight.done)
+			}
+			current, err := store.FederationBindingByProject(ctx, binding.ProjectID)
+			if err != nil {
+				if errors.Is(err, db.ErrNotFound) {
+					finish(nil)
+					return nil, nil, false, nil
+				}
+				finish(err)
+				return nil, nil, false, err
+			}
+			if current.PushCursorEventID > binding.PushCursorEventID {
+				binding.PushCursorEventID = current.PushCursorEventID
+				flight.notifyProgress(binding.PushCursorEventID)
+			}
+			if !current.Enabled || !current.PushEnabled {
+				finish(nil)
+				return nil, nil, false, nil
+			}
+			if through > 0 && binding.PushCursorEventID >= through {
+				finish(nil)
+				return nil, nil, false, nil
+			}
+			return flight, finish, true, nil
+		}
+		if through > 0 && inFlight.cursor >= through {
+			cursor := inFlight.cursor
+			directPushFlightsMu.Unlock()
+			if cursor > binding.PushCursorEventID {
+				binding.PushCursorEventID = cursor
+			}
+			return nil, nil, false, nil
+		}
+		progressCh := inFlight.progress
+		directPushFlightsMu.Unlock()
+
+		var done bool
+		if through > 0 {
+			select {
+			case <-inFlight.done:
+				done = true
+			case <-progressCh:
+			case <-ctx.Done():
+				return nil, nil, false, ctx.Err()
+			}
+		} else {
+			select {
+			case <-inFlight.done:
+				done = true
+			case <-ctx.Done():
+				return nil, nil, false, ctx.Err()
+			}
+		}
+		if !done {
+			directPushFlightsMu.Lock()
+			reached := inFlight.cursor >= through
+			cursor := inFlight.cursor
+			directPushFlightsMu.Unlock()
+			if reached {
+				if cursor > binding.PushCursorEventID {
+					binding.PushCursorEventID = cursor
+				}
+				return nil, nil, false, nil
+			}
+			continue
+		}
+		current, err := store.FederationBindingByProject(ctx, binding.ProjectID)
+		if err != nil {
+			if errors.Is(err, db.ErrNotFound) {
+				return nil, nil, false, nil
+			}
+			return nil, nil, false, err
+		}
+		if current.PushCursorEventID > binding.PushCursorEventID {
+			binding.PushCursorEventID = current.PushCursorEventID
+		}
+		if !current.Enabled || !current.PushEnabled {
+			return nil, nil, false, nil
+		}
+		if through > 0 && binding.PushCursorEventID >= through {
+			return nil, nil, false, nil
+		}
+		if inFlight.err != nil &&
+			!errors.Is(inFlight.err, context.Canceled) &&
+			!errors.Is(inFlight.err, context.DeadlineExceeded) &&
+			!errors.Is(inFlight.err, errFederationRunnerLeaseInvalid) {
+			return nil, nil, false, inFlight.err
+		}
+	}
+}
+
 // syncDirectSpoke pushes and pulls one ordinary spoke binding to completion.
 func pushDirectSpoke(
 	ctx context.Context,
@@ -284,12 +433,18 @@ func pushDirectSpoke(
 	validateLease func(context.Context) error,
 	credentials config.FederationCredentialStore,
 	opts clientpkg.Opts,
-) error {
+) (retErr error) {
 	if binding.PushEnabled {
+		through := db.FederationPushThrough(ctx)
+		flight, finishFlight, acquired, err := acquireDirectPushFlight(ctx, store, binding, through)
+		if err != nil || !acquired || flight == nil || finishFlight == nil {
+			return err
+		}
+		defer func() { finishFlight(retErr) }()
+
 		retryBatchSize := 0
 		singleRunRetry := false
 		scanCursor := binding.PushCursorEventID
-		through := db.FederationPushThrough(ctx)
 		baselineOpen := false
 		stoppedEarly := false
 		hasRefused := false
@@ -490,6 +645,7 @@ func pushDirectSpoke(
 						if err := reloadFederationPushCursor(ctx, store, binding); err != nil {
 							return recordFederationSyncError(ctx, store, binding.ProjectID, err)
 						}
+						flight.notifyProgress(binding.PushCursorEventID)
 					}
 					scanCursor = max(scanCursor, nextScanCursor)
 					singleRunRetry = false
@@ -532,6 +688,7 @@ func pushDirectSpoke(
 					}
 				}
 				binding.PushCursorEventID = ack.PushCursorEventID
+				flight.notifyProgress(binding.PushCursorEventID)
 				scanCursor = max(scanCursor, ack.PushCursorEventID)
 				refusedComments.recordAcceptedThrough(batch, ack.PushCursorEventID)
 				singleRunRetry = false

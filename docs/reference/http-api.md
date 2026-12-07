@@ -848,6 +848,22 @@ history needed to apply a renewal after the spoke missed earlier events. The
 spoke persists those prerequisites before the mutation events and omits them
 from the client-facing response.
 
+A forwarded timed claim shares one deadline across pushing pending spoke events,
+sending the claim to the hub, and synchronizing any cross-project move before
+applying the response locally. When a client sends `X-Kata-Request-Timeout-Ms`,
+the daemon leaves headroom inside that budget (up to 60 s) so it returns a
+structured response before the client drops the connection; callers without the
+header get a 15 s combined ceiling. If the deadline expires before the claim
+reaches the hub, the spoke returns `503 federation_offline` (or `429
+server_busy` when the hub refused with admission limits) naming the slow leg,
+project, and hub, with `sent: false` in `error.data`. Once the request has been
+written to the hub, a timeout returns `504 claim_pending` (`sent: true`,
+`pending: true`) and logs the slow leg in `daemon.log`. For `--if-unowned` timed
+claims, the spoke correlates ambiguous attempts with `X-Kata-Claim-Attempt` so
+retrying the same claim on that spoke recovers the assignment if the earlier
+attempt committed on the hub while still rejecting claims held by other sessions
+or spokes.
+
 ## Resolving projects inside mutations
 
 These operations accept either a numeric project ID or a `name:` selector:
