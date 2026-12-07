@@ -40,24 +40,14 @@ func closeSuccessor(ctx context.Context, store db.Storage, names *projectNames, 
 	if idx < 0 {
 		return nil, nil
 	}
+	// IssueByUID applies the caller's authorized projects, so a target in a
+	// project the caller may not read comes back as not found.
 	target, err := store.IssueByUID(ctx, payload.Evidence[idx].IssueRef, db.IncludeDeletedNo)
 	if errors.Is(err, db.ErrNotFound) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
-	}
-	if allowed, restricted := db.AuthorizedProjects(ctx); restricted {
-		project, err := store.ProjectByID(ctx, target.ProjectID)
-		if errors.Is(err, db.ErrNotFound) {
-			return nil, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		if !slices.Contains(allowed, project.UID) {
-			return nil, nil
-		}
 	}
 	name, err := names.name(ctx, target.ProjectID)
 	if err != nil {
