@@ -146,19 +146,19 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		}
 		if !tuiBypass {
 			if err := ValidateCloseInput(in.Body.Reason, in.Body.Message, in.Body.Evidence); err != nil {
-				return nil, closeRefusalHint(ctx, cfg.DB, issue, in.Body, api.NewError(400, "validation", err.Error(), "", nil))
+				return nil, closeRefusalHint(ctx, cfg.DB, issue, in.Body, ifMatchRev, api.NewError(400, "validation", err.Error(), "", nil))
 			}
 		}
 		// Every close stores resolved target UIDs, so later moves cannot change
 		// which issue the evidence names.
 		dbEvidence, err := resolveEvidenceTargets(ctx, cfg.DB, in.ProjectID, issue, in.Body.Evidence)
 		if err != nil {
-			return nil, closeRefusalHint(ctx, cfg.DB, issue, in.Body, api.NewError(400, "validation", err.Error(), "", nil))
+			return nil, closeRefusalHint(ctx, cfg.DB, issue, in.Body, ifMatchRev, api.NewError(400, "validation", err.Error(), "", nil))
 		}
 		var verificationIssues []string
 		warnings, overruled, err := checkCloseVerification(ctx, cfg, issue, in.Body, dbEvidence, &verificationIssues)
 		if err != nil {
-			return nil, closeRefusalHint(ctx, cfg.DB, issue, in.Body, err)
+			return nil, closeRefusalHint(ctx, cfg.DB, issue, in.Body, ifMatchRev, err)
 		}
 		if err := CheckParentCloseCompleteness(ctx, cfg.DB, issue.ID, issue.ShortID, issue.ProjectID); err != nil {
 			return nil, api.NewError(409, "parent_has_open_children",

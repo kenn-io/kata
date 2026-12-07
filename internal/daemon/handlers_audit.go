@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"net/http"
@@ -80,8 +81,9 @@ func doAuditCloses(
 		return nil, err
 	}
 	if issueScopeFromContext(ctx) == nil {
+		projectionCtx := withCloseProjectionCache(ctx)
 		for i := range events {
-			projected, err := projectCloseEvent(ctx, cfg.DB, &events[i])
+			projected, err := projectCloseEvent(projectionCtx, cfg.DB, &events[i])
 			if err != nil {
 				return nil, internalAPIError(err)
 			}
@@ -148,7 +150,7 @@ func parseAuditWindow(sinceIn, untilIn string) (since, until string, err error) 
 type closeEventPayload struct {
 	Reason                       string            `json:"reason"`
 	Message                      string            `json:"message,omitempty"`
-	Evidence                     []db.Evidence     `json:"evidence,omitempty"`
+	Evidence                     jsontext.Value    `json:"evidence,omitempty"`
 	OverruledRefutations         []string          `json:"overruled_refutations,omitempty"`
 	VerificationEndpointProjects map[string]string `json:"verification_endpoint_projects,omitempty"`
 	ParentUID                    *string           `json:"parent_uid,omitempty"`
@@ -281,7 +283,9 @@ func buildAuditRows(
 		}
 		row.OverruledRefutations = p.OverruledRefutations
 		row.VerificationEndpointProjects = p.VerificationEndpointProjects
-		for _, e := range p.Evidence {
+		// Legacy shapes stay opaque: they list no citations or file references.
+		evidence, _ := retainedCloseEvidence(p.Evidence)
+		for _, e := range evidence {
 			if e.Type == "file" {
 				row.FileEvidence = append(row.FileEvidence, api.RetainedEvidence(e))
 			}
@@ -293,7 +297,7 @@ func buildAuditRows(
 		// Spec §5: legacy / pre-v1 closes have no evidence and surface
 		// with flags=no-evidence. wontfix is the one reason where a
 		// no-evidence close is admissible by design.
-		if len(p.Evidence) == 0 && p.Reason != "wontfix" {
+		if len(evidence) == 0 && p.Reason != "wontfix" {
 			row.Flags = append(row.Flags, "no-evidence")
 		}
 		if throttledNow {

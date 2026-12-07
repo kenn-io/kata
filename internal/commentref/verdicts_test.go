@@ -107,13 +107,24 @@ func TestVerdictsRedactedRefutationDoesNotMakeRebuttalIndependentBlocker(t *test
 func TestVerdictsBoundedAndCyclic(t *testing.T) {
 	claim := graphRecord(1, "issue", "", "")
 	rows := []Record{claim}
-	for n := 2; n < 13; n++ {
+	// Ten alternating refutations would answer the first one; only the depth
+	// bound leaves it open.
+	for n := 2; n < 12; n++ {
 		rows = append(rows, graphRecord(n, "other", rows[len(rows)-1].UID, "refute"))
 	}
 	require.Len(t, Evaluate(rows, "issue", nil).OpenRefutations, 1, "depth exhaustion must not resolve a dispute")
-	rows[2].ReplyToUID = rows[1].UID
-	rows[1].ReplyToUID = rows[2].UID
-	require.NotPanics(t, func() { Evaluate(rows, "issue", nil) })
+
+	// Two refutations in the selected issue answer each other, so evaluating
+	// either one walks the cycle.
+	first := graphRecord(20, "issue", "", "refute")
+	second := graphRecord(21, "issue", first.UID, "refute")
+	first.ReplyToUID = second.UID
+	var cyclic Verification
+	require.NotPanics(t, func() { cyclic = Evaluate([]Record{first, second}, "issue", nil) })
+	require.Len(t, cyclic.Claims, 2)
+	for handle, verdict := range cyclic.Claims {
+		require.Len(t, verdict.OpenRefutations, 1, "a cyclic dispute stays open for %s", handle)
+	}
 }
 
 func TestVerdictsConfirmationAndOrderProperties(t *testing.T) {

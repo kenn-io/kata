@@ -92,3 +92,65 @@ func TestCloseEvidenceRequiresCompleteHostAccess(t *testing.T) {
 		}
 	}
 }
+
+type movedCloseHostAccess struct {
+	denied *db.Project
+}
+
+func (a *movedCloseHostAccess) Authorize(_ context.Context, request daemon.HostAccessRequest) (daemon.HostAccessDecision, error) {
+	if a.denied != nil && (request.Operation.AllProjects ||
+		slices.Contains(request.Operation.ProjectIDs, a.denied.ID) ||
+		slices.Contains(request.Operation.ProjectUIDs, a.denied.UID)) {
+		return daemon.HostAccessDecision{}, daemon.ErrHostAccessDenied
+	}
+	return daemon.HostAccessDecision{
+		TransactionFence: func(context.Context, db.Transaction) error { return nil },
+	}, nil
+}
+
+// A close recorded in a project the host denies stays hidden after the issue
+// moves to an allowed project; the issue itself remains readable.
+func TestMovedCloseEvidenceRequiresOriginalProjectHostAccess(t *testing.T) {
+	for _, denied := range []bool{false, true} {
+		t.Run(fmt.Sprintf("denied=%t", denied), func(t *testing.T) {
+			dbh := openTestDB(t)
+			source, err := dbh.db.CreateProject(t.Context(), "source-project")
+			require.NoError(t, err)
+			target, err := dbh.db.CreateProject(t.Context(), "target-project")
+			require.NoError(t, err)
+			issue, _, err := dbh.db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "Moved after close", Author: "agent"})
+			require.NoError(t, err)
+			access := &movedCloseHostAccess{}
+			server := daemon.NewServer(daemon.ServerConfig{DB: dbh.db, StartedAt: dbh.now, HostAccess: access})
+			t.Cleanup(func() { _ = server.Close() })
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				ctx := daemon.WithPrincipal(r.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Subject: "host-user", Actor: "agent"})
+				server.Handler().ServeHTTP(w, r.WithContext(ctx))
+			}))
+			t.Cleanup(ts.Close)
+			closed := postWithHeader(t, ts, issueURLRef(source.ID, issue.ShortID, "actions/close"), nil, map[string]any{
+				"actor": "agent", "reason": "done", "message": "Completed the requested change and checked it in the focused suite.",
+				"evidence": []map[string]any{{"type": "test", "command": "go test ./source-only-check"}},
+			})
+			require.Equal(t, http.StatusOK, closed.status, string(closed.body))
+			live, err := dbh.db.IssueByID(t.Context(), issue.ID)
+			require.NoError(t, err)
+			_, err = dbh.db.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: live.Revision, Actor: "agent"})
+			require.NoError(t, err)
+			moved, err := dbh.db.IssueByID(t.Context(), issue.ID)
+			require.NoError(t, err)
+			if denied {
+				access.denied = &source
+			}
+
+			resp, body := getStatusBody(t, ts, issueURLRef(target.ID, moved.ShortID, ""))
+			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+			require.Contains(t, string(body), "Moved after close", "the current issue stays readable")
+			if denied {
+				require.NotContains(t, string(body), "source-only-check", "the denied project's close evidence stays hidden")
+				return
+			}
+			require.Contains(t, string(body), "source-only-check")
+		})
+	}
+}

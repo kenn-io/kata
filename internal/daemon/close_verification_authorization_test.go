@@ -132,3 +132,57 @@ func TestCloseDryRunReturnsVerificationEndpointProjectProvenance(t *testing.T) {
 	require.Equal(t, project.UID, response.VerificationEndpointProjects[refutation.Refutation])
 	require.Equal(t, project.UID, response.VerificationEndpointProjects[refutation.Target])
 }
+
+func TestIssueScopedShowKeepsReadableCloseCitations(t *testing.T) {
+	env, project, source, _, _ := scopedReplyFixture(t, false)
+	_, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "owner-close-token", Actor: "worker", AdminActor: db.BootstrapActor})
+	require.NoError(t, err)
+	claim, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: source.ID, Author: "worker", Body: "Completion claim"})
+	require.NoError(t, err)
+	_, _, err = env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: source.ID, Author: "reviewer", Body: "Confirmed in review.", ReplyToUID: claim.UID, ReplyKind: "confirm"})
+	require.NoError(t, err)
+	base := "/api/v1/projects/" + strconv.FormatInt(project.ID, 10) + "/issues/" + source.ShortID
+	body := map[string]any{"reason": "done", "message": "Completed and checked the requested change in the focused suite.", "evidence": []map[string]any{{"type": "confirmed", "comment": claim.UID}}}
+	resp, raw := envDoRaw(t, env, http.MethodPost, base+"/actions/close", body, map[string]string{"Authorization": "Bearer owner-close-token"})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+
+	worker := map[string]string{"Authorization": "Bearer worker-token"}
+	resp, raw = envDoRaw(t, env, http.MethodGet,
+		"/api/v1/ui/snapshot?view=all-open&selected_issue_uid="+source.UID+"&include_history=true", nil, worker)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	var snapshot struct {
+		Selected struct {
+			History []db.Event `json:"history"`
+		} `json:"selected"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &snapshot))
+	historyCitation := ""
+	for _, event := range snapshot.Selected.History {
+		if event.Type != "issue.closed" {
+			continue
+		}
+		var payload struct {
+			Evidence []db.Evidence `json:"evidence"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(event.Payload), &payload))
+		for _, e := range payload.Evidence {
+			if e.Type == "confirmed" {
+				historyCitation = e.Comment
+			}
+		}
+	}
+	require.NotEmpty(t, historyCitation, "scoped history keeps the readable citation")
+
+	resp, raw = envDoRaw(t, env, http.MethodGet, base, nil, worker)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	var shown struct {
+		CloseEvidence []db.Evidence `json:"close_evidence"`
+		Verification  struct {
+			Evidence []db.VerdictEvidence `json:"evidence"`
+		} `json:"verification"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &shown))
+	require.Equal(t, []db.VerdictEvidence{{Type: "confirmed", Comment: historyCitation}}, shown.Verification.Evidence)
+	require.Len(t, shown.CloseEvidence, 1)
+	require.Equal(t, historyCitation, shown.CloseEvidence[0].Comment, "show and history cite the claim the same way")
+}

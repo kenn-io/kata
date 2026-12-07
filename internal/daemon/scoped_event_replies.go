@@ -31,6 +31,7 @@ func projectIssueScopedEvents(
 	uniqueReplyUIDs := make([]string, 0)
 	seenReplyUIDs := make(map[string]struct{})
 
+	ctx = withCloseProjectionCache(ctx)
 	for index, event := range events {
 		projection, ok := projectIssueScopedEvent(event, allowed, projectUID)
 		if !ok {

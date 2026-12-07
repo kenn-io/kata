@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 
 	"go.kenn.io/kata/internal/api"
@@ -22,7 +23,7 @@ func closeShowCommand(ctx context.Context, store db.Storage, issue db.Issue) (st
 // A show command is safe even when the request has no claim or reviewer. The
 // closer chooses the intended completion claim; we never select a reproduction
 // or invent a reviewer, evidence text, or a reopening mutation for them.
-func closeRefusalHint(ctx context.Context, store db.Storage, issue db.Issue, body api.CloseActionRequestBody, err error) error {
+func closeRefusalHint(ctx context.Context, store db.Storage, issue db.Issue, body api.CloseActionRequestBody, ifMatchRev *int64, err error) error {
 	var refusal *api.APIError
 	if !errors.As(err, &refusal) {
 		return err
@@ -42,6 +43,11 @@ func closeRefusalHint(ctx context.Context, store db.Storage, issue db.Issue, bod
 			retry.WriteString("kata close " + strings.TrimPrefix(command, "kata show ") + " --reason " + shellHintArg(body.Reason) + " --message " + shellHintArg(body.Message))
 			if body.DryRun {
 				retry.WriteString(" --dry")
+			}
+			// Keep the caller's revision guard so the override cannot close a
+			// revision the caller never saw.
+			if ifMatchRev != nil {
+				retry.WriteString(" --if-match " + strconv.FormatInt(*ifMatchRev, 10))
 			}
 			for _, e := range body.Evidence {
 				values := []string{}

@@ -1049,30 +1049,8 @@ func buildShowIssueResponse(ctx context.Context, cfg ServerConfig, issue db.Issu
 	if err != nil {
 		return nil, err
 	}
-	out.Body.CloseEvidence = []api.RetainedEvidence{}
-	if issue.Status == "closed" {
-		event, err := effectiveCloseEventForShow(ctx, cfg.DB, issue)
-		if err != nil {
-			return nil, err
-		}
-		if event != nil {
-			event, err = scopedMutationEvent(ctx, cfg.DB, event)
-			if err != nil {
-				return nil, err
-			}
-			if event != nil {
-				var payload struct {
-					Evidence []db.Evidence `json:"evidence"`
-				}
-				if err = json.Unmarshal([]byte(event.Payload), &payload); err != nil {
-					return nil, err
-				}
-				for _, e := range payload.Evidence {
-					out.Body.CloseEvidence = append(out.Body.CloseEvidence, api.RetainedEvidence(e))
-				}
-				out.Body.CloseEventUID = event.UID
-			}
-		}
+	if out.Body.CloseEvidence == nil {
+		out.Body.CloseEvidence = []api.RetainedEvidence{}
 	}
 	out.Body.MirrorDeprecatedClaimFields()
 	return out, nil
@@ -1179,19 +1157,16 @@ func hydrateShowIssueResponse(ctx context.Context, cfg ServerConfig, issue db.Is
 			}
 		}
 
+		// The selected close is projected once; both the recorded evidence and
+		// the verification summary reuse that authorized view.
 		if latest != nil {
-			var payload struct {
-				Evidence []db.Evidence `json:"evidence"`
-			}
-			if err := json.Unmarshal([]byte(latest.Payload), &payload); err != nil {
-				return nil, internalAPIError(err)
-			}
-
-			for _, e := range payload.Evidence {
+			for _, e := range closePayloadEvidence(latest.Payload) {
+				out.Body.CloseEvidence = append(out.Body.CloseEvidence, api.RetainedEvidence(e))
 				if e.Type == "confirmed" || e.Type == "refuted" {
 					v.Evidence = append(v.Evidence, db.VerdictEvidence{Type: e.Type, Comment: e.Comment})
 				}
 			}
+			out.Body.CloseEventUID = latest.UID
 		}
 	}
 	if v.Activity || v.Required || v.Redacted > 0 || len(v.Evidence) > 0 {

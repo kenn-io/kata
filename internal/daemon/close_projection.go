@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"slices"
+	"sync"
 
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/db"
@@ -33,6 +34,74 @@ func projectedCloseEndpointProjects(event *db.Event) map[string]string {
 	return payload.EndpointProjects
 }
 
+type closeProjectionCacheKey struct{}
+
+// closeProjectionCache shares each project's comment records across the
+// closes one response projects. A request keeps one reader scope, so the
+// records stay valid for it; per-issue authorization is still rechecked.
+type closeProjectionCache struct {
+	mu      sync.Mutex
+	records map[int64][]commentref.Record
+}
+
+// withCloseProjectionCache lets every close projected under ctx share one
+// comment read per project instead of one per close.
+func withCloseProjectionCache(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(closeProjectionCacheKey{}).(*closeProjectionCache); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, closeProjectionCacheKey{}, &closeProjectionCache{records: map[int64][]commentref.Record{}})
+}
+
+func closeProjectionRecords(ctx context.Context, store db.Storage, projectID int64) ([]commentref.Record, error) {
+	cache, _ := ctx.Value(closeProjectionCacheKey{}).(*closeProjectionCache)
+	if cache != nil {
+		cache.mu.Lock()
+		records, ok := cache.records[projectID]
+		cache.mu.Unlock()
+		if ok {
+			return records, nil
+		}
+	}
+	// The read runs unlocked: it may project nested events under this ctx.
+	records, err := readCommentRecords(ctx, store, db.CommentGraphQuery{ProjectID: projectID})
+	if err != nil {
+		return nil, err
+	}
+	if cache != nil {
+		cache.mu.Lock()
+		cache.records[projectID] = records
+		cache.mu.Unlock()
+	}
+	return records, nil
+}
+
+// retainedCloseEvidence decodes a close payload's evidence array. Older
+// replicas retained other shapes, which import accepts; those stay opaque,
+// carrying no citations or file references, and report false.
+func retainedCloseEvidence(raw jsontext.Value) ([]db.Evidence, bool) {
+	if len(raw) == 0 || raw.Kind() == 'n' {
+		return nil, true
+	}
+	var evidence []db.Evidence
+	if raw.Kind() != '[' || json.Unmarshal(raw, &evidence) != nil {
+		return nil, false
+	}
+	return evidence, true
+}
+
+// closePayloadEvidence returns the structured evidence of a close payload.
+func closePayloadEvidence(payload string) []db.Evidence {
+	var fields struct {
+		Evidence jsontext.Value `json:"evidence"`
+	}
+	if json.Unmarshal([]byte(payload), &fields) != nil {
+		return nil
+	}
+	evidence, _ := retainedCloseEvidence(fields.Evidence)
+	return evidence
+}
+
 // projectCloseEvent releases retained references only through the reader's
 // current comment authority. The stored event stays canonical for replication
 // and exact retry; display handles are recomputed for each authorized view.
@@ -47,14 +116,9 @@ func projectCloseEvent(ctx context.Context, store db.Storage, event *db.Event) (
 	if fields == nil {
 		return event, nil
 	}
-	var evidence []db.Evidence
 	var warnings []db.VerificationWarning
 	var overruled []string
-	if raw := fields["evidence"]; len(raw) > 0 {
-		if err := json.Unmarshal(raw, &evidence); err != nil {
-			return nil, err
-		}
-	}
+	evidence, evidenceStructured := retainedCloseEvidence(fields["evidence"])
 	if raw := fields["verification_warnings"]; len(raw) > 0 {
 		if err := json.Unmarshal(raw, &warnings); err != nil {
 			return nil, err
@@ -119,7 +183,7 @@ func projectCloseEvent(ctx context.Context, store db.Storage, event *db.Event) (
 			continue
 		}
 		loaded[issue.ProjectID] = true
-		records, err := readCommentRecords(ctx, store, db.CommentGraphQuery{ProjectID: issue.ProjectID})
+		records, err := closeProjectionRecords(ctx, store, issue.ProjectID)
 		if err != nil {
 			return nil, err
 		}
@@ -195,6 +259,9 @@ func projectCloseEvent(ctx context.Context, store db.Storage, event *db.Event) (
 		}
 	}
 	for key, value := range map[string]any{"evidence": keptEvidence, "verification_warnings": keptWarnings, "overruled_refutations": keptOverrules} {
+		if key == "evidence" && !evidenceStructured {
+			continue // An opaque legacy shape is released verbatim.
+		}
 		delete(fields, key)
 		size := 0
 		switch v := value.(type) {

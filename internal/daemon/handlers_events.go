@@ -179,6 +179,7 @@ func readVisibleEvents(ctx context.Context, store db.Storage, afterID, projectID
 }
 
 func readVisibleEventsWithScanLimit(ctx context.Context, store db.Storage, afterID, projectID, throughID int64, limit, scanBudget int) ([]db.Event, int64, int64, error) {
+	ctx = withCloseProjectionCache(ctx)
 	rows, next, reset, err := readVisibleEventsWithoutNames(ctx, store, afterID, projectID, throughID, limit, scanBudget)
 	if err != nil || len(rows) == 0 {
 		return rows, next, reset, err

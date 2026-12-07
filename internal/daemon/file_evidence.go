@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"encoding/json/v2"
 	"fmt"
 	"net/http"
 
@@ -121,14 +120,8 @@ func registerFileEvidenceHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if event == nil || in.Index < 0 {
 			return missing()
 		}
-		var payload struct {
-			Evidence []db.Evidence `json:"evidence"`
-		}
-		if json.Unmarshal([]byte(event.Payload), &payload) != nil {
-			return nil, internalAPIError(fmt.Errorf("invalid close payload"))
-		}
 		files := []fileevidence.Reference{}
-		for _, e := range payload.Evidence {
+		for _, e := range closePayloadEvidence(event.Payload) {
 			if e.Type == "file" && e.File != nil {
 				files = append(files, *e.File)
 			}

@@ -33,6 +33,7 @@ func pollIssueHistory(ctx context.Context, store db.Storage, afterID int64, rawL
 			return nil, err
 		}
 	}
+	ctx = withCloseProjectionCache(ctx)
 	out := &api.PollEventsResponse{IssueUID: issue.UID}
 	if includeEffectiveCloseEventUID {
 		uid, err := effectiveIssueCloseEventUID(ctx, store, issue)
@@ -205,10 +206,13 @@ func effectiveIssueCloseEvent(ctx context.Context, store db.Storage, issue db.Is
 	if !ok {
 		return nil, nil
 	}
-	if scope != nil {
-		// The issue-scoped projection keeps verification references; drop the
-		// ones outside the caller's issue tree, as scoped history does.
-		return projectCloseEvent(ctx, store, &event)
+	// A moved issue's close belongs to the project it was closed in. An
+	// embedded host may deny that project while allowing the current one.
+	if event.ProjectUID != "" && event.ProjectUID != issue.ProjectUID {
+		allowed, err := hostAccessAllowsProjectUID(ctx, event.ProjectUID)
+		if err != nil || !allowed {
+			return nil, err
+		}
 	}
 	return &event, nil
 }

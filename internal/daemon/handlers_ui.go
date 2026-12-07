@@ -1056,7 +1056,9 @@ func authorizedSnapshotResponse(ctx context.Context, store db.Storage, data db.U
 		history = append(history, event)
 	}
 	data.History = history
-	if closeEvent != nil && unscoped {
+	// Every caller gets the close through its own reference boundary; an
+	// issue-scoped close still names reviews outside the allowed tree.
+	if closeEvent != nil {
 		projected, err := scopedMutationEvent(ctx, store, closeEvent)
 		if err != nil {
 			return nil, err
