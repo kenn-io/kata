@@ -592,6 +592,41 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	require.True(t, ok)
 	assert.Equal(t, prefix+"Unblock Other Project#"+third.ShortID, message)
 
+	// Reopening the last blocker clears the unread request; closing it again
+	// sends a new one naming it.
+	// Timestamps have millisecond precision; keep the second close apart from
+	// the first request.
+	time.Sleep(5 * time.Millisecond)
+	_, _, _, err = store.ReopenIssue(ctx, third.ID, "coordinator")
+	require.NoError(t, err)
+	require.True(t, reconcile(blocked).Changed)
+	_, ok = slot(blocked)
+	assert.False(t, ok)
+	time.Sleep(5 * time.Millisecond)
+	closeIssue(third)
+	require.True(t, reconcile(blocked).Changed)
+	message, ok = slot(blocked)
+	require.True(t, ok)
+	assert.Equal(t, prefix+"Unblock Other Project#"+third.ShortID, message)
+
+	// Renaming the blocker's project changes its ref text but not the fact
+	// that the request was delivered: the unread request stays, and once the
+	// recipient clears it nothing is written either.
+	_, err = store.RenameProject(ctx, other.ID, "Renamed Other Project")
+	require.NoError(t, err)
+	assert.False(t, reconcile(blocked).Changed, "an unread request survives a rename")
+	message, ok = slot(blocked)
+	require.True(t, ok)
+	assert.Equal(t, prefix+"Unblock Other Project#"+third.ShortID, message)
+	_, err = store.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{
+		IssueID: blocked.ID, Actor: "worker",
+		Patch: map[string]jsontext.Value{notification.MetadataKey(worker): jsontext.Value("null")},
+	})
+	require.NoError(t, err)
+	assert.False(t, reconcile(blocked).Changed, "a cleared request is not resent after a rename")
+	_, ok = slot(blocked)
+	assert.False(t, ok)
+
 	// A soft-deleted blocker no longer blocks.
 	deletedBlocked := create(project.ID, "blocked by a deleted issue", optIn)
 	doomed := create(project.ID, "doomed blocker", nil)

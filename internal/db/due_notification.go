@@ -11,6 +11,16 @@ import (
 	"go.kenn.io/kata/internal/notification"
 )
 
+// Unblocked describes the blocker that left an opted-in issue unblocked. The
+// zero value means the issue is not unblocked.
+type Unblocked struct {
+	// By is the display ref of the blocker that closed last.
+	By string
+	// At is that blocker's departure time: its closed, deleted or last update
+	// time, whichever the store ranks it by.
+	At time.Time
+}
+
 type dueNotificationSource struct {
 	kind    notification.Kind
 	value   string
@@ -29,8 +39,10 @@ func NotifyOnUnblock(current jsontext.Value) bool {
 
 // PlanDueNotification returns an ordinary issue metadata patch. An empty map
 // means the issue's current inbox state already matches its planning dates.
-// unblockedBy is the display ref of the blocker that closed last, or empty
-// when the issue is not opted in or still has an open blocker.
+// unblocked names the blocker that closed last, or is the zero value when the
+// issue is not opted in or still has an open blocker. An unblock request counts
+// as sent once one was delivered after that blocker departed, whatever its ref
+// text, so a renamed project neither resends nor discards an unread request.
 // Only scheduled dates use scheduledDefaultTimezone's recurrence fallback.
 func PlanDueNotification(
 	current jsontext.Value,
@@ -40,7 +52,7 @@ func PlanDueNotification(
 	defaultTimezone string,
 	scheduledDefaultTimezone string,
 	history []Event,
-	unblockedBy string,
+	unblocked Unblocked,
 ) (map[string]jsontext.Value, error) {
 	recipient := owner
 	if recipient == "" {
@@ -73,8 +85,8 @@ func PlanDueNotification(
 	}
 
 	sources = append(sources, dueNotificationSource{
-		kind: notification.Unblocked, value: unblockedBy,
-		present: unblockedBy != "", due: unblockedBy != "",
+		kind: notification.Unblocked, value: unblocked.By,
+		present: unblocked.By != "", due: unblocked.By != "",
 	})
 
 	patch := make(map[string]jsontext.Value)
@@ -88,7 +100,8 @@ func PlanDueNotification(
 		if keep {
 			keep = false
 			for _, source := range sources {
-				if source.kind == automatic.Kind && source.present && source.due && source.value == automatic.SourceValue {
+				if source.kind == automatic.Kind && source.present && source.due &&
+					(source.kind == notification.Unblocked || source.value == automatic.SourceValue) {
 					keep = true
 					break
 				}
@@ -112,7 +125,11 @@ func PlanDueNotification(
 		if err != nil {
 			return nil, err
 		}
-		if dueNotificationDelivered(history, targetKey, desired) {
+		if source.kind == notification.Unblocked {
+			if unblockDelivered(history, targetKey, unblocked.At) {
+				continue
+			}
+		} else if dueNotificationDelivered(history, targetKey, desired) {
 			continue
 		}
 		patch[targetKey] = desired
@@ -155,4 +172,49 @@ func equalNotificationValue(left, right jsontext.Value) bool {
 		return false
 	}
 	return bytes.Equal(metadata.NormalizeJSON(left), metadata.NormalizeJSON(right))
+}
+
+// unblockDelivered reports whether history delivered any automatic unblock
+// request to key at or after since. Events compare by HLC physical time, which
+// a replica advances past every event it has applied, so a close that carries
+// another instance's clock still precedes the request written after it. Within
+// the same millisecond the event's own creation time decides.
+func unblockDelivered(history []Event, key string, since time.Time) bool {
+	isUnblocked := func(raw jsontext.Value) bool {
+		automatic, ok := notification.ParseAutomatic(key, raw)
+		return ok && automatic.Kind == notification.Unblocked
+	}
+	for _, event := range history {
+		if !eventAtOrAfter(event, since) {
+			continue
+		}
+		var payload map[string]jsontext.Value
+		if json.Unmarshal([]byte(event.Payload), &payload) != nil {
+			continue
+		}
+		switch event.Type {
+		case "issue.created", "issue.snapshot", RepeatedImportEventType:
+			var values map[string]jsontext.Value
+			if json.Unmarshal(payload["metadata"], &values) == nil && isUnblocked(values[key]) {
+				return true
+			}
+		case "issue.metadata_updated":
+			var diff map[string]struct {
+				To jsontext.Value `json:"to"`
+			}
+			if json.Unmarshal(payload["diff"], &diff) == nil && isUnblocked(diff[key].To) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func eventAtOrAfter(event Event, since time.Time) bool {
+	at := event.HLCPhysicalMS
+	if at == 0 {
+		return !event.CreatedAt.Before(since)
+	}
+	floor := since.UnixMilli()
+	return at > floor || (at == floor && !event.CreatedAt.Before(since))
 }

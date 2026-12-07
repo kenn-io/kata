@@ -119,15 +119,15 @@ func (d *Store) reconcileDueNotification(ctx context.Context, in db.ReconcileDue
 			return out, err
 		}
 	}
-	unblockedBy := ""
+	var unblocked db.Unblocked
 	if db.NotifyOnUnblock(jsontext.Value(issue.Metadata)) {
-		if unblockedBy, err = unblockedByTx(ctx, tx, issue.ID, issue.ProjectID); err != nil {
+		if unblocked, err = unblockedByTx(ctx, tx, issue.ID, issue.ProjectID); err != nil {
 			return out, err
 		}
 	}
 	patch, err := db.PlanDueNotification(
 		jsontext.Value(issue.Metadata), owner, issue.Author, in.Now,
-		in.DefaultTimezone, scheduledTimezone, history, unblockedBy,
+		in.DefaultTimezone, scheduledTimezone, history, unblocked,
 	)
 	if err != nil {
 		// The reached event needs no recipient, so record it regardless.
@@ -229,6 +229,7 @@ func enabledSpokeProjectTx(ctx context.Context, tx *sql.Tx, projectID int64) (bo
 // authorization because the sweeper runs as the system.
 const unblockedBySQL = `
 	SELECT (blocker.status = 'open' AND blocker.deleted_at IS NULL AND bp.deleted_at IS NULL),
+	       COALESCE(blocker.closed_at, blocker.deleted_at, blocker.updated_at),
 	       CASE WHEN blocker.project_id = ? THEN blocker.short_id ELSE bp.name || '#' || blocker.short_id END
 	  FROM links l
 	  JOIN issues blocker ON blocker.id = l.from_issue_id
@@ -236,30 +237,35 @@ const unblockedBySQL = `
 	 WHERE l.type = 'blocks' AND l.to_issue_id = ?
 	 ORDER BY COALESCE(blocker.closed_at, blocker.deleted_at, blocker.updated_at) DESC, blocker.id DESC`
 
-// unblockedByTx returns the display ref of the blocker that closed last, or ""
-// when the issue has no blockers or any of them is still open.
-func unblockedByTx(ctx context.Context, tx *sql.Tx, issueID, projectID int64) (string, error) {
+// unblockedByTx returns the blocker that closed last with its departure time,
+// or the zero value when the issue has no blockers or any is still open.
+func unblockedByTx(ctx context.Context, tx *sql.Tx, issueID, projectID int64) (db.Unblocked, error) {
 	rows, err := tx.QueryContext(ctx, unblockedBySQL, projectID, issueID)
 	if err != nil {
-		return "", fmt.Errorf("read due notification blockers: %w", err)
+		return db.Unblocked{}, fmt.Errorf("read due notification blockers: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	last := ""
+	var last db.Unblocked
 	for rows.Next() {
 		var open bool
 		var ref string
-		if err := rows.Scan(&open, &ref); err != nil {
-			return "", fmt.Errorf("scan due notification blocker: %w", err)
+		var departed string
+		if err := rows.Scan(&open, &departed, &ref); err != nil {
+			return db.Unblocked{}, fmt.Errorf("scan due notification blocker: %w", err)
+		}
+		at, err := parseSQLiteTimestamp(departed)
+		if err != nil {
+			return db.Unblocked{}, fmt.Errorf("parse due notification blocker time: %w", err)
 		}
 		if open {
-			return "", nil
+			return db.Unblocked{}, nil
 		}
-		if last == "" {
-			last = ref
+		if last.By == "" {
+			last = db.Unblocked{By: ref, At: at}
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return "", fmt.Errorf("read due notification blockers: %w", err)
+		return db.Unblocked{}, fmt.Errorf("read due notification blockers: %w", err)
 	}
 	return last, nil
 }
