@@ -142,6 +142,7 @@ cat >"$staging_dir/manifest.json" <<'EOF'
     "federation-tui/preview.svg",
     "federation-tui/result.svg",
     "web-ui/workspace.png",
+    "web-ui/board.png",
     "web-ui/issue-detail.png",
     "web-ui/relationships.png",
     "web-ui/daemon-switcher.png"

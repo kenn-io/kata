@@ -239,6 +239,8 @@ collapse button in its header that shrinks the column to a narrow strip with its
 count; a collapsed column still accepts dropped cards. The browser remembers
 these choices.
 
+![Kata Web UI status board showing Open, In progress, Needs attention, and Done columns](/docs/assets/screenshots/web-ui/board.png)
+
 ## Manage an issue
 
 Select an issue to open its detail panel. Select its title or a property to
