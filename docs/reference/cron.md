@@ -12,6 +12,9 @@ You can browse jobs, runs, and workflows for the current project in `kata tui` u
 
 For a run organized as dependent issues with human approval, see [Gated workflows](../workflows/gated-workflows.md).
 
+Before authoring a job, read [Author cron jobs with an agent](../guide/cron-authoring.md)
+or run `kata cron guide` for decision rules matched to your CLI.
+
 ## Declared inputs
 
 For example, a workflow definition can include:
@@ -71,6 +74,8 @@ kata cron workflow list --json
 kata cron job update <job-uid> --expected-event-uid <event-uid> --file replacement.json --json
 kata cron job delete <job-uid> --expected-event-uid <event-uid> --json
 ```
+
+Job and workflow responses include `author`, the original creator, and `updated_by`, the recorded actor of the winning definition event. Creating, editing, deleting, or restoring a definition updates its editor. `updated_by` is `null` when that event is not held locally, such as after a federation baseline replaces the original history. These fields are available in API, CLI JSON and MCP tool results.
 
 You do not pass an expected event UID when creating a definition. Updates, deletion, and restoration require the current `definition_event_uid` returned by `show`, passed either as `--expected-event-uid` or as `expected_event_uid` in the request body. When both are present, they must match. A stale value fails with a conflict. Re-read `show` before retrying an edit.
 
@@ -639,7 +644,7 @@ Each request has a ULID and a TTL of 60 to 86400 seconds (default 600). The CLI 
 
 ## Capabilities
 
-Run `kata cron capabilities --json` to read the project's UID and advertised `event_features` without changing state. The corresponding GET endpoint is `/api/v1/projects/{project_id}/cron/capabilities`. The `event_features` list advertises `cron_v1`, covering portable definitions, run observations, and native recurring child delivery, `cron_run_summary_v2`, covering structured run summaries, `cron_run_skipped_v1`, covering runs recorded with status `skipped`, and `cron_run_sessions_v1`, covering session-bearing run summaries. The CLI command also adds `cli_features` (currently `["cron_run_sessions_v1"]`) so an adapter can check both its local CLI and its daemon before sending sessions. This route reports what the local daemon supports, not its hub. Adapters check for `cron_run_skipped_v1` in it before sending a `skipped` run (API 0.92.0 and later) and for `cron_run_sessions_v1` before sending session evidence (API 0.97.0 and later). On a federated spoke, upgrade the hub first: a skipped run recorded on a spoke whose hub lacks `cron_run_skipped_v1` holds that project's pushes until the hub upgrades, and a spoke refuses fresh session-bearing writes when its hub lacks `cron_run_sessions_v1`. Missing, unknown, or failed advertisements remain distinct outcomes. This is an ordinary project read that creates no permissions, and ordinary authentication, project isolation, and issue-scoped route restrictions apply.
+Run `kata cron capabilities --json` to read the project's UID and advertised `event_features` without changing state. The corresponding GET endpoint is `/api/v1/projects/{project_id}/cron/capabilities`. The `event_features` list advertises `cron_v1`, covering portable definitions, run observations, and native recurring child delivery, `cron_run_summary_v2`, covering structured run summaries, `cron_run_skipped_v1`, covering runs recorded with status `skipped`, and `cron_run_sessions_v1`, covering session-bearing run summaries. The CLI command also adds `cli_features` (currently `["cron_run_summary_v2","cron_run_sessions_v1"]`) so an adapter can check both its local CLI and its daemon before sending structured summaries or sessions. This route reports what the local daemon supports, not its hub. Adapters check for `cron_run_skipped_v1` in it before sending a `skipped` run (API 0.92.0 and later) and for `cron_run_sessions_v1` before sending session evidence (API 0.97.0 and later). On a federated spoke, upgrade the hub first: a skipped run recorded on a spoke whose hub lacks `cron_run_skipped_v1` holds that project's pushes until the hub upgrades, and a spoke refuses fresh session-bearing writes when its hub lacks `cron_run_sessions_v1`. Missing, unknown, or failed advertisements remain distinct outcomes. This is an ordinary project read that creates no permissions, and ordinary authentication, project isolation, and issue-scoped route restrictions apply.
 
 The response also includes daemon-local `execution` policy:
 
@@ -854,8 +859,11 @@ without that member. Existing summary byte limits still apply.
 Upgrade the hub first, then every spoke and relay that must synchronize this
 project. Enable structured output in adapters only after all participating
 peers support v2. Send these fields only when `kata cron capabilities --json`
-lists `cron_run_summary_v2`; this advertisement confirms the target daemon
-supports it. Admission still depends on the project's binding and upstream:
+lists `cron_run_summary_v2` in `event_features`; this advertisement confirms
+the target daemon supports it. An adapter that writes through the CLI also
+checks `cli_features`, because an older CLI rejects these fields before they
+reach the daemon. The CLI and MCP refuse these fields with an upgrade message
+when the daemon API is older than `0.102.0`. Admission still depends on the project's binding and upstream:
 an enabled spoke requires push to be enabled and a reachable hub advertising
 v2. Each new or changed v2 write checks the hub without caching, with a
 15-second admission timeout. Projects containing current or retained v2 run

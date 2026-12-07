@@ -297,6 +297,26 @@ func TestCronRunObserveSessionsRequiresAPIVersion(t *testing.T) {
 	require.Zero(t, observeCalls.Load())
 }
 
+func TestCronRunObserveStructuredSummaryRequiresAPIVersion(t *testing.T) {
+	var observeCalls atomic.Int32
+	client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/health" {
+			writeJSON(w, map[string]any{"api_schema_version": "0.101.0"})
+			return
+		}
+		observeCalls.Add(1)
+		http.NotFound(w, r)
+	})
+	h := toolHandlers{options: Options{Client: client, ProjectID: 1, ProjectName: "spoke-project", Actor: "worker"}}
+	_, _, err := h.cronRunObserve(t.Context(), nil, CronRunObserveInput{
+		UID:     "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+		Status:  generated.ObserveCronRunBodyStatus("failed"),
+		Summary: cron.Summary{Version: 1, Reason: "agent_quota"},
+	})
+	require.ErrorContains(t, err, "upgrade the daemon")
+	require.Zero(t, observeCalls.Load())
+}
+
 // The advertised tool carries the input schema and must explain both the
 // skipped-run contract and that a later summary replaces all evidence.
 func TestCronRunObserveSessionInputSchema(t *testing.T) {

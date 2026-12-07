@@ -40,7 +40,9 @@
       ? selectedProjectUID
       : projects?.some((project) => project.uid === inboxUID)
         ? inboxUID
-        : '',
+        : !selectedProjectUID && projects?.length === 1
+          ? (projects[0]?.uid ?? '')
+          : '',
   )
   const projectReady = $derived(!projects || !!effectiveProjectUID)
 

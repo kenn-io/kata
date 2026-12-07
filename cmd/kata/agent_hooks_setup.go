@@ -22,14 +22,21 @@ func resolveNativeAgentHookScope(cmd *cobra.Command, scope string, local bool) (
 	return scope, nil
 }
 
-func resolveNativeAgentHookAttention(cmd *cobra.Command, attention, contractOnly, managed bool) (bool, error) {
+func resolveNativeAgentHookSelection(cmd *cobra.Command, contract, attention, contractOnly, managed bool) (bool, bool, error) {
 	if contractOnly && cmd.Flags().Changed("attention") && attention {
-		return false, agentHookUsage("--contract-only conflicts with --attention")
+		return false, false, agentHookUsage("--contract-only conflicts with --attention")
 	}
-	if managed && (contractOnly || !attention) {
-		return false, agentHookUsage("--managed-attention conflicts with contract-only selection")
+	if contractOnly && cmd.Flags().Changed("contract") && !contract {
+		return false, false, agentHookUsage("--contract-only conflicts with --contract=false")
 	}
-	return attention && !contractOnly, nil
+	attention = attention && !contractOnly
+	if !contract && !attention {
+		return false, false, agentHookUsage("--contract=false conflicts with --attention=false")
+	}
+	if managed && !attention {
+		return false, false, agentHookUsage("--managed-attention conflicts with contract-only selection")
+	}
+	return contract, attention, nil
 }
 
 // Dedicated agent roots are configuration signals. Shared workspace directories

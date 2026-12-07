@@ -177,6 +177,7 @@ func planMuseAgentHooks(opts nativeAgentHookOptions, remove bool) (nativeAgentHo
 		}
 		managedOpts := opts
 		managedOpts.Contract = remove && opts.Contract
+		managedOpts.RemoveContract = !remove && opts.RemoveContract
 		managedOpts.Attention = opts.Attention && (remove || opts.ManagedAttention || reuseManaged)
 		managedPlan, managedContent, err := planExtraJSONHooks(managedOpts, remove, managedPath, managedData, managedExists, false)
 		if err != nil {

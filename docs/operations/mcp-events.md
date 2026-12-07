@@ -1,7 +1,7 @@
 ---
 title: MCP Events webhook delivery
 description: Run daemon-owned inbox subscriptions that survive restarts, and receive signed webhooks safely.
-last_edited: 2026-11-20
+last_edited: 2026-12-07
 ---
 
 # MCP Events webhook delivery
@@ -388,14 +388,15 @@ and retry rules as a ping, and is abandoned after its attempts run out:
 }
 ```
 
-The `code` is `-32024` and the `message` is `Forbidden`, or `-32023` and
-`NotFound` when the event type was removed. The daemon sends a terminated notice
-in these cases:
+The daemon sends a terminated notice in these cases. Only `Forbidden` means the
+owner lost access:
 
-- The principal was revoked or expired (`principal_revoked`).
-- The selection has no visible project left (`scope_removed`).
-- The endpoint is dead (`endpoint_dead`).
-- The event type was removed (`event_removed`).
+| Reason | Cause | Code |
+|---|---|---|
+| `principal_revoked` | The principal was revoked or expired. | `-32024` `Forbidden` |
+| `scope_removed` | The selection has no visible project left. | `-32024` `Forbidden` |
+| `endpoint_dead` | The endpoint is dead. | `-32027` `CallbackEndpointError` |
+| `event_removed` | The event type was removed. | `-32023` `NotFound` |
 
 Because the body carries no archive data, the daemon sends it even after the
 owner loses authority. Unsubscribing and expiry send no notice.
@@ -421,7 +422,12 @@ You can read the same data from `GET /api/v1/mcp-events/subscriptions`.
 
 Events runs on the MCP 2026-07-28 HTTP path and on stdio. On a legacy-session
 HTTP connection, the server neither advertises nor serves Events, and `events/*`
-gets the SDK's plain HTTP 400 "not handled" answer.
+gets the SDK's plain HTTP 400 "not handled" answer. On stdio, `server/discover`
+advertises Events, and an `initialize` handshake advertises it only when it
+negotiates 2026-07-28 or later.
+
+`events/list` returns every event in one page. It accepts an optional string
+`cursor`, ignores it, and returns no `nextCursor`.
 
 On the supported HTTP path, `events/subscribe` and `events/unsubscribe` require
 an `Mcp-Name` header matching `params.name`. A missing or mismatched header

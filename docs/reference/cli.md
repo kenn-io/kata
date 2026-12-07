@@ -270,8 +270,13 @@ this text in a harness-native response. To load it in every session, see
 In Kata 0.24.0 and later, `kata agent setup [<harness>...]` installs user hooks
 for the agents you name. If you pass no names, it selects installed Claude Code
 and Codex. To check readiness without installing anything, add `--check`. When
-Codex hooks need review, open Codex and run `/hooks`. The command exits with
-code 1 when a selected agent needs attention.
+Codex hooks need review, open Codex and run `/hooks`. When an agent has
+`[agent_hooks.<agent>].contract = false` in `<KATA_HOME>/config.toml`, `kata agent setup`
+manages only its attention hooks and reports `ok` with `contract supplied elsewhere`
+when they are current. Under the default selection, absent hooks are named
+individually (for example, a missing contract hook recommends
+`kata agent-hook install <agent> --contract-only`). The command exits with code 1
+when a selected agent needs attention.
 
 ## Agent hook
 
@@ -438,16 +443,26 @@ kata agent-hook install codex --local
 kata agent-hook install opencode
 kata agent-hook install muse --managed-attention
 kata agent-hook install codex --contract-only
+kata agent-hook install claude --contract=false
 kata init --agent-hooks=codex,pi
 kata agent-hook uninstall pi --contract-only
+kata agent-hook uninstall claude --contract=false
 ```
 
 By default, installation requests contracts plus every available native
 attention direction. For contract-only setup, pass `--contract-only` or
 `--attention=false`; `--attention` remains accepted. A contract-only reinstall
-preserves existing attention. Default uninstall removes the full owned bundle,
-while a contract-only uninstall preserves independent attention. Contradictory
-explicit component flags fail before writing anything.
+preserves existing attention. For attention-only setup (when another plugin or
+tool supplies the contract), pass `--contract=false`: on install it writes or
+updates attention hooks, removes an owned contract hook, and in default user
+scope records `[agent_hooks.<agent>].contract = false` in `<KATA_HOME>/config.toml`
+so `kata agent setup --check` and `kata doctor` accept attention-only hooks
+without re-adding the contract hook. Reinstalling in default user scope with
+contracts enabled clears that preference. Default uninstall removes the full
+owned bundle, a contract-only uninstall (`--contract-only` or `--attention=false`)
+preserves independent attention, and `--contract=false` on uninstall removes
+only attention hooks while preserving the contract hook. Contradictory explicit
+component flags fail before writing anything.
 
 On a fresh install, OpenClaw does not add an inbox to prompts. To share the
 inbox from `KATA_INBOX_USER` in the Gateway environment with every prompt the
@@ -2849,7 +2864,8 @@ and revoke the token during teardown.
 ## Cron
 
 `kata cron` stores shared jobs, workflows, and independent attributed run
-evidence. Its commands return JSON; run usage also has human and agent output.
+evidence. Its definition and evidence commands return JSON; run usage also has
+human and agent output.
 External adapters schedule and launch their own work. See [Cron](cron.md) for
 bounded documents, retry semantics,
 [saved job previews](cron.md#preview-saved-jobs), and
@@ -2860,6 +2876,10 @@ For common native child jobs and adapter prompt jobs, use
 You must supply explicit `--enabled`, `--catchup`, `--overlap`, schedule, and
 action choices. Advanced definitions and all updates still use the JSON file
 route.
+
+`kata cron guide` prints the embedded [authoring guide](../guide/cron-authoring.md)
+as Markdown without contacting a daemon. It matches the installed CLI version
+and covers job choices, adapter options, schedules, and delivery checks.
 
 ```sh
 kata cron job create --uid <job-uid> --file job.json --json
@@ -2885,6 +2905,7 @@ kata cron run request-cancel <run-uid> [--request-uid <uid>] [--ttl 600] --json
 kata cron request list [--state pending|answered|expired] --json
 kata cron new-uid --json
 kata cron capabilities --json
+kata cron guide
 kata cron run observe <run-uid> --json-input observation.json --json
 kata cron run list [--limit 100] [--before-uid <uid>] [--job-uid <job-uid>] [--status <status>[,<status>...]] [--reason <code>] --json
 kata cron run show <run-uid> --json

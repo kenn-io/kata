@@ -36,6 +36,11 @@ func planKitAgentHooks(opts nativeAgentHookOptions, remove bool) (nativeAgentHoo
 	dataExists := exists
 	for _, kind := range []agentHookKind{contractHook, attentionStartHook, attentionEndHook} {
 		selected := opts.Contract
+		removeKind := remove
+		if kind == contractHook && !remove && !opts.Contract && opts.RemoveContract {
+			selected = true
+			removeKind = true
+		}
 		if kind != contractHook {
 			selected = opts.Attention
 		}
@@ -43,7 +48,7 @@ func planKitAgentHooks(opts nativeAgentHookOptions, remove bool) (nativeAgentHoo
 			continue
 		}
 		var install *agenthook.InstallOptions
-		if !remove {
+		if !removeKind {
 			options := kitAgentHookRegistration(opts, kind)
 			install = &options
 		}
@@ -100,6 +105,9 @@ func kitAgentHookRegistration(opts nativeAgentHookOptions, kind agentHookKind) a
 		hook = agenthook.Hook{Event: agenthook.EventSessionStart, Timeout: 10 * time.Second}
 		if kind == attentionEndHook {
 			hook.Event = agenthook.EventSessionEnd
+			if agent == agenthook.AgentCodex {
+				hook.Timeout = codexSessionEndTimeout
+			}
 		}
 		if agent == agenthook.AgentClaude {
 			for _, spec := range claudeHookSpecs() {
