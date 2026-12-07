@@ -162,6 +162,42 @@ func newAuthenticatedMCPHTTPTestTransport(endpoint string) *sdkmcp.StreamableCli
 	}
 }
 
+func TestMCPServePublishesTaskToolsInFirstCatalog(t *testing.T) {
+	setupKataEnv(t)
+	t.Setenv("KATA_AUTHOR", "example-agent")
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !serveMCPTestHealth(w, r) {
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(daemon.Close)
+	endpoint := startMCPHTTPTestServer(t, daemon.URL)
+	session, err := newMCPHTTPTestClient().Connect(t.Context(), newAuthenticatedMCPHTTPTestTransport(endpoint), nil)
+	require.NoError(t, err)
+	defer func() { _ = session.Close() }()
+
+	first, err := session.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	names := make([]string, 0, len(first.Tools))
+	for _, tool := range first.Tools {
+		names = append(names, tool.Name)
+	}
+	for _, name := range []string{"kata_list", "kata_search", "kata_show", "kata_create", "kata_edit", "kata_load_issue_lifecycle"} {
+		require.Contains(t, names, name)
+	}
+	require.NotContains(t, names, "kata_close")
+
+	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_load_issue_discovery"})
+	require.NoError(t, err)
+	require.False(t, result.IsError)
+	content, ok := result.StructuredContent.(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, true, content["loaded"])
+	after, err := session.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	require.Equal(t, first.Tools, after.Tools)
+}
+
 func TestMCPServeHTTPServesStreamableEndpointAndHealth(t *testing.T) {
 	setupKataEnv(t)
 	t.Setenv("KATA_AUTHOR", "example-agent")

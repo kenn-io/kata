@@ -377,7 +377,8 @@ permission to invoke it.
 
 ## Progressive tool catalog
 
-At startup, the catalog exposes read-only section loaders and `kata_skills`.
+At startup, `kata mcp serve` exposes issue discovery and mutation tools,
+read-only section loaders, and `kata_skills`.
 Starting in Kata 0.23.0, it also exposes `kata_search_tools`. Kata 0.23.0 and
 0.24.0 use the dotted names `kata.skills` and `kata.search_tools`; Kata 0.25.0
 and later use underscores. Call the
@@ -388,11 +389,10 @@ typed tools for your current task in the model context instead of loading
 every tool up front.
 
 The first `tools/list` from the workspace-bound default `kata mcp serve` is
-about 23 KB for 20 tools. With every default-available section loaded, it
+about 92 KB for 37 tools. With every default-available section loaded, it
 grows to about 271 KB for 112 tools, with output schemas accounting for about
-two thirds. A test keeps these catalogs under 24 KB and 289 KB, including
-every section loader. Detailed storage, team, and token tools require startup
-flags and fall outside these default catalogs.
+two thirds. Detailed storage, team, and token tools require startup flags and
+fall outside these default catalogs.
 
 | Loader | Detailed tools |
 | --- | --- |
@@ -511,7 +511,8 @@ loader call with no priming hook required. All loaders remain available and
 idempotent, so clients can still load other sections progressively. To keep
 the default loader-only initial catalog, omit the setting or set
 `startup_sections = []`. These settings apply only to the daemon mount;
-`kata mcp serve` always uses progressive loading.
+`kata mcp serve` starts with issue discovery and mutation tools and loads other
+sections progressively.
 
 ## Native cron through MCP
 

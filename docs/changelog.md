@@ -9,6 +9,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Make issue discovery and mutation tools available at startup in `kata mcp serve`.
 - Author cron jobs with version-matched decision rules from `kata cron guide`
   or `kata_skills {"name":"cron"}`. The shared guide covers job kinds, known
   identifiers, agent and model selection, staggered schedules, delivery checks
