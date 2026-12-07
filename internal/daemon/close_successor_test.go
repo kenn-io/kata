@@ -13,6 +13,7 @@ import (
 )
 
 type successorProbe struct {
+	ShortID   string `json:"short_id"`
 	Successor *struct {
 		ShortID     string `json:"short_id"`
 		QualifiedID string `json:"qualified_id"`

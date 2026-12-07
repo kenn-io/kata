@@ -114,7 +114,6 @@ func TestClosedReasonAndSuccessorReachShowSearchAndList(t *testing.T) {
 
 	assert.Contains(t, runCLI(t, env, dir, "show", old), "[closed · superseded by "+replacement+"]")
 	assert.Contains(t, runCLI(t, env, dir, "show", old, "--agent"), "Successor: "+replacement)
-	assert.Contains(t, runCLI(t, env, dir, "search", "zebrafish"), "closed · superseded by ")
 	assert.Contains(t, runCLI(t, env, dir, "search", "zebrafish"), "closed · superseded by "+replacement+"  ")
 	list := runCLI(t, env, dir, "list", "--status", "closed")
 	assert.Contains(t, list, "· superseded by "+replacement)
@@ -125,9 +124,9 @@ func TestSearchBareSuccessorInSearchedProject(t *testing.T) {
 	const closed = `{"issue":{"short_id":"abc2","title":"closed one","status":"closed","closed_reason":"duplicate"},` +
 		`"successor":{"short_id":"abcd","qualified_id":"agenda#abcd"},"score":1,"matched_in":["title"]}`
 	body := `{"query":"one","mode":"lexical","results":[` + closed + `]}`
-	assert.Contains(t, renderSearch(t, outputHuman, body, "agenda"), "closed · duplicate of abcd  ")
-	assert.Contains(t, renderSearch(t, outputHuman, body, "other"), "closed · duplicate of agenda#abcd  ")
-	assert.Contains(t, renderSearch(t, outputAgent, body, "agenda"), "successor=abcd")
+	assert.Contains(t, renderSearchIn(t, outputHuman, body, "agenda"), "closed · duplicate of abcd  ")
+	assert.Contains(t, renderSearchIn(t, outputHuman, body, "other"), "closed · duplicate of agenda#abcd  ")
+	assert.Contains(t, renderSearchIn(t, outputAgent, body, "agenda"), "successor=abcd")
 }
 
 func TestClosedSuccessorFormsEndToEnd(t *testing.T) {
@@ -162,4 +161,7 @@ func TestClosedSuccessorFormsEndToEnd(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, all, "· duplicate of kata#"+canonical)
 	assert.Contains(t, all, "· superseded by other-project#"+foreign)
+	allAgent, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL), "list", "--all", "--status", "closed", "--agent")
+	require.NoError(t, err)
+	assert.Contains(t, allAgent, "successor=other-project#"+foreign)
 }
