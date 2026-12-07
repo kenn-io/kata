@@ -908,8 +908,16 @@ func verificationSummary(v db.Verification) string {
 	if v.Required {
 		parts = append(parts, "required")
 	}
-	for _, e := range v.Evidence {
-		parts = append(parts, e.Type+" "+textsafe.Line(e.Comment))
+	// Evidence is what the close recorded; Confirmed is the claim graph now.
+	// Label them apart so an edited claim never reads as still confirmed.
+	recordedConfirmation := false
+	if len(v.Evidence) > 0 {
+		recorded := []string{}
+		for _, e := range v.Evidence {
+			recorded = append(recorded, e.Type+" "+textsafe.Line(e.Comment))
+			recordedConfirmation = recordedConfirmation || e.Type == "confirmed"
+		}
+		parts = append(parts, "recorded at close: "+strings.Join(recorded, ", "))
 	}
 	if len(v.Confirmed) > 0 {
 		handles := []string{}
@@ -921,6 +929,9 @@ func verificationSummary(v db.Verification) string {
 			noun += "s"
 		}
 		parts = append(parts, fmt.Sprintf("%d %s (%s)", len(handles), noun, textsafe.Line(strings.Join(handles, ", "))))
+	}
+	if recordedConfirmation && len(v.Confirmed) == 0 {
+		parts = append(parts, "no current confirmed claims")
 	}
 	if len(v.OpenRefutations) > 0 {
 		handles := []string{}

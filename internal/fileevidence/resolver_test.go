@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -75,9 +76,11 @@ func TestCapturePolicyAndConfinement(t *testing.T) {
 
 // The configured command is the only executable; input is data on stdin.
 func TestAdapter(t *testing.T) {
-	cfg := Config{Sources: map[string]Source{"remote": {Command: []string{os.Args[0], "-test.run=^TestResolverProcess$"}, SHA256: true}}}
+	cfg := Config{Sources: map[string]Source{"remote": {Command: []string{os.Args[0], "-test.run=^TestResolverProcess$"}, SHA256: true, Env: []string{resolverRequestLogEnv}}}}
 	for _, p := range []string{"binary", "missing", "history-unavailable", "unreachable", "mismatch", "bad-json", "trailing", "failure"} {
 		t.Run(p, func(t *testing.T) {
+			requestLog := filepath.Join(t.TempDir(), "requests.jsonl")
+			t.Setenv(resolverRequestLogEnv, requestLog)
 			ref, err := cfg.Capture(t.Context(), Reference{Source: "remote", Path: p}, "origin")
 			if p != "binary" {
 				require.Error(t, err)
@@ -85,11 +88,40 @@ func TestAdapter(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.Equal(t, "revision-one", ref.Revision)
+			// The resolver now serves different current bytes, so only a
+			// request pinned to the saved revision returns the cited content.
 			got := cfg.Read(t.Context(), ref, "origin", true)
 			require.Equal(t, "unchanged", got.Status)
 			require.Equal(t, []byte{0, 255, 13, 10}, got.Content)
+			got = cfg.Read(t.Context(), ref, "origin", false)
+			require.Equal(t, "changed", got.Status)
+			require.Equal(t, []byte("current bytes"), got.Content)
+			raw, err := os.ReadFile(requestLog)
+			require.NoError(t, err)
+			var requests []resolverTestRequest
+			for line := range strings.Lines(string(raw)) {
+				var request resolverTestRequest
+				require.NoError(t, json.Unmarshal([]byte(line), &request))
+				requests = append(requests, request)
+			}
+			require.Equal(t, []resolverTestRequest{
+				{Version: 1, Source: "remote", Path: p, Mode: "current"},
+				{Version: 1, Source: "remote", Path: p, Mode: "historical", Revision: "revision-one", SHA256: ref.SHA256},
+				{Version: 1, Source: "remote", Path: p, Mode: "current"},
+			}, requests)
 		})
 	}
+}
+
+const resolverRequestLogEnv = "KATA_FILE_EVIDENCE_REQUEST_LOG"
+
+type resolverTestRequest struct {
+	Version  int    `json:"version"`
+	Source   string `json:"source"`
+	Path     string `json:"path"`
+	Mode     string `json:"mode"`
+	Revision string `json:"revision,omitempty"`
+	SHA256   string `json:"sha256,omitempty"`
 }
 
 func TestResolverProcess(t *testing.T) {
@@ -99,17 +131,23 @@ func TestResolverProcess(t *testing.T) {
 	if st.Mode()&os.ModeCharDevice != 0 {
 		return
 	}
-	var request struct {
-		Version  int    `json:"version"`
-		Source   string `json:"source"`
-		Path     string `json:"path"`
-		Revision string `json:"revision"`
-		SHA256   string `json:"sha256"`
-	}
+	var request resolverTestRequest
 	if json.Unmarshal(func() []byte { b, _ := io.ReadAll(os.Stdin); return b }(), &request) != nil || request.Version != 1 {
 		return
 	}
 	response := map[string]any{"version": 1, "source": request.Source, "path": request.Path, "status": "ok", "content_base64": base64.StdEncoding.EncodeToString([]byte{0, 255, 13, 10}), "revision": "revision-one"}
+	if logPath := os.Getenv(resolverRequestLogEnv); logPath != "" && request.Path == "binary" {
+		previous, _ := os.ReadFile(logPath)
+		// After capture, current reads see newer bytes; only a historical
+		// request for the captured revision and hash gets the original back.
+		pinned := request.Mode == "historical" && request.Revision == "revision-one" && request.SHA256 != ""
+		if len(previous) > 0 && !pinned {
+			response["content_base64"] = base64.StdEncoding.EncodeToString([]byte("current bytes"))
+			response["revision"] = "revision-two"
+		}
+		line, _ := json.Marshal(request)
+		_ = os.WriteFile(logPath, append(previous, append(line, '\n')...), 0o600)
+	}
 	switch request.Path {
 	case "environment":
 		response["content_base64"] = base64.StdEncoding.EncodeToString([]byte(os.Getenv("KATA_FILE_EVIDENCE_SYNTHETIC_SECRET")))

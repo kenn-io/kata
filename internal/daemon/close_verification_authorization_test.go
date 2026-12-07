@@ -51,6 +51,47 @@ func TestCloseVerificationScopedRetryRedactsWarnings(t *testing.T) {
 	require.NotContains(t, string(raw), refute.UID)
 }
 
+func TestIssueScopedSnapshotRedactsOutsideTreeCloseWarnings(t *testing.T) {
+	env, project, source, outside, _ := scopedReplyFixture(t, true)
+	_, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "owner-close-token", Actor: "worker", AdminActor: db.BootstrapActor})
+	require.NoError(t, err)
+	claim, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: source.ID, Author: "worker", Body: "Completion claim"})
+	require.NoError(t, err)
+	refute, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: outside.IssueID, Author: "hidden-reviewer", Body: "Hidden review excerpt must never cross the subtree boundary.", ReplyToUID: claim.UID, ReplyKind: "refute"})
+	require.NoError(t, err)
+	path := "/api/v1/projects/" + strconv.FormatInt(project.ID, 10) + "/issues/" + source.ShortID + "/actions/close"
+	body := map[string]any{"reason": "done", "message": "Completed and checked the requested change in the focused suite.", "evidence": []map[string]any{{"type": "test", "command": "go test ./example"}}}
+	resp, raw := envDoRaw(t, env, http.MethodPost, path, body, map[string]string{"Authorization": "Bearer owner-close-token"})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	require.Contains(t, string(raw), "Hidden review excerpt", "an unrestricted closer sees the outside-tree refutation")
+
+	worker := map[string]string{"Authorization": "Bearer worker-token"}
+	resp, raw = envDoRaw(t, env, http.MethodGet,
+		"/api/v1/ui/snapshot?view=all-open&selected_issue_uid="+source.UID+"&include_history=true", nil, worker)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	var snapshot struct {
+		Selected struct {
+			History             []db.Event `json:"history"`
+			EffectiveCloseEvent *db.Event  `json:"effective_close_event"`
+		} `json:"selected"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &snapshot))
+	require.NotNil(t, snapshot.Selected.EffectiveCloseEvent, "the scoped caller still sees its own close")
+	sawHistoryClose := false
+	for _, event := range snapshot.Selected.History {
+		sawHistoryClose = sawHistoryClose || event.Type == "issue.closed"
+	}
+	require.True(t, sawHistoryClose)
+	for _, hidden := range []string{"Hidden review excerpt", "hidden-reviewer", refute.UID} {
+		require.NotContains(t, string(raw), hidden, "neither history nor the effective close may reveal outside-tree reviews")
+	}
+
+	resp, raw = envDoRaw(t, env, http.MethodGet, "/api/v1/projects/"+strconv.FormatInt(project.ID, 10)+"/issues/"+source.ShortID, nil, worker)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	require.NotContains(t, string(raw), refute.UID)
+	require.NotContains(t, string(raw), "hidden-reviewer")
+}
+
 func TestCloseDryRunReturnsVerificationEndpointProjectProvenance(t *testing.T) {
 	env, project, source, target, _ := scopedReplyFixture(t, true)
 	claim, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{

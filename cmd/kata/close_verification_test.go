@@ -119,6 +119,71 @@ func TestShowVerificationRender(t *testing.T) {
 	require.Contains(t, agent.String(), "Verification: required;")
 }
 
+func TestShowVerificationSeparatesRecordedEvidenceFromCurrentState(t *testing.T) {
+	for _, tc := range []struct {
+		name, verification, want, absent string
+	}{
+		{
+			name:         "confirmation gone",
+			verification: `{"evidence":[{"type":"confirmed","comment":"c:abc123"}],"confirmed":[],"open_refutations":[]}`,
+			want:         "Verification: recorded at close: confirmed c:abc123; no current confirmed claims",
+		},
+		{
+			name:         "confirmation current",
+			verification: `{"evidence":[{"type":"confirmed","comment":"c:abc123"}],"confirmed":[{"comment":"c:abc123","confirmations":1}],"open_refutations":[]}`,
+			want:         "Verification: recorded at close: confirmed c:abc123; 1 confirmed claim (c:abc123)",
+			absent:       "no current confirmed claims",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var b showResponseForCLI
+			require.NoError(t, json.Unmarshal([]byte(`{"issue":{"uid":"issue","short_id":"abc4","title":"Claim","status":"closed","author":"worker"},"verification":`+tc.verification+`}`), &b))
+			var human, agent bytes.Buffer
+			require.NoError(t, printShowHuman(&human, b, "example-project", nil))
+			require.NoError(t, printShowAgent(&agent, b, "example-project", "show"))
+			for _, out := range []string{human.String(), agent.String()} {
+				require.Contains(t, out, tc.want)
+				if tc.absent != "" {
+					require.NotContains(t, out, tc.absent)
+				}
+			}
+		})
+	}
+}
+
+func TestCloseDryRunShowsVerificationWarnings(t *testing.T) {
+	env, dir, pid, ref := setupWorkspaceWithIssue(t, "Claim")
+	issue, err := env.DB.IssueByShortID(t.Context(), pid, ref, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	claim, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "worker", Body: "Claim"})
+	require.NoError(t, err)
+	_, _, err = env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "reviewer", Body: "This claim does not satisfy the completion contract.", ReplyToUID: claim.UID, ReplyKind: "refute"})
+	require.NoError(t, err)
+	args := []string{"close", ref, "--dry", "--done", "-m", "Implemented the feature and checked the focused package.", "--test", "go test ./example"}
+	for _, mode := range []string{"", "--agent", "--json"} {
+		t.Run("mode"+mode, func(t *testing.T) {
+			full := args
+			if mode != "" {
+				full = append([]string{mode}, args...)
+			}
+			stdout, stderr, err := runCLIWithErr(t, env, dir, full...)
+			require.NoError(t, err, stderr)
+			require.Contains(t, stderr, "warning: open_refutations:")
+			require.Contains(t, stderr, "This claim does not satisfy the completion contract.")
+			if mode == "--json" {
+				var response struct {
+					Warnings []map[string]any `json:"warnings"`
+				}
+				require.NoError(t, json.Unmarshal([]byte(stdout), &response), "stdout stays one JSON document")
+				require.Len(t, response.Warnings, 1)
+			}
+		})
+	}
+	live, err := env.DB.IssueByID(t.Context(), issue.ID)
+	require.NoError(t, err)
+	require.Equal(t, "open", live.Status, "a dry close never mutates")
+}
+
 func TestShowWithoutVerificationGolden(t *testing.T) {
 	var b showResponseForCLI
 	b.Issue.ShortID = "abc4"

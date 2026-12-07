@@ -436,6 +436,11 @@ func runActionWithHeaders(
 		return fmt.Errorf("unknown issue action %q", action)
 	}
 	if extra["dry_run"] == true {
+		if action == "close" {
+			if err := printCloseVerificationWarnings(cmd, bs); err != nil {
+				return err
+			}
+		}
 		return printMutationWithApplied(cmd, bs, nil, issue.ProjectName)
 	}
 	commentKey := ""
@@ -461,27 +466,8 @@ func runActionWithHeaders(
 		return commentErr
 	}
 	if action == "close" {
-		var result struct {
-			Warnings []struct {
-				Code        string `json:"code"`
-				Hint        string `json:"hint"`
-				Refutations []struct {
-					Refutation string `json:"refutation"`
-					Summary    string `json:"summary"`
-				} `json:"refutations"`
-			} `json:"warnings"`
-		}
-		if err := json.Unmarshal(bs, &result); err != nil {
+		if err := printCloseVerificationWarnings(cmd, bs); err != nil {
 			return errors.Join(commentErr, err)
-		}
-		for _, warning := range result.Warnings {
-			if warning.Hint != "" {
-				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "hint: "+textsafe.Line(selectedVerificationHint(warning.Hint)))
-			}
-			for _, r := range warning.Refutations {
-				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s: %s %s\n",
-					textsafe.Line(warning.Code), textsafe.Line(r.Refutation), textsafe.Line(r.Summary))
-			}
 		}
 	}
 	if parentRef != "" {
@@ -494,6 +480,34 @@ func runActionWithHeaders(
 		return errors.Join(commentErr, err)
 	}
 	return commentErr
+}
+
+// printCloseVerificationWarnings writes the close response's unresolved
+// verification warnings to stderr, leaving stdout (and JSON output) unchanged.
+func printCloseVerificationWarnings(cmd *cobra.Command, bs []byte) error {
+	var result struct {
+		Warnings []struct {
+			Code        string `json:"code"`
+			Hint        string `json:"hint"`
+			Refutations []struct {
+				Refutation string `json:"refutation"`
+				Summary    string `json:"summary"`
+			} `json:"refutations"`
+		} `json:"warnings"`
+	}
+	if err := json.Unmarshal(bs, &result); err != nil {
+		return err
+	}
+	for _, warning := range result.Warnings {
+		if warning.Hint != "" {
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "hint: "+textsafe.Line(selectedVerificationHint(warning.Hint)))
+		}
+		for _, r := range warning.Refutations {
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s: %s %s\n",
+				textsafe.Line(warning.Code), textsafe.Line(r.Refutation), textsafe.Line(r.Summary))
+		}
+	}
+	return nil
 }
 
 func parentReadyHint(ref string) cliHint {

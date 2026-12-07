@@ -205,6 +205,11 @@ func effectiveIssueCloseEvent(ctx context.Context, store db.Storage, issue db.Is
 	if !ok {
 		return nil, nil
 	}
+	if scope != nil {
+		// The issue-scoped projection keeps verification references; drop the
+		// ones outside the caller's issue tree, as scoped history does.
+		return projectCloseEvent(ctx, store, &event)
+	}
 	return &event, nil
 }
 
