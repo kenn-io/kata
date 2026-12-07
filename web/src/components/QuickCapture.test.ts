@@ -42,6 +42,11 @@ describe('QuickCapture', () => {
     })
     const add = screen.getByRole<HTMLButtonElement>('button', { name: 'Add' })
     expect(add.disabled).toBe(false)
+    await fireEvent.click(add)
+    expect(onSubmit).toHaveBeenCalledWith('Draft task', 'a')
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
+      target: { value: 'Draft task' },
+    })
     await view.rerender({ projects })
     await fireEvent.click(screen.getByRole('combobox', { name: 'Project: Choose a project' }))
     await fireEvent.click(screen.getByRole('option', { name: 'Beta' }))
