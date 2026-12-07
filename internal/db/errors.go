@@ -342,7 +342,9 @@ var (
 	ErrFederationProjectNotEmpty = errors.New("federation attachment requires an empty project")
 )
 
-// LinkServerMismatchError identifies projects that cannot sync a link.
+// LinkServerMismatchError identifies projects that cannot sync a link. From is
+// the spoke project whose hub is the reference; To is the project that must
+// join that hub. Neither field is the link direction.
 type LinkServerMismatchError struct {
 	From, To string
 }

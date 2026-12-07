@@ -1,0 +1,1 @@
+Link writes refused by a server or relay boundary return link_server_mismatch or relay_link_unsupported.
