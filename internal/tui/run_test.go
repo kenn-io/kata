@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"sync"
@@ -730,8 +731,16 @@ func TestRunProgramQuitsAndReportsAStreamThatPanics(t *testing.T) {
 	program := tea.NewProgram(startedModel{started: started},
 		tea.WithInput(nil), tea.WithOutput(io.Discard), tea.WithoutRenderer(), tea.WithoutSignalHandler())
 
-	err := runProgram(t.Context(), program, streams)
+	// A log line written while the program owns the terminal draws over the UI.
+	var logged, stderr bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	err := runProgram(t.Context(), program, streams, &stderr)
 
 	require.ErrorContains(t, err, "worker event stream: panic: boom")
-	require.NoError(t, streams.Wait(t.Context()))
+	assert.Empty(t, logged.String())
+	assert.Contains(t, stderr.String(), "TestRunProgramQuitsAndReportsAStreamThatPanics",
+		"the stack of the stream that panicked must reach the user")
 }

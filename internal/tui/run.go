@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"strings"
@@ -125,7 +126,7 @@ func Run(ctx context.Context, opts Options) error {
 		startSSE(sseCtx, sseHC, endpoint, sseProjectScope(bi.scope), m.sseCh, m.connGen)
 	}
 	started := time.Now()
-	err = runProgram(ctx, tea.NewProgram(m, programOpts(opts)...), streams)
+	err = runProgram(ctx, tea.NewProgram(m, programOpts(opts)...), streams, opts.Stderr)
 	c.ReportSessionEnded(time.Since(started))
 	return err
 }
@@ -137,10 +138,14 @@ func Run(ctx context.Context, opts Options) error {
 // loop is still using it.
 //
 // streams recovers a stream that panics and leaves the program running
-// without live updates. runProgram quits the program and returns the failure.
-func runProgram(ctx context.Context, p *tea.Program, streams *lifecycle.Workers) error {
+// without live updates. runProgram quits the program, returns the failure,
+// and writes the panic's stack to stderr once the terminal is restored.
+func runProgram(ctx context.Context, p *tea.Program, streams *lifecycle.Workers, stderr io.Writer) error {
 	stop := context.AfterFunc(ctx, p.Quit)
 	defer stop()
+	// streams logs a panic when it happens. The program owns the terminal
+	// then, so the line would draw over the UI and be lost on exit.
+	streams.SetLogger(slog.New(slog.DiscardHandler))
 	ended := make(chan struct{})
 	streams.Go("stream failures", func() {
 		select {
@@ -152,6 +157,9 @@ func runProgram(ctx context.Context, p *tea.Program, streams *lifecycle.Workers)
 	_, err := p.Run()
 	close(ended)
 	if failure := streams.Err(); failure != nil {
+		if panicked, ok := errors.AsType[*lifecycle.PanicError](failure); ok {
+			_, _ = fmt.Fprintf(stderr, "%s\n", panicked.Stack)
+		}
 		return failure
 	}
 	if err == nil && ctx.Err() != nil {
