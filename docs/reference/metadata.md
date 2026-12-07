@@ -136,7 +136,9 @@ and removing the last link withdraws an unread request. An issue with no
 `blocks` link gets no request. A request Kata withdrew (a new blocker, a
 removed link, or `notify_on_unblock` set to `false`) is sent again once the
 issue is unblocked. A request a person or agent cleared is not sent again until a
-blocker closes again after it.
+blocker closes again after it. A blocker closed by a connector sync, a re-run
+import or a federation snapshot still unblocks the issue, but does not bring
+back a request a person already cleared.
 
 `attachment.*` keys hold
 [Docbank file references](../guide/attachments.md#read-references-as-metadata).

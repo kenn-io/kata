@@ -17,8 +17,10 @@ type Unblocked struct {
 	// By is the display ref of the blocker that closed last.
 	By string
 	// AfterEventID is the local event id of the event by which that blocker
-	// stopped blocking, or 0 when the local log holds none (imported data). Only
-	// a recipient's clear by a later local event suppresses a new request.
+	// stopped blocking, or 0 when the local log holds none (connector sync,
+	// re-run import, snapshot restatement). Only issue.closed,
+	// issue.soft_deleted and project.removed events count. A person's clear by
+	// a later local event suppresses a new request.
 	AfterEventID int64
 }
 

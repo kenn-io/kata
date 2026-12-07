@@ -1,26 +1,6 @@
 package db
 
-import (
-	"slices"
-	"sort"
-	"strings"
-)
-
-// FoldStatusWriterEventTypes are the event types whose payload or type sets an
-// issue's status in the fold. Created, snapshot, updated and restated events
-// carry the status (and deleted_at) in the payload; closed and reopened set it
-// by type.
-var FoldStatusWriterEventTypes = []string{"issue.created", "issue.snapshot", "issue.updated", RepeatedImportEventType, "issue.closed", "issue.reopened"}
-
-// FoldStatusWriterSQLList renders FoldStatusWriterEventTypes as a SQL IN list
-// body such as 'issue.created', 'issue.snapshot'.
-func FoldStatusWriterSQLList() string {
-	quoted := make([]string, len(FoldStatusWriterEventTypes))
-	for i, t := range FoldStatusWriterEventTypes {
-		quoted[i] = "'" + t + "'"
-	}
-	return strings.Join(quoted, ", ")
-}
+import "sort"
 
 // ReconcileFoldStatusIntent advances private write intent from the previously
 // effective status writer. Late historical events cannot replace or cancel an
@@ -43,7 +23,8 @@ func ReconcileFoldStatusIntent(previous, current FoldIssue, pendingUID string, a
 		if compareClock(clockOf(event), previous.StatusClock) <= 0 || event.IssueUID != current.UID {
 			continue
 		}
-		if slices.Contains(FoldStatusWriterEventTypes, event.Type) {
+		switch event.Type {
+		case "issue.created", "issue.snapshot", "issue.updated", RepeatedImportEventType, "issue.closed", "issue.reopened":
 			projection.apply(event)
 		}
 	}

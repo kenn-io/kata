@@ -804,12 +804,12 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	require.True(t, ok)
 	assert.Equal(t, prefix+"unblock-import-project#"+importedBlocker.ShortID, message)
 
-	// A blocker closed by a re-run import (an issue.updated event carrying the
-	// status) counts as a close: it is the last blocker even though a local
-	// close happened earlier.
-	rerunItem := func(externalID, status string, updated time.Time) db.ImportItem {
+	// Only explicit events date a departure. A blocker closed by a re-run
+	// import (an issue.updated event carrying the status) still unblocks the
+	// issue, and a request is written because no person cleared one.
+	rerunItem := func(status string, updated time.Time) db.ImportItem {
 		item := db.ImportItem{
-			ExternalID: externalID, Title: "Re-run " + externalID, Author: "plane-unknown",
+			ExternalID: "work-item:rerun", Title: "Re-run blocker", Author: "plane-unknown",
 			Status: status, CreatedAt: closedAt.Add(-time.Hour), UpdatedAt: updated,
 		}
 		if status == "closed" {
@@ -824,23 +824,19 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 		})
 		require.NoError(t, err)
 	}
-	rerun(rerunItem("work-item:rerun", "open", closedAt))
+	rerun(rerunItem("open", closedAt))
 	rerunMapping, err := store.ImportMappingBySource(ctx, importProject.ID, "plane:example", "issue", "work-item:rerun")
 	require.NoError(t, err)
 	rerunBlocker, err := store.IssueByID(ctx, *rerunMapping.IssueID)
 	require.NoError(t, err)
-	rerunLocal := create(project.ID, "closed locally before the re-run import", nil)
-	rerunBlocked := create(project.ID, "blocked by a locally closed and a re-run imported issue", optIn)
-	block(rerunLocal, rerunBlocked)
+	rerunBlocked := create(project.ID, "blocked by a re-run imported issue", optIn)
 	block(rerunBlocker, rerunBlocked)
-	closeIssue(rerunLocal)
 	assert.False(t, reconcile(rerunBlocked).Changed, "the imported blocker is still open")
-	rerun(rerunItem("work-item:rerun", "closed", closedAt.Add(time.Hour)))
-	require.True(t, reconcile(rerunBlocked).Changed)
+	rerun(rerunItem("closed", closedAt.Add(time.Hour)))
+	require.True(t, reconcile(rerunBlocked).Changed, "a close carried by a re-run import still unblocks")
 	message, ok = slot(rerunBlocked)
 	require.True(t, ok)
-	assert.Equal(t, prefix+"unblock-import-project#"+rerunBlocker.ShortID, message,
-		"the import close is the latest close")
+	assert.Equal(t, prefix+"unblock-import-project#"+rerunBlocker.ShortID, message)
 
 	// A blocker closed through federation ingest on the hub notifies the owner.
 	hubProject, err := store.CreateProject(ctx, "unblock-hub-project")
@@ -878,9 +874,8 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	require.True(t, ok)
 	assert.Equal(t, prefix+remoteBlocker.ShortID, message)
 
-	// A blocker that a repeated-import snapshot closes again after a reopen is
-	// a new departure, whatever event type carried the status: a request a
-	// person cleared before it is sent again.
+	// A request a person cleared stays cleared when a full-issue restatement
+	// leaves the blocker closed: a repeated-import snapshot is not a departure.
 	restatedUID, err := uid.New()
 	require.NoError(t, err)
 	restatedShort := strings.ToLower(restatedUID[len(restatedUID)-4:])
@@ -913,14 +908,11 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	})
 	require.NoError(t, err)
 	assert.False(t, reconcile(restatedBlocked).Changed)
-	ingest(5, "issue.reopened", 312, `{}`)
-	assert.False(t, reconcile(restatedBlocked).Changed)
-	ingest(6, db.RepeatedImportEventType, 313, string(IssueDocument(t, restatedUID, jsontext.Value(
-		`{"uid":"`+restatedUID+`","title":"restated blocker","author":"member","status":"closed","closed_reason":"done","closed_at":"2026-05-23T12:05:00.000Z","metadata":{}}`))))
-	require.True(t, reconcile(restatedBlocked).Changed, "a close carried by a repeated import is a new departure")
-	message, ok = slot(restatedBlocked)
-	require.True(t, ok)
-	assert.Equal(t, prefix+restatedBlocker.ShortID, message)
+	ingest(5, db.RepeatedImportEventType, 313, string(IssueDocument(t, restatedUID, jsontext.Value(
+		`{"uid":"`+restatedUID+`","title":"restated blocker","author":"member","status":"closed","closed_reason":"done","closed_at":"2026-05-23T12:02:00.000Z","metadata":{}}`))))
+	assert.False(t, reconcile(restatedBlocked).Changed, "a restatement that leaves the blocker closed does not bring back a cleared request")
+	_, ok = slot(restatedBlocked)
+	assert.False(t, ok)
 
 	// An explicit false is not an opt-in.
 	declined := create(project.ID, "declined", map[string]jsontext.Value{"notify_on_unblock": jsontext.Value(`false`)})
