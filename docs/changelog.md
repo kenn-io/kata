@@ -46,10 +46,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `needs-review`, grouped by urgency. See
   [Navigate projects and collections](guide/web-ui.md#navigate-projects-and-collections).
 - Switch a Web UI project or **All open** to **Board** to see its tasks in Open, In progress,
-  Needs attention, and Done columns. Moving a card by drag, its menu, or
+  Needs attention, and Closed columns; each closed card shows why it was
+  closed. Moving a card by drag, its menu, or
   **Alt+←**/**Alt+→** runs the matching Kata action: claim, release, mark
   handled, reopen, or close through the completion form. **Ask…** sends the
-  owner a `kata notify` request. Done loads closed issues 30 at a time (daemon
+  owner a `kata notify` request. Closed loads closed issues 30 at a time (daemon
   API 0.96.0). See [Work on a board](guide/web-ui.md#work-on-a-board).
 
 ## 0.25.0

@@ -5,7 +5,7 @@
 //   In progress      open and claimed (an owner whose claim has not expired)
 //   Needs attention  open and waiting on a human: an agent's stuck or
 //                    needs-human signal, a notify request, or needs-review
-//   Done             closed
+//   Closed           closed, each card saying why (done, won't do, ...)
 //
 // Blocked and parked work keeps its state and carries a marker instead, as
 // `kata ready` filters it without changing who owns it. Moving a card performs
@@ -40,7 +40,7 @@ export const boardColumnTitles: Record<BoardColumnID, string> = {
   open: 'Open',
   'in-progress': 'In progress',
   attention: 'Needs attention',
-  done: 'Done',
+  done: 'Closed',
 }
 
 export interface BoardColumn<T extends KataTaskSummary> {
@@ -50,7 +50,7 @@ export interface BoardColumn<T extends KataTaskSummary> {
   issues: T[]
   /** Nesting depth of each card: 0 for top level, 1 for a child, and so on. */
   depths: Map<string, number>
-  /** Issues that belong in the column, including any Done hides past its limit. */
+  /** Issues that belong in the column, including any Closed hides past its limit. */
   total: number
 }
 
@@ -93,7 +93,7 @@ export function buildBoard<T extends KataTaskSummary>(
   options: BoardContext & {
     doneLimit?: number
     pending?: ReadonlyMap<string, BoardColumnID>
-    /** Closed issues the server counted; Done then shows every closed issue given. */
+    /** Closed issues the server counted; Closed then shows every closed issue given. */
     doneTotal?: number | undefined
   } = {},
 ): Board<T> {

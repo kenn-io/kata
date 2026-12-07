@@ -274,7 +274,7 @@ export function snapshotIntentForRoute(
     resolvedView === 'attention'
       ? 'all-open'
       : resolvedView
-  // The board's Done column needs closed issues beside the open ones.
+  // The board's Closed column needs closed issues beside the open ones.
   const statuses =
     route.board && route.filters.status.length === 0 ? ['all'] : [...route.filters.status]
   const intent: UISnapshotIntent = {
@@ -289,7 +289,7 @@ export function snapshotIntentForRoute(
   }
   if (route.projectUID) intent.projectUID = route.projectUID
   if (route.issueUID) intent.selectedIssueUID = route.issueUID
-  // The board's Done column pages closed issues on the server.
+  // The board's Closed column pages closed issues on the server.
   if (route.board) intent.closedLimit = options.closedLimit ?? defaultDoneLimit
   if (route.filters.text) intent.text = route.filters.text
   if (intent.view === 'today') {
