@@ -72,6 +72,8 @@ kata cron job update <job-uid> --expected-event-uid <event-uid> --file replaceme
 kata cron job delete <job-uid> --expected-event-uid <event-uid> --json
 ```
 
+Job and workflow responses include `author`, the original creator, and `updated_by`, the recorded actor of the winning definition event. Creating, editing, deleting, or restoring a definition updates its editor. `updated_by` is `null` when that event is not held locally, such as after a federation baseline replaces the original history. These fields are available in API, CLI JSON and MCP tool results.
+
 You do not pass an expected event UID when creating a definition. Updates, deletion, and restoration require the current `definition_event_uid` returned by `show`, passed either as `--expected-event-uid` or as `expected_event_uid` in the request body. When both are present, they must match. A stale value fails with a conflict. Re-read `show` before retrying an edit.
 
 After an uncertain create response, inspect `show` with the retained UID. If you retry creation, reuse that same `--uid`; an already-created definition conflicts and never becomes an update. Tombstones remain readable, and `list --include-deleted` includes them. Kata refuses to delete a workflow while a live job in the project uses it. Update or delete that job first.

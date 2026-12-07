@@ -78,22 +78,32 @@ func CronWorkflowDefinitionFrom(value cron.WorkflowDefinition) CronWorkflowDefin
 type CronJob struct {
 	db.CronDefinition
 	Definition CronJobDefinition `json:"definition"`
+	UpdatedBy  *string           `json:"updated_by" doc:"Actor of the winning definition event, or null when that event is not held locally."`
 }
 
 // CronWorkflow combines workflow identity and revision with its portable definition.
 type CronWorkflow struct {
 	db.CronDefinition
 	Definition CronWorkflowDefinition `json:"definition"`
+	UpdatedBy  *string                `json:"updated_by" doc:"Actor of the winning definition event, or null when that event is not held locally."`
 }
 
 // CronJobFrom converts a storage value to its API representation.
 func CronJobFrom(value db.CronJob) CronJob {
-	return CronJob{value.CronDefinition, CronJobDefinitionFrom(value.Definition)}
+	identity := value.CronDefinition
+	// The API value holds the editor once, as the top-level field. The embedded
+	// storage copy is not part of the wire contract, so clear it to keep the
+	// value equal to its own JSON round trip.
+	identity.UpdatedBy = nil
+	return CronJob{identity, CronJobDefinitionFrom(value.Definition), value.UpdatedBy}
 }
 
 // CronWorkflowFrom converts a storage value to its API representation.
 func CronWorkflowFrom(value db.CronWorkflow) CronWorkflow {
-	return CronWorkflow{value.CronDefinition, CronWorkflowDefinitionFrom(value.Definition)}
+	identity := value.CronDefinition
+	// See CronJobFrom: the editor lives only in the top-level API field.
+	identity.UpdatedBy = nil
+	return CronWorkflow{identity, CronWorkflowDefinitionFrom(value.Definition), value.UpdatedBy}
 }
 
 // CronDefinitionRequest addresses one project-scoped definition.
