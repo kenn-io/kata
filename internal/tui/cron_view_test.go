@@ -359,6 +359,46 @@ func TestCronDocumentContentAndCursor(t *testing.T) {
 	require.Equal(t, len(lines)-2, m.cron.stack[0].cursor)
 }
 
+func TestCronPageDownMatchesVisibleRunRowsWithConnectionNotice(t *testing.T) {
+	m := cronFixture(t)
+	data := *m.cron.data
+	runs := make([]generated.CronRun, 100)
+	for i := range runs {
+		run := data.runs[0]
+		run.UID = fmt.Sprintf("01ARZ3NDEKTSV4RRFFQ69G5FAY%03d", i)
+		run.ID = int64(i + 1)
+		label := fmt.Sprintf("run-%03d", i+1)
+		run.Summary.Message = &label
+		runs[i] = run
+	}
+	data.runs = runs
+	m.cron.data = &data
+	m = sendRune(m, '3')
+	m.sseStatus = sseReconnecting
+	m.cron.lists[cronRuns].cursor = 15
+
+	visibleRuns := func(m Model) []int {
+		rendered := stripANSI(m.viewContent())
+		visible := []int{}
+		for i := 1; i <= len(runs); i++ {
+			if strings.Contains(rendered, fmt.Sprintf("run-%03d", i)) {
+				visible = append(visible, i)
+			}
+		}
+		return visible
+	}
+
+	firstPage := visibleRuns(m)
+	require.Len(t, firstPage, 14)
+	require.Equal(t, 12, firstPage[0])
+	require.Equal(t, 25, firstPage[len(firstPage)-1])
+
+	m = sendKey(m, tea.KeyPgDown)
+	secondPage := visibleRuns(m)
+	require.Len(t, secondPage, 14)
+	require.Equal(t, firstPage[len(firstPage)-1]+1, secondPage[0], "PageDown must not skip a run when the connection notice uses a row")
+}
+
 // Only the read boundary is doubled; assertions exercise Update and rendering.
 type cronReadTestAPI struct {
 	KataAPI
@@ -699,7 +739,7 @@ func TestCronPersistentSearch(t *testing.T) {
 			case "unavailable":
 				m.cron.data = &cronData{jobsErr: errors.New("offline"), runsErr: errors.New("offline"), workflowsErr: errors.New("offline")}
 			}
-			line := strings.Split(ansi.Strip(renderCron(m)), "\n")[2]
+			line := strings.Split(ansi.Strip(renderCron(m)), "\n")[1]
 			want := "/ search"
 			if state == "empty" {
 				want = "/absent-query"
@@ -712,7 +752,7 @@ func TestCronPersistentSearch(t *testing.T) {
 			m = sendRune(m, '/')
 			m, _ = updateModel(m, tea.PasteMsg{Content: prefix + "TAIL"})
 			m = sendRune(m, 'Z')
-			line := strings.Split(ansi.Strip(renderCron(m)), "\n")[2]
+			line := strings.Split(ansi.Strip(renderCron(m)), "\n")[1]
 			require.Contains(t, line, "TAILZ▏", "tab %c must show the edited tail and caret", tab)
 			require.LessOrEqual(t, ansi.StringWidth(line), 80)
 		}

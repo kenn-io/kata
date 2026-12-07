@@ -2370,12 +2370,20 @@ experiments, and explicit tokenless private-network writes, see
 directly, pass an optional issue ref, such as `kata tui abc4`. The ref accepts
 the same bare short ID, qualified short ID, and full UID forms as `kata show`.
 
-**Cron tabs.** Press `1` for **Kata**, `2` for **Jobs**, `3` for **Runs**, or
-`4` for **Workflows**. **Runs** is read-only, while on **Jobs** and
+**Tabs.** The tab header stays visible on every screen, with **Kata** selected
+at startup. Press `1` for **Kata**, `2` for **Jobs**, `3` for **Runs**, or `4`
+for **Workflows**. In the full-width issue list and the cron lists, `Tab`
+cycles forward and `Shift+Tab` cycles backward, wrapping at either end. In
+split panes, issue details, filters, and forms, these keys keep their existing
+focus and field bindings. **Runs** is read-only, while on **Jobs** and
 **Workflows** you can create and change records as described below. Cron tabs
 show the current project. In **All projects**, press `P` to pick one. Each tab
 keeps its filter and position when you switch tabs, and returning to **Kata**
 keeps the issue you were browsing.
+
+Project and daemon names appear on the right of the tab row. A separate
+connection summary appears below it only when the connection needs attention;
+a healthy connection uses just the tab row.
 
 A job's detail lists its next three run times in the trigger's time zone, with
 the zone abbreviation so daylight-saving changes read clearly. A native
@@ -2403,6 +2411,7 @@ See [Cron](cron.md#preview-saved-jobs) for timezone rules and preview availabili
 | `/` | Filter a list; Enter applies the filter and Esc clears it. |
 | `r` | Refresh the loaded data. |
 | `1`–`4` | Switch tabs. |
+| `Tab` / `Shift+Tab` | Cycle tabs forward / backward from a list. |
 | `?` | Explain jobs, workflows, and runs, and show keybindings. |
 | `q` | Quit. |
 

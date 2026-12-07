@@ -228,6 +228,13 @@ func (m Model) leaveCron() Model {
 	}
 	return m
 }
+
+// Tab keeps its existing meaning in split panes, detail, filters and editors.
+func (m Model) canCycleTopLevelTabs() bool {
+	return m.view == viewList && m.layout != splitlayout.Split ||
+		m.view == viewCron && !m.cron.help && len(m.cron.stack) == 0
+}
+
 func (m Model) switchCronTab(key string) Model {
 	tab := int(key[0] - '1')
 	if m.view != viewCron {
@@ -288,7 +295,8 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		}
 		return m, nil
 	}
-	_, _, lines := cronScreen(m)
+	_, header, lines := cronScreen(m)
+	pageRows := cronListViewportRows(m.withContentHeight(), header, cronRenderErrors(m))
 	cursor := m.cronCursor()
 	*cursor = min(max(*cursor, 0), max(len(lines)-1, 0))
 	switch {
@@ -301,9 +309,9 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case m.keymap.End.matches(msg):
 		*cursor = len(lines) - 1
 	case m.keymap.PageUp.matches(msg):
-		*cursor -= max(m.height-8, 1)
+		*cursor -= pageRows
 	case m.keymap.PageDown.matches(msg):
-		*cursor += max(m.height-8, 1)
+		*cursor += pageRows
 	case key == "R":
 		return m.routeCronRuntimeKey(db.CronRequestKindRun)
 	case key == "X":
