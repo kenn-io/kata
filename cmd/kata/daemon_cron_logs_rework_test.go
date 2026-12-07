@@ -14,22 +14,30 @@ func TestDaemonCronLogsChronologyAndFilters(t *testing.T) {
 	dir := filepath.Join(home, "cron", hash)
 	writeRuns(t, dir, map[string][]map[string]any{
 		"dispatch.jsonl.1": {{"version": 1, "job_uid": "JOB-A", "reason": "delivered", "skipped": map[string]any{"count": 2}, "n": 1}},
-		"dispatch.jsonl":   {{"version": 1, "job_uid": "JOB-A", "reason": "idle", "n": 2}},
+		"dispatch.jsonl": {
+			{"version": 1, "job_uid": "JOB-A", "reason": "idle", "n": 2},
+			{"version": 1, "job_uid": "JOB-B", "reason": "delivered", "skipped": map[string]any{"count": 1}, "n": 3},
+		},
 	})
 	resetFlags(t)
 	out, _, err := executeRootCapture(t, t.Context(), "daemon", "logs", "--cron", "--job-uid", "job-a", "--reason", "skipped")
 	require.NoError(t, err)
 	require.Contains(t, out, `"n":1`)
 	require.NotContains(t, out, `"n":2`)
+	require.NotContains(t, out, `"n":3`, "another job's matching record is excluded")
 	resetFlags(t)
 	out, _, err = executeRootCapture(t, t.Context(), "daemon", "logs", "--cron")
 	require.NoError(t, err)
-	require.Less(t, strings.Index(out, `"n":1`), strings.Index(out, `"n":2`))
+	older, newer := strings.Index(out, `"n":1`), strings.Index(out, `"n":2`)
+	require.NotEqual(t, -1, older, "unfiltered output keeps the rotated record")
+	require.NotEqual(t, -1, newer, "unfiltered output keeps the current record")
+	require.Less(t, older, newer)
 	resetFlags(t)
 	out, _, err = executeRootCapture(t, t.Context(), "daemon", "logs", "--cron", "--limit", "1")
 	require.NoError(t, err)
 	require.NotContains(t, out, `"n":1`)
-	require.Contains(t, out, `"n":2`)
+	require.NotContains(t, out, `"n":2`)
+	require.Contains(t, out, `"n":3`)
 }
 
 func TestDaemonCronLogsSkipsUnsupportedRecords(t *testing.T) {
