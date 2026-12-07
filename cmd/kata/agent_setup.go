@@ -122,7 +122,7 @@ func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opt
 	for _, kind := range kinds {
 		probe := ctx
 		cancel := func() {}
-		// Kit v0.64.1 bounds each Codex check at 28 seconds, within setup's 30-second budget.
+		// Kit v0.64.1 bounds each Codex check at 28 seconds.
 		if agenthook.Agent(name) != agenthook.AgentCodex {
 			probe, cancel = context.WithTimeout(ctx, 5*time.Second)
 		}

@@ -203,7 +203,7 @@ func TestAgentSetupCodexTrustAndDeadlines(t *testing.T) {
 }
 
 func TestAgentSetupCodexSlowFirstStart(t *testing.T) {
-	home := isolateAgentHookHomes(t)
+	isolateAgentHookHomes(t)
 	installCodexAgentFixture(t, "cold")
 	t.Setenv("TEST_HOOK_TRUST", "trusted")
 
@@ -217,7 +217,6 @@ func TestAgentSetupCodexSlowFirstStart(t *testing.T) {
 	require.Equal(t, "ok", report.Rows[0].State)
 	require.Equal(t, 3, report.Rows[0].HookCount)
 
-	require.NoError(t, os.Remove(filepath.Join(home, "codex", "cold-started")))
 	doctorCtx, doctorCancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer doctorCancel()
 	check := doctorAgent(doctorCtx, "codex")
