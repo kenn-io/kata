@@ -434,6 +434,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.118.0` | Read native cron dispatch explanations and diagnostics-only health counters. |
 | `0.108.0` | Adds `POST /api/v1/projects/{project_id}/cron/runs/{run_uid}/reap` so operators can record an `unknown` outcome for abandoned running runs under their own attribution. |
 | `0.107.0` | Cron workflow steps accept `kind: "argv"` with a literal `argv` string array, gated by event feature `cron_workflow_argv_v1`. See [Workflow definitions](cron.md#workflow-definitions). |
 | `0.106.0` | Cron job and workflow responses include nullable `updated_by`, the actor of the winning definition event. Older daemons omit the field. |

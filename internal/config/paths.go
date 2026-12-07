@@ -209,6 +209,18 @@ func HookRunsPath(dbhash string) (string, error) {
 	return filepath.Join(root, "runs.jsonl"), nil
 }
 
+// CronDispatchLogPath returns the local dispatch history for a storage target.
+func CronDispatchLogPath(dbhash string) (string, error) {
+	if err := validateDBHash(dbhash); err != nil {
+		return "", err
+	}
+	home, err := KataHome()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, "cron", dbhash, "dispatch.jsonl"), nil
+}
+
 // MCPEventsKeyPath returns <home>/runtime/<storageID>/mcp-events.key, the
 // owner-only file holding the daemon's MCP Events encryption key. It sits in
 // the same runtime directory as the other per-storage control files and is

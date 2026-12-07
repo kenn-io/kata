@@ -9,6 +9,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Explain native recurring dispatch with `kata cron job show --why`, inspect retained decisions with `kata daemon logs --cron`, and read diagnostic health counters. The explanation reports paused projects and invalid delivery cutoffs. Requires daemon API `0.118.0` or newer.
 - Keep OpenCode subagents focused: a session started with a parent, such as a
   task-tool subagent, no longer gets the Kata contract or the lead's inbox in
   either generated plugin; the lead keeps both. With v1 plugins, children still

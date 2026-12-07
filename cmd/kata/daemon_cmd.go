@@ -1746,8 +1746,13 @@ func runDaemonProcess(
 	federationRetries := federation.NewSyncRetries()
 	federationWakes := federation.NewWakeQueue()
 	federationWake := federationWakes.WakeAll
+	cronLogPath, err := config.CronDispatchLogPath(ns.DBHash)
+	if err != nil {
+		return fmt.Errorf("cron dispatch log path: %w", err)
+	}
+	cronRecorder := daemon.NewCronDispatchRecorder(cronLogPath)
 	startDueNotificationSweeper(
-		ctx, workers, waitableDrainAdmission, store, publisher, settings.Timezone, daemonLog,
+		ctx, workers, waitableDrainAdmission, store, publisher, settings.Timezone, daemonLog, cronRecorder,
 	)
 	startAssignmentSweeper(ctx, workers, waitableDrainAdmission, store, publisher, daemonLog)
 	federationConfigHealth, federationConfigProjectStatus, notifyProviderRefused := startFederationConfigReconciler(
@@ -1971,6 +1976,7 @@ func runDaemonProcess(
 		DocbankFolder:                 dcfg.Docbank.Folder,
 		VectorIndex:                   vectorIndex,
 		ReconcilerHealth:              reconcilerHealth,
+		CronRecorder:                  cronRecorder,
 		FederationConfigHealth:        federationConfigHealth,
 		FederationConfigProjectStatus: federationConfigProjectStatus,
 		FederationSyncRetry:           federationRetries.FederationSyncRetry,
@@ -2097,14 +2103,18 @@ func startDueNotificationSweeper(
 	publisher daemon.EventPublisher,
 	defaultTimezone func() string,
 	daemonLog *log.Logger,
+	cronRecorder *daemon.CronDispatchRecorder,
 ) {
 	sweeper := daemon.NewDueNotificationSweeper(store, publisher, "")
 	sweeper.LiveDefaultTimezone = defaultTimezone
+	sweeper.CronRecorder = cronRecorder
 	sweeper.IdleAdmission = drainAdmission
 	sweeper.OnError = func(err error) {
 		daemonLog.Printf("due notification sweeper: %v", err)
 	}
 	workers.Go(func() {
+		// The recorder owns the sweeper's file; release it after dispatch stops.
+		defer func() { _ = cronRecorder.Close() }()
 		if err := sweeper.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 			daemonLog.Printf("due notification sweeper: %v", err)
 		}
