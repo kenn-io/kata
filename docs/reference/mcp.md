@@ -935,9 +935,11 @@ requests use the caller's exact token as the subscription owner, while static
 mounts use the daemon's backend credential. The daemon owns all subscription
 state.
 
-A forwarder advertises Events on stdio and on the MCP 2026-07-28 HTTP path. It
-does not advertise or serve Events on legacy-session HTTP, where `events/*`
-receives the SDK's plain HTTP 400 "not handled" response.
+A forwarder advertises Events on the MCP 2026-07-28 HTTP path and on stdio
+revisions from 2026-07-28 on. A stdio `initialize` that negotiates an older
+revision does not advertise Events. Legacy-session HTTP neither advertises nor
+serves Events, and `events/*` there receives the SDK's plain HTTP 400 "not
+handled" response. `events/list` accepts and ignores an optional `cursor`.
 
 `kata.inbox.changed` accepts an exact `for` recipient along with optional
 `project_uids` and `issue_uid` filters. `project_uids` must be non-empty,
