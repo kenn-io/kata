@@ -219,7 +219,7 @@
                 {#if entry.size > 100 << 20}
                   {#if issueRef}
                     {@const command = `kata docbank attachments get ${shellQuote(issueRef)} ${shellQuote(entry.id)}`}
-                    <CopyCommand class="get-command" width="fill" label={`download command for ${entry.name}`} {command} />
+                    <CopyCommand class="attachment-get-command" width="fill" label={`download command for ${entry.name}`} {command} />
                   {:else}
                     <code>kata docbank attachments get &lt;issue&gt; {entry.id}</code>
                   {/if}
@@ -342,10 +342,10 @@
     max-width: 100%;
   }
   /* A large file's download command takes its own row. */
-  .file-actions:has(:global(.get-command)) {
+  .file-actions:has(:global(.attachment-get-command)) {
     display: contents;
   }
-  :global(.get-command) {
+  .file-actions :global(.attachment-get-command) {
     grid-column: 1 / -1;
     grid-row: 2;
   }
