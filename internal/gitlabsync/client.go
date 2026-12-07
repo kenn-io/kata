@@ -473,7 +473,7 @@ func (s *httpSession) Issues(ctx context.Context, since *time.Time) ([]Issue, er
 	}
 	// Offset pages ordered by updated_at shift when an issue changes mid-list,
 	// so one issue can appear twice. Keep its newest row once.
-	out := rows[:0]
+	out := make([]Issue, 0, len(rows))
 	seen := make(map[int64]int, len(rows))
 	for _, row := range rows {
 		if row.Confidential {

@@ -141,6 +141,9 @@ func hasSavedGitLabBinding(a daemonAPI, projectID int64) (bool, error) {
 		return false, err
 	}
 	response, callErr := client.GetIssueSyncStatusWithResponse(a.ctx, &generated.GetIssueSyncStatusRequestOptions{PathParams: &generated.GetIssueSyncStatusPath{ProjectID: projectID, Provider: "gitlab"}})
+	if response == nil {
+		return false, externalCLITransportError(response, callErr)
+	}
 	if err := externalCLITransportError(response, callErr); err != nil {
 		return false, err
 	}
