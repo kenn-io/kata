@@ -8,7 +8,7 @@ import type { SummaryResponse } from './summaryResponse.ts'
  * The job's latest run by creation time, then UID; null when it never ran
  * @nullable
  */
-export type CronJobResponseBodyLastRun = {
+export type ShowCronJobResponseBodyLastRun = {
   actor: string
   created_at: string
   definition_event_uid?: string

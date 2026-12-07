@@ -803,8 +803,8 @@ Responses contain `run`, the exact committed `events`, and `replayed`. Run listi
 
 ### Latest run per job
 
-Job reads (show, list, and the job a mutation returns) carry each job's latest
-run, picked by creation time, then UID, from the project's whole run history.
+Job show and list carry each job's latest run, picked by creation time, then
+UID, from the project's whole run history. Mutation responses don't include it.
 A run that started earlier but finished later doesn't replace a newer one. Show
 returns it as `last_run`, or `null` when the job never ran. List returns
 `last_runs`, keyed by job UID, with no entry for a job that never ran. A running

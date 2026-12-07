@@ -7987,6 +7987,99 @@ components:
         - visibility
         - team_uids
       type: object
+    ShowCronJobResponseBody:
+      additionalProperties: true
+      properties:
+        job:
+          $ref: "#/components/schemas/CronJob"
+        last_run:
+          additionalProperties: true
+          description: The job's latest run by creation time, then UID; null when it never ran
+          properties:
+            actor:
+              type: string
+            created_at:
+              format: date-time
+              type: string
+            definition_event_uid:
+              type: string
+            ended_at:
+              format: date-time
+              type: string
+            executor_label:
+              type: string
+            id:
+              format: int64
+              type: integer
+            issue_short_id:
+              type: string
+            issue_uid:
+              type: string
+            job_name:
+              type: string
+            job_uid:
+              type: string
+            occurrence_key:
+              type: string
+            project_id:
+              format: int64
+              type: integer
+            revision:
+              format: int64
+              type: integer
+            staleness:
+              $ref: "#/components/schemas/RunStaleness"
+            started_at:
+              format: date-time
+              type: string
+            status:
+              type: string
+            summary:
+              $ref: "#/components/schemas/SummaryResponse"
+            teammate:
+              type: string
+            uid:
+              type: string
+            updated_at:
+              format: date-time
+              type: string
+            workflow_definition_event_uid:
+              type: string
+            workflow_name:
+              type: string
+            workflow_uid:
+              type: string
+          required:
+            - id
+            - uid
+            - project_id
+            - actor
+            - status
+            - summary
+            - revision
+            - created_at
+            - updated_at
+          type:
+            - object
+            - "null"
+        passover:
+          additionalProperties: true
+          properties:
+            invalid:
+              type: boolean
+            scope:
+              type: string
+            through:
+              format: date-time
+              type: string
+          type:
+            - object
+            - "null"
+      required:
+        - job
+        - passover
+        - last_run
+      type: object
     ShowIssueOut:
       additionalProperties: true
       properties:
@@ -10939,7 +11032,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/CronJobResponseBody"
+                $ref: "#/components/schemas/ShowCronJobResponseBody"
           description: OK
         default:
           content:

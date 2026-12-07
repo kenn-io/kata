@@ -357,6 +357,7 @@ import type {
   SetProjectAccessPathParameters,
   SetProjectAccessRequestBody,
   ShowCronJobPathParameters,
+  ShowCronJobResponseBody,
   ShowCronRunPathParameters,
   ShowCronWorkflowPathParameters,
   ShowIssueByUIDParams,
@@ -3143,7 +3144,7 @@ export const archiveCronJob = async (
 }
 
 export type showCronJobResponse200 = {
-  data: CronJobResponseBody
+  data: ShowCronJobResponseBody
   status: 200
 }
 

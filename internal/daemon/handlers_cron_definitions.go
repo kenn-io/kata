@@ -71,8 +71,9 @@ func cronJobResponse(ctx context.Context, cfg ServerConfig, projectID int64, job
 	return out, nil
 }
 
-// cronJobControlResponse reads the current definition and cutoff together.
-func cronJobControlResponse(ctx context.Context, cfg ServerConfig, projectID int64, id string, events []db.Event) (*api.CronJobResponse, error) {
+// cronJobControlResponse reads the current definition, cutoff, and latest run
+// together.
+func cronJobControlResponse(ctx context.Context, cfg ServerConfig, projectID int64, id string) (*api.ShowCronJobResponse, error) {
 	read, err := cfg.DB.CronJobControlRead(ctx, projectID, id)
 	if err != nil {
 		return nil, cronAPIError(ctx, cfg, err, projectID, id, true)
@@ -81,13 +82,12 @@ func cronJobControlResponse(ctx context.Context, cfg ServerConfig, projectID int
 	if err != nil {
 		return nil, cronAPIError(ctx, cfg, err, projectID, id, true)
 	}
-	out := &api.CronJobResponse{}
+	out := &api.ShowCronJobResponse{}
 	out.Body.Job = api.CronJobFrom(read.Job)
 	out.Body.Passover = api.CronPassoverFrom(read.Passover)
 	if last, ok := lastRuns[read.Job.UID]; ok {
 		out.Body.LastRun = (*api.CronLastRun)(&last)
 	}
-	out.Body.Events = events
 	return out, nil
 }
 
@@ -294,11 +294,11 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 		}
 		return put(ctx, in.ProjectID, in.UID, in.Body, false, enrollment, true)
 	})
-	huma.Register(h, huma.Operation{OperationID: "showCronJob", Method: http.MethodGet, Path: path + "/{cron_uid}"}, func(ctx context.Context, in *api.CronDefinitionRequest) (*api.CronJobResponse, error) {
+	huma.Register(h, huma.Operation{OperationID: "showCronJob", Method: http.MethodGet, Path: path + "/{cron_uid}"}, func(ctx context.Context, in *api.CronDefinitionRequest) (*api.ShowCronJobResponse, error) {
 		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
-		return cronJobControlResponse(ctx, cfg, in.ProjectID, in.UID, nil)
+		return cronJobControlResponse(ctx, cfg, in.ProjectID, in.UID)
 	})
 	huma.Register(h, huma.Operation{OperationID: "getCronJobInputs", Method: http.MethodGet, Path: path + "/{cron_uid}/inputs"}, func(ctx context.Context, in *api.CronDefinitionRequest) (*api.CronJobInputsResponse, error) {
 		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {

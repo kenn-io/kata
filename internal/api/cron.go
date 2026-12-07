@@ -217,8 +217,17 @@ type CronJobResponse struct {
 	Body struct {
 		Job      CronJob       `json:"job"`
 		Passover *CronPassover `json:"passover"`
-		LastRun  *CronLastRun  `json:"last_run" doc:"The job's latest run by creation time, then UID; null when it never ran"`
 		Events   []db.Event    `json:"events,omitempty"`
+	}
+}
+
+// ShowCronJobResponse is a job read with its latest run. Mutation responses
+// omit the run so they never report a stale or missing one.
+type ShowCronJobResponse struct {
+	Body struct {
+		Job      CronJob       `json:"job"`
+		Passover *CronPassover `json:"passover"`
+		LastRun  *CronLastRun  `json:"last_run" doc:"The job's latest run by creation time, then UID; null when it never ran"`
 	}
 }
 
