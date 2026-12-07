@@ -839,6 +839,9 @@ func (d *Store) reconcileImportLinks(ctx context.Context, tx *sql.Tx, p db.Impor
 		} else if !errors.Is(err, db.ErrNotFound) {
 			return nil, 0, err
 		}
+		if err := checkImportParentCycleTx(ctx, tx, importLink.Type, fromID, toID); err != nil {
+			return nil, 0, err
+		}
 		createdAt := item.UpdatedAt
 		if createdAt.IsZero() {
 			createdAt = item.CreatedAt
@@ -875,6 +878,27 @@ func (d *Store) reconcileImportLinks(ctx context.Context, tx *sql.Tx, p db.Impor
 		created++
 	}
 	return events, created, nil
+}
+
+// checkImportParentCycleTx refuses an imported parent link that would close a
+// parent cycle. A child that already has a parent is left to the insert,
+// whose partial-parent UNIQUE index reports ErrParentAlreadySet; the caller
+// may skip that under PreserveLocalParentConflicts. This keeps the
+// PostgreSQL order: existing-parent conflict first, cycle check second.
+func checkImportParentCycleTx(ctx context.Context, tx *sql.Tx, linkType string, fromID, toID int64) error {
+	if linkType != "parent" {
+		return nil
+	}
+	var currentParentID int64
+	err := tx.QueryRowContext(ctx,
+		`SELECT to_issue_id FROM links WHERE from_issue_id = ? AND type = 'parent'`, fromID).Scan(&currentParentID)
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("lookup current parent: %w", err)
+	}
+	return assertNoParentCycleTx(ctx, tx, fromID, toID)
 }
 
 func (d *Store) insertLinkEvent(ctx context.Context, tx *sql.Tx, p db.ImportBatchParams, issue db.Issue, projectName, eventType string, link db.Link, updatedAt time.Time) (db.Event, error) {

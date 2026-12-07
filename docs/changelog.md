@@ -27,6 +27,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
   before saving. See normalized definitions, staged errors, hypothetical next
   fires, and bounded job collision previews. Requires daemon API 0.94.0 or later.
   See [Validate before saving](reference/cron.md#validate-before-saving).
+- On SQLite, a source import (the imports API or an issue sync) now refuses a
+  parent link that would close a cycle with local parent links, returning the
+  same parent-cycle error as PostgreSQL and writing nothing from the batch.
+  Before, it stored the link and left a parent loop.
 - `kata whoami` now reports the actor the daemon attributes writes to when the token carries one, such as in identity mode: `actor=member source=daemon auth=db_token`, plus `client_actor` and `client_source` when the client-side actor differs. Without a reachable daemon or a token actor it still prints the client-resolved actor.
 - Record cron runs that were due but deliberately not run with the new `skipped` status, and list them with `kata cron run list --status skipped`; `--status` can be repeated to list several statuses. A skipped run is final. `kata tui` leaves skipped runs out of a job's last run (it shows — when the job has none) and keeps them from crowding out real runs on 0.92.0+ daemons. Adapters check for `cron_run_skipped_v1` in `kata cron capabilities` first; old peers refuse a project once it holds a skipped run, not only the run, so upgrade the hub first. This is schema 59: SQLite upgrades in place, and PostgreSQL needs `kata storage postgres migrate`; see the [schema 59 notes](development/postgres-migrations.md#schema-59-unchecked-cron-run-status).
 - Request and clear attention through `kata_notify`, and wait for attention or
