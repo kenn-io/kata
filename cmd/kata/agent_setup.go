@@ -142,13 +142,21 @@ func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opt
 	var missingKinds, outdatedKinds []agentHookKind
 	var missingReason string
 	for _, kind := range kinds {
-		probe, cancel := context.WithTimeout(ctx, 5*time.Second)
+		probe := ctx
+		cancel := func() {}
+		// Kit v0.64.1 bounds each Codex check at 28 seconds.
+		if agenthook.Agent(name) != agenthook.AgentCodex {
+			probe, cancel = context.WithTimeout(ctx, 5*time.Second)
+		}
 		result, err := agenthook.Check(probe, agenthook.Agent(name), setupHookRegistration(opts, kind, workspace))
 		cancel()
 		if err != nil {
 			return agentsetup.Status{}, err
 		}
 		state := agentsetup.State(result.State)
+		if result.State == agenthook.CheckForeign {
+			state = agentsetup.StateOutdated
+		}
 		if state == agentsetup.StateUntrusted {
 			if status.State == agentsetup.StateOK {
 				status.State, status.Reason, status.NextStep = state, result.Reason, result.NextStep
