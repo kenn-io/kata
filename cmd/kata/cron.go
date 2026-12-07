@@ -959,6 +959,11 @@ func (o cronCLIOptions) callWrite(a daemonAPI, c *kataclient.Client, projectID i
 				return nil, err
 			}
 		}
+		if summary.UsesV2() {
+			if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, cron.APIVersionRunSummaryV2, "structured cron run summaries"); err != nil {
+				return nil, err
+			}
+		}
 		var body generated.ObserveCronRunBody
 		if err := decodeCronCLIRequest(raw, &body); err != nil {
 			return nil, err
@@ -1081,7 +1086,7 @@ func cronCapabilitiesCLIResponse(raw []byte, header string) ([]byte, error) {
 		return nil, err
 	}
 	body["event_features"] = encoded
-	body["cli_features"] = jsontext.Value(`["` + db.CronRunSessionsEventFeature + `"]`)
+	body["cli_features"] = jsontext.Value(`["` + db.CronRunSummaryV2Feature + `","` + db.CronRunSessionsEventFeature + `"]`)
 	return json.Marshal(body)
 }
 

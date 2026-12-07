@@ -7,14 +7,6 @@ import (
 	"go.kenn.io/kata/internal/cron"
 )
 
-type federationEventFeaturesKey struct{}
-
-// WithFederationEventFeatures carries peer support into a relay read transaction.
-// Internal callers without a peer use the local implementation's full support.
-func WithFederationEventFeatures(ctx context.Context, supported string) context.Context {
-	return context.WithValue(ctx, federationEventFeaturesKey{}, supported)
-}
-
 // RequireProjectEventFeatures fences peer reads before any relay progress write.
 func RequireProjectEventFeatures(ctx context.Context, q interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
@@ -50,9 +42,6 @@ func relayLacksFeature(ctx context.Context, feature string) bool {
 // relayPeerSupport returns the requesting relay peer's advertised formats.
 // Internal callers without a peer have no negotiation boundary.
 func relayPeerSupport(ctx context.Context) (string, bool) {
-	if supported, peer := ctx.Value(federationEventFeaturesKey{}).(string); peer {
-		return supported, true
-	}
 	supported, peer := ctx.Value(relayPeerEventFeaturesKey{}).(string)
 	return supported, peer
 }
