@@ -3,6 +3,7 @@
   import { MediaQuery } from 'svelte/reactivity'
   import {
     Button,
+    CopyButton,
     DetailDrawer,
     EmptyState,
     MEDIA,
@@ -64,6 +65,7 @@
   } from '../lib/state/preferences'
   import AccessManagement from './AccessManagement.svelte'
   import AddRepositoryDialog from './AddRepositoryDialog.svelte'
+  import AgentSetupPrompt from './AgentSetupPrompt.svelte'
   import DisplayMenu from './DisplayMenu.svelte'
   import IssueBoard from './IssueBoard.svelte'
   import type { MutationContext, MutationResult } from '../lib/mutations/controller'
@@ -292,6 +294,14 @@
     return () => clearInterval(timer)
   })
   let activeConnection = $derived(daemons.find((daemon) => daemon.id === activeDaemonID))
+  // `kata init` and agent setup reach only a daemon on this machine, and only
+  // when the CLI's active daemon is that one too. A server opened directly also
+  // reports itself as its own local daemon.
+  let localDaemon = $derived(
+    repositoryLinkingAllowed &&
+      (activeConnection ? activeConnection.local === true : !activeDaemonID) &&
+      loopbackHost(globalThis.location?.hostname ?? ''),
+  )
   let credentialExpired = $derived(
     snapshot.capabilities.expires_at !== undefined &&
       Date.parse(snapshot.capabilities.expires_at) <= connectionNow,
@@ -565,10 +575,12 @@
     })
   }
 
+  function loopbackHost(host: string): boolean {
+    return host === 'localhost' || host === '[::1]' || /^127\./.test(host)
+  }
+
   function omitRestartHost(host: string): boolean {
-    return (
-      host === 'localhost' || host === '[::1]' || /^127\./.test(host) || host.endsWith('.invalid')
-    )
+    return loopbackHost(host) || host.endsWith('.invalid')
   }
 
   // The landing route has no view and means Inbox, but adding a scope or issue
@@ -1006,18 +1018,44 @@
   >
     <div class="first-run-actions">
       {#if workspaceEmpty}<p class="first-run-description">
-          Write a task and press Enter. You can sort it into a project later.
+          Kata tracks tasks and handoffs for you and your coding agents.
         </p>{/if}
-      <QuickCapture
-        open
-        inline
-        bind:draft={firstDraft}
-        {mutationMessage}
-        disabled={mutationPending || loading || writeBlockedReason !== undefined}
-        {draftFenceGeneration}
-        onClose={() => {}}
-        onSubmit={writeFirstTask}
-      />
+      <!-- One QuickCapture instance across the empty and filled states keeps a draft's focus. -->
+      <div class={['first-run-paths', { setup: workspaceEmpty }]}>
+        <section
+          class="first-run-path"
+          aria-labelledby={workspaceEmpty ? 'first-run-task-title' : undefined}
+        >
+          {#if workspaceEmpty}<h3 id="first-run-task-title">Add a task</h3>{/if}
+          <QuickCapture
+            open
+            inline
+            bind:draft={firstDraft}
+            {mutationMessage}
+            disabled={mutationPending || loading || writeBlockedReason !== undefined}
+            {draftFenceGeneration}
+            onClose={() => {}}
+            onSubmit={writeFirstTask}
+          />
+          {#if workspaceEmpty}<p>Press Enter to save. You can sort it into a project later.</p>{/if}
+        </section>
+        {#if workspaceEmpty && localDaemon}
+          <section class="first-run-path" aria-labelledby="first-run-repository-title">
+            <h3 id="first-run-repository-title">Link a Git repository</h3>
+            <div class="first-run-command">
+              <code>kata init</code>
+              <CopyButton
+                text="kata init"
+                ariaLabel="Copy kata init"
+                copiedAriaLabel="Copied kata init"
+              />
+            </div>
+            <p>
+              Run it in the repository's folder. Coding agents working there share its task list.
+            </p>
+          </section>
+        {/if}
+      </div>
       {#if workspaceEmpty || !activeDaemonID || activeConnection?.local === true}
         <div class="first-run-options">
           {#if workspaceEmpty}
@@ -1070,6 +1108,7 @@
           {/if}
         </div>
       {/if}
+      {#if workspaceEmpty && localDaemon}<AgentSetupPrompt />{/if}
     </div>
   </EmptyState>
 {/snippet}
@@ -1720,7 +1759,7 @@
     padding-top: 35px;
   }
   :global(.first-run.workspace-empty .kit-empty-state__title) {
-    width: min(620px, 100%);
+    width: min(720px, 100%);
     max-width: none;
     text-align: left;
     color: var(--text-primary);
@@ -1739,7 +1778,52 @@
     flex-direction: column;
     align-items: flex-start;
     gap: 8px;
-    width: min(620px, 100%);
+    width: min(720px, 100%);
+  }
+  .first-run-paths {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+    gap: 12px;
+    width: 100%;
+  }
+  .first-run-path {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    text-align: left;
+  }
+  .first-run-paths.setup .first-run-path {
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    padding: 12px 16px;
+  }
+  .first-run-path h3 {
+    margin: 0;
+    color: var(--text-primary);
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-semibold, 600);
+  }
+  .first-run-path p {
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
+  }
+  .first-run-command {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 38px;
+    box-sizing: border-box;
+    padding: 0 6px 0 12px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    background: var(--bg-inset);
+  }
+  .first-run-command code {
+    color: var(--text-primary);
+    font-size: var(--font-size-sm);
   }
   .first-run-description {
     margin: 0 0 10px;

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -411,4 +412,83 @@ func TestSubscribeOutlivesTheOrdinaryRequestTimeout(t *testing.T) {
 	result, ok := wire["result"].(map[string]any)
 	require.True(t, ok, recorder.Body.String())
 	assert.Equal(t, "sub_fixture", result["id"])
+}
+
+// stdioRPC sends one raw JSON-RPC request to an Events-enabled server over an
+// in-memory stdio-style transport and returns the decoded response.
+func stdioRPC(t *testing.T, client *kataclient.Client, request string) map[string]any {
+	t.Helper()
+	server, err := New(Options{Client: client, Scope: boundTestScope(t), Actor: "example-agent", Version: "test", Events: true})
+	require.NoError(t, err)
+	serverTransport, clientTransport := sdkmcp.NewInMemoryTransports()
+	serverSession, err := server.Connect(t.Context(), serverTransport, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = serverSession.Close() })
+	conn, err := clientTransport.Connect(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	message, err := jsonrpc.DecodeMessage([]byte(request))
+	require.NoError(t, err)
+	require.NoError(t, conn.Write(t.Context(), message))
+	reply, err := conn.Read(t.Context())
+	require.NoError(t, err)
+	data, err := jsonrpc.EncodeMessage(reply)
+	require.NoError(t, err)
+	var wire map[string]any
+	require.NoError(t, jsonUnmarshal(string(data), &wire))
+	return wire
+}
+
+func TestStdioAdvertisesEventsOnlyOnSupportedProtocolRevisions(t *testing.T) {
+	_, client := newRecordingDaemon(t)
+	initialize := func(version string) string {
+		return `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"` + version + `","capabilities":{},"clientInfo":{"name":"stdio","version":"1"}}}`
+	}
+	for _, tc := range []struct {
+		desc      string
+		request   string
+		advertise bool
+	}{
+		{"legacy initialize", initialize("2025-11-25"), false},
+		{"oldest initialize", initialize("2024-11-05"), false},
+		{"discover", eventsRPC("server/discover", ""), true},
+	} {
+		t.Run(tc.desc, func(t *testing.T) {
+			wire := stdioRPC(t, client, tc.request)
+			result, ok := wire["result"].(map[string]any)
+			require.True(t, ok, "%v", wire)
+			capabilities, _ := result["capabilities"].(map[string]any)
+			extensions, _ := capabilities["extensions"].(map[string]any)
+			instructions, _ := result["instructions"].(string)
+			if tc.advertise {
+				assert.Equal(t, map[string]any{}, capabilities["events"])
+				assert.Equal(t, map[string]any{}, extensions[wantEventsExtensionID])
+				assert.Contains(t, instructions, "Native Events")
+				return
+			}
+			assert.NotContains(t, capabilities, "events")
+			assert.NotContains(t, extensions, wantEventsExtensionID)
+			assert.NotContains(t, instructions, "Native Events")
+		})
+	}
+}
+
+func TestListAcceptsAnOptionalCursor(t *testing.T) {
+	daemon, client := newRecordingDaemon(t)
+	handler := newTestHTTPHandler(t, client, boundTestScope(t))
+	for _, params := range []string{`"cursor":"opaque-page"`, `"cursor":null`} {
+		recorder, wire := serve(handler, currentRequest("events/list", "", eventsRPC("events/list", params)))
+		require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+		result, ok := wire["result"].(map[string]any)
+		require.True(t, ok, recorder.Body.String())
+		assert.NotEmpty(t, result["events"], params)
+	}
+	assert.Equal(t, 2, daemon.eventCalls())
+	for _, params := range []string{`"cursor":5`, `"surprise":1`} {
+		recorder, wire := serve(handler, currentRequest("events/list", "", eventsRPC("events/list", params)))
+		require.Equal(t, http.StatusBadRequest, recorder.Code, recorder.Body.String())
+		errObj := wire["error"].(map[string]any)
+		assert.InDelta(t, -32602.0, errObj["code"], 0.5, params)
+	}
+	assert.Equal(t, 2, daemon.eventCalls())
 }
