@@ -318,8 +318,8 @@ A session OpenCode starts with a parent, such as a task-tool subagent, gets
 neither the contract nor the inbox; its lead keeps both. With v1 plugins,
 children still receive them when OpenCode's system-transform hook passes no
 session id or the session lookup fails; a v2 plugin adds neither when the
-lookup fails. Rerun `kata agent-hook install opencode` with the same scope
-flags and restart OpenCode to pick up this behaviour.
+lookup fails. Rerun `kata agent-hook install opencode` with the flags you
+installed it with and restart OpenCode to pick up this behaviour.
 
 OpenClaw installs a native package along with its discovery and permission
 registration. Prompt and workspace capture must be authorized even for
