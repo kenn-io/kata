@@ -597,10 +597,10 @@ func ownedAgentHookEntriesMatch(current, desired []agentHookEntry, kind agentHoo
 	return true
 }
 
-// Non-execution group metadata stays in place when a built-in handler already
-// matches. Conditional behavior still requires repair to the requested default.
+// Inert group metadata stays in place when a built-in handler matches.
+// Conditions and ownership tags require repair to the requested default.
 func sameAgentHookGroupBehavior(before, after map[string]any) bool {
-	for _, key := range []string{"if", "condition", "enabled", "disabled", "async", "once"} {
+	for _, key := range []string{"if", "condition", "enabled", "disabled", "async", "once", "_managedBy"} {
 		if !reflect.DeepEqual(before[key], after[key]) {
 			return false
 		}
@@ -829,7 +829,7 @@ func protectAgentHookCommands(agent agenthook.Agent, data []byte, entries, desir
 		}
 	}
 	// Kit retains group fields during reinstall. Move owned handlers out of
-	// conditional groups so the requested default registration can run.
+	// conditional or managed groups so the requested registration can run.
 	for _, entry := range slices.Backward(entries) {
 		if entry.GroupIndex < 0 || classifyAgentHookHandlerFromEntry(entry) != kind || sameAgentHookGroupBehavior(entry.GroupFields, nil) {
 			continue

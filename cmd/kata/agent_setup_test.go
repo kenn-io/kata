@@ -473,6 +473,57 @@ func TestAgentSetupWarnsWhenCodexHookPositionsShift(t *testing.T) {
 	require.Contains(t, stderr, "Codex will ask to re-trust shifted hooks; open Codex and run /hooks.")
 }
 
+func TestAgentSetupMovesHookOutOfForeignManagedGroup(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	installClaudeAgentFixture(t)
+	report, err := runAgentSetup(t, "claude")
+	require.NoError(t, err, report.Rows)
+
+	path := filepath.Join(home, "claude", "settings.json")
+	data, err := os.ReadFile(path) //nolint:gosec // Path is under the isolated test home.
+	require.NoError(t, err)
+	entries, err := parseAgentHookEntries(agenthook.AgentClaude, data)
+	require.NoError(t, err)
+	doc := readAgentHookConfig(t, path)
+	groups := doc["hooks"].(map[string]any)["SessionStart"].([]any)
+	sibling := map[string]any{"type": "command", "command": "other-hook"}
+	for _, entry := range entries {
+		if entry.Kind == contractHook {
+			group := groups[entry.GroupIndex].(map[string]any)
+			group["_managedBy"] = "other-manager"
+			group["hooks"] = append(group["hooks"].([]any), sibling)
+			break
+		}
+	}
+	writeAgentHookConfig(t, path, doc)
+
+	report, err = runAgentSetup(t, "claude")
+	require.NoError(t, err, report.Rows)
+	require.Equal(t, "ok", report.Rows[0].State)
+	doc = readAgentHookConfig(t, path)
+	groups = doc["hooks"].(map[string]any)["SessionStart"].([]any)
+	var tagged, untagged bool
+	for _, raw := range groups {
+		group := raw.(map[string]any)
+		if group["_managedBy"] == "other-manager" {
+			require.Equal(t, []any{sibling}, group["hooks"])
+			tagged = true
+		}
+	}
+	data, err = os.ReadFile(path) //nolint:gosec // Path is under the isolated test home.
+	require.NoError(t, err)
+	entries, err = parseAgentHookEntries(agenthook.AgentClaude, data)
+	require.NoError(t, err)
+	for _, entry := range entries {
+		if entry.Kind == contractHook {
+			require.NotContains(t, entry.GroupFields, "_managedBy")
+			untagged = true
+		}
+	}
+	require.True(t, tagged)
+	require.True(t, untagged)
+}
+
 func TestAgentSetupExplicitMixedProfiles(t *testing.T) {
 	home := isolateAgentHookHomes(t)
 	report, err := runAgentSetup(t, "antigravity", "gemini", "claude")
