@@ -1104,7 +1104,7 @@ indexed yet, it reads “not in AgentsView yet”; run the command again.
 
 ## Runtime observations
 
-Adapters can report their local liveness with `kata cron runtime beat` and operators can inspect the selected daemon's inventory with `kata cron runtime list`. Each heartbeat uses a stable runtime ULID, a label, an adapter name, and an optional interval from 10 to 3600 seconds (default 60). Use `kata cron runtime beat --help` for the request body. A stopping report expires immediately; otherwise a report expires after three intervals. Expired reports remain for up to 24 hours, subject to inventory limits.
+Adapters can report their local liveness with `kata cron runtime beat` and operators can inspect the selected daemon's inventory with `kata cron runtime list` or the `kata_cron_runtimes` MCP tool. Each heartbeat uses a stable runtime ULID, a label, an adapter name, and an optional interval from 10 to 3600 seconds (default 60). Use `kata cron runtime beat --help` for the request body. A stopping report expires immediately; otherwise a report expires after three intervals. Expired reports remain for up to 24 hours, subject to inventory limits.
 
 The inventory is project-scoped and held in daemon memory. A restart clears it. Its `unknown`, `warming`, and `ready` states describe local observations, not complete coverage. The reporter is the attributed actor on the latest accepted heartbeat for that runtime. The inventory can show version differences among observed live runtimes. Reports do not establish eligibility or authorize execution. For execute jobs, the detail count shows matching live reports on this daemon as of the last successful inventory read. Only `options.adapter` filters reports: a string value must exactly match the runtime adapter name, with case-sensitive comparison. A missing, non-string, or whitespace-only adapter option is absent; other values are compared without trimming. `options.executor` is owned by the adapter and does not filter reports. When no observation history is retained, the detail shows the count as unknown. The count does not say which runtime will run the job.
 
@@ -1232,6 +1232,8 @@ All paths below are project-scoped. Prefix CLI entries with `kata cron` and MCP 
 | Method | Path | Operation ID | CLI | MCP tool |
 | --- | --- | --- | --- | --- |
 | `GET` | `/api/v1/projects/{project_id}/cron/capabilities` | `getCronCapabilities` | `capabilities` | `cron_capabilities` |
+| `GET` | `/api/v1/projects/{project_id}/cron/runtimes` | `listCronRuntimes` | `runtime list` | `cron_runtimes` |
+| `PUT` | `/api/v1/projects/{project_id}/cron/runtimes/{runtime_uid}` | `beatCronRuntime` | `runtime beat` | — |
 | `GET` | `/api/v1/projects/{project_id}/cron/jobs` | `listCronJobs` | `job list` | `cron_jobs` |
 | `POST` | `/api/v1/projects/{project_id}/cron/jobs` | `createCronJob` | HTTP only | — |
 | `POST` | `/api/v1/projects/{project_id}/cron/jobs/validate` | `validateCronJob` | `job validate` | `cron_job_validate` |
