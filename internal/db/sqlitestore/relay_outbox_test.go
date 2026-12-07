@@ -115,6 +115,19 @@ func TestRelayResetCarriesCronDefinitions(t *testing.T) {
 	})
 }
 
+func TestRelayResetRetainedCheckpointWorkflows(t *testing.T) {
+	root, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "root.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = root.Close() })
+	dbtest.RunRelayResetRetainedCheckpointWorkflows(t, root, func(t *testing.T) db.Storage {
+		t.Helper()
+		downstream, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "downstream.db"))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = downstream.Close() })
+		return downstream
+	})
+}
+
 func TestRelayLocalDetach(t *testing.T) {
 	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
 	require.NoError(t, err)

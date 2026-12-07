@@ -91,5 +91,6 @@ with its current event UID is accepted; retained unsupported history still
 blocks snapshots and adoption.
 See the [recovery procedure](../reference/cron.md#held-legacy-workflows).
 
-Enabling argv still needs reset and adoption handling, client preservation and
-adapter conformance. These dependencies are tracked in [issue 1072](https://github.com/kenn-io/kata/issues/1072).
+Resets keep that evidence too: a federation reset or signed relay reset install
+refuses while events, rows or the installed checkpoint retain it. Enabling argv
+still needs client preservation and adapter conformance. These dependencies are tracked in [issue 1072](https://github.com/kenn-io/kata/issues/1072).

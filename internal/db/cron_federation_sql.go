@@ -71,18 +71,27 @@ func checkRetainedWorkflowSnapshots(ctx context.Context, tx *sql.Tx, project Pro
 		if err := rows.Scan(&uid, &kind, &payload); err != nil {
 			return err
 		}
-		if !workflowDefinitionEvent(kind) {
-			continue
-		}
-		var body CronDefinitionEvent
-		if err := json.Unmarshal([]byte(payload), &body, json.RejectUnknownMembers(true)); err != nil {
-			return fmt.Errorf("%w: retained workflow event %s: %v", ErrFederationIngestValidation, uid, err)
-		}
-		if _, err := cron.DecodeWorkflow(body.Definition); err != nil {
-			return fmt.Errorf("%w: retained workflow event %s: %v", ErrFederationIngestValidation, uid, err)
+		if err := representableWorkflowEvent(uid, kind, payload); err != nil {
+			return err
 		}
 	}
 	return rows.Err()
+}
+
+// representableWorkflowEvent refuses a retained workflow definition event
+// this version cannot decode.
+func representableWorkflowEvent(uid, kind, payload string) error {
+	if !workflowDefinitionEvent(kind) {
+		return nil
+	}
+	var body CronDefinitionEvent
+	if err := json.Unmarshal([]byte(payload), &body, json.RejectUnknownMembers(true)); err != nil {
+		return fmt.Errorf("%w: retained workflow event %s: %v", ErrFederationIngestValidation, uid, err)
+	}
+	if _, err := cron.DecodeWorkflow(body.Definition); err != nil {
+		return fmt.Errorf("%w: retained workflow event %s: %v", ErrFederationIngestValidation, uid, err)
+	}
+	return nil
 }
 
 // RequireRepresentableWorkflows refuses to replace a project's history while
@@ -98,6 +107,15 @@ func RequireRepresentableWorkflows(ctx context.Context, tx *sql.Tx, projectID in
 		return fmt.Errorf("%w: retained workflow row: %w", ErrFederationIngestValidation, err)
 	}
 	return err
+}
+
+// RequireRepresentableCheckpoint refuses to replace an installed reset
+// checkpoint whose snapshot retains a workflow document this version cannot
+// decode; a restored relay may hold that evidence nowhere else.
+func RequireRepresentableCheckpoint(snapshot RootResetSnapshot) error {
+	return eachResetSourceEvent(snapshot, func(event RemoteEvent) error {
+		return representableWorkflowEvent(event.EventUID, event.Type, string(event.Payload))
+	})
 }
 
 // CronMaterializationNeeded reports whether a federated rebuild must rewrite

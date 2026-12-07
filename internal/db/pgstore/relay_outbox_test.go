@@ -152,6 +152,21 @@ func TestRelayResetCarriesCronDefinitions(t *testing.T) {
 	})
 }
 
+func TestRelayResetRetainedCheckpointWorkflows(t *testing.T) {
+	dsn, cleanup := testenv.NewPostgresContainer(t, t.Context())
+	t.Cleanup(cleanup)
+	root, err := pgstore.Open(t.Context(), dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = root.Close() })
+	dbtest.RunRelayResetRetainedCheckpointWorkflows(t, root, func(t *testing.T) db.Storage {
+		t.Helper()
+		downstream, err := pgstore.OpenWithConfig(t.Context(), dsn, pgstore.Config{Schema: "relay_downstream", SchemaMode: pgstore.SchemaModeBootstrap})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = downstream.Close() })
+		return downstream
+	})
+}
+
 func TestRelayLocalDetach(t *testing.T) {
 	pgstore.ParallelTestSlot(t)
 	dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())

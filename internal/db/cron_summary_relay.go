@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"encoding/json/v2"
 )
 
 // RelayEnvelopeRequiredFeatures classifies structured run evidence in the
@@ -37,21 +36,25 @@ func RequireRelayEnvelopeFeatures(ctx context.Context, envelope RelayEnvelope) e
 }
 
 // RequireRelayCheckpointFeatures checks the exact snapshot being disclosed,
-// including an older retained checkpoint after current state was replaced.
+// including an older retained checkpoint after current state was replaced,
+// inside the transaction that prepared it so a refusal leaves no reset behind.
+// Held workflow history refuses every peer, as the project gate does.
 func RequireRelayCheckpointFeatures(ctx context.Context, snapshot RootResetSnapshot) error {
-	if !relayLacksFeature(ctx, CronRunSummaryV2Feature) {
+	supported, peer := relayPeerSupport(ctx)
+	if !peer {
 		return nil
 	}
-	for _, section := range [][]byte{snapshot.Events, snapshot.Entities} {
-		var records [][]byte
-		if err := json.Unmarshal(section, &records); err != nil {
-			return err
+	var required string
+	err := eachResetSourceEvent(snapshot, func(event RemoteEvent) error {
+		features, err := relayPayloadFeatures(event.Type, string(event.Payload))
+		if err != nil && workflowDefinitionEvent(event.Type) {
+			return ErrHeldWorkflowEvidence
 		}
-		for _, record := range records {
-			if err := RequireRelayEnvelopeFeatures(ctx, RelayEnvelope{Stream: RelayStreamEvent, Body: record}); err != nil {
-				return err
-			}
-		}
+		required = MergeEventFeatures(required, features)
+		return err
+	})
+	if err != nil {
+		return err
 	}
-	return nil
+	return RequireEventFeatures(supported, required)
 }
