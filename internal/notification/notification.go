@@ -13,7 +13,6 @@ import (
 
 	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/teammate"
-	"go.kenn.io/kata/internal/uid"
 )
 
 const (
@@ -25,13 +24,10 @@ const (
 	MessageMaxBytes = 1024
 )
 
-const (
-	// unblockedUnnamed is the whole message of an unblock request that names no
-	// blocker: the last one is in another project, whose name, short id and
-	// closure readers of this issue may not be allowed to see.
-	unblockedUnnamed = "No open blockers remain."
-	unblockedPrefix  = "No open blockers remain; last blocker closed: "
-)
+// unblockedMessage is the whole message of an unblock request. It names no
+// blocker: a reader of the blocked issue may not be allowed to see the ones
+// that closed.
+const unblockedMessage = "No open blockers remain."
 
 // Kind identifies the planning date that generated an automatic notification.
 type Kind string
@@ -42,8 +38,7 @@ const (
 	// Deadline identifies a notification generated from deadline_on.
 	Deadline Kind = "deadline_on"
 	// Unblocked identifies a notification generated when an opted-in issue
-	// loses its last open blocker. Its source value is the short id of the
-	// last blocker when it is in the issue's own project, otherwise empty.
+	// loses its last open blocker. It has no source value.
 	Unblocked Kind = "unblocked"
 )
 
@@ -116,13 +111,15 @@ func MetadataKey(recipient string) string {
 
 // MarshalSystem builds the exact payload for a reached planning date.
 func MarshalSystem(kind Kind, sourceValue string) (jsontext.Value, error) {
-	prefix, ok := messagePrefix(kind)
-	if !ok || !validSourceValue(kind, sourceValue) {
+	message := unblockedMessage
+	if kind != Unblocked {
+		prefix, ok := messagePrefix(kind)
+		if !ok || !validSourceValue(kind, sourceValue) {
+			return nil, errors.New("invalid automatic notification source")
+		}
+		message = prefix + sourceValue
+	} else if sourceValue != "" {
 		return nil, errors.New("invalid automatic notification source")
-	}
-	message := prefix + sourceValue
-	if kind == Unblocked && sourceValue == "" {
-		message = unblockedUnnamed
 	}
 	encoded, err := json.Marshal(Value{From: "system", Message: message})
 	return jsontext.Value(encoded), err
@@ -148,13 +145,13 @@ func ParseAutomatic(key string, raw jsontext.Value) (Automatic, bool) {
 	if json.Unmarshal(raw, &value) != nil || value.From != "system" || value.Teammate != "" {
 		return Automatic{}, false
 	}
-	if value.Message == unblockedUnnamed {
+	if value.Message == unblockedMessage {
 		return Automatic{Recipient: recipient, Kind: Unblocked}, true
 	}
-	for _, kind := range []Kind{Scheduled, Deadline, Unblocked} {
+	for _, kind := range []Kind{Scheduled, Deadline} {
 		prefix, _ := messagePrefix(kind)
 		sourceValue, found := strings.CutPrefix(value.Message, prefix)
-		if found && (kind != Unblocked || sourceValue != "") && validSourceValue(kind, sourceValue) {
+		if found && validSourceValue(kind, sourceValue) {
 			return Automatic{Recipient: recipient, Kind: kind, SourceValue: sourceValue}, true
 		}
 	}
@@ -175,16 +172,6 @@ func recipientFromKey(key string) (string, bool) {
 }
 
 func validSourceValue(kind Kind, value string) bool {
-	if kind == Unblocked {
-		// Empty is the unnamed form. A named value is a bare short id: a
-		// blocker in another project is never referenced.
-		if value == "" {
-			return true
-		}
-		return len(value) <= uid.Length() && !strings.ContainsFunc(value, func(r rune) bool {
-			return r > unicode.MaxASCII || !(unicode.IsLetter(r) || unicode.IsDigit(r))
-		})
-	}
 	encoded, err := json.Marshal(value)
 	if err != nil {
 		return false
@@ -198,8 +185,6 @@ func messagePrefix(kind Kind) (string, bool) {
 		return "Scheduled date reached: ", true
 	case Deadline:
 		return "Deadline reached: ", true
-	case Unblocked:
-		return unblockedPrefix, true
 	default:
 		return "", false
 	}

@@ -124,21 +124,16 @@ stores no separate reminder record. A reached `scheduled_on` also records an
 
 Set `notify_on_unblock` to `true` on an issue to have the daemon send its owner
 (or its author when it is unowned) an inbox request once no open issue blocks it
-any more. The request names one of the blockers, normally the one that stopped
-blocking last, judged by the close, delete and archive events in this daemon's
-log, only when that blocker is in the issue's own project. Otherwise it says
-only "No open blockers remain.", so readers of the issue learn nothing about a
-project they may not see. A blocker closed only by a connector sync, a re-run
-import or a federation snapshot has no such event, so it is picked only when no
-other blocker has one.
+any more. The request says "No open blockers remain." and names no blocker; use
+`kata show` on the issue to see which blockers closed.
 A new blocker, or a reopened one, clears an unread request, and the issue is
 notified again when its last blocker closes.
 Existing manual inbox content wins until cleared. Closing, deleting or
 archiving a blocker counts, including a close that arrives from another
 instance. Opting in when every blocker is already closed notifies at once. An
-unread request keeps what it said until a person or agent clears it.
+unread request stays until a person or agent clears it.
 Removing a `blocks` link leaves the issue blocked by the links that remain: if
-only closed blockers are left, a request names one of them as above, and
+only closed blockers are left, the issue is unblocked and gets a request, and
 removing the last link withdraws an unread request. An issue with no `blocks`
 link gets no request. A request Kata withdrew (a new blocker, a removed link, or
 `notify_on_unblock` set to `false`) is sent again once the issue is unblocked.

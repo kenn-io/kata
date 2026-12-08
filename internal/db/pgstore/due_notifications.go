@@ -113,7 +113,7 @@ func (s *Store) ReconcileDueNotification(ctx context.Context, input db.Reconcile
 		}
 		var unblocked db.Unblocked
 		if db.NotifyOnUnblock(jsontext.Value(issue.Metadata)) {
-			if unblocked, err = unblockedByTx(ctx, tx, issue.ID, issue.ProjectID); err != nil {
+			if unblocked, err = blockerStatesTx(ctx, tx, issue.ID); err != nil {
 				return err
 			}
 		}
@@ -195,9 +195,8 @@ func enabledSpokeProjectTx(ctx context.Context, tx *sql.Tx, projectID int64) (bo
 	return enabled == 1 && role == string(db.FederationRoleSpoke), nil
 }
 
-// unblockedBySQL lists every blocker of one issue (its short id only when it is
-// in the issue's own project, else empty) with the latest local event
-// that closed it, deleted it, or archived its project. Only explicit events
+// blockerStatesSQL lists every blocker of one issue with the state flags and the
+// latest local event that closed it, deleted it, or archived its project. Only explicit events
 // count: issue.closed (native or ingested), issue.soft_deleted and
 // project.removed, with no payload inspection. A blocker that departed without
 // one (connector sync, re-run import, snapshot restatement) reports event id 0.
@@ -205,22 +204,21 @@ func enabledSpokeProjectTx(ctx context.Context, tx *sql.Tx, projectID int64) (bo
 // ready-queue predicate without actor authorization because the sweeper runs as
 // the system. Events match by issue id, or by uid for an event ingested without
 // a local issue row.
-var unblockedBySQL = `
-	SELECT CASE WHEN blocker.project_id = $1 THEN blocker.short_id ELSE '' END,
-	       blocker.status <> 'open', blocker.deleted_at IS NOT NULL, bp.deleted_at IS NOT NULL,
+var blockerStatesSQL = `
+	SELECT blocker.status <> 'open', blocker.deleted_at IS NOT NULL, bp.deleted_at IS NOT NULL,
 	       COALESCE(CASE WHEN blocker.status <> 'open' THEN (SELECT MAX(e.id) FROM events e WHERE e.type = 'issue.closed' AND (e.issue_id = blocker.id OR (e.issue_id IS NULL AND e.issue_uid = blocker.uid))) END, 0),
 	       COALESCE(CASE WHEN blocker.deleted_at IS NOT NULL THEN (SELECT MAX(e.id) FROM events e WHERE e.type = 'issue.soft_deleted' AND (e.issue_id = blocker.id OR (e.issue_id IS NULL AND e.issue_uid = blocker.uid))) END, 0),
 	       COALESCE(CASE WHEN bp.deleted_at IS NOT NULL THEN (SELECT MAX(e.id) FROM events e WHERE e.type = 'project.removed' AND e.project_id = bp.id) END, 0)
 	  FROM links l
 	  JOIN issues blocker ON blocker.id = l.from_issue_id
 	  JOIN projects bp ON bp.id = blocker.project_id
-	 WHERE l.type = 'blocks' AND l.to_issue_id = $2
+	 WHERE l.type = 'blocks' AND l.to_issue_id = $1
 	 ORDER BY blocker.id`
 
-// unblockedByTx returns the blocker that stopped blocking last, or the zero
-// value when the issue has no blockers or any is still open.
-func unblockedByTx(ctx context.Context, tx *sql.Tx, issueID, projectID int64) (db.Unblocked, error) {
-	rows, err := tx.QueryContext(ctx, unblockedBySQL, projectID, issueID)
+// blockerStatesTx returns the departure of the blocker that stopped blocking
+// last, or the zero value when the issue has no blockers or any is still open.
+func blockerStatesTx(ctx context.Context, tx *sql.Tx, issueID int64) (db.Unblocked, error) {
+	rows, err := tx.QueryContext(ctx, blockerStatesSQL, issueID)
 	if err != nil {
 		return db.Unblocked{}, fmt.Errorf("read due notification blockers: %w", mapSQLError(err, nil))
 	}
@@ -228,7 +226,7 @@ func unblockedByTx(ctx context.Context, tx *sql.Tx, issueID, projectID int64) (d
 	var blockers []db.BlockerState
 	for rows.Next() {
 		var b db.BlockerState
-		if err := rows.Scan(&b.Ref, &b.Closed, &b.Deleted, &b.Archived, &b.ClosedEvent, &b.DeletedEvent, &b.ArchiveEvent); err != nil {
+		if err := rows.Scan(&b.Closed, &b.Deleted, &b.Archived, &b.ClosedEvent, &b.DeletedEvent, &b.ArchiveEvent); err != nil {
 			return db.Unblocked{}, fmt.Errorf("scan due notification blocker: %w", mapSQLError(err, nil))
 		}
 		blockers = append(blockers, b)

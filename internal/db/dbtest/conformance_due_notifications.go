@@ -552,9 +552,8 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 		_, _, _, err := store.CloseIssue(ctx, issue.ID, "done", "coordinator", "", nil)
 		require.NoError(t, err)
 	}
-	const prefix = "No open blockers remain; last blocker closed: "
-	// A blocker in another project is never named: readers of the blocked
-	// issue may not see that project's name, ids or closures.
+	// The request never names a blocker: readers of the blocked issue may not
+	// see its id, project or closure.
 	const unnamed = "No open blockers remain."
 
 	lateProject, err := store.CreateProject(ctx, "unblock-late-project")
@@ -584,7 +583,7 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	assert.Equal(t, "issue.metadata_updated", out.Event.Type)
 	message, ok := slot(blocked)
 	require.True(t, ok)
-	assert.Equal(t, prefix+second.ShortID, message)
+	assert.Equal(t, unnamed, message)
 	assert.False(t, reconcile(blocked).Changed, "reconciling again writes nothing")
 
 	// A new open blocker clears the unread request; its close sends a new one.
@@ -603,7 +602,7 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	assert.NotContains(t, message, "Unblock Other Project")
 
 	// Reopening the last blocker clears the unread request; closing it again
-	// sends a new one naming it.
+	// sends a new one.
 	_, _, _, err = store.ReopenIssue(ctx, third.ID, "coordinator")
 	require.NoError(t, err)
 	require.True(t, reconcile(blocked).Changed)
@@ -615,23 +614,6 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	require.True(t, ok)
 	assert.Equal(t, unnamed, message)
 
-	// Renaming the blocker's project does not touch the unnamed request: it
-	// stays unread, and once the recipient clears it nothing is written.
-	_, err = store.RenameProject(ctx, other.ID, "Renamed Other Project")
-	require.NoError(t, err)
-	assert.False(t, reconcile(blocked).Changed, "an unread request survives a rename")
-	message, ok = slot(blocked)
-	require.True(t, ok)
-	assert.Equal(t, unnamed, message)
-	_, err = store.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{
-		IssueID: blocked.ID, Actor: "worker",
-		Patch: map[string]jsontext.Value{notification.MetadataKey(worker): jsontext.Value("null")},
-	})
-	require.NoError(t, err)
-	assert.False(t, reconcile(blocked).Changed, "a cleared request is not resent after a rename")
-	_, ok = slot(blocked)
-	assert.False(t, ok)
-
 	// A soft-deleted blocker no longer blocks.
 	deletedBlocked := create(project.ID, "blocked by a deleted issue", optIn)
 	doomed := create(project.ID, "doomed blocker", nil)
@@ -642,7 +624,7 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	require.True(t, reconcile(deletedBlocked).Changed)
 	message, ok = slot(deletedBlocked)
 	require.True(t, ok)
-	assert.Equal(t, prefix+doomed.ShortID, message)
+	assert.Equal(t, unnamed, message)
 
 	// A blocker in an archived project no longer blocks.
 	archivedBlocked := create(project.ID, "blocked by an archived project", optIn)
@@ -670,7 +652,7 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	require.True(t, reconcile(rankedBlocked).Changed)
 	message, ok = slot(rankedBlocked)
 	require.True(t, ok)
-	assert.Equal(t, prefix+rankedFirst.ShortID, message)
+	assert.Equal(t, unnamed, message)
 	block(lateBlocker, rankedBlocked)
 	require.True(t, reconcile(rankedBlocked).Changed, "a new open blocker clears the unread request")
 	_, ok = slot(rankedBlocked)
@@ -682,8 +664,8 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	require.True(t, ok)
 	assert.Equal(t, unnamed, message)
 
-	// Removing the link to the open blocker leaves a closed one, which is then
-	// named; removing the only remaining link leaves no blocker to name.
+	// Removing the link to the open blocker leaves a closed one, so the issue is
+	// unblocked; removing the only remaining link withdraws the request.
 	unlinkBlocked := create(project.ID, "blocked, then unlinked", optIn)
 	closedBlocker := create(project.ID, "closed blocker", nil)
 	openBlocker := create(project.ID, "open blocker", nil)
@@ -699,7 +681,7 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	require.True(t, reconcile(unlinkBlocked).Changed)
 	message, ok = slot(unlinkBlocked)
 	require.True(t, ok)
-	assert.Equal(t, prefix+closedBlocker.ShortID, message)
+	assert.Equal(t, unnamed, message)
 	closedLink, err := store.LinkByEndpoints(ctx, closedBlocker.ID, unlinkBlocked.ID, "blocks")
 	require.NoError(t, err)
 	require.NoError(t, store.DeleteLinkByID(ctx, closedLink.ID))
@@ -709,7 +691,7 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	assert.False(t, candidate(unlinkBlocked))
 
 	// A request the system withdrew (a new blocker, then that link removed)
-	// is written again naming the closed blocker; so is one withdrawn by an
+	// is written again; so is one withdrawn by an
 	// opt-out when the issue opts in again. One the recipient cleared is not.
 	withdrawBlocked := create(project.ID, "blocked, request withdrawn", optIn)
 	withdrawClosed := create(project.ID, "withdraw closed blocker", nil)
@@ -719,7 +701,7 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	require.True(t, reconcile(withdrawBlocked).Changed)
 	message, ok = slot(withdrawBlocked)
 	require.True(t, ok)
-	assert.Equal(t, prefix+withdrawClosed.ShortID, message)
+	assert.Equal(t, unnamed, message)
 	withdrawLink, err := store.CreateLink(ctx, db.CreateLinkParams{
 		FromIssueID: withdrawOpen.ID, ToIssueID: withdrawBlocked.ID, Type: "blocks", Author: "coordinator",
 	})
@@ -731,7 +713,7 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	require.True(t, reconcile(withdrawBlocked).Changed, "a withdrawn request is sent again once unblocked")
 	message, ok = slot(withdrawBlocked)
 	require.True(t, ok)
-	assert.Equal(t, prefix+withdrawClosed.ShortID, message)
+	assert.Equal(t, unnamed, message)
 	setOptIn := func(issue db.Issue, value string) {
 		t.Helper()
 		_, err := store.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{
@@ -748,7 +730,7 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	require.True(t, reconcile(withdrawBlocked).Changed, "opting in again sends the request again")
 	message, ok = slot(withdrawBlocked)
 	require.True(t, ok)
-	assert.Equal(t, prefix+withdrawClosed.ShortID, message)
+	assert.Equal(t, unnamed, message)
 	_, err = store.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{
 		IssueID: withdrawBlocked.ID, Actor: "worker",
 		Patch: map[string]jsontext.Value{notification.MetadataKey(worker): jsontext.Value("null")},
@@ -781,7 +763,7 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	require.True(t, reconcile(manualBlocked).Changed)
 	message, ok = slot(manualBlocked)
 	require.True(t, ok)
-	assert.Equal(t, prefix+manualBlocker.ShortID, message)
+	assert.Equal(t, unnamed, message)
 
 	// A blocker imported already closed has no close event in the local log;
 	// the request is still sent and the sweep does not fail.
@@ -876,7 +858,7 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	require.True(t, reconcile(hubBlocked).Changed, "the federated close unblocks the hub issue")
 	message, ok = slot(hubBlocked)
 	require.True(t, ok)
-	assert.Equal(t, prefix+remoteBlocker.ShortID, message)
+	assert.Equal(t, unnamed, message)
 
 	// A request a person cleared stays cleared when a full-issue restatement
 	// leaves the blocker closed: a repeated-import snapshot is not a departure.

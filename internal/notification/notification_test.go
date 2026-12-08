@@ -72,26 +72,20 @@ func TestParseAutomaticRequiresTheCompleteCanonicalShape(t *testing.T) {
 	assert.False(t, ok)
 }
 
-func TestUnblockedValueRoundTripsAndRejectsUnsafeRefs(t *testing.T) {
+func TestUnblockedRequestIsOneFixedMessage(t *testing.T) {
 	key := MetadataKey("worker-a")
-	for ref, message := range map[string]string{
-		"abcd": "No open blockers remain; last blocker closed: abcd",
-		"":     "No open blockers remain.",
-	} {
-		raw, err := MarshalSystem(Unblocked, ref)
-		require.NoError(t, err)
-		assert.JSONEq(t, `{"from":"system","message":"`+message+`"}`, string(raw))
-		got, ok := ParseAutomatic(key, raw)
-		require.True(t, ok, message)
-		assert.Equal(t, Unblocked, got.Kind)
-		assert.Equal(t, ref, got.SourceValue)
-	}
-	// Only a bare short id is named: never a project-qualified ref.
-	for _, ref := range []string{"other-project#abcd", "Team Backend#abcd", "ab cd", "tab\there", "line\nbreak", strings.Repeat("a", 27)} {
-		_, err := MarshalSystem(Unblocked, ref)
-		require.Error(t, err, ref)
-	}
+	raw, err := MarshalSystem(Unblocked, "")
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"from":"system","message":"No open blockers remain."}`, string(raw))
+	got, ok := ParseAutomatic(key, raw)
+	require.True(t, ok)
+	assert.Equal(t, Automatic{Recipient: "worker-a", Kind: Unblocked}, got)
+
+	// A request never names a blocker, so no named form is an automatic one.
+	_, err = MarshalSystem(Unblocked, "abcd")
+	require.Error(t, err)
 	for _, message := range []string{
+		"No open blockers remain; last blocker closed: abcd",
 		"No open blockers remain; last blocker closed: other-project#abcd",
 		"No open blockers remain; last blocker closed: ",
 		"No open blockers remain. ",

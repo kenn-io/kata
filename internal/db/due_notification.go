@@ -11,15 +11,12 @@ import (
 	"go.kenn.io/kata/internal/notification"
 )
 
-// Unblocked describes the blocker that left an opted-in issue unblocked. The
-// zero value means the issue is not unblocked.
+// Unblocked describes an opted-in issue that has lost its last open blocker.
+// The zero value means the issue is not unblocked.
 type Unblocked struct {
 	// Ready is set when the issue has blockers and none still blocks.
 	Ready bool
-	// By is the short id of the blocker LastUnblocker picked, or empty when
-	// that blocker is in another project: the request then names none.
-	By string
-	// AfterEventID is that blocker's departure: the smallest of the latest
+	// AfterEventID is the last blocker's departure: the smallest of the latest
 	// issue.closed, issue.soft_deleted and project.removed event ids among the
 	// states it is in, or 0 when the local log holds none. There is no check
 	// for a later reopen, so a blocker closed by connector sync, re-run import
@@ -34,9 +31,6 @@ type Unblocked struct {
 // event for the blocker, with no check for a later reopen, and is only
 // meaningful when the matching flag is set; 0 means the log holds no event.
 type BlockerState struct {
-	// Ref is the blocker's short id when it is in the blocked issue's own
-	// project, otherwise empty.
-	Ref          string
 	Closed       bool
 	Deleted      bool
 	Archived     bool
@@ -46,8 +40,8 @@ type BlockerState struct {
 }
 
 // LastUnblocker returns the zero Unblocked when blockers is empty or any
-// blocker still blocks. Otherwise it names the blocker whose departure event is
-// newest, with ties resolved to the later entry. A blocker's departure is the
+// blocker still blocks. Otherwise it returns the newest departure event among
+// the blockers. A blocker's departure is the
 // smallest event id among the states its flags say it is in.
 func LastUnblocker(blockers []BlockerState) Unblocked {
 	var last Unblocked
@@ -65,7 +59,7 @@ func LastUnblocker(blockers []BlockerState) Unblocked {
 			}
 		}
 		if !last.Ready || departed >= last.AfterEventID {
-			last = Unblocked{Ready: true, By: blocker.Ref, AfterEventID: departed}
+			last = Unblocked{Ready: true, AfterEventID: departed}
 		}
 	}
 	return last
@@ -89,12 +83,10 @@ func NotifyOnUnblock(current jsontext.Value) bool {
 
 // PlanDueNotification returns an ordinary issue metadata patch. An empty map
 // means the issue's current inbox state already matches its planning dates.
-// unblocked names the blocker LastUnblocker picked, or is the zero value when the
-// issue is not opted in or still has an open blocker. While the issue is
-// unblocked and the slot is empty, an unblock request is written unless a
-// non-system actor cleared one after that blocker departed. A request the
-// system withdrew does not count, and the ref text is not compared, so neither
-// a different named blocker nor an unnamed one discards an unread request.
+// unblocked is the zero value when the issue is not opted in or still has an
+// open blocker. While the issue is unblocked and the slot is empty, an unblock
+// request is written unless a non-system actor cleared one after its last
+// blocker departed. A request the system withdrew does not count.
 // Only scheduled dates use scheduledDefaultTimezone's recurrence fallback.
 func PlanDueNotification(
 	current jsontext.Value,
@@ -137,7 +129,7 @@ func PlanDueNotification(
 	}
 
 	sources = append(sources, dueNotificationSource{
-		kind: notification.Unblocked, value: unblocked.By,
+		kind:    notification.Unblocked,
 		present: unblocked.Ready, due: unblocked.Ready,
 	})
 
@@ -153,7 +145,7 @@ func PlanDueNotification(
 			keep = false
 			for _, source := range sources {
 				if source.kind == automatic.Kind && source.present && source.due &&
-					(source.kind == notification.Unblocked || source.value == automatic.SourceValue) {
+					source.value == automatic.SourceValue {
 					keep = true
 					break
 				}
@@ -175,11 +167,6 @@ func PlanDueNotification(
 		}
 		desired, err := notification.MarshalSystem(source.kind, source.value)
 		if err != nil {
-			if source.kind == notification.Unblocked {
-				// An unusable blocker ref must not fail the plan for the
-				// planning dates; it just cannot be announced.
-				continue
-			}
 			return nil, err
 		}
 		if source.kind == notification.Unblocked {

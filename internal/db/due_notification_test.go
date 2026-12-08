@@ -2,7 +2,6 @@ package db
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
 	"time"
 
@@ -135,10 +134,7 @@ func TestPlanDueNotificationUnblocked(t *testing.T) {
 	now := time.Date(2026, 9, 16, 10, 0, 0, 0, time.UTC)
 	const departureEvent = 10
 	key := notification.MetadataKey("worker-a")
-	msg := func(ref string) string {
-		return `{"from":"system","message":"No open blockers remain; last blocker closed: ` + ref + `"}`
-	}
-	sent := msg("abcd")
+	sent := `{"from":"system","message":"No open blockers remain."}`
 	// setEvent records a metadata write to the slot by the local event with the
 	// given id; from and to are raw JSON.
 	setEvent := func(id int64, from, to string) Event {
@@ -149,11 +145,11 @@ func TestPlanDueNotificationUnblocked(t *testing.T) {
 			Payload: `{"diff":{"` + key + `":{"from":` + from + `,"to":` + to + `}}}`,
 		}
 	}
-	plan := func(metadata, owner, blocker string, history []Event) map[string]json.RawMessage {
+	plan := func(metadata, owner string, ready bool, history []Event) map[string]json.RawMessage {
 		t.Helper()
 		var unblocked Unblocked
-		if blocker != "" {
-			unblocked = Unblocked{Ready: true, By: blocker, AfterEventID: departureEvent}
+		if ready {
+			unblocked = Unblocked{Ready: true, AfterEventID: departureEvent}
 		}
 		patch, err := PlanDueNotification(json.RawMessage(metadata), owner, "coordinator", now, "UTC", "UTC", history, unblocked)
 		require.NoError(t, err)
@@ -164,65 +160,51 @@ func TestPlanDueNotificationUnblocked(t *testing.T) {
 		return out
 	}
 
-	t.Run("sends to the owner naming the blocker", func(t *testing.T) {
-		patch := plan(`{"notify_on_unblock":true}`, "worker-a", "abcd", nil)
+	t.Run("sends to the owner", func(t *testing.T) {
+		patch := plan(`{"notify_on_unblock":true}`, "worker-a", true, nil)
 		require.Len(t, patch, 1)
 		assert.JSONEq(t, sent, string(patch[key]))
 	})
 	t.Run("unowned issue notifies its author", func(t *testing.T) {
-		patch := plan(`{"notify_on_unblock":true}`, "", "abcd", nil)
+		patch := plan(`{"notify_on_unblock":true}`, "", true, nil)
 		assert.JSONEq(t, sent, string(patch[notification.MetadataKey("coordinator")]))
 	})
-	t.Run("keeps an unread request for the same blocker", func(t *testing.T) {
-		assert.Empty(t, plan(`{"notify_on_unblock":true,"`+key+`":`+sent+`}`, "worker-a", "abcd", nil))
+	t.Run("keeps an unread request", func(t *testing.T) {
+		assert.Empty(t, plan(`{"notify_on_unblock":true,"`+key+`":`+sent+`}`, "worker-a", true, nil))
 	})
 	t.Run("clears an unread request once a blocker is open again", func(t *testing.T) {
-		patch := plan(`{"notify_on_unblock":true,"`+key+`":`+sent+`}`, "worker-a", "", nil)
+		patch := plan(`{"notify_on_unblock":true,"`+key+`":`+sent+`}`, "worker-a", false, nil)
 		assert.Equal(t, json.RawMessage("null"), patch[key])
 	})
 	t.Run("clears a request when no blocker link remains", func(t *testing.T) {
-		patch := plan(`{"`+key+`":`+sent+`}`, "worker-a", "", nil)
+		patch := plan(`{"`+key+`":`+sent+`}`, "worker-a", false, nil)
 		assert.Equal(t, json.RawMessage("null"), patch[key])
-	})
-	t.Run("a renamed blocker project does not resend a request a person cleared", func(t *testing.T) {
-		history := []Event{
-			setEvent(11, "null", msg("old#abcd")),
-			setEvent(12, msg("old#abcd"), "null"),
-		}
-		assert.Empty(t, plan(`{"notify_on_unblock":true}`, "worker-a", "new#abcd", history))
 	})
 	t.Run("a request the system withdrew does not count", func(t *testing.T) {
 		withdrawn := setEvent(12, sent, "null")
 		withdrawn.Actor = "system"
 		history := []Event{setEvent(11, "null", sent), withdrawn}
-		patch := plan(`{"notify_on_unblock":true}`, "worker-a", "abcd", history)
+		patch := plan(`{"notify_on_unblock":true}`, "worker-a", true, history)
 		assert.JSONEq(t, sent, string(patch[key]))
 	})
 	t.Run("a clear by a person after the departure suppresses", func(t *testing.T) {
 		history := []Event{setEvent(11, "null", sent), setEvent(12, sent, "null")}
-		assert.Empty(t, plan(`{"notify_on_unblock":true}`, "worker-a", "abcd", history))
+		assert.Empty(t, plan(`{"notify_on_unblock":true}`, "worker-a", true, history))
 	})
 	t.Run("a clear by a person before the departure does not suppress", func(t *testing.T) {
 		history := []Event{setEvent(departureEvent-2, "null", sent), setEvent(departureEvent-1, sent, "null")}
-		patch := plan(`{"notify_on_unblock":true}`, "worker-a", "abcd", history)
+		patch := plan(`{"notify_on_unblock":true}`, "worker-a", true, history)
 		assert.JSONEq(t, sent, string(patch[key]))
 	})
 	t.Run("clearing a manual request is not a cleared unblock request", func(t *testing.T) {
 		manual := `{"from":"coordinator","message":"Please review"}`
 		history := []Event{setEvent(11, manual, "null")}
-		patch := plan(`{"notify_on_unblock":true}`, "worker-a", "abcd", history)
+		patch := plan(`{"notify_on_unblock":true}`, "worker-a", true, history)
 		assert.JSONEq(t, sent, string(patch[key]))
-	})
-	t.Run("a renamed blocker project keeps an unread request", func(t *testing.T) {
-		old := msg("old#abcd")
-		assert.Empty(t, plan(`{"notify_on_unblock":true,"`+key+`":`+old+`}`, "worker-a", "new#abcd", nil))
-	})
-	t.Run("a blocker ref beyond the message budget sends nothing", func(t *testing.T) {
-		assert.Empty(t, plan(`{"notify_on_unblock":true}`, "worker-a", strings.Repeat("a", notification.MessageMaxBytes), nil))
 	})
 	t.Run("manual request wins until cleared", func(t *testing.T) {
 		manual := `{"from":"coordinator","message":"Please review"}`
-		assert.Empty(t, plan(`{"notify_on_unblock":true,"`+key+`":`+manual+`}`, "worker-a", "abcd", nil))
+		assert.Empty(t, plan(`{"notify_on_unblock":true,"`+key+`":`+manual+`}`, "worker-a", true, nil))
 	})
 }
 
@@ -234,16 +216,16 @@ func TestNotifyOnUnblock(t *testing.T) {
 }
 
 func TestLastUnblocker(t *testing.T) {
-	closed := func(ref string, event int64) BlockerState {
-		return BlockerState{Ref: ref, Closed: true, ClosedEvent: event}
+	closed := func(event int64) BlockerState {
+		return BlockerState{Closed: true, ClosedEvent: event}
 	}
 	assert.Equal(t, Unblocked{}, LastUnblocker(nil))
-	assert.Equal(t, Unblocked{}, LastUnblocker([]BlockerState{closed("a", 3), {Ref: "b"}}), "an open blocker still blocks")
-	assert.Equal(t, Unblocked{Ready: true, By: "b", AfterEventID: 7}, LastUnblocker([]BlockerState{closed("a", 3), closed("b", 7)}))
-	assert.Equal(t, Unblocked{Ready: true, By: "a", AfterEventID: 9}, LastUnblocker([]BlockerState{closed("a", 9), closed("b", 7)}))
+	assert.Equal(t, Unblocked{}, LastUnblocker([]BlockerState{closed(3), {}}), "an open blocker still blocks")
+	assert.Equal(t, Unblocked{Ready: true, AfterEventID: 7}, LastUnblocker([]BlockerState{closed(3), closed(7)}))
+	assert.Equal(t, Unblocked{Ready: true, AfterEventID: 9}, LastUnblocker([]BlockerState{closed(9), closed(7)}))
 	// An archived project stops blocking at its own event, before a later close.
-	archived := BlockerState{Ref: "c", Closed: true, ClosedEvent: 20, Archived: true, ArchiveEvent: 5}
-	assert.Equal(t, Unblocked{Ready: true, By: "c", AfterEventID: 5}, LastUnblocker([]BlockerState{archived}))
+	archived := BlockerState{Closed: true, ClosedEvent: 20, Archived: true, ArchiveEvent: 5}
+	assert.Equal(t, Unblocked{Ready: true, AfterEventID: 5}, LastUnblocker([]BlockerState{archived}))
 	// A blocker without a local event departs at 0.
-	assert.Equal(t, Unblocked{Ready: true, By: "i", AfterEventID: 0}, LastUnblocker([]BlockerState{{Ref: "i", Closed: true}}))
+	assert.Equal(t, Unblocked{Ready: true, AfterEventID: 0}, LastUnblocker([]BlockerState{{Closed: true}}))
 }
