@@ -158,7 +158,7 @@ func registerNotificationHandlers(humaAPI huma.API, cfg ServerConfig) {
 			if in.Body.ScheduledOn != nil && len(recipients) == 0 {
 				return nil, api.NewError(400, "validation", "follow-up requires at least one recipient", "", nil)
 			}
-			value, err := json.Marshal(notification.Value{From: notificationSender(mutationActor, actor, in.Body.Broadcast, re != "", noReplace), Teammate: tm, Message: in.Body.Message, Re: re, Broadcast: in.Body.Broadcast})
+			value, err := json.Marshal(notification.Value{From: notificationSender(mutationActor, actor, in.Body.Broadcast, re != "", noReplace || in.Body.ScheduledOn != nil), Teammate: tm, Message: in.Body.Message, Re: re, Broadcast: in.Body.Broadcast})
 			if err != nil {
 				return nil, err
 			}

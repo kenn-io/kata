@@ -246,7 +246,7 @@ func TestNotifyFollowUpPushSpokeActorAndClaim(t *testing.T) {
 	require.JSONEq(t, `"2099-11-10"`, string(values["scheduled_on"]))
 	var request notification.Value
 	require.NoError(t, json.Unmarshal(values[notification.MetadataKey("alex")], &request))
-	require.Equal(t, "bound-agent", request.From)
+	require.Equal(t, "request-agent", request.From)
 	// Another holder's hard claim rejects the combined request, including its date.
 	require.NoError(t, env.DB.ApplyClaimStatus(t.Context(), project.ID, issue.UID, db.ClaimStatus{Held: true, Holder: db.ClaimPrincipal{HolderInstanceUID: "01ARZ3NDEKTSV4RRFFQ69G5FAV", Holder: "other-agent"}, Claim: &db.IssueClaim{ClaimUID: "01HZNQ7VFPK1XGD8R5MABCD4CB", IssueUID: issue.UID, HolderInstanceUID: "01ARZ3NDEKTSV4RRFFQ69G5FAV", Holder: "other-agent", ClaimKind: "hard", AcquiredAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(), Revision: 2}, HubNow: time.Now().UTC()}))
 	resp, raw = envDoRaw(t, env, http.MethodPost, path, map[string]any{"actor": "request-agent", "to": "alex", "message": "Replace", "scheduled_on": "2099-11-11"}, nil)
