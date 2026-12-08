@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -29,6 +30,7 @@ import (
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federationpublication"
+	"go.kenn.io/kit/safefileio"
 )
 
 type adoptionFixture struct {
@@ -1315,7 +1317,10 @@ func TestAdoptionHubCredentialFollowsCatalogPrecedence(t *testing.T) {
 	f := newAdoptionFixture(t, nil)
 	hubURL := f.localOrigin(t)
 	tokenFile := filepath.Join(t.TempDir(), "hub-token")
-	require.NoError(t, os.WriteFile(tokenFile, []byte("member-test-token\n"), 0o600))
+	file, err := safefileio.CreatePrivateFile(tokenFile)
+	require.NoError(t, err)
+	_, err = file.WriteString("member-test-token\n")
+	require.NoError(t, errors.Join(err, file.Close()))
 	t.Setenv("KATA_TEST_ADOPTION_HUB_TOKEN", "wrong-test-token")
 	missing := filepath.Join(t.TempDir(), "missing-token")
 	for _, tc := range []struct {
@@ -1427,6 +1432,9 @@ func TestAdoptionPreparationFailureNamesCancellation(t *testing.T) {
 // credential must finish on retry by the project's current name once the
 // credential file is writable again.
 func TestAdoptedBridgeDisconnectCleanupRetryAfterRename(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a read-only directory does not block file replacement on Windows")
+	}
 	var lockCredentials atomic.Bool
 	var credentialsDir string
 	f := newAdoptionFixture(t, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
