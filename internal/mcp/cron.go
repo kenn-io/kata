@@ -168,6 +168,7 @@ func cronOutputSchema[Out any](name string) *jsonschema.Schema {
 		return schema
 	}
 	schema := schemaFor[Out]()
+	omitCronJobDelivery(schema)
 	if name == "kata.cron_job_inputs" {
 		inputs := schema.Properties["inputs"]
 		if inputs == nil || inputs.Items == nil {
@@ -176,6 +177,24 @@ func cronOutputSchema[Out any](name string) *jsonschema.Schema {
 		inputs.Items.Properties["value"] = &jsonschema.Schema{Types: []string{"string", "integer", "boolean"}}
 	}
 	return schema
+}
+
+// omitCronJobDelivery drops the opt-in delivery projection from job objects.
+// MCP job reads never request include=delivery, so responses never carry it.
+func omitCronJobDelivery(schema *jsonschema.Schema) {
+	if schema == nil {
+		return
+	}
+	if schema.Properties["definition"] != nil && schema.Properties["definition_event_uid"] != nil {
+		delete(schema.Properties, "delivery")
+	}
+	for _, property := range schema.Properties {
+		omitCronJobDelivery(property)
+	}
+	omitCronJobDelivery(schema.Items)
+	for _, alternative := range schema.AnyOf {
+		omitCronJobDelivery(alternative)
+	}
 }
 
 // Preserve the presence of an optional scalar even when its JSON value is empty.
