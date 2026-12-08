@@ -814,7 +814,7 @@ latest run carries the same advisory `staleness` as in run listings.
 job's latest run: `running`, `succeeded`, `failed`, `cancelled`, `unknown`,
 `skipped`, or `never_ran` for jobs without runs, as in
 `?status=failed&status=never_ran`. Invalid values return 400 `validation`. Both
-need daemon API `0.108.0` or newer; older daemons omit `last_run` and
+need daemon API `0.123.0` or newer; older daemons omit `last_run` and
 `last_runs` and ignore the filter.
 
 ### Filter runs by reason

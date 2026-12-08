@@ -27,6 +27,12 @@ func TestCronResultDisplaysUpdatedBy(t *testing.T) {
 		require.Equal(t, "example-creator", got.Job.Author)
 		require.Equal(t, "example-editor", deref(got.Job.UpdatedBy))
 	})
+	t.Run("job show", func(t *testing.T) {
+		_, got, err := cronResult(&generated.ShowCronJobResponseBody{Job: generated.CronJob{Author: creator, UpdatedBy: editor(suffixed)}}, nil)
+		require.NoError(t, err)
+		require.Equal(t, "example-creator", got.Job.Author)
+		require.Equal(t, "example-editor", deref(got.Job.UpdatedBy))
+	})
 	t.Run("job list", func(t *testing.T) {
 		_, got, err := cronResult(&generated.ListCronJobsResponseBody{Jobs: []generated.CronJob{
 			{Author: creator, UpdatedBy: editor(suffixed)},

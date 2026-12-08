@@ -96,6 +96,7 @@ func cronResult[T any](value *T, err error) (*sdkmcp.CallToolResult, T, error) {
 		displayCronEvents(response.Events)
 	case *generated.ShowCronJobResponseBody:
 		response.Job.Author = authorname.Display(response.Job.Author)
+		response.Job.UpdatedBy = displayOptional(response.Job.UpdatedBy)
 		if response.LastRun != nil {
 			response.LastRun.Actor = authorname.Display(response.LastRun.Actor)
 		}
