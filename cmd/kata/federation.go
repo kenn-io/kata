@@ -2503,6 +2503,10 @@ func formatProviderStatus(status string) string {
 		return "waiting for project approval"
 	case federationprovider.StatusSignInRequired:
 		return "sign in through the configured credential provider"
+	case federationprovider.StatusDenied:
+		return "denied by the credential provider; retrying automatically until access is granted"
+	case "pending":
+		return "authorization pending; sync resumes once the provider approves"
 	case "cleanup_pending":
 		return "cleanup pending; retry federation leave when the provider is available"
 	case federationprovider.StatusReleased:

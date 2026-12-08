@@ -304,18 +304,15 @@ func requireBoundProviderReplica(ctx context.Context, store db.Storage, project 
 }
 
 func providerBindingActor(ctx context.Context, store db.Storage, project db.Project, saved config.FederationManagedCredentialReservation, allowUnbound bool) (string, bool, error) {
-	binding, err := store.FederationBindingByProject(ctx, project.ID)
-	if errors.Is(err, db.ErrNotFound) {
-		if allowUnbound {
+	binding, err := requireBoundProviderReplica(ctx, store, project, saved)
+	if err != nil {
+		if allowUnbound && errors.Is(err, ErrFederationReplicaCredentialConflict) {
 			return "", false, nil
 		}
-		return "", false, ErrFederationReplicaCredentialConflict
-	}
-	if err != nil {
+		if errors.Is(err, ErrFederationReplicaCredentialConflict) || errors.Is(err, ErrFederationReplicaBindingConflict) {
+			return "", false, err
+		}
 		return "", false, errors.Join(ErrFederationProviderStorage, err)
-	}
-	if _, err := requireBoundProviderReplica(ctx, store, project, saved); err != nil {
-		return "", false, err
 	}
 	return strings.TrimSpace(binding.Actor), true, nil
 }

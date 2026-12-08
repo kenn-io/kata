@@ -73,8 +73,15 @@ var ErrRelayEnrollmentPending = errors.New("relay enrollment pending")
 // credential is awaiting approval or re-authorization.
 var ErrProviderAuthorizationPending = errors.New("federation provider authorization pending")
 
-func providerCredentialPending(creds config.FederationCredential) bool {
-	return creds.Provider != nil && (creds.Provider.Status != federationprovider.StatusReady || creds.Provider.EndedConfirmed)
+func providerCredentialPending(creds config.FederationCredential, binding db.FederationBinding) bool {
+	if creds.Provider == nil {
+		return false
+	}
+	if creds.Provider.Status != federationprovider.StatusReady || creds.Provider.EndedConfirmed {
+		return true
+	}
+	return binding.Actor != "" && creds.Actor != "" &&
+		strings.TrimSpace(creds.Actor) != strings.TrimSpace(binding.Actor)
 }
 
 // ErrFederationResetBlockedByPendingPush reports that a spoke cannot safely
@@ -229,7 +236,7 @@ func syncFederationOnceWithFence(
 	if creds.RelayEnrollmentPending {
 		return false, false, ErrRelayEnrollmentPending
 	}
-	if providerCredentialPending(creds) {
+	if providerCredentialPending(creds, binding) {
 		return false, false, ErrProviderAuthorizationPending
 	}
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
@@ -2413,7 +2420,7 @@ func (r *Runner) retryIdentityAfterTurn(
 	}
 	target, err := heldRetryIdentity(binding, credential)
 	id := retryTurnIdentity{full: full, target: target}
-	if binding.RelayConfig == nil && credential.Provider != nil && !credential.LeavePending && !providerCredentialPending(credential) {
+	if binding.RelayConfig == nil && credential.Provider != nil && !credential.LeavePending {
 		id.providerRequestID = credential.Provider.RequestID
 	}
 	return id, err
@@ -2632,7 +2639,7 @@ func (r *Runner) runSpoke(
 	if err != nil {
 		return false, false, identity, errors.Join(err, r.DB.RecordFederationSyncError(ctx, binding.ProjectID, err, time.Now().UTC()))
 	}
-	if providerCredentialPending(cred) {
+	if providerCredentialPending(cred, binding) {
 		return false, false, identity, ErrProviderAuthorizationPending
 	}
 	turnCredential = cred
@@ -2713,7 +2720,7 @@ func retryPendingClaimsOnceWithFence(
 	if creds.RelayEnrollmentPending {
 		return ErrRelayEnrollmentPending
 	}
-	if providerCredentialPending(creds) {
+	if providerCredentialPending(creds, binding) {
 		return ErrProviderAuthorizationPending
 	}
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
@@ -3316,7 +3323,7 @@ func federationMoveSourceTokens(ctx context.Context, store db.Storage, credentia
 		if !found || credential.Token == "" {
 			continue
 		}
-		if credential.LeavePending || credential.RelayEnrollmentPending {
+		if credential.LeavePending || credential.RelayEnrollmentPending || providerCredentialPending(credential, source) {
 			if requiredSources[fromUID] {
 				return nil, db.ErrFederationMoveSourceUnauthorized
 			}

@@ -60,6 +60,7 @@ type providerRecoveryHarness struct {
 	requestCh        chan federationprovider.Request
 	allowGrant       atomic.Bool
 	temporaryRefusal atomic.Bool
+	actor            atomic.Value
 
 	mu          sync.Mutex
 	enrollments map[uuid.UUID]int64
@@ -75,6 +76,22 @@ func (w *shortPollWaitWriter) WriteHeader(code int) {
 	}
 	w.ResponseWriter.WriteHeader(code)
 }
+
+type notifyingClock struct{ nowCh chan struct{} }
+
+func (c notifyingClock) Now() time.Time {
+	select {
+	case c.nowCh <- struct{}{}:
+	default:
+	}
+	return time.Now()
+}
+
+type realTimer struct{ *time.Timer }
+
+func (t realTimer) C() <-chan time.Time { return t.Timer.C }
+
+func (notifyingClock) NewTimer(d time.Duration) federation.Timer { return realTimer{time.NewTimer(d)} }
 
 func newProviderRecoveryHarness(t *testing.T) *providerRecoveryHarness {
 	t.Helper()
@@ -93,6 +110,7 @@ func newProviderRecoveryHarness(t *testing.T) *providerRecoveryHarness {
 		enrollments: map[uuid.UUID]int64{}, ended: map[uuid.UUID]bool{}, seenTokens: map[string]int{},
 	}
 	h.allowGrant.Store(true)
+	h.actor.Store("Example User")
 	hubDaemon := daemon.NewServer(daemon.ServerConfig{DB: hubDB, StartedAt: time.Now().UTC()})
 	t.Cleanup(func() { _ = hubDaemon.Close() })
 	hubServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -141,9 +159,10 @@ func (h *providerRecoveryHarness) handleControl(w http.ResponseWriter, r *http.R
 			resp.Status = federationprovider.StatusDenied
 			break
 		}
+		actor, _ := h.actor.Load().(string)
 		created, err := h.hubDB.CreateFederationEnrollment(r.Context(), db.CreateFederationEnrollmentParams{
 			Token: req.CandidateToken, SpokeInstanceUID: req.SpokeInstanceUID,
-			ProjectID: &h.hubProject.ID, Capabilities: "claim,pull,push", Actor: "Example User",
+			ProjectID: &h.hubProject.ID, Capabilities: "claim,pull,push", Actor: actor,
 		})
 		if err != nil {
 			w.WriteHeader(http.StatusInternalServerError)
@@ -153,7 +172,7 @@ func (h *providerRecoveryHarness) handleControl(w http.ResponseWriter, r *http.R
 		h.enrollments[req.RequestID] = created.Enrollment.ID
 		h.mu.Unlock()
 		resp.Status, resp.HubURL, resp.ProjectID, resp.ProjectUID = federationprovider.StatusReady, req.HubURL, h.hubProject.ID, h.hubProject.UID
-		resp.EnrollmentID, resp.Actor, resp.Capabilities = created.Enrollment.ID, "Example User", "claim,pull,push"
+		resp.EnrollmentID, resp.Actor, resp.Capabilities = created.Enrollment.ID, actor, "claim,pull,push"
 	case "confirm_ended":
 		resp.Status = federationprovider.StatusDenied
 		if ended {
@@ -243,13 +262,14 @@ func waitSignal[T any](t *testing.T, ch <-chan T, done func(T) bool, msg string)
 
 func waitIssue(t *testing.T, ch <-chan struct{}, store db.Storage, uid, msg string) {
 	t.Helper()
-	if _, err := store.IssueByUID(t.Context(), uid, db.IncludeDeletedNo); err == nil {
-		return
-	}
-	waitSignal(t, ch, func(struct{}) bool {
+	found := func(struct{}) bool {
 		_, err := store.IssueByUID(t.Context(), uid, db.IncludeDeletedNo)
 		return err == nil
-	}, msg)
+	}
+	if found(struct{}{}) {
+		return
+	}
+	waitSignal(t, ch, found, msg)
 }
 
 func TestProviderEndedConnectionRecoversLiveAfterCredentialRotation(t *testing.T) {
@@ -258,7 +278,8 @@ func TestProviderEndedConnectionRecoversLiveAfterCredentialRotation(t *testing.T
 	hubIssue1, _, err := h.hubDB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: h.hubProject.ID, Title: "Before rotation", Author: "hub-owner"})
 	require.NoError(t, err)
 
-	_, wakes, synced, _ := h.startStack(t, nil)
+	clock := notifyingClock{nowCh: make(chan struct{}, 32)}
+	rec, wakes, synced, _ := h.startStack(t, clock)
 	waitIssue(t, synced, h.spokeDB, hubIssue1.UID, "initial sync failed")
 	spokeProject, err := h.spokeDB.ProjectByName(ctx, h.mapping.SpokeProject)
 	require.NoError(t, err)
@@ -285,13 +306,26 @@ func TestProviderEndedConnectionRecoversLiveAfterCredentialRotation(t *testing.T
 	assert.NotEqual(t, first.Credential.Token, rotated.Credential.Token)
 	assert.Equal(t, federationprovider.StatusReady, rotated.Credential.Provider.Status)
 
-	// Temporary refusal on an active enrollment must not replace the request.
+	// Temporary refusal on an active enrollment must keep the saved request and
+	// binding intact after confirm_ended reconciliation completes.
+	beforeSuccess := rec.Health().LastSuccessAt
+	require.NotNil(t, beforeSuccess)
 	h.temporaryRefusal.Store(true)
 	wakes.WakeAll()
 	waitSignal(t, h.requestCh, func(req federationprovider.Request) bool {
 		return req.Operation == "confirm_ended" && req.RequestID == rotated.Credential.Provider.RequestID
 	}, "missing confirm_ended on temporary refusal")
-	assert.Equal(t, rotated.Credential.Provider.RequestID, h.saved(t).Credential.Provider.RequestID)
+	waitSignal(t, clock.nowCh, func(struct{}) bool {
+		s := rec.Health().LastSuccessAt
+		return s != nil && s.After(*beforeSuccess)
+	}, "temporary refusal reconciliation did not complete")
+	preserved := h.saved(t)
+	assert.Equal(t, rotated.Credential.Provider.RequestID, preserved.Credential.Provider.RequestID)
+	assert.Equal(t, federationprovider.StatusReady, preserved.Credential.Provider.Status)
+	assert.False(t, preserved.Credential.Provider.EndedConfirmed)
+	binding, err := h.spokeDB.FederationBindingByProject(ctx, spokeProject.ID)
+	require.NoError(t, err)
+	assert.Equal(t, h.hubProject.UID, binding.HubProjectUID)
 }
 
 func TestProviderDenialAndEndedRotationRecoverAcrossRestart(t *testing.T) {
@@ -299,16 +333,11 @@ func TestProviderDenialAndEndedRotationRecoverAcrossRestart(t *testing.T) {
 	ctx := t.Context()
 	h.allowGrant.Store(false)
 
-	// Initial denial enters bounded backoff (1s -> 2s), stays visible, and
-	// recovers automatically after restart once the grant is restored.
+	// Initial denial enters bounded backoff (1s -> 2s), persists denied status,
+	// and recovers automatically after restart once the grant is restored.
 	clock := newManualClock(time.Now())
-	rec, _, _, stop := h.startStack(t, clock)
+	_, _, _, stop := h.startStack(t, clock)
 	waitForTimerCount(t, clock, 1)
-	status, ok := rec.ProjectStatus(h.mapping.SpokeProject)
-	require.True(t, ok)
-	assert.Equal(t, "pending", status.State)
-	assert.Equal(t, "denied", status.LastErrorCategory)
-	require.NotNil(t, status.NextAttemptAt)
 	clock.Advance(time.Second)
 	waitForTimerCount(t, clock, 2)
 	assert.Equal(t, []time.Duration{time.Second, 2 * time.Second}, clock.snapshotDurations())
@@ -326,15 +355,24 @@ func TestProviderDenialAndEndedRotationRecoverAcrossRestart(t *testing.T) {
 	stop2()
 
 	// Ending the bound enrollment while new grants are denied replaces R1 with
-	// a denied R2, never sends unapproved T2 to the hub, and recovers on restart.
+	// a denied R2; a stale queued R1 refusal must not clear R2's retry schedule,
+	// unapproved T2 must never reach the hub, and restart recovers automatically.
 	h.revokeOnHub(t, bound.Credential.Provider.RequestID)
 	h.allowGrant.Store(false)
 	clock2 := newManualClock(time.Now())
-	_, _, _, stop3 := h.startStack(t, clock2)
+	rec3, _, _, stop3 := h.startStack(t, clock2)
 	waitSignal(t, h.requestCh, func(req federationprovider.Request) bool {
 		return req.Operation == "authorize" && req.RequestID != bound.Credential.Provider.RequestID
 	}, "did not attempt replacement authorize")
 	waitForTimerCount(t, clock2, 1)
+
+	rec3.NotifyProviderRefused(h.mapping.SpokeProject, bound.Credential.Provider.RequestID)
+	waitForTimerCount(t, clock2, 2)
+	status, ok := rec3.ProjectStatus(h.mapping.SpokeProject)
+	require.True(t, ok)
+	assert.Equal(t, "pending", status.State)
+	assert.Equal(t, "denied", status.LastErrorCategory)
+	require.NotNil(t, status.NextAttemptAt)
 	stop3()
 
 	deniedReplacement := h.saved(t)
@@ -368,4 +406,72 @@ func TestProviderUnboundMetadataRefusalRecoversEndedRequest(t *testing.T) {
 	assert.NotEqual(t, first.Credential.Provider.RequestID, after.Credential.Provider.RequestID)
 	assert.NotEqual(t, first.Credential.Token, after.Credential.Token)
 	assert.Equal(t, federationprovider.StatusReady, after.Credential.Provider.Status)
+}
+
+func TestProviderEndedRotationActorMismatchPausesSyncAndUnblocksPeerPush(t *testing.T) {
+	h := newProviderRecoveryHarness(t)
+	ctx := t.Context()
+	require.NoError(t, federation.ReconcileMapping(ctx, h.spokeDB, h.credentials, nil, h.catalog, h.mapping, nil))
+	projectA, err := h.spokeDB.ProjectByName(ctx, h.mapping.SpokeProject)
+	require.NoError(t, err)
+	firstA := h.saved(t)
+	localA, _, err := h.spokeDB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projectA.ID, Title: "Unsent old-actor edit", Author: "Example User"})
+	require.NoError(t, err)
+
+	// Bind a second spoke project on the same hub sharing the previous actor.
+	hubB, err := h.hubDB.CreateProject(ctx, "peer-hub-project")
+	require.NoError(t, err)
+	_, err = h.hubDB.EnableProjectFederation(ctx, hubB.ID, "hub-owner")
+	require.NoError(t, err)
+	grantB, err := h.hubDB.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
+		SpokeInstanceUID: h.spokeDB.InstanceUID(), ProjectID: &hubB.ID, Capabilities: "pull,push", Actor: "Example User",
+	})
+	require.NoError(t, err)
+	_, err = h.spokeDB.CreateProject(ctx, "peer-spoke")
+	require.NoError(t, err)
+	credB := config.FederationCredential{HubURL: h.catalog.URL, HubProjectID: hubB.ID, Token: grantB.Token, Actor: "Example User", Capabilities: "pull,push"}
+	_, err = daemon.EnsureFederationReplica(ctx, h.spokeDB, h.credentials, nil, daemon.EnsureFederationReplicaParams{
+		HubURL: h.catalog.URL, HubProjectID: hubB.ID, HubProjectUID: hubB.UID,
+		ProjectName: "peer-spoke", ReplayHorizonEventID: 1, Credential: credB, PushEnabled: true, AttachEmpty: true,
+	})
+	require.NoError(t, err)
+	projectB, err := h.spokeDB.ProjectByName(ctx, "peer-spoke")
+	require.NoError(t, err)
+
+	// Rotate A's ended enrollment to a different actor while localA is unsent.
+	h.revokeOnHub(t, firstA.Credential.Provider.RequestID)
+	h.actor.Store("Other User")
+	ended, err := daemon.ConfirmEndedFederationProvider(ctx, h.spokeDB, h.credentials, h.catalog, h.mapping, firstA.Credential.Provider.RequestID)
+	require.NoError(t, err)
+	require.True(t, ended)
+	err = federation.ReconcileMapping(ctx, h.spokeDB, h.credentials, nil, h.catalog, h.mapping, nil)
+	require.ErrorIs(t, err, federation.ErrBindingConflict)
+	rotatedA := h.saved(t)
+	assert.Equal(t, "Other User", rotatedA.Credential.Actor)
+
+	// Project A must not send old-actor edits under the new actor's token or
+	// quarantine them, while Project B's unrelated push succeeds.
+	h.mu.Lock()
+	seenBeforeSync := h.seenTokens[rotatedA.Credential.Token]
+	h.mu.Unlock()
+	peerIssue, _, err := h.spokeDB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projectB.ID, Title: "Unrelated peer push", Author: "Example User"})
+	require.NoError(t, err)
+	require.NoError(t, (&federation.Runner{DB: h.spokeDB, Credentials: h.credentials}).RunOnce(ctx))
+	h.mu.Lock()
+	assert.Equal(t, seenBeforeSync, h.seenTokens[rotatedA.Credential.Token], "actor-mismatched token must not be used for sync")
+	h.mu.Unlock()
+	_, err = h.spokeDB.ActiveFederationQuarantine(ctx, projectA.ID, db.FederationQuarantineDirectionPush)
+	assert.ErrorIs(t, err, db.ErrNotFound)
+	_, err = h.hubDB.IssueByUID(ctx, peerIssue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err, "peer push on the same hub must not be blocked by A's actor transition")
+
+	// A move that actually requires A as its source is still rejected.
+	_, err = h.spokeDB.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+		IssueID: localA.ID, FromProjectID: projectA.ID, ToProjectID: projectB.ID, IfMatchRev: localA.Revision, Actor: "Example User",
+	})
+	require.NoError(t, err)
+	bindingB, err := h.spokeDB.FederationBindingByProject(ctx, projectB.ID)
+	require.NoError(t, err)
+	err = federation.SyncFederationOnce(ctx, h.spokeDB, bindingB, credB, h.credentials)
+	require.ErrorIs(t, err, db.ErrFederationMoveSourceUnauthorized)
 }

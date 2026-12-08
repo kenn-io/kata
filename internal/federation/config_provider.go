@@ -48,18 +48,13 @@ func reconcileProviderMapping(
 	if err != nil {
 		return err
 	}
+	unconfirmedRefusal := false
 	if refusedRequestID != (uuid.UUID{}) {
 		ended, err := daemon.ConfirmEndedFederationProvider(ctx, store, credentials, catalog, mapping, refusedRequestID)
 		if err != nil {
 			return providerReconciliationError(err)
 		}
-		if !ended {
-			// The hub refused sync, but the provider has not confirmed that
-			// this request ended (for example, a temporary grant pause or an
-			// unreachable provider). Keep the request intact; the runner's
-			// backoff schedule will probe again.
-			return nil
-		}
+		unconfirmedRefusal = !ended
 	}
 	for attempt := range 2 {
 		reservation, err := daemon.AuthorizeFederationProvider(ctx, store, credentials, catalog, mapping)
@@ -75,7 +70,7 @@ func reconcileProviderMapping(
 		if converged, err := daemon.FederationProviderReplicaConverged(ctx, store, mapping.SpokeProject, reservation); err != nil {
 			return reconcileError(ErrLocalStorage, "read local federation binding")
 		} else if converged {
-			if wake != nil {
+			if wake != nil && (!unconfirmedRefusal || decision.RequestID != refusedRequestID) {
 				wake()
 			}
 			return nil

@@ -97,17 +97,6 @@ func TestFederationStatusReconciliationPresentation(t *testing.T) {
 			},
 		},
 		{
-			name:  "provider denied with retry",
-			rec:   api.FederationConfigReconciliationStatus{State: "pending", LastErrorCategory: "denied", NextAttemptAt: &next},
-			human: "reconciliation: pending; denied; next attempt 2026-01-01T00:15:00Z",
-			want: []string{
-				"reconciliation=pending",
-				"reconciliation_error=denied",
-				"reconciliation_next_attempt=2026-01-01T00:15:00Z",
-			},
-			notShown: []string{"reconciliation_status="},
-		},
-		{
 			name:  "conflict without retry",
 			rec:   api.FederationConfigReconciliationStatus{State: "conflict", LastErrorCategory: "binding_conflict"},
 			human: "reconciliation: conflict; binding_conflict",
@@ -152,4 +141,26 @@ func TestFederationStatusWithoutReconciliation(t *testing.T) {
 	cmd.SetOut(&agent)
 	require.NoError(t, printFederationStatusAgent(cmd, body))
 	require.NotContains(t, agent.String(), "reconciliation")
+}
+
+func TestFederationStatusProviderStatusPresentation(t *testing.T) {
+	for _, tc := range []struct {
+		status string
+		human  string
+	}{
+		{"denied", "provider: denied by the credential provider; retrying automatically until access is granted"},
+		{"pending", "provider: authorization pending; sync resumes once the provider approves"},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			body := api.FederationStatusBody{Statuses: []api.FederationProjectStatus{{ProjectName: "spoke-project", Role: "spoke", ProviderStatus: tc.status}}}
+			var human, agent bytes.Buffer
+			cmd := &cobra.Command{}
+			cmd.SetOut(&human)
+			require.NoError(t, printFederationStatus(cmd, body))
+			require.Contains(t, human.String(), tc.human)
+			cmd.SetOut(&agent)
+			require.NoError(t, printFederationStatusAgent(cmd, body))
+			require.Contains(t, agent.String(), "provider="+tc.status)
+		})
+	}
 }

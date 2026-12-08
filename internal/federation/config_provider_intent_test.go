@@ -2,6 +2,7 @@ package federation_test
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -250,6 +251,41 @@ func TestReconcileProviderDeniedIntentChangeRecoversWhenGranted(t *testing.T) {
 	recovered := f.saved(t)
 	assert.Equal(t, denied.Credential.Provider.RequestID, recovered.Credential.Provider.RequestID)
 	assert.Equal(t, federationprovider.StatusReady, recovered.Credential.Provider.Status)
+}
+
+func TestReconcileProviderTemporaryRefusalKeepsPendingDowngradeRetry(t *testing.T) {
+	f := newIntentChangeFixture(t, federationprovider.IntentCollaborate)
+	require.NoError(t, f.reconcile(t, federationprovider.IntentCollaborate))
+	before := f.saved(t)
+	project, _ := f.binding(t)
+	_, _, err := f.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Unsent task", Author: "someone"})
+	require.NoError(t, err)
+
+	downgrade := f.mapping
+	downgrade.Intent = federationprovider.IntentReadOnly
+	clock := newManualClock(time.Now())
+	rec := federation.NewReconciler(federation.ReconcilerConfig{
+		Store: f.store, Credentials: f.credentials,
+		Targets: []federation.Target{{Catalog: f.catalog, Mapping: downgrade}}, Clock: clock,
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := runReconciler(ctx, t, rec)
+	defer func() {
+		cancel()
+		require.ErrorIs(t, <-done, context.Canceled)
+	}()
+	waitForTimerCount(t, clock, 1)
+
+	// A temporary hub refusal during a blocked downgrade must not mark the
+	// unfinished downgrade reconciled or drop its retry schedule.
+	rec.NotifyProviderRefused(downgrade.SpokeProject, before.Credential.Provider.RequestID)
+	waitForTimerCount(t, clock, 2)
+	status, ok := rec.ProjectStatus(downgrade.SpokeProject)
+	require.True(t, ok)
+	assert.Equal(t, "conflict", status.State)
+	assert.Equal(t, "binding_conflict", status.LastErrorCategory)
+	require.NotNil(t, status.NextAttemptAt)
+	assert.Equal(t, before.Credential.Provider.RequestID, f.saved(t).Credential.Provider.RequestID)
 }
 
 func TestReconcileProviderIntentChangeRefusesAnotherHubProject(t *testing.T) {

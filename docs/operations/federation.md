@@ -1564,12 +1564,13 @@ Before asking the helper for approval, Kata saves its candidate credential. If
 approval is pending, waiting for sign-in, denied, or hit by a temporary
 failure, Kata retries the same request with bounded exponential backoff,
 including after a restart. While denied, `kata federation status` reports
-`provider: denied` and a pending `reconciliation` schedule; once access is
-granted on the hub, syncing resumes automatically without editing `config.toml`
-or removing local data. A `conflict` decision stops automatic authorization
-retries and shows up as a conflict in daemon health. Restarting does not clear
-a `conflict` decision; remove the mapping and restart to release the saved
-request before you configure a new one.
+the denied provider status (`provider=denied` in agent output) and a pending
+`reconciliation` schedule; once access is granted on the hub, syncing resumes
+automatically without editing `config.toml` or removing local data. A
+`conflict` decision stops automatic authorization retries and shows up as a
+conflict in daemon health. Restarting does not clear a `conflict` decision;
+remove the mapping and restart to release the saved request before you
+configure a new one.
 
 After approval, ordinary sync uses the saved credential directly and does not
 run the helper for every task. The provider controls approval and whether
@@ -1587,9 +1588,10 @@ later. Once `confirm_ended` returns `released`, Kata records that confirmation,
 sends `release` for the ended request, mints a fresh request and candidate
 token, and authorizes the replacement automatically while keeping the local
 project, its tasks, cursors, and unsent local edits. Sync skips sending the
-replacement token until the provider returns `ready`. If a rotated approval
-names a different actor, the actor switch waits until unsent local edits,
-claims, and active cron runs under the previous actor finish.
+replacement token until the provider returns `ready` and the bound actor
+matches. If a rotated approval names a different actor, the actor switch waits
+until unsent local edits, claims, and active cron runs under the previous actor
+finish.
 
 If the helper cannot run, exits with an error, or answers with something Kata
 cannot read, the mapping stays pending with the category `provider_failed` and
