@@ -3,7 +3,6 @@ package daemon_test
 import (
 	"encoding/json"
 	"encoding/json/jsontext"
-	jsonv2 "encoding/json/v2"
 	"fmt"
 	"math"
 	"net/http"
@@ -15,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/jsonutil"
+	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/notification"
 	"hegel.dev/go/hegel"
 )
@@ -206,12 +205,17 @@ func TestNotifyFollowUpEmptyAudienceAndOmission(t *testing.T) {
 	require.NoError(t, err)
 	path := issueURL(pid, id, "notifications")
 	resp, raw := postJSON(t, ts, path, map[string]any{"actor": issue.Author, "broadcast": true, "message": "Ask", "scheduled_on": "2099-11-10"})
+	require.Equal(t, 400, resp.StatusCode, string(raw))
+	after, err := h.DB().IssueByID(t.Context(), id)
+	require.NoError(t, err)
+	require.Equal(t, issue.Metadata, after.Metadata)
+	require.Equal(t, issue.Revision, after.Revision)
+	resp, raw = postJSON(t, ts, path, map[string]any{"actor": issue.Author, "broadcast": true, "message": "Ask"})
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	var result map[string]any
 	require.NoError(t, json.Unmarshal(raw, &result))
 	require.Equal(t, []any{}, result["recipients"])
-	require.Equal(t, true, result["changed"])
-	require.Equal(t, "2099-11-10", result["scheduled_on"])
+	require.Equal(t, false, result["changed"])
 	resp, raw = postJSON(t, ts, path, map[string]any{"actor": "sender", "to": "alex", "message": "Ask", "scheduled_on": nil})
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	result = nil
@@ -221,7 +225,7 @@ func TestNotifyFollowUpEmptyAudienceAndOmission(t *testing.T) {
 	require.NoError(t, err)
 	var values map[string]any
 	require.NoError(t, json.Unmarshal([]byte(saved.Metadata), &values))
-	require.Equal(t, "2099-11-10", values["scheduled_on"])
+	require.NotContains(t, values, "scheduled_on")
 }
 
 func TestNotifyFollowUpPushSpokeActorAndClaim(t *testing.T) {
@@ -264,16 +268,7 @@ func TestNotifyFollowUpPreservesMetadata(t *testing.T) {
 		require.NoError(ht, err)
 		var values map[string]jsontext.Value
 		require.NoError(ht, json.Unmarshal([]byte(after.Metadata), &values))
-		requireSameJSON(ht, value, values["context"])
-		requireSameJSON(ht, other, values[notification.MetadataKey("other-person")])
+		require.Equal(ht, metadata.NormalizeJSON(value), metadata.NormalizeJSON(values["context"]))
+		require.Equal(ht, metadata.NormalizeJSON(other), metadata.NormalizeJSON(values[notification.MetadataKey("other-person")]))
 	}, hegel.WithTestCases(1000))
-}
-
-// requireSameJSON compares JSON values regardless of key order, keeping number
-// literals exact so a float64 round trip cannot hide a lost integer.
-func requireSameJSON(t require.TestingT, want, got []byte) {
-	var wantValue, gotValue any
-	require.NoError(t, jsonv2.Unmarshal(want, &wantValue, jsonutil.PreserveNumberLiterals()))
-	require.NoError(t, jsonv2.Unmarshal(got, &gotValue, jsonutil.PreserveNumberLiterals()))
-	require.Equal(t, wantValue, gotValue)
 }

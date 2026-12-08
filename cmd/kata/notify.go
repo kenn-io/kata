@@ -129,6 +129,11 @@ Recipients may be outside handles; requests go to Kata inboxes, not email.`,
 					return err
 				}
 			}
+			if hasFollowUp {
+				if err := requireDaemonAPIVersion(ctx, client, baseURL, apiVersionNotifyFollowUp, "notify --follow-up"); err != nil {
+					return err
+				}
+			}
 			if ifFrom != "" {
 				return clearNotificationIfFromCLI(ctx, cmd, client, baseURL, pid, ref, actor, to, ifFrom)
 			}
@@ -376,7 +381,11 @@ func printNotificationMutation(cmd *cobra.Command, response []byte, verb, recipi
 	if flags.Quiet {
 		return nil
 	}
-	_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s %s for %s\n",
-		textsafe.Line(verb), textsafe.Line(decoded.Issue.ShortID), textsafe.Line(recipient))
+	scheduled := ""
+	if decoded.ScheduledOn != nil {
+		scheduled = " scheduled_on=" + textsafe.Line(*decoded.ScheduledOn)
+	}
+	_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s %s for %s%s\n",
+		textsafe.Line(verb), textsafe.Line(decoded.Issue.ShortID), textsafe.Line(recipient), scheduled)
 	return err
 }

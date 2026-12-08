@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -27,6 +26,9 @@ func TestNotifyFollowUpSharedScheduleAndOutput(t *testing.T) {
 	require.NoError(t, err)
 	other := notificationMetadata(t, []byte(before.Metadata))[notificationMetadataKey("other-person")]
 	out := runCLIAs(t, env, dir, "coordinator", "--agent", "notify", ref,
+		"--to", "alex-outside", "--message", "Please decide", "--follow-up", "2099-11-10")
+	require.Contains(t, out, "scheduled_on=2099-11-10")
+	out = runCLIAs(t, env, dir, "coordinator", "notify", ref,
 		"--to", "alex-outside", "--message", "Please decide", "--follow-up", "2099-11-10")
 	require.Contains(t, out, "scheduled_on=2099-11-10")
 	out = runCLIAs(t, env, dir, "coordinator", "--json", "notify", ref,
@@ -147,7 +149,7 @@ func TestNotifyFollowUpKeepsRecurrence(t *testing.T) {
 	}
 }
 
-// Baseline notify bodies have no scheduled_on and reject unknown object members.
+// Older daemons must reject follow-up before any notification mutation.
 func TestNotifyFollowUpOldDaemonRejectsWithoutFallback(t *testing.T) {
 	env, dir, pid, ref := setupWorkspaceWithIssue(t, "Old daemon compatibility")
 	before, err := env.DB.IssueByShortID(t.Context(), pid, ref, db.IncludeDeletedNo)
@@ -162,32 +164,9 @@ func TestNotifyFollowUpOldDaemonRejectsWithoutFallback(t *testing.T) {
 		if r.Method == http.MethodPost && (strings.HasSuffix(r.URL.Path, "/notifications") || strings.HasSuffix(r.URL.Path, "/metadata")) {
 			mutations.Add(1)
 		}
-		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/notifications") {
-			// Fields of NotifyIssueRequest.Body before follow-up; validate the actual request.
-			var oldBody struct {
-				Actor     string `json:"actor"`
-				Teammate  string `json:"teammate"`
-				To        string `json:"to"`
-				Re        string `json:"re"`
-				Message   string `json:"message"`
-				Broadcast bool   `json:"broadcast"`
-				Teammates bool   `json:"teammates"`
-			}
-			raw, err := io.ReadAll(r.Body)
-			if err != nil {
-				t.Error(err)
-				w.WriteHeader(500)
-				return
-			}
-			decoder := json.NewDecoder(bytes.NewReader(raw))
-			decoder.DisallowUnknownFields()
-			if err := decoder.Decode(&oldBody); err != nil {
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(400)
-				_ = json.NewEncoder(w).Encode(map[string]any{"status": 400, "error": map[string]string{"code": "validation", "message": err.Error()}})
-				return
-			}
-			r.Body = io.NopCloser(bytes.NewReader(raw))
+		if r.URL.Path == "/api/v1/health" {
+			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.113.0"}`))
+			return
 		}
 		proxy.ServeHTTP(w, r)
 	}))
@@ -199,9 +178,10 @@ func TestNotifyFollowUpOldDaemonRejectsWithoutFallback(t *testing.T) {
 	cmd.SetErr(io.Discard)
 	cmd.SetArgs([]string{"--workspace", dir, "notify", ref, "--to", "alex", "--message", "Ask", "--follow-up", "2099-11-10"})
 	err = cmd.Execute()
-	_ = requireCLIError(t, err, ExitValidation)
-	require.Contains(t, err.Error(), "scheduled_on")
-	require.Equal(t, int32(1), mutations.Load())
+	cli := requireCLIError(t, err, ExitValidation)
+	require.Equal(t, "daemon_api_too_old", cli.Code)
+	require.Contains(t, err.Error(), "notify --follow-up requires daemon API 0.114.0")
+	require.Zero(t, mutations.Load())
 	after, err := env.DB.IssueByID(t.Context(), before.ID)
 	require.NoError(t, err)
 	require.Equal(t, before, after)
