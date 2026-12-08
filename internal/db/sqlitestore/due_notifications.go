@@ -126,6 +126,9 @@ func (d *Store) reconcileDueNotification(ctx context.Context, in db.ReconcileDue
 		return out, fmt.Errorf("read due notification project: %w", err)
 	}
 	if reached != nil {
+		if err := ensureAdoptionWritableTx(ctx, tx, issue.ProjectID); err != nil {
+			return out, err
+		}
 		payload, err := json.Marshal(reached)
 		if err != nil {
 			return out, fmt.Errorf("marshal scheduled reached event: %w", err)

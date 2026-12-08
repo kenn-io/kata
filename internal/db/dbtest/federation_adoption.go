@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/notification"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -27,6 +28,16 @@ func RunFederationAdoptionFence(t *testing.T, store db.Storage) {
 	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
 		ProjectID: source.ID, Title: "source", Author: "member",
 		Metadata: map[string]jsontext.Value{"scheduled_on": jsontext.Value(`"` + dueDate + `"`)},
+	})
+	require.NoError(t, err)
+	// A manual notification occupies the recipient's inbox slot, so a due
+	// reconcile records only the scheduled-reached event.
+	occupied, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: source.ID, Title: "occupied inbox", Author: "member",
+		Metadata: map[string]jsontext.Value{
+			"scheduled_on":                     jsontext.Value(`"` + dueDate + `"`),
+			notification.MetadataKey("member"): jsontext.Value(`{"from":"reviewer","message":"Please review"}`),
+		},
 	})
 	require.NoError(t, err)
 	peer, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: other.ID, Title: "peer", Author: "member"})
@@ -73,6 +84,12 @@ func RunFederationAdoptionFence(t *testing.T, store db.Storage) {
 		"due notification": func(c context.Context) error {
 			_, e := store.ReconcileDueNotification(c, db.ReconcileDueNotificationIn{
 				IssueID: issue.ID, Now: time.Now().UTC(), DefaultTimezone: "UTC",
+			})
+			return e
+		},
+		"scheduled reached with occupied inbox": func(c context.Context) error {
+			_, e := store.ReconcileDueNotification(c, db.ReconcileDueNotificationIn{
+				IssueID: occupied.ID, Now: time.Now().UTC(), DefaultTimezone: "UTC", ScheduledReachedFloor: &time.Time{},
 			})
 			return e
 		},

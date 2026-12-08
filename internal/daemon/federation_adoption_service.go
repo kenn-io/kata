@@ -167,7 +167,8 @@ func ResumeFederationAdoption(ctx context.Context, cfg ServerConfig, in *api.Con
 	if err != nil {
 		return body, err
 	}
-	if _, err := federationBridgeSigningSource(ctx, cfg, in, hub.origin, project.UID, hub.signingRequired); err != nil {
+	signing, err := federationBridgeSigningSource(ctx, cfg, in, hub.origin, project.UID, hub.signingRequired)
+	if err != nil {
 		return body, err
 	}
 	body = api.FederationBridgeBody{HubCatalog: hub.catalog.Name, HubURL: hub.origin, HubInstanceUID: hub.instance, HubProjectUID: project.UID, ProjectID: project.ID, ProjectName: project.Name, LocalAccount: strings.TrimSpace(in.Body.Actor), UpstreamAccount: hub.account, Direction: "bidirectional", Status: "ready", Warning: "Source writes will pause until the initial relay synchronization is fully drained."}
@@ -195,6 +196,9 @@ func ResumeFederationAdoption(ctx context.Context, cfg ServerConfig, in *api.Con
 				return body, err
 			}
 			if !in.Body.Preflight {
+				if credential, err = adoptionCredentialWithSigning(ctx, cfg.federationCredentialStore(), project.UID, credential, signing); err != nil {
+					return body, err
+				}
 				if err := reauthorizeAdoptionParent(ctx, cfg, in, hub, completed, existing, credential); err != nil {
 					return body, err
 				}
@@ -357,10 +361,6 @@ func ResumeFederationAdoption(ctx context.Context, cfg ServerConfig, in *api.Con
 		finish()
 		finish = nil
 		binding, credential, err := activeAdoptionHop(ctx, cfg, op, in)
-		if err != nil {
-			return body, err
-		}
-		signing, err := federationBridgeSigningSource(ctx, cfg, in, hub.origin, op.ProjectUID, hub.signingRequired)
 		if err != nil {
 			return body, err
 		}
