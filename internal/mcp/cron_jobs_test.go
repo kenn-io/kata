@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -499,9 +500,7 @@ func TestCronJobsOlderDaemonOmitsLastRuns(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		recorder := httptest.NewRecorder()
 		f.handler.ServeHTTP(recorder, r)
-		for key, values := range recorder.Header() {
-			w.Header()[key] = values
-		}
+		maps.Copy(w.Header(), recorder.Header())
 		path := r.URL.Path
 		jobs := fmt.Sprintf("/api/v1/projects/%d/cron/jobs", f.project.ID)
 		if path != "/api/v1/health" && path != jobs && path != jobs+"/"+id {
