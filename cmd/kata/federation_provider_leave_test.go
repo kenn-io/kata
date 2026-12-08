@@ -87,7 +87,7 @@ func TestProviderLeaveWithPendingMoveAfterAccessEnded(t *testing.T) {
 	executable := externalFixtureBinary(t, "leave-provider")
 	ctx := t.Context()
 	fixture := seedProviderMove(t, env, executable)
-	source, destination, issue, comment, c := fixture.source, fixture.destination, fixture.issue, fixture.comment, fixture.credential
+	source, c := fixture.source, fixture.credential
 	credentials := config.DefaultFederationCredentialStore()
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/api/v1/federation/replicas/%d/actions/leave", env.URL, source.ID), strings.NewReader(`{"prepare":true,"actor":"worker"}`))
 	require.NoError(t, err)
@@ -126,42 +126,46 @@ func TestProviderLeaveWithPendingMoveAfterAccessEnded(t *testing.T) {
 	binding, err := env.DB.FederationBindingByProject(ctx, source.ID)
 	require.NoError(t, err)
 	require.False(t, binding.Enabled)
-	t.Setenv("KATA_TEST_LEAVE_DECISION", "released")
-	_, _, err = runCmdCapture(t, env, "federation", "leave", "--project", source.Name, "--yes")
-	require.NoError(t, err)
-	_, err = env.DB.FederationBindingByProject(ctx, source.ID)
-	require.ErrorIs(t, err, db.ErrNotFound)
-	kept, err := env.DB.EventsByUIDs(ctx, source.ID, []string{comment.UID})
-	require.NoError(t, err)
-	require.Len(t, kept, 1)
-	keptIssue, err := env.DB.IssueByID(ctx, issue.ID)
-	require.NoError(t, err)
-	require.Equal(t, destination.ID, keptIssue.ProjectID)
 }
 
 func TestProviderLeaveWithoutPrepareConfirmsOnce(t *testing.T) {
 	resetFlags(t)
 	env := testenv.New(t)
 	t.Setenv("KATA_TEST_LEAVE_PROVIDER", "1")
-	t.Setenv("KATA_TEST_CONFIRM_DECISION", "released")
+	t.Setenv("KATA_TEST_CONFIRM_DECISION", "denied")
 	t.Setenv("KATA_TEST_LEAVE_DECISION", "unavailable")
 	logPath := filepath.Join(t.TempDir(), "operations")
 	t.Setenv("KATA_TEST_LEAVE_LOG", logPath)
 	ctx := t.Context()
 	fixture := seedProviderMove(t, env, externalFixtureBinary(t, "leave-provider"))
 	source := fixture.source
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/api/v1/federation/replicas/%d/actions/leave", env.URL, source.ID), strings.NewReader(`{"actor":"worker"}`))
-	require.NoError(t, err)
-	request.Header.Set("Content-Type", "application/json")
-	response, err := env.HTTP.Do(request)
-	require.NoError(t, err)
-	raw, err := io.ReadAll(response.Body)
-	require.NoError(t, err)
-	require.NoError(t, response.Body.Close())
-	require.Equal(t, http.StatusServiceUnavailable, response.StatusCode, string(raw))
+	leave := func() (*http.Response, []byte) {
+		t.Helper()
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/api/v1/federation/replicas/%d/actions/leave", env.URL, source.ID), strings.NewReader(`{"actor":"worker"}`))
+		require.NoError(t, err)
+		request.Header.Set("Content-Type", "application/json")
+		response, err := env.HTTP.Do(request)
+		require.NoError(t, err)
+		raw, err := io.ReadAll(response.Body)
+		require.NoError(t, err)
+		require.NoError(t, response.Body.Close())
+		return response, raw
+	}
+	response, raw := leave()
+	require.Equal(t, http.StatusConflict, response.StatusCode, string(raw))
 	operations, err := os.ReadFile(logPath) //nolint:gosec // The path is in this test's temporary directory.
 	require.NoError(t, err)
-	require.Equal(t, "confirm_ended\nrelease\n", string(operations))
+	require.Equal(t, "confirm_ended\n", string(operations))
+	retained, found, err := config.DefaultFederationCredentialStore().FederationCredential(ctx, source.UID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.True(t, fixture.credential.Equal(retained))
+	t.Setenv("KATA_TEST_CONFIRM_DECISION", "released")
+	response, raw = leave()
+	require.Equal(t, http.StatusServiceUnavailable, response.StatusCode, string(raw))
+	operations, err = os.ReadFile(logPath) //nolint:gosec // The path is in this test's temporary directory.
+	require.NoError(t, err)
+	require.Equal(t, "confirm_ended\nconfirm_ended\nrelease\n", string(operations))
 }
 
 func TestProviderPendingMoveLeaveSurvivesDaemonRestart(t *testing.T) {

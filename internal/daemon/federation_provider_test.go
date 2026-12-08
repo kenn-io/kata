@@ -128,6 +128,65 @@ func TestRemovedProviderResumesPendingLeaveBeforeFence(t *testing.T) {
 	}
 }
 
+func TestProviderLeaveRejectsRequestChangedDuringDrain(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	store := openReplicaServiceStore(t)
+	source, err := store.CreateProject(ctx, "source-project")
+	require.NoError(t, err)
+	target, err := store.CreateProject(ctx, "destination-project")
+	require.NoError(t, err)
+	for _, project := range []db.Project{source, target} {
+		_, err := store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: project.ID, HubProjectUID: project.UID, Actor: "worker", Enabled: true, PushEnabled: true})
+		require.NoError(t, err)
+	}
+	issue, created, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: "pending move", Author: "worker"})
+	require.NoError(t, err)
+	require.NoError(t, store.AdvanceFederationPushCursor(ctx, source.ID, created.ID))
+	_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "worker"})
+	require.NoError(t, err)
+	require.ErrorIs(t, store.ValidateFederationLeave(ctx, source.ID), db.ErrFederationResetBlockedByPendingPush)
+	credentials := newLeavePendingBarrierCredentialStore()
+	credential := config.FederationCredential{HubURL: "https://hub.example", HubProjectName: "hub-project", SpokeProjectName: source.Name, ManagedByConfig: true, Provider: &config.FederationProviderCredential{RequestID: uuid.New(), Status: federationprovider.StatusReleased, LocalProjectUID: source.UID, SpokeInstanceUID: store.InstanceUID()}}
+	baseline := config.FederationManagedCredentialReservation{ProjectUID: source.UID, Credential: credential}
+	require.NoError(t, credentials.ReserveManagedFederationCredential(ctx, baseline))
+	finish, err := daemon.BeginFederationReplicaHubOperation(ctx, store, credentials, source.Name, baseline)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(t.Context()), time.Second)
+		defer cleanupCancel()
+		_, _ = finish(cleanupCtx, 0)
+	})
+	prepared := make(chan error, 1)
+	go func() {
+		_, err := daemon.PrepareFederationReplicaLeave(ctx, store, credentials, source.ID, "")
+		prepared <- err
+	}()
+	select {
+	case <-credentials.leavePending:
+	case <-ctx.Done():
+		t.Fatalf("wait for pending leave: %v", ctx.Err())
+	}
+	current, found, err := credentials.FederationCredential(ctx, source.UID)
+	require.NoError(t, err)
+	require.True(t, found)
+	changedProvider := *current.Provider
+	changedProvider.RequestID = uuid.New()
+	current.Provider = &changedProvider
+	require.NoError(t, credentials.StoreFederationCredential(ctx, source.UID, current))
+	_, err = finish(ctx, 0)
+	require.ErrorIs(t, err, daemon.ErrFederationReplicaReservationChanged)
+	select {
+	case err := <-prepared:
+		require.ErrorIs(t, err, config.ErrFederationCredentialConflict)
+	case <-ctx.Done():
+		t.Fatalf("wait for leave preparation: %v", ctx.Err())
+	}
+	var fenced bool
+	require.NoError(t, store.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM meta WHERE key=?)`, db.FederationLeaveFencePrefix+source.UID).Scan(&fenced))
+	require.False(t, fenced, "a changed request must not receive the confirmed leave fence")
+}
+
 // This executable fixture is the external provider, not the controller under
 // test. It verifies that the request already exists in the real credential file
 // before returning a decision. A candidate sent before persistence exits 2.
