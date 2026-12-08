@@ -34,7 +34,7 @@ test('standalone and quiet dark modes use shared colors', async ({ page, kata })
     const selected = page.locator('.kata-nav button.active')
     await expect(selected).toHaveCSS(
       'background-color',
-      await resolvedColor(page, 'var(--selected-list-bg)'),
+      await resolvedColor(page, 'var(--selected-list-bg, var(--bg-inset))'),
     )
   }
 })
