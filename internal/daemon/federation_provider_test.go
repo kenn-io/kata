@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
+	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/pkg/federationprovider"
 )
@@ -67,6 +68,8 @@ func TestRemovedProviderResumesPendingLeaveBeforeFence(t *testing.T) {
 			issue, created, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: "pending move", Author: "worker"})
 			require.NoError(t, err)
 			require.NoError(t, store.AdvanceFederationPushCursor(ctx, source.ID, created.ID))
+			_, comment, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "worker", Body: "unsent comment"})
+			require.NoError(t, err)
 			_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "worker"})
 			require.NoError(t, err)
 			credentials := config.DefaultFederationCredentialStore()
@@ -85,7 +88,7 @@ func TestRemovedProviderResumesPendingLeaveBeforeFence(t *testing.T) {
 				t.Setenv("KATA_TEST_PROVIDER_STATUS", "unavailable")
 				t.Setenv("KATA_TEST_PROVIDER_CONFIRM_STATUS", "released")
 				_, _, err = daemon.ReleaseRemovedFederationProvider(ctx, store, managed, saved)
-				require.Error(t, err)
+				require.ErrorContains(t, err, "release is not confirmed")
 				saved, found, err = managed.FindManagedFederationCredential(ctx, source.Name)
 				require.NoError(t, err)
 				require.True(t, found)
@@ -96,11 +99,31 @@ func TestRemovedProviderResumesPendingLeaveBeforeFence(t *testing.T) {
 			reopened, err := sqlitestore.Open(ctx, store.Path())
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, reopened.Close()) })
-			closed, _, err := daemon.ReleaseRemovedFederationProvider(ctx, reopened, managed, saved)
+			completed := make(chan struct{}, 1)
+			reconciler := federation.NewReconciler(federation.ReconcilerConfig{Store: reopened, Credentials: managed, Wake: func() { completed <- struct{}{} }})
+			runCtx, cancel := context.WithCancel(ctx)
+			done := make(chan error, 1)
+			go func() { done <- reconciler.Run(runCtx) }()
+			t.Cleanup(func() {
+				cancel()
+				<-done
+			})
+			select {
+			case <-completed:
+			case <-time.After(10 * time.Second):
+				t.Fatalf("removed mapping cleanup did not complete: %+v", reconciler.Health())
+			}
+			_, err = reopened.FederationBindingByProject(ctx, source.ID)
+			require.ErrorIs(t, err, db.ErrNotFound)
+			_, found, err = managed.FindManagedFederationCredential(ctx, source.Name)
 			require.NoError(t, err)
-			require.Equal(t, federationprovider.StatusReleased, closed.Credential.Provider.Status)
-			_, err = reopened.LeaveFederationReplica(ctx, source.ID)
+			require.False(t, found)
+			kept, err := reopened.IssueByID(ctx, issue.ID)
 			require.NoError(t, err)
+			require.Equal(t, target.ID, kept.ProjectID)
+			events, err := reopened.EventsByUIDs(ctx, source.ID, []string{comment.UID})
+			require.NoError(t, err)
+			require.Len(t, events, 1)
 		})
 	}
 }
