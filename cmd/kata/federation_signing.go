@@ -23,7 +23,7 @@ func signingSource(base, id, file, env string) (*signingpolicy.Source, error) {
 	}
 	if _, err := signingpolicy.ExternalBase(canonical); err != nil {
 		return nil, &cliError{
-			Message:  "--hub-url " + signingpolicy.ExternalBaseRequirement + " when signing flags are set",
+			Message:  "with signing flags, --hub-url " + signingpolicy.ExternalBaseRequirement,
 			Kind:     kindValidation,
 			ExitCode: ExitValidation,
 		}

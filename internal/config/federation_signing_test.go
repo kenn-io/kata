@@ -71,28 +71,29 @@ enabled = true
 }
 
 func TestFederationSigningExternalURLErrorNamesFieldWithoutURL(t *testing.T) {
+	const key = "[[federation.signing.key]]\nkey_id = \"key-a\"\nkey_env = \"TEST_SIGNING_KEY\"\nenrollment_id = 1\n"
 	for _, externalURL := range []string{
 		"http://127.0.0.1:47711",
 		"https://operator:example-secret@hub.example",
 		"https://hub.example/federation?example-secret=1",
 		"https://hub.example/a/../federation",
+		"https://hub.example/federation/",
+		"https://hub.example//federation",
 	} {
-		t.Run(externalURL, func(t *testing.T) {
-			home := t.TempDir()
-			content := fmt.Sprintf(`[federation.signing]
-external_url = %q
-[[federation.signing.key]]
-key_id = "key-a"
-key_env = "TEST_SIGNING_KEY"
-enrollment_id = 1
-`, externalURL)
-			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(content), 0600))
-			_, err := config.ReadDaemonConfigForHome(home)
-			var safe *config.SafeDiagnosticError
-			require.ErrorAs(t, err, &safe)
-			require.Equal(t, "federation.signing.external_url must be an https base URL without user info, "+
-				"query, fragment, or encoded or dot path segments", safe.Error())
-		})
+		for _, keys := range []string{key, ""} {
+			t.Run(fmt.Sprintf("%s keys=%t", externalURL, keys != ""), func(t *testing.T) {
+				home := t.TempDir()
+				content := fmt.Sprintf("[federation.signing]\nexternal_url = %q\n%s", externalURL, keys)
+				require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(content), 0600))
+				_, err := config.ReadDaemonConfigForHome(home)
+				var safe *config.SafeDiagnosticError
+				require.ErrorAs(t, err, &safe)
+				require.Equal(t, "federation.signing.external_url must be an https URL with a host and an optional "+
+					"port and path; it cannot have user info, a query, a fragment, a trailing ? or a trailing slash "+
+					"after a path, empty or dot path segments, or percent-encoded, backslash or control characters",
+					safe.Error())
+			})
+		}
 	}
 }
 

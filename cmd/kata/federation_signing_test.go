@@ -3,11 +3,14 @@ package main
 import (
 	"fmt"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -142,12 +145,24 @@ func TestSigningSourceResolvesRelativeKeyFileForDaemonWorkingDirectory(t *testin
 	require.Equal(t, key, loaded)
 }
 
-func TestJoinSigningRejectsPlainHTTPHubURLByFlag(t *testing.T) {
-	t.Setenv("TEST_JOIN_SIGNING_KEY", strings.Repeat("k", 64))
-	_, err := signingSource("http://hub.example", "key-a", "", "TEST_JOIN_SIGNING_KEY")
+func TestJoinSigningRejectsPlainHTTPHubURLBeforeAnyRequest(t *testing.T) {
+	t.Setenv("KATA_HOME", t.TempDir())
+	var requested atomic.Bool
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requested.Store(true)
+		http.NotFound(w, nil)
+	}))
+	t.Cleanup(daemon.Close)
+	_, _, err := runCmdCapture(t, &testenv.Env{URL: daemon.URL},
+		"federation", "join", "--project", "spoke-project",
+		"--hub-url", "http://hub.example", "--hub-project-id", "42",
+		"--token", "enroll-token", "--actor", "worker",
+		"--signing-key-id", "key-a", "--signing-key-env", "TEST_JOIN_SIGNING_KEY")
 	var ce *cliError
 	require.ErrorAs(t, err, &ce)
-	require.Equal(t, "--hub-url must be an https base URL without user info, query, fragment, "+
-		"or encoded or dot path segments when signing flags are set", ce.Message)
+	require.Equal(t, "with signing flags, --hub-url must be an https URL with a host and an optional port and path; "+
+		"it cannot have user info, a query, a fragment, a trailing ? or a trailing slash after a path, "+
+		"empty or dot path segments, or percent-encoded, backslash or control characters", ce.Message)
 	require.Equal(t, ExitValidation, exitCodeForErr(err, true))
+	require.False(t, requested.Load(), "join must refuse before contacting the daemon")
 }

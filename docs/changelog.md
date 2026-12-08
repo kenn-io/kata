@@ -120,6 +120,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
   per attempt and 28 seconds total) instead of timing out after 5 seconds on a
   slow first start, and repair Kata hooks inside groups tagged by another
   manager while preserving unrelated hooks.
+- Report an unusable `[federation.signing] external_url`, such as a plain
+  `http://` URL, as a configuration error that names the field and its https
+  rule instead of `invalid federation request signature`, and do the same for
+  `kata federation join --hub-url` with signing flags.
 
 ## 0.25.0
 <small>2026-12-07</small>
