@@ -27,7 +27,8 @@ type Unblocked struct {
 }
 
 // BlockerState is one blocker of an issue as a store reads it. Each event id
-// is the latest local event that put the blocker in that state, and is only
+// is the latest local issue.closed, issue.soft_deleted or project.removed
+// event for the blocker, with no check for a later reopen, and is only
 // meaningful when the matching flag is set; 0 means the log holds no event.
 type BlockerState struct {
 	Ref          string
@@ -41,8 +42,8 @@ type BlockerState struct {
 
 // LastUnblocker returns the zero Unblocked when blockers is empty or any
 // blocker still blocks. Otherwise it names the blocker whose departure event is
-// newest, with ties resolved to the later entry. A blocker departs by the
-// earliest of the events that currently keep it from blocking.
+// newest, with ties resolved to the later entry. A blocker's departure is the
+// smallest event id among the states its flags say it is in.
 func LastUnblocker(blockers []BlockerState) Unblocked {
 	var last Unblocked
 	for _, blocker := range blockers {
