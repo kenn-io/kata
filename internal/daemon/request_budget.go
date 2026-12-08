@@ -235,6 +235,7 @@ func logSlowForwardClaim(
 }
 
 type claimAttemptKey struct {
+	teammate          string
 	issueUID          string
 	actor             string
 	callerInstanceUID string

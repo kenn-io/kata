@@ -25,11 +25,6 @@ func TestStampEventTeammateScope(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, `{"keep":true}`, got, kind)
 	}
-	for _, test := range []struct{ actor, handle string }{{"system", "worker-1"}} {
-		got, err := StampEventTeammate(teammate.WithRequest(ctx, test.handle), "issue.created", test.actor, `{"keep":true}`)
-		require.NoError(t, err)
-		require.Equal(t, `{"keep":true}`, got)
-	}
 }
 
 func TestStampEventTeammateSkipsCronOwnedMetadata(t *testing.T) {
@@ -39,7 +34,7 @@ func TestStampEventTeammateSkipsCronOwnedMetadata(t *testing.T) {
 	require.Equal(t, `{"diff":{}}`, got)
 }
 
-func TestStampEventTeammateWritesExplicitEmptyDisplay(t *testing.T) {
+func TestStampEventTeammateOmitsUnselectedRoutingTeammate(t *testing.T) {
 	for _, tc := range []struct{ kind, payload string }{
 		{"issue.created", `{"metadata":{"teammate":"route"}}`},
 		{"issue.commented", `{"teammate":"route"}`},
@@ -56,15 +51,13 @@ func TestStampEventTeammateWritesExplicitEmptyDisplay(t *testing.T) {
 				}
 				got, err := StampEventTeammate(ctx, tc.kind, "coordinator", tc.payload)
 				require.NoError(t, err)
-				require.Contains(t, got, `"attributed_teammate":""`)
+				require.NotContains(t, got, `"attributed_teammate"`)
 				require.Contains(t, got, `"teammate":"route"`)
 			})
 		}
 	}
 }
 
-// Without a routing teammate no legacy reader would display one, so the
-// explicit empty marker would only widen retained native history.
 func TestStampEventTeammateOmitsEmptyDisplayWithoutRoutingTeammate(t *testing.T) {
 	for _, tc := range []struct{ kind, payload string }{
 		{"issue.created", `{"title":"work","metadata":{}}`},

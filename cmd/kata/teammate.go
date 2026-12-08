@@ -34,9 +34,8 @@ func resolveTeammate(cmd *cobra.Command) (string, error) {
 		err = &cliError{Message: err.Error(), Kind: kindValidation, ExitCode: ExitValidation}
 	}
 	ctx = context.WithValue(ctx, teammateResolutionKey{}, teammateResolution{value, err})
-	if err == nil {
-		ctx = teammate.WithRequest(ctx, value)
-	}
+	// Keep invalid defaults in the request so mutation transport rejects them.
+	ctx = teammate.WithRequest(ctx, value)
 	cmd.SetContext(ctx)
 	return value, err
 }

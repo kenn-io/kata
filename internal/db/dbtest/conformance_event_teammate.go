@@ -137,10 +137,10 @@ func checkEventTeammate(t *testing.T, store db.Storage, backend Backend) error {
 	moved, err := store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: peer.ID, FromProjectID: project.ID, ToProjectID: targetProject.ID, IfMatchRev: latest.Revision, Actor: "coordinator"})
 	require.NoError(t, err)
 	check(*moved.Event)
-	// A native system write cannot inherit the user contribution.
+	// A user request can select a teammate even when its actor is system.
 	_, system, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "System work", Author: "system"})
 	require.NoError(t, err)
-	require.NotContains(t, system.Payload, "attributed_teammate")
+	require.Contains(t, system.Payload, `"attributed_teammate":"worker-1"`)
 	_, empty, err := store.CreateIssue(teammate.WithRequest(ctx, ""), db.CreateIssueParams{ProjectID: project.ID, Title: "Unattributed work", Author: "coordinator"})
 	require.NoError(t, err)
 	require.NotContains(t, empty.Payload, "attributed_teammate", "no routing teammate to suppress")
@@ -149,7 +149,7 @@ func checkEventTeammate(t *testing.T, store db.Storage, backend Backend) error {
 		Metadata: map[string]jsontext.Value{"teammate": []byte(`"route"`)},
 	})
 	require.NoError(t, err)
-	require.Contains(t, emptyRouted.Payload, `"attributed_teammate":""`)
+	require.NotContains(t, emptyRouted.Payload, `"attributed_teammate"`)
 	_, unroutedComment, err := store.CreateComment(teammate.WithRequest(ctx, ""), db.CreateCommentParams{
 		IssueID: issue.ID, Author: "coordinator", Body: "No routing teammate",
 	})
@@ -159,7 +159,7 @@ func checkEventTeammate(t *testing.T, store db.Storage, backend Backend) error {
 		IssueID: issue.ID, Author: "coordinator", Body: "No selected contributor", Teammate: "route",
 	})
 	require.NoError(t, err)
-	require.Contains(t, emptyComment.Payload, `"attributed_teammate":""`)
+	require.NotContains(t, emptyComment.Payload, `"attributed_teammate"`)
 	require.Contains(t, emptyComment.Payload, `"teammate":"route"`)
 	importedAt := time.Now().UTC()
 	_, importedEvents, err := store.ImportBatch(ctx, db.ImportBatchParams{

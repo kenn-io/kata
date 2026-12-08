@@ -439,10 +439,9 @@ The CLI freezes explicit `--teammate` or `KATA_TEAMMATE` selection for the
 command. Go callers can use `client.WithTeammate(ctx, handle)`; MCP issue
 mutation tools accept an optional `teammate`, with an empty string overriding
 the startup default. Clients send the header only on mutations to the selected
-daemon origin. No harness detection is involved. Invalid explicit CLI flags
-are validation errors. An invalid environment default does not block actions
-that do not consume explicit teammate identity; those requests carry no
-contribution. The selection applies only to that request. Daemon workers,
+daemon origin. No harness detection is involved. Invalid explicit CLI flags are
+validation errors. An invalid environment default prevents mutations that would
+carry a contribution; reads remain available. The selection applies only to that request. Daemon workers,
 including background synchronization, do not inherit the launch selection.
 Interactive TUI and browser mutation selection is outside this transport scope.
 
@@ -450,10 +449,11 @@ Native user issue and existing live claim events retain the value as
 `attributed_teammate` in their raw JSON payload before hashing. Full and
 projectable scoped issue history preserve this display field. It does not
 change the accountable actor, explicit comment `teammate`, issue metadata,
-reply addresses, inbox matching, or idempotency fingerprints. System, project,
-cron, snapshot, imported history, and queued replay do not acquire a request
-contribution. Retries preserve the committed event's contribution; a recovered
-keyed close follow-up uses that close event's contribution, including its absence.
+reply addresses, inbox matching, or idempotency fingerprints. Internal system
+writes, project, cron, snapshot, imported history, and queued replay do not
+acquire a request contribution. A user request with actor `system` can still
+carry a selected teammate. Retries preserve the committed event's contribution;
+a recovered keyed close follow-up uses that close event's contribution, including its absence.
 If the response contains neither an original nor a returned event, the follow-up
 keeps the current invocation's selection.
 

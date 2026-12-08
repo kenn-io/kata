@@ -57,3 +57,23 @@ func TestRequestContributionAuthenticatesFirst(t *testing.T) {
 		require.Equal(t, test.status, resp.StatusCode)
 	}
 }
+
+func TestSystemActorRequestContribution(t *testing.T) {
+	_, ts, pid, ref := bootstrapProjectWithIssue(t)
+	result := postWithHeader(t, ts, issueURL(pid, ref, "comments"), map[string]string{"X-Kata-Teammate": "worker-1"}, map[string]any{"actor": "system", "body": "progress"})
+	requireOK(t, result)
+	var response api.CommentResponse
+	require.NoError(t, json.Unmarshal(result.body, &response.Body))
+	require.Contains(t, response.Body.Event.Payload, `"attributed_teammate":"worker-1"`)
+}
+
+func TestReadIgnoresInvalidContributionHeader(t *testing.T) {
+	_, ts, pid, ref := bootstrapProjectWithIssue(t)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+issueURL(pid, ref, ""), nil)
+	require.NoError(t, err)
+	req.Header.Set("X-Kata-Teammate", "bad/handle")
+	resp, err := ts.Client().Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+}

@@ -63,7 +63,7 @@ func TestTeammateInterruptedCloseContribution(t *testing.T) {
 				var payload map[string]any
 				require.NoError(t, json.Unmarshal([]byte(event.Payload), &payload))
 				if original == "" {
-					require.Equal(t, "", payload["attributed_teammate"])
+					require.NotContains(t, payload, "attributed_teammate")
 				} else {
 					require.Equal(t, original, payload["attributed_teammate"])
 				}
@@ -173,8 +173,7 @@ func TestTeammateCloseFollowupContribution(t *testing.T) {
 	}
 }
 
-// An invalid environment default fails actions that consume explicit teammate
-// identity; other actions continue without contribution. Explicit values win.
+// Invalid defaults cannot silently remove contribution from writes. Explicit values win.
 func TestTeammateInvalidEnvironmentDefault(t *testing.T) {
 	const closeMessage = "Implemented the requested behavior and ran focused tests."
 	contribution := func(t *testing.T, env *testenv.Env, pid int64, eventType string) (string, bool) {
@@ -219,12 +218,18 @@ func TestTeammateInvalidEnvironmentDefault(t *testing.T) {
 			})
 		}
 	})
-	t.Run("other actions continue without contribution", func(t *testing.T) {
+	t.Run("other writes reject invalid contribution", func(t *testing.T) {
 		env, dir, pid, ref := setupWorkspaceWithIssue(t, "Invalid default")
 		t.Setenv("KATA_TEAMMATE", "bad/handle")
-		runCLI(t, env, dir, "edit", ref, "--title", "Retitled")
-		_, present := contribution(t, env, pid, "issue.updated")
-		require.False(t, present)
+		_, err := runCLICapture(t, env, dir, "show", ref)
+		require.NoError(t, err)
+		_, err = runCLICapture(t, env, dir, "edit", ref, "--title", "Retitled")
+		require.ErrorContains(t, err, "teammate")
+		events, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: pid, Limit: 100})
+		require.NoError(t, err)
+		for _, event := range events {
+			require.NotEqual(t, "issue.updated", event.Type)
+		}
 	})
 	t.Run("explicit selection overrides the invalid default", func(t *testing.T) {
 		env, dir, pid, ref := setupWorkspaceWithIssue(t, "Invalid default")
