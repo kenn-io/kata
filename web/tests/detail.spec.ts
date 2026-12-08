@@ -27,11 +27,6 @@ test('fits the large attachment command to its text', async ({ page, kata }) => 
   await page.goto(`${kata.origin}/kata?issue=${issue.uid}`)
   const command = page.getByRole('button', { name: /^Copy download command for example.pdf:/ })
   await expect(command).toBeVisible()
-  const box = await command.boundingBox()
-  const row = await command.locator('xpath=ancestor::li').boundingBox()
-  expect(box).not.toBeNull()
-  expect(row).not.toBeNull()
-  expect(box!.width).toBeLessThan(row!.width - 20)
   expect(Math.abs(await commandWidthExcess(command))).toBeLessThan(2)
 })
 

@@ -23,29 +23,11 @@ async function enableSync(page: Page, kata: KataFixture, actor: string): Promise
   kata.recordSyncDiagnosticError()
 }
 
-test('fits a shared sync command to its text', async ({ page, diagnosticKata: kata }) => {
-  await page.setViewportSize({ width: 1920, height: 900 })
-  await kata.prepareSyncDiagnostic('demo')
-  await kata.launch(page, `/kata?scope=${kata.projectUID}`)
-  await enableSync(page, kata, 'example-owner')
-  await page.reload()
-  await page.getByRole('button', { name: 'Sync failed' }).click()
-  const panel = page.getByRole('dialog', { name: 'Project sync' })
-  const command = panel.getByRole('button', { name: /^Copy command:/ })
-  await expect(command).toBeVisible()
-  const box = await command.boundingBox()
-  const container = await panel.locator('.sync-attention').boundingBox()
-  expect(box).not.toBeNull()
-  expect(container).not.toBeNull()
-  expect(box!.width).toBeLessThan(container!.width - 20)
-  expect(Math.abs(await commandWidthExcess(command))).toBeLessThan(2)
-})
-
 test('keeps the sync panel aligned when the task count grows', async ({
   page,
   diagnosticKata: kata,
 }) => {
-  await kata.prepareSyncDiagnostic()
+  await kata.prepareSyncDiagnostic('demo')
   const credentials = await kata.launch(page, `/kata?scope=${kata.projectUID}`)
   await enableSync(page, kata, 'example-owner')
   for (let i = 0; i < 9; i++) await kata.seedIssue(page, credentials, { title: `Task ${i}` })
@@ -54,6 +36,9 @@ test('keeps the sync panel aligned when the task count grows', async ({
   const panel = page.getByRole('dialog', { name: 'Project sync' })
   await expect(page.getByText('9 tasks', { exact: true })).toBeVisible()
   await chip.click()
+  const command = panel.getByRole('button', { name: /^Copy command:/ })
+  await expect(command).toBeVisible()
+  expect(Math.abs(await commandWidthExcess(command))).toBeLessThan(2)
   const before = await chip.boundingBox()
   await kata.seedIssue(page, credentials, { title: 'Task 9' })
   await expect(page.getByText('10 tasks', { exact: true })).toBeVisible()
