@@ -13,6 +13,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -235,44 +236,140 @@ func TestClaim_TimedAssignmentClientTimeoutHeaderControlsPushBudget(t *testing.T
 	})
 }
 
-func TestClaim_TimedAssignmentSingleBudgetSharedAcrossPushAndHubClaim(t *testing.T) {
+func TestClaim_TimedAssignmentUpstreamClaimPendingRetainsAttemptAndRecovers(t *testing.T) {
 	var claimCalls atomic.Int32
-	var pushDeadline time.Time
-	var realPush func(context.Context, db.FederationBinding, config.FederationCredential) error
-	stop := make(chan struct{})
-
 	f := newSpokeBudgetFixture(t, func(target *url.URL, proxy *httputil.ReverseProxy) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			if strings.HasSuffix(r.URL.Path, "/actions/claim") {
-				_, _ = io.Copy(io.Discard, r.Body)
-				claimCalls.Add(1)
-				select {
-				case <-r.Context().Done():
-				case <-stop:
+			if strings.HasSuffix(r.URL.Path, "/actions/claim") && claimCalls.Add(1) == 1 {
+				bodyBytes, readErr := io.ReadAll(r.Body)
+				if readErr == nil {
+					fwd := r.Clone(r.Context())
+					fwd.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+					fwd.ContentLength = int64(len(bodyBytes))
+					fwd.Host = target.Host
+					proxy.ServeHTTP(httptest.NewRecorder(), fwd)
 				}
+				// Simulate an upstream relay returning a coded 504 claim_pending
+				// after the root hub already committed the claim.
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusGatewayTimeout)
+				_, _ = w.Write([]byte(`{"status":504,"error":{"code":"claim_pending","message":"timed out waiting on root hub; claim result is pending","data":{"leg":"hub_claim","sent":true,"pending":true}}}`))
 				return
 			}
 			r.Host = target.Host
 			proxy.ServeHTTP(w, r)
 		}
-	}, func(cfg *daemon.ServerConfig, store db.Storage) {
-		realPush = federation.DirectSpokePushPending(store, cfg.Publish().Events)
-		cfg.FederationPushPending = func(ctx context.Context, b db.FederationBinding, c config.FederationCredential) error {
-			pushDeadline, _ = ctx.Deadline()
-			return realPush(ctx, b, c)
-		}
-	})
-	t.Cleanup(func() { close(stop) })
+	}, nil)
 
-	issue, _, err := f.spokeDB.CreateIssue(t.Context(), db.CreateIssueParams{
-		ProjectID: f.project.ID, Title: "Shared deadline task", Author: "tester",
+	ctx := t.Context()
+	issue, _, err := f.spokeDB.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: f.project.ID, Title: "Upstream claim_pending task", Author: "tester",
 	})
 	require.NoError(t, err)
+	require.NoError(t, federation.DirectSpokePushPending(f.spokeDB, nil)(ctx, f.binding, f.credential))
 
-	status, raw := f.postClaim(t.Context(), issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "800")
-	require.False(t, pushDeadline.IsZero())
-	require.EqualValues(t, 1, claimCalls.Load())
+	status, raw := f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
 	assertAPIError(t, status, raw, http.StatusGatewayTimeout, api.CodeClaimPending)
+
+	// Retrying --if-unowned --ttl MUST retain the pending attempt ID across an
+	// upstream coded 504 claim_pending and recover instead of returning 409.
+	status, raw = f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
+	require.Equal(t, http.StatusOK, status, string(raw))
+	var out api.ClaimResponseBody
+	require.NoError(t, json.Unmarshal(raw, &out))
+	assert.False(t, out.Changed)
+	require.NotNil(t, out.Issue.Owner)
+	assert.Equal(t, "tester", *out.Issue.Owner)
+
+	// Once delivered, a subsequent --if-unowned claim must still conflict.
+	status, raw = f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
+	assertAPIError(t, status, raw, http.StatusConflict, "already_claimed")
+}
+
+func TestClaim_TimedAssignmentForwardsRemainingBudgetHeaderToHub(t *testing.T) {
+	var forwardedMS atomic.Int64
+	f := newSpokeBudgetFixture(t, func(target *url.URL, proxy *httputil.ReverseProxy) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/actions/claim") {
+				if rawMS := r.Header.Get(api.RequestTimeoutHeader); rawMS != "" {
+					if parsed, err := strconv.ParseInt(rawMS, 10, 64); err == nil {
+						forwardedMS.Store(parsed)
+					}
+				}
+			}
+			r.Host = target.Host
+			proxy.ServeHTTP(w, r)
+		}
+	}, nil)
+
+	ctx := t.Context()
+	issue, _, err := f.spokeDB.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: f.project.ID, Title: "Propagated budget task", Author: "tester",
+	})
+	require.NoError(t, err)
+	require.NoError(t, federation.DirectSpokePushPending(f.spokeDB, nil)(ctx, f.binding, f.credential))
+
+	// A 40s client budget must forward >30s (39s minus local overhead) to the
+	// next hop instead of letting an upstream relay fall back to its 15s default.
+	status, raw := f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "40000")
+	require.Equal(t, http.StatusOK, status, string(raw))
+	gotMS := forwardedMS.Load()
+	require.Greater(t, gotMS, int64(30000), "upstream hop must receive the extended remaining budget, not fall back to 15s")
+	require.LessOrEqual(t, gotMS, int64(39000), "forwarded budget must respect the 1s headroom reserved by this hop")
+}
+
+type blockingInsertRemoteEventStore struct {
+	db.Storage
+	blockFirst atomic.Bool
+}
+
+func (s *blockingInsertRemoteEventStore) InsertRemoteEvent(ctx context.Context, projectID int64, event db.RemoteEvent) (bool, error) {
+	if s.blockFirst.Swap(false) {
+		<-ctx.Done()
+		return false, ctx.Err()
+	}
+	return s.Storage.InsertRemoteEvent(ctx, projectID, event)
+}
+
+func TestClaim_TimedAssignmentLocalApplyTimeoutReturnsPendingAndRetainsAttempt(t *testing.T) {
+	var wrapped *blockingInsertRemoteEventStore
+	f := newSpokeBudgetFixture(t, nil, func(cfg *daemon.ServerConfig, store db.Storage) {
+		wrapped = &blockingInsertRemoteEventStore{Storage: store}
+		wrapped.blockFirst.Store(true)
+		cfg.DB = wrapped
+	})
+
+	ctx := t.Context()
+	issue, _, err := f.spokeDB.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: f.project.ID, Title: "Local apply timeout task", Author: "tester",
+	})
+	require.NoError(t, err)
+	require.NoError(t, federation.DirectSpokePushPending(f.spokeDB, nil)(ctx, f.binding, f.credential))
+
+	// Attempt 1 commits on the hub, then stalls in local InsertRemoteEvent until
+	// claimCtx expires. The daemon must return 504 claim_pending inside the
+	// client budget and retain the pending attempt ID.
+	status, raw := f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "800")
+	assertAPIError(t, status, raw, http.StatusGatewayTimeout, api.CodeClaimPending)
+	var env api.ErrorEnvelope
+	require.NoError(t, json.Unmarshal(raw, &env))
+	assert.Equal(t, "apply_local", env.Error.Data["leg"])
+	assert.Equal(t, true, env.Error.Data["sent"])
+	assert.Equal(t, true, env.Error.Data["pending"])
+
+	// Attempt 2 recovers the committed claim and applies it locally.
+	status, raw = f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
+	require.Equal(t, http.StatusOK, status, string(raw))
+	var out api.ClaimResponseBody
+	require.NoError(t, json.Unmarshal(raw, &out))
+	assert.False(t, out.Changed)
+	require.NotNil(t, out.Issue.Owner)
+	assert.Equal(t, "tester", *out.Issue.Owner)
+
+	localAfter, err := f.spokeDB.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.NotNil(t, localAfter.Owner)
+	assert.Equal(t, "tester", *localAfter.Owner)
 }
 
 func TestClaim_TimedAssignmentSingleBudgetExhaustedInPushNeverStartsHubClaim(t *testing.T) {

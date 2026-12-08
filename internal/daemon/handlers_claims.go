@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -892,8 +893,9 @@ func isTransportClaimError(err error) bool {
 }
 
 // isAmbiguousClaimError reports errors where a transmitted claim request may
-// still have committed on the hub, including transport drops and reverse-proxy
-// gateway 5xx responses that carry no Kata error envelope.
+// still have committed on the hub, including transport drops, upstream
+// claim_pending responses from a relay, and reverse-proxy gateway 5xx responses
+// that carry no Kata error envelope.
 func isAmbiguousClaimError(err error) bool {
 	if isTransportClaimError(err) {
 		return true
@@ -902,9 +904,13 @@ func isAmbiguousClaimError(err error) bool {
 	if !ok || statusErr == nil {
 		return false
 	}
+	code := hubStatusErrorCode(statusErr)
+	if code == api.CodeClaimPending {
+		return true
+	}
 	switch statusErr.StatusCode {
 	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
-		return hubStatusErrorCode(statusErr) == ""
+		return code == ""
 	default:
 		return false
 	}
@@ -1015,8 +1021,15 @@ func configureClaimHubBearerClient(c *http.Client, baseURL, token string, allowI
 	return policy.ConfigureClient(c, baseURL, token)
 }
 
+var claimHubTransportForTest func(baseURL string) http.RoundTripper
+
 func newClaimHubHTTPClient(ctx context.Context, baseURL string, timeout time.Duration) (*http.Client, error) {
 	if !strings.HasPrefix(baseURL, "http://kata.invalid") {
+		if fn := claimHubTransportForTest; fn != nil {
+			if tr := fn(baseURL); tr != nil {
+				return &http.Client{Transport: tr, Timeout: timeout}, nil
+			}
+		}
 		return &http.Client{Timeout: timeout}, nil
 	}
 	ns, err := daemonruntime.NewNamespace()
@@ -1117,6 +1130,10 @@ func (c *claimHubClient) ClaimIssue(
 	req.Header.Set("Content-Type", "application/json")
 	if attemptID != "" {
 		req.Header.Set(api.ClaimAttemptHeader, attemptID)
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		remainingMS := max(time.Until(deadline).Milliseconds(), int64(1))
+		req.Header.Set(api.RequestTimeoutHeader, strconv.FormatInt(remainingMS, 10))
 	}
 	if err := addClaimForwardProjectScope(ctx, req); err != nil {
 		return api.ClaimResponseBody{}, err

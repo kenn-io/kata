@@ -517,14 +517,26 @@ func forwardTimedAssignmentClaim(
 					}
 					return nil, true, claimTimeoutError(ctx, cfg, "push_pending", projectName, hubHost, startedAt, budget, false, pushErr)
 				}
-				current, routeErr := cfg.DB.FederationBindingByProject(ctx, issue.ProjectID)
+				current, routeErr := cfg.DB.FederationBindingByProject(claimCtx, issue.ProjectID)
+				if err := ctx.Err(); err != nil {
+					return nil, true, err
+				}
+				if claimCtx.Err() != nil {
+					return nil, true, claimTimeoutError(ctx, cfg, "push_pending", projectName, hubHost, startedAt, budget, false, routeErr)
+				}
 				if routeErr != nil || !sameDocbankForwardRoute(current, binding) {
 					return nil, true, api.NewError(http.StatusServiceUnavailable, "federation_offline",
 						fmt.Sprintf("federation route changed for project %s while pushing pending events; claim was not sent", projectName),
 						"retry the claim after federation sync settles",
 						map[string]any{"leg": "push_pending", "project": projectName, "hub": hubHost, "sent": false})
 				}
-				pending, err := pendingPushMayMaterializeIssue(ctx, cfg.DB, current, issue.UID)
+				pending, err := pendingPushMayMaterializeIssue(claimCtx, cfg.DB, current, issue.UID)
+				if err := ctx.Err(); err != nil {
+					return nil, true, err
+				}
+				if claimCtx.Err() != nil {
+					return nil, true, claimTimeoutError(ctx, cfg, "push_pending", projectName, hubHost, startedAt, budget, false, err)
+				}
 				if err != nil {
 					return nil, true, internalAPIError(err)
 				}
@@ -606,10 +618,16 @@ func forwardTimedAssignmentClaim(
 	setRequestProgress(ctx, "claimIssue", "apply_local",
 		fmt.Sprintf("applying confirmed hub claim locally for project %s", projectName),
 		projectName, hubHost)
-	response, err := applyForwardedAssignmentClaim(ctx, cfg, issue.ProjectID, issue.UID, forwarded)
+	response, err := applyForwardedAssignmentClaim(claimCtx, cfg, issue.ProjectID, issue.UID, forwarded)
 	if err != nil {
 		if managePending && attemptID != "" {
 			cfg.forwardedClaims.recordPending(attemptKey, attemptID, canonicalHub, ttl, time.Now().UTC())
+		}
+		if ctx.Err() != nil {
+			return nil, true, ctx.Err()
+		}
+		if claimCtx.Err() != nil {
+			return nil, true, claimTimeoutError(ctx, cfg, "apply_local", projectName, hubHost, startedAt, budget, true, err)
 		}
 		return nil, true, claimAPIError(err)
 	}
@@ -700,6 +718,8 @@ func claimTimeoutError(
 	switch leg {
 	case "sync_moved_destination":
 		msg = fmt.Sprintf("timed out waiting on hub %s to sync moved destination project for %s; claim result is pending", hubHost, projectName)
+	case "apply_local":
+		msg = fmt.Sprintf("timed out applying confirmed hub claim locally for project %s; claim result is pending", projectName)
 	default:
 		msg = fmt.Sprintf("timed out waiting on hub %s to confirm timed claim for project %s; claim result is pending", hubHost, projectName)
 	}
