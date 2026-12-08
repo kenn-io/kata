@@ -15,11 +15,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/components"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/mcpevents"
+	"go.kenn.io/kit/lifecycle"
 )
 
 type failingKeyCheckStore struct{ db.Storage }
@@ -35,20 +37,23 @@ func (failingKeyCheckStore) MCPEventsKeyCheck(context.Context) (string, bool, er
 func startMCPEventsForTest(t *testing.T, store db.Storage, events config.MCPEventsConfig, keyPath string) (*mcpevents.Service, string, func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
-	workers := newDaemonWorkerGroup()
+	workers := lifecycle.NewWorkers()
 	cfg := config.DaemonConfig{MCPEvents: events}
-	service, reason := startMCPEvents(ctx, workers, mcpEventsStartup{
+	service, reason := newMCPEvents(ctx, mcpEventsStartup{
 		Config: cfg, KeyPath: keyPath, Store: store,
 		Authority:   daemon.NewMCPEventsAuthority(daemon.ServerConfig{DB: store}),
 		Broadcaster: daemon.NewMCPEventsSubscriber(daemon.NewEventBroadcaster()),
 		Log:         log.New(io.Discard, "", 0),
 	})
+	if service != nil {
+		startWorker(ctx, workers, components.Worker{Name: "mcp-events", Run: service.Run})
+	}
 	stop := func() {
 		cancel()
 		// Cleanup runs after t.Context() is canceled; the join must outlive it.
 		joined, joinCancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
 		defer joinCancel()
-		assert.True(t, workers.Wait(joined), "the Events worker stops with the daemon context")
+		assert.NoError(t, workers.Wait(joined), "the Events worker stops with the daemon context")
 	}
 	t.Cleanup(stop)
 	return service, reason, stop

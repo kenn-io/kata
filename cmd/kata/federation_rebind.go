@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/v2"
 	"fmt"
 	"sort"
@@ -36,18 +37,17 @@ func federationRebindCmd() *cobra.Command {
 		Use:   "rebind [project]",
 		Short: "move spoke bindings to a configured HTTPS hub endpoint",
 		Args:  cobra.MaximumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			if len(args) > 0 && strings.TrimSpace(flags.Project) != "" {
 				return federationRebindSelectorError("positional project and --project are mutually exclusive")
 			}
 			if all && (len(args) > 0 || strings.TrimSpace(flags.Project) != "") {
 				return federationRebindSelectorError("--all and a single project selector are mutually exclusive")
 			}
-			ctx := cmd.Context()
-			a, err := dialDaemon(ctx)
-			if err != nil {
-				return err
-			}
+			return nil
+		},
+		RunE: oneShot(func(_ context.Context, c daemonCall) error {
+			cmd, args, a := c.cmd, c.args, c.api
 			targets, err := federationRebindTargets(a, args, all)
 			if err != nil {
 				return err
@@ -78,7 +78,7 @@ func federationRebindCmd() *cobra.Command {
 				}
 			}
 			return nil
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&hubCatalog, "hub", "", "named daemon catalog entry containing the replacement HTTPS hub URL")
 	cmd.Flags().BoolVar(&all, "all", false, "rebind every local spoke independently")

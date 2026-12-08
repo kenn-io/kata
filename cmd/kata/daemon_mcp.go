@@ -28,17 +28,21 @@ func daemonMCPUnavailableHandler(err error) http.Handler {
 	})
 }
 
-func newDaemonMCPHandler(ctx context.Context, store db.Storage, cfg config.MCPConfig, token string, endpoint kitdaemon.Endpoint, auth config.AuthConfig) (http.Handler, error) {
+// newDaemonMCPHandler builds the daemon's /mcp mount. The caller runs the
+// returned stop function once the mount no longer serves requests.
+func newDaemonMCPHandler(ctx context.Context, store db.Storage, cfg config.MCPConfig, token string, endpoint kitdaemon.Endpoint, auth config.AuthConfig) (http.Handler, func(), error) {
 	scope, err := daemonMCPScope(ctx, store, cfg)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	endpoint, err = daemonMCPSelfEndpoint(endpoint)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if auth.RequireTokenIdentity {
-		return newDaemonMCPIdentityHandler(ctx, store, cfg, scope, endpoint, auth)
+		// Identity sessions each own a reporter and release it themselves.
+		handler, err := newDaemonMCPIdentityHandler(ctx, store, cfg, scope, endpoint, auth)
+		return handler, func() {}, err
 	}
 	resolved := client.ResolvedDaemon{
 		Address: endpoint.Address, Network: endpoint.Network, BaseURL: endpoint.BaseURL(),
@@ -50,11 +54,11 @@ func newDaemonMCPHandler(ctx context.Context, store db.Storage, cfg config.MCPCo
 	}
 	httpClient, err := httpClientForResolved(ctx, resolved)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	apiClient, longRunningClient, err := newMCPAPIClients(ctx, resolved, httpClient)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	observe, stopReporting := startMCPAgentUseReporter(ctx, apiClient, resolved, false)
 	// Token administration remains an explicit sidecar-only capability.
@@ -70,21 +74,20 @@ func newDaemonMCPHandler(ctx context.Context, store db.Storage, cfg config.MCPCo
 	legacy, err := newServer(false)
 	if err != nil {
 		stopReporting()
-		return nil, err
+		return nil, nil, err
 	}
 	current, err := newServer(true)
 	if err != nil {
 		stopReporting()
-		return nil, err
+		return nil, nil, err
 	}
-	context.AfterFunc(ctx, stopReporting)
 	// ApplyListenerPolicy owns the daemon mount's Host validation.
 	handler := mcpserver.NewHTTPHandler(
 		func(*http.Request) *sdkmcp.Server { return legacy },
 		func(*http.Request) *sdkmcp.Server { return current },
 		mcpserver.HTTPOptions{DisableLocalhostProtection: true},
 	)
-	return requireMCPHTTPBearer(token, http.NewCrossOriginProtection().Handler(handler)), nil
+	return requireMCPHTTPBearer(token, http.NewCrossOriginProtection().Handler(handler)), stopReporting, nil
 }
 
 func daemonMCPScope(ctx context.Context, store db.Storage, cfg config.MCPConfig) (*mcpserver.Scope, error) {

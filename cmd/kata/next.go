@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ func newNextCmd() *cobra.Command {
 		labels   []string
 		noLabels []string
 		full     bool
+		options  readyOptions
 	)
 	cmd := &cobra.Command{
 		Use:   "next",
@@ -26,19 +28,23 @@ filters. An empty queue succeeds (exit 0): --agent prints "OK next found=false",
 		Example: `  kata next --unowned --agent
   kata next --label bug --full --json`,
 		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			options := readyOptions{
+		PreRunE: func(*cobra.Command, []string) error {
+			options = readyOptions{
 				Limit: 1, PriorityFirst: true,
 				All: all, Unowned: unowned, Owner: owner,
 				Labels: labels, NoLabels: noLabels,
 			}
-			result, err := options.fetch(cmd)
+			return options.validate()
+		},
+		RunE: oneShot(func(_ context.Context, c daemonCall) error {
+			cmd := c.cmd
+			result, err := options.fetch(c)
 			if err != nil {
 				return err
 			}
 
 			selected, found := selectNextReadyIssue(result.Issues)
-			mode := currentOutputMode()
+			mode := c.mode
 			if !found {
 				switch mode {
 				case outputJSON:
@@ -59,7 +65,15 @@ filters. An empty queue succeeds (exit 0): --agent prints "OK next found=false",
 				issueRef = selected.ProjectName + "#" + selected.ShortID
 			}
 			if full {
-				return runShow(cmd, issueRef, "next", showRunOptions{})
+				start, err := resolveStartPath(c.flags.Workspace)
+				if err != nil {
+					return err
+				}
+				pid, ref, err := resolveIssueTarget(cmd, c.api, start, issueRef, false)
+				if err != nil {
+					return err
+				}
+				return runShow(issueCall{daemonCall: c, projectID: pid, ref: ref}, "next", showRunOptions{})
 			}
 			switch mode {
 			case outputJSON:
@@ -78,7 +92,7 @@ filters. An empty queue succeeds (exit 0): --agent prints "OK next found=false",
 					Priority: selected.Priority, Status: "open",
 				}})
 			}
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&all, "all", false, "select a ready issue across all non-archived projects")
 	cmd.Flags().BoolVar(&unowned, "unowned", false, "only issues with no owner")

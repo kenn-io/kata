@@ -52,7 +52,7 @@ func TestServiceGitHubSyncConfigDrivesHandlersAndRunner(t *testing.T) {
 		}},
 	}, resolved)
 
-	project, err := service.store.CreateProject(t.Context(), "example-project")
+	project, err := service.workers.Store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
 	server := httptest.NewServer(service.Handler())
 	t.Cleanup(server.Close)
@@ -105,7 +105,7 @@ func TestServiceRunProcessesEnabledGitHubSyncBinding(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, service.Close()) })
 
-	project, err := service.store.CreateProject(t.Context(), "example-project")
+	project, err := service.workers.Store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
 	titlePrefix := true
 	bindingConfig, err := githubsync.EncodeConfig(githubsync.Config{
@@ -113,7 +113,7 @@ func TestServiceRunProcessesEnabledGitHubSyncBinding(t *testing.T) {
 		RepoID: 12345, TitlePrefix: &titlePrefix,
 	})
 	require.NoError(t, err)
-	_, err = service.store.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{
+	_, err = service.workers.Store.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{
 		ProjectID: project.ID, Provider: "github", SourceKey: "github:R_exampleNode",
 		RemoteID: "R_exampleNode", DisplayName: "example-owner/example-repo",
 		Config: bindingConfig, IntervalSeconds: 300,
@@ -133,7 +133,7 @@ func TestServiceRunProcessesEnabledGitHubSyncBinding(t *testing.T) {
 		require.Fail(t, "GitHub sync worker did not process the enabled binding")
 	}
 	require.Eventually(t, func() bool {
-		status, statusErr := service.store.IssueSyncStatusByProject(t.Context(), project.ID)
+		status, statusErr := service.workers.Store.IssueSyncStatusByProject(t.Context(), project.ID)
 		return statusErr == nil && status.LastSuccessAt != nil
 	}, 2*time.Second, 10*time.Millisecond)
 
@@ -159,13 +159,13 @@ func TestServiceRunShowsGitHubSyncProgressForScheduledRun(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, service.Close()) })
 
-	project, err := service.store.CreateProject(ctx, "example-project")
+	project, err := service.workers.Store.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
 	bindingConfig, err := githubsync.EncodeConfig(githubsync.Config{
 		Host: "github.com", Owner: "example-owner", Repo: "example-repo", RepoID: 12345,
 	})
 	require.NoError(t, err)
-	_, err = service.store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{
+	_, err = service.workers.Store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{
 		ProjectID: project.ID, Provider: "github", SourceKey: "github:R_exampleNode",
 		RemoteID: "R_exampleNode", DisplayName: "example-owner/example-repo",
 		Config: bindingConfig, IntervalSeconds: 300,

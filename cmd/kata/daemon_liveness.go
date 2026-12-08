@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/kata/internal/client"
 	kitdaemon "go.kenn.io/kit/daemon"
+	"go.kenn.io/kit/lifecycle"
 )
 
 const (
@@ -47,7 +48,7 @@ type daemonLivenessConfig struct {
 
 func startDaemonLivenessWatchdog(
 	ctx context.Context,
-	workers *daemonWorkerGroup,
+	workers *lifecycle.Workers,
 	endpoint kitdaemon.Endpoint,
 	runtimeFile string,
 	diagnostics io.Writer,
@@ -65,7 +66,7 @@ func startDaemonLivenessWatchdog(
 		},
 		Exit: os.Exit,
 	}
-	workers.Go(func() {
+	workers.Go("liveness-watchdog", func() {
 		runDaemonLivenessWatchdog(ctx, cfg)
 	})
 }

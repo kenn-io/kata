@@ -97,7 +97,7 @@ func TestDaemonMCPIdentityRequests(t *testing.T) {
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	handler, err := newDaemonMCPHandler(ctx, store, config.MCPConfig{
+	handler, _, err := newDaemonMCPHandler(ctx, store, config.MCPConfig{
 		Actor: "configured-impostor", Projects: []string{project.Name},
 		StartupSections: []string{"issue_discovery", "issue_mutation", "projects"},
 	}, "", kitdaemon.Endpoint{Network: "tcp", Address: address.Host}, auth)
@@ -283,7 +283,7 @@ func TestDaemonMCPIdentitySessionsAndRequestsReleaseDaemonConnections(t *testing
 	t.Cleanup(func() { _ = rest.Close() })
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	handler, err := newDaemonMCPHandler(ctx, store, config.MCPConfig{
+	handler, _, err := newDaemonMCPHandler(ctx, store, config.MCPConfig{
 		Projects: []string{project.Name}, StartupSections: []string{"issue_discovery"},
 	}, "", kitdaemon.Endpoint{Network: kitdaemon.NetworkUnix, Address: socket}, auth)
 	require.NoError(t, err)
@@ -364,7 +364,7 @@ func TestDaemonMCPIdentityModernDrainsActivityAfterResponse(t *testing.T) {
 		original := http.DefaultTransport
 		http.DefaultTransport = rest.Client().Transport
 		defer func() { http.DefaultTransport = original }()
-		handler, err := newDaemonMCPHandler(t.Context(), store, config.MCPConfig{AllProjects: true, StartupSections: []string{"projects"}}, "", kitdaemon.Endpoint{Network: "tcp", Address: "127.0.0.1:7777"}, auth)
+		handler, _, err := newDaemonMCPHandler(t.Context(), store, config.MCPConfig{AllProjects: true, StartupSections: []string{"projects"}}, "", kitdaemon.Endpoint{Network: "tcp", Address: "127.0.0.1:7777"}, auth)
 		require.NoError(t, err)
 		callCtx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 		defer cancel()

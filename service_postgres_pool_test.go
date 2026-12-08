@@ -117,7 +117,7 @@ func TestServicePostgresPoolCaps(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, svc.Close()) })
 
-		pg, ok := svc.store.(*pgstore.Store)
+		pg, ok := svc.workers.Store.(*pgstore.Store)
 		require.True(t, ok, "expected *pgstore.Store")
 		assert.Equal(t, 3, pg.DB.Stats().MaxOpenConnections)
 
@@ -189,7 +189,7 @@ func TestServicePostgresPoolCaps(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, svc.Close()) })
 
-		pg, ok := svc.store.(*pgstore.Store)
+		pg, ok := svc.workers.Store.(*pgstore.Store)
 		require.True(t, ok, "expected *pgstore.Store")
 		assert.Equal(t, 4, pg.DB.Stats().MaxOpenConnections)
 

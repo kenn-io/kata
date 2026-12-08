@@ -83,6 +83,82 @@ Hosts with an external catalog can idempotently ensure and archive projects by
 stable UID through in-process application methods; they never need to write
 Kata tables or loop back through the mounted HTTP handler.
 
+## Startup and shutdown order
+
+The daemon, the embedded `kata.Service`, and the one-shot CLI commands are
+built as [fx](https://uber-go.github.io/fx/) graphs. kata uses fx where
+components are shared between hosts or where the graph chooses what to build.
+`kata mcp` and the TUI are plain code: each builds its own daemon connection in
+a fixed sequence and shares no component with another graph, so a graph would
+only restate that sequence.
+Each component is a constructor that takes what it uses. A component that owns
+a resource registers the release next to the acquisition, so fx stops
+components in reverse dependency order and nothing is released before what
+depends on it. The daemon's store closes after everything that reads it, and
+the store owner lock is released after the store.
+
+The daemon and the embedded `kata.Service` run the same background work: hub
+synchronization, the external tracker integrations, the sweepers, semantic
+indexing, and MCP Events delivery. `internal/components` defines each of them
+once as an fx constructor and collects the workers in a value group. A host
+supplies the store, the event publisher, the integrations, and a
+`components.Host` value for what differs between hosts, such as idle admission
+and sync intervals. The daemon logs a worker that fails and keeps running. The
+Service ends its `Run` and returns the failure. A worker that panics does not
+crash the process: kit's worker group recovers the panic and logs it with its
+stack. The daemon then shuts down in the usual order and exits with the
+failure, the Service ends its `Run` with an error that names the worker, and
+the TUI quits and reports a panic in an event stream. A new background worker
+goes in `internal/components` so both hosts get it.
+
+A CLI command that runs once builds a small graph through `lifecycle.OneShot`
+(`cmd/kata/cli_graph.go`). The command body asks for what it needs, such as a
+`daemonCall`, a `projectCall`, or an `issueCall`, and fx builds only that. A
+command that asks for no daemon connection never dials one. Dialing can
+auto-start a daemon, so a check that must fail first belongs in the command's
+`PreRunE`, which runs before the graph exists.
+
+`kata mcp serve` and the TUI order their own startup and shutdown:
+
+- `kata mcp serve` sends the first daemon keepalive only once nothing in
+  startup can still fail, so a server that never served does not hold an
+  idle-stopping daemon open.
+- A stopping MCP server ends the requests in flight and waits up to 10 seconds
+  for them. Over HTTP it withdraws its discovery record before that wait, so no
+  client is sent to a listener that has stopped accepting. Over stdio it closes
+  the stream itself, because the MCP SDK lets a request in flight finish and
+  does not cancel it when the server's context ends.
+- A cancelled TUI quits the way a keypress does. Bubble Tea then draws the
+  final frame and joins its input reader before it restores the terminal, and
+  `Run` joins the event streams before it returns.
+
+fx builds the graph. kit's `lifecycle` package runs the start and stop hooks the
+components register, because a process holding a database, a file lock, and
+listeners needs guarantees fx's own hook runner does not give:
+
+- A constructor that fails after earlier ones acquired resources. The stop
+  hooks registered so far run before the failure is returned.
+- A start that fails or is canceled by a signal. Every registered stop hook
+  runs, including the ones registered after the hook that failed.
+- Start and stop return only when no hook is running, so nothing is stopped
+  while it is still starting and nothing runs after shutdown has returned.
+- A second interrupt. fx's own signal handler would swallow it; kata keeps the
+  CLI's handler, so a second Ctrl-C still forces an exit.
+
+The daemon starts in two phases. Building the components binds the listener,
+takes the owner lock, opens the store, and does everything else that can fail,
+without starting a goroutine that uses them. Only then do the start hooks run:
+write the runtime record and serve the listeners, in that order so a client
+that got a response can rely on the record, then start the background workers. A daemon that fails to start has run no worker.
+
+Shutdown has one deadline, 25 seconds for the daemon. The first stop hook keeps
+the hook queue open for late producers, seals idle admission, cancels every
+request and worker context, and joins the HTTP handlers. The next joins the
+workers. The rest stop the hook dispatcher and release resources. A handler or
+worker still running at the deadline is named in the error, and no later hook
+runs: the store, the owner lock, and the hook dispatcher stay open until the
+process exits, because the straggler may still be using them.
+
 ## Project binding over current directory
 
 The single most load-bearing decision in kata is that a project is bound to a

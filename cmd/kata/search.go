@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -14,7 +15,6 @@ import (
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/searchhint"
 	"go.kenn.io/kata/internal/textsafe"
-	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 	"golang.org/x/text/unicode/norm"
 )
@@ -28,6 +28,7 @@ func newSearchCmd() *cobra.Command {
 	var includeDeleted bool
 	var lexical, hybrid, semantic bool
 	var labels, noLabels []string
+	var query, mode string
 	cmd := &cobra.Command{
 		Use:   "search <query>...",
 		Short: "search issues by title/body/comments",
@@ -41,12 +42,12 @@ per match.`,
   kata search login safari --status open --label bug --agent
   kata search --project example-project "token refresh" --limit 5 --json`,
 		Args: cobra.MinimumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		PreRunE: func(cmd *cobra.Command, args []string) error {
 			// Join unquoted args with spaces so `kata search login Safari`
 			// behaves the same as `kata search "login Safari"` — the BM25
 			// implicit-AND splits on whitespace anyway, and quoting every
 			// multi-term query is needless friction.
-			query := strings.Join(args, " ")
+			query = strings.Join(args, " ")
 			if strings.TrimSpace(query) == "" {
 				return &cliError{Message: "query must be non-empty", Kind: kindValidation, ExitCode: ExitValidation}
 			}
@@ -62,7 +63,7 @@ per match.`,
 			if modeFlags > 1 {
 				return &cliError{Message: "--lexical, --hybrid, and --semantic are mutually exclusive", Kind: kindValidation, ExitCode: ExitValidation}
 			}
-			mode := ""
+			mode = ""
 			switch {
 			case lexical:
 				mode = "lexical"
@@ -82,21 +83,10 @@ per match.`,
 			if limit <= 0 {
 				return &cliError{Message: "--limit must be a positive integer", Kind: kindValidation, ExitCode: ExitValidation}
 			}
-			ctx := cmd.Context()
-			start, err := resolveStartPath(flags.Workspace)
-			if err != nil {
-				return err
-			}
-			daemon, err := dialDaemon(ctx)
-			if err != nil {
-				return err
-			}
-			ctx, baseURL := daemon.ctx, daemon.baseURL
-			pid, err := resolveProjectID(ctx, baseURL, start)
-			if err != nil {
-				return err
-			}
-			client := daemon.client
+			return nil
+		},
+		RunE: oneShot(func(_ context.Context, c projectCall) error {
+			cmd, ctx, baseURL, client, pid := c.cmd, c.api.ctx, c.api.baseURL, c.api.client, c.projectID
 			if lexical {
 				if err := requireDaemonAPIVersion(ctx, client, baseURL, apiVersionDiscoveryPagination, "lexical search pagination"); err != nil {
 					return err
@@ -110,10 +100,6 @@ per match.`,
 					apiVersionReadyAndSearchFilters, "filtered search"); err != nil {
 					return err
 				}
-			}
-			apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
-			if err != nil {
-				return err
 			}
 			params := &generated.SearchIssuesQuery{Q: query, Limit: new(int64(limit)), Label: labels, ExcludeLabel: noLabels}
 			if lexical {
@@ -131,7 +117,7 @@ per match.`,
 			if mode != "" {
 				params.Mode = new(generated.SearchIssuesQueryMode(mode))
 			}
-			response, callErr := apiClient.SearchIssuesWithResponse(ctx, &generated.SearchIssuesRequestOptions{
+			response, callErr := c.client.SearchIssuesWithResponse(ctx, &generated.SearchIssuesRequestOptions{
 				PathParams: &generated.SearchIssuesPath{ProjectID: pid}, Query: params,
 			})
 			if err := externalCLITransportError(response, callErr); err != nil {
@@ -143,6 +129,7 @@ per match.`,
 			bs := response.Body
 			if r := response.JSON200; r != nil {
 				for _, hint := range searchhint.EmptyLexical(r.Query, r.Mode, len(r.Results), cursor == "") {
+					var err error
 					if bs, err = reportHint(cmd, bs, cliHint{Code: hint.Code, Message: hint.Message}); err != nil {
 						return err
 					}
@@ -151,9 +138,9 @@ per match.`,
 			if err := printSearchResults(cmd, bs); err != nil {
 				return err
 			}
-			if r := response.JSON200; !daemon.resolved.ConfiguredRemote() && cursor == "" && r != nil && r.Mode == "lexical" && !flags.Quiet && currentOutputMode() != outputAgent {
+			if r := response.JSON200; !c.api.resolved.ConfiguredRemote() && cursor == "" && r != nil && r.Mode == "lexical" && !c.flags.Quiet && c.mode != outputAgent {
 				if response.Headers200 != nil && response.Headers200.XKataEmbeddingsConfigured == "false" {
-					if _, err := fmt.Fprintln(cmd.ErrOrStderr(), searchByMeaningOffHint(daemon.resolved.LocalProfile)); err != nil {
+					if _, err := fmt.Fprintln(cmd.ErrOrStderr(), searchByMeaningOffHint(c.api.resolved.LocalProfile)); err != nil {
 						return err
 					}
 				}
@@ -162,7 +149,7 @@ per match.`,
 				reportCLIEmptySearch(cmd, query)
 			}
 			return nil
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&cursor, "cursor", "", "continue --lexical search with the same query and filters")
 	cmd.Flags().StringVar(&issueStatus, "status", "", "issue status: open or closed (default both)")

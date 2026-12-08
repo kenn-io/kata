@@ -13,10 +13,11 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/jsonl"
+	"go.kenn.io/kit/lifecycle"
 )
 
 // daemonBackupInitialDelay staggers the first full-DB JSONL export briefly
-// after workers.Start() so it does not contend with immediate post-startup
+// after the workers start so it does not contend with immediate post-startup
 // requests. Short configured intervals cap the delay at the interval itself.
 const daemonBackupInitialDelay = 5 * time.Second
 
@@ -24,7 +25,7 @@ const daemonBackupInitialDelay = 5 * time.Second
 // configuration changes.
 type daemonBackups struct {
 	ctx       context.Context // the daemon's lifetime; the controller cancels only children of it
-	workers   *daemonWorkerGroup
+	workers   *lifecycle.Workers
 	store     db.Storage
 	storageID string
 	logger    *log.Logger
@@ -100,7 +101,7 @@ func (b *daemonBackups) apply(cfg config.BackupConfig, initialDelay time.Duratio
 	}
 	ctx, cancel := context.WithCancel(b.ctx)
 	done := make(chan struct{})
-	if !b.workers.Go(func() {
+	if !b.workers.Go("backup", func() {
 		defer close(done)
 		schedule.Run(ctx, backup.SystemClock{}, func(err error) {
 			message := err.Error()

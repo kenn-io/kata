@@ -3,8 +3,6 @@ package main
 import (
 	"context"
 	"crypto/ed25519"
-	"io"
-	"log"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -13,9 +11,11 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/components"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kit/lifecycle"
 )
 
 // R7/runtime: daemon startup publishes its root producer assignment through the
@@ -47,13 +47,16 @@ func TestStartEmbeddingReconcilerPublishesProducerSelection(t *testing.T) {
 	broadcaster := daemon.NewEventBroadcaster()
 	sub := broadcaster.Subscribe(daemon.SubFilter{ProjectID: project.ID})
 	t.Cleanup(sub.Unsub)
-	workers := newDaemonWorkerGroup()
-	_, idx, health, _, err := startEmbeddingReconciler(ctx, workers, nil, ec, client, filepath.Join(home, "vectors.db"), store, broadcaster, log.New(io.Discard, "", 0))
+	workers := lifecycle.NewWorkers()
+	idx, err := openEmbeddingVectorIndex(ctx, store, filepath.Join(home, "vectors.db"))
 	require.NoError(t, err)
+	reconciler := newDaemonEmbeddingReconciler(store, idx, client, ec, daemon.NewEventPublisher(broadcaster, nil), nil)
+	startWorker(ctx, workers, components.Worker{Name: "embeddings", Run: reconciler.Run})
+	health := reconciler.Health
 	// t.Context() is already canceled when cleanup runs.
 	t.Cleanup(func() {
 		cancel()
-		require.True(t, workers.Wait(context.WithoutCancel(t.Context())))
+		require.NoError(t, workers.Wait(context.WithoutCancel(t.Context())))
 		require.NoError(t, idx.Close())
 	})
 	//nolint:kennlint // sleeptest: Native database and HTTP worker progress requires real I/O; bounded polling observes retained state.

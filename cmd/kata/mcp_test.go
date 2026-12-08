@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -24,6 +25,7 @@ import (
 
 	internalclient "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/daemon"
+	mcpserver "go.kenn.io/kata/internal/mcp"
 	"go.kenn.io/kata/internal/version"
 )
 
@@ -134,7 +136,7 @@ func startMCPHTTPTestServerWithScope(t *testing.T, daemonURL string, scopeArgs [
 			require.NoError(t, err)
 		// Let the server report its own bounded shutdown error instead of
 		// racing a shorter test deadline under load.
-		case <-time.After(mcpHTTPShutdownTimeout + 5*time.Second):
+		case <-time.After(mcpShutdownTimeout + 5*time.Second):
 			t.Error("MCP HTTP server did not stop after context cancellation")
 		}
 		_ = stderrReader.Close()
@@ -392,58 +394,237 @@ func TestMCPServeHTTPLoopbackRequiresBearer(t *testing.T) {
 	require.ErrorContains(t, command.Execute(), "--http-token-env")
 }
 
-func TestRunMCPHTTPServerWaitsForInflightHandlersDuringShutdown(t *testing.T) {
-	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	started := make(chan struct{})
-	release := make(chan struct{})
-	finished := make(chan struct{})
-	server := &http.Server{
-		Handler: http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+// mcpPipeListener serves in-memory connections so a test runs on synctest's
+// virtual clock: "the handler has not returned yet" is a settled fact there,
+// not a guess about how long to wait.
+type mcpPipeListener struct {
+	conns  chan net.Conn
+	closed chan struct{}
+	once   sync.Once
+}
+
+func newMCPPipeListener() *mcpPipeListener {
+	return &mcpPipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
+}
+
+func (l *mcpPipeListener) Accept() (net.Conn, error) {
+	select {
+	case conn := <-l.conns:
+		return conn, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *mcpPipeListener) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return nil
+}
+
+func (l *mcpPipeListener) Addr() net.Addr { return &net.UnixAddr{Name: "pipe", Net: "unix"} }
+
+// get sends one GET through the listener and reports the transport error.
+func (l *mcpPipeListener) get(ctx context.Context) error {
+	transport := &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
+		client, server := net.Pipe()
+		select {
+		case l.conns <- server:
+			return client, nil
+		case <-l.closed:
+			return nil, net.ErrClosed
+		}
+	}}
+	defer transport.CloseIdleConnections()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://mcp.example/", nil)
+	if err != nil {
+		return err
+	}
+	response, err := transport.RoundTrip(request)
+	if err != nil {
+		return err
+	}
+	return response.Body.Close()
+}
+
+func TestMCPHTTPStopWaitsForInflightHandlers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		listener := newMCPPipeListener()
+		started := make(chan struct{})
+		release := make(chan struct{})
+		finished := make(chan struct{})
+		requestCanceled := make(chan bool, 1)
+		server := &http.Server{
+			Handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				close(started)
+				<-release
+				requestCanceled <- request.Context().Err() != nil
+				close(finished)
+				writer.WriteHeader(http.StatusNoContent)
+			}),
+			ReadHeaderTimeout: 5 * time.Second,
+		}
+		var withdrawn atomic.Bool
+		withdraw := func() error {
+			withdrawn.Store(true)
+			return nil
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		stopped := make(chan error, 1)
+		go func() { stopped <- runMCPHTTPServer(ctx, server, listener, withdraw) }()
+
+		response := make(chan error, 1)
+		go func() { response <- listener.get(t.Context()) }()
+		<-started
+
+		cancel()
+		synctest.Wait()
+		select {
+		case err := <-stopped:
+			t.Fatalf("server returned before the in-flight handler completed: %v", err)
+		default:
+		}
+		require.True(t, withdrawn.Load(), "the discovery record still advertised a server that had stopped accepting")
+
+		close(release)
+		require.NoError(t, <-stopped)
+		select {
+		case <-finished:
+		default:
+			t.Fatal("server returned before handler cleanup completed")
+		}
+		require.True(t, <-requestCanceled, "shutdown must cancel in-flight request contexts")
+		require.NoError(t, <-response)
+	})
+}
+
+// A listener that fails on its own ends the requests in flight at once: the
+// server is stopping, and they must not hold it open until the drain deadline.
+func TestMCPHTTPListenerFailureCancelsInflightRequests(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		listener := newMCPPipeListener()
+		started := make(chan struct{})
+		server := &http.Server{
+			Handler: http.HandlerFunc(func(_ http.ResponseWriter, request *http.Request) {
+				close(started)
+				<-request.Context().Done()
+			}),
+			ReadHeaderTimeout: 5 * time.Second,
+		}
+		stopped := make(chan error, 1)
+		go func() {
+			stopped <- runMCPHTTPServer(t.Context(), server, listener, func() error { return nil })
+		}()
+		response := make(chan error, 1)
+		go func() { response <- listener.get(t.Context()) }()
+		<-started
+
+		require.NoError(t, listener.Close())
+
+		err := <-stopped
+		require.ErrorIs(t, err, net.ErrClosed)
+		require.NotContains(t, err.Error(), "shutdown also failed", "the in-flight request held the drain to its deadline")
+		require.NoError(t, <-response)
+	})
+}
+
+// mcpStdioHold serves one stdio session over in-memory pipes and calls a tool
+// whose body is hold. It returns the channel that receives runMCPStdio's
+// result.
+func mcpStdioHold(ctx context.Context, t *testing.T, hold func(context.Context)) <-chan error {
+	t.Helper()
+	server := sdkmcp.NewServer(&sdkmcp.Implementation{Name: "example-server", Version: "v0"}, nil)
+	sdkmcp.AddTool(server, &sdkmcp.Tool{Name: "hold"},
+		func(ctx context.Context, _ *sdkmcp.CallToolRequest, _ map[string]any) (*sdkmcp.CallToolResult, any, error) {
+			hold(ctx)
+			return &sdkmcp.CallToolResult{}, nil, nil
+		})
+	inputReader, inputWriter := io.Pipe()
+	outputReader, outputWriter := io.Pipe()
+	go func() { _, _ = io.Copy(io.Discard, outputReader) }()
+	result := make(chan error, 1)
+	go func() {
+		result <- runMCPStdio(ctx, server, mcpserver.NewStdioTransport(inputReader, outputWriter))
+	}()
+	for _, line := range []string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"example-client","version":"v0"}}}`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"hold","arguments":{}}}`,
+	} {
+		_, err := io.WriteString(inputWriter, line+"\n")
+		require.NoError(t, err)
+	}
+	return result
+}
+
+// The SDK lets a request in flight finish before it closes a cancelled
+// session, and never cancels it. A stopping server ends the request itself.
+func TestMCPStdioCancelEndsTheRequestInFlight(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		started := make(chan struct{})
+		requestCanceled := make(chan struct{})
+		release := make(chan struct{})
+		t.Cleanup(func() { close(release) })
+		result := mcpStdioHold(ctx, t, func(ctx context.Context) {
+			close(started)
+			select {
+			case <-ctx.Done():
+				close(requestCanceled)
+			case <-release:
+			}
+		})
+		<-started
+
+		cancel()
+		synctest.Wait()
+
+		select {
+		case <-requestCanceled:
+		default:
+			t.Fatal("the request in flight was not cancelled")
+		}
+		select {
+		case err := <-result:
+			require.NoError(t, err)
+		default:
+			t.Fatal("the server was still running after its request in flight ended")
+		}
+	})
+}
+
+func TestMCPStdioShutdownGivesUpOnARequestThatIgnoresCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		started := make(chan struct{})
+		release := make(chan struct{})
+		t.Cleanup(func() { close(release) })
+		result := mcpStdioHold(ctx, t, func(context.Context) {
 			close(started)
 			<-release
-			close(finished)
-			writer.WriteHeader(http.StatusNoContent)
-		}),
-		ReadHeaderTimeout: 5 * time.Second,
-	}
-	serveContext, cancel := context.WithCancel(t.Context())
-	serveDone := make(chan error, 1)
-	go func() { serveDone <- runMCPHTTPServer(serveContext, server, listener) }()
+		})
+		<-started
 
-	requestDone := make(chan error, 1)
-	go func() {
-		request, requestErr := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+listener.Addr().String(), nil)
-		if requestErr != nil {
-			requestDone <- requestErr
-			return
+		cancel()
+		time.Sleep(mcpShutdownTimeout - time.Nanosecond)
+		synctest.Wait()
+		select {
+		case err := <-result:
+			t.Fatalf("the server gave up on the request before the shutdown deadline: %v", err)
+		default:
 		}
-		response, requestErr := http.DefaultClient.Do(request)
-		if requestErr == nil {
-			requestErr = response.Body.Close()
-		}
-		requestDone <- requestErr
-	}()
 
-	select {
-	case <-started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for HTTP handler to start")
-	}
-	cancel()
-	select {
-	case err := <-serveDone:
-		t.Fatalf("server returned before its in-flight handler completed: %v", err)
-	case <-time.After(100 * time.Millisecond): //nolint:kennlint // deadlinetest: absence window; release holds the in-flight handler, so Serve must not return
-	}
-	close(release)
-	require.NoError(t, <-serveDone)
-	select {
-	case <-finished:
-	default:
-		t.Fatal("server returned before handler cleanup completed")
-	}
-	require.NoError(t, <-requestDone)
+		time.Sleep(time.Nanosecond)
+		synctest.Wait()
+		select {
+		case err := <-result:
+			require.ErrorContains(t, err, "MCP stdio session did not stop")
+		default:
+			t.Fatal("the server was still waiting for the request after the shutdown deadline")
+		}
+	})
 }
 
 func TestMCPServeHTTPNonLoopbackRequiresToken(t *testing.T) {
@@ -557,6 +738,60 @@ func TestMCPServeRenewsAdvertisedAutostartDaemon(t *testing.T) {
 	case <-keepalive:
 	case <-time.After(5 * time.Second):
 		t.Fatal("MCP did not send an immediate marked idle keepalive")
+	}
+}
+
+// The keepalive renews the daemon only for a server that started; a failed
+// startup must not hold an autostarted daemon open.
+func TestMCPServeSendsNoKeepaliveWhenStartupFails(t *testing.T) {
+	occupied, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = occupied.Close() })
+	t.Setenv("KATA_MCP_TEST_TOKEN", "example-token")
+	for _, tc := range []struct {
+		name    string
+		args    []string
+		failure string
+	}{
+		{name: "no project scope", args: []string{"mcp", "serve"}, failure: "resolve MCP project scope"},
+		{
+			name:    "HTTP address in use",
+			args:    []string{"mcp", "serve", "--all", "--http", occupied.Addr().String(), "--http-token-env", "KATA_MCP_TEST_TOKEN"},
+			failure: "listen for MCP HTTP",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setupKataEnv(t)
+			t.Setenv("KATA_AUTHOR", "example-agent")
+			t.Chdir(t.TempDir())
+			var keepalives atomic.Int32
+			daemonServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				switch request.URL.Path {
+				case "/api/v1/health":
+					writer.Header().Set("Content-Type", "application/json")
+					_, _ = fmt.Fprintf(writer,
+						`{"ok":true,"api_schema_version":%q,"idle_shutdown":{"timeout":"15m0s","state":"armed"}}`,
+						daemon.APISchemaVersion,
+					)
+				case "/api/v1/ping":
+					keepalives.Add(1)
+					_, _ = writer.Write([]byte(`{"ok":true}`))
+				default:
+					http.NotFound(writer, request)
+				}
+			}))
+			t.Cleanup(daemonServer.Close)
+
+			command := newRootCmd()
+			command.SetIn(bytes.NewReader(nil))
+			command.SetOut(io.Discard)
+			command.SetErr(io.Discard)
+			command.SetArgs(tc.args)
+			command.SetContext(context.WithValue(t.Context(), internalclient.BaseURLKey{}, daemonServer.URL))
+
+			require.ErrorContains(t, command.Execute(), tc.failure)
+			require.Zero(t, keepalives.Load(), "a server that never started must not renew the daemon")
+		})
 	}
 }
 

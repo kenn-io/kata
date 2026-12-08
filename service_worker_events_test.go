@@ -75,22 +75,22 @@ func TestServiceRunExpiresTimedAssignments(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, service.Close()) })
 
-	project, err := service.store.CreateProject(ctx, "hub-project")
+	project, err := service.workers.Store.CreateProject(ctx, "hub-project")
 	require.NoError(t, err)
-	issue, _, err := service.store.CreateIssue(ctx, db.CreateIssueParams{
+	issue, _, err := service.workers.Store.CreateIssue(ctx, db.CreateIssueParams{
 		ProjectID: project.ID,
 		Title:     "expired assignment",
 		Author:    "operator",
 	})
 	require.NoError(t, err)
-	seeded, err := service.store.ClaimOwner(ctx, db.ClaimOwnerParams{
+	seeded, err := service.workers.Store.ClaimOwner(ctx, db.ClaimOwnerParams{
 		IssueID: issue.ID, Actor: "spoke-agent", TTL: time.Minute,
 		Now: time.Now().UTC().Add(-2 * time.Minute),
 	})
 	require.NoError(t, err)
 	require.True(t, seeded.Changed)
 
-	sub := service.broadcaster.Subscribe(daemon.SubFilter{})
+	sub := service.workers.Broadcaster.Subscribe(daemon.SubFilter{})
 	defer sub.Unsub()
 
 	runCtx, cancelRun := context.WithCancel(ctx)
@@ -113,12 +113,12 @@ func TestServiceRunExpiresTimedAssignments(t *testing.T) {
 	require.NotNil(t, expired.IssueID)
 	assert.Equal(t, issue.ID, *expired.IssueID)
 
-	stored, err := service.store.IssueByID(ctx, issue.ID)
+	stored, err := service.workers.Store.IssueByID(ctx, issue.ID)
 	require.NoError(t, err)
 	assert.Nil(t, stored.Owner)
 	assert.Nil(t, stored.AssignmentExpiresOn)
 
-	events, err := service.store.EventsAfter(ctx, db.EventsAfterParams{
+	events, err := service.workers.Store.EventsAfter(ctx, db.EventsAfterParams{
 		ProjectID: project.ID, Types: []string{"issue.assignment_expired"}, Limit: 10,
 	})
 	require.NoError(t, err)
@@ -158,11 +158,11 @@ func TestServiceWorkerEventsReachBroadcasterAndHooks(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, service.Close()) })
 
 	sink := &recordingWorkerSink{}
-	service.publish = daemon.NewEventPublisher(service.broadcaster, sink)
-	sub := service.broadcaster.Subscribe(daemon.SubFilter{})
+	service.workers.Publisher = daemon.NewEventPublisher(service.workers.Broadcaster, sink)
+	sub := service.workers.Broadcaster.Subscribe(daemon.SubFilter{})
 	defer sub.Unsub()
 
-	project, err := service.store.CreateProject(ctx, "spoke-project")
+	project, err := service.workers.Store.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)
 	titlePrefix := true
 	bindingConfig, err := githubsync.EncodeConfig(githubsync.Config{
@@ -170,7 +170,7 @@ func TestServiceWorkerEventsReachBroadcasterAndHooks(t *testing.T) {
 		RepoID: 12345, TitlePrefix: &titlePrefix,
 	})
 	require.NoError(t, err)
-	_, err = service.store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{
+	_, err = service.workers.Store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{
 		ProjectID: project.ID, Provider: "github", SourceKey: "github:R_exampleNode",
 		RemoteID: "R_exampleNode", DisplayName: "example-owner/example-repo",
 		Config: bindingConfig, IntervalSeconds: 300,

@@ -40,12 +40,9 @@ func newAttachmentCmd() *cobra.Command {
 			cmd.Flags().StringVarP(&output, "output", "o", "", "destination (defaults to attachment name)")
 			cmd.Flags().BoolVar(&force, "force", false, "replace the destination")
 		}
-		cmd.RunE = func(cmd *cobra.Command, args []string) error {
-			ctx, base, pid, ref, err := resolveIssueRefForCommand(cmd, args[0])
-			if err != nil {
-				return err
-			}
-			hc, err := longRunningClientFor(ctx, base)
+		cmd.RunE = oneShot(func(_ context.Context, c issueCall) error {
+			cmd, args, ctx, base, pid, ref := c.cmd, c.args, c.api.ctx, c.api.baseURL, c.projectID, c.ref
+			hc, err := longRunningClientForResolved(ctx, c.api.resolved)
 			if err != nil {
 				return err
 			}
@@ -79,7 +76,7 @@ func newAttachmentCmd() *cobra.Command {
 				return err
 			}
 			if action == "rm" {
-				return runMetaPatch(cmd, args[0], metadata.AttachmentPrefix+id, jsontext.Value("null"), "", "unset")
+				return runMetaPatch(c, metadata.AttachmentPrefix+id, jsontext.Value("null"), "", "unset", nil)
 			}
 			e, valid := entries[id]
 			if !valid {
@@ -92,14 +89,14 @@ func newAttachmentCmd() *cobra.Command {
 			if err := downloadAttachmentCLI(ctx, hc, endpoint, e, output, force); err != nil {
 				return err
 			}
-			switch currentOutputMode() {
+			switch c.mode {
 			case outputJSON:
 				return emitJSON(cmd.OutOrStdout(), map[string]any{"attachment_id": id, "path": output, "size": e.Size, "downloaded": true})
 			case outputAgent:
 				_, err = fmt.Fprintf(cmd.OutOrStdout(), "OK docbank-attachments-get attachment_id=%s path=%s size=%d\n", agentValue(id), agentValue(output), e.Size)
 			}
 			return err
-		}
+		})
 		root.AddCommand(cmd)
 	}
 	root.AddCommand(newAttachmentLinkCmd())

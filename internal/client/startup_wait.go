@@ -16,6 +16,14 @@ import (
 )
 
 const (
+	// A daemon is usually ready within tens of milliseconds. The wait adds up
+	// to one probe interval to the first command after a cold start, so it
+	// probes often at first. A daemon that needs longer is migrating or stuck,
+	// and is probed less often.
+	daemonReadinessFastProbe  = 5 * time.Millisecond
+	daemonReadinessFastWindow = time.Second
+	daemonReadinessSlowProbe  = 50 * time.Millisecond
+
 	daemonChildExitGrace                 = 5 * time.Second
 	postgresMigrationProbeInterval       = time.Second
 	postgresMigrationProbeFailureBackoff = 5 * time.Second
@@ -51,8 +59,10 @@ func waitForDaemonStartupWithProbe(
 ) error {
 	deadline := time.NewTimer(wait)
 	defer deadline.Stop()
-	tick := time.NewTicker(50 * time.Millisecond)
+	tick := time.NewTicker(daemonReadinessFastProbe)
 	defer tick.Stop()
+	slowDown := time.NewTimer(daemonReadinessFastWindow)
+	defer slowDown.Stop()
 	var exitedWhileMigrating, exitedBeforeReadiness error
 	var sawCutoverLock, waitingAfterCutover, exitedWhileStoreOwned bool
 	// observeCutover reports whether the lock is held and whether this probe
@@ -149,6 +159,8 @@ func waitForDaemonStartupWithProbe(
 				continue
 			}
 			return fmt.Errorf("%w: daemon startup is still in progress after %s; detached daemon was left running; inspect kata daemon status and kata daemon logs", ErrLocalDaemonUnreachable, wait)
+		case <-slowDown.C:
+			tick.Reset(daemonReadinessSlowProbe)
 		case <-tick.C:
 		}
 	}
@@ -265,7 +277,7 @@ func newMigrationLockProbe() func(context.Context) bool {
 		cancel()
 		if probeErr != nil {
 			// Measure backoff after the failed attempt so a slow timeout does
-			// not keep stalling the 50ms readiness ticker.
+			// not keep stalling the readiness ticker.
 			lastLocked = false
 			nextProbeAt = time.Now().Add(postgresMigrationProbeFailureBackoff)
 			return false

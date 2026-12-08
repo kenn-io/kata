@@ -102,6 +102,8 @@ func newGitHubSyncCmd() *cobra.Command {
 
 func newGitHubSyncEnableCmd() *cobra.Command {
 	var opts githubSyncOptions
+	var mode *generated.EnableIssueSyncRequestBodyStatusSync
+	var cutoff *time.Time
 	cmd := &cobra.Command{
 		Use:   "enable",
 		Short: "enable GitHub sync for this project",
@@ -115,24 +117,20 @@ omitted --status-sync and --title-prefix, but an omitted --interval resets to
 		Example: `  kata sync github enable --repo example-org/example-repo --agent
   kata sync github enable --since 2026-09-01 --status-sync two-way --agent`,
 		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			var mode *generated.EnableIssueSyncRequestBodyStatusSync
+		PreRunE: func(cmd *cobra.Command, _ []string) (err error) {
+			mode = nil
 			if cmd.Flags().Changed("status-sync") {
-				var err error
-				mode, err = issueStatusSyncMode(opts.statusSync)
-				if err != nil {
+				if mode, err = issueStatusSyncMode(opts.statusSync); err != nil {
 					return err
 				}
 			}
-			cutoff, err := githubsync.ParseSince(opts.since)
-			if err != nil {
+			if cutoff, err = githubsync.ParseSince(opts.since); err != nil {
 				return &cliError{Message: err.Error(), Kind: kindValidation, ExitCode: ExitValidation}
 			}
-			ctx := cmd.Context()
-			a, projectID, err := githubSyncProjectAPI(ctx)
-			if err != nil {
-				return err
-			}
+			return nil
+		},
+		RunE: oneShot(func(_ context.Context, c projectCall) error {
+			cmd, a, projectID, apiClient := c.cmd, c.api, c.projectID, c.client
 			if mode != nil {
 				if err := requireIssueStatusSync(a); err != nil {
 					return err
@@ -156,10 +154,6 @@ omitted --status-sync and --title-prefix, but an omitted --interval resets to
 			if strings.TrimSpace(opts.interval) != "" {
 				body.Interval = new(strings.TrimSpace(opts.interval))
 			}
-			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
-			if err != nil {
-				return err
-			}
 			response, callErr := apiClient.EnableIssueSyncWithResponse(a.ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "github"}, Body: body})
 			if err := externalCLITransportError(response, callErr); err != nil {
 				return err
@@ -169,7 +163,7 @@ omitted --status-sync and --title-prefix, but an omitted --interval resets to
 			}
 			bs := response.Body
 			return githubSyncPrintBindingBody(cmd.OutOrStdout(), bs, "enabled")
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.statusSync, "status-sync", "", "status direction: one-way or two-way (omitted preserves saved mode; new bindings default to one-way)")
 	cmd.Flags().StringVar(&opts.repo, "repo", "", "GitHub repository as owner/repo")
@@ -178,25 +172,6 @@ omitted --status-sync and --title-prefix, but an omitted --interval resets to
 	cmd.Flags().StringVar(&opts.since, "since", "", "only import issues updated after YYYY-MM-DD (UTC) or RFC3339 with whole seconds; omit to keep the cutoff, use --since= to clear it")
 	cmd.Flags().BoolVar(&opts.titlePrefix, "title-prefix", true, "prefix titles with [GitHub #N]; false keeps source titles and adds the github label (omitted preserves saved choice)")
 	return cmd
-}
-
-// githubSyncProjectAPI is the connected daemon plus the workspace's project
-// ID — the pairing githubSyncProjectClient used to return as a four-value
-// tuple.
-func githubSyncProjectAPI(ctx context.Context) (daemonAPI, int64, error) {
-	a, err := dialDaemon(ctx)
-	if err != nil {
-		return daemonAPI{}, 0, err
-	}
-	start, err := resolveStartPath(flags.Workspace)
-	if err != nil {
-		return daemonAPI{}, 0, err
-	}
-	projectID, _, err := resolveProjectIDAndNameWithClient(a, start)
-	if err != nil {
-		return daemonAPI{}, 0, err
-	}
-	return a, projectID, nil
 }
 
 func githubSyncResolveBinding(

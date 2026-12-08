@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"sync"
@@ -18,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kit/lifecycle"
 )
 
 func TestRunQuitReportsSessionWhileDeliveryIsStalled(t *testing.T) {
@@ -705,4 +707,67 @@ func TestInitialDetail_InitAddsFourDetailFetches(t *testing.T) {
 	detailBatch, ok := directBatch[len(directBatch)-1]().(tea.BatchMsg)
 	require.True(t, ok)
 	assert.Len(t, detailBatch, 4, "initial detail must fetch issue, comments, events, and links")
+}
+
+// startedModel closes started once the program is running.
+type startedModel struct{ started chan struct{} }
+
+func (m startedModel) Init() tea.Cmd {
+	return func() tea.Msg {
+		close(m.started)
+		return nil
+	}
+}
+func (m startedModel) Update(tea.Msg) (tea.Model, tea.Cmd) { return m, nil }
+func (m startedModel) View() tea.View                      { return tea.NewView("") }
+
+func TestRunProgramQuitsAndReportsAStreamThatPanics(t *testing.T) {
+	started := make(chan struct{})
+	streams := lifecycle.NewWorkers()
+	streams.Go("event stream", func() {
+		<-started
+		panic("boom")
+	})
+	program := tea.NewProgram(startedModel{started: started},
+		tea.WithInput(nil), tea.WithOutput(io.Discard), tea.WithoutRenderer(), tea.WithoutSignalHandler())
+
+	// A log line written while the program owns the terminal draws over the UI.
+	var logged, stderr bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	err := runUntilQuit(t.Context(), program, streams, &stderr)
+
+	require.ErrorContains(t, err, "worker event stream: panic: boom")
+	assert.Empty(t, logged.String())
+	assert.Contains(t, stderr.String(), "TestRunProgramQuitsAndReportsAStreamThatPanics",
+		"the stack of the stream that panicked must reach the user")
+}
+
+// Once the program has returned, the terminal is restored, so a stream that
+// panics while it is being joined must be logged where the user can see it.
+func TestRunProgramLogsAStreamThatPanicsAfterTheProgramEnds(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	streams := lifecycle.NewWorkers()
+	streams.Go("event stream", func() {
+		<-release
+		panic("boom")
+	})
+	program := tea.NewProgram(startedModel{started: started},
+		tea.WithInput(nil), tea.WithOutput(io.Discard), tea.WithoutRenderer(), tea.WithoutSignalHandler())
+	var logged bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	go func() {
+		<-started
+		program.Quit()
+	}()
+
+	require.NoError(t, runUntilQuit(t.Context(), program, streams, io.Discard))
+	close(release)
+	require.NoError(t, streams.Wait(t.Context()))
+
+	assert.Contains(t, logged.String(), "worker panicked")
 }

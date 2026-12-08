@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"log"
 
 	"go.kenn.io/kata/internal/config"
@@ -21,16 +20,16 @@ type mcpEventsStartup struct {
 	Log         *log.Logger
 }
 
-// startMCPEvents builds the daemon-owned Events service and runs its delivery
-// worker under the daemon's worker group, which the shutdown coordinator
-// cancels and joins before the store closes.
+// newMCPEvents builds the daemon-owned Events service. The shared worker
+// module runs its delivery worker, which the daemon joins on shutdown before
+// the store closes.
 //
 // Events failures never stop the daemon. A missing, corrupt or mismatched key
 // leaves the service built but disabled; a construction failure leaves it nil.
 // Either way the returned reason is what the status route reports, and every
 // other daemon function keeps working. A nil service with an empty reason
 // means Events is not enabled in configuration.
-func startMCPEvents(ctx context.Context, workers *daemonWorkerGroup, in mcpEventsStartup) (*mcpevents.Service, string) {
+func newMCPEvents(ctx context.Context, in mcpEventsStartup) (*mcpevents.Service, string) {
 	if !in.Config.MCPEvents.Enabled {
 		return nil, ""
 	}
@@ -60,11 +59,6 @@ func startMCPEvents(ctx context.Context, workers *daemonWorkerGroup, in mcpEvent
 	if availability := service.Availability(); !availability.Enabled {
 		in.Log.Printf("MCP Events disabled: %s", availability.Reason)
 	}
-	workers.Go(func() {
-		if err := service.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			in.Log.Printf("MCP Events worker: %v", err)
-		}
-	})
 	return service, ""
 }
 
@@ -77,11 +71,10 @@ func mcpEventsKeyPath(storageID string) (string, error) {
 	return config.MCPEventsKeyPath(home, storageID), nil
 }
 
-// startDaemonMCPEvents wires the daemon's own authority, wake source and key
-// file into startMCPEvents.
-func startDaemonMCPEvents(
+// newDaemonMCPEvents wires the daemon's own authority, wake source and key
+// file into newMCPEvents.
+func newDaemonMCPEvents(
 	ctx context.Context,
-	workers *daemonWorkerGroup,
 	dcfg *config.DaemonConfig,
 	storageID string,
 	store db.Storage,
@@ -96,7 +89,7 @@ func startDaemonMCPEvents(
 		daemonLog.Printf("MCP Events disabled: %v", err)
 		return nil, mcpevents.ReasonStartFailed
 	}
-	return startMCPEvents(ctx, workers, mcpEventsStartup{
+	return newMCPEvents(ctx, mcpEventsStartup{
 		Config:      *dcfg,
 		KeyPath:     keyPath,
 		Store:       store,

@@ -54,15 +54,7 @@ func prepareProjectMutation(a daemonAPI, start string, resolveNow bool) (*projec
 	return p, nil
 }
 
-func prepareIssueMutation(cmd *cobra.Command, ref string, resolveNow bool) (*projectMutation, resolvedIssueRef, error) {
-	start, err := resolveStartPath(flags.Workspace)
-	if err != nil {
-		return nil, resolvedIssueRef{}, err
-	}
-	a, err := dialDaemon(cmd.Context())
-	if err != nil {
-		return nil, resolvedIssueRef{}, err
-	}
+func prepareIssueMutation(cmd *cobra.Command, a daemonAPI, start, ref string, resolveNow bool) (*projectMutation, resolvedIssueRef, error) {
 	project := strings.TrimSpace(flags.Project)
 	// ResolveRef fills ProjectName for both explicit and inherited names.
 	// Preserve the source so workspace-bound refs retain alias resolution

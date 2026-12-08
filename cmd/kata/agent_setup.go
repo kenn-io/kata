@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -353,9 +355,22 @@ func newAgentSetupCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
+		// Kata sets up hooks for Claude Code and Codex. Kit's own detection also
+		// finds agents kata cannot inspect, which would fail the run for them.
+		names := args
+		if len(names) == 0 {
+			for _, name := range []string{"claude", "codex"} {
+				if _, err := exec.LookPath(name); err == nil {
+					names = append(names, name)
+				}
+			}
+			if len(names) == 0 {
+				return errors.New("no supported agent found; install Claude Code or Codex, or name an agent")
+			}
+		}
 		var warnings []string
 		report, err := agentsetup.Run(cmd.Context(), agentsetup.Options{
-			Agents: args, CheckOnly: check, SetupCommand: "kata agent setup", RepairCommand: "kata agent setup",
+			Agents: names, CheckOnly: check, SetupCommand: "kata agent setup", RepairCommand: "kata agent setup",
 			Items: func(name string) ([]agentsetup.Item, error) {
 				items, err := agentSetupItemsWithWarnings(name, workspace, func(warning string) {
 					warnings = append(warnings, warning)

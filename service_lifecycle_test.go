@@ -2,6 +2,7 @@ package kata
 
 import (
 	"bufio"
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -34,15 +35,15 @@ func TestServiceCloseTerminatesActiveEventStream(t *testing.T) {
 	defer func() { _ = response.Body.Close() }()
 	require.Equal(t, http.StatusOK, response.StatusCode)
 
-	project, err := service.store.CreateProject(t.Context(), "example-project")
+	project, err := service.workers.Store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	_, event, err := service.store.CreateIssue(t.Context(), db.CreateIssueParams{
+	_, event, err := service.workers.Store.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: project.ID,
 		Title:     "observe shutdown",
 		Author:    "example-user",
 	})
 	require.NoError(t, err)
-	service.broadcaster.Broadcast(daemon.NewEventMsg(project.ID, event))
+	service.workers.Broadcaster.Broadcast(daemon.NewEventMsg(project.ID, event))
 
 	reader := bufio.NewReader(response.Body)
 	eventSeen := make(chan error, 1)
@@ -104,8 +105,8 @@ func TestServiceEnsureProjectBroadcastsAndEnqueuesExactCreatedEvent(t *testing.T
 	t.Cleanup(func() { require.NoError(t, service.Close()) })
 
 	sink := &serviceRecordingSink{}
-	service.publish = daemon.NewEventPublisher(service.broadcaster, sink)
-	subscription := service.broadcaster.Subscribe(daemon.SubFilter{})
+	service.workers.Publisher = daemon.NewEventPublisher(service.workers.Broadcaster, sink)
+	subscription := service.workers.Broadcaster.Subscribe(daemon.SubFilter{})
 	defer subscription.Unsub()
 
 	result, err := service.EnsureProject(t.Context(), ProjectSpec{
@@ -126,7 +127,7 @@ func TestServiceEnsureProjectBroadcastsAndEnqueuesExactCreatedEvent(t *testing.T
 	assert.Equal(t, db.SystemActor, msg.Event.Actor)
 	require.Len(t, sink.events, 1)
 	assert.Equal(t, *msg.Event, sink.events[0])
-	persisted, err := service.store.EventsAfter(t.Context(), db.EventsAfterParams{
+	persisted, err := service.workers.Store.EventsAfter(t.Context(), db.EventsAfterParams{
 		ProjectID: result.Project.ID, Limit: 10,
 	})
 	require.NoError(t, err)
@@ -140,4 +141,24 @@ type serviceRecordingSink struct {
 
 func (s *serviceRecordingSink) Enqueue(event db.Event) {
 	s.events = append(s.events, event)
+}
+
+// TestServiceRunsAgainUntilClosed pins the run guard across sequential runs:
+// a returned Run frees the service for the next one, a Run whose context has
+// already ended is a clean stop, and Close refuses every later Run.
+func TestServiceRunsAgainUntilClosed(t *testing.T) {
+	service, err := New(t.Context(), Config{
+		DSN:  filepath.Join(t.TempDir(), "service.db"),
+		Auth: AuthConfig{TrustCallerAuthentication: true},
+	})
+	require.NoError(t, err)
+
+	for range 2 {
+		runCtx, cancel := context.WithCancel(t.Context())
+		cancel()
+		require.NoError(t, service.Run(runCtx))
+	}
+	require.NoError(t, service.Close())
+	require.EqualError(t, service.Run(t.Context()), "kata: service is closed")
+	require.EqualError(t, service.RunSemanticIndex(t.Context()), "kata: service is closed")
 }

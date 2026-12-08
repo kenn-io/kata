@@ -100,11 +100,11 @@ func (s *Service) EnsureProject(ctx context.Context, spec ProjectSpec) (EnsurePr
 		return exactProjectResult(existing, spec)
 	}
 
-	created, event, createErr := s.store.CreateProjectWithUIDAndEvent(
+	created, event, createErr := s.workers.Store.CreateProjectWithUIDAndEvent(
 		callCtx, spec.Name, spec.UID, db.SystemActor,
 	)
 	if createErr == nil {
-		s.publish.Event(created.ID, event)
+		s.workers.Publisher.Event(created.ID, event)
 		return EnsureProjectResult{Project: publicProject(created), Created: true}, nil
 	}
 
@@ -154,7 +154,7 @@ func (s *Service) ArchiveProject(
 		return ProjectMutationResult{Project: publicProject(existing)}, nil
 	}
 
-	archived, event, err := s.store.RemoveProject(callCtx, db.RemoveProjectParams{
+	archived, event, err := s.workers.Store.RemoveProject(callCtx, db.RemoveProjectParams{
 		ProjectID: existing.ID, Actor: actor, Force: true,
 	})
 	if errors.Is(err, db.ErrProjectAlreadyArchived) {
@@ -174,7 +174,7 @@ func (s *Service) ArchiveProject(
 		return ProjectMutationResult{}, fmt.Errorf("kata: archive project: %w", err)
 	}
 	if event != nil {
-		s.publish.Event(archived.ID, *event)
+		s.workers.Publisher.Event(archived.ID, *event)
 	}
 	return ProjectMutationResult{Project: publicProject(archived), Changed: true}, nil
 }
@@ -242,7 +242,7 @@ func (s *Service) PurgeArchivedProject(
 	if existing.DeletedAt == nil {
 		return ProjectPurgeResult{}, ErrProjectNotArchived
 	}
-	enrollments, err := s.store.ListProjectFederationEnrollments(callCtx, existing.ID)
+	enrollments, err := s.workers.Store.ListProjectFederationEnrollments(callCtx, existing.ID)
 	if err != nil {
 		return ProjectPurgeResult{}, fmt.Errorf("kata: list federation enrollments: %w", err)
 	}
@@ -250,7 +250,7 @@ func (s *Service) PurgeArchivedProject(
 	if reason = strings.TrimSpace(reason); reason != "" {
 		params.Reason = &reason
 	}
-	log, err := s.store.PurgeProject(callCtx, params)
+	log, err := s.workers.Store.PurgeProject(callCtx, params)
 	switch {
 	case errors.Is(err, db.ErrNotFound):
 		return ProjectPurgeResult{}, ErrProjectNotFound
@@ -266,7 +266,7 @@ func (s *Service) PurgeArchivedProject(
 		return ProjectPurgeResult{}, fmt.Errorf("kata: purge project: %w", err)
 	}
 	if log.PurgeResetAfterEventID != nil {
-		s.publish.Reset(existing.ID, *log.PurgeResetAfterEventID)
+		s.workers.Publisher.Reset(existing.ID, *log.PurgeResetAfterEventID)
 	}
 	return ProjectPurgeResult{
 		Project: publicProject(existing), PurgeLogUID: log.UID,
@@ -289,7 +289,7 @@ func validateProjectSpec(spec ProjectSpec) error {
 }
 
 func (s *Service) projectByUID(ctx context.Context, uid string) (db.Project, bool, error) {
-	project, err := s.store.ProjectByUID(ctx, uid)
+	project, err := s.workers.Store.ProjectByUID(ctx, uid)
 	if errors.Is(err, db.ErrNotFound) {
 		return db.Project{}, false, nil
 	}
@@ -300,7 +300,7 @@ func (s *Service) projectByUID(ctx context.Context, uid string) (db.Project, boo
 }
 
 func (s *Service) projectByName(ctx context.Context, name string) (db.Project, bool, error) {
-	project, err := s.store.ProjectByNameIncludingArchived(ctx, name)
+	project, err := s.workers.Store.ProjectByNameIncludingArchived(ctx, name)
 	if errors.Is(err, db.ErrNotFound) {
 		return db.Project{}, false, nil
 	}
@@ -342,7 +342,7 @@ func (s *Service) beginHostCall(ctx context.Context) (context.Context, func(), e
 		s.mu.Unlock()
 		return nil, nil, errors.New("kata: service is closed")
 	}
-	s.handlerWG.Add(1)
+	s.handlers.Add(1)
 	lifetimeCtx := s.lifetimeCtx
 	s.mu.Unlock()
 
@@ -351,7 +351,7 @@ func (s *Service) beginHostCall(ctx context.Context) (context.Context, func(), e
 	done := func() {
 		stopLifetimeCancel()
 		cancel()
-		s.handlerWG.Done()
+		s.handlers.Done()
 	}
 	return callCtx, done, nil
 }

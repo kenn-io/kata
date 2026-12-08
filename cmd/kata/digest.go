@@ -25,6 +25,7 @@ func newDigestCmd() *cobra.Command {
 		projectIDArg int64
 		allProjects  bool
 		actors       []string
+		since, until time.Time
 	)
 	cmd := &cobra.Command{
 		Use:   "digest",
@@ -37,7 +38,7 @@ By default, digest is scoped to the current workspace's project. Use
 --project-id to scope to a specific project, or --all for a
 cross-project digest.`,
 		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		PreRunE: func(*cobra.Command, []string) error {
 			if allProjects && strings.TrimSpace(flags.Workspace) != "" {
 				return &cliError{Message: "--all and --workspace are mutually exclusive", Kind: kindUsage, ExitCode: ExitUsage}
 			}
@@ -63,11 +64,10 @@ cross-project digest.`,
 				}
 			}
 			now := time.Now().UTC()
-			since, err := timeparse.Since(sinceStr, now)
-			if err != nil {
+			var err error
+			if since, err = timeparse.Since(sinceStr, now); err != nil {
 				return &cliError{Message: err.Error(), Kind: kindValidation, ExitCode: ExitValidation}
 			}
-			var until time.Time
 			if untilStr == "" {
 				until = now
 			} else {
@@ -83,16 +83,10 @@ cross-project digest.`,
 					ExitCode: ExitValidation,
 				}
 			}
-
-			ctx := cmd.Context()
-			ctx, baseURL, err := ensureDaemonContext(ctx)
-			if err != nil {
-				return err
-			}
-			client, err := httpClientFor(ctx, baseURL)
-			if err != nil {
-				return err
-			}
+			return nil
+		},
+		RunE: oneShot(func(_ context.Context, c daemonCall) error {
+			cmd, ctx, baseURL, client := c.cmd, c.api.ctx, c.api.baseURL, c.api.client
 			bs, err := fetchDigest(ctx, client, baseURL, digestURLOpts{
 				ProjectIDArg: projectIDArg,
 				AllProjects:  allProjects,
@@ -104,7 +98,7 @@ cross-project digest.`,
 				return err
 			}
 
-			mode := currentOutputMode()
+			mode := c.mode
 			if mode == outputJSON {
 				var buf bytes.Buffer
 				if err := emitJSON(&buf, jsontext.Value(bs)); err != nil {
@@ -117,7 +111,7 @@ cross-project digest.`,
 				return printDigestAgent(cmd, bs)
 			}
 			return printDigestHuman(cmd, bs)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&sinceStr, "since", "", "window start (duration like 24h or RFC3339)")
 	cmd.Flags().StringVar(&untilStr, "until", "", "window end (default: now)")

@@ -47,9 +47,9 @@ func newConnectorListCmd() *cobra.Command {
 		Use:   "list",
 		Short: "list configured connector instances",
 		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx := cmd.Context()
-			apiClient, err := connectorAPIClient(ctx, true)
+		RunE: oneShot(func(_ context.Context, c daemonCall) error {
+			cmd, ctx := c.cmd, c.api.ctx
+			apiClient, err := connectorAPIClient(c.api)
 			if err != nil {
 				return err
 			}
@@ -64,7 +64,7 @@ func newConnectorListCmd() *cobra.Command {
 				return fmt.Errorf("connector list: empty response")
 			}
 			return printConnectorList(cmd, resp.Body, resp.JSON200.Connectors)
-		},
+		}),
 	}
 }
 
@@ -73,9 +73,9 @@ func newConnectorStatusCmd() *cobra.Command {
 		Use:   "status <instance>",
 		Short: "show safe connector status",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx := cmd.Context()
-			apiClient, err := connectorAPIClient(ctx, true)
+		RunE: oneShot(func(_ context.Context, c daemonCall) error {
+			cmd, args, ctx := c.cmd, c.args, c.api.ctx
+			apiClient, err := connectorAPIClient(c.api)
 			if err != nil {
 				return err
 			}
@@ -92,7 +92,7 @@ func newConnectorStatusCmd() *cobra.Command {
 				return fmt.Errorf("connector status: empty response")
 			}
 			return printConnector(cmd, resp.Body, *resp.JSON200, false)
-		},
+		}),
 	}
 }
 
@@ -101,9 +101,9 @@ func newConnectorFieldListCmd() *cobra.Command {
 		Use:   "list <instance>",
 		Short: "list public connector field descriptors",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx := cmd.Context()
-			apiClient, err := connectorAPIClient(ctx, true)
+		RunE: oneShot(func(_ context.Context, c daemonCall) error {
+			cmd, args, ctx := c.cmd, c.args, c.api.ctx
+			apiClient, err := connectorAPIClient(c.api)
 			if err != nil {
 				return err
 			}
@@ -120,7 +120,7 @@ func newConnectorFieldListCmd() *cobra.Command {
 				return fmt.Errorf("connector fields: empty response")
 			}
 			return printConnectorFields(cmd, resp.Body, args[0], resp.JSON200.Fields)
-		},
+		}),
 	}
 }
 
@@ -130,12 +130,15 @@ func newConnectorFieldMapCmd() *cobra.Command {
 		Use:   "map <instance> <kata-field>",
 		Short: "map a connector field bidirectionally",
 		Args:  cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		PreRunE: func(cmd *cobra.Command, _ []string) error {
 			if !cmd.Flags().Changed("external") || strings.TrimSpace(external) == "" {
 				return externalCLIValidation("--external is required")
 			}
-			ctx := cmd.Context()
-			apiClient, err := connectorAPIClient(ctx, true)
+			return nil
+		},
+		RunE: oneShot(func(_ context.Context, c daemonCall) error {
+			cmd, args, ctx := c.cmd, c.args, c.api.ctx
+			apiClient, err := connectorAPIClient(c.api)
 			if err != nil {
 				return err
 			}
@@ -153,7 +156,7 @@ func newConnectorFieldMapCmd() *cobra.Command {
 				return fmt.Errorf("map connector field: empty response")
 			}
 			return printConnectorMapping(cmd, resp.Body, args[0], *resp.JSON200)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&external, "external", "", "external field selector")
 	return cmd
@@ -164,9 +167,9 @@ func newConnectorFieldUnmapCmd() *cobra.Command {
 		Use:   "unmap <instance> <kata-field>",
 		Short: "disable a connector field mapping",
 		Args:  cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx := cmd.Context()
-			apiClient, err := connectorAPIClient(ctx, true)
+		RunE: oneShot(func(_ context.Context, c daemonCall) error {
+			cmd, args, ctx := c.cmd, c.args, c.api.ctx
+			apiClient, err := connectorAPIClient(c.api)
 			if err != nil {
 				return err
 			}
@@ -183,24 +186,18 @@ func newConnectorFieldUnmapCmd() *cobra.Command {
 				return fmt.Errorf("unmap connector field: empty response")
 			}
 			return printConnectorMapping(cmd, resp.Body, args[0], *resp.JSON200)
-		},
+		}),
 	}
 }
 
-func connectorAPIClient(ctx context.Context, longRunning bool) (*kataclient.Client, error) {
-	ctx, baseURL, err := ensureDaemonContext(ctx)
+// connectorAPIClient builds a client without the request budget: connector
+// calls wait on the external system.
+func connectorAPIClient(a daemonAPI) (*kataclient.Client, error) {
+	httpClient, err := longRunningClientForResolved(a.ctx, a.resolved)
 	if err != nil {
 		return nil, err
 	}
-	httpClientForRequest := httpClientFor
-	if longRunning {
-		httpClientForRequest = longRunningClientFor
-	}
-	httpClient, err := httpClientForRequest(ctx, baseURL)
-	if err != nil {
-		return nil, err
-	}
-	return kataclient.NewWithHTTPClient(baseURL, httpClient)
+	return kataclient.NewWithHTTPClient(a.baseURL, httpClient)
 }
 
 func externalCLITransportError[T any](resp *T, callErr error) error {

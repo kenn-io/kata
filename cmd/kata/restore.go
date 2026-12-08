@@ -1,12 +1,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json/v2"
 	"fmt"
 	"io"
 
 	"github.com/spf13/cobra"
-	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -23,23 +23,11 @@ func newRestoreCmd() *cobra.Command {
 		Long:    `Restore a soft-deleted issue. Permanently purged issues cannot be restored.`,
 		Example: `  kata restore abc4 --agent`,
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx, baseURL, pid, issue, err := resolveIssueRefForCommand(cmd, args[0])
-			if err != nil {
-				return err
-			}
-			actor, _ := resolveActor(ctx, flags.As, nil)
-			client, err := httpClientFor(ctx, baseURL)
-			if err != nil {
-				return err
-			}
-			apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
-			if err != nil {
-				return err
-			}
-			response, callErr := apiClient.RestoreIssueWithResponse(ctx, &generated.RestoreIssueRequestOptions{
-				PathParams: &generated.RestoreIssuePath{ProjectID: pid, Ref: issue.RefForAPI},
-				Body:       &generated.RestoreIssueBody{Actor: actor},
+		RunE: oneShot(func(_ context.Context, c issueCall) error {
+			cmd, issue := c.cmd, c.ref
+			response, callErr := c.client.RestoreIssueWithResponse(c.api.ctx, &generated.RestoreIssueRequestOptions{
+				PathParams: &generated.RestoreIssuePath{ProjectID: c.projectID, Ref: issue.RefForAPI},
+				Body:       &generated.RestoreIssueBody{Actor: c.actor},
 			})
 			if err := externalCLITransportError(response, callErr); err != nil {
 				return err
@@ -48,14 +36,14 @@ func newRestoreCmd() *cobra.Command {
 				return err
 			}
 			bs := response.Body
-			if currentOutputMode() == outputJSON {
+			if c.mode == outputJSON {
 				return printMutationWithApplied(cmd, bs, nil, issue.ProjectName)
 			}
 			displayRef, err := mutationIssueRefForOutput(cmd, bs, issue.ProjectName)
 			if err != nil {
 				return err
 			}
-			if currentOutputMode() == outputAgent {
+			if c.mode == outputAgent {
 				var m agentIssueMutation
 				if err := json.Unmarshal(bs, &m); err != nil {
 					return err
@@ -65,12 +53,12 @@ func newRestoreCmd() *cobra.Command {
 					return writeAgentField(w, "Deleted", "false")
 				})
 			}
-			if !flags.Quiet && currentOutputMode() == outputHuman {
+			if !c.flags.Quiet && c.mode == outputHuman {
 				_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s restored\n", displayRef)
 				return err
 			}
 			_, err = fmt.Fprintln(cmd.OutOrStdout(), displayRef)
 			return err
-		},
+		}),
 	}
 }

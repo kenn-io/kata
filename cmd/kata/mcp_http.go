@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+	"sync"
 	"time"
 
 	"go.kenn.io/kata/internal/config"
@@ -20,7 +21,9 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const mcpHTTPShutdownTimeout = 10 * time.Second
+// mcpShutdownTimeout bounds how long a stopping server waits for the requests
+// in flight.
+const mcpShutdownTimeout = 10 * time.Second
 
 func resolveMCPHTTPToken(address, tokenFile, tokenEnv string, trustPrivateNetwork bool) (string, error) {
 	address = strings.TrimSpace(address)
@@ -99,6 +102,7 @@ func serveMCPHTTP(
 	token string,
 	legacyServer, currentServer *sdkmcp.Server,
 	discoveryDirectory, backendURL string,
+	keepAwake func() context.CancelFunc,
 ) (result error) {
 	listener, err := new(net.ListenConfig).Listen(ctx, "tcp", strings.TrimSpace(address))
 	if err != nil {
@@ -134,31 +138,40 @@ func serveMCPHTTP(
 	if err != nil {
 		return err
 	}
-	defer func() { result = errors.Join(result, cleanup()) }()
+	withdraw := sync.OnceValue(cleanup)
+	defer func() { result = errors.Join(result, withdraw()) }()
 
-	serveContext, cancel := context.WithCancel(ctx)
-	defer cancel()
 	httpServer := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
-		BaseContext:       func(net.Listener) context.Context { return serveContext },
 	}
 
 	if _, err := fmt.Fprintf(status, "kata mcp: listening on http://%s/mcp\n", reportedAuthority); err != nil {
 		return fmt.Errorf("report MCP HTTP listener: %w", err)
 	}
-	return runMCPHTTPServer(serveContext, httpServer, listener)
+	stopKeepalive := keepAwake()
+	defer stopKeepalive()
+	return runMCPHTTPServer(ctx, httpServer, listener, withdraw)
 }
 
-func runMCPHTTPServer(ctx context.Context, server *http.Server, listener net.Listener) error {
+// runMCPHTTPServer serves listener until ctx ends or the listener fails, then
+// waits up to mcpShutdownTimeout for the requests in flight. withdraw removes
+// the discovery record; the caller reports its result.
+func runMCPHTTPServer(ctx context.Context, server *http.Server, listener net.Listener, withdraw func() error) error {
 	shutdownSignal, signalShutdown := context.WithCancel(ctx)
 	defer signalShutdown()
+	// Requests end when the server begins to stop, whichever way it stops, so
+	// they do not hold the drain to its deadline.
+	server.BaseContext = func(net.Listener) context.Context { return shutdownSignal }
 	shutdownDone := make(chan error, 1)
 	go func() {
 		<-shutdownSignal.Done()
+		// Stop advertising before the drain: a client must not be sent to a
+		// server that has stopped accepting.
+		_ = withdraw()
 		shutdownContext, stopShutdown := context.WithTimeout(
-			context.WithoutCancel(shutdownSignal), mcpHTTPShutdownTimeout,
+			context.WithoutCancel(shutdownSignal), mcpShutdownTimeout,
 		)
 		defer stopShutdown()
 		shutdownDone <- server.Shutdown(shutdownContext)

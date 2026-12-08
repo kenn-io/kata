@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/http/pprof"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -322,8 +321,6 @@ type Server struct {
 	api                         huma.API
 	authPolicy                  authPolicy
 	noProjectDataRoutes         noProjectDataRouteMatcher
-
-	shutdownTimeout time.Duration
 }
 
 // ErrHTTPHandlersUnjoined means graceful HTTP shutdown exhausted its deadline
@@ -558,175 +555,6 @@ func registerPprofHandlers(mux *http.ServeMux) {
 	mux.HandleFunc(http.MethodGet+" /debug/pprof/profile", pprof.Profile)
 	mux.HandleFunc(http.MethodGet+" /debug/pprof/symbol", pprof.Symbol)
 	mux.HandleFunc(http.MethodGet+" /debug/pprof/trace", pprof.Trace)
-}
-
-// Run listens on the configured endpoint until ctx is cancelled. The caller is
-// responsible for writing the runtime file once Run has started.
-func (s *Server) Run(ctx context.Context) error {
-	if s.cfg.Endpoint == nil {
-		return errors.New("server: endpoint is required for Run")
-	}
-	l, err := s.cfg.Endpoint.Listen()
-	if err != nil {
-		return err
-	}
-	return s.Serve(ctx, l)
-}
-
-// Serve runs the http server on the provided listener until ctx is cancelled.
-// Useful for tests that bind their own loopback listener (avoiding the
-// listener-close-then-reopen TOCTOU window).
-func (s *Server) Serve(ctx context.Context, l net.Listener) error {
-	return s.serve(ctx, l, s.handler, nil, false)
-}
-
-func (s *Server) serve(
-	ctx context.Context,
-	l net.Listener,
-	handler http.Handler,
-	onExit func(error),
-	restricted bool,
-) error {
-	serveCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	httpSrv := &http.Server{
-		Handler:           handler,
-		ReadHeaderTimeout: 10 * time.Second,
-		// BaseContext roots every request in the daemon ctx so long-lived
-		// SSE handlers exit on Shutdown via r.Context().Done().
-		BaseContext: func(net.Listener) context.Context { return serveCtx },
-	}
-	if restricted {
-		httpSrv.MaxHeaderBytes = federationsigning.MaxHeaderBytes
-		httpSrv.ReadTimeout = 60 * time.Second
-		httpSrv.WriteTimeout = 60 * time.Second
-		httpSrv.IdleTimeout = 10 * time.Second
-	}
-	shutdownDone := make(chan error, 1)
-	go func() {
-		<-serveCtx.Done()
-		shutdownCtx, shutdownCancel := context.WithTimeout(
-			context.WithoutCancel(serveCtx), s.httpShutdownTimeout(),
-		)
-		defer shutdownCancel()
-		shutdownDone <- httpSrv.Shutdown(shutdownCtx)
-	}()
-	serveErr := httpSrv.Serve(l)
-	if errors.Is(serveErr, http.ErrServerClosed) {
-		serveErr = nil
-	}
-	if onExit != nil {
-		onExit(serveErr)
-	}
-	cancel()
-	shutdownErr := <-shutdownDone
-	// A sibling listener or the lifecycle coordinator may close this listener
-	// while Shutdown is doing the same work. The listener is already quiesced;
-	// net.ErrClosed does not mean handlers failed to drain.
-	if errors.Is(shutdownErr, net.ErrClosed) {
-		shutdownErr = nil
-	}
-	if shutdownErr != nil {
-		closeErr := httpSrv.Close()
-		return errors.Join(
-			serveErr,
-			fmt.Errorf("%w: %v", ErrHTTPHandlersUnjoined, shutdownErr),
-			closeErr,
-		)
-	}
-	return serveErr
-}
-
-func (s *Server) httpShutdownTimeout() time.Duration {
-	if s.shutdownTimeout > 0 {
-		return s.shutdownTimeout
-	}
-	return 10 * time.Second
-}
-
-// ServeListeners serves all listener bindings under one lifecycle. A failure
-// on either listener cancels and closes every sibling listener.
-func (s *Server) ServeListeners(ctx context.Context, bindings ...ListenerBinding) error {
-	return s.ServeListenersWithStop(ctx, nil, bindings...)
-}
-
-// ServeListenersWithStop is ServeListeners with an immediate notification
-// when any listener exits. The callback may cancel the daemon root while this
-// method continues joining HTTP handlers.
-func (s *Server) ServeListenersWithStop(
-	ctx context.Context,
-	onStopping func(),
-	bindings ...ListenerBinding,
-) error {
-	return s.ServeListenersWithLifecycle(ctx, nil, onStopping, bindings...)
-}
-
-// ServeListenersWithLifecycle is ServeListenersWithStop with a readiness
-// callback. Readiness is reported only after every listener binding has been
-// validated and its handler has been prepared, immediately before serving.
-func (s *Server) ServeListenersWithLifecycle(
-	ctx context.Context,
-	onReady func() error,
-	onStopping func(),
-	bindings ...ListenerBinding,
-) error {
-	if len(bindings) == 0 {
-		return errors.New("server: at least one listener is required")
-	}
-	runCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	handlers := make([]http.Handler, len(bindings))
-	for i, binding := range bindings {
-		if binding.Listener == nil {
-			return errors.New("server: listener is required")
-		}
-		handler, err := s.HandlerFor(binding.Policy)
-		if err != nil {
-			return err
-		}
-		handlers[i] = handler
-	}
-	if onReady != nil {
-		if err := onReady(); err != nil {
-			return err
-		}
-	}
-	var stopOnce sync.Once
-	var firstCause error
-	stopAll := func(cause error) {
-		stopOnce.Do(func() {
-			firstCause = cause
-			if onStopping != nil {
-				onStopping()
-			}
-			cancel()
-			for _, binding := range bindings {
-				_ = binding.Listener.Close()
-			}
-		})
-	}
-	results := make(chan error, len(bindings))
-	for i, binding := range bindings {
-		handler := handlers[i]
-		go func(binding ListenerBinding, handler http.Handler) {
-			results <- s.serve(runCtx, binding.Listener, handler, stopAll, binding.Policy.Kind == ListenerFederation)
-		}(binding, handler)
-	}
-
-	var serveErrs []error
-	for range len(bindings) {
-		if err := <-results; err != nil {
-			serveErrs = append(serveErrs, err)
-		}
-	}
-	serveErr := errors.Join(serveErrs...)
-	if errors.Is(serveErr, ErrHTTPHandlersUnjoined) || firstCause != nil {
-		return serveErr
-	}
-	if ctx.Err() != nil {
-		return nil
-	}
-	return serveErr
 }
 
 // withCSRFGuards rejects browser-borne requests and enforces JSON content type

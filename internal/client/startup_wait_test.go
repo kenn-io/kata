@@ -161,6 +161,32 @@ func TestWaitForDaemonStartupGrantsReadinessBudgetWhenCutoverEndsAtDeadline(t *t
 	})
 }
 
+// A daemon is usually ready within tens of milliseconds, so the first command
+// after a cold start waits for one probe interval on top of the startup. A
+// daemon that takes longer than a second is probed less often.
+func TestWaitForDaemonStartupProbesOftenAtFirst(t *testing.T) {
+	setupKataEnv(t)
+	t.Setenv("KATA_DSN", "")
+	for _, tc := range []struct {
+		name             string
+		readyAt, noticed time.Duration
+	}{
+		{"fast start", 52 * time.Millisecond, 55 * time.Millisecond},
+		{"slow start", 2030 * time.Millisecond, 2050 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				started := time.Now()
+				err := WaitForDaemonStartup(t.Context(), nil, 5*time.Second, nil, func(context.Context) (bool, error) {
+					return time.Since(started) >= tc.readyAt, nil
+				})
+				require.NoError(t, err)
+				require.Equal(t, tc.noticed, time.Since(started))
+			})
+		})
+	}
+}
+
 func TestWaitForDaemonStartupAllowsCurrentSchemaConcurrentStarterGrace(t *testing.T) {
 	home := setupKataEnv(t)
 	t.Setenv("KATA_DSN", "")

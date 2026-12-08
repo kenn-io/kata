@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"strconv"
 	"strings"
 	"time"
@@ -36,7 +37,7 @@ so reopen the task in TickTick.`,
   kata sync ticktick enable --title-prefix=false --agent`,
 		Args: cobra.NoArgs,
 	}
-	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		config := map[string]any{}
 		invalid := func(message string) error {
 			return &cliError{Message: message, Kind: kindValidation, ExitCode: ExitValidation}
@@ -73,31 +74,30 @@ so reopen the task in TickTick.`,
 			}
 			body.Interval = &value
 		}
-		a, projectID, err := githubSyncProjectAPI(cmd.Context())
-		if err != nil {
-			return err
-		}
-		if statusFlagsChanged {
-			if err := requireIssueStatusSync(a); err != nil {
+		return oneShot(func(_ context.Context, c projectCall) error {
+			a, projectID, cmd := c.api, c.projectID, c.cmd
+			if statusFlagsChanged {
+				if err := requireIssueStatusSync(a); err != nil {
+					return err
+				}
+			}
+			hc, err := longRunningClientForResolved(a.ctx, a.resolved)
+			if err != nil {
 				return err
 			}
-		}
-		a.client, err = longRunningClientForResolved(cmd.Context(), a.resolved)
-		if err != nil {
-			return err
-		}
-		client, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
-		if err != nil {
-			return err
-		}
-		response, callErr := client.EnableIssueSyncWithResponse(a.ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "ticktick"}, Body: body})
-		if err := externalCLITransportError(response, callErr); err != nil {
-			return err
-		}
-		if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
-			return err
-		}
-		return issueSyncPrintBinding(cmd.OutOrStdout(), response.Body, "ticktick", "enabled")
+			client, err := kataclient.NewWithHTTPClient(a.baseURL, hc)
+			if err != nil {
+				return err
+			}
+			response, callErr := client.EnableIssueSyncWithResponse(a.ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "ticktick"}, Body: body})
+			if err := externalCLITransportError(response, callErr); err != nil {
+				return err
+			}
+			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+				return err
+			}
+			return issueSyncPrintBinding(cmd.OutOrStdout(), response.Body, "ticktick", "enabled")
+		})(cmd, args)
 	}
 	cmd.Flags().StringVar(&project, "ticktick-project", "", "TickTick project ID (required initially; --project selects the Kata project)")
 	cmd.Flags().StringVar(&interval, "interval", "", "poll duration or seconds (initial default: 5m; re-enable preserves saved interval)")

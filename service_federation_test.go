@@ -32,9 +32,9 @@ func TestServiceRunWakesFederationOnCommittedEvent(t *testing.T) {
 	hubServer := httptest.NewServer(hubService.Handler())
 	t.Cleanup(hubServer.Close)
 
-	hubProject, err := hubService.store.CreateProject(ctx, "hub-project")
+	hubProject, err := hubService.workers.Store.CreateProject(ctx, "hub-project")
 	require.NoError(t, err)
-	hubBinding, err := hubService.store.EnableProjectFederation(ctx, hubProject.ID, "example-user")
+	hubBinding, err := hubService.workers.Store.EnableProjectFederation(ctx, hubProject.ID, "example-user")
 	require.NoError(t, err)
 
 	credentials := newServiceFederationCredentialStore()
@@ -45,10 +45,10 @@ func TestServiceRunWakesFederationOnCommittedEvent(t *testing.T) {
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, spokeService.Close()) })
-	spokeProject, err := spokeService.store.CreateProjectWithUID(ctx, "spoke-project", hubProject.UID)
+	spokeProject, err := spokeService.workers.Store.CreateProjectWithUID(ctx, "spoke-project", hubProject.UID)
 	require.NoError(t, err)
-	enrollment, err := hubService.store.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
-		SpokeInstanceUID: spokeService.store.InstanceUID(),
+	enrollment, err := hubService.workers.Store.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
+		SpokeInstanceUID: spokeService.workers.Store.InstanceUID(),
 		ProjectID:        &hubProject.ID,
 		Capabilities:     "pull,push",
 		Actor:            "example-user",
@@ -59,7 +59,7 @@ func TestServiceRunWakesFederationOnCommittedEvent(t *testing.T) {
 		http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
 	}))
 	t.Cleanup(offlineHub.Close)
-	_, err = spokeService.store.UpsertFederationBinding(ctx, db.FederationBinding{
+	_, err = spokeService.workers.Store.UpsertFederationBinding(ctx, db.FederationBinding{
 		ProjectID:            spokeProject.ID,
 		Role:                 db.FederationRoleSpoke,
 		HubURL:               offlineHub.URL,
@@ -85,28 +85,28 @@ func TestServiceRunWakesFederationOnCommittedEvent(t *testing.T) {
 		require.NoError(t, <-runDone)
 	})
 	require.Eventually(t, func() bool {
-		status, statusErr := spokeService.store.FederationSyncStatusByProject(ctx, spokeProject.ID)
+		status, statusErr := spokeService.workers.Store.FederationSyncStatusByProject(ctx, spokeProject.ID)
 		return statusErr == nil && status.LastError != nil
 	}, 2*time.Second, 10*time.Millisecond)
 
-	binding, err := spokeService.store.FederationBindingByProject(ctx, spokeProject.ID)
+	binding, err := spokeService.workers.Store.FederationBindingByProject(ctx, spokeProject.ID)
 	require.NoError(t, err)
 	binding.HubURL = hubServer.URL
-	_, err = spokeService.store.UpsertFederationBinding(ctx, binding)
+	_, err = spokeService.workers.Store.UpsertFederationBinding(ctx, binding)
 	require.NoError(t, err)
 	require.NoError(t, credentials.StoreFederationCredential(ctx, spokeProject.UID, FederationCredential{
 		HubURL: hubServer.URL, HubProjectID: hubProject.ID,
 		Token: enrollment.Token, AllowInsecure: true,
 	}))
-	issue, event, err := spokeService.store.CreateIssue(ctx, db.CreateIssueParams{
+	issue, event, err := spokeService.workers.Store.CreateIssue(ctx, db.CreateIssueParams{
 		ProjectID: spokeProject.ID, Title: "wake federation", Author: "example-user",
 	})
 	require.NoError(t, err)
-	spokeService.broadcaster.Broadcast(daemon.NewEventMsg(spokeProject.ID, event))
+	spokeService.workers.Broadcaster.Broadcast(daemon.NewEventMsg(spokeProject.ID, event))
 
 	require.Eventually(t, func() bool {
-		_, issueErr := hubService.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
-		status, statusErr := spokeService.store.FederationSyncStatusByProject(ctx, spokeProject.ID)
+		_, issueErr := hubService.workers.Store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+		status, statusErr := spokeService.workers.Store.FederationSyncStatusByProject(ctx, spokeProject.ID)
 		// The hub commit becomes visible before the spoke finishes pulling its echo.
 		// Keep Run alive until that successful pass clears the seeded offline error.
 		return issueErr == nil && statusErr == nil && status.LastError == nil
@@ -276,9 +276,9 @@ func TestServiceRunEnqueuesHooksForFederationPulledEvents(t *testing.T) {
 	hubServer := httptest.NewServer(hubService.Handler())
 	t.Cleanup(hubServer.Close)
 
-	hubProject, err := hubService.store.CreateProject(ctx, "hub-project")
+	hubProject, err := hubService.workers.Store.CreateProject(ctx, "hub-project")
 	require.NoError(t, err)
-	hubBinding, err := hubService.store.EnableProjectFederation(ctx, hubProject.ID, "example-user")
+	hubBinding, err := hubService.workers.Store.EnableProjectFederation(ctx, hubProject.ID, "example-user")
 	require.NoError(t, err)
 
 	credentials := newServiceFederationCredentialStore()
@@ -290,18 +290,18 @@ func TestServiceRunEnqueuesHooksForFederationPulledEvents(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, spokeService.Close()) })
 	sink := &recordingHookSink{}
-	spokeService.publish = daemon.NewEventPublisher(spokeService.broadcaster, sink)
+	spokeService.workers.Publisher = daemon.NewEventPublisher(spokeService.workers.Broadcaster, sink)
 
-	spokeProject, err := spokeService.store.CreateProjectWithUID(ctx, "spoke-project", hubProject.UID)
+	spokeProject, err := spokeService.workers.Store.CreateProjectWithUID(ctx, "spoke-project", hubProject.UID)
 	require.NoError(t, err)
-	enrollment, err := hubService.store.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
-		SpokeInstanceUID: spokeService.store.InstanceUID(),
+	enrollment, err := hubService.workers.Store.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
+		SpokeInstanceUID: spokeService.workers.Store.InstanceUID(),
 		ProjectID:        &hubProject.ID,
 		Capabilities:     "pull,push",
 		Actor:            "example-user",
 	})
 	require.NoError(t, err)
-	_, err = spokeService.store.UpsertFederationBinding(ctx, db.FederationBinding{
+	_, err = spokeService.workers.Store.UpsertFederationBinding(ctx, db.FederationBinding{
 		ProjectID:            spokeProject.ID,
 		Role:                 db.FederationRoleSpoke,
 		HubURL:               hubServer.URL,
@@ -321,7 +321,7 @@ func TestServiceRunEnqueuesHooksForFederationPulledEvents(t *testing.T) {
 
 	// Create the hub-side issue before Run starts: the runner syncs once
 	// immediately, so the first pull carries this issue's events.
-	hubIssue, _, err := hubService.store.CreateIssue(ctx, db.CreateIssueParams{
+	hubIssue, _, err := hubService.workers.Store.CreateIssue(ctx, db.CreateIssueParams{
 		ProjectID: hubProject.ID, Title: "pulled to spoke", Author: "example-user",
 	})
 	require.NoError(t, err)
@@ -335,7 +335,7 @@ func TestServiceRunEnqueuesHooksForFederationPulledEvents(t *testing.T) {
 	})
 
 	require.Eventually(t, func() bool {
-		_, issueErr := spokeService.store.IssueByUID(ctx, hubIssue.UID, db.IncludeDeletedNo)
+		_, issueErr := spokeService.workers.Store.IssueByUID(ctx, hubIssue.UID, db.IncludeDeletedNo)
 		return issueErr == nil
 	}, 5*time.Second, 20*time.Millisecond, "spoke should pull the hub issue")
 

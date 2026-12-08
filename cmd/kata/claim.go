@@ -2,13 +2,13 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"io"
 	"time"
 
-	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 
 	"github.com/spf13/cobra"
@@ -17,6 +17,7 @@ import (
 func newClaimCmd() *cobra.Command {
 	var force, ifUnowned bool
 	var ttl time.Duration
+	var ttlSeconds *int64
 	cmd := &cobra.Command{
 		Use:   "claim <issue-ref>",
 		Short: "take ownership of an issue (refuses if someone else owns it)",
@@ -30,13 +31,26 @@ kata assign sets a different owner; kata unassign --expect-owner releases.`,
 		Example: `  kata claim abc4 --if-unowned --ttl 2h --agent  # take unowned work
   kata claim abc4 --ttl 2h --agent  # renew before expiry`,
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			ttlSeconds, err := assignmentTTLSeconds(cmd, ttl)
-			if err != nil {
+		PreRunE: func(cmd *cobra.Command, _ []string) (err error) {
+			ttlSeconds, err = assignmentTTLSeconds(cmd, ttl)
+			return err
+		},
+		RunE: oneShot(func(_ context.Context, c commentedIssueCall) error {
+			response, callErr := c.client.ClaimIssueWithResponse(c.api.ctx, &generated.ClaimIssueRequestOptions{
+				PathParams: &generated.ClaimIssuePath{ProjectID: c.projectID, Ref: c.ref.RefForAPI},
+				Body:       &generated.ClaimIssueBody{Actor: &c.actor, Force: &force, IfUnowned: &ifUnowned, TTLSeconds: ttlSeconds},
+			})
+			if response == nil {
+				return externalCLITransportError(response, callErr)
+			}
+			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 				return err
 			}
-			return runClaim(cmd, args[0], force, ifUnowned, ttlSeconds)
-		},
+			if err := c.post(); err != nil {
+				return err
+			}
+			return printClaimMutation(c.cmd, response.Body, c.ref.ProjectName)
+		}),
 	}
 	cmd.Flags().BoolVar(&force, "force", false, "force claim even if already owned by another actor")
 	cmd.Flags().BoolVar(&ifUnowned, "if-unowned", false, "claim only if the issue has no owner")
@@ -58,38 +72,6 @@ func assignmentTTLSeconds(cmd *cobra.Command, ttl time.Duration) (*int64, error)
 	}
 	seconds := int64(ttl / time.Second)
 	return &seconds, nil
-}
-
-func runClaim(cmd *cobra.Command, raw string, force, ifUnowned bool, ttlSeconds *int64) error {
-	comment, handle, err := prepareFollowupComment(cmd)
-	if err != nil {
-		return err
-	}
-	ctx, baseURL, pid, issue, err := resolveIssueRefForCommand(cmd, raw)
-	if err != nil {
-		return err
-	}
-	actor, _ := resolveActor(ctx, flags.As, nil)
-	client, err := httpClientFor(ctx, baseURL)
-	if err != nil {
-		return err
-	}
-	apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
-	if err != nil {
-		return err
-	}
-	response, callErr := apiClient.ClaimIssueWithResponse(ctx, &generated.ClaimIssueRequestOptions{PathParams: &generated.ClaimIssuePath{ProjectID: pid, Ref: issue.RefForAPI}, Body: &generated.ClaimIssueBody{Actor: &actor, Force: &force, IfUnowned: &ifUnowned, TTLSeconds: ttlSeconds}})
-	if response == nil {
-		return externalCLITransportError(response, callErr)
-	}
-	if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
-		return err
-	}
-	bs := response.Body
-	if err := postFollowupComment(ctx, client, baseURL, pid, issue.RefForAPI, actor, comment, handle); err != nil {
-		return err
-	}
-	return printClaimMutation(cmd, bs, issue.ProjectName)
 }
 
 // printClaimMutation formats the claim response for the selected output mode.

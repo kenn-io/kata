@@ -25,6 +25,10 @@ type StdioTransport struct {
 	reader          io.ReadCloser
 	writer          io.Writer
 	maxMessageBytes int
+
+	mu     sync.Mutex
+	closed bool
+	conn   *stdioConnection
 }
 
 // NewStdioTransport creates a bounded stdio transport. A writer that implements
@@ -58,8 +62,29 @@ func (t *StdioTransport) Connect(context.Context) (sdkmcp.Connection, error) {
 	if closer, ok := t.writer.(io.Closer); ok && !sameResource(t.reader, closer) {
 		conn.writerCloser = closer
 	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return nil, sdkmcp.ErrConnectionClosed
+	}
+	t.conn = conn
 	go conn.scan(t.maxMessageBytes)
 	return conn, nil
+}
+
+// Close ends the session Connect started. The SDK sees the stream close,
+// cancels the requests in flight, and returns from Run, which a cancelled
+// context alone does not make it do. A transport closed before Connect
+// refuses to connect.
+func (t *StdioTransport) Close() error {
+	t.mu.Lock()
+	t.closed = true
+	conn := t.conn
+	t.mu.Unlock()
+	if conn == nil {
+		return nil
+	}
+	return conn.Close()
 }
 
 type readResult struct {

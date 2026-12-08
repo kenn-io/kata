@@ -257,19 +257,19 @@ func TestServiceRunReportsWorkerInitiatedContextCancellation(t *testing.T) {
 
 func seedExpiredWorkerClaim(ctx context.Context, t *testing.T, service *Service) db.Issue {
 	t.Helper()
-	project, err := service.store.CreateProject(ctx, "worker-project")
+	project, err := service.workers.Store.CreateProject(ctx, "worker-project")
 	require.NoError(t, err)
-	_, err = service.store.EnableProjectFederation(ctx, project.ID, "worker")
+	_, err = service.workers.Store.EnableProjectFederation(ctx, project.ID, "worker")
 	require.NoError(t, err)
-	issue, _, err := service.store.CreateIssue(ctx, db.CreateIssueParams{
+	issue, _, err := service.workers.Store.CreateIssue(ctx, db.CreateIssueParams{
 		ProjectID: project.ID, Title: "expired claim", Author: "worker",
 	})
 	require.NoError(t, err)
-	_, err = service.store.AcquireClaim(ctx, db.AcquireClaimParams{
+	_, err = service.workers.Store.AcquireClaim(ctx, db.AcquireClaimParams{
 		ProjectID: project.ID,
 		IssueRef:  issue.ShortID,
 		Principal: db.ClaimPrincipal{
-			HolderInstanceUID: service.store.InstanceUID(),
+			HolderInstanceUID: service.workers.Store.InstanceUID(),
 			Holder:            "worker",
 			ClientKind:        "test",
 		},

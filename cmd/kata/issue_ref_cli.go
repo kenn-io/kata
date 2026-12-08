@@ -40,15 +40,24 @@ func resolveIssueRefForCommandWithOptions(
 	ref string,
 	includeArchivedProject bool,
 ) (context.Context, string, int64, resolvedIssueRef, error) {
-	ctx := cmd.Context()
 	start, err := resolveStartPath(flags.Workspace)
 	if err != nil {
 		return nil, "", 0, resolvedIssueRef{}, err
 	}
-	a, err := dialDaemon(ctx)
+	a, err := dialDaemon(cmd.Context())
 	if err != nil {
 		return nil, "", 0, resolvedIssueRef{}, err
 	}
+	pid, resolved, err := resolveIssueTarget(cmd, a, start, ref, includeArchivedProject)
+	if err != nil {
+		return nil, "", 0, resolvedIssueRef{}, err
+	}
+	return a.ctx, a.baseURL, pid, resolved, nil
+}
+
+// resolveIssueTarget binds ref to the ID of its project through the daemon a.
+// start is the workspace path that supplies the project for a bare ref.
+func resolveIssueTarget(cmd *cobra.Command, a daemonAPI, start, ref string, includeArchivedProject bool) (int64, resolvedIssueRef, error) {
 	// Fallback chain for bare refs: --project flag → workspace binding → "".
 	// An explicit --project must override the workspace binding so users
 	// can target a different project from outside (or inside) a workspace
@@ -60,7 +69,7 @@ func resolveIssueRefForCommandWithOptions(
 	}
 	parsed, err := ResolveRef(ref, bareProject)
 	if err != nil {
-		return nil, "", 0, resolvedIssueRef{}, &cliError{
+		return 0, resolvedIssueRef{}, &cliError{
 			Message:  err.Error(),
 			Kind:     kindValidation,
 			ExitCode: ExitValidation,
@@ -68,21 +77,18 @@ func resolveIssueRefForCommandWithOptions(
 	}
 	project, numeric, err := resolveNumericRefProject(cmd, a, ref, includeArchivedProject)
 	if err != nil {
-		return nil, "", 0, resolvedIssueRef{}, err
+		return 0, resolvedIssueRef{}, err
 	}
 	if numeric {
-		return a.ctx, a.baseURL, project.ID, resolvedIssueRef{RefForAPI: parsed.RefForAPI, ProjectName: project.Name}, nil
+		return project.ID, resolvedIssueRef{RefForAPI: parsed.RefForAPI, ProjectName: project.Name}, nil
 	}
 	pid, projectName, err := resolveProjectIDAndNameForRef(
 		a, start, parsed.ProjectName, includeArchivedProject,
 	)
 	if err != nil {
-		return nil, "", 0, resolvedIssueRef{}, err
+		return 0, resolvedIssueRef{}, err
 	}
-	return a.ctx, a.baseURL, pid, resolvedIssueRef{
-		RefForAPI:   parsed.RefForAPI,
-		ProjectName: projectName,
-	}, nil
+	return pid, resolvedIssueRef{RefForAPI: parsed.RefForAPI, ProjectName: projectName}, nil
 }
 
 // resolveNumericRefProject supports numeric project IDs for bare UIDs in show and comment.

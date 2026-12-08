@@ -18,7 +18,6 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/textsafe"
-	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 	"go.kenn.io/kit/tui/markdownrender"
 )
@@ -36,9 +35,22 @@ Redirects and pipelines, including "| less -R", keep plain output.`,
 		Example: `  kata show abc4 --agent
   kata show example-project#abc4 --json`,
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return runShow(cmd, args[0], "show", showRunOptions{Render: render, PlanningDates: planningDates, Selectors: selectors})
+		PreRunE: func(*cobra.Command, []string) error {
+			if planningDates && (currentOutputMode() != outputJSON || render) {
+				return &cliError{Message: "--planning-dates requires --json and cannot be combined with --render", Kind: kindUsage, ExitCode: ExitUsage}
+			}
+			if render && currentOutputMode() != outputHuman {
+				return &cliError{
+					Message:  "kata show --render requires human output",
+					Kind:     kindUsage,
+					ExitCode: ExitUsage,
+				}
+			}
+			return nil
 		},
+		RunE: oneShot(func(_ context.Context, c issueCall) error {
+			return runShow(c, "show", showRunOptions{Render: render, PlanningDates: planningDates, Selectors: selectors})
+		}),
 	}
 	cmd.Flags().BoolVar(&planningDates, "planning-dates", false, "read native planning date values and resolved instants (requires --json)")
 	cmd.Flags().StringVar(&selectors.Thread, "thread", "", "show a comment and its replies across this project (maximum 50)")
@@ -57,31 +69,12 @@ type showRunOptions struct {
 	Selectors     commentref.Options
 }
 
-func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOptions) error {
-	if opts.PlanningDates && (currentOutputMode() != outputJSON || opts.Render) {
-		return &cliError{Message: "--planning-dates requires --json and cannot be combined with --render", Kind: kindUsage, ExitCode: ExitUsage}
-	}
-	if opts.Render && currentOutputMode() != outputHuman {
-		return &cliError{
-			Message:  "kata show --render requires human output",
-			Kind:     kindUsage,
-			ExitCode: ExitUsage,
-		}
-	}
-	ctx, baseURL, pid, ref, err := resolveIssueRefForCommand(cmd, issueRef)
-	if err != nil {
-		return err
-	}
-	client, err := httpClientFor(ctx, baseURL)
-	if err != nil {
-		return err
-	}
+// runShow prints the issue c is bound to. agentOperation names the command in
+// agent output.
+func runShow(c issueCall, agentOperation string, opts showRunOptions) error {
+	cmd, ctx, baseURL, client, pid, ref := c.cmd, c.api.ctx, c.api.baseURL, c.api.client, c.projectID, c.ref
 	if opts.PlanningDates {
-		c, err := kataclient.NewWithHTTPClient(baseURL, client)
-		if err != nil {
-			return err
-		}
-		response, err := c.IssuePlanningDatesWithResponse(ctx, &generated.IssuePlanningDatesRequestOptions{PathParams: &generated.IssuePlanningDatesPath{ProjectID: pid, Ref: ref.RefForAPI}})
+		response, err := c.client.IssuePlanningDatesWithResponse(ctx, &generated.IssuePlanningDatesRequestOptions{PathParams: &generated.IssuePlanningDatesPath{ProjectID: pid, Ref: ref.RefForAPI}})
 		if response == nil {
 			return externalCLITransportError(response, err)
 		}
@@ -97,12 +90,12 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 		}
 	}
 	if opts.Selectors.Inbound == "@self" {
-		actor, _ := resolveActor(ctx, flags.As, nil)
+		actor := c.actor
 		var instance instanceStatusForCLI
 		if err := getInstanceStatus(ctx, client, baseURL, &instance); err != nil {
 			return err
 		}
-		if flags.As == "" && instance.Auth.Actor != "" {
+		if c.flags.As == "" && instance.Auth.Actor != "" {
 			actor = instance.Auth.Actor
 		}
 		opts.Selectors.Inbound = actor
@@ -111,12 +104,8 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 	if err != nil {
 		return err
 	}
-	apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
-	if err != nil {
-		return err
-	}
-	recurrence := showRecurrenceFor(ctx, apiClient, bs)
-	mode := currentOutputMode()
+	recurrence := showRecurrenceFor(ctx, c.client, bs)
+	mode := c.mode
 	if mode == outputJSON {
 		if recurrence != nil {
 			if bs, err = withRecurrence(bs, recurrence); err != nil {

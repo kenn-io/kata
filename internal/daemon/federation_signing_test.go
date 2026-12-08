@@ -384,12 +384,8 @@ func TestFederationIngressBoundsHeaders(t *testing.T) {
 	t.Cleanup(func() { _ = srv.Close() })
 	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	done := make(chan error, 1)
-	go func() {
-		done <- srv.ServeListeners(ctx, daemon.ListenerBinding{Listener: listener, Policy: daemon.ListenerPolicy{Kind: daemon.ListenerFederation}})
-	}()
+	serving, err := srv.Start(t.Context(), daemon.ListenerBinding{Listener: listener, Policy: daemon.ListenerPolicy{Kind: daemon.ListenerFederation}})
+	require.NoError(t, err)
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+listener.Addr().String()+"/unavailable", nil)
 	require.NoError(t, err)
 	req.Header.Set("X-Oversized", strings.Repeat("x", 32<<10))
@@ -397,8 +393,7 @@ func TestFederationIngressBoundsHeaders(t *testing.T) {
 	require.NoError(t, err)
 	_ = resp.Body.Close()
 	require.Equal(t, http.StatusRequestHeaderFieldsTooLarge, resp.StatusCode)
-	cancel()
-	require.NoError(t, <-done)
+	require.NoError(t, serving.Shutdown(t.Context()))
 }
 
 // Sixteen held polls must not prevent another member request from reaching the hub.
@@ -421,11 +416,9 @@ func TestFederationIngressServesMemberPastSixteenConnections(t *testing.T) {
 	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error, 1)
-	go func() {
-		done <- srv.ServeListeners(ctx, daemon.ListenerBinding{Listener: listener, Policy: daemon.ListenerPolicy{Kind: daemon.ListenerFederation}})
-	}()
-	defer func() { cancel(); require.NoError(t, <-done) }()
+	serving, err := srv.Start(ctx, daemon.ListenerBinding{Listener: listener, Policy: daemon.ListenerPolicy{Kind: daemon.ListenerFederation}})
+	require.NoError(t, err)
+	defer func() { cancel(); require.NoError(t, serving.Shutdown(t.Context())) }()
 	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
 	defer client.CloseIdleConnections()
 	cursor, err := env.DB.MaxEventID(t.Context())

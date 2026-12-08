@@ -8,10 +8,15 @@ import (
 	"fmt"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/fx"
+
+	"go.kenn.io/kata/internal/components"
+	"go.kenn.io/kit/lifecycle"
 )
 
 func TestServiceRunTreatsCallerDeadlineAsCleanShutdown(t *testing.T) {
@@ -143,39 +148,37 @@ func TestRunResultAppliesShutdownPolicy(t *testing.T) {
 // rollback from shutdown counts as a clean stop only alongside the terminal
 // error. Anything else is named after the worker that produced it.
 func TestNamedWorkerResultAttributesOnlyRealFailures(t *testing.T) {
-	worker := namedWorker{name: "github-sync"}
-
-	assert.NoError(t, worker.result(nil, nil))
-	assert.NoError(t, worker.result(context.Canceled, context.Canceled))
-	assert.NoError(t, worker.result(
+	assert.NoError(t, workerResult("github-sync", nil, nil))
+	assert.NoError(t, workerResult("github-sync", context.Canceled, context.Canceled))
+	assert.NoError(t, workerResult("github-sync",
 		fmt.Errorf("stopping: %w", context.Canceled), context.Canceled))
-	assert.NoError(t, worker.result(errors.Join(
+	assert.NoError(t, workerResult("github-sync", errors.Join(
 		context.Canceled, fmt.Errorf("stopping: %w", context.Canceled)), context.Canceled))
-	assert.NoError(t, worker.result(context.DeadlineExceeded, context.DeadlineExceeded))
-	assert.NoError(t, worker.result(errors.Join(sql.ErrTxDone, context.Canceled), context.Canceled))
-	require.ErrorIs(t, worker.result(sql.ErrTxDone, context.Canceled), sql.ErrTxDone)
-	assert.NoError(t, worker.result(errors.Join(
+	assert.NoError(t, workerResult("github-sync", context.DeadlineExceeded, context.DeadlineExceeded))
+	assert.NoError(t, workerResult("github-sync", errors.Join(sql.ErrTxDone, context.Canceled), context.Canceled))
+	require.ErrorIs(t, workerResult("github-sync", sql.ErrTxDone, context.Canceled), sql.ErrTxDone)
+	assert.NoError(t, workerResult("github-sync", errors.Join(
 		fmt.Errorf("store scheduled reached floor: %w", driver.ErrBadConn),
 		fmt.Errorf("list due notification issues: %w", context.Canceled),
 		context.Canceled,
 	), context.Canceled))
-	require.ErrorIs(t, worker.result(driver.ErrBadConn, context.Canceled), driver.ErrBadConn)
-	require.ErrorIs(t, worker.result(driver.ErrBadConn, nil), driver.ErrBadConn)
+	require.ErrorIs(t, workerResult("github-sync", driver.ErrBadConn, context.Canceled), driver.ErrBadConn)
+	require.ErrorIs(t, workerResult("github-sync", driver.ErrBadConn, nil), driver.ErrBadConn)
 
 	failure := errors.New("boom")
-	err := worker.result(failure, nil)
+	err := workerResult("github-sync", failure, nil)
 	require.ErrorIs(t, err, failure)
 	assert.ErrorContains(t, err, "github-sync worker")
 
-	joinedErr := worker.result(errors.Join(context.DeadlineExceeded, failure), context.DeadlineExceeded)
+	joinedErr := workerResult("github-sync", errors.Join(context.DeadlineExceeded, failure), context.DeadlineExceeded)
 	require.ErrorIs(t, joinedErr, failure)
 	assert.ErrorContains(t, joinedErr, "github-sync worker")
 
-	rollbackErr := worker.result(errors.Join(sql.ErrTxDone, context.Canceled, failure), context.Canceled)
+	rollbackErr := workerResult("github-sync", errors.Join(sql.ErrTxDone, context.Canceled, failure), context.Canceled)
 	require.ErrorIs(t, rollbackErr, failure)
 	assert.ErrorContains(t, rollbackErr, "github-sync worker")
 
-	badConnErr := worker.result(errors.Join(driver.ErrBadConn, context.Canceled, failure), context.Canceled)
+	badConnErr := workerResult("github-sync", errors.Join(driver.ErrBadConn, context.Canceled, failure), context.Canceled)
 	require.ErrorIs(t, badConnErr, failure)
 	assert.ErrorContains(t, badConnErr, "github-sync worker")
 }
@@ -227,5 +230,24 @@ func TestFenceRecorderPreservesStopPriorityAcrossInternalUnwind(t *testing.T) {
 			fence, runStop{reason: stopContextDone, err: context.Canceled}, []error{nil})
 		require.ErrorIs(t, err, context.Canceled)
 		assert.ErrorContains(t, err, "worker transaction fence")
+	})
+}
+
+// The worker group recovers a worker that panics, so that worker never
+// returns to report its result. Run waits for one result from every worker.
+func TestRunEndsAndReportsAWorkerThatPanics(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var results <-chan error
+		app, err := lifecycle.New(t.Context(), nil, fx.Invoke(func(lc fx.Lifecycle, shutdown fx.Shutdowner) {
+			results = attachRun(t.Context(), lc, shutdown, &fenceRecorder{cancel: func() {}}, []components.Worker{
+				{Name: "sync", Run: func(context.Context) error { panic("boom") }},
+			})
+		}))
+		require.NoError(t, err)
+		require.NoError(t, app.Start(t.Context()))
+
+		<-app.Done()
+		require.EqualError(t, <-results, "kata: sync worker panicked")
+		require.NoError(t, app.Stop(t.Context()))
 	})
 }

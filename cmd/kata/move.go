@@ -40,7 +40,9 @@ assigned in the target project.`,
 				return moveBatchUsage("--refs-from requires a file path")
 			}
 			if !cmd.Flags().Changed("refs-from") && len(args) == 2 {
-				return runMove(cmd, args[0], args[1], dryRun, single)
+				return oneShot(func(_ context.Context, c commentedIssueCall) error {
+					return runMove(c, c.args[1], dryRun, single)
+				})(cmd, args)
 			}
 			if dryRun {
 				return moveBatchUsage("--dry accepts one issue ref and a target project")
@@ -73,19 +75,8 @@ type moveResponseWire struct {
 	Changed    bool            `json:"changed"`
 }
 
-func runMove(cmd *cobra.Command, rawRef, targetProject string, dryRun, single bool) error {
-	comment, handle, err := prepareFollowupComment(cmd)
-	if err != nil {
-		return err
-	}
-	ctx, baseURL, pid, ref, err := resolveIssueRefForCommand(cmd, rawRef)
-	if err != nil {
-		return err
-	}
-	client, err := httpClientFor(ctx, baseURL)
-	if err != nil {
-		return err
-	}
+func runMove(c commentedIssueCall, targetProject string, dryRun, single bool) error {
+	cmd, ctx, baseURL, client, pid, ref, actor := c.cmd, c.api.ctx, c.api.baseURL, c.api.client, c.projectID, c.ref, c.actor
 	if dryRun {
 		if err := requireDaemonAPIVersion(ctx, client, baseURL, apiVersionMoveDryRun, "move --dry"); err != nil {
 			return err
@@ -131,13 +122,8 @@ func runMove(cmd *cobra.Command, rawRef, targetProject string, dryRun, single bo
 			return err
 		}
 	}
-	actor, _ := resolveActor(ctx, flags.As, nil)
-	apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
-	if err != nil {
-		return err
-	}
 	request := moveRequest(pid, ref.RefForAPI, actor, target.UID, sourceIssue.Revision, dryRun, single && subtreeSupported)
-	response, callErr := apiClient.MoveIssueWithResponse(ctx, request)
+	response, callErr := c.client.MoveIssueWithResponse(ctx, request)
 	if response == nil {
 		return externalCLITransportError(response, callErr)
 	}
@@ -164,7 +150,7 @@ func runMove(cmd *cobra.Command, rawRef, targetProject string, dryRun, single bo
 		}
 		return printMovePreview(cmd, sourceProject, moved.Issue.ShortID, target.Name, moved.Issues, refs)
 	}
-	if err := postFollowupComment(ctx, client, baseURL, moved.Issue.ProjectID, moved.Issue.ShortID, actor, comment, handle); err != nil {
+	if err := postFollowupComment(ctx, client, baseURL, moved.Issue.ProjectID, moved.Issue.ShortID, actor, c.comment.body, c.comment.teammate); err != nil {
 		return err
 	}
 	return printMove(cmd, bs, sourceProject, sourceIssue.ShortID, target.Name)

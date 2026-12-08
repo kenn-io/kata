@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"strconv"
 	"strings"
 	"time"
@@ -54,15 +55,8 @@ func newIssueSyncDisableCmd(provider string) *cobra.Command {
 		Long:    "Stop " + issueSyncLabel(provider) + " polling for this project. Imported issues stay.",
 		Example: "  kata sync " + provider + " disable --agent",
 		Args:    cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			a, projectID, err := githubSyncProjectAPI(cmd.Context())
-			if err != nil {
-				return err
-			}
-			client, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
-			if err != nil {
-				return err
-			}
+		RunE: oneShot(func(_ context.Context, c projectCall) error {
+			cmd, a, projectID, client := c.cmd, c.api, c.projectID, c.client
 			response, callErr := client.DisableIssueSyncWithResponse(a.ctx, &generated.DisableIssueSyncRequestOptions{PathParams: &generated.DisableIssueSyncPath{ProjectID: projectID, Provider: provider}, Body: &generated.DisableIssueSyncBody{}})
 			if err := externalCLITransportError(response, callErr); err != nil {
 				return err
@@ -71,7 +65,7 @@ func newIssueSyncDisableCmd(provider string) *cobra.Command {
 				return err
 			}
 			return issueSyncPrintBinding(cmd.OutOrStdout(), response.Body, provider, "disabled")
-		},
+		}),
 	}
 }
 
@@ -82,15 +76,8 @@ func newIssueSyncStatusCmd(provider string) *cobra.Command {
 		Long:    "Show the bound " + issueSyncLabel(provider) + " source and sync progress for this project.",
 		Example: "  kata sync " + provider + " status --agent",
 		Args:    cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			a, projectID, err := githubSyncProjectAPI(cmd.Context())
-			if err != nil {
-				return err
-			}
-			client, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
-			if err != nil {
-				return err
-			}
+		RunE: oneShot(func(_ context.Context, c projectCall) error {
+			cmd, a, projectID, client := c.cmd, c.api, c.projectID, c.client
 			response, callErr := client.GetIssueSyncStatusWithResponse(a.ctx, &generated.GetIssueSyncStatusRequestOptions{PathParams: &generated.GetIssueSyncStatusPath{ProjectID: projectID, Provider: provider}})
 			if err := externalCLITransportError(response, callErr); err != nil {
 				return err
@@ -99,7 +86,7 @@ func newIssueSyncStatusCmd(provider string) *cobra.Command {
 				return err
 			}
 			return issueSyncPrintBinding(cmd.OutOrStdout(), response.Body, provider, "status")
-		},
+		}),
 	}
 }
 
@@ -110,16 +97,13 @@ func newIssueSyncOnceCmd(provider string) *cobra.Command {
 		Long:    "Run one " + issueSyncLabel(provider) + " sync pass now instead of waiting for the poll interval.",
 		Example: "  kata sync " + provider + " once --agent",
 		Args:    cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			a, projectID, err := githubSyncProjectAPI(cmd.Context())
+		RunE: oneShot(func(_ context.Context, c projectCall) error {
+			cmd, a, projectID := c.cmd, c.api, c.projectID
+			hc, err := longRunningClientForResolved(a.ctx, a.resolved)
 			if err != nil {
 				return err
 			}
-			a.client, err = longRunningClientForResolved(cmd.Context(), a.resolved)
-			if err != nil {
-				return err
-			}
-			client, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+			client, err := kataclient.NewWithHTTPClient(a.baseURL, hc)
 			if err != nil {
 				return err
 			}
@@ -131,6 +115,6 @@ func newIssueSyncOnceCmd(provider string) *cobra.Command {
 				return err
 			}
 			return issueSyncPrintOnce(cmd.OutOrStdout(), response.Body, provider)
-		},
+		}),
 	}
 }

@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/kata/internal/hooks"
 	"go.kenn.io/kata/internal/issuesync"
 	"go.kenn.io/kata/internal/tickticksync"
+	"go.kenn.io/kit/lifecycle"
 )
 
 type runtimeTickTickFetcher struct {
@@ -85,12 +86,12 @@ func TestDaemonTickTickScheduledProgress(t *testing.T) {
 	runtimeTickTickBinding(t, store, p.ID)
 	f := newRuntimeTickTickFetcher()
 	tracker := issuesync.NewProgressTracker()
-	workers := newDaemonWorkerGroup()
+	workers := lifecycle.NewWorkers()
 	bcast := daemon.NewEventBroadcaster()
 	sub := bcast.Subscribe(daemon.SubFilter{ProjectID: p.ID})
 	defer sub.Unsub()
-	wake := startTickTickSyncRunner(ctx, workers, nil, store, f, daemon.NewEventPublisher(bcast, hooks.NewNoop()), nil, tracker)
-	defer func() { cancel(); require.True(t, workers.Wait(t.Context())) }()
+	wake := startTickTickSyncRunner(ctx, workers, nil, store, f, daemon.NewEventPublisher(bcast, hooks.NewNoop()), tracker)
+	defer func() { cancel(); require.NoError(t, workers.Wait(t.Context())) }()
 	server := daemon.NewServer(daemon.ServerConfig{DB: store, TickTickSyncFetcher: f, TickTickSyncProgress: tracker})
 	defer func() { require.NoError(t, server.Close()) }()
 	waitRuntimeNotion(t, f.started)
@@ -108,7 +109,7 @@ func TestDaemonTickTickScheduledProgress(t *testing.T) {
 	require.NotNil(t, finished.LastSuccessAt)
 	require.Equal(t, 1, finished.LastCreated)
 	cancel()
-	require.True(t, workers.Wait(t.Context()))
+	require.NoError(t, workers.Wait(t.Context()))
 	require.Nil(t, readRuntimeTickTickStatus(t, server.Handler(), p.ID).Status.Progress)
 	select {
 	case msg := <-sub.Ch:

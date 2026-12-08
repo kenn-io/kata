@@ -69,31 +69,26 @@ func errRevisionConflict(message string) error {
 	return &cliError{HTTPStatus: http.StatusPreconditionFailed, Message: message, Kind: kindConfirm, ExitCode: ExitConfirm}
 }
 
-func runScheduleRepeat(cmd *cobra.Command, args []string, opts scheduleRepeatOptions) error {
+// validate checks the options against the argument count before anything
+// dials the daemon.
+func (opts scheduleRepeatOptions) validate(args int) error {
 	stop := opts.Rule == "-"
 	switch {
-	case stop && len(args) != 1:
+	case stop && args != 1:
 		return scheduleRepeatUsage("kata schedule <issue-ref> --repeat - takes no date")
 	case stop && opts.Timezone != "":
 		return scheduleRepeatUsage("--timezone does not apply when stopping a recurrence")
-	case !stop && len(args) != 2:
+	case !stop && args != 2:
 		return scheduleRepeatUsage("--repeat <rrule> needs the start date: kata schedule <issue-ref> <date> --repeat <rrule>")
 	case strings.TrimSpace(opts.Rule) == "":
 		return scheduleRepeatUsage("--repeat must not be blank; use --repeat - to stop a recurrence")
 	}
+	return nil
+}
 
-	ctx, baseURL, pid, ref, err := resolveIssueRefForCommand(cmd, args[0])
-	if err != nil {
-		return err
-	}
-	httpClient, err := httpClientFor(ctx, baseURL)
-	if err != nil {
-		return err
-	}
-	api, err := kataclient.NewWithHTTPClient(baseURL, httpClient)
-	if err != nil {
-		return err
-	}
+func runScheduleRepeat(c issueCall, opts scheduleRepeatOptions) error {
+	stop := opts.Rule == "-"
+	cmd, args, ctx, baseURL, httpClient, api, pid, ref := c.cmd, c.args, c.api.ctx, c.api.baseURL, c.api.client, c.client, c.projectID, c.ref
 	issue, showBody, err := fetchMetaIssue(ctx, httpClient, baseURL, pid, ref.RefForAPI)
 	if err != nil {
 		return err
@@ -114,7 +109,7 @@ func runScheduleRepeat(cmd *cobra.Command, args []string, opts scheduleRepeatOpt
 		return err
 	}
 	guardStart := !stop && strings.TrimSpace(opts.IfMatch) != ""
-	actor, _ := resolveActor(ctx, flags.As, nil)
+	actor := c.actor
 
 	current, err := recurrenceclient.Active(ctx, api.Client, pid, issue.RecurrenceID)
 	if err != nil {

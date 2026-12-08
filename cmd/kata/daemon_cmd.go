@@ -1,18 +1,14 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
 	"log"
-	"log/slog"
-	"maps"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,22 +20,18 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/agentsview"
 	"go.kenn.io/kata/internal/client"
+	"go.kenn.io/kata/internal/components"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/storeopen"
-	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kata/internal/embedding"
-	"go.kenn.io/kata/internal/federation"
-	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/githubsync"
 	"go.kenn.io/kata/internal/hooks"
-	"go.kenn.io/kata/internal/issuesync"
 	"go.kenn.io/kata/internal/linearsync"
 	"go.kenn.io/kata/internal/notionsync"
 	"go.kenn.io/kata/internal/planesync"
@@ -49,10 +41,10 @@ import (
 	"go.kenn.io/kata/internal/twentysync"
 	"go.kenn.io/kata/internal/vector"
 	"go.kenn.io/kata/internal/version"
-	kataweb "go.kenn.io/kata/internal/web"
 	kataclient "go.kenn.io/kata/pkg/client"
 	kitdaemon "go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/embedlocal"
+	"go.kenn.io/kit/lifecycle"
 	"go.kenn.io/kit/safefileio"
 )
 
@@ -89,38 +81,34 @@ var runExternalRootRunner = func(ctx context.Context, runner *rootbridge.Runner)
 	return runner.Run(ctx)
 }
 
-type issueSyncDaemonRunner interface {
-	Run(context.Context) error
-}
-
-var newGitHubSyncDaemonRunner = func(config githubsync.RunnerConfig) issueSyncDaemonRunner {
+var newGitHubSyncDaemonRunner = func(config githubsync.RunnerConfig) components.Runner {
 	return githubsync.NewRunner(config)
 }
 
-var newNotionSyncDaemonRunner = func(cfg notionsync.RunnerConfig) issueSyncDaemonRunner {
+var newNotionSyncDaemonRunner = func(cfg notionsync.RunnerConfig) components.Runner {
 	return notionsync.NewRunner(cfg)
 }
 
 var newNotionSyncClient = notionsync.NewClient
 
-var newPlaneSyncDaemonRunner = func(cfg planesync.RunnerConfig) issueSyncDaemonRunner {
+var newPlaneSyncDaemonRunner = func(cfg planesync.RunnerConfig) components.Runner {
 	return planesync.NewRunner(cfg)
 }
 
 var newPlaneSyncClient = planesync.NewClient
-var newTwentySyncDaemonRunner = func(cfg twentysync.RunnerConfig) issueSyncDaemonRunner {
+var newTwentySyncDaemonRunner = func(cfg twentysync.RunnerConfig) components.Runner {
 	return twentysync.NewRunner(cfg)
 }
 
 var newTwentySyncClient = twentysync.NewClient
 
-var newLinearSyncDaemonRunner = func(cfg linearsync.RunnerConfig) issueSyncDaemonRunner {
+var newLinearSyncDaemonRunner = func(cfg linearsync.RunnerConfig) components.Runner {
 	return linearsync.NewRunner(cfg)
 }
 
 var newLinearSyncClient = linearsync.NewClient
 
-var newTodoistSyncDaemonRunner = func(cfg todoistsync.RunnerConfig) issueSyncDaemonRunner { return todoistsync.NewRunner(cfg) }
+var newTodoistSyncDaemonRunner = func(cfg todoistsync.RunnerConfig) components.Runner { return todoistsync.NewRunner(cfg) }
 var newTodoistSyncClient = todoistsync.NewClient
 
 var newGitHubSyncHTTPFetcher = githubsync.NewHTTPFetcher
@@ -281,11 +269,7 @@ func daemonStartCmd() *cobra.Command {
 				}
 			}
 			if checkStartup {
-				startup, err := preflightDaemonStartup(cmd.Context(), listen, insecureReadonly, noAutoToken)
-				if startup.Listener != nil {
-					_ = startup.Listener.Close()
-				}
-				return err
+				return checkDaemonStartup(cmd.Context(), listen, insecureReadonly, noAutoToken)
 			}
 			if foreground {
 				ctx, cancel := context.WithCancel(cmd.Context())
@@ -989,7 +973,7 @@ func daemonRestartCmd() *cobra.Command {
 			pids := make([]int, 0, len(running))
 			var out daemonStartOutput
 			if len(running) == 0 {
-				if _, err := preflightDaemonStartup(cmd.Context(), listen, insecureReadonly, noAutoToken); err != nil {
+				if err := checkDaemonStartup(cmd.Context(), listen, insecureReadonly, noAutoToken); err != nil {
 					return fmt.Errorf("restart: validate replacement: %w", err)
 				}
 				out, err = startDetachedDaemon(cmd.Context(), listen, insecureReadonly, noAutoToken)
@@ -1398,740 +1382,9 @@ func runDaemonWithListen(ctx context.Context, listen string, insecureReadonly, n
 	return err
 }
 
-func runDaemonProcess(
-	ctx context.Context, listen string, insecureReadonly, noAutoToken bool, restart *daemonRestart, diagnostics io.Writer,
-) (returnErr error) {
-	startup, err := preflightDaemonStartup(ctx, listen, insecureReadonly, noAutoToken)
-	if err != nil {
-		return err
-	}
-	if startup.Listener != nil {
-		defer func() { _ = startup.Listener.Close() }()
-		restart = nil
-	}
-	dcfg := startup.Config
-	listen = startup.Listen
-	ns := startup.Namespace
-	endpoint := startup.Endpoint
-	if msg, ok := daemon.TrustPrivateNetworkWarning(listen, dcfg.Auth); ok {
-		_, _ = fmt.Fprintln(diagnostics, msg)
-	}
-	if msg, ok := daemon.UnauthenticatedPrivateNetworkWritesWarning(listen, dcfg.Auth); ok {
-		_, _ = fmt.Fprintln(diagnostics, msg)
-	}
-	if dcfg.SocketActivation != "" {
-		if err := os.MkdirAll(ns.DataDir, 0o700); err != nil {
-			return err
-		}
-	} else if err := ns.EnsureDirs(); err != nil {
-		return err
-	}
-
-	// A foreground launch must reject an existing daemon before opening
-	// storage: a cutover cannot replace a database still owned by its writer.
-	runtimeStore := kitdaemon.RuntimeStore{Dir: ns.DataDir}
-	records, err := runtimeStore.List()
-	if err != nil {
-		return err
-	}
-	for _, record := range records {
-		if daemonruntime.RuntimeRecordBlocksStart(record) {
-			return fmt.Errorf("daemon already running pid=%d; wait for it to exit before starting another daemon; runtime record: %s; remove that file if no kata daemon owns that PID", record.PID, record.SourcePath)
-		}
-	}
-	listener := startup.Listener
-	if listener == nil {
-		if endpoint.Network == kitdaemon.NetworkTCP && startup.Web.PublicOrigin == "" {
-			if preferred := daemon.PreferredRestartAddress(endpoint.Address, startedForRestartPrimary); preferred != "" {
-				preferredEndpoint := endpoint
-				preferredEndpoint.Address = preferred
-				listener, err = listenPrimaryDaemon(ctx, preferredEndpoint, kitdaemon.WithRuntimeStore(runtimeStore))
-				if err != nil {
-					slog.Warn("could not reuse daemon address after restart", "address", preferred, "error", err)
-				}
-			}
-		}
-		if listener == nil {
-			listener, err = listenPrimaryDaemon(ctx, endpoint, kitdaemon.WithRuntimeStore(runtimeStore))
-		}
-		if err != nil {
-			return err
-		}
-	}
-	defer func() { _ = listener.Close() }()
-
-	// Wrap ctx with a local cancel so platform-specific shutdown watchers
-	// (e.g. the Windows named-event fired by `kata daemon stop`) can drive
-	// a graceful exit. On Unix this is a no-op; SIGTERM delivered to the
-	// process by main.go's signal.NotifyContext already cancels ctx.
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	shutdownTrigger := newDaemonShutdownTrigger(cancel)
-	workers := newDaemonWorkerGroup()
-	closeDependencies := true
-	hooksClosed := false
-
-	// A daemon in another PID namespace can share this store while its record
-	// does not block startup and its socket sits under a different runtime dir.
-	// The kernel file lock is visible across namespaces.
-	ownerLocks := daemonruntime.StoreOwnerLockPaths(ns.DataDir, startup.DBPath)
-	if err := daemonruntime.RefuseForeignStoreOwner(ctx, ns.DataDir, ownerLocks); err != nil {
-		return err
-	}
-	ownerCtx, ownerCancel := context.WithTimeout(ctx, daemonOwnerLockWait)
-	releaseOwner, err := daemonruntime.AcquireStoreOwnerLock(ownerCtx, ownerLocks)
-	ownerCancel()
-	if err != nil {
-		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
-			return fmt.Errorf("another kata daemon owns this store, possibly in another PID namespace; stop it before starting another daemon (owner lock %s)", strings.Join(ownerLocks, ", "))
-		}
-		return fmt.Errorf("acquire store owner lock %s: %w", strings.Join(ownerLocks, ", "), err)
-	}
-	defer func() {
-		// Unjoined workers still use storage, so ownership lasts until exit.
-		if closeDependencies {
-			releaseOwner()
-		}
-	}()
-
-	dbPath := startup.DBPath
-	store, err := storeopen.OpenWithConfig(ctx, dbPath, startup.StoreConfig, db.Serving())
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if closeDependencies {
-			_ = store.Close()
-		}
-	}()
-
-	rootSigning, err := daemon.LoadRootSigning(ctx, store, filepath.Join(ns.DataDir, "federation-root.key"))
-	if err != nil {
-		return fmt.Errorf("load root attribution signing key: %w", err)
-	}
-	rootSigningHealth, err := rootSigning.Health(ctx, store)
-	if err != nil {
-		return fmt.Errorf("check root attribution signing key: %w", err)
-	}
-	if rootSigningHealth != nil {
-		_, _ = fmt.Fprintln(diagnostics, "kata daemon: "+daemon.RootSigningWarning(*rootSigningHealth))
-	}
-
-	runtimeEndpoint := runtimeEndpointForListener(endpoint, listener)
-	webEndpoint, err := daemon.ResolveWebEndpoint(daemon.WebEndpointOptions{
-		NamespaceID: ns.DBHash,
-		ReuseAddr:   startedForRestartWeb,
-		GOOS:        runtime.GOOS,
-		Daemon:      runtimeEndpoint,
-		Config:      startup.Web,
-	})
-	if err != nil {
-		return err
-	}
-	if webEndpoint.Listener != nil {
-		defer func() { _ = webEndpoint.Listener.Close() }()
-	}
-	if restart != nil && startup.Web.PublicOrigin == "" {
-		if webEndpoint.Shared {
-			if daemon.PreferredRestartAddress(endpoint.Address, runtimeEndpoint.Address) != "" {
-				restart.primaryAddr = runtimeEndpoint.Address
-			}
-		} else if !webEndpoint.OriginStable {
-			restart.webAddr = webEndpoint.Endpoint.Address
-		}
-	}
-	idleController, idleIneligible, err := newAutostartIdleController(
-		*dcfg,
-		os.Getenv(daemonruntime.AutoStartMarkerEnv) == "1",
-		runtimeEndpoint,
-		webEndpoint,
-		func(timeout time.Duration) {
-			announceIdleShutdown(diagnostics, timeout)
-			shutdownTrigger.Call()
-		},
-	)
-	if err != nil {
-		return err
-	}
-	if idleIneligible {
-		_, _ = fmt.Fprintln(diagnostics,
-			"kata daemon: auto-start idle shutdown disabled because the daemon is not owner-local")
-	}
-	var acquireHookDrain hooks.AcquireActivity
-	var waitableDrainAdmission activity.WaitableAdmission
-	var idleHealth func() daemon.IdleSnapshot
-	var idleAdmission daemon.IdleForegroundAdmission
-	if idleController != nil {
-		acquireHookDrain = idleController.DrainAdmission()
-		waitableDrainAdmission = idleController.WaitableDrainAdmission()
-		idleHealth = idleController.Snapshot
-		idleAdmission = idleController
-	}
-
-	disp, daemonLog, err := setupHooks(
-		store, ns.DBHash, startup.KataHome, startup.HookConfig, acquireHookDrain,
-		withoutEnvironmentKey(os.Environ(), daemonruntime.AutoStartMarkerEnv), diagnostics,
-	)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if closeDependencies && !hooksClosed {
-			// ctx may already be canceled; shutdown still gets its own budget.
-			fallbackCtx, fallbackCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			defer fallbackCancel()
-			_ = disp.Shutdown(fallbackCtx)
-		}
-	}()
-	if startup.UsageConfig.Enabled() {
-		origin, _ := url.Parse(startup.UsageConfig.URL)
-		host := ""
-		if origin != nil {
-			host = origin.Host
-		}
-		daemonLog.Printf("AgentsView usage: on (%s)", host)
-	} else {
-		daemonLog.Printf("AgentsView usage: off")
-	}
-	hookCfgPath := startup.HookConfigPath
-	if dcfg.Auth.Source == "generated_file" {
-		daemonLog.Printf("auth token persisted at %s", filepath.Join(startup.KataHome, "auth-token"))
-	}
-
-	telemetryReporter := newDaemonTelemetryReporter(ctx, store)
-	defer func() {
-		if !closeDependencies {
-			return
-		}
-		_ = telemetryReporter.Close()
-	}()
-	closeThrottleWindow, err := dcfg.Close.Throttle.ThrottleWindow()
-	if err != nil {
-		return err
-	}
-
-	allowLocalSession := webEndpoint.AllowsLocalSession(dcfg.Auth)
-	allowTrustedProxySession := webEndpoint.AllowsTrustedProxySession(dcfg.Auth)
-	updates := "sse"
-	if insecureReadonly {
-		updates = "poll"
-	}
-	webAuthentication := webAuthenticationMode(
-		insecureReadonly, allowLocalSession, allowTrustedProxySession, dcfg.Auth.Token,
-	)
-	webCapabilities := []string{webAuthentication, updates}
-	webHandler, releaseAssets, err := kataweb.NewEmbeddedHandlerWithReleaseStatus()
-	if err != nil {
-		return fmt.Errorf("build embedded web handler: %w", err)
-	}
-	if !releaseAssets {
-		webCapabilities = append(webCapabilities, daemonruntime.WebCapabilityPlaceholderAssets)
-	}
-	webRuntime, err := daemon.NewWebRuntime(daemon.WebRuntimeOptions{
-		Origin:       webEndpoint.Origin,
-		OriginStable: webEndpoint.OriginStable,
-		Capabilities: webCapabilities,
-	})
-	if err != nil {
-		return err
-	}
-	webSessions, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{
-		Origin:       webEndpoint.Origin,
-		OriginStable: webEndpoint.OriginStable,
-		InstanceID:   ns.DBHash,
-		Writable:     !insecureReadonly,
-		Updates:      updates,
-		Auth:         dcfg.Auth,
-		DB:           store,
-	})
-	if err != nil {
-		return err
-	}
-	rec := kitdaemon.NewRuntimeRecord("kata", version.Version, runtimeEndpoint)
-	rec.Address = runtimeEndpoint.ConfigAddress()
-	rec.Metadata = map[string]string{"db_path": redactRuntimeDSN(dbPath)}
-	if os.Getenv(daemonruntime.AutoStartMarkerEnv) == "1" {
-		rec.Metadata[daemonruntime.RuntimeAutoStartKey] = "1"
-	}
-	for key, source := range dcfg.Sources {
-		rec.Metadata["config_"+key+"_source"] = source
-	}
-	maps.Copy(rec.Metadata, webRuntime.Metadata())
-	maps.Copy(rec.Metadata, restart.metadata())
-	if dcfg.SocketActivation != "" {
-		rec.Metadata[daemonruntime.RuntimeSocketActivationKey] = dcfg.SocketActivation
-	}
-
-	if startup.ChoiceErr != nil {
-		daemonLog.Printf("shared embeddings choice: %v", startup.ChoiceErr)
-	}
-
-	// Complete fallible startup initialization before launching background
-	// workers so an early error never closes the store or owner lock while
-	// workers are still running.
-	externalRootRegistry, err := rootbridge.NewRegistry(ctx, dcfg.Connectors, nil)
-	if err != nil {
-		return err
-	}
-	var signingVerifier *federationsigning.Verifier
-	if dcfg.Federation.Signing.ExternalURL != "" {
-		signingVerifier, err = federationsigning.NewVerifier(dcfg.Federation.Signing.ExternalURL, dcfg.Federation.Signing.Keys, dcfg.Federation.Signing.ReplayStateFile)
-		if err != nil {
-			return fmt.Errorf("initialize federation signing: %w", err)
-		}
-		defer func() { _ = signingVerifier.Close() }()
-	}
-
-	// Defer background workers (reconciler, telemetry, signal loops, polling,
-	// sync, sweepers, hook pruner seeding, and backups) until onReady publishes
-	// the listener so their initial work does not contend with building the HTTP
-	// server or answering /api/v1/ping, and never starts on a failed startup.
-	workers.Hold()
-	workers.Go(func() { disp.SeedPruner(ctx) })
-	broadcaster := daemon.NewEventBroadcaster()
-	publisher := daemon.NewEventPublisher(broadcaster, disp)
-	embedder, vectorIndex, reconcilerHealth, embeddingWake, err := startEmbeddingReconciler(
-		ctx, workers, waitableDrainAdmission, dcfg.Search.Embeddings, startup.Embedder, startup.VectorsPath, store, broadcaster, daemonLog, publisher,
-	)
-	if err != nil {
-		if dcfg.Search.Embeddings == startup.SavedEmbedding {
-			return err
-		}
-		daemonLog.Printf("shared embeddings choice: %v", err)
-		dcfg.Search.Embeddings = startup.SavedEmbedding
-	}
-	defer func() {
-		if closeDependencies && vectorIndex != nil {
-			_ = vectorIndex.Close()
-		}
-	}()
-
-	if telemetryReporter != nil && telemetryReporter.Enabled() {
-		workers.Go(func() {
-			captureDaemonStartedTelemetry(ctx, store, telemetryReporter)
-		})
-	}
-	startDaemonTelemetryHeartbeat(ctx, workers, store, telemetryReporter)
-	startSetupFinished(ctx, workers, store, telemetryReporter)
-	stopCleanup := installStopWatcher(ns.DBHash, shutdownTrigger.Call)
-	backups := &daemonBackups{ctx: ctx, workers: workers, store: store, storageID: ns.DBHash, logger: daemonLog, idle: idleAdmission}
-	settings := newDaemonSettings(*dcfg, ns.DBHash, backups.Apply)
-	settings.backupError = backups.Error
-	// installReloadSource is platform-specific: SIGHUP delivery on Unix,
-	// a named reload event pumped onto the channel on Windows. See
-	// daemon_signaling_{unix,windows}.go.
-	sigs, reloadCleanup := installReloadSource(ctx, ns.DBHash)
-	workers.Go(func() {
-		runReloadLoop(ctx, sigs, hookCfgPath, disp, daemonLog, func() {
-			if swapped, err := reloadAgentsView(ctx, startup.AgentsView, dcfg.Auth.TrustPrivateNetwork); err != nil {
-				daemonLog.Printf("AgentsView credential reload failed: %v", err)
-			} else if !swapped {
-				daemonLog.Printf("AgentsView target or enabled state changed; restart required")
-			}
-			if err := reloadEmbeddingCredentials(ctx, dcfg.Search.Embeddings, startup.DBPath, embedder, embeddingWake); err != nil {
-				daemonLog.Printf("embedding credential reload failed: %v", err)
-			}
-		})
-	})
-	restartCleanup := daemonPlatformCleanup(func(context.Context) bool { return true })
-	if restart != nil {
-		var restartSignals <-chan os.Signal
-		restartSignals, restartCleanup = installRestartSource(ctx, ns.DBHash)
-		workers.Go(func() {
-			restart.watch(ctx, restartSignals, idleAdmission, func() error { return restart.accept(ctx, ns.DataDir, rec) }, daemonLog, shutdownTrigger.Call)
-		})
-	}
-	syncOutcome := daemon.NewSyncOutcomeObserver(telemetryReporter)
-	federationRetries := federation.NewSyncRetries()
-	federationWakes := startFederationRunner(
-		ctx, workers, waitableDrainAdmission, store, publisher, daemonLog, federationRetries, syncOutcome, embeddingWake,
-	)
-	federationWake := federationWakes.WakeAll
-	startDueNotificationSweeper(
-		ctx, workers, waitableDrainAdmission, store, publisher, settings.Timezone, daemonLog,
-	)
-	startAssignmentSweeper(ctx, workers, waitableDrainAdmission, store, publisher, daemonLog)
-	federationConfigHealth, federationConfigProjectStatus := startFederationConfigReconciler(
-		ctx, workers, waitableDrainAdmission, dcfg, store, federationWake, func(event db.Event, fork activity.Admission) {
-			publisher.EventFrom(event.ProjectID, event, fork)
-		}, publisher.Reset, daemonLog,
-	)
-	gitHubSyncFetcher := newConfiguredGitHubSyncFetcher(dcfg.GitHubSync)
-	gitHubSyncProgress := githubsync.NewProgressTracker()
-	gitHubSyncProgress.OnResult = syncOutcome
-	gitHubSyncWake := startGitHubSyncRunner(
-		ctx, workers, waitableDrainAdmission, store, gitHubSyncFetcher, publisher, daemonLog, gitHubSyncProgress,
-	)
-	notionSyncFetcher := newConfiguredNotionSyncFetcher(dcfg.NotionSync)
-	notionSyncProgress := issuesync.NewProgressTracker()
-	notionSyncProgress.OnResult = syncOutcome
-	notionSyncWake := startNotionSyncRunner(
-		ctx, workers, waitableDrainAdmission, store, notionSyncFetcher, publisher, daemonLog, notionSyncProgress,
-	)
-
-	planeSyncFetcher := newConfiguredPlaneSyncFetcher(dcfg.PlaneSync)
-	planeSyncProgress := issuesync.NewProgressTracker()
-	planeSyncProgress.OnResult = syncOutcome
-	planeSyncWake := startPlaneSyncRunner(
-		ctx, workers, waitableDrainAdmission, store, planeSyncFetcher, publisher, daemonLog, planeSyncProgress,
-	)
-	linearSyncFetcher := newConfiguredLinearSyncFetcher(dcfg.LinearSync)
-	linearSyncProgress := issuesync.NewProgressTracker()
-	linearSyncProgress.OnResult = syncOutcome
-	linearSyncWake := startLinearSyncRunner(
-		ctx, workers, waitableDrainAdmission, store, linearSyncFetcher, publisher, daemonLog, linearSyncProgress,
-	)
-	twentySyncFetcher := newConfiguredTwentySyncFetcher(dcfg.TwentySync)
-	twentySyncProgress := issuesync.NewProgressTracker()
-	twentySyncProgress.OnResult = syncOutcome
-	twentySyncWake := startTwentySyncRunner(
-		ctx, workers, waitableDrainAdmission, store, twentySyncFetcher, publisher, daemonLog, twentySyncProgress,
-	)
-	todoistSyncFetcher := newConfiguredTodoistSyncFetcher(dcfg.TodoistSync)
-	todoistSyncProgress := issuesync.NewProgressTracker()
-	todoistSyncProgress.OnResult = syncOutcome
-	todoistSyncWake := startTodoistSyncRunner(
-		ctx, workers, waitableDrainAdmission, store, todoistSyncFetcher, publisher, daemonLog, todoistSyncProgress,
-	)
-	tickTickSyncFetcher := newConfiguredTickTickSyncFetcher(dcfg.TickTickSync)
-	tickTickSyncProgress := issuesync.NewProgressTracker()
-	tickTickSyncProgress.OnResult = syncOutcome
-	tickTickSyncWake := startTickTickSyncRunner(
-		ctx, workers, waitableDrainAdmission, store, tickTickSyncFetcher, publisher, daemonLog, tickTickSyncProgress,
-	)
-
-	externalRootReconciler := rootbridge.NewReconciler(store, externalRootRegistry, rootbridge.ReconcilerConfig{
-		RetryAt:         rootbridge.ExternalRootRetryAt(nil),
-		DefaultTimezone: settings.Timezone,
-	})
-	externalRootEventSinkFrom := func(event db.Event, fork activity.Admission) {
-		broadcaster.Broadcast(daemon.StreamMsg{Kind: "event", Event: &event, ProjectID: event.ProjectID})
-		hooks.EnqueueFrom(disp, event, fork)
-	}
-	externalRootEventSink := func(event db.Event) { externalRootEventSinkFrom(event, nil) }
-	externalRootService := rootbridge.NewServiceWithEventSinkAndDefaultTimezone(
-		store,
-		externalRootRegistry,
-		func(ctx context.Context, bindingID int64, claimToken string) ([]db.Event, error) {
-			result, err := externalRootReconciler.Run(ctx, bindingID, rootbridge.RunOptions{
-				ClaimToken: claimToken,
-				EventSink:  externalRootEventSink,
-			})
-			return result.Events, err
-		},
-		externalRootEventSink,
-		settings.Timezone,
-	)
-	externalRootRunner := &rootbridge.Runner{
-		Store: store, Reconciler: externalRootReconciler,
-		EventSinkFrom:  externalRootEventSinkFrom,
-		DrainAdmission: waitableDrainAdmission,
-		ErrorSink: func(err error) {
-			daemonLog.Printf("external roots: %s", db.SafeExternalRootError(err.Error()))
-		},
-	}
-	externalRootWake := externalRootRunner.Wake
-	workers.Go(func() {
-		if err := runExternalRootRunner(ctx, externalRootRunner); err != nil && !errors.Is(err, context.Canceled) {
-			daemonLog.Printf("external roots: %s", db.SafeExternalRootError(err.Error()))
-		}
-	})
-	startExternalRootEventWake(ctx, workers, store, broadcaster, externalRootWake)
-
-	docbankClient := docbank.New(dcfg.Docbank)
-	var mcpHandler http.Handler
-	if dcfg.MCP.Enabled {
-		mcpHandler, err = newDaemonMCPHandler(ctx, store, dcfg.MCP, startup.MCPToken, runtimeEndpoint, dcfg.Auth)
-		rec.Metadata["mcp"] = "serving"
-		if err != nil {
-			mcpHandler = daemonMCPUnavailableHandler(err)
-			rec.Metadata["mcp"] = "unavailable"
-		}
-	}
-	cronWarnings, err := daemon.CronExecutionWarnings(ctx, store, dcfg.Cron)
-	if err != nil {
-		slog.Warn("check cron execution overrides", "error", err)
-	}
-	for _, warning := range cronWarnings {
-		slog.Warn(warning)
-	}
-	localSetup := &localEmbeddingsSetup{
-		embeddings: dcfg.Search.Embeddings, embedder: embedder, idle: idleAdmission,
-		start: func(work func(context.Context)) bool { return workers.Go(func() { work(ctx) }) },
-	}
-	if restart != nil {
-		localSetup.restart = func() error {
-			var output bytes.Buffer
-			// The helper acquires the start lock before replacing this daemon.
-			return kitdaemon.StartDetached(context.WithoutCancel(ctx), kitdaemon.StartDetachedOptions{
-				Executable: restart.executable,
-				Args:       []string{"daemon", "restart", "--generation", restartGeneration(rec)},
-				Env:        os.Environ(), Stdout: &output, Stderr: &output,
-				AfterStart: func(cmd *exec.Cmd) { restart.helperPID.Store(int64(cmd.Process.Pid)) },
-				Exited: func(err error) {
-					restart.helperPID.Store(0)
-					if err == nil {
-						return
-					}
-					localSetup.restartExited(fmt.Errorf("restart failed: %w: %s", err, strings.TrimSpace(output.String())))
-				},
-			})
-		}
-	}
-	if pg, ok := store.(*pgstore.Store); ok {
-		localSetup.vectorReady = func(ctx context.Context) error {
-			idx, err := vector.OpenPostgres(ctx, pg.DB)
-			if err != nil {
-				return fmt.Errorf("install pgvector in this daemon's database, then try again: %w", err)
-			}
-			return idx.Close()
-		}
-	}
-
-	// Start the Events worker only after the last fallible startup step, so an
-	// earlier failure cannot leave it running past the store closing.
-	mcpEvents, mcpEventsReason := startDaemonMCPEvents(ctx, workers, dcfg, ns.DBHash, store, broadcaster, daemonLog)
-	srv := daemon.NewServer(daemon.ServerConfig{
-		CronExecution:             dcfg.Cron,
-		LocalEmbeddings:           localSetup,
-		DaemonSettings:            settings,
-		AgentsView:                startup.AgentsView,
-		MCPHandler:                mcpHandler,
-		FederationSigning:         signingVerifier,
-		FederationSigningRequired: dcfg.Federation.Signing.Required,
-		DB:                        store,
-		RootSigning:               rootSigning,
-		LiveDefaultTimezone:       settings.Timezone,
-		StartedAt:                 time.Now().UTC(),
-		Endpoint:                  &endpoint,
-		Hooks:                     disp,
-		Broadcaster:               broadcaster,
-		MCPEvents:                 mcpEvents,
-		MCPEventsDisabledReason:   mcpEventsReason,
-		FederationWake:            federationWake,
-		FederationWakeProject:     federationWakes.WakeProject,
-		FederationSyncOnce: func(ctx context.Context, binding db.FederationBinding, credential config.FederationCredential) error {
-			return federation.SyncFederationOnceWithPulledEvents(ctx, store, binding, credential, client.Opts{}, publisher.Events)
-		},
-		FederationPullOnce: func(ctx context.Context, binding db.FederationBinding, credential config.FederationCredential) error {
-			return federation.SyncFederationPullOnlyOnceWithPulledEvents(ctx, store, binding, credential, client.Opts{}, publisher.Events)
-		},
-		EmbeddingWake:          embeddingWake,
-		FederationCatalog:      append([]config.CatalogDaemonConfig(nil), dcfg.Daemons...),
-		WebDaemons:             append([]config.CatalogDaemonConfig(nil), dcfg.Daemons...),
-		WebSyncHubs:            dcfg.WebSyncHubs(),
-		ActiveWebDaemon:        dcfg.ActiveDaemon,
-		GitHubSyncFetcher:      gitHubSyncFetcher,
-		GitHubSyncConfig:       dcfg.GitHubSync,
-		GitHubSyncWake:         gitHubSyncWake,
-		GitHubSyncProgress:     gitHubSyncProgress,
-		NotionSyncFetcher:      notionSyncFetcher,
-		NotionSyncConfig:       dcfg.NotionSync,
-		NotionSyncWake:         notionSyncWake,
-		NotionSyncProgress:     notionSyncProgress,
-		TickTickSyncFetcher:    tickTickSyncFetcher,
-		TickTickSyncConfig:     dcfg.TickTickSync,
-		TickTickSyncWake:       tickTickSyncWake,
-		TickTickSyncProgress:   tickTickSyncProgress,
-		PlaneSyncFetcher:       planeSyncFetcher,
-		PlaneSyncConfig:        dcfg.PlaneSync,
-		PlaneSyncWake:          planeSyncWake,
-		PlaneSyncProgress:      planeSyncProgress,
-		LinearSyncFetcher:      linearSyncFetcher,
-		LinearSyncConfig:       dcfg.LinearSync,
-		LinearSyncWake:         linearSyncWake,
-		LinearSyncProgress:     linearSyncProgress,
-		TwentySyncFetcher:      twentySyncFetcher,
-		TwentySyncConfig:       dcfg.TwentySync,
-		TwentySyncWake:         twentySyncWake,
-		TwentySyncProgress:     twentySyncProgress,
-		TodoistSyncFetcher:     todoistSyncFetcher,
-		TodoistSyncConfig:      dcfg.TodoistSync,
-		TodoistSyncWake:        todoistSyncWake,
-		TodoistSyncProgress:    todoistSyncProgress,
-		ExternalRootRegistry:   externalRootRegistry,
-		ExternalRootService:    externalRootService,
-		ExternalRootReconciler: externalRootReconciler,
-		ExternalRootWake:       externalRootWake,
-		FederationPushPending:  federation.DirectSpokePushPending(store, publisher.Events),
-		FederationHubClient:    federation.CredentialHTTPClient,
-		CloseThrottle: daemon.CloseThrottlePolicy{
-			SiblingBurstEnabled: dcfg.Close.Throttle.ThrottleEnabled(),
-			SiblingBurstWindow:  closeThrottleWindow,
-		},
-		Auth:                          dcfg.Auth,
-		WebSessions:                   webSessions,
-		Telemetry:                     telemetryReporter,
-		WebHandler:                    webHandler,
-		InsecureReadonly:              insecureReadonly,
-		Embedder:                      embedder,
-		Docbank:                       docbankClient,
-		DocbankFolder:                 dcfg.Docbank.Folder,
-		VectorIndex:                   vectorIndex,
-		ReconcilerHealth:              reconcilerHealth,
-		FederationConfigHealth:        federationConfigHealth,
-		FederationConfigProjectStatus: federationConfigProjectStatus,
-		FederationSyncRetry:           federationRetries.FederationSyncRetry,
-		IdleAdmission:                 idleAdmission,
-		IdleShutdownHealth:            idleHealth,
-	})
-	defer func() { _ = srv.Close() }()
-	var stopAdmission func()
-	if idleController != nil {
-		stopAdmission = idleController.Stop
-	}
-	shutdown := startDaemonShutdownCoordinator(
-		ctx,
-		cancel,
-		workers,
-		disp,
-		stopAdmission,
-		daemonShutdownDrainTimeout,
-		stopCleanup,
-		reloadCleanup,
-		restartCleanup,
-	)
-	shutdownTrigger.Set(shutdown.Trigger)
-	httpHandlersJoined := true
-	defer func() {
-		shutdown.HTTPHandlersDone(httpHandlersJoined)
-		shutdown.Trigger()
-		result := shutdown.Wait()
-		if result.SafeToCloseDependencies() {
-			hooksClosed = true
-		} else {
-			closeDependencies = false
-		}
-		returnErr = errors.Join(returnErr, result.Err())
-	}()
-
-	mainPolicy := daemon.ListenerPolicy{Kind: daemon.ListenerSocket}
-	if err := backups.Start(dcfg.Backup); err != nil {
-		return err
-	}
-	bindings := []daemon.ListenerBinding{{Listener: listener, Policy: mainPolicy}}
-	if webEndpoint.Shared {
-		bindings[0].Policy = daemon.ListenerPolicy{
-			Kind:                  daemon.ListenerSharedTCP,
-			Origin:                webEndpoint.Origin,
-			BackendAuthority:      runtimeEndpoint.Address,
-			AllowedHosts:          append([]string(nil), dcfg.Web.AllowedHosts...),
-			RequireBrowserSession: true,
-			AllowLocalSession:     allowLocalSession,
-			WebAuthentication:     webAuthentication,
-		}
-	} else {
-		bindings = append(bindings, daemon.ListenerBinding{
-			Listener: webEndpoint.Listener,
-			Policy: daemon.ListenerPolicy{
-				Kind:                  daemon.ListenerBrowser,
-				Origin:                webEndpoint.Origin,
-				RequireBrowserSession: true,
-				AllowLocalSession:     allowLocalSession,
-				WebAuthentication:     webAuthentication,
-			},
-		})
-	}
-
-	var federationIngressAddress string
-	if dcfg.Federation.Ingress.Enabled {
-		ingress, err := new(net.ListenConfig).Listen(ctx, "tcp", dcfg.Federation.Ingress.Listen)
-		if err != nil {
-			return fmt.Errorf("listen for restricted federation: %w", err)
-		}
-		defer func() { _ = ingress.Close() }()
-		federationIngressAddress = ingress.Addr().String()
-		bindings = append(bindings, daemon.ListenerBinding{Listener: ingress, Policy: daemon.ListenerPolicy{Kind: daemon.ListenerFederation}})
-	}
-	var runtimeFile string
-	defer func() {
-		if runtimeFile != "" {
-			_ = os.Remove(runtimeFile)
-		}
-	}()
-	onReady := func() error {
-		return shutdown.PublishReady(ctx, func() error {
-			path, err := runtimeStore.Write(rec)
-			if err != nil {
-				return err
-			}
-			runtimeFile = path
-			if federationIngressAddress != "" {
-				_, _ = fmt.Fprintf(diagnostics, "federation ingress listening at %s\n", federationIngressAddress)
-			}
-			if idleController != nil {
-				idleController.Start()
-			}
-			startDaemonLivenessWatchdog(ctx, workers, runtimeEndpoint, path, diagnostics)
-			if listen != "" {
-				_, _ = fmt.Fprintf(diagnostics, "kata daemon: listening on %s\n", rec.Endpoint().ConfigAddress())
-			}
-			workers.Start()
-			return nil
-		})
-	}
-	httpHandlersJoined = false
-	serveErr := srv.ServeListenersWithLifecycle(ctx, onReady, shutdown.Trigger, bindings...)
-	httpHandlersJoined = !errors.Is(serveErr, daemon.ErrHTTPHandlersUnjoined)
-	shutdown.HTTPHandlersDone(httpHandlersJoined)
-	shutdown.Trigger()
-	if runtimeFile != "" {
-		_ = os.Remove(runtimeFile)
-	}
-	if errors.Is(serveErr, daemon.ErrHTTPHandlersUnjoined) {
-		closeDependencies = false
-	}
-	if errors.Is(serveErr, errDaemonStoppingBeforeReady) {
-		return nil
-	}
-	return serveErr
-}
-
-func startDueNotificationSweeper(
-	ctx context.Context,
-	workers *daemonWorkerGroup,
-	drainAdmission activity.WaitableAdmission,
-	store db.Storage,
-	publisher daemon.EventPublisher,
-	defaultTimezone func() string,
-	daemonLog *log.Logger,
-) {
-	sweeper := daemon.NewDueNotificationSweeper(store, publisher, "")
-	sweeper.LiveDefaultTimezone = defaultTimezone
-	sweeper.IdleAdmission = drainAdmission
-	sweeper.OnError = func(err error) {
-		daemonLog.Printf("due notification sweeper: %v", err)
-	}
-	workers.Go(func() {
-		if err := sweeper.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			daemonLog.Printf("due notification sweeper: %v", err)
-		}
-	})
-}
-
-func startAssignmentSweeper(
-	ctx context.Context,
-	workers *daemonWorkerGroup,
-	drainAdmission activity.WaitableAdmission,
-	store db.Storage,
-	publisher daemon.EventPublisher,
-	daemonLog *log.Logger,
-) {
-	sweeper := daemon.NewAssignmentSweeper(store, publisher)
-	sweeper.IdleAdmission = drainAdmission
-	sweeper.OnError = func(err error) {
-		daemonLog.Printf("assignment sweeper: %v", err)
-	}
-	workers.Go(func() {
-		if err := sweeper.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			daemonLog.Printf("assignment sweeper: %v", err)
-		}
-	})
-}
-
 func startExternalRootEventWake(
 	ctx context.Context,
-	workers *daemonWorkerGroup,
+	workers *lifecycle.Workers,
 	store db.Storage,
 	bcast *daemon.EventBroadcaster,
 	wake func(int64),
@@ -2144,7 +1397,7 @@ func startExternalRootEventWake(
 		"issue.metadata_updated": true, "issue.closed": true, "issue.reopened": true,
 	}
 	sub := bcast.Subscribe(daemon.SubFilter{})
-	workers.Go(func() {
+	workers.Go("external-root-wake", func() {
 		defer sub.Unsub()
 		for ctx.Err() == nil {
 			closed := false
@@ -2233,14 +1486,14 @@ func captureDaemonStartedTelemetry(ctx context.Context, store db.Storage, report
 
 func startDaemonTelemetryHeartbeat(
 	ctx context.Context,
-	workers *daemonWorkerGroup,
+	workers *lifecycle.Workers,
 	store db.Storage,
 	reporter telemetry.Client,
 ) {
 	if reporter == nil || !reporter.Enabled() {
 		return
 	}
-	workers.Go(func() {
+	workers.Go("telemetry-heartbeat", func() {
 		runDaemonTelemetryHeartbeat(ctx, func(ctx context.Context) {
 			captureDaemonTelemetryEvent(ctx, store, reporter, "daemon_active")
 		})
@@ -2282,55 +1535,6 @@ func captureDaemonTelemetryEvent(ctx context.Context, store db.Storage, reporter
 		properties["project_count"] = telemetry.ProjectCountBucket(len(projects))
 	}
 	_ = reporter.Capture(event, properties)
-}
-
-func startFederationRunner(
-	ctx context.Context,
-	workers *daemonWorkerGroup,
-	drainAdmission activity.WaitableAdmission,
-	store db.Storage,
-	publisher daemon.EventPublisher,
-	daemonLog *log.Logger,
-	retries *federation.SyncRetries,
-	onSpokeResult func(string, int64, error),
-	onSyncComplete ...func(),
-) *federation.WakeQueue {
-	wake := federation.NewWakeQueue()
-	forwardWakes := daemon.SubscribeFederationWakes(publisher.Broadcaster, store, wake.WakeProject, wake.WakeAll)
-	workers.Go(func() { forwardWakes(ctx) })
-	runner := &federation.Runner{
-		DB:             store,
-		Interval:       federationRunnerInterval(),
-		Wake:           wake,
-		DrainAdmission: drainAdmission,
-		Retries:        retries,
-		OnError: func(err error) {
-			daemonLog.Printf("federation: %v", err)
-		},
-		OnSpokeResult: func(projectID int64, err error) { onSpokeResult("federation", projectID, err) },
-		OnPulledEventsFrom: func(projectID int64, events []db.Event, fork activity.Admission) {
-			publisher.EventsFrom(projectID, events, fork)
-		},
-	}
-	if len(onSyncComplete) > 0 {
-		runner.OnSyncComplete = onSyncComplete[0]
-	}
-	workers.Go(func() {
-		if err := runner.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			daemonLog.Printf("federation: %v", err)
-		}
-	})
-	sweeper := daemon.NewTimedClaimSweeper(store, publisher)
-	sweeper.IdleAdmission = drainAdmission
-	sweeper.OnError = func(err error) {
-		daemonLog.Printf("claim sweeper: %v", err)
-	}
-	workers.Go(func() {
-		if err := sweeper.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			daemonLog.Printf("claim sweeper: %v", err)
-		}
-	})
-	return wake
 }
 
 // vectorsPathForDSN places the semantic-search sidecar next to the SQLite
@@ -2396,77 +1600,6 @@ func preflightEmbeddingStartup(
 	return embedder, vectorsPath, nil
 }
 
-// startEmbeddingReconciler opens the sidecar vector index for the embedding
-// client validated during startup preflight, starts the reconciler goroutine,
-// subscribes to the broadcaster so new/edited issues are embedded promptly,
-// and triggers an initial backfill sweep. It returns the client, the index, and
-// a health snapshot func to wire into ServerConfig. When embeddings are not
-// configured it returns nils so the daemon behaves exactly as it did before
-// semantic search existed. The caller owns the returned *vector.Index's
-// lifetime and must close it on shutdown.
-func startEmbeddingReconciler(
-	ctx context.Context,
-	workers *daemonWorkerGroup,
-	drainAdmission activity.WaitableAdmission,
-	ec config.EmbeddingsConfig,
-	embedder *embedding.Client,
-	vectorsPath string,
-	store db.Storage,
-	bcast *daemon.EventBroadcaster,
-	daemonLog *log.Logger,
-	publishers ...daemon.EventPublisher,
-) (*embedding.Client, *vector.Index, func() daemon.ReconcilerHealth, func(), error) {
-	if embedder == nil {
-		return nil, nil, nil, nil, nil
-	}
-	idx, err := openEmbeddingVectorIndex(ctx, store, vectorsPath)
-	if err != nil {
-		return nil, nil, nil, nil, fmt.Errorf("embedding index: %w", err)
-	}
-	publisher := daemon.NewEventPublisher(bcast, nil)
-	if len(publishers) > 0 {
-		publisher = publishers[0]
-	}
-	reconciler := daemon.NewConfiguredEmbeddingReconciler(store, idx, embedder, ec, publisher, drainAdmission, config.DefaultFederationCredentialStore(), federation.EmbeddingProducerConnected, federation.EmbeddingProducerAuthorized, nil)
-	workers.Go(func() {
-		if err := reconciler.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			daemonLog.Printf("reconciler: %v", err)
-		}
-	})
-	startEmbeddingNudge(ctx, workers, bcast, reconciler)
-	reconciler.Wake() // initial backfill sweep
-	return embedder, idx, reconciler.Health, reconciler.RetryNow, nil
-}
-
-// startEmbeddingNudge subscribes to the broadcaster and wakes the reconciler on
-// every committed event so new/edited issues are embedded promptly. The
-// goroutine exits when ctx is cancelled or the subscription channel closes, and
-// always releases the subscription via Unsub.
-func startEmbeddingNudge(
-	ctx context.Context,
-	workers *daemonWorkerGroup,
-	bcast *daemon.EventBroadcaster,
-	r *daemon.Reconciler,
-) {
-	sub := bcast.Subscribe(daemon.SubFilter{})
-	workers.Go(func() {
-		defer sub.Unsub()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case msg, ok := <-sub.Ch:
-				if !ok {
-					return
-				}
-				if msg.Kind == "event" {
-					r.Wake()
-				}
-			}
-		}
-	})
-}
-
 func federationRunnerInterval() time.Duration {
 	raw := os.Getenv("KATA_FEDERATION_PULL_INTERVAL_MS")
 	if raw == "" {
@@ -2477,211 +1610,6 @@ func federationRunnerInterval() time.Duration {
 		return 30 * time.Second
 	}
 	return time.Duration(ms) * time.Millisecond
-}
-
-func startGitHubSyncRunner(
-	ctx context.Context,
-	workers *daemonWorkerGroup,
-	drainAdmission activity.WaitableAdmission,
-	store db.Storage,
-	fetcher githubsync.Fetcher,
-	publisher daemon.EventPublisher,
-	daemonLog *log.Logger,
-	progress *githubsync.ProgressTracker,
-) func() {
-	if fetcher == nil {
-		fetcher = newConfiguredGitHubSyncFetcher(config.GitHubSyncConfig{})
-	}
-	return startIssueSyncRunner(ctx, workers, daemonLog, "github", func(wake <-chan struct{}, logger *slog.Logger) issueSyncDaemonRunner {
-		return newGitHubSyncDaemonRunner(githubsync.RunnerConfig{
-			Progress:       progress,
-			Store:          store,
-			Fetcher:        fetcher,
-			Logger:         logger,
-			Interval:       githubSyncRunnerInterval(),
-			Wake:           wake,
-			DrainAdmission: drainAdmission,
-			EventSinkFrom: func(
-				_ context.Context,
-				projectID int64,
-				events []db.Event,
-				fork activity.Admission,
-			) error {
-				publisher.EventsFrom(projectID, events, fork)
-				return nil
-			},
-		})
-	})
-}
-
-func startNotionSyncRunner(
-	ctx context.Context,
-	workers *daemonWorkerGroup,
-	drainAdmission activity.WaitableAdmission,
-	store db.Storage,
-	fetcher notionsync.Fetcher,
-	publisher daemon.EventPublisher,
-	daemonLog *log.Logger,
-	progress *issuesync.ProgressTracker,
-) func() {
-	if fetcher == nil {
-		fetcher = newConfiguredNotionSyncFetcher(config.NotionSyncConfig{})
-	}
-	return startIssueSyncRunner(ctx, workers, daemonLog, "notion", func(wake <-chan struct{}, logger *slog.Logger) issueSyncDaemonRunner {
-		return newNotionSyncDaemonRunner(notionsync.RunnerConfig{
-			Store:          store,
-			Fetcher:        fetcher,
-			Progress:       progress,
-			Logger:         logger,
-			Interval:       30 * time.Second,
-			Wake:           wake,
-			DrainAdmission: drainAdmission,
-			EventSinkFrom: func(_ context.Context, projectID int64, events []db.Event, fork activity.Admission) error {
-				publisher.EventsFrom(projectID, events, fork)
-				return nil
-			},
-		})
-	})
-}
-
-func startPlaneSyncRunner(
-	ctx context.Context,
-	workers *daemonWorkerGroup,
-	drainAdmission activity.WaitableAdmission,
-	store db.Storage,
-	fetcher planesync.Fetcher,
-	publisher daemon.EventPublisher,
-	daemonLog *log.Logger,
-	progress *issuesync.ProgressTracker,
-) func() {
-	if fetcher == nil {
-		fetcher = newConfiguredPlaneSyncFetcher(config.PlaneSyncConfig{})
-	}
-	return startIssueSyncRunner(ctx, workers, daemonLog, "plane", func(wake <-chan struct{}, logger *slog.Logger) issueSyncDaemonRunner {
-		return newPlaneSyncDaemonRunner(planesync.RunnerConfig{
-			Store:          store,
-			Fetcher:        fetcher,
-			Progress:       progress,
-			Logger:         logger,
-			Interval:       30 * time.Second,
-			Wake:           wake,
-			DrainAdmission: drainAdmission,
-			EventSinkFrom: func(_ context.Context, projectID int64, events []db.Event, fork activity.Admission) error {
-				publisher.EventsFrom(projectID, events, fork)
-				return nil
-			},
-		})
-	})
-}
-func startTwentySyncRunner(
-	ctx context.Context,
-	workers *daemonWorkerGroup,
-	drainAdmission activity.WaitableAdmission,
-	store db.Storage,
-	fetcher twentysync.Fetcher,
-	publisher daemon.EventPublisher,
-	daemonLog *log.Logger,
-	progress *issuesync.ProgressTracker,
-) func() {
-	if fetcher == nil {
-		fetcher = newConfiguredTwentySyncFetcher(config.TwentySyncConfig{})
-	}
-	return startIssueSyncRunner(ctx, workers, daemonLog, "twenty", func(wake <-chan struct{}, logger *slog.Logger) issueSyncDaemonRunner {
-		return newTwentySyncDaemonRunner(twentysync.RunnerConfig{
-			Store:          store,
-			Fetcher:        fetcher,
-			Progress:       progress,
-			Logger:         logger,
-			Interval:       30 * time.Second,
-			Wake:           wake,
-			DrainAdmission: drainAdmission,
-			EventSinkFrom: func(_ context.Context, projectID int64, events []db.Event, fork activity.Admission) error {
-				publisher.EventsFrom(projectID, events, fork)
-				return nil
-			},
-		})
-	})
-}
-
-func startLinearSyncRunner(
-	ctx context.Context,
-	workers *daemonWorkerGroup,
-	drainAdmission activity.WaitableAdmission,
-	store db.Storage,
-	fetcher linearsync.Fetcher,
-	publisher daemon.EventPublisher,
-	daemonLog *log.Logger,
-	progress *issuesync.ProgressTracker,
-) func() {
-	if fetcher == nil {
-		fetcher = newConfiguredLinearSyncFetcher(config.LinearSyncConfig{})
-	}
-	return startIssueSyncRunner(ctx, workers, daemonLog, "linear", func(wake <-chan struct{}, logger *slog.Logger) issueSyncDaemonRunner {
-		return newLinearSyncDaemonRunner(linearsync.RunnerConfig{
-			Store:          store,
-			Fetcher:        fetcher,
-			Progress:       progress,
-			Logger:         logger,
-			Interval:       30 * time.Second,
-			Wake:           wake,
-			DrainAdmission: drainAdmission,
-			EventSinkFrom: func(_ context.Context, projectID int64, events []db.Event, fork activity.Admission) error {
-				publisher.EventsFrom(projectID, events, fork)
-				return nil
-			},
-		})
-	})
-}
-
-func startTodoistSyncRunner(
-	ctx context.Context,
-	workers *daemonWorkerGroup,
-	drainAdmission activity.WaitableAdmission,
-	store db.Storage,
-	fetcher todoistsync.Fetcher,
-	publisher daemon.EventPublisher,
-	daemonLog *log.Logger,
-	progress *issuesync.ProgressTracker,
-) func() {
-	if fetcher == nil {
-		fetcher = newConfiguredTodoistSyncFetcher(config.TodoistSyncConfig{})
-	}
-	return startIssueSyncRunner(ctx, workers, daemonLog, "todoist", func(wake <-chan struct{}, logger *slog.Logger) issueSyncDaemonRunner {
-		return newTodoistSyncDaemonRunner(todoistsync.RunnerConfig{
-			Store:          store,
-			Fetcher:        fetcher,
-			Progress:       progress,
-			Logger:         logger,
-			Interval:       30 * time.Second,
-			Wake:           wake,
-			DrainAdmission: drainAdmission,
-			EventSinkFrom: func(_ context.Context, projectID int64, events []db.Event, fork activity.Admission) error {
-				publisher.EventsFrom(projectID, events, fork)
-				return nil
-			},
-		})
-	})
-}
-
-// startIssueSyncRunner owns the shared wake channel and worker lifecycle.
-func startIssueSyncRunner(ctx context.Context, workers *daemonWorkerGroup, daemonLog *log.Logger, provider string, build func(<-chan struct{}, *slog.Logger) issueSyncDaemonRunner) func() {
-	wake := make(chan struct{}, 1)
-	logger := slog.Default()
-	if daemonLog != nil {
-		logger = slog.New(slog.NewTextHandler(daemonLog.Writer(), nil))
-	}
-	runner := build(wake, logger)
-	workers.Go(func() {
-		if err := runner.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			logger.Warn(provider+" sync", "err", err)
-		}
-	})
-	return func() {
-		select {
-		case wake <- struct{}{}:
-		default:
-		}
-	}
 }
 
 func githubSyncRunnerInterval() time.Duration {

@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/pkg/federationprovider"
+	"go.kenn.io/kit/lifecycle"
 )
 
 func TestProviderCleanupStartupReportsUnreadableCredentials(t *testing.T) {
@@ -29,7 +30,7 @@ func TestProviderCleanupStartupReportsUnreadableCredentials(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(env.Home, "credentials.toml"), []byte("[invalid"), 0o600))
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	workers := newDaemonWorkerGroup()
+	workers := lifecycle.NewWorkers()
 	var health func() api.FederationConfigHealth
 	require.NotPanics(t, func() {
 		health, _ = startFederationConfigReconciler(ctx, workers, nil, &config.DaemonConfig{}, env.DB, nil, nil, nil, nil)
@@ -37,7 +38,7 @@ func TestProviderCleanupStartupReportsUnreadableCredentials(t *testing.T) {
 	require.NotNil(t, health)
 	waitCtx, stopWaiting := context.WithTimeout(t.Context(), 3*time.Second)
 	defer stopWaiting()
-	require.True(t, workers.Wait(waitCtx))
+	require.NoError(t, workers.Wait(waitCtx))
 	assert.Equal(t, "credential_io", health().LastErrorCategory)
 	assert.Positive(t, health().Pending)
 }
@@ -137,12 +138,12 @@ func TestFederationLeaveUsesProviderAndRetainsOfflineCleanup(t *testing.T) {
 	// removed. Exercise the production startup function, not just its adapter.
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	workers := newDaemonWorkerGroup()
+	workers := lifecycle.NewWorkers()
 	health, _ := startFederationConfigReconciler(ctx, workers, nil, &config.DaemonConfig{}, env.DB, cancel, nil, nil, nil)
 	require.NotNil(t, health)
 	waitCtx, waitCancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer waitCancel()
-	require.True(t, workers.Wait(waitCtx))
+	require.NoError(t, workers.Wait(waitCtx))
 	_, found, err = credentials.FindManagedFederationCredential(t.Context(), project.Name)
 	require.NoError(t, err)
 	assert.False(t, found, "mapping removal completes local cleanup")

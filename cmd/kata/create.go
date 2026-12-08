@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
+	"go.uber.org/fx"
 )
 
 func newCreateCmd() *cobra.Command {
@@ -35,6 +36,9 @@ func newCreateCmd() *cobra.Command {
 		owner          string
 		priority       string
 		meta           []string
+
+		initialPriority *int64
+		initialMetadata map[string]any
 	)
 	cmd := &cobra.Command{
 		Use:   "create <title>",
@@ -82,7 +86,7 @@ stays unset.
 	cmd.Flags().BoolVar(&forceNew, "force-new", false, "bypass look-alike soft-block (idempotency still wins)")
 
 	// RunE is set after flag registration so we can reference cmd.Flags().Changed.
-	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+	cmd.PreRunE = func(cmd *cobra.Command, args []string) error {
 		src.BodySet = cmd.Flags().Changed("body")
 		src.FileSet = cmd.Flags().Changed("body-file")
 
@@ -97,7 +101,7 @@ stays unset.
 		if err != nil {
 			return err
 		}
-		var initialPriority *int64
+		initialPriority = nil
 		if cmd.Flags().Changed("priority") {
 			if priority != "none" {
 				value, err := strconv.ParseInt(priority, 0, strconv.IntSize)
@@ -124,21 +128,19 @@ stays unset.
 		if err != nil {
 			return err
 		}
-		initialMetadata, err := teammate.Stamp(metaMap, handle)
-		if err != nil {
+		if initialMetadata, err = teammate.Stamp(metaMap, handle); err != nil {
 			return &cliError{Message: err.Error(), Kind: kindValidation, ExitCode: ExitValidation}
 		}
-		ctx := cmd.Context()
-		start, err := resolveStartPath(flags.Workspace)
-		if err != nil {
-			return err
-		}
-		a, err := dialDaemon(ctx)
-		if err != nil {
-			return err
-		}
+		return nil
+	}
+	cmd.RunE = oneShot(func(ctx context.Context, p struct {
+		fx.In
+		Start workspaceStart
+		Call  daemonCall
+	}) error {
+		cmd, a, title := p.Call.cmd, p.Call.api, p.Call.args[0]
 		withLinks := len(parentRefSlice)+len(blocks)+len(blockedBy)+len(related) > 0
-		project, err := prepareProjectMutation(a, start, withLinks)
+		project, err := prepareProjectMutation(a, string(p.Start), withLinks)
 		if err != nil {
 			return err
 		}
@@ -147,7 +149,7 @@ stays unset.
 		if err != nil {
 			return err
 		}
-		actor, _ := resolveActor(ctx, flags.As, nil)
+		actor := p.Call.actor
 
 		req := &generated.CreateIssueBody{Actor: &actor, Title: title, Body: &body, Priority: initialPriority}
 		if cmd.Flags().Changed("owner") {
@@ -231,7 +233,7 @@ stays unset.
 		// than `blocks_added`) preserves the user's POV.
 		applied := initialLinksAsChanges(parentRef, blocksRefs, blockedByRefs, relatedRefs)
 		return printMutationWithApplied(cmd, bs, applied, project.name)
-	}
+	})
 	return cmd
 }
 

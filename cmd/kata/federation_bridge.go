@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json/v2"
 	"fmt"
 	"strings"
@@ -9,7 +10,6 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/textsafe"
-	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -40,7 +40,7 @@ enrollment ID. Retrying after a lost response reuses the pending enrollment.`,
 		Example: `  kata federation bridge connect --project example-project --hub-daemon hub --hub-project example-project --preflight --agent
   kata federation bridge connect --project example-project --hub-daemon hub --hub-project example-project --agent`,
 		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		PreRunE: func(*cobra.Command, []string) error {
 			projectName := strings.TrimSpace(flags.Project)
 			if projectName == "" {
 				return federationRebindSelectorError("bridge connect requires --project")
@@ -48,16 +48,11 @@ enrollment ID. Retrying after a lost response reuses the pending enrollment.`,
 			if err := config.ValidateProjectName(projectName); err != nil {
 				return federationRebindSelectorError(err.Error())
 			}
-			actor, _ := resolveActor(cmd.Context(), flags.As, nil)
-			a, err := dialDaemon(cmd.Context())
-			if err != nil {
-				return err
-			}
-			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
-			if err != nil {
-				return err
-			}
-			response, callErr := apiClient.ConnectFederationBridgeWithResponse(a.ctx, &generated.ConnectFederationBridgeRequestOptions{Body: &generated.ConnectFederationBridgeBody{
+			return nil
+		},
+		RunE: oneShot(func(_ context.Context, c daemonCall) error {
+			cmd, a, projectName, actor := c.cmd, c.api, strings.TrimSpace(c.flags.Project), c.actor
+			response, callErr := c.client.ConnectFederationBridgeWithResponse(a.ctx, &generated.ConnectFederationBridgeRequestOptions{Body: &generated.ConnectFederationBridgeBody{
 				HubCatalog: catalog, HubProject: hubProject, ProjectName: projectName, Actor: &actor, Preflight: &preflight, ServeDownstream: &serveDownstream,
 				SigningKeyID: optionalString(signingKeyID), SigningKeyFile: optionalString(signingKeyFile), SigningKeyEnv: optionalString(signingKeyEnv),
 			}})
@@ -79,7 +74,7 @@ enrollment ID. Retrying after a lost response reuses the pending enrollment.`,
 			if body.Status == "ready" && !body.HubLinksChecked {
 				warning = "the hub did not check cross-project issue links; connect fails if the project has any"
 			}
-			if currentOutputMode() == outputAgent {
+			if c.mode == outputAgent {
 				return writeAgentOKLine(cmd.OutOrStdout(), "federation-bridge-connect", agentRowField("project", body.ProjectName), agentRowField("status", body.Status), agentRowField("direction", body.Direction), agentRowField("hub", body.HubCatalog), agentRowField("upstream_account", body.UpstreamAccount), agentRowField("local_account", body.LocalAccount), agentOptionalRowField("warning", &warning))
 			}
 			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "bridge %s: %s (%s)\nhub: %s — account: %s; local account: %s\n", textsafe.Line(body.ProjectName), textsafe.Line(body.Status), textsafe.Line(body.Direction), textsafe.Line(body.HubCatalog), textsafe.Line(body.UpstreamAccount), textsafe.Line(body.LocalAccount)); err != nil {
@@ -89,7 +84,7 @@ enrollment ID. Retrying after a lost response reuses the pending enrollment.`,
 				_, err = fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", warning)
 			}
 			return err
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&catalog, "hub-daemon", "", "configured hub daemon holding the upstream user credential")
 	cmd.Flags().StringVar(&hubProject, "hub-project", "", "existing project on the selected hub")
@@ -107,7 +102,7 @@ enrollment ID. Retrying after a lost response reuses the pending enrollment.`,
 }
 
 func federationBridgeStatusCmd() *cobra.Command {
-	return &cobra.Command{Use: "status", Short: "show one local bridge's recorded connection state", Long: "Show the bridge state recorded locally for --project, without contacting the hub. A pending enrollment shows before the local replica exists.", Example: "  kata federation bridge status --project example-project --agent", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	return &cobra.Command{Use: "status", Short: "show one local bridge's recorded connection state", Long: "Show the bridge state recorded locally for --project, without contacting the hub. A pending enrollment shows before the local replica exists.", Example: "  kata federation bridge status --project example-project --agent", Args: cobra.NoArgs, PreRunE: func(*cobra.Command, []string) error {
 		project := strings.TrimSpace(flags.Project)
 		if project == "" {
 			return federationRebindSelectorError("bridge status requires --project")
@@ -115,40 +110,36 @@ func federationBridgeStatusCmd() *cobra.Command {
 		if err := config.ValidateProjectName(project); err != nil {
 			return federationRebindSelectorError(err.Error())
 		}
-		a, err := dialDaemon(cmd.Context())
-		if err != nil {
+		return nil
+	},
+		RunE: oneShot(func(_ context.Context, c daemonCall) error {
+			cmd, a, project := c.cmd, c.api, strings.TrimSpace(c.flags.Project)
+			response, callErr := c.client.GetFederationBridgeStatusWithResponse(a.ctx, &generated.GetFederationBridgeStatusRequestOptions{PathParams: &generated.GetFederationBridgeStatusPath{ProjectName: project}})
+			if err := externalCLITransportError(response, callErr); err != nil {
+				return err
+			}
+			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+				return err
+			}
+			raw, emitted, err := emitPassthrough(cmd, response.Body)
+			if err != nil || emitted {
+				return err
+			}
+			var body api.FederationBridgeStatusBody
+			if err := json.Unmarshal(raw, &body); err != nil {
+				return err
+			}
+			if c.mode == outputAgent {
+				return writeAgentOKLine(cmd.OutOrStdout(), "federation-bridge-status", agentRowField("project", body.ProjectName), agentRowField("state", body.State), agentRowField("direction", body.Direction), agentRowField("credential_status", body.CredentialStatus), agentRowField("hub", body.HubCatalog), agentRowField("upstream_account", body.UpstreamAccount), agentRowField("local_account", body.LocalAccount))
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "bridge %s: %s (%s)\nhub: %s — account: %s; local account: %s\n", textsafe.Line(body.ProjectName), textsafe.Line(body.State), textsafe.Line(body.Direction), textsafe.Line(body.HubCatalog), textsafe.Line(body.UpstreamAccount), textsafe.Line(body.LocalAccount))
 			return err
-		}
-		apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
-		if err != nil {
-			return err
-		}
-		response, callErr := apiClient.GetFederationBridgeStatusWithResponse(a.ctx, &generated.GetFederationBridgeStatusRequestOptions{PathParams: &generated.GetFederationBridgeStatusPath{ProjectName: project}})
-		if err := externalCLITransportError(response, callErr); err != nil {
-			return err
-		}
-		if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
-			return err
-		}
-		raw, emitted, err := emitPassthrough(cmd, response.Body)
-		if err != nil || emitted {
-			return err
-		}
-		var body api.FederationBridgeStatusBody
-		if err := json.Unmarshal(raw, &body); err != nil {
-			return err
-		}
-		if currentOutputMode() == outputAgent {
-			return writeAgentOKLine(cmd.OutOrStdout(), "federation-bridge-status", agentRowField("project", body.ProjectName), agentRowField("state", body.State), agentRowField("direction", body.Direction), agentRowField("credential_status", body.CredentialStatus), agentRowField("hub", body.HubCatalog), agentRowField("upstream_account", body.UpstreamAccount), agentRowField("local_account", body.LocalAccount))
-		}
-		_, err = fmt.Fprintf(cmd.OutOrStdout(), "bridge %s: %s (%s)\nhub: %s — account: %s; local account: %s\n", textsafe.Line(body.ProjectName), textsafe.Line(body.State), textsafe.Line(body.Direction), textsafe.Line(body.HubCatalog), textsafe.Line(body.UpstreamAccount), textsafe.Line(body.LocalAccount))
-		return err
-	}}
+		})}
 }
 
 func federationBridgeDisconnectCmd() *cobra.Command {
 	var preflight, localOnly bool
-	cmd := &cobra.Command{Use: "disconnect", Short: "revoke one bridge grant and preserve the detached local project", Long: "Revoke the bridge grant for --project and keep the local project, detached.\nResolve pending deliveries and downstream enrollments first; --preflight\nchecks them without contacting the hub or changing state. Safe to retry\nafter an interruption. --local-only detaches from a hub that is gone for\ngood: it discards undelivered relay work and leaves the hub grant for the\nhub operator to revoke.", Example: "  kata federation bridge disconnect --project example-project --preflight --agent\n  kata federation bridge disconnect --project example-project --agent\n  kata federation bridge disconnect --project example-project --local-only --agent", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	cmd := &cobra.Command{Use: "disconnect", Short: "revoke one bridge grant and preserve the detached local project", Long: "Revoke the bridge grant for --project and keep the local project, detached.\nResolve pending deliveries and downstream enrollments first; --preflight\nchecks them without contacting the hub or changing state. Safe to retry\nafter an interruption. --local-only detaches from a hub that is gone for\ngood: it discards undelivered relay work and leaves the hub grant for the\nhub operator to revoke.", Example: "  kata federation bridge disconnect --project example-project --preflight --agent\n  kata federation bridge disconnect --project example-project --agent\n  kata federation bridge disconnect --project example-project --local-only --agent", Args: cobra.NoArgs, PreRunE: func(*cobra.Command, []string) error {
 		project := strings.TrimSpace(flags.Project)
 		if project == "" {
 			return federationRebindSelectorError("bridge disconnect requires --project")
@@ -156,40 +147,36 @@ func federationBridgeDisconnectCmd() *cobra.Command {
 		if err := config.ValidateProjectName(project); err != nil {
 			return federationRebindSelectorError(err.Error())
 		}
-		a, err := dialDaemon(cmd.Context())
-		if err != nil {
+		return nil
+	},
+		RunE: oneShot(func(_ context.Context, c daemonCall) error {
+			cmd, a, project := c.cmd, c.api, strings.TrimSpace(c.flags.Project)
+			response, callErr := c.client.DisconnectFederationBridgeWithResponse(a.ctx, &generated.DisconnectFederationBridgeRequestOptions{PathParams: &generated.DisconnectFederationBridgePath{ProjectName: project}, Body: &generated.DisconnectFederationBridgeBody{Preflight: &preflight, LocalOnly: &localOnly}})
+			if err := externalCLITransportError(response, callErr); err != nil {
+				return err
+			}
+			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+				return err
+			}
+			raw, emitted, err := emitPassthrough(cmd, response.Body)
+			if err != nil || emitted {
+				return err
+			}
+			var body api.FederationBridgeDisconnectResult
+			if err := json.Unmarshal(raw, &body); err != nil {
+				return err
+			}
+			if c.mode == outputAgent {
+				return writeAgentOKLine(cmd.OutOrStdout(), "federation-bridge-disconnect", agentRowField("project", body.ProjectName), agentRowField("status", body.Status), agentOptionalRowField("warning", &body.Warning))
+			}
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "bridge %s: %s\n", textsafe.Line(body.ProjectName), textsafe.Line(body.Status)); err != nil {
+				return err
+			}
+			if body.Warning != "" {
+				_, err = fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", textsafe.Line(body.Warning))
+			}
 			return err
-		}
-		apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
-		if err != nil {
-			return err
-		}
-		response, callErr := apiClient.DisconnectFederationBridgeWithResponse(a.ctx, &generated.DisconnectFederationBridgeRequestOptions{PathParams: &generated.DisconnectFederationBridgePath{ProjectName: project}, Body: &generated.DisconnectFederationBridgeBody{Preflight: &preflight, LocalOnly: &localOnly}})
-		if err := externalCLITransportError(response, callErr); err != nil {
-			return err
-		}
-		if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
-			return err
-		}
-		raw, emitted, err := emitPassthrough(cmd, response.Body)
-		if err != nil || emitted {
-			return err
-		}
-		var body api.FederationBridgeDisconnectResult
-		if err := json.Unmarshal(raw, &body); err != nil {
-			return err
-		}
-		if currentOutputMode() == outputAgent {
-			return writeAgentOKLine(cmd.OutOrStdout(), "federation-bridge-disconnect", agentRowField("project", body.ProjectName), agentRowField("status", body.Status), agentOptionalRowField("warning", &body.Warning))
-		}
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "bridge %s: %s\n", textsafe.Line(body.ProjectName), textsafe.Line(body.Status)); err != nil {
-			return err
-		}
-		if body.Warning != "" {
-			_, err = fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", textsafe.Line(body.Warning))
-		}
-		return err
-	}}
+		})}
 	cmd.Flags().BoolVar(&preflight, "preflight", false, "check local detach safety without contacting the hub or changing state")
 	cmd.Flags().BoolVar(&localOnly, "local-only", false, "detach without contacting a hub that is gone for good; discards undelivered relay work and leaves the hub grant for its operator to revoke")
 	return cmd

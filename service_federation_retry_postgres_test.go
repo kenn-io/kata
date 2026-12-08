@@ -47,8 +47,8 @@ func TestServicePostgresFederationLogsLeaseRefusal(t *testing.T) {
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, spoke.Close()) })
-	postgres := spoke.store.(*pgstore.Store)
-	role := "federation_retry_" + strings.ToLower(spoke.store.InstanceUID())
+	postgres := spoke.workers.Store.(*pgstore.Store)
+	role := "federation_retry_" + strings.ToLower(spoke.workers.Store.InstanceUID())
 	roleName := pgx.Identifier{role}.Sanitize()
 	_, err = postgres.DB.ExecContext(ctx, fmt.Sprintf("CREATE ROLE %s LOGIN PASSWORD 'test-password' CONNECTION LIMIT 0", roleName))
 	require.NoError(t, err)
@@ -66,7 +66,7 @@ func TestServicePostgresFederationLogsLeaseRefusal(t *testing.T) {
 	require.NoError(t, err)
 	leasePostgres.DB = leasePool
 	t.Cleanup(func() { require.NoError(t, leasePostgres.Close()); require.NoError(t, ownerPool.Close()) })
-	spoke.store = &separateRunnerLeaseStore{Storage: spoke.store, postgres: leasePostgres}
+	spoke.workers.Store = &separateRunnerLeaseStore{Storage: spoke.workers.Store, postgres: leasePostgres}
 
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)

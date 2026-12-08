@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -15,6 +16,7 @@ func newReadyCmd() *cobra.Command {
 		owner    string
 		labels   []string
 		noLabels []string
+		options  readyOptions
 	)
 	cmd := &cobra.Command{
 		Use:   "ready",
@@ -27,16 +29,20 @@ For stages with human approval, see docs/workflows/gated-workflows.md.`,
 		Example: `  kata ready --unowned --agent
   kata ready --project example-project --label bug --no-label blocked --agent`,
 		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			options := readyOptions{
+		PreRunE: func(*cobra.Command, []string) error {
+			options = readyOptions{
 				Limit: limit, All: all, Unowned: unowned, Owner: owner,
 				Labels: labels, NoLabels: noLabels,
 			}
-			result, err := options.fetch(cmd)
+			return options.validate()
+		},
+		RunE: oneShot(func(_ context.Context, c daemonCall) error {
+			cmd := c.cmd
+			result, err := options.fetch(c)
 			if err != nil {
 				return err
 			}
-			mode := currentOutputMode()
+			mode := c.mode
 			if mode == outputJSON {
 				var buf bytes.Buffer
 				if err := emitJSON(&buf, result.Raw); err != nil {
@@ -89,7 +95,7 @@ For stages with human approval, see docs/workflows/gated-workflows.md.`,
 				// ready's default limit is 0 (no limit); a positive limit
 				// that returned exactly that many rows may be truncating.
 				truncated := limit > 0 && len(rows) == limit
-				if !flags.Quiet && len(rows) > 0 {
+				if !c.flags.Quiet && len(rows) > 0 {
 					if err := renderer.renderReadyFooter(cmd.OutOrStdout(), len(rows), truncated); err != nil {
 						return err
 					}
@@ -139,13 +145,13 @@ For stages with human approval, see docs/workflows/gated-workflows.md.`,
 			// ready's default limit is 0 (no limit); a positive limit
 			// that returned exactly that many rows may be truncating.
 			truncated := limit > 0 && len(rows) == limit
-			if !flags.Quiet && len(rows) > 0 {
+			if !c.flags.Quiet && len(rows) > 0 {
 				if err := renderer.renderReadyFooter(cmd.OutOrStdout(), len(rows), truncated); err != nil {
 					return err
 				}
 			}
 			return nil
-		},
+		}),
 	}
 	cmd.Flags().IntVar(&limit, "limit", 0, "max rows (0 = no limit)")
 	cmd.Flags().BoolVar(&all, "all", false, "list ready issues across all non-archived projects")

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -10,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -38,7 +38,7 @@ For what to work on next, use kata ready or kata next instead.`,
 		Example: `  kata list --agent
   kata list --status all --label bug --owner alice --agent
   kata list --meta work.attention=stuck --all --agent`,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		PreRunE: func(cmd *cobra.Command, _ []string) error {
 			if sortOrder != "" && sortOrder != "oldest" && sortOrder != "created" {
 				return &cliError{Message: "--sort must be oldest or created", Kind: kindValidation, ExitCode: ExitValidation}
 			}
@@ -63,15 +63,10 @@ For what to work on next, use kata ready or kata next instead.`,
 			if all && (strings.TrimSpace(flags.Project) != "" || strings.TrimSpace(flags.Workspace) != "") {
 				return &cliError{Message: "--all is mutually exclusive with --project and --workspace", Kind: kindUsage, ExitCode: ExitUsage}
 			}
-			ctx := cmd.Context()
-			ctx, baseURL, err := ensureDaemonContext(ctx)
-			if err != nil {
-				return err
-			}
-			client, err := httpClientFor(ctx, baseURL)
-			if err != nil {
-				return err
-			}
+			return nil
+		},
+		RunE: oneShot(func(_ context.Context, c daemonCall) error {
+			cmd, ctx, baseURL, client := c.cmd, c.api.ctx, c.api.baseURL, c.api.client
 			if cursor != "" || includeTotal || priorityUnset || sortOrder == "created" {
 				if err := requireDaemonAPIVersion(ctx, client, baseURL, apiVersionDiscoveryPagination, "paginated list"); err != nil {
 					return err
@@ -96,10 +91,6 @@ For what to work on next, use kata ready or kata next instead.`,
 			requestLimit := limit
 			if all && !cmd.Flags().Changed("limit") {
 				requestLimit = 0
-			}
-			apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
-			if err != nil {
-				return err
 			}
 			params := &generated.ListIssuesQuery{Status: new(generated.ListIssuesQueryStatus(apiStatus)), Label: labels, ExcludeLabel: noLabels, Meta: meta}
 			if cursor != "" {
@@ -141,7 +132,7 @@ For what to work on next, use kata ready or kata next instead.`,
 			}
 			var bs []byte
 			if all {
-				response, callErr := apiClient.ListAllIssuesWithResponse(ctx, &generated.ListAllIssuesRequestOptions{Query: &allQuery})
+				response, callErr := c.client.ListAllIssuesWithResponse(ctx, &generated.ListAllIssuesRequestOptions{Query: &allQuery})
 				if err := externalCLITransportError(response, callErr); err != nil {
 					return err
 				}
@@ -151,16 +142,16 @@ For what to work on next, use kata ready or kata next instead.`,
 				bs = response.Body
 				empty = response.JSON200 != nil && len(response.JSON200.Issues) == 0
 			} else {
-				start, err := resolveStartPath(flags.Workspace)
+				start, err := resolveStartPath(c.flags.Workspace)
 				if err != nil {
 					return err
 				}
-				pid, err := resolveProjectID(ctx, baseURL, start)
+				pid, _, err := resolveProjectIDAndNameWithClient(c.api, start)
 				if err != nil {
 					return err
 				}
 				countProjectID = &pid
-				response, callErr := apiClient.ListIssuesWithResponse(ctx, &generated.ListIssuesRequestOptions{
+				response, callErr := c.client.ListIssuesWithResponse(ctx, &generated.ListIssuesRequestOptions{
 					PathParams: &generated.ListIssuesPath{ProjectID: pid}, Query: params,
 				})
 				if err := externalCLITransportError(response, callErr); err != nil {
@@ -173,10 +164,10 @@ For what to work on next, use kata ready or kata next instead.`,
 				empty = response.JSON200 != nil && len(response.JSON200.Issues) == 0
 			}
 			opposite := map[string]string{"open": "closed", "closed": "open"}[status]
-			if empty && cursor == "" && opposite != "" && (!flags.Quiet || currentOutputMode() == outputJSON) {
+			if empty && cursor == "" && opposite != "" && (!c.flags.Quiet || c.mode == outputJSON) {
 				probe := allQuery
 				probe.ProjectID, probe.Status, probe.Limit, probe.IncludeTotal = countProjectID, new(generated.ListAllIssuesQueryStatus(opposite)), new(int64(1)), new(true)
-				count, err := apiClient.ListAllIssuesWithResponse(ctx, &generated.ListAllIssuesRequestOptions{Query: &probe})
+				count, err := c.client.ListAllIssuesWithResponse(ctx, &generated.ListAllIssuesRequestOptions{Query: &probe})
 				if err == nil && count.JSON200 != nil && count.JSON200.Total != nil && *count.JSON200.Total > 0 {
 					commands, err := retryCommand(cmd, "list", []string{"--status", "all"}, []string{"all", "sort", "limit", "include-total",
 						"priority", "max-priority", "priority-unset", "unowned", "owner", "label", "no-label", "meta"})
@@ -198,7 +189,7 @@ For what to work on next, use kata ready or kata next instead.`,
 					}
 				}
 			}
-			mode := currentOutputMode()
+			mode := c.mode
 			if mode == outputJSON {
 				var buf bytes.Buffer
 				if err := emitJSON(&buf, jsontext.Value(bs)); err != nil {
@@ -310,26 +301,26 @@ For what to work on next, use kata ready or kata next instead.`,
 				truncated = !*b.Complete
 			}
 
-			if !flags.Quiet && len(rows) > 0 {
+			if !c.flags.Quiet && len(rows) > 0 {
 				if err := renderer.renderListFooter(cmd.OutOrStdout(), rows, truncated); err != nil {
 					return err
 				}
 			}
 			// Truncation hint: print to stderr so pipelines stay clean
 			// (kata list | grep ...). Quiet suppresses it.
-			if !flags.Quiet && truncated {
+			if !c.flags.Quiet && truncated {
 				if _, err := fmt.Fprintf(cmd.ErrOrStderr(),
 					"... showing %d (raise --limit to see more)\n", requestLimit); err != nil {
 					return err
 				}
 			}
-			if !flags.Quiet && b.NextCursor != "" {
+			if !c.flags.Quiet && b.NextCursor != "" {
 				if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "next_cursor=%s\n", b.NextCursor); err != nil {
 					return err
 				}
 			}
 			return nil
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&cursor, "cursor", "", "continue a creation-sorted list with the same filters")
 	cmd.Flags().BoolVar(&includeTotal, "include-total", false, "include the matching count in JSON and agent output")
