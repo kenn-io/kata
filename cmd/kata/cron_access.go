@@ -77,27 +77,22 @@ func cronAccessActionCmd(write bool) *cobra.Command {
 		body := current.Body
 		policy := current.JSON200.Policy
 		if write {
-			update := func(current generated.CronGrantResponse, grant, mode string, names []string) (generated.CronGrant, error) {
+			names := append(append([]string{}, defineTeams...), observeTeams...)
+			teams, err := resolveInitialTeamUIDs(a.ctx, client, names)
+			if err != nil {
+				return err
+			}
+			update := func(current generated.CronGrantResponse, grant, mode string, teams []string) generated.CronGrant {
 				if !mentioned(grant) {
-					return generated.CronGrant(current), nil
+					return generated.CronGrant(current)
 				}
 				if mode == "" {
 					mode = "teams"
 				}
-				teams, err := resolveInitialTeamUIDs(a.ctx, client, names)
-				if err != nil {
-					return generated.CronGrant{}, err
-				}
-				return generated.CronGrant{Mode: mode, TeamUids: teams}, nil
+				return generated.CronGrant{Mode: mode, TeamUids: teams}
 			}
-			nextDefine, err := update(policy.Define, "define", define, defineTeams)
-			if err != nil {
-				return err
-			}
-			nextObserve, err := update(policy.Observe, "observe", observe, observeTeams)
-			if err != nil {
-				return err
-			}
+			nextDefine := update(policy.Define, "define", define, teams[:len(defineTeams)])
+			nextObserve := update(policy.Observe, "observe", observe, teams[len(defineTeams):])
 			result, callErr := client.SetCronAccessWithResponse(a.ctx, &generated.SetCronAccessRequestOptions{PathParams: &generated.SetCronAccessPath{ProjectID: project.ID}, Body: &generated.SetCronAccessBody{Define: nextDefine, Observe: nextObserve, Revision: policy.Revision}})
 			if err := externalCLITransportError(result, callErr); err != nil {
 				return err

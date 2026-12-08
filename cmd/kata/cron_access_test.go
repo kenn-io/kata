@@ -45,6 +45,39 @@ func TestCronAccessCommands(t *testing.T) {
 	require.Equal(t, []string{team.UID}, policy.Observe.TeamUIDs)
 }
 
+func TestCronAccessSetListsTeamsOnce(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("owner-test-token"), testenv.WithRequireTokenIdentity())
+	project, err := env.DB.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	authors, _, err := env.DB.CreateTeam(t.Context(), "authors", "owner")
+	require.NoError(t, err)
+	runtimes, _, err := env.DB.CreateTeam(t.Context(), "runtimes", "owner")
+	require.NoError(t, err)
+	observers, _, err := env.DB.CreateTeam(t.Context(), "observers", "owner")
+	require.NoError(t, err)
+	target, err := url.Parse(env.URL)
+	require.NoError(t, err)
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	var lists atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/teams" {
+			lists.Add(1)
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	cliEnv := *env
+	cliEnv.URL = server.URL
+	requireCmdOutput(t, &cliEnv, "cron", "access", "set", project.Name,
+		"--define", "teams", "--define-team", "authors", "--define-team", runtimes.UID,
+		"--observe", "teams", "--observe-team", "observers")
+	policy, err := env.DB.CronAccessPolicy(t.Context(), project.UID)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{authors.UID, runtimes.UID}, policy.Define.TeamUIDs)
+	require.Equal(t, []string{observers.UID}, policy.Observe.TeamUIDs)
+	require.EqualValues(t, 1, lists.Load(), "team selectors should share one list request")
+}
+
 // The CLI must preserve a competing edit rather than silently retry stale CAS.
 func TestCronAccessCommandConflict(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("owner-test-token"), testenv.WithRequireTokenIdentity())

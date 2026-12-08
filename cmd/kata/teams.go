@@ -232,19 +232,31 @@ func teamsMembershipCmd(present bool) *cobra.Command {
 
 // Names are resolved only through the selected daemon's owner-authorized list.
 func resolveTeamUID(ctx context.Context, client *kataclient.Client, selector string) (string, error) {
-	selector = strings.TrimSpace(selector)
-	wire, callErr := client.ListTeamsWithResponse(ctx)
-	if wire == nil {
-		return "", externalCLITransportError(wire, callErr)
-	}
-	if err := externalCLIResponseError(wire.StatusCode, wire.Body, callErr); err != nil {
+	teams, err := listTeamsForResolution(ctx, client)
+	if err != nil {
 		return "", err
 	}
-	if wire.JSON200 == nil {
-		return "", fmt.Errorf("daemon returned no team list")
+	return matchTeamUID(teams, selector)
+}
+
+func listTeamsForResolution(ctx context.Context, client *kataclient.Client) ([]generated.Team, error) {
+	wire, callErr := client.ListTeamsWithResponse(ctx)
+	if wire == nil {
+		return nil, externalCLITransportError(wire, callErr)
 	}
+	if err := externalCLIResponseError(wire.StatusCode, wire.Body, callErr); err != nil {
+		return nil, err
+	}
+	if wire.JSON200 == nil {
+		return nil, fmt.Errorf("daemon returned no team list")
+	}
+	return wire.JSON200.Teams, nil
+}
+
+func matchTeamUID(teams []generated.Team, selector string) (string, error) {
+	selector = strings.TrimSpace(selector)
 	resolved := ""
-	for _, team := range wire.JSON200.Teams {
+	for _, team := range teams {
 		if team.Name == selector || team.UID == selector {
 			if resolved != "" && resolved != team.UID {
 				return "", &cliError{Message: "team selector is ambiguous; use its UID", Kind: kindConflict, ExitCode: ExitConflict}
@@ -260,8 +272,15 @@ func resolveTeamUID(ctx context.Context, client *kataclient.Client, selector str
 
 func resolveInitialTeamUIDs(ctx context.Context, client *kataclient.Client, names []string) ([]string, error) {
 	teams := make([]string, 0, len(names))
+	if len(names) == 0 {
+		return teams, nil
+	}
+	listed, err := listTeamsForResolution(ctx, client)
+	if err != nil {
+		return nil, err
+	}
 	for _, name := range names {
-		uid, err := resolveTeamUID(ctx, client, name)
+		uid, err := matchTeamUID(listed, name)
 		if err != nil {
 			return nil, err
 		}
