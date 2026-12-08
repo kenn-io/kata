@@ -408,6 +408,8 @@ func checkFederatedMoveGuards(t *testing.T, store db.Storage, backend Backend) e
 				require.NoError(t, err, "unrelated pending moves must not block teardown")
 				teardown := func() error {
 					switch operation {
+					case "ended-fence":
+						return store.(db.RelayDisconnectFenceStore).FenceFederationLeave(ctx, source.ID)
 					case "disable-push":
 						_, err := store.DisableFederationPushWhenSettled(ctx, source.ID, store.InstanceUID())
 						return err
@@ -427,7 +429,6 @@ func checkFederatedMoveGuards(t *testing.T, store db.Storage, backend Backend) e
 				}
 				require.ErrorIs(t, teardown(), db.ErrFederationResetBlockedByPendingPush)
 				if operation == "ended-fence" {
-					require.ErrorIs(t, store.(db.RelayDisconnectFenceStore).FenceFederationLeave(ctx, source.ID), db.ErrFederationResetBlockedByPendingPush)
 					require.NoError(t, store.(db.EndedFederationLeaveFenceStore).FenceEndedFederationLeave(ctx, source.ID))
 					other := backend.OpenSame(t, store)
 					require.NoError(t, other.(db.RelayLifecycleStore).ValidateFederationLeave(ctx, source.ID))

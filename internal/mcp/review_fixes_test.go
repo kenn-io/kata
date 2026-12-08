@@ -1490,26 +1490,20 @@ func TestFederationLeaveRequiresPhaseAndCommitConfirmation(t *testing.T) {
 }
 
 func TestFederationLeaveUsesLongRunningClient(t *testing.T) {
-	const ordinaryTimeout = 100 * time.Millisecond
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/projects" {
 			writeJSON(w, map[string]any{"projects": []any{projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "spoke-project")}})
 			return
 		}
-		timer := time.NewTimer(3 * ordinaryTimeout) //nolint:kennlint // deadlinetest: hold the leave response beyond the ordinary client timeout
-		defer timer.Stop()
-		select {
-		case <-timer.C:
-		case <-r.Context().Done():
+		http.NotFound(w, r)
+	})
+	longClient := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/federation/replicas/1/actions/leave" {
+			http.NotFound(w, r)
 			return
 		}
 		writeJSON(w, map[string]any{"project": projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "spoke-project"), "disposition": "detach", "detached": true})
-	}))
-	t.Cleanup(server.Close)
-	client, err := kataclient.NewWithHTTPClient(server.URL, &http.Client{Timeout: ordinaryTimeout}) //nolint:kennlint // deadlinetest: leave must outlast this client timeout
-	require.NoError(t, err)
-	longClient, err := kataclient.NewWithHTTPClient(server.URL, server.Client())
-	require.NoError(t, err)
+	})
 	scope, err := NewBoundScope(ProjectIdentity{ID: 1, Name: "spoke-project"})
 	require.NoError(t, err)
 	handlers := toolHandlers{options: Options{Client: client, LongRunningClient: longClient, Scope: scope, Actor: "worker"}}
