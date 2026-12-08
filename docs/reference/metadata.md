@@ -126,14 +126,17 @@ Set `notify_on_unblock` to `true` on an issue to have the daemon send its owner
 (or its author when it is unowned) an inbox request once no open issue blocks it
 any more. The request names one of the blockers, normally the one that stopped
 blocking last, judged by the close, delete and archive events in this daemon's
-log. A blocker closed only by a connector sync, a re-run import or a federation
-snapshot has no such event, so it is named only when no other blocker has one.
+log, only when that blocker is in the issue's own project. Otherwise it says
+only "No open blockers remain.", so readers of the issue learn nothing about a
+project they may not see. A blocker closed only by a connector sync, a re-run
+import or a federation snapshot has no such event, so it is picked only when no
+other blocker has one.
 A new blocker, or a reopened one, clears an unread request, and the issue is
 notified again when its last blocker closes.
 Existing manual inbox content wins until cleared. Closing, deleting or
 archiving a blocker counts, including a close that arrives from another
 instance. Opting in when every blocker is already closed notifies at once. An
-unread request keeps the blocker it named until a person or agent clears it.
+unread request keeps what it said until a person or agent clears it.
 Removing a `blocks` link leaves the issue blocked by the links that remain: if
 only closed blockers are left, a request names one of them as above, and
 removing the last link withdraws an unread request. An issue with no `blocks`

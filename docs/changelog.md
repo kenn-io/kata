@@ -11,7 +11,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 - Wake an agent when its work is unblocked: set `notify_on_unblock` to `true`
   on an issue, and once no open issue blocks it, its owner (or author) gets an
-  inbox request naming a blocker, normally the one that stopped blocking last.
+  inbox request. It names the blocker that stopped blocking last when that
+  blocker is in the issue's own project, and otherwise only says that no open
+  blockers remain.
   Closing or deleting a blocker, or archiving its project, counts, including a
   close from another instance; a new or reopened blocker withdraws an unread
   request. The daemon that runs the sweep needs this release, so a federated

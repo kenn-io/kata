@@ -553,6 +553,9 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 		require.NoError(t, err)
 	}
 	const prefix = "No open blockers remain; last blocker closed: "
+	// A blocker in another project is never named: readers of the blocked
+	// issue may not see that project's name, ids or closures.
+	const unnamed = "No open blockers remain."
 
 	lateProject, err := store.CreateProject(ctx, "unblock-late-project")
 	require.NoError(t, err)
@@ -595,7 +598,9 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	require.True(t, reconcile(blocked).Changed)
 	message, ok = slot(blocked)
 	require.True(t, ok)
-	assert.Equal(t, prefix+"Unblock Other Project#"+third.ShortID, message)
+	assert.Equal(t, unnamed, message)
+	assert.NotContains(t, message, third.ShortID)
+	assert.NotContains(t, message, "Unblock Other Project")
 
 	// Reopening the last blocker clears the unread request; closing it again
 	// sends a new one naming it.
@@ -608,17 +613,16 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	require.True(t, reconcile(blocked).Changed)
 	message, ok = slot(blocked)
 	require.True(t, ok)
-	assert.Equal(t, prefix+"Unblock Other Project#"+third.ShortID, message)
+	assert.Equal(t, unnamed, message)
 
-	// Renaming the blocker's project changes its ref text but not the fact
-	// that the request was delivered: the unread request stays, and once the
-	// recipient clears it nothing is written either.
+	// Renaming the blocker's project does not touch the unnamed request: it
+	// stays unread, and once the recipient clears it nothing is written.
 	_, err = store.RenameProject(ctx, other.ID, "Renamed Other Project")
 	require.NoError(t, err)
 	assert.False(t, reconcile(blocked).Changed, "an unread request survives a rename")
 	message, ok = slot(blocked)
 	require.True(t, ok)
-	assert.Equal(t, prefix+"Unblock Other Project#"+third.ShortID, message)
+	assert.Equal(t, unnamed, message)
 	_, err = store.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{
 		IssueID: blocked.ID, Actor: "worker",
 		Patch: map[string]jsontext.Value{notification.MetadataKey(worker): jsontext.Value("null")},
@@ -652,7 +656,7 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	require.True(t, reconcile(archivedBlocked).Changed)
 	message, ok = slot(archivedBlocked)
 	require.True(t, ok)
-	assert.Equal(t, prefix+"unblock-archived-project#"+archivedBlocker.ShortID, message)
+	assert.Equal(t, unnamed, message)
 
 	// A blocker that stops blocking only because its project was archived
 	// departs when the project is archived, not when the issue was last edited.
@@ -676,7 +680,7 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	require.True(t, reconcile(rankedBlocked).Changed)
 	message, ok = slot(rankedBlocked)
 	require.True(t, ok)
-	assert.Equal(t, prefix+"unblock-late-project#"+lateBlocker.ShortID, message)
+	assert.Equal(t, unnamed, message)
 
 	// Removing the link to the open blocker leaves a closed one, which is then
 	// named; removing the only remaining link leaves no blocker to name.
@@ -802,7 +806,7 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	require.True(t, reconcile(importedBlocked).Changed)
 	message, ok = slot(importedBlocked)
 	require.True(t, ok)
-	assert.Equal(t, prefix+"unblock-import-project#"+importedBlocker.ShortID, message)
+	assert.Equal(t, unnamed, message)
 
 	// Only explicit events date a departure. A blocker closed by a re-run
 	// import (an issue.updated event carrying the status) still unblocks the
@@ -836,7 +840,7 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	require.True(t, reconcile(rerunBlocked).Changed, "a close carried by a re-run import still unblocks")
 	message, ok = slot(rerunBlocked)
 	require.True(t, ok)
-	assert.Equal(t, prefix+"unblock-import-project#"+rerunBlocker.ShortID, message)
+	assert.Equal(t, unnamed, message)
 
 	// A blocker closed through federation ingest on the hub notifies the owner.
 	hubProject, err := store.CreateProject(ctx, "unblock-hub-project")

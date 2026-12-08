@@ -195,7 +195,8 @@ func enabledSpokeProjectTx(ctx context.Context, tx *sql.Tx, projectID int64) (bo
 	return enabled == 1 && role == string(db.FederationRoleSpoke), nil
 }
 
-// unblockedBySQL lists every blocker of one issue with the latest local event
+// unblockedBySQL lists every blocker of one issue (its short id only when it is
+// in the issue's own project, else empty) with the latest local event
 // that closed it, deleted it, or archived its project. Only explicit events
 // count: issue.closed (native or ingested), issue.soft_deleted and
 // project.removed, with no payload inspection. A blocker that departed without
@@ -205,7 +206,7 @@ func enabledSpokeProjectTx(ctx context.Context, tx *sql.Tx, projectID int64) (bo
 // the system. Events match by issue id, or by uid for an event ingested without
 // a local issue row.
 var unblockedBySQL = `
-	SELECT CASE WHEN blocker.project_id = $1 THEN blocker.short_id ELSE bp.name || '#' || blocker.short_id END,
+	SELECT CASE WHEN blocker.project_id = $1 THEN blocker.short_id ELSE '' END,
 	       blocker.status <> 'open', blocker.deleted_at IS NOT NULL, bp.deleted_at IS NOT NULL,
 	       COALESCE(CASE WHEN blocker.status <> 'open' THEN (SELECT MAX(e.id) FROM events e WHERE e.type = 'issue.closed' AND (e.issue_id = blocker.id OR (e.issue_id IS NULL AND e.issue_uid = blocker.uid))) END, 0),
 	       COALESCE(CASE WHEN blocker.deleted_at IS NOT NULL THEN (SELECT MAX(e.id) FROM events e WHERE e.type = 'issue.soft_deleted' AND (e.issue_id = blocker.id OR (e.issue_id IS NULL AND e.issue_uid = blocker.uid))) END, 0),

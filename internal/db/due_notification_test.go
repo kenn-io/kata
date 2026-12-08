@@ -153,7 +153,7 @@ func TestPlanDueNotificationUnblocked(t *testing.T) {
 		t.Helper()
 		var unblocked Unblocked
 		if blocker != "" {
-			unblocked = Unblocked{By: blocker, AfterEventID: departureEvent}
+			unblocked = Unblocked{Ready: true, By: blocker, AfterEventID: departureEvent}
 		}
 		patch, err := PlanDueNotification(json.RawMessage(metadata), owner, "coordinator", now, "UTC", "UTC", history, unblocked)
 		require.NoError(t, err)
@@ -239,11 +239,11 @@ func TestLastUnblocker(t *testing.T) {
 	}
 	assert.Equal(t, Unblocked{}, LastUnblocker(nil))
 	assert.Equal(t, Unblocked{}, LastUnblocker([]BlockerState{closed("a", 3), {Ref: "b"}}), "an open blocker still blocks")
-	assert.Equal(t, Unblocked{By: "b", AfterEventID: 7}, LastUnblocker([]BlockerState{closed("a", 3), closed("b", 7)}))
-	assert.Equal(t, Unblocked{By: "a", AfterEventID: 9}, LastUnblocker([]BlockerState{closed("a", 9), closed("b", 7)}))
+	assert.Equal(t, Unblocked{Ready: true, By: "b", AfterEventID: 7}, LastUnblocker([]BlockerState{closed("a", 3), closed("b", 7)}))
+	assert.Equal(t, Unblocked{Ready: true, By: "a", AfterEventID: 9}, LastUnblocker([]BlockerState{closed("a", 9), closed("b", 7)}))
 	// An archived project stops blocking at its own event, before a later close.
 	archived := BlockerState{Ref: "c", Closed: true, ClosedEvent: 20, Archived: true, ArchiveEvent: 5}
-	assert.Equal(t, Unblocked{By: "c", AfterEventID: 5}, LastUnblocker([]BlockerState{archived}))
+	assert.Equal(t, Unblocked{Ready: true, By: "c", AfterEventID: 5}, LastUnblocker([]BlockerState{archived}))
 	// A blocker without a local event departs at 0.
-	assert.Equal(t, Unblocked{By: "i", AfterEventID: 0}, LastUnblocker([]BlockerState{{Ref: "i", Closed: true}}))
+	assert.Equal(t, Unblocked{Ready: true, By: "i", AfterEventID: 0}, LastUnblocker([]BlockerState{{Ref: "i", Closed: true}}))
 }
