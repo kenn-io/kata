@@ -9,6 +9,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- See native recurring job delivery progress and child evidence together in
+  `kata cron job show` and `kata cron job list`. Delivery status honors a
+  project pause and delivery cutoffs the way dispatch does. Both commands now
+  require daemon API `0.122.0` or newer; upgrade an older daemon. An occurrence index keeps these reads fast as history
+  grows; existing stores upgrade to schema 61 in place on SQLite or through the
+  [offline PostgreSQL migration](development/postgres-migrations.md#schema-61-recurring-delivery-evidence-index).
 - Keep OpenCode subagents focused: a session started with a parent, such as a
   task-tool subagent, no longer gets the Kata contract or the lead's inbox in
   either generated plugin; the lead keeps both. With v1 plugins, children still
@@ -131,13 +137,6 @@ All notable changes to kata, grouped by release. Versioned releases start with
   per attempt and 28 seconds total) instead of timing out after 5 seconds on a
   slow first start, and repair Kata hooks inside groups tagged by another
   manager while preserving unrelated hooks.
-
-- See native recurring job delivery progress and child evidence together in
-  `kata cron job show` and `kata cron job list`. Delivery status honors a
-  project pause and delivery cutoffs the way dispatch does. Both commands now
-  require daemon API `0.122.0` or newer; upgrade an older daemon. An occurrence index keeps these reads fast as history
-  grows; existing stores upgrade to schema 61 in place on SQLite or through the
-  [offline PostgreSQL migration](development/postgres-migrations.md#schema-61-recurring-delivery-evidence-index).
 
 ## 0.25.0
 <small>2026-12-07</small>
