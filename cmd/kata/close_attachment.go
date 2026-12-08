@@ -28,6 +28,9 @@ func prepareCloseAttachments(cmd *cobra.Command, raw, reason, message string, ev
 	if !hasAttachment && !hasFile && !hasVerdict && len(files) == 0 {
 		return evidence, nil
 	}
+	if !hasAttachment && !hasFile && len(files) == 0 {
+		return evidence, checkCloseVerificationDaemon(cmd, raw)
+	}
 	if len(files) > 0 && (reason != "done" || dry || cmd.Flags().Changed("if-match") || cmd.Flags().Changed("idempotency-key")) {
 		return nil, externalCLIValidation("--docbank requires done and cannot combine with --dry, --if-match or --idempotency-key; link first, then close with attachment:<full-id>")
 	}
@@ -41,12 +44,8 @@ func prepareCloseAttachments(cmd *cobra.Command, raw, reason, message string, ev
 		input.ReuseExisting = &reuseExisting
 		inputs[i] = input
 	}
-	validation := append([]api.Evidence(nil), evidence...)
-	if len(files) > 0 {
-		validation = append(validation, api.Evidence{Type: api.EvidenceAttachment, AttachmentID: "pending-link"})
-	}
-	if err := daemon.ValidateCloseInput(reason, message, validation); err != nil {
-		return nil, externalCLIValidation(err.Error())
+	if err := validateCloseAttachments(reason, message, evidence, len(files) > 0); err != nil {
+		return nil, err
 	}
 	if _, _, err := prepareFollowupComment(cmd); err != nil {
 		return nil, err
@@ -125,4 +124,27 @@ func prepareCloseAttachments(cmd *cobra.Command, raw, reason, message string, ev
 		}
 	}
 	return out, nil
+}
+
+func checkCloseVerificationDaemon(cmd *cobra.Command, raw string) error {
+	ctx, base, _, _, err := resolveIssueRefForCommand(cmd, raw)
+	if err != nil {
+		return err
+	}
+	hc, err := longRunningClientFor(ctx, base)
+	if err != nil {
+		return err
+	}
+	return requireDaemonAPIVersion(ctx, hc, base, apiVersionFileEvidence, "close verification")
+}
+
+func validateCloseAttachments(reason, message string, evidence []api.Evidence, hasFiles bool) error {
+	validation := append([]api.Evidence(nil), evidence...)
+	if hasFiles {
+		validation = append(validation, api.Evidence{Type: api.EvidenceAttachment, AttachmentID: "pending-link"})
+	}
+	if err := daemon.ValidateCloseInput(reason, message, validation); err != nil {
+		return externalCLIValidation(err.Error())
+	}
+	return nil
 }
