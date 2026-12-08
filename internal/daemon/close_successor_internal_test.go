@@ -70,6 +70,13 @@ func TestCloseSuccessorHiddenInArchivedProject(t *testing.T) {
 			got, err = closeSuccessor(t.Context(), store, names(), closed)
 			require.NoError(t, err)
 			require.Nil(t, got)
+
+			// A project name already cached by relationship hydration must not
+			// skip the archive check.
+			cached := &projectNames{store: store, byID: map[int64]string{other.ID: other.Name, home.ID: home.Name}}
+			got, err = closeSuccessor(t.Context(), store, cached, closed)
+			require.NoError(t, err)
+			require.Nil(t, got, "cached project name bypassed the archive check")
 		})
 	}
 }

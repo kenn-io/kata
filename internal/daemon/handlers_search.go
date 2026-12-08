@@ -184,9 +184,10 @@ func registerSearchHandlers(humaAPI huma.API, cfg ServerConfig) {
 			var successor *api.IssueRef
 			if c.Issue.ID != 0 {
 				webURL = issueWebURL(cfg, c.Issue.UID)
-				// A hub hit with a local copy carries the hub's status but the
-				// local ID; the local close evidence may predate it.
-				if _, fromHub := remoteURLs[c.Issue.UID]; !fromHub {
+				// A hit taken from the hub carries the hub's status under the
+				// local ID, and local close evidence may predate it. A hit whose
+				// local row survived the merge agrees with that evidence.
+				if !c.Remote {
 					var err error
 					if successor, err = closeSuccessor(ctx, cfg.DB, names, c.Issue); err != nil {
 						return nil, internalAPIError(err)
