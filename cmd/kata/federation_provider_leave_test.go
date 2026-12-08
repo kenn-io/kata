@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,6 +22,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testfix"
 	"go.kenn.io/kata/pkg/federationprovider"
 )
 
@@ -44,7 +47,7 @@ func TestProviderCleanupStartupReportsUnreadableCredentials(t *testing.T) {
 
 func TestProviderLeaveWithPendingMoveAfterAccessEnded(t *testing.T) {
 	resetFlags(t)
-	t.Setenv("KATA_HTTP_TIMEOUT", (2 * federationprovider.AttemptTimeout).String())
+	t.Setenv("KATA_HTTP_TIMEOUT", "100ms")
 	env := testenv.New(t)
 	t.Setenv("KATA_TEST_LEAVE_PROVIDER", "1")
 	t.Setenv("KATA_TEST_CONFIRM_DECISION", "denied")
@@ -69,6 +72,15 @@ func TestProviderLeaveWithPendingMoveAfterAccessEnded(t *testing.T) {
 	require.NoError(t, err)
 	_, err = env.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: destination.ID, IfMatchRev: issue.Revision, Actor: "worker"})
 	require.NoError(t, err)
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/api/v1/federation/replicas/%d/actions/leave", env.URL, source.ID), strings.NewReader(`{"prepare":true,"actor":"worker"}`))
+	require.NoError(t, err)
+	request.Header.Set("Content-Type", "application/json")
+	response, err := env.HTTP.Do(request)
+	require.NoError(t, err)
+	raw, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
+	require.Equal(t, http.StatusConflict, response.StatusCode, string(raw))
 	for _, decision := range []string{"denied", "conflict", "unavailable", "sign_in_required", "invalid"} {
 		t.Setenv("KATA_TEST_CONFIRM_DECISION", decision)
 		_, _, err = runCmdCapture(t, env, "federation", "leave", "--project", source.Name, "--yes")
@@ -81,9 +93,14 @@ func TestProviderLeaveWithPendingMoveAfterAccessEnded(t *testing.T) {
 	operations, err := os.ReadFile(logPath) //nolint:gosec // The path is in this test's temporary directory.
 	require.NoError(t, err)
 	require.NotContains(t, string(operations), "release")
+	require.NoError(t, os.WriteFile(logPath, nil, 0o600)) //nolint:gosec // The path is in this test's temporary directory.
 	t.Setenv("KATA_TEST_CONFIRM_DECISION", "released")
+	t.Setenv("KATA_TEST_CONFIRM_DELAY", "250ms")
 	_, _, err = runCmdCapture(t, env, "federation", "leave", "--project", source.Name, "--yes")
 	require.ErrorContains(t, err, "cleanup is pending")
+	operations, err = os.ReadFile(logPath) //nolint:gosec // The path is in this test's temporary directory.
+	require.NoError(t, err)
+	require.Equal(t, "confirm_ended\nconfirm_ended\nrelease\n", string(operations))
 	retained, found, err := credentials.FederationCredential(ctx, source.UID)
 	require.NoError(t, err)
 	require.True(t, found)
@@ -103,6 +120,109 @@ func TestProviderLeaveWithPendingMoveAfterAccessEnded(t *testing.T) {
 	keptIssue, err := env.DB.IssueByID(ctx, issue.ID)
 	require.NoError(t, err)
 	require.Equal(t, destination.ID, keptIssue.ProjectID)
+}
+
+func TestProviderLeaveWithoutPrepareConfirmsOnce(t *testing.T) {
+	resetFlags(t)
+	env := testenv.New(t)
+	t.Setenv("KATA_TEST_LEAVE_PROVIDER", "1")
+	t.Setenv("KATA_TEST_CONFIRM_DECISION", "released")
+	t.Setenv("KATA_TEST_LEAVE_DECISION", "unavailable")
+	logPath := filepath.Join(t.TempDir(), "operations")
+	t.Setenv("KATA_TEST_LEAVE_LOG", logPath)
+	ctx := t.Context()
+	source := seedLeaveSpoke(t, env, "source-project", "https://hub.example", 42)
+	destination := seedLeaveSpoke(t, env, "destination-project", "https://hub.example", 43)
+	credentials := config.DefaultFederationCredentialStore()
+	c, found, err := credentials.FederationCredential(ctx, source.UID)
+	require.NoError(t, err)
+	require.True(t, found)
+	c.ManagedByConfig, c.HubCatalog, c.HubProjectName, c.SpokeProjectName = true, "team-hub", "hub-project", source.Name
+	c.Provider = &config.FederationProviderCredential{RequestID: uuid.New(), Command: []string{externalFixtureBinary(t, "leave-provider")}, Intent: "collaborate", Status: "ready", SpokeInstanceUID: env.DB.InstanceUID(), LocalProjectUID: source.UID}
+	require.NoError(t, credentials.StoreFederationCredential(ctx, source.UID, c))
+	issue, created, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: "Keep this task", Author: "worker"})
+	require.NoError(t, err)
+	require.NoError(t, env.DB.AdvanceFederationPushCursor(ctx, source.ID, created.ID))
+	_, err = env.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: destination.ID, IfMatchRev: issue.Revision, Actor: "worker"})
+	require.NoError(t, err)
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/api/v1/federation/replicas/%d/actions/leave", env.URL, source.ID), strings.NewReader(`{"actor":"worker"}`))
+	require.NoError(t, err)
+	request.Header.Set("Content-Type", "application/json")
+	response, err := env.HTTP.Do(request)
+	require.NoError(t, err)
+	raw, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
+	require.Equal(t, http.StatusServiceUnavailable, response.StatusCode, string(raw))
+	operations, err := os.ReadFile(logPath) //nolint:gosec // The path is in this test's temporary directory.
+	require.NoError(t, err)
+	require.Equal(t, "confirm_ended\nrelease\n", string(operations))
+}
+
+func TestProviderPendingMoveLeaveSurvivesDaemonRestart(t *testing.T) {
+	resetFlags(t)
+	home := t.TempDir()
+	dbPath := filepath.Join(home, "kata.db")
+	t.Setenv("KATA_HOME", home)
+	t.Setenv("KATA_DB", dbPath)
+	t.Setenv("KATA_TEST_LEAVE_PROVIDER", "1")
+	t.Setenv("KATA_TEST_CONFIRM_DECISION", "released")
+	t.Setenv("KATA_TEST_LEAVE_DECISION", "unavailable")
+	executable := externalFixtureBinary(t, "leave-provider")
+	store, err := testfix.OpenSQLite(t.Context(), dbPath)
+	require.NoError(t, err)
+	require.NoError(t, store.Close())
+	var source, destination db.Project
+	var issue db.Issue
+	var commentUID string
+	var sourceCursor int64
+	t.Run("leave pending", func(t *testing.T) {
+		env := testenv.NewFromDB(t, dbPath)
+		ctx := t.Context()
+		source = seedLeaveSpoke(t, env, "source-project", "https://hub.example", 42)
+		destination = seedLeaveSpoke(t, env, "destination-project", "https://hub.example", 43)
+		credentials := config.DefaultFederationCredentialStore()
+		c, found, err := credentials.FederationCredential(ctx, source.UID)
+		require.NoError(t, err)
+		require.True(t, found)
+		c.ManagedByConfig, c.HubCatalog, c.HubProjectName, c.SpokeProjectName = true, "team-hub", "hub-project", source.Name
+		c.Provider = &config.FederationProviderCredential{RequestID: uuid.New(), Command: []string{executable}, Intent: "collaborate", Status: "ready", SpokeInstanceUID: env.DB.InstanceUID(), LocalProjectUID: source.UID}
+		require.NoError(t, credentials.StoreFederationCredential(ctx, source.UID, c))
+		var created db.Event
+		issue, created, err = env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: "Keep this task", Author: "worker"})
+		require.NoError(t, err)
+		require.NoError(t, env.DB.AdvanceFederationPushCursor(ctx, source.ID, created.ID))
+		sourceCursor = created.ID
+		_, comment, err := env.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "worker", Body: "Keep this comment"})
+		require.NoError(t, err)
+		commentUID = comment.UID
+		_, err = env.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: destination.ID, IfMatchRev: issue.Revision, Actor: "worker"})
+		require.NoError(t, err)
+		_, _, err = runCmdCapture(t, env, "federation", "leave", "--project", source.Name, "--yes")
+		require.ErrorContains(t, err, "cleanup is pending")
+		retained, found, err := credentials.FederationCredential(ctx, source.UID)
+		require.NoError(t, err)
+		require.True(t, found)
+		require.True(t, retained.LeavePending)
+		require.Equal(t, c.Token, retained.Token)
+	})
+	t.Setenv("KATA_TEST_LEAVE_DECISION", "released")
+	t.Run("retry after restart", func(t *testing.T) {
+		env := testenv.NewFromDB(t, dbPath)
+		binding, err := env.DB.FederationBindingByProject(t.Context(), source.ID)
+		require.NoError(t, err)
+		require.Equal(t, sourceCursor, binding.PushCursorEventID)
+		_, _, err = runCmdCapture(t, env, "federation", "leave", "--project", source.Name, "--yes")
+		require.NoError(t, err)
+		_, err = env.DB.FederationBindingByProject(t.Context(), source.ID)
+		require.ErrorIs(t, err, db.ErrNotFound)
+		events, err := env.DB.EventsByUIDs(t.Context(), source.ID, []string{commentUID})
+		require.NoError(t, err)
+		require.Len(t, events, 1)
+		kept, err := env.DB.IssueByID(t.Context(), issue.ID)
+		require.NoError(t, err)
+		require.Equal(t, destination.ID, kept.ProjectID)
+	})
 }
 
 func TestFederationLeaveUsesProviderAndRetainsOfflineCleanup(t *testing.T) {

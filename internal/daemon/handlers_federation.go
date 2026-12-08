@@ -771,25 +771,31 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		// project does not archive it and then fail to detach. A project with no
 		// binding is the idempotent resume case and is allowed (RemoveProject and
 		// LeaveFederationReplica below handle existence and the standalone path).
+		var confirmed *config.FederationManagedCredentialReservation
 		if binding, bErr := cfg.DB.FederationBindingByProject(ctx, in.ProjectID); bErr == nil {
 			if binding.Role != db.FederationRoleSpoke {
 				return nil, api.NewError(http.StatusConflict, "not_a_spoke", "federation binding is not a spoke", "", nil)
 			}
-			if lifecycle, ok := cfg.DB.(db.RelayLifecycleStore); ok {
+			_, managedAvailable := cfg.federationCredentialStore().(config.FederationManagedCredentialStore)
+			if lifecycle, ok := cfg.DB.(db.RelayLifecycleStore); ok && (!in.Body.Prepare || !managedAvailable || binding.RelayConfig != nil) {
 				if err := validateFederationLeaveDisposition(ctx, lifecycle, in.ProjectID, disposition == "detach"); err != nil {
 					ended := false
 					if disposition == "detach" {
 						project, projectErr := cfg.DB.ProjectByID(ctx, in.ProjectID)
 						managed, _ := cfg.federationCredentialStore().(config.FederationManagedCredentialStore)
 						if projectErr == nil {
-							_, ended = providerAccessEnded(ctx, cfg.DB, managed, project, err)
+							var reservation config.FederationManagedCredentialReservation
+							reservation, ended = providerAccessEnded(ctx, cfg.DB, managed, project, err)
+							if ended {
+								confirmed = &reservation
+							}
 						}
 					}
 					if !ended {
 						return nil, federationRelayLeaveAPIError(ctx, cfg.DB, binding, err)
 					}
 				}
-			} else if binding.RelayConfig != nil {
+			} else if !ok && binding.RelayConfig != nil {
 				return nil, api.NewError(http.StatusConflict, "federation_lifecycle_unavailable", "relay lifecycle preflight is unavailable", "", nil)
 			}
 		} else if !errors.Is(bErr, db.ErrNotFound) {
@@ -843,7 +849,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 					findErr error
 				)
 				if in.Body.Prepare {
-					prepared, prepareErr := prepareFederationReplicaLeave(ctx, cfg.DB, managed, project, preparationID, disposition == "detach")
+					prepared, prepareErr := prepareFederationReplicaLeave(ctx, cfg.DB, managed, project, preparationID, disposition == "detach", nil)
 					match = prepared.ManagedReservation
 					found = prepared.ManagedReservationFound
 					findErr = prepareErr
@@ -861,7 +867,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 						nil,
 					)
 				case findErr != nil:
-					return nil, internalAPIError(findErr)
+					return nil, federationReplicaAPIError(findErr)
 				case found:
 					body.PendingEnrollment = &api.PendingFederationEnrollmentCleanup{
 						ProviderManaged: match.Credential.Provider != nil,
@@ -923,7 +929,10 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 				return nil, internalAPIError(err)
 			}
 			if found && match.Credential.Provider != nil {
-				if _, err := ReleaseFederationProvider(ctx, cfg.DB, managed, in.ProjectID); err != nil {
+				if _, err := releaseFederationProvider(ctx, cfg.DB, managed, project, match.Credential.Provider.RequestID, confirmed); err != nil {
+					if errors.Is(err, db.ErrFederationResetBlockedByPendingPush) || errors.Is(err, db.ErrFederationResetBlockedByDownstream) {
+						return nil, federationReplicaAPIError(err)
+					}
 					return nil, api.NewError(http.StatusServiceUnavailable, "federation_cleanup_pending",
 						"provider connection cleanup is pending",
 						"retry kata federation leave when the credential provider is available; the saved request is retained", nil)

@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/pkg/federationprovider"
 )
@@ -49,35 +50,59 @@ func providerMapping(t *testing.T) (config.CatalogDaemonConfig, config.Federatio
 }
 
 func TestRemovedProviderResumesPendingLeaveBeforeFence(t *testing.T) {
-	_, mapping := providerMapping(t)
-	t.Setenv("KATA_TEST_PROVIDER_STATUS", "released")
-	ctx := t.Context()
-	store := openReplicaServiceStore(t)
-	source, err := store.CreateProject(ctx, mapping.SpokeProject)
-	require.NoError(t, err)
-	target, err := store.CreateProject(ctx, "destination-project")
-	require.NoError(t, err)
-	for _, project := range []db.Project{source, target} {
-		_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example/tasks", HubProjectID: project.ID, HubProjectUID: project.UID, Actor: "worker", Enabled: true, PushEnabled: true})
-		require.NoError(t, err)
+	for _, released := range []bool{false, true} {
+		t.Run(fmt.Sprintf("released=%t", released), func(t *testing.T) {
+			_, mapping := providerMapping(t)
+			t.Setenv("KATA_TEST_PROVIDER_STATUS", "released")
+			ctx := t.Context()
+			store := openReplicaServiceStore(t)
+			source, err := store.CreateProject(ctx, mapping.SpokeProject)
+			require.NoError(t, err)
+			target, err := store.CreateProject(ctx, "destination-project")
+			require.NoError(t, err)
+			for _, project := range []db.Project{source, target} {
+				_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example/tasks", HubProjectID: project.ID, HubProjectUID: project.UID, Actor: "worker", Enabled: true, PushEnabled: true})
+				require.NoError(t, err)
+			}
+			issue, created, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: "pending move", Author: "worker"})
+			require.NoError(t, err)
+			require.NoError(t, store.AdvanceFederationPushCursor(ctx, source.ID, created.ID))
+			_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "worker"})
+			require.NoError(t, err)
+			credentials := config.DefaultFederationCredentialStore()
+			c := config.FederationCredential{HubURL: "https://hub.example/tasks", HubProjectName: mapping.HubProject, SpokeProjectName: source.Name, ManagedByConfig: true, LeavePending: true, Token: "saved-token", Provider: &config.FederationProviderCredential{RequestID: uuid.New(), Command: mapping.CredentialProvider, Intent: "collaborate", Status: "ready", SpokeInstanceUID: store.InstanceUID(), LocalProjectUID: source.UID}}
+			if released {
+				c.Token = ""
+				c.Provider.Status = federationprovider.StatusReleased
+				c.Provider.Command = []string{"/nonexistent-provider"}
+			}
+			require.NoError(t, credentials.StoreFederationCredential(ctx, source.UID, c))
+			managed := credentials
+			saved, found, err := managed.FindManagedFederationCredential(ctx, source.Name)
+			require.NoError(t, err)
+			require.True(t, found)
+			if !released {
+				t.Setenv("KATA_TEST_PROVIDER_STATUS", "unavailable")
+				t.Setenv("KATA_TEST_PROVIDER_CONFIRM_STATUS", "released")
+				_, _, err = daemon.ReleaseRemovedFederationProvider(ctx, store, managed, saved)
+				require.Error(t, err)
+				saved, found, err = managed.FindManagedFederationCredential(ctx, source.Name)
+				require.NoError(t, err)
+				require.True(t, found)
+				require.True(t, saved.Credential.LeavePending)
+				t.Setenv("KATA_TEST_PROVIDER_STATUS", "released")
+			}
+			daemon.ForgetFederationReplicaTransitionsForTest(store)
+			reopened, err := sqlitestore.Open(ctx, store.Path())
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+			closed, _, err := daemon.ReleaseRemovedFederationProvider(ctx, reopened, managed, saved)
+			require.NoError(t, err)
+			require.Equal(t, federationprovider.StatusReleased, closed.Credential.Provider.Status)
+			_, err = reopened.LeaveFederationReplica(ctx, source.ID)
+			require.NoError(t, err)
+		})
 	}
-	issue, created, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: "pending move", Author: "worker"})
-	require.NoError(t, err)
-	require.NoError(t, store.AdvanceFederationPushCursor(ctx, source.ID, created.ID))
-	_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "worker"})
-	require.NoError(t, err)
-	credentials := config.DefaultFederationCredentialStore()
-	c := config.FederationCredential{HubURL: "https://hub.example/tasks", HubProjectName: mapping.HubProject, SpokeProjectName: source.Name, ManagedByConfig: true, LeavePending: true, Token: "saved-token", Provider: &config.FederationProviderCredential{RequestID: uuid.New(), Command: mapping.CredentialProvider, Intent: "collaborate", Status: "ready", SpokeInstanceUID: store.InstanceUID(), LocalProjectUID: source.UID}}
-	require.NoError(t, credentials.StoreFederationCredential(ctx, source.UID, c))
-	managed := credentials
-	saved, found, err := managed.FindManagedFederationCredential(ctx, source.Name)
-	require.NoError(t, err)
-	require.True(t, found)
-	closed, _, err := daemon.ReleaseRemovedFederationProvider(ctx, store, managed, saved)
-	require.NoError(t, err)
-	require.Equal(t, federationprovider.StatusReleased, closed.Credential.Provider.Status)
-	_, err = store.LeaveFederationReplica(ctx, source.ID)
-	require.NoError(t, err)
 }
 
 // This executable fixture is the external provider, not the controller under
@@ -109,6 +134,9 @@ func TestFederationProviderProcess(_ *testing.T) {
 		os.Exit(2)
 	}
 	response := federationprovider.Response{Version: 1, Operation: request.Operation, RequestID: request.RequestID, Status: federationprovider.Status(os.Getenv("KATA_TEST_PROVIDER_STATUS"))}
+	if request.Operation == "confirm_ended" && os.Getenv("KATA_TEST_PROVIDER_CONFIRM_STATUS") != "" {
+		response.Status = federationprovider.Status(os.Getenv("KATA_TEST_PROVIDER_CONFIRM_STATUS"))
+	}
 	if response.Status == "ready" {
 		response.HubURL = request.HubURL
 		response.ProjectID = 42

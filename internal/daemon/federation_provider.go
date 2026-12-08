@@ -40,6 +40,9 @@ func providerAccessEnded(ctx context.Context, store db.Storage, managed config.F
 		return config.FederationManagedCredentialReservation{}, false
 	}
 	p := saved.Credential.Provider
+	if p.Status == federationprovider.StatusReleased {
+		return saved, true
+	}
 	response, err := federationprovider.Exchange(ctx, p.Command, federationprovider.Request{
 		Version: 1, Operation: "confirm_ended", RequestID: p.RequestID,
 		HubURL: saved.Credential.HubURL, Project: saved.Credential.HubProjectName,
@@ -424,7 +427,7 @@ func ReleaseFederationProvider(
 	if err != nil {
 		return config.FederationManagedCredentialReservation{}, err
 	}
-	return releaseFederationProvider(ctx, store, managed, project, uuid.UUID{})
+	return releaseFederationProvider(ctx, store, managed, project, uuid.UUID{}, nil)
 }
 
 // ReleaseRemovedFederationProvider resolves retained identity even when the
@@ -442,11 +445,11 @@ func ReleaseRemovedFederationProvider(ctx context.Context, store db.Storage, man
 	} else if err != nil {
 		return saved, project, errors.Join(ErrFederationProviderStorage, err)
 	}
-	closed, err := releaseFederationProvider(ctx, store, managed, project, saved.Credential.Provider.RequestID)
+	closed, err := releaseFederationProvider(ctx, store, managed, project, saved.Credential.Provider.RequestID, nil)
 	return closed, project, err
 }
 
-func releaseFederationProvider(ctx context.Context, store db.Storage, managed config.FederationManagedCredentialStore, project db.Project, expectedRequest uuid.UUID) (config.FederationManagedCredentialReservation, error) {
+func releaseFederationProvider(ctx context.Context, store db.Storage, managed config.FederationManagedCredentialStore, project db.Project, expectedRequest uuid.UUID, confirmed *config.FederationManagedCredentialReservation) (config.FederationManagedCredentialReservation, error) {
 	previous, found, err := config.FindProjectManagedCredential(ctx, managed, project.UID, project.Name)
 	if err != nil {
 		return previous, err
@@ -454,7 +457,7 @@ func releaseFederationProvider(ctx context.Context, store db.Storage, managed co
 	if !found || previous.Credential.Provider == nil || (expectedRequest != (uuid.UUID{}) && previous.Credential.Provider.RequestID != expectedRequest) {
 		return previous, ErrFederationReplicaCredentialConflict
 	}
-	prepared, err := prepareFederationReplicaLeave(ctx, store, managed, project, "", true)
+	prepared, err := prepareFederationReplicaLeave(ctx, store, managed, project, "", true, confirmed)
 	if err != nil {
 		return previous, err
 	}
