@@ -3056,7 +3056,9 @@ token values. When you assess an observed connection state, check the sync
 timestamps. A `signing_rejected` state means the hub refused this bridge's
 request signature, while the grant remains intact.
 An unfinished publication reports `adoption_pending`, `operation_uid`, `phase`
-and `source_paused`, including before a binding exists.
+and `source_paused`, including before a binding exists. Once its relay is
+attached, a recorded sync failure shows as `signing_rejected` or `offline`
+with the same fields and the bridge's `federation` sync status.
 
 `kata federation bridge disconnect --project <local-project>` revokes the
 retained narrow grant and detaches the bridge while preserving local data.

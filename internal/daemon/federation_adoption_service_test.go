@@ -30,6 +30,7 @@ import (
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federationpublication"
+	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kit/safefileio"
 )
 
@@ -1480,4 +1481,33 @@ func TestAdoptedBridgeDisconnectCleanupRetryAfterRename(t *testing.T) {
 	_, found, err := config.DefaultFederationCredentialStore().FederationCredential(t.Context(), f.project.UID)
 	require.NoError(t, err)
 	require.False(t, found, "the retained credential is removed on retry")
+}
+
+// A pending adoption whose background sync fails must show that failure in
+// bridge status, not only its pending phase.
+func TestAdoptionBridgeStatusShowsRecordedSyncFailure(t *testing.T) {
+	f := newAdoptionFixture(t, nil)
+	f.local = newAdoptionLocalDaemonUsing(t, f.store, f.hub.catalog(f.localOrigin(t)), config.DefaultFederationCredentialStore(), func(cfg *daemon.ServerConfig) {
+		cfg.FederationAdoptionSync = func(context.Context, db.FederationBinding, config.FederationCredential, func(int64, []db.Event), func(context.Context, db.FederationBinding) error) error {
+			return errors.New("hold adoption sync")
+		}
+	})
+	status, raw := adoptionConnect(t, f, false)
+	require.Equal(t, http.StatusOK, status, string(raw))
+	op, err := f.store.(db.FederationAdoptionStore).FederationAdoption(t.Context(), f.project.ID)
+	require.NoError(t, err)
+	require.Equal(t, "attached", op.Phase)
+	require.NoError(t, f.store.RecordFederationSyncError(t.Context(), f.project.ID, fmt.Errorf("%w: key not registered", federationsigning.ErrHubRejected), time.Now().UTC()))
+
+	code, _, raw := f.local.request(t, http.MethodGet, "/api/v1/federation/bridges/"+f.project.Name, "", nil, bridgeOwnerHeaders)
+	require.Equal(t, http.StatusOK, code, string(raw))
+	var body api.FederationBridgeStatusBody
+	require.NoError(t, json.Unmarshal(raw, &body))
+	assert.Equal(t, "signing_rejected", body.State, "a failed sync must not read as pending progress")
+	assert.Equal(t, "attached", body.Phase)
+	assert.Equal(t, op.OperationUID, body.OperationUID)
+	assert.True(t, body.SourcePaused)
+	assert.NotEqual(t, "adoption_pending", body.CredentialStatus, "credential status reports the saved credential")
+	require.NotNil(t, body.Federation)
+	require.NotNil(t, body.Federation.LastError)
 }

@@ -28,7 +28,7 @@ func registerFederationBridgeStatus(humaAPI huma.API, cfg ServerConfig) {
 		if native, ok := cfg.DB.(db.FederationAdoptionStore); ok {
 			op, err := native.FederationAdoption(ctx, project.ID)
 			if err == nil {
-				return &api.FederationBridgeStatusResponse{Body: api.FederationBridgeStatusBody{ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name, HubCatalog: op.CatalogName, HubURL: op.TargetOrigin, LocalAccount: op.LocalAccount, UpstreamAccount: op.Account, Direction: "bidirectional", State: "adoption_pending", CredentialStatus: "adoption_pending", OperationUID: op.OperationUID, Phase: op.Phase, SourcePaused: true}}, nil
+				return adoptionBridgeStatus(ctx, cfg, project, op)
 			}
 			if !errors.Is(err, db.ErrNotFound) {
 				return nil, internalAPIError(err)
@@ -75,26 +75,62 @@ func registerFederationBridgeStatus(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
-		failing := status.LastErrorAt != nil && (status.LastSuccessfulSyncAt == nil || status.LastErrorAt.After(*status.LastSuccessfulSyncAt))
-		state := "connected"
-		switch {
-		case binding.RelayConfig.UpstreamRevoked:
-			state = "revoked"
-		case credential.RelayEnrollmentPending:
-			state = "enrollment_pending"
-		case !binding.Enabled:
-			state = "paused"
-		case failing && status.LastError != nil && strings.HasPrefix(*status.LastError, federationsigning.ErrHubRejected.Error()):
-			state = "signing_rejected"
-		case !found || credential.Token == "" || credential.LeavePending || failing:
-			state = "offline"
-		}
+		state := relayBridgeState(binding, credential, found, status)
 		direction := "bidirectional"
 		if !binding.PushEnabled || !federationCapabilitiesContain(credential.Capabilities, "push") {
 			direction = "pull_only"
 		}
 		return &api.FederationBridgeStatusResponse{Body: api.FederationBridgeStatusBody{ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name, HubURL: binding.HubURL, HubCatalog: metadata.HubCatalog, LocalAccount: binding.RelayConfig.LocalActor, UpstreamAccount: binding.Actor, Direction: direction, State: state, CredentialStatus: metadata.Status, Relay: binding.RelayConfig, Federation: &status}}, nil
 	})
+}
+
+// relayBridgeState names an established relay bridge's recorded condition.
+func relayBridgeState(binding db.FederationBinding, credential config.FederationCredential, found bool, status api.FederationProjectStatus) string {
+	failing := status.LastErrorAt != nil && (status.LastSuccessfulSyncAt == nil || status.LastErrorAt.After(*status.LastSuccessfulSyncAt))
+	switch {
+	case binding.RelayConfig.UpstreamRevoked:
+		return "revoked"
+	case credential.RelayEnrollmentPending:
+		return "enrollment_pending"
+	case !binding.Enabled:
+		return "paused"
+	case failing && status.LastError != nil && strings.HasPrefix(*status.LastError, federationsigning.ErrHubRejected.Error()):
+		return "signing_rejected"
+	case !found || credential.Token == "" || credential.LeavePending || failing:
+		return "offline"
+	}
+	return "connected"
+}
+
+// adoptionBridgeStatus reports an unfinished adoption. Once its relay is
+// attached, a recorded sync failure, revocation or missing credential shows
+// in place of plain progress, with the adoption phase and write pause kept.
+func adoptionBridgeStatus(ctx context.Context, cfg ServerConfig, project db.Project, op db.FederationAdoptionOperation) (*api.FederationBridgeStatusResponse, error) {
+	body := api.FederationBridgeStatusBody{ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name, HubCatalog: op.CatalogName, HubURL: op.TargetOrigin, LocalAccount: op.LocalAccount, UpstreamAccount: op.Account, Direction: "bidirectional", State: "adoption_pending", CredentialStatus: "adoption_pending", OperationUID: op.OperationUID, Phase: op.Phase, SourcePaused: true}
+	binding, err := cfg.DB.FederationBindingByProject(ctx, project.ID)
+	if errors.Is(err, db.ErrNotFound) || (err == nil && binding.RelayConfig == nil) {
+		return &api.FederationBridgeStatusResponse{Body: body}, nil
+	}
+	if err != nil {
+		return nil, internalAPIError(err)
+	}
+	credential, found, err := cfg.federationCredentialStore().FederationCredential(ctx, project.UID)
+	if err != nil {
+		return nil, api.NewError(503, "federation_credentials_unavailable", "cannot read the bridge credential status", "", nil)
+	}
+	status, err := federationProjectStatus(ctx, cfg.DB, cfg.federationCredentialStore(), nil, binding, false)
+	if err != nil {
+		return nil, err
+	}
+	switch state := relayBridgeState(binding, credential, found, status); state {
+	case "revoked", "signing_rejected", "offline":
+		body.State = state
+	}
+	if found {
+		body.CredentialStatus = credential.Metadata().Status
+	}
+	body.Relay, body.Federation = binding.RelayConfig, &status
+	return &api.FederationBridgeStatusResponse{Body: body}, nil
 }
 
 func pendingFederationBridgeStatus(ctx context.Context, cfg ServerConfig, name string) (*api.FederationBridgeStatusResponse, error) {

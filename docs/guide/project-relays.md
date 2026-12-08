@@ -236,7 +236,9 @@ kata federation bridge status --project source-project --json
 A `pending` connect response or `adoption_pending` bridge state means cutover
 is unfinished. `operation_uid`, `phase` and `source_paused` identify the
 retained work. Normal sync or an identical connect retry completes it; do not
-edit around the pause. See
+edit around the pause. If the first sync fails after the relay attaches, bridge
+status shows `signing_rejected` or `offline` with the same fields; fix that
+cause before retrying. See
 [publication recovery](../operations/federation.md#publish-a-populated-standalone-project)
 for retry and disconnect rules, including credential-write failures.
 
