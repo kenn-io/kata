@@ -279,16 +279,53 @@ type directPushFlight struct {
 	progress     chan struct{}
 	waiterJoined chan struct{}
 	cursor       int64
+	ackedIDs     map[int64]struct{}
 	err          error
 }
 
+func (f *directPushFlight) satisfiedLocked(through int64) bool {
+	if through <= 0 {
+		return false
+	}
+	if f.cursor >= through {
+		return true
+	}
+	_, ok := f.ackedIDs[through]
+	return ok
+}
+
 func (f *directPushFlight) notifyProgress(cursor int64) {
+	f.notifyAcked(cursor, nil)
+}
+
+func (f *directPushFlight) notifyAcked(cursor int64, eventIDs []int64) {
 	if f == nil {
 		return
 	}
 	directPushFlightsMu.Lock()
+	woke := false
 	if cursor > f.cursor {
 		f.cursor = cursor
+		for id := range f.ackedIDs {
+			if id <= f.cursor {
+				delete(f.ackedIDs, id)
+			}
+		}
+		woke = true
+	}
+	for _, id := range eventIDs {
+		if id <= f.cursor {
+			continue
+		}
+		if f.ackedIDs == nil {
+			f.ackedIDs = make(map[int64]struct{})
+		}
+		if _, exists := f.ackedIDs[id]; !exists {
+			f.ackedIDs[id] = struct{}{}
+			woke = true
+		}
+	}
+	if woke {
 		close(f.progress)
 		f.progress = make(chan struct{})
 	}
@@ -376,7 +413,7 @@ func acquireDirectPushFlight(
 			}
 			return flight, finish, true, nil
 		}
-		if through > 0 && inFlight.cursor >= through {
+		if inFlight.satisfiedLocked(through) {
 			cursor := inFlight.cursor
 			directPushFlightsMu.Unlock()
 			if cursor > binding.PushCursorEventID {
@@ -410,7 +447,7 @@ func acquireDirectPushFlight(
 		}
 		if !done {
 			directPushFlightsMu.Lock()
-			reached := inFlight.cursor >= through
+			reached := inFlight.satisfiedLocked(through)
 			cursor := inFlight.cursor
 			directPushFlightsMu.Unlock()
 			if reached {
@@ -669,7 +706,17 @@ func pushDirectSpoke(
 						if err := reloadFederationPushCursor(ctx, store, binding); err != nil {
 							return recordFederationSyncError(ctx, store, binding.ProjectID, err)
 						}
-						flight.notifyProgress(binding.PushCursorEventID)
+						acceptedSet := make(map[string]struct{}, len(acceptedUIDs))
+						for _, uid := range acceptedUIDs {
+							acceptedSet[uid] = struct{}{}
+						}
+						acceptedIDs := make([]int64, 0, len(acceptedUIDs))
+						for _, ev := range batch {
+							if _, ok := acceptedSet[ev.UID]; ok {
+								acceptedIDs = append(acceptedIDs, ev.ID)
+							}
+						}
+						flight.notifyAcked(binding.PushCursorEventID, acceptedIDs)
 					}
 					scanCursor = max(scanCursor, nextScanCursor)
 					singleRunRetry = false

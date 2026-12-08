@@ -901,22 +901,28 @@ func TestClaim_TimedAssignmentOverlappingOutgoingClaimsSerializeAttemptID(t *tes
 	}()
 	<-firstClaimEntered
 
-	// Launch a second overlapping --if-unowned --ttl claim while Attempt 1 is
-	// still in flight. lockForward serializes it behind Attempt 1 so Attempt 2
-	// reuses Attempt 1's recorded pending ID after the 502 and recovers cleanly.
-	secondDone := make(chan claimOutcome, 1)
-	go func() {
-		status, body := f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
-		secondDone <- claimOutcome{status: status, body: body}
-	}()
+	// Launch a second overlapping --if-unowned --ttl claim with a short budget
+	// while Attempt 1 is still blocked in flight. lockForward must serialize it
+	// behind Attempt 1 so it times out without being sent (claimCalls stays 1)
+	// instead of issuing a competing second upstream claim.
+	status2, raw2 := f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "400")
+	assertAPIError(t, status2, raw2, http.StatusServiceUnavailable, "federation_offline")
+	var env2 api.ErrorEnvelope
+	require.NoError(t, json.Unmarshal(raw2, &env2))
+	assert.Equal(t, false, env2.Error.Data["sent"])
+	require.EqualValues(t, 1, claimCalls.Load(), "overlapping claim must wait on lockForward instead of sending a second upstream claim")
 
+	// Release Attempt 1 so it finishes committing on the hub and gets 502,
+	// recording its pending attempt ID.
 	close(firstClaimRelease)
 	first := <-firstDone
-	second := <-secondDone
 	require.Equal(t, http.StatusBadGateway, first.status)
-	require.Equal(t, http.StatusOK, second.status, string(second.body))
+
+	// Retrying now recovers Attempt 1's committed claim cleanly.
+	status3, raw3 := f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
+	require.Equal(t, http.StatusOK, status3, string(raw3))
 	var out api.ClaimResponseBody
-	require.NoError(t, json.Unmarshal(second.body, &out))
+	require.NoError(t, json.Unmarshal(raw3, &out))
 	assert.False(t, out.Changed)
 	require.NotNil(t, out.Issue.Owner)
 	assert.Equal(t, "tester", *out.Issue.Owner)

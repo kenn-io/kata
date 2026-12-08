@@ -287,4 +287,118 @@ func TestDirectSpokePushFlightCoalescing(t *testing.T) {
 		require.NoError(t, <-leaderDone)
 		require.EqualValues(t, 3, ingests.Load(), "background push drained 3 single-event pages with zero duplicate claim ingests")
 	})
+
+	t.Run("end-to-end-claim-push-wakes-after-partial-refusal-accepts-target-while-page-2-stalls", func(t *testing.T) {
+		SetPushPageLimitForTest(t, 2)
+		ctx := t.Context()
+		page1Entered := make(chan struct{})
+		page1Release := make(chan struct{})
+		page2Entered := make(chan struct{})
+		page2Release := make(chan struct{})
+		stop := make(chan struct{})
+		var ingests atomic.Int32
+
+		store, project, binding, cred, refusedEvent := openDirectPushCoalesceFixture(t, func(w http.ResponseWriter, r *http.Request) {
+			if !strings.HasSuffix(r.URL.Path, "/federation/events:ingest") {
+				http.NotFound(w, r)
+				return
+			}
+			var req api.FederationIngestEventsRequestBody
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			call := ingests.Add(1)
+			switch call {
+			case 1:
+				close(page1Entered)
+				select {
+				case <-page1Release:
+				case <-r.Context().Done():
+					return
+				case <-stop:
+					return
+				}
+				// Refuse event 0 while accepting event 1 so PushCursorEventID
+				// stays at 0 and event 1 is acknowledged individually.
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(api.FederationIngestEventsBody{
+					Accepted:          len(req.Events) - 1,
+					PushCursorEventID: 0,
+					RefusedEvents: []api.FederationIngestRefusedEvent{{
+						EventUID: req.Events[0].EventUID,
+						EventID:  req.Events[0].EventID,
+						Code:     db.UnsupportedEventFeaturesCode,
+						Message:  "unrelated event refused",
+					}},
+				})
+				return
+			case 2:
+				close(page2Entered)
+				select {
+				case <-page2Release:
+				case <-r.Context().Done():
+					return
+				case <-stop:
+					return
+				}
+			}
+			lastID := req.Events[len(req.Events)-1].EventID
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(api.FederationIngestEventsBody{
+				Accepted:          len(req.Events),
+				PushCursorEventID: lastID,
+			})
+		})
+		t.Cleanup(func() { close(stop) })
+
+		// Create the target issue (event 2 in page 1) and a later issue (page 2).
+		targetIssue, targetEvent, err := store.CreateIssue(ctx, db.CreateIssueParams{
+			ProjectID: project.ID, Title: "Target claim issue", Author: "tester",
+		})
+		require.NoError(t, err)
+		_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{
+			ProjectID: project.ID, Title: "Page 2 issue", Author: "tester",
+		})
+		require.NoError(t, err)
+
+		leaderClient, err := NewClient(ctx, cred.HubURL, cred.Token, clientpkg.Opts{})
+		require.NoError(t, err)
+		leaderDone := make(chan error, 1)
+		go func() {
+			leaderDone <- PushDirectSpoke(ctx, store, binding, cred.HubProjectID, leaderClient)
+		}()
+		<-page1Entered
+
+		waiterDone := make(chan error, 1)
+		pushPending := DirectSpokePushPending(store, nil)
+		go func() {
+			waiterDone <- pushPending(db.WithFederationPushThrough(ctx, targetEvent.ID), binding, cred)
+		}()
+		require.NoError(t, WaitDirectPushWaiterForTest(ctx, store.InstanceUID(), binding.ProjectID))
+
+		// Release page 1 (refuses refusedEvent, individually accepts targetEvent)
+		// while keeping page 2 blocked.
+		close(page1Release)
+		<-page2Entered
+
+		// Claim push MUST wake as soon as targetEvent is individually acknowledged,
+		// without waiting for stalled page 2.
+		require.NoError(t, <-waiterDone)
+
+		// Target issue is no longer pending push, while refusedEvent stays unacked.
+		pendingTarget, err := db.PendingFederationMaterializingEventID(ctx, store, project.ID, 0, targetIssue.UID)
+		require.NoError(t, err)
+		require.Zero(t, pendingTarget)
+		pendingEvents, err := store.PendingFederationPushEvents(ctx, project.ID, store.InstanceUID(), 0, 10)
+		require.NoError(t, err)
+		require.NotEmpty(t, pendingEvents)
+		require.Equal(t, refusedEvent.UID, pendingEvents[0].UID)
+
+		close(page2Release)
+		leaderErr := <-leaderDone
+		require.Error(t, leaderErr)
+		require.Contains(t, leaderErr.Error(), "refused")
+		require.EqualValues(t, 2, ingests.Load())
+	})
 }
