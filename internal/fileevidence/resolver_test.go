@@ -77,13 +77,19 @@ func TestCapturePolicyAndConfinement(t *testing.T) {
 // The configured command is the only executable; input is data on stdin.
 func TestAdapter(t *testing.T) {
 	cfg := Config{Sources: map[string]Source{"remote": {Command: []string{os.Args[0], "-test.run=^TestResolverProcess$"}, SHA256: true, Env: []string{resolverRequestLogEnv}}}}
+	// Each failing reply must surface its own status, so a resolver failure is
+	// never confused with a malformed reply.
+	failures := map[string]string{
+		"missing": "missing", "history-unavailable": "history-unavailable", "unreachable": "unreachable",
+		"mismatch": "invalid-response", "bad-json": "invalid-response", "trailing": "invalid-response", "failure": "unreachable",
+	}
 	for _, p := range []string{"binary", "missing", "history-unavailable", "unreachable", "mismatch", "bad-json", "trailing", "failure"} {
 		t.Run(p, func(t *testing.T) {
 			requestLog := filepath.Join(t.TempDir(), "requests.jsonl")
 			t.Setenv(resolverRequestLogEnv, requestLog)
 			ref, err := cfg.Capture(t.Context(), Reference{Source: "remote", Path: p}, "origin")
-			if p != "binary" {
-				require.Error(t, err)
+			if status, failing := failures[p]; failing {
+				require.EqualError(t, err, "file evidence "+status)
 				return
 			}
 			require.NoError(t, err)
@@ -170,7 +176,10 @@ func TestResolverProcess(t *testing.T) {
 		}
 		<-t.Context().Done()
 	case "missing", "history-unavailable", "unreachable":
+		// A failure reply carries no content or revision; one that did would be malformed.
 		response["status"] = request.Path
+		delete(response, "content_base64")
+		delete(response, "revision")
 	case "mismatch":
 		response["path"] = "another"
 	case "bad-json":
