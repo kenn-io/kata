@@ -196,19 +196,6 @@ func TestProviderLeavePhasesAfterAccessEndedPreserveMovedHistory(t *testing.T) {
 	require.Equal(t, f.comment.UID, events[0].UID)
 }
 
-func TestProviderLeaveReportsUnconfirmedAccess(t *testing.T) {
-	_, mapping := providerMapping(t)
-	t.Setenv("KATA_TEST_PROVIDER_CONFIRM_STATUS", "invalid")
-	env := testenv.New(t)
-	f := seedPendingProviderMove(t, env.DB, mapping)
-	path := fmt.Sprintf("/api/v1/federation/replicas/%d/actions/leave", f.source.ID)
-	response, raw := envDoRaw(t, env, http.MethodPost, path, map[string]any{"actor": "worker", "preflight": true}, nil)
-	require.Equal(t, http.StatusConflict, response.StatusCode, string(raw))
-	assert.Contains(t, string(raw), "federation_provider_access_unconfirmed")
-	assert.Contains(t, string(raw), "provider has not confirmed")
-	assert.Contains(t, string(raw), "retry")
-}
-
 func TestProviderLeaveRejectsRequestChangedDuringDrain(t *testing.T) {
 	_, mapping := providerMapping(t)
 	t.Setenv("KATA_TEST_PROVIDER_CONFIRM_STATUS", "released")
@@ -273,6 +260,7 @@ func TestProviderLeaveWithPendingMoveAfterAccessEnded(t *testing.T) {
 			}
 			response, raw := envDoRaw(t, env, http.MethodPost, path, body, nil)
 			require.Equal(t, http.StatusConflict, response.StatusCode, string(raw))
+			assert.Contains(t, string(raw), "federation_provider_access_unconfirmed")
 		})
 	}
 	operations, err := os.ReadFile(logPath) //nolint:gosec // The path is in this test's temporary directory.

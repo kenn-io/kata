@@ -801,7 +801,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 						return nil, federationRelayLeaveAPIError(ctx, cfg.DB, binding, err)
 					}
 				}
-			} else if !ok && binding.RelayConfig != nil {
+			} else if binding.RelayConfig != nil {
 				return nil, api.NewError(http.StatusConflict, "federation_lifecycle_unavailable", "relay lifecycle preflight is unavailable", "", nil)
 			}
 		} else if !errors.Is(bErr, db.ErrNotFound) {
