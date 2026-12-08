@@ -34,13 +34,19 @@ func TestNotifyFollowUpSharedScheduleAndOutput(t *testing.T) {
 	out = runCLIAs(t, env, dir, "coordinator", "--json", "notify", ref,
 		"--to", "alex-outside", "--message", "Please decide", "--follow-up", "2099-11-10")
 	var result struct {
-		ScheduledOn string   `json:"scheduled_on"`
-		Changed     bool     `json:"changed"`
-		Issue       db.Issue `json:"issue"`
+		Changed bool `json:"changed"`
+		Issue   struct {
+			Metadata struct {
+				ScheduledOn string `json:"scheduled_on"`
+			} `json:"metadata"`
+		} `json:"issue"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(out), &result))
 	require.False(t, result.Changed)
-	require.Equal(t, "2099-11-10", result.ScheduledOn)
+	require.Equal(t, "2099-11-10", result.Issue.Metadata.ScheduledOn)
+	var fields map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal([]byte(out), &fields))
+	require.NotContains(t, fields, "scheduled_on")
 	require.Contains(t, runCLI(t, env, dir, "inbox", "--for", "alex-outside"), "Please decide")
 	require.NotContains(t, runCLI(t, env, dir, "ready", "--agent"), ref)
 	runCLI(t, env, dir, "notify", ref, "--to", "alex-outside", "--clear")

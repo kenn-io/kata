@@ -346,6 +346,14 @@ func notificationValidationError(message string) *cliError {
 }
 
 func printNotificationMutation(cmd *cobra.Command, response []byte, verb, recipient, requestedProject string) error {
+	if currentOutputMode() == outputJSON {
+		var output bytes.Buffer
+		if err := emitJSON(&output, jsontext.Value(response)); err != nil {
+			return err
+		}
+		_, err := fmt.Fprint(cmd.OutOrStdout(), output.String())
+		return err
+	}
 	var decoded metaPatchResponse
 	if err := json.Unmarshal(response, &decoded); err != nil {
 		return err
@@ -359,27 +367,6 @@ func printNotificationMutation(cmd *cobra.Command, response []byte, verb, recipi
 			}
 			scheduledOn = &date
 		}
-	}
-	if currentOutputMode() == outputJSON {
-		var output bytes.Buffer
-		var payload jsontext.Value = response
-		if scheduledOn != nil {
-			var fields map[string]jsontext.Value
-			if err := json.Unmarshal(response, &fields); err != nil {
-				return err
-			}
-			fields["scheduled_on"] = decoded.Issue.Metadata["scheduled_on"]
-			var err error
-			payload, err = json.Marshal(fields, json.Deterministic(true))
-			if err != nil {
-				return err
-			}
-		}
-		if err := emitJSON(&output, payload); err != nil {
-			return err
-		}
-		_, err := fmt.Fprint(cmd.OutOrStdout(), output.String())
-		return err
 	}
 	displayRef, err := mutationIssueRefForOutput(cmd, response, requestedProject)
 	if err != nil {
