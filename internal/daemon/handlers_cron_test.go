@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -666,5 +667,64 @@ func TestCronDeliveryResponseRelease(t *testing.T) {
 				require.NotContains(t, string(raw), evidence)
 			})
 		})
+	}
+}
+
+// Delivery evidence must respect the host's scope after a child changes project.
+func TestCronDeliveryHostAccessMovedChild(t *testing.T) {
+	env, project, job, now := deliveryHTTPFixture(t)
+	other := seedProject(t, env, "other-project")
+	_, err := env.DB.DispatchRecurringCron(t.Context(), db.DispatchRecurringCronIn{ProjectID: project.ID, JobUID: job.UID, ExpectedEventUID: job.DefinitionEventUID, Now: now})
+	require.NoError(t, err)
+	parent, err := env.DB.IssueByUID(t.Context(), job.Definition.Issue.ParentUID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	children, err := env.DB.ChildrenOfIssue(t.Context(), parent.ID)
+	require.NoError(t, err)
+	require.Len(t, children, 1)
+	child := children[0]
+	_, err = env.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: child.ID, FromProjectID: project.ID, ToProjectID: other.ID, IfMatchRev: child.Revision, Actor: "worker"})
+	require.NoError(t, err)
+	base := fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID)
+	for _, futureVersion := range []bool{false, true} {
+		if futureVersion {
+			var metadata map[string]jsontext.Value
+			require.NoError(t, json.Unmarshal([]byte(child.Metadata), &metadata))
+			var occurrence map[string]jsontext.Value
+			require.NoError(t, json.Unmarshal(metadata["cron.occurrence"], &occurrence))
+			occurrence["version"] = jsontext.Value("2")
+			metadata["cron.occurrence"], err = json.Marshal(occurrence)
+			require.NoError(t, err)
+			raw, marshalErr := json.Marshal(metadata)
+			require.NoError(t, marshalErr)
+			_, err = env.DB.ExecContext(t.Context(), `UPDATE issues SET metadata=$1 WHERE id=$2`, string(raw), child.ID)
+			require.NoError(t, err)
+		}
+		for _, denied := range []bool{false, true} {
+			var deniedID int64
+			if denied {
+				deniedID = other.ID
+			}
+			server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, HostAccess: closeEvidenceHostAccess{deniedProjectID: deniedID}})
+			for _, path := range []string{base + "/" + job.UID + "?include=delivery", base + "?include=delivery"} {
+				t.Run(fmt.Sprintf("future=%t/denied=%t/%s", futureVersion, denied, path), func(t *testing.T) {
+					req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
+					req = req.WithContext(daemon.WithPrincipal(req.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Actor: "worker", Subject: "worker"}))
+					rec := httptest.NewRecorder()
+					server.Handler().ServeHTTP(rec, req)
+					evidence := child.UID
+					if futureVersion {
+						evidence = "unsupported recurring occurrence version"
+					}
+					if denied {
+						require.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
+						require.NotContains(t, rec.Body.String(), evidence)
+					} else {
+						require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+						require.Contains(t, rec.Body.String(), evidence)
+					}
+				})
+			}
+			require.NoError(t, server.Close())
+		}
 	}
 }

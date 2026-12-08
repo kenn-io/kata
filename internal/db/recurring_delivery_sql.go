@@ -46,6 +46,7 @@ type RecurringDeliveryPending struct {
 
 // RecurringChild is visible occurrence evidence. Ordering uses ScheduledAt then UID.
 type RecurringChild struct {
+	ProjectID   int64     `json:"-"`
 	UID         string    `json:"uid"`
 	ScheduledAt time.Time `json:"scheduled_at"`
 }
@@ -74,9 +75,9 @@ func decodeRecurringOccurrence(occurrence string) (*recurringOccurrence, error) 
 func LastRecurringChild(ctx context.Context, rows *sql.Rows) (*RecurringChild, error) {
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
-		var id int64
+		var id, projectID int64
 		var uid, occurrence, key string
-		if err := rows.Scan(&id, &uid, &occurrence, &key); err != nil {
+		if err := rows.Scan(&id, &projectID, &uid, &occurrence, &key); err != nil {
 			return nil, err
 		}
 		value, err := decodeRecurringOccurrence(occurrence)
@@ -84,7 +85,7 @@ func LastRecurringChild(ctx context.Context, rows *sql.Rows) (*RecurringChild, e
 			RecordExposedIssue(ctx, id)
 		}
 		if err != nil {
-			return nil, err
+			return &RecurringChild{ProjectID: projectID}, err
 		}
 		if value != nil {
 			stamp := value.ScheduledAt.UTC()
@@ -92,7 +93,7 @@ func LastRecurringChild(ctx context.Context, rows *sql.Rows) (*RecurringChild, e
 			if stamp.Year() < 0 || stamp.Year() > 9999 {
 				stamp = value.ScheduledAt
 			}
-			return &RecurringChild{UID: uid, ScheduledAt: stamp}, nil
+			return &RecurringChild{ProjectID: projectID, UID: uid, ScheduledAt: stamp}, nil
 		}
 	}
 	return nil, rows.Err()
@@ -118,7 +119,8 @@ type CronDeliveryQuery struct {
 // CronDeliveryJob pairs a job and its effective cutoff with its delivery status.
 type CronDeliveryJob struct {
 	CronJobControlRead
-	Delivery *RecurringDelivery
+	Delivery          *RecurringDelivery
+	DeliveryProjectID int64
 }
 
 // RecurringDelivery selects jobs and evaluates their delivery in the same read.
@@ -229,10 +231,8 @@ func (a CronSQL) RecurringDelivery(ctx context.Context, query CronDeliveryQuery,
 			if evalErr != nil {
 				d.Error = evalErr.Error()
 			}
-			d.LastChild, err = a.RecurringChild(ctx, parent.ID, j.UID)
-			if errors.Is(err, errRecurringOccurrenceVersion) {
-				d.Error = err.Error()
-			} else if err != nil {
+			out[i].DeliveryProjectID, err = recurringDeliveryChild(ctx, a.RecurringChild, parent.ID, j.UID, d)
+			if err != nil {
 				return nil, err
 			}
 		}
@@ -246,4 +246,19 @@ func (a CronSQL) RecurringDelivery(ctx context.Context, query CronDeliveryQuery,
 		}
 	}
 	return out, nil
+}
+
+// recurringDeliveryChild retains the source project even when the child supplies an error.
+func recurringDeliveryChild(ctx context.Context, read func(context.Context, int64, string) (*RecurringChild, error), parentID int64, jobUID string, delivery *RecurringDelivery) (int64, error) {
+	child, err := read(ctx, parentID, jobUID)
+	var projectID int64
+	if child != nil {
+		projectID = child.ProjectID
+	}
+	if errors.Is(err, errRecurringOccurrenceVersion) {
+		delivery.Error = err.Error()
+		return projectID, nil
+	}
+	delivery.LastChild = child
+	return projectID, err
 }

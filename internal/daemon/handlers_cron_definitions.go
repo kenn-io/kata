@@ -273,7 +273,7 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 		if includeContains(in.Include, "delivery") {
-			rows, err := cfg.DB.RecurringCronDelivery(ctx, db.CronDeliveryQuery{ProjectID: in.ProjectID, JobUID: in.UID}, daemonObservationTime(cfg))
+			rows, err := cronDeliveryWithHostAccess(ctx, cfg, db.CronDeliveryQuery{CronList: db.CronList{ProjectID: in.ProjectID}, JobUID: in.UID})
 			if err != nil {
 				return nil, cronAPIError(ctx, cfg, err, in.ProjectID, in.UID, true)
 			}
@@ -322,7 +322,7 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 		}
 		var rows []db.CronDeliveryJob
 		if includeContains(in.Include, "delivery") {
-			rows, err = cfg.DB.RecurringCronDelivery(ctx, db.CronDeliveryQuery{ProjectID: in.ProjectID, IncludeDeleted: in.IncludeDeleted}, daemonObservationTime(cfg))
+			rows, err = cronDeliveryWithHostAccess(ctx, cfg, db.CronDeliveryQuery{CronList: db.CronList{ProjectID: in.ProjectID, IncludeDeleted: in.IncludeDeleted}})
 		} else {
 			var values []db.CronJobControlRead
 			values, err = cfg.DB.ListCronJobControlReads(ctx, in.ProjectID, in.IncludeDeleted)
@@ -473,4 +473,22 @@ func registerCronWorkflowHandlers(h huma.API, cfg ServerConfig) {
 			return put(ctx, in.ProjectID, in.UID, api.PutCronWorkflowBody{Actor: in.Body.Actor, Name: value.Name, Definition: api.CronWorkflowDefinitionFrom(value.Definition), ExpectedEventUID: in.Body.ExpectedEventUID}, action.deleted, false)
 		})
 	}
+}
+
+// cronDeliveryWithHostAccess includes every project supplying child evidence in the host scope.
+func cronDeliveryWithHostAccess(ctx context.Context, cfg ServerConfig, query db.CronDeliveryQuery) ([]db.CronDeliveryJob, error) {
+	rows, err := cfg.DB.RecurringCronDelivery(ctx, query, daemonObservationTime(cfg))
+	if err != nil {
+		return nil, err
+	}
+	var projectIDs []int64
+	for _, row := range rows {
+		if row.DeliveryProjectID != 0 {
+			projectIDs = appendUniqueInt64(projectIDs, row.DeliveryProjectID)
+		}
+	}
+	if _, err := authorizeHostProjectScope(ctx, projectIDs, nil, false); err != nil {
+		return nil, err
+	}
+	return rows, nil
 }
