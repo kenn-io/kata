@@ -367,3 +367,11 @@ func TestLocalNonDirectoryParentIsMissing(t *testing.T) {
 	_, _, status := readLocal(root, "one.md/x")
 	require.Equal(t, "missing", status)
 }
+
+func TestHistoricalDigestMismatchRejectsContent(t *testing.T) {
+	cfg := Config{Sources: map[string]Source{"remote": {Command: []string{os.Args[0], "-test.run=^TestResolverProcess$"}}}}
+	ref := describe(Reference{Source: "remote", Path: "binary", Origin: "origin"}, []byte("original"), true)
+	got := cfg.Read(t.Context(), ref, "origin", true)
+	require.Equal(t, "invalid-response", got.Status)
+	require.Empty(t, got.Content)
+}

@@ -96,10 +96,17 @@ func (c Config) Read(ctx context.Context, r Reference, origin string, historical
 		got := describe(r, raw, true)
 		result.Status = "unchanged"
 		if got.SHA256 != r.SHA256 || *got.Size != *r.Size {
-			result.Status = "changed"
+			result.Status, result.Content = mismatchedContent(historical, raw)
 		}
 	}
 	return result
+}
+
+func mismatchedContent(historical bool, raw []byte) (string, []byte) {
+	if historical {
+		return "invalid-response", nil
+	}
+	return "changed", raw
 }
 
 func readSource(ctx context.Context, s Source, r Reference, historical bool) ([]byte, string, string) {

@@ -322,3 +322,31 @@ func TestAPIVersionAtLeast(t *testing.T) {
 		})
 	}
 }
+
+func TestCloseVerificationRejectsOldDaemon(t *testing.T) {
+	for _, flags := range [][]string{{"--done", "--confirmed", "c:abc123"}, {"--wontfix", "--refuted", "c:abc123"}, {"--done", "--overrule", "c:abc123"}} {
+		t.Run(flags[1], func(t *testing.T) {
+			var closeCalls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v1/health":
+					_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.116.0"}`))
+				case "/api/v1/projects/resolve":
+					_, _ = w.Write([]byte(`{"project":{"id":1,"name":"example-project"}}`))
+				case "/api/v1/projects/1/issues/abc1/actions/close":
+					closeCalls.Add(1)
+					http.Error(w, `evidence: unknown type`, http.StatusBadRequest)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+			args := append([]string{"--project", "example-project", "close", "abc1"}, flags...)
+			args = append(args, "--message", "Reviewed and completed the requested work with evidence.")
+			_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), args...)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "requires daemon API 0.117.0 or newer")
+			assert.Zero(t, closeCalls.Load())
+		})
+	}
+}

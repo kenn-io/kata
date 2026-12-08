@@ -196,3 +196,30 @@ func TestCloseVerificationSkipsUnrelatedCommentBodies(t *testing.T) {
 	require.Len(t, counted.graphs, 1)
 	require.Empty(t, counted.graphs[0].Comments)
 }
+
+func TestCloseVerificationConfirmedSkipsUnrelatedBodies(t *testing.T) {
+	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	project, err := store.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	selected := createScopedAuthIssue(t, store, project.ID, "Selected", nil)
+	other := createScopedAuthIssue(t, store, project.ID, "Other", nil)
+	claim, _, err := store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: selected.ID, Author: "worker", Body: "Claim"})
+	require.NoError(t, err)
+	_, _, err = store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: selected.ID, Author: "reviewer", Body: "Confirmed", ReplyToUID: claim.UID, ReplyKind: "confirm"})
+	require.NoError(t, err)
+	for range 100 {
+		_, _, err = store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: other.ID, Author: "worker", Body: strings.Repeat("unrelated", 1024)})
+		require.NoError(t, err)
+	}
+	counted := &commentGraphWorkStore{Storage: store}
+	var issueUIDs []string
+	_, _, err = checkCloseVerification(t.Context(), ServerConfig{DB: counted}, selected, api.CloseActionRequestBody{Reason: "done"}, nil, &issueUIDs)
+	require.NoError(t, err)
+	total := 0
+	for _, graph := range counted.graphs {
+		total += len(graph.Comments)
+	}
+	require.LessOrEqual(t, total, 2, "only the claim and confirmation should be loaded")
+}

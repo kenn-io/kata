@@ -73,6 +73,7 @@ var storageScenarios = []scenario{
 	{name: "verification nested redaction", methods: []string{"CreateProject", "CreateIssue", "CreateComment", "ReadCommentGraph", "CreateLink"}, run: checkVerificationNestedRedaction},
 	{name: "verification lifecycle", methods: []string{"CreateProject", "CreateIssue", "CreateComment", "ReadCommentGraph", "EditComment"}, runWithBackend: checkVerificationLifecycle},
 	{name: "verification moves and history", methods: []string{"CreateProject", "CreateIssue", "CreateComment", "ReadCommentGraph", "CloseIssueGuarded", "EventsAfter", "MoveIssueProject", "IssueByID", "SoftDeleteIssue"}, run: checkVerificationMovesAndHistory},
+	{name: "verification selected chain", methods: []string{"CreateProject", "CreateIssue", "CreateComment", "ReadCommentGraph"}, run: checkVerificationSelectedChain},
 	{name: "verification graph", methods: []string{"CreateProject", "CreateIssue", "CreateComment", "ReadCommentGraph", "SoftDeleteIssue"}, run: checkVerificationGraph},
 	{name: "argv federation negotiation and reset protection", methods: []string{"CreateProject", "EnableProjectFederation", "PutCronWorkflow", "PutCronJob", "ReadFederation", "IngestFederationEvents", "ResetFederatedProject", "ResetFederatedProjectIfNoPendingPush"}, runWithBackend: checkArgvNegotiationAndResetProtection},
 	{name: "attachment close evidence", methods: []string{"CloseIssueGuarded", "PatchIssueMetadata", "EventsByUIDs"}, run: checkAttachmentCloseEvidence},

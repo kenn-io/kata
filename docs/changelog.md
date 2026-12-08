@@ -18,16 +18,16 @@ All notable changes to kata, grouped by release. Versioned releases start with
 - Cite configured local or remote files when closing an issue, optionally record
   SHA-256 of their complete raw bytes, and retrieve or compare the retained
   reference through CLI and MCP. Sources stay on their owning daemon; a digest
-  detects changes but does not retain old bytes. See [File evidence](reference/file-evidence.md).
-
+  detects changes but does not retain old bytes. Requires daemon API `0.117.0`
+  or newer. See [File evidence](reference/file-evidence.md).
 - Require a reviewed completion claim before closing selected issues with
   `verify.required=true` and `close --confirmed c:<claim>`. Configure
   `[close.verification] open_refutations` to warn (the default), block, or
   ignore unresolved refutations; deliberate overrules appear in audit closes.
-  `show` and MCP show include verification state. Older daemons reject the new
-  `confirmed` and `refuted` evidence types. Refuted claim evidence is optional
-  on retirement; edited or withdrawn confirmations cannot certify replacement
-  text. See [Verified claims](workflows/agents.md#verified-claims).
+  `show` and MCP show include verification state. These features require daemon
+  API `0.117.0` or newer; older daemons reject the new `confirmed` and `refuted`
+  evidence types. Refuted claim evidence is optional on retirement; edited or
+  withdrawn confirmations cannot certify replacement text. See [Verified claims](workflows/agents.md#verified-claims).
 - Record structured cron run reasons, triggers, steps, usage and log references,
   inspect them in the TUI, and filter history by reason through the CLI, API
   and MCP. Structured summaries and reason filtering require daemon API
