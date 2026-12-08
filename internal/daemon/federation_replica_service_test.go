@@ -324,15 +324,15 @@ func (s *replicaCredentialStoreBarrier) releaseStore() {
 }
 
 type leavePendingBarrierCredentialStore struct {
-	*replicaCredentialStore
+	config.FederationManagedCredentialStore
 	leavePending chan struct{}
 	pendingOnce  sync.Once
 }
 
-func newLeavePendingBarrierCredentialStore() *leavePendingBarrierCredentialStore {
+func newLeavePendingBarrierCredentialStore(store config.FederationManagedCredentialStore) *leavePendingBarrierCredentialStore {
 	return &leavePendingBarrierCredentialStore{
-		replicaCredentialStore: newReplicaCredentialStore(),
-		leavePending:           make(chan struct{}),
+		FederationManagedCredentialStore: store,
+		leavePending:                     make(chan struct{}),
 	}
 }
 
@@ -341,7 +341,7 @@ func (s *leavePendingBarrierCredentialStore) ReplaceManagedFederationCredential(
 	expected config.FederationManagedCredentialReservation,
 	replacement config.FederationManagedCredentialReservation,
 ) error {
-	err := s.replicaCredentialStore.ReplaceManagedFederationCredential(
+	err := s.FederationManagedCredentialStore.ReplaceManagedFederationCredential(
 		ctx, expected, replacement,
 	)
 	if err == nil && replacement.Credential.LeavePending {
@@ -2240,7 +2240,7 @@ func TestFederationReplicaHubOperationsRaceWithLeavePreparation(t *testing.T) {
 	store := openReplicaServiceStore(t)
 	project, err := store.CreateProjectWithUID(ctx, "spoke-project", replicaLocalProjectUID)
 	require.NoError(t, err)
-	credentials := newLeavePendingBarrierCredentialStore()
+	credentials := newLeavePendingBarrierCredentialStore(newReplicaCredentialStore())
 	reservation := replicaServiceParams().Credential
 	reservation.ManagedByConfig = true
 	reservation.SpokeProjectName = project.Name
