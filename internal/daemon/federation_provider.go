@@ -62,14 +62,6 @@ func providerConfirmationResult(saved config.FederationManagedCredentialReservat
 	return saved, false, errors.Join(errFederationProviderAccessUnconfirmed, leaveErr, err)
 }
 
-type providerTransition uint8
-
-const (
-	providerTransitionNone providerTransition = iota
-	providerTransitionIntentChange
-	providerTransitionEnded
-)
-
 // ConfirmEndedFederationProvider asks the saved credential provider whether a
 // previously approved request whose token the hub refused has already ended.
 // When the provider confirms released, it durably marks EndedConfirmed so
@@ -80,11 +72,8 @@ func ConfirmEndedFederationProvider(
 	catalog config.CatalogDaemonConfig, mapping config.FederationProjectConfig,
 	refusedRequestID uuid.UUID,
 ) (bool, error) {
-	if refusedRequestID == (uuid.UUID{}) {
-		return false, nil
-	}
 	managed, err := managedCredentialStore(credentials)
-	if err != nil {
+	if err != nil || refusedRequestID == (uuid.UUID{}) {
 		return false, err
 	}
 	base, err := httpurl.CanonicalHTTPBaseURL(catalog.URL)
@@ -160,18 +149,12 @@ func AuthorizeFederationProvider(
 	if err != nil {
 		return config.FederationManagedCredentialReservation{}, err
 	}
-	reservation, transition, err := prepareFederationProvider(ctx, store, managed, catalog, mapping)
+	reservation, replace, err := prepareFederationProvider(ctx, store, managed, catalog, mapping)
 	if err != nil {
 		return reservation, err
 	}
-	switch transition {
-	case providerTransitionIntentChange:
-		reservation, err = changeFederationProviderIntent(ctx, store, managed, mapping, reservation)
-		if err != nil {
-			return reservation, err
-		}
-	case providerTransitionEnded:
-		reservation, err = replaceEndedFederationProvider(ctx, store, managed, mapping, reservation)
+	if replace {
+		reservation, err = replaceFederationProvider(ctx, store, managed, mapping, reservation, reservation.Credential.Provider.EndedConfirmed)
 		if err != nil {
 			return reservation, err
 		}
@@ -197,69 +180,69 @@ func AuthorizeFederationProvider(
 	return result, exchangeErr
 }
 
-// prepareFederationProvider also reports whether the saved request needs an
-// in-place transition: an intent change on a bound replica, or replacing a
-// request whose hub access was confirmed ended.
+// prepareFederationProvider also reports whether the saved request needs to be
+// released and replaced in place (an intent change on a bound replica, or a
+// request whose hub access was confirmed ended).
 func prepareFederationProvider(
 	ctx context.Context, store db.Storage, managed config.FederationManagedCredentialStore,
 	catalog config.CatalogDaemonConfig, mapping config.FederationProjectConfig,
-) (config.FederationManagedCredentialReservation, providerTransition, error) {
+) (config.FederationManagedCredentialReservation, bool, error) {
 	var empty config.FederationManagedCredentialReservation
 	if len(mapping.CredentialProvider) == 0 || mapping.Hub != catalog.Name || catalog.Local ||
 		config.ValidateFederationAuthentication(mapping, catalog) != nil ||
 		config.ValidateProjectName(mapping.SpokeProject) != nil || config.ValidateProjectName(mapping.HubProject) != nil {
-		return empty, providerTransitionNone, ErrFederationReplicaInvalidInput
+		return empty, false, ErrFederationReplicaInvalidInput
 	}
 	base, err := httpurl.CanonicalHTTPBaseURL(catalog.URL)
 	if err != nil {
-		return empty, providerTransitionNone, ErrFederationReplicaInvalidInput
+		return empty, false, ErrFederationReplicaInvalidInput
 	}
 	ensureFederationReplicaMu.Lock()
 	defer ensureFederationReplicaMu.Unlock()
 	if err := federationReplicaTransitions.leaveBlockedError(federationReplicaTransitionKey(store, mapping.SpokeProject)); err != nil {
-		return empty, providerTransitionNone, err
+		return empty, false, err
 	}
 	project, err := store.ProjectByName(ctx, mapping.SpokeProject)
 	if err != nil {
-		return empty, providerTransitionNone, err
+		return empty, false, err
 	}
 	previous, found, err := config.FindProjectManagedCredential(ctx, managed, project.UID, project.Name)
 	if err != nil {
-		return empty, providerTransitionNone, err
+		return empty, false, err
 	}
 	if found {
 		reservation, err := matchFederationProvider(previous, project, store.InstanceUID(), base, catalog, mapping)
 		if err == nil && previous.Credential.Provider.EndedConfirmed {
-			return reservation, providerTransitionEnded, nil
+			return reservation, true, nil
 		}
 		if !releaseUnconfirmed(previous, mapping) &&
 			(!errors.Is(err, ErrFederationReplicaCredentialConflict) || !intentChangeAllowed(previous, mapping)) {
-			return reservation, providerTransitionNone, err
+			return reservation, false, err
 		}
 		kept := mapping
 		kept.Intent = previous.Credential.Provider.Intent
 		if _, err := matchFederationProvider(previous, project, store.InstanceUID(), base, catalog, kept); err != nil {
-			return previous, providerTransitionNone, err
+			return previous, false, err
 		}
 		if _, err := requireBoundProviderReplica(ctx, store, project, previous); err != nil {
-			return previous, providerTransitionNone, err
+			return previous, false, err
 		}
-		return previous, providerTransitionIntentChange, nil
+		return previous, true, nil
 	}
 	if _, found, err := managed.FederationCredential(ctx, project.UID); err != nil {
-		return empty, providerTransitionNone, err
+		return empty, false, err
 	} else if found {
-		return empty, providerTransitionNone, ErrFederationReplicaCredentialConflict
+		return empty, false, ErrFederationReplicaCredentialConflict
 	}
 	if _, err := store.FederationBindingByProject(ctx, project.ID); !errors.Is(err, db.ErrNotFound) {
 		if err != nil {
-			return empty, providerTransitionNone, err
+			return empty, false, err
 		}
-		return empty, providerTransitionNone, ErrFederationReplicaBindingConflict
+		return empty, false, ErrFederationReplicaBindingConflict
 	}
 	token, err := db.NewFederationToken()
 	if err != nil {
-		return empty, providerTransitionNone, err
+		return empty, false, err
 	}
 	reservation := config.FederationManagedCredentialReservation{ProjectUID: project.UID, Credential: config.FederationCredential{
 		HubURL: base, Token: token, ManagedByConfig: true,
@@ -270,9 +253,9 @@ func prepareFederationProvider(
 		},
 	}}
 	if err := managed.ReserveManagedFederationCredential(ctx, reservation); err != nil {
-		return empty, providerTransitionNone, err
+		return empty, false, err
 	}
-	return reservation, providerTransitionNone, nil
+	return reservation, false, nil
 }
 
 // Switching between read-only and collaborating access keeps the replica's
@@ -320,34 +303,59 @@ func requireBoundProviderReplica(ctx context.Context, store db.Storage, project 
 	return binding, nil
 }
 
-// changeFederationProviderIntent releases the saved request, then saves a new
-// request with the mapping's intent for the same local and hub projects. It
-// never detaches the binding or deletes local data. Lowering the intent first
-// stops pushing, which it does only once the hub accepted every local change
-// and the replica holds no claims. A failure before release confirmation
-// keeps the saved request, so a retry repeats the same release.
-func changeFederationProviderIntent(
+func providerBindingActor(ctx context.Context, store db.Storage, project db.Project, saved config.FederationManagedCredentialReservation, allowUnbound bool) (string, bool, error) {
+	binding, err := store.FederationBindingByProject(ctx, project.ID)
+	if errors.Is(err, db.ErrNotFound) {
+		if allowUnbound {
+			return "", false, nil
+		}
+		return "", false, ErrFederationReplicaCredentialConflict
+	}
+	if err != nil {
+		return "", false, errors.Join(ErrFederationProviderStorage, err)
+	}
+	if _, err := requireBoundProviderReplica(ctx, store, project, saved); err != nil {
+		return "", false, err
+	}
+	return strings.TrimSpace(binding.Actor), true, nil
+}
+
+// replaceFederationProvider releases the saved request and saves a fresh
+// candidate token and request UUID for mapping. When ended is false (an intent
+// change), lowering from collaborate waits for local work and claims first;
+// when ended is true, hub access is already gone so unsent local edits stay
+// queued for the replacement token instead of deadlocking.
+func replaceFederationProvider(
 	ctx context.Context, store db.Storage, managed config.FederationManagedCredentialStore,
 	mapping config.FederationProjectConfig, saved config.FederationManagedCredentialReservation,
+	ended bool,
 ) (config.FederationManagedCredentialReservation, error) {
 	project, err := store.ProjectByName(ctx, mapping.SpokeProject)
 	if err != nil {
 		return saved, errors.Join(ErrFederationProviderStorage, err)
 	}
-	// A claim request already sent with the saved credential may be granted
-	// by the hub before its response is cached. Wait for it, and keep new
-	// ones out, until the saved request is replaced; otherwise the release
-	// could revoke the only credential able to release that claim.
-	finishTransport, err := federationcoord.BeginRebind(ctx, federationcoord.Key(store.InstanceUID(), project.ID), store, project.ID)
+	_, bound, err := providerBindingActor(ctx, store, project, saved, ended)
 	if err != nil {
 		return saved, err
 	}
-	defer finishTransport()
+	if bound {
+		finishTransport, err := federationcoord.BeginRebind(ctx, federationcoord.Key(store.InstanceUID(), project.ID), store, project.ID)
+		if err != nil {
+			return saved, err
+		}
+		defer finishTransport()
+	}
 	finish, err := BeginFederationReplicaHubOperation(ctx, store, managed, mapping.SpokeProject, saved)
 	if err != nil {
 		return saved, err
 	}
-	saved, response, releaseErr := releaseForIntentChange(ctx, store, managed, mapping, saved)
+	var response federationprovider.Response
+	var releaseErr error
+	if ended {
+		response, releaseErr = federationprovider.Exchange(ctx, saved.Credential.Provider.Command, savedProviderRequest(saved, "release"))
+	} else {
+		saved, response, releaseErr = releaseForIntentChange(ctx, store, managed, mapping, saved)
+	}
 	leavePending, finishErr := finish(ctx, 0)
 	if finishErr != nil {
 		return saved, finishErr
@@ -361,14 +369,11 @@ func changeFederationProviderIntent(
 	if response.Status != federationprovider.StatusReleased {
 		return saved, errors.New("federation provider release is not confirmed")
 	}
-	// The new approval may name a new actor. Record the actor the binding
-	// holds now so only that actor moves to the new one. The binding still
-	// holds it after an earlier attempt that never applied.
 	project, err = store.ProjectByName(ctx, mapping.SpokeProject)
 	if err != nil {
 		return saved, errors.Join(ErrFederationProviderStorage, err)
 	}
-	binding, err := requireBoundProviderReplica(ctx, store, project, saved)
+	previousActor, bound, err := providerBindingActor(ctx, store, project, saved, ended)
 	if err != nil {
 		return saved, err
 	}
@@ -380,90 +385,6 @@ func changeFederationProviderIntent(
 	next := *p
 	next.RequestID = uuid.New()
 	next.Intent = mapping.Intent
-	next.Status = ""
-	next.EnrollmentID = 0
-	next.ExpiresAt = time.Time{}
-	next.PreviousActor = strings.TrimSpace(binding.Actor)
-	next.ReleaseStarted = false
-	next.EndedConfirmed = false
-	replacement := saved
-	replacement.Credential.Token = token
-	replacement.Credential.Provider = &next
-	if err := managed.ReplaceManagedFederationCredential(ctx, saved, replacement); err != nil {
-		return saved, err
-	}
-	return replacement, nil
-}
-
-// replaceEndedFederationProvider finishes release for a request whose hub
-// access was confirmed ended, then saves a fresh candidate token and request
-// UUID for the same mapping. Bound replicas keep their project, binding,
-// cursors, and queued local edits; a half-finished rebind still blocks until
-// rebind completes.
-func replaceEndedFederationProvider(
-	ctx context.Context, store db.Storage, managed config.FederationManagedCredentialStore,
-	mapping config.FederationProjectConfig, saved config.FederationManagedCredentialReservation,
-) (config.FederationManagedCredentialReservation, error) {
-	project, err := store.ProjectByName(ctx, mapping.SpokeProject)
-	if err != nil {
-		return saved, errors.Join(ErrFederationProviderStorage, err)
-	}
-	_, bindErr := store.FederationBindingByProject(ctx, project.ID)
-	bound := bindErr == nil
-	if bindErr != nil && !errors.Is(bindErr, db.ErrNotFound) {
-		return saved, errors.Join(ErrFederationProviderStorage, bindErr)
-	}
-	if bound {
-		if _, err := requireBoundProviderReplica(ctx, store, project, saved); err != nil {
-			return saved, err
-		}
-		finishTransport, err := federationcoord.BeginRebind(ctx, federationcoord.Key(store.InstanceUID(), project.ID), store, project.ID)
-		if err != nil {
-			return saved, err
-		}
-		defer finishTransport()
-	}
-	finish, err := BeginFederationReplicaHubOperation(ctx, store, managed, mapping.SpokeProject, saved)
-	if err != nil {
-		return saved, err
-	}
-	p := saved.Credential.Provider
-	response, releaseErr := federationprovider.Exchange(ctx, p.Command, savedProviderRequest(saved, "release"))
-	leavePending, finishErr := finish(ctx, 0)
-	if finishErr != nil {
-		return saved, finishErr
-	}
-	if leavePending {
-		return saved, ErrFederationReplicaLeavePending
-	}
-	if releaseErr != nil {
-		return saved, releaseErr
-	}
-	if response.Status != federationprovider.StatusReleased {
-		return saved, errors.New("federation provider release is not confirmed")
-	}
-	project, err = store.ProjectByName(ctx, mapping.SpokeProject)
-	if err != nil {
-		return saved, errors.Join(ErrFederationProviderStorage, err)
-	}
-	var previousActor string
-	if binding, bindErr := store.FederationBindingByProject(ctx, project.ID); bindErr == nil {
-		if _, err := requireBoundProviderReplica(ctx, store, project, saved); err != nil {
-			return saved, err
-		}
-		previousActor = strings.TrimSpace(binding.Actor)
-		bound = true
-	} else if !errors.Is(bindErr, db.ErrNotFound) {
-		return saved, errors.Join(ErrFederationProviderStorage, bindErr)
-	} else {
-		bound = false
-	}
-	token, err := db.NewFederationToken()
-	if err != nil {
-		return saved, err
-	}
-	next := *p
-	next.RequestID = uuid.New()
 	next.Status = ""
 	next.EnrollmentID = 0
 	next.ExpiresAt = time.Time{}
