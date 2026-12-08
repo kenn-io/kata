@@ -97,6 +97,7 @@ func TestHybridSearchHubReconcilesLocalIdentity(t *testing.T) {
 	require.Equal(t, live.ID, result.Hits[0].Issue.ID)
 	require.Equal(t, live.ShortID, result.Hits[0].Issue.ShortID)
 	require.Equal(t, "hub title", result.Hits[0].Issue.Title)
+	require.True(t, result.Hits[0].Remote, "hub rows are marked so their local close evidence is not trusted")
 	require.Equal(t, "open", result.Hits[0].Issue.Status)
 	require.Equal(t, moved.UID, result.Hits[1].Issue.ShortID)
 	require.Zero(t, result.Hits[1].Issue.ID)

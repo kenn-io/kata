@@ -65,14 +65,12 @@ func closeSuccessor(ctx context.Context, store db.Storage, names *projectNames, 
 	if target.ProjectID != issue.ProjectID && hostAccessGoverns(ctx) {
 		return nil, nil
 	}
-	if _, known := names.byID[target.ProjectID]; !known {
-		project, err := store.ProjectByID(ctx, target.ProjectID)
-		if err != nil {
-			return nil, err
-		}
-		if project.DeletedAt != nil {
-			return nil, nil
-		}
+	live, err := names.live(ctx, target.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	if !live {
+		return nil, nil
 	}
 	name, err := names.name(ctx, target.ProjectID)
 	if err != nil {

@@ -48,6 +48,7 @@ func resolveMode(requested string, configured bool) (searchMode, error) {
 func mergeRRF(lexical, vector []db.SearchCandidate, limit int) ([]db.SearchCandidate, error) {
 	type agg struct {
 		issue   db.Issue
+		remote  bool
 		matched map[string]bool
 	}
 	byID := map[string]agg{}
@@ -57,7 +58,7 @@ func mergeRRF(lexical, vector []db.SearchCandidate, limit int) ([]db.SearchCandi
 			keys[position] = c.Issue.UID
 			a, exists := byID[c.Issue.UID]
 			if !exists {
-				a = agg{issue: c.Issue, matched: map[string]bool{}}
+				a = agg{issue: c.Issue, remote: c.Remote, matched: map[string]bool{}}
 				byID[c.Issue.UID] = a
 			}
 			for _, m := range c.MatchedIn {
@@ -82,7 +83,7 @@ func mergeRRF(lexical, vector []db.SearchCandidate, limit int) ([]db.SearchCandi
 			matched = append(matched, m)
 		}
 		sort.Strings(matched)
-		out = append(out, db.SearchCandidate{Issue: a.issue, Score: hit.Score, MatchedIn: matched})
+		out = append(out, db.SearchCandidate{Issue: a.issue, Score: hit.Score, MatchedIn: matched, Remote: a.remote})
 	}
 	// Deterministic order: RRF score desc, then most-recently-updated first,
 	// then issue id asc as the final tiebreak (matches the design note).
