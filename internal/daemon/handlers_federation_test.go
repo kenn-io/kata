@@ -75,16 +75,11 @@ func TestProviderStatusReadsOneSnapshotAndKeepsProjectIdentity(t *testing.T) {
 	assert.Zero(t, credentials.readCalls, "bound providers use the same snapshot as pending ones")
 }
 
-func TestProviderActorMismatchSurfacesInStatusAndBlocksClaimForwarding(t *testing.T) {
+func TestProviderPendingCredentialBlocksClaimForwarding(t *testing.T) {
 	credentials := newReplicaCredentialStore()
-	now := time.Now().UTC()
 	var hubHits atomic.Int32
-	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hubHits.Add(1)
-		if r.Method == http.MethodGet {
-			_ = json.NewEncoder(w).Encode(api.ClaimStatusBody{HubNow: now})
-			return
-		}
 		w.WriteHeader(http.StatusOK)
 	}))
 	t.Cleanup(hub.Close)
@@ -93,11 +88,9 @@ func TestProviderActorMismatchSurfacesInStatusAndBlocksClaimForwarding(t *testin
 	require.NoError(t, err)
 	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Claim target", Author: "Example User"})
 	require.NoError(t, err)
-	accepted, err := env.DB.MaxLocalOriginEventID(t.Context(), project.ID)
-	require.NoError(t, err)
 	_, err = env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{
 		ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL,
-		HubProjectID: 7, HubProjectUID: project.UID, ReplayHorizonEventID: 1, PushCursorEventID: accepted,
+		HubProjectID: 7, HubProjectUID: project.UID, ReplayHorizonEventID: 1,
 		AllowInsecure: true, Enabled: true, PushEnabled: true, Actor: "Example User",
 	})
 	require.NoError(t, err)
@@ -106,17 +99,7 @@ func TestProviderActorMismatchSurfacesInStatusAndBlocksClaimForwarding(t *testin
 		name       string
 		cred       config.FederationCredential
 		wantStatus string
-		allowRead  bool
 	}{
-		{
-			name: "actor mismatch",
-			cred: config.FederationCredential{
-				HubURL: hub.URL, HubProjectID: 7, Token: "rotated-token", Actor: "Other User",
-				AllowInsecure: true, Provider: &config.FederationProviderCredential{Status: "ready"},
-			},
-			wantStatus: "actor_mismatch",
-			allowRead:  true,
-		},
 		{
 			name: "ended confirmed",
 			cred: config.FederationCredential{
@@ -145,48 +128,18 @@ func TestProviderActorMismatchSurfacesInStatusAndBlocksClaimForwarding(t *testin
 			resp, raw := envDoRaw(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/issues/%s/actions/claim", project.ID, issue.ShortID), map[string]any{"actor": "Example User", "ttl_seconds": 300}, nil)
 			assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
 			assert.Contains(t, string(raw), `"federation_offline"`)
-			assert.Zero(t, hubHits.Load(), "claim mutation forwarding must not contact hub while provider credential is pending")
-
-			leaseResp, leaseRaw := envDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/issues/%s/lease", project.ID, issue.ShortID), nil, nil)
-			if tc.allowRead {
-				assert.Equal(t, http.StatusOK, leaseResp.StatusCode)
-				assert.Equal(t, int32(1), hubHits.Load(), "actor mismatch must still allow read-only claim status refresh")
-			} else {
-				assert.Equal(t, http.StatusServiceUnavailable, leaseResp.StatusCode)
-				assert.Contains(t, string(leaseRaw), `"federation_offline"`)
-				assert.Zero(t, hubHits.Load(), "unapproved or ended credentials must not reach hub for claim reads")
-			}
+			assert.Zero(t, hubHits.Load(), "claim forwarding must not contact hub while provider credential is pending")
 		})
 	}
 
-	// Verify refreshing a hub-released hard claim during actor mismatch clears
-	// the local cache so ReplaceFederationBoundActorWhenSettled can complete.
-	principal := db.ClaimPrincipal{HolderInstanceUID: env.DB.InstanceUID(), Holder: "Example User"}
-	require.NoError(t, env.DB.ApplyClaimStatus(t.Context(), project.ID, issue.UID, db.ClaimStatus{
-		Held: true, Holder: principal, HubNow: now,
-		Claim: &db.IssueClaim{
-			ClaimUID: "01HZNQ7VFPK1XGD8R5MABCD4CB", IssueUID: issue.UID,
-			HolderInstanceUID: principal.HolderInstanceUID, Holder: principal.Holder,
-			ClaimKind: "hard", AcquiredAt: now, UpdatedAt: now, Revision: 1,
-		},
-	}))
+	// Verify the fake hub is reachable once the provider credential is ready.
+	hubHits.Store(0)
 	credentials.credentials[project.UID] = config.FederationCredential{
-		HubURL: hub.URL, HubProjectID: 7, Token: "rotated-token", Actor: "Other User",
+		HubURL: hub.URL, HubProjectID: 7, Token: "ready-token", Actor: "Example User",
 		AllowInsecure: true, Provider: &config.FederationProviderCredential{Status: "ready"},
 	}
-	_, err = env.DB.ReplaceFederationBoundActorWhenSettled(t.Context(), project.ID, env.DB.InstanceUID(), "Example User", "Other User")
-	require.ErrorIs(t, err, db.ErrFederationClaimsHeld)
-	leaseResp, _ := envDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/issues/%s/lease", project.ID, issue.ShortID), nil, nil)
-	require.Equal(t, http.StatusOK, leaseResp.StatusCode)
-	updated, err := env.DB.ReplaceFederationBoundActorWhenSettled(t.Context(), project.ID, env.DB.InstanceUID(), "Example User", "Other User")
-	require.NoError(t, err)
-	assert.Equal(t, "Other User", updated.Actor)
-
-	// Verify the fake hub is reachable for claim mutations once the provider
-	// credential is ready and matches the bound actor.
-	hubHits.Store(0)
-	_, _ = envDoRaw(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/issues/%s/actions/claim", project.ID, issue.ShortID), map[string]any{"actor": "Other User", "ttl_seconds": 300}, nil)
-	assert.Equal(t, int32(1), hubHits.Load(), "ready matching credential must reach the fake hub")
+	_, _ = envDoRaw(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/issues/%s/actions/claim", project.ID, issue.ShortID), map[string]any{"actor": "Example User", "ttl_seconds": 300}, nil)
+	assert.Equal(t, int32(1), hubHits.Load(), "ready credential must reach the fake hub")
 }
 
 func TestFederationStatusIncludesPerProjectReconciliation(t *testing.T) {

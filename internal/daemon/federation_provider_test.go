@@ -559,7 +559,8 @@ func TestFederationProviderConfirmEndedAndReplace(t *testing.T) {
 	assert.NotEqual(t, first.Credential.Provider.RequestID, rotated.Credential.Provider.RequestID)
 	assert.NotEqual(t, first.Credential.Token, rotated.Credential.Token)
 	assert.Equal(t, replicaHubProjectUID, rotated.Credential.Provider.HubProjectUID)
-	assert.Equal(t, "Example User", rotated.Credential.Provider.PreviousActor)
+	assert.Empty(t, rotated.Credential.Provider.PreviousActor)
+	assert.Equal(t, "Example User", rotated.Credential.Actor)
 
 	operations, err := os.ReadFile(logPath) //nolint:gosec // The path is in this test's temporary directory.
 	require.NoError(t, err)

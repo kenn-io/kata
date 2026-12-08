@@ -150,7 +150,6 @@ func TestFederationStatusProviderStatusPresentation(t *testing.T) {
 	}{
 		{"denied", "provider: denied by the credential provider; retrying automatically; grant access on the hub to resume"},
 		{"pending", "provider: waiting for the credential provider to approve the request; sync resumes automatically"},
-		{"actor_mismatch", "provider: pushes paused; provider approved a different actor; pulls continue and active runs clear on their own, while unsent edits require ending the mismatched approval on the hub or leaving and rejoining (rejoining under a different actor keeps rejected old-actor edits local-only)"},
 	} {
 		t.Run(tc.status, func(t *testing.T) {
 			body := api.FederationStatusBody{Statuses: []api.FederationProjectStatus{{ProjectName: "spoke-project", Role: "spoke", ProviderStatus: tc.status}}}

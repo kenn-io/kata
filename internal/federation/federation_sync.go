@@ -227,9 +227,6 @@ func syncFederationOnceWithFence(
 	if creds.ProviderAuthorizationPending() {
 		return false, false, ErrProviderAuthorizationPending
 	}
-	if creds.ProviderTransportPending(binding.Actor) {
-		pushThisTurn = false
-	}
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 		return false, false, err
 	}
@@ -2645,7 +2642,7 @@ func (r *Runner) runSpoke(
 		r.OnSyncComplete()
 	}
 	retryReason, _, _ := classifySyncRetry(syncErr)
-	if !noAnswer(syncErr) && retryReason != syncRetryUnavailable && !cred.ProviderTransportPending(binding.Actor) {
+	if !noAnswer(syncErr) && retryReason != syncRetryUnavailable {
 		claimCtx, resets := db.WithFederationMoveResetCapture(ctx)
 		err := retryPendingClaimsOnceWithFence(claimCtx, r.DB, binding, cred, opts, validateLease)
 		if onPulledEvents != nil {
@@ -2711,7 +2708,7 @@ func retryPendingClaimsOnceWithFence(
 	if creds.RelayEnrollmentPending {
 		return ErrRelayEnrollmentPending
 	}
-	if creds.ProviderTransportPending(binding.Actor) {
+	if creds.ProviderAuthorizationPending() {
 		return ErrProviderAuthorizationPending
 	}
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
@@ -3314,7 +3311,7 @@ func federationMoveSourceTokens(ctx context.Context, store db.Storage, credentia
 		if !found || credential.Token == "" {
 			continue
 		}
-		if credential.LeavePending || credential.RelayEnrollmentPending || credential.ProviderTransportPending(source.Actor) {
+		if credential.LeavePending || credential.RelayEnrollmentPending || credential.ProviderAuthorizationPending() {
 			if requiredSources[fromUID] {
 				return nil, db.ErrFederationMoveSourceUnauthorized
 			}

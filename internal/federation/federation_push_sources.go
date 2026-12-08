@@ -28,7 +28,7 @@ type directPush struct {
 }
 
 func (p *directPush) push(ctx context.Context, binding *db.FederationBinding, credential config.FederationCredential) error {
-	if credential.ProviderTransportPending(binding.Actor) {
+	if credential.ProviderAuthorizationPending() {
 		return ErrProviderAuthorizationPending
 	}
 	p.active[binding.ProjectID] = true

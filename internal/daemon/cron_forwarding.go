@@ -156,8 +156,8 @@ func resolveCronHubTransport(ctx context.Context, cfg ServerConfig, projectUID s
 	if err != nil || !found || cred.Token == "" || cred.RelayEnrollmentPending || cred.LeavePending {
 		return nil, cred, "", cronForwardUnavailable("federation push credentials are unavailable")
 	}
-	if cred.ProviderTransportPending(binding.Actor) {
-		return nil, cred, "", api.NewError(http.StatusServiceUnavailable, "federation_offline", "federation provider authorization pending", "wait for provider authorization or resolve any actor mismatch before forwarding cron writes", nil)
+	if cred.ProviderAuthorizationPending() {
+		return nil, cred, "", api.NewError(http.StatusServiceUnavailable, "federation_offline", "federation provider authorization pending", "wait for provider authorization before forwarding cron writes", nil)
 	}
 	credentialOrigin, e1 := httpurl.CanonicalHTTPBaseURL(cred.HubURL)
 	bindingOrigin, e2 := httpurl.CanonicalHTTPBaseURL(binding.HubURL)

@@ -20,7 +20,6 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	katauid "go.kenn.io/kata/internal/uid"
-	"go.kenn.io/kata/pkg/federationprovider"
 )
 
 func requireLegacyFederationEnrollmentAuthority(ctx context.Context) error {
@@ -1765,11 +1764,6 @@ func federationProjectStatus(
 		lastError = &formatted
 		lastHubErrors = federationStatusHubErrors(*syncStatus.LastError)
 	}
-	providerStatus := credentialMetadata.ProviderStatus
-	if providerStatus == string(federationprovider.StatusReady) &&
-		config.ProviderActorMismatch(credentialMetadata.Actor, binding.Actor) {
-		providerStatus = "actor_mismatch"
-	}
 	return api.FederationProjectStatus{
 		ProjectID:     project.ID,
 		ProjectUID:    project.UID,
@@ -1787,7 +1781,7 @@ func federationProjectStatus(
 		// keeps bindings recorded before allow_insecure was persisted working.
 		AllowInsecure:               binding.AllowInsecure || credentialAllowInsecure,
 		CredentialStatus:            credentialMetadata.Status,
-		ProviderStatus:              providerStatus,
+		ProviderStatus:              credentialMetadata.ProviderStatus,
 		CredentialExpiresAt:         credentialMetadata.ExpiresAt,
 		PullCursorEventID:           binding.PullCursorEventID,
 		PushCursorEventID:           binding.PushCursorEventID,

@@ -392,6 +392,12 @@ func replaceFederationProvider(
 	next.EndedConfirmed = false
 	replacement := saved
 	replacement.Credential.Token = token
+	if ended {
+		next.PreviousActor = ""
+		if bound {
+			replacement.Credential.Actor = previousActor
+		}
+	}
 	if !bound && saved.ProjectUID == p.LocalProjectUID {
 		next.HubProjectUID = ""
 		replacement.Credential.HubProjectID = 0
@@ -508,9 +514,15 @@ func exchangeFederationProvider(
 			return reservation, federationprovider.ErrInvalidResponse
 		}
 		// A request that replaced an earlier approval for a bound replica must
-		// approve the same hub project. Keep it unready rather than rebinding.
-		if p.HubProjectUID != "" && (response.ProjectUID != p.HubProjectUID || response.ProjectID != c.HubProjectID) {
-			return reservation, ErrFederationReplicaBindingConflict
+		// approve the same hub project. Same-intent ended rotations also require
+		// the bound actor so unsent local edits cannot split-brain or quarantine.
+		if p.HubProjectUID != "" {
+			if response.ProjectUID != p.HubProjectUID || response.ProjectID != c.HubProjectID {
+				return reservation, ErrFederationReplicaBindingConflict
+			}
+			if p.PreviousActor == "" && strings.TrimSpace(c.Actor) != "" && response.Actor != strings.TrimSpace(c.Actor) {
+				return reservation, ErrFederationReplicaBindingConflict
+			}
 		}
 		replacement.Credential.HubProjectID = response.ProjectID
 		replacement.Credential.Actor = response.Actor

@@ -552,7 +552,7 @@ func handleClaimStatus(ctx context.Context, cfg ServerConfig, projectID int64, r
 		cfg.Publish().EventsByProject(status.Events)
 		return claimStatusBody(status), nil
 	}
-	remote, cred, err := claimReadForwardClient(ctx, cfg, binding)
+	remote, cred, err := claimForwardClient(ctx, cfg, binding)
 	if err != nil {
 		return api.ClaimStatusBody{}, err
 	}
@@ -723,23 +723,6 @@ func claimForwardClient(
 	cfg ServerConfig,
 	binding db.FederationBinding,
 ) (*claimHubClient, config.FederationCredential, error) {
-	return claimForwardClientMode(ctx, cfg, binding, false)
-}
-
-func claimReadForwardClient(
-	ctx context.Context,
-	cfg ServerConfig,
-	binding db.FederationBinding,
-) (*claimHubClient, config.FederationCredential, error) {
-	return claimForwardClientMode(ctx, cfg, binding, true)
-}
-
-func claimForwardClientMode(
-	ctx context.Context,
-	cfg ServerConfig,
-	binding db.FederationBinding,
-	readOnly bool,
-) (*claimHubClient, config.FederationCredential, error) {
 	project, err := cfg.DB.ProjectByID(ctx, binding.ProjectID)
 	if err != nil {
 		return nil, config.FederationCredential{}, claimAPIError(err)
@@ -748,7 +731,7 @@ func claimForwardClientMode(
 	if err != nil {
 		return nil, config.FederationCredential{}, internalAPIError(err)
 	}
-	return newClaimForwardClientMode(ctx, binding, cred, readOnly)
+	return newClaimForwardClient(ctx, binding, cred)
 }
 
 // Show classifies optional setup cancellation before API conversion loses
@@ -762,23 +745,15 @@ func showClaimForwardClient(ctx context.Context, cfg ServerConfig, binding db.Fe
 	if err != nil {
 		return nil, config.FederationCredential{}, err
 	}
-	return newClaimForwardClientMode(ctx, binding, cred, true)
+	return newClaimForwardClient(ctx, binding, cred)
 }
 
 func newClaimForwardClient(ctx context.Context, binding db.FederationBinding, cred config.FederationCredential) (*claimHubClient, config.FederationCredential, error) {
-	return newClaimForwardClientMode(ctx, binding, cred, false)
-}
-
-func newClaimForwardClientMode(ctx context.Context, binding db.FederationBinding, cred config.FederationCredential, readOnly bool) (*claimHubClient, config.FederationCredential, error) {
 	if cred.RelayEnrollmentPending {
 		return nil, config.FederationCredential{}, api.NewError(http.StatusServiceUnavailable, "federation_offline", "relay enrollment pending", "finish bridge enrollment before forwarding claims", nil)
 	}
-	blocked := cred.ProviderTransportPending(binding.Actor)
-	if readOnly {
-		blocked = cred.ProviderAuthorizationPending()
-	}
-	if blocked {
-		return nil, config.FederationCredential{}, api.NewError(http.StatusServiceUnavailable, "federation_offline", "federation provider authorization pending", "wait for provider authorization or resolve any actor mismatch before forwarding claims", nil)
+	if cred.ProviderAuthorizationPending() {
+		return nil, config.FederationCredential{}, api.NewError(http.StatusServiceUnavailable, "federation_offline", "federation provider authorization pending", "wait for provider authorization before forwarding requests", nil)
 	}
 	if strings.TrimSpace(cred.Token) == "" {
 		return nil, config.FederationCredential{}, api.NewError(http.StatusServiceUnavailable, "federation_offline", "federation claim credentials are unavailable", "", nil)
