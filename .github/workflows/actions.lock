@@ -79,6 +79,8 @@ dependencies:
         commit: 'sha1-8a1a276d9c6f2402be1164a3fbad3e32aa4a37ab'
         owner_id: 259885253
         repo_id: 1427332808
+        uses:
+            - 'actions/setup-node@v7.1.0'
     'kenn-io/actions@main':
         ref: 'main'
         commit: 'sha1-0275b7bfe16ba7d0d7c086e00598fb315a7f32ca'
