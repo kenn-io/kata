@@ -55,8 +55,8 @@ func TestRecurringDeliveryHistoryCost(t *testing.T) {
 		}
 		_, err = store.ExecContext(ctx, `INSERT INTO links(from_issue_id,to_issue_id,from_issue_uid,to_issue_uid,type,author) SELECT id,?,uid,?,'parent','operator' FROM issues WHERE project_id=? AND id<>? AND NOT EXISTS(SELECT 1 FROM links WHERE from_issue_id=issues.id AND type='parent')`, parent.ID, parent.UID, p.ID, parent.ID)
 		require.NoError(t, err)
-		show := count(db.CronDeliveryQuery{CronList: db.CronList{ProjectID: p.ID}, JobUID: jobs[0].UID})
-		list := count(db.CronDeliveryQuery{CronList: db.CronList{ProjectID: p.ID}})
+		show := count(db.CronDeliveryQuery{ProjectID: p.ID, JobUID: jobs[0].UID})
+		list := count(db.CronDeliveryQuery{ProjectID: p.ID})
 		t.Logf("%d children per job: show=%d pages, list=%d pages", n, show, list)
 		if n == 100 {
 			smallShow, smallList = show, list

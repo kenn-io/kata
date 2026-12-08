@@ -62,7 +62,7 @@ func TestRecurringDeliveryMigrationPostgres(t *testing.T) {
 	require.Equal(t, db.CurrentSchemaVersion(), version)
 	require.NoError(t, admin.QueryRowContext(ctx, `SELECT to_regclass(quote_ident($1)||'.idx_issues_recurring_delivery') IS NOT NULL`, schema).Scan(&present))
 	require.True(t, present)
-	rows, err := upgraded.RecurringCronDelivery(ctx, db.CronDeliveryQuery{CronList: db.CronList{ProjectID: p.ID}, JobUID: job.UID}, time.Now())
+	rows, err := upgraded.RecurringCronDelivery(ctx, db.CronDeliveryQuery{ProjectID: p.ID, JobUID: job.UID}, time.Now())
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	require.NotNil(t, rows[0].Delivery.LastChild)

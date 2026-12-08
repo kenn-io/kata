@@ -62,7 +62,7 @@ func TestRecurringDeliveryExternalSQLite(t *testing.T) {
 			reopened, err := sqlitestore.Open(ctx, path)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, reopened.Close()) })
-			rows, err := reopened.RecurringCronDelivery(ctx, db.CronDeliveryQuery{CronList: db.CronList{ProjectID: p.ID}, JobUID: job.UID}, time.Now())
+			rows, err := reopened.RecurringCronDelivery(ctx, db.CronDeliveryQuery{ProjectID: p.ID, JobUID: job.UID}, time.Now())
 			require.NoError(t, err)
 			require.Equal(t, children[0].UID, rows[0].Delivery.LastChild.UID)
 			require.Equal(t, "2025-01-01T00:00:00.123456789Z", rows[0].Delivery.LastChild.ScheduledAt.Format(time.RFC3339Nano))

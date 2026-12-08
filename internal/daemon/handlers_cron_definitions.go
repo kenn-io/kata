@@ -273,7 +273,7 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 		if includeContains(in.Include, "delivery") {
-			rows, err := cronDeliveryWithHostAccess(ctx, cfg, db.CronDeliveryQuery{CronList: db.CronList{ProjectID: in.ProjectID}, JobUID: in.UID})
+			rows, err := cronDeliveryWithHostAccess(ctx, cfg, db.CronDeliveryQuery{ProjectID: in.ProjectID, JobUID: in.UID})
 			if err != nil {
 				return nil, cronAPIError(ctx, cfg, err, in.ProjectID, in.UID, true)
 			}
@@ -322,7 +322,7 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 		}
 		var rows []db.CronDeliveryJob
 		if includeContains(in.Include, "delivery") {
-			rows, err = cronDeliveryWithHostAccess(ctx, cfg, db.CronDeliveryQuery{CronList: db.CronList{ProjectID: in.ProjectID, IncludeDeleted: in.IncludeDeleted}})
+			rows, err = cronDeliveryWithHostAccess(ctx, cfg, db.CronDeliveryQuery{ProjectID: in.ProjectID, IncludeDeleted: in.IncludeDeleted})
 		} else {
 			var values []db.CronJobControlRead
 			values, err = cfg.DB.ListCronJobControlReads(ctx, in.ProjectID, in.IncludeDeleted)
