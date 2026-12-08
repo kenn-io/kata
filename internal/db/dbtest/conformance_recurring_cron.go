@@ -509,6 +509,11 @@ func checkRecurringFederation(t *testing.T, hub db.Storage, b Backend) error {
 	require.Equal(t, cron.DispatchReplica, missingDispatch.Reason, "dispatch checks authority first")
 	_, e = q.ExecContext(ctx, `UPDATE federation_bindings SET push_enabled=1 WHERE project_id=$1`, adopted.Project.ID)
 	require.NoError(t, e)
+	// Restore the job so only the disabled binding keeps it off the schedule.
+	replayDeletion(false)
+	live, e := peer.CronJob(ctx, adopted.Project.ID, job.UID)
+	require.NoError(t, e)
+	require.Nil(t, live.DeletedAt)
 	candidate, e = peer.ListRecurringCronJobs(ctx, "", 100)
 	require.NoError(t, e)
 	require.Empty(t, candidate)
@@ -524,7 +529,6 @@ func checkRecurringFederation(t *testing.T, hub db.Storage, b Backend) error {
 	after, e := hub.MaxEventID(ctx)
 	require.NoError(t, e)
 	require.Equal(t, before, after)
-	replayDeletion(false)
 	_, e = q.ExecContext(ctx, `UPDATE federation_bindings SET push_enabled=0 WHERE project_id=$1`, adopted.Project.ID)
 	require.NoError(t, e)
 	// A real archived spoke must report project availability before its binding.
