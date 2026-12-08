@@ -33,6 +33,12 @@ test.describe('large attachment command geometry', () => {
       if (!isRecord(body) || !isRecord(body.capabilities))
         throw new Error('Invalid snapshot capabilities')
       body.capabilities.attachments = true
+      if (
+        isRecord(body.selected) &&
+        isRecord(body.selected.issue) &&
+        body.selected.issue.uid === issue.uid
+      )
+        body.selected.issue.qualified_id = 'example-project#abcd'
       await route.fulfill({ response, json: body })
     })
     await page.goto(`${kata.origin}/kata?issue=${issue.uid}`)
@@ -40,6 +46,21 @@ test.describe('large attachment command geometry', () => {
     await expect(command).toBeVisible()
     const box = await command.boundingBox()
     const row = await command.locator('xpath=ancestor::li').boundingBox()
+    const excess = await command.evaluate((element) => {
+      const text = element.querySelector('code')!
+      const slot = element.querySelector('.kit-copy-command__status')!
+      const range = document.createRange()
+      range.selectNodeContents(text)
+      const style = getComputedStyle(element)
+      return (
+        element.getBoundingClientRect().width -
+        range.getBoundingClientRect().width -
+        slot.getBoundingClientRect().width -
+        parseFloat(style.columnGap) -
+        parseFloat(style.paddingLeft) -
+        parseFloat(style.paddingRight)
+      )
+    })
     await command
       .locator('xpath=ancestor::li')
       .screenshot({ path: testInfo.outputPath('attachment-desktop.png') })
@@ -53,6 +74,7 @@ test.describe('large attachment command geometry', () => {
     expect(box).not.toBeNull()
     expect(row).not.toBeNull()
     expect(box!.width).toBeLessThan(row!.width - 20)
+    expect(Math.abs(excess)).toBeLessThan(2)
     expect(mobileBox).not.toBeNull()
     expect(mobileRow).not.toBeNull()
     expect(mobileBox!.width).toBeLessThanOrEqual(mobileRow!.width)

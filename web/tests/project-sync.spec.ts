@@ -39,6 +39,21 @@ test.describe('shared sync command geometry', () => {
     await expect(command).toBeVisible()
     const box = await command.boundingBox()
     const container = await panel.locator('.sync-attention').boundingBox()
+    const excess = await command.evaluate((element) => {
+      const text = element.querySelector('code')!
+      const slot = element.querySelector('.kit-copy-command__status')!
+      const range = document.createRange()
+      range.selectNodeContents(text)
+      const style = getComputedStyle(element)
+      return (
+        element.getBoundingClientRect().width -
+        range.getBoundingClientRect().width -
+        slot.getBoundingClientRect().width -
+        parseFloat(style.columnGap) -
+        parseFloat(style.paddingLeft) -
+        parseFloat(style.paddingRight)
+      )
+    })
     await panel.screenshot({ path: testInfo.outputPath('sync-desktop.png') })
     await page.setViewportSize({ width: 390, height: 844 })
     const mobileBox = await command.boundingBox()
@@ -47,6 +62,7 @@ test.describe('shared sync command geometry', () => {
     expect(box).not.toBeNull()
     expect(container).not.toBeNull()
     expect(box!.width).toBeLessThan(container!.width - 20)
+    expect(Math.abs(excess)).toBeLessThan(2)
     expect(mobileBox).not.toBeNull()
     expect(mobileContainer).not.toBeNull()
     expect(mobileBox!.width).toBeLessThanOrEqual(mobileContainer!.width)
