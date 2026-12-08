@@ -3,8 +3,8 @@ package pgstore_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json/v2"
 	"fmt"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -34,10 +34,15 @@ func (q *capturedSummaryProbe) QueryContext(ctx context.Context, query string, a
 	return q.store.QueryContext(ctx, query, args...)
 }
 
-var (
-	pgIndexUse     = regexp.MustCompile(`(?:Index Scan|Index Only Scan)(?: Backward)? using (\S+) on (\S+)|Bitmap Index Scan on (\S+)`)
-	pgRowsFiltered = regexp.MustCompile(`Rows Removed by (?:Filter|Index Recheck): [1-9]`)
-)
+type summaryProbePlan struct {
+	NodeType  string             `json:"Node Type"`
+	Relation  string             `json:"Relation Name"`
+	IndexName string             `json:"Index Name"`
+	Rows      float64            `json:"Actual Rows"`
+	Filtered  float64            `json:"Rows Removed by Filter"`
+	Rechecked float64            `json:"Rows Removed by Index Recheck"`
+	Plans     []summaryProbePlan `json:"Plans"`
+}
 
 // Hub ingest, polls and metadata reads classify retained run evidence under
 // the project lock. The structured-evidence probe must read both sources in
@@ -45,6 +50,7 @@ var (
 // rows only through partial summary indexes without reading v1 history.
 func TestProjectSummaryFeatureProbeUsesBoundedIndexes(t *testing.T) {
 	store, _ := openConformanceStore(t)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "summary-plan-project")
 	require.NoError(t, err)
@@ -59,9 +65,7 @@ func TestProjectSummaryFeatureProbeUsesBoundedIndexes(t *testing.T) {
 		require.NoError(t, err)
 	}
 	seedRetainedV1RunEvents(t, store, project, 3000)
-	_, err = store.ExecContext(ctx, "ANALYZE events")
-	require.NoError(t, err)
-	_, err = store.ExecContext(ctx, "ANALYZE cron_runs")
+	_, err = store.ExecContext(ctx, "ANALYZE projects, events, cron_runs")
 	require.NoError(t, err)
 
 	capture := &capturedSummaryProbe{store: store}
@@ -80,37 +84,42 @@ func TestProjectSummaryFeatureProbeUsesBoundedIndexes(t *testing.T) {
 	require.Contains(t, probe.query, "events")
 	require.Contains(t, probe.query, "cron_runs")
 
-	rows, err := store.QueryContext(ctx, "EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF) "+probe.query, probe.args...)
-	require.NoError(t, err)
-	var plan []string
-	for rows.Next() {
-		var line string
-		require.NoError(t, rows.Scan(&line))
-		plan = append(plan, line)
+	var raw []byte
+	require.NoError(t, store.QueryRowContext(ctx, "EXPLAIN (ANALYZE, FORMAT JSON) "+probe.query, probe.args...).Scan(&raw))
+	var plans []struct {
+		Plan summaryProbePlan `json:"Plan"`
 	}
-	require.NoError(t, rows.Err())
-	require.NoError(t, rows.Close())
-	joined := strings.Join(plan, "\n")
-	require.NotRegexp(t, `Seq Scan on (?:events|cron_runs)\b`, joined, "summary probe must not scan run history")
-	require.NotRegexp(t, pgRowsFiltered, joined, "summary probe must not read and discard v1 rows")
+	require.NoError(t, json.Unmarshal(raw, &plans))
+	require.Len(t, plans, 1)
+
+	// Scope scan and filter checks to events and cron_runs so a small analyzed
+	// projects table may satisfy the project_id InitPlan via a seq scan.
 	partial := map[string]bool{}
-	for _, match := range pgIndexUse.FindAllStringSubmatch(joined, -1) {
-		name := match[1]
-		if name == "" {
-			name = match[3]
+	var walk func(summaryProbePlan)
+	walk = func(node summaryProbePlan) {
+		if node.Relation == "events" || node.Relation == "cron_runs" {
+			require.NotEqual(t, "Seq Scan", node.NodeType, "summary probe must not scan run history: %s", raw)
+			require.Zero(t, node.Rows, "%s must not read v1 rows: %s", node.Relation, raw)
+			require.Zero(t, node.Filtered, "%s must not read and discard v1 rows: %s", node.Relation, raw)
+			require.Zero(t, node.Rechecked, "%s must not recheck v1 rows: %s", node.Relation, raw)
 		}
-		var table, definition string
-		err := store.QueryRowContext(ctx, `SELECT tablename, indexdef FROM pg_indexes WHERE schemaname=current_schema() AND indexname=$1`, name).Scan(&table, &definition)
-		require.NoError(t, err, "index %s", name)
-		if table != "events" && table != "cron_runs" {
-			continue
+		if node.IndexName != "" {
+			var table, definition string
+			err := store.QueryRowContext(ctx, `SELECT tablename, indexdef FROM pg_indexes WHERE schemaname=current_schema() AND indexname=$1`, node.IndexName).Scan(&table, &definition)
+			require.NoError(t, err, "index %s", node.IndexName)
+			if table == "events" || table == "cron_runs" {
+				require.True(t, strings.Contains(definition, " WHERE ") && strings.Contains(definition, "summary"),
+					"%s must be read through a partial summary index, not %s: %s", table, node.IndexName, raw)
+				partial[table] = true
+			}
 		}
-		require.True(t, strings.Contains(definition, " WHERE ") && strings.Contains(definition, "summary"),
-			"%s must be read through a partial summary index, not %s: %s", table, name, joined)
-		partial[table] = true
+		for _, child := range node.Plans {
+			walk(child)
+		}
 	}
-	require.True(t, partial["events"], "retained events must use a partial summary index: %s", joined)
-	require.True(t, partial["cron_runs"], "current runs must use a partial summary index: %s", joined)
+	walk(plans[0].Plan)
+	require.True(t, partial["events"], "retained events must use a partial summary index: %s", raw)
+	require.True(t, partial["cron_runs"], "current runs must use a partial summary index: %s", raw)
 }
 
 // seedRetainedV1RunEvents adds retained v1 observations, as a long-lived hub

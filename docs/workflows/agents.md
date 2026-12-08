@@ -873,11 +873,10 @@ kata mcp serve \
   --http-token-env KATA_MCP_HTTP_TOKEN
 ```
 
-The server starts with section loaders, so an agent loads only the detailed
-issue, project, administration, automation, or event tools it needs for its
-task. Pass `--workspace` or `--project` for an explicit project, `--projects`
-for a fixed allowlist, or `--all` to use every project visible to the selected
-daemon. The actor stays fixed at startup. See the
+The server starts with issue discovery and mutation tools. Section loaders add
+other detailed tools as needed. Pass `--workspace` or `--project` for an
+explicit project, `--projects` for a fixed allowlist, or `--all` to use every
+project visible to the selected daemon. The actor stays fixed at startup. See the
 [MCP reference](../reference/mcp.md) for transport configuration and exact
 schemas.
 

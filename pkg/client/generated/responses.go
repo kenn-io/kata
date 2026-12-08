@@ -333,6 +333,10 @@ type RequestCronRunCancelResponse = CronRequestResponseBody
 
 type RequestCronRunCancelErrorResponse = ErrorEnvelope
 
+type ReapCronRunResponse = ReapCronRunResponseBody
+
+type ReapCronRunErrorResponse = ErrorEnvelope
+
 type GetCronRunUsageResponse = RunUsage
 
 type GetCronRunUsageErrorResponse = ErrorEnvelope
@@ -1390,6 +1394,14 @@ type RequestCronRunCancelResp struct {
 	StatusCode   int
 	JSON200      *RequestCronRunCancelResponse
 	JSONDefault  *RequestCronRunCancelErrorResponse
+}
+
+type ReapCronRunResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ReapCronRunResponse
+	JSONDefault  *ReapCronRunErrorResponse
 }
 
 type GetCronRunUsageResp struct {

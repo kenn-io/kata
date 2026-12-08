@@ -161,6 +161,9 @@ func (p RelayResetProtocol) InstallReset(ctx context.Context, bindingUID string,
 		if err := RelayResetSupersedes(old.Manifest, manifest); err != nil {
 			return err
 		}
+		if err := RequireRepresentableCheckpoint(old.Snapshot); err != nil {
+			return err
+		}
 	}
 	if translation.Authority.Epoch <= grant.RelayResetEpoch {
 		return errors.New("stale immediate-hop reset epoch")
@@ -185,6 +188,9 @@ func (p RelayResetProtocol) InstallReset(ctx context.Context, bindingUID string,
 		return err
 	}
 	if err := p.Backend.ValidateRelayResetEvents(install.projectUID, install.events); err != nil {
+		return err
+	}
+	if err := p.Backend.RequireRepresentableWorkflows(ctx, install.projectID); err != nil {
 		return err
 	}
 	install.config = *binding.RelayConfig

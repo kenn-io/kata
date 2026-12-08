@@ -3,7 +3,7 @@
   import { MediaQuery } from 'svelte/reactivity'
   import {
     Button,
-    CopyButton,
+    CopyCommand,
     DetailDrawer,
     EmptyState,
     MEDIA,
@@ -1042,14 +1042,7 @@
         {#if workspaceEmpty && localDaemon}
           <section class="first-run-path" aria-labelledby="first-run-repository-title">
             <h3 id="first-run-repository-title">Link a Git repository</h3>
-            <div class="first-run-command">
-              <code>kata init</code>
-              <CopyButton
-                text="kata init"
-                ariaLabel="Copy kata init"
-                copiedAriaLabel="Copied kata init"
-              />
-            </div>
+            <CopyCommand command="kata init" ariaLabel="Copy kata init" width="fill" />
             <p>
               Run it in the repository's folder. Coding agents working there share its task list.
             </p>
@@ -1807,22 +1800,6 @@
   .first-run-path p {
     margin: 0;
     color: var(--text-secondary);
-    font-size: var(--font-size-sm);
-  }
-  .first-run-command {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    min-height: 38px;
-    box-sizing: border-box;
-    padding: 0 6px 0 12px;
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-sm);
-    background: var(--bg-inset);
-  }
-  .first-run-command code {
-    color: var(--text-primary);
     font-size: var(--font-size-sm);
   }
   .first-run-description {
