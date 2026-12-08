@@ -7,6 +7,19 @@ last_edited: 2026-12-08
 All notable changes to kata, grouped by release. Versioned releases start with
 0.5.0; earlier entries are a retroactive project history grouped by ISO week.
 
+## Unreleased
+
+**Bug fixes**
+
+- Refuse a source import (the imports API or an issue sync) on SQLite when an
+  imported parent link would close a cycle with local parent links, writing
+  nothing from the batch, as PostgreSQL already did. Before, SQLite stored the
+  link and left a parent loop that kept both issues from closing.
+- Return `400 validation` from the imports API for an imported parent link that
+  would close a cycle, and `409 parent_already_set` for one that targets an
+  issue that already has a local parent, matching the links API. Before, both
+  backends answered these with `500`.
+
 ## 0.26.0
 <small>2026-12-08</small>
 
@@ -121,14 +134,6 @@ All notable changes to kata, grouped by release. Versioned releases start with
   per attempt and 28 seconds total) instead of timing out after 5 seconds on a
   slow first start, and repair Kata hooks inside groups tagged by another
   manager while preserving unrelated hooks.
-- Refuse a source import (the imports API or an issue sync) on SQLite when an
-  imported parent link would close a cycle with local parent links, writing
-  nothing from the batch, as PostgreSQL already did. Before, SQLite stored the
-  link and left a parent loop that kept both issues from closing.
-- Return `400 validation` from the imports API for an imported parent link that
-  would close a cycle, and `409 parent_already_set` for one that targets an
-  issue that already has a local parent, matching the links API. Before, both
-  backends answered these with `500`.
 
 ## 0.25.0
 <small>2026-12-07</small>
