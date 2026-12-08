@@ -26,13 +26,15 @@ test('standalone and quiet dark modes use shared colors', async ({ page, kata })
     const root = page.locator('html')
     if (theme === 'quiet') await expect(root).toHaveAttribute('data-kit-theme', 'quiet')
     else await expect(root).not.toHaveAttribute('data-kit-theme')
-    await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(12, 13, 16)')
-    await expect(page.locator('.kata-sidebar')).toHaveCSS('background-color', 'rgb(12, 13, 16)')
-    await expect(page.locator('.list-column')).toHaveCSS('background-color', 'rgb(20, 21, 26)')
+    const background = theme === 'quiet' ? 'rgb(21, 22, 24)' : 'rgb(12, 13, 16)'
+    const surface = theme === 'quiet' ? 'rgb(28, 29, 32)' : 'rgb(20, 21, 26)'
+    await expect(page.locator('body')).toHaveCSS('background-color', background)
+    await expect(page.locator('.kata-sidebar')).toHaveCSS('background-color', background)
+    await expect(page.locator('.list-column')).toHaveCSS('background-color', surface)
     const selected = page.locator('.kata-nav button.active')
     await expect(selected).toHaveCSS(
       'background-color',
-      await resolvedColor(page, 'var(--selected-list-bg)'),
+      await resolvedColor(page, 'var(--selected-list-bg, var(--bg-inset))'),
     )
   }
 })
