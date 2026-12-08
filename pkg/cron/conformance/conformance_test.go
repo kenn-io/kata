@@ -309,7 +309,7 @@ func TestCheckerRejectsAnswerSets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	report, err := (FixtureSuite{Declaration: d, Scenarios: []Scenario{settled}}).Check(t.Context(), []Answer{{Name: settled.Name, Outputs: []jsontext.Value{raw}}})
+	report, err := (FixtureSuite{Schema: Schema, Declaration: d, Scenarios: []Scenario{settled}}).Check(t.Context(), []Answer{{Name: settled.Name, Outputs: []jsontext.Value{raw}}})
 	if err != nil || len(report.Failed) != 1 {
 		t.Fatalf("integer comparison: %+v %v", report, err)
 	}

@@ -114,10 +114,7 @@ func Suite(ctx context.Context, d Declaration) (FixtureSuite, error) { return Ne
 // frozen default vectors; v2 adds independently specified workflow decisions.
 func NewSuite(ctx context.Context, schema string, d Declaration) (FixtureSuite, error) {
 	suite := FixtureSuite{Schema: schema, Declaration: d}
-	if schema != Schema && schema != SchemaV2 {
-		return suite, fmt.Errorf("unsupported conformance schema %q", schema)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := suite.ready(ctx); err != nil {
 		return suite, err
 	}
 	if err := d.Validate(); err != nil {
@@ -236,9 +233,20 @@ func Check(ctx context.Context, d Declaration, answers []Answer) (Report, error)
 	return suite.Check(ctx, answers)
 }
 
+// ready rejects an unsupported fixture version or a canceled context.
+func (suite FixtureSuite) ready(ctx context.Context) error {
+	if suite.Schema != Schema && suite.Schema != SchemaV2 {
+		return fmt.Errorf("unsupported conformance schema %q", suite.Schema)
+	}
+	return ctx.Err()
+}
+
 // Check compares answers against this explicitly selected fixture suite.
 func (suite FixtureSuite) Check(ctx context.Context, answers []Answer) (Report, error) {
 	report := Report{Schema: suite.Schema, Failed: []Failure{}}
+	if err := suite.ready(ctx); err != nil {
+		return report, err
+	}
 	expected := map[string]Scenario{}
 	seen := map[string]bool{}
 	for _, s := range suite.Scenarios {
@@ -278,11 +286,8 @@ func (suite FixtureSuite) Check(ctx context.Context, answers []Answer) (Report, 
 			}
 		}
 		// Outputs without a corresponding step can be either decision kind.
-		start := 0
-		if exists {
-			start = min(len(a.Outputs), len(scenario.Steps))
-		}
-		for i := start; i < len(a.Outputs); i++ {
+		// A missing scenario has no steps, so every output is extra.
+		for i := min(len(a.Outputs), len(scenario.Steps)); i < len(a.Outputs); i++ {
 			raw := a.Outputs[i]
 			if _, _, planErr := decodePlanOutput(raw, suite.Declaration); planErr != nil {
 				if _, settleErr := decodeSettleOutput(raw); settleErr != nil {
@@ -385,7 +390,7 @@ func ExportFiles(ctx context.Context, d Declaration) (map[string][]byte, error) 
 
 // ExportFiles serializes this suite, preserving its version and declaration.
 func (suite FixtureSuite) ExportFiles(ctx context.Context) (map[string][]byte, error) {
-	if err := ctx.Err(); err != nil {
+	if err := suite.ready(ctx); err != nil {
 		return nil, err
 	}
 	d := suite.Declaration
