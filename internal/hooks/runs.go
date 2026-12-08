@@ -8,6 +8,7 @@ import (
 	"os"
 	"sync"
 
+	"go.kenn.io/kata/internal/jsonlog"
 	"go.kenn.io/kit/atomicfile"
 )
 
@@ -112,9 +113,12 @@ func (a *runsAppender) rotateLocked() error {
 		return fmt.Errorf("close active before rotate: %w", err)
 	}
 	a.file = nil
-	if err := a.shiftRotated(); err != nil {
+	if from, to, err := jsonlog.ShiftRotated(a.path, a.keep); err != nil {
 		a.reopenActive()
-		return err
+		if to == "" {
+			return fmt.Errorf("remove %s: %w", from, err)
+		}
+		return fmt.Errorf("rename %s -> %s: %w", from, to, err)
 	}
 	if err := atomicfile.Replace(a.path, a.path+".1"); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		a.reopenActive()
@@ -129,26 +133,6 @@ func (a *runsAppender) rotateLocked() error {
 	}
 	a.file = f
 	a.size = 0
-	return nil
-}
-
-// shiftRotated drops the oldest rotated file then shifts each
-// remaining `.N` to `.N+1`. Caller holds a.mu and has already closed
-// the active file.
-func (a *runsAppender) shiftRotated() error {
-	for i := a.keep; i >= 1; i-- {
-		from := fmt.Sprintf("%s.%d", a.path, i)
-		if i == a.keep {
-			if err := os.Remove(from); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return fmt.Errorf("remove %s: %w", from, err)
-			}
-			continue
-		}
-		to := fmt.Sprintf("%s.%d", a.path, i+1)
-		if err := atomicfile.Replace(from, to); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("rename %s -> %s: %w", from, to, err)
-		}
-	}
 	return nil
 }
 

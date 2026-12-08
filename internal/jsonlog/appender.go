@@ -117,21 +117,33 @@ func (a *Appender) rotateLocked() error {
 	if err != nil {
 		return err
 	}
-	for i := a.keep; i >= 1; i-- {
-		from := fmt.Sprintf("%s.%d", a.path, i)
-		if i == a.keep {
-			err = os.Remove(from)
-		} else {
-			err = atomicfile.Replace(from, fmt.Sprintf("%s.%d", a.path, i+1))
-		}
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
+	if _, _, err := ShiftRotated(a.path, a.keep); err != nil {
+		return err
 	}
 	if err := atomicfile.Replace(a.path, a.path+".1"); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	return a.openActive()
+}
+
+// ShiftRotated removes the oldest numbered file and shifts the remaining
+// files up one number. On failure it returns the source and destination paths;
+// destination is empty for a removal. Missing files are ignored.
+func ShiftRotated(path string, keep int) (from, to string, err error) {
+	for i := keep; i >= 1; i-- {
+		from = fmt.Sprintf("%s.%d", path, i)
+		to = ""
+		if i == keep {
+			err = os.Remove(from)
+		} else {
+			to = fmt.Sprintf("%s.%d", path, i+1)
+			err = atomicfile.Replace(from, to)
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return from, to, err
+		}
+	}
+	return "", "", nil
 }
 
 // Close releases the current handle after its sweeper has stopped.
