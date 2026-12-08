@@ -7,7 +7,7 @@
     Avatar,
     Button,
     Chip,
-    CopyButton,
+    CopyCommand,
     Notice,
     SearchInput,
     SelectDropdown,
@@ -214,10 +214,8 @@
       <Notice variant="inline" icon={infoIcon}>
         <div>Copy this token now. Kata won't show it again.</div>
         <div class="token-secret">
-          <code>{issuedToken}</code><CopyButton text={issuedToken} ariaLabel="Copy token" /><Button
-            size="sm"
-            onclick={onDismissIssued}>Done</Button
-          >
+          <CopyCommand command={issuedToken} ariaLabel="Copy token" />
+          <Button size="sm" onclick={onDismissIssued}>Done</Button>
         </div>
       </Notice>
     {/if}
@@ -321,10 +319,6 @@
     gap: var(--space-2);
     margin-top: var(--space-3);
     padding-bottom: var(--space-2);
-    min-width: 0;
-  }
-  .token-secret code {
-    overflow-wrap: anywhere;
     min-width: 0;
   }
 
