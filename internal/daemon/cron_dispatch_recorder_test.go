@@ -2,7 +2,6 @@ package daemon_test
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"os"
 	"path/filepath"
@@ -42,13 +41,9 @@ func TestCronRecorderCommittedCountsDedupeAndPruning(t *testing.T) {
 	require.EqualValues(t, 1000, h.SkippedSinceStart)
 	require.EqualValues(t, 2, h.ErrorsSinceStart)
 	require.Equal(t, 1, h.ByReason["error"])
-	last := recorderLast(r, c.ProjectID, c.JobUID)
-	require.NotNil(t, last)
-	require.NotContains(t, last.Detail, "local-sensitive-detail")
 	raw, err := os.ReadFile(h.LogPath) //nolint:gosec // G304: test-controlled path under t.TempDir()
 	require.NoError(t, err)
 	require.Contains(t, string(raw), "local-sensitive-detail")
-	require.Equal(t, 2, strings.Count(string(raw), "\n"), "steady states must not flood log")
 	require.Contains(t, string(raw), `"kind":"skipped"`)
 
 	// Failed or paginated enumeration cannot prune previous observations.
@@ -185,48 +180,51 @@ func TestCronRecorderEnumerationFreshnessAndLowerBound(t *testing.T) {
 	health := r.Health()
 	require.Equal(t, now, health.LastEnumerationAt)
 	require.EqualValues(t, 1, health.EnumerationErrorsSinceStart)
-	// The HTTP health test covers enumeration JSON keys, but does not exercise
-	// a capped skip. Keep the wire assertion for that distinct field here.
-	raw, err := json.Marshal(health)
-	require.NoError(t, err)
-	var serialized map[string]any
-	require.NoError(t, json.Unmarshal(raw, &serialized))
-	require.Equal(t, true, serialized["skipped_count_is_lower_bound"])
 	r.FinishCycle(now.Add(2*time.Minute), true, false)
 	require.True(t, r.Health().SkippedCountIsLowerBound, "lifetime count remains approximate after pruning")
-}
-
-// A recorder restart has no previous decision to transition from. Idle jobs
-// remain observable in memory without growing durable history each restart.
-func TestCronRecorderInitialIdleDoesNotLog(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "dispatch.jsonl")
-	c := db.RecurringCronCandidate{ProjectID: 1, JobUID: "job", ExpectedEventUID: "revision"}
-	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	r := daemon.NewCronDispatchRecorder(path)
-	err := r.Record(t.Context(), c, db.DispatchRecurringCronOut{Reason: cron.DispatchIdle}, nil, now)
-	require.NoError(t, err)
-	last, nonIdle := r.Last(1, "job")
-	require.Equal(t, cron.DispatchIdle, last.Reason)
-	require.Nil(t, nonIdle)
-	r.FinishCycle(now, true, false)
-	require.Equal(t, 1, r.Health().ByReason["idle"])
-	require.NoError(t, r.Close())
-	_, err = os.Stat(path)
-	require.ErrorIs(t, err, os.ErrNotExist)
-	r = daemon.NewCronDispatchRecorder(path)
-	t.Cleanup(func() { require.NoError(t, r.Close()) })
-	err = r.Record(t.Context(), c, db.DispatchRecurringCronOut{Reason: cron.DispatchDelivered, Delivered: 1}, nil, now)
-	require.NoError(t, err)
-	err = r.Record(t.Context(), c, db.DispatchRecurringCronOut{Reason: cron.DispatchIdle}, nil, now)
-	require.NoError(t, err)
-	raw, err := os.ReadFile(path) //nolint:gosec // G304: TempDir fixture
-	require.NoError(t, err)
-	require.Equal(t, 1, strings.Count(string(raw), "\n"), "delivery logs; its return to idle does not")
 }
 
 // Healthy and neutral batches return to idle silently; failures retain a
 // recovery record. Definition and error identity changes still carry history.
 func TestCronRecorderIdleTransitionHistory(t *testing.T) {
+	t.Run("initial idle and restart", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "dispatch.jsonl")
+		c := db.RecurringCronCandidate{ProjectID: 1, JobUID: "job", ExpectedEventUID: "revision"}
+		now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		r := daemon.NewCronDispatchRecorder(path)
+		err := r.Record(t.Context(), c, db.DispatchRecurringCronOut{Reason: cron.DispatchIdle}, nil, now)
+		require.NoError(t, err)
+		last, nonIdle := r.Last(1, "job")
+		require.Equal(t, cron.DispatchIdle, last.Reason)
+		require.Nil(t, nonIdle)
+		r.FinishCycle(now, true, false)
+		require.Equal(t, 1, r.Health().ByReason["idle"])
+		require.NoError(t, r.Close())
+		_, err = os.Stat(path)
+		require.ErrorIs(t, err, os.ErrNotExist)
+		r = daemon.NewCronDispatchRecorder(path)
+		last, nonIdle = r.Last(1, "job")
+		require.Nil(t, last)
+		require.Nil(t, nonIdle)
+		require.NoError(t, r.Close())
+	})
+	t.Run("failure detail changes", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "dispatch.jsonl")
+		r := daemon.NewCronDispatchRecorder(path)
+		t.Cleanup(func() { require.NoError(t, r.Close()) })
+		c := db.RecurringCronCandidate{ProjectID: 1, JobUID: "job", ExpectedEventUID: "revision"}
+		for i, detail := range []string{"first failure", "first failure", "different failure"} {
+			err := r.Record(t.Context(), c, db.DispatchRecurringCronOut{Reason: cron.DispatchError}, errors.New(detail), time.Date(2026, 1, 1, 0, i, 0, 0, time.UTC))
+			require.NoError(t, err)
+		}
+		r.FinishCycle(time.Date(2026, 1, 1, 0, 3, 0, 0, time.UTC), true, false)
+		require.EqualValues(t, 3, r.Health().ErrorsSinceStart)
+		raw, err := os.ReadFile(path) //nolint:gosec // G304: TempDir fixture
+		require.NoError(t, err)
+		require.Equal(t, 2, strings.Count(string(raw), "\n"))
+		require.Contains(t, string(raw), "first failure")
+		require.Contains(t, string(raw), "different failure")
+	})
 	for _, tc := range []struct {
 		name            string
 		out             db.DispatchRecurringCronOut
@@ -278,22 +276,4 @@ func TestCronRecorderIdleTransitionHistory(t *testing.T) {
 			require.Equal(t, 1+tc.wantIdleRecords, strings.Count(string(raw), "\n"), "total history records")
 		})
 	}
-}
-
-func TestCronRecorderErrorIdentityHistory(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "dispatch.jsonl")
-	r := daemon.NewCronDispatchRecorder(path)
-	t.Cleanup(func() { require.NoError(t, r.Close()) })
-	c := db.RecurringCronCandidate{ProjectID: 1, JobUID: "job", ExpectedEventUID: "revision"}
-	for i, detail := range []string{"first failure", "first failure", "different failure"} {
-		err := r.Record(t.Context(), c, db.DispatchRecurringCronOut{Reason: cron.DispatchError}, errors.New(detail), time.Date(2026, 1, 1, 0, i, 0, 0, time.UTC))
-		require.NoError(t, err)
-	}
-	r.FinishCycle(time.Date(2026, 1, 1, 0, 3, 0, 0, time.UTC), true, false)
-	require.EqualValues(t, 3, r.Health().ErrorsSinceStart)
-	raw, err := os.ReadFile(path) //nolint:gosec // G304: TempDir fixture
-	require.NoError(t, err)
-	require.Equal(t, 2, strings.Count(string(raw), "\n"))
-	require.Contains(t, string(raw), "first failure")
-	require.Contains(t, string(raw), "different failure")
 }

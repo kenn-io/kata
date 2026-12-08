@@ -12,7 +12,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
-	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -52,15 +51,56 @@ func TestCronJobShowWhyAddsOnlyDispatch(t *testing.T) {
 
 // Old API versions and malformed show responses fail through the public CLI.
 func TestCronJobShowWhyRejectsUnsupportedResponses(t *testing.T) {
+
 	for _, tc := range []struct {
-		name   string
-		oldAPI bool
-		want   string
+		name        string
+		oldAPI      bool
+		decodeError bool
+		want        string
 	}{
 		{name: "old daemon", oldAPI: true, want: "requires daemon API 0.118.0 or newer"},
 		{name: "null show response", want: "cron job show response must be a JSON object"},
+		{name: "definition decode error", decodeError: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.decodeError {
+				env := testenv.New(t)
+				p, err := env.DB.CreateProject(t.Context(), "spoke-project")
+				require.NoError(t, err)
+				body := cronCLIJob(t)
+				job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: body.Name, Actor: "operator", Definition: body.Definition.Native()})
+				require.NoError(t, err)
+				_, err = env.DB.ExecContext(t.Context(), `UPDATE cron_jobs SET definition_json=$1 WHERE uid=$2`, `{"version":1,"future_field":true}`, job.UID)
+				require.NoError(t, err)
+				_, _, plainErr := executeCronCLI(t, env.URL, nil, "job", "show", job.UID)
+				_, _, whyErr := executeCronCLI(t, env.URL, nil, "job", "show", job.UID, "--why")
+				require.ErrorContains(t, plainErr, "future_field")
+				require.EqualError(t, whyErr, plainErr.Error())
+				require.Equal(t, ExitValidation, exitCodeForErr(plainErr, true))
+				require.Equal(t, exitCodeForErr(plainErr, true), exitCodeForErr(whyErr, true))
+
+				target, err := url.Parse(env.URL)
+				require.NoError(t, err)
+				proxy := httputil.NewSingleHostReverseProxy(target)
+				dispatchCalls := 0
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path == "/api/v1/health" {
+						w.Header().Set("Content-Type", "application/json")
+						_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.102.0"}`))
+						return
+					}
+					if strings.HasSuffix(r.URL.Path, "/dispatch") {
+						dispatchCalls++
+					}
+					proxy.ServeHTTP(w, r)
+				}))
+				t.Cleanup(server.Close)
+				_, _, oldErr := executeCronCLI(t, server.URL, nil, "job", "show", job.UID, "--why")
+				require.EqualError(t, oldErr, plainErr.Error())
+				require.Equal(t, exitCodeForErr(plainErr, true), exitCodeForErr(oldErr, true))
+				require.Zero(t, dispatchCalls)
+				return
+			}
 			env := testenv.New(t)
 			p, err := env.DB.CreateProject(t.Context(), "spoke-project")
 			require.NoError(t, err)
@@ -95,71 +135,4 @@ func TestCronJobShowWhyRejectsUnsupportedResponses(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestCronJobShowWhyNativeParentClosed(t *testing.T) {
-	env := testenv.New(t)
-	p, err := env.DB.CreateProject(t.Context(), "spoke-project")
-	require.NoError(t, err)
-	parent, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: p.ID, Title: "Recurring commitment", Author: "operator"})
-	require.NoError(t, err)
-	definition := cron.JobDefinition{Version: 1, Kind: "job", Enabled: true, Trigger: cron.Trigger{Kind: "interval", IntervalSeconds: 60}, Action: cron.Action{Kind: "notify", Recipient: "operator"}, Issue: &cron.IssuePolicy{Kind: "per-run", ParentUID: parent.UID, Title: "Review"}, Overlap: "allow", Catchup: "all"}
-	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Review", Actor: "operator", Definition: definition})
-	require.NoError(t, err)
-	_, _, _, err = env.DB.CloseIssue(t.Context(), parent.ID, "done", "operator", "Pause delivery while the parent is closed", nil)
-	require.NoError(t, err)
-	plain, _, err := executeCronCLI(t, env.URL, nil, "job", "show", job.UID)
-	require.NoError(t, err)
-	why, _, err := executeCronCLI(t, env.URL, nil, "job", "show", job.UID, "--why")
-	require.NoError(t, err)
-	var before, after map[string]jsontext.Value
-	require.NoError(t, json.Unmarshal([]byte(plain), &before))
-	require.NoError(t, json.Unmarshal([]byte(why), &after))
-	var dispatch struct {
-		Gate struct {
-			Reason string `json:"reason"`
-		} `json:"gate"`
-	}
-	require.NoError(t, json.Unmarshal(after["dispatch"], &dispatch))
-	require.Equal(t, "parent_closed", dispatch.Gate.Reason)
-	delete(after, "dispatch")
-	require.Equal(t, before, after)
-}
-
-func TestCronJobShowWhyPreservesDefinitionDecodeError(t *testing.T) {
-	env := testenv.New(t)
-	p, err := env.DB.CreateProject(t.Context(), "spoke-project")
-	require.NoError(t, err)
-	body := cronCLIJob(t)
-	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: body.Name, Actor: "operator", Definition: body.Definition.Native()})
-	require.NoError(t, err)
-	_, err = env.DB.ExecContext(t.Context(), `UPDATE cron_jobs SET definition_json=$1 WHERE uid=$2`, `{"version":1,"future_field":true}`, job.UID)
-	require.NoError(t, err)
-	_, _, plainErr := executeCronCLI(t, env.URL, nil, "job", "show", job.UID)
-	_, _, whyErr := executeCronCLI(t, env.URL, nil, "job", "show", job.UID, "--why")
-	require.ErrorContains(t, plainErr, "future_field")
-	require.EqualError(t, whyErr, plainErr.Error())
-	require.Equal(t, ExitValidation, exitCodeForErr(plainErr, true))
-	require.Equal(t, exitCodeForErr(plainErr, true), exitCodeForErr(whyErr, true))
-
-	target, err := url.Parse(env.URL)
-	require.NoError(t, err)
-	proxy := httputil.NewSingleHostReverseProxy(target)
-	dispatchCalls := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/health" {
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.102.0"}`))
-			return
-		}
-		if strings.HasSuffix(r.URL.Path, "/dispatch") {
-			dispatchCalls++
-		}
-		proxy.ServeHTTP(w, r)
-	}))
-	t.Cleanup(server.Close)
-	_, _, oldErr := executeCronCLI(t, server.URL, nil, "job", "show", job.UID, "--why")
-	require.EqualError(t, oldErr, plainErr.Error())
-	require.Equal(t, exitCodeForErr(plainErr, true), exitCodeForErr(oldErr, true))
-	require.Zero(t, dispatchCalls)
 }

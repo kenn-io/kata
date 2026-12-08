@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -1972,7 +1973,7 @@ func readDaemonFederationHealth(t *testing.T, baseURL string) daemonFederationHe
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 	var health daemonFederationHealth
-	require.NoError(t, json.Unmarshal(body, &health), string(body))
+	require.NoError(t, jsonv2.Unmarshal(body, &health), string(body))
 	return health
 }
 
@@ -4428,4 +4429,30 @@ func TestSetupHooksDefersPrunerSeedUntilExplicitCall(t *testing.T) {
 		_, statErr := os.Stat(oldOut)
 		return os.IsNotExist(statErr)
 	}, 5*time.Second, 10*time.Millisecond, "SeedPruner must total pre-existing files and prune oldest group over cap")
+}
+
+func TestStandaloneDaemonReportsCronHealth(t *testing.T) {
+	t.Setenv("KATA_AUTH_TOKEN", "test-token")
+	_, runtime := readRuntimeRecordFromStartedDaemon(t, "127.0.0.1:0")
+	client := &http.Client{Timeout: time.Second}
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+runtime.Address+"/api/v1/health", nil)
+	require.NoError(t, err)
+	request.Header.Set("Authorization", "Bearer test-token")
+	//nolint:kennlint // sleeptest: the first asynchronous sweep requires real database I/O; bounded polling observes its health.
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		response, err := client.Do(request)
+		if !assert.NoError(collect, err, "request health") {
+			return
+		}
+		body, readErr := io.ReadAll(response.Body)
+		closeErr := response.Body.Close()
+		assert.NoError(collect, readErr, "read health response")
+		assert.NoError(collect, closeErr, "close health response")
+		assert.Equal(collect, http.StatusOK, response.StatusCode, "health response: %s", body)
+		var health struct {
+			Cron *api.CronHealth `json:"cron"`
+		}
+		assert.NoError(collect, jsonv2.Unmarshal(body, &health))
+		assert.NotNil(collect, health.Cron, "health response")
+	}, 3*time.Second, 50*time.Millisecond)
 }

@@ -24,8 +24,7 @@ func TestRecurringSkipConservation(t *testing.T) {
 	require.False(t, b.Skipped.Capped)
 	require.Empty(t, b.Due)
 
-	// Rapid defaults to 100 cases; keep the original 1,000-case coverage in
-	// independently seeded batches so failures still shrink within each batch.
+	// Exercise the conservation invariant across independently seeded batches.
 	for batch := range 10 {
 		t.Run("batch-"+strconv.Itoa(batch), func(t *testing.T) {
 			rapid.Check(t, func(rt *rapid.T) {

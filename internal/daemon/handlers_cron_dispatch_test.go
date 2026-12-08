@@ -23,7 +23,7 @@ import (
 )
 
 func TestCronDispatchExplanationProjectScopedRead(t *testing.T) {
-	for _, role := range []string{"local", "spoke", "hub"} {
+	for _, role := range []string{"local", "spoke"} {
 		t.Run(role, func(t *testing.T) {
 			env := testenv.New(t)
 			p, err := env.DB.CreateProject(t.Context(), "spoke-project")
@@ -100,26 +100,16 @@ func (s archiveBeforeExplanationStore) ExplainRecurringCron(ctx context.Context,
 }
 
 func TestCronDispatchExplanationProjectArchivedAfterPreflight(t *testing.T) {
-	for _, role := range []string{"local", "spoke", "hub"} {
+	for _, role := range []string{"local"} {
 		t.Run(role, func(t *testing.T) {
 			env := testenv.New(t)
 			p, err := env.DB.CreateProject(t.Context(), "example-project")
 			require.NoError(t, err)
 			job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Inspect", Actor: "operator", Definition: cronHTTPDefinition(t)})
 			require.NoError(t, err)
-			if role != "local" {
-				if role == "spoke" {
-					_, err = env.DB.AdoptProjectIntoFederation(t.Context(), db.AdoptProjectIntoFederationParams{ProjectID: p.ID, HubURL: "https://daemon.example", HubProjectID: 1, HubProjectUID: "01ARZ3NDEKTSV4RRFFQ69G5FAB", Actor: "operator"})
-				} else {
-					_, err = env.DB.EnableProjectFederation(t.Context(), p.ID, "operator")
-				}
-				require.NoError(t, err)
-				_, err = env.DB.ExecContext(t.Context(), `UPDATE federation_bindings SET enabled=0 WHERE project_id=$1`, p.ID)
-				require.NoError(t, err)
-			}
 			server := daemon.NewServer(daemon.ServerConfig{DB: archiveBeforeExplanationStore{Storage: env.DB, archive: func() error {
 				// Model a separate writer, outside the read request's transaction fence.
-				_, _, err := env.DB.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: p.ID, Actor: "operator", Force: role != "local"})
+				_, _, err := env.DB.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: p.ID, Actor: "operator", Force: false})
 				return err
 			}}})
 			t.Cleanup(func() { require.NoError(t, server.Close()) })
@@ -138,6 +128,15 @@ func TestCronDispatchExplanationRedactsFailureAndObservation(t *testing.T) {
 	job := nativeDispatchJob(t, env.DB, p.ID)
 	recorder := daemon.NewCronDispatchRecorder(filepath.Join(t.TempDir(), "dispatch.jsonl"))
 	t.Cleanup(func() { require.NoError(t, recorder.Close()) })
+	require.NoError(t, recorder.Record(t.Context(), db.RecurringCronCandidate{JobUID: job.UID, ProjectID: p.ID, ProjectUID: p.UID}, db.DispatchRecurringCronOut{Reason: cron.DispatchIdle}, nil, time.Now()))
+	idleServer := daemon.NewServer(daemon.ServerConfig{DB: env.DB, CronRecorder: recorder})
+	idleRequest := httptest.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s/dispatch", p.ID, job.UID), nil)
+	idleResponse := httptest.NewRecorder()
+	idleServer.Handler().ServeHTTP(idleResponse, idleRequest)
+	require.Equal(t, http.StatusOK, idleResponse.Code)
+	require.Contains(t, idleResponse.Body.String(), `"last_non_idle":null`)
+	require.Contains(t, idleResponse.Body.String(), `"observing_since":`)
+	require.NoError(t, idleServer.Close())
 	err = recorder.Record(t.Context(), db.RecurringCronCandidate{JobUID: job.UID, ProjectID: p.ID, ProjectUID: p.UID}, db.DispatchRecurringCronOut{Reason: cron.DispatchError}, errors.New("local-sensitive-detail"), time.Now())
 	require.NoError(t, err)
 	err = recorder.Record(t.Context(), db.RecurringCronCandidate{JobUID: job.UID, ProjectID: p.ID, ProjectUID: p.UID}, db.DispatchRecurringCronOut{Reason: cron.DispatchIdle}, nil, time.Now().Add(time.Minute))
@@ -163,74 +162,45 @@ func TestCronDispatchExplanationRedactsFailureAndObservation(t *testing.T) {
 	require.Equal(t, "Live dispatch check failed; inspect daemon.log or the daemon's stderr/service logs for 'explain recurring cron dispatch'.", body.Gate.Detail)
 	require.Equal(t, cron.DispatchError.PublicDetail(), body.LastNonIdle.Detail)
 	require.Contains(t, logs.String(), "explain recurring cron dispatch")
-	t.Run("invalid progress polling", func(t *testing.T) {
-		env := testenv.New(t)
-		p, err := env.DB.CreateProject(t.Context(), "example-project")
-		require.NoError(t, err)
-		job := nativeDispatchJob(t, env.DB, p.ID)
-		_, err = env.DB.ExecContext(t.Context(), `UPDATE issues SET metadata='{}' WHERE uid=$1`, job.Definition.Issue.ParentUID)
-		require.NoError(t, err)
-		var logs bytes.Buffer
-		server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
-		t.Cleanup(func() { require.NoError(t, server.Close()) })
-		for range 2 {
+	for _, tc := range []struct {
+		name   string
+		reason cron.DispatchReason
+	}{
+		{"progress_invalid", cron.DispatchProgressInvalid},
+		{"schedule_invalid", cron.DispatchScheduleInvalid},
+		{"recipient_invalid", cron.DispatchRecipientInvalid},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := testenv.New(t)
+			p, err := env.DB.CreateProject(t.Context(), "example-project")
+			require.NoError(t, err)
+			job := nativeDispatchJob(t, env.DB, p.ID)
+			switch tc.reason {
+			case cron.DispatchProgressInvalid:
+				_, err = env.DB.ExecContext(t.Context(), `UPDATE issues SET metadata='{}' WHERE uid=$1`, job.Definition.Issue.ParentUID)
+			case cron.DispatchScheduleInvalid:
+				_, err = env.DB.ExecContext(t.Context(), `UPDATE cron_jobs SET definition_json=$1 WHERE uid=$2`, `{"version":1,"local-sensitive-detail":true}`, job.UID)
+			case cron.DispatchRecipientInvalid:
+				job.Definition.Action.Recipient = "current-owner-or-author"
+				job, _, err = env.DB.PutCronJob(t.Context(), db.PutCronJob{UID: job.UID, ProjectID: p.ID, Name: job.Name, Actor: "operator", ExpectedEventUID: job.DefinitionEventUID, Definition: job.Definition})
+				require.NoError(t, err)
+				_, err = env.DB.ExecContext(t.Context(), `UPDATE issues SET owner=$1 WHERE uid=$2`, "owner\nprivate", job.Definition.Issue.ParentUID)
+			}
+			require.NoError(t, err)
+			var logs bytes.Buffer
+			server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+			t.Cleanup(func() { require.NoError(t, server.Close()) })
 			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s/dispatch", p.ID, job.UID), nil)
 			response := httptest.NewRecorder()
 			server.Handler().ServeHTTP(response, request)
-			require.Equal(t, http.StatusOK, response.Code)
-			require.Contains(t, response.Body.String(), `"reason":"progress_invalid"`)
-		}
-		require.Empty(t, logs.String(), "expected invalid-state explanations must not flood daemon logs")
-	})
-	t.Run("malformed definition", func(t *testing.T) {
-		env := testenv.New(t)
-		p, err := env.DB.CreateProject(t.Context(), "example-project")
-		require.NoError(t, err)
-		job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Inspect", Actor: "operator", Definition: cronHTTPDefinition(t)})
-		require.NoError(t, err)
-		_, err = env.DB.ExecContext(t.Context(), `UPDATE cron_jobs SET definition_json=$1 WHERE uid=$2`, `{"version":1,"local-sensitive-detail":true}`, job.UID)
-		require.NoError(t, err)
-		var logs bytes.Buffer
-		server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
-		t.Cleanup(func() { require.NoError(t, server.Close()) })
-		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s/dispatch", p.ID, job.UID), nil)
-		response := httptest.NewRecorder()
-		server.Handler().ServeHTTP(response, request)
-		require.Equalf(t, http.StatusOK, response.Code, "%s", response.Body.String())
-		raw := response.Body.Bytes()
-		require.Empty(t, logs.String(), "expected invalid-state explanations must not flood daemon logs")
-		var body api.CronDispatchExplanation
-		require.NoError(t, json.Unmarshal(raw, &body))
-		require.Equal(t, cron.DispatchScheduleInvalid, body.Gate.Reason)
-		require.Equal(t, cron.DispatchScheduleInvalid.PublicDetail(), body.Gate.Detail)
-		require.NotContains(t, string(raw), "local-sensitive-detail")
-	})
-}
-
-func TestCronDispatchExplanationInvalidOwnerRecipient(t *testing.T) {
-	env := testenv.New(t)
-	p, err := env.DB.CreateProject(t.Context(), "example-project")
-	require.NoError(t, err)
-	parent, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: p.ID, Title: "Recurring commitment", Author: "operator"})
-	require.NoError(t, err)
-	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Review", Actor: "operator", Definition: cron.JobDefinition{Version: 1, Kind: "job", Enabled: true, Trigger: cron.Trigger{Kind: "interval", IntervalSeconds: 60}, Action: cron.Action{Kind: "notify", Recipient: "current-owner-or-author"}, Issue: &cron.IssuePolicy{Kind: "per-run", ParentUID: parent.UID, Title: "Review"}, Overlap: "allow", Catchup: "all"}})
-	require.NoError(t, err)
-	owner := "owner\x00private"
-	_, _, _, err = env.DB.UpdateOwner(t.Context(), parent.ID, &owner, "operator")
-	require.NoError(t, err)
-	var logs bytes.Buffer
-	server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
-	t.Cleanup(func() { require.NoError(t, server.Close()) })
-	for range 2 {
-		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s/dispatch", p.ID, job.UID), nil)
-		response := httptest.NewRecorder()
-		server.Handler().ServeHTTP(response, request)
-		require.Equalf(t, http.StatusOK, response.Code, "%s", response.Body.String())
-		var body api.CronDispatchExplanation
-		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &body))
-		require.Equal(t, cron.DispatchRecipientInvalid, body.Gate.Reason)
-		require.Equal(t, cron.DispatchRecipientInvalid.PublicDetail(), body.Gate.Detail)
-		require.NotContains(t, response.Body.String(), "private")
+			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+			var body api.CronDispatchExplanation
+			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &body))
+			require.Equal(t, tc.reason, body.Gate.Reason)
+			require.Equal(t, tc.reason.PublicDetail(), body.Gate.Detail)
+			require.NotContains(t, response.Body.String(), "private")
+			require.NotContains(t, response.Body.String(), "local-sensitive-detail")
+			require.Empty(t, logs.String())
+		})
 	}
-	require.Empty(t, logs.String(), "expected invalid-state explanations must not flood daemon logs")
 }

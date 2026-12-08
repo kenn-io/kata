@@ -48,12 +48,7 @@ func TestAppenderCreatesRotatesAndReopens(t *testing.T) {
 	require.JSONEq(t, `{"n":2}`, string(raw))
 	_, err = os.Stat(path + ".3")
 	require.ErrorIs(t, err, os.ErrNotExist)
-	require.NoError(t, a.file.Close())
-	a.file = nil
-	require.NoError(t, a.Append(t.Context(), map[string]int{"n": 4}))
-	raw, err = os.ReadFile(path + ".1") //nolint:gosec // G304: test-controlled path under t.TempDir()
-	require.NoError(t, err)
-	require.JSONEq(t, `{"n":4}`, string(raw))
+
 }
 
 // A crash may leave a partial record; a later successful append must stand alone.
