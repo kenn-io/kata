@@ -1046,7 +1046,6 @@
               command="kata init"
               label="kata init"
               ariaLabel="Copy kata init"
-              width="fill"
             />
             <p>
               Run it in the repository's folder. Coding agents working there share its task list.
