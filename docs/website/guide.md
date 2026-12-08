@@ -90,13 +90,16 @@ doesn't hold up.
 ## 07 / Steer from the terminal or the browser
 
 Run `kata tui` to triage issues in the terminal, or run `kata ui` to open the
-daemon's own browser workspace with projects, collections, editing,
-recurrences, and a relationship graph of how the work connects.
+daemon's own browser workspace with list views, a status board, a Needs
+attention queue, inline editing, recurrences, and a relationship graph of how
+the work connects.
 
 Both tools read the same database that agents write to, so there is nothing to
 sync and nothing to export.
 
-→ [Web UI guide](https://katatracker.com/docs/guide/web-ui/)
+→ [Web UI guide](https://katatracker.com/docs/guide/web-ui/),
+[Status board](https://katatracker.com/docs/guide/web-ui/#work-on-a-board),
+[Needs attention](https://katatracker.com/docs/guide/web-ui/#needs-attention)
 
 ## 08 / Sync daemons, not keystrokes
 
