@@ -166,24 +166,44 @@ type retryPageStore struct {
 
 func (s *retryPageStore) ListRecurringCronJobs(_ context.Context, after string, _ int) ([]db.RecurringCronCandidate, error) {
 	s.cursors = append(s.cursors, after)
-	if len(s.cursors) == 1 {
+	if len(s.cursors) == 2 {
+		return nil, errors.New("injected listing failure")
+	}
+	if after == "" {
 		candidates := make([]db.RecurringCronCandidate, 100)
 		for i := range candidates {
+			candidates[i].ProjectID = 1
 			candidates[i].JobUID = fmt.Sprintf("job-%03d", i)
 		}
 		return candidates, nil
 	}
-	if len(s.cursors) == 2 {
-		return nil, errors.New("injected listing failure")
-	}
-	return nil, nil
+	return []db.RecurringCronCandidate{{ProjectID: 1, JobUID: "job-100"}}, nil
 }
 
-func TestRecurringSweeperRetriesFailedPage(t *testing.T) {
+func (s *retryPageStore) DispatchRecurringCron(context.Context, db.DispatchRecurringCronIn) (db.DispatchRecurringCronOut, error) {
+	return db.DispatchRecurringCronOut{Reason: cron.DispatchIdle}, nil
+}
+
+func TestRecurringSweeperRestartsAfterFailedPage(t *testing.T) {
 	store := &retryPageStore{}
 	s := daemon.NewDueNotificationSweeper(store, daemon.EventPublisher{}, "UTC")
-	_ = s.RunOnce(t.Context(), time.Now())
+	recorder := daemon.NewCronDispatchRecorder(filepath.Join(t.TempDir(), "dispatch.jsonl"))
+	t.Cleanup(func() { require.NoError(t, recorder.Close()) })
+	s.CronRecorder = recorder
+	require.NoError(t, s.RunOnce(t.Context(), time.Now()))
+	first, _ := recorder.Last(1, "job-000")
+	require.NotNil(t, first)
 	require.Error(t, s.RunOnce(t.Context(), time.Now()))
 	require.NoError(t, s.RunOnce(t.Context(), time.Now()))
-	require.Equal(t, []string{"", "job-099", "job-099"}, store.cursors)
+	// A restarted first page needs another sweep to complete enumeration.
+	if store.cursors[2] == "" {
+		require.NoError(t, s.RunOnce(t.Context(), time.Now()))
+	}
+	if store.cursors[2] != "" {
+		t.Errorf("request after failure used cursor %q; want empty cursor", store.cursors[2])
+	}
+	first, _ = recorder.Last(1, "job-000")
+	if first == nil {
+		t.Error("first-page observation was pruned after the complete pass")
+	}
 }
