@@ -1,4 +1,5 @@
 import { isRecord } from '../src/test/fetch'
+import { commandWidthExcess } from './copy-command'
 import { expect, test } from './fixtures'
 
 test.use({ trace: 'off' })
@@ -43,21 +44,7 @@ test.describe('large attachment command geometry', () => {
     await expect(command).toBeVisible()
     const box = await command.boundingBox()
     const row = await command.locator('xpath=ancestor::li').boundingBox()
-    const excess = await command.evaluate((element) => {
-      const text = element.querySelector('code')!
-      const slot = element.querySelector('.kit-copy-command__status')!
-      const range = document.createRange()
-      range.selectNodeContents(text)
-      const style = getComputedStyle(element)
-      return (
-        element.getBoundingClientRect().width -
-        range.getBoundingClientRect().width -
-        slot.getBoundingClientRect().width -
-        parseFloat(style.columnGap) -
-        parseFloat(style.paddingLeft) -
-        parseFloat(style.paddingRight)
-      )
-    })
+    const excess = await commandWidthExcess(command)
     await page.setViewportSize({ width: 390, height: 844 })
     await command.scrollIntoViewIfNeeded()
     const mobileBox = await command.boundingBox()

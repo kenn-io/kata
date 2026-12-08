@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process'
 import type { Page } from '@playwright/test'
 
 import { isRecord } from '../src/test/fetch'
+import { commandWidthExcess } from './copy-command'
 import { expect, test, type BrowserCredentials, type KataFixture } from './fixtures'
 
 async function enableSync(page: Page, kata: KataFixture, actor: string): Promise<void> {
@@ -36,21 +37,7 @@ test.describe('shared sync command geometry', () => {
     await expect(command).toBeVisible()
     const box = await command.boundingBox()
     const container = await panel.locator('.sync-attention').boundingBox()
-    const excess = await command.evaluate((element) => {
-      const text = element.querySelector('code')!
-      const slot = element.querySelector('.kit-copy-command__status')!
-      const range = document.createRange()
-      range.selectNodeContents(text)
-      const style = getComputedStyle(element)
-      return (
-        element.getBoundingClientRect().width -
-        range.getBoundingClientRect().width -
-        slot.getBoundingClientRect().width -
-        parseFloat(style.columnGap) -
-        parseFloat(style.paddingLeft) -
-        parseFloat(style.paddingRight)
-      )
-    })
+    const excess = await commandWidthExcess(command)
     await page.setViewportSize({ width: 390, height: 844 })
     const mobileBox = await command.boundingBox()
     const mobileContainer = await panel.locator('.sync-attention').boundingBox()
