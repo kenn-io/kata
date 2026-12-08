@@ -558,7 +558,7 @@ func TestCronJobDispatchRoute(t *testing.T) {
 
 	t.Run("invalid identity and scope", func(t *testing.T) {
 		var calls atomic.Int32
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			calls.Add(1)
 			http.Error(w, "unexpected request", http.StatusInternalServerError)
 		}))
