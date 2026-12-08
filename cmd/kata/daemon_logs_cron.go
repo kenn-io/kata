@@ -38,7 +38,7 @@ func runCronLogOnce(ctx context.Context, out, warnings io.Writer, limit int, job
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		input, err := os.Open(f)
+		input, err := os.Open(f) //nolint:gosec // G304: path is daemon-controlled state-dir filename
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
