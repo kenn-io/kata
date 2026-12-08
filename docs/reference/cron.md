@@ -661,8 +661,8 @@ Each request has a ULID and a TTL of 60 to 86400 seconds (default 600). The CLI 
 ## Permissions
 
 The daemon owner can choose separate teams for changing execution definitions
-and reporting run evidence. These grants are available on main after the latest
-release. Existing projects allow both operations until the owner sets a policy.
+and reporting run evidence. Existing projects allow both operations until the
+owner sets a policy.
 
 | Grant | Required for |
 | --- | --- |
