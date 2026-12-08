@@ -667,7 +667,7 @@ release. Existing projects allow both operations until the owner sets a policy.
 | Grant | Required for |
 | --- | --- |
 | `define` | Creating, editing, deleting or restoring an `execute` job, including a disabled job; every workflow mutation. |
-| `observe` | Every run observation, including starting, continuing and replaying a run. |
+| `observe` | Every run observation, including starting, continuing, replaying and reaping a run. |
 
 A job change that only sets `enabled` from `true` to `false` remains available
 to ordinary project writers. Changing its name, lifecycle or any other field
@@ -1122,7 +1122,7 @@ kata cron run reap <run-uid> --apply --json
 
 Without `--apply`, reap writes nothing and returns `dry_run: true` with an `action` of `would_reap`, `not_running`, `not_stale`, or `unevaluated`. `--force` permits a running run before its deadline or when its job definition cannot be decoded by this daemon; it does not bypass revision checks or authorization. Reap records `unknown` using the current read revision. It preserves the starter, summary and start/end evidence; it does not stop a process. The ordinary `cron.run.observed` event names the operator. Refresh and retry after a conflict. Prefer the project's hub, where observations converge. A late adapter can report the true outcome after refreshing the revision.
 
-The HTTP route `POST /api/v1/projects/{project_id}/cron/runs/{run_uid}/reap` accepts `expected_revision`, optional `actor`, and `force` (API `0.108.0` or newer). It requires ordinary project write authorization. A stale revision returns `409 cron_conflict`, a terminal run returns `409 cron_run_not_running`, an undecodable job definition without `force` returns `409 cron_run_unevaluated`, and a fresh run returns `409 cron_run_not_stale` with `stale_at`.
+The HTTP route `POST /api/v1/projects/{project_id}/cron/runs/{run_uid}/reap` accepts `expected_revision`, optional `actor`, and `force` (API `0.108.0` or newer). It requires ordinary project write authorization and the `observe` grant. A stale revision returns `409 cron_conflict`, a terminal run returns `409 cron_run_not_running`, an undecodable job definition without `force` returns `409 cron_run_unevaluated`, and a fresh run returns `409 cron_run_not_stale` with `stale_at`.
 
 ### Advisory run state machine
 
