@@ -997,18 +997,25 @@ export const KataPlugin = async ({ directory, client }) => {
   const cwd = nativeDirectory(directory);
   const adapter = register(cwd, cwd);
   const hooks = {};
+  async function sessionInfo(id) {
+    const result = await client.session.get({ path: { id }, query: { directory: cwd } });
+    return result.data?.id === id ? result.data : undefined;
+  }
   if (options.attention) hooks["chat.message"] = async input => {
     // TaskTool prompts also reach chat.message. Only a verified root session
     // may claim the launcher-owned attention ref; failed lookups skip writes.
     try {
-      const result = await client.session.get({ path: { id: input.sessionID }, query: { directory: cwd } });
-      const session = result.data;
-      if (!session || session.id !== input.sessionID || session.parentID) return;
+      const session = await sessionInfo(input.sessionID);
+      if (!session || session.parentID) return;
       await start(adapter, input.sessionID, cwd);
     } catch { /* best effort: never guess session ownership */ }
   };
-  if (options.contract) hooks["experimental.chat.system.transform"] = async (_input, output) => {
+  if (options.contract) hooks["experimental.chat.system.transform"] = async (input, output) => {
     if (!selected(adapter, cwd, "contract")) return;
+    // Older OpenCode releases pass no session id. Child sessions get neither
+    // the contract nor the inbox; an unknown or unresolved session keeps both.
+    const sessionID = typeof input === "object" && input !== null && "sessionID" in input && typeof input.sessionID === "string" ? input.sessionID : "";
+    if (sessionID) { try { if ((await sessionInfo(sessionID))?.parentID) return; } catch { /* keep context */ } }
     const text = await readContext(cwd, true);
     if (selected(adapter, cwd, "contract")) appendContext(output.system, text, false);
   };
@@ -1030,9 +1037,6 @@ export default Plugin.define({
       if (!session || session.id !== id) throw new Error("Native session metadata unavailable");
       return session;
     }
-    async function workspace(id) {
-      return nativeDirectory((await sessionInfo(id)).location.directory);
-    }
     try {
       if (options.attention) { registrations.push(await ctx.session.hook("prompt", async event => {
         try {
@@ -1043,8 +1047,11 @@ export default Plugin.define({
       })); adapter.enabled.attention = true; }
       if (options.contract) { registrations.push(await ctx.session.hook("context", async event => {
         let cwd;
-        try { cwd = await workspace(event.sessionID); }
-        catch { return; /* Unresolved adapters must leave existing context intact. */ }
+        try {
+          const session = await sessionInfo(event.sessionID);
+          if (session.parentID) return;
+          cwd = nativeDirectory(session.location.directory);
+        } catch { return; /* Unresolved adapters must leave existing context intact. */ }
         if (!selected(adapter, cwd, "contract")) return;
         const text = await readContext(cwd, true);
         if (selected(adapter, cwd, "contract")) appendContext(event.system, text, true);
