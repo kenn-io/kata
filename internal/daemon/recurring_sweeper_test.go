@@ -158,3 +158,32 @@ func TestRecurringAlertsEverySweep(t *testing.T) {
 		require.Equal(t, 2, store.calls)
 	})
 }
+
+type retryPageStore struct {
+	repeatingFailureStore
+	cursors []string
+}
+
+func (s *retryPageStore) ListRecurringCronJobs(_ context.Context, after string, _ int) ([]db.RecurringCronCandidate, error) {
+	s.cursors = append(s.cursors, after)
+	if len(s.cursors) == 1 {
+		candidates := make([]db.RecurringCronCandidate, 100)
+		for i := range candidates {
+			candidates[i].JobUID = fmt.Sprintf("job-%03d", i)
+		}
+		return candidates, nil
+	}
+	if len(s.cursors) == 2 {
+		return nil, errors.New("injected listing failure")
+	}
+	return nil, nil
+}
+
+func TestRecurringSweeperRetriesFailedPage(t *testing.T) {
+	store := &retryPageStore{}
+	s := daemon.NewDueNotificationSweeper(store, daemon.EventPublisher{}, "UTC")
+	_ = s.RunOnce(t.Context(), time.Now())
+	require.Error(t, s.RunOnce(t.Context(), time.Now()))
+	require.NoError(t, s.RunOnce(t.Context(), time.Now()))
+	require.Equal(t, []string{"", "job-099", "job-099"}, store.cursors)
+}

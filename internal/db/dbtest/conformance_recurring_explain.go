@@ -19,35 +19,31 @@ func checkRecurringExplain(t *testing.T, s db.Storage) error {
 	now := progress.Anchor
 	check := func(reason string, fails bool) db.RecurringExplanation {
 		t.Helper()
-		verifyReadOnly := reason == "due" || fails
-		readCtx := ctx
-		var before int64
-		var original db.Issue
-		if verifyReadOnly {
-			var e error
-			before, e = s.MaxEventID(ctx)
-			require.NoError(t, e)
-			original, e = s.IssueByID(ctx, parent.ID)
-			require.NoError(t, e)
-			readCtx = db.WithTransactionFence(ctx, func(context.Context, db.Transaction) error { return errors.New("write fence must not run") })
-		}
+		before, e := s.MaxEventID(ctx)
+		require.NoError(t, e)
+		original, e := s.IssueByID(ctx, parent.ID)
+		require.NoError(t, e)
+		fenceRan := false
+		readCtx := db.WithTransactionFence(ctx, func(context.Context, db.Transaction) error {
+			fenceRan = true
+			return errors.New("write fence must not run")
+		})
 		out, e := s.ExplainRecurringCron(readCtx, p.ID, job.UID, now)
 		if fails {
 			require.Error(t, e)
 		} else {
 			require.NoError(t, e)
 		}
+		require.False(t, fenceRan, "explanations must not acquire a write fence")
 		require.Equal(t, reason, string(out.Reason))
 		require.Equal(t, out.Reason.PublicDetail(), out.Detail)
-		if verifyReadOnly {
-			after, e := s.MaxEventID(ctx)
-			require.NoError(t, e)
-			require.Equal(t, before, after)
-			current, e := s.IssueByID(ctx, parent.ID)
-			require.NoError(t, e)
-			require.Equal(t, original.Revision, current.Revision)
-			require.Equal(t, original.Metadata, current.Metadata)
-		}
+		after, e := s.MaxEventID(ctx)
+		require.NoError(t, e)
+		require.Equal(t, before, after)
+		current, e := s.IssueByID(ctx, parent.ID)
+		require.NoError(t, e)
+		require.Equal(t, original.Revision, current.Revision)
+		require.Equal(t, original.Metadata, current.Metadata)
 		return out
 	}
 	now = progress.Anchor.Add(4 * time.Hour)

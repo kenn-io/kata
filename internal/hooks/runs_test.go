@@ -126,3 +126,18 @@ func TestRunsAppender_ConcurrentAppends_NoInterleave(t *testing.T) {
 			totalLines, len(files), want)
 	}
 }
+
+func TestRunsAppenderRotateRemoveFailureMessage(t *testing.T) {
+	app, path := newTestRunsAppender(t, 1024, 2)
+	blocked := path + ".2"
+	if err := os.Mkdir(blocked, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(blocked, "child"), []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	err := app.rotateLocked()
+	if err == nil || !strings.Contains(err.Error(), "remove "+blocked+":") {
+		t.Fatalf("unexpected rotate error: %v", err)
+	}
+}

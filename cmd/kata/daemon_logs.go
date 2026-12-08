@@ -174,7 +174,9 @@ func runHookLogOnce(stdout, stderr io.Writer, limit int, f *hookLogFilter) (acti
 		start = len(matches) - limit
 	}
 	for _, m := range matches[start:] {
-		writeHookLogRecord(stdout, []byte(m))
+		if err := writeHookLogRecord(stdout, []byte(m)); err != nil {
+			return mark, err
+		}
 	}
 	return mark, nil
 }
@@ -183,21 +185,23 @@ func runHookLogOnce(stdout, stderr io.Writer, limit int, f *hookLogFilter) (acti
 // through io.Writer.Write rather than fmt.Fprintln so gosec's XSS
 // taint analyzer (G705) doesn't flag file-tainted bytes traveling
 // through fmt formatting verbs.
-func writeLine(w io.Writer, s string) {
-	_, _ = w.Write([]byte(s))
-	_, _ = w.Write([]byte{'\n'})
+func writeLine(w io.Writer, s string) error {
+	if _, err := w.Write([]byte(s)); err != nil {
+		return err
+	}
+	_, err := w.Write([]byte{'\n'})
+	return err
 }
 
-func writeHookLogRecord(w io.Writer, raw []byte) {
+func writeHookLogRecord(w io.Writer, raw []byte) error {
 	if currentOutputMode() != outputAgent {
-		writeLine(w, string(raw))
-		return
+		return writeLine(w, string(raw))
 	}
 	var rec map[string]jsontext.Value
 	if err := json.Unmarshal(raw, &rec); err != nil {
-		return
+		return nil
 	}
-	writeLine(w, formatAgentHookLogRecord(rec))
+	return writeLine(w, formatAgentHookLogRecord(rec))
 }
 
 func formatAgentHookLogRecord(rec map[string]jsontext.Value) string {
@@ -430,7 +434,7 @@ func emitOne(content []byte, lineNo int, path string, stdout, stderr io.Writer, 
 		}
 		return
 	}
-	writeHookLogRecord(stdout, rec)
+	_ = writeHookLogRecord(stdout, rec)
 }
 
 // hookRunsRoot returns $KATA_HOME/hooks/<dbhash> for the active DSN.
@@ -456,63 +460,49 @@ func orderedRunsFiles() ([]string, error) {
 	return scanRunsFiles(root)
 }
 
-// rotatedRun is a parsed runs.jsonl.N entry: idx is N, path is the
-// absolute filesystem path.
-type rotatedRun struct {
-	path string
-	idx  int
-}
-
-func scanRunsFiles(root string) ([]string, error) {
+// orderedNumberedLogFiles returns older generations first and the active file last.
+// Cron logs accept positive generations only; hooks also accept zero and negatives.
+func orderedNumberedLogFiles(path string, positiveOnly bool) ([]string, error) {
+	root, base := filepath.Dir(path), filepath.Base(path)
 	entries, err := os.ReadDir(root)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil
-		}
 		return nil, err
 	}
-	rotateds, hasActive := classifyRunsEntries(root, entries)
-	sort.Slice(rotateds, func(i, j int) bool { return rotateds[i].idx > rotateds[j].idx })
-	out := make([]string, 0, len(rotateds)+1)
-	for _, r := range rotateds {
-		out = append(out, r.path)
+	type rotatedFile struct {
+		path  string
+		index int
 	}
-	if hasActive {
-		out = append(out, filepath.Join(root, "runs.jsonl"))
+	var rotated []rotatedFile
+	active := false
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == base {
+			active = true
+			continue
+		}
+		if !strings.HasPrefix(name, base+".") {
+			continue
+		}
+		index, err := strconv.Atoi(strings.TrimPrefix(name, base+"."))
+		if err != nil || positiveOnly && index <= 0 {
+			continue
+		}
+		rotated = append(rotated, rotatedFile{path: filepath.Join(root, name), index: index})
+	}
+	sort.Slice(rotated, func(i, j int) bool { return rotated[i].index > rotated[j].index })
+	out := make([]string, 0, len(rotated)+1)
+	for _, file := range rotated {
+		out = append(out, file.path)
+	}
+	if active {
+		out = append(out, path)
 	}
 	return out, nil
 }
 
-// classifyRunsEntries splits a directory listing into rotated entries
-// (runs.jsonl.N) and a hasActive flag for runs.jsonl. Anything else is
-// ignored.
-func classifyRunsEntries(root string, entries []os.DirEntry) ([]rotatedRun, bool) {
-	var rotateds []rotatedRun
-	var hasActive bool
-	for _, e := range entries {
-		name := e.Name()
-		if name == "runs.jsonl" {
-			hasActive = true
-			continue
-		}
-		idx, ok := parseRotatedIndex(name)
-		if !ok {
-			continue
-		}
-		rotateds = append(rotateds, rotatedRun{path: filepath.Join(root, name), idx: idx})
-	}
-	return rotateds, hasActive
-}
-
-// parseRotatedIndex returns the numeric suffix of "runs.jsonl.N",
-// or false if the name doesn't match.
-func parseRotatedIndex(name string) (int, bool) {
-	if !strings.HasPrefix(name, "runs.jsonl.") {
-		return 0, false
-	}
-	idx, err := strconv.Atoi(strings.TrimPrefix(name, "runs.jsonl."))
-	if err != nil {
-		return 0, false
-	}
-	return idx, true
+func scanRunsFiles(root string) ([]string, error) {
+	return orderedNumberedLogFiles(filepath.Join(root, "runs.jsonl"), false)
 }

@@ -69,3 +69,61 @@ func TestDaemonCronLogsRejectsIncompatibleSelectors(t *testing.T) {
 		}
 	}
 }
+
+type daemonLogsFailWriter struct{}
+
+func (daemonLogsFailWriter) Write([]byte) (int, error) { return 0, os.ErrClosed }
+
+func TestDaemonCronLogsWriteFailureExit(t *testing.T) {
+	home, hooks, hash := setupHooksDir(t)
+	writeRuns(t, filepath.Join(home, "cron", hash), map[string][]map[string]any{"dispatch.jsonl": {{"version": 1, "reason": "idle"}}})
+	writeRuns(t, hooks, map[string][]map[string]any{"runs.jsonl": {{"result": "ok"}}})
+	for _, selector := range []string{"--cron", "--hooks"} {
+		t.Run(selector, func(t *testing.T) {
+			resetFlags(t)
+			cmd := newRootCmd()
+			cmd.SetOut(daemonLogsFailWriter{})
+			code := executeRootCmd(t.Context(), cmd, []string{"daemon", "logs", selector}, &strings.Builder{})
+			require.NotZero(t, code)
+		})
+	}
+}
+
+func TestDaemonCronLogsSuffixRules(t *testing.T) {
+	home, hooks, hash := setupHooksDir(t)
+	cronDir := filepath.Join(home, "cron", hash)
+	writeRuns(t, cronDir, map[string][]map[string]any{
+		"dispatch.jsonl.0":  {{"version": 1, "n": 0}},
+		"dispatch.jsonl.-1": {{"version": 1, "n": -1}},
+		"dispatch.jsonl.2":  {{"version": 1, "n": 2}},
+		"dispatch.jsonl":    {{"version": 1, "n": 3}},
+	})
+	writeRuns(t, hooks, map[string][]map[string]any{
+		"runs.jsonl.0":  {{"n": 0}},
+		"runs.jsonl.-1": {{"n": -1}},
+		"runs.jsonl.2":  {{"n": 2}},
+		"runs.jsonl":    {{"n": 3}},
+	})
+	out, _, err := executeRootCapture(t, t.Context(), "daemon", "logs", "--cron")
+	require.NoError(t, err)
+	require.NotContains(t, out, `"n":0`)
+	require.NotContains(t, out, `"n":-1`)
+	require.Less(t, strings.Index(out, `"n":2`), strings.Index(out, `"n":3`))
+	out, _, err = executeRootCapture(t, t.Context(), "daemon", "logs", "--hooks")
+	require.NoError(t, err)
+	require.Contains(t, out, `"n":0`)
+	require.Contains(t, out, `"n":-1`)
+}
+
+func TestDaemonLogsOrderedFilesSuffixRules(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"stream.2", "stream.0", "stream.-1", "stream"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), nil, 0600))
+	}
+	hooks, err := orderedNumberedLogFiles(filepath.Join(dir, "stream"), false)
+	require.NoError(t, err)
+	require.Equal(t, []string{filepath.Join(dir, "stream.2"), filepath.Join(dir, "stream.0"), filepath.Join(dir, "stream.-1"), filepath.Join(dir, "stream")}, hooks)
+	cron, err := orderedNumberedLogFiles(filepath.Join(dir, "stream"), true)
+	require.NoError(t, err)
+	require.Equal(t, []string{filepath.Join(dir, "stream.2"), filepath.Join(dir, "stream")}, cron)
+}
