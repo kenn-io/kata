@@ -274,15 +274,17 @@ func relayAttemptID(callerInstanceUID, incomingAttempt string) string {
 // issue UID and actor preserves correlation across cross-project moves while
 // keeping unrelated sessions and spokes strictly excluded.
 type forwardedClaimTracker struct {
-	mu        sync.Mutex
-	pending   map[claimAttemptKey]pendingClaimAttempt
-	committed map[committedClaimKey]committedClaimAttempt
+	mu          sync.Mutex
+	pending     map[claimAttemptKey]pendingClaimAttempt
+	committed   map[committedClaimKey]committedClaimAttempt
+	unpublished map[string]struct{}
 }
 
 func newForwardedClaimTracker() *forwardedClaimTracker {
 	return &forwardedClaimTracker{
-		pending:   make(map[claimAttemptKey]pendingClaimAttempt),
-		committed: make(map[committedClaimKey]committedClaimAttempt),
+		pending:     make(map[claimAttemptKey]pendingClaimAttempt),
+		committed:   make(map[committedClaimKey]committedClaimAttempt),
+		unpublished: make(map[string]struct{}),
 	}
 }
 
@@ -419,4 +421,40 @@ func (t *forwardedClaimTracker) matchCommitted(
 		return db.Event{}, false
 	}
 	return entry.event, true
+}
+
+func (t *forwardedClaimTracker) markUnpublished(eventUID string) {
+	if t == nil || eventUID == "" {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if len(t.unpublished) >= maxTrackedClaimEntries {
+		if _, exists := t.unpublished[eventUID]; !exists {
+			for oldest := range t.unpublished {
+				delete(t.unpublished, oldest)
+				break
+			}
+		}
+	}
+	t.unpublished[eventUID] = struct{}{}
+}
+
+func (t *forwardedClaimTracker) isUnpublished(eventUID string) bool {
+	if t == nil || eventUID == "" {
+		return false
+	}
+	t.mu.Lock()
+	_, ok := t.unpublished[eventUID]
+	t.mu.Unlock()
+	return ok
+}
+
+func (t *forwardedClaimTracker) clearUnpublished(eventUID string) {
+	if t == nil || eventUID == "" {
+		return
+	}
+	t.mu.Lock()
+	delete(t.unpublished, eventUID)
+	t.mu.Unlock()
 }

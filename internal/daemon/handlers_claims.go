@@ -893,10 +893,15 @@ func isTransportClaimError(err error) bool {
 }
 
 // isAmbiguousClaimError reports errors where a transmitted claim request may
-// still have committed on the hub, including transport drops, upstream
-// claim_pending responses from a relay, and reverse-proxy gateway 5xx responses
-// that carry no Kata error envelope.
+// still have committed on the hub, including transport drops, upstream relay
+// post-commit 5xx errors (such as claim_pending, federation_pull_failed, or
+// internal_error), and reverse-proxy gateway 5xx responses without a Kata error
+// envelope. Pre-transmission refusals (federation_offline, access_unavailable,
+// admission/busy) and definitive 4xx conflicts return false.
 func isAmbiguousClaimError(err error) bool {
+	if forwardedHubBusy(err) != nil {
+		return false
+	}
 	if isTransportClaimError(err) {
 		return true
 	}
@@ -905,15 +910,13 @@ func isAmbiguousClaimError(err error) bool {
 		return false
 	}
 	code := hubStatusErrorCode(statusErr)
-	if code == api.CodeClaimPending {
+	if code == api.CodeClaimPending || code == "federation_pull_failed" {
 		return true
 	}
-	switch statusErr.StatusCode {
-	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
-		return code == ""
-	default:
-		return false
+	if statusErr.StatusCode >= http.StatusInternalServerError && statusErr.StatusCode < 600 {
+		return code != "federation_offline" && code != "access_unavailable"
 	}
+	return false
 }
 
 type claimHubClient struct {
@@ -1227,6 +1230,7 @@ func applyForwardedAssignmentClaim(
 		}
 		if inserted {
 			group.insertedUIDs[event.UID] = struct{}{}
+			cfg.forwardedClaims.markUnpublished(event.UID)
 		}
 	}
 	for _, group := range groups {
@@ -1240,16 +1244,19 @@ func applyForwardedAssignmentClaim(
 		if err != nil {
 			return nil, err
 		}
-		insertedEvents := make([]db.Event, 0, len(group.insertedUIDs))
+		publishEvents := make([]db.Event, 0, len(group.insertedUIDs))
 		for _, event := range stored {
 			storedByUID[event.UID] = event
-			if _, inserted := group.insertedUIDs[event.UID]; inserted {
-				insertedEvents = append(insertedEvents, event)
+			if _, inserted := group.insertedUIDs[event.UID]; inserted || cfg.forwardedClaims.isUnpublished(event.UID) {
+				publishEvents = append(publishEvents, event)
 			}
 		}
 		// Publish each committed event under its envelope project before any
 		// response-only issue or projection read can fail.
-		cfg.Publish().Events(group.projectID, insertedEvents)
+		cfg.Publish().Events(group.projectID, publishEvents)
+		for _, event := range publishEvents {
+			cfg.forwardedClaims.clearUnpublished(event.UID)
+		}
 	}
 	events := make([]db.Event, 0, len(allUIDs))
 	for _, uid := range allUIDs {

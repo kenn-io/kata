@@ -372,6 +372,170 @@ func TestClaim_TimedAssignmentLocalApplyTimeoutReturnsPendingAndRetainsAttempt(t
 	assert.Equal(t, "tester", *localAfter.Owner)
 }
 
+func TestClaim_TimedAssignmentUpstreamRelayPullFailedRetainsAttemptAndRecovers(t *testing.T) {
+	var claimCalls atomic.Int32
+	f := newSpokeBudgetFixture(t, func(target *url.URL, proxy *httputil.ReverseProxy) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/actions/claim") && claimCalls.Add(1) == 1 {
+				bodyBytes, readErr := io.ReadAll(r.Body)
+				if readErr == nil {
+					fwd := r.Clone(r.Context())
+					fwd.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+					fwd.ContentLength = int64(len(bodyBytes))
+					fwd.Host = target.Host
+					proxy.ServeHTTP(httptest.NewRecorder(), fwd)
+				}
+				// Simulate an upstream relay returning a coded 502
+				// federation_pull_failed after the root hub already committed.
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadGateway)
+				_, _ = w.Write([]byte(`{"status":502,"error":{"code":"federation_pull_failed","message":"could not synchronize the moved issue's destination project"}}`))
+				return
+			}
+			r.Host = target.Host
+			proxy.ServeHTTP(w, r)
+		}
+	}, nil)
+
+	ctx := t.Context()
+	issue, _, err := f.spokeDB.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: f.project.ID, Title: "Upstream relay pull failed task", Author: "tester",
+	})
+	require.NoError(t, err)
+	require.NoError(t, federation.DirectSpokePushPending(f.spokeDB, nil)(ctx, f.binding, f.credential))
+
+	status, raw := f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
+	assertAPIError(t, status, raw, http.StatusBadGateway, "federation_pull_failed")
+
+	// Retrying --if-unowned --ttl MUST retain the pending attempt ID across an
+	// upstream post-commit 502 federation_pull_failed and recover cleanly.
+	status, raw = f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
+	require.Equal(t, http.StatusOK, status, string(raw))
+	var out api.ClaimResponseBody
+	require.NoError(t, json.Unmarshal(raw, &out))
+	assert.False(t, out.Changed)
+	require.NotNil(t, out.Issue.Owner)
+	assert.Equal(t, "tester", *out.Issue.Owner)
+}
+
+type blockingBindingLookupStore struct {
+	db.Storage
+	blockBinding          atomic.Bool
+	bindingTimedOut       atomic.Bool
+	projectByIDAfterBlock atomic.Int32
+}
+
+func (s *blockingBindingLookupStore) FederationBindingByProject(ctx context.Context, projectID int64) (db.FederationBinding, error) {
+	if s.blockBinding.Load() {
+		<-ctx.Done()
+		s.bindingTimedOut.Store(true)
+		return db.FederationBinding{}, ctx.Err()
+	}
+	return s.Storage.FederationBindingByProject(ctx, projectID)
+}
+
+func (s *blockingBindingLookupStore) ProjectByID(ctx context.Context, id int64) (db.Project, error) {
+	if s.bindingTimedOut.Load() {
+		s.projectByIDAfterBlock.Add(1)
+	}
+	return s.Storage.ProjectByID(ctx, id)
+}
+
+func TestClaim_TimedAssignmentBindingTimeoutDoesNotQueryProjectLabelAfterExpiry(t *testing.T) {
+	var wrapped *blockingBindingLookupStore
+	f := newSpokeBudgetFixture(t, nil, func(cfg *daemon.ServerConfig, store db.Storage) {
+		wrapped = &blockingBindingLookupStore{Storage: store}
+		cfg.DB = wrapped
+	})
+
+	issue, _, err := f.spokeDB.CreateIssue(t.Context(), db.CreateIssueParams{
+		ProjectID: f.project.ID, Title: "Pool exhaustion task", Author: "tester",
+	})
+	require.NoError(t, err)
+	wrapped.blockBinding.Store(true)
+
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		status, raw := f.postClaim(t.Context(), issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "5000")
+		elapsed := time.Since(start)
+
+		require.Equal(t, 4*time.Second, elapsed)
+		require.True(t, wrapped.bindingTimedOut.Load())
+		require.Zero(t, wrapped.projectByIDAfterBlock.Load(), "timeout response must not issue a fresh DB lookup on unbounded ctx")
+		assertAPIError(t, status, raw, http.StatusServiceUnavailable, "federation_offline")
+		var env api.ErrorEnvelope
+		require.NoError(t, json.Unmarshal(raw, &env))
+		assert.Equal(t, "federation_transport", env.Error.Data["leg"])
+		assert.Equal(t, false, env.Error.Data["sent"])
+	})
+}
+
+type blockingEventsByUIDsStore struct {
+	db.Storage
+	blockFirst atomic.Bool
+}
+
+func (s *blockingEventsByUIDsStore) EventsByUIDs(ctx context.Context, projectID int64, uids []string) ([]db.Event, error) {
+	if s.blockFirst.Swap(false) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return s.Storage.EventsByUIDs(ctx, projectID, uids)
+}
+
+func TestClaim_TimedAssignmentLocalApplyMaterializeTimeoutPublishesOnRetry(t *testing.T) {
+	bcast := daemon.NewEventBroadcaster()
+	var wrapped *blockingEventsByUIDsStore
+	f := newSpokeBudgetFixture(t, nil, func(cfg *daemon.ServerConfig, store db.Storage) {
+		cfg.Broadcaster = bcast
+		wrapped = &blockingEventsByUIDsStore{Storage: store}
+		cfg.DB = wrapped
+	})
+
+	ctx := t.Context()
+	issue, _, err := f.spokeDB.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: f.project.ID, Title: "Unpublished local apply task", Author: "tester",
+	})
+	require.NoError(t, err)
+	require.NoError(t, federation.DirectSpokePushPending(f.spokeDB, nil)(ctx, f.binding, f.credential))
+
+	sub := bcast.Subscribe(daemon.SubFilter{ProjectID: f.project.ID})
+	defer sub.Unsub()
+
+	// Enable blocking right before Attempt 1 so InsertRemoteEvent commits the
+	// assignment event, then EventsByUIDs stalls until claimCtx expires before
+	// broadcast publication runs.
+	wrapped.blockFirst.Store(true)
+	status, raw := f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "800")
+	assertAPIError(t, status, raw, http.StatusGatewayTimeout, api.CodeClaimPending)
+
+	// Nothing was published during the interrupted Attempt 1.
+	select {
+	case msg := <-sub.Ch:
+		t.Fatalf("unexpected broadcast before recovery: %+v", msg)
+	default:
+	}
+
+	// Attempt 2 sees duplicate InsertRemoteEvent (inserted=false) but MUST still
+	// publish the previously unpublished assignment event once.
+	status, raw = f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
+	require.Equal(t, http.StatusOK, status, string(raw))
+
+	var published []string
+	for {
+		select {
+		case msg := <-sub.Ch:
+			if msg.Event != nil {
+				published = append(published, msg.Event.Type)
+			}
+		default:
+			goto drained
+		}
+	}
+drained:
+	require.Equal(t, []string{"issue.assigned"}, published, "retry after interrupted local apply must publish the committed assignment event")
+}
+
 func TestClaim_TimedAssignmentSingleBudgetExhaustedInPushNeverStartsHubClaim(t *testing.T) {
 	var claimCalls atomic.Int32
 	f := newSpokeBudgetFixture(t, func(target *url.URL, proxy *httputil.ReverseProxy) http.HandlerFunc {

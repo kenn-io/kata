@@ -431,7 +431,7 @@ func forwardTimedAssignmentClaim(
 			return nil, true, ctx.Err()
 		}
 		if claimCtx.Err() != nil {
-			projectName := claimProjectLabel(ctx, cfg.DB, issue.ProjectID)
+			projectName := claimProjectLabel(claimCtx, cfg.DB, issue.ProjectID)
 			return nil, true, claimTimeoutError(ctx, cfg, "federation_transport", projectName, "", startedAt, budget, false, err)
 		}
 		return nil, true, err
@@ -447,7 +447,7 @@ func forwardTimedAssignmentClaim(
 			return nil, true, ctx.Err()
 		}
 		if claimCtx.Err() != nil {
-			projectName := claimProjectLabel(ctx, cfg.DB, issue.ProjectID)
+			projectName := claimProjectLabel(claimCtx, cfg.DB, issue.ProjectID)
 			return nil, true, claimTimeoutError(ctx, cfg, "federation_transport", projectName, "", startedAt, budget, false, err)
 		}
 		return nil, true, internalAPIError(err)
@@ -462,7 +462,7 @@ func forwardTimedAssignmentClaim(
 		return nil, false, nil
 	}
 
-	projectName := claimProjectLabel(ctx, cfg.DB, issue.ProjectID)
+	projectName := claimProjectLabel(claimCtx, cfg.DB, issue.ProjectID)
 	hubHost := hubHostLabel(binding.HubURL)
 	canonicalHub := canonicalHubURL(binding.HubURL)
 
@@ -661,6 +661,9 @@ func sendForwardedClaim(
 }
 
 func claimProjectLabel(ctx context.Context, store db.Storage, projectID int64) string {
+	if ctx.Err() != nil {
+		return fmt.Sprintf("project %d", projectID)
+	}
 	project, err := store.ProjectByID(ctx, projectID)
 	if err == nil && strings.TrimSpace(project.Name) != "" {
 		return project.Name
