@@ -112,12 +112,14 @@ func TestEnabledIntervalJobParses(t *testing.T) {
 }
 
 func TestParseWorkflow(t *testing.T) {
-	workflow, err := ParseWorkflow([]byte(`{"version":1,"steps":[{"key":"inspect","kind":"command","command":"git status"},{"key":"review","kind":"prompt","prompt":"Review","after":["inspect"],"retries":2}]}`))
+	workflow, err := ParseWorkflow([]byte(`{"version":1,"steps":[{"key":"inspect","kind":"command","command":"git status"},{"key":"review","kind":"prompt","prompt":"Review","after":["inspect"],"retries":100}]}`))
 	require.NoError(t, err)
 	require.Len(t, workflow.Steps, 2)
+	require.Equal(t, 100, workflow.Steps[1].Retries)
 	_, err = ParseWorkflow([]byte(`{"version":1,"steps":[]}`))
 	require.Error(t, err)
 	for _, tc := range []struct{ step, message string }{
+		{`{"key":"bad key","kind":"command","command":"make"}`, `step 2 "bad key": step keys must be unique portable names`},
 		{`{"key":"build","kind":"command","command":"make"}`, `step 2 "build": step keys must be unique portable names`},
 		{`{"key":"ship","kind":"command","command":"make","retries":-1}`, `step 2 "ship": retry count must be between 0 and 100`},
 		{`{"key":"ship","kind":"command","command":"make","retries":101}`, `step 2 "ship": retry count must be between 0 and 100`},

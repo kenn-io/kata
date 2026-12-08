@@ -19,14 +19,14 @@ import (
 	"go.kenn.io/kata/pkg/cron/conformance"
 )
 
-func conformanceAnswers(t *testing.T, d conformance.Declaration) []byte {
+func conformanceAnswers(t *testing.T, schema string, d conformance.Declaration) []byte {
 	t.Helper()
-	header, err := json.Marshal(conformanceHeader{Schema: conformance.Schema, Declaration: d})
+	header, err := json.Marshal(conformanceHeader{Schema: schema, Declaration: d})
 	if err != nil {
 		t.Fatal(err)
 	}
 	raw := append(header, '\n')
-	suite, err := conformance.Suite(t.Context(), d)
+	suite, err := conformance.NewSuite(t.Context(), schema, d)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,52 +59,75 @@ func runConformance(ctx context.Context, t *testing.T, in []byte, args ...string
 }
 
 func TestCronConformanceOffline(t *testing.T) {
-	calls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		calls++
 		t.Error("offline command contacted server")
 		w.WriteHeader(500)
 	}))
 	defer server.Close()
 	t.Setenv("KATA_SERVER", server.URL)
 	t.Setenv("KATA_HOME", t.TempDir())
-	dir := filepath.Join(t.TempDir(), "vectors")
-	raw, err := runConformance(t.Context(), t, nil, "export", "--dir", dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Contains(raw, []byte(conformance.Schema)) {
-		t.Fatalf("%s", raw)
-	}
-	files, err := conformance.ExportFiles(t.Context(), conformance.Reference{}.Declare())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, want := range files {
-		// #nosec G304 -- This test reads files it just exported inside its own t.TempDir.
-		got, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !bytes.Equal(got, want) {
-			t.Errorf("changed %s", name)
-		}
-	}
-	answers := conformanceAnswers(t, conformance.Reference{}.Declare())
-	report, err := runConformance(t.Context(), t, answers, "check", "--answers", "-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Contains(report, []byte(`"failed":[]`)) {
-		t.Fatalf("%s", report)
-	}
-	if calls != 0 {
-		t.Fatalf("%d network calls", calls)
+	for _, schema := range []string{conformance.Schema, conformance.SchemaV2} {
+		t.Run(schema, func(t *testing.T) {
+			d := conformance.Reference{}.Declare()
+			suite, err := conformance.NewSuite(t.Context(), schema, d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := filepath.Join(t.TempDir(), "vectors")
+			args := []string{"export", "--dir", dir}
+			if schema == conformance.SchemaV2 {
+				args = append(args, "--schema", schema)
+			}
+			raw, err := runConformance(t.Context(), t, nil, args...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Contains(raw, []byte(schema)) {
+				t.Fatalf("%s", raw)
+			}
+			files, err := suite.ExportFiles(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for name, want := range files {
+				// #nosec G304 -- Files were just exported inside t.TempDir.
+				got, err := os.ReadFile(filepath.Join(dir, name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !bytes.Equal(got, want) {
+					t.Errorf("changed %s", name)
+				}
+			}
+			// #nosec G304 -- The manifest was just exported inside t.TempDir.
+			manifest, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var header conformanceHeader
+			if err := json.Unmarshal(manifest, &header); err != nil {
+				t.Fatal(err)
+			}
+			if header.Schema != schema {
+				t.Fatalf("schema %s", header.Schema)
+			}
+			output, err := runConformance(t.Context(), t, conformanceAnswers(t, schema, d), "check", "--answers", "-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var report conformance.Report
+			if err := json.Unmarshal(output, &report); err != nil {
+				t.Fatal(err)
+			}
+			if report.Schema != schema || len(report.Failed) != 0 || report.Passed != len(suite.Scenarios) {
+				t.Fatalf("%s", output)
+			}
+		})
 	}
 }
 
 func TestCronConformanceInputAndExitCodes(t *testing.T) {
-	lines := bytes.Split(bytes.TrimSpace(conformanceAnswers(t, conformance.Reference{}.Declare())), []byte{'\n'})
+	lines := bytes.Split(bytes.TrimSpace(conformanceAnswers(t, conformance.Schema, conformance.Reference{}.Declare())), []byte{'\n'})
 	var answer conformance.Answer
 	if err := json.Unmarshal(lines[1], &answer); err != nil {
 		t.Fatal(err)
@@ -124,6 +147,14 @@ func TestCronConformanceInputAndExitCodes(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	answer.Name = "unknown/scenario"
+	answer.Outputs = []jsontext.Value{jsontext.Value(`null`)}
+	unmatched, err := json.Marshal(answer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unmatchedMalformed := bytes.Join([][]byte{lines[0], unmatched}, []byte{'\n'})
+
 	for _, tc := range []struct {
 		name  string
 		input []byte
@@ -134,7 +165,7 @@ func TestCronConformanceInputAndExitCodes(t *testing.T) {
 		{"missing dir", nil, []string{"export"}},
 		{"bad header", []byte(`{}`), []string{"check", "--answers", "-"}},
 		{"incomplete declaration", []byte(`{"name":"example"}`), []string{"export", "--dir", t.TempDir(), "--declaration", "-"}},
-		{"unknown declaration field", []byte(`{"name":"example","failure_policy":"continue","typo":1}`), []string{"export", "--dir", t.TempDir(), "--declaration", "-"}},
+		{"unmatched malformed output", unmatchedMalformed, []string{"check", "--answers", "-"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := runConformance(t.Context(), t, tc.input, tc.args...)
@@ -146,60 +177,11 @@ func TestCronConformanceInputAndExitCodes(t *testing.T) {
 	}
 }
 
-func TestCronConformanceUnmatchedOutputValidation(t *testing.T) {
-	lines := bytes.Split(bytes.TrimSpace(conformanceAnswers(t, conformance.Reference{}.Declare())), []byte{'\n'})
-	var original conformance.Answer
-	if err := json.Unmarshal(lines[1], &original); err != nil {
-		t.Fatal(err)
-	}
-	if len(original.Outputs) != 1 {
-		t.Fatalf("expected a one-step scenario, got %d outputs", len(original.Outputs))
-	}
-	for _, tc := range []struct {
-		name    string
-		unknown bool
-		output  jsontext.Value
-		code    int
-	}{
-		{"extra null", false, jsontext.Value(`null`), 3},
-		{"unknown null", true, jsontext.Value(`null`), 3},
-		{"extra missing members", false, jsontext.Value(`{}`), 3},
-		{"unknown wrong types", true, jsontext.Value(`{"attempts":1,"skipped":[],"status":"ok","occupied":false}`), 3},
-		{"extra valid", false, original.Outputs[0], 1},
-		{"unknown valid", true, original.Outputs[0], 1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			answer := original
-			answer.Outputs = append(append([]jsontext.Value{}, original.Outputs...), tc.output)
-			if tc.unknown {
-				answer.Name = "unknown/scenario"
-				answer.Outputs = []jsontext.Value{tc.output}
-			}
-			raw, err := json.Marshal(answer)
-			if err != nil {
-				t.Fatal(err)
-			}
-			input := bytes.Join([][]byte{lines[0], raw}, []byte{'\n'})
-			report, err := runConformance(t.Context(), t, input, "check", "--answers", "-")
-			var cli *cliError
-			if !errors.As(err, &cli) || cli.ExitCode != tc.code {
-				t.Fatalf("want exit %d, got %v", tc.code, err)
-			}
-			if tc.code == 3 && !strings.Contains(err.Error(), "malformed output") {
-				t.Fatalf("want malformed output error, got %v", err)
-			}
-			if tc.code == 1 && !bytes.Contains(report, []byte(answer.Name)) {
-				t.Fatalf("missing named failure in %s", report)
-			}
-		})
-	}
-}
-
 func TestCronConformanceNamedDropMismatch(t *testing.T) {
 	d := conformance.Reference{}.Declare()
 	d.DropRecords = true
 	d.ForbidDeferral = "drop_after_grace"
-	original := conformanceAnswers(t, d)
+	original := conformanceAnswers(t, conformance.Schema, d)
 	lines := bytes.Split(bytes.TrimSpace(original), []byte{'\n'})
 	var answers []conformance.Answer
 	for i := 1; i < len(lines); i++ {
@@ -256,8 +238,8 @@ func TestConformanceInputCancellationAndLimit(t *testing.T) {
 		name string
 		read func(context.Context, io.Reader) ([]byte, error)
 	}{
-		{"conformance", func(ctx context.Context, reader io.Reader) ([]byte, error) {
-			return readConformanceFile(ctx, reader, "-")
+		{"direct", func(ctx context.Context, reader io.Reader) ([]byte, error) {
+			return readCronInput(ctx, reader, "-", conformanceInputLimit)
 		}},
 		{"request", func(ctx context.Context, reader io.Reader) ([]byte, error) {
 			cmd := newCronCmd()

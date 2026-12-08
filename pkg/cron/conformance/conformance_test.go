@@ -33,6 +33,32 @@ func TestFrozenReference(t *testing.T) {
 }
 
 func TestDefaultExportBytes(t *testing.T) {
+	for _, record := range []bool{false, true} {
+		d := Reference{}.Declare()
+		d.DropRecords = record
+		suite, err := NewSuite(t.Context(), SchemaV2, d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files, err := suite.ExportFiles(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := files["drops.json"]; ok != record {
+			t.Fatalf("drop bundle present=%v, recording=%v", ok, record)
+		}
+		for name, raw := range files {
+			var header struct {
+				Schema string `json:"schema"`
+			}
+			if err := json.Unmarshal(raw, &header); err != nil {
+				t.Fatal(err)
+			}
+			if header.Schema != SchemaV2 {
+				t.Fatalf("%s schema %s", name, header.Schema)
+			}
+		}
+	}
 	files, err := ExportFiles(t.Context(), Reference{}.Declare())
 	if err != nil {
 		t.Fatal(err)
@@ -77,6 +103,10 @@ func TestDeclarationContract(t *testing.T) {
 				t.Fatalf("expected named %s error, got %v", tc.field, err)
 			}
 		})
+	}
+	var unknown Declaration
+	if err := json.Unmarshal([]byte(`{"name":"example","failure_policy":"continue","typo":1}`), &unknown); err == nil {
+		t.Fatal("accepted unknown declaration field")
 	}
 	for _, mode := range []string{`""`, `null`, `"invalid"`} {
 		raw := fmt.Appendf(nil, `{"name":"example","failure_policy":"continue","forbid_deferral":%s}`, mode)
@@ -213,6 +243,49 @@ func TestCheckerRejectsAnswerSets(t *testing.T) {
 			}
 			if (len(report.Failed) == 0) != (tc.name == "valid") {
 				t.Fatalf("%+v", report)
+			}
+		})
+	}
+	// Unmatched outputs must still be structurally validated before comparison.
+	original := answers[0]
+	for _, tc := range []struct {
+		name      string
+		unknown   bool
+		output    jsontext.Value
+		malformed bool
+	}{
+		{"extra null", false, jsontext.Value(`null`), true},
+		{"unknown null", true, jsontext.Value(`null`), true},
+		{"extra missing members", false, jsontext.Value(`{}`), true},
+		{"unknown wrong types", true, jsontext.Value(`{"attempts":1,"skipped":[],"status":"ok","occupied":false}`), true},
+		{"extra valid", false, original.Outputs[0], false},
+		{"unknown valid", true, original.Outputs[0], false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			answer := original
+			answer.Outputs = append(append([]jsontext.Value{}, original.Outputs...), tc.output)
+			if tc.unknown {
+				answer.Name = "unknown/scenario"
+				answer.Outputs = []jsontext.Value{tc.output}
+			}
+			report, err := Check(t.Context(), d, []Answer{answer})
+			if tc.malformed {
+				if err == nil || !strings.Contains(err.Error(), "malformed output") {
+					t.Fatalf("expected malformed output: %+v %v", report, err)
+				}
+			} else {
+				if err != nil {
+					t.Fatal(err)
+				}
+				found := false
+				for _, failure := range report.Failed {
+					if failure.Name == answer.Name {
+						found = true
+					}
+				}
+				if !found {
+					t.Fatalf("expected named mismatch: %+v", report)
+				}
 			}
 		})
 	}

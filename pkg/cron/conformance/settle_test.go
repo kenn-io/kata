@@ -30,12 +30,17 @@ func TestSettlementTimeline(t *testing.T) {
 		skipped        []string
 		occupied       bool
 	}{
+		{name: "no attempt at deadline", steps: []WorkflowStep{{Key: "a"}}, offers: map[string][]Attempt{"a": {offer("succeeded", 5, 6)}}, timeout: 5, status: "failed", counts: map[string]int{"a": 0}},
+		{name: "completed before equal cutoffs", steps: []WorkflowStep{{Key: "a"}}, offers: map[string][]Attempt{"a": {offer("succeeded", 0, 3)}}, timeout: 5, cancel: func() *time.Time { v := at(5); return &v }(), certain: true, status: "succeeded", counts: map[string]int{"a": 1}},
+		{name: "earlier cancellation", steps: []WorkflowStep{{Key: "a"}}, offers: map[string][]Attempt{"a": {offer("running", 0, 0)}}, timeout: 5, cancel: func() *time.Time { v := at(4); return &v }(), certain: true, status: "cancelled", counts: map[string]int{"a": 1}},
+		{name: "earlier timeout", steps: []WorkflowStep{{Key: "a"}}, offers: map[string][]Attempt{"a": {offer("running", 0, 0)}}, timeout: 5, cancel: func() *time.Time { v := at(6); return &v }(), certain: true, status: "failed", counts: map[string]int{"a": 1}},
 		{name: "retry gap before cutoff", steps: []WorkflowStep{{Key: "a", Retries: 1}}, offers: map[string][]Attempt{"a": {offer("failed", 0, 1)}}, certain: true, status: "running", counts: map[string]int{"a": 1}, occupied: true},
 		{name: "retry gap after cutoff", steps: []WorkflowStep{{Key: "a", Retries: 1}}, offers: map[string][]Attempt{"a": {offer("failed", 0, 1)}}, timeout: 5, status: "failed", counts: map[string]int{"a": 1}},
 		{name: "unknown holds with another failure", steps: []WorkflowStep{{Key: "a"}, {Key: "b"}}, offers: map[string][]Attempt{"a": {offer("failed", 0, 1)}, "b": {offer("unknown", 0, 2)}}, status: "unknown", counts: map[string]int{"a": 1, "b": 1}, occupied: true},
 		{name: "certain cancellation outranks failure", steps: []WorkflowStep{{Key: "a"}, {Key: "b"}}, offers: map[string][]Attempt{"a": {offer("failed", 0, 1)}, "b": {offer("running", 0, 0)}}, cancel: func() *time.Time { v := at(5); return &v }(), certain: true, status: "cancelled", counts: map[string]int{"a": 1, "b": 1}},
 		{name: "equal certain", steps: []WorkflowStep{{Key: "a"}}, offers: map[string][]Attempt{"a": {offer("running", 0, 0)}}, timeout: 5, cancel: func() *time.Time { v := at(5); return &v }(), certain: true, status: "cancelled", counts: map[string]int{"a": 1}, occupied: false},
 		{name: "equal uncertain", steps: []WorkflowStep{{Key: "a"}}, offers: map[string][]Attempt{"a": {offer("running", 0, 0)}}, timeout: 5, cancel: func() *time.Time { v := at(5); return &v }(), certain: false, status: "unknown", counts: map[string]int{"a": 1}, occupied: true},
+		{name: "waiting dependency", steps: []WorkflowStep{{Key: "a"}, {Key: "b", After: []string{"a"}}}, offers: map[string][]Attempt{"a": {offer("running", 0, 0)}}, status: "running", counts: map[string]int{"a": 1, "b": 0}, occupied: true},
 		{name: "stop equal-time prerequisite", steps: []WorkflowStep{{Key: "a"}, {Key: "b", After: []string{"a"}}}, offers: map[string][]Attempt{"a": {offer("succeeded", 0, 0)}, "b": {offer("failed", 0, 0)}}, policy: "stop", status: "failed", counts: map[string]int{"a": 1, "b": 1}},
 		{name: "stop started independent", steps: []WorkflowStep{{Key: "a"}, {Key: "b"}}, offers: map[string][]Attempt{"a": {offer("failed", 0, 2)}, "b": {offer("succeeded", 1, 3)}}, policy: "stop", status: "failed", counts: map[string]int{"a": 1, "b": 1}},
 		{name: "stop unstarted independent", steps: []WorkflowStep{{Key: "a"}, {Key: "b"}}, offers: map[string][]Attempt{"a": {offer("failed", 0, 2)}, "b": {offer("succeeded", 2, 3)}}, policy: "stop", status: "failed", counts: map[string]int{"a": 1, "b": 0}, skipped: []string{"b"}},
@@ -47,7 +52,6 @@ func TestSettlementTimeline(t *testing.T) {
 		{name: "stop terminal ties/cancelled/reversed=true", steps: []WorkflowStep{{Key: "x"}, {Key: "a"}}, offers: map[string][]Attempt{"a": {offer("running", 0, 0)}}, policy: "stop", timeout: 2, certain: true, status: "cancelled", counts: map[string]int{"a": 1, "x": 0}, cancel: func() *time.Time { v := at(2); return &v }()},
 		{name: "stop terminal ties/deadline/reversed=false", steps: []WorkflowStep{{Key: "a"}, {Key: "x"}}, offers: map[string][]Attempt{"a": {offer("running", 0, 0)}}, policy: "stop", timeout: 2, certain: true, status: "failed", counts: map[string]int{"a": 1, "x": 0}},
 		{name: "stop terminal ties/deadline/reversed=true", steps: []WorkflowStep{{Key: "x"}, {Key: "a"}}, offers: map[string][]Attempt{"a": {offer("running", 0, 0)}}, policy: "stop", timeout: 2, certain: true, status: "failed", counts: map[string]int{"a": 1, "x": 0}},
-		{name: "waiting dependency", steps: []WorkflowStep{{Key: "a"}, {Key: "b", After: []string{"a"}}}, offers: map[string][]Attempt{"a": {offer("running", 0, 0)}}, status: "running", counts: map[string]int{"a": 1, "b": 0}, occupied: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := Reference{}.Declare()

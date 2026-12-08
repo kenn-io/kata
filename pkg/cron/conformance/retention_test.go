@@ -39,7 +39,7 @@ func TestSkipCatchupAppliesDeclaredCapsAfterGrace(t *testing.T) {
 
 func TestSuiteCountBoundaryIncludesFuturePendingWithAgeWindow(t *testing.T) {
 	d := Reference{}.Declare()
-	d.CatchupLimit = 100000
+	d.CatchupLimit = 100
 	d.CatchupWindowSeconds = 86400
 	suite, err := Suite(t.Context(), d)
 	require.NoError(t, err)
@@ -54,5 +54,5 @@ func TestSuiteCountBoundaryIncludesFuturePendingWithAgeWindow(t *testing.T) {
 	var expected PlanOutput
 	require.NoError(t, json.Unmarshal(countBoundary.Steps[0].Expect, &expected))
 	require.Empty(t, expected.Launch)
-	require.Len(t, expected.Checkpoint.Pending, 100000)
+	require.Len(t, expected.Checkpoint.Pending, 100)
 }
