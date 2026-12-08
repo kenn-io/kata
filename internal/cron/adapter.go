@@ -9,11 +9,8 @@ import (
 
 // AdapterSchedule evaluates profile-v1 clock triggers strictly after the cursor.
 // Intervals and @every start one effective step after replicated creation.
-// Validate here as well: callers can supply a trigger without parsing a job.
+// Callers must pass a validated trigger.
 func AdapterSchedule(trigger Trigger, createdAt time.Time) (func(time.Time) time.Time, error) {
-	if err := trigger.Validate(); err != nil {
-		return nil, err
-	}
 	if createdAt.IsZero() || createdAt.Year() > 9999 {
 		return nil, invalid("adapter creation instant required")
 	}
@@ -87,6 +84,6 @@ func anchoredInterval(anchor time.Time, step time.Duration) func(time.Time) time
 			remainder = (remainder - 1 + seconds) % seconds
 			nanos += int64(time.Second)
 		}
-		return cursor.Add(time.Duration(seconds-remainder)*time.Second - time.Duration(nanos))
+		return advanceInterval(cursor, step, time.Duration(remainder)*time.Second+time.Duration(nanos))
 	}
 }

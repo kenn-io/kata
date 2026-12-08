@@ -59,8 +59,7 @@ func recurringNext(t Trigger, anchor time.Time) (func(time.Time) time.Time, erro
 			if elapsed == time.Duration(1<<63-1) {
 				return time.Time{}
 			}
-			remaining := step - elapsed%step
-			return cursor.Add(remaining).UTC()
+			return advanceInterval(cursor, step, elapsed%step).UTC()
 		}, nil
 	}
 	zone := t.Timezone
@@ -82,6 +81,10 @@ func recurringNext(t Trigger, anchor time.Time) (func(time.Time) time.Time, erro
 		return nil, err
 	}
 	return schedule.Next, nil
+}
+
+func advanceInterval(cursor time.Time, step, remainder time.Duration) time.Time {
+	return cursor.Add(step - remainder)
 }
 
 // RecurringProgress is replayable system metadata on a job's parent issue.

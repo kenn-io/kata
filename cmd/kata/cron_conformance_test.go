@@ -146,6 +146,55 @@ func TestCronConformanceInputAndExitCodes(t *testing.T) {
 	}
 }
 
+func TestCronConformanceUnmatchedOutputValidation(t *testing.T) {
+	lines := bytes.Split(bytes.TrimSpace(conformanceAnswers(t, conformance.Reference{}.Declare())), []byte{'\n'})
+	var original conformance.Answer
+	if err := json.Unmarshal(lines[1], &original); err != nil {
+		t.Fatal(err)
+	}
+	if len(original.Outputs) != 1 {
+		t.Fatalf("expected a one-step scenario, got %d outputs", len(original.Outputs))
+	}
+	for _, tc := range []struct {
+		name    string
+		unknown bool
+		output  jsontext.Value
+		code    int
+	}{
+		{"extra null", false, jsontext.Value(`null`), 3},
+		{"unknown null", true, jsontext.Value(`null`), 3},
+		{"extra missing members", false, jsontext.Value(`{}`), 3},
+		{"unknown wrong types", true, jsontext.Value(`{"attempts":1,"skipped":[],"status":"ok","occupied":false}`), 3},
+		{"extra valid", false, original.Outputs[0], 1},
+		{"unknown valid", true, original.Outputs[0], 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			answer := original
+			answer.Outputs = append(append([]jsontext.Value{}, original.Outputs...), tc.output)
+			if tc.unknown {
+				answer.Name = "unknown/scenario"
+				answer.Outputs = []jsontext.Value{tc.output}
+			}
+			raw, err := json.Marshal(answer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			input := bytes.Join([][]byte{lines[0], raw}, []byte{'\n'})
+			report, err := runConformance(t.Context(), t, input, "check", "--answers", "-")
+			var cli *cliError
+			if !errors.As(err, &cli) || cli.ExitCode != tc.code {
+				t.Fatalf("want exit %d, got %v", tc.code, err)
+			}
+			if tc.code == 3 && !strings.Contains(err.Error(), "malformed output") {
+				t.Fatalf("want malformed output error, got %v", err)
+			}
+			if tc.code == 1 && !bytes.Contains(report, []byte(answer.Name)) {
+				t.Fatalf("missing named failure in %s", report)
+			}
+		})
+	}
+}
+
 func TestCronConformanceNamedDropMismatch(t *testing.T) {
 	d := conformance.Reference{}.Declare()
 	d.DropRecords = true

@@ -277,6 +277,19 @@ func (suite FixtureSuite) Check(ctx context.Context, answers []Answer) (Report, 
 				}
 			}
 		}
+		// Outputs without a corresponding step can be either decision kind.
+		start := 0
+		if exists {
+			start = min(len(a.Outputs), len(scenario.Steps))
+		}
+		for i := start; i < len(a.Outputs); i++ {
+			raw := a.Outputs[i]
+			if _, _, planErr := decodePlanOutput(raw, suite.Declaration); planErr != nil {
+				if _, settleErr := decodeSettleOutput(raw); settleErr != nil {
+					return report, fmt.Errorf("%s decision %d: malformed output: neither plan (%v) nor settle (%v)", a.Name, i+1, planErr, settleErr)
+				}
+			}
+		}
 		seen[a.Name] = true
 		if diff != "" {
 			report.Failed = append(report.Failed, Failure{Name: a.Name, Diff: diff})

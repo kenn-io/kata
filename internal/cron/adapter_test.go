@@ -30,7 +30,7 @@ func TestAdapterScheduleProfile(t *testing.T) {
 			}
 		})
 	}
-	for _, trigger := range []Trigger{{Kind: "manual"}, {Kind: "interval"}, {Kind: "cron", Cron: "invalid"}} {
+	for _, trigger := range []Trigger{{Kind: "manual"}, {Kind: "cron", Cron: "invalid"}} {
 		if _, err := AdapterSchedule(trigger, anchor); err == nil {
 			t.Errorf("accepted %+v", trigger)
 		}
