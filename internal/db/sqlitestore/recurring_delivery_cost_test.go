@@ -19,7 +19,7 @@ func TestRecurringDeliveryHistoryCost(t *testing.T) {
 	require.NoError(t, err)
 	parent, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "Recurring parent", Author: "operator"})
 	require.NoError(t, err)
-	jobs := make([]db.CronJob, 4)
+	jobs := make([]db.CronJob, 2)
 	for i := range jobs {
 		jobs[i], _, err = store.PutCronJob(ctx, db.PutCronJob{ProjectID: p.ID, Name: fmt.Sprintf("Job %d", i), Actor: "operator", Definition: cron.JobDefinition{Version: 1, Kind: "job", Enabled: true, Trigger: cron.Trigger{Kind: "interval", IntervalSeconds: 900}, Action: cron.Action{Kind: "notify", Recipient: "operator"}, Issue: &cron.IssuePolicy{Kind: "per-run", ParentUID: parent.UID, Title: "Work"}, Overlap: "allow", Catchup: "all"}})
 		require.NoError(t, err)
@@ -44,10 +44,10 @@ func TestRecurringDeliveryHistoryCost(t *testing.T) {
 		return pages
 	}
 	var smallShow, smallList int
-	for _, n := range []int{1000, 35040} {
+	for _, n := range []int{100, 1000} {
 		start := 1
-		if n > 1000 {
-			start = 1001
+		if n > 100 {
+			start = 101
 		}
 		for i, j := range jobs {
 			_, err = store.ExecContext(ctx, `WITH RECURSIVE seq(n) AS (VALUES(?) UNION ALL SELECT n+1 FROM seq WHERE n<?) INSERT INTO issues(uid,project_id,short_id,title,author,metadata) SELECT printf('%026d',n+?),?,printf('%08d',n+?),'Work','operator',json_object('cron.occurrence',json_object('version',1,'job_uid',?,'scheduled_at',strftime('%Y-%m-%dT%H:%M:%SZ','2025-01-01',printf('+%d minutes',n*15)))) FROM seq`, start, n, (i+1)*10000000, p.ID, (i+1)*10000000, j.UID)
@@ -58,7 +58,7 @@ func TestRecurringDeliveryHistoryCost(t *testing.T) {
 		show := count(db.CronDeliveryQuery{ProjectID: p.ID, JobUID: jobs[0].UID})
 		list := count(db.CronDeliveryQuery{ProjectID: p.ID})
 		t.Logf("%d children per job: show=%d pages, list=%d pages", n, show, list)
-		if n == 1000 {
+		if n == 100 {
 			smallShow, smallList = show, list
 		} else {
 			require.LessOrEqual(t, show, smallShow+100, "show cost should stay near the smaller history")

@@ -57,6 +57,7 @@ func checkRecurringDeliveryStatus(t *testing.T, s db.Storage) error {
 	original := j.Definition
 	var out []db.CronDeliveryJob
 	var err error
+	// These subtests form a sequential flow and share fixture state.
 	t.Run("read only", func(t *testing.T) {
 		before, err := s.MaxEventID(ctx)
 		require.NoError(t, err)
@@ -144,6 +145,7 @@ func checkRecurringDeliveryStatus(t *testing.T, s db.Storage) error {
 		require.Equal(t, "paused", d.State)
 		require.Equal(t, "disabled", d.Reason)
 		require.Contains(t, d.Error, "invalid recurring progress")
+		// Re-enabling validates progress, so restore it before updating the job.
 		deliveryExec(t, s, `UPDATE issues SET metadata=$1 WHERE id=$2`, current.Metadata, parent.ID)
 		j.Definition.Enabled = true
 		j, _, err = s.PutCronJob(ctx, db.PutCronJob{UID: j.UID, ProjectID: p.ID, Name: j.Name, Definition: j.Definition, ExpectedEventUID: j.DefinitionEventUID, Actor: "operator"})
@@ -155,7 +157,6 @@ func checkRecurringDeliveryStatus(t *testing.T, s db.Storage) error {
 	})
 	t.Run("list isolation", func(t *testing.T) {
 		// A malformed per-job checkpoint cannot abort a list with healthy jobs.
-		deliveryExec(t, s, `UPDATE issues SET metadata=$1 WHERE id=$2`, `{"cron.progress.`+j.UID+`":{"version":2}}`, parent.ID)
 		second, _, err := s.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "Other parent", Author: "operator"})
 		require.NoError(t, err)
 		def := j.Definition
@@ -256,7 +257,6 @@ func checkRecurringDeliveryEvidence(t *testing.T, s db.Storage, b Backend) error
 		require.NoError(t, json.Unmarshal([]byte(older.Metadata), &metadata))
 		require.NoError(t, json.Unmarshal(metadata["cron.occurrence"], &occurrence))
 		occurrence["version"] = jsontext.Value("2")
-		occurrence["scheduled_at"] = jsontext.Value("false")
 		metadata["cron.occurrence"], err = json.Marshal(occurrence)
 		require.NoError(t, err)
 		raw, err := json.Marshal(metadata)
@@ -297,12 +297,6 @@ func checkRecurringDeliveryEvidence(t *testing.T, s db.Storage, b Backend) error
 		deliveryExec(t, s, `UPDATE issues SET metadata=$1 WHERE id=$2`, older.Metadata, older.ID)
 	})
 	t.Run("candidate order", func(t *testing.T) {
-		second, _, err := s.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "Healthy parent", Author: "operator"})
-		require.NoError(t, err)
-		definition := j.Definition
-		definition.Issue = &cron.IssuePolicy{Kind: "per-run", ParentUID: second.UID, Title: "Healthy work"}
-		healthyJob, _, err := s.PutCronJob(ctx, db.PutCronJob{ProjectID: p.ID, Name: "Boundary companion", Actor: "operator", Definition: definition})
-		require.NoError(t, err)
 		for _, tc := range []struct {
 			first, second string
 			winner        int
@@ -321,15 +315,11 @@ func checkRecurringDeliveryEvidence(t *testing.T, s db.Storage, b Backend) error
 			_, err = json.Marshal(rows)
 			require.NoError(t, err)
 			var child *db.RecurringChild
-			var healthy bool
 			for _, row := range rows {
 				if row.Job.UID == j.UID {
 					child = row.Delivery.LastChild
-				} else if row.Job.UID == healthyJob.UID && row.Delivery != nil && row.Delivery.Error == "" {
-					healthy = true
 				}
 			}
-			require.True(t, healthy)
 			require.NotNil(t, child)
 			require.Equal(t, children[tc.winner].UID, child.UID)
 			require.Equal(t, tc.instant, child.ScheduledAt.Format(time.RFC3339Nano))

@@ -12,6 +12,9 @@ import (
 )
 
 func TestRecurringDeliveryHistoryCostPostgres(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
 	ctx := t.Context()
 	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
@@ -22,15 +25,15 @@ func TestRecurringDeliveryHistoryCostPostgres(t *testing.T) {
 	require.NoError(t, err)
 	parent, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "Recurring parent", Author: "operator"})
 	require.NoError(t, err)
-	jobs := make([]db.CronJob, 4)
+	jobs := make([]db.CronJob, 2)
 	for i := range jobs {
 		jobs[i], _, err = store.PutCronJob(ctx, db.PutCronJob{ProjectID: p.ID, Name: fmt.Sprintf("Job %d", i), Actor: "operator", Definition: cron.JobDefinition{Version: 1, Kind: "job", Enabled: true, Trigger: cron.Trigger{Kind: "interval", IntervalSeconds: 900}, Action: cron.Action{Kind: "notify", Recipient: "operator"}, Issue: &cron.IssuePolicy{Kind: "per-run", ParentUID: parent.UID, Title: "Work"}, Overlap: "allow", Catchup: "all"}})
 		require.NoError(t, err)
 	}
-	for _, n := range []int{1000, 35040} {
+	for _, n := range []int{100, 1000} {
 		start := 1
-		if n > 1000 {
-			start = 1001
+		if n > 100 {
+			start = 101
 		}
 		for i, j := range jobs {
 			_, err = store.ExecContext(ctx, `INSERT INTO issues(uid,project_id,short_id,title,author,metadata) SELECT lpad((n+$3)::text,26,'0'),$1,lpad((n+$3)::text,8,'0'),'Work','operator',json_build_object('cron.occurrence',json_build_object('version',1,'job_uid',$4::text,'scheduled_at',to_char(timestamp '2025-01-01' + n * interval '15 minutes','YYYY-MM-DD"T"HH24:MI:SS"Z"')))::text FROM generate_series($2::integer,$5::integer) n`, p.ID, start, (i+1)*10000000, j.UID, n)

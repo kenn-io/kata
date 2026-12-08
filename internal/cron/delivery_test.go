@@ -20,6 +20,7 @@ func TestDescribeRecurring(t *testing.T) {
 
 	t.Run("preview exhausted", func(t *testing.T) {
 		j := nativeJob(t)
+		j.Catchup = "latest"
 		last := time.Date(9999, time.December, 31, 23, 59, 59, 0, time.UTC)
 		progress := RecurringProgress{Version: 1, Anchor: last, Through: last}
 		_, err := DescribeRecurring(j, definitionUID, progress, last)

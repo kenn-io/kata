@@ -528,7 +528,7 @@ func TestCronJobCreateExplainsUnsupportedCron(t *testing.T) {
 }
 
 // The status clock is explicit so the boundary is independent of wall time.
-func deliveryHTTPFixture(t *testing.T) (*testenv.Env, db.Project, db.Issue, db.CronJob, time.Time) {
+func deliveryHTTPFixture(t *testing.T) (*testenv.Env, db.Project, db.CronJob, time.Time) {
 	t.Helper()
 	now := time.Now().UTC().Add(5 * time.Hour)
 	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *daemon.ServerConfig) { cfg.UIClock = func() time.Time { return now } })
@@ -537,13 +537,11 @@ func deliveryHTTPFixture(t *testing.T) (*testenv.Env, db.Project, db.Issue, db.C
 	require.NoError(t, err)
 	j, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Check service", Actor: "worker", Definition: cron.JobDefinition{Version: 1, Kind: "job", Enabled: true, Trigger: cron.Trigger{Kind: "interval", IntervalSeconds: 7200}, Action: cron.Action{Kind: "notify", Recipient: "current-owner-or-author"}, Issue: &cron.IssuePolicy{Kind: "per-run", ParentUID: parent.UID, Title: "Check service"}, Overlap: "allow", Catchup: "latest"}})
 	require.NoError(t, err)
-	parent, err = env.DB.IssueByID(t.Context(), parent.ID)
-	require.NoError(t, err)
-	return env, p, parent, j, now
+	return env, p, j, now
 }
 
 func TestCronJobDeliveryResponses(t *testing.T) {
-	env, p, _, j, now := deliveryHTTPFixture(t)
+	env, p, j, now := deliveryHTTPFixture(t)
 	base := fmt.Sprintf("/api/v1/projects/%d/cron/jobs", p.ID)
 	path := base + "/" + j.UID
 	t.Run("show", func(t *testing.T) {
