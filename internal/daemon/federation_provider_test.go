@@ -114,11 +114,6 @@ func TestRemovedProviderResumesPendingLeaveBeforeFence(t *testing.T) {
 	require.Len(t, events, 1)
 }
 
-type providerPendingBarrier struct {
-	config.FederationManagedCredentialStore
-	marked chan struct{}
-}
-
 type providerChangedAfterConfirm struct {
 	config.FederationManagedCredentialStore
 	lists int
@@ -214,14 +209,6 @@ func TestProviderLeaveReportsUnconfirmedAccess(t *testing.T) {
 	assert.Contains(t, string(raw), "retry")
 }
 
-func (s *providerPendingBarrier) ReplaceManagedFederationCredential(ctx context.Context, expected, replacement config.FederationManagedCredentialReservation) error {
-	err := s.FederationManagedCredentialStore.ReplaceManagedFederationCredential(ctx, expected, replacement)
-	if err == nil && replacement.Credential.LeavePending {
-		close(s.marked)
-	}
-	return err
-}
-
 func TestProviderLeaveRejectsRequestChangedDuringDrain(t *testing.T) {
 	_, mapping := providerMapping(t)
 	t.Setenv("KATA_TEST_PROVIDER_CONFIRM_STATUS", "released")
@@ -230,7 +217,7 @@ func TestProviderLeaveRejectsRequestChangedDuringDrain(t *testing.T) {
 	store := openReplicaServiceStore(t)
 	f := seedPendingProviderMove(t, store, mapping)
 	require.ErrorIs(t, store.ValidateFederationLeave(ctx, f.source.ID), db.ErrFederationResetBlockedByPendingPush)
-	credentials := &providerPendingBarrier{FederationManagedCredentialStore: config.DefaultFederationCredentialStore(), marked: make(chan struct{})}
+	credentials := newLeavePendingBarrierCredentialStore(config.DefaultFederationCredentialStore())
 	baseline := config.FederationManagedCredentialReservation{ProjectUID: f.source.UID, Credential: f.credential}
 	finish, err := daemon.BeginFederationReplicaHubOperation(ctx, store, credentials, f.source.Name, baseline)
 	require.NoError(t, err)
@@ -245,7 +232,7 @@ func TestProviderLeaveRejectsRequestChangedDuringDrain(t *testing.T) {
 		prepared <- err
 	}()
 	select {
-	case <-credentials.marked:
+	case <-credentials.leavePending:
 	case <-ctx.Done():
 		t.Fatalf("wait for pending leave: %v", ctx.Err())
 	}
@@ -466,7 +453,8 @@ func TestFederationProviderRejoinsDetachedProject(t *testing.T) {
 
 func TestFederationProviderPersistsBeforeContactAndResumes(t *testing.T) {
 	catalog, mapping := providerMapping(t)
-	store := openReplicaServiceStore(t)
+	env := testenv.New(t)
+	store := env.DB
 	project, err := store.CreateProject(t.Context(), mapping.SpokeProject)
 	require.NoError(t, err)
 	t.Setenv("KATA_TEST_PROVIDER_STATUS", "approval_required")
@@ -528,8 +516,9 @@ func TestFederationProviderPersistsBeforeContactAndResumes(t *testing.T) {
 
 	// Release can fail offline without losing the saved operation. It blocks
 	// authorize, and a retry closes only this exact provider-owned operation.
-	_, err = daemon.ReleaseFederationProvider(t.Context(), store, credentials, project.ID)
-	require.Error(t, err)
+	path := fmt.Sprintf("/api/v1/federation/replicas/%d/actions/leave", project.ID)
+	response, raw := envDoRaw(t, env, http.MethodPost, path, map[string]any{"actor": "worker"}, nil)
+	require.Equal(t, http.StatusServiceUnavailable, response.StatusCode, string(raw))
 	retained, found, err := credentials.FindManagedFederationCredential(t.Context(), mapping.SpokeProject)
 	require.NoError(t, err)
 	require.True(t, found)
@@ -539,8 +528,11 @@ func TestFederationProviderPersistsBeforeContactAndResumes(t *testing.T) {
 	_, err = daemon.AuthorizeFederationProvider(t.Context(), store, credentials, catalog, mapping)
 	require.ErrorIs(t, err, daemon.ErrFederationReplicaLeavePending)
 	t.Setenv("KATA_TEST_PROVIDER_STATUS", "released")
-	released, err := daemon.ReleaseFederationProvider(t.Context(), store, credentials, project.ID)
+	response, raw = envDoRaw(t, env, http.MethodPost, path, map[string]any{"actor": "worker"}, nil)
+	require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
+	released, found, err := credentials.FindManagedFederationCredential(t.Context(), mapping.SpokeProject)
 	require.NoError(t, err)
+	require.True(t, found)
 	assert.Equal(t, federationprovider.StatusReleased, released.Credential.Provider.Status)
 	assert.Equal(t, pending.Credential.Provider.RequestID, released.Credential.Provider.RequestID)
 	_, err = store.ProjectByID(t.Context(), project.ID)
@@ -549,8 +541,6 @@ func TestFederationProviderPersistsBeforeContactAndResumes(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.True(t, peer.Equal(peerAfter), "releasing one request must not change another credential")
-	_, err = daemon.LeaveFederationReplica(t.Context(), store, credentials, nil, project.ID)
-	require.NoError(t, err)
 	closed, found, err := credentials.FindManagedFederationCredential(t.Context(), mapping.SpokeProject)
 	require.NoError(t, err)
 	require.True(t, found, "closed request prevents a still-configured mapping reopening after restart")

@@ -420,23 +420,6 @@ func exchangeFederationProvider(
 	return replacement, nil
 }
 
-// ReleaseFederationProvider fences local provider work before requesting exact
-// release. It retains the credential and request until confirmed, including
-// when the helper is offline. The caller may detach after status released.
-func ReleaseFederationProvider(
-	ctx context.Context, store db.Storage, credentials config.FederationCredentialStore, projectID int64,
-) (config.FederationManagedCredentialReservation, error) {
-	managed, err := managedCredentialStore(credentials)
-	if err != nil {
-		return config.FederationManagedCredentialReservation{}, err
-	}
-	project, err := store.ProjectByID(ctx, projectID)
-	if err != nil {
-		return config.FederationManagedCredentialReservation{}, err
-	}
-	return releaseFederationProvider(ctx, store, managed, project, uuid.UUID{})
-}
-
 // ReleaseRemovedFederationProvider resolves retained identity even when the
 // project's local name changed or its unbound row was purged.
 func ReleaseRemovedFederationProvider(ctx context.Context, store db.Storage, managed config.FederationManagedCredentialStore, saved config.FederationManagedCredentialReservation) (config.FederationManagedCredentialReservation, db.Project, error) {
