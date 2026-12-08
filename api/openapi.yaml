@@ -5132,6 +5132,11 @@ components:
           items:
             $ref: "#/components/schemas/CronJob"
           type: array
+        last_runs:
+          additionalProperties:
+            $ref: "#/components/schemas/CronRun"
+          description: Each listed job's latest run by creation time, then UID, keyed by job UID; a job that never ran has no entry
+          type: object
         passovers:
           additionalProperties:
             additionalProperties: true
@@ -5167,6 +5172,7 @@ components:
       required:
         - jobs
         - passovers
+        - last_runs
         - project_pause
       type: object
     ListCronVersionsResponseBody:
@@ -10859,6 +10865,24 @@ paths:
           name: include_deleted
           schema:
             type: boolean
+        - description: List only jobs whose latest run has any of these statuses, or never_ran for jobs without runs; repeat the parameter for several
+          explode: true
+          in: query
+          name: status
+          schema:
+            description: List only jobs whose latest run has any of these statuses, or never_ran for jobs without runs; repeat the parameter for several
+            items:
+              enum:
+                - running
+                - succeeded
+                - failed
+                - cancelled
+                - unknown
+                - skipped
+                - never_ran
+              type: string
+            maxItems: 7
+            type: array
       responses:
         "200":
           content:
