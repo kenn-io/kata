@@ -40,8 +40,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
 - Close abandoned running cron runs under your own attribution with
   `kata cron run reap <run-uid>` (API `0.108.0`). Reap previews by default,
   `--apply` records an `unknown` outcome while keeping the original starter,
-  summary, and timestamps, and `--force` permits reaping before a run's stale
-  deadline or when its stored job definition cannot be decoded by this daemon.
+  summary, and start/end timestamps, and `--force` permits reaping before a
+  run's stale deadline or when its stored job definition cannot be decoded by
+  this daemon.
   Reap does not stop a running process, and a late adapter can still report the
   final outcome after refreshing the revision. See
   [Reap abandoned evidence](reference/cron.md#reap-abandoned-evidence).
