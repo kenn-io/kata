@@ -91,9 +91,11 @@ const (
 	kindNotFound      errKind = "not_found"
 	kindConflict      errKind = "conflict"
 	kindConfirm       errKind = "confirm"
-	kindDaemonUnavail errKind = "daemon_unavailable"
-	kindServerBusy    errKind = "server_busy"
-	kindInternal      errKind = "internal"
+	kindDaemonUnavail     errKind = "daemon_unavailable"
+	kindServerBusy        errKind = "server_busy"
+	kindFederationOffline errKind = "federation_offline"
+	kindClaimPending      errKind = "claim_pending"
+	kindInternal          errKind = "internal"
 	kindChecksFailed  errKind = "checks_failed"
 )
 
@@ -820,8 +822,13 @@ func apiErrFromBody(status int, bs []byte) *cliError {
 		}
 	}
 	kind := kindForStatus(status)
-	if env.Error.Code == api.CodeServerBusy {
+	switch env.Error.Code {
+	case api.CodeServerBusy:
 		kind = kindServerBusy
+	case "federation_offline":
+		kind = kindFederationOffline
+	case api.CodeClaimPending:
+		kind = kindClaimPending
 	}
 	return &cliError{
 		HTTPStatus: status,
@@ -836,7 +843,8 @@ func apiErrFromBody(status int, bs []byte) *cliError {
 
 // mapStatusToExit maps an HTTP status and error code to a CLI exit code.
 func mapStatusToExit(status int, code string) int {
-	if code == api.CodeServerBusy {
+	switch code {
+	case api.CodeServerBusy, "federation_offline", api.CodeClaimPending:
 		return ExitDaemonUnavail
 	}
 	switch status {

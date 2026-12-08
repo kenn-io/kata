@@ -41,7 +41,20 @@ func ParsePrefixedErrorEnvelope(raw string) (string, ErrorBody, bool) {
 	return raw[:start], envelope.Error, true
 }
 
-const CodeServerBusy = "server_busy"
+const (
+	CodeServerBusy   = "server_busy"
+	CodeClaimPending = "claim_pending"
+
+	// RequestTimeoutHeader carries a non-streaming client's remaining request
+	// budget in milliseconds so daemon handlers that forward to upstream peers
+	// can return a diagnostic answer before the client gives up.
+	RequestTimeoutHeader = "X-Kata-Request-Timeout-Ms"
+
+	// ClaimAttemptHeader carries an opaque spoke-generated attempt identifier on
+	// forwarded --if-unowned --ttl claims so the hub can distinguish a retry of
+	// an ambiguous earlier attempt from a competing session sharing an actor.
+	ClaimAttemptHeader = "X-Kata-Claim-Attempt"
+)
 
 // BusyRefusal classifies a 429 body and returns its busy message and code.
 func BusyRefusal(body []byte, host string) (string, string, bool) {

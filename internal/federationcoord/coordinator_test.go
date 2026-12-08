@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -129,5 +130,30 @@ func TestRebindCancelsAndWaitsForHeldRequest(t *testing.T) {
 		release()
 	case <-time.After(time.Second):
 		t.Fatal("rebind did not finish")
+	}
+}
+
+func TestBeginSyncRespectsContextWhileRebindHoldsGate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		key := t.Name()
+		releaseRebind, err := BeginRebind(t.Context(), key, nil, 1)
+		require.NoError(t, err)
+		defer releaseRebind()
+
+		syncCtx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		_, err = BeginSync(syncCtx, key, nil, 1)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+	})
+}
+
+func TestBeginSyncSafeAcrossSeparateSynctestBubbles(t *testing.T) {
+	key := t.Name()
+	for range 2 {
+		synctest.Test(t, func(t *testing.T) {
+			release, err := TryBeginSync(t.Context(), key, nil, 1)
+			require.NoError(t, err)
+			release()
+		})
 	}
 }
