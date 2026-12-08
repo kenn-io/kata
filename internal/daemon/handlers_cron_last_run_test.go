@@ -20,10 +20,7 @@ func TestCronJobLastRunAndStatusFilter(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
 	project := seedProject(t, env, "example-project")
 	put := func(name string) db.CronJob {
-		job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{
-			ProjectID: project.ID, Name: name, Actor: "worker",
-			Definition: cron.JobDefinition{Version: 1, Kind: "job", Trigger: cron.Trigger{Kind: "manual"}, Action: cron.Action{Kind: "execute", Prompt: "Review"}, Issue: &cron.IssuePolicy{Kind: "per-run", Title: "Review"}, Overlap: "allow", Catchup: "skip"},
-		})
+		job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: name, Actor: "worker", Definition: cronHTTPDefinition(t)})
 		require.NoError(t, err)
 		return job
 	}
