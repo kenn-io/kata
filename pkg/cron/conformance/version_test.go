@@ -3,6 +3,8 @@ package conformance
 import (
 	"context"
 	"encoding/json/v2"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -77,6 +79,41 @@ func TestFixtureVersionsAreExplicit(t *testing.T) {
 	}
 	if _, err := loadBundleVersion(raw, SchemaV2); err == nil {
 		t.Fatal("accepted v1 bundle as v2")
+	}
+}
+
+func TestSuiteOperationsRejectUnsupportedSchema(t *testing.T) {
+	ref := Reference{}
+	suite, err := NewSuite(t.Context(), SchemaV2, ref.Declare())
+	if err != nil {
+		t.Fatal(err)
+	}
+	suite.Schema = "kata.cron.adapter-conformance/v3"
+	if os.Getenv("KATA_UNSUPPORTED_SCHEMA_CHILD") == "1" {
+		RunSuite(t, ref, suite)
+		return
+	}
+
+	answers := make([]Answer, 0, len(suite.Scenarios))
+	for _, scenario := range suite.Scenarios {
+		answer, err := Execute(t.Context(), ref, scenario)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answers = append(answers, answer)
+	}
+	if report, err := suite.Check(t.Context(), answers); err == nil {
+		t.Errorf("Check accepted unsupported schema: passed=%d failed=%d", report.Passed, len(report.Failed))
+	}
+	if files, err := suite.ExportFiles(t.Context()); err == nil {
+		t.Errorf("ExportFiles accepted unsupported schema and returned %d files", len(files))
+	}
+
+	//nolint:gosec // Runs the current test binary with a constant test-name filter.
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestSuiteOperationsRejectUnsupportedSchema$")
+	cmd.Env = append(os.Environ(), "KATA_UNSUPPORTED_SCHEMA_CHILD=1")
+	if output, err := cmd.CombinedOutput(); err == nil {
+		t.Errorf("RunSuite accepted unsupported schema: %s", output)
 	}
 }
 
