@@ -891,11 +891,12 @@ close event. It is omitted when the close names no issue, when the issue no
 longer exists, when its project is archived, and for every issue-scoped token.
 Otherwise it goes to any caller who can read both the project the issue was
 closed in and the successor's project, so such a caller who cannot read the
-former (for example after the issue moved) gets none. Embedded host principals are the exception: they get a
-successor only when it is in the closed issue's own project and the issue is
-still in the project it was closed in. A search hit whose row the shared
-server served carries none; in hybrid search the local row wins for an issue
-both sides return, so that hit keeps its successor.
+former (for example after the issue moved) gets none. Embedded host principals
+are the exception: they get a successor only when it is in the closed issue's
+own project and the issue is still in the project it was closed in. A search
+hit whose row the shared server served carries none. When the shared server
+answers semantically, the local row wins for an issue both sides return and
+keeps its successor; when it answers lexically, the higher-ranked copy wins.
 Requires API 0.110.0.
 
 ## Listing issues
