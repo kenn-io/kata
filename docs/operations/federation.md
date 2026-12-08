@@ -1592,8 +1592,10 @@ matches. If a rotated approval names a different actor while local work remains
 under the previous actor, `kata federation status` reports `actor_mismatch` and
 keeps local edits unquarantined. Active cron runs clear on their own when they
 finish; unsent edits under the previous actor do not clear by waiting and
-require ending the mismatched approval to rotate back to the bound actor or
-leaving and rejoining the replica.
+require ending the mismatched approval on the hub to rotate back to the bound
+actor, or leaving and rejoining the replica (rejoining under a different actor
+keeps rejected old-actor edits local-only; rejoin with the original actor if
+those edits must reach the hub).
 
 If the helper cannot run, exits with an error, or answers with something Kata
 cannot read, the mapping stays pending with the category `provider_failed` and
