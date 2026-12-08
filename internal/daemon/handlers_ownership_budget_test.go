@@ -809,6 +809,123 @@ func TestClaim_TimedAssignmentConcurrentHubRetriesWaitForRegistration(t *testing
 	})
 }
 
+func TestClaim_TimedAssignmentPostCommit404AnnotatesPendingAndDownstreamRecovers(t *testing.T) {
+	var claimCalls atomic.Int32
+	f := newSpokeBudgetFixture(t, func(target *url.URL, proxy *httputil.ReverseProxy) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/actions/claim") && claimCalls.Add(1) == 1 {
+				bodyBytes, readErr := io.ReadAll(r.Body)
+				if readErr == nil {
+					fwd := r.Clone(r.Context())
+					fwd.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+					fwd.ContentLength = int64(len(bodyBytes))
+					fwd.Host = target.Host
+					proxy.ServeHTTP(httptest.NewRecorder(), fwd)
+				}
+				// Simulate an intermediate relay returning 404 not_found with
+				// sent=true, pending=true because the root hub committed a
+				// moved issue whose destination is not yet joined on the relay.
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"status":404,"error":{"code":"not_found","message":"resource not found","data":{"sent":true,"pending":true}}}`))
+				return
+			}
+			r.Host = target.Host
+			proxy.ServeHTTP(w, r)
+		}
+	}, nil)
+
+	ctx := t.Context()
+	issue, _, err := f.spokeDB.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: f.project.ID, Title: "Post-commit 404 task", Author: "tester",
+	})
+	require.NoError(t, err)
+	require.NoError(t, federation.DirectSpokePushPending(f.spokeDB, nil)(ctx, f.binding, f.credential))
+
+	// Attempt 1 receives the relay's post-commit 404 with sent=true, pending=true.
+	status, raw := f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
+	assertAPIError(t, status, raw, http.StatusNotFound, "not_found")
+
+	// Attempt 2 retains the saved attempt ID and recovers cleanly instead of
+	// returning 409 already_claimed.
+	status, raw = f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
+	require.Equal(t, http.StatusOK, status, string(raw))
+	var out api.ClaimResponseBody
+	require.NoError(t, json.Unmarshal(raw, &out))
+	assert.False(t, out.Changed)
+	require.NotNil(t, out.Issue.Owner)
+	assert.Equal(t, "tester", *out.Issue.Owner)
+}
+
+func TestClaim_TimedAssignmentOverlappingOutgoingClaimsSerializeAttemptID(t *testing.T) {
+	var claimCalls atomic.Int32
+	firstClaimEntered := make(chan struct{})
+	firstClaimRelease := make(chan struct{})
+
+	f := newSpokeBudgetFixture(t, func(target *url.URL, proxy *httputil.ReverseProxy) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/actions/claim") && claimCalls.Add(1) == 1 {
+				bodyBytes, readErr := io.ReadAll(r.Body)
+				close(firstClaimEntered)
+				<-firstClaimRelease
+				if readErr == nil {
+					fwd := r.Clone(r.Context())
+					fwd.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+					fwd.ContentLength = int64(len(bodyBytes))
+					fwd.Host = target.Host
+					proxy.ServeHTTP(httptest.NewRecorder(), fwd)
+				}
+				http.Error(w, "Bad Gateway", http.StatusBadGateway)
+				return
+			}
+			r.Host = target.Host
+			proxy.ServeHTTP(w, r)
+		}
+	}, nil)
+
+	ctx := t.Context()
+	issue, _, err := f.spokeDB.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: f.project.ID, Title: "Overlapping outgoing claims task", Author: "tester",
+	})
+	require.NoError(t, err)
+	require.NoError(t, federation.DirectSpokePushPending(f.spokeDB, nil)(ctx, f.binding, f.credential))
+
+	type claimOutcome struct {
+		status int
+		body   []byte
+	}
+	firstDone := make(chan claimOutcome, 1)
+	go func() {
+		status, body := f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
+		firstDone <- claimOutcome{status: status, body: body}
+	}()
+	<-firstClaimEntered
+
+	// Launch a second overlapping --if-unowned --ttl claim while Attempt 1 is
+	// still in flight. lockForward serializes it behind Attempt 1 so Attempt 2
+	// reuses Attempt 1's recorded pending ID after the 502 and recovers cleanly.
+	secondDone := make(chan claimOutcome, 1)
+	go func() {
+		status, body := f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
+		secondDone <- claimOutcome{status: status, body: body}
+	}()
+
+	close(firstClaimRelease)
+	first := <-firstDone
+	second := <-secondDone
+	require.Equal(t, http.StatusBadGateway, first.status)
+	require.Equal(t, http.StatusOK, second.status, string(second.body))
+	var out api.ClaimResponseBody
+	require.NoError(t, json.Unmarshal(second.body, &out))
+	assert.False(t, out.Changed)
+	require.NotNil(t, out.Issue.Owner)
+	assert.Equal(t, "tester", *out.Issue.Owner)
+
+	// After recovery delivered, a fresh --if-unowned claim must still conflict.
+	status, raw := f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
+	assertAPIError(t, status, raw, http.StatusConflict, "already_claimed")
+}
+
 func setupMovedDestinationProject(t *testing.T, f *spokeBudgetFixture) (db.Project, db.Project) {
 	t.Helper()
 	ctx := t.Context()

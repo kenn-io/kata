@@ -284,3 +284,99 @@ func TestForwardedClaimTrackerLockSerializesAndRespectsContext(t *testing.T) {
 		})
 	}
 }
+
+type slowAuthTokenStore struct {
+	db.Storage
+	delay time.Duration
+}
+
+func (s *slowAuthTokenStore) ResolveAPIToken(ctx context.Context, plaintext string) (db.APIToken, error) {
+	timer := time.NewTimer(s.delay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+		return db.APIToken{}, ctx.Err()
+	}
+	return s.Storage.ResolveAPIToken(ctx, plaintext)
+}
+
+func TestRequestBudgetAccountsForTimeSpentInAuthMiddleware(t *testing.T) {
+	ctx := t.Context()
+	home := t.TempDir()
+	t.Setenv("KATA_HOME", home)
+	baseStore, err := testfix.OpenSQLite(ctx, filepath.Join(home, "kata.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = baseStore.Close() })
+
+	project, err := baseStore.CreateProject(ctx, "spoke-project")
+	require.NoError(t, err)
+	const hubURL = "https://hub.example"
+	_, err = baseStore.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID:            project.ID,
+		Role:                 db.FederationRoleSpoke,
+		HubURL:               hubURL,
+		HubProjectID:         99,
+		HubProjectUID:        project.UID,
+		ReplayHorizonEventID: 1,
+		Actor:                "tester",
+		Enabled:              true,
+		PushEnabled:          true,
+	})
+	require.NoError(t, err)
+	require.NoError(t, config.WriteFederationCredential(project.UID, config.FederationCredential{
+		HubURL:       hubURL,
+		HubProjectID: 99,
+		Token:        "test-claim-token",
+		Capabilities: "claim,push",
+	}))
+	//nolint:gosec // G101: synthetic fixture credential for isolated auth-delay test.
+	_, _, err = baseStore.CreateAPIToken(ctx, db.CreateAPITokenParams{
+		PlaintextToken: "slow-auth-test-token",
+		Actor:          "tester",
+		AdminActor:     "operator",
+	})
+	require.NoError(t, err)
+	issue, _, err := baseStore.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: project.ID, Title: "Slow auth claim task", Author: "tester",
+	})
+	require.NoError(t, err)
+
+	var observedPushBudget time.Duration
+	store := &slowAuthTokenStore{Storage: baseStore, delay: 2 * time.Second}
+	spoke := NewServer(ServerConfig{
+		DB: store,
+		Auth: config.AuthConfig{
+			Token:                "admin-fallback-token",
+			RequireTokenIdentity: true,
+		},
+		FederationPushPending: func(pushCtx context.Context, _ db.FederationBinding, _ config.FederationCredential) error {
+			if dl, ok := pushCtx.Deadline(); ok {
+				observedPushBudget = time.Until(dl)
+			}
+			<-pushCtx.Done()
+			return pushCtx.Err()
+		},
+	})
+	t.Cleanup(func() { _ = spoke.Close() })
+
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		reqCtx := context.WithValue(t.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 7777})
+		path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/actions/claim", project.ID, issue.ShortID)
+		req := httptest.NewRequestWithContext(reqCtx, http.MethodPost, path, strings.NewReader(`{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`))
+		req.RemoteAddr = "127.0.0.1:1234"
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer slow-auth-test-token")
+		req.Header.Set(api.RequestTimeoutHeader, "5000")
+		rec := httptest.NewRecorder()
+		spoke.Handler().ServeHTTP(rec, req)
+		elapsed := time.Since(start)
+
+		// 2s spent in auth middleware leaves 2s for push_pending inside the 4s
+		// daemon budget (5s client budget minus 1s headroom).
+		require.Equal(t, 2*time.Second, observedPushBudget)
+		require.Equal(t, 4*time.Second, elapsed)
+		require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+	})
+}

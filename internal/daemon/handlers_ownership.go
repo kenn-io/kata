@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
@@ -589,6 +590,16 @@ func forwardTimedAssignmentClaim(
 	incomingAttempt := claimAttemptFromContext(ctx)
 	var attemptID string
 	managePending := body.IfUnowned && ttl > 0 && incomingAttempt == ""
+	if managePending {
+		unlockForward, lockErr := cfg.forwardedClaims.lockForward(claimCtx, attemptKey)
+		if lockErr != nil {
+			if ctx.Err() != nil {
+				return nil, true, ctx.Err()
+			}
+			return nil, true, claimTimeoutError(ctx, cfg, "hub_claim", projectName, hubHost, startedAt, budget, false, lockErr)
+		}
+		defer unlockForward()
+	}
 	if body.IfUnowned && ttl > 0 {
 		if incomingAttempt != "" {
 			// Downstream spoke forwarded its own attempt ID through this relay:
@@ -635,7 +646,7 @@ func forwardTimedAssignmentClaim(
 			if claimCtx.Err() != nil {
 				return nil, true, claimTimeoutError(ctx, cfg, "sync_moved_destination", projectName, hubHost, startedAt, budget, true, err)
 			}
-			return nil, true, err
+			return nil, true, markPostCommitClaimError(err)
 		}
 	}
 	setRequestProgress(ctx, "claimIssue", "apply_local",
@@ -652,7 +663,7 @@ func forwardTimedAssignmentClaim(
 		if claimCtx.Err() != nil {
 			return nil, true, claimTimeoutError(ctx, cfg, "apply_local", projectName, hubHost, startedAt, budget, true, err)
 		}
-		return nil, true, claimAPIError(err)
+		return nil, true, markPostCommitClaimError(claimAPIError(err))
 	}
 	if managePending {
 		cfg.forwardedClaims.completeAttempt(attemptKey, attemptID, ttl, time.Now().UTC())
@@ -860,6 +871,18 @@ func syncForwardedAssignmentDestination(
 				"destination federation sync made no progress before materializing the moved issue", "retry the claim after federation sync succeeds", nil)
 		}
 	}
+}
+
+func markPostCommitClaimError(err error) error {
+	apiErr, ok := errors.AsType[*api.APIError](err)
+	if !ok || apiErr == nil {
+		return err
+	}
+	data := make(map[string]any, len(apiErr.Data)+2)
+	maps.Copy(data, apiErr.Data)
+	data["sent"] = true
+	data["pending"] = true
+	return api.NewError(apiErr.Status, apiErr.Code, apiErr.Message, apiErr.Hint, data)
 }
 
 func assignmentClaimForwardError(err error) error {

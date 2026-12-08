@@ -458,7 +458,7 @@ func NewServer(cfg ServerConfig) *Server {
 		noProjectDataRoutes(humaAPI.OpenAPI()))
 	s.authPolicy = policy
 
-	s.baseHandler = withRequestBudget(cfg, withHubBusy(mux))
+	s.baseHandler = withHubBusy(mux)
 	s.handler, _ = s.HandlerFor(ListenerPolicy{Kind: ListenerSocket})
 	return s
 }
@@ -492,7 +492,7 @@ func (s *Server) HandlerFor(policy ListenerPolicy) (http.Handler, error) {
 		base := s.withFederationSigning(s.baseHandler, true)
 		base = withProjectAuthorization(s.cfg.DB, s.cfg.HostAccess != nil, s.cfg.TrustCallerAuthentication,
 			s.authPolicy.SelfAuthenticatedRoutes, s.noProjectDataRoutes, base)
-		return base, nil
+		return withRequestBudget(s.cfg, base), nil
 	}
 	base := s.baseHandler
 	if base == nil {
@@ -521,7 +521,7 @@ func (s *Server) HandlerFor(policy ListenerPolicy) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	return handler, nil
+	return withRequestBudget(s.cfg, handler), nil
 }
 
 // API returns the underlying huma.API for handler registration in tests.

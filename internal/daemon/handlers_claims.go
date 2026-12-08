@@ -934,7 +934,7 @@ func isAmbiguousClaimError(err error) bool {
 // identifier. Transient 5xx refusals (federation_offline, access_unavailable,
 // server_busy) and transport errors do not clear an earlier pending attempt.
 func isDefinitiveClaimRejection(err error) bool {
-	if forwardedHubBusy(err) != nil {
+	if isAmbiguousClaimError(err) || forwardedHubBusy(err) != nil {
 		return false
 	}
 	statusErr, ok := errors.AsType[*claimHubStatusError](err)

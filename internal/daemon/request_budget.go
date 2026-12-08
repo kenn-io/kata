@@ -331,8 +331,9 @@ type forwardedClaimTracker struct {
 	committed   map[committedClaimKey]committedClaimAttempt
 	unpublished map[string]map[string]struct{}
 
-	claimLocks keyedLocker[committedClaimKey]
-	applyLocks keyedLocker[string]
+	claimLocks   keyedLocker[committedClaimKey]
+	forwardLocks keyedLocker[claimAttemptKey]
+	applyLocks   keyedLocker[string]
 }
 
 func newForwardedClaimTracker() *forwardedClaimTracker {
@@ -357,6 +358,13 @@ func (t *forwardedClaimTracker) lockClaim(ctx context.Context, key committedClai
 		return func() {}, nil
 	}
 	return t.claimLocks.lock(ctx, key)
+}
+
+func (t *forwardedClaimTracker) lockForward(ctx context.Context, key claimAttemptKey) (func(), error) {
+	if t == nil {
+		return func() {}, nil
+	}
+	return t.forwardLocks.lock(ctx, key)
 }
 
 func (t *forwardedClaimTracker) lockApply(ctx context.Context, issueUID string) (func(), error) {
