@@ -287,6 +287,13 @@ func TestScopedCloseRejectsCitationAfterItsIssueLeavesScope(t *testing.T) {
 		IssueID: citedIssue.ID, Author: "worker", Body: "Completion claim",
 	})
 	require.NoError(t, err)
+	// Include the cited claim as an endpoint of the selected issue's graph.
+	// The close reads that graph before fencing the resolved citation.
+	_, _, err = store.CreateComment(t.Context(), db.CreateCommentParams{
+		IssueID: root.ID, Author: "reviewer", Body: "Response to claim",
+		ReplyToUID: claim.UID, ReplyKind: "reply",
+	})
+	require.NoError(t, err)
 	parent, err := store.ParentOf(t.Context(), citedIssue.ID)
 	require.NoError(t, err)
 	ctx := withScopedAuthorizationTestPrincipal(t, store, project, root)
@@ -310,6 +317,7 @@ func TestScopedCloseRejectsCitationAfterItsIssueLeavesScope(t *testing.T) {
 
 	require.Equal(t, http.StatusNotFound, response.Code, response.Body.String())
 	require.NotContains(t, response.Body.String(), claim.UID)
+	require.Equal(t, 1, storeWithReparent.graphReads)
 }
 
 func TestDuplicateReplyResponseRejectsReparentedExistingReply(t *testing.T) {
