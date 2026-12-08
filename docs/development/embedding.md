@@ -677,7 +677,7 @@ Retries never replace or forget the saved request.
 
 ### Request fields
 
-Both operations require `version` (integer `1`), `operation`, and `request_id`.
+All operations require `version` (integer `1`), `operation`, and `request_id`.
 The UUID uses lowercase, hyphenated text and must not be nil. Kata identity
 fields use uppercase ULIDs. String fields must be nonempty when present.
 
@@ -708,6 +708,12 @@ help the provider find that request; they never select a different project or
 enrollment to revoke. Kata sends its saved values, not values from a provider
 response. Release must not include `candidate_token`.
 
+`confirm_ended` uses the same fields as `release` and must be read-only. Return
+`released` only when the saved request's access has already ended. Kata uses
+this check when unsent moved-task history blocks a provider-managed leave; it
+then sends the ordinary `release` and retains the pending leave until release
+succeeds. The check must never grant or revoke access.
+
 Providers use `DecodeRequest(io.Reader)` and
 `WriteResponse(io.Writer, Request, Response)`. Clients use
 `Exchange(context.Context, []string, Request)`.
@@ -728,9 +734,10 @@ Every response echoes `version`, `operation`, and `request_id`, and includes a
 | `denied` | Stop automatic authorization retries for this request. |
 | `conflict` | Keep state and ask for an explicit correction. |
 | `unavailable` | Keep state and retry later. |
-| `released` | Release only: cleanup is complete; the request no longer grants access. |
+| `released` | Release: cleanup is complete. Confirm ended: access has already ended. |
 
 A release returns only `released`, `conflict`, `denied`, or `unavailable`.
+Confirm ended accepts the same statuses.
 It cannot grant a connection. Only `ready` includes the following fields.
 All except `expires_at` are required:
 

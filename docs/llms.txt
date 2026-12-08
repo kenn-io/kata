@@ -36,7 +36,7 @@ prompt context:
 - [Concepts](https://katatracker.com/docs/guide/concepts.md): projects,
   workspaces, issue identity, events, and close discipline
 - [Web UI & board](https://katatracker.com/docs/guide/web-ui.md): browser list
-  views, status board (Open, In progress, Needs attention, Done), Needs
+  views, status board (Open, In progress, Needs attention, Closed), Needs
   attention queue, inline editing, relationship graphs, access management, and
   daemon switching
 - [Workspaces and projects](https://katatracker.com/docs/guide/workspaces-projects.md):

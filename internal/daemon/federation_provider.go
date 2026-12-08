@@ -26,6 +26,42 @@ var ErrFederationProviderStorage = errors.New("federation provider local storage
 // running. Nothing changes and no local data is dropped while it is returned.
 var ErrFederationProviderIntentChangeBlocked = errors.New("federation provider intent change waits for local work")
 
+func savedProviderRequest(saved config.FederationManagedCredentialReservation, operation string) federationprovider.Request {
+	c := saved.Credential
+	p := c.Provider
+	return federationprovider.Request{Version: 1, Operation: operation, RequestID: p.RequestID,
+		HubURL: c.HubURL, Project: c.HubProjectName, SpokeInstanceUID: p.SpokeInstanceUID,
+		LocalProjectUID: p.LocalProjectUID, Intent: p.Intent}
+}
+
+var errFederationProviderAccessUnconfirmed = errors.New("the credential provider has not confirmed that access ended")
+
+// providerAccessEnded checks the saved request without changing its access.
+func providerAccessEnded(ctx context.Context, store db.Storage, managed config.FederationManagedCredentialStore, project db.Project, leaveErr error) (config.FederationManagedCredentialReservation, bool, error) {
+	if !errors.Is(leaveErr, db.ErrFederationResetBlockedByPendingPush) || managed == nil {
+		return config.FederationManagedCredentialReservation{}, false, leaveErr
+	}
+	binding, err := store.FederationBindingByProject(ctx, project.ID)
+	if err != nil || binding.Role != db.FederationRoleSpoke || binding.RelayConfig != nil {
+		return config.FederationManagedCredentialReservation{}, false, leaveErr
+	}
+	saved, found, err := config.FindProjectManagedCredential(ctx, managed, project.UID, project.Name)
+	if err != nil || !found || saved.Credential.Provider == nil {
+		return config.FederationManagedCredentialReservation{}, false, leaveErr
+	}
+	p := saved.Credential.Provider
+	response, err := federationprovider.Exchange(ctx, p.Command, savedProviderRequest(saved, "confirm_ended"))
+	return providerConfirmationResult(saved, response, err, leaveErr)
+}
+
+// providerConfirmationResult returns the leave refusal unless access ended.
+func providerConfirmationResult(saved config.FederationManagedCredentialReservation, response federationprovider.Response, err, leaveErr error) (config.FederationManagedCredentialReservation, bool, error) {
+	if err == nil && response.Status == federationprovider.StatusReleased {
+		return saved, true, nil
+	}
+	return saved, false, errors.Join(errFederationProviderAccessUnconfirmed, leaveErr, err)
+}
+
 // AuthorizeFederationProvider saves a candidate before contacting the trusted
 // helper. A ready result is retained before the caller may fetch metadata or
 // bind the replica. This operation does not itself enable federation.
@@ -293,11 +329,7 @@ func releaseForIntentChange(
 		return saved, federationprovider.Response{}, err
 	}
 	p := marked.Credential.Provider
-	response, err := federationprovider.Exchange(ctx, p.Command, federationprovider.Request{
-		Version: 1, Operation: "release", RequestID: p.RequestID,
-		HubURL: marked.Credential.HubURL, Project: marked.Credential.HubProjectName,
-		SpokeInstanceUID: p.SpokeInstanceUID, LocalProjectUID: p.LocalProjectUID, Intent: p.Intent,
-	})
+	response, err := federationprovider.Exchange(ctx, p.Command, savedProviderRequest(marked, "release"))
 	if err != nil || (response.Status != federationprovider.StatusDenied && response.Status != federationprovider.StatusConflict) {
 		return marked, response, err
 	}
@@ -388,23 +420,6 @@ func exchangeFederationProvider(
 	return replacement, nil
 }
 
-// ReleaseFederationProvider fences local provider work before requesting exact
-// release. It retains the credential and request until confirmed, including
-// when the helper is offline. The caller may detach after status released.
-func ReleaseFederationProvider(
-	ctx context.Context, store db.Storage, credentials config.FederationCredentialStore, projectID int64,
-) (config.FederationManagedCredentialReservation, error) {
-	managed, err := managedCredentialStore(credentials)
-	if err != nil {
-		return config.FederationManagedCredentialReservation{}, err
-	}
-	project, err := store.ProjectByID(ctx, projectID)
-	if err != nil {
-		return config.FederationManagedCredentialReservation{}, err
-	}
-	return releaseFederationProvider(ctx, store, managed, project, uuid.UUID{})
-}
-
 // ReleaseRemovedFederationProvider resolves retained identity even when the
 // project's local name changed or its unbound row was purged.
 func ReleaseRemovedFederationProvider(ctx context.Context, store db.Storage, managed config.FederationManagedCredentialStore, saved config.FederationManagedCredentialReservation) (config.FederationManagedCredentialReservation, db.Project, error) {
@@ -444,11 +459,7 @@ func releaseFederationProvider(ctx context.Context, store db.Storage, managed co
 	if p.Status == federationprovider.StatusReleased {
 		return reservation, nil
 	}
-	response, err := federationprovider.Exchange(ctx, p.Command, federationprovider.Request{
-		Version: 1, Operation: "release", RequestID: p.RequestID,
-		HubURL: reservation.Credential.HubURL, Project: reservation.Credential.HubProjectName,
-		SpokeInstanceUID: p.SpokeInstanceUID, LocalProjectUID: p.LocalProjectUID, Intent: p.Intent,
-	})
+	response, err := federationprovider.Exchange(ctx, p.Command, savedProviderRequest(reservation, "release"))
 	if err != nil {
 		return reservation, err
 	}

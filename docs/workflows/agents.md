@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-07
+last_edited: 2026-12-08
 ---
 
 # Agent workflows
@@ -185,6 +185,7 @@ kata agent-hook install codex pi
 kata agent-hook install codex --local
 kata init --agent-hooks=codex,pi
 kata agent-hook install codex --contract-only
+kata agent-hook install claude --contract=false
 ```
 
 `init --agent-hooks` accepts comma-separated names and installs a project
@@ -194,8 +195,18 @@ can use configured user agents as evidence and selects only project-capable
 targets. Conflicting scope or component flags fail before writing anything.
 
 If a script only needs the contract, pass `--contract-only` or
-`--attention=false` (`--attention` remains accepted). Repeatable
-`init --with-agent-hooks` also installs project bundles. The older
+`--attention=false` (`--attention` remains accepted). If another plugin or tool
+already supplies Kata's contract and you only want Kata's attention hooks, pass
+`--contract=false`: on install it writes or updates attention hooks, removes
+Kata's owned contract hook while keeping foreign hooks, and in default user
+scope (without `--local`, `--config`, or `--dry`) records
+`[agent_hooks.<agent>].contract = false` in `<KATA_HOME>/config.toml` so
+`kata agent setup`, `kata agent setup --check`, and `kata doctor` accept
+attention-only hooks (`ok` with `contract supplied elsewhere`) without
+re-adding the contract hook. Reinstalling in default user scope with contracts
+enabled clears that preference; see
+[Agent hook preferences](../reference/configuration.md#agent-hook-preferences).
+Repeatable `init --with-agent-hooks` also installs project bundles. The older
 `--with-hooks` and `--with-codex-hooks` flags keep their commands and trust
 identities. Do not combine another hook selector with `--agent-hooks`.
 
@@ -347,6 +358,7 @@ kata agent-hook status codex --config /path/to/second-codex-home/hooks.json
 kata agent-hook install pi --source ./agent-prompt.txt
 kata agent-hook uninstall pi
 kata agent-hook uninstall pi --contract-only
+kata agent-hook uninstall claude --contract=false
 ```
 
 `status` runs offline and reports capabilities separately from owned configured
@@ -373,7 +385,9 @@ workspace.
 A contract-only reinstall is additive and leaves existing attention enabled.
 Default uninstall removes the full owned bundle, while
 `uninstall --contract-only` (or `--attention=false`) removes contracts and keeps
-independent attention, including attention-only extensions where needed.
+independent attention, including attention-only extensions where needed, and
+`uninstall --contract=false` removes only attention hooks while preserving the
+contract hook.
 Generated code records a digest so unchanged extensions remain upgradeable and
 removable when Kata's templates change. Foreign hooks and edited code, metadata,
 or package manifests are preserved. Automatic skips and Muse partial setup

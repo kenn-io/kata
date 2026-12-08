@@ -956,6 +956,10 @@ func federationLeaveCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			a.client, err = longRunningClientForResolved(ctx, a.resolved)
+			if err != nil {
+				return err
+			}
 			disposition := "detach"
 			if deleteFlag {
 				disposition = "archive"

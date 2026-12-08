@@ -381,10 +381,10 @@ func checkSameHubMoveGates(t *testing.T, store db.Storage) error {
 
 // Contract: replay cannot bypass the authoritative issue's recurrence pin or
 // fresh bridge claim, even if that local guard is absent from a spoke snapshot.
-func checkFederatedMoveGuards(t *testing.T, store db.Storage) error {
+func checkFederatedMoveGuards(t *testing.T, store db.Storage, backend Backend) error {
 	ctx := t.Context()
 	t.Run("source lifecycle awaits destination move", func(t *testing.T) {
-		for _, operation := range []string{"leave", "archive", "prepare-fence", "disable-push", "replace-actor"} {
+		for _, operation := range []string{"leave", "archive", "prepare-fence", "ended-fence", "disable-push", "replace-actor"} {
 			t.Run(operation, func(t *testing.T) {
 				source, err := store.CreateProject(ctx, operation+"-lifecycle-source")
 				require.NoError(t, err)
@@ -408,6 +408,8 @@ func checkFederatedMoveGuards(t *testing.T, store db.Storage) error {
 				require.NoError(t, err, "unrelated pending moves must not block teardown")
 				teardown := func() error {
 					switch operation {
+					case "ended-fence":
+						return store.(db.RelayDisconnectFenceStore).FenceFederationLeave(ctx, source.ID)
 					case "disable-push":
 						_, err := store.DisableFederationPushWhenSettled(ctx, source.ID, store.InstanceUID())
 						return err
@@ -426,6 +428,14 @@ func checkFederatedMoveGuards(t *testing.T, store db.Storage) error {
 					return err
 				}
 				require.ErrorIs(t, teardown(), db.ErrFederationResetBlockedByPendingPush)
+				if operation == "ended-fence" {
+					require.NoError(t, store.(db.EndedFederationLeaveFenceStore).FenceEndedFederationLeave(ctx, source.ID))
+					other := backend.OpenSame(t, store)
+					require.NoError(t, other.(db.RelayLifecycleStore).ValidateFederationLeave(ctx, source.ID))
+					_, err = other.LeaveFederationReplica(ctx, source.ID)
+					require.NoError(t, err)
+					return
+				}
 				targetBinding, err := store.FederationBindingByProject(ctx, target.ID)
 				require.NoError(t, err)
 				targetBinding.Enabled, targetBinding.PushEnabled = false, false

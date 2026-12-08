@@ -4,6 +4,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/pkg/federationprovider"
 	"os"
+	"time"
 )
 
 // The external fixture accepts only the saved request after the daemon has
@@ -15,6 +16,13 @@ func main() {
 	r, err := federationprovider.DecodeRequest(os.Stdin)
 	if err != nil || r.Operation != "release" {
 		os.Exit(2)
+	}
+	if raw := os.Getenv("KATA_TEST_LEAVE_DELAY"); raw != "" {
+		delay, err := time.ParseDuration(raw)
+		if err != nil {
+			os.Exit(2)
+		}
+		time.Sleep(delay)
 	}
 	entries, err := config.ReadFederationCredentials()
 	if err != nil {
