@@ -101,6 +101,47 @@ func TestCronAccessAdministrationAndEnforcement(t *testing.T) {
 	})
 }
 
+func TestCronAccessReapRequiresObserveGrant(t *testing.T) {
+	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
+		ctx := t.Context()
+		f := newProjectAccessFixture(t, store)
+		base := fmt.Sprintf("/api/v1/projects/%d/cron", f.public.ID)
+		policy, err := store.CronAccessPolicy(ctx, f.public.UID)
+		require.NoError(t, err)
+		policy.Observe = db.CronGrant{Mode: "teams", TeamUIDs: []string{f.team.UID}}
+		_, _, err = store.SetCronAccessPolicy(ctx, policy, "owner")
+		require.NoError(t, err)
+		code, _, raw := f.request(t, http.MethodPost, base+"/jobs", "member", map[string]any{"actor": "member", "name": "Example job", "definition": cronHTTPDefinition(t)}, nil)
+		require.Equal(t, 201, code, string(raw))
+		var job struct {
+			Job db.CronJob `json:"job"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &job))
+		id := cronHTTPUID(t)
+		runBody := map[string]any{"job_uid": job.Job.UID, "definition_event_uid": job.Job.DefinitionEventUID, "actor": "member", "status": "running", "summary": map[string]any{"version": 1}, "expected_revision": 0}
+		code, _, raw = f.request(t, http.MethodPut, base+"/runs/"+id, "member", runBody, nil)
+		require.Equal(t, 200, code, string(raw))
+		before, err := store.CronRun(ctx, f.public.ID, id)
+		require.NoError(t, err)
+		path := base + "/runs/" + id + "/reap"
+		body := map[string]any{"actor": "nonmember", "expected_revision": before.Revision, "force": true}
+		code, _, raw = f.request(t, http.MethodPost, path, "nonmember", body, nil)
+		require.Equal(t, 403, code, string(raw))
+		require.Contains(t, string(raw), "observe grant")
+		after, err := store.CronRun(ctx, f.public.ID, id)
+		require.NoError(t, err)
+		require.Equal(t, "running", after.Status)
+		require.Equal(t, before.Revision, after.Revision)
+		body["actor"] = "member"
+		code, _, raw = f.request(t, http.MethodPost, path, "member", body, nil)
+		require.Equal(t, 200, code, string(raw))
+		after, err = store.CronRun(ctx, f.public.ID, id)
+		require.NoError(t, err)
+		require.Equal(t, "unknown", after.Status)
+		require.Equal(t, before.Revision+1, after.Revision)
+	})
+}
+
 // A grant naming a team that does not exist is a client error, distinct from a
 // project the caller cannot see.
 func TestCronAccessUnknownTeamIsInvalid(t *testing.T) {

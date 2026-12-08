@@ -18,6 +18,7 @@ type ReapCronRun struct {
 	UID, Actor                  string
 	Force                       bool
 	Now                         time.Time
+	Access                      CronAccessCheck
 }
 
 var (
@@ -51,6 +52,9 @@ func (a CronSQL) ReapRun(ctx context.Context, in ReapCronRun) (CronRunObservatio
 	err := a.transactProject(ctx, in.ProjectID, func(tx *sql.Tx) error {
 		project, err := a.openCronProject(ctx, tx, in.ProjectID)
 		if err != nil {
+			return err
+		}
+		if err := a.checkCronGrant(ctx, tx, project.UID, in.Access, "observe"); err != nil {
 			return err
 		}
 		actor, err := a.effectiveMutationActor(ctx, tx, in.ProjectID, in.Actor)
