@@ -1134,16 +1134,9 @@ func hydrateShowIssueResponse(ctx context.Context, cfg ServerConfig, issue db.Is
 	if err != nil {
 		return nil, err
 	}
-	verificationRecords := records
 	v := commentref.Evaluate(records, issue.UID, nil)
 	v.Required = verificationRequired(issue)
 	v.Redacted += data.Redacted
-	if v.Activity && query.SelectedIssueID > 0 {
-		verificationRecords, v, err = readVerification(ctx, cfg.DB, issue)
-		if err != nil {
-			return nil, err
-		}
-	}
 	if issue.Status == "closed" {
 		var latest *db.Event
 		effective, err := effectiveCloseEventForShow(ctx, cfg.DB, issue)
@@ -1187,7 +1180,7 @@ func hydrateShowIssueResponse(ctx context.Context, cfg ServerConfig, issue db.Is
 	if err != nil {
 		return nil, commentReferenceError(err)
 	}
-	if err := recordVerificationResponseScope(ctx, verificationRecords, issue.UID, v); err != nil {
+	if err := recordVerificationResponseScope(ctx, records, issue.UID, v); err != nil {
 		return nil, err
 	}
 	recordCommentResponseScope(ctx, records, selected.Comments)

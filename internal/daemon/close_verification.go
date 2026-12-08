@@ -13,27 +13,6 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-// readVerification uses the full authorized project graph. The selected graph
-// only loads immediate neighbors and would omit cross-issue rebuttal chains.
-func readVerification(ctx context.Context, store db.Storage, issue db.Issue) ([]commentref.Record, db.Verification, error) {
-	query := db.CommentGraphQuery{ProjectID: issue.ProjectID, IssueScope: issueScopeFromContext(ctx), VerificationIssueID: issue.ID}
-	if issue.DeletedAt != nil {
-		query.IncludeDeletedSourceIssueID = issue.ID
-	}
-	data, err := store.ReadCommentGraph(ctx, query)
-	if err != nil {
-		return nil, db.Verification{}, internalAPIError(err)
-	}
-	records, err := projectCommentGraph(ctx, data)
-	if err != nil {
-		return nil, db.Verification{}, err
-	}
-	v := commentref.Evaluate(records, issue.UID, nil)
-	v.Redacted += data.Redacted
-	v.Required = verificationRequired(issue)
-	return records, v, nil
-}
-
 // CheckOpenRefutations applies the accepting daemon's close policy. Read-side
 // verdicts are a point-in-time check, like the existing prose/throttle guards.
 func CheckOpenRefutations(issue db.Issue, reason, policy string, overrule []string, records []commentref.Record, v db.Verification) ([]db.VerificationWarning, []string, error) {
@@ -127,12 +106,6 @@ func checkCloseVerification(ctx context.Context, cfg ServerConfig, issue db.Issu
 	v := commentref.Evaluate(records, issue.UID, nil)
 	v.Redacted += data.Redacted
 	v.Required = verificationRequired(issue)
-	if v.Activity {
-		records, v, err = readVerification(ctx, cfg.DB, issue)
-		if err != nil {
-			return nil, nil, err
-		}
-	}
 
 	cited := false
 	for index, e := range body.Evidence {

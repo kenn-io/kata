@@ -14,17 +14,47 @@ import (
 
 const apiVersionDocbankLinkReuse = "0.39.0"
 
+// closeEvidenceVersion names the oldest daemon API the request needs, or an
+// empty version when it relies on no gated feature. File and verdict evidence
+// need the file-evidence API; attachments need only docbank link reuse.
+func closeEvidenceVersion(evidence []api.Evidence, overrule []string, docbank bool) (string, string) {
+	minimum, feature := "", ""
+	if docbank {
+		minimum, feature = apiVersionDocbankLinkReuse, "attachment close evidence"
+	}
+	for _, e := range evidence {
+		switch e.Type {
+		case api.EvidenceAttachment:
+			minimum, feature = apiVersionDocbankLinkReuse, "attachment close evidence"
+		case api.EvidenceFile:
+			return apiVersionFileEvidence, "file evidence"
+		case api.EvidenceConfirmed, api.EvidenceRefuted:
+			return apiVersionFileEvidence, "close verification"
+		}
+	}
+	if len(overrule) > 0 {
+		return apiVersionFileEvidence, "close verification"
+	}
+	return minimum, feature
+}
+
 // prepareCloseAttachments validates the entire local request before any link.
 // Full IDs bypass current metadata lookup so saved close receipts can replay.
-func prepareCloseAttachments(cmd *cobra.Command, raw, reason, message string, evidence []api.Evidence, files []string, dry bool) ([]api.Evidence, error) {
-	hasAttachment := false
-	hasFile := false
-	for _, e := range evidence {
-		hasAttachment = hasAttachment || e.Type == api.EvidenceAttachment
-		hasFile = hasFile || e.Type == api.EvidenceFile
-	}
-	if !hasAttachment && !hasFile && len(files) == 0 {
+func prepareCloseAttachments(cmd *cobra.Command, raw, reason, message string, evidence []api.Evidence, files, overrule []string, dry bool) ([]api.Evidence, error) {
+	minimum, feature := closeEvidenceVersion(evidence, overrule, len(files) > 0)
+	if minimum == "" {
 		return evidence, nil
+	}
+	ctx, base, pid, ref, err := resolveIssueRefForCommand(cmd, raw)
+	if err != nil {
+		return nil, err
+	}
+	hc, err := longRunningClientFor(ctx, base)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireDaemonAPIVersion(ctx, hc, base, minimum, feature); err != nil {
+		return nil, err
 	}
 	if len(files) > 0 && (reason != "done" || dry || cmd.Flags().Changed("if-match") || cmd.Flags().Changed("idempotency-key")) {
 		return nil, externalCLIValidation("--docbank requires done and cannot combine with --dry, --if-match or --idempotency-key; link first, then close with attachment:<full-id>")
@@ -47,21 +77,6 @@ func prepareCloseAttachments(cmd *cobra.Command, raw, reason, message string, ev
 		return nil, externalCLIValidation(err.Error())
 	}
 	if _, _, err := prepareFollowupComment(cmd); err != nil {
-		return nil, err
-	}
-	ctx, base, pid, ref, err := resolveIssueRefForCommand(cmd, raw)
-	if err != nil {
-		return nil, err
-	}
-	hc, err := longRunningClientFor(ctx, base)
-	if err != nil {
-		return nil, err
-	}
-	minimum, feature := apiVersionDocbankLinkReuse, "attachment close evidence"
-	if hasFile {
-		minimum, feature = apiVersionFileEvidence, "file evidence"
-	}
-	if err := requireDaemonAPIVersion(ctx, hc, base, minimum, feature); err != nil {
 		return nil, err
 	}
 	out := append([]api.Evidence(nil), evidence...)

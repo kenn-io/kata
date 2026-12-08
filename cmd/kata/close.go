@@ -174,7 +174,7 @@ The close message has a minimum length that depends on the reason:
 					Message: fmt.Sprintf("flag conflict: duplicate evidence item %s (provided more than once via canonical and/or sugar)", dup)}
 			}
 
-			parsed, err = prepareCloseAttachments(cmd, args[0], reason, message, parsed, sugarDocbank, dryRun)
+			parsed, err = prepareCloseAttachments(cmd, args[0], reason, message, parsed, sugarDocbank, overrule, dryRun)
 			if err != nil {
 				return err
 			}

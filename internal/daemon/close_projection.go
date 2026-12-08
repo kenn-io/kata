@@ -36,12 +36,12 @@ func projectedCloseEndpointProjects(event *db.Event) map[string]string {
 
 type closeProjectionCacheKey struct{}
 
-// closeProjectionCache shares each project's comment records across the
+// closeProjectionCache shares each issue's selected comment graph across the
 // closes one response projects. A request keeps one reader scope, so the
 // records stay valid for it; per-issue authorization is still rechecked.
 type closeProjectionCache struct {
 	mu      sync.Mutex
-	records map[int64][]commentref.Record
+	records map[int64][]commentref.Record // keyed by issue id
 }
 
 // withCloseProjectionCache lets every close projected under ctx share one
@@ -53,24 +53,24 @@ func withCloseProjectionCache(ctx context.Context) context.Context {
 	return context.WithValue(ctx, closeProjectionCacheKey{}, &closeProjectionCache{records: map[int64][]commentref.Record{}})
 }
 
-func closeProjectionRecords(ctx context.Context, store db.Storage, projectID int64) ([]commentref.Record, error) {
+func closeProjectionRecords(ctx context.Context, store db.Storage, issue db.Issue) ([]commentref.Record, error) {
 	cache, _ := ctx.Value(closeProjectionCacheKey{}).(*closeProjectionCache)
 	if cache != nil {
 		cache.mu.Lock()
-		records, ok := cache.records[projectID]
+		records, ok := cache.records[issue.ID]
 		cache.mu.Unlock()
 		if ok {
 			return records, nil
 		}
 	}
 	// The read runs unlocked: it may project nested events under this ctx.
-	records, err := readCommentRecords(ctx, store, db.CommentGraphQuery{ProjectID: projectID})
+	records, err := readCommentRecords(ctx, store, db.CommentGraphQuery{ProjectID: issue.ProjectID, SelectedIssueID: issue.ID, VerificationIssueID: issue.ID})
 	if err != nil {
 		return nil, err
 	}
 	if cache != nil {
 		cache.mu.Lock()
-		cache.records[projectID] = records
+		cache.records[issue.ID] = records
 		cache.mu.Unlock()
 	}
 	return records, nil
@@ -179,11 +179,11 @@ func projectCloseEvent(ctx context.Context, store db.Storage, event *db.Event) (
 		if err := authorizeCommentEndpoint(ctx, issue.ProjectID); err != nil {
 			continue
 		}
-		if loaded[issue.ProjectID] {
+		if loaded[issue.ID] {
 			continue
 		}
-		loaded[issue.ProjectID] = true
-		records, err := closeProjectionRecords(ctx, store, issue.ProjectID)
+		loaded[issue.ID] = true
+		records, err := closeProjectionRecords(ctx, store, issue)
 		if err != nil {
 			return nil, err
 		}
