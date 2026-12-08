@@ -154,7 +154,9 @@ func AuthorizeFederationProvider(
 		return reservation, err
 	}
 	if replace {
-		reservation, err = replaceFederationProvider(ctx, store, managed, mapping, reservation, reservation.Credential.Provider.EndedConfirmed)
+		sameIntentEnded := reservation.Credential.Provider.EndedConfirmed &&
+			reservation.Credential.Provider.Intent == mapping.Intent
+		reservation, err = replaceFederationProvider(ctx, store, managed, mapping, reservation, sameIntentEnded)
 		if err != nil {
 			return reservation, err
 		}

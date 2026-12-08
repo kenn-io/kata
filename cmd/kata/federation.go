@@ -2508,7 +2508,7 @@ func formatProviderStatus(status string) string {
 	case "pending":
 		return "waiting for the credential provider to approve the request; sync resumes automatically"
 	case "actor_mismatch":
-		return "paused; provider approved a different actor; active runs clear on their own, while unsent edits require ending the mismatched approval on the hub or leaving and rejoining (rejoining under a different actor keeps rejected old-actor edits local-only)"
+		return "pushes paused; provider approved a different actor; pulls continue and active runs clear on their own, while unsent edits require ending the mismatched approval on the hub or leaving and rejoining (rejoining under a different actor keeps rejected old-actor edits local-only)"
 	case "cleanup_pending":
 		return "cleanup pending; retry federation leave when the provider is available"
 	case federationprovider.StatusReleased:

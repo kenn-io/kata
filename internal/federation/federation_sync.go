@@ -2640,8 +2640,7 @@ func (r *Runner) runSpoke(
 	opts := r.clientOpts()
 	var errs []error
 	onPulledEvents := r.pulledEventsCallback(drain)
-	pushThisTurn := binding.PushEnabled && !cred.ProviderTransportPending(binding.Actor)
-	remaining, pushed, syncErr := syncFederationOnceWithFence(ctx, r.DB, binding, cred, pushThisTurn, opts, onPulledEvents, validateLease, credentialStore)
+	remaining, pushed, syncErr := syncFederationOnceWithFence(ctx, r.DB, binding, cred, binding.PushEnabled, opts, onPulledEvents, validateLease, credentialStore)
 	if r.OnSyncComplete != nil {
 		r.OnSyncComplete()
 	}

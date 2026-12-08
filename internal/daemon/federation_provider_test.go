@@ -566,6 +566,42 @@ func TestFederationProviderConfirmEndedAndReplace(t *testing.T) {
 	assert.Equal(t, "authorize\nconfirm_ended\nconfirm_ended\nrelease\nrelease\nauthorize\n", string(operations))
 }
 
+func TestFederationProviderEndedDowngradeDisablesPush(t *testing.T) {
+	catalog, mapping := providerMapping(t)
+	t.Setenv("KATA_TEST_PROVIDER_STATUS", "ready")
+	t.Setenv("KATA_TEST_PROVIDER_CONFIRM_STATUS", "released")
+	t.Setenv("KATA_TEST_PROVIDER_RELEASE_STATUS", "released")
+	store := openReplicaServiceStore(t)
+	ctx := t.Context()
+	project, err := store.CreateProjectWithUID(ctx, mapping.SpokeProject, replicaHubProjectUID)
+	require.NoError(t, err)
+	credentials := config.DefaultFederationCredentialStore()
+	first, err := daemon.AuthorizeFederationProvider(ctx, store, credentials, catalog, mapping)
+	require.NoError(t, err)
+	_, err = daemon.EnsureFederationReplica(ctx, store, credentials, nil, daemon.EnsureFederationReplicaParams{
+		HubURL: catalog.URL, HubProjectID: 42, HubProjectUID: replicaHubProjectUID,
+		ProjectName: project.Name, ReplayHorizonEventID: 9, Credential: first.Credential,
+		PushEnabled: true, AttachEmpty: true,
+		ManagedReservation: &daemon.FederationReplicaManagedReservation{ProjectUID: first.ProjectUID, Expected: first.Credential},
+	})
+	require.NoError(t, err)
+	ended, err := daemon.ConfirmEndedFederationProvider(ctx, store, credentials, catalog, mapping, first.Credential.Provider.RequestID)
+	require.NoError(t, err)
+	require.True(t, ended)
+
+	// Switching collaborate -> read_only while EndedConfirmed is set must still
+	// run the guarded push-disable step instead of leaving PushEnabled true.
+	downgrade := mapping
+	downgrade.Intent = federationprovider.IntentReadOnly
+	replaced, err := daemon.AuthorizeFederationProvider(ctx, store, config.DefaultFederationCredentialStore(), catalog, downgrade)
+	require.NoError(t, err)
+	assert.Equal(t, federationprovider.IntentReadOnly, replaced.Credential.Provider.Intent)
+	assert.False(t, replaced.Credential.Provider.EndedConfirmed)
+	binding, err := store.FederationBindingByProject(ctx, project.ID)
+	require.NoError(t, err)
+	assert.False(t, binding.PushEnabled)
+}
+
 func TestFederationProviderPreservesUnrelatedCredentials(t *testing.T) {
 	catalog, mapping := providerMapping(t)
 	store := openReplicaServiceStore(t)
