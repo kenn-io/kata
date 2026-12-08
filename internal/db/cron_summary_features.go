@@ -11,26 +11,39 @@ import (
 func RequireProjectEventFeatures(ctx context.Context, q interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }, projectUID string, postgres bool) error {
-	if !relayNeedsSummaryGate(ctx) {
-		return nil
+	if relayLacksFeature(ctx, CronRunSummaryV2Feature) {
+		required, err := projectSummaryRequired(ctx, q, projectUID, postgres)
+		if err != nil {
+			return err
+		}
+		if required {
+			return RequireEventFeatures("", CronRunSummaryV2Feature)
+		}
 	}
-	required, err := projectSummaryRequired(ctx, q, projectUID, postgres)
-	if err != nil {
-		return err
-	}
-	if required {
-		return RequireEventFeatures("", CronRunSummaryV2Feature)
+	if relayLacksFeature(ctx, CronWorkflowArgvEventFeature) {
+		required, err := projectWorkflowArgvRequired(ctx, q, projectUID)
+		if err != nil {
+			return err
+		}
+		if required {
+			return RequireEventFeatures("", CronWorkflowArgvEventFeature)
+		}
 	}
 	return nil
 }
 
 // Existing relay clients predate feature negotiation for v1 cron and issue moves.
-// These new gates protect only structured run evidence.
-func relayNeedsSummaryGate(ctx context.Context) bool {
-	if supported, peer := ctx.Value(relayPeerEventFeaturesKey{}).(string); peer {
-		return RequireEventFeatures(supported, CronRunSummaryV2Feature) != nil
-	}
-	return false
+// These gates protect structured run evidence and literal argv workflows.
+func relayLacksFeature(ctx context.Context, feature string) bool {
+	supported, peer := relayPeerSupport(ctx)
+	return peer && RequireEventFeatures(supported, feature) != nil
+}
+
+// relayPeerSupport returns the requesting relay peer's advertised formats.
+// Internal callers without a peer have no negotiation boundary.
+func relayPeerSupport(ctx context.Context) (string, bool) {
+	supported, peer := ctx.Value(relayPeerEventFeaturesKey{}).(string)
+	return supported, peer
 }
 
 // The summary marker predicates repeat the partial index definitions

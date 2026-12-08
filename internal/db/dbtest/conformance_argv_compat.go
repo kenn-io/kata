@@ -131,12 +131,21 @@ func checkArgvCompatRetainedMaterialization(t *testing.T, store db.Storage, back
 	require.NoError(t, err)
 	origin, err := uid.New()
 	require.NoError(t, err)
-	event := argvCompatRemoteWorkflow(t, project, origin, `{"version":1,"steps":[{"kind":"argv","argv":["true"]}]}`)
-	fold := db.FoldEvents([]db.FoldEvent{{UID: event.EventUID, ProjectUID: project.UID, OriginInstanceUID: origin, Type: event.Type, HLCPhysicalMS: event.HLCPhysicalMS, Payload: event.Payload}})
+	// Valid argv workflows materialize cleanly across backends.
+	validArgv := argvCompatRemoteWorkflow(t, project, origin, `{"version":1,"steps":[{"key":"run","kind":"argv","argv":["/bin/echo","","a b"]}]}`)
+	validFold := db.FoldEvents([]db.FoldEvent{{UID: validArgv.EventUID, ProjectUID: project.UID, OriginInstanceUID: origin, Type: validArgv.Type, HLCPhysicalMS: validArgv.HLCPhysicalMS, Payload: validArgv.Payload}})
 	q := store.(interface {
 		BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
 	})
 	tx, err := q.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	require.NoError(t, db.MaterializeCronDefinitions(ctx, tx, project.ID, project.UID, validFold, db.NewCronReplayValidator(tx, backend.Name == "postgres")))
+	require.NoError(t, tx.Commit())
+
+	// Undecodable future workflow fields still block materialization for that project only.
+	event := argvCompatRemoteWorkflow(t, project, origin, `{"version":1,"steps":[{"kind":"argv","future":true}]}`)
+	fold := db.FoldEvents([]db.FoldEvent{{UID: event.EventUID, ProjectUID: project.UID, OriginInstanceUID: origin, Type: event.Type, HLCPhysicalMS: event.HLCPhysicalMS, Payload: event.Payload}})
+	tx, err = q.BeginTx(ctx, nil)
 	require.NoError(t, err)
 	require.Error(t, db.MaterializeCronDefinitions(ctx, tx, project.ID, project.UID, fold, db.NewCronReplayValidator(tx, backend.Name == "postgres")))
 	require.NoError(t, tx.Rollback())
@@ -265,5 +274,115 @@ func checkArgvCompatPullNullShape(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, AfterID: event.ID - 1, Limit: 100, Features: db.SupportedEventFeatures})
 	require.ErrorIs(t, err, db.ErrFederationIngestValidation)
+	return nil
+}
+
+// checkArgvNegotiationAndResetProtection verifies SQLite/PostgreSQL parity for:
+// - hub/relay argv feature negotiation across live rows, tombstones, native-cached projects, and retained history,
+// - remote ingest of valid argv vs held kind-only argv,
+// - legacy reset refusing to wipe held workflow history while permitting valid argv resets.
+func checkArgvNegotiationAndResetProtection(t *testing.T, store db.Storage, backend Backend) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "hub-project")
+	require.NoError(t, err)
+	_, err = store.EnableProjectFederation(ctx, project.ID, "worker")
+	require.NoError(t, err)
+	// Populate nativeProjectFeatureCache for this project so the probe order is exercised.
+	parent, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Parent", Author: "worker"})
+	require.NoError(t, err)
+	nativeJob := cron.JobDefinition{
+		Version: 1, Kind: "job", Enabled: true,
+		Trigger: cron.Trigger{Kind: "interval", IntervalSeconds: 3600},
+		Action:  cron.Action{Kind: "notify", Recipient: "current-owner-or-author"},
+		Issue:   &cron.IssuePolicy{Kind: "per-run", ParentUID: parent.UID, Title: "Child"},
+		Overlap: "allow", Catchup: "all",
+	}
+	_, _, err = store.PutCronJob(ctx, db.PutCronJob{ProjectID: project.ID, Name: "Native", Actor: "worker", Definition: nativeJob})
+	require.NoError(t, err)
+
+	preArgvFeatures := db.MergeEventFeatures(db.CronEventFeature, db.CronRunSummaryV2Feature, db.CronRunSessionsEventFeature, db.CronRunSkippedEventFeature, db.IssueDateZoneEventFeature, db.IssueMoveEventFeature, db.RepeatedAdoptionEventFeature)
+	// Populate the native cache before adding any argv workflow.
+	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: preArgvFeatures})
+	require.NoError(t, err)
+
+	argvDef := cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "run", Kind: "argv", Argv: []string{"/usr/bin/env", "", "a b"}}}}
+	wf, _, err := store.PutCronWorkflow(ctx, db.PutCronWorkflow{ProjectID: project.ID, Name: "Literal", Actor: "worker", Definition: argvDef})
+	require.NoError(t, err)
+
+	// Live argv workflow fences old direct peers and old relay peers.
+	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: preArgvFeatures})
+	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
+	read, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: db.SupportedEventFeatures})
+	require.NoError(t, err)
+	require.Contains(t, read.RequiredFeatures, db.CronWorkflowArgvEventFeature)
+
+	q := store.(interface {
+		QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+		ExecContext(context.Context, string, ...any) (sql.Result, error)
+	})
+	postgres := backend.Name == "postgres"
+	require.ErrorIs(t, db.RequireProjectEventFeatures(db.WithRelayPeerEventFeatures(ctx, preArgvFeatures), q, project.UID, postgres), db.ErrUnsupportedEventFeatures)
+	require.NoError(t, db.RequireProjectEventFeatures(db.WithRelayPeerEventFeatures(ctx, db.SupportedEventFeatures), q, project.UID, postgres))
+
+	// Tombstoned argv workflow still fences old peers.
+	tombstone, _, err := store.PutCronWorkflow(ctx, db.PutCronWorkflow{ProjectID: project.ID, UID: wf.UID, ExpectedEventUID: wf.DefinitionEventUID, Name: wf.Name, Actor: "worker", Definition: argvDef, Deleted: true})
+	require.NoError(t, err)
+	require.ErrorIs(t, db.RequireProjectEventFeatures(db.WithRelayPeerEventFeatures(ctx, preArgvFeatures), q, project.UID, postgres), db.ErrUnsupportedEventFeatures)
+
+	// Restoring and editing the row back to command leaves argv only in retained events;
+	// metadata negotiation must still fence a peer lacking cron_workflow_argv_v1.
+	restored, _, err := store.PutCronWorkflow(ctx, db.PutCronWorkflow{ProjectID: project.ID, UID: wf.UID, ExpectedEventUID: tombstone.DefinitionEventUID, Name: wf.Name, Actor: "worker", Definition: argvDef})
+	require.NoError(t, err)
+	cmdDef := cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "run", Kind: "command", Command: "true"}}}
+	_, _, err = store.PutCronWorkflow(ctx, db.PutCronWorkflow{ProjectID: project.ID, UID: wf.UID, ExpectedEventUID: restored.DefinitionEventUID, Name: wf.Name, Actor: "worker", Definition: cmdDef})
+	require.NoError(t, err)
+	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: preArgvFeatures})
+	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
+
+	// Ingest accepts a valid argv workflow and rejects a legacy kind-only argv event.
+	origin, err := uid.New()
+	require.NoError(t, err)
+	validRemote := argvCompatRemoteWorkflow(t, project, origin, `{"version":1,"steps":[{"key":"run","kind":"argv","argv":["/bin/echo","","hi"]}]}`)
+	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{
+		ProjectID: project.ID, SpokeInstanceUID: origin, BoundActor: "worker",
+		EventFeatures: db.SupportedEventFeatures,
+		Events:        []db.FederationIngestEvent{{SourceEventID: 1, Event: validRemote}},
+	})
+	require.NoError(t, err)
+	heldRemote := argvCompatRemoteWorkflow(t, project, origin, `{"version":1,"steps":[{"key":"legacy","kind":"argv"}]}`)
+	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{
+		ProjectID: project.ID, SpokeInstanceUID: origin, BoundActor: "worker",
+		EventFeatures: db.SupportedEventFeatures,
+		Events:        []db.FederationIngestEvent{{SourceEventID: 2, Event: heldRemote}},
+	})
+	require.ErrorIs(t, err, db.ErrFederationIngestValidation)
+
+	// Legacy resets allow valid argv workflows, but refuse while held workflow history exists.
+	spokeProject, err := store.CreateProject(ctx, "spoke-reset-project")
+	require.NoError(t, err)
+	spokeWF, _, err := store.PutCronWorkflow(ctx, db.PutCronWorkflow{ProjectID: spokeProject.ID, Name: "SpokeArgv", Actor: "worker", Definition: argvDef})
+	require.NoError(t, err)
+	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: spokeProject.ID, Role: db.FederationRoleSpoke,
+		HubURL: "https://daemon.example", HubProjectID: 1, HubProjectUID: spokeProject.UID,
+		Enabled: true, PushEnabled: true, Actor: "worker",
+	})
+	require.NoError(t, err)
+	// Inject a held legacy kind-only argv row to verify both legacy reset entrypoints refuse to wipe it.
+	_, err = q.ExecContext(ctx, `UPDATE cron_workflows SET definition_json=$1 WHERE uid=$2`, `{"version":1,"steps":[{"key":"legacy","kind":"argv"}]}`, spokeWF.UID)
+	require.NoError(t, err)
+	require.ErrorIs(t, store.ResetFederatedProject(ctx, spokeProject.ID, 1, 0), db.ErrFederationIngestValidation)
+	require.ErrorIs(t, store.ResetFederatedProjectIfNoPendingPush(ctx, spokeProject.ID, 1, 0, store.InstanceUID(), 100000), db.ErrFederationIngestValidation)
+	// Row remains intact after refused resets.
+	meta, err := store.CronWorkflowMetadata(ctx, spokeProject.ID, spokeWF.UID)
+	require.NoError(t, err)
+	require.Equal(t, spokeWF.UID, meta.UID)
+
+	// Restore valid argv definition: reset now succeeds cleanly.
+	validJSON, err := json.Marshal(argvDef)
+	require.NoError(t, err)
+	_, err = q.ExecContext(ctx, `UPDATE cron_workflows SET definition_json=$1 WHERE uid=$2`, string(validJSON), spokeWF.UID)
+	require.NoError(t, err)
+	require.NoError(t, store.ResetFederatedProject(ctx, spokeProject.ID, 1, 0))
 	return nil
 }

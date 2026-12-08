@@ -1898,6 +1898,10 @@ components:
           items:
             type: string
           type: array
+        argv:
+          items:
+            type: string
+          type: array
         command:
           type: string
         key:
@@ -1919,6 +1923,10 @@ components:
     CronWorkflowStepResponse:
       properties:
         after:
+          items:
+            type: string
+          type: array
+        argv:
           items:
             type: string
           type: array

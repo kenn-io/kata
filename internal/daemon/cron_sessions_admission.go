@@ -19,6 +19,29 @@ import (
 // cron_run_summary_v2 and binds the endpoint fence so the write commits without
 // re-acquiring the sync lock.
 func admitCronSessions(ctx context.Context, cfg ServerConfig, projectID int64, requireSummaryV2 bool) (context.Context, func(), error) {
+	return admitCronSpokeFeature(
+		ctx, cfg, projectID,
+		db.CronRunSessionsEventFeature,
+		"run sessions cannot be recorded on this spoke: its federation binding is disabled, has push turned off, or uses a relay, so Kata cannot confirm the hub supports them",
+		"Record the run without sessions, or run the command against the project's owning hub.",
+		requireSummaryV2,
+	)
+}
+
+// admitCronWorkflowArgv holds federation admission for a workflow write that
+// carries literal argv steps so a spoke never queues an argv event behind a
+// hub that cannot ingest it.
+func admitCronWorkflowArgv(ctx context.Context, cfg ServerConfig, projectID int64) (context.Context, func(), error) {
+	return admitCronSpokeFeature(
+		ctx, cfg, projectID,
+		db.CronWorkflowArgvEventFeature,
+		"argv workflows cannot be saved on this spoke: its federation binding is disabled, has push turned off, or uses a relay, so Kata cannot confirm the hub supports them",
+		"Use command or prompt steps, or run the command against the project's owning hub.",
+		false,
+	)
+}
+
+func admitCronSpokeFeature(ctx context.Context, cfg ServerConfig, projectID int64, feature, readOnlyMsg, readOnlyHint string, requireSummaryV2 bool) (context.Context, func(), error) {
 	release, err := federationcoord.TryBeginSync(ctx, federationcoord.Key(cfg.DB.InstanceUID(), projectID), cfg.DB, projectID)
 	if err != nil {
 		return ctx, nil, cronForwardUnavailable("federation endpoint is busy; retry shortly")
@@ -41,7 +64,7 @@ func admitCronSessions(ctx context.Context, cfg ServerConfig, projectID int64, r
 		return fail(cronForwardUnavailable("federation binding is unavailable"))
 	}
 	if !binding.Enabled || !binding.PushEnabled || binding.RelayConfig != nil {
-		return fail(api.NewError(409, "federated_read_only", "run sessions cannot be recorded on this spoke: its federation binding is disabled, has push turned off, or uses a relay, so Kata cannot confirm the hub supports them", "Record the run without sessions, or run the command against the project's owning hub.", nil))
+		return fail(api.NewError(409, "federated_read_only", readOnlyMsg, readOnlyHint, nil))
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -59,7 +82,7 @@ func admitCronSessions(ctx context.Context, cfg ServerConfig, projectID int64, r
 	if metadata.ProjectID != binding.HubProjectID || metadata.ProjectUID != binding.HubProjectUID {
 		return fail(federationReplicaAPIError(federationReplicaError(ErrFederationReplicaBindingConflict, "hub metadata identifies a different federation project", "use federation leave and join to repair the project binding")))
 	}
-	if err := db.RequireEventFeatures(features, db.CronRunSessionsEventFeature); err != nil {
+	if err := db.RequireEventFeatures(features, feature); err != nil {
 		return fail(federationFeatureError(err))
 	}
 	if requireSummaryV2 {

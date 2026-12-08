@@ -71,18 +71,50 @@ func checkRetainedWorkflowSnapshots(ctx context.Context, tx *sql.Tx, project Pro
 		if err := rows.Scan(&uid, &kind, &payload); err != nil {
 			return err
 		}
-		if !workflowDefinitionEvent(kind) {
-			continue
-		}
-		var body CronDefinitionEvent
-		if err := json.Unmarshal([]byte(payload), &body, json.RejectUnknownMembers(true)); err != nil {
-			return fmt.Errorf("%w: retained workflow event %s: %v", ErrFederationIngestValidation, uid, err)
-		}
-		if _, err := cron.DecodeWorkflow(body.Definition); err != nil {
-			return fmt.Errorf("%w: retained workflow event %s: %v", ErrFederationIngestValidation, uid, err)
+		if err := representableWorkflowEvent(uid, kind, payload); err != nil {
+			return err
 		}
 	}
 	return rows.Err()
+}
+
+// representableWorkflowEvent refuses a retained workflow definition event
+// this version cannot decode.
+func representableWorkflowEvent(uid, kind, payload string) error {
+	if !workflowDefinitionEvent(kind) {
+		return nil
+	}
+	var body CronDefinitionEvent
+	if err := json.Unmarshal([]byte(payload), &body, json.RejectUnknownMembers(true)); err != nil {
+		return fmt.Errorf("%w: retained workflow event %s: %v", ErrFederationIngestValidation, uid, err)
+	}
+	if _, err := cron.DecodeWorkflow(body.Definition); err != nil {
+		return fmt.Errorf("%w: retained workflow event %s: %v", ErrFederationIngestValidation, uid, err)
+	}
+	return nil
+}
+
+// RequireRepresentableWorkflows refuses to replace a project's history while
+// it retains a workflow document this version cannot decode, whether in an
+// event, a tombstone, or a restored row. Resets would otherwise discard
+// evidence a compatible version needs for recovery.
+func RequireRepresentableWorkflows(ctx context.Context, tx *sql.Tx, projectID int64) error {
+	if err := checkRetainedWorkflowSnapshots(ctx, tx, Project{ID: projectID}); err != nil {
+		return err
+	}
+	_, err := CronSQL{Query: tx}.workflows(ctx, CronList{ProjectID: projectID, IncludeDeleted: true}, true)
+	if errors.Is(err, cron.ErrInvalid) {
+		return fmt.Errorf("%w: retained workflow row: %w", ErrFederationIngestValidation, err)
+	}
+	return err
+}
+
+// RequireRepresentableCheckpoint refuses to overwrite an installed reset
+// checkpoint whose snapshot retains an undecodable workflow document.
+func RequireRepresentableCheckpoint(snapshot RootResetSnapshot) error {
+	return eachResetSourceEvent(snapshot, func(event RemoteEvent) error {
+		return representableWorkflowEvent(event.EventUID, event.Type, string(event.Payload))
+	})
 }
 
 // CronMaterializationNeeded reports whether a federated rebuild must rewrite
@@ -229,7 +261,8 @@ func PrepareCronAdoption(ctx context.Context, tx *sql.Tx, project Project, targe
 }
 
 // RequireAdoptionEventFeatures checks the emitted baseline when it contains
-// session evidence. Session-free adoption retains its existing compatibility.
+// session or literal argv workflow evidence. Baselines without those gated
+// features retain existing adoption compatibility.
 func RequireAdoptionEventFeatures(advertised string, events []CronEvent) error {
 	required := ""
 	for _, event := range events {
@@ -239,39 +272,52 @@ func RequireAdoptionEventFeatures(advertised string, events []CronEvent) error {
 		}
 		required = MergeEventFeatures(required, features)
 	}
-	if RequireEventFeatures(required, CronRunSessionsEventFeature) != nil {
+	needsSessions := RequireEventFeatures(required, CronRunSessionsEventFeature) == nil
+	needsArgv := RequireEventFeatures(required, CronWorkflowArgvEventFeature) == nil
+	if !needsSessions && !needsArgv {
 		return nil
 	}
 	return RequireEventFeatures(advertised, required)
 }
 
-// ProjectHasPendingCronRunSessions reports whether the project retains any
-// local-origin unresolved cron.run.* event carrying session evidence, including
-// history from before a later clear.
-func ProjectHasPendingCronRunSessions(ctx context.Context, tx *sql.Tx, projectID int64, originInstanceUID string) (bool, error) {
+// ProjectPendingCronEventFeatures returns gated cron event features (sessions
+// or literal argv workflows) required by local-origin unresolved cron events
+// that a direct push-enabled rejoin will re-offer from cursor zero.
+func ProjectPendingCronEventFeatures(ctx context.Context, tx *sql.Tx, projectID int64, originInstanceUID string) (string, error) {
 	//nolint:gosec // Only fixed federation SQL is concatenated; project and origin UID are bound.
 	rows, err := tx.QueryContext(ctx, `SELECT e.type, e.payload FROM events e
 WHERE e.project_id=$1
   AND e.origin_instance_uid=$2
   AND e.type LIKE 'cron.%'
-  AND e.type IN ('cron.run.observed','cron.run.snapshot')
+  AND (e.type IN ('cron.run.observed','cron.run.snapshot') OR e.type LIKE 'cron.workflow.%')
   AND `+FederationUnresolvedEventSQL("e"), projectID, originInstanceUID)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	defer func() { _ = rows.Close() }()
+	required := ""
 	for rows.Next() {
 		var kind, payload string
 		if err := rows.Scan(&kind, &payload); err != nil {
-			return false, err
+			return "", err
+		}
+		if workflowDefinitionEvent(kind) {
+			argv, err := payloadHasArgvWorkflow(kind, payload)
+			if err != nil {
+				return "", err
+			}
+			if argv {
+				required = MergeEventFeatures(required, CronWorkflowArgvEventFeature)
+			}
+			continue
 		}
 		feature, err := runSessionFeature(kind, payload)
 		if err != nil {
-			return false, err
+			return "", err
 		}
 		if feature != "" {
-			return true, nil
+			required = MergeEventFeatures(required, feature)
 		}
 	}
-	return false, rows.Err()
+	return required, rows.Err()
 }

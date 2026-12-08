@@ -104,6 +104,8 @@ func explainedEventPage(t *testing.T, tx *sql.Tx, visited *float64) func(string,
 type federationPagePlan struct {
 	NodeType  string               `json:"Node Type"`
 	Relation  string               `json:"Relation Name"`
+	IndexName string               `json:"Index Name"`
+	ScanDir   string               `json:"Scan Direction"`
 	Rows      float64              `json:"Actual Rows"`
 	Loops     float64              `json:"Actual Loops"`
 	Filtered  float64              `json:"Rows Removed by Filter"`
@@ -112,12 +114,16 @@ type federationPagePlan struct {
 }
 
 func (p federationPagePlan) visitedEvents() float64 {
+	return p.visitedRelation("events")
+}
+
+func (p federationPagePlan) visitedRelation(relation string) float64 {
 	var rows float64
-	if p.Relation == "events" {
+	if p.Relation == relation {
 		rows = (p.Rows + p.Filtered + p.Rechecked) * p.Loops
 	}
 	for _, child := range p.Plans {
-		rows += child.visitedEvents()
+		rows += child.visitedRelation(relation)
 	}
 	return rows
 }
@@ -128,6 +134,30 @@ func (p federationPagePlan) hasSeqScanOnEvents() bool {
 	}
 	for _, child := range p.Plans {
 		if child.hasSeqScanOnEvents() {
+			return true
+		}
+	}
+	return false
+}
+
+func (p federationPagePlan) hasExecutedSeqScanOnEvents() bool {
+	if p.NodeType == "Seq Scan" && p.Relation == "events" && p.Loops > 0 {
+		return true
+	}
+	for _, child := range p.Plans {
+		if child.hasExecutedSeqScanOnEvents() {
+			return true
+		}
+	}
+	return false
+}
+
+func (p federationPagePlan) hasExecutedEventsPKeyForwardScan() bool {
+	if p.Relation == "events" && p.IndexName == "events_pkey" && p.ScanDir != "Backward" && p.Loops > 0 {
+		return true
+	}
+	for _, child := range p.Plans {
+		if child.hasExecutedEventsPKeyForwardScan() {
 			return true
 		}
 	}

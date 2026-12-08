@@ -9,6 +9,7 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/mcptoolschema"
 
 	"go.kenn.io/kata/internal/storageadmin"
 )
@@ -27,6 +28,7 @@ func TestServerToolSchemas(t *testing.T) {
 		Events: true, StorageAdmin: admin, EnableTokenAdmin: true, StartupSections: sections,
 	})
 	require.NoError(t, err)
+	require.NoError(t, mcptoolschema.Check(t.Context(), server))
 
 	serverTransport, clientTransport := sdkmcp.NewInMemoryTransports()
 	serverSession, err := server.Connect(t.Context(), serverTransport, nil)

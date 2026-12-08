@@ -188,7 +188,7 @@ test('captures stable Web UI documentation states from synthetic issues', async 
   await expect(page.getByRole('heading', { name: /^Open\b/ })).toBeVisible()
   await expect(page.getByRole('heading', { name: /^In progress\b/ })).toBeVisible()
   await expect(page.getByRole('heading', { name: /^Needs attention\b/ })).toBeVisible()
-  await expect(page.getByRole('heading', { name: /^Done\b/ })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /^Closed\b/ })).toBeVisible()
   await expect(
     page.getByRole('button', { name: 'Confirm staging rollout window', exact: true }),
   ).toBeVisible()
