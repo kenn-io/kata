@@ -201,6 +201,23 @@ func registerOwnershipHandlers(humaAPI huma.API, cfg ServerConfig) {
 		}
 		attemptID := claimAttemptFromContext(ctx)
 		attemptKey := committedClaimKey{issueUID: issue.UID, actor: actor}
+		trackAttempt := in.Body.IfUnowned && in.Body.TTLSeconds != nil && attemptID != ""
+		var unlockClaim func()
+		if trackAttempt {
+			var lockErr error
+			unlockClaim, lockErr = cfg.forwardedClaims.lockClaim(ctx, attemptKey)
+			if lockErr != nil {
+				return nil, lockErr
+			}
+		}
+		releaseClaimLock := func() {
+			if unlockClaim != nil {
+				unlockClaim()
+				unlockClaim = nil
+			}
+		}
+		defer releaseClaimLock()
+
 		var result db.ClaimResult
 		err = cfg.DB.RetryTransient(ctx, func() error {
 			var err error
@@ -211,13 +228,14 @@ func registerOwnershipHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return err
 		})
 		if errors.Is(err, db.ErrAlreadyAssigned) {
-			if in.Body.IfUnowned && in.Body.TTLSeconds != nil && attemptID != "" &&
+			if trackAttempt &&
 				result.CurrentOwner != nil && *result.CurrentOwner == actor &&
 				result.Issue.AssignmentExpiresOn != nil {
 				if committedEvents, matched := cfg.forwardedClaims.matchCommitted(
 					attemptKey, attemptID, principal.HolderInstanceUID,
 					*result.Issue.AssignmentExpiresOn, time.Now().UTC(),
 				); matched {
+					releaseClaimLock()
 					claimEvents, _, scopeErr := scopedMutationEvents(ctx, cfg.DB, committedEvents)
 					if scopeErr != nil {
 						return nil, scopeErr
@@ -237,6 +255,7 @@ func registerOwnershipHandlers(humaAPI huma.API, cfg ServerConfig) {
 					return out, nil
 				}
 			}
+			releaseClaimLock()
 			currentOwner := "unknown"
 			if result.CurrentOwner != nil {
 				currentOwner = *result.CurrentOwner
@@ -255,18 +274,21 @@ func registerOwnershipHandlers(humaAPI huma.API, cfg ServerConfig) {
 				details)
 		}
 		if err != nil {
+			releaseClaimLock()
 			return nil, internalAPIError(err)
 		}
 
 		if result.Changed {
-			if in.Body.IfUnowned && in.Body.TTLSeconds != nil && attemptID != "" &&
-				len(result.Events) > 0 && result.Issue.AssignmentExpiresOn != nil {
+			if trackAttempt && len(result.Events) > 0 && result.Issue.AssignmentExpiresOn != nil {
 				cfg.forwardedClaims.recordCommitted(
 					attemptKey, attemptID, principal.HolderInstanceUID,
 					*result.Issue.AssignmentExpiresOn, result.Events, time.Now().UTC(),
 				)
 			}
+			releaseClaimLock()
 			cfg.Publish().EventsByProject(result.Events)
+		} else {
+			releaseClaimLock()
 		}
 		var replayEvents []db.Event
 		if principal.Enrollment && result.Event != nil && result.Event.Type == "issue.assignment_renewed" {

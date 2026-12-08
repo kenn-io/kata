@@ -1206,6 +1206,17 @@ func applyForwardedAssignmentClaim(
 	issueUID string,
 	forwarded api.ClaimResponseBody,
 ) (*api.ClaimResponse, error) {
+	unlockApply, err := cfg.forwardedClaims.lockApply(ctx, issueUID)
+	if err != nil {
+		return nil, err
+	}
+	defer unlockApply()
+
+	pendingPublish := cfg.forwardedClaims.takeUnpublishedIssue(issueUID)
+	defer func() {
+		cfg.forwardedClaims.setUnpublishedIssue(issueUID, pendingPublish)
+	}()
+
 	receivedEvents := make([]db.Event, 0, len(forwarded.ReplayEvents)+len(forwarded.Events))
 	receivedEvents = append(receivedEvents, forwarded.ReplayEvents...)
 	receivedEvents = append(receivedEvents, forwarded.Events...)
@@ -1214,10 +1225,9 @@ func applyForwardedAssignmentClaim(
 		allUIDs = append(allUIDs, event.UID)
 	}
 	type eventGroup struct {
-		projectID    int64
-		eventUIDs    []string
-		insertedUIDs map[string]struct{}
-		seenUIDs     map[string]struct{}
+		projectID int64
+		eventUIDs []string
+		seenUIDs  map[string]struct{}
 	}
 	groupsByProject := make(map[int64]*eventGroup)
 	groups := make([]*eventGroup, 0, len(receivedEvents))
@@ -1239,8 +1249,8 @@ func applyForwardedAssignmentClaim(
 		group := groupsByProject[eventProjectID]
 		if group == nil {
 			group = &eventGroup{
-				projectID: eventProjectID, insertedUIDs: make(map[string]struct{}),
-				seenUIDs: make(map[string]struct{}),
+				projectID: eventProjectID,
+				seenUIDs:  make(map[string]struct{}),
 			}
 			groupsByProject[eventProjectID] = group
 			groups = append(groups, group)
@@ -1254,8 +1264,7 @@ func applyForwardedAssignmentClaim(
 			return nil, err
 		}
 		if inserted {
-			group.insertedUIDs[event.UID] = struct{}{}
-			cfg.forwardedClaims.markUnpublished(event.UID)
+			pendingPublish[event.UID] = struct{}{}
 		}
 	}
 	for _, group := range groups {
@@ -1269,22 +1278,19 @@ func applyForwardedAssignmentClaim(
 		if err != nil {
 			return nil, err
 		}
-		publishEvents := make([]db.Event, 0, len(group.insertedUIDs))
+		publishEvents := make([]db.Event, 0, len(stored))
 		for _, event := range stored {
 			storedByUID[event.UID] = event
-			var shouldPublish bool
-			if cfg.forwardedClaims != nil {
-				shouldPublish = cfg.forwardedClaims.takeUnpublished(event.UID)
-			} else {
-				_, shouldPublish = group.insertedUIDs[event.UID]
-			}
-			if shouldPublish {
+			if _, ok := pendingPublish[event.UID]; ok {
 				publishEvents = append(publishEvents, event)
 			}
 		}
 		// Publish each committed event under its envelope project before any
 		// response-only issue or projection read can fail.
 		cfg.Publish().Events(group.projectID, publishEvents)
+		for _, event := range publishEvents {
+			delete(pendingPublish, event.UID)
+		}
 	}
 	events := make([]db.Event, 0, len(allUIDs))
 	for _, uid := range allUIDs {

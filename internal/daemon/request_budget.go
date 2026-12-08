@@ -273,21 +273,97 @@ func relayAttemptID(callerInstanceUID, incomingAttempt string) string {
 // attempts with exact hub commits via X-Kata-Claim-Attempt. Keying by immutable
 // issue UID and actor preserves correlation across cross-project moves while
 // keeping unrelated sessions and spokes strictly excluded.
+type keyedLockEntry struct {
+	sem  chan struct{}
+	refs int
+}
+
+// keyedLocker provides context-aware per-key mutual exclusion whose lock
+// channels are deleted as soon as the last holder or waiter exits, so no
+// channel outlives a testing/synctest bubble.
+type keyedLocker[K comparable] struct {
+	mu      sync.Mutex
+	entries map[K]*keyedLockEntry
+}
+
+func (l *keyedLocker[K]) lock(ctx context.Context, key K) (func(), error) {
+	if l == nil {
+		return func() {}, nil
+	}
+	l.mu.Lock()
+	if l.entries == nil {
+		l.entries = make(map[K]*keyedLockEntry)
+	}
+	entry := l.entries[key]
+	if entry == nil {
+		entry = &keyedLockEntry{sem: make(chan struct{}, 1)}
+		l.entries[key] = entry
+	}
+	entry.refs++
+	l.mu.Unlock()
+
+	releaseRef := func() {
+		l.mu.Lock()
+		entry.refs--
+		if entry.refs == 0 && l.entries[key] == entry {
+			delete(l.entries, key)
+		}
+		l.mu.Unlock()
+	}
+
+	select {
+	case entry.sem <- struct{}{}:
+		return func() {
+			<-entry.sem
+			releaseRef()
+		}, nil
+	case <-ctx.Done():
+		releaseRef()
+		return nil, ctx.Err()
+	}
+}
+
 type forwardedClaimTracker struct {
 	mu          sync.Mutex
+	maxEntries  int
 	pending     map[claimAttemptKey]pendingClaimAttempt
 	completed   map[string]time.Time
 	committed   map[committedClaimKey]committedClaimAttempt
-	unpublished map[string]struct{}
+	unpublished map[string]map[string]struct{}
+
+	claimLocks keyedLocker[committedClaimKey]
+	applyLocks keyedLocker[string]
 }
 
 func newForwardedClaimTracker() *forwardedClaimTracker {
 	return &forwardedClaimTracker{
+		maxEntries:  maxTrackedClaimEntries,
 		pending:     make(map[claimAttemptKey]pendingClaimAttempt),
 		completed:   make(map[string]time.Time),
 		committed:   make(map[committedClaimKey]committedClaimAttempt),
-		unpublished: make(map[string]struct{}),
+		unpublished: make(map[string]map[string]struct{}),
 	}
+}
+
+func (t *forwardedClaimTracker) entryLimit() int {
+	if t != nil && t.maxEntries > 0 {
+		return t.maxEntries
+	}
+	return maxTrackedClaimEntries
+}
+
+func (t *forwardedClaimTracker) lockClaim(ctx context.Context, key committedClaimKey) (func(), error) {
+	if t == nil {
+		return func() {}, nil
+	}
+	return t.claimLocks.lock(ctx, key)
+}
+
+func (t *forwardedClaimTracker) lockApply(ctx context.Context, issueUID string) (func(), error) {
+	if t == nil || issueUID == "" {
+		return func() {}, nil
+	}
+	return t.applyLocks.lock(ctx, issueUID)
 }
 
 func (t *forwardedClaimTracker) attemptFor(key claimAttemptKey, hubURL string, now time.Time) string {
@@ -460,34 +536,37 @@ func (t *forwardedClaimTracker) matchCommitted(
 	return append([]db.Event(nil), entry.events...), true
 }
 
-func (t *forwardedClaimTracker) markUnpublished(eventUID string) {
-	if t == nil || eventUID == "" {
+func (t *forwardedClaimTracker) takeUnpublishedIssue(issueUID string) map[string]struct{} {
+	if t == nil || issueUID == "" {
+		return make(map[string]struct{})
+	}
+	t.mu.Lock()
+	existing := t.unpublished[issueUID]
+	delete(t.unpublished, issueUID)
+	t.mu.Unlock()
+	if len(existing) == 0 {
+		return make(map[string]struct{})
+	}
+	return existing
+}
+
+func (t *forwardedClaimTracker) setUnpublishedIssue(issueUID string, eventUIDs map[string]struct{}) {
+	if t == nil || issueUID == "" {
 		return
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if len(t.unpublished) >= maxTrackedClaimEntries {
-		if _, exists := t.unpublished[eventUID]; !exists {
+	if len(eventUIDs) == 0 {
+		delete(t.unpublished, issueUID)
+		return
+	}
+	if len(t.unpublished) >= t.entryLimit() {
+		if _, exists := t.unpublished[issueUID]; !exists {
 			for oldest := range t.unpublished {
 				delete(t.unpublished, oldest)
 				break
 			}
 		}
 	}
-	t.unpublished[eventUID] = struct{}{}
-}
-
-// takeUnpublished atomically claims publication ownership of eventUID so at
-// most one concurrent request publishes it.
-func (t *forwardedClaimTracker) takeUnpublished(eventUID string) bool {
-	if t == nil || eventUID == "" {
-		return false
-	}
-	t.mu.Lock()
-	_, ok := t.unpublished[eventUID]
-	if ok {
-		delete(t.unpublished, eventUID)
-	}
-	t.mu.Unlock()
-	return ok
+	t.unpublished[issueUID] = eventUIDs
 }

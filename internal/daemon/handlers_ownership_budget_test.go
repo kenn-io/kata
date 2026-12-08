@@ -668,6 +668,7 @@ func TestClaim_TimedAssignmentTransientOfflineDuringRetryPreservesAttempt(t *tes
 
 func TestClaim_TimedAssignmentSingleBudgetExhaustedInPushNeverStartsHubClaim(t *testing.T) {
 	var claimCalls atomic.Int32
+	var createdEventID atomic.Int64
 	f := newSpokeBudgetFixture(t, func(target *url.URL, proxy *httputil.ReverseProxy) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			if strings.HasSuffix(r.URL.Path, "/actions/claim") {
@@ -676,19 +677,25 @@ func TestClaim_TimedAssignmentSingleBudgetExhaustedInPushNeverStartsHubClaim(t *
 			r.Host = target.Host
 			proxy.ServeHTTP(w, r)
 		}
-	}, func(cfg *daemon.ServerConfig, _ db.Storage) {
-		cfg.FederationPushPending = func(ctx context.Context, _ db.FederationBinding, _ config.FederationCredential) error {
-			// Consume the entire shared budget and return nil at the deadline
-			// boundary to verify hub_claim does not receive a fresh budget.
+	}, func(cfg *daemon.ServerConfig, store db.Storage) {
+		cfg.FederationPushPending = func(ctx context.Context, b db.FederationBinding, _ config.FederationCredential) error {
+			// Acknowledge the target event first so pendingPushMayMaterializeIssue
+			// would return false, then exhaust the shared budget and return nil at
+			// the deadline boundary. Only the shared claimCtx check can stop
+			// hub_claim from starting.
+			if err := store.AdvanceFederationPushCursor(ctx, b.ProjectID, createdEventID.Load()); err != nil {
+				return err
+			}
 			<-ctx.Done()
 			return nil
 		}
 	})
 
-	issue, _, err := f.spokeDB.CreateIssue(t.Context(), db.CreateIssueParams{
+	issue, createdEvt, err := f.spokeDB.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: f.project.ID, Title: "Budget exhausted in push", Author: "tester",
 	})
 	require.NoError(t, err)
+	createdEventID.Store(createdEvt.ID)
 
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
@@ -702,6 +709,103 @@ func TestClaim_TimedAssignmentSingleBudgetExhaustedInPushNeverStartsHubClaim(t *
 		require.NoError(t, json.Unmarshal(raw, &env))
 		assert.Equal(t, "push_pending", env.Error.Data["leg"])
 		assert.Equal(t, false, env.Error.Data["sent"])
+	})
+}
+
+type pauseAfterClaimCommitStore struct {
+	db.Storage
+	committed chan struct{}
+	release   chan struct{}
+	paused    atomic.Bool
+}
+
+func (s *pauseAfterClaimCommitStore) ClaimOwner(ctx context.Context, params db.ClaimOwnerParams) (db.ClaimResult, error) {
+	res, err := s.Storage.ClaimOwner(ctx, params)
+	if err == nil && res.Changed && s.paused.CompareAndSwap(false, true) {
+		close(s.committed)
+		select {
+		case <-s.release:
+		case <-ctx.Done():
+		}
+	}
+	return res, err
+}
+
+func TestClaim_TimedAssignmentConcurrentHubRetriesWaitForRegistration(t *testing.T) {
+	ctx := t.Context()
+	home := t.TempDir()
+	t.Setenv("KATA_HOME", home)
+	baseStore, err := testfix.OpenSQLite(ctx, filepath.Join(home, "hub.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = baseStore.Close() })
+
+	wrapped := &pauseAfterClaimCommitStore{
+		Storage: baseStore,
+	}
+	hub := daemon.NewServer(daemon.ServerConfig{DB: wrapped})
+	t.Cleanup(func() { _ = hub.Close() })
+
+	project, err := baseStore.CreateProject(ctx, "hub-project")
+	require.NoError(t, err)
+	issue, _, err := baseStore.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: project.ID, Title: "Concurrent retry registration task", Author: "tester",
+	})
+	require.NoError(t, err)
+
+	synctest.Test(t, func(t *testing.T) {
+		wrapped.committed = make(chan struct{})
+		wrapped.release = make(chan struct{})
+		postAttempt := func(attemptID string) (int, []byte) {
+			path := issuePathRef(project.ID, issue.ShortID, "actions/claim")
+			reqCtx := context.WithValue(t.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 7777})
+			req := httptest.NewRequestWithContext(reqCtx, http.MethodPost, path, strings.NewReader(`{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`))
+			req.RemoteAddr = "127.0.0.1:1234"
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set(api.ClaimAttemptHeader, attemptID)
+			rec := httptest.NewRecorder()
+			hub.Handler().ServeHTTP(rec, req)
+			return rec.Code, rec.Body.Bytes()
+		}
+
+		const attemptID = "attempt-concurrent-1"
+		type claimOutcome struct {
+			status int
+			body   []byte
+		}
+		firstDone := make(chan claimOutcome, 1)
+		go func() {
+			status, body := postAttempt(attemptID)
+			firstDone <- claimOutcome{status: status, body: body}
+		}()
+		// Wait until Attempt 1 has committed in the DB but has NOT yet returned to
+		// register recordCommitted.
+		<-wrapped.committed
+
+		// Start overlapping Retry 2 with the same attempt ID and wait until it
+		// is durably blocked on the per-(issue, actor) lock before releasing
+		// Attempt 1.
+		secondDone := make(chan claimOutcome, 1)
+		go func() {
+			status, body := postAttempt(attemptID)
+			secondDone <- claimOutcome{status: status, body: body}
+		}()
+		synctest.Wait()
+
+		close(wrapped.release)
+		first := <-firstDone
+		second := <-secondDone
+		require.Equal(t, http.StatusOK, first.status, string(first.body))
+		require.Equal(t, http.StatusOK, second.status, string(second.body))
+
+		var firstBody, secondBody api.ClaimResponseBody
+		require.NoError(t, json.Unmarshal(first.body, &firstBody))
+		require.NoError(t, json.Unmarshal(second.body, &secondBody))
+		assert.True(t, firstBody.Changed)
+		assert.False(t, secondBody.Changed)
+
+		// A competing different attempt ID must still conflict with 409.
+		status, raw := postAttempt("attempt-different-2")
+		assertAPIError(t, status, raw, http.StatusConflict, "already_claimed")
 	})
 }
 

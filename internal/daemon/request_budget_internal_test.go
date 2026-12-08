@@ -234,10 +234,53 @@ func TestForwardedClaimTrackerCompletedAttemptCannotBeResurrected(t *testing.T) 
 	require.NotEqual(t, attempt1, attempt2)
 }
 
-func TestForwardedClaimTrackerTakeUnpublishedIsExactlyOnce(t *testing.T) {
+func TestForwardedClaimTrackerUnpublishedPreservesMoreThanCapEventsPerIssue(t *testing.T) {
 	tracker := newForwardedClaimTracker()
-	const eventUID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
-	tracker.markUnpublished(eventUID)
-	require.True(t, tracker.takeUnpublished(eventUID))
-	require.False(t, tracker.takeUnpublished(eventUID))
+	tracker.maxEntries = 4
+	const issueUID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	const count = 10
+
+	pending := tracker.takeUnpublishedIssue(issueUID)
+	for i := range count {
+		pending[fmt.Sprintf("evt-%04d", i)] = struct{}{}
+	}
+	tracker.setUnpublishedIssue(issueUID, pending)
+
+	recovered := tracker.takeUnpublishedIssue(issueUID)
+	require.Len(t, recovered, count, "all unpublished event UIDs for one issue must survive recovery without per-event eviction")
+	require.Empty(t, tracker.takeUnpublishedIssue(issueUID), "taking unpublished issue state must hand ownership to one caller")
+}
+
+func TestForwardedClaimTrackerLockSerializesAndRespectsContext(t *testing.T) {
+	tracker := newForwardedClaimTracker()
+	key := committedClaimKey{issueUID: "01ARZ3NDEKTSV4RRFFQ69G5FAV", actor: "tester"}
+	for range 2 {
+		synctest.Test(t, func(t *testing.T) {
+			unlock1, err := tracker.lockClaim(t.Context(), key)
+			require.NoError(t, err)
+
+			waiterCtx, cancelWaiter := context.WithCancel(t.Context())
+			waiterErr := make(chan error, 1)
+			go func() {
+				_, err := tracker.lockClaim(waiterCtx, key)
+				waiterErr <- err
+			}()
+			synctest.Wait()
+
+			cancelWaiter()
+			require.ErrorIs(t, <-waiterErr, context.Canceled)
+
+			acquired2 := make(chan func(), 1)
+			go func() {
+				unlock2, err := tracker.lockClaim(t.Context(), key)
+				require.NoError(t, err)
+				acquired2 <- unlock2
+			}()
+			synctest.Wait()
+
+			unlock1()
+			unlock2 := <-acquired2
+			unlock2()
+		})
+	}
 }
