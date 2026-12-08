@@ -300,6 +300,24 @@ var (
 	directPushFlights   = map[string]*directPushFlight{}
 )
 
+// WaitDirectPushWaiterForTest blocks until a second caller joins the active
+// direct push flight for (instanceUID, projectID), or ctx is canceled.
+func WaitDirectPushWaiterForTest(ctx context.Context, instanceUID string, projectID int64) error {
+	key := federationcoord.Key(instanceUID, projectID)
+	directPushFlightsMu.Lock()
+	flight := directPushFlights[key]
+	directPushFlightsMu.Unlock()
+	if flight == nil {
+		return errors.New("no active direct push flight")
+	}
+	select {
+	case <-flight.waiterJoined:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // acquireDirectPushFlight serializes direct spoke pushes for one project inside
 // this daemon process so an interactive claim push joins an in-flight
 // background push instead of sending duplicate events:ingest batches.
