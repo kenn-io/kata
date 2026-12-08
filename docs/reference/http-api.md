@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-07
+last_edited: 2026-12-08
 ---
 
 # HTTP API schema
@@ -435,6 +435,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 | Version | Change |
 | --- | --- |
 | `0.108.0` | Adds `POST /api/v1/projects/{project_id}/cron/runs/{run_uid}/reap` so operators can record an `unknown` outcome for abandoned running runs under their own attribution. |
+| `0.107.0` | Cron workflow steps accept `kind: "argv"` with a literal `argv` string array, gated by event feature `cron_workflow_argv_v1`. See [Workflow definitions](cron.md#workflow-definitions). |
 | `0.106.0` | Cron job and workflow responses include nullable `updated_by`, the actor of the winning definition event. Older daemons omit the field. |
 | `0.102.0` | Cron run summaries accept `reason`, `trigger`, `usage`, `steps` and `log_ref`. `GET /projects/{project_id}/cron/runs` accepts `reason`; older daemons ignore this query. |
 | `0.101.0` | `GET /api/v1/embeddings/local` can report `indexing.cause` while indexing fails. |

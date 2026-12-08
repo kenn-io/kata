@@ -1,7 +1,7 @@
 ---
 title: Operate cron across a team
 description: Set up shared cron projects, choose adapter runtimes, and inspect delivery and run evidence across hubs and devices.
-last_edited: 2026-11-28
+last_edited: 2026-12-08
 ---
 
 # Operate cron across a team
@@ -131,6 +131,7 @@ For adapter-reported evidence in the selected project:
 ```sh
 kata cron run list --project example-project --json
 kata cron run list --project example-project --job-uid <job-uid> --json
+kata cron run list --project example-project --reason agent_quota --json
 kata cron run show <run-uid> --project example-project --json
 kata events --project example-project --tail
 ```
@@ -141,10 +142,13 @@ and `4` for Workflows. These [cron tabs](../reference/cli.md#daemon-and-diagnost
 show one selected project, and Runs loads its newest 100 observations.
 
 Read `actor`, `teammate` and optional `executor_label` to identify reported work.
-Adapters can start a summary with `reason: <code>`; the
-[reason-line convention](../reference/cron.md#independent-run-evidence) is ordinary
-message text, so clients interpret it themselves. The event stream includes every
-project event, including `cron.*` definition and observation events.
+Adapters can record structured `reason`, `trigger`, `steps`, `usage` and
+`log_ref` fields on run summaries (`cron_run_summary_v2`, API `0.102.0`), and
+operators can filter history with `--reason <code>` (structured reasons take
+precedence over a legacy `reason: <code>` first message line). See
+[Structured run summaries](../reference/cron.md#structured-run-summaries). The
+event stream includes every project event, including `cron.*` definition and
+observation events.
 
 Successful native delivery creates no run observation. Inspect child issues,
 their inbox requests and the parent's progress instead. Reading the inbox does
@@ -168,8 +172,12 @@ while paused, including time since creation for a job created disabled. Choose
 
 Upgrade the owning hub first. Coordinate each daemon upgrade with any adapters
 that require the removed `cron_notify_children_v1` capability. Upgrade every
-peer and adapter that reads the project before using newer expression forms.
-Use [Cron upgrade limits](../reference/cron.md#upgrade-limits) alongside the
+peer and adapter that reads the project before using newer expression forms,
+enabling structured run summaries (`cron_run_summary_v2`), or authoring literal
+`argv` workflow steps (`cron_workflow_argv_v1`).
+Use [Cron upgrade limits](../reference/cron.md#upgrade-limits),
+[Structured run summaries](../reference/cron.md#structured-run-summaries), and
+[Workflow definitions](../reference/cron.md#workflow-definitions) alongside the
 [federation rolling-upgrade procedure](federation.md#compatibility-and-rolling-upgrades).
 
 ## Back up and recover
@@ -190,8 +198,14 @@ and federation do not transfer that installation state; see
 ### Runs that never finish
 
 Kata does not automatically finalize abandoned runs or enforce execution
-`timeout_seconds`. Adapter enforcement is adapter-owned. A reported `running`
-status may outlive its process; see [Run evidence](../reference/cron.md#independent-run-evidence).
+`timeout_seconds`. Adapter enforcement is adapter-owned, and a reported
+`running` status may outlive its process. Reads carry advisory `staleness`
+warnings once a run passes its deadline, and an operator can preview and close
+an abandoned run as `unknown` under their own attribution with
+`kata cron run reap <run-uid> --apply` (API `0.108.0`) without stopping a
+process or blocking a late adapter outcome. See
+[Stale running runs](../reference/cron.md#stale-running-runs) and
+[Reap abandoned evidence](../reference/cron.md#reap-abandoned-evidence).
 
 ### Which runtimes are alive
 
@@ -214,7 +228,9 @@ selection and local scheduling rules still apply. See [Adapter responsibilities]
 
 An ordinary project writer can change an execute job's prompt or `enabled`.
 [Team visibility](federation.md#team-visibility) controls project access; it does
-not assign separate cron editors and executors.
+not assign separate cron editors and executors. Job and workflow reads report
+`updated_by` (API `0.106.0`) for the last editor alongside `author` for the
+original creator; see [Definitions](../reference/cron.md#definitions).
 
 ### Reading across projects
 
