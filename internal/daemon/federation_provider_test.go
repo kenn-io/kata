@@ -254,9 +254,6 @@ func TestFederationProviderProcess(_ *testing.T) {
 			os.Exit(2)
 		}
 	}
-	if request.Operation == "confirm_ended" && os.Getenv("KATA_TEST_PROVIDER_CONFIRM_BLOCK") == "1" {
-		time.Sleep(time.Minute)
-	}
 	entries, err := config.ReadFederationCredentials()
 	if err != nil {
 		os.Exit(2)
