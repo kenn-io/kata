@@ -1272,9 +1272,9 @@ The check reads a preflight snapshot; verdicts arriving after that read update
 live state, not the close decision. See [Verified claims](../workflows/agents.md#verified-claims)
 for the full workflow.
 
-Use `external:<account>` for completed work that has no repository artifact or
-command to cite. The value is a non-empty, free-text account of where and how
-the work was done, for example:
+For completed work that has no repository artifact or command to cite, use
+`external:<account>`. The value is a non-empty, free-text account of where and
+how the work was done, for example:
 
 ```sh
 kata close <ref> --done \
