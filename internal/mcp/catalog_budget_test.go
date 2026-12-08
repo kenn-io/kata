@@ -13,9 +13,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Baselines are 20,934 and 328,346 bytes after close verification and file evidence. Allow 10% growth, rounded up to KB.
-const firstCatalogBudget = 24_000
-const loadedCatalogBudget = 362_000
+// Baselines are 22,590, 97,799, and 331,753 bytes. Allow 10% growth, rounded up to KB.
+const firstCatalogBudget = 25_000
+const serveCatalogBudget = 108_000
+const loadedCatalogBudget = 365_000
 
 func catalogJSONSize(value any) int {
 	var buffer bytes.Buffer
@@ -51,13 +52,19 @@ func TestToolCatalogStaysWithinBudget(t *testing.T) {
 	for _, test := range []struct {
 		name    string
 		budget  int
+		startup []string
+		events  bool
 		connect func(*testing.T, Options) *sdkmcp.ClientSession
 	}{
-		{"first list", firstCatalogBudget, connectRawTestServerWithOptions},
-		{"every section loaded", loadedCatalogBudget, connectTestServerWithOptions},
+		{"first list", firstCatalogBudget, nil, false, connectRawTestServerWithOptions},
+		{"serve first list", serveCatalogBudget, ServeStartupSections(), true, connectRawTestServerWithOptions},
+		{"every section loaded", loadedCatalogBudget, ServeStartupSections(), true, connectTestServerWithOptions},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			session := test.connect(t, defaultCatalogOptions(inertTestClient(t)))
+			options := defaultCatalogOptions(inertTestClient(t))
+			options.StartupSections = test.startup
+			options.Events = test.events
+			session := test.connect(t, options)
 			result, err := session.ListTools(t.Context(), nil)
 			require.NoError(t, err)
 			require.Empty(t, catalogOverBudget(result, test.budget))

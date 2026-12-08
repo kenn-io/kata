@@ -8,6 +8,11 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// ServeStartupSections returns the sections published by kata mcp serve.
+func ServeStartupSections() []string {
+	return []string{"issue_discovery", "issue_mutation"}
+}
+
 // LoadedSections retains section selections across servers with the same
 // principal and options. Its zero value is ready to use; it holds no servers.
 type LoadedSections struct {
