@@ -37,7 +37,6 @@ func savedProviderRequest(saved config.FederationManagedCredentialReservation, o
 var errFederationProviderAccessUnconfirmed = errors.New("the credential provider has not confirmed that access ended")
 
 // providerAccessEnded checks the saved request without changing its access.
-// Unless access ended, it also returns the leave refusal to report.
 func providerAccessEnded(ctx context.Context, store db.Storage, managed config.FederationManagedCredentialStore, project db.Project, leaveErr error) (config.FederationManagedCredentialReservation, bool, error) {
 	if !errors.Is(leaveErr, db.ErrFederationResetBlockedByPendingPush) || managed == nil {
 		return config.FederationManagedCredentialReservation{}, false, leaveErr
@@ -52,6 +51,11 @@ func providerAccessEnded(ctx context.Context, store db.Storage, managed config.F
 	}
 	p := saved.Credential.Provider
 	response, err := federationprovider.Exchange(ctx, p.Command, savedProviderRequest(saved, "confirm_ended"))
+	return providerConfirmationResult(saved, response, err, leaveErr)
+}
+
+// providerConfirmationResult returns the leave refusal unless access ended.
+func providerConfirmationResult(saved config.FederationManagedCredentialReservation, response federationprovider.Response, err, leaveErr error) (config.FederationManagedCredentialReservation, bool, error) {
 	if err == nil && response.Status == federationprovider.StatusReleased {
 		return saved, true, nil
 	}
