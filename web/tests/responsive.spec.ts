@@ -464,7 +464,7 @@ test('the navigation sidebar resizes and collapses, and keeps both across reload
 })
 
 test('a new Inbox scrolls its setup panel to the docs links', async ({ page, kata }) => {
-  await page.setViewportSize({ width: 1440, height: 800 })
+  await page.setViewportSize({ width: 1440, height: 520 })
   await kata.launch(page, '/kata?view=inbox')
   const command = page.getByRole('button', { name: 'Copy kata init' })
   await expect(command).toBeVisible()
