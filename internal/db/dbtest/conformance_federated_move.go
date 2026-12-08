@@ -383,32 +383,8 @@ func checkSameHubMoveGates(t *testing.T, store db.Storage) error {
 // fresh bridge claim, even if that local guard is absent from a spoke snapshot.
 func checkFederatedMoveGuards(t *testing.T, store db.Storage, backend Backend) error {
 	ctx := t.Context()
-	t.Run("ended access fences a pending move", func(t *testing.T) {
-		source, err := store.CreateProject(ctx, "ended-source")
-		require.NoError(t, err)
-		target, err := store.CreateProject(ctx, "ended-target")
-		require.NoError(t, err)
-		for _, project := range []db.Project{source, target} {
-			_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: project.ID, HubProjectUID: project.UID, Actor: "worker", Enabled: true, PushEnabled: true})
-			require.NoError(t, err)
-		}
-		issue, created, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: "pending move", Author: "worker"})
-		require.NoError(t, err)
-		require.NoError(t, store.AdvanceFederationPushCursor(ctx, source.ID, created.ID))
-		_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "worker"})
-		require.NoError(t, err)
-		require.ErrorIs(t, store.(db.RelayDisconnectFenceStore).FenceFederationLeave(ctx, source.ID), db.ErrFederationResetBlockedByPendingPush)
-		require.NoError(t, store.(db.EndedFederationLeaveFenceStore).FenceEndedFederationLeave(ctx, source.ID))
-		other := backend.OpenSame(t, store)
-		require.NoError(t, other.(db.RelayLifecycleStore).ValidateFederationLeave(ctx, source.ID))
-		_, err = other.LeaveFederationReplica(ctx, source.ID)
-		require.NoError(t, err)
-		got, err := store.IssueByID(ctx, issue.ID)
-		require.NoError(t, err)
-		require.Equal(t, target.ID, got.ProjectID)
-	})
 	t.Run("source lifecycle awaits destination move", func(t *testing.T) {
-		for _, operation := range []string{"leave", "archive", "prepare-fence", "disable-push", "replace-actor"} {
+		for _, operation := range []string{"leave", "archive", "prepare-fence", "ended-fence", "disable-push", "replace-actor"} {
 			t.Run(operation, func(t *testing.T) {
 				source, err := store.CreateProject(ctx, operation+"-lifecycle-source")
 				require.NoError(t, err)
@@ -450,6 +426,15 @@ func checkFederatedMoveGuards(t *testing.T, store db.Storage, backend Backend) e
 					return err
 				}
 				require.ErrorIs(t, teardown(), db.ErrFederationResetBlockedByPendingPush)
+				if operation == "ended-fence" {
+					require.ErrorIs(t, store.(db.RelayDisconnectFenceStore).FenceFederationLeave(ctx, source.ID), db.ErrFederationResetBlockedByPendingPush)
+					require.NoError(t, store.(db.EndedFederationLeaveFenceStore).FenceEndedFederationLeave(ctx, source.ID))
+					other := backend.OpenSame(t, store)
+					require.NoError(t, other.(db.RelayLifecycleStore).ValidateFederationLeave(ctx, source.ID))
+					_, err = other.LeaveFederationReplica(ctx, source.ID)
+					require.NoError(t, err)
+					return
+				}
 				targetBinding, err := store.FederationBindingByProject(ctx, target.ID)
 				require.NoError(t, err)
 				targetBinding.Enabled, targetBinding.PushEnabled = false, false

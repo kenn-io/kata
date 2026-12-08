@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -16,7 +17,6 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
-	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/pkg/federationprovider"
 )
@@ -50,107 +50,94 @@ func providerMapping(t *testing.T) (config.CatalogDaemonConfig, config.Federatio
 	}
 }
 
-func TestRemovedProviderResumesPendingLeaveBeforeFence(t *testing.T) {
-	for _, released := range []bool{false, true} {
-		t.Run(fmt.Sprintf("released=%t", released), func(t *testing.T) {
-			_, mapping := providerMapping(t)
-			t.Setenv("KATA_TEST_PROVIDER_STATUS", "released")
-			ctx := t.Context()
-			store := openReplicaServiceStore(t)
-			source, err := store.CreateProject(ctx, mapping.SpokeProject)
-			require.NoError(t, err)
-			target, err := store.CreateProject(ctx, "destination-project")
-			require.NoError(t, err)
-			for _, project := range []db.Project{source, target} {
-				_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example/tasks", HubProjectID: project.ID, HubProjectUID: project.UID, Actor: "worker", Enabled: true, PushEnabled: true})
-				require.NoError(t, err)
-			}
-			issue, created, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: "pending move", Author: "worker"})
-			require.NoError(t, err)
-			require.NoError(t, store.AdvanceFederationPushCursor(ctx, source.ID, created.ID))
-			_, comment, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "worker", Body: "unsent comment"})
-			require.NoError(t, err)
-			_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "worker"})
-			require.NoError(t, err)
-			credentials := config.DefaultFederationCredentialStore()
-			c := config.FederationCredential{HubURL: "https://hub.example/tasks", HubProjectName: mapping.HubProject, SpokeProjectName: source.Name, ManagedByConfig: true, LeavePending: true, Token: "saved-token", Provider: &config.FederationProviderCredential{RequestID: uuid.New(), Command: mapping.CredentialProvider, Intent: "collaborate", Status: "ready", SpokeInstanceUID: store.InstanceUID(), LocalProjectUID: source.UID}}
-			if released {
-				c.Token = ""
-				c.Provider.Status = federationprovider.StatusReleased
-				c.Provider.Command = []string{"/nonexistent-provider"}
-			}
-			require.NoError(t, credentials.StoreFederationCredential(ctx, source.UID, c))
-			managed := credentials
-			saved, found, err := managed.FindManagedFederationCredential(ctx, source.Name)
-			require.NoError(t, err)
-			require.True(t, found)
-			if !released {
-				t.Setenv("KATA_TEST_PROVIDER_STATUS", "unavailable")
-				t.Setenv("KATA_TEST_PROVIDER_CONFIRM_STATUS", "released")
-				_, _, err = daemon.ReleaseRemovedFederationProvider(ctx, store, managed, saved)
-				require.ErrorContains(t, err, "release is not confirmed")
-				saved, found, err = managed.FindManagedFederationCredential(ctx, source.Name)
-				require.NoError(t, err)
-				require.True(t, found)
-				require.True(t, saved.Credential.LeavePending)
-				t.Setenv("KATA_TEST_PROVIDER_STATUS", "released")
-			}
-			daemon.ForgetFederationReplicaTransitionsForTest(store)
-			reopened, err := sqlitestore.Open(ctx, store.Path())
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, reopened.Close()) })
-			completed := make(chan struct{}, 1)
-			reconciler := federation.NewReconciler(federation.ReconcilerConfig{Store: reopened, Credentials: managed, Wake: func() { completed <- struct{}{} }})
-			runCtx, cancel := context.WithCancel(ctx)
-			done := make(chan error, 1)
-			go func() { done <- reconciler.Run(runCtx) }()
-			t.Cleanup(func() {
-				cancel()
-				<-done
-			})
-			select {
-			case <-completed:
-			case <-time.After(10 * time.Second):
-				t.Fatalf("removed mapping cleanup did not complete: %+v", reconciler.Health())
-			}
-			_, err = reopened.FederationBindingByProject(ctx, source.ID)
-			require.ErrorIs(t, err, db.ErrNotFound)
-			_, found, err = managed.FindManagedFederationCredential(ctx, source.Name)
-			require.NoError(t, err)
-			require.False(t, found)
-			kept, err := reopened.IssueByID(ctx, issue.ID)
-			require.NoError(t, err)
-			require.Equal(t, target.ID, kept.ProjectID)
-			events, err := reopened.EventsByUIDs(ctx, source.ID, []string{comment.UID})
-			require.NoError(t, err)
-			require.Len(t, events, 1)
-		})
-	}
+type pendingProviderMove struct {
+	source, target db.Project
+	issue          db.Issue
+	comment        db.Event
+	cursor         int64
+	credential     config.FederationCredential
 }
 
-func TestProviderLeaveRejectsRequestChangedDuringDrain(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	store := openReplicaServiceStore(t)
-	source, err := store.CreateProject(ctx, "source-project")
+func seedPendingProviderMove(t *testing.T, store db.Storage, mapping config.FederationProjectConfig) pendingProviderMove {
+	t.Helper()
+	ctx := t.Context()
+	source, err := store.CreateProject(ctx, mapping.SpokeProject)
 	require.NoError(t, err)
 	target, err := store.CreateProject(ctx, "destination-project")
 	require.NoError(t, err)
 	for _, project := range []db.Project{source, target} {
-		_, err := store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: project.ID, HubProjectUID: project.UID, Actor: "worker", Enabled: true, PushEnabled: true})
+		_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example/tasks", HubProjectID: project.ID, HubProjectUID: project.UID, Actor: "worker", Enabled: true, PushEnabled: true})
 		require.NoError(t, err)
 	}
 	issue, created, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: "pending move", Author: "worker"})
 	require.NoError(t, err)
 	require.NoError(t, store.AdvanceFederationPushCursor(ctx, source.ID, created.ID))
+	_, comment, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "worker", Body: "unsent comment"})
+	require.NoError(t, err)
 	_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "worker"})
 	require.NoError(t, err)
-	require.ErrorIs(t, store.ValidateFederationLeave(ctx, source.ID), db.ErrFederationResetBlockedByPendingPush)
-	credentials := newLeavePendingBarrierCredentialStore()
-	credential := config.FederationCredential{HubURL: "https://hub.example", HubProjectName: "hub-project", SpokeProjectName: source.Name, ManagedByConfig: true, Provider: &config.FederationProviderCredential{RequestID: uuid.New(), Status: federationprovider.StatusReleased, LocalProjectUID: source.UID, SpokeInstanceUID: store.InstanceUID()}}
-	baseline := config.FederationManagedCredentialReservation{ProjectUID: source.UID, Credential: credential}
-	require.NoError(t, credentials.ReserveManagedFederationCredential(ctx, baseline))
-	finish, err := daemon.BeginFederationReplicaHubOperation(ctx, store, credentials, source.Name, baseline)
+	credential := config.FederationCredential{HubURL: "https://hub.example/tasks", HubProjectName: mapping.HubProject, SpokeProjectName: source.Name, ManagedByConfig: true, Token: "saved-token", Provider: &config.FederationProviderCredential{RequestID: uuid.New(), Command: mapping.CredentialProvider, Intent: "collaborate", Status: "ready", SpokeInstanceUID: store.InstanceUID(), LocalProjectUID: source.UID}}
+	require.NoError(t, config.DefaultFederationCredentialStore().StoreFederationCredential(ctx, source.UID, credential))
+	return pendingProviderMove{source, target, issue, comment, created.ID, credential}
+}
+
+func TestRemovedProviderResumesPendingLeaveBeforeFence(t *testing.T) {
+	_, mapping := providerMapping(t)
+	t.Setenv("KATA_TEST_PROVIDER_STATUS", "unavailable")
+	t.Setenv("KATA_TEST_PROVIDER_CONFIRM_STATUS", "released")
+	ctx := t.Context()
+	store := openReplicaServiceStore(t)
+	f := seedPendingProviderMove(t, store, mapping)
+	managed := config.DefaultFederationCredentialStore()
+	saved, found, err := managed.FindManagedFederationCredential(ctx, f.source.Name)
+	require.NoError(t, err)
+	require.True(t, found)
+	_, _, err = daemon.ReleaseRemovedFederationProvider(ctx, store, managed, saved)
+	require.ErrorContains(t, err, "release is not confirmed")
+	saved, found, err = managed.FindManagedFederationCredential(ctx, f.source.Name)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.True(t, saved.Credential.LeavePending)
+	t.Setenv("KATA_TEST_PROVIDER_STATUS", "released")
+	daemon.ForgetFederationReplicaTransitionsForTest(store)
+	reopened, err := sqlitestore.Open(ctx, store.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	closed, _, err := daemon.ReleaseRemovedFederationProvider(ctx, reopened, managed, saved)
+	require.NoError(t, err)
+	require.Equal(t, federationprovider.StatusReleased, closed.Credential.Provider.Status)
+	kept, err := reopened.IssueByID(ctx, f.issue.ID)
+	require.NoError(t, err)
+	require.Equal(t, f.target.ID, kept.ProjectID)
+	events, err := reopened.EventsByUIDs(ctx, f.source.ID, []string{f.comment.UID})
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+}
+
+type providerPendingBarrier struct {
+	config.FederationManagedCredentialStore
+	marked chan struct{}
+}
+
+func (s *providerPendingBarrier) ReplaceManagedFederationCredential(ctx context.Context, expected, replacement config.FederationManagedCredentialReservation) error {
+	err := s.FederationManagedCredentialStore.ReplaceManagedFederationCredential(ctx, expected, replacement)
+	if err == nil && replacement.Credential.LeavePending {
+		close(s.marked)
+	}
+	return err
+}
+
+func TestProviderLeaveRejectsRequestChangedDuringDrain(t *testing.T) {
+	_, mapping := providerMapping(t)
+	t.Setenv("KATA_TEST_PROVIDER_CONFIRM_STATUS", "released")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	store := openReplicaServiceStore(t)
+	f := seedPendingProviderMove(t, store, mapping)
+	require.ErrorIs(t, store.ValidateFederationLeave(ctx, f.source.ID), db.ErrFederationResetBlockedByPendingPush)
+	credentials := &providerPendingBarrier{FederationManagedCredentialStore: config.DefaultFederationCredentialStore(), marked: make(chan struct{})}
+	baseline := config.FederationManagedCredentialReservation{ProjectUID: f.source.UID, Credential: f.credential}
+	finish, err := daemon.BeginFederationReplicaHubOperation(ctx, store, credentials, f.source.Name, baseline)
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(t.Context()), time.Second)
@@ -159,21 +146,21 @@ func TestProviderLeaveRejectsRequestChangedDuringDrain(t *testing.T) {
 	})
 	prepared := make(chan error, 1)
 	go func() {
-		_, err := daemon.PrepareFederationReplicaLeave(ctx, store, credentials, source.ID, "")
+		_, err := daemon.PrepareFederationReplicaLeave(ctx, store, credentials, f.source.ID, "")
 		prepared <- err
 	}()
 	select {
-	case <-credentials.leavePending:
+	case <-credentials.marked:
 	case <-ctx.Done():
 		t.Fatalf("wait for pending leave: %v", ctx.Err())
 	}
-	current, found, err := credentials.FederationCredential(ctx, source.UID)
+	current, found, err := credentials.FederationCredential(ctx, f.source.UID)
 	require.NoError(t, err)
 	require.True(t, found)
 	changedProvider := *current.Provider
 	changedProvider.RequestID = uuid.New()
 	current.Provider = &changedProvider
-	require.NoError(t, credentials.StoreFederationCredential(ctx, source.UID, current))
+	require.NoError(t, credentials.StoreFederationCredential(ctx, f.source.UID, current))
 	_, err = finish(ctx, 0)
 	require.ErrorIs(t, err, daemon.ErrFederationReplicaReservationChanged)
 	select {
@@ -183,8 +170,56 @@ func TestProviderLeaveRejectsRequestChangedDuringDrain(t *testing.T) {
 		t.Fatalf("wait for leave preparation: %v", ctx.Err())
 	}
 	var fenced bool
-	require.NoError(t, store.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM meta WHERE key=?)`, db.FederationLeaveFencePrefix+source.UID).Scan(&fenced))
+	require.NoError(t, store.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM meta WHERE key=?)`, db.FederationLeaveFencePrefix+f.source.UID).Scan(&fenced))
 	require.False(t, fenced, "a changed request must not receive the confirmed leave fence")
+}
+
+func TestProviderLeaveWithPendingMoveAfterAccessEnded(t *testing.T) {
+	_, mapping := providerMapping(t)
+	env := testenv.New(t)
+	f := seedPendingProviderMove(t, env.DB, mapping)
+	logPath := filepath.Join(t.TempDir(), "operations")
+	t.Setenv("KATA_TEST_PROVIDER_LOG", logPath)
+	t.Setenv("KATA_TEST_PROVIDER_STATUS", "unavailable")
+	path := fmt.Sprintf("/api/v1/federation/replicas/%d/actions/leave", f.source.ID)
+	for _, tc := range []struct{ phase, status string }{{"preflight", "denied"}, {"preflight", "invalid"}, {"prepare", "denied"}, {"direct", "denied"}} {
+		t.Run(tc.phase+"/"+tc.status, func(t *testing.T) {
+			t.Setenv("KATA_TEST_PROVIDER_CONFIRM_STATUS", tc.status)
+			body := map[string]any{"actor": "worker"}
+			if tc.phase != "direct" {
+				body[tc.phase] = true
+			}
+			response, raw := envDoRaw(t, env, http.MethodPost, path, body, nil)
+			require.Equal(t, http.StatusConflict, response.StatusCode, string(raw))
+		})
+	}
+	operations, err := os.ReadFile(logPath) //nolint:gosec // The path is in this test's temporary directory.
+	require.NoError(t, err)
+	require.Equal(t, "confirm_ended\nconfirm_ended\nconfirm_ended\nconfirm_ended\n", string(operations))
+	saved, found, err := config.DefaultFederationCredentialStore().FederationCredential(t.Context(), f.source.UID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.True(t, f.credential.Equal(saved))
+	t.Setenv("KATA_TEST_PROVIDER_CONFIRM_STATUS", "released")
+	response, raw := envDoRaw(t, env, http.MethodPost, path, map[string]any{"actor": "worker"}, nil)
+	require.Equal(t, http.StatusServiceUnavailable, response.StatusCode, string(raw))
+	operations, err = os.ReadFile(logPath) //nolint:gosec // The path is in this test's temporary directory.
+	require.NoError(t, err)
+	require.Equal(t, "confirm_ended\nconfirm_ended\nconfirm_ended\nconfirm_ended\nconfirm_ended\nrelease\n", string(operations))
+	saved, found, err = config.DefaultFederationCredentialStore().FederationCredential(t.Context(), f.source.UID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.True(t, saved.LeavePending)
+	require.Equal(t, f.credential.Token, saved.Token)
+	binding, err := env.DB.FederationBindingByProject(t.Context(), f.source.ID)
+	require.NoError(t, err)
+	require.False(t, binding.Enabled)
+	require.Equal(t, f.cursor, binding.PushCursorEventID)
+	t.Setenv("KATA_TEST_PROVIDER_STATUS", "released")
+	response, raw = envDoRaw(t, env, http.MethodPost, path, map[string]any{"actor": "worker"}, nil)
+	require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
+	_, err = env.DB.FederationBindingByProject(t.Context(), f.source.ID)
+	require.ErrorIs(t, err, db.ErrNotFound)
 }
 
 // This executable fixture is the external provider, not the controller under
@@ -197,6 +232,18 @@ func TestFederationProviderProcess(_ *testing.T) {
 	request, err := federationprovider.DecodeRequest(os.Stdin)
 	if err != nil || !slices.Contains(os.Args, "literal argument $(not-a-command)") {
 		os.Exit(2)
+	}
+	if path := os.Getenv("KATA_TEST_PROVIDER_LOG"); path != "" {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // The test supplies a temporary log path.
+		if err != nil {
+			os.Exit(2)
+		}
+		if _, err := f.WriteString(request.Operation + "\n"); err != nil {
+			os.Exit(2)
+		}
+		if f.Close() != nil {
+			os.Exit(2)
+		}
 	}
 	entries, err := config.ReadFederationCredentials()
 	if err != nil {

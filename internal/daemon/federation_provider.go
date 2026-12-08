@@ -48,9 +48,6 @@ func providerAccessEnded(ctx context.Context, store db.Storage, managed config.F
 		return config.FederationManagedCredentialReservation{}, false
 	}
 	p := saved.Credential.Provider
-	if p.Status == federationprovider.StatusReleased {
-		return saved, true
-	}
 	response, err := federationprovider.Exchange(ctx, p.Command, savedProviderRequest(saved, "confirm_ended"))
 	return saved, err == nil && response.Status == federationprovider.StatusReleased
 }

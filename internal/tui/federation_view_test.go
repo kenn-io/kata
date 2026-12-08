@@ -1050,50 +1050,27 @@ func TestFederationLeaveDelegatesProviderReleaseToSpoke(t *testing.T) {
 		adminOpened = true
 		return hub, target, nil
 	})
-	finished := false
-	spoke := mockDaemon(t, map[string]http.HandlerFunc{
-		"/api/v1/federation/replicas/7/actions/leave": func(w http.ResponseWriter, r *http.Request) {
-			var body LeaveFederationReplicaInput
-			require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
-			if body.Preflight {
-				respondJSON(t, w, api.LeaveFederationReplicaResultBody{
-					PendingEnrollment: &api.PendingFederationEnrollmentCleanup{ProviderManaged: true},
-				})
-				return
-			}
-			finished = true
-			respondJSON(t, w, api.LeaveFederationReplicaResultBody{Detached: true, Disposition: "detach"})
-		},
-	})
-	result, err := runFederationLeave(t.Context(), federationLeaveDraft{ProjectID: 7, Actor: "Example User"}, daemonTarget{}, NewClient(spoke.URL, spoke.Client()))
-	require.NoError(t, err)
-	assert.True(t, finished)
-	assert.True(t, result.Body.Detached)
-	assert.False(t, adminOpened, "provider leave must not ask for hub admin credentials")
-}
-
-func TestFederationLeaveAllowsProviderAttemptsWithoutChangingOtherTimeouts(t *testing.T) {
+	deadline := time.Now().Add(2*federationprovider.AttemptTimeout + 5*time.Second)
+	ctx, cancel := context.WithDeadline(t.Context(), deadline)
+	defer cancel()
 	calls := 0
 	hc := &http.Client{Timeout: time.Second, Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		deadline, ok := req.Context().Deadline()
+		gotDeadline, ok := req.Context().Deadline()
 		require.True(t, ok)
-		if req.URL.Path == "/api/v1/instance" {
-			require.Less(t, time.Until(deadline), 2*time.Second)
-			return jsonResponse(t, map[string]any{}), nil
-		}
-		require.Greater(t, time.Until(deadline), 2*federationprovider.AttemptTimeout)
+		require.Equal(t, deadline, gotDeadline)
+		var body LeaveFederationReplicaInput
+		require.NoError(t, json.NewDecoder(req.Body).Decode(&body))
 		calls++
-		if calls == 1 {
+		if body.Preflight {
 			return jsonResponse(t, api.LeaveFederationReplicaResultBody{PendingEnrollment: &api.PendingFederationEnrollmentCleanup{ProviderManaged: true}}), nil
 		}
-		return jsonResponse(t, api.LeaveFederationReplicaResultBody{Detached: true}), nil
+		return jsonResponse(t, api.LeaveFederationReplicaResultBody{Detached: true, Disposition: "detach"}), nil
 	})}
-	client := NewClient("http://daemon.example", hc)
-	_, err := runFederationLeave(t.Context(), federationLeaveDraft{ProjectID: 7, Actor: "worker"}, daemonTarget{}, client)
+	result, err := runFederationLeave(ctx, federationLeaveDraft{ProjectID: 7, Actor: "Example User"}, daemonTarget{}, NewClient("http://daemon.example", hc))
 	require.NoError(t, err)
-	require.Equal(t, 2, calls)
-	_, err = client.GetInstance(t.Context())
-	require.NoError(t, err)
+	assert.Equal(t, 2, calls)
+	assert.True(t, result.Body.Detached)
+	assert.False(t, adminOpened, "provider leave must not ask for hub admin credentials")
 }
 
 func TestFederationLeaveEnterRevokesHubEnrollmentThenTearsDownSpoke(t *testing.T) {
