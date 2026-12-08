@@ -434,6 +434,18 @@ func TestScopedCloseReferencesSurvivePollAuditAndUISnapshot(t *testing.T) {
 	require.Len(t, historyPayload.Evidence, 1, "scoped UI history must preserve authorized verdict evidence")
 	require.Len(t, historyPayload.Warnings, 1, "scoped UI history must preserve authorized warning details")
 	require.Len(t, historyPayload.Overruled, 1, "scoped UI history must preserve authorized overrules")
+	resp, body = envDoRaw(t, env, http.MethodGet, scopedProjectPath(project.ID, "issues/"+closed.ShortID), nil, worker)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	var shown struct {
+		CloseEvidence []db.Evidence `json:"close_evidence"`
+		Verification  struct {
+			Evidence []db.VerdictEvidence `json:"evidence"`
+		} `json:"verification"`
+	}
+	require.NoError(t, json.Unmarshal(body, &shown))
+	require.Len(t, shown.CloseEvidence, 1)
+	require.Equal(t, historyPayload.Evidence[0].Comment, shown.CloseEvidence[0].Comment)
+	require.Equal(t, []db.VerdictEvidence{{Type: "confirmed", Comment: historyPayload.Evidence[0].Comment}}, shown.Verification.Evidence)
 }
 
 // Claim 1 + 3: catch-up and live scoped event output must both carry the

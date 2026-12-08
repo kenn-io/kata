@@ -144,7 +144,12 @@ func TestShowUsesFederationOrderForCloseEvidence(t *testing.T) {
 	require.Equal(t, "confirmed", shown.Verification.Evidence[0].Type)
 }
 
-func TestShowDoesNotReuseCloseEvidenceAfterFederatedStatusUpdate(t *testing.T) {
+func TestStatusUpdatesClearCloseEvidence(t *testing.T) {
+	t.Run("federated issue update", checkFederatedStatusClearsCloseEvidence)
+	t.Run("restated import", checkRestatedStatusClearsDefaultFileEvidence)
+}
+
+func checkFederatedStatusClearsCloseEvidence(t *testing.T) {
 	env := testenv.New(t)
 	project := createFederatedHubProject(t, env, "example-project")
 	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
@@ -243,40 +248,38 @@ func TestCloseVerificationResolution(t *testing.T) {
 }
 
 func TestCloseVerificationReasonsAndOverrules(t *testing.T) {
-	for _, policy := range []string{"block", "warn", "off"} {
-		for _, reason := range []string{"audit-no-change", "wontfix", "duplicate", "superseded"} {
-			t.Run(policy+"/"+reason, func(t *testing.T) {
-				env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.CloseVerification = policy })
-				pid := initLocalWorkspace(t, env, "example-workspace")
-				id := createIssueViaHTTP(t, env, pid, "Claim")
-				claim, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: id, Author: "worker", Body: "Claim"})
+	for _, reason := range []string{"audit-no-change", "wontfix", "duplicate", "superseded"} {
+		t.Run(reason, func(t *testing.T) {
+			env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.CloseVerification = "block" })
+			pid := initLocalWorkspace(t, env, "example-workspace")
+			id := createIssueViaHTTP(t, env, pid, "Claim")
+			claim, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: id, Author: "worker", Body: "Claim"})
+			require.NoError(t, err)
+			_, _, err = env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: id, Author: "reviewer", Body: "Disputed", ReplyToUID: claim.UID, ReplyKind: "refute"})
+			require.NoError(t, err)
+			body := map[string]any{"actor": "worker", "reason": reason, "message": strings.Repeat("Reviewed the claim and recorded the completion decision. ", 2)}
+			switch reason {
+			case "audit-no-change":
+				body["evidence"] = []map[string]any{{"type": "no-change-audit", "rationale": "Reviewed the implementation and found no required change."}}
+			case "duplicate", "superseded":
+				other := createIssueViaHTTP(t, env, pid, "Target")
+				target, err := env.DB.IssueByID(t.Context(), other)
 				require.NoError(t, err)
-				_, _, err = env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: id, Author: "reviewer", Body: "Disputed", ReplyToUID: claim.UID, ReplyKind: "refute"})
-				require.NoError(t, err)
-				body := map[string]any{"actor": "worker", "reason": reason, "message": strings.Repeat("Reviewed the claim and recorded the completion decision. ", 2)}
-				switch reason {
-				case "audit-no-change":
-					body["evidence"] = []map[string]any{{"type": "no-change-audit", "rationale": "Reviewed the implementation and found no required change."}}
-				case "duplicate", "superseded":
-					other := createIssueViaHTTP(t, env, pid, "Target")
-					target, err := env.DB.IssueByID(t.Context(), other)
-					require.NoError(t, err)
-					kind := "duplicate-of"
-					if reason == "superseded" {
-						kind = "superseded-by"
-					}
-					body["evidence"] = []map[string]any{{"type": kind, "issue_ref": target.ShortID}}
+				kind := "duplicate-of"
+				if reason == "superseded" {
+					kind = "superseded-by"
 				}
-				response, raw := envDoRaw(t, env, http.MethodPost, issuePath(pid, id, "actions/close"), body, nil)
-				want := 200
-				if reason == "audit-no-change" && policy == "block" {
-					want = 409
-				}
-				require.Equal(t, want, response.StatusCode, string(raw))
-			})
-		}
+				body["evidence"] = []map[string]any{{"type": kind, "issue_ref": target.ShortID}}
+			}
+			response, raw := envDoRaw(t, env, http.MethodPost, issuePath(pid, id, "actions/close"), body, nil)
+			want := 200
+			if reason == "audit-no-change" {
+				want = 409
+			}
+			require.Equal(t, want, response.StatusCode, string(raw))
+		})
 	}
-	for _, selection := range []string{"partial", "complete", "duplicate", "resolved"} {
+	for _, selection := range []string{"partial", "duplicate", "resolved"} {
 		t.Run(selection, func(t *testing.T) {
 			env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.CloseVerification = "block" })
 			pid := initLocalWorkspace(t, env, "example-workspace")

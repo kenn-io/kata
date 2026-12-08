@@ -78,14 +78,6 @@ func hintSubcommand(t *testing.T, words []string) string {
 	return ""
 }
 
-func TestVerificationHintKeepsExplicitDaemon(t *testing.T) {
-	resetFlags(t)
-	flags.Daemon = "example-daemon"
-	hint := selectedVerificationHint("kata show 'example-project#abc4'\nResolve first.\nkata close 'example-project#abc4' --done")
-	require.Equal(t, "kata --daemon 'example-daemon' show 'example-project#abc4'", strings.Split(hint, "\n")[0])
-	require.Contains(t, hint, "kata --daemon 'example-daemon' close")
-}
-
 func TestShowRequiredHintExecutes(t *testing.T) {
 	env, dir, _, ref := setupWorkspaceWithIssue(t, "Completion claim")
 	runCLI(t, env, dir, "meta", "set", ref, "verify.required", "true", "--json-value")

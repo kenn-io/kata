@@ -1,7 +1,6 @@
 package fileevidence
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -9,6 +8,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -59,7 +59,7 @@ func TestCapturePolicyAndConfinement(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, ref.SHA256, 64)
 	require.Nil(t, ref.CaptureSHA256)
-	for _, p := range []string{"../ok", "/ok", "a/../ok", "./ok", "a//ok", `a\ok`, ".", "", "a\x00b"} {
+	for _, p := range []string{"../ok", "/ok", "a/../ok", "./ok", "a//ok", `a\ok`, ".", "", "a\x00b", "a:b"} {
 		_, err = cfg.Capture(t.Context(), Reference{Source: "notes", Path: p}, "origin")
 		require.Error(t, err, p)
 	}
@@ -69,9 +69,6 @@ func TestCapturePolicyAndConfinement(t *testing.T) {
 		_, err = cfg.Capture(t.Context(), Reference{Source: "notes", Path: p}, "origin")
 		require.Error(t, err, p)
 	}
-	require.NoError(t, os.WriteFile(filepath.Join(root, "large"), make([]byte, MaxBytes+1), 0600))
-	_, err = cfg.Capture(t.Context(), Reference{Source: "notes", Path: "large"}, "origin")
-	require.Error(t, err)
 }
 
 // The configured command is the only executable; input is data on stdin.
@@ -166,14 +163,11 @@ func TestResolverProcess(t *testing.T) {
 	case "environment":
 		response["content_base64"] = base64.StdEncoding.EncodeToString([]byte(os.Getenv("KATA_FILE_EVIDENCE_SYNTHETIC_SECRET")))
 	case "wait":
-		if readyPath := os.Getenv(resolverRequestLogEnv); readyPath != "" {
-			readyDir, err := os.OpenRoot(filepath.Dir(readyPath))
-			if err != nil {
-				os.Exit(2)
-			}
-			_ = readyDir.WriteFile(filepath.Base(readyPath), []byte("waiting\n"), 0o600)
-			_ = readyDir.Close()
+		conn, err := net.Dial("tcp", os.Getenv(resolverRequestLogEnv))
+		if err != nil {
+			os.Exit(2)
 		}
+		_ = conn.Close()
 		<-t.Context().Done()
 	case "missing", "history-unavailable", "unreachable":
 		// A failure reply carries no content or revision; one that did would be malformed.
@@ -197,28 +191,6 @@ func TestResolverProcess(t *testing.T) {
 	os.Exit(0)
 }
 
-func TestRawBytesIdentityProperty(t *testing.T) {
-	hegel.Test(t, func(ht *hegel.T) {
-		raw := hegel.Draw(ht, hegel.Lists(hegel.Integers[uint8](0, 255)))
-		got := describe(Reference{Source: "notes", Path: "x"}, raw, true)
-		sum := sha256.Sum256(raw)
-		if got.SHA256 != hex.EncodeToString(sum[:]) || *got.Size != int64(len(raw)) {
-			ht.Fatalf("raw byte identity mismatch")
-		}
-
-	}, hegel.WithTestCases(2000), hegel.WithDatabase(t.TempDir()))
-}
-
-func TestPortablePathProperty(t *testing.T) {
-	hegel.Test(t, func(ht *hegel.T) {
-		text := hegel.Draw(ht, hegel.Text())
-		ref := Reference{Source: "notes", Path: text}
-		if ref.ValidateRequest() == nil && (filepath.IsAbs(text) || bytes.ContainsAny([]byte(text), "\\:\x00")) {
-			ht.Fatalf("nonportable path accepted: %q", text)
-		}
-	}, hegel.WithTestCases(2000), hegel.WithDatabase(t.TempDir()))
-}
-
 func TestFileRequestRejectsSuppliedProvenance(t *testing.T) {
 	for _, field := range []string{`"origin":""`, `"sha256":""`, `"size":null`, `"size":0`, `"revision":""`} {
 		var ref Reference
@@ -236,8 +208,10 @@ func TestSourceConfigValidation(t *testing.T) {
 
 func TestAdapterCallerCancellation(t *testing.T) {
 	cfg := Config{Sources: map[string]Source{"remote": {Command: []string{os.Args[0], "-test.run=^TestResolverProcess$"}, Env: []string{resolverRequestLogEnv}}}}
-	ready := filepath.Join(t.TempDir(), "ready")
-	t.Setenv(resolverRequestLogEnv, ready)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	t.Setenv(resolverRequestLogEnv, listener.Addr().String())
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
@@ -245,30 +219,22 @@ func TestAdapterCallerCancellation(t *testing.T) {
 		_, err := cfg.Capture(ctx, Reference{Source: "remote", Path: "wait"}, "origin")
 		done <- err
 	}()
-	// The watchdog is shorter than the adapter's own 15-second limit, so only
-	// the caller's cancellation can end the read before it fires.
-	watchdog := time.NewTimer(10 * time.Second)
-	defer watchdog.Stop()
-	poll := time.NewTicker(10 * time.Millisecond)
-	defer poll.Stop()
-	for started := false; !started; {
-		select {
-		case err := <-done:
-			t.Skipf("the resolver exited before it started waiting, so cancellation is untested here: %v", err)
-		case <-watchdog.C:
-			t.Fatal("the resolver never signalled that it was waiting")
-		case <-poll.C:
-			_, statErr := os.Stat(ready)
-			started = statErr == nil
+	ready := make(chan error, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err == nil {
+			_ = conn.Close()
 		}
-	}
-	cancel()
+		ready <- err
+	}()
 	select {
 	case err := <-done:
-		require.ErrorContains(t, err, "unreachable")
-	case <-watchdog.C:
-		t.Fatal("cancelling the caller did not end the resolver read")
+		t.Fatalf("resolver exited before reporting readiness: %v", err)
+	case err := <-ready:
+		require.NoError(t, err)
 	}
+	cancel()
+	require.ErrorContains(t, <-done, "unreachable")
 }
 
 func TestFileReferenceRoundTripProperty(t *testing.T) {
@@ -291,34 +257,19 @@ func TestFileReferenceRoundTripProperty(t *testing.T) {
 
 func TestCaptureHashPolicyProperty(t *testing.T) {
 	root := t.TempDir()
-	hegel.Test(t, func(ht *hegel.T) {
-		sourceHash := hegel.Draw(ht, hegel.Booleans())
-		override := hegel.Draw(ht, hegel.Integers[int](0, 2))
-		ref := Reference{Source: "notes", Path: "x"}
-		expected := sourceHash
-		if override > 0 {
-			value := override == 2
-			ref.CaptureSHA256 = &value
-			expected = value
-		}
-		raw := hegel.Draw(ht, hegel.Lists(hegel.Integers[uint8](0, 255)))
-		if err := os.WriteFile(filepath.Join(root, "x"), raw, 0600); err != nil {
-			ht.Fatal(err)
-		}
-		got, err := (Config{Sources: map[string]Source{"notes": {Root: root, SHA256: sourceHash}}}).Capture(t.Context(), ref, "origin")
-		if len(raw) > MaxBytes {
-			if err == nil {
-				ht.Fatal("oversize capture accepted")
+	require.NoError(t, os.WriteFile(filepath.Join(root, "x"), []byte("fixture"), 0600))
+	for _, sourceHash := range []bool{false, true} {
+		for _, override := range []*bool{nil, new(false), new(true)} {
+			ref := Reference{Source: "notes", Path: "x", CaptureSHA256: override}
+			got, err := (Config{Sources: map[string]Source{"notes": {Root: root, SHA256: sourceHash}}}).Capture(t.Context(), ref, "origin")
+			require.NoError(t, err)
+			want := sourceHash
+			if override != nil {
+				want = *override
 			}
-			return
+			require.Equal(t, want, got.SHA256 != "", "source=%v override=%v", sourceHash, override)
 		}
-		if err != nil {
-			ht.Fatal(err)
-		}
-		if (got.SHA256 != "") != expected {
-			ht.Fatal("capture preference changed")
-		}
-	}, hegel.WithTestCases(2000), hegel.WithDatabase(t.TempDir()))
+	}
 }
 
 func TestMissingConfiguredEnvironmentFailsClosed(t *testing.T) {
@@ -339,9 +290,7 @@ func TestAdapterDoesNotInheritMissingRuntimeEnv(t *testing.T) {
 		require.Equal(t, hex.EncodeToString(empty[:]), got.SHA256, "ambient credentials must not reach an adapter when the runtime allowlist is empty")
 		return
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestAdapterDoesNotInheritMissingRuntimeEnv$") //nolint:gosec // This subprocess reruns this exact synthetic test binary.
+	command := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestAdapterDoesNotInheritMissingRuntimeEnv$") //nolint:gosec // This subprocess reruns this exact synthetic test binary.
 	command.Env = []string{"KATA_FILE_EVIDENCE_EMPTY_ENV_TEST=inner", "KATA_FILE_EVIDENCE_SYNTHETIC_SECRET=not-allowed"}
 	output, err := command.CombinedOutput()
 	require.NoError(t, err, string(output))

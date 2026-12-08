@@ -109,20 +109,16 @@ func TestCloseWarningSanitizesTerminalButPreservesJSON(t *testing.T) {
 		"JSON responses preserve the daemon's raw summary")
 }
 
-func TestShowVerificationRender(t *testing.T) {
-	var b showResponseForCLI
-	require.NoError(t, json.Unmarshal([]byte(`{"issue":{"uid":"issue","short_id":"abc4","title":"Claim","status":"open","author":"worker"},"verification":{"required":true,"confirmed":[{"comment":"c:abc123","confirmations":1}],"open_refutations":[{"refutation":"c:def456","target":"c:abc123","author":"reviewer"}],"redacted":2}}`), &b))
-	var human, agent bytes.Buffer
-	require.NoError(t, printShowHuman(&human, b, "example-project", nil))
-	require.Contains(t, human.String(), "Verification: required; 1 confirmed claim (c:abc123); 1 open refutation (c:def456 → c:abc123); 2 redacted")
-	require.NoError(t, printShowAgent(&agent, b, "example-project", "show"))
-	require.Contains(t, agent.String(), "Verification: required;")
-}
-
 func TestShowVerificationSeparatesRecordedEvidenceFromCurrentState(t *testing.T) {
 	for _, tc := range []struct {
-		name, verification, want, absent string
+		name, status, verification, want, absent string
 	}{
+		{
+			name:         "open required",
+			status:       "open",
+			verification: `{"required":true,"confirmed":[{"comment":"c:abc123","confirmations":1}],"open_refutations":[{"refutation":"c:def456","target":"c:abc123","author":"reviewer"}],"redacted":2}`,
+			want:         "Verification: required; 1 confirmed claim (c:abc123); 1 open refutation (c:def456 → c:abc123); 2 redacted",
+		},
 		{
 			name:         "confirmation gone",
 			verification: `{"evidence":[{"type":"confirmed","comment":"c:abc123"}],"confirmed":[],"open_refutations":[]}`,
@@ -137,7 +133,11 @@ func TestShowVerificationSeparatesRecordedEvidenceFromCurrentState(t *testing.T)
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var b showResponseForCLI
-			require.NoError(t, json.Unmarshal([]byte(`{"issue":{"uid":"issue","short_id":"abc4","title":"Claim","status":"closed","author":"worker"},"verification":`+tc.verification+`}`), &b))
+			status := tc.status
+			if status == "" {
+				status = "closed"
+			}
+			require.NoError(t, json.Unmarshal([]byte(`{"issue":{"uid":"issue","short_id":"abc4","title":"Claim","status":"`+status+`","author":"worker"},"verification":`+tc.verification+`}`), &b))
 			var human, agent bytes.Buffer
 			require.NoError(t, printShowHuman(&human, b, "example-project", nil))
 			require.NoError(t, printShowAgent(&agent, b, "example-project", "show"))
@@ -200,37 +200,31 @@ func TestShowWithoutVerificationGolden(t *testing.T) {
 
 func TestCloseVerdictEvidenceCLI(t *testing.T) {
 	for _, kind := range []string{"confirmed", "refuted"} {
-		for _, canonical := range []bool{false, true} {
-			t.Run(kind+map[bool]string{false: "-sugar", true: "-canonical"}[canonical], func(t *testing.T) {
-				env, dir, pid, ref := setupWorkspaceWithIssue(t, "Completion claim")
-				issue, err := env.DB.IssueByShortID(t.Context(), pid, ref, db.IncludeDeletedNo)
-				require.NoError(t, err)
-				claim, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "worker", Body: "Claim"})
-				require.NoError(t, err)
-				reply := "confirm"
-				reason := "--done"
-				if kind == "refuted" {
-					reply = "refute"
-					reason = "--wontfix"
-				}
-				_, _, err = env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "reviewer", Body: "Independent verdict", ReplyToUID: claim.UID, ReplyKind: reply})
-				require.NoError(t, err)
-				handle := "c:" + strings.ToLower(claim.UID[len(claim.UID)-6:])
-				args := []string{"--agent", "close", ref, reason, "-m", strings.Repeat("Reviewed the claim against the requested behavior. ", 2)}
-				if canonical {
-					args = append(args, "--evidence", kind+":"+handle)
-				} else {
-					args = append(args, "--"+kind, handle)
-				}
-				stdout, stderr, err := runCLIWithErr(t, env, dir, args...)
-				require.NoError(t, err, stderr)
-				require.Contains(t, stdout, kind+" "+handle)
-				audit := runCLI(t, env, dir, "audit", "closes")
-				require.Contains(t, audit, kind+" "+handle)
-				shown := runCLI(t, env, dir, "show", ref)
-				require.Contains(t, shown, kind+" "+handle)
-			})
-		}
+		t.Run(kind+"-sugar", func(t *testing.T) {
+			env, dir, pid, ref := setupWorkspaceWithIssue(t, "Completion claim")
+			issue, err := env.DB.IssueByShortID(t.Context(), pid, ref, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			claim, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "worker", Body: "Claim"})
+			require.NoError(t, err)
+			reply := "confirm"
+			reason := "--done"
+			if kind == "refuted" {
+				reply = "refute"
+				reason = "--wontfix"
+			}
+			_, _, err = env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "reviewer", Body: "Independent verdict", ReplyToUID: claim.UID, ReplyKind: reply})
+			require.NoError(t, err)
+			handle := "c:" + strings.ToLower(claim.UID[len(claim.UID)-6:])
+			args := []string{"--agent", "close", ref, reason, "-m", strings.Repeat("Reviewed the claim against the requested behavior. ", 2)}
+			args = append(args, "--"+kind, handle)
+			stdout, stderr, err := runCLIWithErr(t, env, dir, args...)
+			require.NoError(t, err, stderr)
+			require.Contains(t, stdout, kind+" "+handle)
+			audit := runCLI(t, env, dir, "audit", "closes")
+			require.Contains(t, audit, kind+" "+handle)
+			shown := runCLI(t, env, dir, "show", ref)
+			require.Contains(t, shown, kind+" "+handle)
+		})
 	}
 }
 

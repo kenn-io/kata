@@ -827,31 +827,13 @@ func TestLocalProfileCompatibilityClientsKeepResolvedCredential(t *testing.T) {
 	}
 }
 
-type deadlineCapture struct{ remaining *time.Duration }
-
-func (c deadlineCapture) RoundTrip(req *http.Request) (*http.Response, error) {
-	if deadline, ok := req.Context().Deadline(); ok {
-		*c.remaining = time.Until(deadline)
-	}
-	return nil, errors.New("captured")
-}
-
-// requestDeadline sends one request through hc's selected-daemon transport and
-// returns the deadline that transport gave it.
-func requestDeadline(t *testing.T, hc *http.Client) time.Duration {
+func configuredRequestTimeout(t *testing.T, hc *http.Client) time.Duration {
 	t.Helper()
 	busy, ok := hc.Transport.(busyTransport)
 	require.True(t, ok, "daemon clients retry busy responses")
 	selected, ok := busy.next.(daemonErrorTransport)
 	require.True(t, ok, "daemon clients mark selected-daemon errors")
-	var remaining time.Duration
-	selected.RoundTripper = deadlineCapture{remaining: &remaining}
-	busy.next = selected
-	hc.Transport = busy
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1:7373/api/v1/ping", nil)
-	require.NoError(t, err)
-	_, _ = hc.Do(req) //nolint:bodyclose // The capture transport never returns a response.
-	return remaining
+	return selected.timeout
 }
 
 // Close with file evidence and evidence retrieval may wait on the file reader
@@ -864,9 +846,9 @@ func TestHTTPClientForTimeoutCarriesDeadlineIntoTransport(t *testing.T) {
 
 	long, err := httpClientForTimeout(t.Context(), "http://127.0.0.1:7373", 5*time.Minute)
 	require.NoError(t, err)
-	require.Greater(t, requestDeadline(t, long), 4*time.Minute)
+	require.Equal(t, 5*time.Minute, configuredRequestTimeout(t, long))
 
 	ordinary, err := httpClientFor(t.Context(), "http://127.0.0.1:7373")
 	require.NoError(t, err)
-	require.LessOrEqual(t, requestDeadline(t, ordinary), defaultHTTPTimeout)
+	require.Equal(t, defaultHTTPTimeout, configuredRequestTimeout(t, ordinary))
 }

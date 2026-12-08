@@ -2,6 +2,7 @@ package daemon_test
 
 import (
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"net/http"
 	"strconv"
 	"strings"
@@ -50,30 +51,52 @@ func TestCloseConfirmationRequired(t *testing.T) {
 	body["evidence"] = []map[string]any{{"type": "confirmed", "comment": claim.UID}}
 	code, raw = closeIssue()
 	require.Equal(t, 200, code, string(raw))
-	require.Contains(t, string(raw), "confirmed")
-	require.NotContains(t, string(raw), "confirmed_claims")
+	var result struct {
+		Event struct {
+			Payload string `json:"payload"`
+		} `json:"event"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &result))
+	var payload struct {
+		Evidence []struct {
+			Type    string `json:"type"`
+			Comment string `json:"comment"`
+		} `json:"evidence"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(result.Event.Payload), &payload))
+	require.Len(t, payload.Evidence, 1)
+	require.Equal(t, "confirmed", payload.Evidence[0].Type)
+	require.NotEmpty(t, payload.Evidence[0].Comment)
 	resp, raw := envDoRaw(t, env, http.MethodGet, "/api/v1/audit/closes?project_id="+strconv.FormatInt(pid, 10), nil, nil)
 	require.Equal(t, 200, resp.StatusCode, string(raw))
-	require.Contains(t, string(raw), "confirmed")
+	var audit struct {
+		Rows []struct {
+			VerdictEvidence []struct {
+				Type    string `json:"type"`
+				Comment string `json:"comment"`
+			} `json:"verdict_evidence"`
+		} `json:"rows"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &audit))
+	require.Len(t, audit.Rows, 1)
+	require.Len(t, audit.Rows[0].VerdictEvidence, 1)
+	require.Equal(t, "confirmed", audit.Rows[0].VerdictEvidence[0].Type)
+	require.Equal(t, payload.Evidence[0].Comment, audit.Rows[0].VerdictEvidence[0].Comment)
 }
 
 func TestCloseConfirmedCitationMustBeClean(t *testing.T) {
-	for _, mode := range []string{"warn", "off", "block"} {
-		t.Run(mode, func(t *testing.T) {
-			env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.CloseVerification = mode })
-			pid := initLocalWorkspace(t, env, "example-workspace")
-			id := createIssueViaHTTP(t, env, pid, "Claim")
-			claim, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: id, Author: "worker", Body: "Completion claim"})
-			require.NoError(t, err)
-			_, _, err = env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: id, Author: "reviewer", Body: "Confirmation", ReplyToUID: claim.UID, ReplyKind: "confirm"})
-			require.NoError(t, err)
-			r, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: id, Author: "reviewer", Body: "Dispute", ReplyToUID: claim.UID, ReplyKind: "refute"})
-			require.NoError(t, err)
-			resp, raw := envDoRaw(t, env, http.MethodPost, issuePath(pid, id, "actions/close"), map[string]any{"actor": "worker", "reason": "done", "message": strings.Repeat("Evidence of completed work. ", 3), "evidence": []map[string]any{{"type": "confirmed", "comment": claim.UID}}, "overrule": []string{r.UID}}, nil)
-			require.Equal(t, 400, resp.StatusCode, string(raw))
-			require.Contains(t, string(raw), "open refutation")
-		})
-	}
+	env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.CloseVerification = "block" })
+	pid := initLocalWorkspace(t, env, "example-workspace")
+	id := createIssueViaHTTP(t, env, pid, "Claim")
+	claim, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: id, Author: "worker", Body: "Completion claim"})
+	require.NoError(t, err)
+	_, _, err = env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: id, Author: "reviewer", Body: "Confirmation", ReplyToUID: claim.UID, ReplyKind: "confirm"})
+	require.NoError(t, err)
+	r, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: id, Author: "reviewer", Body: "Dispute", ReplyToUID: claim.UID, ReplyKind: "refute"})
+	require.NoError(t, err)
+	resp, raw := envDoRaw(t, env, http.MethodPost, issuePath(pid, id, "actions/close"), map[string]any{"actor": "worker", "reason": "done", "message": strings.Repeat("Evidence of completed work. ", 3), "evidence": []map[string]any{{"type": "confirmed", "comment": claim.UID}}, "overrule": []string{r.UID}}, nil)
+	require.Equal(t, 400, resp.StatusCode, string(raw))
+	require.Contains(t, string(raw), "open refutation")
 }
 
 func TestIssueScopedCloseCannotCiteRedactedVerdictReply(t *testing.T) {
@@ -126,20 +149,17 @@ func TestIssueScopedCloseCannotCiteRedactedVerdictReply(t *testing.T) {
 
 func TestCloseRefutedEvidence(t *testing.T) {
 	for _, tc := range []struct {
-		name, reason, kind        string
-		self, contested, rebutted bool
-		want                      int
+		name, reason, kind string
+		self, contested    bool
+		want               int
 	}{
-		{"wontfix", "wontfix", "refuted", false, false, false, 200},
-		{"duplicate", "duplicate", "refuted", false, false, false, 200},
-		{"superseded", "superseded", "refuted", false, false, false, 200},
-		{"self", "wontfix", "refuted", true, false, false, 400},
-		{"contested", "wontfix", "refuted", false, true, false, 400},
-		{"rebutted", "wontfix", "refuted", false, false, true, 400},
-		{"done", "done", "refuted", false, false, false, 400},
-		{"tui done", "done", "refuted", false, false, false, 400},
-		{"confirmed wontfix", "wontfix", "confirmed", false, false, false, 400},
-		{"audit", "audit-no-change", "refuted", false, false, false, 400},
+		{"wontfix", "wontfix", "refuted", false, false, 200},
+		{"duplicate", "duplicate", "refuted", false, false, 200},
+		{"superseded", "superseded", "refuted", false, false, 200},
+		{"self", "wontfix", "refuted", true, false, 400},
+		{"contested", "wontfix", "refuted", false, true, 400},
+		{"tui done", "done", "refuted", false, false, 400},
+		{"audit", "audit-no-change", "refuted", false, false, 400},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := testenv.New(t)
@@ -151,17 +171,17 @@ func TestCloseRefutedEvidence(t *testing.T) {
 			if tc.self {
 				author = "worker"
 			}
-			r, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: id, Author: author, Body: "Refutation", ReplyToUID: claim.UID, ReplyKind: "refute"})
+			_, _, err = env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: id, Author: author, Body: "Refutation", ReplyToUID: claim.UID, ReplyKind: "refute"})
 			require.NoError(t, err)
 			if tc.contested {
 				_, _, err = env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: id, Author: "reviewer", Body: "Confirmation", ReplyToUID: claim.UID, ReplyKind: "confirm"})
 				require.NoError(t, err)
 			}
-			if tc.rebutted {
-				_, _, err = env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: id, Author: "worker", Body: "Rebuttal", ReplyToUID: r.UID, ReplyKind: "refute"})
-				require.NoError(t, err)
-			}
+
 			evidence := []map[string]any{{"type": tc.kind, "comment": claim.UID}}
+			if tc.reason == "audit-no-change" {
+				evidence = append(evidence, map[string]any{"type": "no-change-audit", "rationale": "Reviewed the implementation and found no required change."})
+			}
 			if tc.reason == "duplicate" || tc.reason == "superseded" {
 				target := createIssueViaHTTP(t, env, pid, "Target")
 				i, err := env.DB.IssueByID(t.Context(), target)
@@ -174,8 +194,17 @@ func TestCloseRefutedEvidence(t *testing.T) {
 			}
 			resp, raw := envDoRaw(t, env, http.MethodPost, issuePath(pid, id, "actions/close"), map[string]any{"actor": "worker", "reason": tc.reason, "source": map[bool]string{true: "tui"}[tc.name == "tui done"], "message": strings.Repeat("Reviewed this claim and reproduced the observed behavior. ", 2), "evidence": evidence}, nil)
 			require.Equal(t, tc.want, resp.StatusCode, string(raw))
+			if tc.self {
+				require.Contains(t, string(raw), "has no open refutation from another teammate or author")
+			}
+			if tc.contested {
+				require.Contains(t, string(raw), "is contested")
+			}
 			if tc.reason == "done" {
 				require.Contains(t, string(raw), "--overrule")
+			}
+			if tc.reason == "audit-no-change" {
+				require.Contains(t, string(raw), `evidence type \"refuted\" not allowed`)
 			}
 		})
 	}

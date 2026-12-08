@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
@@ -34,6 +33,17 @@ func TestFileEvidenceMCPConversion(t *testing.T) {
 	require.Error(t, err)
 }
 
+type labeledEvidenceTransport struct {
+	next  http.RoundTripper
+	label string
+}
+
+func (t labeledEvidenceTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	req.Header.Set("X-Test-Client", t.label)
+	return t.next.RoundTrip(req)
+}
+
 func TestFileEvidenceMCPUsesLongOperationTransport(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "empty.md"), nil, 0600))
@@ -46,18 +56,20 @@ func TestFileEvidenceMCPUsesLongOperationTransport(t *testing.T) {
 	require.NoError(t, err)
 	server := daemon.NewServer(daemon.ServerConfig{DB: store, FileEvidence: fileevidence.Config{Sources: map[string]fileevidence.Source{"notes": {Root: root, SHA256: true}}}})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
+	type call struct{ path, client string }
+	calls := make(chan call, 32)
 	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/file-evidence") || strings.HasSuffix(r.URL.Path, "/actions/close") {
-			time.Sleep(300 * time.Millisecond) //nolint:kennlint // sleeptest: deliberately exceed the short HTTP transport budget to verify selection of the long client.
-		}
+		calls <- call{r.URL.Path, r.Header.Get("X-Test-Client")}
 		server.Handler().ServeHTTP(w, r)
 	}))
 	t.Cleanup(httpServer.Close)
 	shortHTTP := *httpServer.Client()
-	shortHTTP.Timeout = 100 * time.Millisecond //nolint:kennlint // deadlinetest: deliberately shorter than the synthetic adapter latency; the successful call must use the separate long transport.
+	shortHTTP.Transport = labeledEvidenceTransport{next: httpServer.Client().Transport, label: "short"}
+	longHTTP := *httpServer.Client()
+	longHTTP.Transport = labeledEvidenceTransport{next: httpServer.Client().Transport, label: "long"}
 	short, err := kataclient.NewWithHTTPClient(httpServer.URL, &shortHTTP)
 	require.NoError(t, err)
-	long, err := kataclient.NewWithHTTPClient(httpServer.URL, httpServer.Client())
+	long, err := kataclient.NewWithHTTPClient(httpServer.URL, &longHTTP)
 	require.NoError(t, err)
 	session := connectTestServerWithOptionsAsProvided(t, Options{Client: short, LongRunningClient: long, ProjectID: project.ID, ProjectName: project.Name, Actor: "worker", Version: "test-version"})
 	closed, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_close", Arguments: map[string]any{"ref": issue.ShortID, "reason": "done", "message": "Completed the requested change and retained its full file evidence.", "evidence": []any{map[string]any{"type": "file", "file": map[string]any{"source": "notes", "path": "empty.md"}}}}})
@@ -77,6 +89,22 @@ func TestFileEvidenceMCPUsesLongOperationTransport(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(raw), `"sha256"`)
 	require.Contains(t, string(raw), `"close_event_uid"`)
+	seen := map[string]string{}
+	for len(calls) > 0 {
+		c := <-calls
+		if strings.HasSuffix(c.path, "/actions/close") {
+			seen["close"] = c.client
+		}
+		if strings.HasSuffix(c.path, "/file-evidence") {
+			seen["file"] = c.client
+		}
+		if strings.HasSuffix(c.path, "/issues/"+issue.ShortID) {
+			seen["show"] = c.client
+		}
+	}
+	require.Equal(t, "long", seen["close"])
+	require.Equal(t, "long", seen["file"])
+	require.Equal(t, "short", seen["show"])
 }
 
 func TestFileEvidenceMCPMaximumContent(t *testing.T) {

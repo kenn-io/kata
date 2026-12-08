@@ -84,9 +84,6 @@ func verificationRequired(issue db.Issue) bool {
 func checkCloseVerification(ctx context.Context, cfg ServerConfig, issue db.Issue, body api.CloseActionRequestBody, evidence []db.Evidence, issueUIDs *[]string) ([]db.VerificationWarning, []string, error) {
 	// Verdict evidence pairing also applies to the owner-local TUI exception.
 	for _, e := range body.Evidence {
-		if e.Type == api.EvidenceConfirmed && body.Reason != "done" {
-			return nil, nil, api.NewError(400, "validation", "confirmed evidence is only valid with done", "", nil)
-		}
 		if e.Type == api.EvidenceRefuted && body.Reason != "wontfix" && body.Reason != "duplicate" && body.Reason != "superseded" {
 			return nil, nil, api.NewError(400, "validation", "--refuted is not valid with this reason; use --overrule for --done", "", nil)
 		}

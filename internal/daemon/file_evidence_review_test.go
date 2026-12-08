@@ -16,7 +16,7 @@ import (
 	"go.kenn.io/kata/internal/testenv"
 )
 
-func TestRestatedStatusClearsDefaultFileEvidence(t *testing.T) {
+func checkRestatedStatusClearsDefaultFileEvidence(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "report.md"), []byte("proof"), 0600))
 	env := testenv.New(t, func(cfg *daemon.ServerConfig) {

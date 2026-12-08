@@ -14,7 +14,7 @@ import (
 	"go.kenn.io/kata/internal/fileevidence"
 )
 
-func TestFileEvidenceStructuralCheckSurvivesTUIBypass(t *testing.T) {
+func TestFileEvidenceStructuralCheckRejectsMismatchedType(t *testing.T) {
 	err := captureFileEvidence(t.Context(), ServerConfig{}, []db.Evidence{{Type: "external", Account: "reviewed", File: &fileevidence.Reference{Source: "notes", Path: "x"}}})
 	require.Error(t, err)
 }
@@ -113,25 +113,14 @@ func TestCloseProjectionSharesCommentReadsAcrossCloses(t *testing.T) {
 		closes[i] = db.Event{Type: "issue.closed", IssueUID: &issue.UID, ProjectUID: project.UID,
 			Payload: `{"reason":"done","evidence":[{"type":"confirmed","comment":"` + claim.UID + `"}]}`}
 	}
-	for _, tc := range []struct {
-		name  string
-		ctx   func(context.Context) context.Context
-		reads int
-	}{
-		{name: "per close", ctx: func(ctx context.Context) context.Context { return ctx }, reads: len(closes)},
-		{name: "shared", ctx: withCloseProjectionCache, reads: 1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			counter := &commentGraphReadCounter{Storage: store}
-			ctx := tc.ctx(t.Context())
-			for i := range closes {
-				projected, err := projectCloseEvent(ctx, counter, &closes[i])
-				require.NoError(t, err)
-				require.NotContains(t, projected.Payload, claim.UID, "the citation renders as a display handle")
-			}
-			require.Equal(t, tc.reads, counter.reads)
-		})
+	counter := &commentGraphReadCounter{Storage: store}
+	ctx := withCloseProjectionCache(t.Context())
+	for i := range closes {
+		projected, err := projectCloseEvent(ctx, counter, &closes[i])
+		require.NoError(t, err)
+		require.NotContains(t, projected.Payload, claim.UID, "the citation renders as a display handle")
 	}
+	require.Equal(t, 1, counter.reads)
 }
 
 // A browser snapshot projects its retained closes and the effective close

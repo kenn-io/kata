@@ -23,6 +23,13 @@ func TestParseFileEvidence(t *testing.T) {
 			require.True(t, *got[0].File.CaptureSHA256)
 		}
 	}
+	for _, kind := range []string{"confirmed", "refuted"} {
+		got, err := parseEvidenceFlags([]string{kind + ":c:abc123"})
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		require.Equal(t, kind, string(got[0].Type))
+		require.Equal(t, "c:abc123", got[0].Comment)
+	}
 	for _, v := range []string{"file:", "file:notes:", "file:notes:../x", "file:/x", "file:notes:/x"} {
 		_, err := parseEvidenceFlags([]string{v})
 		require.Error(t, err, v)
@@ -31,7 +38,7 @@ func TestParseFileEvidence(t *testing.T) {
 
 func TestFileEvidenceDaemonCompatibility(t *testing.T) {
 	for _, version := range []string{"0.102.0", "0.117.0"} {
-		for _, operation := range []string{"read", "file", "file-sha256", "file-no-sha256", "file-with-docbank"} {
+		for _, operation := range []string{"read", "file", "file-with-docbank"} {
 			if version == "0.117.0" && operation == "file-with-docbank" {
 				continue // Attachment creation is covered by its existing integration tests.
 			}

@@ -57,6 +57,8 @@ func TestValidateCloseInput_DoneReportsDisallowedEvidenceBeforeRequired(t *testi
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), `evidence type "no-change-audit" not allowed`)
 	assert.NotContains(t, err.Error(), "evidence required")
+	err = ValidateCloseInput("done", "Reviewed the work carefully and confirmed its completion.", []api.Evidence{{Type: api.EvidenceRefuted, Comment: "c:abc123"}})
+	assert.ErrorContains(t, err, "--refuted is not valid with --done")
 }
 
 func TestValidateCloseInput_DoneRejectsDuplicateOfAlongside(t *testing.T) {
@@ -82,6 +84,8 @@ func TestValidateCloseInput_WontfixRejectsEvidence(t *testing.T) {
 		"Decided not to fix this; does not match product direction or roadmap priorities.",
 		[]api.Evidence{{Type: api.EvidenceCommit, SHA: "abc1234"}})
 	assert.Error(t, err)
+	err = ValidateCloseInput("wontfix", "Decided not to fix this; does not match product direction or roadmap priorities.", []api.Evidence{{Type: api.EvidenceConfirmed, Comment: "c:abc123"}})
+	assert.ErrorContains(t, err, `evidence type "confirmed" not allowed`)
 }
 
 func TestValidateCloseInput_DuplicateRequiresExactlyOneDuplicateOf(t *testing.T) {

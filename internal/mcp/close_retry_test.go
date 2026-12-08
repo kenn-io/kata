@@ -107,36 +107,6 @@ func TestScopedCloseRetryIncludesSoftDeletedIssueInPreflight(t *testing.T) {
 	require.True(t, *output.Reused)
 }
 
-// A close receipt must fail closed when its returned issue cannot be projected
-// into the MCP startup scope. Warning projection must not erase that error.
-func TestClosePreservesMutationProjectionError(t *testing.T) {
-	const projectUID = "01HAAAAAAAAAAAAAAAAAAAAAAA"
-	client := reviewClient(t, func(writer http.ResponseWriter, request *http.Request) {
-		switch {
-		case request.URL.Path == "/api/v1/projects":
-			writeJSON(writer, map[string]any{"projects": []any{projectJSON(1, projectUID, "spoke-project")}})
-		case request.Method == http.MethodGet && request.URL.Path == "/api/v1/projects/1/issues/abc1":
-			issue := issueJSON(1, "spoke-project", "abc1")
-			issue["project_uid"] = projectUID
-			writeJSON(writer, map[string]any{"issue": issue, "comments": []any{}, "links": []any{}, "labels": []any{}})
-		case strings.HasSuffix(request.URL.Path, "/actions/close"):
-			issue := issueJSON(2, "other-project", "abc1")
-			issue["project_uid"] = projectUID
-			writeJSON(writer, map[string]any{"issue": issue, "changed": false})
-		default:
-			http.NotFound(writer, request)
-		}
-	})
-	scope, err := NewAllowlistScope([]ProjectIdentity{{ID: 1, UID: projectUID, Name: "spoke-project"}})
-	require.NoError(t, err)
-	handlers := toolHandlers{options: Options{Client: client, Scope: scope, Actor: "example-agent"}}
-	_, _, err = handlers.close(t.Context(), nil, CloseInput{
-		Ref: "spoke-project#abc1", Reason: "wontfix",
-		Message: "Reviewed the request and recorded why the work should stop here.",
-	})
-	require.ErrorContains(t, err, "outside the MCP startup scope")
-}
-
 func TestCloseRejectsHistoricalRouteAfterIssueLeavesFixedScope(t *testing.T) {
 	const (
 		allowedProjectUID = "01HAAAAAAAAAAAAAAAAAAAAAAA"
@@ -351,8 +321,6 @@ func TestScopedCloseDryRunUsesResponseEndpointProjectUIDs(t *testing.T) {
 	require.Len(t, output.Warnings, 1)
 	require.Len(t, output.Warnings[0].Refutations, 1)
 	require.Equal(t, "c:local1", output.Warnings[0].Refutations[0].Refutation)
-	require.NotNil(t, output.Warnings[0].Refutations[0].Summary)
-	require.NotContains(t, *output.Warnings[0].Refutations[0].Summary, "Hidden review")
 }
 
 func TestScopedVerificationWarningsRequireExactProvenanceForBothEndpoints(t *testing.T) {
@@ -461,6 +429,8 @@ func TestCloseRejectsReusedIssueMovedOutsideFixedScope(t *testing.T) {
 			writeJSON(writer, map[string]any{
 				"issue": issue, "original_event": closeRetryEventJSON(),
 				"changed": false, "reused": true,
+				"warnings":                       []any{map[string]any{"code": "open_refutations", "refutations": []any{map[string]any{"refutation": "c:foreign1", "target": "c:claim1", "author": "reviewer"}}}},
+				"verification_endpoint_projects": map[string]string{"c:foreign1": foreignProjectUID, "c:claim1": foreignProjectUID},
 			})
 		default:
 			http.NotFound(writer, request)

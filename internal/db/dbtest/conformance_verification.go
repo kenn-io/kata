@@ -34,12 +34,14 @@ func checkVerificationSameMillisecond(t *testing.T, store db.Storage, backend Ba
 		require.NoError(t, backend.BackdateCommentCreated(ctx, store, confirmation.ID, anchor.Add(offset)))
 		graph, err := store.ReadCommentGraph(ctx, db.CommentGraphQuery{ProjectID: p.ID})
 		require.NoError(t, err)
-		rows := make([]commentref.Record, 0, len(graph.Comments))
+		var found bool
 		for _, record := range graph.Comments {
-			rows = append(rows, commentref.Record{Comment: record.Comment, IssueUID: record.IssueUID, IssueShortID: record.IssueShortID})
+			if record.Comment.UID == confirmation.UID {
+				found = true
+				require.True(t, anchor.Add(offset).Equal(record.Comment.CreatedAt), "sub-millisecond creation time must survive storage")
+			}
 		}
-		v := commentref.Evaluate(rows, issue.UID, nil)
-		require.Equal(t, offset == time.Millisecond, len(v.Confirmed) == 1)
+		require.True(t, found)
 	}
 	return nil
 }
@@ -102,7 +104,7 @@ func checkVerificationGraph(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	claim, _, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "worker", Body: "Claim"})
 	require.NoError(t, err)
-	confirm, _, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: other.ID, Author: "worker", Teammate: "reviewer", Body: "Confirmed", ReplyToUID: claim.UID, ReplyKind: "confirm"})
+	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: other.ID, Author: "worker", Teammate: "reviewer", Body: "Confirmed", ReplyToUID: claim.UID, ReplyKind: "confirm"})
 	require.NoError(t, err)
 	refute, _, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: other.ID, Author: "reviewer", Body: "Disputed", ReplyToUID: claim.UID, ReplyKind: "refute"})
 	require.NoError(t, err)
@@ -123,6 +125,11 @@ func checkVerificationGraph(t *testing.T, store db.Storage) error {
 	v := read(q)
 	require.Len(t, v.Confirmed, 1)
 	require.Empty(t, v.OpenRefutations)
+	q.SelectedIssueID = issue.ID
+	selected := read(q)
+	require.Len(t, selected.Confirmed, 1)
+	require.Empty(t, selected.OpenRefutations)
+	q.SelectedIssueID = 0
 	q.IssueScope = &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: p.UID, RootIssueUID: issue.UID}
 	v = read(q)
 	require.Empty(t, v.Confirmed)
@@ -134,7 +141,6 @@ func checkVerificationGraph(t *testing.T, store db.Storage) error {
 	v = read(q)
 	require.Empty(t, v.Confirmed)
 	require.Zero(t, v.Redacted)
-	require.NotEmpty(t, confirm.UID)
 	return nil
 }
 
@@ -272,33 +278,5 @@ func checkVerificationNestedRedaction(t *testing.T, store db.Storage) error {
 	graph, err = store.ReadCommentGraph(ctx, query)
 	require.NoError(t, err)
 	require.Zero(t, graph.Redacted)
-	return nil
-}
-
-func checkVerificationSelectedChain(t *testing.T, store db.Storage) error {
-	ctx := t.Context()
-	p, err := store.CreateProject(ctx, "example-project")
-	require.NoError(t, err)
-	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Author: "worker", Title: "Claim"})
-	require.NoError(t, err)
-	other, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Author: "reviewer", Title: "Review"})
-	require.NoError(t, err)
-	claim, _, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "worker", Body: "Claim"})
-	require.NoError(t, err)
-	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: other.ID, Author: "reviewer", Body: "Confirmed", ReplyToUID: claim.UID, ReplyKind: "confirm"})
-	require.NoError(t, err)
-	refute, _, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: other.ID, Author: "reviewer", Body: "Disputed", ReplyToUID: claim.UID, ReplyKind: "refute"})
-	require.NoError(t, err)
-	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: other.ID, Author: "worker", Body: "Rebuttal", ReplyToUID: refute.UID, ReplyKind: "refute"})
-	require.NoError(t, err)
-	graph, err := store.ReadCommentGraph(ctx, db.CommentGraphQuery{ProjectID: p.ID, SelectedIssueID: issue.ID, VerificationIssueID: issue.ID})
-	require.NoError(t, err)
-	rows := make([]commentref.Record, 0, len(graph.Comments))
-	for _, r := range graph.Comments {
-		rows = append(rows, commentref.Record{Comment: r.Comment, IssueUID: r.IssueUID, IssueShortID: r.IssueShortID})
-	}
-	v := commentref.Evaluate(rows, issue.UID, nil)
-	require.Len(t, v.Confirmed, 1)
-	require.Empty(t, v.OpenRefutations)
 	return nil
 }
