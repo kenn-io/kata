@@ -145,9 +145,7 @@ func checkCronAccessRelayIngest(t *testing.T, store db.Storage) error {
 	retained, err := store.AcceptRelayDeliveries(writeCtx, grant.Enrollment.RelayBindingUID, batch)
 	require.NoError(t, err)
 	require.Empty(t, retained.InsertedEvents)
-	// Only a configured upstream binding skips the downstream grant check. A
-	// binding that names neither an enrollment nor an upstream is refused; it
-	// never degrades to an unenforced zero-ID grant.
+	// An unknown binding must not be accepted as a relay enrollment.
 	unknown, err := uid.New()
 	require.NoError(t, err)
 	_, err = store.AcceptRelayDeliveries(writeCtx, unknown, db.RelayBatch{Stream: db.RelayStreamEvent, After: 1, Envelopes: []db.RelayEnvelope{seal(run, 2)}})

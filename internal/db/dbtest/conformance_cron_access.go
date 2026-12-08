@@ -339,6 +339,6 @@ func checkCronAccessBackup(t *testing.T, target db.Storage, backend Backend) err
 		require.Equal(t, before, got, invalid.name)
 	}
 	_, err = db.PrepareProjectMergeRecords([]db.ImportRecord{&before}, db.ProjectMergeOffsets{}, nil)
-	require.Error(t, err)
+	require.ErrorContains(t, err, "hub-local access policy")
 	return nil
 }

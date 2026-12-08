@@ -30,6 +30,17 @@ func TestCronAccessAdministrationAndEnforcement(t *testing.T) {
 		grants := map[string]any{"define": db.CronGrant{Mode: "teams", TeamUIDs: []string{f.team.UID}}, "observe": db.CronGrant{Mode: "teams", TeamUIDs: []string{}}}
 		code, _, raw = f.request(t, http.MethodPut, base+"/access", "admin", grants, nil)
 		require.Equal(t, 400, code, string(raw))
+		t.Run("unknown team", func(t *testing.T) {
+			missing, err := uid.New()
+			require.NoError(t, err)
+			body := map[string]any{"define": db.CronGrant{Mode: "teams", TeamUIDs: []string{missing}}, "observe": db.CronGrant{Mode: "any", TeamUIDs: []string{}}, "revision": 0}
+			code, _, raw := f.request(t, http.MethodPut, base+"/access", "admin", body, nil)
+			require.Equal(t, 400, code, string(raw))
+			require.Contains(t, string(raw), "invalid_team")
+			policy, err := store.CronAccessPolicy(t.Context(), f.public.UID)
+			require.NoError(t, err)
+			require.Zero(t, policy.Revision)
+		})
 		body := map[string]any{"define": grants["define"], "observe": grants["observe"], "revision": 0}
 		sub := f.broadcaster.Subscribe(daemon.SubFilter{})
 		defer sub.Unsub()
@@ -76,6 +87,35 @@ func TestCronAccessAdministrationAndEnforcement(t *testing.T) {
 		code, _, raw = f.request(t, http.MethodPut, base+"/runs/"+cronHTTPUID(t), "member", runBody, nil)
 		require.Equal(t, 403, code, string(raw))
 		require.Contains(t, string(raw), "observe grant")
+		t.Run("reap requires observe grant", func(t *testing.T) {
+			policy, err := store.CronAccessPolicy(ctx, f.public.UID)
+			require.NoError(t, err)
+			policy.Observe = db.CronGrant{Mode: "teams", TeamUIDs: []string{f.team.UID}}
+			_, _, err = store.SetCronAccessPolicy(ctx, policy, "owner")
+			require.NoError(t, err)
+			id := cronHTTPUID(t)
+			runBody := map[string]any{"job_uid": job.Job.UID, "definition_event_uid": job.Job.DefinitionEventUID, "actor": "member", "status": "running", "summary": map[string]any{"version": 1}, "expected_revision": 0}
+			code, _, raw := f.request(t, http.MethodPut, base+"/runs/"+id, "member", runBody, nil)
+			require.Equal(t, 200, code, string(raw))
+			before, err := store.CronRun(ctx, f.public.ID, id)
+			require.NoError(t, err)
+			path := base + "/runs/" + id + "/reap"
+			body := map[string]any{"actor": "nonmember", "expected_revision": before.Revision, "force": true}
+			code, _, raw = f.request(t, http.MethodPost, path, "nonmember", body, nil)
+			require.Equal(t, 403, code, string(raw))
+			require.Contains(t, string(raw), "observe grant")
+			after, err := store.CronRun(ctx, f.public.ID, id)
+			require.NoError(t, err)
+			require.Equal(t, "running", after.Status)
+			require.Equal(t, before.Revision, after.Revision)
+			body["actor"] = "member"
+			code, _, raw = f.request(t, http.MethodPost, path, "member", body, nil)
+			require.Equal(t, 200, code, string(raw))
+			after, err = store.CronRun(ctx, f.public.ID, id)
+			require.NoError(t, err)
+			require.Equal(t, "unknown", after.Status)
+			require.Equal(t, before.Revision+1, after.Revision)
+		})
 		_, err := store.SetTeamMembership(ctx, f.team.UID, "member", false, "owner")
 		require.NoError(t, err)
 		paused := job.Job.Definition
@@ -98,65 +138,6 @@ func TestCronAccessAdministrationAndEnforcement(t *testing.T) {
 		project, err := store.ProjectByID(ctx, f.public.ID)
 		require.NoError(t, err)
 		require.NotContains(t, string(project.Metadata), db.CronPassoverMetadataPrefix+job.Job.UID)
-	})
-}
-
-func TestCronAccessReapRequiresObserveGrant(t *testing.T) {
-	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
-		ctx := t.Context()
-		f := newProjectAccessFixture(t, store)
-		base := fmt.Sprintf("/api/v1/projects/%d/cron", f.public.ID)
-		policy, err := store.CronAccessPolicy(ctx, f.public.UID)
-		require.NoError(t, err)
-		policy.Observe = db.CronGrant{Mode: "teams", TeamUIDs: []string{f.team.UID}}
-		_, _, err = store.SetCronAccessPolicy(ctx, policy, "owner")
-		require.NoError(t, err)
-		code, _, raw := f.request(t, http.MethodPost, base+"/jobs", "member", map[string]any{"actor": "member", "name": "Example job", "definition": cronHTTPDefinition(t)}, nil)
-		require.Equal(t, 201, code, string(raw))
-		var job struct {
-			Job db.CronJob `json:"job"`
-		}
-		require.NoError(t, json.Unmarshal(raw, &job))
-		id := cronHTTPUID(t)
-		runBody := map[string]any{"job_uid": job.Job.UID, "definition_event_uid": job.Job.DefinitionEventUID, "actor": "member", "status": "running", "summary": map[string]any{"version": 1}, "expected_revision": 0}
-		code, _, raw = f.request(t, http.MethodPut, base+"/runs/"+id, "member", runBody, nil)
-		require.Equal(t, 200, code, string(raw))
-		before, err := store.CronRun(ctx, f.public.ID, id)
-		require.NoError(t, err)
-		path := base + "/runs/" + id + "/reap"
-		body := map[string]any{"actor": "nonmember", "expected_revision": before.Revision, "force": true}
-		code, _, raw = f.request(t, http.MethodPost, path, "nonmember", body, nil)
-		require.Equal(t, 403, code, string(raw))
-		require.Contains(t, string(raw), "observe grant")
-		after, err := store.CronRun(ctx, f.public.ID, id)
-		require.NoError(t, err)
-		require.Equal(t, "running", after.Status)
-		require.Equal(t, before.Revision, after.Revision)
-		body["actor"] = "member"
-		code, _, raw = f.request(t, http.MethodPost, path, "member", body, nil)
-		require.Equal(t, 200, code, string(raw))
-		after, err = store.CronRun(ctx, f.public.ID, id)
-		require.NoError(t, err)
-		require.Equal(t, "unknown", after.Status)
-		require.Equal(t, before.Revision+1, after.Revision)
-	})
-}
-
-// A grant naming a team that does not exist is a client error, distinct from a
-// project the caller cannot see.
-func TestCronAccessUnknownTeamIsInvalid(t *testing.T) {
-	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
-		f := newProjectAccessFixture(t, store)
-		path := fmt.Sprintf("/api/v1/projects/%d/cron/access", f.public.ID)
-		missing, err := uid.New()
-		require.NoError(t, err)
-		body := map[string]any{"define": db.CronGrant{Mode: "teams", TeamUIDs: []string{missing}}, "observe": db.CronGrant{Mode: "any", TeamUIDs: []string{}}, "revision": 0}
-		code, _, raw := f.request(t, http.MethodPut, path, "admin", body, nil)
-		require.Equal(t, 400, code, string(raw))
-		require.Contains(t, string(raw), "invalid_team")
-		policy, err := store.CronAccessPolicy(t.Context(), f.public.UID)
-		require.NoError(t, err)
-		require.Zero(t, policy.Revision)
 	})
 }
 
