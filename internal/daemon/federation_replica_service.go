@@ -289,7 +289,7 @@ func prepareFederationReplicaLeave(ctx context.Context, store db.Storage, manage
 		if lifecycle, ok := store.(db.RelayLifecycleStore); ok {
 			if err := validateFederationLeaveDisposition(ctx, lifecycle, project.ID, detach); err != nil {
 				if detach {
-					endedReservation, ended = providerAccessEnded(ctx, store, managed, project, err)
+					endedReservation, ended, err = providerAccessEnded(ctx, store, managed, project, err)
 				}
 				if !ended {
 					return PrepareFederationReplicaLeaveResult{}, err

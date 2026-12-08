@@ -34,22 +34,28 @@ func savedProviderRequest(saved config.FederationManagedCredentialReservation, o
 		LocalProjectUID: p.LocalProjectUID, Intent: p.Intent}
 }
 
+var errFederationProviderAccessUnconfirmed = errors.New("the credential provider has not confirmed that access ended")
+
 // providerAccessEnded checks the saved request without changing its access.
-func providerAccessEnded(ctx context.Context, store db.Storage, managed config.FederationManagedCredentialStore, project db.Project, leaveErr error) (config.FederationManagedCredentialReservation, bool) {
+// Unless access ended, it also returns the leave refusal to report.
+func providerAccessEnded(ctx context.Context, store db.Storage, managed config.FederationManagedCredentialStore, project db.Project, leaveErr error) (config.FederationManagedCredentialReservation, bool, error) {
 	if !errors.Is(leaveErr, db.ErrFederationResetBlockedByPendingPush) || managed == nil {
-		return config.FederationManagedCredentialReservation{}, false
+		return config.FederationManagedCredentialReservation{}, false, leaveErr
 	}
 	binding, err := store.FederationBindingByProject(ctx, project.ID)
 	if err != nil || binding.Role != db.FederationRoleSpoke || binding.RelayConfig != nil {
-		return config.FederationManagedCredentialReservation{}, false
+		return config.FederationManagedCredentialReservation{}, false, leaveErr
 	}
 	saved, found, err := config.FindProjectManagedCredential(ctx, managed, project.UID, project.Name)
 	if err != nil || !found || saved.Credential.Provider == nil {
-		return config.FederationManagedCredentialReservation{}, false
+		return config.FederationManagedCredentialReservation{}, false, leaveErr
 	}
 	p := saved.Credential.Provider
 	response, err := federationprovider.Exchange(ctx, p.Command, savedProviderRequest(saved, "confirm_ended"))
-	return saved, err == nil && response.Status == federationprovider.StatusReleased
+	if err == nil && response.Status == federationprovider.StatusReleased {
+		return saved, true, nil
+	}
+	return saved, false, errors.Join(errFederationProviderAccessUnconfirmed, leaveErr, err)
 }
 
 // AuthorizeFederationProvider saves a candidate before contacting the trusted

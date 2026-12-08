@@ -794,7 +794,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 					if disposition == "detach" {
 						project, projectErr := cfg.DB.ProjectByID(ctx, in.ProjectID)
 						if projectErr == nil {
-							_, ended = providerAccessEnded(ctx, cfg.DB, managed, project, err)
+							_, ended, err = providerAccessEnded(ctx, cfg.DB, managed, project, err)
 						}
 					}
 					if !ended {
@@ -1318,6 +1318,18 @@ func abortFederationReplicaLeave(
 	}}, nil
 }
 
+// federationLifecycleBlockedAPIError checks unconfirmed provider access first
+// because that refusal also carries the pending-push error that prompted it.
+func federationLifecycleBlockedAPIError(err error) *api.APIError {
+	if errors.Is(err, errFederationProviderAccessUnconfirmed) {
+		return api.NewError(http.StatusConflict, "federation_provider_access_unconfirmed", errFederationProviderAccessUnconfirmed.Error(), "retry leave once the credential provider confirms access ended", nil)
+	}
+	if errors.Is(err, db.ErrFederationResetBlockedByPendingPush) || errors.Is(err, db.ErrFederationResetBlockedByDownstream) {
+		return api.NewError(http.StatusConflict, "federation_lifecycle_blocked", "federation change requires resolved deliveries and detached downstream enrollments", "sync retained work through root acceptance and explicitly revoke or detach descendants, then retry", nil)
+	}
+	return nil
+}
+
 func federationReplicaAPIError(err error) error {
 	if busy := forwardedHubBusy(err); busy != nil {
 		return busy
@@ -1329,8 +1341,8 @@ func federationReplicaAPIError(err error) error {
 		return api.NewError(http.StatusConflict, "federation_project_identity_required", db.ErrFederationProjectIdentityRequired.Error(),
 			"leave the joined projects still replaying this history before adopting this former project under a different UID", nil)
 	}
-	if errors.Is(err, db.ErrFederationResetBlockedByPendingPush) || errors.Is(err, db.ErrFederationResetBlockedByDownstream) {
-		return api.NewError(http.StatusConflict, "federation_lifecycle_blocked", "federation change requires resolved deliveries and detached downstream enrollments", "sync retained work through root acceptance and explicitly revoke or detach descendants, then retry", nil)
+	if apiErr := federationLifecycleBlockedAPIError(err); apiErr != nil {
+		return apiErr
 	}
 	if errors.Is(err, db.ErrFederationNotSpoke) {
 		return api.NewError(
