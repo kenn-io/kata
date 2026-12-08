@@ -28,6 +28,7 @@ func cronRunAPIError(ctx context.Context, cfg ServerConfig, err error, projectID
 	return cronAPIError(ctx, cfg, err, projectID, "", true)
 }
 func registerCronRunHandlers(h huma.API, cfg ServerConfig) {
+	registerCronReapHandler(h, cfg)
 	base := "/api/v1/projects/{project_id}/cron"
 	huma.Register(h, huma.Operation{OperationID: "getCronCapabilities", Method: http.MethodGet, Path: base + "/capabilities"}, func(ctx context.Context, in *api.CronProjectRequest) (*api.CronCapabilitiesResponse, error) {
 		project, err := activeProjectByID(ctx, cfg.DB, in.ProjectID)
@@ -37,7 +38,7 @@ func registerCronRunHandlers(h huma.API, cfg ServerConfig) {
 		out := &api.CronCapabilitiesResponse{EventFeatures: db.SupportedEventFeatures}
 		out.Body.ProjectUID = project.UID
 		out.Body.ProjectRevision = project.Revision
-		out.Body.EventFeatures = []string{db.CronRunSummaryV2Feature, db.CronEventFeature, db.CronRunSkippedEventFeature, db.CronRunSessionsEventFeature}
+		out.Body.EventFeatures = []string{db.CronRunSummaryV2Feature, db.CronEventFeature, db.CronRunSkippedEventFeature, db.CronRunSessionsEventFeature, db.CronWorkflowArgvEventFeature}
 		out.Body.Usage = &api.CronUsageSource{Source: "none"}
 		if cfg.AgentsView != nil && cfg.AgentsView.Enabled() {
 			out.Body.Usage.Source = "agentsview"

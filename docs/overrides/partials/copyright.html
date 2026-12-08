@@ -1,0 +1,28 @@
+{% set md_href = none %}
+{% if page and page.canonical_url %}
+  {% set site_origin = config.site_url | replace('/docs/', '') %}
+  {% if page.canonical_url == config.site_url %}
+    {% set md_href = "/docs/index.md" %}
+  {% elif page.canonical_url[-1:] == "/" %}
+    {% set md_href = (page.canonical_url[:-1] ~ ".md") | replace(site_origin, "") %}
+  {% endif %}
+{% endif %}
+<div class="md-copyright">
+  {% if config.copyright %}
+    <div class="md-copyright__highlight">
+      {{ config.copyright }}
+    </div>
+  {% endif %}
+  <div class="kata-footer-links">
+    <a href="/">Overview</a>
+    <a href="/guide/">Guide</a>
+    {% if md_href %}
+      <a href="{{ md_href }}">This page as Markdown</a>
+    {% endif %}
+    <a href="/llms.txt">llms.txt</a>
+    {% if not config.extra.generator == false %}
+      <span class="kata-footer-sep" aria-hidden="true">·</span>
+      <span>Made with <a href="https://zensical.org/" target="_blank" rel="noopener">Zensical</a></span>
+    {% endif %}
+  </div>
+</div>

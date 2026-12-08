@@ -16,6 +16,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
   close from another instance; a new or reopened blocker withdraws an unread
   request. The daemon that runs the sweep needs this release, so a federated
   project's hub must be upgraded. See [issue metadata](reference/metadata.md).
+- Make issue discovery and mutation tools available at startup in `kata mcp serve`.
 - Author cron jobs with version-matched decision rules from `kata cron guide`
   or `kata_skills {"name":"cron"}`. The shared guide covers job kinds, known
   identifiers, agent and model selection, staggered schedules, delivery checks

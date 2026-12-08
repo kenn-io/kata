@@ -3,6 +3,7 @@ package cron
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"strings"
 )
 
 // SupportedVersion reports whether this reader understands the definition.
@@ -10,6 +11,16 @@ func (j JobDefinition) SupportedVersion() bool { return j.Version == 1 }
 
 // SupportedVersion reports whether this reader understands the definition.
 func (f WorkflowDefinition) SupportedVersion() bool { return f.Version == 1 }
+
+// HasArgvSteps reports whether the workflow contains any literal argv step.
+func (f WorkflowDefinition) HasArgvSteps() bool {
+	for _, step := range f.Steps {
+		if step.Kind == "argv" {
+			return true
+		}
+	}
+	return false
+}
 
 // DecodeJob strictly decodes a stored job document without applying the
 // current validation rules. Stored rows and accepted events were validated
@@ -28,7 +39,7 @@ func DecodeWorkflow(input []byte) (WorkflowDefinition, error) {
 	if err != nil {
 		return workflow, err
 	}
-	if err := checkWorkflowNullShapes(input); err != nil {
+	if err := CheckWorkflowNullShapes(input); err != nil {
 		return workflow, err
 	}
 	return workflow, CheckWorkflowSupported(workflow)
@@ -41,9 +52,9 @@ func DecodeHistoricalWorkflow(input []byte) (WorkflowDefinition, error) {
 	err := decode(input, &workflow, DefinitionLimit)
 	return workflow, err
 }
-// Nulls decode to zero values, but cannot pass federation feature
-// classification. Reject them before admitting historical event documents.
-func checkWorkflowNullShapes(input []byte) error {
+// CheckWorkflowNullShapes rejects null workflow, steps, kind, and argv shapes
+// before typed Go decoding can silently turn JSON nulls into zero values.
+func CheckWorkflowNullShapes(input []byte) error {
 	if jsontext.Value(input).Kind() == 'n' {
 		return invalid("workflow definition must be an object")
 	}
@@ -69,6 +80,7 @@ func checkWorkflowNullShapes(input []byte) error {
 		}
 		var step struct {
 			Kind jsontext.Value `json:"kind"`
+			Argv jsontext.Value `json:"argv"`
 		}
 		if err := json.Unmarshal(raw, &step); err != nil {
 			return err
@@ -76,19 +88,58 @@ func checkWorkflowNullShapes(input []byte) error {
 		if step.Kind.Kind() == 'n' {
 			return invalid("workflow step kind must be a string")
 		}
+		if step.Argv.Kind() == 'n' {
+			return invalid("workflow step argv must be an array")
+		}
+		if step.Argv.Kind() == '[' {
+			var items []jsontext.Value
+			if err := json.Unmarshal(step.Argv, &items); err != nil {
+				return err
+			}
+			for _, item := range items {
+				if item.Kind() == 'n' {
+					return invalid("workflow step argv elements must be strings")
+				}
+			}
+		}
 	}
 	return nil
 }
 
-// CheckWorkflowSupported rejects unsupported versions and kinds without
-// revalidating historical authoring rules. It also applies to decoded backups.
+// CheckWorkflowSupported rejects unsupported versions, kinds, and malformed
+// argv step shapes without revalidating historical authoring rules. It also
+// applies to decoded backups and retained tombstones.
 func CheckWorkflowSupported(workflow WorkflowDefinition) error {
 	if workflow.Version != 1 {
 		return invalid("workflow version is not supported")
 	}
 	for _, step := range workflow.Steps {
-		if step.Kind != "command" && step.Kind != "prompt" {
+		switch step.Kind {
+		case "command", "prompt":
+			if len(step.Argv) > 0 {
+				return invalid("argv requires argv step kind")
+			}
+		case "argv":
+			if err := validateArgvStep(step); err != nil {
+				return err
+			}
+		default:
 			return invalid("workflow step kind is not supported")
+		}
+	}
+	return nil
+}
+
+func validateArgvStep(step WorkflowStep) error {
+	if step.Command != "" || step.Prompt != "" {
+		return invalid("argv step requires only argv")
+	}
+	if len(step.Argv) == 0 || step.Argv[0] == "" {
+		return invalid("argv step requires a nonempty executable")
+	}
+	for _, arg := range step.Argv {
+		if strings.ContainsRune(arg, '\x00') {
+			return invalid("argv elements cannot contain NUL")
 		}
 	}
 	return nil
@@ -129,7 +180,7 @@ func DecodeWorkflowRequest(input []byte) (WorkflowDefinition, error) {
 	if err := decode(input, &workflow, RequestLimit); err != nil {
 		return workflow, err
 	}
-	if err := checkWorkflowNullShapes(input); err != nil {
+	if err := CheckWorkflowNullShapes(input); err != nil {
 		return WorkflowDefinition{}, err
 	}
 	if err := checkWorkflowRequestNulls(input); err != nil {

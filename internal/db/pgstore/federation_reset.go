@@ -115,7 +115,7 @@ func rejectLegacyFederationResetTx(ctx context.Context, tx *sql.Tx, projectID in
 		return db.ErrFederationResetBlockedByExternalRoot
 	}
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+		return db.RequireRepresentableWorkflows(ctx, tx, projectID)
 	}
 	return mapSQLError(err, nil)
 }

@@ -26,11 +26,12 @@ type CronJobDefinition struct {
 	Options        JSONRawObject     `json:"options,omitempty"`
 }
 
-// CronWorkflowStep is a portable shell or prompt step with dependency keys.
+// CronWorkflowStep is a portable command, argv, or prompt step with dependency keys.
 type CronWorkflowStep struct {
 	Key     string        `json:"key"`
 	Kind    string        `json:"kind"`
 	Command string        `json:"command,omitempty"`
+	Argv    []string      `json:"argv,omitempty"`
 	Prompt  string        `json:"prompt,omitempty"`
 	After   []string      `json:"after,omitempty"`
 	Retries int           `json:"retries,omitzero"`
@@ -60,7 +61,7 @@ func CronJobDefinitionFrom(value cron.JobDefinition) CronJobDefinition {
 func (value CronWorkflowDefinition) Native() cron.WorkflowDefinition {
 	steps := make([]cron.WorkflowStep, 0, len(value.Steps))
 	for _, step := range value.Steps {
-		steps = append(steps, cron.WorkflowStep{Key: step.Key, Kind: step.Kind, Command: step.Command, Prompt: step.Prompt, After: step.After, Retries: step.Retries, Options: jsontext.Value(step.Options)})
+		steps = append(steps, cron.WorkflowStep{Key: step.Key, Kind: step.Kind, Command: step.Command, Argv: step.Argv, Prompt: step.Prompt, After: step.After, Retries: step.Retries, Options: jsontext.Value(step.Options)})
 	}
 	return cron.WorkflowDefinition{Version: value.Version, About: value.About, Input: value.Input, Options: jsontext.Value(value.Options), Steps: steps}
 }
@@ -69,7 +70,7 @@ func (value CronWorkflowDefinition) Native() cron.WorkflowDefinition {
 func CronWorkflowDefinitionFrom(value cron.WorkflowDefinition) CronWorkflowDefinition {
 	steps := make([]CronWorkflowStep, 0, len(value.Steps))
 	for _, step := range value.Steps {
-		steps = append(steps, CronWorkflowStep{Key: step.Key, Kind: step.Kind, Command: step.Command, Prompt: step.Prompt, After: step.After, Retries: step.Retries, Options: JSONRawObject(step.Options)})
+		steps = append(steps, CronWorkflowStep{Key: step.Key, Kind: step.Kind, Command: step.Command, Argv: step.Argv, Prompt: step.Prompt, After: step.After, Retries: step.Retries, Options: JSONRawObject(step.Options)})
 	}
 	return CronWorkflowDefinition{Version: value.Version, About: value.About, Input: value.Input, Options: JSONRawObject(value.Options), Steps: steps}
 }
