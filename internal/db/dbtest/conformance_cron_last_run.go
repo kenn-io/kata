@@ -70,8 +70,8 @@ func checkCronJobLastRun(t *testing.T, s db.Storage) error {
 	require.Len(t, reads, 1)
 	require.Equal(t, idle.UID, reads[0].Job.UID)
 	_, err = s.ListCronJobControlReads(ctx, project.ID, true)
-	require.Error(t, err)
+	require.ErrorIs(t, err, cron.ErrInvalid)
 	_, err = s.CronJobControlRead(ctx, project.ID, ran.UID)
-	require.Error(t, err)
+	require.ErrorIs(t, err, cron.ErrInvalid)
 	return nil
 }

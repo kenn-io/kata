@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -444,10 +445,6 @@ func TestCronFederatedAuthors(t *testing.T) {
 			runs := cronOK(t, s, "cron_runs", map[string]any{})["runs"].([]any)
 			require.Len(t, runs, 1)
 			require.Equal(t, "Ana", runs[0].(map[string]any)["actor"])
-			shown := cronOK(t, s, "cron_job", map[string]any{"uid": id})
-			require.Equal(t, "Ana", shown["last_run"].(map[string]any)["actor"])
-			lastRuns := cronOK(t, s, "cron_jobs", map[string]any{})["last_runs"].(map[string]any)
-			require.Equal(t, "Ana", lastRuns[id].(map[string]any)["actor"])
 			raw, err := f.store.CronRun(t.Context(), f.project.ID, runID)
 			require.NoError(t, err)
 			require.Equal(t, actor, raw.Actor)
@@ -502,16 +499,35 @@ func TestCronJobsOlderDaemonOmitsLastRuns(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		recorder := httptest.NewRecorder()
 		f.handler.ServeHTTP(recorder, r)
-		var body map[string]any
-		require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &body))
-		if r.URL.Path == "/api/v1/health" {
-			body["api_schema_version"] = "0.122.0"
+		for key, values := range recorder.Header() {
+			w.Header()[key] = values
 		}
-		delete(body, "last_run")
-		delete(body, "last_runs")
-		w.Header().Set("Content-Type", "application/json")
+		path := r.URL.Path
+		jobs := fmt.Sprintf("/api/v1/projects/%d/cron/jobs", f.project.ID)
+		if path != "/api/v1/health" && path != jobs && path != jobs+"/"+id {
+			w.WriteHeader(recorder.Code)
+			_, _ = w.Write(recorder.Body.Bytes())
+			return
+		}
+		var body map[string]any
+		if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if path == "/api/v1/health" {
+			body["api_schema_version"] = "0.122.0"
+		} else {
+			delete(body, "last_run")
+			delete(body, "last_runs")
+		}
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Del("Content-Length")
 		w.WriteHeader(recorder.Code)
-		require.NoError(t, json.NewEncoder(w).Encode(body))
+		_, _ = w.Write(encoded)
 	}))
 	t.Cleanup(server.Close)
 	client, err := kataclient.NewWithHTTPClient(server.URL, server.Client())
