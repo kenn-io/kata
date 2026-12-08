@@ -592,3 +592,53 @@ func FuzzFederationPublicationEnvelope(f *testing.F) {
 		require.Equal(t, before, after)
 	})
 }
+
+// Native closes can record the closer's host-authenticated subject and native
+// deletes can record a reason. Publication must carry both byte-for-byte.
+func TestFederationPublicationCapturesCloseSubjectAndDeleteReason(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			source, project := publicationSource(t, backend)
+			ctx := t.Context()
+			closed, _, err := source.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Closed by a host principal", Author: "writer"})
+			require.NoError(t, err)
+			_, _, _, err = source.CloseIssueGuarded(ctx, db.CloseIssueParams{IssueID: closed.ID, Reason: "done", Actor: "writer", ActorSubject: "host-subject"})
+			require.NoError(t, err)
+			deleted, _, err := source.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Deleted with a reason", Author: "writer"})
+			require.NoError(t, err)
+			_, _, _, err = source.SoftDeleteIssue(ctx, deleted.ID, "writer", "duplicate of another issue")
+			require.NoError(t, err)
+
+			publication, err := jsonl.CaptureFederationPublication(ctx, source, project.ID, db.FederationPublication{
+				OperationUID: "01K00000000000000000000005", SourceInstanceUID: source.InstanceUID(),
+				ProjectUID: project.UID, TargetInstanceUID: "01K00000000000000000000006", ProjectName: project.Name,
+			})
+			require.NoError(t, err)
+			encoded, err := jsonl.EncodeFederationPublication(publication)
+			require.NoError(t, err)
+			decoded, err := jsonl.DecodeFederationPublication(encoded)
+			require.NoError(t, err)
+			var subject, reason string
+			for _, record := range decoded.Records {
+				event, ok := record.(*db.EventExport)
+				if !ok {
+					continue
+				}
+				var payload struct {
+					ActorSubject string `json:"actor_subject"`
+					Reason       string `json:"reason"`
+				}
+				switch event.Type {
+				case "issue.closed":
+					require.NoError(t, json.Unmarshal(event.Payload, &payload))
+					subject = payload.ActorSubject
+				case "issue.soft_deleted":
+					require.NoError(t, json.Unmarshal(event.Payload, &payload))
+					reason = payload.Reason
+				}
+			}
+			require.Equal(t, "host-subject", subject)
+			require.Equal(t, "duplicate of another issue", reason)
+		})
+	}
+}
