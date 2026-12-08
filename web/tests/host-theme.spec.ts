@@ -34,10 +34,8 @@ test('standalone and quiet dark modes use distinct palettes', async ({ page, kat
     await expect(page.locator('.list-column')).toHaveCSS('background-color', surface)
     // Quiet falls back to --bg-inset; standalone uses --selected-list-bg.
     const selectedBackground = theme === 'quiet' ? 'rgb(15, 16, 18)' : 'rgb(29, 31, 40)'
-    await expect(page.locator('.kata-nav button.active')).toHaveCSS(
-      'background-color',
-      selectedBackground,
-    )
+    const selected = page.locator('.kata-nav button.active')
+    await expect(selected).toHaveCSS('background-color', selectedBackground)
   }
 })
 
