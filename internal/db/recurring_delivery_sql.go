@@ -255,7 +255,7 @@ func recurringDeliveryChild(ctx context.Context, read func(context.Context, int6
 	if child != nil {
 		projectID = child.ProjectID
 	}
-	if errors.Is(err, errRecurringOccurrenceVersion) {
+	if err != nil && errors.Is(err, errRecurringOccurrenceVersion) {
 		delivery.Error = err.Error()
 		return projectID, nil
 	}
