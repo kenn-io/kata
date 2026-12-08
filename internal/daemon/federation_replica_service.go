@@ -2554,7 +2554,7 @@ func FederationProviderReplicaConverged(
 ) (bool, error) {
 	credential := reservation.Credential
 	decision := credential.Provider
-	if decision == nil || decision.Status != federationprovider.StatusReady ||
+	if decision == nil || decision.Status != federationprovider.StatusReady || decision.EndedConfirmed ||
 		decision.HubProjectUID == "" || reservation.ProjectUID != decision.HubProjectUID {
 		return false, nil
 	}

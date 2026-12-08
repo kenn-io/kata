@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"uuid"
 
 	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/api"
@@ -66,6 +67,10 @@ var ErrFederationResetRequired = errors.New("federation reset required")
 // ErrRelayEnrollmentPending defers transport until negotiated local setup has
 // activated the retained candidate enrollment credential.
 var ErrRelayEnrollmentPending = errors.New("relay enrollment pending")
+
+// ErrProviderAuthorizationPending defers transport while a provider-managed
+// credential is awaiting approval or re-authorization.
+var ErrProviderAuthorizationPending = errors.New("federation provider authorization pending")
 
 // ErrFederationResetBlockedByPendingPush reports that a spoke cannot safely
 // reset because it still has local-origin events that the hub has not accepted.
@@ -218,6 +223,9 @@ func syncFederationOnceWithFence(
 ) (bool, bool, error) {
 	if creds.RelayEnrollmentPending {
 		return false, false, ErrRelayEnrollmentPending
+	}
+	if creds.ProviderAuthorizationPending() {
+		return false, false, ErrProviderAuthorizationPending
 	}
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 		return false, false, err
@@ -1988,6 +1996,10 @@ type Runner struct {
 	Debounce      time.Duration
 	OnError       func(error)
 	OnSpokeResult func(projectID int64, err error)
+	// OnProviderRefused notifies the config reconciler when the hub refuses a
+	// provider-managed spoke credential with 401 or 403, so ended requests can
+	// be confirmed and replaced automatically.
+	OnProviderRefused func(projectName string, requestID uuid.UUID)
 	// OnSyncComplete wakes local reconciliation after a sync attempt. A failed
 	// acknowledgement can leave valid artifacts durably committed.
 	OnSyncComplete func()
@@ -2161,6 +2173,9 @@ func (r *Runner) runOnce(
 			markSourcePushed(awaiting, spoke.binding.HubProjectUID)
 		}
 		if turn.err != nil {
+			if errors.Is(turn.err, ErrProviderAuthorizationPending) {
+				continue
+			}
 			sources, err := pendingMoveSources(ctx, r.DB, spoke.binding.ProjectID, turn.err)
 			if err != nil {
 				errs = append(errs, err)
@@ -2303,7 +2318,8 @@ func (r *Runner) retryBlocked(
 }
 
 type retryTurnIdentity struct {
-	full, target [32]byte
+	full, target      [32]byte
+	providerRequestID uuid.UUID
 }
 
 type hubPullRetriesContextKey struct{}
@@ -2391,7 +2407,11 @@ func (r *Runner) retryIdentityAfterTurn(
 		return retryTurnIdentity{}, err
 	}
 	target, err := heldRetryIdentity(binding, credential)
-	return retryTurnIdentity{full: full, target: target}, err
+	id := retryTurnIdentity{full: full, target: target}
+	if binding.RelayConfig == nil && credential.Provider != nil && !credential.LeavePending {
+		id.providerRequestID = credential.Provider.RequestID
+	}
+	return id, err
 }
 
 // markSourcePushed records that the project with this hub UID pushed its
@@ -2491,6 +2511,10 @@ func (r *Runner) runSpokeTurn(
 		}
 		turn.remaining, turn.pushed, identity, turn.err = r.runSpoke(withHubPullRetries(ctx, pullCtx), spoke, credentialStore, validateLease, drain)
 	}()
+	if errors.Is(turn.err, ErrProviderAuthorizationPending) {
+		r.longPolls.stop(spoke.binding.ProjectID)
+		return turn
+	}
 	now := r.refusalNow()
 	pullSkipped := pullCtx.pullSkipped.Load()
 	if turn.err != nil || !pullSkipped {
@@ -2504,6 +2528,10 @@ func (r *Runner) runSpokeTurn(
 		}
 	default:
 		r.longPolls.stop(spoke.binding.ProjectID)
+		if reason, _, _ := classifySyncRetry(turn.err); reason == syncRetryRefused &&
+			r.OnProviderRefused != nil && identity.providerRequestID != (uuid.UUID{}) {
+			r.OnProviderRefused(spoke.project.Name, identity.providerRequestID)
+		}
 	}
 	return turn
 }
@@ -2577,6 +2605,9 @@ func (r *Runner) runSpoke(
 	// turnCredential is the stored credential this turn sends to the hub.
 	var turnCredential config.FederationCredential
 	defer func() {
+		if errors.Is(resultErr, ErrProviderAuthorizationPending) {
+			return
+		}
 		// Fingerprint before the result hook so the schedule belongs to
 		// the turn, not to a change made after it.
 		var identityErr error
@@ -2595,6 +2626,9 @@ func (r *Runner) runSpoke(
 	cred, _, err := credentialStore.FederationCredential(ctx, spoke.project.UID)
 	if err != nil {
 		return false, false, identity, errors.Join(err, r.DB.RecordFederationSyncError(ctx, binding.ProjectID, err, time.Now().UTC()))
+	}
+	if cred.ProviderAuthorizationPending() {
+		return false, false, identity, ErrProviderAuthorizationPending
 	}
 	turnCredential = cred
 	cred = config.FederationTransportCredential(
@@ -2673,6 +2707,9 @@ func retryPendingClaimsOnceWithFence(
 ) error {
 	if creds.RelayEnrollmentPending {
 		return ErrRelayEnrollmentPending
+	}
+	if creds.ProviderAuthorizationPending() {
+		return ErrProviderAuthorizationPending
 	}
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 		return err
@@ -3274,7 +3311,7 @@ func federationMoveSourceTokens(ctx context.Context, store db.Storage, credentia
 		if !found || credential.Token == "" {
 			continue
 		}
-		if credential.LeavePending || credential.RelayEnrollmentPending {
+		if credential.LeavePending || credential.RelayEnrollmentPending || credential.ProviderAuthorizationPending() {
 			if requiredSources[fromUID] {
 				return nil, db.ErrFederationMoveSourceUnauthorized
 			}

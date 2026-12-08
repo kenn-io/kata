@@ -2,6 +2,7 @@ package federation_test
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -228,6 +229,70 @@ func TestReconcileProviderDeniedIntentChangeKeepsReplica(t *testing.T) {
 	assert.Equal(t, "release", requests[3].Operation)
 	assert.Equal(t, denied.Credential.Provider.RequestID, requests[3].RequestID, "the denied request is released before the next one")
 	assert.Equal(t, restored.Credential.Provider.RequestID, requests[4].RequestID)
+}
+
+func TestReconcileProviderDeniedIntentChangeRecoversWhenGranted(t *testing.T) {
+	f := newIntentChangeFixture(t, federationprovider.IntentReadOnly)
+	require.NoError(t, f.reconcile(t, federationprovider.IntentReadOnly))
+	project, _ := f.binding(t)
+
+	t.Setenv("KATA_TEST_PROVIDER_DECISION", "denied")
+	require.Error(t, f.reconcile(t, federationprovider.IntentCollaborate))
+	denied := f.saved(t)
+	assert.Equal(t, federationprovider.StatusDenied, denied.Credential.Provider.Status)
+
+	// Once the grant is added on the hub, retrying the same intent reuses the
+	// pending request and completes the upgrade in place.
+	t.Setenv("KATA_TEST_PROVIDER_DECISION", "ready")
+	require.NoError(t, f.reconcile(t, federationprovider.IntentCollaborate))
+	upgradedProject, upgraded := f.binding(t)
+	assert.Equal(t, project.ID, upgradedProject.ID)
+	assert.True(t, upgraded.PushEnabled)
+	recovered := f.saved(t)
+	assert.Equal(t, denied.Credential.Provider.RequestID, recovered.Credential.Provider.RequestID)
+	assert.Equal(t, federationprovider.StatusReady, recovered.Credential.Provider.Status)
+}
+
+func TestReconcileProviderTemporaryRefusalKeepsPendingDowngradeRetry(t *testing.T) {
+	f := newIntentChangeFixture(t, federationprovider.IntentCollaborate)
+	require.NoError(t, f.reconcile(t, federationprovider.IntentCollaborate))
+	before := f.saved(t)
+	project, _ := f.binding(t)
+	_, _, err := f.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Unsent task", Author: "someone"})
+	require.NoError(t, err)
+
+	downgrade := f.mapping
+	downgrade.Intent = federationprovider.IntentReadOnly
+	clock := newManualClock(time.Now())
+	rec := federation.NewReconciler(federation.ReconcilerConfig{
+		Store: f.store, Credentials: f.credentials,
+		Targets: []federation.Target{{Catalog: f.catalog, Mapping: downgrade}}, Clock: clock,
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := runReconciler(ctx, t, rec)
+	defer func() {
+		cancel()
+		require.ErrorIs(t, <-done, context.Canceled)
+	}()
+	waitForTimerCount(t, clock, 1)
+	beforeStatus, ok := rec.ProjectStatus(downgrade.SpokeProject)
+	require.True(t, ok)
+	require.NotNil(t, beforeStatus.NextAttemptAt)
+
+	// A temporary hub refusal during a blocked downgrade must not mark the
+	// unfinished downgrade reconciled or drop its retry schedule when the
+	// refused attempt runs.
+	rec.NotifyProviderRefused(downgrade.SpokeProject, before.Credential.Provider.RequestID)
+	waitForTimerCount(t, clock, 2)
+	clock.Advance(time.Second)
+	waitForTimerCount(t, clock, 3)
+	status, ok := rec.ProjectStatus(downgrade.SpokeProject)
+	require.True(t, ok)
+	assert.Equal(t, "conflict", status.State)
+	assert.Equal(t, "binding_conflict", status.LastErrorCategory)
+	require.NotNil(t, status.NextAttemptAt)
+	assert.True(t, status.NextAttemptAt.After(*beforeStatus.NextAttemptAt))
+	assert.Equal(t, before.Credential.Provider.RequestID, f.saved(t).Credential.Provider.RequestID)
 }
 
 func TestReconcileProviderIntentChangeRefusesAnotherHubProject(t *testing.T) {

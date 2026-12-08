@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -72,6 +73,73 @@ func TestProviderStatusReadsOneSnapshotAndKeepsProjectIdentity(t *testing.T) {
 	require.Len(t, body.Statuses, 2)
 	assert.Equal(t, 1, credentials.listCalls)
 	assert.Zero(t, credentials.readCalls, "bound providers use the same snapshot as pending ones")
+}
+
+func TestProviderPendingCredentialBlocksClaimForwarding(t *testing.T) {
+	credentials := newReplicaCredentialStore()
+	var hubHits atomic.Int32
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hubHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(hub.Close)
+	env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.FederationCredentials = credentials })
+	project, err := env.DB.CreateProject(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Claim target", Author: "Example User"})
+	require.NoError(t, err)
+	_, err = env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{
+		ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL,
+		HubProjectID: 7, HubProjectUID: project.UID, ReplayHorizonEventID: 1,
+		AllowInsecure: true, Enabled: true, PushEnabled: true, Actor: "Example User",
+	})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name       string
+		cred       config.FederationCredential
+		wantStatus string
+	}{
+		{
+			name: "ended confirmed",
+			cred: config.FederationCredential{
+				HubURL: hub.URL, HubProjectID: 7, Token: "ended-token", Actor: "Example User",
+				AllowInsecure: true, Provider: &config.FederationProviderCredential{Status: "ready", EndedConfirmed: true},
+			},
+			wantStatus: "pending",
+		},
+		{
+			name: "denied",
+			cred: config.FederationCredential{
+				HubURL: hub.URL, HubProjectID: 7, Token: "denied-token", Actor: "Example User",
+				AllowInsecure: true, Provider: &config.FederationProviderCredential{Status: "denied"},
+			},
+			wantStatus: "denied",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hubHits.Store(0)
+			credentials.credentials[project.UID] = tc.cred
+			var statusBody api.FederationStatusBody
+			envGetJSON(t, env, "/api/v1/federation/status", &statusBody)
+			require.Len(t, statusBody.Statuses, 1)
+			assert.Equal(t, tc.wantStatus, statusBody.Statuses[0].ProviderStatus)
+
+			resp, raw := envDoRaw(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/issues/%s/actions/claim", project.ID, issue.ShortID), map[string]any{"actor": "Example User", "ttl_seconds": 300}, nil)
+			assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+			assert.Contains(t, string(raw), `"federation_offline"`)
+			assert.Zero(t, hubHits.Load(), "claim forwarding must not contact hub while provider credential is pending")
+		})
+	}
+
+	// Verify the fake hub is reachable once the provider credential is ready.
+	hubHits.Store(0)
+	credentials.credentials[project.UID] = config.FederationCredential{
+		HubURL: hub.URL, HubProjectID: 7, Token: "ready-token", Actor: "Example User",
+		AllowInsecure: true, Provider: &config.FederationProviderCredential{Status: "ready"},
+	}
+	_, _ = envDoRaw(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/issues/%s/actions/claim", project.ID, issue.ShortID), map[string]any{"actor": "Example User", "ttl_seconds": 300}, nil)
+	assert.Equal(t, int32(1), hubHits.Load(), "ready credential must reach the fake hub")
 }
 
 func TestFederationStatusIncludesPerProjectReconciliation(t *testing.T) {

@@ -569,9 +569,9 @@ for configuration and cleanup instructions.
 Kata handles interrupted requests as follows:
 
 - Saves the request and candidate token before running the helper.
-- Reuses them after pending approval, a failed exchange, or restart.
+- Reuses them after pending approval, denial, a failed exchange, or restart.
 - Saves confirmed project, actor, permission, and optional expiry details before binding.
-- Reuses a confirmed result without contacting the helper again.
+- Reuses a confirmed result without contacting the helper again unless the hub refuses that token and `confirm_ended` confirms access ended.
 - Keeps failed releases pending and blocks further authorization for that request.
 
 Provider-backed reconciliation makes no catalog-administration calls. It checks
@@ -710,9 +710,18 @@ response. Release must not include `candidate_token`.
 
 `confirm_ended` uses the same fields as `release` and must be read-only. Return
 `released` only when the saved request's access has already ended. Kata uses
-this check when unsent moved-task history blocks a provider-managed leave; it
-then sends the ordinary `release` and retains the pending leave until release
-succeeds. The check must never grant or revoke access.
+this check in two recovery paths:
+
+- When unsent moved-task history blocks a provider-managed leave; Kata then
+  sends the ordinary `release` and retains the pending leave until release
+  succeeds.
+- When the hub refuses an approved provider credential with HTTP `401` or `403`
+  during sync or metadata retrieval; once `confirm_ended` returns `released`,
+  Kata durably records that confirmation, sends `release` for the ended
+  request, and authorizes a fresh request UUID and candidate token in place
+  while keeping the local replica and its unsent work.
+
+The check must never grant or revoke access.
 
 Providers use `DecodeRequest(io.Reader)` and
 `WriteResponse(io.Writer, Request, Response)`. Clients use
@@ -731,7 +740,7 @@ Every response echoes `version`, `operation`, and `request_id`, and includes a
 | `ready` | Save the enrollment and start federation. |
 | `approval_required` | Wait for approval on the hub; retry the same request. |
 | `sign_in_required` | Report that account sign-in is needed. Do not fall back to another credential. |
-| `denied` | Stop automatic authorization retries for this request. |
+| `denied` | Keep the saved request and retry authorization with bounded backoff. |
 | `conflict` | Keep state and ask for an explicit correction. |
 | `unavailable` | Keep state and retry later. |
 | `released` | Release: cleanup is complete. Confirm ended: access has already ended. |
