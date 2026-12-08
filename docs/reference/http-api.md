@@ -893,9 +893,9 @@ Otherwise it goes to any caller who can read both the project the issue was
 closed in and the successor's project, so such a caller who cannot read the
 former (for example after the issue moved) gets none. Embedded host principals are the exception: they get a
 successor only when it is in the closed issue's own project and the issue is
-still in the project it was closed in. A search hit whose row comes from a shared
-server carries none; a hit for an issue the local database also returned keeps
-its local row and its successor.
+still in the project it was closed in. A search hit whose row the shared
+server served carries none; in hybrid search the local row wins for an issue
+both sides return, so that hit keeps its successor.
 Requires API 0.110.0.
 
 ## Listing issues
