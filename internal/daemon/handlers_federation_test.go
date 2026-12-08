@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -76,9 +77,9 @@ func TestProviderStatusReadsOneSnapshotAndKeepsProjectIdentity(t *testing.T) {
 
 func TestProviderActorMismatchSurfacesInStatusAndBlocksClaimForwarding(t *testing.T) {
 	credentials := newReplicaCredentialStore()
-	hubHits := 0
-	hub := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		hubHits++
+	var hubHits atomic.Int32
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hubHits.Add(1)
 		w.WriteHeader(http.StatusOK)
 	}))
 	t.Cleanup(hub.Close)
@@ -90,7 +91,7 @@ func TestProviderActorMismatchSurfacesInStatusAndBlocksClaimForwarding(t *testin
 	_, err = env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{
 		ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL,
 		HubProjectID: 7, HubProjectUID: project.UID, ReplayHorizonEventID: 1,
-		Enabled: true, PushEnabled: true, Actor: "Example User",
+		AllowInsecure: true, Enabled: true, PushEnabled: true, Actor: "Example User",
 	})
 	require.NoError(t, err)
 
@@ -103,7 +104,7 @@ func TestProviderActorMismatchSurfacesInStatusAndBlocksClaimForwarding(t *testin
 			name: "actor mismatch",
 			cred: config.FederationCredential{
 				HubURL: hub.URL, HubProjectID: 7, Token: "rotated-token", Actor: "Other User",
-				Provider: &config.FederationProviderCredential{Status: "ready"},
+				AllowInsecure: true, Provider: &config.FederationProviderCredential{Status: "ready"},
 			},
 			wantStatus: "actor_mismatch",
 		},
@@ -111,7 +112,7 @@ func TestProviderActorMismatchSurfacesInStatusAndBlocksClaimForwarding(t *testin
 			name: "ended confirmed",
 			cred: config.FederationCredential{
 				HubURL: hub.URL, HubProjectID: 7, Token: "ended-token", Actor: "Example User",
-				Provider: &config.FederationProviderCredential{Status: "ready", EndedConfirmed: true},
+				AllowInsecure: true, Provider: &config.FederationProviderCredential{Status: "ready", EndedConfirmed: true},
 			},
 			wantStatus: "pending",
 		},
@@ -119,7 +120,7 @@ func TestProviderActorMismatchSurfacesInStatusAndBlocksClaimForwarding(t *testin
 			name: "denied",
 			cred: config.FederationCredential{
 				HubURL: hub.URL, HubProjectID: 7, Token: "denied-token", Actor: "Example User",
-				Provider: &config.FederationProviderCredential{Status: "denied"},
+				AllowInsecure: true, Provider: &config.FederationProviderCredential{Status: "denied"},
 			},
 			wantStatus: "denied",
 		},
@@ -134,9 +135,18 @@ func TestProviderActorMismatchSurfacesInStatusAndBlocksClaimForwarding(t *testin
 			resp, raw := envDoRaw(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/issues/%s/actions/claim", project.ID, issue.ShortID), map[string]any{"actor": "Example User", "ttl_seconds": 300}, nil)
 			assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
 			assert.Contains(t, string(raw), `"federation_offline"`)
-			assert.Zero(t, hubHits, "claim forwarding must not contact hub while provider credential is pending")
+			assert.Zero(t, hubHits.Load(), "claim forwarding must not contact hub while provider credential is pending")
 		})
 	}
+
+	// Verify the fake hub is reachable through the exact forwarding path once
+	// the provider credential is ready and matches the bound actor.
+	credentials.credentials[project.UID] = config.FederationCredential{
+		HubURL: hub.URL, HubProjectID: 7, Token: "ready-token", Actor: "Example User",
+		AllowInsecure: true, Provider: &config.FederationProviderCredential{Status: "ready"},
+	}
+	_, _ = envDoRaw(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/issues/%s/actions/claim", project.ID, issue.ShortID), map[string]any{"actor": "Example User", "ttl_seconds": 300}, nil)
+	assert.Equal(t, int32(1), hubHits.Load(), "ready matching credential must reach the fake hub")
 }
 
 func TestFederationStatusIncludesPerProjectReconciliation(t *testing.T) {

@@ -710,7 +710,7 @@ func (p *hubLongPolls) pollTarget(ctx context.Context, projectID int64) (db.Fede
 		return binding, config.FederationCredential{}, false
 	}
 	credential, _, err := p.credentials.FederationCredential(ctx, project.UID)
-	if err != nil || credential.RelayEnrollmentPending || credential.LeavePending || providerCredentialPending(credential, binding) {
+	if err != nil || credential.RelayEnrollmentPending || credential.LeavePending || credential.ProviderTransportPending(binding.Actor) {
 		return binding, config.FederationCredential{}, false
 	}
 	if binding.HubURL == "" || binding.HubProjectID == 0 {

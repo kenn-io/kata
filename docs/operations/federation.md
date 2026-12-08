@@ -1563,13 +1563,13 @@ Choose `intent` based on what the local replica needs:
 Before asking the helper for approval, Kata saves its candidate credential. If
 approval is pending, waiting for sign-in, denied, or hit by a temporary
 failure, Kata retries the same request with bounded exponential backoff,
-including after a restart. While denied, `kata federation status` reports
-the denied provider status and a pending `reconciliation` schedule; once
-access is granted on the hub, syncing resumes automatically without editing
-`config.toml` or removing local data. A `conflict` decision stops automatic authorization retries and shows up as a
-conflict in daemon health. Restarting does not clear a `conflict` decision;
-remove the mapping and restart to release the saved request before you
-configure a new one.
+including after a restart. While denied, `kata federation status` reports the
+denied provider status and a pending `reconciliation` schedule; once access is
+granted on the hub, syncing resumes automatically without editing `config.toml`
+or removing local data. A `conflict` decision stops automatic authorization
+retries and shows up as a conflict in daemon health. Restarting does not clear
+a `conflict` decision; remove the mapping and restart to release the saved
+request before you configure a new one.
 
 After approval, ordinary sync uses the saved credential directly and does not
 run the helper for every task. The provider controls approval and whether
@@ -1588,11 +1588,12 @@ sends `release` for the ended request, mints a fresh request and candidate
 token, and authorizes the replacement automatically while keeping the local
 project, its tasks, cursors, and unsent local edits. Sync, direct pushes, and
 claim forwarding pause until the provider returns `ready` and the bound actor
-matches. If a rotated approval names a different actor while unsent local
-edits, claims, or active cron runs remain under the previous actor,
-`kata federation status` reports `actor_mismatch` and keeps the local edits
-unquarantined until active runs finish, the mismatched approval ends and
-rotates back to the bound actor, or you leave and rejoin the replica.
+matches. If a rotated approval names a different actor while local work remains
+under the previous actor, `kata federation status` reports `actor_mismatch` and
+keeps local edits unquarantined. Active cron runs clear on their own when they
+finish; unsent edits under the previous actor do not clear by waiting and
+require ending the mismatched approval to rotate back to the bound actor or
+leaving and rejoining the replica.
 
 If the helper cannot run, exits with an error, or answers with something Kata
 cannot read, the mapping stays pending with the category `provider_failed` and

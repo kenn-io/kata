@@ -72,10 +72,6 @@ var ErrRelayEnrollmentPending = errors.New("relay enrollment pending")
 // credential is awaiting approval or re-authorization.
 var ErrProviderAuthorizationPending = errors.New("federation provider authorization pending")
 
-func providerCredentialPending(creds config.FederationCredential, binding db.FederationBinding) bool {
-	return creds.ProviderTransportPending(binding.Actor)
-}
-
 // ErrFederationResetBlockedByPendingPush reports that a spoke cannot safely
 // reset because it still has local-origin events that the hub has not accepted.
 var ErrFederationResetBlockedByPendingPush = db.ErrFederationResetBlockedByPendingPush
@@ -228,7 +224,7 @@ func syncFederationOnceWithFence(
 	if creds.RelayEnrollmentPending {
 		return false, false, ErrRelayEnrollmentPending
 	}
-	if providerCredentialPending(creds, binding) {
+	if creds.ProviderTransportPending(binding.Actor) {
 		return false, false, ErrProviderAuthorizationPending
 	}
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
@@ -2631,7 +2627,7 @@ func (r *Runner) runSpoke(
 	if err != nil {
 		return false, false, identity, errors.Join(err, r.DB.RecordFederationSyncError(ctx, binding.ProjectID, err, time.Now().UTC()))
 	}
-	if providerCredentialPending(cred, binding) {
+	if cred.ProviderTransportPending(binding.Actor) {
 		return false, false, identity, ErrProviderAuthorizationPending
 	}
 	turnCredential = cred
@@ -2712,7 +2708,7 @@ func retryPendingClaimsOnceWithFence(
 	if creds.RelayEnrollmentPending {
 		return ErrRelayEnrollmentPending
 	}
-	if providerCredentialPending(creds, binding) {
+	if creds.ProviderTransportPending(binding.Actor) {
 		return ErrProviderAuthorizationPending
 	}
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
@@ -3315,7 +3311,7 @@ func federationMoveSourceTokens(ctx context.Context, store db.Storage, credentia
 		if !found || credential.Token == "" {
 			continue
 		}
-		if credential.LeavePending || credential.RelayEnrollmentPending || providerCredentialPending(credential, source) {
+		if credential.LeavePending || credential.RelayEnrollmentPending || credential.ProviderTransportPending(source.Actor) {
 			if requiredSources[fromUID] {
 				return nil, db.ErrFederationMoveSourceUnauthorized
 			}

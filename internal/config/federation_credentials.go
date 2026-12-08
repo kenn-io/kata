@@ -388,6 +388,13 @@ func (c FederationCredential) Metadata() FederationCredentialMetadata {
 	return metadata
 }
 
+// ProviderActorMismatch reports whether a provider credential's approved actor
+// differs from a bound spoke actor.
+func ProviderActorMismatch(credActor, boundActor string) bool {
+	return strings.TrimSpace(boundActor) != "" && strings.TrimSpace(credActor) != "" &&
+		strings.TrimSpace(credActor) != strings.TrimSpace(boundActor)
+}
+
 // ProviderTransportPending reports whether a provider-managed credential must
 // not be used for hub transport yet because authorization is not ready,
 // end-of-access was confirmed, or the approved actor differs from boundActor.
@@ -398,8 +405,7 @@ func (c FederationCredential) ProviderTransportPending(boundActor string) bool {
 	if c.Provider.Status != federationprovider.StatusReady || c.Provider.EndedConfirmed {
 		return true
 	}
-	return strings.TrimSpace(boundActor) != "" && strings.TrimSpace(c.Actor) != "" &&
-		strings.TrimSpace(c.Actor) != strings.TrimSpace(boundActor)
+	return ProviderActorMismatch(c.Actor, boundActor)
 }
 
 // DeleteFederationCredential removes one project credential from

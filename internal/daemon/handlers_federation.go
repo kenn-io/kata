@@ -1767,8 +1767,7 @@ func federationProjectStatus(
 	}
 	providerStatus := credentialMetadata.ProviderStatus
 	if providerStatus == string(federationprovider.StatusReady) &&
-		strings.TrimSpace(binding.Actor) != "" && strings.TrimSpace(credentialMetadata.Actor) != "" &&
-		strings.TrimSpace(credentialMetadata.Actor) != strings.TrimSpace(binding.Actor) {
+		config.ProviderActorMismatch(credentialMetadata.Actor, binding.Actor) {
 		providerStatus = "actor_mismatch"
 	}
 	return api.FederationProjectStatus{
