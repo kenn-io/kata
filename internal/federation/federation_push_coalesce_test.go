@@ -18,6 +18,7 @@ import (
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/testfix"
 )
 
@@ -269,6 +270,16 @@ func TestDirectSpokePushFlightCoalescing(t *testing.T) {
 		go func() {
 			waiterDone <- pushPending(db.WithFederationPushThrough(ctx, firstEvent.ID), binding, cred)
 		}()
+
+		// Wait until the targeted claim push has joined the active leader flight
+		// before letting page 1 finish, so the test deterministically exercises
+		// flight coalescing rather than a post-page-1 fast path.
+		flightKey := federationcoord.Key(store.InstanceUID(), binding.ProjectID)
+		directPushFlightsMu.Lock()
+		activeFlight := directPushFlights[flightKey]
+		directPushFlightsMu.Unlock()
+		require.NotNil(t, activeFlight)
+		<-activeFlight.waiterJoined
 
 		// Release page 1 (which includes firstEvent) while keeping page 2 blocked.
 		close(page1Release)

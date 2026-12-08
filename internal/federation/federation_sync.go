@@ -275,10 +275,11 @@ func syncFederationOnceWithFence(
 }
 
 type directPushFlight struct {
-	done     chan struct{}
-	progress chan struct{}
-	cursor   int64
-	err      error
+	done         chan struct{}
+	progress     chan struct{}
+	waiterJoined chan struct{}
+	cursor       int64
+	err          error
 }
 
 func (f *directPushFlight) notifyProgress(cursor int64) {
@@ -318,9 +319,10 @@ func acquireDirectPushFlight(
 		inFlight := directPushFlights[key]
 		if inFlight == nil {
 			flight := &directPushFlight{
-				done:     make(chan struct{}),
-				progress: make(chan struct{}),
-				cursor:   binding.PushCursorEventID,
+				done:         make(chan struct{}),
+				progress:     make(chan struct{}),
+				waiterJoined: make(chan struct{}, 1),
+				cursor:       binding.PushCursorEventID,
 			}
 			directPushFlights[key] = flight
 			directPushFlightsMu.Unlock()
@@ -365,6 +367,10 @@ func acquireDirectPushFlight(
 			return nil, nil, false, nil
 		}
 		progressCh := inFlight.progress
+		select {
+		case inFlight.waiterJoined <- struct{}{}:
+		default:
+		}
 		directPushFlightsMu.Unlock()
 
 		var done bool

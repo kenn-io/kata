@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/oklog/ulid/v2"
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/db"
 )
 
 const (
@@ -232,6 +235,12 @@ func logSlowForwardClaim(
 }
 
 type claimAttemptKey struct {
+	issueUID          string
+	actor             string
+	callerInstanceUID string
+}
+
+type committedClaimKey struct {
 	issueUID string
 	actor    string
 }
@@ -247,9 +256,17 @@ type committedClaimAttempt struct {
 	attemptID           string
 	holderInstanceUID   string
 	assignmentExpiresOn time.Time
-	eventUID            string
+	event               db.Event
 	recorded            time.Time
 	expiresAt           time.Time
+}
+
+// relayAttemptID namespaces an incoming downstream X-Kata-Claim-Attempt under
+// the authenticated downstream instance so two spokes sharing an actor through
+// one relay never collide or replay each other's attempts.
+func relayAttemptID(callerInstanceUID, incomingAttempt string) string {
+	sum := sha256.Sum256([]byte(callerInstanceUID + "\x00" + incomingAttempt))
+	return "r:" + hex.EncodeToString(sum[:16])
 }
 
 // forwardedClaimTracker correlates ambiguous spoke-to-hub --if-unowned --ttl
@@ -259,13 +276,13 @@ type committedClaimAttempt struct {
 type forwardedClaimTracker struct {
 	mu        sync.Mutex
 	pending   map[claimAttemptKey]pendingClaimAttempt
-	committed map[claimAttemptKey]committedClaimAttempt
+	committed map[committedClaimKey]committedClaimAttempt
 }
 
 func newForwardedClaimTracker() *forwardedClaimTracker {
 	return &forwardedClaimTracker{
 		pending:   make(map[claimAttemptKey]pendingClaimAttempt),
-		committed: make(map[claimAttemptKey]committedClaimAttempt),
+		committed: make(map[committedClaimKey]committedClaimAttempt),
 	}
 }
 
@@ -332,13 +349,13 @@ func (t *forwardedClaimTracker) clearPending(key claimAttemptKey) {
 }
 
 func (t *forwardedClaimTracker) recordCommitted(
-	key claimAttemptKey,
+	key committedClaimKey,
 	attemptID, holderInstanceUID string,
 	assignmentExpiresOn time.Time,
-	eventUID string,
+	event db.Event,
 	now time.Time,
 ) {
-	if t == nil || attemptID == "" || eventUID == "" || assignmentExpiresOn.IsZero() {
+	if t == nil || attemptID == "" || event.UID == "" || assignmentExpiresOn.IsZero() {
 		return
 	}
 	t.mu.Lock()
@@ -350,7 +367,7 @@ func (t *forwardedClaimTracker) recordCommitted(
 	}
 	if len(t.committed) >= maxTrackedClaimEntries {
 		if _, exists := t.committed[key]; !exists {
-			var oldestKey claimAttemptKey
+			var oldestKey committedClaimKey
 			var oldestTime time.Time
 			first := true
 			for k, e := range t.committed {
@@ -370,36 +387,36 @@ func (t *forwardedClaimTracker) recordCommitted(
 		attemptID:           attemptID,
 		holderInstanceUID:   holderInstanceUID,
 		assignmentExpiresOn: expiresUTC,
-		eventUID:            eventUID,
+		event:               event,
 		recorded:            now,
 		expiresAt:           expiresUTC,
 	}
 }
 
 func (t *forwardedClaimTracker) matchCommitted(
-	key claimAttemptKey,
+	key committedClaimKey,
 	attemptID, holderInstanceUID string,
 	currentExpiry time.Time,
 	now time.Time,
-) (string, bool) {
+) (db.Event, bool) {
 	if t == nil || attemptID == "" || currentExpiry.IsZero() {
-		return "", false
+		return db.Event{}, false
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	entry, ok := t.committed[key]
 	if !ok {
-		return "", false
+		return db.Event{}, false
 	}
 	if now.After(entry.expiresAt) {
 		delete(t.committed, key)
-		return "", false
+		return db.Event{}, false
 	}
 	if entry.attemptID != attemptID || entry.holderInstanceUID != holderInstanceUID {
-		return "", false
+		return db.Event{}, false
 	}
 	if !currentExpiry.UTC().Equal(entry.assignmentExpiresOn) {
-		return "", false
+		return db.Event{}, false
 	}
-	return entry.eventUID, true
+	return entry.event, true
 }

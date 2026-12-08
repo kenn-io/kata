@@ -18,22 +18,35 @@ type heldSet struct {
 }
 
 // rwGate is a writer-preferring reader-writer gate whose blocking acquires
-// respect context cancellation.
+// respect context cancellation. Waiter channels are allocated per blocked
+// caller and cleared on wake so no channel outlives its caller's synctest
+// bubble across tests.
 type rwGate struct {
 	mu             sync.Mutex
 	readers        int
 	writing        bool
 	writersWaiting int
-	changed        chan struct{}
+	waiters        map[chan struct{}]struct{}
 }
 
 func newRWGate() *rwGate {
-	return &rwGate{changed: make(chan struct{})}
+	return &rwGate{}
 }
 
 func (g *rwGate) broadcastLocked() {
-	close(g.changed)
-	g.changed = make(chan struct{})
+	for ch := range g.waiters {
+		close(ch)
+	}
+	clear(g.waiters)
+}
+
+func (g *rwGate) addWaiterLocked() chan struct{} {
+	ch := make(chan struct{})
+	if g.waiters == nil {
+		g.waiters = make(map[chan struct{}]struct{})
+	}
+	g.waiters[ch] = struct{}{}
+	return ch
 }
 
 func (g *rwGate) rlock(ctx context.Context) error {
@@ -44,12 +57,15 @@ func (g *rwGate) rlock(ctx context.Context) error {
 			g.mu.Unlock()
 			return nil
 		}
-		ch := g.changed
+		ch := g.addWaiterLocked()
 		g.mu.Unlock()
 
 		select {
 		case <-ch:
 		case <-ctx.Done():
+			g.mu.Lock()
+			delete(g.waiters, ch)
+			g.mu.Unlock()
 			return ctx.Err()
 		}
 	}
@@ -78,13 +94,14 @@ func (g *rwGate) lock(ctx context.Context) error {
 	g.mu.Lock()
 	g.writersWaiting++
 	for g.writing || g.readers > 0 {
-		ch := g.changed
+		ch := g.addWaiterLocked()
 		g.mu.Unlock()
 		select {
 		case <-ch:
 			g.mu.Lock()
 		case <-ctx.Done():
 			g.mu.Lock()
+			delete(g.waiters, ch)
 			g.writersWaiting--
 			if g.writersWaiting == 0 && !g.writing {
 				g.broadcastLocked()

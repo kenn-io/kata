@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -19,6 +20,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/oklog/ulid/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
@@ -130,18 +132,26 @@ func newSpokeBudgetFixture(
 	}
 }
 
-func (f *spokeBudgetFixture) postClaim(ctx context.Context, shortID, body string, timeoutHeader string) (int, []byte) {
+func (f *spokeBudgetFixture) postClaimWithHeaders(ctx context.Context, shortID, body string, headers map[string]string) (int, []byte) {
 	path := issuePathRef(f.project.ID, shortID, "actions/claim")
 	ctx = context.WithValue(ctx, http.LocalAddrContextKey, &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 7777})
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, path, strings.NewReader(body))
 	req.RemoteAddr = "127.0.0.1:1234"
 	req.Header.Set("Content-Type", "application/json")
-	if timeoutHeader != "" {
-		req.Header.Set(api.RequestTimeoutHeader, timeoutHeader)
+	for k, v := range headers {
+		if v != "" {
+			req.Header.Set(k, v)
+		}
 	}
 	rec := httptest.NewRecorder()
 	f.spoke.Handler().ServeHTTP(rec, req)
 	return rec.Code, rec.Body.Bytes()
+}
+
+func (f *spokeBudgetFixture) postClaim(ctx context.Context, shortID, body string, timeoutHeader string) (int, []byte) {
+	return f.postClaimWithHeaders(ctx, shortID, body, map[string]string{
+		api.RequestTimeoutHeader: timeoutHeader,
+	})
 }
 
 func TestClaim_TimedAssignmentPushTimeoutReturnsOfflineBeforeClientBudgetAndLogs(t *testing.T) {
@@ -263,6 +273,312 @@ func TestClaim_TimedAssignmentSingleBudgetSharedAcrossPushAndHubClaim(t *testing
 	require.False(t, pushDeadline.IsZero())
 	require.EqualValues(t, 1, claimCalls.Load())
 	assertAPIError(t, status, raw, http.StatusGatewayTimeout, api.CodeClaimPending)
+}
+
+func TestClaim_TimedAssignmentSingleBudgetExhaustedInPushNeverStartsHubClaim(t *testing.T) {
+	var claimCalls atomic.Int32
+	f := newSpokeBudgetFixture(t, func(target *url.URL, proxy *httputil.ReverseProxy) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/actions/claim") {
+				claimCalls.Add(1)
+			}
+			r.Host = target.Host
+			proxy.ServeHTTP(w, r)
+		}
+	}, func(cfg *daemon.ServerConfig, _ db.Storage) {
+		cfg.FederationPushPending = func(ctx context.Context, _ db.FederationBinding, _ config.FederationCredential) error {
+			// Consume the entire shared budget and return nil at the deadline
+			// boundary to verify hub_claim does not receive a fresh budget.
+			<-ctx.Done()
+			return nil
+		}
+	})
+
+	issue, _, err := f.spokeDB.CreateIssue(t.Context(), db.CreateIssueParams{
+		ProjectID: f.project.ID, Title: "Budget exhausted in push", Author: "tester",
+	})
+	require.NoError(t, err)
+
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		status, raw := f.postClaim(t.Context(), issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "5000")
+		elapsed := time.Since(start)
+
+		require.Equal(t, 4*time.Second, elapsed, "shared budget must expire at 4s inside a 5s client budget")
+		require.Zero(t, claimCalls.Load(), "hub_claim must not start once push_pending consumed the shared budget")
+		assertAPIError(t, status, raw, http.StatusServiceUnavailable, "federation_offline")
+		var env api.ErrorEnvelope
+		require.NoError(t, json.Unmarshal(raw, &env))
+		assert.Equal(t, "push_pending", env.Error.Data["leg"])
+		assert.Equal(t, false, env.Error.Data["sent"])
+	})
+}
+
+func setupMovedDestinationProject(t *testing.T, f *spokeBudgetFixture) (db.Project, db.Project) {
+	t.Helper()
+	ctx := t.Context()
+	hubDest, err := f.hub.DB.CreateProject(ctx, "moved-destination")
+	require.NoError(t, err)
+	_, err = f.hub.DB.EnableProjectFederation(ctx, hubDest.ID, "tester")
+	require.NoError(t, err)
+
+	// Upgrade the spoke's enrollment to a global grant covering source and
+	// destination projects so cross-project claim authorization and pull succeed.
+	grant, err := f.hub.DB.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
+		Token:            f.spokeDB.InstanceUID() + "-global-move-token",
+		SpokeInstanceUID: f.spokeDB.InstanceUID(),
+		Capabilities:     "claim,push,pull",
+		Actor:            "tester",
+	})
+	require.NoError(t, err)
+	sourceCred := config.FederationCredential{
+		HubURL:       f.binding.HubURL,
+		HubProjectID: f.hubProject.ID,
+		Token:        grant.Token,
+		Capabilities: "claim,push,pull",
+	}
+	require.NoError(t, config.WriteFederationCredential(f.project.UID, sourceCred))
+	f.credential = sourceCred
+
+	localDest, err := f.spokeDB.CreateProjectWithUID(ctx, hubDest.Name, hubDest.UID)
+	require.NoError(t, err)
+	_, err = f.spokeDB.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID:            localDest.ID,
+		Role:                 db.FederationRoleSpoke,
+		HubURL:               f.binding.HubURL,
+		HubProjectID:         hubDest.ID,
+		HubProjectUID:        hubDest.UID,
+		ReplayHorizonEventID: 1,
+		Actor:                "tester",
+		Enabled:              true,
+		PushEnabled:          true,
+	})
+	require.NoError(t, err)
+	require.NoError(t, config.WriteFederationCredential(localDest.UID, config.FederationCredential{
+		HubURL:       f.binding.HubURL,
+		HubProjectID: hubDest.ID,
+		Token:        grant.Token,
+		Capabilities: "claim,push,pull",
+	}))
+	return hubDest, localDest
+}
+
+func TestClaim_TimedAssignmentPostCommitMoveSyncFailureRetainsAttemptAndRecovers(t *testing.T) {
+	var pullCalls atomic.Int32
+	f := newSpokeBudgetFixture(t, nil, func(cfg *daemon.ServerConfig, store db.Storage) {
+		cfg.FederationPullOnce = func(ctx context.Context, binding db.FederationBinding, cred config.FederationCredential) error {
+			if pullCalls.Add(1) == 1 {
+				return errors.New("transient destination pull failure")
+			}
+			return federation.SyncFederationPullOnlyOnce(ctx, store, binding, cred, config.DefaultFederationCredentialStore())
+		}
+	})
+	hubDest, localDest := setupMovedDestinationProject(t, f)
+
+	ctx := t.Context()
+	issue, _, err := f.spokeDB.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: f.project.ID, Title: "Move sync failure task", Author: "tester",
+	})
+	require.NoError(t, err)
+	require.NoError(t, federation.DirectSpokePushPending(f.spokeDB, nil)(ctx, f.binding, f.credential))
+
+	// Move the issue on the hub while the spoke still holds it in source.
+	hubIssue, err := f.hub.DB.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	_, err = f.hub.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+		IssueID: hubIssue.ID, FromProjectID: f.hubProject.ID, ToProjectID: hubDest.ID,
+		IfMatchRev: hubIssue.Revision, Actor: "tester",
+	})
+	require.NoError(t, err)
+
+	// Attempt 1 commits on the hub, then fails in syncForwardedAssignmentDestination
+	// with a non-timeout 502 federation_pull_failed.
+	status, raw := f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
+	assertAPIError(t, status, raw, http.StatusBadGateway, "federation_pull_failed")
+	require.EqualValues(t, 1, pullCalls.Load())
+
+	// Attempt 2 MUST retain the pending attempt ID and recover cleanly instead
+	// of returning 409 already_claimed.
+	status, raw = f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
+	require.Equal(t, http.StatusOK, status, string(raw))
+	var out api.ClaimResponseBody
+	require.NoError(t, json.Unmarshal(raw, &out))
+	assert.False(t, out.Changed)
+	require.NotNil(t, out.Issue.Owner)
+	assert.Equal(t, "tester", *out.Issue.Owner)
+	assert.Equal(t, hubDest.UID, out.Issue.ProjectUID)
+
+	localAfter, err := f.spokeDB.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	assert.Equal(t, localDest.ID, localAfter.ProjectID)
+	require.NotNil(t, localAfter.Owner)
+	assert.Equal(t, "tester", *localAfter.Owner)
+
+	// Once delivered, pending attempt state is cleared so another --if-unowned
+	// claim conflicts as expected.
+	status, raw = f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
+	assertAPIError(t, status, raw, http.StatusConflict, "already_claimed")
+}
+
+func TestClaim_TimedAssignmentHubReplayAfterCrossProjectMoveSucceeds(t *testing.T) {
+	var claimCalls atomic.Int32
+	f := newSpokeBudgetFixture(t, func(target *url.URL, proxy *httputil.ReverseProxy) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/actions/claim") && claimCalls.Add(1) == 1 {
+				bodyBytes, readErr := io.ReadAll(r.Body)
+				if readErr == nil {
+					fwd := r.Clone(r.Context())
+					fwd.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+					fwd.ContentLength = int64(len(bodyBytes))
+					fwd.Host = target.Host
+					proxy.ServeHTTP(httptest.NewRecorder(), fwd)
+				}
+				http.Error(w, "Bad Gateway", http.StatusBadGateway)
+				return
+			}
+			r.Host = target.Host
+			proxy.ServeHTTP(w, r)
+		}
+	}, func(cfg *daemon.ServerConfig, store db.Storage) {
+		cfg.FederationPullOnce = func(ctx context.Context, binding db.FederationBinding, cred config.FederationCredential) error {
+			return federation.SyncFederationPullOnlyOnce(ctx, store, binding, cred, config.DefaultFederationCredentialStore())
+		}
+	})
+	hubDest, localDest := setupMovedDestinationProject(t, f)
+
+	ctx := t.Context()
+	issue, _, err := f.spokeDB.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: f.project.ID, Title: "Replay after move task", Author: "tester",
+	})
+	require.NoError(t, err)
+	require.NoError(t, federation.DirectSpokePushPending(f.spokeDB, nil)(ctx, f.binding, f.credential))
+
+	// Attempt 1 commits on the hub in source project, then proxy drops the response.
+	status, _ := f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
+	require.Equal(t, http.StatusBadGateway, status)
+
+	// Move the claimed issue on the hub from source to destination before Attempt 2.
+	hubIssue, err := f.hub.DB.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.NotNil(t, hubIssue.Owner)
+	require.Equal(t, "tester", *hubIssue.Owner)
+	_, err = f.hub.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+		IssueID: hubIssue.ID, FromProjectID: f.hubProject.ID, ToProjectID: hubDest.ID,
+		IfMatchRev: hubIssue.Revision, Actor: "tester",
+	})
+	require.NoError(t, err)
+
+	// Attempt 2 retries against the hub; replay must succeed with 200 OK instead
+	// of failing with 500 looking up the original event in the new project.
+	status, raw := f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
+	require.Equal(t, http.StatusOK, status, string(raw))
+	var out api.ClaimResponseBody
+	require.NoError(t, json.Unmarshal(raw, &out))
+	assert.False(t, out.Changed)
+	require.NotNil(t, out.Issue.Owner)
+	assert.Equal(t, "tester", *out.Issue.Owner)
+	assert.Equal(t, hubDest.UID, out.Issue.ProjectUID)
+
+	localAfter, err := f.spokeDB.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	assert.Equal(t, localDest.ID, localAfter.ProjectID)
+	require.NotNil(t, localAfter.Owner)
+	assert.Equal(t, "tester", *localAfter.Owner)
+}
+
+func TestClaim_TimedAssignmentRelayNamespacesAttemptsPerDownstreamSpoke(t *testing.T) {
+	var claimCalls atomic.Int32
+	f := newSpokeBudgetFixture(t, func(target *url.URL, proxy *httputil.ReverseProxy) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/actions/claim") && claimCalls.Add(1) == 1 {
+				bodyBytes, readErr := io.ReadAll(r.Body)
+				if readErr == nil {
+					fwd := r.Clone(r.Context())
+					fwd.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+					fwd.ContentLength = int64(len(bodyBytes))
+					fwd.Host = target.Host
+					proxy.ServeHTTP(httptest.NewRecorder(), fwd)
+				}
+				http.Error(w, "Bad Gateway", http.StatusBadGateway)
+				return
+			}
+			r.Host = target.Host
+			proxy.ServeHTTP(w, r)
+		}
+	}, func(cfg *daemon.ServerConfig, _ db.Storage) {
+		// Require auth on the relay so enrollment tokens cannot silently fall
+		// back to keyless local principal resolution.
+		cfg.Auth.Token = "relay-admin-test-token"
+	})
+
+	ctx := t.Context()
+	issue, _, err := f.spokeDB.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: f.project.ID, Title: "Relay shared actor task", Author: "tester",
+	})
+	require.NoError(t, err)
+	require.NoError(t, federation.DirectSpokePushPending(f.spokeDB, nil)(ctx, f.binding, f.credential))
+
+	// Configure f.spoke as a downstream-serving relay and enroll two downstream
+	// spokes that share actor "tester".
+	configureClaimRelayBinding(t, f.spokeDB, f.project, f.hub.DB.InstanceUID(), "tester", "tester")
+	//nolint:gosec // G101: synthetic fixture credential for isolated relay test.
+	parent, _, err := f.spokeDB.CreateAPIToken(ctx, db.CreateAPITokenParams{
+		PlaintextToken: "relay-claim-parent-test-token",
+		Actor:          "tester",
+		AdminActor:     "operator",
+	})
+	require.NoError(t, err)
+	//nolint:gosec // G101: synthetic fixture credential for isolated relay test.
+	spokeA, err := f.spokeDB.CreateRelayEnrollment(ctx, db.CreateRelayEnrollmentParams{
+		ProjectID:        f.project.ID,
+		ParentTokenID:    parent.ID,
+		SpokeInstanceUID: ulid.Make().String(),
+		ProtocolVersion:  db.RelayProtocolVersion,
+		Token:            "downstream-spoke-a-token",
+	})
+	require.NoError(t, err)
+	//nolint:gosec // G101: synthetic fixture credential for isolated relay test.
+	spokeB, err := f.spokeDB.CreateRelayEnrollment(ctx, db.CreateRelayEnrollmentParams{
+		ProjectID:        f.project.ID,
+		ParentTokenID:    parent.ID,
+		SpokeInstanceUID: ulid.Make().String(),
+		ProtocolVersion:  db.RelayProtocolVersion,
+		Token:            "downstream-spoke-b-token",
+	})
+	require.NoError(t, err)
+
+	// Spoke A sends a claim with an explicit attempt ID; hub commits it, then the
+	// upstream proxy drops the response with 502.
+	status, _ := f.postClaimWithHeaders(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, map[string]string{
+		"Authorization":        "Bearer " + spokeA.Token,
+		api.ClaimAttemptHeader: "attempt-from-spoke-a",
+	})
+	require.Equal(t, http.StatusBadGateway, status)
+
+	// Spoke B (same actor "tester") tries with the exact same raw attempt ID AND
+	// without an attempt header: both MUST conflict with 409 already_claimed.
+	status, raw := f.postClaimWithHeaders(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, map[string]string{
+		"Authorization":        "Bearer " + spokeB.Token,
+		api.ClaimAttemptHeader: "attempt-from-spoke-a",
+	})
+	assertAPIError(t, status, raw, http.StatusConflict, "already_claimed")
+
+	status, raw = f.postClaimWithHeaders(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, map[string]string{
+		"Authorization": "Bearer " + spokeB.Token,
+	})
+	assertAPIError(t, status, raw, http.StatusConflict, "already_claimed")
+
+	// Spoke A retries with its own attempt ID and recovers cleanly.
+	status, raw = f.postClaimWithHeaders(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, map[string]string{
+		"Authorization":        "Bearer " + spokeA.Token,
+		api.ClaimAttemptHeader: "attempt-from-spoke-a",
+	})
+	require.Equal(t, http.StatusOK, status, string(raw))
+	var out api.ClaimResponseBody
+	require.NoError(t, json.Unmarshal(raw, &out))
+	assert.False(t, out.Changed)
+	require.NotNil(t, out.Issue.Owner)
+	assert.Equal(t, "tester", *out.Issue.Owner)
 }
 
 func TestClaim_TimedAssignmentHubTimeoutReturnsPendingAndSafeIfUnownedRetryRecovers(t *testing.T) {

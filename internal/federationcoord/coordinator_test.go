@@ -146,3 +146,14 @@ func TestBeginSyncRespectsContextWhileRebindHoldsGate(t *testing.T) {
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 	})
 }
+
+func TestBeginSyncSafeAcrossSeparateSynctestBubbles(t *testing.T) {
+	key := t.Name()
+	for range 2 {
+		synctest.Test(t, func(t *testing.T) {
+			release, err := TryBeginSync(t.Context(), key, nil, 1)
+			require.NoError(t, err)
+			release()
+		})
+	}
+}

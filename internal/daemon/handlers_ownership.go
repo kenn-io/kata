@@ -186,7 +186,7 @@ func registerOwnershipHandlers(humaAPI huma.API, cfg ServerConfig) {
 				"pass ttl_seconds to bound the assignment; enrollment claims cannot be permanent", nil)
 		}
 		if in.Body.TTLSeconds != nil {
-			forwarded, handled, forwardErr := forwardTimedAssignmentClaim(ctx, cfg, in, issue, actor)
+			forwarded, handled, forwardErr := forwardTimedAssignmentClaim(ctx, cfg, in, issue, actor, principal)
 			if handled {
 				return forwarded, forwardErr
 			}
@@ -200,7 +200,7 @@ func registerOwnershipHandlers(humaAPI huma.API, cfg ServerConfig) {
 			ttl = time.Duration(*in.Body.TTLSeconds) * time.Second
 		}
 		attemptID := claimAttemptFromContext(ctx)
-		attemptKey := claimAttemptKey{issueUID: issue.UID, actor: actor}
+		attemptKey := committedClaimKey{issueUID: issue.UID, actor: actor}
 		var result db.ClaimResult
 		err = cfg.DB.RetryTransient(ctx, func() error {
 			var err error
@@ -214,33 +214,27 @@ func registerOwnershipHandlers(humaAPI huma.API, cfg ServerConfig) {
 			if in.Body.IfUnowned && in.Body.TTLSeconds != nil && attemptID != "" &&
 				result.CurrentOwner != nil && *result.CurrentOwner == actor &&
 				result.Issue.AssignmentExpiresOn != nil {
-				if eventUID, matched := cfg.forwardedClaims.matchCommitted(
+				if committedEvent, matched := cfg.forwardedClaims.matchCommitted(
 					attemptKey, attemptID, principal.HolderInstanceUID,
 					*result.Issue.AssignmentExpiresOn, time.Now().UTC(),
 				); matched {
-					stored, loadErr := cfg.DB.EventsByUIDs(ctx, result.Issue.ProjectID, []string{eventUID})
-					if loadErr != nil {
-						return nil, internalAPIError(loadErr)
+					claimEvents, _, scopeErr := scopedMutationEvents(ctx, cfg.DB, []db.Event{committedEvent})
+					if scopeErr != nil {
+						return nil, scopeErr
 					}
-					if len(stored) == 1 {
-						claimEvents, _, scopeErr := scopedMutationEvents(ctx, cfg.DB, stored)
-						if scopeErr != nil {
-							return nil, scopeErr
-						}
-						var claimEvent *db.Event
-						if len(claimEvents) > 0 {
-							claimEvent = &claimEvents[len(claimEvents)-1]
-						}
-						out := &api.ClaimResponse{}
-						out.Body.Issue = result.Issue
-						out.Body.Event = claimEvent
-						out.Body.Events = nonNilEvents(claimEvents)
-						out.Body.Changed = false
-						if principal.Enrollment {
-							shapeEnrollmentClaimResponse(&out.Body)
-						}
-						return out, nil
+					var claimEvent *db.Event
+					if len(claimEvents) > 0 {
+						claimEvent = &claimEvents[len(claimEvents)-1]
 					}
+					out := &api.ClaimResponse{}
+					out.Body.Issue = result.Issue
+					out.Body.Event = claimEvent
+					out.Body.Events = nonNilEvents(claimEvents)
+					out.Body.Changed = false
+					if principal.Enrollment {
+						shapeEnrollmentClaimResponse(&out.Body)
+					}
+					return out, nil
 				}
 			}
 			currentOwner := "unknown"
@@ -269,7 +263,7 @@ func registerOwnershipHandlers(humaAPI huma.API, cfg ServerConfig) {
 				result.Event != nil && result.Issue.AssignmentExpiresOn != nil {
 				cfg.forwardedClaims.recordCommitted(
 					attemptKey, attemptID, principal.HolderInstanceUID,
-					*result.Issue.AssignmentExpiresOn, result.Event.UID, time.Now().UTC(),
+					*result.Issue.AssignmentExpiresOn, *result.Event, time.Now().UTC(),
 				)
 			}
 			cfg.Publish().EventsByProject(result.Events)
@@ -424,6 +418,7 @@ func forwardTimedAssignmentClaim(
 	in *api.ClaimRequest,
 	issue db.Issue,
 	actor string,
+	principal claimPrincipal,
 ) (*api.ClaimResponse, bool, error) {
 	startedAt := time.Now()
 	budget := forwardClaimBudget(ctx)
@@ -548,23 +543,36 @@ func forwardTimedAssignmentClaim(
 
 	body := in.Body
 	body.Actor = actor
-	attemptKey := claimAttemptKey{issueUID: issue.UID, actor: actor}
+	attemptKey := claimAttemptKey{
+		issueUID:          issue.UID,
+		actor:             actor,
+		callerInstanceUID: principal.HolderInstanceUID,
+	}
 	var ttl time.Duration
 	if body.TTLSeconds != nil {
 		ttl = time.Duration(*body.TTLSeconds) * time.Second
 	}
+	incomingAttempt := claimAttemptFromContext(ctx)
 	var attemptID string
+	managePending := body.IfUnowned && ttl > 0 && incomingAttempt == ""
 	if body.IfUnowned && ttl > 0 {
-		attemptID = cfg.forwardedClaims.attemptFor(attemptKey, canonicalHub, time.Now().UTC())
+		if incomingAttempt != "" {
+			// Downstream spoke forwarded its own attempt ID through this relay:
+			// namespace it under the authenticated downstream instance so
+			// competing spokes sharing an actor never collide.
+			attemptID = relayAttemptID(principal.HolderInstanceUID, incomingAttempt)
+		} else {
+			attemptID = cfg.forwardedClaims.attemptFor(attemptKey, canonicalHub, time.Now().UTC())
+		}
 	}
 
 	claimDetail := fmt.Sprintf("waiting on hub %s to confirm timed claim for project %s", hubHost, projectName)
 	setRequestProgress(ctx, "claimIssue", "hub_claim", claimDetail, projectName, hubHost)
 	forwarded, sent, err := sendForwardedClaim(claimCtx, remote, cred.HubProjectID, issue.UID, body, attemptID)
 	if err != nil {
-		if body.IfUnowned && ttl > 0 && attemptID != "" && sent && isAmbiguousClaimError(err) {
+		if managePending && attemptID != "" && sent && isAmbiguousClaimError(err) {
 			cfg.forwardedClaims.recordPending(attemptKey, attemptID, canonicalHub, ttl, time.Now().UTC())
-		} else if !isAmbiguousClaimError(err) && forwardedHubBusy(err) == nil {
+		} else if managePending && !isAmbiguousClaimError(err) && forwardedHubBusy(err) == nil {
 			cfg.forwardedClaims.clearPending(attemptKey)
 		}
 		if ctx.Err() != nil {
@@ -583,25 +591,30 @@ func forwardTimedAssignmentClaim(
 		moveDetail := fmt.Sprintf("waiting on hub %s to sync moved destination project for %s", hubHost, projectName)
 		setRequestProgress(ctx, "claimIssue", "sync_moved_destination", moveDetail, projectName, hubHost)
 		if err := syncForwardedAssignmentDestination(claimCtx, cfg, binding, issue.UID, forwarded.Issue.ProjectUID); err != nil {
-			if ctx.Err() != nil || claimCtx.Err() != nil {
-				if body.IfUnowned && ttl > 0 && attemptID != "" {
-					cfg.forwardedClaims.recordPending(attemptKey, attemptID, canonicalHub, ttl, time.Now().UTC())
-				}
-				if ctx.Err() != nil {
-					return nil, true, ctx.Err()
-				}
+			if managePending && attemptID != "" {
+				cfg.forwardedClaims.recordPending(attemptKey, attemptID, canonicalHub, ttl, time.Now().UTC())
+			}
+			if ctx.Err() != nil {
+				return nil, true, ctx.Err()
+			}
+			if claimCtx.Err() != nil {
 				return nil, true, claimTimeoutError(ctx, cfg, "sync_moved_destination", projectName, hubHost, startedAt, budget, true, err)
 			}
 			return nil, true, err
 		}
 	}
-	cfg.forwardedClaims.clearPending(attemptKey)
 	setRequestProgress(ctx, "claimIssue", "apply_local",
 		fmt.Sprintf("applying confirmed hub claim locally for project %s", projectName),
 		projectName, hubHost)
 	response, err := applyForwardedAssignmentClaim(ctx, cfg, issue.ProjectID, issue.UID, forwarded)
 	if err != nil {
+		if managePending && attemptID != "" {
+			cfg.forwardedClaims.recordPending(attemptKey, attemptID, canonicalHub, ttl, time.Now().UTC())
+		}
 		return nil, true, claimAPIError(err)
+	}
+	if managePending {
+		cfg.forwardedClaims.clearPending(attemptKey)
 	}
 	return response, true, nil
 }
