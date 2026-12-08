@@ -92,10 +92,10 @@ type Key struct {
 	NotAfter     int64 `toml:"not_after,omitempty"`
 }
 
-// ExternalBaseRequirement states the rule ExternalBase enforces, for
-// configuration errors that name the field without echoing its value.
-const ExternalBaseRequirement = "must be an https URL with a host, an optional valid port and a normalized path, " +
-	"and no user info, query or fragment"
+// ExternalBaseRequirement states the rule ExternalBase enforces, for errors
+// that name a configuration field or flag without echoing its value.
+const ExternalBaseRequirement = "must be an https URL with a host, an optional valid port, " +
+	"an optional normalized path, and no user info, query or fragment"
 
 // ExternalBase parses the HTTPS base URL a signing policy is pinned to.
 func ExternalBase(raw string) (*url.URL, error) {

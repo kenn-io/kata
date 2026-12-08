@@ -155,7 +155,7 @@ func TestJoinSigningRejectsPlainHTTPHubURL(t *testing.T) {
 		"--signing-key-id", "key-a", "--signing-key-env", "TEST_JOIN_SIGNING_KEY")
 	var ce *cliError
 	require.ErrorAs(t, err, &ce)
-	require.Equal(t, "with signing flags, --hub-url must be an https URL with a host, an optional valid port "+
-		"and a normalized path, and no user info, query or fragment", ce.Message)
+	require.Equal(t, "with signing flags, --hub-url must be an https URL with a host, an optional valid port, "+
+		"an optional normalized path, and no user info, query or fragment", ce.Message)
 	require.Equal(t, ExitValidation, exitCodeForErr(err, true))
 }
