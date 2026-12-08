@@ -13,7 +13,7 @@ async function resolvedColor(page: Page, value: string): Promise<string> {
   }, value)
 }
 
-test('standalone and quiet dark modes use shared colors', async ({ page, kata }) => {
+test('standalone and quiet dark modes use distinct palettes', async ({ page, kata }) => {
   for (const theme of ['standalone', 'quiet'] as const) {
     if (theme === 'quiet') {
       await page.addInitScript(() => {
@@ -26,14 +26,16 @@ test('standalone and quiet dark modes use shared colors', async ({ page, kata })
     const root = page.locator('html')
     if (theme === 'quiet') await expect(root).toHaveAttribute('data-kit-theme', 'quiet')
     else await expect(root).not.toHaveAttribute('data-kit-theme')
-    await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(12, 13, 16)')
-    await expect(page.locator('.kata-sidebar')).toHaveCSS('background-color', 'rgb(12, 13, 16)')
-    await expect(page.locator('.list-column')).toHaveCSS('background-color', 'rgb(20, 21, 26)')
+    // --bg-primary and --bg-surface, respectively.
+    const background = theme === 'quiet' ? 'rgb(21, 22, 24)' : 'rgb(12, 13, 16)'
+    const surface = theme === 'quiet' ? 'rgb(28, 29, 32)' : 'rgb(20, 21, 26)'
+    await expect(page.locator('body')).toHaveCSS('background-color', background)
+    await expect(page.locator('.kata-sidebar')).toHaveCSS('background-color', background)
+    await expect(page.locator('.list-column')).toHaveCSS('background-color', surface)
+    // Quiet falls back to --bg-inset; standalone uses --selected-list-bg.
+    const selectedBackground = theme === 'quiet' ? 'rgb(15, 16, 18)' : 'rgb(29, 31, 40)'
     const selected = page.locator('.kata-nav button.active')
-    await expect(selected).toHaveCSS(
-      'background-color',
-      await resolvedColor(page, 'var(--selected-list-bg)'),
-    )
+    await expect(selected).toHaveCSS('background-color', selectedBackground)
   }
 })
 
