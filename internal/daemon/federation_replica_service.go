@@ -277,10 +277,10 @@ func PrepareFederationReplicaLeave(
 			"read federation replica project before leave preparation: %w", err,
 		)
 	}
-	return prepareFederationReplicaLeave(ctx, store, managed, project, preparationID, true, nil)
+	return prepareFederationReplicaLeave(ctx, store, managed, project, preparationID, true)
 }
 
-func prepareFederationReplicaLeave(ctx context.Context, store db.Storage, managed config.FederationManagedCredentialStore, project db.Project, preparationID string, detach bool, confirmed *config.FederationManagedCredentialReservation) (PrepareFederationReplicaLeaveResult, error) {
+func prepareFederationReplicaLeave(ctx context.Context, store db.Storage, managed config.FederationManagedCredentialStore, project db.Project, preparationID string, detach bool) (PrepareFederationReplicaLeaveResult, error) {
 	var endedReservation config.FederationManagedCredentialReservation
 	ended := false
 	// Refuse known source credential dependencies before marking leave pending
@@ -288,9 +288,7 @@ func prepareFederationReplicaLeave(ctx context.Context, store db.Storage, manage
 	if project.ID > 0 {
 		if lifecycle, ok := store.(db.RelayLifecycleStore); ok {
 			if err := validateFederationLeaveDisposition(ctx, lifecycle, project.ID, detach); err != nil {
-				if detach && confirmed != nil && errors.Is(err, db.ErrFederationResetBlockedByPendingPush) {
-					endedReservation, ended = *confirmed, true
-				} else if detach {
+				if detach {
 					endedReservation, ended = providerAccessEnded(ctx, store, managed, project, err)
 				}
 				if !ended {

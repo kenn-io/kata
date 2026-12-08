@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
+	"go.kenn.io/kata/pkg/federationprovider"
 	"go.kenn.io/kit/tui/helplayout"
 )
 
@@ -1069,6 +1070,30 @@ func TestFederationLeaveDelegatesProviderReleaseToSpoke(t *testing.T) {
 	assert.True(t, finished)
 	assert.True(t, result.Body.Detached)
 	assert.False(t, adminOpened, "provider leave must not ask for hub admin credentials")
+}
+
+func TestFederationLeaveAllowsProviderAttemptsWithoutChangingOtherTimeouts(t *testing.T) {
+	calls := 0
+	hc := &http.Client{Timeout: time.Second, Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		deadline, ok := req.Context().Deadline()
+		require.True(t, ok)
+		if req.URL.Path == "/api/v1/instance" {
+			require.Less(t, time.Until(deadline), 2*time.Second)
+			return jsonResponse(t, map[string]any{}), nil
+		}
+		require.Greater(t, time.Until(deadline), 2*federationprovider.AttemptTimeout)
+		calls++
+		if calls == 1 {
+			return jsonResponse(t, api.LeaveFederationReplicaResultBody{PendingEnrollment: &api.PendingFederationEnrollmentCleanup{ProviderManaged: true}}), nil
+		}
+		return jsonResponse(t, api.LeaveFederationReplicaResultBody{Detached: true}), nil
+	})}
+	client := NewClient("http://daemon.example", hc)
+	_, err := runFederationLeave(t.Context(), federationLeaveDraft{ProjectID: 7, Actor: "worker"}, daemonTarget{}, client)
+	require.NoError(t, err)
+	require.Equal(t, 2, calls)
+	_, err = client.GetInstance(t.Context())
+	require.NoError(t, err)
 }
 
 func TestFederationLeaveEnterRevokesHubEnrollmentThenTearsDownSpoke(t *testing.T) {

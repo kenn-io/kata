@@ -45,16 +45,16 @@ func TestProviderCleanupStartupReportsUnreadableCredentials(t *testing.T) {
 	assert.Positive(t, health().Pending)
 }
 
-func TestProviderLeaveWithPendingMoveAfterAccessEnded(t *testing.T) {
-	resetFlags(t)
-	t.Setenv("KATA_HTTP_TIMEOUT", "100ms")
-	env := testenv.New(t)
-	t.Setenv("KATA_TEST_LEAVE_PROVIDER", "1")
-	t.Setenv("KATA_TEST_CONFIRM_DECISION", "denied")
-	t.Setenv("KATA_TEST_LEAVE_DECISION", "unavailable")
-	logPath := filepath.Join(t.TempDir(), "operations")
-	t.Setenv("KATA_TEST_LEAVE_LOG", logPath)
-	executable := externalFixtureBinary(t, "leave-provider")
+type providerMoveFixture struct {
+	source, destination db.Project
+	issue               db.Issue
+	comment             db.Event
+	cursor              int64
+	credential          config.FederationCredential
+}
+
+func seedProviderMove(t *testing.T, env *testenv.Env, executable string) providerMoveFixture {
+	t.Helper()
 	ctx := t.Context()
 	source := seedLeaveSpoke(t, env, "source-project", "https://hub.example", 42)
 	destination := seedLeaveSpoke(t, env, "destination-project", "https://hub.example", 43)
@@ -72,6 +72,23 @@ func TestProviderLeaveWithPendingMoveAfterAccessEnded(t *testing.T) {
 	require.NoError(t, err)
 	_, err = env.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: destination.ID, IfMatchRev: issue.Revision, Actor: "worker"})
 	require.NoError(t, err)
+	return providerMoveFixture{source, destination, issue, comment, created.ID, c}
+}
+
+func TestProviderLeaveWithPendingMoveAfterAccessEnded(t *testing.T) {
+	resetFlags(t)
+	t.Setenv("KATA_HTTP_TIMEOUT", "100ms")
+	env := testenv.New(t)
+	t.Setenv("KATA_TEST_LEAVE_PROVIDER", "1")
+	t.Setenv("KATA_TEST_CONFIRM_DECISION", "denied")
+	t.Setenv("KATA_TEST_LEAVE_DECISION", "unavailable")
+	logPath := filepath.Join(t.TempDir(), "operations")
+	t.Setenv("KATA_TEST_LEAVE_LOG", logPath)
+	executable := externalFixtureBinary(t, "leave-provider")
+	ctx := t.Context()
+	fixture := seedProviderMove(t, env, executable)
+	source, destination, issue, comment, c := fixture.source, fixture.destination, fixture.issue, fixture.comment, fixture.credential
+	credentials := config.DefaultFederationCredentialStore()
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/api/v1/federation/replicas/%d/actions/leave", env.URL, source.ID), strings.NewReader(`{"prepare":true,"actor":"worker"}`))
 	require.NoError(t, err)
 	request.Header.Set("Content-Type", "application/json")
@@ -131,20 +148,8 @@ func TestProviderLeaveWithoutPrepareConfirmsOnce(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "operations")
 	t.Setenv("KATA_TEST_LEAVE_LOG", logPath)
 	ctx := t.Context()
-	source := seedLeaveSpoke(t, env, "source-project", "https://hub.example", 42)
-	destination := seedLeaveSpoke(t, env, "destination-project", "https://hub.example", 43)
-	credentials := config.DefaultFederationCredentialStore()
-	c, found, err := credentials.FederationCredential(ctx, source.UID)
-	require.NoError(t, err)
-	require.True(t, found)
-	c.ManagedByConfig, c.HubCatalog, c.HubProjectName, c.SpokeProjectName = true, "team-hub", "hub-project", source.Name
-	c.Provider = &config.FederationProviderCredential{RequestID: uuid.New(), Command: []string{externalFixtureBinary(t, "leave-provider")}, Intent: "collaborate", Status: "ready", SpokeInstanceUID: env.DB.InstanceUID(), LocalProjectUID: source.UID}
-	require.NoError(t, credentials.StoreFederationCredential(ctx, source.UID, c))
-	issue, created, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: "Keep this task", Author: "worker"})
-	require.NoError(t, err)
-	require.NoError(t, env.DB.AdvanceFederationPushCursor(ctx, source.ID, created.ID))
-	_, err = env.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: destination.ID, IfMatchRev: issue.Revision, Actor: "worker"})
-	require.NoError(t, err)
+	fixture := seedProviderMove(t, env, externalFixtureBinary(t, "leave-provider"))
+	source := fixture.source
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/api/v1/federation/replicas/%d/actions/leave", env.URL, source.ID), strings.NewReader(`{"actor":"worker"}`))
 	require.NoError(t, err)
 	request.Header.Set("Content-Type", "application/json")
@@ -179,25 +184,11 @@ func TestProviderPendingMoveLeaveSurvivesDaemonRestart(t *testing.T) {
 	t.Run("leave pending", func(t *testing.T) {
 		env := testenv.NewFromDB(t, dbPath)
 		ctx := t.Context()
-		source = seedLeaveSpoke(t, env, "source-project", "https://hub.example", 42)
-		destination = seedLeaveSpoke(t, env, "destination-project", "https://hub.example", 43)
+		fixture := seedProviderMove(t, env, executable)
+		source, destination, issue = fixture.source, fixture.destination, fixture.issue
+		sourceCursor, commentUID = fixture.cursor, fixture.comment.UID
 		credentials := config.DefaultFederationCredentialStore()
-		c, found, err := credentials.FederationCredential(ctx, source.UID)
-		require.NoError(t, err)
-		require.True(t, found)
-		c.ManagedByConfig, c.HubCatalog, c.HubProjectName, c.SpokeProjectName = true, "team-hub", "hub-project", source.Name
-		c.Provider = &config.FederationProviderCredential{RequestID: uuid.New(), Command: []string{executable}, Intent: "collaborate", Status: "ready", SpokeInstanceUID: env.DB.InstanceUID(), LocalProjectUID: source.UID}
-		require.NoError(t, credentials.StoreFederationCredential(ctx, source.UID, c))
-		var created db.Event
-		issue, created, err = env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: "Keep this task", Author: "worker"})
-		require.NoError(t, err)
-		require.NoError(t, env.DB.AdvanceFederationPushCursor(ctx, source.ID, created.ID))
-		sourceCursor = created.ID
-		_, comment, err := env.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "worker", Body: "Keep this comment"})
-		require.NoError(t, err)
-		commentUID = comment.UID
-		_, err = env.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: destination.ID, IfMatchRev: issue.Revision, Actor: "worker"})
-		require.NoError(t, err)
+		c := fixture.credential
 		_, _, err = runCmdCapture(t, env, "federation", "leave", "--project", source.Name, "--yes")
 		require.ErrorContains(t, err, "cleanup is pending")
 		retained, found, err := credentials.FederationCredential(ctx, source.UID)

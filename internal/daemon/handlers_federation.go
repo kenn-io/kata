@@ -771,24 +771,30 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		// project does not archive it and then fail to detach. A project with no
 		// binding is the idempotent resume case and is allowed (RemoveProject and
 		// LeaveFederationReplica below handle existence and the standalone path).
-		var confirmed *config.FederationManagedCredentialReservation
 		if binding, bErr := cfg.DB.FederationBindingByProject(ctx, in.ProjectID); bErr == nil {
 			if binding.Role != db.FederationRoleSpoke {
 				return nil, api.NewError(http.StatusConflict, "not_a_spoke", "federation binding is not a spoke", "", nil)
 			}
-			_, managedAvailable := cfg.federationCredentialStore().(config.FederationManagedCredentialStore)
-			if lifecycle, ok := cfg.DB.(db.RelayLifecycleStore); ok && (!in.Body.Prepare || !managedAvailable || binding.RelayConfig != nil) {
+			managed, managedAvailable := cfg.federationCredentialStore().(config.FederationManagedCredentialStore)
+			skipLifecycle := in.Body.Prepare && managedAvailable && binding.RelayConfig == nil
+			if !in.Body.Preflight && !in.Body.Prepare && disposition == "detach" && managedAvailable && binding.RelayConfig == nil {
+				project, err := cfg.DB.ProjectByID(ctx, in.ProjectID)
+				if err != nil {
+					return nil, internalAPIError(err)
+				}
+				saved, found, err := config.FindProjectManagedCredential(ctx, managed, project.UID, project.Name)
+				if err != nil {
+					return nil, federationReplicaAPIError(err)
+				}
+				skipLifecycle = found && saved.Credential.Provider != nil
+			}
+			if lifecycle, ok := cfg.DB.(db.RelayLifecycleStore); ok && !skipLifecycle {
 				if err := validateFederationLeaveDisposition(ctx, lifecycle, in.ProjectID, disposition == "detach"); err != nil {
 					ended := false
 					if disposition == "detach" {
 						project, projectErr := cfg.DB.ProjectByID(ctx, in.ProjectID)
-						managed, _ := cfg.federationCredentialStore().(config.FederationManagedCredentialStore)
 						if projectErr == nil {
-							var reservation config.FederationManagedCredentialReservation
-							reservation, ended = providerAccessEnded(ctx, cfg.DB, managed, project, err)
-							if ended {
-								confirmed = &reservation
-							}
+							_, ended = providerAccessEnded(ctx, cfg.DB, managed, project, err)
 						}
 					}
 					if !ended {
@@ -849,7 +855,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 					findErr error
 				)
 				if in.Body.Prepare {
-					prepared, prepareErr := prepareFederationReplicaLeave(ctx, cfg.DB, managed, project, preparationID, disposition == "detach", nil)
+					prepared, prepareErr := prepareFederationReplicaLeave(ctx, cfg.DB, managed, project, preparationID, disposition == "detach")
 					match = prepared.ManagedReservation
 					found = prepared.ManagedReservationFound
 					findErr = prepareErr
@@ -929,7 +935,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 				return nil, internalAPIError(err)
 			}
 			if found && match.Credential.Provider != nil {
-				if _, err := releaseFederationProvider(ctx, cfg.DB, managed, project, match.Credential.Provider.RequestID, confirmed); err != nil {
+				if _, err := releaseFederationProvider(ctx, cfg.DB, managed, project, match.Credential.Provider.RequestID); err != nil {
 					if errors.Is(err, db.ErrFederationResetBlockedByPendingPush) || errors.Is(err, db.ErrFederationResetBlockedByDownstream) {
 						return nil, federationReplicaAPIError(err)
 					}

@@ -783,8 +783,6 @@ func runFederationLeave(
 	hubTarget daemonTarget,
 	spoke federationSpokeAPI,
 ) (federationLeaveResult, error) {
-	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
-	defer cancel()
 	result := federationLeaveResult{Draft: draft}
 	if spoke == nil {
 		return result, errors.New("spoke: leave failed: daemon client unavailable")
@@ -801,11 +799,13 @@ func runFederationLeave(
 		// disposition adds the open-issue refusal. A refusal discovered only
 		// after the revoke would strand the spoke locally bound with the hub
 		// side gone.
+		ctx, cancel := context.WithTimeout(parent, federationLeaveRequestTimeout)
 		preflight, err := spoke.LeaveFederationReplica(ctx, draft.ProjectID, LeaveFederationReplicaInput{
 			Disposition: disposition,
 			Actor:       draft.Actor,
 			Preflight:   true,
 		})
+		cancel()
 		if err != nil {
 			return result, fmt.Errorf("spoke: leave preflight failed: %w", err)
 		}
@@ -817,13 +817,17 @@ func runFederationLeave(
 	if draft.LocalOnly {
 		result.SkippedRevoke = true
 	} else if !providerManaged {
+		ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 		revoked, globals, err := revokeFederationLeaveEnrollments(ctx, draft, hubTarget)
+		cancel()
 		if err != nil {
 			return result, err
 		}
 		result.RevokedCount = revoked
 		result.GlobalEnrollmentIDs = globals
 	}
+	ctx, cancel := context.WithTimeout(parent, federationLeaveRequestTimeout)
+	defer cancel()
 	body, err := spoke.LeaveFederationReplica(ctx, draft.ProjectID, LeaveFederationReplicaInput{
 		Disposition: disposition,
 		Actor:       draft.Actor,
