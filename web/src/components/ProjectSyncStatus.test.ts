@@ -69,7 +69,9 @@ describe('ProjectSyncStatus', () => {
         'Project readers need daemon API 0.49.0 or later; owners can use older daemons.',
       ),
     ).not.toBeNull()
-    await fireEvent.click(screen.getByRole('button', { name: 'Copy PowerShell command' }))
+    expect(screen.getByRole('button', { name: /^Copy Bash\/Zsh command:/ })).not.toBeNull()
+    await fireEvent.click(screen.getByRole('radio', { name: 'PowerShell' }))
+    await fireEvent.click(screen.getByRole('button', { name: /^Copy PowerShell command:/ }))
     expect(writeText).toHaveBeenCalledWith("kata federation status --project 'spoke project’’s'''")
     expect(screen.getByText('1 generated · 1 reused · 1 without index')).not.toBeNull()
     expect(screen.getByText('3 of 32 embeddings, limited')).not.toBeNull()
@@ -159,8 +161,8 @@ describe('ProjectSyncStatus', () => {
     setGeneratedFetch(vi.fn().mockResolvedValueOnce(Response.json(result)))
     render(ProjectSyncStatus, { props: { projectID: 7, projectUID } })
     await openSync()
-    expect(screen.getByRole('button', { name: 'Copy command' })).not.toBeNull()
-    expect(screen.queryByText('PowerShell')).toBeNull()
+    expect(screen.getByRole('button', { name: /^Copy command:/ })).not.toBeNull()
+    expect(screen.queryByRole('radiogroup', { name: 'Shell' })).toBeNull()
   })
 
   it.each(['network', 'body', '503', 'mismatch'])(

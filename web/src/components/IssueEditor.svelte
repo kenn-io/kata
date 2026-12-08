@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte'
-  import { Avatar, CopyButton, Markdown, Notice, overlayScrollbars } from '@kenn-io/kit-ui'
+  import { Avatar, CopyValue, Markdown, Notice, overlayScrollbars } from '@kenn-io/kit-ui'
   import { CreationAttribution, IssueAttachments, projectIssueDetail } from '@kenn-io/kata-ui'
   import NetworkIcon from '@lucide/svelte/icons/network'
   import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert'
@@ -419,9 +419,9 @@
       <header class="detail-top">
         <div class="detail-heading">
           <div class="detail-kicker">
-            <span class="crumb-id">{issue.issue.short_id}</span>
-            <CopyButton
-              text={issue.issue.short_id}
+            <CopyValue
+              value={issue.issue.short_id}
+              label="task ID"
               ariaLabel={`Copy task ID ${issue.issue.short_id}`}
             />
           </div>
@@ -777,11 +777,6 @@
   .detail-kicker {
     gap: 4px;
     min-width: 0;
-  }
-  .crumb-id {
-    color: var(--text-secondary);
-    font-family: var(--font-mono);
-    font-size: var(--font-size-md);
   }
   /* A labelled secondary button, pressed while the graph shows. */
   .graph-toggle {
