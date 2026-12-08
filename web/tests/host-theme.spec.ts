@@ -31,10 +31,10 @@ test('standalone and quiet dark modes use shared colors', async ({ page, kata })
     await expect(page.locator('body')).toHaveCSS('background-color', background)
     await expect(page.locator('.kata-sidebar')).toHaveCSS('background-color', background)
     await expect(page.locator('.list-column')).toHaveCSS('background-color', surface)
-    const selected = page.locator('.kata-nav button.active')
-    await expect(selected).toHaveCSS(
+    const selectedBackground = theme === 'quiet' ? 'rgb(15, 16, 18)' : 'rgb(29, 31, 40)'
+    await expect(page.locator('.kata-nav button.active')).toHaveCSS(
       'background-color',
-      await resolvedColor(page, 'var(--selected-list-bg, var(--bg-inset))'),
+      selectedBackground,
     )
   }
 })
