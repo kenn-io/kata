@@ -135,7 +135,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
 - See native recurring job delivery progress and child evidence together in
   `kata cron job show` and `kata cron job list`. Delivery status honors a
   project pause and delivery cutoffs the way dispatch does. Both commands now
-  require daemon API `0.107.0` or newer; upgrade an older daemon. An occurrence index keeps these reads fast as history
+  require daemon API `0.122.0` or newer; upgrade an older daemon. An occurrence index keeps these reads fast as history
   grows; existing stores upgrade to schema 61 in place on SQLite or through the
   [offline PostgreSQL migration](development/postgres-migrations.md#schema-61-recurring-delivery-evidence-index).
 

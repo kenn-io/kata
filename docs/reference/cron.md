@@ -456,7 +456,7 @@ shows how far delivery has reached and whether it has caught up. API clients
 opt in with `?include=delivery` on job show/list. Adapter jobs omit the object
 and keep using their run evidence. MCP and TUI clients remain unchanged and do
 not request or display delivery status. Reads change no progress, revisions or
-events. Job definitions, progress, discard cutoffs, and children come from one consistent database read. The CLI requires daemon API `0.107.0` or newer; upgrade the daemon if it reports an older API.
+events. Job definitions, progress, discard cutoffs, and children come from one consistent database read. The CLI requires daemon API `0.122.0` or newer; upgrade the daemon if it reports an older API.
 
 | State | Meaning |
 | --- | --- |

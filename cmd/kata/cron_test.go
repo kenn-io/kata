@@ -1103,7 +1103,7 @@ func TestCronCLIArgvWorkflowRoundTripAndValidation(t *testing.T) {
 
 func TestCronJobDeliveryDaemonVersion(t *testing.T) {
 	for _, action := range []string{"show", "list"} {
-		for _, version := range []string{"0.106.0", "0.107.0"} {
+		for _, version := range []string{"0.107.0", "0.122.0"} {
 			t.Run(action+"/"+version, func(t *testing.T) {
 				var reads atomic.Int32
 				var include atomic.Value
@@ -1130,7 +1130,7 @@ func TestCronJobDeliveryDaemonVersion(t *testing.T) {
 					args = append(args, cronCLIUID(t))
 				}
 				_, _, err := executeCronCLI(t, server.URL, nil, args...)
-				if version == "0.106.0" {
+				if version == "0.107.0" {
 					require.ErrorContains(t, err, "upgrade the daemon")
 					require.Zero(t, reads.Load())
 				} else {
