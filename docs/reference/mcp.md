@@ -531,9 +531,12 @@ Every cron call uses the MCP server's configured daemon credentials, project
 scope, and accountable actor. In multi-project modes, pass `project`
 explicitly, except that `kata_cron_jobs` and `kata_cron_runs` read across the
 whole startup scope when `project` is omitted (daemon API 0.109.0 or later) and
-then add `projects` labels. A blank `project` is an error outside a bound
-scope; a bound scope reads its project. Run observations accept the usual per-call `teammate` override,
-and an empty value suppresses the startup default without changing the actor.
+then add `projects` labels. Job lists always include `passovers` and
+`project_pause`: a project read returns an empty `passovers` object and a null
+`project_pause` when neither applies, and a fleet read returns both as null. A
+blank `project` is an error outside a bound scope; a bound scope reads its
+project. Run observations accept the usual per-call `teammate` override, and an
+empty value suppresses the startup default without changing the actor.
 Issue-scoped tokens do not gain project-level cron authority.
 
 Before creating a job or workflow, call `kata_cron_new_uid` and keep the

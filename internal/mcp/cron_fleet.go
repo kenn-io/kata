@@ -29,8 +29,8 @@ type CronJobsInput struct {
 type CronJobsOutput struct {
 	Jobs         []generated.CronJob                                                           `json:"jobs"`
 	Controls     []string                                                                      `json:"controls,omitempty"`
-	Passovers    map[string]*generated.ListCronJobsResponseBody_Passovers_AdditionalProperties `json:"passovers,omitempty"`
-	ProjectPause *generated.ListCronJobsResponseBody_ProjectPause                              `json:"project_pause,omitempty"`
+	Passovers    map[string]*generated.ListCronJobsResponseBody_Passovers_AdditionalProperties `json:"passovers"`
+	ProjectPause *generated.ListCronJobsResponseBody_ProjectPause                              `json:"project_pause"`
 	Projects     []generated.CronFleetProject                                                  `json:"projects,omitempty"`
 }
 
@@ -88,7 +88,6 @@ func (h toolHandlers) cronListScope(ctx context.Context, selector *string) (proj
 		if err != nil {
 			return project, false, nil, err
 		}
-		ids = make([]int64, 0, len(projects))
 		for _, p := range projects {
 			ids = append(ids, p.ID)
 		}
@@ -110,10 +109,7 @@ func cronRunFilters(in CronRunsInput) (db.CronRunList, error) {
 		}
 		limit = int(*in.Limit)
 	}
-	out := db.CronRunList{Limit: limit, BeforeUID: strings.TrimSpace(in.BeforeUID), JobUID: strings.TrimSpace(in.JobUID), Reason: in.Reason, Statuses: in.Status, ExecutorLabels: in.ExecutorLabel, Teammates: in.Teammate}
-	for _, id := range in.IssueUID {
-		out.IssueUIDs = append(out.IssueUIDs, strings.TrimSpace(id))
-	}
+	out := db.CronRunList{Limit: limit, BeforeUID: strings.TrimSpace(in.BeforeUID), JobUID: strings.TrimSpace(in.JobUID), Reason: in.Reason, Statuses: compactStrings(in.Status), ExecutorLabels: compactStrings(in.ExecutorLabel), Teammates: compactStrings(in.Teammate), IssueUIDs: compactStrings(in.IssueUID)}
 	if in.Since != nil {
 		at, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(*in.Since))
 		if err != nil || at.IsZero() {
@@ -130,7 +126,6 @@ func (h toolHandlers) cronJobs(ctx context.Context, _ *sdkmcp.CallToolRequest, i
 	switch {
 	case err != nil:
 		return nil, out, err
-	case fleet && ids != nil && len(ids) == 0:
 	case fleet:
 		response, err := h.options.Client.ListAllCronJobs(ctx, &generated.ListAllCronJobsRequestOptions{Query: &generated.ListAllCronJobsQuery{ProjectIds: ids, IncludeDeleted: &in.IncludeDeleted}})
 		if err != nil {
@@ -176,8 +171,6 @@ func (h toolHandlers) cronRuns(ctx context.Context, _ *sdkmcp.CallToolRequest, i
 	request := cronread.ProjectQuery(query)
 	var page any
 	switch {
-	case fleet && ids != nil && len(ids) == 0:
-		return successResult(), out, nil
 	case fleet:
 		response, err := h.options.Client.ListAllCronRuns(ctx, &generated.ListAllCronRunsRequestOptions{Query: cronread.FleetQuery(request, ids)})
 		if err != nil {

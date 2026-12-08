@@ -191,3 +191,14 @@ func TestCronFleetCLIFilterEchoSkew(t *testing.T) {
 		require.ErrorContains(t, err, "daemon does not support cron run filters", "%v", args)
 	}
 }
+
+// Repeated teammate values select alternatives, including in a fleet read.
+func TestCronFleetCLIRepeatedTeammates(t *testing.T) {
+	env := testenv.New(t)
+	a := observeCronFleetCLIRun(t, env, "example-project", "failed", "executor-a", "runner-a")
+	b := observeCronFleetCLIRun(t, env, "other-project", "failed", "executor-b", "runner-b")
+	out, err := executeCronFleetCLI(t, env.URL, "run", "list", "--all", "--teammate", "runner-a", "--teammate", "runner-b")
+	require.NoError(t, err)
+	require.Contains(t, out, a.run)
+	require.Contains(t, out, b.run)
+}

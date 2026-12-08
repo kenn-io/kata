@@ -117,7 +117,7 @@ type cronCLIOptions struct {
 	from                                        string
 	workflowUID, since, until, bucket, timezone string
 	allProjects                                 bool
-	issueUIDs, executorLabels                   []string
+	issueUIDs, executorLabels, teammates        []string
 	runQuery                                    db.CronRunList
 }
 
@@ -434,9 +434,6 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 		}
 	}
 	if o.resource == "run" && o.action == "list" && len(o.status) > 0 {
-		if _, err := cronRunStatuses(o.status); err != nil {
-			return cronCLIValidation(err.Error())
-		}
 		if err := requireDaemonAPIVersion(cmd.Context(), daemon.client, daemon.baseURL, apiVersionCronRunStatusFilter, "cron run list --status"); err != nil {
 			return err
 		}

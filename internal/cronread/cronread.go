@@ -12,17 +12,19 @@ import (
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
-func optional(value string) *string {
-	if value == "" {
-		return nil
-	}
-	return &value
-}
-
 // ProjectQuery serializes a list from db.NormalizeCronRunList, omitting
 // absent predicates.
 func ProjectQuery(in db.CronRunList) *generated.ListCronRunsQuery {
-	out := &generated.ListCronRunsQuery{Reason: optional(in.Reason), Limit: new(int64(in.Limit)), BeforeUID: optional(in.BeforeUID), JobUID: optional(in.JobUID), Status: statuses[generated.ListCronRunsQueryStatus](in.Statuses), IssueUID: in.IssueUIDs, ExecutorLabel: in.ExecutorLabels, Teammate: in.Teammates}
+	out := &generated.ListCronRunsQuery{Limit: new(int64(in.Limit)), Status: statuses[generated.ListCronRunsQueryStatus](in.Statuses), IssueUID: in.IssueUIDs, ExecutorLabel: in.ExecutorLabels, Teammate: in.Teammates}
+	if in.Reason != "" {
+		out.Reason = &in.Reason
+	}
+	if in.BeforeUID != "" {
+		out.BeforeUID = &in.BeforeUID
+	}
+	if in.JobUID != "" {
+		out.JobUID = &in.JobUID
+	}
 	if in.Since != nil {
 		out.Since = []string{in.Since.Format(time.RFC3339Nano)}
 	}
