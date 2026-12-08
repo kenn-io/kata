@@ -324,7 +324,7 @@ func TestAPIVersionAtLeast(t *testing.T) {
 }
 
 func TestCloseVerificationRejectsOldDaemon(t *testing.T) {
-	for _, flags := range [][]string{{"--done", "--confirmed", "c:abc123"}, {"--wontfix", "--refuted", "c:abc123"}, {"--done", "--overrule", "c:abc123"}} {
+	for _, flags := range [][]string{{"--done", "--confirmed", "c:abc123"}, {"--wontfix", "--refuted", "c:abc123"}, {"--done", "--overrule", "c:abc123", "--test", "go test ./example"}} {
 		t.Run(flags[1], func(t *testing.T) {
 			var closeCalls atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -342,7 +342,7 @@ func TestCloseVerificationRejectsOldDaemon(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 			args := append([]string{"--project", "example-project", "close", "abc1"}, flags...)
-			args = append(args, "--message", "Reviewed and completed the requested work with evidence.")
+			args = append(args, "--message", "Reviewed and completed the requested work and checked its retained evidence.")
 			_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), args...)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "requires daemon API 0.117.0 or newer")
