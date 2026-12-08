@@ -123,8 +123,72 @@ async function installRepoFacts() {
   if (release) setFact("version", release.tag_name);
 }
 
+async function fetchMarkdown(source) {
+  const response = await fetch(source, {
+    headers: { Accept: "text/markdown, text/plain;q=0.9" },
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.text();
+}
+
+function writeMarkdownToClipboard(markdownPromise) {
+  const clipboard = navigator.clipboard;
+  if (!clipboard) {
+    return Promise.reject(new Error("Clipboard API unavailable"));
+  }
+  if (
+    typeof clipboard.write === "function" &&
+    typeof globalThis.ClipboardItem === "function"
+  ) {
+    const blobPromise = markdownPromise.then(
+      (text) => new Blob([text], { type: "text/plain" }),
+    );
+    blobPromise.catch(() => {});
+    try {
+      return clipboard.write([
+        new globalThis.ClipboardItem({ "text/plain": blobPromise }),
+      ]);
+    } catch {
+      // Fall back to writeText when ClipboardItem rejects Promise-valued items.
+    }
+  }
+  if (typeof clipboard.writeText === "function") {
+    return markdownPromise.then((text) => clipboard.writeText(text));
+  }
+  return Promise.reject(new Error("Clipboard write unavailable"));
+}
+
+function installMarkdownCopyButtons() {
+  for (const button of document.querySelectorAll("[data-copy-markdown]")) {
+    if (!(button instanceof HTMLButtonElement)) continue;
+    const defaultLabel = button.textContent?.trim() || "Copy Markdown";
+    let resetTimer;
+    button.addEventListener("click", async () => {
+      const source = button.dataset.copyMarkdown;
+      if (!source) return;
+      const markdownPromise = fetchMarkdown(source);
+      markdownPromise.catch(() => {});
+      clearTimeout(resetTimer);
+      try {
+        const writePromise = writeMarkdownToClipboard(markdownPromise);
+        button.disabled = true;
+        await Promise.all([markdownPromise, writePromise]);
+        button.textContent = "Copied";
+      } catch {
+        button.textContent = "Copy failed";
+      } finally {
+        button.disabled = false;
+        resetTimer = setTimeout(() => {
+          button.textContent = defaultLabel;
+        }, 2000);
+      }
+    });
+  }
+}
+
 installLightboxes();
 installCopyButtons();
+installMarkdownCopyButtons();
 installRepoFacts().catch((error) => {
   console.warn("github api unavailable, keeping the static header", error);
 });

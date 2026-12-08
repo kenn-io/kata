@@ -815,6 +815,45 @@ dialog img {
 
 /* --------------------------------------------------------------- footer */
 
+.agent-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.7rem;
+  margin-top: 1.25rem;
+  font-family: var(--mono);
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.agent-links-label {
+  color: var(--dim);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 0.7rem;
+}
+
+.agent-links a,
+.agent-link-button {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0.55rem;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  background: var(--panel);
+  color: var(--carbon);
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.agent-links a:hover,
+.agent-link-button:hover {
+  border-color: var(--carbon);
+  background: var(--panel-raised);
+  color: var(--carbon-strong);
+}
+
 .site-footer {
   display: flex;
   align-items: flex-start;
