@@ -1511,10 +1511,11 @@ rules below. Changing a recurring occurrence's date leaves its recurrence rule
 and future occurrences unchanged.
 
 `--follow-up` also works with `--re` and `--broadcast`. A broadcast schedules
-only the addressed issue, not its children. With an empty audience it can still
-set the date and returns `recipients: []`. Broadcast rate limits still apply,
-including date-only changes. An identical targeted request and date returns
-`changed: false`. JSON adds top-level `scheduled_on`; agent output appends
+only the addressed issue, not its children. A broadcast with no recipients is
+rejected and writes neither the requests nor the date. Broadcast rate limits
+still apply, including date-only changes. An identical targeted request and date
+returns `changed: false`. JSON output is the daemon response unchanged, with the
+date in `issue.metadata.scheduled_on`; agent and text output append
 `scheduled_on=<value>`, including on no-op follow-ups. Calls without the flag
 retain their existing output.
 

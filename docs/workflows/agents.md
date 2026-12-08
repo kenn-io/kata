@@ -513,7 +513,9 @@ kata ready --no-label waiting
 # Nudge and replace the issue's follow-up date.
 kata notify abc4 --to alex --message "Following up" --follow-up 2026-11-24
 
-# Delivered: clear the ask, label, and date.
+# Delivered: clear the ask, label, and date. If another ask on the issue is
+# still outstanding, clear only this ask; to move the shared date to the next
+# wait, rerun its notify with --follow-up instead of removing label and date.
 kata notify abc4 --to alex --clear
 kata label rm abc4 waiting
 kata schedule abc4 -

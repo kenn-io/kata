@@ -262,7 +262,9 @@ const fragScheduling = `7. Use native planning dates deliberately:
    kata list --all --label waiting
    kata inbox --for alex --all
    kata ready --no-label waiting
-   # Delivered: clear the request, label, and shared date separately.
+   # Delivered: clear the request, label, and shared date separately. If another
+   # ask is still outstanding, clear only this request; move the shared date to
+   # the next wait with --follow-up instead of removing the label and date.
    kata notify <ref> --to alex --clear
    kata label rm <ref> waiting
    kata schedule <ref> -
