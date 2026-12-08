@@ -49,12 +49,14 @@ func admitCronSpokeFeature(ctx context.Context, cfg ServerConfig, projectID int6
 	fail := func(err error) (context.Context, func(), error) { release(); return ctx, nil, err }
 	binding, err := cfg.DB.FederationBindingByProject(ctx, projectID)
 	if errors.Is(err, db.ErrNotFound) {
+		ctx = db.WithCronSessionsBinding(ctx, nil)
 		if requireSummaryV2 {
 			ctx = db.WithCronSummaryBinding(ctx, nil)
 		}
 		return ctx, release, nil
 	}
 	if err == nil && binding.Role != db.FederationRoleSpoke {
+		ctx = db.WithCronSessionsBinding(ctx, &binding)
 		if requireSummaryV2 {
 			ctx = db.WithCronSummaryBinding(ctx, &binding)
 		}
@@ -94,6 +96,7 @@ func admitCronSpokeFeature(ctx context.Context, cfg ServerConfig, projectID int6
 	if err != nil || !current.Enabled || !current.PushEnabled || current.Role != binding.Role || current.RelayConfig != nil || current.HubURL != binding.HubURL || current.HubProjectID != binding.HubProjectID || current.HubProjectUID != binding.HubProjectUID || current.AllowInsecure != binding.AllowInsecure {
 		return fail(cronForwardUnavailable("federation binding changed; retry with fresh credentials"))
 	}
+	ctx = db.WithCronSessionsBinding(ctx, &current)
 	if requireSummaryV2 {
 		ctx = db.WithCronSummaryBinding(ctx, &current)
 	}

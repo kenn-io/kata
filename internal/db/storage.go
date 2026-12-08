@@ -28,6 +28,7 @@ type Storage interface {
 	ListCronJobControlReads(context.Context, int64, bool) ([]CronJobControlRead, error)
 	// Shared definitions, native recurring delivery and independently attributed execution evidence.
 	ObserveCronRun(context.Context, ObserveCronRun) (CronRunObservationResult, error)
+	ReapCronRun(context.Context, ReapCronRun) (CronRunObservationResult, error)
 	CronRun(context.Context, int64, string) (CronRunView, error)
 	ListCronRuns(context.Context, CronRunList) ([]CronRunView, error)
 	CronRunStats(context.Context, CronRunStatsQuery) ([]cron.RunStatRow, bool, error)
