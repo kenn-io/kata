@@ -119,6 +119,77 @@ type providerPendingBarrier struct {
 	marked chan struct{}
 }
 
+type providerChangedAfterConfirm struct {
+	config.FederationManagedCredentialStore
+	lists int
+}
+
+func (s *providerChangedAfterConfirm) ListManagedFederationCredentials(ctx context.Context) ([]config.FederationManagedCredentialReservation, error) {
+	s.lists++
+	if s.lists == 2 {
+		reservations, err := s.FederationManagedCredentialStore.ListManagedFederationCredentials(ctx)
+		if err != nil {
+			return nil, err
+		}
+		changed := reservations[0].Credential
+		provider := *changed.Provider
+		provider.RequestID = uuid.New()
+		changed.Provider = &provider
+		if err := s.StoreFederationCredential(ctx, reservations[0].ProjectUID, changed); err != nil {
+			return nil, err
+		}
+	}
+	return s.FederationManagedCredentialStore.ListManagedFederationCredentials(ctx)
+}
+
+func TestProviderLeaveRejectsReservationChangedAfterConfirmation(t *testing.T) {
+	_, mapping := providerMapping(t)
+	t.Setenv("KATA_TEST_PROVIDER_CONFIRM_STATUS", "released")
+	store := openReplicaServiceStore(t)
+	f := seedPendingProviderMove(t, store, mapping)
+	credentials := &providerChangedAfterConfirm{FederationManagedCredentialStore: config.DefaultFederationCredentialStore()}
+	_, err := daemon.PrepareFederationReplicaLeave(t.Context(), store, credentials, f.source.ID, "")
+	require.ErrorIs(t, err, config.ErrFederationCredentialConflict)
+	saved, found, err := credentials.FederationCredential(t.Context(), f.source.UID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.NotEqual(t, f.credential.Provider.RequestID, saved.Provider.RequestID)
+	require.False(t, saved.LeavePending)
+}
+
+func TestProviderLeavePhasesAfterAccessEndedPreserveMovedHistory(t *testing.T) {
+	_, mapping := providerMapping(t)
+	t.Setenv("KATA_TEST_PROVIDER_CONFIRM_STATUS", "released")
+	t.Setenv("KATA_TEST_PROVIDER_STATUS", "released")
+	env := testenv.New(t)
+	f := seedPendingProviderMove(t, env.DB, mapping)
+	path := fmt.Sprintf("/api/v1/federation/replicas/%d/actions/leave", f.source.ID)
+	for _, body := range []map[string]any{{"actor": "worker", "preflight": true}, {"actor": "worker", "prepare": true}, {"actor": "worker"}} {
+		response, raw := envDoRaw(t, env, http.MethodPost, path, body, nil)
+		require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
+	}
+	issue, err := env.DB.IssueByID(t.Context(), f.issue.ID)
+	require.NoError(t, err)
+	require.Equal(t, f.target.ID, issue.ProjectID)
+	events, err := env.DB.EventsByUIDs(t.Context(), f.source.ID, []string{f.comment.UID})
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	require.Equal(t, f.comment.UID, events[0].UID)
+}
+
+func TestProviderLeaveReportsUnconfirmedAccess(t *testing.T) {
+	_, mapping := providerMapping(t)
+	t.Setenv("KATA_TEST_PROVIDER_CONFIRM_STATUS", "invalid")
+	env := testenv.New(t)
+	f := seedPendingProviderMove(t, env.DB, mapping)
+	path := fmt.Sprintf("/api/v1/federation/replicas/%d/actions/leave", f.source.ID)
+	response, raw := envDoRaw(t, env, http.MethodPost, path, map[string]any{"actor": "worker", "preflight": true}, nil)
+	require.Equal(t, http.StatusConflict, response.StatusCode, string(raw))
+	assert.Contains(t, string(raw), "federation_provider_access_unconfirmed")
+	assert.Contains(t, string(raw), "provider has not confirmed")
+	assert.Contains(t, string(raw), "retry")
+}
+
 func (s *providerPendingBarrier) ReplaceManagedFederationCredential(ctx context.Context, expected, replacement config.FederationManagedCredentialReservation) error {
 	err := s.FederationManagedCredentialStore.ReplaceManagedFederationCredential(ctx, expected, replacement)
 	if err == nil && replacement.Credential.LeavePending {
