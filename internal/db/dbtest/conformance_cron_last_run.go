@@ -1,6 +1,8 @@
 package dbtest
 
 import (
+	"context"
+	"database/sql"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -55,5 +57,21 @@ func checkCronJobLastRun(t *testing.T, s db.Storage) error {
 	require.Len(t, byUID, 2)
 	require.Equal(t, read.LastRun, byUID[ran.UID].LastRun)
 	require.Nil(t, byUID[idle.UID].LastRun)
+	// A future run summary on an archived job must not affect active listings.
+	_, _, err = s.PutCronJob(ctx, db.PutCronJob{ProjectID: project.ID, UID: ran.UID, ExpectedEventUID: ran.DefinitionEventUID, Name: ran.Name, Actor: "worker", Definition: definition, Deleted: true})
+	require.NoError(t, err)
+	q := s.(interface {
+		ExecContext(context.Context, string, ...any) (sql.Result, error)
+	})
+	_, err = q.ExecContext(ctx, `UPDATE cron_runs SET summary_json=$1 WHERE uid=$2`, `{"version":1,"future_field":true}`, latest.UID)
+	require.NoError(t, err)
+	reads, err = s.ListCronJobControlReads(ctx, project.ID, false)
+	require.NoError(t, err)
+	require.Len(t, reads, 1)
+	require.Equal(t, idle.UID, reads[0].Job.UID)
+	_, err = s.ListCronJobControlReads(ctx, project.ID, true)
+	require.Error(t, err)
+	_, err = s.CronJobControlRead(ctx, project.ID, ran.UID)
+	require.Error(t, err)
 	return nil
 }

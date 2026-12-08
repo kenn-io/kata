@@ -409,3 +409,6 @@ func ResolveInputs(job JobDefinition, workflow *WorkflowDefinition) InputResolut
 	}
 	return r
 }
+
+// APIVersionJobLastRun is the first daemon API that returns latest runs with jobs.
+const APIVersionJobLastRun = "0.123.0"

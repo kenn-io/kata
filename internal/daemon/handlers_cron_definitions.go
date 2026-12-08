@@ -93,22 +93,18 @@ func cronJobControlResponse(ctx context.Context, cfg ServerConfig, projectID int
 
 // cronJobLastRuns maps each read job that ran to its latest run, with the
 // staleness a run listing reports for it.
-func cronJobLastRuns(ctx context.Context, cfg ServerConfig, reads []db.CronJobControlRead) (map[string]api.CronRun, error) {
-	runs := []db.CronRunView{}
+func cronJobLastRuns(_ context.Context, cfg ServerConfig, reads []db.CronJobControlRead) (map[string]api.CronRun, error) {
+	out := make(map[string]api.CronRun, len(reads))
+	now := daemonObservationTime(cfg)
 	for _, read := range reads {
-		if read.LastRun != nil {
-			runs = append(runs, *read.LastRun)
+		if read.LastRun == nil {
+			continue
 		}
-	}
-	values, err := cronRunsWithStaleness(ctx, cfg, runs)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]api.CronRun, len(values))
-	for _, value := range values {
-		if value.JobUID != nil {
-			out[*value.JobUID] = value
+		value := api.CronRunFrom(*read.LastRun)
+		if read.LastRun.Status == "running" {
+			value.Staleness = cron.Staleness(read.LastRun.Status, read.LastRun.UpdatedAt, read.Job.Definition.TimeoutSeconds, now)
 		}
+		out[read.Job.UID] = value
 	}
 	return out, nil
 }
@@ -346,6 +342,15 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 		if out.Body.Controls, err = cronControls(ctx, cfg, in.ProjectID); err != nil {
 			return nil, err
 		}
+		if len(in.Statuses) > 0 {
+			values = slices.DeleteFunc(values, func(value db.CronJobControlRead) bool {
+				status := "never_ran"
+				if value.LastRun != nil {
+					status = value.LastRun.Status
+				}
+				return !slices.Contains(in.Statuses, status)
+			})
+		}
 		lastRuns, err := cronJobLastRuns(ctx, cfg, values)
 		if err != nil {
 			return nil, cronAPIError(ctx, cfg, err, in.ProjectID, "", true)
@@ -355,13 +360,6 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 		out.Body.LastRuns = map[string]api.CronRun{}
 		for _, value := range values {
 			last, ran := lastRuns[value.Job.UID]
-			status := "never_ran"
-			if ran {
-				status = last.Status
-			}
-			if len(in.Statuses) > 0 && !slices.Contains(in.Statuses, status) {
-				continue
-			}
 			out.Body.Jobs = append(out.Body.Jobs, api.CronJobFrom(value.Job))
 			if value.Passover != nil {
 				out.Body.Passovers[value.Job.UID] = api.CronPassoverFrom(value.Passover)

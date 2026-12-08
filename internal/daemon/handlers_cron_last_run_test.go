@@ -3,6 +3,7 @@ package daemon_test
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cron"
+	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -93,6 +95,32 @@ func TestCronJobLastRunAndStatusFilter(t *testing.T) {
 	code, ids, _ = list("?status=never_ran&status=failed")
 	require.Equal(t, http.StatusOK, code)
 	require.ElementsMatch(t, []string{failing.UID, idle.UID}, ids)
+	code, _, _ = list("?status=&status=failed")
+	require.Equal(t, http.StatusBadRequest, code)
+	code, _, _ = list("?status=failed&status=")
+	require.Equal(t, http.StatusBadRequest, code)
 	code, _, _ = list("?status=bogus")
 	require.Equal(t, http.StatusBadRequest, code)
+}
+
+func TestCronJobStatusFilterSkipsUnselectedStaleness(t *testing.T) {
+	var calls []string
+	var scans int
+	var fault func(string) error
+	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *daemon.ServerConfig) {
+		cfg.DB = stalenessJobFaultStore{Storage: cfg.DB, fault: &fault, calls: &calls, scans: &scans}
+	})
+	project := seedProject(t, env, "example-project")
+	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Running", Actor: "worker", Definition: cronHTTPDefinition(t)})
+	require.NoError(t, err)
+	_, err = env.DB.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: project.ID, UID: cronHTTPUID(t), JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "worker", Status: "running", Summary: cron.Summary{Version: 1}})
+	require.NoError(t, err)
+	fault = func(string) error { return errors.New("unexpected job read") }
+	code, raw := cronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/jobs?status=failed", project.ID), nil)
+	require.Equalf(t, http.StatusOK, code, "%s", raw)
+	require.Empty(t, calls)
+	code, raw = cronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/jobs?status=running", project.ID), nil)
+	require.Equalf(t, http.StatusOK, code, "%s", raw)
+	require.Contains(t, string(raw), `"staleness"`)
+	require.Empty(t, calls)
 }

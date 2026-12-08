@@ -11,6 +11,7 @@ import (
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
@@ -488,4 +489,36 @@ func TestCronProjectPauseTools(t *testing.T) {
 	resumed := cronOK(t, f.session, "cron_project_resume", map[string]any{})
 	require.Equal(t, true, resumed["changed"])
 	require.Nil(t, resumed["project_pause"])
+}
+
+func TestCronJobsOlderDaemonOmitsLastRuns(t *testing.T) {
+	f := newCronFixture(t)
+	id := cronNewUID(t, f.session)
+	cronRecord(t, f.session, "cron_job_create", map[string]any{"uid": id, "name": "Fixture", "definition": cronDefinition()}, "job")
+	current := cronOK(t, f.session, "cron_job", map[string]any{"uid": id})
+	require.Contains(t, current, "last_run")
+	require.Nil(t, current["last_run"])
+	require.Contains(t, cronOK(t, f.session, "cron_jobs", map[string]any{}), "last_runs")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		recorder := httptest.NewRecorder()
+		f.handler.ServeHTTP(recorder, r)
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &body))
+		if r.URL.Path == "/api/v1/health" {
+			body["api_schema_version"] = "0.122.0"
+		}
+		delete(body, "last_run")
+		delete(body, "last_runs")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(recorder.Code)
+		require.NoError(t, json.NewEncoder(w).Encode(body))
+	}))
+	t.Cleanup(server.Close)
+	client, err := kataclient.NewWithHTTPClient(server.URL, server.Client())
+	require.NoError(t, err)
+	session := connectTestServerWithOptions(t, Options{Client: client, ProjectID: f.project.ID, ProjectName: f.project.Name, Actor: "worker", Version: "test"})
+	shown := cronOK(t, session, "cron_job", map[string]any{"uid": id})
+	assert.NotContains(t, shown, "last_run")
+	listed := cronOK(t, session, "cron_jobs", map[string]any{})
+	assert.NotContains(t, listed, "last_runs")
 }

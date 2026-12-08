@@ -68,14 +68,14 @@ func (a CronSQL) jobControlReads(ctx context.Context, projectID int64, id string
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
-	return values, a.attachLastRuns(ctx, projectID, id, values)
+	return values, a.attachLastRuns(ctx, projectID, id, includeDeleted, values)
 }
 
 // attachLastRuns sets each read job's latest run by creation time, then UID.
 // The correlated subquery seeks idx_cron_runs_job_time once per job, so a busy
 // job's older history is never loaded. A run is evidence beside the job, not
 // part of its definition snapshot, so it is read by its own statement.
-func (a CronSQL) attachLastRuns(ctx context.Context, projectID int64, id string, values []CronJobControlRead) error {
+func (a CronSQL) attachLastRuns(ctx context.Context, projectID int64, id string, includeDeleted bool, values []CronJobControlRead) error {
 	if len(values) == 0 {
 		return nil
 	}
@@ -90,6 +90,9 @@ func (a CronSQL) attachLastRuns(ctx context.Context, projectID int64, id string,
 	if id != "" {
 		query += " AND j.uid=$2"
 		args = append(args, id)
+	}
+	if !includeDeleted {
+		query += " AND j.deleted_at IS NULL"
 	}
 	rows, err := a.Query.QueryContext(ctx, query+")", args...)
 	if err != nil {

@@ -125,6 +125,17 @@ type ListCronJobsRequest struct {
 	Statuses []string `query:"status,explode" maxItems:"7" enum:"running,succeeded,failed,cancelled,unknown,skipped,never_ran" doc:"List only jobs whose latest run has any of these statuses, or never_ran for jobs without runs; repeat the parameter for several"`
 }
 
+// Resolve rejects empty status values that Huma would otherwise treat as absent.
+func (*ListCronJobsRequest) Resolve(ctx huma.Context) []error {
+	u := ctx.URL()
+	for _, status := range u.Query()["status"] {
+		if status == "" {
+			return []error{NewError(400, "validation", "status must not be empty", "", nil)}
+		}
+	}
+	return nil
+}
+
 // CronDefinitionActionBody attributes a lifecycle change and supplies its expected revision.
 type CronDefinitionActionBody struct {
 	Actor            string `json:"actor,omitempty"`
