@@ -536,6 +536,136 @@ drained:
 	require.Equal(t, []string{"issue.assigned"}, published, "retry after interrupted local apply must publish the committed assignment event")
 }
 
+func TestClaim_TimedAssignmentExpiredTakeoverRetryReplaysBothEvents(t *testing.T) {
+	bcast := daemon.NewEventBroadcaster()
+	var claimCalls atomic.Int32
+	f := newSpokeBudgetFixture(t, func(target *url.URL, proxy *httputil.ReverseProxy) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/actions/claim") && claimCalls.Add(1) == 1 {
+				bodyBytes, readErr := io.ReadAll(r.Body)
+				if readErr == nil {
+					fwd := r.Clone(r.Context())
+					fwd.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+					fwd.ContentLength = int64(len(bodyBytes))
+					fwd.Host = target.Host
+					proxy.ServeHTTP(httptest.NewRecorder(), fwd)
+				}
+				http.Error(w, "Bad Gateway", http.StatusBadGateway)
+				return
+			}
+			r.Host = target.Host
+			proxy.ServeHTTP(w, r)
+		}
+	}, func(cfg *daemon.ServerConfig, _ db.Storage) {
+		cfg.Broadcaster = bcast
+	})
+
+	ctx := t.Context()
+	issue, _, err := f.spokeDB.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: f.project.ID, Title: "Expired takeover retry task", Author: "tester",
+	})
+	require.NoError(t, err)
+	require.NoError(t, federation.DirectSpokePushPending(f.spokeDB, nil)(ctx, f.binding, f.credential))
+
+	// Create an already-expired assignment on the hub for another actor so the
+	// takeover generates both issue.assignment_expired and issue.assigned.
+	hubIssue, err := f.hub.DB.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	_, err = f.hub.DB.ClaimOwner(ctx, db.ClaimOwnerParams{
+		IssueID: hubIssue.ID, Actor: "alice", TTL: time.Minute,
+		Now: time.Now().UTC().Add(-10 * time.Minute),
+	})
+	require.NoError(t, err)
+
+	sub := bcast.Subscribe(daemon.SubFilter{ProjectID: f.project.ID})
+	defer sub.Unsub()
+
+	// Attempt 1 commits takeover on hub (2 events), then proxy drops response.
+	status, _ := f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
+	require.Equal(t, http.StatusBadGateway, status)
+
+	// Attempt 2 recovers BOTH events in order and publishes both locally.
+	status, raw := f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
+	require.Equal(t, http.StatusOK, status, string(raw))
+	var out api.ClaimResponseBody
+	require.NoError(t, json.Unmarshal(raw, &out))
+	assert.False(t, out.Changed)
+	require.Len(t, out.Events, 2)
+	assert.Equal(t, "issue.assignment_expired", out.Events[0].Type)
+	assert.Equal(t, "issue.assigned", out.Events[1].Type)
+
+	var published []string
+	for {
+		select {
+		case msg := <-sub.Ch:
+			if msg.Event != nil {
+				published = append(published, msg.Event.Type)
+			}
+		default:
+			goto drainedTakeover
+		}
+	}
+drainedTakeover:
+	require.Equal(t, []string{"issue.assignment_expired", "issue.assigned"}, published)
+}
+
+func TestClaim_TimedAssignmentTransientOfflineDuringRetryPreservesAttempt(t *testing.T) {
+	var claimCalls atomic.Int32
+	f := newSpokeBudgetFixture(t, func(target *url.URL, proxy *httputil.ReverseProxy) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/actions/claim") {
+				switch claimCalls.Add(1) {
+				case 1:
+					bodyBytes, readErr := io.ReadAll(r.Body)
+					if readErr == nil {
+						fwd := r.Clone(r.Context())
+						fwd.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+						fwd.ContentLength = int64(len(bodyBytes))
+						fwd.Host = target.Host
+						proxy.ServeHTTP(httptest.NewRecorder(), fwd)
+					}
+					http.Error(w, "Bad Gateway", http.StatusBadGateway)
+					return
+				case 2:
+					// Simulate an intermediate relay temporarily returning 503
+					// federation_offline while the caller is retrying a pending
+					// claim. The spoke must preserve its saved attempt ID.
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusServiceUnavailable)
+					_, _ = w.Write([]byte(`{"status":503,"error":{"code":"federation_offline","message":"hub temporarily offline","data":{"sent":false}}}`))
+					return
+				}
+			}
+			r.Host = target.Host
+			proxy.ServeHTTP(w, r)
+		}
+	}, nil)
+
+	ctx := t.Context()
+	issue, _, err := f.spokeDB.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: f.project.ID, Title: "Transient offline retry task", Author: "tester",
+	})
+	require.NoError(t, err)
+	require.NoError(t, federation.DirectSpokePushPending(f.spokeDB, nil)(ctx, f.binding, f.credential))
+
+	// Attempt 1 commits on hub, proxy drops with 502.
+	status, _ := f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
+	require.Equal(t, http.StatusBadGateway, status)
+
+	// Attempt 2 hits transient 503 federation_offline.
+	status, raw := f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
+	assertAPIError(t, status, raw, http.StatusServiceUnavailable, "federation_offline")
+
+	// Attempt 3 still holds the original attempt ID and recovers cleanly.
+	status, raw = f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
+	require.Equal(t, http.StatusOK, status, string(raw))
+	var out api.ClaimResponseBody
+	require.NoError(t, json.Unmarshal(raw, &out))
+	assert.False(t, out.Changed)
+	require.NotNil(t, out.Issue.Owner)
+	assert.Equal(t, "tester", *out.Issue.Owner)
+}
+
 func TestClaim_TimedAssignmentSingleBudgetExhaustedInPushNeverStartsHubClaim(t *testing.T) {
 	var claimCalls atomic.Int32
 	f := newSpokeBudgetFixture(t, func(target *url.URL, proxy *httputil.ReverseProxy) http.HandlerFunc {

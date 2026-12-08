@@ -214,3 +214,30 @@ func TestClaim_TimedAssignmentSingleBudgetSharedAcrossPushAndHubClaim(t *testing
 		assert.Equal(t, true, env.Error.Data["pending"])
 	})
 }
+
+func TestForwardedClaimTrackerCompletedAttemptCannotBeResurrected(t *testing.T) {
+	tracker := newForwardedClaimTracker()
+	now := time.Now().UTC()
+	key := claimAttemptKey{issueUID: "01ARZ3NDEKTSV4RRFFQ69G5FAV", actor: "tester"}
+	const hub = "https://hub.example"
+
+	attempt1 := tracker.attemptFor(key, hub, now)
+	tracker.recordPending(key, attempt1, hub, time.Hour, now)
+	require.Equal(t, attempt1, tracker.attemptFor(key, hub, now))
+
+	// Retry 2 delivers and completes attempt1; Retry 1 finishes late and tries
+	// to restore attempt1 as pending. It must be ignored so a fresh claim gets
+	// a new attempt ID.
+	tracker.completeAttempt(key, attempt1, time.Hour, now)
+	tracker.recordPending(key, attempt1, hub, time.Hour, now)
+	attempt2 := tracker.attemptFor(key, hub, now)
+	require.NotEqual(t, attempt1, attempt2)
+}
+
+func TestForwardedClaimTrackerTakeUnpublishedIsExactlyOnce(t *testing.T) {
+	tracker := newForwardedClaimTracker()
+	const eventUID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	tracker.markUnpublished(eventUID)
+	require.True(t, tracker.takeUnpublished(eventUID))
+	require.False(t, tracker.takeUnpublished(eventUID))
+}

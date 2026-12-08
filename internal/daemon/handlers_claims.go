@@ -894,10 +894,11 @@ func isTransportClaimError(err error) bool {
 
 // isAmbiguousClaimError reports errors where a transmitted claim request may
 // still have committed on the hub, including transport drops, upstream relay
-// post-commit 5xx errors (such as claim_pending, federation_pull_failed, or
-// internal_error), and reverse-proxy gateway 5xx responses without a Kata error
-// envelope. Pre-transmission refusals (federation_offline, access_unavailable,
-// admission/busy) and definitive 4xx conflicts return false.
+// post-commit errors (such as claim_pending, federation_pull_failed, any error
+// carrying data.sent=true or data.pending=true, or internal_error), and
+// reverse-proxy gateway 5xx responses without a Kata error envelope.
+// Pre-transmission refusals (federation_offline with sent!=true,
+// access_unavailable, admission/busy) and definitive 4xx conflicts return false.
 func isAmbiguousClaimError(err error) bool {
 	if forwardedHubBusy(err) != nil {
 		return false
@@ -909,6 +910,15 @@ func isAmbiguousClaimError(err error) bool {
 	if !ok || statusErr == nil {
 		return false
 	}
+	var env api.ErrorEnvelope
+	if json.Unmarshal([]byte(statusErr.Body), &env) == nil && env.Error.Data != nil {
+		if sent, ok := env.Error.Data["sent"].(bool); ok && sent {
+			return true
+		}
+		if pending, ok := env.Error.Data["pending"].(bool); ok && pending {
+			return true
+		}
+	}
 	code := hubStatusErrorCode(statusErr)
 	if code == api.CodeClaimPending || code == "federation_pull_failed" {
 		return true
@@ -917,6 +927,21 @@ func isAmbiguousClaimError(err error) bool {
 		return code != "federation_offline" && code != "access_unavailable"
 	}
 	return false
+}
+
+// isDefinitiveClaimRejection reports 4xx hub rejections (excluding 429 busy)
+// that definitively resolve a claim attempt and allow clearing a saved retry
+// identifier. Transient 5xx refusals (federation_offline, access_unavailable,
+// server_busy) and transport errors do not clear an earlier pending attempt.
+func isDefinitiveClaimRejection(err error) bool {
+	if forwardedHubBusy(err) != nil {
+		return false
+	}
+	statusErr, ok := errors.AsType[*claimHubStatusError](err)
+	if !ok || statusErr == nil {
+		return false
+	}
+	return statusErr.StatusCode >= http.StatusBadRequest && statusErr.StatusCode < http.StatusInternalServerError
 }
 
 type claimHubClient struct {
@@ -1247,16 +1272,19 @@ func applyForwardedAssignmentClaim(
 		publishEvents := make([]db.Event, 0, len(group.insertedUIDs))
 		for _, event := range stored {
 			storedByUID[event.UID] = event
-			if _, inserted := group.insertedUIDs[event.UID]; inserted || cfg.forwardedClaims.isUnpublished(event.UID) {
+			var shouldPublish bool
+			if cfg.forwardedClaims != nil {
+				shouldPublish = cfg.forwardedClaims.takeUnpublished(event.UID)
+			} else {
+				_, shouldPublish = group.insertedUIDs[event.UID]
+			}
+			if shouldPublish {
 				publishEvents = append(publishEvents, event)
 			}
 		}
 		// Publish each committed event under its envelope project before any
 		// response-only issue or projection read can fail.
 		cfg.Publish().Events(group.projectID, publishEvents)
-		for _, event := range publishEvents {
-			cfg.forwardedClaims.clearUnpublished(event.UID)
-		}
 	}
 	events := make([]db.Event, 0, len(allUIDs))
 	for _, uid := range allUIDs {

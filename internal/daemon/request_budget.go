@@ -256,7 +256,7 @@ type committedClaimAttempt struct {
 	attemptID           string
 	holderInstanceUID   string
 	assignmentExpiresOn time.Time
-	event               db.Event
+	events              []db.Event
 	recorded            time.Time
 	expiresAt           time.Time
 }
@@ -276,6 +276,7 @@ func relayAttemptID(callerInstanceUID, incomingAttempt string) string {
 type forwardedClaimTracker struct {
 	mu          sync.Mutex
 	pending     map[claimAttemptKey]pendingClaimAttempt
+	completed   map[string]time.Time
 	committed   map[committedClaimKey]committedClaimAttempt
 	unpublished map[string]struct{}
 }
@@ -283,6 +284,7 @@ type forwardedClaimTracker struct {
 func newForwardedClaimTracker() *forwardedClaimTracker {
 	return &forwardedClaimTracker{
 		pending:     make(map[claimAttemptKey]pendingClaimAttempt),
+		completed:   make(map[string]time.Time),
 		committed:   make(map[committedClaimKey]committedClaimAttempt),
 		unpublished: make(map[string]struct{}),
 	}
@@ -311,6 +313,14 @@ func (t *forwardedClaimTracker) recordPending(key claimAttemptKey, attemptID, hu
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	for id, exp := range t.completed {
+		if now.After(exp) {
+			delete(t.completed, id)
+		}
+	}
+	if _, done := t.completed[attemptID]; done {
+		return
+	}
 	for k, e := range t.pending {
 		if now.After(e.expiresAt) {
 			delete(t.pending, k)
@@ -341,23 +351,50 @@ func (t *forwardedClaimTracker) recordPending(key claimAttemptKey, attemptID, hu
 	}
 }
 
-func (t *forwardedClaimTracker) clearPending(key claimAttemptKey) {
+func (t *forwardedClaimTracker) completeAttempt(key claimAttemptKey, attemptID string, ttl time.Duration, now time.Time) {
 	if t == nil {
 		return
 	}
 	t.mu.Lock()
-	delete(t.pending, key)
-	t.mu.Unlock()
+	defer t.mu.Unlock()
+	for id, exp := range t.completed {
+		if now.After(exp) {
+			delete(t.completed, id)
+		}
+	}
+	if attemptID != "" {
+		if len(t.completed) >= maxTrackedClaimEntries {
+			if _, exists := t.completed[attemptID]; !exists {
+				var oldestID string
+				var oldestExp time.Time
+				first := true
+				for id, exp := range t.completed {
+					if first || exp.Before(oldestExp) {
+						oldestID = id
+						oldestExp = exp
+						first = false
+					}
+				}
+				if !first {
+					delete(t.completed, oldestID)
+				}
+			}
+		}
+		t.completed[attemptID] = now.Add(max(ttl, time.Minute))
+	}
+	if entry, ok := t.pending[key]; ok && (attemptID == "" || entry.attemptID == attemptID) {
+		delete(t.pending, key)
+	}
 }
 
 func (t *forwardedClaimTracker) recordCommitted(
 	key committedClaimKey,
 	attemptID, holderInstanceUID string,
 	assignmentExpiresOn time.Time,
-	event db.Event,
+	events []db.Event,
 	now time.Time,
 ) {
-	if t == nil || attemptID == "" || event.UID == "" || assignmentExpiresOn.IsZero() {
+	if t == nil || attemptID == "" || len(events) == 0 || assignmentExpiresOn.IsZero() {
 		return
 	}
 	t.mu.Lock()
@@ -389,7 +426,7 @@ func (t *forwardedClaimTracker) recordCommitted(
 		attemptID:           attemptID,
 		holderInstanceUID:   holderInstanceUID,
 		assignmentExpiresOn: expiresUTC,
-		event:               event,
+		events:              append([]db.Event(nil), events...),
 		recorded:            now,
 		expiresAt:           expiresUTC,
 	}
@@ -400,27 +437,27 @@ func (t *forwardedClaimTracker) matchCommitted(
 	attemptID, holderInstanceUID string,
 	currentExpiry time.Time,
 	now time.Time,
-) (db.Event, bool) {
+) ([]db.Event, bool) {
 	if t == nil || attemptID == "" || currentExpiry.IsZero() {
-		return db.Event{}, false
+		return nil, false
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	entry, ok := t.committed[key]
 	if !ok {
-		return db.Event{}, false
+		return nil, false
 	}
 	if now.After(entry.expiresAt) {
 		delete(t.committed, key)
-		return db.Event{}, false
+		return nil, false
 	}
 	if entry.attemptID != attemptID || entry.holderInstanceUID != holderInstanceUID {
-		return db.Event{}, false
+		return nil, false
 	}
 	if !currentExpiry.UTC().Equal(entry.assignmentExpiresOn) {
-		return db.Event{}, false
+		return nil, false
 	}
-	return entry.event, true
+	return append([]db.Event(nil), entry.events...), true
 }
 
 func (t *forwardedClaimTracker) markUnpublished(eventUID string) {
@@ -440,21 +477,17 @@ func (t *forwardedClaimTracker) markUnpublished(eventUID string) {
 	t.unpublished[eventUID] = struct{}{}
 }
 
-func (t *forwardedClaimTracker) isUnpublished(eventUID string) bool {
+// takeUnpublished atomically claims publication ownership of eventUID so at
+// most one concurrent request publishes it.
+func (t *forwardedClaimTracker) takeUnpublished(eventUID string) bool {
 	if t == nil || eventUID == "" {
 		return false
 	}
 	t.mu.Lock()
 	_, ok := t.unpublished[eventUID]
+	if ok {
+		delete(t.unpublished, eventUID)
+	}
 	t.mu.Unlock()
 	return ok
-}
-
-func (t *forwardedClaimTracker) clearUnpublished(eventUID string) {
-	if t == nil || eventUID == "" {
-		return
-	}
-	t.mu.Lock()
-	delete(t.unpublished, eventUID)
-	t.mu.Unlock()
 }

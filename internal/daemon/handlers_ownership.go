@@ -214,11 +214,11 @@ func registerOwnershipHandlers(humaAPI huma.API, cfg ServerConfig) {
 			if in.Body.IfUnowned && in.Body.TTLSeconds != nil && attemptID != "" &&
 				result.CurrentOwner != nil && *result.CurrentOwner == actor &&
 				result.Issue.AssignmentExpiresOn != nil {
-				if committedEvent, matched := cfg.forwardedClaims.matchCommitted(
+				if committedEvents, matched := cfg.forwardedClaims.matchCommitted(
 					attemptKey, attemptID, principal.HolderInstanceUID,
 					*result.Issue.AssignmentExpiresOn, time.Now().UTC(),
 				); matched {
-					claimEvents, _, scopeErr := scopedMutationEvents(ctx, cfg.DB, []db.Event{committedEvent})
+					claimEvents, _, scopeErr := scopedMutationEvents(ctx, cfg.DB, committedEvents)
 					if scopeErr != nil {
 						return nil, scopeErr
 					}
@@ -260,10 +260,10 @@ func registerOwnershipHandlers(humaAPI huma.API, cfg ServerConfig) {
 
 		if result.Changed {
 			if in.Body.IfUnowned && in.Body.TTLSeconds != nil && attemptID != "" &&
-				result.Event != nil && result.Issue.AssignmentExpiresOn != nil {
+				len(result.Events) > 0 && result.Issue.AssignmentExpiresOn != nil {
 				cfg.forwardedClaims.recordCommitted(
 					attemptKey, attemptID, principal.HolderInstanceUID,
-					*result.Issue.AssignmentExpiresOn, *result.Event, time.Now().UTC(),
+					*result.Issue.AssignmentExpiresOn, result.Events, time.Now().UTC(),
 				)
 			}
 			cfg.Publish().EventsByProject(result.Events)
@@ -582,10 +582,11 @@ func forwardTimedAssignmentClaim(
 	setRequestProgress(ctx, "claimIssue", "hub_claim", claimDetail, projectName, hubHost)
 	forwarded, sent, err := sendForwardedClaim(claimCtx, remote, cred.HubProjectID, issue.UID, body, attemptID)
 	if err != nil {
+		now := time.Now().UTC()
 		if managePending && attemptID != "" && sent && isAmbiguousClaimError(err) {
-			cfg.forwardedClaims.recordPending(attemptKey, attemptID, canonicalHub, ttl, time.Now().UTC())
-		} else if managePending && !isAmbiguousClaimError(err) && forwardedHubBusy(err) == nil {
-			cfg.forwardedClaims.clearPending(attemptKey)
+			cfg.forwardedClaims.recordPending(attemptKey, attemptID, canonicalHub, ttl, now)
+		} else if managePending && isDefinitiveClaimRejection(err) {
+			cfg.forwardedClaims.completeAttempt(attemptKey, attemptID, ttl, now)
 		}
 		if ctx.Err() != nil {
 			return nil, true, ctx.Err()
@@ -632,7 +633,7 @@ func forwardTimedAssignmentClaim(
 		return nil, true, claimAPIError(err)
 	}
 	if managePending {
-		cfg.forwardedClaims.clearPending(attemptKey)
+		cfg.forwardedClaims.completeAttempt(attemptKey, attemptID, ttl, time.Now().UTC())
 	}
 	return response, true, nil
 }
@@ -777,16 +778,19 @@ func syncForwardedAssignmentDestination(
 	}
 	if !found || strings.TrimSpace(credential.Token) == "" {
 		return api.NewError(http.StatusServiceUnavailable, "federation_offline",
-			"destination federation pull credentials are unavailable", "", nil)
+			"destination federation pull credentials are unavailable", "",
+			map[string]any{"leg": "sync_moved_destination", "sent": true, "pending": true})
 	}
 	credentialBase, err := httpurl.CanonicalHTTPBaseURL(credential.HubURL)
 	if err != nil || credentialBase != destinationBase || credential.HubProjectID != binding.HubProjectID {
 		return api.NewError(http.StatusServiceUnavailable, "federation_offline",
-			"destination federation credentials do not match the joined project", "", nil)
+			"destination federation credentials do not match the joined project", "",
+			map[string]any{"leg": "sync_moved_destination", "sent": true, "pending": true})
 	}
 	if cfg.FederationPullOnce == nil {
 		return api.NewError(http.StatusServiceUnavailable, "federation_offline",
-			"synchronous federation pull is unavailable", "", nil)
+			"synchronous federation pull is unavailable", "",
+			map[string]any{"leg": "sync_moved_destination", "sent": true, "pending": true})
 	}
 	credential = config.FederationTransportCredential(
 		binding.HubURL, binding.HubProjectID, binding.AllowInsecure, credential,
