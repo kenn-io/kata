@@ -1136,7 +1136,8 @@ another adapter in `options.adapter`. It MUST follow the existing
 [native-job exclusion](#adapter-responsibilities). A `manual` trigger runs only
 on an adapter-local request, never as scheduled work. Non-native adapter
 notifications retain the existing [delivery rules](#adapter-responsibilities).
-Local activation is still required.
+Local activation is still required. Pause admission follows the live pause
+check in [adapter responsibilities](#adapter-responsibilities).
 
 `issue-scheduled` and `issue-deadline` retain the existing
 [issue-date readiness and delivery rules](#adapter-responsibilities). This
@@ -1261,7 +1262,7 @@ replacement's preserved horizon still count. Excluded/deleted calls have none.
 | --- | --- |
 | `catchup_missed` | Removed by latest, skip grace, count or age policy. |
 | `overlap_skipped` | Removed at an occupied forbid gate under the rule below. |
-| `paused_passed_over` | Reserved for discarded pause windows when pause controls exist. |
+| `paused_passed_over` | Reserved: the v1 `Plan` has no discard-cutoff input, so kits reject it. |
 
 For each committed group, the adapter MUST allocate a fresh run UID and record
 `status: cancelled`, no `started_at`, and `ended_at` at the decision clock.
