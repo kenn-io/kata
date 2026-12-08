@@ -20,4 +20,5 @@ func (b *BoundedOutput) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// Bytes returns the retained output.
 func (b *BoundedOutput) Bytes() []byte { return b.buffer.Bytes() }

@@ -163,7 +163,7 @@ func TestResolverProcess(t *testing.T) {
 	case "environment":
 		response["content_base64"] = base64.StdEncoding.EncodeToString([]byte(os.Getenv("KATA_FILE_EVIDENCE_SYNTHETIC_SECRET")))
 	case "wait":
-		conn, err := net.Dial("tcp", os.Getenv(resolverRequestLogEnv))
+		conn, err := new(net.Dialer).DialContext(t.Context(), "tcp", os.Getenv(resolverRequestLogEnv)) //nolint:gosec // The parent test supplies its loopback listener address.
 		if err != nil {
 			os.Exit(2)
 		}
@@ -208,7 +208,7 @@ func TestSourceConfigValidation(t *testing.T) {
 
 func TestAdapterCallerCancellation(t *testing.T) {
 	cfg := Config{Sources: map[string]Source{"remote": {Command: []string{os.Args[0], "-test.run=^TestResolverProcess$"}, Env: []string{resolverRequestLogEnv}}}}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = listener.Close() })
 	t.Setenv(resolverRequestLogEnv, listener.Addr().String())
@@ -299,7 +299,7 @@ func TestAdapterDoesNotInheritMissingRuntimeEnv(t *testing.T) {
 func TestLocalOversizedFileStatus(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "large")
-	f, err := os.Create(path)
+	f, err := os.Create(path) //nolint:gosec // The path is a file in the test's temporary directory.
 	require.NoError(t, err)
 	require.NoError(t, f.Truncate(MaxBytes+1))
 	require.NoError(t, f.Close())

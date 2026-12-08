@@ -212,6 +212,7 @@ func TestFileEvidenceRestoredInstance(t *testing.T) {
 	resp, raw := envDoRaw(t, src, http.MethodPost, issuePath(pid, id, "actions/close"), body, nil)
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	resp, raw = envDoRaw(t, src, http.MethodGet, issuePath(pid, id, "file-evidence"), nil, nil)
+	require.Equal(t, 200, resp.StatusCode, string(raw))
 	require.Contains(t, string(raw), `"unchanged"`, string(raw))
 	var backup bytes.Buffer
 	require.NoError(t, jsonl.Export(t.Context(), src.DB, &backup, jsonl.ExportOptions{IncludeDeleted: true}))
