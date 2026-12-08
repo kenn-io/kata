@@ -40,11 +40,11 @@ func TestPublicationConcurrentIDsAndServing(t *testing.T) {
 	}
 	published := make(chan outcome, 1)
 	go func() { r, e := store.PublishFederationProject(ctx, p, "publisher"); published <- outcome{r, e} }()
+	var publisherPID int
 	//nolint:kennlint // deadlinetest: Native PostgreSQL lock observation cannot run inside synctest.
 	require.Eventually(t, func() bool {
-		var blocked bool
-		require.NoError(t, store.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)))`, holderPID).Scan(&blocked))
-		return blocked
+		err := store.QueryRowContext(ctx, `SELECT pid FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)) LIMIT 1`, holderPID).Scan(&publisherPID)
+		return err == nil
 	}, 5*time.Second, 10*time.Millisecond)
 	// Health uses this same live pool; no real daemon or credentials are used.
 	readCtx, cancel := context.WithTimeout(ctx, time.Second)
@@ -55,11 +55,26 @@ func TestPublicationConcurrentIDsAndServing(t *testing.T) {
 	require.Equal(t, unrelated.UID, got.UID)
 	// Competing native identity allocation may finish its event only after the
 	// publication releases events_sequence. It must not reuse an imported ID.
-	created := make(chan error, 1)
+	type native struct {
+		event db.Event
+		err   error
+	}
+	created := make(chan native, 1)
 	go func() {
-		_, _, e := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: unrelated.ID, Title: "Concurrent native insert", Author: "writer"})
-		created <- e
+		_, e, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: unrelated.ID, Title: "Concurrent native insert", Author: "writer"})
+		created <- native{e, err}
 	}()
+	//nolint:kennlint // deadlinetest: PostgreSQL lock state is observable only through pg_blocking_pids.
+	require.Eventually(t, func() bool {
+		var blocked bool
+		require.NoError(t, store.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)))`, publisherPID).Scan(&blocked))
+		return blocked
+	}, 5*time.Second, 10*time.Millisecond, "the native writer must wait on the publication's event sequence lock")
+	select {
+	case early := <-created:
+		t.Fatalf("native writer finished while publication held the event sequence: %v", early.err)
+	default:
+	}
 	require.NoError(t, holder.Commit())
 	var result db.FederationPublicationResult
 	select {
@@ -69,9 +84,10 @@ func TestPublicationConcurrentIDsAndServing(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("publication did not resume")
 	}
+	var late native
 	select {
-	case err := <-created:
-		require.NoError(t, err)
+	case late = <-created:
+		require.NoError(t, late.err)
 	case <-time.After(10 * time.Second):
 		t.Fatal("native writer did not resume")
 	}
@@ -87,6 +103,7 @@ func TestPublicationConcurrentIDsAndServing(t *testing.T) {
 	}
 	require.Less(t, byUID["01K00000000000000000000008"].ID, byUID["01K00000000000000000000009"].ID)
 	require.Greater(t, result.CatalogEvent.ID, byUID["01K00000000000000000000009"].ID)
+	require.Greater(t, late.event.ID, result.CatalogEvent.ID, "a writer committed after publication must not take a lower event ID")
 }
 
 func TestPublicationCommitFences(t *testing.T) {
