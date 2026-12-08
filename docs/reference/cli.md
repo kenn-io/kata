@@ -2911,6 +2911,7 @@ kata cron run list [--limit 100] [--before-uid <uid>] [--job-uid <job-uid>] [--s
 kata cron run show <run-uid> --json
 kata cron run stats [--job-uid <uid> | --workflow-uid <uid>] [--since <RFC3339|Nd|Nh>] [--until <RFC3339>] [--bucket day] [--timezone <IANA>] --json
 kata cron run usage <run-uid> [--json|--agent]
+kata cron run reap <run-uid> [--apply] [--force] --json
 kata show <issue-ref> --planning-dates --json
 ```
 
@@ -2929,6 +2930,11 @@ refuses older daemons with an upgrade message. See
 [run summaries](cron.md#structured-run-summaries) for the reason grammar.
 See [Run statistics](cron.md#run-statistics) for window and truncation rules.
 The planning-date read returns native resolved dates without changing readiness.
+
+`run reap` acts on one stale running run. By default it previews the decision
+and writes nothing. `--apply` records an `unknown` outcome, and `--force`
+permits a run before its stale deadline. See
+[Reap abandoned evidence](cron.md#reap-abandoned-evidence).
 
 ## Federation
 

@@ -1050,6 +1050,19 @@ request time. Staleness evaluation requires daemon API `0.95.0` or newer; older
 daemons omit `staleness`, as do runs referencing a stored job definition this
 daemon cannot decode. Completed runs omit the field too.
 
+### Reap abandoned evidence
+
+Preview one run before recording an operator decision:
+
+```sh
+kata cron run reap <run-uid> --json
+kata cron run reap <run-uid> --apply --json
+```
+
+Without `--apply`, reap writes nothing and returns `dry_run: true` with an `action` of `would_reap`, `not_running`, `not_stale`, or `unevaluated`. `--force` permits a running run before its deadline or when its job definition cannot be decoded by this daemon; it does not bypass revision checks or authorization. Reap records `unknown` using the current read revision. It preserves the starter, summary and start/end evidence; it does not stop a process. The ordinary `cron.run.observed` event names the operator. Refresh and retry after a conflict. Prefer the project's hub, where observations converge. A late adapter can report the true outcome after refreshing the revision.
+
+The HTTP route `POST /api/v1/projects/{project_id}/cron/runs/{run_uid}/reap` accepts `expected_revision`, optional `actor`, and `force` (API `0.108.0` or newer). It requires ordinary project write authorization. A stale revision returns `409 cron_conflict`, a terminal run returns `409 cron_run_not_running`, an undecodable job definition without `force` returns `409 cron_run_unevaluated`, and a fresh run returns `409 cron_run_not_stale` with `stale_at`.
+
 ### Advisory run state machine
 
 Adapters should follow these transitions. Kata stores evidence without
@@ -1061,6 +1074,7 @@ starting processes or enforcing this protocol.
 | New run | `skipped` | Adapter that decides not to run; final status, never changes status |
 | `running` | `running` with changed evidence | Adapter progress; advances `updated_at` |
 | `running` | `succeeded`, `failed`, `cancelled`, or `unknown` | Adapter after execution |
+| `running` | `unknown` | Operator through `reap` |
 | `unknown` | `succeeded`, `failed`, or `cancelled` | Adapter with late evidence and the current revision |
 | Other terminal outcome | Any non-`skipped` status | Store permits it; adapters should preserve a known outcome |
 
@@ -1229,6 +1243,7 @@ All paths below are project-scoped. Prefix CLI entries with `kata cron` and MCP 
 | `POST` | `/api/v1/projects/{project_id}/cron/workflows/{cron_uid}/restore` | `restoreCronWorkflow` | `workflow restore` | `cron_workflow_restore` |
 | `GET` | `/api/v1/projects/{project_id}/cron/runs` | `listCronRuns` | `run list` | `cron_runs` |
 | `GET` | `/api/v1/projects/{project_id}/cron/runs/stats` | `getCronRunStats` | `run stats` | `cron_run_stats` |
+| `POST` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}/reap` | `reapCronRun` | `run reap` | — |
 | `GET` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}` | `showCronRun` | `run show` | `cron_run` |
 | `GET` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}/usage` | `getCronRunUsage` | `run usage` | — |
 | `PUT` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}` | `observeCronRun` | `run observe` | `cron_run_observe` |
