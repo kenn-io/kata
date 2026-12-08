@@ -17,6 +17,14 @@ All notable changes to kata, grouped by release. Versioned releases start with
   request header; older daemons still accept writes. See
   [Request contribution](reference/http-api.md#request-contribution).
 
+- Keep OpenCode subagents focused: a session started with a parent, such as a
+  task-tool subagent, no longer gets the Kata contract or the lead's inbox in
+  either generated plugin; the lead keeps both. With v1 plugins, children still
+  get them when OpenCode passes no session id or the lookup fails. Rerun
+  `kata agent-hook install opencode` with your original flags and restart
+  OpenCode. See
+  [Native extension setup](workflows/agents.md#native-extension-setup).
+
 ## 0.26.0
 <small>2026-12-08</small>
 
