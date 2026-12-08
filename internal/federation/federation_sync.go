@@ -26,7 +26,6 @@ import (
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kata/internal/lazyre"
-	"go.kenn.io/kata/pkg/federationprovider"
 )
 
 const federationPollLimit = 1000
@@ -74,14 +73,7 @@ var ErrRelayEnrollmentPending = errors.New("relay enrollment pending")
 var ErrProviderAuthorizationPending = errors.New("federation provider authorization pending")
 
 func providerCredentialPending(creds config.FederationCredential, binding db.FederationBinding) bool {
-	if creds.Provider == nil {
-		return false
-	}
-	if creds.Provider.Status != federationprovider.StatusReady || creds.Provider.EndedConfirmed {
-		return true
-	}
-	return binding.Actor != "" && creds.Actor != "" &&
-		strings.TrimSpace(creds.Actor) != strings.TrimSpace(binding.Actor)
+	return creds.ProviderTransportPending(binding.Actor)
 }
 
 // ErrFederationResetBlockedByPendingPush reports that a spoke cannot safely

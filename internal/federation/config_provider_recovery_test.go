@@ -365,14 +365,20 @@ func TestProviderDenialAndEndedRotationRecoverAcrossRestart(t *testing.T) {
 		return req.Operation == "authorize" && req.RequestID != bound.Credential.Provider.RequestID
 	}, "did not attempt replacement authorize")
 	waitForTimerCount(t, clock2, 1)
+	beforeStatus, ok := rec3.ProjectStatus(h.mapping.SpokeProject)
+	require.True(t, ok)
+	require.NotNil(t, beforeStatus.NextAttemptAt)
 
 	rec3.NotifyProviderRefused(h.mapping.SpokeProject, bound.Credential.Provider.RequestID)
 	waitForTimerCount(t, clock2, 2)
+	clock2.Advance(time.Second)
+	waitForTimerCount(t, clock2, 3)
 	status, ok := rec3.ProjectStatus(h.mapping.SpokeProject)
 	require.True(t, ok)
 	assert.Equal(t, "pending", status.State)
 	assert.Equal(t, "denied", status.LastErrorCategory)
 	require.NotNil(t, status.NextAttemptAt)
+	assert.True(t, status.NextAttemptAt.After(*beforeStatus.NextAttemptAt))
 	stop3()
 
 	deniedReplacement := h.saved(t)
@@ -464,6 +470,18 @@ func TestProviderEndedRotationActorMismatchPausesSyncAndUnblocksPeerPush(t *test
 	assert.ErrorIs(t, err, db.ErrNotFound)
 	_, err = h.hubDB.IssueByUID(ctx, peerIssue.UID, db.IncludeDeletedNo)
 	require.NoError(t, err, "peer push on the same hub must not be blocked by A's actor transition")
+
+	// DirectSpokePushPending must also pause on actor mismatch without
+	// contacting the hub or quarantining old-actor edits.
+	bindingA, err := h.spokeDB.FederationBindingByProject(ctx, projectA.ID)
+	require.NoError(t, err)
+	err = federation.DirectSpokePushPending(h.spokeDB, nil, h.credentials)(ctx, bindingA, rotatedA.Credential)
+	require.ErrorIs(t, err, federation.ErrProviderAuthorizationPending)
+	h.mu.Lock()
+	assert.Equal(t, seenBeforeSync, h.seenTokens[rotatedA.Credential.Token], "direct push must not send actor-mismatched token")
+	h.mu.Unlock()
+	_, err = h.spokeDB.ActiveFederationQuarantine(ctx, projectA.ID, db.FederationQuarantineDirectionPush)
+	assert.ErrorIs(t, err, db.ErrNotFound)
 
 	// A move that actually requires A as its source is still rejected.
 	_, err = h.spokeDB.MoveIssueProject(ctx, db.MoveIssueProjectIn{

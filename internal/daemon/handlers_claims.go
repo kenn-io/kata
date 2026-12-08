@@ -752,6 +752,9 @@ func newClaimForwardClient(ctx context.Context, binding db.FederationBinding, cr
 	if cred.RelayEnrollmentPending {
 		return nil, config.FederationCredential{}, api.NewError(http.StatusServiceUnavailable, "federation_offline", "relay enrollment pending", "finish bridge enrollment before forwarding claims", nil)
 	}
+	if cred.ProviderTransportPending(binding.Actor) {
+		return nil, config.FederationCredential{}, api.NewError(http.StatusServiceUnavailable, "federation_offline", "federation provider authorization pending", "wait for provider authorization or resolve any actor mismatch before forwarding claims", nil)
+	}
 	if strings.TrimSpace(cred.Token) == "" {
 		return nil, config.FederationCredential{}, api.NewError(http.StatusServiceUnavailable, "federation_offline", "federation claim credentials are unavailable", "", nil)
 	}

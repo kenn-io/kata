@@ -153,7 +153,7 @@ func cronFederationTransport(ctx context.Context, cfg ServerConfig, projectID in
 // resolveCronHubTransport pins credentials to the binding and keeps shared clients immutable.
 func resolveCronHubTransport(ctx context.Context, cfg ServerConfig, projectUID string, binding db.FederationBinding) (*http.Client, config.FederationCredential, string, error) {
 	cred, found, err := cfg.federationCredentialStore().FederationCredential(ctx, projectUID)
-	if err != nil || !found || cred.Token == "" || cred.RelayEnrollmentPending || cred.LeavePending {
+	if err != nil || !found || cred.Token == "" || cred.RelayEnrollmentPending || cred.LeavePending || cred.ProviderTransportPending(binding.Actor) {
 		return nil, cred, "", cronForwardUnavailable("federation push credentials are unavailable")
 	}
 	credentialOrigin, e1 := httpurl.CanonicalHTTPBaseURL(cred.HubURL)

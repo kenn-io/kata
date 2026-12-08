@@ -388,6 +388,20 @@ func (c FederationCredential) Metadata() FederationCredentialMetadata {
 	return metadata
 }
 
+// ProviderTransportPending reports whether a provider-managed credential must
+// not be used for hub transport yet because authorization is not ready,
+// end-of-access was confirmed, or the approved actor differs from boundActor.
+func (c FederationCredential) ProviderTransportPending(boundActor string) bool {
+	if c.Provider == nil {
+		return false
+	}
+	if c.Provider.Status != federationprovider.StatusReady || c.Provider.EndedConfirmed {
+		return true
+	}
+	return strings.TrimSpace(boundActor) != "" && strings.TrimSpace(c.Actor) != "" &&
+		strings.TrimSpace(c.Actor) != strings.TrimSpace(boundActor)
+}
+
 // DeleteFederationCredential removes one project credential from
 // <KATA_HOME>/credentials.toml. It is idempotent: a missing entry or a missing
 // file is not an error. Called from the daemon leave route, mirroring

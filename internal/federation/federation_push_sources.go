@@ -28,6 +28,9 @@ type directPush struct {
 }
 
 func (p *directPush) push(ctx context.Context, binding *db.FederationBinding, credential config.FederationCredential) error {
+	if providerCredentialPending(credential, *binding) {
+		return ErrProviderAuthorizationPending
+	}
 	p.active[binding.ProjectID] = true
 	defer delete(p.active, binding.ProjectID)
 	baseThrough := db.FederationPushThrough(ctx)

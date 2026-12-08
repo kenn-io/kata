@@ -275,16 +275,23 @@ func TestReconcileProviderTemporaryRefusalKeepsPendingDowngradeRetry(t *testing.
 		require.ErrorIs(t, <-done, context.Canceled)
 	}()
 	waitForTimerCount(t, clock, 1)
+	beforeStatus, ok := rec.ProjectStatus(downgrade.SpokeProject)
+	require.True(t, ok)
+	require.NotNil(t, beforeStatus.NextAttemptAt)
 
 	// A temporary hub refusal during a blocked downgrade must not mark the
-	// unfinished downgrade reconciled or drop its retry schedule.
+	// unfinished downgrade reconciled or drop its retry schedule when the
+	// refused attempt runs.
 	rec.NotifyProviderRefused(downgrade.SpokeProject, before.Credential.Provider.RequestID)
 	waitForTimerCount(t, clock, 2)
+	clock.Advance(time.Second)
+	waitForTimerCount(t, clock, 3)
 	status, ok := rec.ProjectStatus(downgrade.SpokeProject)
 	require.True(t, ok)
 	assert.Equal(t, "conflict", status.State)
 	assert.Equal(t, "binding_conflict", status.LastErrorCategory)
 	require.NotNil(t, status.NextAttemptAt)
+	assert.True(t, status.NextAttemptAt.After(*beforeStatus.NextAttemptAt))
 	assert.Equal(t, before.Credential.Provider.RequestID, f.saved(t).Credential.Provider.RequestID)
 }
 

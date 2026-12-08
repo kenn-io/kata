@@ -2504,9 +2504,11 @@ func formatProviderStatus(status string) string {
 	case federationprovider.StatusSignInRequired:
 		return "sign in through the configured credential provider"
 	case federationprovider.StatusDenied:
-		return "denied by the credential provider; retrying automatically until access is granted"
+		return "denied by the credential provider; retrying automatically; grant access on the hub to resume"
 	case "pending":
-		return "authorization pending; sync resumes once the provider approves"
+		return "authorization pending or replacing an ended connection; sync resumes once the provider approves"
+	case "actor_mismatch":
+		return "paused; provider approved a different actor; leave and rejoin or end the mismatched approval to retry"
 	case "cleanup_pending":
 		return "cleanup pending; retry federation leave when the provider is available"
 	case federationprovider.StatusReleased:
