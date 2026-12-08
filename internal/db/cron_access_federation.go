@@ -15,8 +15,8 @@ import (
 // hop actor, preserving source authorship. The caller handles transport
 // duplicates and adoption exemptions. Legacy ingest holds the access epoch lock
 // through commit (SQLite takes it in the cron callback, PostgreSQL in the ingest
-// transaction fence). Relay ingest takes no epoch lock and relies on its own
-// transaction to order this read against a concurrent grant change.
+// transaction fence). Relay ingest also holds the access epoch lock through
+// commit, acquired by relayGrantTx before this read.
 func RequireFederationCronGrant(ctx context.Context, tx Transaction, projectID int64, projectUID, actor string, event RemoteEvent) error {
 	grant := ""
 	switch {
