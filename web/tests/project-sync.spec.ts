@@ -24,10 +24,7 @@ async function enableSync(page: Page, kata: KataFixture, actor: string): Promise
 
 test.describe('shared sync command geometry', () => {
   test.use({ deviceScaleFactor: 2, hasTouch: true, colorScheme: 'dark' })
-  test('fits a shared sync command to its text', async ({
-    page,
-    diagnosticKata: kata,
-  }, testInfo) => {
+  test('fits a shared sync command to its text', async ({ page, diagnosticKata: kata }) => {
     await page.setViewportSize({ width: 1920, height: 900 })
     await kata.prepareSyncDiagnostic('demo')
     await kata.launch(page, `/kata?scope=${kata.projectUID}`)
@@ -54,11 +51,9 @@ test.describe('shared sync command geometry', () => {
         parseFloat(style.paddingRight)
       )
     })
-    await panel.screenshot({ path: testInfo.outputPath('sync-desktop.png') })
     await page.setViewportSize({ width: 390, height: 844 })
     const mobileBox = await command.boundingBox()
     const mobileContainer = await panel.locator('.sync-attention').boundingBox()
-    await panel.screenshot({ path: testInfo.outputPath('sync-mobile.png') })
     expect(box).not.toBeNull()
     expect(container).not.toBeNull()
     expect(box!.width).toBeLessThan(container!.width - 20)

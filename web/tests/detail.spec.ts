@@ -5,10 +5,7 @@ test.use({ trace: 'off' })
 
 test.describe('large attachment command geometry', () => {
   test.use({ deviceScaleFactor: 2, hasTouch: true, colorScheme: 'dark' })
-  test('fits the large attachment command within its file row', async ({
-    page,
-    kata,
-  }, testInfo) => {
+  test('fits the large attachment command within its file row', async ({ page, kata }) => {
     await page.setViewportSize({ width: 1920, height: 900 })
     const credentials = await kata.launch(page)
     const issue = await kata.seedIssue(page, credentials, {
@@ -61,16 +58,10 @@ test.describe('large attachment command geometry', () => {
         parseFloat(style.paddingRight)
       )
     })
-    await command
-      .locator('xpath=ancestor::li')
-      .screenshot({ path: testInfo.outputPath('attachment-desktop.png') })
     await page.setViewportSize({ width: 390, height: 844 })
     await command.scrollIntoViewIfNeeded()
     const mobileBox = await command.boundingBox()
     const mobileRow = await command.locator('xpath=ancestor::li').boundingBox()
-    await command
-      .locator('xpath=ancestor::li')
-      .screenshot({ path: testInfo.outputPath('attachment-mobile.png') })
     expect(box).not.toBeNull()
     expect(row).not.toBeNull()
     expect(box!.width).toBeLessThan(row!.width - 20)
