@@ -168,7 +168,7 @@ func TestResolverProcess(t *testing.T) {
 			os.Exit(2)
 		}
 		_ = conn.Close()
-		<-t.Context().Done()
+		time.Sleep(time.Second) //nolint:kennlint // sleeptest: Give the caller time to cancel before the helper succeeds.
 	case "missing", "history-unavailable", "unreachable":
 		// A failure reply carries no content or revision; one that did would be malformed.
 		response["status"] = request.Path
@@ -234,7 +234,7 @@ func TestAdapterCallerCancellation(t *testing.T) {
 		require.NoError(t, err)
 	}
 	cancel()
-	require.ErrorContains(t, <-done, "unreachable")
+	require.EqualError(t, <-done, "file evidence unreachable")
 }
 
 func TestFileReferenceRoundTripProperty(t *testing.T) {
