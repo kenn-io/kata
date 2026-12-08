@@ -157,6 +157,30 @@ func TestProviderLeaveRejectsReservationChangedAfterConfirmation(t *testing.T) {
 	require.False(t, saved.LeavePending)
 }
 
+func TestProviderLeaveConfirmationDeadlinePreservesState(t *testing.T) {
+	_, mapping := providerMapping(t)
+	logPath := filepath.Join(t.TempDir(), "operations")
+	t.Setenv("KATA_TEST_PROVIDER_LOG", logPath)
+	t.Setenv("KATA_TEST_PROVIDER_CONFIRM_BLOCK", "1")
+	store := openReplicaServiceStore(t)
+	f := seedPendingProviderMove(t, store, mapping)
+	credentials := config.DefaultFederationCredentialStore()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	_, err := daemon.PrepareFederationReplicaLeave(ctx, store, credentials, f.source.ID, "")
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
+	operations, err := os.ReadFile(logPath) //nolint:gosec // The path is in this test's temporary directory.
+	require.NoError(t, err)
+	require.Equal(t, "confirm_ended\n", string(operations))
+	saved, found, err := credentials.FederationCredential(t.Context(), f.source.UID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.False(t, saved.LeavePending)
+	var fenced bool
+	require.NoError(t, store.QueryRowContext(t.Context(), `SELECT EXISTS(SELECT 1 FROM meta WHERE key=?)`, db.FederationLeaveFencePrefix+f.source.UID).Scan(&fenced))
+	require.False(t, fenced)
+}
+
 func TestProviderLeavePhasesAfterAccessEndedPreserveMovedHistory(t *testing.T) {
 	_, mapping := providerMapping(t)
 	t.Setenv("KATA_TEST_PROVIDER_CONFIRM_STATUS", "released")
@@ -315,6 +339,9 @@ func TestFederationProviderProcess(_ *testing.T) {
 		if f.Close() != nil {
 			os.Exit(2)
 		}
+	}
+	if request.Operation == "confirm_ended" && os.Getenv("KATA_TEST_PROVIDER_CONFIRM_BLOCK") == "1" {
+		time.Sleep(time.Minute)
 	}
 	entries, err := config.ReadFederationCredentials()
 	if err != nil {
