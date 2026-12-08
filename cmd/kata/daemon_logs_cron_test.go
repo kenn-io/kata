@@ -17,7 +17,7 @@ func TestDaemonCronLogsChronologyAndFilters(t *testing.T) {
 		"dispatch.jsonl.1": {{"version": 1, "job_uid": "JOB-A", "reason": "delivered", "skipped": map[string]any{"count": 2}, "n": 1}},
 		"dispatch.jsonl": {
 			{"version": 1, "job_uid": "JOB-A", "reason": "idle", "n": 2},
-			{"version": 1, "job_uid": "JOB-B", "reason": "delivered", "skipped": map[string]any{"count": 1}, "n": 3},
+			{"version": 1, "job_uid": "JOB-B", "reason": "idle", "n": 3},
 		},
 	})
 	resetFlags(t)
