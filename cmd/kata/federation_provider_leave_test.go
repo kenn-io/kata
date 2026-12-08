@@ -44,7 +44,6 @@ func TestProviderCleanupStartupReportsUnreadableCredentials(t *testing.T) {
 
 func TestFederationLeaveUsesProviderAndRetainsOfflineCleanup(t *testing.T) {
 	resetFlags(t)
-	t.Setenv("KATA_HTTP_TIMEOUT", "2s")
 	env := testenv.New(t)
 	t.Setenv("KATA_TEST_LEAVE_PROVIDER", "1")
 	t.Setenv("KATA_TEST_LEAVE_DECISION", "unavailable")
@@ -84,7 +83,9 @@ func TestFederationLeaveUsesProviderAndRetainsOfflineCleanup(t *testing.T) {
 	assert.True(t, c.Equal(untouched), "archive refusal must precede provider release")
 
 	t.Setenv("KATA_TEST_LEAVE_DELAY", "3s")
+	t.Setenv("KATA_HTTP_TIMEOUT", "2s")
 	_, _, err = runCmdCapture(t, env, "federation", "leave", "--project", project.Name, "--yes")
+	t.Setenv("KATA_HTTP_TIMEOUT", "5s")
 	require.Error(t, err)
 	t.Setenv("KATA_TEST_LEAVE_DELAY", "")
 	assert.Contains(t, err.Error(), "cleanup is pending")
