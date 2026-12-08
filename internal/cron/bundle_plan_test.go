@@ -379,6 +379,32 @@ func TestBundlePlanValidatesInputsBeforeWrites(t *testing.T) {
 	})
 }
 
+// Ordinary workflow writes reject null argv shapes before typed decoding turns
+// them into empty strings, so a bundle must not plan them as runnable steps.
+func TestBundlePlanRejectsNullWorkflowArguments(t *testing.T) {
+	plan := func(definition string) (ImportPlan, error) {
+		b := bundlePlanFixture(t)
+		b.Workflows[0].Definition = jsontext.Value(definition)
+		return PlanBundle(b, BundleTarget{ProjectUID: b.Source.ProjectUID})
+	}
+	for name, definition := range map[string]string{
+		"null argv":         `{"version":1,"steps":[{"key":"literal","kind":"argv","argv":null}]}`,
+		"null argv element": `{"version":1,"steps":[{"key":"literal","kind":"argv","argv":["printf",null]}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := plan(definition)
+			require.ErrorIs(t, err, ErrInvalid)
+		})
+	}
+	t.Run("empty argument keeps its value", func(t *testing.T) {
+		got, err := plan(`{"version":1,"steps":[{"key":"literal","kind":"argv","argv":["printf",""]}]}`)
+		require.NoError(t, err)
+		workflow, err := ParseWorkflow(got.Workflows[0].Definition)
+		require.NoError(t, err)
+		require.Equal(t, []string{"printf", ""}, workflow.Steps[0].Argv)
+	})
+}
+
 // The daemon refuses an execute job whose existing issue differs from its
 // date-source issue. Planning compares the remapped issues, so mappings decide
 // the result and unresolved refs keep the missing-mapping diagnostic.

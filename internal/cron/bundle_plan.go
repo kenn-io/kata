@@ -63,8 +63,8 @@ func PlanBundle(b Bundle, target BundleTarget) (ImportPlan, error) {
 		return entriesCopy
 	}
 	for _, entry := range ordered(b.Workflows) {
-		var workflow WorkflowDefinition
-		if err := decode(entry.Definition, &workflow, BundleLimit); err != nil {
+		workflow, err := entry.DecodeWorkflow()
+		if err != nil {
 			return plan, err
 		}
 		if err := workflow.Validate(); err != nil {
