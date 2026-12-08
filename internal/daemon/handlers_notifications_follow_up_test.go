@@ -19,6 +19,12 @@ import (
 	"hegel.dev/go/hegel"
 )
 
+func notificationMetadataValue(t require.TestingT, raw db.JSONBlob, key string) jsontext.Value {
+	var values map[string]jsontext.Value
+	require.NoError(t, json.Unmarshal([]byte(raw), &values))
+	return values[key]
+}
+
 // The public contract requires both fields to commit in one event, on both stores.
 func TestNotifyFollowUpAtomicMetadata(t *testing.T) {
 	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
@@ -37,12 +43,12 @@ func TestNotifyFollowUpAtomicMetadata(t *testing.T) {
 		resp, raw := postJSON(t, ts, path, body)
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 		var out struct {
-			ScheduledOn string   `json:"scheduled_on"`
-			Changed     bool     `json:"changed"`
-			Event       db.Event `json:"event"`
+			Issue   db.Issue `json:"issue"`
+			Changed bool     `json:"changed"`
+			Event   db.Event `json:"event"`
 		}
 		require.NoError(t, json.Unmarshal(raw, &out))
-		require.Equal(t, "2099-11-10", out.ScheduledOn)
+		require.JSONEq(t, `"2099-11-10"`, string(notificationMetadataValue(t, out.Issue.Metadata, "scheduled_on")))
 		require.True(t, out.Changed)
 		events, err := store.EventsAfter(t.Context(), db.EventsAfterParams{AfterID: before, ProjectID: project.ID, IssueUID: issue.UID, Limit: 10})
 		require.NoError(t, err)
@@ -82,10 +88,11 @@ func TestNotifyFollowUpAtomicMetadata(t *testing.T) {
 		require.Equal(t, 200, resp.StatusCode, string(raw))
 		require.NoError(t, json.Unmarshal(raw, &out))
 		require.False(t, out.Changed)
-		require.Equal(t, "2099-11-10", out.ScheduledOn)
+		require.JSONEq(t, `"2099-11-10"`, string(notificationMetadataValue(t, out.Issue.Metadata, "scheduled_on")))
 		var repeat map[string]any
 		require.NoError(t, json.Unmarshal(raw, &repeat))
 		require.NotContains(t, repeat, "event")
+		require.NotContains(t, repeat, "scheduled_on")
 		unchanged, err := store.IssueByID(t.Context(), issue.ID)
 		require.NoError(t, err)
 		require.Equal(t, saved, unchanged)
@@ -122,10 +129,10 @@ func TestNotifyFollowUpDateAgreement(t *testing.T) {
 		follow, raw := postJSON(t, ts, path, map[string]any{"actor": "coordinator", "to": "alex", "message": "Please decide", "scheduled_on": value})
 		require.Equal(ht, schedule.StatusCode, follow.StatusCode, string(raw))
 		var response struct {
-			ScheduledOn string `json:"scheduled_on"`
+			Issue db.Issue `json:"issue"`
 		}
 		require.NoError(ht, json.Unmarshal(raw, &response))
-		require.Equal(ht, value, response.ScheduledOn)
+		require.JSONEq(ht, fmt.Sprintf("%q", value), string(notificationMetadataValue(ht, response.Issue.Metadata, "scheduled_on")))
 		current, err := h.DB().IssueByID(t.Context(), followIssue.ID)
 		require.NoError(ht, err)
 		var values map[string]any
@@ -151,10 +158,10 @@ func TestNotifyFollowUpArbitraryDateAgreement(t *testing.T) {
 			after, err := h.DB().IssueByID(t.Context(), followIssue.ID)
 			require.NoError(ht, err)
 			var response struct {
-				ScheduledOn string `json:"scheduled_on"`
+				Issue db.Issue `json:"issue"`
 			}
 			require.NoError(ht, json.Unmarshal(raw, &response))
-			require.Equal(ht, value, response.ScheduledOn)
+			require.JSONEq(ht, fmt.Sprintf("%q", value), string(notificationMetadataValue(ht, response.Issue.Metadata, "scheduled_on")))
 			var values map[string]any
 			require.NoError(ht, json.Unmarshal([]byte(after.Metadata), &values))
 			require.Equal(ht, value, values["scheduled_on"])

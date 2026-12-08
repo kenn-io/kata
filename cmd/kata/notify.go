@@ -346,19 +346,39 @@ func notificationValidationError(message string) *cliError {
 }
 
 func printNotificationMutation(cmd *cobra.Command, response []byte, verb, recipient, requestedProject string) error {
+	var decoded metaPatchResponse
+	if err := json.Unmarshal(response, &decoded); err != nil {
+		return err
+	}
+	var scheduledOn *string
+	if cmd.Flags().Changed("follow-up") {
+		if value, ok := decoded.Issue.Metadata["scheduled_on"]; ok {
+			var date string
+			if err := json.Unmarshal(value, &date); err != nil {
+				return err
+			}
+			scheduledOn = &date
+		}
+	}
 	if currentOutputMode() == outputJSON {
 		var output bytes.Buffer
-		if err := emitJSON(&output, jsontext.Value(response)); err != nil {
+		var payload jsontext.Value = response
+		if scheduledOn != nil {
+			var fields map[string]jsontext.Value
+			if err := json.Unmarshal(response, &fields); err != nil {
+				return err
+			}
+			fields["scheduled_on"] = decoded.Issue.Metadata["scheduled_on"]
+			var err error
+			payload, err = json.Marshal(fields, json.Deterministic(true))
+			if err != nil {
+				return err
+			}
+		}
+		if err := emitJSON(&output, payload); err != nil {
 			return err
 		}
 		_, err := fmt.Fprint(cmd.OutOrStdout(), output.String())
-		return err
-	}
-	var decoded struct {
-		metaPatchResponse
-		ScheduledOn *string `json:"scheduled_on"`
-	}
-	if err := json.Unmarshal(response, &decoded); err != nil {
 		return err
 	}
 	displayRef, err := mutationIssueRefForOutput(cmd, response, requestedProject)
@@ -371,8 +391,8 @@ func printNotificationMutation(cmd *cobra.Command, response []byte, verb, recipi
 			return nil
 		}
 		scheduled := ""
-		if decoded.ScheduledOn != nil {
-			scheduled = " scheduled_on=" + agentValue(*decoded.ScheduledOn)
+		if scheduledOn != nil {
+			scheduled = " scheduled_on=" + agentValue(*scheduledOn)
 		}
 		_, err := fmt.Fprintf(cmd.OutOrStdout(), "OK notify %s to=%s changed=%t%s\n",
 			agentValue(decoded.Issue.ShortID), agentValue(recipient), decoded.Changed, scheduled)
@@ -382,8 +402,8 @@ func printNotificationMutation(cmd *cobra.Command, response []byte, verb, recipi
 		return nil
 	}
 	scheduled := ""
-	if decoded.ScheduledOn != nil {
-		scheduled = " scheduled_on=" + textsafe.Line(*decoded.ScheduledOn)
+	if scheduledOn != nil {
+		scheduled = " scheduled_on=" + textsafe.Line(*scheduledOn)
 	}
 	_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s %s for %s%s\n",
 		textsafe.Line(verb), textsafe.Line(decoded.Issue.ShortID), textsafe.Line(recipient), scheduled)

@@ -6085,11 +6085,10 @@ func (n NotifyIssueRequestBody) Validate() error {
 }
 
 type NotifyIssueResponseBody struct {
-	Changed     bool     `json:"changed"`
-	Event       *Event   `json:"event,omitempty"`
-	Issue       Issue    `json:"issue"`
-	Recipients  []string `json:"recipients" validate:"required"`
-	ScheduledOn *string  `json:"scheduled_on,omitempty"`
+	Changed    bool     `json:"changed"`
+	Event      *Event   `json:"event,omitempty"`
+	Issue      Issue    `json:"issue"`
+	Recipients []string `json:"recipients" validate:"required"`
 }
 
 func (n NotifyIssueResponseBody) Validate() error {

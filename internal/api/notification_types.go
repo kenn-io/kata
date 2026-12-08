@@ -39,10 +39,9 @@ type NotifyIssueRequest struct {
 type NotifyIssueResponse struct {
 	ProjectNameHeader
 	Body struct {
-		Issue       db.Issue  `json:"issue"`
-		Event       *db.Event `json:"event,omitempty"`
-		Changed     bool      `json:"changed"`
-		ScheduledOn *string   `json:"scheduled_on,omitempty"`
-		Recipients  []string  `json:"recipients"`
+		Issue      db.Issue  `json:"issue"`
+		Event      *db.Event `json:"event,omitempty"`
+		Changed    bool      `json:"changed"`
+		Recipients []string  `json:"recipients"`
 	}
 }

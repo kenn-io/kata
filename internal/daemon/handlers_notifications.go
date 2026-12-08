@@ -203,15 +203,6 @@ func registerNotificationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		out := &api.NotifyIssueResponse{}
 		out.Body.Issue = result.Issue
 		out.Body.Changed = result.Changed
-		if in.Body.ScheduledOn != nil {
-			var planning struct {
-				ScheduledOn *string `json:"scheduled_on"`
-			}
-			if err := json.Unmarshal([]byte(result.Issue.Metadata), &planning); err != nil {
-				return nil, internalAPIError(err)
-			}
-			out.Body.ScheduledOn = planning.ScheduledOn
-		}
 		out.Body.Recipients = recipients
 		if out.Body.Recipients == nil {
 			out.Body.Recipients = []string{}

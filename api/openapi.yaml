@@ -5793,8 +5793,6 @@ components:
           items:
             type: string
           type: array
-        scheduled_on:
-          type: string
       required:
         - issue
         - changed
