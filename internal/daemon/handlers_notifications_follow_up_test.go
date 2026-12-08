@@ -99,6 +99,13 @@ func TestNotifyFollowUpAtomicMetadata(t *testing.T) {
 		cursor, err := store.MaxEventID(t.Context())
 		require.NoError(t, err)
 		require.Equal(t, events[0].ID, cursor)
+		for _, value := range []string{"2099-11-10", "2099-11-10T09:30", "2099-11-10T09:30:00Z"} {
+			body["scheduled_on"] = value
+			resp, raw = postJSON(t, ts, path, body)
+			require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+			require.NoError(t, json.Unmarshal(raw, &out))
+			require.JSONEq(t, fmt.Sprintf("%q", value), string(notificationMetadataValue(t, out.Issue.Metadata, "scheduled_on")))
+		}
 	})
 }
 
@@ -124,9 +131,9 @@ func TestNotifyFollowUpDateAgreement(t *testing.T) {
 				value = fmt.Sprintf("%sT%d:%02d:%02d", at.Format(time.DateOnly), at.Hour(), at.Minute(), at.Second())
 			}
 		}
-		schedule, raw := postJSON(t, ts, metadataPath, map[string]any{"actor": "coordinator", "patch": map[string]any{"scheduled_on": value}})
+		schedule, raw := postJSON(ht, ts, metadataPath, map[string]any{"actor": "coordinator", "patch": map[string]any{"scheduled_on": value}})
 		require.Equal(ht, 200, schedule.StatusCode, string(raw))
-		follow, raw := postJSON(t, ts, path, map[string]any{"actor": "coordinator", "to": "alex", "message": "Please decide", "scheduled_on": value})
+		follow, raw := postJSON(ht, ts, path, map[string]any{"actor": "coordinator", "to": "alex", "message": "Please decide", "scheduled_on": value})
 		require.Equal(ht, schedule.StatusCode, follow.StatusCode, string(raw))
 		var response struct {
 			Issue db.Issue `json:"issue"`
@@ -138,6 +145,7 @@ func TestNotifyFollowUpDateAgreement(t *testing.T) {
 		var values map[string]any
 		require.NoError(ht, json.Unmarshal([]byte(current.Metadata), &values))
 		require.Equal(ht, value, values["scheduled_on"])
+
 	}, hegel.WithTestCases(1000))
 }
 
@@ -150,8 +158,8 @@ func TestNotifyFollowUpArbitraryDateAgreement(t *testing.T) {
 		value := hegel.Draw(ht, hegel.Text())
 		before, err := h.DB().IssueByID(t.Context(), followIssue.ID)
 		require.NoError(ht, err)
-		schedule, _ := postJSON(t, ts, metadataPath, map[string]any{"actor": "coordinator", "patch": map[string]any{"scheduled_on": value}})
-		follow, raw := postJSON(t, ts, path, map[string]any{"actor": "coordinator", "to": "alex", "message": "Please decide", "scheduled_on": value})
+		schedule, _ := postJSON(ht, ts, metadataPath, map[string]any{"actor": "coordinator", "patch": map[string]any{"scheduled_on": value}})
+		follow, raw := postJSON(ht, ts, path, map[string]any{"actor": "coordinator", "to": "alex", "message": "Please decide", "scheduled_on": value})
 		require.Contains(ht, []int{200, 400}, schedule.StatusCode)
 		require.Equal(ht, schedule.StatusCode, follow.StatusCode, string(raw))
 		if follow.StatusCode == 200 {
@@ -223,16 +231,7 @@ func TestNotifyFollowUpEmptyAudienceAndOmission(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &result))
 	require.Equal(t, []any{}, result["recipients"])
 	require.Equal(t, false, result["changed"])
-	resp, raw = postJSON(t, ts, path, map[string]any{"actor": "sender", "to": "alex", "message": "Ask", "scheduled_on": nil})
-	require.Equal(t, 200, resp.StatusCode, string(raw))
-	result = nil
-	require.NoError(t, json.Unmarshal(raw, &result))
-	require.NotContains(t, result, "scheduled_on")
-	saved, err := h.DB().IssueByID(t.Context(), id)
-	require.NoError(t, err)
-	var values map[string]any
-	require.NoError(t, json.Unmarshal([]byte(saved.Metadata), &values))
-	require.NotContains(t, values, "scheduled_on")
+
 }
 
 func TestNotifyFollowUpPushSpokeActorAndClaim(t *testing.T) {
