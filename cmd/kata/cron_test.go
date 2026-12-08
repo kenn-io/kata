@@ -1049,3 +1049,54 @@ func TestCronRunStatsRejectsEmptyFilters(t *testing.T) {
 		})
 	}
 }
+
+func TestCronCLIArgvWorkflowRoundTripAndValidation(t *testing.T) {
+	t.Setenv("KATA_AUTHOR", "worker")
+	env := testenv.New(t)
+	_, err := env.DB.CreateProject(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	wfUID := cronCLIUID(t)
+	wantArgv := []string{"/usr/bin/env", "", "  spaces  ", "$(whoami)", "line1\nline2"}
+	file := cronCLIFile(t, map[string]any{
+		"name": "Literal CLI",
+		"definition": map[string]any{
+			"version": 1,
+			"steps":   []map[string]any{{"key": "run", "kind": "argv", "argv": wantArgv}},
+		},
+	})
+	out, _, err := executeCronCLI(t, env.URL, nil, "workflow", "validate", "--file", file)
+	require.NoError(t, err)
+	var vr api.CronValidationResult
+	require.NoError(t, json.Unmarshal([]byte(out), &vr))
+	require.True(t, vr.Valid, "%s", out)
+
+	out, _, err = executeCronCLI(t, env.URL, nil, "workflow", "create", "--uid", wfUID, "--file", file)
+	require.NoError(t, err)
+	var created struct {
+		Workflow api.CronWorkflow `json:"workflow"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &created))
+	require.Equal(t, wantArgv, created.Workflow.Definition.Steps[0].Argv)
+
+	out, _, err = executeCronCLI(t, env.URL, nil, "workflow", "show", wfUID)
+	require.NoError(t, err)
+	var shown struct {
+		Workflow api.CronWorkflow `json:"workflow"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &shown))
+	require.Equal(t, wantArgv, shown.Workflow.Definition.Steps[0].Argv)
+
+	// Invalid argv shapes are rejected and save nothing.
+	for _, raw := range []string{
+		`{"name":"Bad","definition":{"version":1,"steps":[{"key":"run","kind":"argv","argv":["echo",null]}]}}`,
+		`{"name":"Bad","definition":{"version":1,"steps":[{"key":"run","kind":"command","command":"true","argv":["true"]}]}}`,
+	} {
+		badFile := filepath.Join(t.TempDir(), "bad.json")
+		require.NoError(t, os.WriteFile(badFile, []byte(raw), 0o600))
+		badUID := cronCLIUID(t)
+		_, _, err := executeCronCLI(t, env.URL, nil, "workflow", "create", "--uid", badUID, "--file", badFile)
+		require.Error(t, err)
+		_, _, err = executeCronCLI(t, env.URL, nil, "workflow", "show", badUID)
+		require.Error(t, err)
+	}
+}

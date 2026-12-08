@@ -137,6 +137,17 @@
   ],
   "customManagers": [
     {
+      "description": [
+        "The PostgreSQL CI matrix and test containers pin pgvector images by version and digest."
+      ],
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/test\\.yml$/", "/^internal/testenv/pgenv\\.go$/"],
+      "matchStrings": [
+        "(?<depName>pgvector/pgvector):(?<currentValue>[^@\\s\"]+)@(?<currentDigest>sha256:[a-f0-9]+)"
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
       "customType": "regex",
       "managerFilePatterns": ["/^\\.github/workflows/test\\.yml$/"],
       "matchStrings": [

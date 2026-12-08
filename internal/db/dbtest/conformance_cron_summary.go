@@ -248,7 +248,7 @@ func checkCronSummaryProbeCandidates(t *testing.T, store db.Storage, backend Bac
 	features, err := db.ProjectRequiredEventFeatures(ctx, probe, project.UID, postgres)
 	require.NoError(t, err)
 	require.Equal(t, db.CronEventFeature, features)
-	require.Equal(t, []int{0, 0}, probe.candidates, "v1 rows must not reach summary decoding")
+	require.Equal(t, []int{0, 0, 0}, probe.candidates, "v1 rows must not reach summary decoding")
 	exec := store.(interface {
 		ExecContext(context.Context, string, ...any) (sql.Result, error)
 	})
@@ -258,7 +258,7 @@ func checkCronSummaryProbeCandidates(t *testing.T, store db.Storage, backend Bac
 	features, err = db.ProjectRequiredEventFeatures(ctx, probe, project.UID, postgres)
 	require.NoError(t, err)
 	require.Equal(t, db.MergeEventFeatures(db.CronRunSummaryV2Feature, db.CronEventFeature), features)
-	require.Equal(t, []int{1, 0}, probe.candidates, "projection-only structured evidence remains a candidate")
+	require.Equal(t, []int{1, 0, 0}, probe.candidates, "projection-only structured evidence remains a candidate")
 	// Retained escaped event evidence must survive a v1 projection rewrite too.
 	_, err = exec.ExecContext(ctx, `UPDATE cron_runs SET summary_json=$1 WHERE uid=$2`, `{"version":1}`, id)
 	require.NoError(t, err)
@@ -268,9 +268,9 @@ func checkCronSummaryProbeCandidates(t *testing.T, store db.Storage, backend Bac
 	features, err = db.ProjectRequiredEventFeatures(ctx, probe, project.UID, postgres)
 	require.NoError(t, err)
 	require.Equal(t, db.MergeEventFeatures(db.CronRunSummaryV2Feature, db.CronEventFeature), features)
-	require.Equal(t, []int{1, 0}, probe.candidates)
+	require.Equal(t, []int{1, 0, 0}, probe.candidates)
 	probe.candidates = nil
-	require.NoError(t, db.RequireProjectEventFeatures(db.WithRelayPeerEventFeatures(ctx, db.CronRunSummaryV2Feature), probe, project.UID, postgres))
+	require.NoError(t, db.RequireProjectEventFeatures(db.WithRelayPeerEventFeatures(ctx, db.SupportedEventFeatures), probe, project.UID, postgres))
 	require.Empty(t, probe.candidates, "a fully capable relay gate must not read candidates")
 	return nil
 }

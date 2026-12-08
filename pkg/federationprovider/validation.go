@@ -60,7 +60,7 @@ func decodeRequest(data []byte) (Request, error) {
 	if request.Operation == "authorize" && !fieldsPresent(fields, authorizationFields, true) {
 		return Request{}, ErrInvalidRequest
 	}
-	if request.Operation == "release" {
+	if request.Operation == "release" || request.Operation == "confirm_ended" {
 		if _, present := fields["candidate_token"]; present {
 			return Request{}, ErrInvalidRequest
 		}
@@ -77,7 +77,7 @@ func validRequest(request Request) bool {
 	if request.Version != 1 || request.RequestID == (uuid.UUID{}) {
 		return false
 	}
-	if request.Operation == "release" {
+	if request.Operation == "release" || request.Operation == "confirm_ended" {
 		_, validBase := httpsBase(request.HubURL)
 		return request.CandidateToken == "" &&
 			(request.HubURL == "" || validBase) &&
@@ -113,7 +113,7 @@ func decodeResponse(data []byte, request Request) (Response, error) {
 	}
 	switch response.Status {
 	case StatusReleased:
-		if request.Operation == "release" {
+		if request.Operation == "release" || request.Operation == "confirm_ended" {
 			return response, nil
 		}
 	case StatusConflict, StatusDenied, StatusUnavailable:

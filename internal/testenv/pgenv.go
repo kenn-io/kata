@@ -41,6 +41,11 @@ type sharedPostgresServer struct {
 	err error
 }
 
+// pgvectorImage is the PostgreSQL 17 server that automatic test containers
+// run when KATA_TEST_POSTGRES_DSN is unset. The digest keeps the pgvector
+// version fixed until Renovate proposes a bump.
+const pgvectorImage = "pgvector/pgvector:1.0.0-pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061"
+
 const postgresAutoContainerEnv = "KATA_TEST_POSTGRES_AUTO_CONTAINER"
 const plainPostgresDSNEnv = "KATA_TEST_PLAIN_POSTGRES_DSN"
 
@@ -68,7 +73,7 @@ const plainPostgresDSNEnv = "KATA_TEST_PLAIN_POSTGRES_DSN"
 //nolint:revive // t is the canonical first arg for testing helpers
 func NewPostgresContainer(t *testing.T, ctx context.Context) (string, func()) {
 	return newPostgresContainer(
-		ctx, t, "pgvector/pgvector:pg17", os.Getenv("KATA_TEST_POSTGRES_DSN"),
+		ctx, t, pgvectorImage, os.Getenv("KATA_TEST_POSTGRES_DSN"),
 	)
 }
 
@@ -78,7 +83,7 @@ func NewPostgresContainer(t *testing.T, ctx context.Context) (string, func()) {
 //nolint:revive // t is the canonical first arg for testing helpers
 func NewPostgresWithPgvectorContainer(t *testing.T, ctx context.Context) (string, func()) {
 	dsn, cleanup := newPostgresContainer(
-		ctx, t, "pgvector/pgvector:pg17", os.Getenv("KATA_TEST_POSTGRES_DSN"),
+		ctx, t, pgvectorImage, os.Getenv("KATA_TEST_POSTGRES_DSN"),
 	)
 	if err := installTestPgvector(ctx, dsn); err != nil {
 		cleanup()
@@ -154,7 +159,7 @@ func NewPostgresTemplate(prepare func(ctx context.Context, dsn string) error) *P
 //nolint:revive // t is the canonical first arg for testing helpers
 func (tmpl *PostgresTemplate) NewDatabase(t testing.TB, ctx context.Context) (string, func()) {
 	t.Helper()
-	baseDSN := postgresServerDSN(ctx, t, "pgvector/pgvector:pg17", os.Getenv("KATA_TEST_POSTGRES_DSN"))
+	baseDSN := postgresServerDSN(ctx, t, pgvectorImage, os.Getenv("KATA_TEST_POSTGRES_DSN"))
 	server := tmpl.on(ctx, baseDSN)
 	if server.err != nil {
 		t.Fatalf("prepare PostgreSQL test template: %v", server.err)

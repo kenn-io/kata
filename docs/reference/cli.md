@@ -84,7 +84,7 @@ Kata writes errors to stderr in your selected output mode.
 | 4 | Not found. |
 | 5 | Conflict. |
 | 6 | Confirmation required. |
-| 7 | Daemon unavailable or server busy. |
+| 7 | Daemon unavailable, federation offline, claim pending, or server busy. |
 | 8 | Wait timeout. |
 
 CLI panics exit with code 1 as internal errors, while daemon and background task
@@ -722,7 +722,7 @@ workspace's project. Pass `--workspace` or `--project` to select one explicit
 project, `--projects` to fix an allowlist of project names pinned by immutable
 project UID, or `--all` to follow every project in the selected daemon catalog.
 The startup scope and actor apply to every tool call. The initial catalog
-contains section loaders that progressively expose the detailed typed tools.
+contains issue discovery and mutation tools and section loaders for other tools.
 Optional `--storage-root` and repeatable `--storage-target alias=path-or-DSN`
 enable the host-local JSONL tools, which are otherwise absent. Daemon-wide token
 tools stay absent unless you explicitly pass `--enable-token-admin`. For
@@ -1353,6 +1353,15 @@ individual identity tokens. See
 Pass `--if-unowned` when competing workers must claim only a currently
 unassigned issue; it conflicts even if the current actor already holds the
 assignment. `--force` may replace another actor's assignment.
+
+On a push-enabled spoke, `kata claim --ttl` bounds its pending push, hub claim,
+and move recovery under one deadline inside `KATA_HTTP_TIMEOUT` (default 5 s).
+If the hub stalls before the claim is sent, Kata exits with code 7 and
+`federation_offline`, naming the project and hub leg. If the request was already
+written to the hub, Kata exits with code 7 and `claim_pending`; retrying the
+same `--if-unowned --ttl` command on that spoke recovers the assignment if the
+first attempt committed on the hub, without taking over another session's claim.
+Raise `KATA_HTTP_TIMEOUT` when a slow hub needs more time.
 
 An actual owner change advances the issue revision, while a repeated permanent
 claim by the same owner does not. Passing `--if-match` on a later metadata write
@@ -2911,6 +2920,7 @@ kata cron run list [--limit 100] [--before-uid <uid>] [--job-uid <job-uid>] [--s
 kata cron run show <run-uid> --json
 kata cron run stats [--job-uid <uid> | --workflow-uid <uid>] [--since <RFC3339|Nd|Nh>] [--until <RFC3339>] [--bucket day] [--timezone <IANA>] --json
 kata cron run usage <run-uid> [--json|--agent]
+kata cron run reap <run-uid> [--apply] [--force] --json
 kata show <issue-ref> --planning-dates --json
 ```
 
@@ -2929,6 +2939,11 @@ refuses older daemons with an upgrade message. See
 [run summaries](cron.md#structured-run-summaries) for the reason grammar.
 See [Run statistics](cron.md#run-statistics) for window and truncation rules.
 The planning-date read returns native resolved dates without changing readiness.
+
+`run reap` acts on one stale running run. By default it previews the decision
+and writes nothing. `--apply` records an `unknown` outcome, and `--force`
+permits a run before its stale deadline. See
+[Reap abandoned evidence](cron.md#reap-abandoned-evidence).
 
 ## Federation
 

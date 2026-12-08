@@ -62,7 +62,8 @@ type ServerConfig struct {
 	// the configured storage backend implements db.UIStore.
 	UIStore db.UIStore
 	// UIClock supplies the current time for browser readiness, token status,
-	// and cron run staleness. Nil uses the system clock.
+	// and cron run staleness and reap decisions. Nil uses the system clock.
+	// It never drives a background execution loop.
 	UIClock func() time.Time
 	// DefaultTimezone applies to civil schedules without an issue-level
 	// timezone. Empty preserves the UTC default.
@@ -187,6 +188,11 @@ type ServerConfig struct {
 	// federationPollWaits is owned by the server NewServer builds; it bounds
 	// and wakes held federation event polls.
 	federationPollWaits *federationPollWaits
+
+	// forwardedClaims is owned by the server NewServer builds; it tracks
+	// uncertain spoke-to-hub timed claims so a retried --if-unowned --ttl
+	// request can safely recover an earlier attempt that landed on the hub.
+	forwardedClaims *forwardedClaimTracker
 
 	// Embedder is the semantic-search embedding client. Nil means semantic
 	// search is disabled and the search handler falls back to lexical-only.
@@ -423,6 +429,7 @@ func NewServer(cfg ServerConfig) *Server {
 	withExternalRootAdministration(humaAPI, cfg.Auth.AllowIdentityConnectorAdministration)
 
 	cfg.federationPollWaits = newFederationPollWaits(federationPollCPUs())
+	cfg.forwardedClaims = newForwardedClaimTracker()
 	s := &Server{
 		cfg: cfg, api: humaAPI,
 		federationIngestAdmission:   make(chan struct{}, 2),
@@ -486,7 +493,7 @@ func (s *Server) HandlerFor(policy ListenerPolicy) (http.Handler, error) {
 		base := s.withFederationSigning(s.baseHandler, true)
 		base = withProjectAuthorization(s.cfg.DB, s.cfg.HostAccess != nil, s.cfg.TrustCallerAuthentication,
 			s.authPolicy.SelfAuthenticatedRoutes, s.noProjectDataRoutes, base)
-		return base, nil
+		return withRequestBudget(s.cfg, base), nil
 	}
 	base := s.baseHandler
 	if base == nil {
@@ -515,7 +522,7 @@ func (s *Server) HandlerFor(policy ListenerPolicy) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	return handler, nil
+	return withRequestBudget(s.cfg, handler), nil
 }
 
 // API returns the underlying huma.API for handler registration in tests.

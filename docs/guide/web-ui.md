@@ -1,15 +1,28 @@
 ---
 title: Web UI
 description: Browse and manage Kata projects and issues in the daemon-served browser application.
-last_edited: 2026-12-07
+last_edited: 2026-12-08
 ---
 
 # Web UI
 
-Kata's Web UI is a browser client for the same daemon and issue data that the
-CLI and TUI use. You can manage projects, issue collections, issue details,
-relationships, recurrences, and configured daemons without running a separate
-application server.
+Kata's Web UI is a browser client served directly by the daemon over the same
+ledger that the CLI and TUI use.
+
+- [Open the application](#open-the-application): launch `kata ui` or open a
+  specific issue directly.
+- [Projects, lists, and collections](#navigate-projects-and-collections):
+  Inbox, Today, Scheduled, Delegated, All open, Logbook, and Settings.
+- [Needs attention](#needs-attention): open work waiting on a human (`stuck`,
+  `needs-human`, `kata notify` requests, and `needs-review`).
+- [Work on a board](#work-on-a-board): switch any project or **All open** to
+  Open, In progress, Needs attention, and Closed columns.
+- [Manage an issue](#manage-an-issue) and
+  [Explore relationships](#explore-relationships): inline editing, checklists,
+  comments, attachments, repeats, and the interactive task graph.
+- [Work across daemons](#work-across-daemons) and
+  [Manage access](#manage-access): switch configured daemons, inspect tokens,
+  and configure teams and project visibility.
 
 ## Open the application
 
@@ -52,6 +65,8 @@ while the standalone `kata ui` command keeps its existing route.
 
 ## Navigate projects and collections
 
+![Kata Web UI showing a synthetic project and issue hierarchy](/docs/assets/screenshots/web-ui/workspace.png)
+
 The sidebar lists **Inbox**, **Needs attention**, **Today**, **Scheduled**, **Delegated**, **All open**, and **Logbook**, then individual projects. **Settings** is at the bottom:
 
 - **Inbox** shows open tasks from every project. A task with a future
@@ -60,40 +75,20 @@ The sidebar lists **Inbox**, **Needs attention**, **Today**, **Scheduled**, **De
   from the column headers. Choose a project in the **New task** dialog; each
   task uses the choice you make there. The designated
   [Inbox project](../reference/metadata.md#project-inbox-designation) is the
-  initial choice. With no projects, **New task** asks you to create one, makes
-  it Inbox, and opens task capture. On an empty Inbox, type a task and press
-  Enter to save it in an Inbox project, or choose **Show me around** to add a
-  Getting started project. Until Kata has any tasks, an empty Inbox served by
-  the daemon on this machine also shows `kata init` for linking a Git
-  repository and a setup prompt you can copy for your coding agent.
+  initial choice; if you have one project and no designated Inbox, **New task**
+  picks that project automatically. With no projects, **New task** asks you to
+  create one, makes it Inbox, and opens task capture. On an empty Inbox, type a
+  task and press Enter to save it in an Inbox project, or choose **Show me
+  around** to add a Getting started project. Until Kata has any tasks, an empty
+  Inbox served by the daemon on this machine explains what Kata does and offers
+  three starting paths—adding a task, linking a Git repository with
+  `kata init`, or copying a setup prompt for your coding agent—along with
+  documentation links; the setup panel clears once the workspace has a task.
   Choose **Bring in GitHub issues** and enter `owner/repo` to import open issues and keep them in sync. Kata uses a GitHub credential available to the daemon.
   This is separate from `kata inbox`,
   which reads
   [attention requests](../reference/cli.md#teammate-requests) for an actor or
   teammate.
-- **Needs attention** shows open tasks that someone is waiting on a human
-  for, grouped by urgency:
-  - **Stuck**: an agent set `work.attention` to `stuck`.
-  - **Needs a human**: an agent set `work.attention` to `needs-human`.
-  - **Requests**: a `kata notify` request, including the reached-date
-    requests the daemon raises for owners. A browser signed in with an account
-    shows requests to that account, like `kata inbox --for <account>`; the
-    owner-local browser has no account and shows requests to anyone. Requests
-    the browser sent and comment-reply reports, which tell an agent that
-    someone answered its comment, are left out; a request from a teammate
-    who shares your account still shows.
-  - **Needs review**: the task carries the `needs-review` label, which the
-    default agent contract asks agents to add when they stop before the work is
-    done.
-
-  A task appears once, in its most urgent group, and each group keeps its own
-  sort. Rows that need attention also carry a small badge in every list; its
-  tooltip and the row's screen-reader text give the reasons, including the
-  agent's `work.attention_msg` and each request's sender and message. Opening
-  the task shows the same reasons in full in a **Needs attention** note under
-  its title. See
-  [Orchestration conventions](../reference/metadata.md#orchestration-conventions-work-keys)
-  and [Teammate requests](../reference/metadata.md#teammate-requests-notify-keys).
 - **Today** shows tasks whose start date or deadline has arrived.
 - **Delegated** groups open teammate work by its `author/teammate` attribution.
 - **Scheduled** is the agenda of every open task with a start date or deadline:
@@ -110,6 +105,35 @@ The sidebar lists **Inbox**, **Needs attention**, **Today**, **Scheduled**, **De
   **Access** (for administrators). It opens on **Search by meaning**. Sections
   use `?view=settings&section=…`.
   A project with no selected teams is visible only to server owners.
+
+### Needs attention
+
+**Needs attention** shows open tasks that someone is waiting on a human for,
+grouped by urgency:
+
+- **Stuck**: an agent set `work.attention` to `stuck`.
+- **Needs a human**: an agent set `work.attention` to `needs-human`.
+- **Requests**: a `kata notify` request, including the reached-date requests
+  the daemon raises for owners. A browser signed in with an account shows
+  requests to that account, like `kata inbox --for <account>`; the owner-local
+  browser has no account and shows requests to anyone. Requests the browser
+  sent and comment-reply reports, which tell an agent that someone answered its
+  comment, are left out; a request from a teammate who shares your account
+  still shows.
+- **Needs review**: the task carries the `needs-review` label, which the
+  default agent contract asks agents to add when they stop before the work is
+  done.
+
+A task appears once, in its most urgent group, and each group keeps its own
+sort. Rows that need attention also carry a small badge in every list; its
+tooltip and the row's screen-reader text give the reasons, including the
+agent's `work.attention_msg` and each request's sender and message. Opening the
+task shows the same reasons in full in a **Needs attention** note under its
+title. See
+[Orchestration conventions](../reference/metadata.md#orchestration-conventions-work-keys)
+and [Teammate requests](../reference/metadata.md#teammate-requests-notify-keys).
+
+### Filters, columns, and layout
 
 Search and **Status** sit above each collection. The **Filter** menu holds
 Project, Relationship, Owner, and Label; active filters appear as chips you can
@@ -139,8 +163,6 @@ it between 180px and 600px, or use the collapse button beside **New task** to
 fold it into a thin strip. Kata saves the width and collapsed state with your
 other browser preferences.
 
-![Kata Web UI showing a synthetic project and issue hierarchy](/docs/assets/screenshots/web-ui/workspace.png)
-
 ## Work on a board
 
 On a project or **All open**, switch the **List**/**Board** control at the top
@@ -154,6 +176,8 @@ The layout stays in the URL as `layout=board`, so a board is bookmarkable. Choos
 project or **All open** in the sidebar keeps the board; choosing any other view
 returns to the list.
 
+![Kata Web UI status board showing Open, In progress, Needs attention, and Closed columns](/docs/assets/screenshots/web-ui/board.png)
+
 The board has four columns, and each one shows a state Kata already records.
 It adds no workflow vocabulary of its own, so there is nothing to configure:
 
@@ -161,12 +185,14 @@ It adds no workflow vocabulary of its own, so there is nothing to configure:
 | --- | --- | --- |
 | Open | Open issues nobody has claimed, or whose claim has expired | Releases the owner |
 | In progress | Open issues with an owner whose claim has not expired | Claims the issue for you if nobody owns it |
-| Needs attention | Open issues waiting on a human: an agent's `stuck` or `needs-human` signal, a `kata notify` request, or the `needs-review` label, as in the [Needs attention](#navigate-projects-and-collections) view | Not a move target; see below |
+| Needs attention | Open issues waiting on a human: an agent's `stuck` or `needs-human` signal, a `kata notify` request, or the `needs-review` label, as in the [Needs attention](#needs-attention) view | Not a move target; see below |
 | Closed | Closed issues, newest first, each card naming its close reason; the daemon sends 30 at a time and **Show more** loads the next 30, up to the newest 1,000, after which **Open Logbook** lists the rest | Opens the **Complete task** form, which asks for a reason, note, and evidence before closing |
 
 Open, In progress, and Needs attention show 50 cards at a time; **Show more**
 adds the next 50. A card you move into a column stays in view below the
 cards shown, even when it sorts further down.
+
+### Move cards and handle attention
 
 A card in Needs attention shows a badge and the reason, such as **Needs you**
 with the agent's message. Moving it out is how you say you've handled it, and
@@ -195,6 +221,8 @@ says so. **Ask…** needs a daemon on API 0.78.0 or newer; with an older one, th
 dialog asks you to upgrade it rather than send a request that would replace an
 unread one. A request holds at most 1,024 bytes; the dialog says when a
 message is longer, and shows the daemon's reason if it refuses one.
+
+### Cards, ordering, and display
 
 Blocked and parked work keeps its column, because `kata ready` only filters it
 and does not change who owns it. A card blocked by open issues shows
@@ -241,8 +269,6 @@ on one line; hover a compact card in Needs attention to read its reasons. Closed
 collapse button in its header that shrinks the column to a narrow strip with its
 count; a collapsed column still accepts dropped cards. The browser remembers
 these choices.
-
-![Kata Web UI status board showing Open, In progress, Needs attention, and Closed columns](/docs/assets/screenshots/web-ui/board.png)
 
 ## Manage an issue
 

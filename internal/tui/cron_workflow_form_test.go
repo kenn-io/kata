@@ -191,3 +191,44 @@ func TestWorkflowFormRoundTripsThroughDaemon(t *testing.T) {
 	require.Nil(t, m.cron.form)
 	require.Equal(t, "Saved Renamed", m.toast.text)
 }
+
+func TestWorkflowArgvFormAndDetailView(t *testing.T) {
+	env := testenv.New(t)
+	c := NewClient(env.URL, env.HTTP)
+	project, err := c.EnsureProject(t.Context(), "workflow-argv", "alice")
+	require.NoError(t, err)
+	m, _ := cronWriteFixture(t)
+	m.api, m.scope.projectID = c, project.ID
+	m = sendRune(m, '4')
+	m, _ = press(m, keyRune('n'))
+	m.cron.form.val[cfName] = "Literal"
+
+	// Null element inside argv must be rejected by the form validator.
+	m.cron.form.val[cfDefinition] = `{"version":1,"steps":[{"key":"run","kind":"argv","argv":["echo",null]}]}`
+	_, _, err = m.cron.form.workflowBuild()
+	require.Error(t, err)
+
+	// Valid argv workflow saves and reloads with empty/whitespace arguments intact.
+	m.cron.form.val[cfDefinition] = `{"version":1,"steps":[{"key":"run","kind":"argv","argv":["/usr/bin/env","","  spaces  "]}]}`
+	uid := m.cron.form.uid
+	m, cmd := press(m, ctrlKey('o'))
+	m = settle(t, m, cmd)
+	require.Nil(t, m.cron.form)
+	rec, err := c.ShowCronWorkflow(t.Context(), project.ID, uid)
+	require.NoError(t, err)
+	require.Equal(t, []string{"/usr/bin/env", "", "  spaces  "}, rec.Definition.Steps[0].Argv)
+
+	// Detail renderer prints Argv as JSON so empty and whitespace arguments remain visible.
+	loaded, err := c.ListCronWorkflows(t.Context(), project.ID)
+	require.NoError(t, err)
+	m.cron.data = &cronData{workflows: loaded}
+	_, _, lines := cronDetail(m, cronRef{kind: cronWorkflows, uid: uid})
+	var rendered string
+	for _, line := range lines {
+		rendered += line.text + "\n"
+	}
+	require.Contains(t, rendered, "Argv")
+	require.Contains(t, rendered, `"/usr/bin/env"`)
+	require.Contains(t, rendered, `""`)
+	require.Contains(t, rendered, `"  spaces  "`)
+}

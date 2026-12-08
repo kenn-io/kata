@@ -2,10 +2,11 @@ package db
 
 import (
 	"context"
-	"encoding/json/v2"
+	"slices"
+	"strings"
 )
 
-// RelayEnvelopeRequiredFeatures classifies structured run evidence in the
+// RelayEnvelopeRequiredFeatures classifies gated cron evidence in the
 // original source bytes, verified by the owning relay source codec.
 func RelayEnvelopeRequiredFeatures(envelope RelayEnvelope) (string, error) {
 	if envelope.Stream != RelayStreamEvent {
@@ -15,43 +16,51 @@ func RelayEnvelopeRequiredFeatures(envelope RelayEnvelope) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if source.Type != "cron.run.observed" && source.Type != "cron.run.snapshot" {
+	if source.Type != "cron.run.observed" && source.Type != "cron.run.snapshot" && !workflowDefinitionEvent(source.Type) {
 		return "", nil
 	}
 	return PayloadRequiredFeatures(source.Type, string(source.Payload))
 }
 
+func filterRelayGatedFeatures(required string) string {
+	var gated string
+	for _, feature := range []string{CronRunSummaryV2Feature, CronWorkflowArgvEventFeature} {
+		if slices.Contains(strings.Split(required, ","), feature) {
+			gated = MergeEventFeatures(gated, feature)
+		}
+	}
+	return gated
+}
+
 // RequireRelayEnvelopeFeatures checks retained delivery bytes before emission.
 func RequireRelayEnvelopeFeatures(ctx context.Context, envelope RelayEnvelope) error {
-	if !relayNeedsSummaryGate(ctx) {
+	supported, peer := relayPeerSupport(ctx)
+	if !peer || (RequireEventFeatures(supported, CronRunSummaryV2Feature) == nil && RequireEventFeatures(supported, CronWorkflowArgvEventFeature) == nil) {
 		return nil
 	}
 	required, err := RelayEnvelopeRequiredFeatures(envelope)
 	if err != nil {
 		return err
 	}
-	if RequireEventFeatures(required, CronRunSummaryV2Feature) == nil {
-		return RequireEventFeatures("", CronRunSummaryV2Feature)
-	}
-	return nil
+	return RequireEventFeatures(supported, filterRelayGatedFeatures(required))
 }
 
 // RequireRelayCheckpointFeatures checks the exact snapshot being disclosed,
-// including an older retained checkpoint after current state was replaced.
+// including an older retained checkpoint after current state was replaced,
+// inside the transaction that prepared it so a refusal leaves no reset behind.
 func RequireRelayCheckpointFeatures(ctx context.Context, snapshot RootResetSnapshot) error {
-	if !relayNeedsSummaryGate(ctx) {
+	supported, peer := relayPeerSupport(ctx)
+	if !peer {
 		return nil
 	}
-	for _, section := range [][]byte{snapshot.Events, snapshot.Entities} {
-		var records [][]byte
-		if err := json.Unmarshal(section, &records); err != nil {
-			return err
-		}
-		for _, record := range records {
-			if err := RequireRelayEnvelopeFeatures(ctx, RelayEnvelope{Stream: RelayStreamEvent, Body: record}); err != nil {
-				return err
-			}
-		}
+	var required string
+	err := eachResetSourceEvent(snapshot, func(event RemoteEvent) error {
+		features, err := relayPayloadFeatures(event.Type, string(event.Payload))
+		required = MergeEventFeatures(required, features)
+		return err
+	})
+	if err != nil {
+		return err
 	}
-	return nil
+	return RequireEventFeatures(supported, required)
 }

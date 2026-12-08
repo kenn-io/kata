@@ -5,9 +5,13 @@
 > 4ms, agents coordinate and hand off work through the ledger, and a TUI and
 > browser UI supervise the same data.
 
-The product and guide pages have exact Markdown twins; documentation pages are
-served as HTML with Markdown twins alongside. Markdown versions are canonical
-for machine readers.
+Every HTML page on this site has a clean Markdown twin for machine readers and
+prompt context:
+
+- Product overview and guide: `/index.md` and `/guide.md`.
+- Docs pages: replace the trailing `/` with `.md` (for example,
+  `/docs/guide/web-ui/` -> `/docs/guide/web-ui.md`, and `/docs/` ->
+  `/docs/index.md`).
 
 ## Product
 
@@ -16,85 +20,158 @@ for machine readers.
 - [The kata guide](https://katatracker.com/guide.md): the nine-move operating
   loop of bind, seed, claim, note, coordinate, close, supervise, sync, own
 
-## Docs
+## Get started
 
-- [Documentation index](https://katatracker.com/docs/index.md): overview and
-  quickstart
+- [Documentation index](https://katatracker.com/docs/index.md): overview,
+  install, quickstart, and docs map
 - [Quickstart](https://katatracker.com/docs/get-started/quickstart.md): install
   to first close
-- [Install](https://katatracker.com/docs/get-started/install.md): all install
-  options
+- [Install](https://katatracker.com/docs/get-started/install.md): packages,
+  installers, updates, and building from source
+- [Changelog](https://katatracker.com/docs/changelog.md): release history and
+  upgrade steps
+
+## Guides
+
 - [Concepts](https://katatracker.com/docs/guide/concepts.md): projects,
-  workspaces, issue identity, events, close discipline
-- [Agent workflows](https://katatracker.com/docs/workflows/agents.md): the
-  operating contract for coding agents
-- [Agent orchestration](https://katatracker.com/docs/operations/agent-orchestration.md):
-  fan-out/join, attention hooks, dashboards
-- [CLI reference](https://katatracker.com/docs/reference/cli.md): every command
-  and flag
-- [MCP reference](https://katatracker.com/docs/reference/mcp.md): stdio and
-  Streamable HTTP transports, tool loading
-- [MCP Events webhooks](https://katatracker.com/docs/operations/mcp-events.md):
-  daemon-owned signed inbox wakes, subscriptions, keys and recovery
-- [Agent output format](https://katatracker.com/docs/reference/agent-output.md):
-  the `--agent` output contract
-- [Go client](https://katatracker.com/docs/reference/go-client.md): typed Go
-  client, daemon discovery, and an in-process test server
-- [Web UI](https://katatracker.com/docs/guide/web-ui.md): the browser workspace
+  workspaces, issue identity, events, and close discipline
+- [Web UI & board](https://katatracker.com/docs/guide/web-ui.md): browser list
+  views, status board (Open, In progress, Needs attention, Closed), Needs
+  attention queue, inline editing, relationship graphs, access management, and
+  daemon switching
+- [Workspaces and projects](https://katatracker.com/docs/guide/workspaces-projects.md):
+  bind repositories, worktrees, and non-git folders with `.kata.toml`
 - [Issue attachments](https://katatracker.com/docs/guide/attachments.md):
-  Docbank file attachments, image and video previews, and close evidence
+  Docbank file attachments, TUI and web controls, previews, and close evidence
 - [Semantic search](https://katatracker.com/docs/guide/semantic-search.md):
-  opt-in embeddings
-- [Gated workflows](https://katatracker.com/docs/workflows/gated-workflows.md):
-  ordered issue stages, human approval, evidence, and attention.
-- [Sharing models](https://katatracker.com/docs/workflows/sharing.md): local,
-  private network, federation, hosted
+  opt-in hybrid vector search with local or hosted embeddings
 - [Share projects between hubs](https://katatracker.com/docs/guide/project-relays.md):
-  relay setup, daemon selection, credentials, sync status and recovery
-- [Federation](https://katatracker.com/docs/operations/federation.md):
-  operator reference for replication, account credentials, team access and recovery
-- [HTTP API](https://katatracker.com/docs/reference/http-api.md):
-  request contracts, project access, concurrent changes and relay enrollment
-- [Forgejo connector](https://katatracker.com/docs/operations/forgejo-connector.md):
-  Bind Forgejo issues through the built-in Go connector.
-- [GitHub sync](https://katatracker.com/docs/operations/github-sync.md):
-  mirror upstream issues into kata
-- [Notion sync](https://katatracker.com/docs/operations/notion-sync.md):
-  mirror one task data source with daemon polling and optional two-way status sync
-- [Configuration](https://katatracker.com/docs/reference/configuration.md):
-  config.toml reference
-- [Cron for teams](https://katatracker.com/docs/operations/cron-teams.md):
-  operate shared cron across a company hub, personal hubs and adapter runtimes
-- [Author cron jobs with an agent](https://katatracker.com/docs/guide/cron-authoring.md):
-  version-matched decision rules for job kinds, IDs, agent/model options, schedules and delivery checks
-- [Cron](https://katatracker.com/docs/reference/cron.md):
-  shared job definitions, run evidence, and recurring child issues
+  relay setup, daemon selection, credentials, sync status, and recovery
 - [Cron failure alerts](https://katatracker.com/docs/guide/cron-failure-alerts.md):
-  notify an inbox recipient about failed or unknown runs
-- [Diagnosing setup](https://katatracker.com/docs/operations/doctor.md):
-  read-only configuration, daemon, project and hook diagnostics with `kata doctor`
-- [Unix socket activation](https://katatracker.com/docs/operations/socket-activation.md):
-  service-manager-owned Unix sockets and explicit client targeting
-- [Backup and restore](https://katatracker.com/docs/operations/backup-restore.md):
-  JSONL export and import
-- [Containers](https://katatracker.com/docs/operations/containers.md):
-  stock images, environment settings, mounted secrets, and persistent storage
-- [Architecture](https://katatracker.com/docs/design/architecture.md): design
-  notes
+  notify an inbox recipient about failed or unknown cron runs
+- [Author cron jobs with an agent](https://katatracker.com/docs/guide/cron-authoring.md):
+  version-matched rules for job kinds, IDs, agent/model options, schedules, and
+  delivery checks
 - [Comparisons](https://katatracker.com/docs/guide/comparisons.md): kata vs.
   SaaS issue trackers
+- [Migrating from Beads](https://katatracker.com/docs/guide/migrating-from-beads.md):
+  import Beads issues into kata
+
+## Workflows
+
+- [Agent workflows](https://katatracker.com/docs/workflows/agents.md): the
+  operating contract, hooks, claims, handoffs, and close evidence
+- [Gated workflows](https://katatracker.com/docs/workflows/gated-workflows.md):
+  ordered issue stages, human approval, evidence, and attention
+- [Sharing models](https://katatracker.com/docs/workflows/sharing.md): local,
+  private network, federation, and hosted deployments
+
+## Reference
+
+- [CLI reference](https://katatracker.com/docs/reference/cli.md): every command
+  and flag
+- [Configuration](https://katatracker.com/docs/reference/configuration.md):
+  `config.toml`, workspace files, environment variables, auth, and integrations
+- [MCP reference](https://katatracker.com/docs/reference/mcp.md): stdio and
+  Streamable HTTP transports, progressive tool loading, attention waits, and
+  cron tools
+- [Cron](https://katatracker.com/docs/reference/cron.md): shared job
+  definitions, run controls, validation, history, statistics, live AgentsView
+  costs, and recurring child issues
+- [Metadata](https://katatracker.com/docs/reference/metadata.md): reserved
+  keys, orchestration conventions, inbox designation, and teammate requests
+- [Agent output format](https://katatracker.com/docs/reference/agent-output.md):
+  the `--agent` output contract
+- [Daemon discovery](https://katatracker.com/docs/reference/daemon-discovery.md):
+  endpoint selection precedence, Unix targets, and `kata daemon locate`
+- [HTTP API](https://katatracker.com/docs/reference/http-api.md): versioned
+  OpenAPI contract, preconditions, project access, and relay enrollment
+- [Go client](https://katatracker.com/docs/reference/go-client.md): typed Go
+  client, daemon discovery, and in-process test server
+- [Connector author contract](https://katatracker.com/docs/reference/connector-protocol.md):
+  protocol for external issue sync connectors
+
+## Operations
+
+- [Diagnosing setup](https://katatracker.com/docs/operations/doctor.md):
+  read-only configuration, daemon, project, and hook diagnostics with
+  `kata doctor`
+- [Remote daemon](https://katatracker.com/docs/operations/remote-daemon.md):
+  private-network serving, bearer and identity tokens, reverse proxies, and TLS
+- [Local daemon profiles](https://katatracker.com/docs/operations/local-daemon-profiles.md):
+  pin personal/work homes and recover existing spokes without changing routing
+- [Unix socket activation](https://katatracker.com/docs/operations/socket-activation.md):
+  systemd-owned Unix sockets and explicit `unix://` client targeting
+- [Hosted mode](https://katatracker.com/docs/operations/hosted-mode.md): PaaS
+  deployment with `$PORT`
+- [Containers](https://katatracker.com/docs/operations/containers.md): stock
+  images, environment settings, mounted secrets, and persistent storage
+- [Federation](https://katatracker.com/docs/operations/federation.md): operator
+  reference for hub-and-spoke replication, credentials, team access, and
+  recovery
+- [Federation request signing](https://katatracker.com/docs/operations/federation-signing.md):
+  Ed25519 request signing for federation enrollments
+- [Cron for teams](https://katatracker.com/docs/operations/cron-teams.md):
+  operate shared cron across a company hub, personal hubs, and adapter runtimes
+- [Agent orchestration](https://katatracker.com/docs/operations/agent-orchestration.md):
+  fan-out/join, attention hooks, and supervision dashboards
+- [MCP Events webhooks](https://katatracker.com/docs/operations/mcp-events.md):
+  daemon-owned signed inbox wakes, subscriptions, keys, and recovery
+- [PostgreSQL](https://katatracker.com/docs/operations/postgres.md): split
+  migration and runtime roles, connection budgets, upgrades, and health checks
+- [Backup and restore](https://katatracker.com/docs/operations/backup-restore.md):
+  JSONL export, scheduled backups, restores, and SQLite upgrades
+
+## External sync
+
+- [GitHub sync](https://katatracker.com/docs/operations/github-sync.md): mirror
+  upstream GitHub issues into kata
+- [Linear sync](https://katatracker.com/docs/operations/linear-sync.md): team
+  scope, credentials, field ownership, status sync, and recovery
+- [Notion sync](https://katatracker.com/docs/operations/notion-sync.md): mirror
+  one task data source with daemon polling and optional two-way status sync
+- [Plane sync](https://katatracker.com/docs/operations/plane-sync.md): mirror a
+  Plane project with daemon-owned API credentials and optional two-way sync
+- [Twenty sync](https://katatracker.com/docs/operations/twenty-sync.md): mirror
+  Twenty workspace tasks with self-hosted support and optional two-way sync
+- [Todoist sync](https://katatracker.com/docs/operations/todoist-sync.md):
+  scoped task import, status writeback, field ownership, and recovery
+- [TickTick sync](https://katatracker.com/docs/operations/ticktick-sync.md):
+  import one task project and write completion back through the public API
+- [Forgejo connector](https://katatracker.com/docs/operations/forgejo-connector.md):
+  bind Forgejo issues through the built-in Go connector
+
+## Design
+
+- [Design notes](https://katatracker.com/docs/design.md): index of maintained
+  architecture and design notes
+- [Architecture](https://katatracker.com/docs/design/architecture.md): core
+  architecture, HTTP service boundary, and Web UI trust model
+- [Data model and durability](https://katatracker.com/docs/design/data-model.md):
+  event log, ULID identity, schema evolution, and storage backends
+- [Auto-start daemon idle shutdown](https://katatracker.com/docs/design/autostart-idle-shutdown.md):
+  idle exit policy for auto-started local daemons
+- [Federation technical notes](https://katatracker.com/docs/design/federation.md):
+  federation topology, token boundaries, and peer authorization
+- [Hosted mode technical notes](https://katatracker.com/docs/design/hosted-mode.md):
+  hosted deployment design and constraints
+- [Semantic search technical notes](https://katatracker.com/docs/design/semantic-search.md):
+  vector storage, generations, and hybrid ranking internals
+
+## Development
+
+- [Contributing](https://katatracker.com/docs/development/contributing.md):
+  repo layout, local checks, hooks, browser UI dev, and docs standards
+- [Embedding kata in Go](https://katatracker.com/docs/development/embedding.md):
+  mount the listener-free `go.kenn.io/kata` service in a Go host
+- [Packaging kata](https://katatracker.com/docs/development/packaging.md):
+  containers, GoReleaser, Homebrew, and external release ownership
+- [PostgreSQL migrations](https://katatracker.com/docs/development/postgres-migrations.md):
+  forward migration workflow, markers, and schema history
+- [Deploying docs](https://katatracker.com/docs/development/deploying-docs.md):
+  Zensical build, `docs-assets` hydration, and Vercel deployment
 
 ## Other
 
-- [GitHub repository](https://github.com/kenn-io/kata): source, issues,
+- [GitHub repository](https://github.com/kenn-io/kata): source, issues, and
   releases
-- [Changelog](https://katatracker.com/docs/changelog.md): release history
-
-- [Local daemon profiles](https://katatracker.com/docs/operations/local-daemon-profiles.md):
-  Pin personal/work homes and recover existing spokes without changing routing.
-
-- [Plane sync](https://katatracker.com/docs/operations/plane-sync.md): Mirror a Plane project with daemon-owned API credentials and optional two-way status sync.
-- [Linear sync](https://katatracker.com/docs/operations/linear-sync.md): Scope, credentials, field ownership, status synchronization, and recovery.
-- [Twenty sync](https://katatracker.com/docs/operations/twenty-sync.md): Mirror Twenty workspace tasks with self-hosted support and optional two-way status sync.
-- [Todoist sync](https://katatracker.com/docs/operations/todoist-sync.md): Scoped task import, status writeback, field ownership, and recovery.
-- [TickTick sync](https://katatracker.com/docs/operations/ticktick-sync.md): Import one task project and write ordinary completion back through the public API.
