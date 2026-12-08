@@ -85,9 +85,6 @@ func TestUnblockedRequestIsOneFixedMessage(t *testing.T) {
 	_, err = MarshalSystem(Unblocked, "abcd")
 	require.Error(t, err)
 	for _, message := range []string{
-		"No open blockers remain; last blocker closed: abcd",
-		"No open blockers remain; last blocker closed: other-project#abcd",
-		"No open blockers remain; last blocker closed: ",
 		"No open blockers remain. ",
 		"No open blockers remain",
 	} {

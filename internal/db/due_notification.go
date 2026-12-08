@@ -39,11 +39,11 @@ type BlockerState struct {
 	ArchiveEvent int64
 }
 
-// LastUnblocker returns the zero Unblocked when blockers is empty or any
-// blocker still blocks. Otherwise it returns the newest departure event among
-// the blockers. A blocker's departure is the
-// smallest event id among the states its flags say it is in.
-func LastUnblocker(blockers []BlockerState) Unblocked {
+// LastDeparture returns the zero Unblocked when blockers is empty or any
+// blocker still blocks. Otherwise it returns Ready with the newest departure
+// event id among the blockers. A blocker's departure is the smallest event id
+// among the states its flags say it is in.
+func LastDeparture(blockers []BlockerState) Unblocked {
 	var last Unblocked
 	for _, blocker := range blockers {
 		if !blocker.Closed && !blocker.Deleted && !blocker.Archived {
@@ -58,7 +58,7 @@ func LastUnblocker(blockers []BlockerState) Unblocked {
 				departed = held.id
 			}
 		}
-		if !last.Ready || departed >= last.AfterEventID {
+		if !last.Ready || departed > last.AfterEventID {
 			last = Unblocked{Ready: true, AfterEventID: departed}
 		}
 	}

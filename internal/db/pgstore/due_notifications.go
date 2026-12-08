@@ -234,7 +234,7 @@ func blockerStatesTx(ctx context.Context, tx *sql.Tx, issueID int64) (db.Unblock
 	if err := rows.Err(); err != nil {
 		return db.Unblocked{}, fmt.Errorf("read due notification blockers: %w", mapSQLError(err, nil))
 	}
-	return db.LastUnblocker(blockers), nil
+	return db.LastDeparture(blockers), nil
 }
 
 func issueMetadataHistoryTx(ctx context.Context, tx *sql.Tx, issueID int64, issueUID string) ([]db.Event, error) {

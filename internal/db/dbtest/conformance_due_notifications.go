@@ -598,8 +598,6 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	message, ok = slot(blocked)
 	require.True(t, ok)
 	assert.Equal(t, unnamed, message)
-	assert.NotContains(t, message, third.ShortID)
-	assert.NotContains(t, message, "Unblock Other Project")
 
 	// Reopening the last blocker clears the unread request; closing it again
 	// sends a new one.
@@ -640,29 +638,67 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	require.True(t, ok)
 	assert.Equal(t, unnamed, message)
 
-	// A blocker that stops blocking only because its project was archived
-	// departs when the project is archived, not when the issue was last edited.
-	// The earlier blocker closed and was delivered after lateBlocker's last
-	// edit, so ranking by that edit would name the earlier blocker again. The
-	// archive event follows the earlier request in the local log.
-	rankedBlocked := create(project.ID, "ranked by archive time", optIn)
-	rankedFirst := create(project.ID, "ranked first blocker", nil)
-	block(rankedFirst, rankedBlocked)
-	closeIssue(rankedFirst)
-	require.True(t, reconcile(rankedBlocked).Changed)
-	message, ok = slot(rankedBlocked)
-	require.True(t, ok)
-	assert.Equal(t, unnamed, message)
+	// A request a person cleared comes back after a later departure: the clear
+	// precedes the departure event of the blocker that leaves last, whichever way
+	// it leaves (project archived, native close, soft delete).
+	clearByRecipient := func(issue db.Issue) {
+		t.Helper()
+		_, err := store.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{
+			IssueID: issue.ID, Actor: worker,
+			Patch: map[string]jsontext.Value{notification.MetadataKey(worker): jsontext.Value("null")},
+		})
+		require.NoError(t, err)
+	}
+	// sentThenCleared returns an opted-in issue whose first blocker closed, whose
+	// request was delivered, and which the recipient then cleared.
+	sentThenCleared := func(title string) db.Issue {
+		t.Helper()
+		blockedIssue := create(project.ID, title, optIn)
+		firstBlocker := create(project.ID, title+" first blocker", nil)
+		block(firstBlocker, blockedIssue)
+		closeIssue(firstBlocker)
+		require.True(t, reconcile(blockedIssue).Changed)
+		message, ok := slot(blockedIssue)
+		require.True(t, ok)
+		assert.Equal(t, unnamed, message)
+		clearByRecipient(blockedIssue)
+		_, ok = slot(blockedIssue)
+		require.False(t, ok)
+		assert.False(t, reconcile(blockedIssue).Changed, "a request the recipient cleared is not sent again")
+		return blockedIssue
+	}
+	requestBack := func(issue db.Issue, why string) {
+		t.Helper()
+		require.True(t, reconcile(issue).Changed, why)
+		message, ok := slot(issue)
+		require.True(t, ok, why)
+		assert.Equal(t, unnamed, message, why)
+	}
+
+	// Archived project: the project departs at its own event, after the clear.
+	rankedBlocked := sentThenCleared("ranked by archive time")
 	block(lateBlocker, rankedBlocked)
-	require.True(t, reconcile(rankedBlocked).Changed, "a new open blocker clears the unread request")
-	_, ok = slot(rankedBlocked)
-	assert.False(t, ok)
+	assert.False(t, reconcile(rankedBlocked).Changed, "an open blocker blocks again")
 	_, _, err = store.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: lateProject.ID, Actor: "coordinator", Force: true})
 	require.NoError(t, err)
-	require.True(t, reconcile(rankedBlocked).Changed)
-	message, ok = slot(rankedBlocked)
-	require.True(t, ok)
-	assert.Equal(t, unnamed, message)
+	requestBack(rankedBlocked, "a later project archive sends the request again")
+
+	// Native close.
+	nativeBlocked := sentThenCleared("cleared, then a native close")
+	nativeLate := create(project.ID, "native late blocker", nil)
+	block(nativeLate, nativeBlocked)
+	assert.False(t, reconcile(nativeBlocked).Changed)
+	closeIssue(nativeLate)
+	requestBack(nativeBlocked, "a later close sends the request again")
+
+	// Soft delete.
+	deleteBlocked := sentThenCleared("cleared, then a soft delete")
+	deleteLate := create(project.ID, "delete late blocker", nil)
+	block(deleteLate, deleteBlocked)
+	assert.False(t, reconcile(deleteBlocked).Changed)
+	_, _, _, err = store.SoftDeleteIssue(ctx, deleteLate.ID, "coordinator", "")
+	require.NoError(t, err)
+	requestBack(deleteBlocked, "a later soft delete sends the request again")
 
 	// Removing the link to the open blocker leaves a closed one, so the issue is
 	// unblocked; removing the only remaining link withdraws the request.
