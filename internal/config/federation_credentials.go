@@ -375,7 +375,7 @@ func (c FederationCredential) Metadata() FederationCredentialMetadata {
 	}
 	if c.Provider != nil {
 		metadata.ProviderStatus = string(c.Provider.Status)
-		if metadata.ProviderStatus == "" {
+		if metadata.ProviderStatus == "" || (c.Provider.EndedConfirmed && c.Provider.Status != federationprovider.StatusReleased) {
 			metadata.ProviderStatus = "pending"
 		}
 		if c.LeavePending && c.Provider.Status != federationprovider.StatusReleased {

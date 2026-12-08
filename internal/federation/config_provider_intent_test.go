@@ -230,6 +230,28 @@ func TestReconcileProviderDeniedIntentChangeKeepsReplica(t *testing.T) {
 	assert.Equal(t, restored.Credential.Provider.RequestID, requests[4].RequestID)
 }
 
+func TestReconcileProviderDeniedIntentChangeRecoversWhenGranted(t *testing.T) {
+	f := newIntentChangeFixture(t, federationprovider.IntentReadOnly)
+	require.NoError(t, f.reconcile(t, federationprovider.IntentReadOnly))
+	project, _ := f.binding(t)
+
+	t.Setenv("KATA_TEST_PROVIDER_DECISION", "denied")
+	require.Error(t, f.reconcile(t, federationprovider.IntentCollaborate))
+	denied := f.saved(t)
+	assert.Equal(t, federationprovider.StatusDenied, denied.Credential.Provider.Status)
+
+	// Once the grant is added on the hub, retrying the same intent reuses the
+	// pending request and completes the upgrade in place.
+	t.Setenv("KATA_TEST_PROVIDER_DECISION", "ready")
+	require.NoError(t, f.reconcile(t, federationprovider.IntentCollaborate))
+	upgradedProject, upgraded := f.binding(t)
+	assert.Equal(t, project.ID, upgradedProject.ID)
+	assert.True(t, upgraded.PushEnabled)
+	recovered := f.saved(t)
+	assert.Equal(t, denied.Credential.Provider.RequestID, recovered.Credential.Provider.RequestID)
+	assert.Equal(t, federationprovider.StatusReady, recovered.Credential.Provider.Status)
+}
+
 func TestReconcileProviderIntentChangeRefusesAnotherHubProject(t *testing.T) {
 	f := newIntentChangeFixture(t, federationprovider.IntentReadOnly)
 	require.NoError(t, f.reconcile(t, federationprovider.IntentReadOnly))

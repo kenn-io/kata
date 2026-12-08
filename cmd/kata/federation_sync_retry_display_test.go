@@ -97,6 +97,17 @@ func TestFederationStatusReconciliationPresentation(t *testing.T) {
 			},
 		},
 		{
+			name:  "provider denied with retry",
+			rec:   api.FederationConfigReconciliationStatus{State: "pending", LastErrorCategory: "denied", NextAttemptAt: &next},
+			human: "reconciliation: pending; denied; next attempt 2026-01-01T00:15:00Z",
+			want: []string{
+				"reconciliation=pending",
+				"reconciliation_error=denied",
+				"reconciliation_next_attempt=2026-01-01T00:15:00Z",
+			},
+			notShown: []string{"reconciliation_status="},
+		},
+		{
 			name:  "conflict without retry",
 			rec:   api.FederationConfigReconciliationStatus{State: "conflict", LastErrorCategory: "binding_conflict"},
 			human: "reconciliation: conflict; binding_conflict",

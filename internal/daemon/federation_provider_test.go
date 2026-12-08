@@ -275,6 +275,9 @@ func TestFederationProviderProcess(_ *testing.T) {
 	if request.Operation == "confirm_ended" && os.Getenv("KATA_TEST_PROVIDER_CONFIRM_STATUS") != "" {
 		response.Status = federationprovider.Status(os.Getenv("KATA_TEST_PROVIDER_CONFIRM_STATUS"))
 	}
+	if request.Operation == "release" && os.Getenv("KATA_TEST_PROVIDER_RELEASE_STATUS") != "" {
+		response.Status = federationprovider.Status(os.Getenv("KATA_TEST_PROVIDER_RELEASE_STATUS"))
+	}
 	if response.Status == "ready" {
 		response.HubURL = request.HubURL
 		response.ProjectID = 42
@@ -491,13 +494,93 @@ func TestFederationProviderKeepsFailedAndDeniedRequests(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, before.Credential.Provider.RequestID, after.Credential.Provider.RequestID)
 			assert.True(t, before.Credential.Token == after.Credential.Token)
-			if status == "denied" || status == "conflict" {
-				assert.Equal(t, federationprovider.Status(status), after.Credential.Provider.Status, "terminal decisions must not restart issuance")
+			if status == "conflict" {
+				assert.Equal(t, federationprovider.StatusConflict, after.Credential.Provider.Status, "conflict decisions must not restart issuance")
 			} else {
 				assert.Equal(t, federationprovider.StatusReady, after.Credential.Provider.Status)
 			}
 		})
 	}
+}
+
+func TestFederationProviderConfirmEndedAndReplace(t *testing.T) {
+	catalog, mapping := providerMapping(t)
+	logPath := filepath.Join(t.TempDir(), "provider.log")
+	t.Setenv("KATA_TEST_PROVIDER_LOG", logPath)
+	t.Setenv("KATA_TEST_PROVIDER_STATUS", "ready")
+	store := openReplicaServiceStore(t)
+	ctx := t.Context()
+	project, err := store.CreateProjectWithUID(ctx, mapping.SpokeProject, replicaHubProjectUID)
+	require.NoError(t, err)
+	credentials := config.DefaultFederationCredentialStore()
+	first, err := daemon.AuthorizeFederationProvider(ctx, store, credentials, catalog, mapping)
+	require.NoError(t, err)
+	_, err = daemon.EnsureFederationReplica(ctx, store, credentials, nil, daemon.EnsureFederationReplicaParams{
+		HubURL: catalog.URL, HubProjectID: 42, HubProjectUID: replicaHubProjectUID,
+		ProjectName: project.Name, ReplayHorizonEventID: 9, Credential: first.Credential,
+		PushEnabled: true, AttachEmpty: true,
+		ManagedReservation: &daemon.FederationReplicaManagedReservation{ProjectUID: first.ProjectUID, Expected: first.Credential},
+	})
+	require.NoError(t, err)
+
+	// Stale request IDs do not contact the provider.
+	ended, err := daemon.ConfirmEndedFederationProvider(ctx, store, credentials, catalog, mapping, uuid.New())
+	require.NoError(t, err)
+	assert.False(t, ended)
+
+	// When the provider does not confirm ended (e.g., temporary grant denial),
+	// the saved ready credential remains intact.
+	t.Setenv("KATA_TEST_PROVIDER_CONFIRM_STATUS", "denied")
+	ended, err = daemon.ConfirmEndedFederationProvider(ctx, store, credentials, catalog, mapping, first.Credential.Provider.RequestID)
+	require.NoError(t, err)
+	assert.False(t, ended)
+	unchanged, found, err := credentials.FindManagedFederationCredential(ctx, mapping.SpokeProject)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.False(t, unchanged.Credential.Provider.EndedConfirmed)
+	assert.Equal(t, federationprovider.StatusReady, unchanged.Credential.Provider.Status)
+
+	// Once confirm_ended reports released, EndedConfirmed is persisted so
+	// recovery finishes across retries and restarts even if release fails once.
+	t.Setenv("KATA_TEST_PROVIDER_CONFIRM_STATUS", "released")
+	ended, err = daemon.ConfirmEndedFederationProvider(ctx, store, credentials, catalog, mapping, first.Credential.Provider.RequestID)
+	require.NoError(t, err)
+	assert.True(t, ended)
+	marked, found, err := credentials.FindManagedFederationCredential(ctx, mapping.SpokeProject)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.True(t, marked.Credential.Provider.EndedConfirmed)
+	assert.Equal(t, "pending", marked.Credential.Metadata().ProviderStatus)
+	converged, err := daemon.FederationProviderReplicaConverged(ctx, store, mapping.SpokeProject, marked)
+	require.NoError(t, err)
+	assert.False(t, converged, "confirmed-ended credential must not appear converged")
+
+	t.Setenv("KATA_TEST_PROVIDER_STATUS", "unavailable")
+	_, err = daemon.AuthorizeFederationProvider(ctx, store, config.DefaultFederationCredentialStore(), catalog, mapping)
+	require.Error(t, err)
+	stillMarked, found, err := credentials.FindManagedFederationCredential(ctx, mapping.SpokeProject)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.True(t, stillMarked.Credential.Provider.EndedConfirmed)
+	assert.Equal(t, first.Credential.Provider.RequestID, stillMarked.Credential.Provider.RequestID)
+
+	// Once release succeeds, a fresh request and token are saved and authorized
+	// while keeping the bound hub project identity and previous actor.
+	t.Setenv("KATA_TEST_PROVIDER_STATUS", "ready")
+	t.Setenv("KATA_TEST_PROVIDER_RELEASE_STATUS", "released")
+	rotated, err := daemon.AuthorizeFederationProvider(ctx, store, config.DefaultFederationCredentialStore(), catalog, mapping)
+	require.NoError(t, err)
+	assert.Equal(t, federationprovider.StatusReady, rotated.Credential.Provider.Status)
+	assert.False(t, rotated.Credential.Provider.EndedConfirmed)
+	assert.NotEqual(t, first.Credential.Provider.RequestID, rotated.Credential.Provider.RequestID)
+	assert.NotEqual(t, first.Credential.Token, rotated.Credential.Token)
+	assert.Equal(t, replicaHubProjectUID, rotated.Credential.Provider.HubProjectUID)
+	assert.Equal(t, first.Credential.Provider.LocalProjectUID, rotated.Credential.Provider.LocalProjectUID)
+	assert.Equal(t, "Example User", rotated.Credential.Provider.PreviousActor)
+
+	operations, err := os.ReadFile(logPath) //nolint:gosec // The path is in this test's temporary directory.
+	require.NoError(t, err)
+	assert.Equal(t, "authorize\nconfirm_ended\nconfirm_ended\nrelease\nrelease\nauthorize\n", string(operations))
 }
 
 func TestFederationProviderPreservesUnrelatedCredentials(t *testing.T) {

@@ -115,12 +115,13 @@ func TestReconcileProviderProcess(_ *testing.T) {
 		if err != nil {
 			os.Exit(2)
 		}
-		// Leave fences the request first. An intent change keeps the saved
+		// Leave fences the request first. Ended-connection recovery persists
+		// EndedConfirmed before release. An intent change keeps the saved
 		// request, unfenced, until this release is confirmed.
 		intentChange := os.Getenv("KATA_TEST_PROVIDER_INTENT_CHANGE") == "1"
 		found := false
 		for _, credential := range saved.Projects {
-			if credential.Provider != nil && (credential.LeavePending || intentChange) && credential.Provider.RequestID == request.RequestID {
+			if credential.Provider != nil && (credential.LeavePending || credential.Provider.EndedConfirmed || intentChange) && credential.Provider.RequestID == request.RequestID {
 				found = true
 			}
 		}
@@ -129,6 +130,9 @@ func TestReconcileProviderProcess(_ *testing.T) {
 		}
 	}
 	response := federationprovider.Response{Version: 1, Operation: request.Operation, RequestID: request.RequestID, Status: federationprovider.Status(os.Getenv("KATA_TEST_PROVIDER_DECISION"))}
+	if request.Operation == "confirm_ended" && os.Getenv("KATA_TEST_PROVIDER_CONFIRM_DECISION") != "" {
+		response.Status = federationprovider.Status(os.Getenv("KATA_TEST_PROVIDER_CONFIRM_DECISION"))
+	}
 	if request.Operation == "release" && os.Getenv("KATA_TEST_PROVIDER_RELEASE_DECISION") != "" {
 		response.Status = federationprovider.Status(os.Getenv("KATA_TEST_PROVIDER_RELEASE_DECISION"))
 	}
@@ -486,68 +490,66 @@ func TestProviderInputErrorIsVisibleAndRetainsExactRequest(t *testing.T) {
 }
 
 func TestReconcilerStopsTerminalProviderDecisionsWithoutDroppingCleanup(t *testing.T) {
-	for _, status := range []string{"denied", "conflict"} {
-		t.Run(status, func(t *testing.T) {
-			t.Setenv("KATA_TEST_RECONCILE_PROVIDER", "1")
-			t.Setenv("KATA_TEST_PROVIDER_DECISION", status)
-			store := openReconcileStore(t)
-			credentials := config.DefaultFederationCredentialStore()
-			executable, err := os.Executable()
-			require.NoError(t, err)
-			target := federation.Target{
-				Catalog: config.CatalogDaemonConfig{Name: "team-hub", URL: "https://hub.example/tasks"},
-				Mapping: config.FederationProjectConfig{
-					Hub: "team-hub", SpokeProject: "spoke-project", HubProject: "hub-project", Intent: "collaborate",
-					CredentialProvider: []string{executable, "-test.run=^TestReconcileProviderProcess$"},
-				},
-			}
-			for range 2 {
-				// Restarting reloads the saved decision, not a new authorization.
-				func() {
-					clock := newManualClock(time.Now())
-					r := federation.NewReconciler(federation.ReconcilerConfig{
-						Store: store, Credentials: credentials, Targets: []federation.Target{target}, Clock: clock,
-					})
-					ctx, cancel := context.WithCancel(t.Context())
-					done := runReconciler(ctx, t, r)
-					defer func() {
-						cancel()
-						require.ErrorIs(t, <-done, context.Canceled)
-					}()
-					//nolint:kennlint // sleeptest: Native database and HTTP worker progress requires real I/O; bounded polling observes retained state.
-					require.Eventually(t, func() bool { return r.Health().LastErrorCategory == status }, federationprovider.AttemptTimeout+time.Second, time.Millisecond)
-					assert.Equal(t, 1, r.Health().Conflicted)
-					assert.Zero(t, r.Health().Pending)
-					attemptAt := *r.Health().LastAttemptAt
-					clock.Advance(24 * time.Hour)
-					assert.Never(t, func() bool {
-						return !r.Health().LastAttemptAt.Equal(attemptAt) || len(clock.snapshotDurations()) != 0
-					}, 20*time.Millisecond, time.Millisecond,
-						"terminal authorization must not schedule another attempt")
-				}()
-				t.Setenv("KATA_TEST_PROVIDER_DECISION", "ready")
-			}
-
-			// Removing the mapping still releases the original request. The peer
-			// checks that release carries the saved request ID and a leave fence.
-			saved, found, err := credentials.FindManagedFederationCredential(t.Context(), target.Mapping.SpokeProject)
-			require.NoError(t, err)
-			require.True(t, found)
-			assert.Equal(t, federationprovider.Status(status), saved.Credential.Provider.Status)
-			t.Setenv("KATA_TEST_PROVIDER_DECISION", "released")
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			r := federation.NewReconciler(federation.ReconcilerConfig{Store: store, Credentials: credentials, Wake: cancel})
-			require.ErrorIs(t, r.Run(ctx), context.Canceled)
-			_, found, err = credentials.FindManagedFederationCredential(t.Context(), target.Mapping.SpokeProject)
-			require.NoError(t, err)
-			assert.False(t, found)
-		})
+	const status = "conflict"
+	t.Setenv("KATA_TEST_RECONCILE_PROVIDER", "1")
+	t.Setenv("KATA_TEST_PROVIDER_DECISION", status)
+	store := openReconcileStore(t)
+	credentials := config.DefaultFederationCredentialStore()
+	executable, err := os.Executable()
+	require.NoError(t, err)
+	target := federation.Target{
+		Catalog: config.CatalogDaemonConfig{Name: "team-hub", URL: "https://hub.example/tasks"},
+		Mapping: config.FederationProjectConfig{
+			Hub: "team-hub", SpokeProject: "spoke-project", HubProject: "hub-project", Intent: "collaborate",
+			CredentialProvider: []string{executable, "-test.run=^TestReconcileProviderProcess$"},
+		},
 	}
+	for range 2 {
+		// Restarting reloads the saved conflict decision, not a new authorization.
+		func() {
+			clock := newManualClock(time.Now())
+			r := federation.NewReconciler(federation.ReconcilerConfig{
+				Store: store, Credentials: credentials, Targets: []federation.Target{target}, Clock: clock,
+			})
+			ctx, cancel := context.WithCancel(t.Context())
+			done := runReconciler(ctx, t, r)
+			defer func() {
+				cancel()
+				require.ErrorIs(t, <-done, context.Canceled)
+			}()
+			//nolint:kennlint // sleeptest: Native database and HTTP worker progress requires real I/O; bounded polling observes retained state.
+			require.Eventually(t, func() bool { return r.Health().LastErrorCategory == status }, federationprovider.AttemptTimeout+time.Second, time.Millisecond)
+			assert.Equal(t, 1, r.Health().Conflicted)
+			assert.Zero(t, r.Health().Pending)
+			attemptAt := *r.Health().LastAttemptAt
+			clock.Advance(24 * time.Hour)
+			//nolint:kennlint // sleeptest: Real subprocess provider execution cannot run inside synctest.
+			assert.Never(t, func() bool {
+				return !r.Health().LastAttemptAt.Equal(attemptAt) || len(clock.snapshotDurations()) != 0
+			}, 20*time.Millisecond, time.Millisecond,
+				"conflict authorization must not schedule another attempt")
+		}()
+		t.Setenv("KATA_TEST_PROVIDER_DECISION", "ready")
+	}
+
+	// Removing the mapping still releases the original request. The peer
+	// checks that release carries the saved request ID and a leave fence.
+	saved, found, err := credentials.FindManagedFederationCredential(t.Context(), target.Mapping.SpokeProject)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, federationprovider.StatusConflict, saved.Credential.Provider.Status)
+	t.Setenv("KATA_TEST_PROVIDER_DECISION", "released")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	r := federation.NewReconciler(federation.ReconcilerConfig{Store: store, Credentials: credentials, Wake: cancel})
+	require.ErrorIs(t, r.Run(ctx), context.Canceled)
+	_, found, err = credentials.FindManagedFederationCredential(t.Context(), target.Mapping.SpokeProject)
+	require.NoError(t, err)
+	assert.False(t, found)
 }
 
 func TestReconcilerRetriesWaitingProviderDecisions(t *testing.T) {
-	for _, status := range []string{"approval_required", "sign_in_required", "unavailable"} {
+	for _, status := range []string{"approval_required", "sign_in_required", "unavailable", "denied"} {
 		t.Run(status, func(t *testing.T) {
 			t.Setenv("KATA_TEST_RECONCILE_PROVIDER", "1")
 			t.Setenv("KATA_TEST_PROVIDER_DECISION", status)
@@ -577,12 +579,19 @@ func TestReconcilerRetriesWaitingProviderDecisions(t *testing.T) {
 			require.Eventually(t, func() bool { return r.Health().LastErrorCategory == status }, providerWait, 10*time.Millisecond)
 			waitForTimerCount(t, clock, 1)
 			assert.Equal(t, 1, r.Health().Pending)
+			assert.Zero(t, r.Health().Conflicted)
+			projectStatus, ok := r.ProjectStatus("spoke-project")
+			require.True(t, ok)
+			assert.Equal(t, "pending", projectStatus.State)
+			assert.Equal(t, status, projectStatus.LastErrorCategory)
+			assert.NotNil(t, projectStatus.NextAttemptAt)
 			saved, found, err := credentials.FindManagedFederationCredential(t.Context(), "spoke-project")
 			require.NoError(t, err)
 			require.True(t, found)
-			t.Setenv("KATA_TEST_PROVIDER_DECISION", "denied")
+			t.Setenv("KATA_TEST_PROVIDER_DECISION", "conflict")
 			clock.Advance(time.Second)
-			require.Eventually(t, func() bool { return r.Health().LastErrorCategory == "denied" }, providerWait, 10*time.Millisecond)
+			//nolint:kennlint // sleeptest: Real subprocess provider execution cannot run inside synctest.
+			require.Eventually(t, func() bool { return r.Health().LastErrorCategory == "conflict" }, providerWait, 10*time.Millisecond)
 			retried, found, err := credentials.FindManagedFederationCredential(t.Context(), "spoke-project")
 			require.NoError(t, err)
 			require.True(t, found)
@@ -590,6 +599,165 @@ func TestReconcilerRetriesWaitingProviderDecisions(t *testing.T) {
 			assert.True(t, saved.Credential.Token == retried.Credential.Token)
 		})
 	}
+}
+
+func TestReconcilerRecoversFromProviderDenialAcrossRetriesAndRestart(t *testing.T) {
+	t.Setenv("KATA_HOME", t.TempDir())
+	t.Setenv("KATA_TEST_RECONCILE_PROVIDER", "1")
+	t.Setenv("KATA_TEST_PROVIDER_DECISION", "denied")
+	store := openReconcileStore(t)
+	credentials := config.DefaultFederationCredentialStore()
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+			"project_id": 42, "project_uid": hubProjectUID, "project_name": "hub-project",
+			"replay_horizon_event_id": 9, "baseline_through_event_id": 12,
+		}))
+	}))
+	t.Cleanup(server.Close)
+	previousTransport := http.DefaultTransport
+	http.DefaultTransport = server.Client().Transport
+	t.Cleanup(func() { http.DefaultTransport = previousTransport })
+	executable, err := os.Executable()
+	require.NoError(t, err)
+	target := federation.Target{
+		Catalog: config.CatalogDaemonConfig{Name: "team-hub", URL: server.URL + "/tasks"},
+		Mapping: config.FederationProjectConfig{
+			Hub: "team-hub", SpokeProject: "spoke-project", HubProject: "hub-project", Intent: "collaborate",
+			CredentialProvider: []string{executable, "-test.run=^TestReconcileProviderProcess$"},
+		},
+	}
+
+	const providerWait = 2 * federationprovider.AttemptTimeout
+	// First run observes denial and schedules bounded exponential backoff.
+	func() {
+		clock := newManualClock(time.Now())
+		r := federation.NewReconciler(federation.ReconcilerConfig{
+			Store: store, Credentials: credentials, Targets: []federation.Target{target}, Clock: clock,
+		})
+		ctx, cancel := context.WithCancel(t.Context())
+		done := runReconciler(ctx, t, r)
+		defer func() {
+			cancel()
+			require.ErrorIs(t, <-done, context.Canceled)
+		}()
+		//nolint:kennlint // sleeptest: Real subprocess provider execution cannot run inside synctest.
+		require.Eventually(t, func() bool { return r.Health().LastErrorCategory == "denied" }, providerWait, 10*time.Millisecond)
+		waitForTimerCount(t, clock, 1)
+		assert.Equal(t, []time.Duration{time.Second}, clock.snapshotDurations())
+		status, ok := r.ProjectStatus(target.Mapping.SpokeProject)
+		require.True(t, ok)
+		assert.Equal(t, "pending", status.State)
+		assert.Equal(t, "denied", status.LastErrorCategory)
+		require.NotNil(t, status.NextAttemptAt)
+
+		// Second denial doubles the backoff delay.
+		clock.Advance(time.Second)
+		waitForTimerCount(t, clock, 2)
+		assert.Equal(t, []time.Duration{time.Second, 2 * time.Second}, clock.snapshotDurations())
+	}()
+
+	denied, found, err := credentials.FindManagedFederationCredential(t.Context(), target.Mapping.SpokeProject)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, federationprovider.StatusDenied, denied.Credential.Provider.Status)
+	assert.Equal(t, "denied", denied.Credential.Metadata().ProviderStatus)
+
+	// Restarting while still denied re-checks immediately, then recovers
+	// automatically once access is granted on the hub without config removal.
+	clock := newManualClock(time.Now())
+	var woken atomic.Int32
+	r := federation.NewReconciler(federation.ReconcilerConfig{
+		Store: store, Credentials: config.DefaultFederationCredentialStore(),
+		Targets: []federation.Target{target}, Clock: clock,
+		Wake: func() { woken.Add(1) },
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := runReconciler(ctx, t, r)
+	defer func() {
+		cancel()
+		require.ErrorIs(t, <-done, context.Canceled)
+	}()
+	//nolint:kennlint // sleeptest: Real subprocess provider execution cannot run inside synctest.
+	require.Eventually(t, func() bool { return r.Health().LastErrorCategory == "denied" }, providerWait, 10*time.Millisecond)
+	waitForTimerCount(t, clock, 1)
+
+	t.Setenv("KATA_TEST_PROVIDER_DECISION", "ready")
+	clock.Advance(time.Second)
+	//nolint:kennlint // sleeptest: Real subprocess provider execution cannot run inside synctest.
+	require.Eventually(t, func() bool { return r.Health().Reconciled == 1 }, providerWait, 10*time.Millisecond)
+	assert.Zero(t, r.Health().Pending)
+	assert.Zero(t, r.Health().Conflicted)
+	assert.GreaterOrEqual(t, woken.Load(), int32(1))
+
+	project, err := store.ProjectByName(t.Context(), target.Mapping.SpokeProject)
+	require.NoError(t, err)
+	assert.Equal(t, hubProjectUID, project.UID)
+	binding, err := store.FederationBindingByProject(t.Context(), project.ID)
+	require.NoError(t, err)
+	assert.True(t, binding.Enabled)
+	assert.True(t, binding.PushEnabled)
+	recovered, found, err := credentials.FindManagedFederationCredential(t.Context(), target.Mapping.SpokeProject)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, denied.Credential.Provider.RequestID, recovered.Credential.Provider.RequestID)
+	assert.True(t, denied.Credential.Token == recovered.Credential.Token)
+	assert.Equal(t, federationprovider.StatusReady, recovered.Credential.Provider.Status)
+}
+
+func TestReconcileProviderMetadataRefusalRecoversEndedUnboundRequest(t *testing.T) {
+	t.Setenv("KATA_HOME", t.TempDir())
+	t.Setenv("KATA_TEST_RECONCILE_PROVIDER", "1")
+	t.Setenv("KATA_TEST_PROVIDER_DECISION", "ready")
+	t.Setenv("KATA_TEST_PROVIDER_CONFIRM_DECISION", "released")
+	t.Setenv("KATA_TEST_PROVIDER_RELEASE_DECISION", "released")
+	store := openReconcileStore(t)
+	credentials := config.DefaultFederationCredentialStore()
+	var revokedToken atomic.Value
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if dead, _ := revokedToken.Load().(string); dead != "" && r.Header.Get("Authorization") == "Bearer "+dead {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+			"project_id": 42, "project_uid": hubProjectUID, "project_name": "hub-project",
+			"replay_horizon_event_id": 9, "baseline_through_event_id": 12,
+		}))
+	}))
+	t.Cleanup(server.Close)
+	previousTransport := http.DefaultTransport
+	http.DefaultTransport = server.Client().Transport
+	t.Cleanup(func() { http.DefaultTransport = previousTransport })
+	executable, err := os.Executable()
+	require.NoError(t, err)
+	catalog := config.CatalogDaemonConfig{Name: "team-hub", URL: server.URL + "/tasks"}
+	mapping := config.FederationProjectConfig{
+		Hub: catalog.Name, SpokeProject: "spoke-project", HubProject: "hub-project", Intent: "collaborate",
+		CredentialProvider: []string{executable, "-test.run=^TestReconcileProviderProcess$"},
+	}
+
+	// Authorize and save ready before binding, then revoke that token on the hub.
+	_, err = store.CreateProject(t.Context(), mapping.SpokeProject)
+	require.NoError(t, err)
+	first, err := daemon.AuthorizeFederationProvider(t.Context(), store, credentials, catalog, mapping)
+	require.NoError(t, err)
+	require.Equal(t, federationprovider.StatusReady, first.Credential.Provider.Status)
+	revokedToken.Store(first.Credential.Token)
+
+	// Reconciliation sees 401 on metadata, confirms the request ended, releases
+	// it, authorizes a fresh token, and attaches the replica cleanly.
+	require.NoError(t, federation.ReconcileMapping(t.Context(), store, credentials, nil, catalog, mapping, nil))
+	project, err := store.ProjectByName(t.Context(), mapping.SpokeProject)
+	require.NoError(t, err)
+	assert.Equal(t, hubProjectUID, project.UID)
+	binding, err := store.FederationBindingByProject(t.Context(), project.ID)
+	require.NoError(t, err)
+	assert.True(t, binding.Enabled)
+	after, found, err := credentials.FindManagedFederationCredential(t.Context(), mapping.SpokeProject)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.NotEqual(t, first.Credential.Provider.RequestID, after.Credential.Provider.RequestID)
+	assert.NotEqual(t, first.Credential.Token, after.Credential.Token)
+	assert.Equal(t, federationprovider.StatusReady, after.Credential.Provider.Status)
 }
 
 // A provider mapping joins a placeholder the operator restored and renamed to
