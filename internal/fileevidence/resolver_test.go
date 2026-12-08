@@ -346,3 +346,17 @@ func TestAdapterDoesNotInheritMissingRuntimeEnv(t *testing.T) {
 	output, err := command.CombinedOutput()
 	require.NoError(t, err, string(output))
 }
+
+func TestLocalOversizedFileStatus(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "large")
+	f, err := os.Create(path)
+	require.NoError(t, err)
+	require.NoError(t, f.Truncate(MaxBytes+1))
+	require.NoError(t, f.Close())
+	cfg := Config{Sources: map[string]Source{"notes": {Root: root}}}
+	_, err = cfg.Capture(t.Context(), Reference{Source: "notes", Path: "large"}, "origin")
+	require.EqualError(t, err, "file evidence too-large")
+	size := int64(1)
+	require.Equal(t, "too-large", cfg.Read(t.Context(), Reference{Source: "notes", Path: "large", Origin: "origin", Size: &size}, "origin", false).Status)
+}

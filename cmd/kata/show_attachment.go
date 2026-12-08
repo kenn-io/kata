@@ -117,6 +117,8 @@ func printShowAttachmentEvidence(out io.Writer, b showResponseForCLI) error {
 			fileIndex++
 			if e.File.SHA256 != "" {
 				label += " sha256:" + e.File.SHA256
+			} else {
+				label += " (unverified)"
 			}
 			if _, err := fmt.Fprintln(out, "Evidence: "+textsafe.Line(label)); err != nil {
 				return err

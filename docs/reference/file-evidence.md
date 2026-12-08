@@ -30,7 +30,8 @@ env = ["EXAMPLE_ADAPTER_TOKEN_FILE"]
 
 Choose exactly one absolute `root` or command argv per alias. There is no shell
 expansion. Aliases are stable dataset identities: never repoint an existing
-alias to another dataset. An origin instance UID and alias together distinguish
+alias to another dataset. Path-only references cannot detect a repointed alias.
+An origin instance UID and alias together distinguish
 sources. A reference whose origin differs from its close event is invalid and
 never invokes a resolver. The root belongs to the daemon, including when the client runs on
 another machine; client mount paths have no meaning here.

@@ -2,8 +2,10 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/kata/internal/api"
@@ -147,7 +149,23 @@ func registerFileEvidenceHandlers(humaAPI huma.API, cfg ServerConfig) {
 		// Capture stamps the closing daemon's identity. A replayed descriptor
 		// cannot claim this daemon's local aliases on a foreign event's behalf.
 		if ref.Origin == canonicalOrigin {
-			result = cfg.FileEvidence.Read(ctx, ref, cfg.DB.InstanceUID(), in.Historical)
+			origin := cfg.DB.InstanceUID()
+			if ref.Origin != origin {
+				binding, bindingErr := cfg.DB.FederationBindingByProject(ctx, issue.ProjectID)
+				if bindingErr != nil && !errors.Is(bindingErr, db.ErrNotFound) {
+					return nil, internalAPIError(bindingErr)
+				}
+				if errors.Is(bindingErr, db.ErrNotFound) || binding.Role != db.FederationRoleSpoke {
+					former, formerErr := cfg.DB.FormerInstanceUIDs(ctx)
+					if formerErr != nil {
+						return nil, internalAPIError(formerErr)
+					}
+					if slices.Contains(former, ref.Origin) {
+						origin = ref.Origin
+					}
+				}
+			}
+			result = cfg.FileEvidence.Read(ctx, ref, origin, in.Historical)
 		}
 		if !in.Content {
 			result.Content = nil

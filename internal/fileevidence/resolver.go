@@ -138,8 +138,11 @@ func readLocal(root, name string) ([]byte, string, string) {
 	}
 	defer func() { _ = f.Close() }()
 	before, err := f.Stat()
-	if err != nil || !before.Mode().IsRegular() || before.Size() > MaxBytes {
+	if err != nil || !before.Mode().IsRegular() {
 		return nil, "", "invalid-file"
+	}
+	if before.Size() > MaxBytes {
+		return nil, "", "too-large"
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, MaxBytes+1))
 	if err != nil {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/fileevidence"
 	"go.kenn.io/kata/internal/metadata"
 )
 
@@ -212,4 +213,12 @@ func TestShowAttachmentHistorySuppressesEvidenceWithoutEffectiveCloseSelection(t
 	evidence, err := closeEvidenceForShow(t.Context(), server.Client(), server.URL, 1, subject)
 	require.NoError(t, err)
 	require.Empty(t, evidence, "history without a server-selected effective close must not show stale evidence")
+}
+
+func TestPrintShowFileEvidenceUnverified(t *testing.T) {
+	var response showResponseForCLI
+	response.CloseEvidence = []db.Evidence{{Type: "file", File: &fileevidence.Reference{Source: "notes", Path: "report.md"}}, {Type: "file", File: &fileevidence.Reference{Source: "notes", Path: "hashed.md", SHA256: "digest"}}}
+	var output bytes.Buffer
+	require.NoError(t, printShowAttachmentEvidence(&output, response))
+	require.Equal(t, "Evidence: file[0] notes:report.md (unverified)\nEvidence: file[1] notes:hashed.md sha256:digest\n", output.String())
 }

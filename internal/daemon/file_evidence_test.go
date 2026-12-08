@@ -1,6 +1,7 @@
 package daemon_test
 
 import (
+	"bytes"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/fileevidence"
+	"go.kenn.io/kata/internal/jsonl"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -194,4 +196,36 @@ func TestFileEvidenceDoesNotReplaceConfirmedClaim(t *testing.T) {
 	response, raw = envDoRaw(t, env, http.MethodGet, issuePath(pid, id, "file-evidence")+"?index=0", nil, nil)
 	require.Equal(t, 200, response.StatusCode, string(raw))
 	require.Contains(t, string(raw), `"unchanged"`)
+}
+
+func TestFileEvidenceRestoredInstance(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "report.md"), []byte("complete\n"), 0600))
+	cfgFn := func(cfg *daemon.ServerConfig) {
+		cfg.FileEvidence = fileevidence.Config{Sources: map[string]fileevidence.Source{"notes": {Root: root, SHA256: true}}}
+	}
+	src := testenv.New(t, cfgFn)
+	pid := initLocalWorkspace(t, src, "example-workspace")
+	id := createIssueViaHTTP(t, src, pid, "File proof")
+	body := map[string]any{"actor": "worker", "reason": "done", "message": "Completed the requested change and retained its file evidence.",
+		"evidence": []map[string]any{{"type": "file", "file": map[string]any{"source": "notes", "path": "report.md"}}}}
+	resp, raw := envDoRaw(t, src, http.MethodPost, issuePath(pid, id, "actions/close"), body, nil)
+	require.Equal(t, 200, resp.StatusCode, string(raw))
+	resp, raw = envDoRaw(t, src, http.MethodGet, issuePath(pid, id, "file-evidence"), nil, nil)
+	require.Contains(t, string(raw), `"unchanged"`, string(raw))
+	var backup bytes.Buffer
+	require.NoError(t, jsonl.Export(t.Context(), src.DB, &backup, jsonl.ExportOptions{IncludeDeleted: true}))
+	dst := testenv.New(t, cfgFn)
+	require.NoError(t, jsonl.ImportWithOptions(t.Context(), bytes.NewReader(backup.Bytes()), dst.DB, jsonl.ImportOptions{NewInstance: true}))
+	require.NotEqual(t, src.DB.InstanceUID(), dst.DB.InstanceUID())
+	resp, raw = envDoRaw(t, dst, http.MethodGet, issuePath(pid, id, "file-evidence"), nil, nil)
+	require.Equal(t, 200, resp.StatusCode, string(raw))
+	require.Contains(t, string(raw), `"unchanged"`, "same daemon config, same root, after kata import --new-instance: %s", string(raw))
+	project, err := dst.DB.ProjectByID(t.Context(), pid)
+	require.NoError(t, err)
+	_, err = dst.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: pid, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: 1, HubProjectUID: project.UID, Enabled: false})
+	require.NoError(t, err)
+	resp, raw = envDoRaw(t, dst, http.MethodGet, issuePath(pid, id, "file-evidence"), nil, nil)
+	require.Equal(t, 200, resp.StatusCode, string(raw))
+	require.Contains(t, string(raw), `"foreign-origin"`)
 }
