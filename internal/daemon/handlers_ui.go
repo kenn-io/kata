@@ -1039,6 +1039,8 @@ func nonNil[S ~[]E, E any](value S) S {
 // authorizedSnapshotResponse applies the caller's close-reference boundary to
 // retained history and the selected issue's effective close event.
 func authorizedSnapshotResponse(ctx context.Context, store db.Storage, data db.UISnapshotData, closeEvent *db.Event, intent normalizedUISnapshotIntent, policy uiPolicy, validator string) (*api.UISnapshotResponse, error) {
+	// Retained and effective closes share one comment read per project.
+	ctx = withCloseProjectionCache(ctx)
 	unscoped := issueScopeFromContext(ctx) == nil
 	data.History = slices.Clone(data.History)
 	history := data.History[:0]

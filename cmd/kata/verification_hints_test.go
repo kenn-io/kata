@@ -70,7 +70,7 @@ func hintSubcommand(t *testing.T, words []string) string {
 	t.Helper()
 	require.Equal(t, "kata", words[0])
 	for i := 1; i < len(words); i += 2 {
-		if words[i] != "--daemon" && words[i] != "--workspace" {
+		if words[i] != "--as" && words[i] != "--daemon" && words[i] != "--workspace" {
 			return words[i]
 		}
 	}
@@ -139,4 +139,18 @@ func TestVerificationHintKeepsExplicitWorkspace(t *testing.T) {
 	words, err = splitHelpWords(lines[2])
 	require.NoError(t, err)
 	require.Equal(t, []string{"kata", "--workspace", workspace, "close", "example-project#abc4", "--done"}, words)
+}
+
+// A close run under an explicit actor suggests commands under that actor, so
+// a copied override is attributed to the same actor in the audit log.
+func TestVerificationHintKeepsExplicitActor(t *testing.T) {
+	resetFlags(t)
+	flags.As = "example worker"
+	flags.Daemon = "example-daemon"
+	hint := selectedVerificationHint("kata show 'example-project#abc4'\nResolve first.\nkata close 'example-project#abc4' --done")
+	for _, line := range []string{strings.Split(hint, "\n")[0], strings.Split(hint, "\n")[2]} {
+		words, err := splitHelpWords(line)
+		require.NoError(t, err)
+		require.Equal(t, []string{"kata", "--as", "example worker", "--daemon", "example-daemon"}, words[:5])
+	}
 }

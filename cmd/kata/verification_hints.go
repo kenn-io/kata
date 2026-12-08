@@ -5,10 +5,14 @@ import (
 	"strings"
 )
 
-// selectedVerificationHint keeps explicit daemon and workspace selections on
-// suggested kata commands, so copying one reaches the same project.
+// selectedVerificationHint keeps explicit actor, daemon and workspace
+// selections on suggested kata commands, so copying one reaches the same
+// project and records the same actor in the audit log.
 func selectedVerificationHint(hint string) string {
 	var selectors []string
+	if flags.As != "" {
+		selectors = append(selectors, "--as", verificationHintQuote(flags.As))
+	}
 	if flags.Daemon != "" {
 		selectors = append(selectors, "--daemon", verificationHintQuote(flags.Daemon))
 	}

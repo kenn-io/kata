@@ -133,3 +133,27 @@ func TestCloseProjectionSharesCommentReadsAcrossCloses(t *testing.T) {
 		})
 	}
 }
+
+// A browser snapshot projects its retained closes and the effective close
+// through one shared comment read per project.
+func TestSnapshotHistorySharesCommentReadsAcrossCloses(t *testing.T) {
+	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "fixture.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	project, err := store.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Claimed work", Author: "worker"})
+	require.NoError(t, err)
+	claim, _, err := store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "worker", Body: "Completion claim"})
+	require.NoError(t, err)
+	history := make([]db.Event, 3)
+	for i := range history {
+		history[i] = db.Event{Type: "issue.closed", IssueUID: &issue.UID, ProjectUID: project.UID,
+			Payload: `{"reason":"done","evidence":[{"type":"confirmed","comment":"` + claim.UID + `"}]}`}
+	}
+	effective := history[len(history)-1]
+	counter := &commentGraphReadCounter{Storage: store}
+	_, err = authorizedSnapshotResponse(t.Context(), counter, db.UISnapshotData{History: history}, &effective, normalizedUISnapshotIntent{}, uiPolicy{}, "")
+	require.NoError(t, err)
+	require.Equal(t, 1, counter.reads)
+}
