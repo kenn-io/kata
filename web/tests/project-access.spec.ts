@@ -108,8 +108,15 @@ test('identity bootstrap manages access without ordinary write authority', async
     await page.getByLabel('Name', { exact: true }).fill('Example bot')
     await page.getByRole('button', { name: 'Create', exact: true }).click()
     await expect(page.getByText(/Copy this token now/)).toBeVisible()
-    await page.getByRole('button', { name: 'Copy token' }).click()
-    await expect(page.getByRole('button', { name: /copied/i })).toBeVisible()
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], {
+      origin: kata.origin,
+    })
+    const copyToken = page.getByRole('button', { name: 'Copy token' })
+    const token = await copyToken.locator('code').innerText()
+    expect(token).not.toBe('')
+    await copyToken.click()
+    await expect(page.getByRole('status').filter({ hasText: /^Copied$/ })).toHaveText('Copied')
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(token)
     await page.getByRole('button', { name: 'Done' }).click()
     await expect(page.getByText(/Copy this token now/)).toHaveCount(0)
     page.once('dialog', (dialog) => void dialog.accept())
