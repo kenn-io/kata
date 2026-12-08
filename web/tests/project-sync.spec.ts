@@ -22,6 +22,38 @@ async function enableSync(page: Page, kata: KataFixture, actor: string): Promise
   kata.recordSyncDiagnosticError()
 }
 
+test.describe('shared sync command geometry', () => {
+  test.use({ deviceScaleFactor: 2, hasTouch: true, colorScheme: 'dark' })
+  test('fits a shared sync command to its text', async ({
+    page,
+    diagnosticKata: kata,
+  }, testInfo) => {
+    await page.setViewportSize({ width: 1920, height: 900 })
+    await kata.prepareSyncDiagnostic('demo')
+    await kata.launch(page, `/kata?scope=${kata.projectUID}`)
+    await enableSync(page, kata, 'example-owner')
+    await page.reload()
+    await page.getByRole('button', { name: 'Sync failed' }).click()
+    const panel = page.getByRole('dialog', { name: 'Project sync' })
+    const command = panel.getByRole('button', { name: /^Copy command:/ })
+    await expect(command).toBeVisible()
+    const box = await command.boundingBox()
+    const container = await panel.locator('.sync-attention').boundingBox()
+    await panel.screenshot({ path: testInfo.outputPath('sync-desktop.png') })
+    await page.setViewportSize({ width: 390, height: 844 })
+    const mobileBox = await command.boundingBox()
+    const mobileContainer = await panel.locator('.sync-attention').boundingBox()
+    await panel.screenshot({ path: testInfo.outputPath('sync-mobile.png') })
+    expect(box).not.toBeNull()
+    expect(container).not.toBeNull()
+    expect(box!.width).toBeLessThan(container!.width - 20)
+    expect(mobileBox).not.toBeNull()
+    expect(mobileContainer).not.toBeNull()
+    expect(mobileBox!.width).toBeLessThanOrEqual(mobileContainer!.width)
+    expect(mobileBox!.height).toBeGreaterThan(box!.height)
+  })
+})
+
 test('keeps the sync panel aligned when the task count grows', async ({
   page,
   diagnosticKata: kata,
