@@ -14,7 +14,8 @@ import (
 // closeSuccessor resolves the issue named by the effective close of a
 // duplicate or superseded issue. It returns nil when the issue is not such a
 // close, when the caller is issue-scoped (scoped history redacts successor
-// evidence), or when the named issue is gone or not visible to the caller.
+// evidence), or when the named issue is gone, not visible to the caller, or in an
+// archived project.
 func closeSuccessor(ctx context.Context, store db.Storage, names *projectNames, issue db.Issue) (*api.IssueRef, error) {
 	if issue.Status != "closed" || issue.ClosedReason == nil {
 		return nil, nil
@@ -28,6 +29,12 @@ func closeSuccessor(ctx context.Context, store db.Storage, names *projectNames, 
 	event, err := effectiveIssueCloseEvent(ctx, store, issue)
 	if err != nil || event == nil {
 		return nil, err
+	}
+	// Host permission was checked for the issue's current project only. A close
+	// recorded in another project (the issue moved since) is evidence the host
+	// never authorized, so it stays out.
+	if event.ProjectID != issue.ProjectID && hostAccessGoverns(ctx) {
+		return nil, nil
 	}
 	var payload struct {
 		Evidence []db.Evidence `json:"evidence"`
@@ -57,6 +64,15 @@ func closeSuccessor(ctx context.Context, store db.Storage, names *projectNames, 
 	}
 	if target.ProjectID != issue.ProjectID && hostAccessGoverns(ctx) {
 		return nil, nil
+	}
+	if _, known := names.byID[target.ProjectID]; !known {
+		project, err := store.ProjectByID(ctx, target.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		if project.DeletedAt != nil {
+			return nil, nil
+		}
 	}
 	name, err := names.name(ctx, target.ProjectID)
 	if err != nil {
