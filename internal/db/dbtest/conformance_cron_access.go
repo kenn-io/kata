@@ -122,10 +122,14 @@ func checkCronAccessMutations(t *testing.T, store db.Storage) error {
 	enabled.Enabled = true
 	job, _, err = store.PutCronJob(ctx, db.PutCronJob{UID: job.UID, ProjectID: p.ID, Name: job.Name, Actor: "owner", ExpectedEventUID: job.DefinitionEventUID, Definition: enabled})
 	require.NoError(t, err)
+	team, _, err := store.CreateTeam(ctx, "operators", "owner")
+	require.NoError(t, err)
+	_, err = store.SetTeamMembership(ctx, team.UID, "owner", true, "owner")
+	require.NoError(t, err)
 	policy, err := store.CronAccessPolicy(ctx, p.UID)
 	require.NoError(t, err)
-	policy.Define = db.CronGrant{Mode: "teams"}
-	policy.Observe = db.CronGrant{Mode: "teams"}
+	policy.Define = db.CronGrant{Mode: "teams", TeamUIDs: []string{team.UID}}
+	policy.Observe = policy.Define
 	_, _, err = store.SetCronAccessPolicy(ctx, policy, "owner")
 	require.NoError(t, err)
 	ordinary := db.CronAccessCheck{Actor: "runtime", Enforce: true}
