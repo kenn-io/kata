@@ -46,7 +46,7 @@ const RelayCrossLinksEventFeature = "relay_cross_links_v1"
 const RelayReceiptRevisionFeature = "relay_receipt_revision_v1"
 
 // SupportedEventFeatures lists event capabilities understood by this daemon.
-const SupportedEventFeatures = CronRunSummaryV2Feature + "," + CronEventFeature + "," + CronRunSessionsEventFeature + "," + DocbankOriginEventFeature + "," + IssueMoveEventFeature + "," + RepeatedAdoptionEventFeature + "," + IssueDateZoneEventFeature + "," + RelayCrossLinksEventFeature + "," + CronRunSkippedEventFeature + "," + RelayReceiptRevisionFeature
+const SupportedEventFeatures = CronRunSummaryV2Feature + "," + CronEventFeature + "," + CronRunSessionsEventFeature + "," + CronWorkflowArgvEventFeature + "," + DocbankOriginEventFeature + "," + IssueMoveEventFeature + "," + RepeatedAdoptionEventFeature + "," + IssueDateZoneEventFeature + "," + RelayCrossLinksEventFeature + "," + CronRunSkippedEventFeature + "," + RelayReceiptRevisionFeature
 
 // Native cron job projections are immutable and retained as tombstones, so a
 // positive job result remains valid for that project UID's lifetime.
@@ -338,6 +338,13 @@ func ProjectRequiredEventFeatures(ctx context.Context, q interface {
 		if structured {
 			required = MergeEventFeatures(required, CronRunSummaryV2Feature)
 		}
+		argvWorkflow, err := projectWorkflowArgvRequired(ctx, q, projectUID)
+		if err != nil {
+			return "", err
+		}
+		if argvWorkflow {
+			required = MergeEventFeatures(required, CronWorkflowArgvEventFeature)
+		}
 		if _, cached := nativeProjectFeatureCache.Load(projectUID); cached {
 			return MergeEventFeatures(required, CronEventFeature), nil
 		}
@@ -535,7 +542,7 @@ func ReadFederationTransaction(ctx context.Context, tx *sql.Tx, in FederationRea
 			out.Binding = binding
 		}
 		// Skipped runs need no replay scan: they are final and never deleted or moved while the project lives, so the project probe sees every one.
-		if RequireEventFeatures(in.Features, IssueDateZoneEventFeature) != nil || RequireEventFeatures(in.Features, CronRunSessionsEventFeature) != nil {
+		if RequireEventFeatures(in.Features, IssueDateZoneEventFeature) != nil || RequireEventFeatures(in.Features, CronRunSessionsEventFeature) != nil || RequireEventFeatures(in.Features, CronWorkflowArgvEventFeature) != nil {
 			if err := checkFederationReplayFeatures(in.Features, binding.ReplayHorizonEventID, readEvents); err != nil {
 				return out, err
 			}

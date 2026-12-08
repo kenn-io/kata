@@ -5,7 +5,7 @@
   import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert'
   import {
     Chip,
-    CopyButton,
+    CopyCommand,
     autoReposition,
     dismissable,
     floatingPopoverStyle,
@@ -294,33 +294,16 @@
                 >For a remote daemon, select it with its --daemon profile or KATA_SERVER.</span
               >
               {#if bashCommand === powershellCommand}
-                <div class="command">
-                  <code {@attach overlayScrollbars({ axis: 'x' })}>{bashCommand}</code>
-                  <CopyButton
-                    text={bashCommand}
-                    ariaLabel="Copy command"
-                    copiedAriaLabel="Copied command"
-                  />
-                </div>
+                <CopyCommand command={bashCommand} ariaLabel="Copy command" width="fill" />
               {:else}
                 <span class="shell">Bash/Zsh</span>
-                <div class="command">
-                  <code {@attach overlayScrollbars({ axis: 'x' })}>{bashCommand}</code>
-                  <CopyButton
-                    text={bashCommand}
-                    ariaLabel="Copy Bash/Zsh command"
-                    copiedAriaLabel="Copied Bash/Zsh command"
-                  />
-                </div>
+                <CopyCommand command={bashCommand} ariaLabel="Copy Bash/Zsh command" width="fill" />
                 <span class="shell">PowerShell</span>
-                <div class="command">
-                  <code {@attach overlayScrollbars({ axis: 'x' })}>{powershellCommand}</code>
-                  <CopyButton
-                    text={powershellCommand}
-                    ariaLabel="Copy PowerShell command"
-                    copiedAriaLabel="Copied PowerShell command"
-                  />
-                </div>
+                <CopyCommand
+                  command={powershellCommand}
+                  ariaLabel="Copy PowerShell command"
+                  width="fill"
+                />
               {/if}
               <span class="sync-note"
                 >Project readers need daemon API 0.49.0 or later; owners can use older daemons.</span
@@ -478,16 +461,6 @@
     min-width: 0;
     color: var(--text-primary);
   }
-  /* The command sits in an inset box and scrolls sideways inside it. */
-  .command {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    min-width: 0;
-    padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
-    border-radius: var(--radius-md);
-    background: var(--bg-inset);
-  }
   .shell {
     margin-bottom: calc(-1 * var(--space-1));
     color: var(--text-secondary);
@@ -501,10 +474,5 @@
     font-size: var(--font-size-xs);
     overflow-wrap: anywhere;
     min-width: 0;
-  }
-  .command code {
-    overflow-x: auto;
-    overflow-wrap: normal;
-    white-space: pre;
   }
 </style>

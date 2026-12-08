@@ -179,9 +179,15 @@ def check_docs_tier() -> None:
             fail(f"Markdown twin missing for nav source {source}")
         twin_url = f"{ORIGIN}{route.rstrip('/')}"
         twin_url = f"{ORIGIN}/docs/index.md" if route == "/docs/" else f"{twin_url}.md"
+        twin_path = twin_url[len(ORIGIN) :]
+        html = page.read_text(encoding="utf-8")
         alternate = f'<link rel="alternate" type="text/markdown" href="{twin_url}">'
-        if alternate not in page.read_text(encoding="utf-8"):
+        if alternate not in html:
             fail(f"{page.relative_to(SITE)} does not advertise its Markdown twin")
+        if f'href="{twin_path}"' not in html:
+            fail(f"{page.relative_to(SITE)} does not render a visible Markdown link ({twin_path})")
+        if 'href="/llms.txt"' not in html:
+            fail(f"{page.relative_to(SITE)} does not render a visible /llms.txt link")
         advertised = SITE / twin_url[len(ORIGIN) + 1 :]
         if not advertised.is_file():
             fail(f"advertised Markdown twin missing for nav source {source}: {twin_url}")
@@ -204,14 +210,21 @@ def check_llms_txt() -> None:
     urls = re.findall(r"\((https://katatracker\.com[^)]+)\)", text)
     if not urls:
         fail("llms.txt lists no katatracker.com routes")
+    indexed = set(urls)
     for url in urls:
         route = url[len(ORIGIN) :]
         target = route_to_file(route)
         if target is None or not target.is_file():
             fail(f"llms.txt links a missing route: {url}")
     for twin in (f"{ORIGIN}/index.md", f"{ORIGIN}/guide.md", f"{ORIGIN}/docs/index.md"):
-        if twin not in urls:
+        if twin not in indexed:
             fail(f"llms.txt must index {twin}")
+    for source in nav_sources():
+        route = docs_route(source)
+        twin_url = f"{ORIGIN}/docs/index.md" if route == "/docs/" else f"{ORIGIN}{route.rstrip('/')}.md"
+        canonical_source_url = f"{ORIGIN}/docs/{source}"
+        if twin_url not in indexed and canonical_source_url not in indexed:
+            fail(f"llms.txt is missing nav document {source} ({twin_url})")
 
 
 def check_sitemaps() -> None:

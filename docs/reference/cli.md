@@ -722,7 +722,7 @@ workspace's project. Pass `--workspace` or `--project` to select one explicit
 project, `--projects` to fix an allowlist of project names pinned by immutable
 project UID, or `--all` to follow every project in the selected daemon catalog.
 The startup scope and actor apply to every tool call. The initial catalog
-contains section loaders that progressively expose the detailed typed tools.
+contains issue discovery and mutation tools and section loaders for other tools.
 Optional `--storage-root` and repeatable `--storage-target alias=path-or-DSN`
 enable the host-local JSONL tools, which are otherwise absent. Daemon-wide token
 tools stay absent unless you explicitly pass `--enable-token-admin`. For
@@ -845,11 +845,13 @@ same project prints bare; one in another project is qualified
 rows add `reason` and `successor` keys. JSON carries `closed_reason` on each
 issue, and `successor` on the issue in `show` and `list`, or on each `results[]`
 entry beside `issue` in `search` (see [Closed issue
-successor](http-api.md#closed-issue-successor), API `0.108.0`). The daemon
+successor](http-api.md#closed-issue-successor), API `0.110.0`). The daemon
 returns the successor to any caller who can read both the project the issue was
 closed in and the successor's project. Embedded hosts are the exception and get
-a successor only when it is in the closed issue's own project; issue-scoped
-tokens get none. Older daemons and those callers show the reason alone.
+a successor only when it is in the closed issue's own project and the issue has
+not moved since it closed; issue-scoped tokens get none, and neither does a
+successor in an archived project. Older daemons and those callers show the
+reason alone.
 
 If an issue belongs to a recurrence, `kata show` prints a `repeat:` line with
 the rule, start, timezone, and next occurrence, and `kata show --json` returns
@@ -2936,6 +2938,7 @@ kata cron run list [--limit 100] [--before-uid <uid>] [--job-uid <job-uid>] [--s
 kata cron run show <run-uid> --json
 kata cron run stats [--job-uid <uid> | --workflow-uid <uid>] [--since <RFC3339|Nd|Nh>] [--until <RFC3339>] [--bucket day] [--timezone <IANA>] --json
 kata cron run usage <run-uid> [--json|--agent]
+kata cron run reap <run-uid> [--apply] [--force] --json
 kata show <issue-ref> --planning-dates --json
 ```
 
@@ -2954,6 +2957,11 @@ refuses older daemons with an upgrade message. See
 [run summaries](cron.md#structured-run-summaries) for the reason grammar.
 See [Run statistics](cron.md#run-statistics) for window and truncation rules.
 The planning-date read returns native resolved dates without changing readiness.
+
+`run reap` acts on one stale running run. By default it previews the decision
+and writes nothing. `--apply` records an `unknown` outcome, and `--force`
+permits a run before its stale deadline. See
+[Reap abandoned evidence](cron.md#reap-abandoned-evidence).
 
 ## Federation
 

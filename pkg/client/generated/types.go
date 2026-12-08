@@ -2420,6 +2420,7 @@ func (c CronWorkflowResponseBody) Validate() error {
 
 type CronWorkflowStep struct {
 	After   []string       `json:"after,omitempty"`
+	Argv    []string       `json:"argv,omitempty"`
 	Command *string        `json:"command,omitempty"`
 	Key     string         `json:"key" validate:"required"`
 	Kind    string         `json:"kind" validate:"required"`
@@ -2441,6 +2442,7 @@ func (c CronWorkflowStep) Validate() error {
 
 type CronWorkflowStepResponse struct {
 	After   []string       `json:"after,omitempty"`
+	Argv    []string       `json:"argv,omitempty"`
 	Command *string        `json:"command,omitempty"`
 	Key     string         `json:"key" validate:"required"`
 	Kind    string         `json:"kind" validate:"required"`
@@ -7105,6 +7107,44 @@ func (r ReadyResponseBody) Validate() error {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append(fmt.Sprintf("Issues[%d]", i), err)
 			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type ReapCronRunBody struct {
+	Actor            *string `json:"actor,omitempty"`
+	ExpectedRevision int64   `json:"expected_revision" validate:"gte=1"`
+	Force            *bool   `json:"force,omitempty"`
+}
+
+func (r ReapCronRunBody) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(r))
+}
+
+type ReapCronRunResponseBody struct {
+	Events []Event `json:"events" validate:"required"`
+	Run    CronRun `json:"run"`
+}
+
+func (r ReapCronRunResponseBody) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(r.Events, "required"); err != nil {
+		errors = errors.Append("Events", err)
+	}
+	for i, item := range r.Events {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Events[%d]", i), err)
+			}
+		}
+	}
+	if v, ok := any(r.Run).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Run", err)
 		}
 	}
 	if len(errors) == 0 {

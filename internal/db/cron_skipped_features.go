@@ -39,7 +39,7 @@ func relayPayloadFeatures(kind, payload string) (string, error) {
 		return "", err
 	}
 	var required string
-	for _, feature := range []string{DocbankOriginEventFeature, CronRunSkippedEventFeature, CronRunSessionsEventFeature, CronRunSummaryV2Feature} {
+	for _, feature := range []string{DocbankOriginEventFeature, CronRunSkippedEventFeature, CronRunSessionsEventFeature, CronRunSummaryV2Feature, CronWorkflowArgvEventFeature} {
 		if slices.Contains(strings.Split(features, ","), feature) {
 			required = MergeEventFeatures(required, feature)
 		}

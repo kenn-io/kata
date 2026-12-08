@@ -170,15 +170,17 @@ type runtimeRecordReader func(string) ([]kitdaemon.RuntimeRecord, error)
 
 type liveDaemonScanner func(context.Context, string) iter.Seq2[liveDaemon, error]
 
+func listRuntimeRecords(dir string) ([]kitdaemon.RuntimeRecord, error) {
+	return (kitdaemon.RuntimeStore{Dir: dir}).List()
+}
+
 // liveDaemons scans the namespace's runtime records lazily. A successful
 // result contains a live daemon; an error result preserves store, context, or
 // unreachable-endpoint failures for callers that must distinguish them from
 // an empty store. Laziness is load bearing: Discover runs on every CLI
 // invocation and must stop after the first live record.
 func liveDaemons(ctx context.Context, dataDir string) iter.Seq2[liveDaemon, error] {
-	return liveDaemonsUsing(ctx, dataDir, func(dir string) ([]kitdaemon.RuntimeRecord, error) {
-		return (kitdaemon.RuntimeStore{Dir: dir}).List()
-	}, probeAddressWithError)
+	return liveDaemonsUsing(ctx, dataDir, listRuntimeRecords, probeAddressWithError)
 }
 
 // liveDaemonsReadOnly scans runtime records without creating or repairing
@@ -258,8 +260,12 @@ func NewLocalDaemonUnreachable(dataDir string, r kitdaemon.RuntimeRecord, cause 
 // returns ErrLocalDaemonUnreachable so callers do not mistake a permission or
 // transport failure for an absent daemon.
 func Discover(ctx context.Context, dataDir string) (string, bool, error) {
+	return discoverUsing(ctx, dataDir, liveDaemons)
+}
+
+func discoverUsing(ctx context.Context, dataDir string, scan liveDaemonScanner) (string, bool, error) {
 	var unreachable error
-	for candidate, err := range liveDaemons(ctx, dataDir) {
+	for candidate, err := range scan(ctx, dataDir) {
 		if err == nil {
 			return candidate.BaseURL, true, nil
 		}

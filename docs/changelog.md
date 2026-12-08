@@ -14,7 +14,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
   close named a successor, and `kata search` and `kata list` show the same
   reason and successor on closed rows. `--agent` output adds the reason and
   successor, and show, list and search responses carry `successor` when the
-  caller may read it (API `0.108.0`; older daemons omit it and the CLI prints
+  caller may read it (API `0.110.0`; older daemons omit it and the CLI prints
   the reason alone). See
   [Closed issue successor](reference/http-api.md#closed-issue-successor).
 - Search only open issues by default: set `[search] default_status = "open"`
@@ -22,6 +22,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `--status` is omitted. `--status all` searches open and closed issues again,
   and `kata doctor` reports an invalid value. See
   [Default status for search](reference/configuration.md#default-status-for-search).
+- Make issue discovery and mutation tools available at startup in `kata mcp serve`.
 - Author cron jobs with version-matched decision rules from `kata cron guide`
   or `kata_skills {"name":"cron"}`. The shared guide covers job kinds, known
   identifiers, agent and model selection, staggered schedules, delivery checks
@@ -29,8 +30,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   [authoring guide](guide/cron-authoring.md).
 - Record structured cron run reasons, triggers, steps, usage and log references,
   inspect them in the TUI, and filter history by reason through the CLI, API
-  and MCP. Reason filtering requires daemon API `0.102.0` or newer; the CLI
-  and MCP refuse older daemons. Existing v1 summaries remain supported. Upgrade
+  and MCP. Structured summaries and reason filtering require daemon API
+  `0.102.0` or newer; the CLI and MCP refuse older daemons with an upgrade
+  message. Before sending structured fields, adapters check
+  `cron_run_summary_v2` in `kata cron capabilities --json`: `event_features`
+  covers the daemon and `cli_features` covers the local CLI. Existing v1
+  summaries remain supported. Upgrade
   every project peer before enabling adapter v2 writes; older Kata versions
   cannot read stored v2 summaries after a downgrade. See
   [run summaries](reference/cron.md#structured-run-summaries). Hubs check

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -49,8 +50,11 @@ func TestOpenClawContractSurvivesSlowAgentTelemetry(t *testing.T) {
 		}
 		proxy.ServeHTTP(w, r)
 	}))
-	defer server.Close()
-	defer close(release)
+	stopServer := sync.OnceFunc(func() {
+		close(release)
+		server.Close()
+	})
+	defer stopServer()
 	opts := openClawTestOptions(t)
 	opts.Attention = false
 	opts.Dir = workspace
@@ -65,6 +69,7 @@ func TestOpenClawContractSurvivesSlowAgentTelemetry(t *testing.T) {
 	cmd.Env = []string{"SystemRoot=" + os.Getenv("SystemRoot"), "PATH=" + os.Getenv("PATH"), "HOME=" + opts.Home, "USERPROFILE=" + opts.Home, "TEMP=" + opts.Home, "TMP=" + opts.Home, "TMPDIR=" + opts.Home, "KATA_HOME=" + opts.Home, "KATA_SERVER=" + server.URL, "KATA_AUTHOR=user-a", "TELEMETRY_ENABLED=1"}
 	output, err := cmd.CombinedOutput()
 	require.NoError(t, err, string(output))
+	stopServer()
 	require.Equal(t, int32(1), posts.Load(), "contract sends agent activity")
 }
 

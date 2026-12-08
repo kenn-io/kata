@@ -573,22 +573,16 @@ func TestClient_LocalUnixTransportFailureRetriesMutationWithIdempotencyKey(t *te
 }
 
 func TestClient_LocalUnixTransportFailureLogsAndHidesSyntheticHost(t *testing.T) {
-	oldRefresh := refreshLocalHTTPClientForTUI
-	oldLogPath := tuiClientLogPathForTUI
-	t.Cleanup(func() {
-		refreshLocalHTTPClientForTUI = oldRefresh
-		tuiClientLogPathForTUI = oldLogPath
-	})
 	logPath := filepath.Join(t.TempDir(), "tui.log")
-	tuiClientLogPathForTUI = func() (string, error) { return logPath, nil }
-	refreshLocalHTTPClientForTUI = func(context.Context) (*http.Client, error) {
-		return nil, errors.New("no unix-socket daemon found")
-	}
 	c := NewClient(clientpkg.UnixBase, &http.Client{Transport: roundTripFunc(
 		func(*http.Request) (*http.Response, error) {
 			return nil, errors.New("dial unix /tmp/missing.sock: connect: no such file or directory")
 		},
 	)})
+	c.tuiClientLogPath = func() (string, error) { return logPath, nil }
+	c.setLocalHTTPClientRefresh(func(context.Context) (*http.Client, error) {
+		return nil, errors.New("no unix-socket daemon found")
+	})
 
 	_, err := c.ListIssues(t.Context(), 7, ListFilter{Limit: 2001})
 	require.Error(t, err)
