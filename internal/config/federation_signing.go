@@ -37,6 +37,9 @@ func normalizeFederationSigning(cfg *DaemonConfig, home string) error {
 		if len(s.Keys) == 0 {
 			return errors.New("federation.signing.key entries are required when federation signing is configured")
 		}
+		if _, err := signingpolicy.ExternalBase(s.ExternalURL); err != nil {
+			return errors.New("federation.signing.external_url " + signingpolicy.ExternalBaseRequirement)
+		}
 		if err := signingpolicy.ValidatePolicyShape(s.ExternalURL, s.Keys); err != nil {
 			return err
 		}

@@ -141,3 +141,13 @@ func TestSigningSourceResolvesRelativeKeyFileForDaemonWorkingDirectory(t *testin
 	require.NoError(t, err)
 	require.Equal(t, key, loaded)
 }
+
+func TestJoinSigningRejectsPlainHTTPHubURLByFlag(t *testing.T) {
+	t.Setenv("TEST_JOIN_SIGNING_KEY", strings.Repeat("k", 64))
+	_, err := signingSource("http://hub.example", "key-a", "", "TEST_JOIN_SIGNING_KEY")
+	var ce *cliError
+	require.ErrorAs(t, err, &ce)
+	require.Equal(t, "--hub-url must be an https base URL without user info, query, fragment, "+
+		"or encoded or dot path segments when signing flags are set", ce.Message)
+	require.Equal(t, ExitValidation, exitCodeForErr(err, true))
+}

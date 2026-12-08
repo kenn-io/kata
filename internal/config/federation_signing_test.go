@@ -70,21 +70,30 @@ enabled = true
 	require.ErrorContains(t, err, "federation.ingress requires federation signing")
 }
 
-func TestFederationSigningErrorIsSafeAndPreservesIdentity(t *testing.T) {
-	home := t.TempDir()
-	content := `[federation.signing]
-external_url = "http://hub.example"
+func TestFederationSigningExternalURLErrorNamesFieldWithoutURL(t *testing.T) {
+	for _, externalURL := range []string{
+		"http://127.0.0.1:47711",
+		"https://operator:example-secret@hub.example",
+		"https://hub.example/federation?example-secret=1",
+		"https://hub.example/a/../federation",
+	} {
+		t.Run(externalURL, func(t *testing.T) {
+			home := t.TempDir()
+			content := fmt.Sprintf(`[federation.signing]
+external_url = %q
 [[federation.signing.key]]
 key_id = "key-a"
 key_env = "TEST_SIGNING_KEY"
 enrollment_id = 1
-`
-	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(content), 0600))
-	_, err := config.ReadDaemonConfigForHome(home)
-	require.ErrorIs(t, err, signingpolicy.ErrInvalid)
-	var safe *config.SafeDiagnosticError
-	require.ErrorAs(t, err, &safe)
-	require.Equal(t, signingpolicy.ErrInvalid.Error(), safe.Error())
+`, externalURL)
+			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(content), 0600))
+			_, err := config.ReadDaemonConfigForHome(home)
+			var safe *config.SafeDiagnosticError
+			require.ErrorAs(t, err, &safe)
+			require.Equal(t, "federation.signing.external_url must be an https base URL without user info, "+
+				"query, fragment, or encoded or dot path segments", safe.Error())
+		})
+	}
 }
 
 func TestFederationSigningConfigReadDefersSecretValidationToDaemonVerifier(t *testing.T) {
