@@ -60,7 +60,7 @@ var (
 	ErrProviderFailed = errors.New("federation credential provider failed")
 )
 
-// Request identifies a retained authorization attempt. Release may repeat the
+// Request identifies a retained authorization attempt. Release and confirm_ended may repeat the
 // original target fields, but never CandidateToken. That context identifies the
 // saved request; it cannot select a different enrollment to revoke. The caller
 // saves CandidateToken before authorize and reuses it unchanged on retries.

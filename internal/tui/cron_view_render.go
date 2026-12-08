@@ -407,7 +407,13 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 				d.field("Kind", step.Kind)
 				d.field("After", strings.Join(step.After, ", "))
 				d.field("Retries", fmt.Sprint(deref(step.Retries)))
-				d.text(deref(step.Command)+deref(step.Prompt), cronRef{})
+				if text := deref(step.Command) + deref(step.Prompt); text != "" {
+					d.text(text, cronRef{})
+				}
+				if len(step.Argv) > 0 {
+					d.section("Argv")
+					d.json(step.Argv)
+				}
 				if len(step.Options) > 0 {
 					d.json(step.Options)
 				}

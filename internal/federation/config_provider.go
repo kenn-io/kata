@@ -3,8 +3,10 @@ package federation
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"strings"
+	"uuid"
 
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
@@ -25,7 +27,8 @@ func reconcileProviderMapping(
 	catalog config.CatalogDaemonConfig, mapping config.FederationProjectConfig,
 	wake func(), projectEventSink func(db.Event),
 	projectResetSink func(projectID, cursor int64),
-) (resultErr error) {
+	refusedRequestID uuid.UUID,
+) error {
 	if store == nil || credentials == nil || mapping.Hub != catalog.Name {
 		return reconcileError(ErrConfigurationConflict, "invalid federation mapping dependencies")
 	}
@@ -45,28 +48,61 @@ func reconcileProviderMapping(
 	if err != nil {
 		return err
 	}
-	reservation, err := daemon.AuthorizeFederationProvider(ctx, store, credentials, catalog, mapping)
-	if err != nil {
-		return providerReconciliationError(err)
+	unconfirmedRefusal := false
+	if refusedRequestID != (uuid.UUID{}) {
+		ended, err := daemon.ConfirmEndedFederationProvider(ctx, store, credentials, catalog, mapping, refusedRequestID)
+		if err != nil {
+			return providerReconciliationError(err)
+		}
+		unconfirmedRefusal = !ended
 	}
+	for attempt := range 2 {
+		reservation, err := daemon.AuthorizeFederationProvider(ctx, store, credentials, catalog, mapping)
+		if err != nil {
+			return providerReconciliationError(err)
+		}
+		decision := reservation.Credential.Provider
+		if decision.Status != federationprovider.StatusReady {
+			return &providerDecisionError{status: decision.Status}
+		}
+		// Every daemon start reconciles every mapping. One that already matches
+		// its binding needs no hub round trip and no binding write.
+		if converged, err := daemon.FederationProviderReplicaConverged(ctx, store, mapping.SpokeProject, reservation); err != nil {
+			return reconcileError(ErrLocalStorage, "read local federation binding")
+		} else if converged {
+			if wake != nil && (!unconfirmedRefusal || decision.RequestID != refusedRequestID) {
+				wake()
+			}
+			return nil
+		}
+		authRefused, err := attachApprovedProviderReplica(
+			ctx, store, credentials, mapping, reservation, wake, projectEventSink, projectResetSink,
+		)
+		if attempt == 0 && authRefused {
+			ended, checkErr := daemon.ConfirmEndedFederationProvider(ctx, store, credentials, catalog, mapping, decision.RequestID)
+			if checkErr != nil {
+				return providerReconciliationError(checkErr)
+			}
+			if ended {
+				continue
+			}
+		}
+		return err
+	}
+	return nil
+}
+
+func attachApprovedProviderReplica(
+	ctx context.Context, store db.Storage, credentials config.FederationCredentialStore,
+	mapping config.FederationProjectConfig, reservation config.FederationManagedCredentialReservation,
+	wake func(), projectEventSink func(db.Event),
+	projectResetSink func(projectID, cursor int64),
+) (authRefused bool, resultErr error) {
 	credential := reservation.Credential
 	decision := credential.Provider
-	if decision.Status != federationprovider.StatusReady {
-		return &providerDecisionError{status: decision.Status}
-	}
-	// Every daemon start reconciles every mapping. One that already matches
-	// its binding needs no hub round trip and no binding write.
-	if converged, err := daemon.FederationProviderReplicaConverged(ctx, store, mapping.SpokeProject, reservation); err != nil {
-		return reconcileError(ErrLocalStorage, "read local federation binding")
-	} else if converged {
-		if wake != nil {
-			wake()
-		}
-		return nil
-	}
 	finish, err := daemon.BeginFederationReplicaHubOperation(ctx, store, credentials, mapping.SpokeProject, reservation)
 	if err != nil {
-		return providerReconciliationError(err)
+		return false, providerReconciliationError(err)
 	}
 	defer func() {
 		_, finishErr := finish(ctx, 0)
@@ -74,17 +110,21 @@ func reconcileProviderMapping(
 	}()
 	client, err := NewClient(ctx, credential.HubURL, credential.Token, clientOptsForCredential(clientpkg.Opts{Timeout: defaultFederationClientTimeout}, credential))
 	if err != nil {
-		return reconcileError(ErrConfigurationConflict, "invalid federation provider endpoint")
+		return false, reconcileError(ErrConfigurationConflict, "invalid federation provider endpoint")
 	}
 	metadata, err := client.ProjectFederation(ctx, credential.HubProjectID)
 	if err != nil {
 		// A hub's error body is not safe to put in reconciliation logs.
-		return reconcileError(ErrHubUnavailable, "read approved federation metadata")
+		if statusErr, ok := errors.AsType[*HubStatusError](err); ok &&
+			(statusErr.StatusCode == http.StatusUnauthorized || statusErr.StatusCode == http.StatusForbidden) {
+			return true, hubError(ErrHubAuthentication, "read approved federation metadata", statusErr.StatusCode)
+		}
+		return false, reconcileError(ErrHubUnavailable, "read approved federation metadata")
 	}
 	// The provider resolves the requested key to stable IDs. Its key may differ
 	// from Kata's internal project name, which may also change after approval.
 	if metadata.ProjectID != credential.HubProjectID || metadata.ProjectUID != decision.HubProjectUID || metadata.ReplayHorizonEventID <= 0 {
-		return reconcileError(ErrBindingConflict, "federation metadata differs from the approved project")
+		return false, reconcileError(ErrBindingConflict, "federation metadata differs from the approved project")
 	}
 	params := daemon.EnsureFederationReplicaParams{
 		HubClientFactory: CredentialHTTPClient,
@@ -101,7 +141,7 @@ func reconcileProviderMapping(
 		params.CredentialRekey = &daemon.FederationReplicaCredentialRekeySource{ProjectUID: reservation.ProjectUID, Expected: credential}
 	}
 	_, err = daemon.EnsureFederationReplica(ctx, store, credentials, wake, params)
-	return providerReconciliationError(err)
+	return false, providerReconciliationError(err)
 }
 
 // Config is loaded at daemon start. Include retained provider requests whose

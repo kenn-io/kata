@@ -25,6 +25,7 @@ import (
 	"go.kenn.io/kata/internal/telemetry"
 	katauid "go.kenn.io/kata/internal/uid"
 	"go.kenn.io/kata/pkg/client/generated"
+	"go.kenn.io/kata/pkg/federationprovider"
 	"go.kenn.io/kit/telemetry/posthog"
 	"golang.org/x/mod/semver"
 )
@@ -35,6 +36,7 @@ type Client struct {
 	base                   string
 	hc                     *http.Client
 	refreshLocalHTTPClient func(context.Context) (*http.Client, error)
+	tuiClientLogPath       func() (string, error)
 	mu                     sync.RWMutex
 	telemetry              *telemetryGate
 	telemetryTarget        string
@@ -63,6 +65,7 @@ func NewClient(base string, hc *http.Client) *Client {
 		telemetryTarget:        base,
 		hc:                     hc,
 		refreshLocalHTTPClient: refreshLocalHTTPClientForTUI,
+		tuiClientLogPath:       defaultTUIClientLogPath,
 	}
 }
 
@@ -114,22 +117,21 @@ func decodeGeneratedResponse(resp *http.Response, body []byte, callErr error, ou
 	return json.Unmarshal(body, out)
 }
 
-var (
-	refreshLocalHTTPClientForTUI = func(ctx context.Context) (*http.Client, error) {
-		endpoint, err := clientpkg.EnsureLocalRunning(ctx)
-		if err != nil {
-			return nil, err
-		}
-		return clientpkg.NewHTTPClient(ctx, endpoint, clientpkg.Opts{Timeout: defaultHTTPTimeout})
+var refreshLocalHTTPClientForTUI = func(ctx context.Context) (*http.Client, error) {
+	endpoint, err := clientpkg.EnsureLocalRunning(ctx)
+	if err != nil {
+		return nil, err
 	}
-	tuiClientLogPathForTUI = func() (string, error) {
-		dir, err := config.RuntimeDir()
-		if err != nil {
-			return "", err
-		}
-		return filepath.Join(dir, "tui.log"), nil
+	return clientpkg.NewHTTPClient(ctx, endpoint, clientpkg.Opts{Timeout: defaultHTTPTimeout})
+}
+
+func defaultTUIClientLogPath() (string, error) {
+	dir, err := config.RuntimeDir()
+	if err != nil {
+		return "", err
 	}
-)
+	return filepath.Join(dir, "tui.log"), nil
+}
 
 // GetInstance returns the daemon instance identity and schema version.
 func (c *Client) GetInstance(ctx context.Context) (InstanceInfo, error) {
@@ -1124,6 +1126,8 @@ func (c *Client) RevokeFederationEnrollment(ctx context.Context, enrollmentID in
 	return decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, nil)
 }
 
+const federationLeaveRequestTimeout = 2*federationprovider.AttemptTimeout + 15*time.Second
+
 // LeaveFederationReplica tears down a local spoke replica (detach or archive).
 // This is the local-only daemon primitive; the hub revoke is composed by the
 // caller before invoking it, mirroring the CLI leave orchestration.
@@ -1137,7 +1141,7 @@ func (c *Client) LeaveFederationReplica(ctx context.Context, projectID int64, bo
 	if err := json.Unmarshal(encoded, &payload); err != nil {
 		return resp, err
 	}
-	apiClient, err := c.generatedClient()
+	apiClient, err := generated.NewDefaultClient(c.base, runtime.WithHTTPClient(tuiRequestDoer{client: c, timeout: federationLeaveRequestTimeout}))
 	if err != nil {
 		return resp, err
 	}
@@ -1333,13 +1337,13 @@ func (c *Client) retryLocalTransportFailure(ctx context.Context, original *http.
 			phase = "request failed; retry skipped for non-idempotent request"
 		}
 	}
-	logTUIClientTransport(phase, method, path, c.base, err)
+	c.logTUIClientTransport(phase, method, path, c.base, err)
 	if c.base != clientpkg.UnixBase || refresh == nil || ctx.Err() != nil {
 		return nil, transportError(method, path, c.base, err)
 	}
 	hc, refreshErr := refresh(ctx)
 	if refreshErr != nil {
-		logTUIClientTransport("retry refresh failed", method, path, c.base, refreshErr)
+		c.logTUIClientTransport("retry refresh failed", method, path, c.base, refreshErr)
 		return nil, transportError(method, path, c.base, err)
 	}
 	c.setHTTPClient(hc)
@@ -1361,10 +1365,10 @@ func (c *Client) retryLocalTransportFailure(ctx context.Context, original *http.
 	}
 	resp, retryErr := hc.Do(req) //nolint:gosec // G704: c.base built from our own daemon discovery
 	if retryErr != nil {
-		logTUIClientTransport("retry failed", method, path, c.base, retryErr)
+		c.logTUIClientTransport("retry failed", method, path, c.base, retryErr)
 		return nil, transportError(method, path, c.base, retryErr)
 	}
-	logTUIClientTransport("retry succeeded", method, path, c.base, nil)
+	c.logTUIClientTransport("retry succeeded", method, path, c.base, nil)
 	return resp, nil
 }
 
@@ -1405,8 +1409,12 @@ type tuiClientTransportLogEntry struct {
 	Error  string `json:"error,omitempty"`
 }
 
-func logTUIClientTransport(phase, method, path, base string, err error) {
-	logPath, pathErr := tuiClientLogPathForTUI()
+func (c *Client) logTUIClientTransport(phase, method, path, base string, err error) {
+	logPathFn := c.tuiClientLogPath
+	if logPathFn == nil {
+		logPathFn = defaultTUIClientLogPath
+	}
+	logPath, pathErr := logPathFn()
 	if pathErr != nil || logPath == "" {
 		return
 	}

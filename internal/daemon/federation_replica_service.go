@@ -281,12 +281,19 @@ func PrepareFederationReplicaLeave(
 }
 
 func prepareFederationReplicaLeave(ctx context.Context, store db.Storage, managed config.FederationManagedCredentialStore, project db.Project, preparationID string, detach bool) (PrepareFederationReplicaLeaveResult, error) {
+	var endedReservation config.FederationManagedCredentialReservation
+	ended := false
 	// Refuse known source credential dependencies before marking leave pending
 	// or allowing the caller to revoke that credential at the hub.
 	if project.ID > 0 {
 		if lifecycle, ok := store.(db.RelayLifecycleStore); ok {
 			if err := validateFederationLeaveDisposition(ctx, lifecycle, project.ID, detach); err != nil {
-				return PrepareFederationReplicaLeaveResult{}, err
+				if detach {
+					endedReservation, ended, err = providerAccessEnded(ctx, store, managed, project, err)
+				}
+				if !ended {
+					return PrepareFederationReplicaLeaveResult{}, err
+				}
 			}
 		}
 	}
@@ -303,6 +310,10 @@ func prepareFederationReplicaLeave(ctx context.Context, store db.Storage, manage
 		return PrepareFederationReplicaLeaveResult{}, credentialIOError(
 			"read managed reservation before leave preparation",
 		)
+	}
+	if ended && (!found || match.ProjectUID != endedReservation.ProjectUID || !match.Credential.Equal(endedReservation.Credential)) {
+		ensureFederationReplicaMu.Unlock()
+		return PrepareFederationReplicaLeaveResult{}, config.ErrFederationCredentialConflict
 	}
 	if found && match.Credential.Provider != nil {
 		key = federationReplicaOperationKey(store, project.Name, match.Credential)
@@ -422,6 +433,14 @@ func prepareFederationReplicaLeave(ctx context.Context, store db.Storage, manage
 				}
 				return fail(credentialIOError("read prepared managed reservation"))
 			}
+			if ended {
+				expected := endedReservation.Credential
+				expected.LeavePending = true
+				expected.PendingEnrollmentID = 0
+				if !found || match.ProjectUID != endedReservation.ProjectUID || !match.Credential.Equal(expected) {
+					return fail(config.ErrFederationCredentialConflict)
+				}
+			}
 			if found && match.Credential.Provider != nil && project.ID != 0 {
 				if err := stopProviderFederationTransport(ctx, store, project.ID); err != nil {
 					return fail(err)
@@ -431,7 +450,17 @@ func prepareFederationReplicaLeave(ctx context.Context, store db.Storage, manage
 					if !ok {
 						return fail(fmt.Errorf("federation leave fence is unavailable"))
 					}
-					if err := fencer.FenceFederationLeave(ctx, project.ID); err != nil {
+					var err error
+					if ended {
+						endedFencer, ok := store.(db.EndedFederationLeaveFenceStore)
+						if !ok {
+							return fail(fmt.Errorf("ended federation leave fence is unavailable"))
+						}
+						err = endedFencer.FenceEndedFederationLeave(ctx, project.ID)
+					} else {
+						err = fencer.FenceFederationLeave(ctx, project.ID)
+					}
+					if err != nil {
 						return fail(err)
 					}
 				}
@@ -1178,28 +1207,28 @@ func preflightFederationAdoption(ctx context.Context, store db.Storage, credenti
 			return "", nil, nil
 		}
 		// A direct rejoin re-offers local-origin history from cursor zero.
-		// Query only cron.run.* events in SQL instead of paging unrelated history.
+		// Query only cron events in SQL instead of paging unrelated history.
 		beginner, ok := store.(interface {
 			BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
 		})
 		if !ok {
-			return "", nil, credentialIOError("read rejoin session history")
+			return "", nil, credentialIOError("read rejoin cron history")
 		}
 		tx, err := beginner.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 		if err != nil {
 			return "", nil, err
 		}
-		hasSessions, err := db.ProjectHasPendingCronRunSessions(ctx, tx, project.ID, store.InstanceUID())
+		pendingFeatures, err := db.ProjectPendingCronEventFeatures(ctx, tx, project.ID, store.InstanceUID())
 		if err != nil {
 			return "", nil, db.FinishTransactionRollback(ctx, err, tx.Rollback())
 		}
 		if err = tx.Commit(); err != nil {
 			return "", nil, err
 		}
-		if !hasSessions {
+		if pendingFeatures == "" {
 			return "", nil, nil
 		}
-		required = db.CronRunSessionsEventFeature
+		required = pendingFeatures
 	} else {
 		beginner, ok := store.(interface {
 			BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
@@ -1223,7 +1252,7 @@ func preflightFederationAdoption(ctx context.Context, store db.Storage, credenti
 		}
 		if p.Relay != nil {
 			return "", nil, federationReplicaError(ErrFederationReplicaBindingConflict,
-				"adoption baseline contains session evidence and cannot be adopted through a relay",
+				"adoption baseline contains session evidence or argv workflows and cannot be adopted through a relay",
 				"adopt the project through a compatible direct hub")
 		}
 	}
@@ -2525,7 +2554,7 @@ func FederationProviderReplicaConverged(
 ) (bool, error) {
 	credential := reservation.Credential
 	decision := credential.Provider
-	if decision == nil || decision.Status != federationprovider.StatusReady ||
+	if decision == nil || decision.Status != federationprovider.StatusReady || decision.EndedConfirmed ||
 		decision.HubProjectUID == "" || reservation.ProjectUID != decision.HubProjectUID {
 		return false, nil
 	}

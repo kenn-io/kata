@@ -25,7 +25,7 @@
   import {
     Avatar,
     Chip,
-    CopyButton,
+    CopyValue,
     PageHeader,
     SplitResizeHandle,
     copyToClipboard,
@@ -1229,7 +1229,10 @@
       <span class="kit-sr-only" aria-live="polite">Loading snapshot</span>
     {/if}
   </div>
-  {@render lead?.()}
+  {#if lead}
+    <!-- The lead keeps its content height above a task list and scrolls when it outgrows the pane. -->
+    <div class="lead" {@attach overlayScrollbars({ axis: 'y' })}>{@render lead()}</div>
+  {/if}
   {#if empty}
     <div class="table-body" {@attach overlayScrollbars({ axis: 'both' })}>{@render empty()}</div>
   {:else}
@@ -1563,12 +1566,10 @@
     {/if}
     {#if showIDHover}
       <div class="id-hover">
-        <span>{issue.short_id}</span>
-        <CopyButton
-          text={issue.short_id}
+        <CopyValue
+          value={issue.short_id}
+          label="task ID"
           ariaLabel={`Copy task ID ${issue.short_id}`}
-          copiedAriaLabel={`Copied task ID ${issue.short_id}`}
-          title={`Copy task ID ${issue.short_id}`}
         />
       </div>
     {/if}
@@ -1843,6 +1844,12 @@
 
   .table--detail-beside .column-heading-project {
     visibility: hidden;
+  }
+
+  .lead {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow-y: auto;
   }
 
   .table-body {
@@ -2131,11 +2138,6 @@
 
   .row:focus-visible ~ .id-hover {
     background: color-mix(in srgb, var(--accent-blue) 16%, var(--bg-surface));
-  }
-
-  .id-hover :global(.kit-copy-btn) {
-    width: 22px;
-    height: 22px;
   }
 
   .graph-action {

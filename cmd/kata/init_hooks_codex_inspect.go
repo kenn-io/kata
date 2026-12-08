@@ -71,7 +71,7 @@ func codexUserContractPath(workspacePath string) (string, error) {
 func codexContractHookPresent(path string) (bool, error) {
 	// Kit validates the native hook layout and ownership without editing it.
 	// Changed alone is insufficient: it can reflect another event or empty groups.
-	if _, err := agenthook.PlanUninstall(agenthook.AgentCodex, path, "--source "+legacyAgentContractHookSource); err != nil {
+	if _, err := agenthook.PlanUninstall(agenthook.AgentCodex, agenthook.InstallOptions{ConfigPath: path, Marker: "--source " + legacyAgentContractHookSource, ReplaceForeign: true}); err != nil {
 		return false, err
 	}
 	parsed, err := readCodexHookConfig(path)

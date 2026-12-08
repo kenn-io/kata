@@ -155,7 +155,12 @@ func registerNativeEvents(server *sdkmcp.Server, client, longRunning *kataclient
 }
 
 func (f *eventsForwarder) list(ctx context.Context, params *nativeEventParams) (*nativeEventResult, error) {
-	if err := params.decode(&struct{}{}); err != nil {
+	// Kata lists every event in one page: a client's optional cursor is
+	// accepted and ignored, and the result carries no nextCursor.
+	var input struct {
+		Cursor *string `json:"cursor"`
+	}
+	if err := params.decode(&input); err != nil {
 		return nil, err
 	}
 	response, err := f.client.McpEventsList(ctx)
@@ -340,6 +345,11 @@ func wireCode(value any) (int, bool) {
 	}
 }
 
+// eventsMinProtocolVersion is the first MCP revision the Events extension
+// supports. Discovery exists only from this revision on; an initialize
+// handshake that negotiates an older revision does not advertise Events.
+const eventsMinProtocolVersion = "2026-07-28"
+
 // ServerCapabilities is SDK-owned; wrap the negotiated response rather than
 // fork the SDK or hide the selected Events profile under experimental fields.
 func nativeEventsCapabilities(next sdkmcp.MethodHandler) sdkmcp.MethodHandler {
@@ -355,6 +365,9 @@ func nativeEventsCapabilities(next sdkmcp.MethodHandler) sdkmcp.MethodHandler {
 		var wire map[string]any
 		if err := json.Unmarshal(data, &wire); err != nil {
 			return nil, err
+		}
+		if negotiated, _ := wire["protocolVersion"].(string); method == "initialize" && negotiated < eventsMinProtocolVersion {
+			return result, nil
 		}
 		capabilities, ok := wire["capabilities"].(map[string]any)
 		if !ok {
@@ -375,7 +388,7 @@ func nativeEventsCapabilities(next sdkmcp.MethodHandler) sdkmcp.MethodHandler {
 		complete := false
 		if params := request.GetParams(); params != nil {
 			version, _ := params.GetMeta()[sdkmcp.MetaKeyProtocolVersion].(string)
-			complete = version >= "2026-07-28"
+			complete = version >= eventsMinProtocolVersion
 		}
 		return &nativeEventResult{value: wire, complete: complete}, nil
 	}

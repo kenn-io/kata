@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-07
+last_edited: 2026-12-08
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -9,27 +9,126 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
-- Author cron jobs with version-matched decision rules from `kata cron guide`
-  or `kata_skills {"name":"cron"}`. The shared guide covers job kinds, known
-  identifiers, agent and model selection, staggered schedules, delivery checks
-  and reporting the next occurrence. See the
-  [authoring guide](guide/cron-authoring.md).
 - Preserve explicit teammate contribution on native issue and existing live claim
   events in raw event JSON, independently of comment addressing and the
   accountable actor. CLI, Go-client, and per-call MCP selections use the optional
   request header; older daemons still accept writes. See
   [Request contribution](reference/http-api.md#request-contribution).
-- Record structured cron run reasons, triggers, steps, usage and log references,
-  inspect them in the TUI, and filter history by reason through the CLI, API
-  and MCP. Reason filtering requires daemon API `0.102.0` or newer; the CLI
-  and MCP refuse older daemons. Existing v1 summaries remain supported. Upgrade
-  every project peer before enabling adapter v2 writes; older Kata versions
-  cannot read stored v2 summaries after a downgrade. See
-  [run summaries](reference/cron.md#structured-run-summaries). Hubs check
-  for structured evidence through two new indexes, so polls and pushes do not
-  slow down as run history grows. Existing stores upgrade to schema 60 in place
-  on SQLite or through the
-  [offline PostgreSQL migration](development/postgres-migrations.md#schema-60-cron-run-summary-indexes).
+
+## 0.26.0
+<small>2026-12-08</small>
+
+**Before upgrading**
+
+- Keep a [backup](operations/backup-restore.md) from before the upgrade. This
+  release advances the database from schema 59 to schema 60 to add the
+  `idx_events_cron_summary_v2` and `idx_cron_runs_summary_v2` partial indexes,
+  and older binaries cannot open the result. SQLite upgrades in place on
+  startup. On PostgreSQL, stop daemons and imports, then run
+  `kata storage postgres migrate` with schema-owner credentials; building the
+  indexes blocks writes to `events` and `cron_runs` while the migration runs.
+  Existing runtime role grants stay sufficient when upgrading from schema 50 or
+  later. See the
+  [schema 60 migration requirements](development/postgres-migrations.md#schema-60-cron-run-summary-indexes).
+- Federated cron upgrades: upgrade hubs, spokes, relays, and adapters before
+  enabling structured run summaries (`cron_run_summary_v2`, API `0.102.0`) or
+  authoring literal `argv` workflow steps (`cron_workflow_argv_v1`, API
+  `0.107.0`). Older peers receive `409 unsupported_event_features`, and
+  downgrading prevents reading stored v2 summaries. Before sending structured
+  summary fields, CLI-based adapters should check `cron_run_summary_v2` in both
+  `event_features` (daemon) and `cli_features` (local CLI) from
+  `kata cron capabilities --json`.
+- Codex hooks: rerun `kata agent setup` or `kata agent-hook install codex` to
+  update existing `SessionEnd` hooks from 10 seconds to 3 seconds in place and
+  clear Codex's timeout clamp warning.
+
+**New features**
+
+- Make issue discovery and mutation tools available at startup in
+  `kata mcp serve`.
+- Close abandoned running cron runs under your own attribution with
+  `kata cron run reap <run-uid>` (API `0.108.0`). Reap previews by default,
+  `--apply` records an `unknown` outcome while keeping the original starter,
+  summary, and start/end timestamps, and `--force` permits reaping before a
+  run's stale deadline or when its stored job definition cannot be decoded by
+  this daemon.
+  Reap does not stop a running process, and a late adapter can still report the
+  final outcome after refreshing the revision. See
+  [Reap abandoned evidence](reference/cron.md#reap-abandoned-evidence).
+- Define literal `argv` steps (`kind: "argv"`, `argv: [...]`) in cron workflows
+  so adapters execute programs directly without shell parsing (API `0.107.0`,
+  `cron_workflow_argv_v1`), inspect and edit them in `kata tui`, and fail
+  closed with `unsupported_step` on adapters that do not support a step kind.
+  See [Workflow definitions](reference/cron.md#workflow-definitions).
+- See who last changed a cron job or workflow definition with `updated_by` on
+  mutation, show, and list responses in the HTTP API (`0.106.0`), CLI JSON, and
+  MCP results, while `author` keeps the original creator (`updated_by` is
+  `null` when the winning definition event is not held locally, such as after a
+  federation baseline). See [Definitions](reference/cron.md#definitions).
+- Author cron jobs with version-matched decision rules from `kata cron guide`
+  (`--json` for `{"guide": ...}`) or `kata_skills {"name":"cron"}`. The shared
+  guide covers job kinds, known identifiers, agent and model selection,
+  staggered schedules, delivery checks, and reporting the next occurrence. See
+  [Author cron jobs with an agent](guide/cron-authoring.md).
+- Record structured cron run reasons, triggers, steps, usage, and log
+  references (`cron_run_summary_v2`), inspect them in `kata tui`, and filter
+  history by reason through the CLI (`--reason`), HTTP API (`0.102.0`), and
+  MCP. Structured summaries and reason filtering require daemon API `0.102.0`
+  or newer; the CLI and MCP refuse older daemons with an upgrade message.
+  Existing v1 summaries remain supported, and the two new schema 60 indexes keep
+  hub structured-evidence checks flat as run history grows. See
+  [Structured run summaries](reference/cron.md#structured-run-summaries).
+- Install or remove attention-only agent hooks with `--contract=false` on
+  `kata agent-hook install` and `kata agent-hook uninstall` when another plugin
+  or tool already supplies Kata's contract. In default user scope, installing
+  with `--contract=false` records `[agent_hooks.<agent>].contract = false` in
+  `<KATA_HOME>/config.toml` so `kata agent setup`, `kata agent setup --check`,
+  and `kata doctor` report `ok` with `contract supplied elsewhere` without
+  re-adding the contract hook. Under the default selection, missing hooks are
+  now named individually with targeted install steps. See
+  [Agent hook preferences](reference/configuration.md#agent-hook-preferences)
+  and [Contract in every session](workflows/agents.md#contract-in-every-session).
+- Rename the Web UI Status Board's **Done** column to **Closed**, matching
+  Kata's `closed` status, and show each closed card's close reason (**Done**,
+  **Won't do**, **Duplicate**, **Superseded**, or **No change needed**). See
+  [Work on a board](guide/web-ui.md#work-on-a-board).
+- Explain what Kata does and show three starting paths on a new user's empty
+  Web UI **Inbox** when served by the local daemon: add a task, link a Git
+  repository with `kata init`, or copy a short prompt so a coding agent sets
+  Kata up, along with documentation links. The setup panel clears once the
+  workspace has a task. See
+  [Navigate projects and collections](guide/web-ui.md#navigate-projects-and-collections).
+- Layer Kata's Web UI typography overrides in `@layer kit.app` under
+  `@layer kit.tokens, kit.app, kit.host;` and use `var(--focus-ring)` for focus
+  rings so embedding hosts can apply live named themes or custom `KitHostTheme`
+  token maps cleanly over Kata's defaults without losing dark mode, high
+  contrast, or touch typography scaling, and restore Quiet dark mode's gray
+  surface palette (`rgb(21, 22, 24)` page background) for Quiet hosts without
+  changing standalone Kata.
+
+**Bug fixes**
+
+- Emit object schemas instead of boolean `true` for `definition` on
+  `kata_cron_job_validate` and `kata_cron_workflow_validate` and for `payload`
+  on `kata_events`, restoring tool listing for MCP clients built on
+  `@modelcontextprotocol/sdk` v1 (`1.22.0` through `1.32.2`) when the `cron`
+  section is loaded.
+- Accept and ignore an optional string (or `null`) `cursor` on MCP
+  `events/list`, stop advertising MCP Events on legacy stdio `2025-11-25`
+  handshakes, and report `endpoint_dead` subscription terminations with
+  `-32027 CallbackEndpointError` instead of `-32024 Forbidden` so receivers can
+  distinguish a failing callback endpoint from revoked access. See
+  [Terminated notices](operations/mcp-events.md#terminated-notices).
+- Pick the only project automatically in the Web UI **New task** dialog when no
+  Inbox project is designated, instead of leaving **Add** disabled until you
+  pick it manually.
+- Lower Kata's Codex `SessionEnd` hook timeout from 10 seconds to 3 seconds
+  (upgrading existing entries in place when setup reruns) so Codex stops
+  printing a timeout clamp warning.
+- Let Kit enforce its longer Codex hook readiness deadline (up to 22 seconds
+  per attempt and 28 seconds total) instead of timing out after 5 seconds on a
+  slow first start, and repair Kata hooks inside groups tagged by another
+  manager while preserving unrelated hooks.
 
 ## 0.25.0
 <small>2026-12-07</small>

@@ -27,17 +27,19 @@ func TestLeaveFederationReplicaRelayPendingPushNamesBridgeDisconnect(t *testing.
 	_, _, err = store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Never acknowledged by the hub", Author: "local-member"})
 	require.NoError(t, err)
 
-	code, _, raw = local.request(t, http.MethodPost, fmt.Sprintf("/api/v1/federation/replicas/%d/actions/leave", project.ID), "", map[string]any{"disposition": "detach", "actor": "local-member"}, bridgeOwnerHeaders)
-	require.Equal(t, http.StatusConflict, code, string(raw))
-	var failure struct {
-		Error struct {
-			Code string `json:"code"`
-			Hint string `json:"hint"`
-		} `json:"error"`
+	for _, prepare := range []bool{false, true} {
+		code, _, raw = local.request(t, http.MethodPost, fmt.Sprintf("/api/v1/federation/replicas/%d/actions/leave", project.ID), "", map[string]any{"disposition": "detach", "actor": "local-member", "prepare": prepare}, bridgeOwnerHeaders)
+		require.Equal(t, http.StatusConflict, code, string(raw))
+		var failure struct {
+			Error struct {
+				Code string `json:"code"`
+				Hint string `json:"hint"`
+			} `json:"error"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &failure))
+		require.Equal(t, "federation_lifecycle_blocked", failure.Error.Code)
+		require.Contains(t, failure.Error.Hint, "kata federation bridge disconnect --project shared-replica --local-only")
 	}
-	require.NoError(t, json.Unmarshal(raw, &failure))
-	require.Equal(t, "federation_lifecycle_blocked", failure.Error.Code)
-	require.Contains(t, failure.Error.Hint, "kata federation bridge disconnect --project shared-replica --local-only")
 	_, err = store.FederationBindingByProject(t.Context(), project.ID)
 	require.NoError(t, err, "a refused leave keeps the binding")
 	_, found, err := config.DefaultFederationCredentialStore().FederationCredential(t.Context(), hub.root.private.UID)

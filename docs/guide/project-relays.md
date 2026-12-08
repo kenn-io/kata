@@ -1,7 +1,7 @@
 ---
 title: Share projects between hubs
 description: Connect a selected project to another Kata daemon, relay it to your devices, and understand sync and recovery.
-last_edited: 2026-11-21
+last_edited: 2026-12-07
 ---
 
 # Share projects between hubs
@@ -216,9 +216,8 @@ can be stale, and concurrent changes have
 Cross-project issue moves are unsupported when either project is connected
 through a relay, including a hub with active downstream relays. The root can
 link issues across projects that share a relay group, root authority, and
-audience, and relays retain the link until both issues arrive. If a relay
-reports `409 unsupported_event_features`, upgrade that peer and retry. The
-event stream pauses at the crossing until the peer is upgraded.
+audience, and relays retain the link until both issues arrive. If a relay reports `409 unsupported_event_features` (for example, when a project uses structured run summaries or literal `argv` workflow steps), upgrade that peer and retry. The
+event stream and reset checkpoints pause at the crossing without advancing cursors until the peer is upgraded.
 
 Embeddings are optional. A project can select one producer and share compatible
 vectors so each device does not need to generate them again. See

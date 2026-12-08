@@ -45,6 +45,7 @@
     type AttentionViewer,
   } from '../lib/kata/attention'
   import { localDateString } from '../lib/kata/dates'
+  import { closedReasonLabel } from '../lib/kata/view'
   import type { KataTaskCloseRequest, KataTaskSummary } from '../lib/kata/types'
   import CompleteIssueDialog from './CompleteIssueDialog.svelte'
   import Modal from './Modal.svelte'
@@ -66,7 +67,7 @@
     /** Whose attention the board reads; see AttentionViewer. */
     viewer?: AttentionViewer | undefined
     onCompleteIssue: (issue: KataTaskSummary, request: KataTaskCloseRequest) => Promise<boolean>
-    /** Closed issues the server counted; set when Done is paged on the server. */
+    /** Closed issues the server counted; set when Closed is paged on the server. */
     doneTotal?: number | undefined
     /** Asks the server for the next page of closed issues. */
     onShowMoreDone?: (() => void) | undefined
@@ -99,13 +100,13 @@
     openDependents?: ((uid: string) => number) | undefined
     /** Clears the filters that hide a newly added card. */
     onClearFilters?: (() => void) | undefined
-    /** Opens Logbook, which lists every closed issue, once Done can page no further. */
+    /** Opens Logbook, which lists every closed issue, once Closed can page no further. */
     onOpenLogbook?: (() => void) | undefined
     /** One-line cards with ID, priority, and title only. */
     compact?: boolean | undefined
     /** Column IDs shown as narrow strips. */
     collapsedColumns?: readonly string[] | undefined
-    /** Collapses or expands a column; collapse is offered for Done and empty columns. */
+    /** Collapses or expands a column; collapse is offered for Closed and empty columns. */
     onToggleColumn?: ((columnID: BoardColumnID) => void) | undefined
     /** Creates an issue from the Open column. */
     onAddCard?: ((title: string) => Promise<boolean>) | undefined
@@ -175,7 +176,7 @@
       const before = previous.get(issue.uid)
       const changed =
         before === undefined
-          ? // Older closed cards arrive with the next page of Done; only new open cards count.
+          ? // Older closed cards arrive with the next page of Closed; only new open cards count.
             issue.status === 'open' && !ownTitles.has(issue.title)
           : before !== current.get(issue.uid)
       if (changed) flashRemote(issue.uid)
@@ -276,7 +277,7 @@
     }),
   )
   // Columns render a page of cards at a time so a project with thousands of
-  // open issues does not build thousands of cards at once. Done pages itself.
+  // open issues does not build thousands of cards at once. Closed pages itself.
   const cardPageSize = 50
   let shownCards = $state<{ scope: string; counts: Partial<Record<BoardColumnID, number>> }>({
     scope: '',
@@ -977,6 +978,12 @@
                     {/if}
                     {#if !compact}
                       <div class="card-meta" id={metaID}>
+                        {#if issue.status === 'closed' && closedReasonLabel(issue.closed_reason)}
+                          <span class="meta">
+                            <span class="kit-sr-only">Closed as</span>
+                            <span>{closedReasonLabel(issue.closed_reason)}</span>
+                          </span>
+                        {/if}
                         {#if issue.status === 'open' && markers.waitingOn.length > 0}
                           <span class="meta waiting">
                             <HourglassIcon size={11} strokeWidth={2} aria-hidden="true" />

@@ -287,7 +287,7 @@ func TestCronCLICapabilitiesEmptyProject(t *testing.T) {
 	out, _, err := executeCronCLI(t, env.URL, nil, "capabilities")
 	require.NoError(t, err)
 	require.Contains(t, out, `"cron_v1"`)
-	require.Contains(t, out, `"cli_features":["cron_run_sessions_v1"]`)
+	require.Contains(t, out, `"cli_features":["cron_run_summary_v2","cron_run_sessions_v1"]`)
 	require.Contains(t, out, project.UID)
 	var capabilities map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &capabilities))
@@ -992,6 +992,34 @@ func TestCronCLIRunObserveSessionsRequiresAPI097(t *testing.T) {
 	require.Zero(t, observeCalls.Load())
 }
 
+func TestCronCLIRunObserveStructuredSummaryRequiresAPI0102(t *testing.T) {
+	var observeCalls atomic.Int32
+	var healthCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/health":
+			healthCalls.Add(1)
+			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.101.0"}`))
+		case "/api/v1/projects":
+			_, _ = w.Write([]byte(`{"projects":[{"id":1,"name":"spoke-project","uid":"01HAAAAAAAAAAAAAAAAAAAAAAA"}]}`))
+		case "/api/v1/projects/1":
+			_, _ = w.Write([]byte(`{"project":{"id":1,"name":"spoke-project","uid":"01HAAAAAAAAAAAAAAAAAAAAAAA"}}`))
+		default:
+			observeCalls.Add(1)
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	body := []byte(`{"job_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAA","definition_event_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAB","actor":"worker","status":"failed","expected_revision":0,"summary":{"version":1,"reason":"agent_quota"}}`)
+	_, _, err := executeCronCLI(t, server.URL, bytes.NewReader(body), "run", "observe", "01ARZ3NDEKTSV4RRFFQ69G5FAC", "--json-input", "-")
+	var cliErr *cliError
+	require.ErrorAs(t, err, &cliErr)
+	require.Equal(t, "daemon_api_too_old", cliErr.Code)
+	require.EqualValues(t, 1, healthCalls.Load())
+	require.Zero(t, observeCalls.Load())
+}
+
 func TestCronRunStatsRejectsEmptyFilters(t *testing.T) {
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1019,5 +1047,56 @@ func TestCronRunStatsRejectsEmptyFilters(t *testing.T) {
 			require.ErrorContains(t, err, tc.want)
 			require.Zero(t, calls.Load())
 		})
+	}
+}
+
+func TestCronCLIArgvWorkflowRoundTripAndValidation(t *testing.T) {
+	t.Setenv("KATA_AUTHOR", "worker")
+	env := testenv.New(t)
+	_, err := env.DB.CreateProject(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	wfUID := cronCLIUID(t)
+	wantArgv := []string{"/usr/bin/env", "", "  spaces  ", "$(whoami)", "line1\nline2"}
+	file := cronCLIFile(t, map[string]any{
+		"name": "Literal CLI",
+		"definition": map[string]any{
+			"version": 1,
+			"steps":   []map[string]any{{"key": "run", "kind": "argv", "argv": wantArgv}},
+		},
+	})
+	out, _, err := executeCronCLI(t, env.URL, nil, "workflow", "validate", "--file", file)
+	require.NoError(t, err)
+	var vr api.CronValidationResult
+	require.NoError(t, json.Unmarshal([]byte(out), &vr))
+	require.True(t, vr.Valid, "%s", out)
+
+	out, _, err = executeCronCLI(t, env.URL, nil, "workflow", "create", "--uid", wfUID, "--file", file)
+	require.NoError(t, err)
+	var created struct {
+		Workflow api.CronWorkflow `json:"workflow"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &created))
+	require.Equal(t, wantArgv, created.Workflow.Definition.Steps[0].Argv)
+
+	out, _, err = executeCronCLI(t, env.URL, nil, "workflow", "show", wfUID)
+	require.NoError(t, err)
+	var shown struct {
+		Workflow api.CronWorkflow `json:"workflow"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &shown))
+	require.Equal(t, wantArgv, shown.Workflow.Definition.Steps[0].Argv)
+
+	// Invalid argv shapes are rejected and save nothing.
+	for _, raw := range []string{
+		`{"name":"Bad","definition":{"version":1,"steps":[{"key":"run","kind":"argv","argv":["echo",null]}]}}`,
+		`{"name":"Bad","definition":{"version":1,"steps":[{"key":"run","kind":"command","command":"true","argv":["true"]}]}}`,
+	} {
+		badFile := filepath.Join(t.TempDir(), "bad.json")
+		require.NoError(t, os.WriteFile(badFile, []byte(raw), 0o600))
+		badUID := cronCLIUID(t)
+		_, _, err := executeCronCLI(t, env.URL, nil, "workflow", "create", "--uid", badUID, "--file", badFile)
+		require.Error(t, err)
+		_, _, err = executeCronCLI(t, env.URL, nil, "workflow", "show", badUID)
+		require.Error(t, err)
 	}
 }

@@ -20,16 +20,21 @@ func (d *Store) ValidateFederationLeave(ctx context.Context, projectID int64) er
 
 // FenceFederationLeave fences a replica before its credentials are revoked.
 func (d *Store) FenceFederationLeave(ctx context.Context, projectID int64) error {
-	return d.fenceRelayDisconnect(ctx, projectID, true)
+	return d.fenceRelayDisconnect(ctx, projectID, true, false)
+}
+
+// FenceEndedFederationLeave fences a replica whose provider confirmed access ended.
+func (d *Store) FenceEndedFederationLeave(ctx context.Context, projectID int64) error {
+	return d.fenceRelayDisconnect(ctx, projectID, true, true)
 }
 
 // FenceRelayDisconnect validates retained relay work and disables writes in
 // one transaction so a concurrent local mutation cannot slip between the two.
 func (d *Store) FenceRelayDisconnect(ctx context.Context, projectID int64) error {
-	return d.fenceRelayDisconnect(ctx, projectID, false)
+	return d.fenceRelayDisconnect(ctx, projectID, false, false)
 }
 
-func (d *Store) fenceRelayDisconnect(ctx context.Context, projectID int64, leaving bool) error {
+func (d *Store) fenceRelayDisconnect(ctx context.Context, projectID int64, leaving, ended bool) error {
 	// Match the local move lock order before applying a caller's policy fence;
 	// the pending-move check and durable write pause must be indivisible.
 	original := ctx
@@ -40,8 +45,10 @@ func (d *Store) fenceRelayDisconnect(ctx context.Context, projectID int64, leavi
 		return db.ApplyTransactionFence(original, tx)
 	})
 	return d.relayTx(ctx, func(tx *sql.Tx) error {
-		if err := db.CheckFederationMoveSourceLifecycle(ctx, tx, projectID, d.InstanceUID(), leaving); err != nil {
-			return err
+		if !ended {
+			if err := db.CheckFederationMoveSourceLifecycle(ctx, tx, projectID, d.InstanceUID(), leaving); err != nil {
+				return err
+			}
 		}
 		if leaving {
 			fenced, err := db.FederationLeaveFenceExists(ctx, tx, projectID)

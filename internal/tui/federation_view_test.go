@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
+	"go.kenn.io/kata/pkg/federationprovider"
 	"go.kenn.io/kit/tui/helplayout"
 )
 
@@ -1049,24 +1050,25 @@ func TestFederationLeaveDelegatesProviderReleaseToSpoke(t *testing.T) {
 		adminOpened = true
 		return hub, target, nil
 	})
-	finished := false
-	spoke := mockDaemon(t, map[string]http.HandlerFunc{
-		"/api/v1/federation/replicas/7/actions/leave": func(w http.ResponseWriter, r *http.Request) {
-			var body LeaveFederationReplicaInput
-			require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
-			if body.Preflight {
-				respondJSON(t, w, api.LeaveFederationReplicaResultBody{
-					PendingEnrollment: &api.PendingFederationEnrollmentCleanup{ProviderManaged: true},
-				})
-				return
-			}
-			finished = true
-			respondJSON(t, w, api.LeaveFederationReplicaResultBody{Detached: true, Disposition: "detach"})
-		},
-	})
-	result, err := runFederationLeave(t.Context(), federationLeaveDraft{ProjectID: 7, Actor: "Example User"}, daemonTarget{}, NewClient(spoke.URL, spoke.Client()))
+	deadline := time.Now().Add(2*federationprovider.AttemptTimeout + 5*time.Second)
+	ctx, cancel := context.WithDeadline(t.Context(), deadline)
+	defer cancel()
+	calls := 0
+	hc := &http.Client{Timeout: time.Second, Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		gotDeadline, ok := req.Context().Deadline()
+		require.True(t, ok)
+		require.Equal(t, deadline, gotDeadline)
+		var body LeaveFederationReplicaInput
+		require.NoError(t, json.NewDecoder(req.Body).Decode(&body))
+		calls++
+		if body.Preflight {
+			return jsonResponse(t, api.LeaveFederationReplicaResultBody{PendingEnrollment: &api.PendingFederationEnrollmentCleanup{ProviderManaged: true}}), nil
+		}
+		return jsonResponse(t, api.LeaveFederationReplicaResultBody{Detached: true, Disposition: "detach"}), nil
+	})}
+	result, err := runFederationLeave(ctx, federationLeaveDraft{ProjectID: 7, Actor: "Example User"}, daemonTarget{}, NewClient("http://daemon.example", hc))
 	require.NoError(t, err)
-	assert.True(t, finished)
+	assert.Equal(t, 2, calls)
 	assert.True(t, result.Body.Detached)
 	assert.False(t, adminOpened, "provider leave must not ask for hub admin credentials")
 }

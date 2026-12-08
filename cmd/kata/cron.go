@@ -67,7 +67,7 @@ Agents: run kata cron guide before writing a job.`,
 	for _, action := range []string{"list", "show", "observe", "stats"} {
 		runs.AddCommand(newCronOperationCmd("run", action))
 	}
-	runs.AddCommand(newCronRequestWriteCmd(true), newCronUsageCmd())
+	runs.AddCommand(newCronReapCmd(), newCronRequestWriteCmd(true), newCronUsageCmd())
 	requests := &cobra.Command{Use: "request", Short: "inspect advisory runtime requests"}
 	requests.AddCommand(newCronRequestListCmd())
 	command.AddCommand(requests)
@@ -236,6 +236,10 @@ A baseline has no known editor; history can be incomplete.`, "  " + cmd + " <" +
 		return "Show a job’s declared inputs, resolved values, and errors.", "  " + cmd + " <job-uid> --json"
 	case "run show":
 		return "Show one recorded run.", "  " + cmd + " <run-uid> --json"
+	case "run reap":
+		return `Preview one run, or record an unknown outcome with --apply.
+Reap does not stop a process.`, `  kata cron run reap <run-uid> --json
+  kata cron run reap <run-uid> --apply --json`
 	case "run observe":
 		return `Record or update the observation for one run from a JSON file (--json-input,
 or - for stdin). The adapter creates the run UID once and reuses it across
@@ -959,6 +963,11 @@ func (o cronCLIOptions) callWrite(a daemonAPI, c *kataclient.Client, projectID i
 				return nil, err
 			}
 		}
+		if summary.UsesV2() {
+			if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, cron.APIVersionRunSummaryV2, "structured cron run summaries"); err != nil {
+				return nil, err
+			}
+		}
 		var body generated.ObserveCronRunBody
 		if err := decodeCronCLIRequest(raw, &body); err != nil {
 			return nil, err
@@ -981,6 +990,14 @@ func (o cronCLIOptions) callWrite(a daemonAPI, c *kataclient.Client, projectID i
 		return cronCLIResponse(response.StatusCode, response.Body, err)
 	}
 	if o.resource == "workflow" && (o.action == "create" || o.action == "update") {
+		var envelope struct {
+			Definition jsontext.Value `json:"definition"`
+		}
+		if err := json.Unmarshal(raw, &envelope); err == nil && len(envelope.Definition) > 0 {
+			if err := cron.CheckWorkflowNullShapes(envelope.Definition); err != nil {
+				return nil, cronCLIValidation(err.Error())
+			}
+		}
 		var body generated.PutCronWorkflowBody
 		if err := decodeCronCLIRequest(raw, &body); err != nil {
 			return nil, err
@@ -1073,7 +1090,7 @@ func cronCapabilitiesCLIResponse(raw []byte, header string) ([]byte, error) {
 		return nil, err
 	}
 	body["event_features"] = encoded
-	body["cli_features"] = jsontext.Value(`["` + db.CronRunSessionsEventFeature + `"]`)
+	body["cli_features"] = jsontext.Value(`["` + db.CronRunSummaryV2Feature + `","` + db.CronRunSessionsEventFeature + `"]`)
 	return json.Marshal(body)
 }
 
