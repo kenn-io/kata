@@ -71,7 +71,7 @@ func TestCronFleetCLIGlobalAndFilters(t *testing.T) {
 		"--status", "failed", "--status", "cancelled",
 		"--executor-label", "executor-a", "--executor-label", "executor-b",
 		"--issue-uid", strings.ToLower(a.issue.UID), "--issue-uid", b.issue.UID,
-		"--teammate", "runner-b", "--since", "2000-01-01T00:00:00Z")
+		"--by-teammate", "runner-b", "--since", "2000-01-01T00:00:00Z")
 	require.NoError(t, err)
 	require.NotContains(t, filtered, a.run)
 	require.Contains(t, filtered, b.run)
@@ -110,7 +110,7 @@ func TestCronFleetCLIRejectsExplicitEmptyFilters(t *testing.T) {
 	env := testenv.New(t)
 	_, err := env.DB.CreateProject(t.Context(), "spoke-project")
 	require.NoError(t, err)
-	for _, flag := range []string{"--teammate", "--since", "--status", "--issue-uid", "--executor-label"} {
+	for _, flag := range []string{"--by-teammate", "--since", "--status", "--issue-uid", "--executor-label"} {
 		_, _, err := executeCronCLI(t, env.URL, nil, "run", "list", flag, "")
 		require.ErrorContains(t, err, strings.TrimPrefix(flag, "--"))
 		_, err = executeCronFleetCLI(t, env.URL, "run", "list", "--all", flag, " ")
@@ -186,7 +186,7 @@ func TestCronFleetCLIFilterEchoSkew(t *testing.T) {
 		_, _, err = executeCronCLI(t, server.URL, nil, append([]string{"run", "list"}, args...)...)
 		require.NoError(t, err, "%v", args)
 	}
-	for _, args := range [][]string{{"--issue-uid", "01ARZ3NDEKTSV4RRFFQ69G5FA0"}, {"--executor-label", "runner"}, {"--teammate", "runner"}, {"--since", "2000-01-01T00:00:00Z"}} {
+	for _, args := range [][]string{{"--issue-uid", "01ARZ3NDEKTSV4RRFFQ69G5FA0"}, {"--executor-label", "runner"}, {"--by-teammate", "runner"}, {"--since", "2000-01-01T00:00:00Z"}} {
 		_, _, err = executeCronCLI(t, server.URL, nil, append([]string{"run", "list"}, args...)...)
 		require.ErrorContains(t, err, "daemon does not support cron run filters", "%v", args)
 	}
@@ -197,8 +197,29 @@ func TestCronFleetCLIRepeatedTeammates(t *testing.T) {
 	env := testenv.New(t)
 	a := observeCronFleetCLIRun(t, env, "example-project", "failed", "executor-a", "runner-a")
 	b := observeCronFleetCLIRun(t, env, "other-project", "failed", "executor-b", "runner-b")
-	out, err := executeCronFleetCLI(t, env.URL, "run", "list", "--all", "--teammate", "runner-a", "--teammate", "runner-b")
+	out, err := executeCronFleetCLI(t, env.URL, "run", "list", "--all", "--by-teammate", "runner-a", "--by-teammate", "runner-b")
 	require.NoError(t, err)
 	require.Contains(t, out, a.run)
 	require.Contains(t, out, b.run)
+}
+
+// Contract: the root --teammate flag is attribution only. Agent harnesses
+// prepend it to every command, so it never filters a run list, and an empty
+// value only suppresses KATA_TEAMMATE.
+func TestCronFleetCLIRootTeammateNeverFilters(t *testing.T) {
+	env := testenv.New(t)
+	a := observeCronFleetCLIRun(t, env, "example-project", "failed", "executor-a", "runner-a")
+	b := observeCronFleetCLIRun(t, env, "other-project", "failed", "executor-b", "runner-b")
+	for _, handle := range []string{"runner-a", ""} {
+		resetFlags(t)
+		command := newRootCmd()
+		var out, diagnostic bytes.Buffer
+		command.SetOut(&out)
+		command.SetErr(&diagnostic)
+		command.SetContext(contextWithBaseURL(t.Context(), env.URL))
+		command.SetArgs([]string{"--json", "--teammate", handle, "cron", "run", "list", "--all"})
+		require.NoError(t, command.Execute(), "--teammate %q", handle)
+		require.Contains(t, out.String(), a.run, "--teammate %q", handle)
+		require.Contains(t, out.String(), b.run, "--teammate %q", handle)
+	}
 }

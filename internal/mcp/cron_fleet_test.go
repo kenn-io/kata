@@ -36,6 +36,36 @@ func seedCronFleetRuns(t *testing.T, f cronFixture, p db.Project) []string {
 	return runs
 }
 
+func TestCronFleetMCPExecutorLabelPreservesWhitespace(t *testing.T) {
+	f := newCronFixture(t)
+	raw, err := json.Marshal(cronDefinition())
+	require.NoError(t, err)
+	definition, err := cron.ParseJob(raw)
+	require.NoError(t, err)
+	job, _, err := f.store.PutCronJob(t.Context(), db.PutCronJob{ProjectID: f.project.ID, Name: "Inspect", Actor: "operator", Definition: definition})
+	require.NoError(t, err)
+	var ids []string
+	for _, label := range []string{" runtime ", "runtime"} {
+		id, err := uid.New()
+		require.NoError(t, err)
+		_, err = f.store.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: f.project.ID, UID: id, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "operator", Status: "failed", ExecutorLabel: &label, Summary: cron.Summary{Version: 1}})
+		require.NoError(t, err)
+		ids = append(ids, id)
+	}
+	for name, session := range map[string]*sdkmcp.ClientSession{
+		"project": f.session,
+		"fleet":   connectTestServerWithOptions(t, Options{Client: f.client, Scope: NewAllScope(), Actor: "operator", Version: "test"}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			out := cronOK(t, session, "cron_runs", map[string]any{"executor_label": []string{" runtime "}})
+			runs := out["runs"].([]any)
+			require.Len(t, runs, 1)
+			require.Equal(t, ids[0], runs[0].(map[string]any)["uid"])
+			require.Equal(t, []any{" runtime "}, out["filters"].(map[string]any)["executor_label"])
+		})
+	}
+}
+
 // Contract (#831 slice 2): job and run lists read one project in a bound
 // scope or with a named project, and otherwise the whole startup scope.
 // Run filters repeat like the API's and are echoed.
@@ -247,7 +277,7 @@ func TestCronFleetMCPProjectRunFiltersTrimAndDeduplicate(t *testing.T) {
 	seedCronFleetRuns(t, f, f.project)
 	out := cronOK(t, f.session, "cron_runs", map[string]any{
 		"status":         []string{" failed ", "failed"},
-		"executor_label": []string{" executor-a ", "executor-a"},
+		"executor_label": []string{"executor-a", "executor-a"},
 		"teammate":       []string{" runner-a ", "runner-a"},
 	})
 	require.Len(t, out["runs"].([]any), 1)

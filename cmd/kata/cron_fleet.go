@@ -19,11 +19,11 @@ func (o *cronCLIOptions) addFleetFlags(command *cobra.Command) {
 	if o.resource != "run" {
 		return
 	}
-	command.Flags().StringArrayVar(&o.teammates, "teammate", nil, "list only runs for this teammate (repeatable)")
+	command.Flags().StringArrayVar(&o.teammates, "by-teammate", nil, "list only runs recorded for this teammate (repeatable); the root --teammate attribution flag never filters")
 	command.Flags().StringArrayVar(&o.issueUIDs, "issue-uid", nil, "list only runs for this issue UID (repeatable)")
 	command.Flags().StringArrayVar(&o.executorLabels, "executor-label", nil, "list only runs with this executor label (repeatable)")
 	command.Flags().StringVar(&o.since, "since", "", "list only runs recorded at or after this RFC 3339 instant")
-	command.Long += "\nRepeated values of one filter are alternatives; different filters all apply before paging. --teammate filters runs only when given; KATA_TEAMMATE does not."
+	command.Long += "\nRepeated values of one filter are alternatives; different filters all apply before paging. --by-teammate filters runs by teammate; the root --teammate attribution flag and KATA_TEAMMATE never filter."
 }
 
 // checkFleetFlags rejects a conflicting scope or an explicitly blank filter
@@ -35,7 +35,7 @@ func (o *cronCLIOptions) checkFleetFlags(cmd *cobra.Command) error {
 	if o.resource != "run" || o.action != "list" {
 		return nil
 	}
-	for name, values := range map[string][]string{"status": o.status, "issue-uid": o.issueUIDs, "executor-label": o.executorLabels, "since": {o.since}, "teammate": o.teammates} {
+	for name, values := range map[string][]string{"status": o.status, "issue-uid": o.issueUIDs, "executor-label": o.executorLabels, "since": {o.since}, "by-teammate": o.teammates} {
 		// --status splits on commas, so an explicit "" arrives as no values.
 		if cmd.Flags().Changed(name) && (len(values) == 0 || slices.ContainsFunc(values, func(value string) bool { return strings.TrimSpace(value) == "" })) {
 			return cronCLIValidation("--" + name + " must not be empty")
@@ -58,8 +58,9 @@ func (o *cronCLIOptions) runList(cmd *cobra.Command) (db.CronRunList, error) {
 	in := db.CronRunList{Limit: int(o.limit), BeforeUID: o.beforeUID,
 		Reason: o.reason, JobUID: o.jobUID, Statuses: statuses, IssueUIDs: o.issueUIDs, ExecutorLabels: o.executorLabels,
 	}
-	// Only an explicit flag filters a read; KATA_TEAMMATE never does.
-	if cmd.Flags().Changed("teammate") {
+	// Only the local --by-teammate flag filters a read; the root --teammate
+	// attribution flag and KATA_TEAMMATE never do.
+	if cmd.Flags().Changed("by-teammate") {
 		in.Teammates = o.teammates
 	}
 	if o.since != "" {

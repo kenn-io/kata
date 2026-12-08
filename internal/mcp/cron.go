@@ -94,8 +94,6 @@ func cronResult[T any](value *T, err error) (*sdkmcp.CallToolResult, T, error) {
 		response.Job.Author = authorname.Display(response.Job.Author)
 		response.Job.UpdatedBy = displayOptional(response.Job.UpdatedBy)
 		displayCronEvents(response.Events)
-	case *generated.ListCronJobsResponseBody:
-		displayCronJobs(response.Jobs)
 	case *generated.CronWorkflowResponseBody:
 		response.Workflow.Author = authorname.Display(response.Workflow.Author)
 		response.Workflow.UpdatedBy = displayOptional(response.Workflow.UpdatedBy)
