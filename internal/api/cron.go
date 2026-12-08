@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json/jsontext"
+	"slices"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -128,10 +129,8 @@ type ListCronJobsRequest struct {
 // Resolve rejects empty status values that Huma would otherwise treat as absent.
 func (*ListCronJobsRequest) Resolve(ctx huma.Context) []error {
 	u := ctx.URL()
-	for _, status := range u.Query()["status"] {
-		if status == "" {
-			return []error{NewError(400, "validation", "status must not be empty", "", nil)}
-		}
+	if slices.Contains(u.Query()["status"], "") {
+		return []error{NewError(400, "validation", "status must not be empty", "", nil)}
 	}
 	return nil
 }
