@@ -154,9 +154,14 @@ func checkRecurringDeliveryStatus(t *testing.T, s db.Storage) error {
 		d = deliveryRead(t, s, p, j, now)
 		require.Equal(t, "error", d.State)
 		require.Contains(t, d.Error, "invalid recurring progress")
+		deliveryExec(t, s, `UPDATE issues SET metadata=$1 WHERE id=$2`, current.Metadata, parent.ID)
 	})
 	t.Run("list isolation", func(t *testing.T) {
 		// A malformed per-job checkpoint cannot abort a list with healthy jobs.
+		current, err := s.IssueByID(ctx, parent.ID)
+		require.NoError(t, err)
+		deliveryExec(t, s, `UPDATE issues SET metadata=$1 WHERE id=$2`, `{"cron.progress.`+j.UID+`":{"version":2}}`, parent.ID)
+		defer deliveryExec(t, s, `UPDATE issues SET metadata=$1 WHERE id=$2`, current.Metadata, parent.ID)
 		second, _, err := s.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "Other parent", Author: "operator"})
 		require.NoError(t, err)
 		def := j.Definition
@@ -172,12 +177,9 @@ func checkRecurringDeliveryStatus(t *testing.T, s db.Storage) error {
 		require.Empty(t, out[1].Delivery.Error)
 	})
 	t.Run("stored definition and recipient errors", func(t *testing.T) {
-		// Restore valid progress, then evaluate an older stored definition.
-		raw, err := json.Marshal(map[string]any{"cron.progress." + j.UID: progress})
-		require.NoError(t, err)
-		deliveryExec(t, s, `UPDATE issues SET metadata=$1 WHERE id=$2`, string(raw), parent.ID)
+		// Evaluate an older stored definition.
 		j.Definition.Trigger = cron.Trigger{Kind: "cron", Cron: "0 0 30 2 *"}
-		raw, err = json.Marshal(j.Definition)
+		raw, err := json.Marshal(j.Definition)
 		require.NoError(t, err)
 		deliveryExec(t, s, `UPDATE cron_jobs SET definition_json=$1 WHERE uid=$2`, string(raw), j.UID)
 		d := deliveryRead(t, s, p, j, now)

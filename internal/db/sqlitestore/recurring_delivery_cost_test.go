@@ -61,8 +61,8 @@ func TestRecurringDeliveryHistoryCost(t *testing.T) {
 		if n == 100 {
 			smallShow, smallList = show, list
 		} else {
-			require.LessOrEqual(t, show, smallShow+100, "show cost should stay near the smaller history")
-			require.LessOrEqual(t, list, smallList+400, "list cost should stay near the smaller history")
+			require.LessOrEqual(t, show, smallShow+10, "show cost should stay near the smaller history")
+			require.LessOrEqual(t, list, smallList+10, "list cost should stay near the smaller history")
 		}
 	}
 }
