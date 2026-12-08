@@ -7,7 +7,8 @@ last_edited: 2026-12-08
 All notable changes to kata, grouped by release. Versioned releases start with
 0.5.0; earlier entries are a retroactive project history grouped by ISO week.
 
-## Unreleased
+## 0.26.0
+<small>2026-12-08</small>
 
 **Before upgrading**
 
