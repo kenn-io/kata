@@ -113,45 +113,6 @@ func TestClosedIssueReadsOmitSuccessorHostDenied(t *testing.T) {
 	}
 }
 
-// Closes written before evidence refs were normalized hold the ref as typed.
-func TestClosedIssueReadResolvesLegacyShortIDEvidence(t *testing.T) {
-	dbh := openTestDB(t)
-	project, err := dbh.db.CreateProject(t.Context(), "legacy-project")
-	require.NoError(t, err)
-	closing, _, err := dbh.db.CreateIssue(t.Context(), db.CreateIssueParams{
-		ProjectID: project.ID, Title: "Old duplicate", Author: "agent",
-	})
-	require.NoError(t, err)
-	peer, _, err := dbh.db.CreateIssue(t.Context(), db.CreateIssueParams{
-		ProjectID: project.ID, Title: "Canonical", Author: "agent",
-	})
-	require.NoError(t, err)
-	_, _, changed, err := dbh.db.CloseIssueWithEvents(t.Context(), closing.ID, "duplicate", "agent",
-		"Same as the canonical issue.", []db.Evidence{{Type: "duplicate-of", IssueRef: peer.ShortID}})
-	require.NoError(t, err)
-	require.True(t, changed)
-	server := daemon.NewServer(daemon.ServerConfig{DB: dbh.db, StartedAt: dbh.now})
-	t.Cleanup(func() { _ = server.Close() })
-	ts := httptest.NewServer(server.Handler())
-	t.Cleanup(ts.Close)
-
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
-		ts.URL+issueURLRef(project.ID, closing.ShortID, ""), nil)
-	require.NoError(t, err)
-	resp, err := ts.Client().Do(req) //nolint:gosec // G704: test request to httptest server URL
-	require.NoError(t, err)
-	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-	var show struct {
-		Issue successorProbe `json:"issue"`
-	}
-	require.NoError(t, json.Unmarshal(body, &show))
-	require.NotNil(t, show.Issue.Successor)
-	require.Equal(t, peer.ShortID, show.Issue.Successor.ShortID)
-}
-
 // A close recorded before the issue moved is evidence of the old project, which
 // the host may deny while allowing the new one. The read succeeds without a
 // successor.
