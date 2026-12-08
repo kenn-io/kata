@@ -88,10 +88,8 @@ func TestFederationSigningExternalURLErrorNamesFieldWithoutURL(t *testing.T) {
 				_, err := config.ReadDaemonConfigForHome(home)
 				var safe *config.SafeDiagnosticError
 				require.ErrorAs(t, err, &safe)
-				require.Equal(t, "federation.signing.external_url must be an https URL with a host and an optional "+
-					"port and path; it cannot have user info, a query, a fragment, a trailing ? or a trailing slash "+
-					"after a path, empty or dot path segments, or percent-encoded, backslash or control characters",
-					safe.Error())
+				require.Equal(t, "federation.signing.external_url must be an https URL with a host, an optional "+
+					"valid port and a normalized path, and no user info, query or fragment", safe.Error())
 			})
 		}
 	}
