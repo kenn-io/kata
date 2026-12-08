@@ -25,6 +25,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/processtree"
 	protocol "go.kenn.io/kata/pkg/connector"
 )
 
@@ -1066,7 +1067,7 @@ func TestReceivedProtocolViolationOnlyTrustsCompleteResponses(t *testing.T) {
 		{name: "output over the limit", output: wrongID[:40], exceeded: true, wantViolation: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			stdout := &cappedBuffer{limit: maxResponseBytes, exceeded: tt.exceeded}
+			stdout := &processtree.BoundedOutput{Limit: maxResponseBytes, Exceeded: tt.exceeded}
 			_, err := stdout.Write([]byte(tt.output))
 			require.NoError(t, err)
 			var result protocol.Description

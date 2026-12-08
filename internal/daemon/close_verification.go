@@ -116,9 +116,22 @@ func checkCloseVerification(ctx context.Context, cfg ServerConfig, issue db.Issu
 	if body.Reason != "done" && body.Reason != "audit-no-change" && !hasCitation {
 		return CheckOpenRefutations(issue, body.Reason, cfg.CloseVerification, body.Overrule, nil, db.Verification{})
 	}
-	records, v, err := readVerification(ctx, cfg.DB, issue)
+	data, err := cfg.DB.ReadCommentGraph(ctx, db.CommentGraphQuery{ProjectID: issue.ProjectID, SelectedIssueID: issue.ID, VerificationIssueID: issue.ID, IssueScope: issueScopeFromContext(ctx)})
+	if err != nil {
+		return nil, nil, internalAPIError(err)
+	}
+	records, err := projectCommentGraph(ctx, data)
 	if err != nil {
 		return nil, nil, err
+	}
+	v := commentref.Evaluate(records, issue.UID, nil)
+	v.Redacted += data.Redacted
+	v.Required = verificationRequired(issue)
+	if v.Activity {
+		records, v, err = readVerification(ctx, cfg.DB, issue)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 
 	cited := false

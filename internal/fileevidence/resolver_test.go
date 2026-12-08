@@ -360,3 +360,10 @@ func TestLocalOversizedFileStatus(t *testing.T) {
 	size := int64(1)
 	require.Equal(t, "too-large", cfg.Read(t.Context(), Reference{Source: "notes", Path: "large", Origin: "origin", Size: &size}, "origin", false).Status)
 }
+
+func TestLocalNonDirectoryParentIsMissing(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "one.md"), []byte("x"), 0600))
+	_, _, status := readLocal(root, "one.md/x")
+	require.Equal(t, "missing", status)
+}

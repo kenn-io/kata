@@ -514,7 +514,7 @@ func channelClosed(done <-chan struct{}) bool {
 type connectorStreams struct {
 	childStdin, stdin   *os.File
 	stdout, childStdout *os.File
-	output              cappedBuffer
+	output              processtree.BoundedOutput
 	started             bool
 	closed              bool
 	writeDone, readDone chan struct{}
@@ -537,7 +537,7 @@ func openConnectorStreams(command *exec.Cmd) (*connectorStreams, error) {
 		stdin:       stdin,
 		stdout:      stdout,
 		childStdout: childStdout,
-		output:      cappedBuffer{limit: maxResponseBytes},
+		output:      processtree.BoundedOutput{Limit: maxResponseBytes},
 		writeDone:   make(chan struct{}),
 		readDone:    make(chan struct{}),
 	}, nil
@@ -604,8 +604,8 @@ func (s *connectorStreams) close() error {
 // only add trailing data, which is itself a violation. A shorter prefix may be
 // truncated rather than malformed, so it proves nothing and the caller reports
 // the process failure.
-func receivedProtocolViolation(stdout *cappedBuffer, requestID, method string, result any, redactions []string) error {
-	if !stdout.exceeded {
+func receivedProtocolViolation(stdout *processtree.BoundedOutput, requestID, method string, result any, redactions []string) error {
+	if !stdout.Exceeded {
 		if _, err := jsontext.NewDecoder(bytes.NewReader(stdout.Bytes())).ReadValue(); err != nil {
 			return nil
 		}
@@ -616,8 +616,8 @@ func receivedProtocolViolation(stdout *cappedBuffer, requestID, method string, r
 	return nil
 }
 
-func decodeResponse(stdout *cappedBuffer, requestID, method string, result any, redactions []string) error {
-	if stdout.exceeded {
+func decodeResponse(stdout *processtree.BoundedOutput, requestID, method string, result any, redactions []string) error {
+	if stdout.Exceeded {
 		return newCallFailure(ErrProtocolFailure, errResponseTooLarge)
 	}
 	if !utf8.Valid(stdout.Bytes()) {
@@ -1077,29 +1077,4 @@ func requestID() string {
 		return "request"
 	}
 	return hex.EncodeToString(value[:])
-}
-
-type cappedBuffer struct {
-	buffer   bytes.Buffer
-	limit    int
-	exceeded bool
-}
-
-func (b *cappedBuffer) Write(p []byte) (int, error) {
-	remaining := b.limit - b.buffer.Len()
-	if remaining <= 0 {
-		b.exceeded = true
-		return len(p), nil
-	}
-	if len(p) > remaining {
-		_, _ = b.buffer.Write(p[:remaining])
-		b.exceeded = true
-		return len(p), nil
-	}
-	_, err := b.buffer.Write(p)
-	return len(p), err
-}
-
-func (b *cappedBuffer) Bytes() []byte {
-	return b.buffer.Bytes()
 }

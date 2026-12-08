@@ -128,6 +128,9 @@ func readLocal(root, name string) ([]byte, string, string) {
 		if err != nil {
 			return nil, "", localStatus(err)
 		}
+		if i < len(parts)-1 && info.Mode().IsRegular() {
+			return nil, "", "missing"
+		}
 		if info.Mode()&os.ModeSymlink != 0 || (i == len(parts)-1 && !info.Mode().IsRegular()) {
 			return nil, "", "invalid-file"
 		}
@@ -187,22 +190,6 @@ type resolverResponse struct {
 	ContentBase64 *string `json:"content_base64,omitempty"`
 }
 
-type boundedOutput struct {
-	bytes.Buffer
-	exceeded bool
-}
-
-func (b *boundedOutput) Write(p []byte) (int, error) {
-	const maxEnvelope = ((MaxBytes+2)/3)*4 + 16384
-	n := len(p)
-	if b.Len()+n > maxEnvelope {
-		b.exceeded = true
-		p = p[:max(0, maxEnvelope-b.Len())]
-	}
-	_, _ = b.Buffer.Write(p)
-	return n, nil
-}
-
 func readAdapter(parent context.Context, s Source, r Reference, historical bool) ([]byte, string, string) {
 	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
@@ -231,7 +218,7 @@ func readAdapter(parent context.Context, s Source, r Reference, historical bool)
 			return nil, "", "unreachable"
 		}
 	}
-	out := &boundedOutput{}
+	out := &processtree.BoundedOutput{Limit: ((MaxBytes+2)/3)*4 + 16384}
 	cmd.Stdout = out
 	tree, err := processtree.New(cmd)
 	if err != nil {
@@ -253,7 +240,7 @@ func readAdapter(parent context.Context, s Source, r Reference, historical bool)
 	if err != nil {
 		return nil, "", "unreachable"
 	}
-	if out.exceeded {
+	if out.Exceeded {
 		return nil, "", "invalid-response"
 	}
 	var response resolverResponse

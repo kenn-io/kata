@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/db/sqlitestore"
@@ -174,4 +175,24 @@ func TestImportedCommentReferenceCase(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCloseVerificationSkipsUnrelatedCommentBodies(t *testing.T) {
+	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	project, err := store.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	selected := createScopedAuthIssue(t, store, project.ID, "Selected", nil)
+	other := createScopedAuthIssue(t, store, project.ID, "Other", nil)
+	for range 32 {
+		_, _, err = store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: other.ID, Author: "worker", Body: "Unrelated"})
+		require.NoError(t, err)
+	}
+	counted := &commentGraphWorkStore{Storage: store}
+	var issueUIDs []string
+	_, _, err = checkCloseVerification(t.Context(), ServerConfig{DB: counted}, selected, api.CloseActionRequestBody{Reason: "done"}, nil, &issueUIDs)
+	require.NoError(t, err)
+	require.Len(t, counted.graphs, 1)
+	require.Empty(t, counted.graphs[0].Comments)
 }

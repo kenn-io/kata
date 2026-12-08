@@ -50,6 +50,8 @@ is trusted and may resolve a symlink. Go's root handle confines reads even
 through descendant replacement; it is not a hostile-writer snapshot protocol.
 Inode, size and modification checks refuse ordinary concurrent edits. Keep files
 stable during capture. Files over 16 MiB are refused rather than truncated.
+On case-insensitive filesystems, path spelling is retained as entered; different
+capitalization may identify the same file. Use a consistent spelling.
 
 ## Cite and read files
 
