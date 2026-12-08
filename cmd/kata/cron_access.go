@@ -27,7 +27,7 @@ func cronAccessActionCmd(write bool) *cobra.Command {
 	cmd.Long = "Show the project's independent define and observe grants and policy revision."
 	cmd.Example = "  kata cron access show example-project --agent"
 	if write {
-		cmd.Long = "Set define or observe to any or teams. Repeat --define-team or --observe-team\nwith a team name or UID. A team flag selects teams mode when its mode is\nomitted. A grant with no flags keeps its current value. A teams mode without\nteam flags clears that grant's teams.\nConcurrent edits fail with conflict (exit 5); reload with access show and retry."
+		cmd.Long = "Set define or observe to any or teams. Repeat --define-team or --observe-team\nwith a team name or UID. A team flag selects teams mode when its mode is\nomitted. A grant with no flags keeps its current value. A teams mode without\nteam flags clears that grant's teams.\nConcurrent edits fail with conflict (exit 5); reload with access show and retry.\nGrants apply only to callers with a user identity, so give runtimes identity\ntokens; owner-local, static-token and bootstrap callers are not limited."
 		cmd.Example = "  kata cron access set example-project --define teams --define-team authors --agent\n  kata cron access set example-project --observe teams --observe-team runtimes --agent"
 	}
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
