@@ -112,8 +112,9 @@ func recurringRecipient(j cron.JobDefinition, parent Issue) (string, error) {
 
 // CronDeliveryQuery selects jobs whose delivery status is read together.
 type CronDeliveryQuery struct {
-	CronList
-	JobUID string
+	ProjectID      int64
+	IncludeDeleted bool
+	JobUID         string
 }
 
 // CronDeliveryJob pairs a job and its effective cutoff with its delivery status.
