@@ -662,7 +662,10 @@ Each request has a ULID and a TTL of 60 to 86400 seconds (default 600). The CLI 
 
 The daemon owner can choose separate teams for changing execution definitions
 and reporting run evidence. Existing projects allow both operations until the
-owner sets a policy.
+owner sets a policy. The grants limit only callers with a user identity, such
+as identity tokens, trusted-proxy users and enrolled federation peers;
+owner-local socket and local Web UI callers, a static-token daemon and the
+bootstrap token are not limited.
 
 | Grant | Required for |
 | --- | --- |
