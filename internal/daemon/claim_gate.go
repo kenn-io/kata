@@ -168,7 +168,7 @@ func refreshSpokeClaimStatusForGate(
 ) error {
 	remoteCtx, cancelRemote := context.WithTimeout(ctx, mutationClaimStatusRefreshTimeout)
 	defer cancelRemote()
-	remote, cred, err := claimForwardClient(remoteCtx, cfg, binding)
+	remote, cred, err := claimReadForwardClient(remoteCtx, cfg, binding)
 	if err != nil {
 		if remoteCtx.Err() != nil || isOfflineClaimRefreshError(err) {
 			return nil
