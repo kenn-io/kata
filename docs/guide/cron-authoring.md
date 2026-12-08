@@ -1,7 +1,7 @@
 ---
 title: Author cron jobs with an agent
 description: Choose cron job settings, verify delivery, and report the schedule and execution owner.
-last_edited: 2026-12-07
+last_edited: 2026-12-08
 ---
 
 # Author cron jobs with an agent
@@ -28,8 +28,9 @@ child issues and inbox requests; no execution adapter is needed. Omit
 `checkout_key` and adapter `options` from these jobs.
 
 For work an agent performs, choose `execute` and confirm an external adapter
-is installed and active for this project. Put shell commands in a workflow
-and reference its `workflow_uid`. Kata never launches a process. See
+is installed and active for this project. Put shell commands (`command`) or
+literal argument vectors (`argv`) in a workflow and reference its
+`workflow_uid`. Kata never launches a process. See
 [actions](https://katatracker.com/docs/reference/cron/#actions) and
 [recurring child issues](https://katatracker.com/docs/reference/cron/#recurring-child-issues).
 
@@ -76,7 +77,7 @@ option that adapter documents for choosing the agent and model. For example,
 model selector rather than guessing `options.model` or relying on defaults.
 If its interface provides no selector, ask how the operator configures it.
 Match the model to the work: a routine summary need not use the largest one.
-Command-only workflows need no prompt-agent selector.
+Workflows with only `command` or `argv` steps need no prompt-agent selector.
 
 Kata stores these options without interpreting their meaning. Native
 recurring reminders reject nonempty adapter options. Keep credentials and
