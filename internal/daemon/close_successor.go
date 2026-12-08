@@ -14,8 +14,9 @@ import (
 // closeSuccessor resolves the issue named by the effective close of a
 // duplicate or superseded issue. It returns nil when the issue is not such a
 // close, when the caller is issue-scoped (scoped history redacts successor
-// evidence), or when the named issue is gone, not visible to the caller, or in an
-// archived project.
+// evidence), when the close is not visible in the caller's history of the
+// issue, when the evidence is not a UID ref (older closes), or when the named
+// issue is gone, not visible to the caller, or in an archived project.
 func closeSuccessor(ctx context.Context, store db.Storage, names *projectNames, issue db.Issue) (*api.IssueRef, error) {
 	if issue.Status != "closed" || issue.ClosedReason == nil {
 		return nil, nil
@@ -48,14 +49,14 @@ func closeSuccessor(ctx context.Context, store db.Storage, names *projectNames, 
 	if idx < 0 {
 		return nil, nil
 	}
-	// The caller's read rule keeps a hidden target out: effectiveIssueCloseEvent
-	// hides closes recorded in a project the caller cannot read, and the
-	// lookups below filter by the caller's authorized projects. Embedded host
-	// principals are checked per project by the host controller instead, and
-	// names.name consults it: a denial there would fail the whole read and an
-	// allow would widen the request's host scope. So hosts only get successors
-	// in the closed issue's own project, decided before names.name runs.
-	target, err := closeEvidenceTarget(ctx, store, *event, payload.Evidence[idx].IssueRef)
+	// The caller's history decides visibility: effectiveIssueCloseEvent hides
+	// a close the caller's history does not show, and the lookups below filter
+	// by the caller's authorized projects. Embedded host principals are checked
+	// per project by the host controller instead, and names.name consults it:
+	// a denial there would fail the whole read and an allow would widen the
+	// request's host scope. So hosts only get successors in the closed issue's
+	// own project, decided before names.name runs.
+	target, err := closeEvidenceTarget(ctx, store, payload.Evidence[idx].IssueRef)
 	if errors.Is(err, db.ErrNotFound) {
 		return nil, nil
 	}
@@ -80,24 +81,13 @@ func closeSuccessor(ctx context.Context, store db.Storage, names *projectNames, 
 	return &ref, nil
 }
 
-// closeEvidenceTarget resolves the issue a close's evidence names. Current
-// closes store the target UID; closes written before evidence refs were
-// normalized hold the ref as typed (`abcd` or `project#abcd`), resolved
-// against the close event's project.
-func closeEvidenceTarget(ctx context.Context, store db.Storage, event db.Event, ref string) (db.Issue, error) {
+// closeEvidenceTarget resolves the issue a close's evidence names. Only a UID
+// ref resolves; closes recorded before evidence refs were stored as UIDs show
+// the reason without a successor.
+func closeEvidenceTarget(ctx context.Context, store db.Storage, ref string) (db.Issue, error) {
 	parsed, err := shortid.Parse(ref)
-	if err != nil {
+	if err != nil || parsed.ULID == "" {
 		return db.Issue{}, db.ErrNotFound
 	}
-	if parsed.ULID != "" {
-		return store.IssueByUID(ctx, parsed.ULID, db.IncludeDeletedNo)
-	}
-	target, err := newProjectScopeEventIssueLookup(ctx, store).IssueByRef(event.ProjectUID, ref)
-	if err != nil {
-		return db.Issue{}, err
-	}
-	if target.DeletedAt != nil {
-		return db.Issue{}, db.ErrNotFound
-	}
-	return target, nil
+	return store.IssueByUID(ctx, parsed.ULID, db.IncludeDeletedNo)
 }

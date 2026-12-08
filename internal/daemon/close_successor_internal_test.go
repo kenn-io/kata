@@ -37,46 +37,38 @@ func TestCloseSuccessorHiddenFromCallersWithoutTheTargetProject(t *testing.T) {
 }
 
 // A successor in an archived project is hidden: opening it reports the project
-// as not found. Both UID evidence and refs stored as typed are covered.
+// as not found.
 func TestCloseSuccessorHiddenInArchivedProject(t *testing.T) {
-	for _, typed := range []bool{false, true} {
-		t.Run(map[bool]string{false: "uid", true: "typed"}[typed], func(t *testing.T) {
-			store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, store.Close()) })
-			home, err := store.CreateProject(t.Context(), "home-project")
-			require.NoError(t, err)
-			other, err := store.CreateProject(t.Context(), "other-project")
-			require.NoError(t, err)
-			old, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: home.ID, Title: "old plan", Author: "tester"})
-			require.NoError(t, err)
-			replacement, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: other.ID, Title: "new plan", Author: "tester"})
-			require.NoError(t, err)
-			ref := replacement.UID
-			if typed {
-				ref = "other-project#" + replacement.ShortID
-			}
-			closed, _, _, err := store.CloseIssueWithEvents(t.Context(), old.ID, "superseded", "tester",
-				"Replaced.", []db.Evidence{{Type: "superseded-by", IssueRef: ref}})
-			require.NoError(t, err)
-			names := func() *projectNames { return &projectNames{store: store, byID: map[int64]string{}} }
+	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	home, err := store.CreateProject(t.Context(), "home-project")
+	require.NoError(t, err)
+	other, err := store.CreateProject(t.Context(), "other-project")
+	require.NoError(t, err)
+	old, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: home.ID, Title: "old plan", Author: "tester"})
+	require.NoError(t, err)
+	replacement, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: other.ID, Title: "new plan", Author: "tester"})
+	require.NoError(t, err)
+	closed, _, _, err := store.CloseIssueWithEvents(t.Context(), old.ID, "superseded", "tester",
+		"Replaced.", []db.Evidence{{Type: "superseded-by", IssueRef: replacement.UID}})
+	require.NoError(t, err)
+	names := func() *projectNames { return &projectNames{store: store, byID: map[int64]string{}} }
 
-			got, err := closeSuccessor(t.Context(), store, names(), closed)
-			require.NoError(t, err)
-			require.NotNil(t, got, "visible while the project is active")
+	got, err := closeSuccessor(t.Context(), store, names(), closed)
+	require.NoError(t, err)
+	require.NotNil(t, got, "visible while the project is active")
 
-			_, _, err = store.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: other.ID, Actor: "admin", Force: true})
-			require.NoError(t, err)
-			got, err = closeSuccessor(t.Context(), store, names(), closed)
-			require.NoError(t, err)
-			require.Nil(t, got)
+	_, _, err = store.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: other.ID, Actor: "admin", Force: true})
+	require.NoError(t, err)
+	got, err = closeSuccessor(t.Context(), store, names(), closed)
+	require.NoError(t, err)
+	require.Nil(t, got)
 
-			// A project name already cached by relationship hydration must not
-			// skip the archive check.
-			cached := &projectNames{store: store, byID: map[int64]string{other.ID: other.Name, home.ID: home.Name}}
-			got, err = closeSuccessor(t.Context(), store, cached, closed)
-			require.NoError(t, err)
-			require.Nil(t, got, "cached project name bypassed the archive check")
-		})
-	}
+	// A project name already cached by relationship hydration must not
+	// skip the archive check.
+	cached := &projectNames{store: store, byID: map[int64]string{other.ID: other.Name, home.ID: home.Name}}
+	got, err = closeSuccessor(t.Context(), store, cached, closed)
+	require.NoError(t, err)
+	require.Nil(t, got, "cached project name bypassed the archive check")
 }
