@@ -48,6 +48,38 @@ func providerMapping(t *testing.T) (config.CatalogDaemonConfig, config.Federatio
 	}
 }
 
+func TestRemovedProviderResumesPendingLeaveBeforeFence(t *testing.T) {
+	_, mapping := providerMapping(t)
+	t.Setenv("KATA_TEST_PROVIDER_STATUS", "released")
+	ctx := t.Context()
+	store := openReplicaServiceStore(t)
+	source, err := store.CreateProject(ctx, mapping.SpokeProject)
+	require.NoError(t, err)
+	target, err := store.CreateProject(ctx, "destination-project")
+	require.NoError(t, err)
+	for _, project := range []db.Project{source, target} {
+		_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example/tasks", HubProjectID: project.ID, HubProjectUID: project.UID, Actor: "worker", Enabled: true, PushEnabled: true})
+		require.NoError(t, err)
+	}
+	issue, created, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: "pending move", Author: "worker"})
+	require.NoError(t, err)
+	require.NoError(t, store.AdvanceFederationPushCursor(ctx, source.ID, created.ID))
+	_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "worker"})
+	require.NoError(t, err)
+	credentials := config.DefaultFederationCredentialStore()
+	c := config.FederationCredential{HubURL: "https://hub.example/tasks", HubProjectName: mapping.HubProject, SpokeProjectName: source.Name, ManagedByConfig: true, LeavePending: true, Token: "saved-token", Provider: &config.FederationProviderCredential{RequestID: uuid.New(), Command: mapping.CredentialProvider, Intent: "collaborate", Status: "ready", SpokeInstanceUID: store.InstanceUID(), LocalProjectUID: source.UID}}
+	require.NoError(t, credentials.StoreFederationCredential(ctx, source.UID, c))
+	managed := credentials
+	saved, found, err := managed.FindManagedFederationCredential(ctx, source.Name)
+	require.NoError(t, err)
+	require.True(t, found)
+	closed, _, err := daemon.ReleaseRemovedFederationProvider(ctx, store, managed, saved)
+	require.NoError(t, err)
+	require.Equal(t, federationprovider.StatusReleased, closed.Credential.Provider.Status)
+	_, err = store.LeaveFederationReplica(ctx, source.ID)
+	require.NoError(t, err)
+}
+
 // This executable fixture is the external provider, not the controller under
 // test. It verifies that the request already exists in the real credential file
 // before returning a decision. A candidate sent before persistence exits 2.

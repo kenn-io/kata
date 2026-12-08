@@ -777,7 +777,17 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 			}
 			if lifecycle, ok := cfg.DB.(db.RelayLifecycleStore); ok {
 				if err := validateFederationLeaveDisposition(ctx, lifecycle, in.ProjectID, disposition == "detach"); err != nil {
-					return nil, federationRelayLeaveAPIError(ctx, cfg.DB, binding, err)
+					ended := false
+					if disposition == "detach" {
+						project, projectErr := cfg.DB.ProjectByID(ctx, in.ProjectID)
+						managed, _ := cfg.federationCredentialStore().(config.FederationManagedCredentialStore)
+						if projectErr == nil {
+							_, ended = providerAccessEnded(ctx, cfg.DB, managed, project, err)
+						}
+					}
+					if !ended {
+						return nil, federationRelayLeaveAPIError(ctx, cfg.DB, binding, err)
+					}
 				}
 			} else if binding.RelayConfig != nil {
 				return nil, api.NewError(http.StatusConflict, "federation_lifecycle_unavailable", "relay lifecycle preflight is unavailable", "", nil)

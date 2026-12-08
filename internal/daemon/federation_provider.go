@@ -26,6 +26,28 @@ var ErrFederationProviderStorage = errors.New("federation provider local storage
 // running. Nothing changes and no local data is dropped while it is returned.
 var ErrFederationProviderIntentChangeBlocked = errors.New("federation provider intent change waits for local work")
 
+// providerAccessEnded checks the saved request without changing its access.
+func providerAccessEnded(ctx context.Context, store db.Storage, managed config.FederationManagedCredentialStore, project db.Project, leaveErr error) (config.FederationManagedCredentialReservation, bool) {
+	if !errors.Is(leaveErr, db.ErrFederationResetBlockedByPendingPush) || managed == nil {
+		return config.FederationManagedCredentialReservation{}, false
+	}
+	binding, err := store.FederationBindingByProject(ctx, project.ID)
+	if err != nil || binding.Role != db.FederationRoleSpoke || binding.RelayConfig != nil {
+		return config.FederationManagedCredentialReservation{}, false
+	}
+	saved, found, err := config.FindProjectManagedCredential(ctx, managed, project.UID, project.Name)
+	if err != nil || !found || saved.Credential.Provider == nil {
+		return config.FederationManagedCredentialReservation{}, false
+	}
+	p := saved.Credential.Provider
+	response, err := federationprovider.Exchange(ctx, p.Command, federationprovider.Request{
+		Version: 1, Operation: "confirm_ended", RequestID: p.RequestID,
+		HubURL: saved.Credential.HubURL, Project: saved.Credential.HubProjectName,
+		SpokeInstanceUID: p.SpokeInstanceUID, LocalProjectUID: p.LocalProjectUID, Intent: p.Intent,
+	})
+	return saved, err == nil && response.Status == federationprovider.StatusReleased
+}
+
 // AuthorizeFederationProvider saves a candidate before contacting the trusted
 // helper. A ready result is retained before the caller may fetch metadata or
 // bind the replica. This operation does not itself enable federation.

@@ -281,12 +281,19 @@ func PrepareFederationReplicaLeave(
 }
 
 func prepareFederationReplicaLeave(ctx context.Context, store db.Storage, managed config.FederationManagedCredentialStore, project db.Project, preparationID string, detach bool) (PrepareFederationReplicaLeaveResult, error) {
+	var endedReservation config.FederationManagedCredentialReservation
+	ended := false
 	// Refuse known source credential dependencies before marking leave pending
 	// or allowing the caller to revoke that credential at the hub.
 	if project.ID > 0 {
 		if lifecycle, ok := store.(db.RelayLifecycleStore); ok {
 			if err := validateFederationLeaveDisposition(ctx, lifecycle, project.ID, detach); err != nil {
-				return PrepareFederationReplicaLeaveResult{}, err
+				if detach {
+					endedReservation, ended = providerAccessEnded(ctx, store, managed, project, err)
+				}
+				if !ended {
+					return PrepareFederationReplicaLeaveResult{}, err
+				}
 			}
 		}
 	}
@@ -303,6 +310,10 @@ func prepareFederationReplicaLeave(ctx context.Context, store db.Storage, manage
 		return PrepareFederationReplicaLeaveResult{}, credentialIOError(
 			"read managed reservation before leave preparation",
 		)
+	}
+	if ended && (!found || match.ProjectUID != endedReservation.ProjectUID || !match.Credential.Equal(endedReservation.Credential)) {
+		ensureFederationReplicaMu.Unlock()
+		return PrepareFederationReplicaLeaveResult{}, config.ErrFederationCredentialConflict
 	}
 	if found && match.Credential.Provider != nil {
 		key = federationReplicaOperationKey(store, project.Name, match.Credential)
@@ -422,6 +433,14 @@ func prepareFederationReplicaLeave(ctx context.Context, store db.Storage, manage
 				}
 				return fail(credentialIOError("read prepared managed reservation"))
 			}
+			if ended {
+				expected := endedReservation.Credential
+				expected.LeavePending = true
+				expected.PendingEnrollmentID = 0
+				if !found || match.ProjectUID != endedReservation.ProjectUID || !match.Credential.Equal(expected) {
+					return fail(config.ErrFederationCredentialConflict)
+				}
+			}
 			if found && match.Credential.Provider != nil && project.ID != 0 {
 				if err := stopProviderFederationTransport(ctx, store, project.ID); err != nil {
 					return fail(err)
@@ -431,7 +450,17 @@ func prepareFederationReplicaLeave(ctx context.Context, store db.Storage, manage
 					if !ok {
 						return fail(fmt.Errorf("federation leave fence is unavailable"))
 					}
-					if err := fencer.FenceFederationLeave(ctx, project.ID); err != nil {
+					var err error
+					if ended {
+						endedFencer, ok := store.(db.EndedFederationLeaveFenceStore)
+						if !ok {
+							return fail(fmt.Errorf("ended federation leave fence is unavailable"))
+						}
+						err = endedFencer.FenceEndedFederationLeave(ctx, project.ID)
+					} else {
+						err = fencer.FenceFederationLeave(ctx, project.ID)
+					}
+					if err != nil {
 						return fail(err)
 					}
 				}
