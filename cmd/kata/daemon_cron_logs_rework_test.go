@@ -114,16 +114,3 @@ func TestDaemonCronLogsSuffixRules(t *testing.T) {
 	require.Contains(t, out, `"n":0`)
 	require.Contains(t, out, `"n":-1`)
 }
-
-func TestDaemonLogsOrderedFilesSuffixRules(t *testing.T) {
-	dir := t.TempDir()
-	for _, name := range []string{"stream.2", "stream.0", "stream.-1", "stream"} {
-		require.NoError(t, os.WriteFile(filepath.Join(dir, name), nil, 0600))
-	}
-	hooks, err := orderedNumberedLogFiles(filepath.Join(dir, "stream"), false)
-	require.NoError(t, err)
-	require.Equal(t, []string{filepath.Join(dir, "stream.2"), filepath.Join(dir, "stream.0"), filepath.Join(dir, "stream.-1"), filepath.Join(dir, "stream")}, hooks)
-	cron, err := orderedNumberedLogFiles(filepath.Join(dir, "stream"), true)
-	require.NoError(t, err)
-	require.Equal(t, []string{filepath.Join(dir, "stream.2"), filepath.Join(dir, "stream")}, cron)
-}

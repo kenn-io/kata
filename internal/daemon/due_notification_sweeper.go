@@ -117,8 +117,8 @@ func (s *DueNotificationSweeper) runOnce(ctx context.Context, now time.Time) (<-
 	}
 	candidates, err := s.DB.ListRecurringCronJobs(ctx, s.recurringAfterUID, 100)
 	if err != nil {
-		s.recurringAfterUID = ""
 		errs = append(errs, err)
+		s.recurringAfterUID = ""
 	} else {
 		for _, candidate := range candidates {
 			s.recurringAfterUID = candidate.JobUID

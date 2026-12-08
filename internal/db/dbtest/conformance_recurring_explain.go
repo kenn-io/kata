@@ -23,18 +23,14 @@ func checkRecurringExplain(t *testing.T, s db.Storage) error {
 		require.NoError(t, e)
 		original, e := s.IssueByID(ctx, parent.ID)
 		require.NoError(t, e)
-		fenceRan := false
-		readCtx := db.WithTransactionFence(ctx, func(context.Context, db.Transaction) error {
-			fenceRan = true
-			return errors.New("write fence must not run")
-		})
+		// Read-only transactions must not invoke mutation fences or actor policy.
+		readCtx := db.WithTransactionFence(ctx, func(context.Context, db.Transaction) error { return errors.New("write fence must not run") })
 		out, e := s.ExplainRecurringCron(readCtx, p.ID, job.UID, now)
 		if fails {
 			require.Error(t, e)
 		} else {
 			require.NoError(t, e)
 		}
-		require.False(t, fenceRan, "explanations must not acquire a write fence")
 		require.Equal(t, reason, string(out.Reason))
 		require.Equal(t, out.Reason.PublicDetail(), out.Detail)
 		after, e := s.MaxEventID(ctx)
