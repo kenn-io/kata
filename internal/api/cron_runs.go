@@ -3,6 +3,7 @@ package api
 import (
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/kata/internal/agentsview"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
@@ -100,19 +101,25 @@ type ObserveCronRunResponse struct {
 
 // CronRunsRequest selects a bounded project-scoped history page.
 type CronRunsRequest struct {
-	Reason string `query:"reason" doc:"Structured reason code, or an exact legacy reason first line"`
 	CronProjectRequest
-	JobUID    string   `query:"job_uid"`
-	Statuses  []string `query:"status,explode" maxItems:"6" enum:"running,succeeded,failed,cancelled,unknown,skipped" doc:"List only runs with any of these statuses; repeat the parameter for several"`
-	Limit     int      `query:"limit" minimum:"0" maximum:"100"`
-	BeforeUID string   `query:"before_uid"`
+	CronRunQuery
+}
+
+// Resolve preserves repeated filter values.
+func (in *CronRunsRequest) Resolve(ctx huma.Context) []error {
+	q, err := cronQueryValues(ctx)
+	if err != nil {
+		return []error{err}
+	}
+	return in.resolve(q)
 }
 
 // CronRunsResponse returns evidence and an optional ordinary page cursor.
 type CronRunsResponse struct {
 	Body struct {
-		Runs          []CronRun `json:"runs"`
-		NextBeforeUID string    `json:"next_before_uid,omitempty"`
+		Runs          []CronRun          `json:"runs"`
+		Filters       *db.CronRunFilters `json:"filters,omitempty"`
+		NextBeforeUID string             `json:"next_before_uid,omitempty"`
 	}
 }
 // CronRunStatsRequest selects an execution-time window and optional filter.
