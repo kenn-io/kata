@@ -1593,9 +1593,9 @@ tasks remain available after disconnection.
 If unsent moved-task history blocks a leave, Kata asks the provider whether
 access has already ended. While access remains active or the provider cannot
 confirm it ended, Kata refuses the leave without releasing access. Once access
-has ended, Kata keeps the local tasks and history and retries cleanup until the
-provider confirms release. The provider must support the read-only
-`confirm_ended` operation for this recovery.
+has ended, Kata keeps the local tasks and history, and cleanup stays pending
+until you retry the command and the provider confirms release. The provider must
+support the read-only `confirm_ended` operation for this recovery.
 
 Removing a provider mapping behaves differently from removing a catalog-admin
 mapping:
