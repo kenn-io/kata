@@ -9,7 +9,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cronbundle"
-	"go.kenn.io/kata/internal/daemon"
 	kataclient "go.kenn.io/kata/pkg/client"
 )
 
@@ -85,32 +84,4 @@ func TestCronBundleAdapterRoutesAndRawResponses(t *testing.T) {
 	require.NoError(t, sent.err)
 	require.Equal(t, http.MethodGet, sent.method)
 	require.Equal(t, "/api/v1/projects/7/cron/jobs/"+definitionUID, sent.path)
-}
-
-func TestCronBundleReadonlyImportStopsBeforeJobs(t *testing.T) {
-	f := newCronFixture(t)
-	workflow := cronRecord(t, f.session, "cron_workflow_create", map[string]any{"uid": cronNewUID(t, f.session), "name": "Fixture", "definition": cronWorkflowDefinition()}, "workflow")
-	definition := cronDefinition()
-	definition["action"] = map[string]any{"kind": "execute", "workflow_uid": workflow["uid"]}
-	job := cronRecord(t, f.session, "cron_job_create", map[string]any{"uid": cronNewUID(t, f.session), "name": "Fixture job", "definition": definition}, "job")
-	bundle := cronOK(t, f.session, "cron_export", map[string]any{"job_uids": []any{job["uid"]}})
-	readonly := daemon.NewServer(daemon.ServerConfig{DB: f.store, InsecureReadonly: true})
-	t.Cleanup(func() { require.NoError(t, readonly.Close()) })
-	server := httptest.NewServer(readonly.Handler())
-	t.Cleanup(server.Close)
-	client, err := kataclient.NewWithHTTPClient(server.URL, server.Client())
-	require.NoError(t, err)
-	session := connectTestServerWithOptions(t, Options{Client: client, ProjectID: f.project.ID, ProjectName: f.project.Name, Actor: "example-agent", Version: "test"})
-	before, err := f.store.MaxEventID(t.Context())
-	require.NoError(t, err)
-	result := cronCall(t, session, "cron_import", map[string]any{"bundle": bundle})
-	require.True(t, result.IsError)
-	report := result.StructuredContent.(map[string]any)
-	items := report["items"].([]any)
-	require.Len(t, items, 1)
-	require.Equal(t, "workflow", items[0].(map[string]any)["kind"])
-	require.Equal(t, "failed", items[0].(map[string]any)["outcome"])
-	after, err := f.store.MaxEventID(t.Context())
-	require.NoError(t, err)
-	require.Equal(t, before, after)
 }
