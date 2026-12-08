@@ -395,17 +395,18 @@ func ProviderActorMismatch(credActor, boundActor string) bool {
 		strings.TrimSpace(credActor) != strings.TrimSpace(boundActor)
 }
 
+// ProviderAuthorizationPending reports whether a provider-managed credential
+// is not yet ready for any hub transport (unapproved or confirmed ended).
+func (c FederationCredential) ProviderAuthorizationPending() bool {
+	return c.Provider != nil && (c.Provider.Status != federationprovider.StatusReady || c.Provider.EndedConfirmed)
+}
+
 // ProviderTransportPending reports whether a provider-managed credential must
-// not be used for hub transport yet because authorization is not ready,
-// end-of-access was confirmed, or the approved actor differs from boundActor.
+// not be used for write or mutation transport yet because authorization is not
+// ready, end-of-access was confirmed, or the approved actor differs from
+// boundActor.
 func (c FederationCredential) ProviderTransportPending(boundActor string) bool {
-	if c.Provider == nil {
-		return false
-	}
-	if c.Provider.Status != federationprovider.StatusReady || c.Provider.EndedConfirmed {
-		return true
-	}
-	return ProviderActorMismatch(c.Actor, boundActor)
+	return c.ProviderAuthorizationPending() || (c.Provider != nil && ProviderActorMismatch(c.Actor, boundActor))
 }
 
 // DeleteFederationCredential removes one project credential from

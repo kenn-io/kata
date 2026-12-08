@@ -17,10 +17,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federation"
+	"go.kenn.io/kata/internal/uid"
 	"go.kenn.io/kata/pkg/federationprovider"
 )
 
@@ -455,17 +457,13 @@ func TestProviderEndedRotationActorMismatchPausesSyncAndUnblocksPeerPush(t *test
 	rotatedA := h.saved(t)
 	assert.Equal(t, "Other User", rotatedA.Credential.Actor)
 
-	// Project A must not send old-actor edits under the new actor's token or
+	// Project A must not push old-actor edits under the new actor's token or
 	// quarantine them, while Project B's unrelated push succeeds.
-	h.mu.Lock()
-	seenBeforeSync := h.seenTokens[rotatedA.Credential.Token]
-	h.mu.Unlock()
 	peerIssue, _, err := h.spokeDB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projectB.ID, Title: "Unrelated peer push", Author: "Example User"})
 	require.NoError(t, err)
 	require.NoError(t, (&federation.Runner{DB: h.spokeDB, Credentials: h.credentials}).RunOnce(ctx))
-	h.mu.Lock()
-	assert.Equal(t, seenBeforeSync, h.seenTokens[rotatedA.Credential.Token], "actor-mismatched token must not be used for sync")
-	h.mu.Unlock()
+	_, err = h.hubDB.IssueByUID(ctx, localA.UID, db.IncludeDeletedNo)
+	assert.ErrorIs(t, err, db.ErrNotFound, "old-actor edit must not be pushed under mismatched actor token")
 	_, err = h.spokeDB.ActiveFederationQuarantine(ctx, projectA.ID, db.FederationQuarantineDirectionPush)
 	assert.ErrorIs(t, err, db.ErrNotFound)
 	_, err = h.hubDB.IssueByUID(ctx, peerIssue.UID, db.IncludeDeletedNo)
@@ -473,12 +471,15 @@ func TestProviderEndedRotationActorMismatchPausesSyncAndUnblocksPeerPush(t *test
 
 	// DirectSpokePushPending must also pause on actor mismatch without
 	// contacting the hub or quarantining old-actor edits.
+	h.mu.Lock()
+	seenBeforeDirect := h.seenTokens[rotatedA.Credential.Token]
+	h.mu.Unlock()
 	bindingA, err := h.spokeDB.FederationBindingByProject(ctx, projectA.ID)
 	require.NoError(t, err)
 	err = federation.DirectSpokePushPending(h.spokeDB, nil, h.credentials)(ctx, bindingA, rotatedA.Credential)
 	require.ErrorIs(t, err, federation.ErrProviderAuthorizationPending)
 	h.mu.Lock()
-	assert.Equal(t, seenBeforeSync, h.seenTokens[rotatedA.Credential.Token], "direct push must not send actor-mismatched token")
+	assert.Equal(t, seenBeforeDirect, h.seenTokens[rotatedA.Credential.Token], "direct push must not send actor-mismatched token")
 	h.mu.Unlock()
 	_, err = h.spokeDB.ActiveFederationQuarantine(ctx, projectA.ID, db.FederationQuarantineDirectionPush)
 	assert.ErrorIs(t, err, db.ErrNotFound)
@@ -492,4 +493,47 @@ func TestProviderEndedRotationActorMismatchPausesSyncAndUnblocksPeerPush(t *test
 	require.NoError(t, err)
 	err = federation.SyncFederationOnce(ctx, h.spokeDB, bindingB, credB, h.credentials)
 	require.ErrorIs(t, err, db.ErrFederationMoveSourceUnauthorized)
+}
+
+func TestProviderActorMismatchPullsCronCompletionAndSettles(t *testing.T) {
+	h := newProviderRecoveryHarness(t)
+	ctx := t.Context()
+	require.NoError(t, federation.ReconcileMapping(ctx, h.spokeDB, h.credentials, nil, h.catalog, h.mapping, nil))
+	projectA, err := h.spokeDB.ProjectByName(ctx, h.mapping.SpokeProject)
+	require.NoError(t, err)
+	firstA := h.saved(t)
+
+	// Start a cron run under the bound actor on the hub and pull it to the spoke.
+	job, _ := nativeJob(t, h.hubDB, h.hubProject)
+	runUID, err := uid.New()
+	require.NoError(t, err)
+	started, err := h.hubDB.ObserveCronRun(ctx, db.ObserveCronRun{
+		ProjectID: h.hubProject.ID, UID: runUID, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID,
+		Actor: "Example User", Status: "running", Summary: cron.Summary{Version: 1},
+	})
+	require.NoError(t, err)
+	runner := &federation.Runner{DB: h.spokeDB, Credentials: h.credentials}
+	require.NoError(t, runner.RunOnce(ctx))
+
+	// Rotate to a different actor while the run is active; reconciliation waits.
+	h.revokeOnHub(t, firstA.Credential.Provider.RequestID)
+	h.actor.Store("Other User")
+	ended, err := daemon.ConfirmEndedFederationProvider(ctx, h.spokeDB, h.credentials, h.catalog, h.mapping, firstA.Credential.Provider.RequestID)
+	require.NoError(t, err)
+	require.True(t, ended)
+	err = federation.ReconcileMapping(ctx, h.spokeDB, h.credentials, nil, h.catalog, h.mapping, nil)
+	require.ErrorIs(t, err, federation.ErrBindingConflict)
+
+	// Once the run finishes on the hub, pull-only sync delivers its completion
+	// so the next reconciliation settles the actor switch automatically.
+	_, err = h.hubDB.ObserveCronRun(ctx, db.ObserveCronRun{
+		ProjectID: h.hubProject.ID, UID: runUID, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID,
+		Actor: "Example User", Status: "succeeded", Summary: cron.Summary{Version: 1}, ExpectedRevision: started.Run.Revision,
+	})
+	require.NoError(t, err)
+	require.NoError(t, runner.RunOnce(ctx))
+	require.NoError(t, federation.ReconcileMapping(ctx, h.spokeDB, h.credentials, nil, h.catalog, h.mapping, nil))
+	binding, err := h.spokeDB.FederationBindingByProject(ctx, projectA.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "Other User", binding.Actor)
 }

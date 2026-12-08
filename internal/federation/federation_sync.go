@@ -224,8 +224,11 @@ func syncFederationOnceWithFence(
 	if creds.RelayEnrollmentPending {
 		return false, false, ErrRelayEnrollmentPending
 	}
-	if creds.ProviderTransportPending(binding.Actor) {
+	if creds.ProviderAuthorizationPending() {
 		return false, false, ErrProviderAuthorizationPending
+	}
+	if creds.ProviderTransportPending(binding.Actor) {
+		pushThisTurn = false
 	}
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 		return false, false, err
@@ -2627,7 +2630,7 @@ func (r *Runner) runSpoke(
 	if err != nil {
 		return false, false, identity, errors.Join(err, r.DB.RecordFederationSyncError(ctx, binding.ProjectID, err, time.Now().UTC()))
 	}
-	if cred.ProviderTransportPending(binding.Actor) {
+	if cred.ProviderAuthorizationPending() {
 		return false, false, identity, ErrProviderAuthorizationPending
 	}
 	turnCredential = cred
@@ -2637,12 +2640,13 @@ func (r *Runner) runSpoke(
 	opts := r.clientOpts()
 	var errs []error
 	onPulledEvents := r.pulledEventsCallback(drain)
-	remaining, pushed, syncErr := syncFederationOnceWithFence(ctx, r.DB, binding, cred, binding.PushEnabled, opts, onPulledEvents, validateLease, credentialStore)
+	pushThisTurn := binding.PushEnabled && !cred.ProviderTransportPending(binding.Actor)
+	remaining, pushed, syncErr := syncFederationOnceWithFence(ctx, r.DB, binding, cred, pushThisTurn, opts, onPulledEvents, validateLease, credentialStore)
 	if r.OnSyncComplete != nil {
 		r.OnSyncComplete()
 	}
 	retryReason, _, _ := classifySyncRetry(syncErr)
-	if !noAnswer(syncErr) && retryReason != syncRetryUnavailable {
+	if !noAnswer(syncErr) && retryReason != syncRetryUnavailable && !cred.ProviderTransportPending(binding.Actor) {
 		claimCtx, resets := db.WithFederationMoveResetCapture(ctx)
 		err := retryPendingClaimsOnceWithFence(claimCtx, r.DB, binding, cred, opts, validateLease)
 		if onPulledEvents != nil {

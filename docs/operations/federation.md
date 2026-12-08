@@ -1586,16 +1586,17 @@ Kata keeps the saved credential and binding intact and lets `sync_retry` retry
 later. Once `confirm_ended` returns `released`, Kata records that confirmation,
 sends `release` for the ended request, mints a fresh request and candidate
 token, and authorizes the replacement automatically while keeping the local
-project, its tasks, cursors, and unsent local edits. Sync, direct pushes, and
+project, its tasks, cursors, and unsent local edits. Pushes, direct pushes, and
 claim forwarding pause until the provider returns `ready` and the bound actor
-matches. If a rotated approval names a different actor while local work remains
-under the previous actor, `kata federation status` reports `actor_mismatch` and
-keeps local edits unquarantined. Active cron runs clear on their own when they
-finish; unsent edits under the previous actor do not clear by waiting and
-require ending the mismatched approval on the hub to rotate back to the bound
-actor, or leaving and rejoining the replica (rejoining under a different actor
-keeps rejected old-actor edits local-only; rejoin with the original actor if
-those edits must reach the hub).
+matches, while pulls continue once a replacement is `ready` so hub cron-run
+completions can still arrive. If a rotated approval names a different actor
+while local work remains under the previous actor, `kata federation status`
+reports `actor_mismatch` and keeps local edits unquarantined. Active cron runs
+clear on their own when they finish; unsent edits under the previous actor do
+not clear by waiting and require ending the mismatched approval on the hub to
+rotate back to the bound actor, or leaving and rejoining the replica (rejoining
+under a different actor keeps rejected old-actor edits local-only; rejoin with
+the original actor if those edits must reach the hub).
 
 If the helper cannot run, exits with an error, or answers with something Kata
 cannot read, the mapping stays pending with the category `provider_failed` and
