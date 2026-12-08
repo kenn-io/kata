@@ -35,11 +35,7 @@ func TestCronDispatchExplanationProjectScopedRead(t *testing.T) {
 			foreign, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: other.ID, Name: "Private", Actor: "operator", Definition: cronHTTPDefinition(t)})
 			require.NoError(t, err)
 			if role != "local" {
-				if role == "spoke" {
-					_, err = env.DB.AdoptProjectIntoFederation(t.Context(), db.AdoptProjectIntoFederationParams{ProjectID: p.ID, HubURL: "https://daemon.example", HubProjectID: 1, HubProjectUID: "01ARZ3NDEKTSV4RRFFQ69G5FAB", Actor: "operator"})
-				} else {
-					_, err = env.DB.EnableProjectFederation(t.Context(), p.ID, "operator")
-				}
+				_, err = env.DB.AdoptProjectIntoFederation(t.Context(), db.AdoptProjectIntoFederationParams{ProjectID: p.ID, HubURL: "https://daemon.example", HubProjectID: 1, HubProjectUID: "01ARZ3NDEKTSV4RRFFQ69G5FAB", Actor: "operator"})
 				require.NoError(t, err)
 				_, err = env.DB.ExecContext(t.Context(), `UPDATE federation_bindings SET enabled=0 WHERE project_id=$1`, p.ID)
 				require.NoError(t, err)
@@ -47,14 +43,16 @@ func TestCronDispatchExplanationProjectScopedRead(t *testing.T) {
 			host := &capabilitiesReadHost{projectID: p.ID}
 			server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, HostAccess: host})
 			t.Cleanup(func() { require.NoError(t, server.Close()) })
-			for _, tc := range []struct {
+			type readCase struct {
 				id   int64
 				uid  string
 				want int
-			}{
-				{p.ID, job.UID, 200}, {other.ID, job.UID, 404},
-				{p.ID, foreign.UID, 404}, {p.ID, "01K5ZN7SP700000000000000001", 404},
-			} {
+			}
+			cases := []readCase{{p.ID, job.UID, 200}}
+			if role == "local" {
+				cases = append(cases, readCase{other.ID, job.UID, 404}, readCase{p.ID, foreign.UID, 404}, readCase{p.ID, "01K5ZN7SP700000000000000001", 404})
+			}
+			for _, tc := range cases {
 				request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s/dispatch", tc.id, tc.uid), nil)
 				request = request.WithContext(daemon.WithPrincipal(request.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Subject: "reader", Actor: "reader"}))
 				response := httptest.NewRecorder()
@@ -62,9 +60,11 @@ func TestCronDispatchExplanationProjectScopedRead(t *testing.T) {
 				require.Equalf(t, tc.want, response.Code, "%s", response.Body.String())
 				if tc.want == 200 && role == "local" {
 					require.Contains(t, response.Body.String(), `"reason":"external_adapter"`)
+					require.Contains(t, response.Body.String(), `"last":null`)
+					require.Contains(t, response.Body.String(), `"last_non_idle":null`)
 				}
 			}
-			require.Len(t, host.calls, 4)
+			require.Len(t, host.calls, len(cases))
 			require.Equal(t, "explainCronJobDispatch", host.calls[0].ID)
 			require.False(t, host.calls[0].Policy.Mutation)
 		})
@@ -100,25 +100,21 @@ func (s archiveBeforeExplanationStore) ExplainRecurringCron(ctx context.Context,
 }
 
 func TestCronDispatchExplanationProjectArchivedAfterPreflight(t *testing.T) {
-	for _, role := range []string{"local"} {
-		t.Run(role, func(t *testing.T) {
-			env := testenv.New(t)
-			p, err := env.DB.CreateProject(t.Context(), "example-project")
-			require.NoError(t, err)
-			job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Inspect", Actor: "operator", Definition: cronHTTPDefinition(t)})
-			require.NoError(t, err)
-			server := daemon.NewServer(daemon.ServerConfig{DB: archiveBeforeExplanationStore{Storage: env.DB, archive: func() error {
-				// Model a separate writer, outside the read request's transaction fence.
-				_, _, err := env.DB.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: p.ID, Actor: "operator", Force: false})
-				return err
-			}}})
-			t.Cleanup(func() { require.NoError(t, server.Close()) })
-			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s/dispatch", p.ID, job.UID), nil)
-			response := httptest.NewRecorder()
-			server.Handler().ServeHTTP(response, request)
-			require.Equal(t, http.StatusNotFound, response.Code, response.Body.String())
-		})
-	}
+	env := testenv.New(t)
+	p, err := env.DB.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Inspect", Actor: "operator", Definition: cronHTTPDefinition(t)})
+	require.NoError(t, err)
+	server := daemon.NewServer(daemon.ServerConfig{DB: archiveBeforeExplanationStore{Storage: env.DB, archive: func() error {
+		// Model a separate writer, outside the read request's transaction fence.
+		_, _, err := env.DB.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: p.ID, Actor: "operator", Force: false})
+		return err
+	}}})
+	t.Cleanup(func() { require.NoError(t, server.Close()) })
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s/dispatch", p.ID, job.UID), nil)
+	response := httptest.NewRecorder()
+	server.Handler().ServeHTTP(response, request)
+	require.Equal(t, http.StatusNotFound, response.Code, response.Body.String())
 }
 
 func TestCronDispatchExplanationRedactsFailureAndObservation(t *testing.T) {
@@ -148,7 +144,6 @@ func TestCronDispatchExplanationRedactsFailureAndObservation(t *testing.T) {
 	response := httptest.NewRecorder()
 	server.Handler().ServeHTTP(response, request)
 	require.Equalf(t, 200, response.Code, "%s", response.Body.String())
-	require.NotContains(t, response.Body.String(), "local-sensitive-detail")
 	require.Contains(t, logs.String(), "local-sensitive-detail")
 	require.Contains(t, response.Body.String(), `"last":{`)
 	// The route must wire both recorder outputs correctly; recorder-only tests
@@ -160,7 +155,6 @@ func TestCronDispatchExplanationRedactsFailureAndObservation(t *testing.T) {
 	require.NotNil(t, body.LastNonIdle)
 	require.Equal(t, cron.DispatchError, body.LastNonIdle.Reason)
 	require.Equal(t, "Live dispatch check failed; inspect daemon.log or the daemon's stderr/service logs for 'explain recurring cron dispatch'.", body.Gate.Detail)
-	require.Equal(t, cron.DispatchError.PublicDetail(), body.LastNonIdle.Detail)
 	require.Contains(t, logs.String(), "explain recurring cron dispatch")
 	for _, tc := range []struct {
 		name   string

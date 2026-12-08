@@ -195,15 +195,9 @@ func TestRecurringSweeperRestartsAfterFailedPage(t *testing.T) {
 	require.NotNil(t, first)
 	require.Error(t, s.RunOnce(t.Context(), time.Now()))
 	require.NoError(t, s.RunOnce(t.Context(), time.Now()))
+	require.Empty(t, store.cursors[2])
 	// A restarted first page needs another sweep to complete enumeration.
-	if store.cursors[2] == "" {
-		require.NoError(t, s.RunOnce(t.Context(), time.Now()))
-	}
-	if store.cursors[2] != "" {
-		t.Errorf("request after failure used cursor %q; want empty cursor", store.cursors[2])
-	}
+	require.NoError(t, s.RunOnce(t.Context(), time.Now()))
 	first, _ = recorder.Last(1, "job-000")
-	if first == nil {
-		t.Error("first-page observation was pruned after the complete pass")
-	}
+	require.NotNil(t, first, "first-page observation survives the complete pass")
 }

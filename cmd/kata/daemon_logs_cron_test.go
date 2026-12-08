@@ -13,6 +13,7 @@ func TestDaemonCronLogsChronologyAndFilters(t *testing.T) {
 	home, _, hash := setupHooksDir(t)
 	dir := filepath.Join(home, "cron", hash)
 	writeRuns(t, dir, map[string][]map[string]any{
+		"dispatch.jsonl.2": {{"version": 1, "job_uid": "JOB-A", "reason": "disabled", "n": 0}},
 		"dispatch.jsonl.1": {{"version": 1, "job_uid": "JOB-A", "reason": "delivered", "skipped": map[string]any{"count": 2}, "n": 1}},
 		"dispatch.jsonl": {
 			{"version": 1, "job_uid": "JOB-A", "reason": "idle", "n": 2},
@@ -20,10 +21,10 @@ func TestDaemonCronLogsChronologyAndFilters(t *testing.T) {
 		},
 	})
 	resetFlags(t)
-	out, _, err := executeRootCapture(t, t.Context(), "daemon", "logs", "--cron", "--job-uid", "job-a", "--reason", "skipped")
+	out, _, err := executeRootCapture(t, t.Context(), "daemon", "logs", "--cron", "--job-uid", "job-a", "--reason", "idle")
 	require.NoError(t, err)
-	require.Contains(t, out, `"n":1`)
-	require.NotContains(t, out, `"n":2`)
+	require.NotContains(t, out, `"n":1`)
+	require.Contains(t, out, `"n":2`)
 	require.NotContains(t, out, `"n":3`, "another job's matching record is excluded")
 	resetFlags(t)
 	out, _, err = executeRootCapture(t, t.Context(), "daemon", "logs", "--cron")
@@ -31,6 +32,8 @@ func TestDaemonCronLogsChronologyAndFilters(t *testing.T) {
 	older, newer := strings.Index(out, `"n":1`), strings.Index(out, `"n":2`)
 	require.NotEqual(t, -1, older, "unfiltered output keeps the rotated record")
 	require.NotEqual(t, -1, newer, "unfiltered output keeps the current record")
+	require.Contains(t, out, `"n":0`)
+	require.Less(t, strings.Index(out, `"n":0`), older)
 	require.Less(t, older, newer)
 	resetFlags(t)
 	out, _, err = executeRootCapture(t, t.Context(), "daemon", "logs", "--cron", "--limit", "1")
@@ -74,7 +77,7 @@ type daemonLogsFailWriter struct{}
 
 func (daemonLogsFailWriter) Write([]byte) (int, error) { return 0, os.ErrClosed }
 
-func TestDaemonCronLogsWriteFailureExit(t *testing.T) {
+func TestDaemonLogsWriteFailureExit(t *testing.T) {
 	home, hooks, hash := setupHooksDir(t)
 	writeRuns(t, filepath.Join(home, "cron", hash), map[string][]map[string]any{"dispatch.jsonl": {{"version": 1, "reason": "idle"}}})
 	writeRuns(t, hooks, map[string][]map[string]any{"runs.jsonl": {{"result": "ok"}}})

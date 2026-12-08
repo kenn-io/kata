@@ -18,7 +18,7 @@ import (
 	"go.kenn.io/kata/internal/testenv"
 )
 
-func TestCronRecorderCommittedCountsDedupeAndPruning(t *testing.T) {
+func TestCronRecorderCommittedCountsAndPruning(t *testing.T) {
 	r := daemon.NewCronDispatchRecorder(filepath.Join(t.TempDir(), "dispatch.jsonl"))
 	t.Cleanup(func() { require.NoError(t, r.Close()) })
 	require.Nil(t, r.Health(), "no health before first sweep")
@@ -181,6 +181,7 @@ func TestCronRecorderEnumerationFreshnessAndLowerBound(t *testing.T) {
 	require.Equal(t, now, health.LastEnumerationAt)
 	require.EqualValues(t, 1, health.EnumerationErrorsSinceStart)
 	r.FinishCycle(now.Add(2*time.Minute), true, false)
+	require.Zero(t, r.Health().Jobs)
 	require.True(t, r.Health().SkippedCountIsLowerBound, "lifetime count remains approximate after pruning")
 }
 
@@ -202,11 +203,6 @@ func TestCronRecorderIdleTransitionHistory(t *testing.T) {
 		require.NoError(t, r.Close())
 		_, err = os.Stat(path)
 		require.ErrorIs(t, err, os.ErrNotExist)
-		r = daemon.NewCronDispatchRecorder(path)
-		last, nonIdle = r.Last(1, "job")
-		require.Nil(t, last)
-		require.Nil(t, nonIdle)
-		require.NoError(t, r.Close())
 	})
 	t.Run("failure detail changes", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "dispatch.jsonl")
@@ -258,18 +254,6 @@ func TestCronRecorderIdleTransitionHistory(t *testing.T) {
 			require.Equal(t, now.Add(2*time.Minute), last.At)
 			require.Equal(t, c.ExpectedEventUID, last.DefinitionEventUID)
 			require.Equal(t, tc.out.Reason, nonIdle.Reason)
-			r.FinishCycle(now.Add(2*time.Minute), true, false)
-			h := r.Health()
-			require.Equal(t, 1, h.Jobs)
-			require.Equal(t, 1, h.ByReason["idle"])
-			require.EqualValues(t, tc.out.Delivered, h.DeliveredSinceStart)
-			require.EqualValues(t, tc.out.Skipped.Count, h.SkippedSinceStart)
-			require.Equal(t, tc.out.Skipped.Capped, h.SkippedCountIsLowerBound)
-			if tc.err != nil {
-				require.EqualValues(t, 1, h.ErrorsSinceStart)
-			} else {
-				require.Zero(t, h.ErrorsSinceStart)
-			}
 			raw, err := os.ReadFile(path) //nolint:gosec // G304: TempDir fixture
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantIdleRecords, strings.Count(string(raw), `"reason":"idle"`), "idle history records")

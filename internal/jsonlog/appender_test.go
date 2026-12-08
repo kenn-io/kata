@@ -35,7 +35,7 @@ func TestAppenderRotationFailurePreservesRecordAndRecovers(t *testing.T) {
 
 // A fresh daemon home must accept records, rotate them, and recover after a
 // rotation leaves no active handle. Hook logging retains its separate existing contract.
-func TestAppenderCreatesRotatesAndReopens(t *testing.T) {
+func TestAppenderCreatesNestedDirectoriesAndRotates(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cron", "storage", "dispatch.jsonl")
 	a, err := Open(path, 1, 2)
 	require.NoError(t, err)
@@ -48,7 +48,6 @@ func TestAppenderCreatesRotatesAndReopens(t *testing.T) {
 	require.JSONEq(t, `{"n":2}`, string(raw))
 	_, err = os.Stat(path + ".3")
 	require.ErrorIs(t, err, os.ErrNotExist)
-
 }
 
 // A crash may leave a partial record; a later successful append must stand alone.

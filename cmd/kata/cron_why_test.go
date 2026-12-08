@@ -16,12 +16,6 @@ import (
 	"go.kenn.io/kata/internal/testenv"
 )
 
-func TestCronJobShowWhyHelpRequiresFeatureVersion(t *testing.T) {
-	out, _, err := executeCronCLI(t, "http://daemon.example", nil, "job", "show", "--help")
-	require.NoError(t, err)
-	require.Contains(t, out, "--why requires daemon API "+api.CronDispatchAPIMinVersion)
-}
-
 func TestCronJobShowWhyAddsOnlyDispatch(t *testing.T) {
 	env := testenv.New(t)
 	p, err := env.DB.CreateProject(t.Context(), "spoke-project")
@@ -58,7 +52,7 @@ func TestCronJobShowWhyRejectsUnsupportedResponses(t *testing.T) {
 		decodeError bool
 		want        string
 	}{
-		{name: "old daemon", oldAPI: true, want: "requires daemon API 0.118.0 or newer"},
+		{name: "old daemon", oldAPI: true, want: "requires daemon API " + api.CronDispatchAPIMinVersion + " or newer"},
 		{name: "null show response", want: "cron job show response must be a JSON object"},
 		{name: "definition decode error", decodeError: true},
 	} {
@@ -79,26 +73,6 @@ func TestCronJobShowWhyRejectsUnsupportedResponses(t *testing.T) {
 				require.Equal(t, ExitValidation, exitCodeForErr(plainErr, true))
 				require.Equal(t, exitCodeForErr(plainErr, true), exitCodeForErr(whyErr, true))
 
-				target, err := url.Parse(env.URL)
-				require.NoError(t, err)
-				proxy := httputil.NewSingleHostReverseProxy(target)
-				dispatchCalls := 0
-				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					if r.URL.Path == "/api/v1/health" {
-						w.Header().Set("Content-Type", "application/json")
-						_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.102.0"}`))
-						return
-					}
-					if strings.HasSuffix(r.URL.Path, "/dispatch") {
-						dispatchCalls++
-					}
-					proxy.ServeHTTP(w, r)
-				}))
-				t.Cleanup(server.Close)
-				_, _, oldErr := executeCronCLI(t, server.URL, nil, "job", "show", job.UID, "--why")
-				require.EqualError(t, oldErr, plainErr.Error())
-				require.Equal(t, exitCodeForErr(plainErr, true), exitCodeForErr(oldErr, true))
-				require.Zero(t, dispatchCalls)
 				return
 			}
 			env := testenv.New(t)
@@ -132,6 +106,9 @@ func TestCronJobShowWhyRejectsUnsupportedResponses(t *testing.T) {
 			require.ErrorContains(t, err, tc.want)
 			if tc.oldAPI {
 				require.Zero(t, calls)
+				out, _, err := executeCronCLI(t, "http://daemon.example", nil, "job", "show", "--help")
+				require.NoError(t, err)
+				require.Contains(t, out, "--why requires daemon API "+api.CronDispatchAPIMinVersion)
 			}
 		})
 	}

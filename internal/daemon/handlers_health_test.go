@@ -27,7 +27,7 @@ func TestHealthCronDiagnosticsOnly(t *testing.T) {
 	d := openTestDB(t)
 	r := daemon.NewCronDispatchRecorder(filepath.Join(t.TempDir(), "dispatch.jsonl"))
 	t.Cleanup(func() { require.NoError(t, r.Close()) })
-	err := r.Record(t.Context(), db.RecurringCronCandidate{JobUID: "private-job"}, db.DispatchRecurringCronOut{Reason: cron.DispatchIdle, Skipped: cron.RecurringSkip{Count: 1000, Capped: true}}, nil, d.now)
+	err := r.Record(t.Context(), db.RecurringCronCandidate{JobUID: "private-job"}, db.DispatchRecurringCronOut{Reason: cron.DispatchSkipped, Skipped: cron.RecurringSkip{Count: 1000, Capped: true}}, nil, d.now)
 	require.NoError(t, err)
 	r.FinishCycle(d.now, true, false)
 	ts := startTestServer(t, daemon.ServerConfig{DB: d.db, StartedAt: d.now, Auth: config.AuthConfig{Token: "operator-token"}, InsecureReadonly: true, CronRecorder: r})
@@ -42,12 +42,8 @@ func TestHealthCronDiagnosticsOnly(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &body))
 	require.NotNil(t, body.Cron)
 	require.Equal(t, 1, body.Cron.Jobs)
-	require.Equal(t, 1, body.Cron.ByReason["idle"])
-	var wire struct {
-		Cron map[string]any `json:"cron"`
-	}
-	require.NoError(t, json.Unmarshal(raw, &wire))
-	require.Equal(t, true, wire.Cron["skipped_count_is_lower_bound"])
+	require.Equal(t, 1, body.Cron.ByReason["skipped"])
+	require.True(t, body.Cron.SkippedCountIsLowerBound)
 	require.NotContains(t, string(raw), "private-job")
 	t.Run("failed first enumeration", func(t *testing.T) {
 		d := openTestDB(t)
@@ -63,7 +59,6 @@ func TestHealthCronDiagnosticsOnly(t *testing.T) {
 		require.NoError(t, json.Unmarshal(raw, &body))
 		require.NotNil(t, body.Cron)
 		require.NotContains(t, body.Cron, "last_enumeration_at")
-
 	})
 }
 
