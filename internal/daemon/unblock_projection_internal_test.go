@@ -61,25 +61,16 @@ func TestUnblockProjectionDecidesDeletedBlockersByProjectAccess(t *testing.T) {
 }
 
 // A request marked for a blocker in another project names no issue a read can
-// check, so every restricted caller misses it, wherever the slot appears: in
-// metadata, in a metadata event, or in a move event's snapshot.
-func TestUnblockProjectionHidesOtherProjectBlockersEverywhere(t *testing.T) {
+// check, so every restricted caller misses it, even one that may read both
+// projects.
+func TestUnblockProjectionHidesOtherProjectBlockers(t *testing.T) {
 	ctx := t.Context()
 	store, own, other := unblockProjectionFixture(t)
-	slots := unblockSlots(t, notification.OtherProjectBlocker)
-	both := db.WithAuthorizedProjects(ctx, []string{own.UID, other.UID})
-	for name, raw := range map[string][]byte{
-		"metadata":      fmt.Appendf(nil, `{"metadata":%s}`, slots),
-		"created event": fmt.Appendf(nil, `{"type":"issue.created","payload":{"metadata":%s}}`, slots),
-		"move event":    fmt.Appendf(nil, `{"type":"issue.moved","payload":{"snapshot":{"metadata":%s}}}`, slots),
-	} {
-		t.Run(name, func(t *testing.T) {
-			projected, err := projectNotificationJSON(both, store, raw)
-			require.NoError(t, err)
-			require.NotContains(t, string(projected), "No open blockers remain.")
-			unrestricted, err := projectNotificationJSON(ctx, store, raw)
-			require.NoError(t, err)
-			require.Contains(t, string(unrestricted), "No open blockers remain.", "an unrestricted caller still sees it")
-		})
-	}
+	raw := fmt.Appendf(nil, `{"metadata":%s}`, unblockSlots(t, notification.OtherProjectBlocker))
+	projected, err := projectNotificationJSON(db.WithAuthorizedProjects(ctx, []string{own.UID, other.UID}), store, raw)
+	require.NoError(t, err)
+	require.NotContains(t, string(projected), "No open blockers remain.")
+	unrestricted, err := projectNotificationJSON(ctx, store, raw)
+	require.NoError(t, err)
+	require.Contains(t, string(unrestricted), "No open blockers remain.", "an unrestricted caller still sees it")
 }

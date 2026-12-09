@@ -584,8 +584,8 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	message, ok := slot(blocked)
 	require.True(t, ok)
 	assert.Equal(t, unnamed, message)
-	// The request lists every blocker so reads can hide it from a caller
-	// denied one of them.
+	// The request lists its blockers in the issue's project, and marks one in
+	// another project, so reads can hide it from a caller denied one of them.
 	listed := func(issues ...db.Issue) []string {
 		var uids []string
 		for _, issue := range issues {
