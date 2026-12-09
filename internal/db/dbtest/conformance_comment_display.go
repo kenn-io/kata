@@ -93,3 +93,27 @@ func checkCommentDisplayMovedExport(t *testing.T, store db.Storage, backend Back
 	require.Len(t, restoredEvents, len(events), "restore must not synthesize contributor events")
 	return nil
 }
+
+func checkCommentIdempotencyImportedCase(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Discussion", Author: "actor"})
+	require.NoError(t, err)
+	comment, _, err := store.CreateComment(selection.WithRequest(ctx, "writer"), db.CreateCommentParams{IssueID: issue.ID, Author: "actor", Body: "original", IdempotencyKey: "case-retry", IdempotencyFingerprint: "fixture"})
+	require.NoError(t, err)
+	records, err := CollectImportRecords(ctx, store, db.ExportFilter{})
+	require.NoError(t, err)
+	for _, record := range records {
+		if c, ok := record.(*db.CommentExport); ok && c.ID == comment.ID {
+			c.UID = strings.ToLower(comment.UID)
+		}
+	}
+	require.NoError(t, store.ImportReplay(ctx, records, db.ImportOptions{}))
+	retry, err := store.LookupCommentIdempotency(ctx, issue.UID, "case-retry", time.Now().Add(-time.Hour))
+	require.NoError(t, err)
+	require.NotNil(t, retry)
+	require.Equal(t, strings.ToLower(comment.UID), retry.Comment.UID)
+	require.Equal(t, "writer", *retry.Comment.AttributedTeammate)
+	return nil
+}
