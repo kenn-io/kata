@@ -376,7 +376,7 @@ reconnecting does not delete them.
 
 ## Publish a populated standalone project
 
-A source daemon with API `0.109.0` or newer can publish a populated
+A source daemon with API `0.124.0` or newer can publish a populated
 standalone project through `kata federation bridge connect --adopt-existing`.
 The selected hub must advertise `relay_publication_version: 1` on
 `GET /api/v1/instance`. An older hub requires an upgrade; there is no fallback

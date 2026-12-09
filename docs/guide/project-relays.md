@@ -13,7 +13,7 @@ daemons can reach each other again.
 
 Project relays require Kata 0.19.0 or later on every participating daemon. The
 connection preview checks whether the upstream daemon supports the protocol.
-Publishing an existing local project needs API `0.109.0` on the source, and
+Publishing an existing local project needs API `0.124.0` on the source, and
 the hub must advertise `relay_publication_version: 1`.
 
 ## Choose the shape you need

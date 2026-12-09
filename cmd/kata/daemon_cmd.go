@@ -2317,10 +2317,10 @@ func startFederationRunner(
 		OnRelayDrained: func(ctx context.Context, b db.FederationBinding) error {
 			return daemon.FinalizeFederationAdoptionAfterSync(ctx, daemon.ServerConfig{DB: store, FederationCredentials: config.DefaultFederationCredentialStore()}, b)
 		},
-		Interval: federationRunnerInterval(),
-		Wake: wake,
-		DrainAdmission: drainAdmission,
-		Retries: retries,
+		Interval:          federationRunnerInterval(),
+		Wake:              wake,
+		DrainAdmission:    drainAdmission,
+		Retries:           retries,
 		OnProviderRefused: onProviderRefused,
 		OnError: func(err error) {
 			daemonLog.Printf("federation: %v", err)
