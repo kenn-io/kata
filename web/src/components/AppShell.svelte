@@ -1784,6 +1784,7 @@
     flex-direction: column;
     gap: 8px;
     min-width: 0;
+    font-size: var(--font-size-sm);
     text-align: left;
   }
   .first-run-paths.setup .first-run-path {

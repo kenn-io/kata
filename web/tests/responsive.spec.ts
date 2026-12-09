@@ -477,6 +477,9 @@ test('a new Inbox scrolls its setup panel to the docs links', async ({ page, kat
     { width: 400, height: 800 },
   ]) {
     await page.setViewportSize(size)
+    const leadIn = page.getByText("Run it in the repository's folder.")
+    const fontSize = (element: Element) => getComputedStyle(element).fontSize
+    expect(await command.evaluate(fontSize)).toBe(await leadIn.evaluate(fontSize))
     const heading = page.getByText('Your Inbox is empty')
     await heading.evaluate((element) => element.scrollIntoView({ block: 'start' }))
     await expect(docs).not.toBeInViewport()
