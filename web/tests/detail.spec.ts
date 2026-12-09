@@ -1,4 +1,4 @@
-import { expectCommandToFitText } from './copy-command'
+import { commandWidthExcess } from './copy-command'
 import { expect, test } from './fixtures'
 
 test.use({ trace: 'off' })
@@ -27,7 +27,7 @@ test('fits the large attachment command to its text', async ({ page, kata }) => 
   await page.goto(`${kata.origin}/kata?issue=${issue.uid}`)
   const command = page.getByRole('button', { name: /^Copy download command for example.pdf:/ })
   await expect(command).toBeVisible()
-  await expectCommandToFitText(command)
+  expect(Math.abs(await commandWidthExcess(command))).toBeLessThan(2)
 })
 
 test('detail editing and close reasons round-trip through live Kata authority', async ({

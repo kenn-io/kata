@@ -1,5 +1,5 @@
 import { isRecord } from '../src/test/fetch'
-import { expectCommandToFitText } from './copy-command'
+import { commandWidthExcess } from './copy-command'
 import { expect, test } from './fixtures'
 
 test.use({ trace: 'off' })
@@ -468,7 +468,7 @@ test('a new Inbox scrolls its setup panel to the docs links', async ({ page, kat
   await kata.launch(page, '/kata?view=inbox')
   const command = page.getByRole('button', { name: 'Copy kata init' })
   await expect(command).toBeVisible()
-  await expectCommandToFitText(command)
+  expect(Math.abs(await commandWidthExcess(command))).toBeLessThan(2)
   const leadIn = page.getByText("Run it in the repository's folder.")
   const fontSize = (element: Element) => getComputedStyle(element).fontSize
   expect(await command.evaluate(fontSize)).toBe(await leadIn.evaluate(fontSize))
