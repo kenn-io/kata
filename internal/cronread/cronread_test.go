@@ -94,7 +94,7 @@ func TestFleetQueryCopiesEveryProjectQueryField(t *testing.T) {
 // Contract: project queries carry normalized predicates and omit absent ones.
 func TestProjectQueryFromNormalizedList(t *testing.T) {
 	at := time.Date(2026, 1, 2, 3, 4, 5, 6, time.UTC)
-	in, err := db.NormalizeCronRunList(db.CronRunList{ProjectID: 1, Limit: 5, BeforeUID: "01ARZ3NDEKTSV4RRFFQ69G5FA1", CronRunFilters: db.CronRunFilters{Statuses: []string{"failed"}, Teammates: []string{"runner"}, IssueUIDs: []string{"01ARZ3NDEKTSV4RRFFQ69G5FA2"}, ExecutorLabels: []string{"executor"}, Reason: "failed", JobUID: "01ARZ3NDEKTSV4RRFFQ69G5FA0", Since: &at}})
+	in, err := db.NormalizeCronRunList(db.CronRunList{ProjectID: 1, Limit: 5, BeforeUID: "01ARZ3NDEKTSV4RRFFQ69G5FA1", Statuses: []string{"failed"}, Teammates: []string{"runner"}, IssueUIDs: []string{"01ARZ3NDEKTSV4RRFFQ69G5FA2"}, ExecutorLabels: []string{"executor"}, Reason: "failed", JobUID: "01ARZ3NDEKTSV4RRFFQ69G5FA0", Since: &at})
 	require.NoError(t, err)
 	require.Equal(t, &generated.ListCronRunsQuery{Limit: new(int64(5)), BeforeUID: new("01ARZ3NDEKTSV4RRFFQ69G5FA1"), JobUID: new("01ARZ3NDEKTSV4RRFFQ69G5FA0"), Reason: new("failed"), Status: []generated.ListCronRunsQueryStatus{"failed"}, Teammate: []string{"runner"}, IssueUID: []string{"01ARZ3NDEKTSV4RRFFQ69G5FA2"}, ExecutorLabel: []string{"executor"}, Since: []string{"2026-01-02T03:04:05.000000006Z"}}, ProjectQuery(in))
 	require.Equal(t, &generated.ListCronRunsQuery{Limit: new(int64(0))}, ProjectQuery(db.CronRunList{}))

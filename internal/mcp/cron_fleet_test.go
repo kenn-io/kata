@@ -134,10 +134,12 @@ func TestCronFleetMCPBlankProject(t *testing.T) {
 	require.Len(t, runs["runs"].([]any), 3)
 	all := connectTestServerWithOptions(t, Options{Client: f.client, Scope: NewAllScope(), Actor: "operator", Version: "test"})
 	for _, name := range []string{"cron_jobs", "cron_runs"} {
-		for _, value := range []string{"", " "} {
-			result := cronCall(t, all, name, map[string]any{"project": value})
-			require.True(t, result.IsError, "%s: explicit blank project", name)
-		}
+		t.Run(name, func(t *testing.T) {
+			for _, value := range []any{"", " ", nil} {
+				result := cronCall(t, all, name, map[string]any{"project": value})
+				require.True(t, result.IsError, "%s: explicit project %#v", name, value)
+			}
+		})
 	}
 }
 

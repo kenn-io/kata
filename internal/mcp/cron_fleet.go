@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/authorname"
@@ -93,6 +94,23 @@ func (h toolHandlers) cronListScope(ctx context.Context, selector *string) (proj
 		}
 	}
 	return project, true, ids, nil
+}
+
+// restrictCronFleetSchema makes explicit null, empty or blank selectors and
+// filters invalid. Each would otherwise decode as an omitted predicate and
+// widen the read, so a present value must say something.
+func restrictCronFleetSchema(schema *jsonschema.Schema) {
+	schema.Properties["project"].Type, schema.Properties["project"].Types = "string", nil
+	one := 1
+	for _, name := range []string{"status", "issue_uid", "executor_label", "teammate"} {
+		if field := schema.Properties[name]; field != nil {
+			field.Type, field.Types, field.MinItems = "array", nil, &one
+			field.Items.Pattern = `\S`
+		}
+	}
+	if since := schema.Properties["since"]; since != nil {
+		since.Type, since.Types, since.Pattern = "string", nil, `\S`
+	}
 }
 
 // cronRunFilters validates the run page request before any daemon call. The
