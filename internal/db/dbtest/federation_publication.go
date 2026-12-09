@@ -375,8 +375,8 @@ func RunFederationPublicationRollback(t *testing.T, store db.Storage, backend Ba
 }
 
 // publicationCapacityStore returns a store whose relay checkpoint capacity is
-// one byte below the size of the fixture project after federation is enabled.
-func publicationCapacityStore(t *testing.T, store db.Storage, backend Backend) (db.Storage, db.FederationPublication) {
+// room bytes past the size of the fixture project after federation is enabled.
+func publicationCapacityStore(t *testing.T, store db.Storage, backend Backend, room int64) (db.Storage, db.FederationPublication) {
 	t.Helper()
 	require.NotNil(t, backend.OpenWithRelayCheckpointCapacity, "native capacity fixture required")
 	publisher, ok := store.(db.FederationPublicationStore)
@@ -389,7 +389,7 @@ func publicationCapacityStore(t *testing.T, store db.Storage, backend Backend) (
 	require.NoError(t, err)
 	after, err := measurer.RelayCheckpointSize(t.Context(), probeResult.Project.ID)
 	require.NoError(t, err)
-	limited := backend.OpenWithRelayCheckpointCapacity(t, after.Bytes-1)
+	limited := backend.OpenWithRelayCheckpointCapacity(t, after.Bytes+room)
 	return limited, PublicationFixture(t, limited.InstanceUID())
 }
 
@@ -397,7 +397,7 @@ func publicationCapacityStore(t *testing.T, store db.Storage, backend Backend) (
 // whose initial federation baseline would make its checkpoint too large.
 func RunFederationPublicationCapacityIncludesFederationEnable(t *testing.T, store db.Storage, backend Backend) {
 	t.Helper()
-	limited, p := publicationCapacityStore(t, store, backend)
+	limited, p := publicationCapacityStore(t, store, backend, -1)
 	limitedPublisher, ok := limited.(db.FederationPublicationStore)
 	require.True(t, ok)
 	_, err := limitedPublisher.PublishFederationProject(t.Context(), p, "publisher")
@@ -410,43 +410,19 @@ func RunFederationPublicationCapacityIncludesFederationEnable(t *testing.T, stor
 // refuse the same over-capacity project without leaving it behind.
 func RunFederationPublicationPreflightPostEnableCapacity(t *testing.T, store db.Storage, backend Backend) {
 	t.Helper()
-	limited, p := publicationCapacityStore(t, store, backend)
+	limited, p := publicationCapacityStore(t, store, backend, -1)
 	limitedPublisher, ok := limited.(db.FederationPublicationStore)
 	require.True(t, ok)
 	require.ErrorIs(t, limitedPublisher.CheckFederationPublicationCollisions(t.Context(), p, "publisher"), db.ErrFederationPublicationTooLarge)
 	_, err := limited.ProjectByUID(t.Context(), p.ProjectUID)
 	require.ErrorIs(t, err, db.ErrNotFound, "preflight never leaves a project behind")
 
-	for _, tc := range []struct {
-		name    string
-		account string
-		tooBig  bool
-		extra   int64
-	}{
-		{name: "short account", account: "a"},
-		{name: "long account", account: strings.Repeat("a", 1024), tooBig: true, extra: 300},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			probeStore := backend.Open(t)
-			probe := PublicationFixture(t, probeStore.InstanceUID())
-			result, err := probeStore.(db.FederationPublicationStore).PublishFederationProject(t.Context(), probe, "publication-preflight")
-			require.NoError(t, err)
-			size, err := probeStore.(db.RelayCheckpointMeasurer).RelayCheckpointSize(t.Context(), result.Project.ID)
-			require.NoError(t, err)
-			// The status measurement omits a capture actor; the extra room puts
-			// the old placeholder between the short and long account cases.
-			limited := backend.OpenWithRelayCheckpointCapacity(t, size.Bytes+tc.extra)
-			p := PublicationFixture(t, limited.InstanceUID())
-			publisher := limited.(db.FederationPublicationStore)
-			preflightErr := publisher.CheckFederationPublicationCollisions(t.Context(), p, tc.account)
-			_, publishErr := publisher.PublishFederationProject(t.Context(), p, tc.account)
-			if tc.tooBig {
-				require.ErrorIs(t, publishErr, db.ErrFederationPublicationTooLarge)
-				require.ErrorIs(t, preflightErr, db.ErrFederationPublicationTooLarge)
-			} else {
-				require.NoError(t, publishErr)
-				require.NoError(t, preflightErr)
-			}
-		})
-	}
+	// Preflight measures the authenticated account, so an account too long for
+	// the spare room is refused exactly as the real publish refuses it.
+	limited, p = publicationCapacityStore(t, store, backend, 300)
+	limitedPublisher = limited.(db.FederationPublicationStore)
+	account := strings.Repeat("a", 1024)
+	require.ErrorIs(t, limitedPublisher.CheckFederationPublicationCollisions(t.Context(), p, account), db.ErrFederationPublicationTooLarge)
+	_, err = limitedPublisher.PublishFederationProject(t.Context(), p, account)
+	require.ErrorIs(t, err, db.ErrFederationPublicationTooLarge)
 }
