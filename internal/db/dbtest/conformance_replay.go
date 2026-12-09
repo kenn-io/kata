@@ -150,6 +150,7 @@ func checkSnapshotReplayCore(t *testing.T, target db.Storage, backend Backend) e
 		AdminActor:     db.BootstrapActor,
 		Scope:          tokenScope,
 		ExpiresAt:      &tokenExpiry,
+		Access:         db.APITokenAccessRead,
 	})
 	if err != nil {
 		return err
@@ -261,6 +262,7 @@ func checkSnapshotReplayCore(t *testing.T, target db.Storage, backend Backend) e
 	}
 	assert.Equal(t, token.ID, resolved.ID)
 	assert.Equal(t, "automation", resolved.Actor)
+	assert.Equal(t, db.APITokenAccessRead, resolved.Access)
 	require.NotNil(t, resolved.Scope)
 	assert.Equal(t, *tokenScope, *resolved.Scope)
 	require.NotNil(t, resolved.ExpiresAt)

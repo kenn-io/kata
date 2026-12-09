@@ -46,6 +46,7 @@ type viewChrome struct {
 	moveStep      moveStep         // the Move form step, for its footer
 	deleteHidden  bool             // the connected credentials cannot delete
 	moveHidden    bool             // move is not on offer (credentials, saved context, or a pending lookup)
+	writesHidden  bool             // the connected credentials cannot write
 	daemonSearch  daemonSearchHint // the search bar can ask the daemon (one project in scope)
 	statusOnInfo  bool             // the info line draws the list's status (full list, or split with list focus)
 }

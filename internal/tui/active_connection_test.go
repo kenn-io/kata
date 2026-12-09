@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kit/tui/helplayout"
 )
 
 // Every view shows the connection status when it needs attention.
@@ -181,11 +182,30 @@ func TestActiveConnectionHeaderReadOnlyToken(t *testing.T) {
 	m := newTestModel()
 	m.width = 160
 	m.height = 24
+	m.list = listModel{issues: hierarchyIssues()}
+	m.detail = hierarchyDetailModel(focusChildren)
+	newIssue := helplayout.HelpItem{Key: "n", Description: "new"}
+	writeHints := []helplayout.HelpItem{
+		{Key: "N", Description: "child"}, {Key: "x", Description: "close"}, {Key: "!", Description: "priority"},
+	}
 	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: AuthInfo{Kind: "db_token", Actor: "viewer", Access: "read"}})
 	require.False(t, m.mutationAllowed(true))
 	header, _, _ := strings.Cut(stripANSI(m.viewContent()), "\n")
 	require.True(t, strings.HasPrefix(header, "Read-only · Hub: Local daemon · Account: viewer · "), "header: %s", header)
+	for _, hint := range writeHints {
+		assertHelpItemAbsent(t, flattenHelpRows(m.queueHelpRows()), hint)
+		assertHelpItemAbsent(t, flattenHelpRows(m.detailHelpRows()), hint)
+	}
+	assertHelpItemAbsent(t, flattenHelpRows(m.queueHelpRows()), newIssue)
+	assertHelpItemAbsent(t, flattenHelpRows(m.detailHelpRows()), helplayout.HelpItem{Key: "e", Description: "edit"})
+	require.Equal(t, key{}, m.helpKeymap().NewIssue)
 
 	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: AuthInfo{Kind: "db_token", Actor: "writer", Access: "write"}})
 	require.True(t, m.mutationAllowed(true))
+	for _, hint := range writeHints {
+		assertHelpItemPresent(t, flattenHelpRows(m.queueHelpRows()), hint)
+		assertHelpItemPresent(t, flattenHelpRows(m.detailHelpRows()), hint)
+	}
+	assertHelpItemPresent(t, flattenHelpRows(m.queueHelpRows()), newIssue)
+	require.NotEqual(t, key{}, m.helpKeymap().NewIssue)
 }

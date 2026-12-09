@@ -4073,6 +4073,7 @@ func (m Model) chrome() viewChrome {
 		undoAvailable: len(m.undoHistory.entries) > 0,
 		deleteHidden:  m.deleteHidden(),
 		moveHidden:    m.moveHidden(),
+		writesHidden:  m.writesHidden(),
 		daemonSearch:  m.daemonSearchHint(),
 		moveStep:      m.move.step(),
 	}

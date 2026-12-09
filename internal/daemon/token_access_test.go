@@ -60,7 +60,8 @@ func TestReadOnlyToken_MutationsRefused(t *testing.T) {
 	assert.Len(t, issues, 1)
 
 	// Without the read-only middleware, token administration would answer
-	// token_admin_forbidden: this refusal comes only from the middleware.
+	// 404 from the owner-only check: this refusal comes only from the
+	// middleware.
 	resp, bs = envDoRaw(t, env, http.MethodPost, "/api/v1/tokens",
 		map[string]any{"actor": "someone"}, bearer("viewer-token"))
 	assertAPIError(t, resp.StatusCode, bs, http.StatusForbidden, "token_read_only")
