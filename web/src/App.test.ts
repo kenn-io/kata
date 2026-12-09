@@ -4198,6 +4198,7 @@ describe('App', () => {
   })
 
   it('refreshes the snapshot when daemon settings are saved', async () => {
+    vi.spyOn(Intl, 'supportedValuesOf').mockReturnValue(['Europe/Paris', 'UTC'])
     history.replaceState(null, '', '/kata?scope=01J00000000000000000000002#direct=1')
     sessionStorage.setItem(
       'kata.web.session.v1',
@@ -4233,6 +4234,9 @@ describe('App', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
     await fireEvent.click(await screen.findByRole('tab', { name: 'General' }))
     await fireEvent.click(await screen.findByRole('button', { name: 'Time zone: Not set' }))
+    await fireEvent.input(screen.getByRole('combobox', { name: 'Time zone' }), {
+      target: { value: 'Europe/Paris' },
+    })
     await fireEvent.mouseDown(screen.getByRole('option', { name: /Europe\/Paris/ }))
     const before = requests.length
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
