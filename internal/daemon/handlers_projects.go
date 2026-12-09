@@ -771,9 +771,8 @@ func resolveProjectRequestCanMutate(in *api.ResolveProjectRequest) bool {
 
 // resolveProjectReadOnly resolves a project for a read-only token without
 // writing. An alias is never attached on first sight. start_path discovery
-// can attach an alias or repair .kata.toml, so it runs only for a folder with
-// neither .kata.toml nor git, where its answer is project_not_initialized;
-// any other start_path is refused.
+// through .kata.toml can attach a local alias or repair the file, so a folder
+// inside a .kata.toml workspace is refused; git and plain folders only read.
 func resolveProjectReadOnly(ctx context.Context, store db.Storage, in *api.ResolveProjectRequest) (*api.ProjectResolveBody, error) {
 	if in.Body.Alias != nil {
 		return resolveByAliasInput(ctx, store, in.Body.Alias, in.Body.Name, false)
@@ -790,10 +789,20 @@ func resolveProjectReadOnly(ctx context.Context, store db.Storage, in *api.Resol
 	if err != nil {
 		return nil, projectDiscoveryError(err)
 	}
-	if disc.WorkspaceRoot != "" || disc.GitRoot != "" {
+	switch {
+	case disc.WorkspaceRoot != "":
 		return nil, errTokenReadOnly()
+	case disc.GitRoot != "":
+		return resolveByAlias(ctx, store, disc)
+	default:
+		return nil, errNoWorkspace()
 	}
-	return resolveProject(ctx, store, nil, "", startPath)
+}
+
+func errNoWorkspace() error {
+	return api.NewError(404, "project_not_initialized",
+		"no .kata.toml ancestor and no git ancestor",
+		`run "kata init --project <name>" in the workspace root, or pass --project <name>`, nil)
 }
 
 // resolveProject implements project resolution. Inputs are tried in
@@ -831,9 +840,7 @@ func resolveProject(ctx context.Context, store db.Storage, alias *api.AliasInput
 		return resolveByAlias(ctx, store, disc)
 	}
 
-	return nil, api.NewError(404, "project_not_initialized",
-		"no .kata.toml ancestor and no git ancestor",
-		`run "kata init --project <name>" in the workspace root, or pass --project <name>`, nil)
+	return nil, errNoWorkspace()
 }
 
 // resolveByAliasInput handles the alias-aware path-free resolve flow.

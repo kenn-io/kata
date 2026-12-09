@@ -58,6 +58,13 @@ func TestReadOnlyToken_MutationsRefused(t *testing.T) {
 	issues, err := env.DB.ListIssues(t.Context(), db.ListIssuesParams{ProjectID: pid})
 	require.NoError(t, err)
 	assert.Len(t, issues, 1)
+
+	// Without the read-only middleware, token administration would answer
+	// token_admin_forbidden: this refusal comes only from the middleware.
+	resp, bs = envDoRaw(t, env, http.MethodPost, "/api/v1/tokens",
+		map[string]any{"actor": "someone"}, bearer("viewer-token"))
+	assertAPIError(t, resp.StatusCode, bs, http.StatusForbidden, "token_read_only")
+
 	// A writer on the same daemon is unaffected.
 	resp, bs = envDoRaw(t, env, http.MethodPost, projectPath(pid)+"/issues",
 		map[string]any{"actor": "writer", "title": "new"}, bearer("writer-token"))
@@ -90,6 +97,11 @@ func TestReadOnlyToken_ResolvesProjectWithoutAttachingAlias(t *testing.T) {
 	// gets, so the TUI can fall back to the projects view.
 	resp, bs = envDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
 		map[string]any{"start_path": t.TempDir()}, bearer("viewer-token"))
+	assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
+
+	// Discovery in a git folder only reads, so it answers as for any token.
+	resp, bs = envDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
+		map[string]any{"start_path": testfix.InitGitRepo(t)}, bearer("viewer-token"))
 	assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
 
 	// Discovery in a workspace attaches a local alias, so it is refused.

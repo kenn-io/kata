@@ -130,6 +130,7 @@ func TestAdministrationToolsRoundTripAgainstDaemon(t *testing.T) {
 	tokens := callAdministrationTool(t, session, "kata_tokens", map[string]any{})
 	require.NotEmpty(t, tokens["tokens"])
 	require.NotContains(t, tokens["tokens"].([]any)[0].(map[string]any), "token")
+	require.Equal(t, "write", tokens["tokens"].([]any)[0].(map[string]any)["access"])
 	callAdministrationTool(t, session, "kata_token_revoke", map[string]any{"id": tokenID})
 	callAdministrationTool(t, session, "kata_project_create", map[string]any{"name": "lifecycle-project"})
 	callAdministrationTool(t, session, "kata_project_remove", map[string]any{"project": "lifecycle-project"})
