@@ -26,8 +26,10 @@ type Unblocked struct {
 	// before a reopen). A person's clear by a later local event suppresses a
 	// new request.
 	AfterEventID int64
-	// Blockers holds the UIDs of every blocker, sorted. The request lists them
-	// so a read can hide it from a caller who may not read one of them.
+	// Blockers is the request's blockers list, sorted: the UIDs of the
+	// blockers in the issue's own project, and notification.OtherProjectBlocker
+	// once for any blocker in another project. Reads hide the request from a
+	// caller who may not read one of them.
 	Blockers []string
 }
 
@@ -36,7 +38,9 @@ type Unblocked struct {
 // event for the blocker, with no check for a later reopen, and is only
 // meaningful when the matching flag is set; 0 means the log holds no event.
 type BlockerState struct {
-	UID          string
+	UID string
+	// OtherProject is set for a blocker outside the blocked issue's project.
+	OtherProject bool
 	Closed       bool
 	Deleted      bool
 	Archived     bool
@@ -67,7 +71,11 @@ func LastDeparture(blockers []BlockerState) Unblocked {
 		if !last.Ready || departed > last.AfterEventID {
 			last.Ready, last.AfterEventID = true, departed
 		}
-		last.Blockers = append(last.Blockers, blocker.UID)
+		if blocker.OtherProject {
+			last.Blockers = append(last.Blockers, notification.OtherProjectBlocker)
+		} else {
+			last.Blockers = append(last.Blockers, blocker.UID)
+		}
 	}
 	slices.Sort(last.Blockers)
 	last.Blockers = slices.Compact(last.Blockers)
@@ -240,17 +248,19 @@ func equalNotificationValue(left, right jsontext.Value) bool {
 	return bytes.Equal(metadata.NormalizeJSON(left), metadata.NormalizeJSON(right))
 }
 
-// unblockClearedByPerson reports whether history holds an event, with a
-// local event id above after, by which a non-system actor (a person or agent,
-// not necessarily the recipient: spokes rewrite actors) cleared an automatic
-// unblock request from key. Clears by the system (a new blocker, a removed link,
-// an opt-out) withdraw a request and do not count, so the request is written
-// again once the issue is unblocked. Local ids follow the order this daemon
-// applied events, so a close that arrived through federation still precedes a
-// clear written after it.
+// unblockClearedByPerson reports whether the latest clear of an automatic
+// unblock request from key, among events with a local id above after, was by
+// a non-system actor (a person or agent, not necessarily the recipient: spokes
+// rewrite actors). Clears by the system (a new blocker, a removed link, an
+// opt-out) withdraw a request and do not count, so the request is written again
+// once the issue is unblocked; a later system withdrawal also outranks an
+// earlier person's clear. Local ids follow the order this daemon applied
+// events, so a close that arrived through federation still precedes a clear
+// written after it.
 func unblockClearedByPerson(history []Event, key string, after int64) bool {
+	latest, byPerson := after, false
 	for _, event := range history {
-		if event.ID <= after || event.Type != "issue.metadata_updated" || event.Actor == SystemActor {
+		if event.ID <= latest || event.Type != "issue.metadata_updated" {
 			continue
 		}
 		var payload struct {
@@ -267,8 +277,8 @@ func unblockClearedByPerson(history []Event, key string, after int64) bool {
 			continue
 		}
 		if automatic, ok := notification.ParseAutomatic(key, change.From); ok && automatic.Kind == notification.Unblocked {
-			return true
+			latest, byPerson = event.ID, event.Actor != SystemActor
 		}
 	}
-	return false
+	return byPerson
 }

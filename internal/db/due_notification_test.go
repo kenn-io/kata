@@ -204,6 +204,13 @@ func TestPlanDueNotificationUnblocked(t *testing.T) {
 		history := []Event{setEvent(11, "null", sent), setEvent(12, sent, "null")}
 		assert.Empty(t, plan(`{"notify_on_unblock":true}`, "worker-a", true, history))
 	})
+	t.Run("a later system withdrawal outranks an earlier clear by a person", func(t *testing.T) {
+		withdrawn := setEvent(14, sent, "null")
+		withdrawn.Actor = "system"
+		history := []Event{setEvent(11, "null", sent), setEvent(12, sent, "null"), setEvent(13, "null", sent), withdrawn}
+		patch := plan(`{"notify_on_unblock":true}`, "worker-a", true, history)
+		assert.JSONEq(t, sent, string(patch[key]))
+	})
 	t.Run("a clear by a person before the departure does not suppress", func(t *testing.T) {
 		history := []Event{setEvent(departureEvent-2, "null", sent), setEvent(departureEvent-1, sent, "null")}
 		patch := plan(`{"notify_on_unblock":true}`, "worker-a", true, history)
@@ -249,4 +256,12 @@ func TestLastDeparture(t *testing.T) {
 	assert.Equal(t, Unblocked{Ready: true, AfterEventID: 5, Blockers: uids(20)}, LastDeparture([]BlockerState{archived}))
 	// A blocker without a local event departs at 0.
 	assert.Equal(t, Unblocked{Ready: true, AfterEventID: 0, Blockers: uids(0)}, LastDeparture([]BlockerState{{UID: closed(0).UID, Closed: true}}))
+	// Blockers in other projects are marked once, without their UIDs.
+	other := func(event int64) BlockerState {
+		b := closed(event)
+		b.OtherProject = true
+		return b
+	}
+	assert.Equal(t, Unblocked{Ready: true, AfterEventID: 9, Blockers: append([]string{notification.OtherProjectBlocker}, uids(3)...)},
+		LastDeparture([]BlockerState{other(9), closed(3), other(5)}))
 }

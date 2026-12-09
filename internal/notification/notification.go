@@ -25,10 +25,17 @@ const (
 )
 
 // unblockedMessage is the whole message of an unblock request. It names no
-// blocker. The request lists the blockers' UIDs under blockers so a read hides
-// it from a caller who may not read every one: the request appears when they
-// close.
+// blocker. The request lists the blockers in the issue's own project under
+// blockers, and OtherProjectBlocker for any blocker elsewhere, so a read hides
+// it from a caller who may not read every blocker: the request appears when
+// they close.
 const unblockedMessage = "No open blockers remain."
+
+// OtherProjectBlocker stands in an unblock request's blockers list for every
+// blocker in another project. It names no issue, so restricted reads always
+// hide the request, and the stored request, which federation replicates with
+// the project, carries no other project's UID.
+const OtherProjectBlocker = "*"
 
 // Kind identifies the planning date that generated an automatic notification.
 type Kind string
@@ -40,7 +47,7 @@ const (
 	Deadline Kind = "deadline_on"
 	// Unblocked identifies a notification generated when an opted-in issue
 	// loses its last open blocker. Its source value is the comma-joined
-	// sorted UIDs of the issue's blockers.
+	// sorted blockers list.
 	Unblocked Kind = "unblocked"
 )
 
@@ -141,15 +148,16 @@ func MarshalSystem(kind Kind, sourceValue string) (jsontext.Value, error) {
 	return jsontext.Value(encoded), err
 }
 
-// parseBlockers splits an unblock source value into its blocker UIDs, which
-// must be ULIDs in strictly increasing order.
+// parseBlockers splits an unblock source value into its blockers list: ULIDs
+// in strictly increasing order, led by OtherProjectBlocker when a blocker is
+// in another project.
 func parseBlockers(sourceValue string) ([]string, bool) {
 	if sourceValue == "" {
 		return nil, false
 	}
 	blockers := strings.Split(sourceValue, ",")
 	for i, uid := range blockers {
-		if len(uid) != 26 || (i > 0 && blockers[i-1] >= uid) {
+		if (len(uid) != 26 && (uid != OtherProjectBlocker || i > 0)) || (i > 0 && blockers[i-1] >= uid) {
 			return nil, false
 		}
 	}

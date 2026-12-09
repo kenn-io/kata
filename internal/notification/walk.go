@@ -76,8 +76,11 @@ func WalkSlots(slots map[string]jsontext.Value, keep func(jsontext.Value) (bool,
 }
 
 // WalkEventPayload visits notification slots in a supported event payload.
+// An issue.moved payload carries the moved issue's snapshot under snapshot,
+// whose slots are visited as an issue.snapshot's.
 func WalkEventPayload(raw jsontext.Value, eventType string, keep func(jsontext.Value) (bool, error)) (jsontext.Value, error) {
-	if eventType != "issue.metadata_updated" && eventType != "issue.created" && eventType != "issue.snapshot" && eventType != RepeatedImportEventType {
+	if eventType != "issue.metadata_updated" && eventType != "issue.created" && eventType != "issue.snapshot" &&
+		eventType != RepeatedImportEventType && eventType != "issue.moved" {
 		return raw, nil
 	}
 	raw = bytes.TrimSpace(raw)
@@ -106,8 +109,20 @@ func WalkEventPayload(raw jsontext.Value, eventType string, keep func(jsontext.V
 		return nil, err
 	}
 	field := "metadata"
-	if eventType == "issue.metadata_updated" {
+	switch eventType {
+	case "issue.metadata_updated":
 		field = "diff"
+	case "issue.moved":
+		snapshot, ok := payload["snapshot"]
+		if !ok {
+			return raw, nil
+		}
+		projected, err := WalkEventPayload(snapshot, "issue.snapshot", keep)
+		if err != nil {
+			return nil, err
+		}
+		payload["snapshot"] = projected
+		return json.Marshal(payload, json.Deterministic(true))
 	}
 	value, ok := payload[field]
 	if !ok || len(value) == 0 || value[0] != '{' {

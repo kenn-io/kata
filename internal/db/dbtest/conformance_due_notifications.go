@@ -617,7 +617,8 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	message, ok = slot(blocked)
 	require.True(t, ok)
 	assert.Equal(t, unnamed, message)
-	assert.Equal(t, listed(first, second, third), blockers(), "a cross-project blocker is listed too")
+	assert.Equal(t, append([]string{notification.OtherProjectBlocker}, listed(first, second)...), blockers(),
+		"a cross-project blocker is marked without its UID")
 
 	// Reopening the last blocker clears the unread request; closing it again
 	// sends a new one.

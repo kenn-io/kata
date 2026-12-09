@@ -125,9 +125,10 @@ stores no separate reminder record. A reached `scheduled_on` also records an
 Set `notify_on_unblock` to `true` on an issue to have the daemon send its owner
 (or its author when it is unowned) an inbox request once no open issue blocks it
 any more. The request says "No open blockers remain." and names no blocker; use
-`kata show` on the issue to see which blockers closed. It lists the blockers'
-UIDs under `blockers`, and reads drop it from the issue's metadata and events
-for a token or host without access to every blocker's project, and for an
+`kata show` on the issue to see which blockers closed. It lists the UIDs of the
+blockers in the issue's own project under `blockers`, and `*` for any blocker
+in another project. Reads drop it from the issue's metadata and events for
+every restricted token or host when a blocker is in another project, and for an
 issue-scoped token unless every blocker is a live issue in its subtree.
 A new blocker, or a reopened one, clears an unread request, and the issue is
 notified again when its last blocker closes.

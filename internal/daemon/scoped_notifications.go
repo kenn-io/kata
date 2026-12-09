@@ -186,12 +186,13 @@ func projectNotificationJSONWithWalker(
 	})
 }
 
-// notificationBlockersByUIDs resolves the blockers an unblock request lists.
-// A deleted blocker, or one in an archived project, still departed and still
-// resolves, so a project-restricted caller or a host sees the request when it
-// may read each blocker's project. The lookup applies the caller's scope: an
-// issue-scoped token sees it only when every blocker is a live issue in its
-// subtree, since deleted issues are outside every subtree.
+// notificationBlockersByUIDs resolves the blockers an unblock request lists,
+// all in the request's own project. A deleted blocker still departed and still
+// resolves, so a project-restricted caller or a host that reads the issue sees
+// the request. The lookup applies the caller's scope: an issue-scoped token
+// sees it only when every blocker is a live issue in its subtree, since deleted
+// issues are outside every subtree. notification.OtherProjectBlocker resolves to
+// nothing, so a request with a blocker in another project is always hidden.
 func notificationBlockersByUIDs(ctx context.Context, store db.Storage, uids map[string]bool) (map[string]db.Issue, error) {
 	if len(uids) == 0 {
 		return nil, nil
