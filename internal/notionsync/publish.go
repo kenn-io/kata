@@ -101,7 +101,7 @@ func (s *notionPublishSession) PrepareCreate(ctx context.Context, issue db.Issue
 	}
 	target, err := schema.Target("open")
 	if err != nil {
-		return nil, issuesync.NewPublicationValidationError(issuesync.PublicationNotionOpenTargetRequired)
+		return nil, issuesync.NewPublicationValidationError(issuesync.PublicationOpenTargetRequired)
 	}
 	title := []rune(issue.Title)
 	if len(title) > 200000 {

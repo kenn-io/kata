@@ -9,8 +9,6 @@ type PublicationValidation string
 const (
 	// PublicationBindingInvalid means local binding configuration cannot be decoded.
 	PublicationBindingInvalid PublicationValidation = "publication_binding_invalid"
-	// PublicationNotionOpenTargetRequired means no initial open status is configured.
-	PublicationNotionOpenTargetRequired PublicationValidation = "publication_notion_open_target_required"
 	// PublicationTwentyRequiredField means task creation needs an unsupported field.
 	PublicationTwentyRequiredField PublicationValidation = "publication_twenty_required_field"
 	// PublicationGitHubAdoptionInvalid means GitHub needs a repository issue number.
@@ -38,30 +36,44 @@ func NewPublicationValidationError(reason PublicationValidation) error {
 }
 
 func (e *publicationValidationError) Error() string {
-	message, _, ok := publicationValidationDetails(string(e.reason))
+	message, _, ok := publicationValidationDetails(string(e.reason), "")
 	if !ok {
 		return "publication validation failed"
 	}
 	return message
 }
 
-func publicationValidationDetails(code string) (message, hint string, ok bool) {
+// publicationValidationDetails selects the provider's own remedy where one code
+// covers a failure whose limits or fix differ by provider.
+func publicationValidationDetails(code, provider string) (message, hint string, ok bool) {
 	switch PublicationValidation(code) {
 	case PublicationBindingInvalid:
 		return "Invalid sync settings.", "Check the daemon provider origin and credential account, then run sync enable with valid source and status settings and publish again.", true
-	case PublicationNotionOpenTargetRequired:
-		return "Choose an open Notion status.", "Re-enable Notion sync with workflow groups and --todo-group; use --open-status to select the initial status when needed.", true
 	case PublicationTwentyRequiredField:
 		return "Twenty requires an additional task field before publication.", "Make the additional required task field optional or give it a default in Twenty, then publish again.", true
 	case PublicationGitHubAdoptionInvalid:
 		return "GitHub adoption requires a repository issue number.", "Use the issue number from the bound repository, then publish again.", true
 	case PublicationContentInvalid:
-		return "Publication content is invalid or exceeds its limits.", "Use valid UTF-8 without NUL characters and a nonempty title; shorten the title or body to meet the provider limits, then publish again.", true
+		message = "Publication content is invalid or exceeds its limits."
+		switch provider {
+		case "github":
+			return message, "Use valid UTF-8, a nonempty title of at most 256 characters, and a body of at most 65536 characters, then publish again.", true
+		case "linear":
+			return message, "Use valid UTF-8 without NUL characters, a nonempty title, and a description of at most 1 MiB, then publish again.", true
+		case "plane":
+			return message, "Use valid UTF-8 without NUL characters, a nonempty title of at most 255 characters, and a body whose escaped HTML fits 1 MiB, then publish again.", true
+		case "notion":
+			return message, "Use valid UTF-8, a nonempty title of at most 200000 characters, and shorten the title or body until the serialized request fits 500 KiB, then publish again.", true
+		}
+		return message, "Use valid UTF-8 without NUL characters, a nonempty title, and a title and body of at most 1 MiB each, then publish again.", true
 	case PublicationDestinationUnavailable:
 		return "The publication destination is unavailable or does not match the binding.", "Restore an active destination with creation enabled, or re-enable sync against the intended source, then publish again.", true
 	case PublicationWritePermissionRequired:
 		return "The publication destination requires write permission.", "Grant the daemon credential create/write access to the selected project, then publish again.", true
 	case PublicationOpenTargetRequired:
+		if provider == "notion" {
+			return "Choose an open Notion status.", "Re-enable Notion sync with workflow groups and --todo-group; use --open-status to select the initial status when needed.", true
+		}
 		return "No valid open status is configured.", "Add an open status to the destination workflow or update the binding's open status selection, then publish again.", true
 	case PublicationSchemaInvalid:
 		return "The destination’s fields or statuses don’t match your sync settings.", "Restore the destination's required fields and statuses or re-enable sync with current field and status mappings, then publish again.", true
@@ -75,13 +87,13 @@ func publicationValidationDetails(code string) (message, hint string, ok bool) {
 
 // ValidationDetails returns only allowlisted local validation text.
 func (e *PublishError) ValidationDetails() (message, hint string, ok bool) {
-	return publicationValidationDetails(e.Code)
+	return publicationValidationDetails(e.Code, e.Provider)
 }
 
 func publicationValidationCode(err error, fallback string) string {
 	if validation, ok := errors.AsType[*publicationValidationError](err); ok {
 		code := string(validation.reason)
-		if _, _, known := publicationValidationDetails(code); known {
+		if _, _, known := publicationValidationDetails(code, ""); known {
 			return code
 		}
 	}

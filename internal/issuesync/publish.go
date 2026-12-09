@@ -64,8 +64,8 @@ type PublishResult struct {
 
 // PublishError deliberately excludes provider diagnostics and frozen payloads.
 type PublishError struct {
-	Code    string
-	Pending *db.IssuePublicationPendingError
+	Code, Provider string
+	Pending        *db.IssuePublicationPendingError
 }
 
 func (e *PublishError) Error() string {
@@ -83,8 +83,8 @@ func (e *PublishError) Unwrap() error {
 	}
 	return e.Pending
 }
-func publishFailure(code string, p *db.IssuePublication, issueRef string) error {
-	e := &PublishError{Code: code}
+func publishFailure(code, provider string, p *db.IssuePublication, issueRef string) error {
+	e := &PublishError{Code: code, Provider: provider}
 	if p != nil {
 		e.Pending = &db.IssuePublicationPendingError{AttemptUID: p.AttemptUID, Provider: p.Provider, IssueUID: p.IssueUID, IssueRef: issueRef, Phase: p.Phase}
 	}
@@ -110,11 +110,11 @@ func (p *Publisher) Publish(ctx context.Context, r PublishRequest) (PublishResul
 		(r.Adopt != "" && r.ResolveNotCreated) ||
 		(r.ResolveNotCreated && (r.AttemptUID == "" || strings.TrimSpace(r.Message) == "")) ||
 		(!r.ResolveNotCreated && (r.AttemptUID != "" || r.Message != "")) {
-		return zero, publishFailure("invalid_publish_request", nil, "")
+		return zero, publishFailure("invalid_publish_request", r.Provider, nil, "")
 	}
 	store, ok := p.config.Store.(db.IssuePublicationStore)
 	if !ok || p.config.Adapter == nil {
-		return zero, publishFailure("publishing_unavailable", nil, "")
+		return zero, publishFailure("publishing_unavailable", r.Provider, nil, "")
 	}
 	ctx, cancel := context.WithTimeout(ctx, p.config.RunTimeout)
 	defer cancel()
@@ -130,19 +130,19 @@ func (p *Publisher) Publish(ctx context.Context, r PublishRequest) (PublishResul
 	result := PublishResult{Provider: r.Provider, IssueUID: claim.Issue.UID, IssueRef: claim.Issue.ShortID, SourceKey: claim.Binding.SourceKey}
 	if claim.Mapping != nil {
 		if r.ResolveNotCreated {
-			return zero, publishFailure("publication_attempt_mismatch", nil, "")
+			return zero, publishFailure("publication_attempt_mismatch", r.Provider, nil, "")
 		}
 		if r.Adopt != "" {
 			session, e := p.config.Adapter.OpenPublish(ctx, claim.Binding)
 			if e != nil || session == nil {
-				return zero, publishFailure(publicationValidationCode(e, "publication_source_unavailable"), nil, "")
+				return zero, publishFailure(publicationValidationCode(e, "publication_source_unavailable"), r.Provider, nil, "")
 			}
 			remote, e := session.ReadCreated(ctx, db.IssuePublicationRemote{ExternalID: r.Adopt})
 			if e != nil {
-				return zero, publishFailure(publicationValidationCode(e, "publication_recovery_read_failed"), nil, "")
+				return zero, publishFailure(publicationValidationCode(e, "publication_recovery_read_failed"), r.Provider, nil, "")
 			}
 			if remote.ExternalID != claim.Mapping.ExternalID {
-				return zero, publishFailure("publication_adoption_mismatch", nil, "")
+				return zero, publishFailure("publication_adoption_mismatch", r.Provider, nil, "")
 			}
 		}
 		result.ExternalID = claim.Mapping.ExternalID
@@ -167,7 +167,7 @@ func (p *Publisher) Publish(ctx context.Context, r PublishRequest) (PublishResul
 			}
 			issueRefLoaded = true
 		}
-		return publishFailure(code, pending, issueRef)
+		return publishFailure(code, r.Provider, pending, issueRef)
 	}
 	pending = claim.Pending
 	if r.ResolveNotCreated {

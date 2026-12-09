@@ -47,18 +47,18 @@ func TestIssuePublishActionableValidation(t *testing.T) {
 	const object = "55555555-5555-4555-8555-555555555552"
 	const secret = "private-diagnostic-token-and-payload"
 	for _, tc := range []struct{ name, provider, code, message, hint string }{
-		{"notion-open-target", "notion", "publication_notion_open_target_required", "Choose an open Notion status.", "--todo-group"},
+		{"notion-open-target", "notion", "publication_open_target_required", "Choose an open Notion status.", "--todo-group"},
 		{"twenty-required-field", "twenty", "publication_twenty_required_field", "Twenty requires an additional task field before publication.", "optional or give it a default"},
-		{"github-title", "github", "publication_content_invalid", "Publication content is invalid or exceeds its limits.", "provider"},
+		{"github-title", "github", "publication_content_invalid", "Publication content is invalid or exceeds its limits.", "256"},
 		{"notion-binding", "notion", "publication_binding_invalid", "Invalid sync settings.", "enable"},
-		{"plane-title", "plane", "publication_content_invalid", "Publication content is invalid or exceeds its limits.", "provider"},
-		{"plane-body", "plane", "publication_content_invalid", "Publication content is invalid or exceeds its limits.", "provider"},
-		{"linear-body", "linear", "publication_content_invalid", "Publication content is invalid or exceeds its limits.", "provider"},
-		{"ticktick-body", "ticktick", "publication_content_invalid", "Publication content is invalid or exceeds its limits.", "provider"},
-		{"todoist-body", "todoist", "publication_content_invalid", "Publication content is invalid or exceeds its limits.", "provider"},
-		{"twenty-body", "twenty", "publication_content_invalid", "Publication content is invalid or exceeds its limits.", "provider"},
-		{"notion-title", "notion", "publication_content_invalid", "Publication content is invalid or exceeds its limits.", "provider"},
-		{"notion-body", "notion", "publication_content_invalid", "Publication content is invalid or exceeds its limits.", "provider"},
+		{"plane-title", "plane", "publication_content_invalid", "Publication content is invalid or exceeds its limits.", "255"},
+		{"plane-body", "plane", "publication_content_invalid", "Publication content is invalid or exceeds its limits.", "escaped HTML"},
+		{"linear-body", "linear", "publication_content_invalid", "Publication content is invalid or exceeds its limits.", "description of at most 1 MiB"},
+		{"ticktick-body", "ticktick", "publication_content_invalid", "Publication content is invalid or exceeds its limits.", "title and body of at most 1 MiB each"},
+		{"todoist-body", "todoist", "publication_content_invalid", "Publication content is invalid or exceeds its limits.", "title and body of at most 1 MiB each"},
+		{"twenty-body", "twenty", "publication_content_invalid", "Publication content is invalid or exceeds its limits.", "title and body of at most 1 MiB each"},
+		{"notion-title", "notion", "publication_content_invalid", "Publication content is invalid or exceeds its limits.", "200000"},
+		{"notion-body", "notion", "publication_content_invalid", "Publication content is invalid or exceeds its limits.", "500 KiB"},
 		{"github-archived", "github", "publication_destination_unavailable", "The publication destination is unavailable or does not match the binding.", "active destination"},
 		{"ticktick-permission", "ticktick", "publication_write_permission_required", "The publication destination requires write permission.", "create/write access"},
 		{"github-binding", "github", "publication_binding_invalid", "Invalid sync settings.", "enable"},
@@ -96,7 +96,7 @@ func TestIssuePublishActionableValidation(t *testing.T) {
 				var body any
 				if strings.HasSuffix(tc.name, "-http") {
 					status = http.StatusForbidden
-					body = map[string]any{"message": secret, "code": "publication_notion_open_target_required"}
+					body = map[string]any{"message": secret, "code": "publication_open_target_required"}
 				} else if tc.provider == "linear" {
 					var request struct {
 						Query string `json:"query"`

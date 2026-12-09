@@ -17,16 +17,16 @@ func TestPublishValidationServiceError(t *testing.T) {
 		input error
 		want  string
 	}{
-		{"local", NewPublicationValidationError(PublicationNotionOpenTargetRequired), string(PublicationNotionOpenTargetRequired)},
-		{"wrapped", fmt.Errorf("private-context: %w", NewPublicationValidationError(PublicationNotionOpenTargetRequired)), string(PublicationNotionOpenTargetRequired)},
-		{"spoofed", errors.New("publication_notion_open_target_required private-context"), "publication_preflight_failed"},
+		{"local", NewPublicationValidationError(PublicationOpenTargetRequired), string(PublicationOpenTargetRequired)},
+		{"wrapped", fmt.Errorf("private-context: %w", NewPublicationValidationError(PublicationOpenTargetRequired)), string(PublicationOpenTargetRequired)},
+		{"spoofed", errors.New("publication_open_target_required private-context"), "publication_preflight_failed"},
 		{"unknown", NewPublicationValidationError("private-context"), "publication_preflight_failed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := publishFailure(publicationValidationCode(tc.input, "publication_preflight_failed"), nil, "")
+			err := publishFailure(publicationValidationCode(tc.input, "publication_preflight_failed"), "notion", nil, "")
 			require.NotContains(t, err.Error(), "private-context")
 			require.Contains(t, err.Error(), tc.want)
-			if tc.want == string(PublicationNotionOpenTargetRequired) {
+			if tc.want == string(PublicationOpenTargetRequired) {
 				require.Contains(t, err.Error(), "Choose an open Notion status.")
 				require.Contains(t, err.Error(), "--todo-group")
 			} else {
