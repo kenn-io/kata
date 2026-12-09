@@ -291,6 +291,12 @@ func TestDoctorListsPiAndOpenCodeAndSkipsUnconfiguredPrimaryWarnings(t *testing.
 		require.NoError(t, err)
 		require.NoError(t, os.WriteFile(piPath, append(piBytes, []byte("\n// local edit\n")...), 0o600)) //nolint:gosec // G703: isolated test home under TempDir.
 
+		// Muse installed with --managed-attention then its managed hooks file becomes malformed JSON.
+		_, err = runHookSetup(t, "install", "muse", "--managed-attention", "--executable", os.Args[0])
+		require.NoError(t, err)
+		museManagedPath := filepath.Join(home, ".config", "muse", "kata-managed-hooks.json")
+		require.NoError(t, os.WriteFile(museManagedPath, []byte("{invalid"), 0o600)) //nolint:gosec // G703: isolated test home under TempDir.
+
 		// Unrelated malformed OpenCode config with no Kata plugin stays omitted.
 		openCodeCfg := filepath.Join(home, ".config", "opencode", "opencode.json")
 		require.NoError(t, os.MkdirAll(filepath.Dir(openCodeCfg), 0o700))
@@ -307,6 +313,8 @@ func TestDoctorListsPiAndOpenCodeAndSkipsUnconfiguredPrimaryWarnings(t *testing.
 		require.Equal(t, "kata agent-hook install droid", checks["agent.droid"].Fix)
 		require.Equal(t, diagnostics.StatusWarn, checks["agent.pi"].Status, checks["agent.pi"].Summary)
 		require.Equal(t, "kata agent-hook status pi", checks["agent.pi"].Fix)
+		require.Equal(t, diagnostics.StatusWarn, checks["agent.muse"].Status, checks["agent.muse"].Summary)
+		require.Equal(t, "kata agent-hook status muse", checks["agent.muse"].Fix)
 		_, hasOpenCode := checks["agent.opencode"]
 		require.False(t, hasOpenCode, "unrelated malformed config without Kata hooks should stay omitted")
 
