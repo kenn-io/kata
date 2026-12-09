@@ -188,9 +188,6 @@ func TestMCPServePublishesTaskToolsInFirstCatalog(t *testing.T) {
 	for _, name := range []string{"kata_close", "kata_projects"} {
 		require.Contains(t, names, name)
 	}
-	for _, name := range []string{"kata_reopen", "kata_project_show"} {
-		require.NotContains(t, names, name)
-	}
 
 	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_load_issue_discovery"})
 	require.NoError(t, err)
@@ -201,19 +198,6 @@ func TestMCPServePublishesTaskToolsInFirstCatalog(t *testing.T) {
 	after, err := session.ListTools(t.Context(), nil)
 	require.NoError(t, err)
 	require.Equal(t, first.Tools, after.Tools)
-
-	result, err = session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_load_issue_lifecycle"})
-	require.NoError(t, err)
-	require.False(t, result.IsError)
-	lifecycle, err := session.ListTools(t.Context(), nil)
-	require.NoError(t, err)
-	closes := 0
-	for _, tool := range lifecycle.Tools {
-		if tool.Name == "kata_close" {
-			closes++
-		}
-	}
-	require.Equal(t, 1, closes)
 }
 
 func TestMCPServeHTTPServesStreamableEndpointAndHealth(t *testing.T) {

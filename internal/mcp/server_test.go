@@ -91,6 +91,29 @@ func TestServerPublishesStartupSectionsInitially(t *testing.T) {
 			require.Equal(t, want.Tools, got.Tools)
 		})
 	}
+	t.Run("serve startup tools", func(t *testing.T) {
+		toolNames := func(serve bool) []string {
+			session := connectRawTestServerWithOptions(t, Options{
+				Client: inertTestClient(t), Scope: NewAllScope(), Actor: "example-agent", Version: "test-version",
+				StartupSections: ServeStartupSections(), ServeStartup: serve,
+			})
+			result, err := session.ListTools(t.Context(), nil)
+			require.NoError(t, err)
+			names := make([]string, 0, len(result.Tools))
+			for _, tool := range result.Tools {
+				names = append(names, tool.Name)
+			}
+			return names
+		}
+		served := toolNames(true)
+		require.Contains(t, served, "kata_close")
+		require.Contains(t, served, "kata_projects")
+		require.NotContains(t, served, "kata_reopen")
+		require.NotContains(t, served, "kata_project_show")
+		plain := toolNames(false)
+		require.NotContains(t, plain, "kata_close")
+		require.NotContains(t, plain, "kata_projects")
+	})
 	t.Run("combined sections", func(t *testing.T) {
 		session := connectRawTestServerWithOptions(t, Options{
 			Client: inertTestClient(t), ProjectID: 42, ProjectName: "spoke-project",

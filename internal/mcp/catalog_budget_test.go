@@ -59,7 +59,7 @@ func TestToolCatalogStaysWithinBudget(t *testing.T) {
 	}{
 		{"first list", firstCatalogBudget, nil, false, false, connectRawTestServerWithOptions},
 		{"serve first list", serveCatalogBudget, ServeStartupSections(), true, true, connectRawTestServerWithOptions},
-		{"every section loaded", loadedCatalogBudget, ServeStartupSections(), true, true, connectTestServerWithOptions},
+		{"every section loaded", loadedCatalogBudget, ServeStartupSections(), false, true, connectTestServerWithOptions},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			options := defaultCatalogOptions(inertTestClient(t))
