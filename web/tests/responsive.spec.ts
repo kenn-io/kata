@@ -1,4 +1,5 @@
 import { isRecord } from '../src/test/fetch'
+import { expectCommandToFitText } from './copy-command'
 import { expect, test } from './fixtures'
 
 test.use({ trace: 'off' })
@@ -467,6 +468,7 @@ test('a new Inbox scrolls its setup panel to the docs links', async ({ page, kat
   await kata.launch(page, '/kata?view=inbox')
   const command = page.getByRole('button', { name: 'Copy kata init' })
   await expect(command).toBeVisible()
+  await expectCommandToFitText(command)
   const leadIn = page.getByText("Run it in the repository's folder.")
   expect((await command.locator('..').boundingBox())!.width).toBeLessThan(
     (await leadIn.boundingBox())!.width - 2,

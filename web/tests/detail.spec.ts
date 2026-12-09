@@ -1,3 +1,4 @@
+import { expectCommandToFitText } from './copy-command'
 import { expect, test } from './fixtures'
 
 test.use({ trace: 'off' })
@@ -26,6 +27,7 @@ test('fits the large attachment command to its text', async ({ page, kata }) => 
   await page.goto(`${kata.origin}/kata?issue=${issue.uid}`)
   const command = page.getByRole('button', { name: /^Copy download command for example.pdf:/ })
   await expect(command).toBeVisible()
+  await expectCommandToFitText(command)
   const item = page.getByRole('listitem').filter({ has: command })
   expect((await command.locator('..').boundingBox())!.width).toBeLessThan(
     (await item.boundingBox())!.width - 2,
