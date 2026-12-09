@@ -32,11 +32,9 @@ func TestIssuePublishActionableValidation(t *testing.T) {
 		{"linear-http", "linear", "publication_preflight_failed", "publication preflight failed", "Check the binding"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			transport := publicationValidationTransport(func(r *http.Request) (*http.Response, error) {
-				status := http.StatusOK
-				var body any
-				status = http.StatusForbidden
-				body = map[string]any{"message": secret, "code": "publication_open_target_required"}
+			transport := publicationValidationTransport(func(_ *http.Request) (*http.Response, error) {
+				status := http.StatusForbidden
+				body := map[string]any{"message": secret, "code": "publication_open_target_required"}
 				raw, err := json.Marshal(body)
 				if err != nil {
 					return nil, err

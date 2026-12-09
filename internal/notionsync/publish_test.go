@@ -167,9 +167,10 @@ func TestPublishNotionOneSendAndSourceFences(t *testing.T) {
 			payload, err := s.PrepareCreate(t.Context(), db.Issue{Title: "Native", Body: body, Status: "open"})
 			if scenario == "title_removed" || scenario == "oversize" || scenario == "no_open" {
 				want := issuesync.PublicationSchemaInvalid
-				if scenario == "oversize" {
+				switch scenario {
+				case "oversize":
 					want = issuesync.PublicationContentInvalid
-				} else if scenario == "no_open" {
+				case "no_open":
 					want = issuesync.PublicationOpenTargetRequired
 				}
 				require.Equal(t, issuesync.NewPublicationValidationError(want), err)
