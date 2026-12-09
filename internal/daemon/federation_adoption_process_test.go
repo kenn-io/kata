@@ -336,14 +336,11 @@ func seedRelayProcessSource(t *testing.T, home, targetUID, sourceAccount string)
 	require.NoError(t, err)
 	_, err = store.ExecContext(t.Context(), "DELETE FROM events WHERE uid = ?", introduction.UID)
 	require.NoError(t, err)
-	var history []db.EventExport
-	for event, err := range store.ExportEvents(t.Context(), db.ExportFilter{ProjectID: &refused.ID, IncludeDeleted: true}) {
-		require.NoError(t, err)
-		history = append(history, event)
-	}
-	needsReset, err := db.RelayHistoryNeedsReset(history)
-	require.NoError(t, err)
-	require.True(t, needsReset, "refusal fixture must exercise an actual non-replayable retained prefix")
+	_, err = jsonl.CaptureFederationPublication(t.Context(), store, refused.ID, db.FederationPublication{
+		OperationUID: fixture.OperationUID, SourceInstanceUID: store.InstanceUID(),
+		TargetInstanceUID: targetUID, ProjectUID: refused.UID, ProjectName: refused.Name,
+	})
+	require.ErrorContains(t, err, "issue used before introduction", "refusal fixture must exercise an actual non-replayable retained prefix")
 	return publication, refused
 }
 

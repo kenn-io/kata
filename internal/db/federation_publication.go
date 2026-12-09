@@ -123,14 +123,14 @@ func validatePublication(p FederationPublication) (FederationPublicationCounts, 
 		var err error
 		switch r := record.(type) {
 		case *ProjectExport:
-			if x.project != nil || r.UID != p.ProjectUID || r.Name != p.ProjectName || r.DeletedAt != nil || r.Revision < 1 || !publicationObject(r.Metadata) || !publicationTime(r.CreatedAt) {
+			if x.project != nil || r.UID != p.ProjectUID || r.Name != p.ProjectName || r.DeletedAt != nil || r.Revision < 1 || !rawJSONObject(r.Metadata) || !publicationTime(r.CreatedAt) {
 				return counts, errors.New("invalid source project")
 			}
 			x.project = r
 			err = identity("project", r.ID, r.UID)
 		case *IssueExport:
 			err = identity("issue", r.ID, r.UID)
-			if !shortid.Valid(r.ShortID) || !strings.HasSuffix(strings.ToLower(r.UID), r.ShortID) || x.shortIDs[r.ShortID] != nil || r.Revision < 1 || r.ContentRevision < 0 || !publicationObject(r.Metadata) || !publicationTime(r.CreatedAt) || !publicationTime(r.UpdatedAt) || (r.Status != "open" && r.Status != "closed") || strings.TrimSpace(r.Title) == "" || strings.TrimSpace(r.Author) == "" || (r.Priority != nil && (*r.Priority < 0 || *r.Priority > 4)) {
+			if !shortid.Valid(r.ShortID) || !strings.HasSuffix(strings.ToLower(r.UID), r.ShortID) || x.shortIDs[r.ShortID] != nil || r.Revision < 1 || r.ContentRevision < 0 || !rawJSONObject(r.Metadata) || !publicationTime(r.CreatedAt) || !publicationTime(r.UpdatedAt) || (r.Status != "open" && r.Status != "closed") || strings.TrimSpace(r.Title) == "" || strings.TrimSpace(r.Author) == "" || (r.Priority != nil && (*r.Priority < 0 || *r.Priority > 4)) {
 				return counts, errors.New("invalid issue projection")
 			}
 			if r.RecurrenceID != nil || r.RecurrenceUID != nil || r.OccurrenceKey != nil {
@@ -219,13 +219,6 @@ func validatePublication(p FederationPublication) (FederationPublicationCounts, 
 			x.links[key] = r
 		}
 	}
-	reset, err := RelayHistoryNeedsReset(x.events)
-	if err != nil {
-		return counts, err
-	}
-	if reset {
-		return counts, errors.New("retained history needs reset")
-	}
 	introduced, commentIntroduced := map[string]bool{}, map[string]bool{}
 	fold := make([]FoldEvent, 0, len(x.events))
 	for _, e := range x.events {
@@ -256,10 +249,6 @@ func validatePublication(p FederationPublication) (FederationPublicationCounts, 
 	return counts, nil
 }
 
-func publicationObject(raw jsontext.Value) bool {
-	var m map[string]jsontext.Value
-	return json.Unmarshal(raw, &m) == nil && m != nil
-}
 func publicationTime(s string) bool     { _, err := time.Parse(time.RFC3339Nano, s); return err == nil }
 func publicationLinkType(s string) bool { return s == "parent" || s == "blocks" || s == "related" }
 func publicationLinkKey(from, to, kind string) FoldLinkKey {
@@ -668,7 +657,7 @@ func publicationPayloadShape(kind string, p map[string]jsontext.Value) error {
 				return errors.New("numeric payload field must be an integer")
 			}
 		case "metadata", "diff":
-			if !publicationObject(raw) {
+			if !rawJSONObject(raw) {
 				return errors.New("metadata payload must be an object")
 			}
 		case "links", "comments":
@@ -745,7 +734,7 @@ func publicationPayloadShape(kind string, p map[string]jsontext.Value) error {
 		}
 		return requireStrings("from_uid", "to_uid")
 	case "issue.metadata_updated", "project.metadata_updated":
-		if !publicationObject(p["diff"]) {
+		if !rawJSONObject(p["diff"]) {
 			return errors.New("missing metadata diff")
 		}
 	case "project.created":

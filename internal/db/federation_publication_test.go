@@ -144,7 +144,7 @@ func TestFederationPublicationHistoryOrder(t *testing.T) {
 		p.Records = append(p.Records[:2], &assigned, created)
 		_, err = ValidateFederationPublication(p)
 		require.ErrorIs(t, err, ErrFederationPublicationInvalid)
-		require.ErrorContains(t, err, "retained history needs reset")
+		require.ErrorContains(t, err, "issue used before introduction")
 	})
 	for _, tc := range []struct{ name, kind, payload string }{
 		{"unknown event", "issue.future", `{}`},
