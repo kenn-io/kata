@@ -195,7 +195,7 @@ func newCronOperationCmd(resource, action string) *cobra.Command {
 		command.Flags().Int64Var(&options.limit, "limit", 100, "maximum results in one page (1-100)")
 		command.Flags().StringVar(&options.beforeUID, "before-uid", "", "run UID cursor from next_before_uid")
 		command.Flags().StringVar(&options.jobUID, "job-uid", "", "list only runs of this job")
-		command.Flags().StringSliceVar(&options.status, "status", nil, "list only runs with any of these statuses (running, succeeded, failed, cancelled, unknown, skipped); repeat or comma-separate")
+		command.Flags().StringArrayVar(&options.status, "status", nil, "list only runs with any of these statuses (running, succeeded, failed, cancelled, unknown, skipped); repeat or comma-separate")
 		command.Flags().StringVar(&options.reason, "reason", "", "list only runs with this reason code")
 	}
 	if resource == "job" && action == "next" {
@@ -1102,9 +1102,19 @@ func cronCapabilitiesCLIResponse(raw []byte, header string) ([]byte, error) {
 	return json.Marshal(body)
 }
 
+// cronStatusValues splits each --status occurrence on commas; an empty
+// element is kept so cronRunStatuses rejects it.
+func cronStatusValues(raw []string) []string {
+	var values []string
+	for _, occurrence := range raw {
+		values = append(values, strings.Split(occurrence, ",")...)
+	}
+	return values
+}
+
 func cronRunStatuses(raw []string) ([]generated.ListCronRunsQueryStatus, error) {
 	var out []generated.ListCronRunsQueryStatus
-	for _, status := range raw {
+	for _, status := range cronStatusValues(raw) {
 		value := generated.ListCronRunsQueryStatus(strings.TrimSpace(status))
 		if err := value.Validate(); err != nil || value == "" {
 			return nil, fmt.Errorf("--status %q must be one of running, succeeded, failed, cancelled, unknown, skipped", status)

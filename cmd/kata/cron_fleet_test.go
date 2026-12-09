@@ -67,6 +67,12 @@ func TestCronFleetCLIGlobalAndFilters(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, all, a.run)
 	require.Contains(t, all, b.run)
+	for _, statusArgs := range [][]string{{"--status", "failed,cancelled"}, {"--status", "failed", "--status", "cancelled"}} {
+		out, err := executeCronFleetCLI(t, env.URL, append([]string{"run", "list", "--all"}, statusArgs...)...)
+		require.NoError(t, err)
+		require.Contains(t, out, a.run)
+		require.Contains(t, out, b.run)
+	}
 	filtered, err := executeCronFleetCLI(t, env.URL, "run", "list", "--all",
 		"--status", "failed", "--status", "cancelled",
 		"--executor-label", "executor-a", "--executor-label", "executor-b",
@@ -116,6 +122,8 @@ func TestCronFleetCLIRejectsExplicitEmptyFilters(t *testing.T) {
 		_, err = executeCronFleetCLI(t, env.URL, "run", "list", "--all", flag, " ")
 		require.Error(t, err, "%s blank with --all", flag)
 	}
+	_, err = executeCronFleetCLI(t, env.URL, "run", "list", "--all", "--status", "failed", "--status", "")
+	require.ErrorContains(t, err, "--status")
 	_, _, err = executeCronCLI(t, env.URL, nil, "run", "list", "--since", "24h")
 	require.ErrorContains(t, err, "RFC 3339")
 }

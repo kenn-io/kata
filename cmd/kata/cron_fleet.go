@@ -36,8 +36,7 @@ func (o *cronCLIOptions) checkFleetFlags(cmd *cobra.Command) error {
 		return nil
 	}
 	for name, values := range map[string][]string{"status": o.status, "issue-uid": o.issueUIDs, "executor-label": o.executorLabels, "since": {o.since}, "by-teammate": o.teammates} {
-		// --status splits on commas, so an explicit "" arrives as no values.
-		if cmd.Flags().Changed(name) && (len(values) == 0 || slices.ContainsFunc(values, func(value string) bool { return strings.TrimSpace(value) == "" })) {
+		if cmd.Flags().Changed(name) && slices.ContainsFunc(values, func(value string) bool { return strings.TrimSpace(value) == "" }) {
 			return cronCLIValidation("--" + name + " must not be empty")
 		}
 	}
