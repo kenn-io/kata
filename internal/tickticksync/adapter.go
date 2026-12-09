@@ -339,12 +339,6 @@ func (a *Adapter) publicationSeen(ctx context.Context, m db.ImportMapping, task 
 	if err != nil {
 		return false, err
 	}
-	return a.contentEditedSince(ctx, issue, baseline.At)
-}
-
-// contentEditedSince reports whether a title or body edit of the issue was
-// recorded after at. Other updates, such as closing, do not count.
-func (a *Adapter) contentEditedSince(ctx context.Context, issue db.Issue, at time.Time) (bool, error) {
 	for after := int64(0); ; {
 		events, err := a.store.EventsAfter(ctx, db.EventsAfterParams{AfterID: after, ProjectID: issue.ProjectID, IssueUID: issue.UID, Types: []string{"issue.updated"}, Limit: 100})
 		if err != nil || len(events) == 0 {
@@ -358,7 +352,7 @@ func (a *Adapter) contentEditedSince(ctx context.Context, issue db.Issue, at tim
 			if err := json.Unmarshal([]byte(e.Payload), &fields); err != nil {
 				return false, err
 			}
-			if e.CreatedAt.After(at) && (fields.Title != nil || fields.Body != nil) {
+			if e.CreatedAt.After(baseline.At) && (fields.Title != nil || fields.Body != nil) {
 				return true, nil
 			}
 			after = e.ID
