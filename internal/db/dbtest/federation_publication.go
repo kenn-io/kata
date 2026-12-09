@@ -234,21 +234,24 @@ func RunFederationPublication(t *testing.T, store db.Storage, backend Backend) {
 			fixture := PublicationFixture(t, target.InstanceUID())
 			project, err := target.CreateProject(ctx, "existing-project")
 			require.NoError(t, err)
-			issue, _, err := target.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Existing", Author: "writer"})
-			require.NoError(t, err)
-			comment, event, err := target.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "writer", Body: "Existing"})
-			require.NoError(t, err)
 			q := target.(interface {
 				ExecContext(context.Context, string, ...any) (sql.Result, error)
 			})
 			switch kind {
 			case "issue":
 				uid := fixture.Records[1].(*db.IssueExport).UID
-				_, err = q.ExecContext(ctx, "INSERT INTO issues(uid,project_id,short_id,title,author) VALUES($1,$2,$3,$4,$5)", uid, project.ID, strings.ToLower(uid), "Collision", "writer")
-			case "comment":
-				_, err = q.ExecContext(ctx, "UPDATE comments SET uid=$1 WHERE id=$2", fixture.Records[3].(*db.CommentExport).UID, comment.ID)
-			case "event":
-				_, err = q.ExecContext(ctx, "UPDATE events SET uid=$1 WHERE id=$2", fixture.Records[len(fixture.Records)-1].(*db.EventExport).UID, event.ID)
+				_, err = q.ExecContext(ctx, "INSERT INTO issues(uid,project_id,short_id,title,author) VALUES($1,$2,$3,$4,$5)", uid, project.ID, strings.ToLower(uid[len(uid)-6:]), "Collision", "writer")
+			case "comment", "event":
+				issue, _, err := target.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Existing", Author: "writer"})
+				require.NoError(t, err)
+				comment, event, err := target.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "writer", Body: "Existing"})
+				require.NoError(t, err)
+				if kind == "comment" {
+					_, err = q.ExecContext(ctx, "UPDATE comments SET uid=$1 WHERE id=$2", fixture.Records[3].(*db.CommentExport).UID, comment.ID)
+				} else {
+					_, err = q.ExecContext(ctx, "UPDATE events SET uid=$1 WHERE id=$2", fixture.Records[len(fixture.Records)-1].(*db.EventExport).UID, event.ID)
+				}
+				require.NoError(t, err)
 			}
 			require.NoError(t, err)
 			require.ErrorIs(t, target.(db.FederationPublicationStore).CheckFederationPublicationCollisions(ctx, fixture, "publisher"), db.ErrFederationPublicationConflict)

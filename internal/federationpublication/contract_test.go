@@ -653,5 +653,3 @@ func TestFederationPublicationCapturesReleasedClaim(t *testing.T) {
 		})
 	}
 }
-
-// SQLite native comments can have more precision than the issue touch.

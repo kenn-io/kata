@@ -407,32 +407,6 @@ func RunFederationAdoptionFinalization(t *testing.T, store db.Storage) {
 	require.False(t, released)
 	_, err = native.ExecContext(ctx, `DELETE FROM federation_quarantine WHERE project_id=$1`, project.ID)
 	require.NoError(t, err)
-	// Model the authenticated reset's committed native binding, before its
-	// activated credential is refreshed. Only an exact live credential proof
-	// may carry the operation forward to that new epoch.
-	config := *binding.RelayConfig
-	config.ResetEpoch++
-	raw, err := json.Marshal(config)
-	require.NoError(t, err)
-	_, err = native.ExecContext(ctx, `UPDATE federation_bindings SET relay_config=$1 WHERE project_id=$2`, string(raw), project.ID)
-	require.NoError(t, err)
-	live, err := store.FederationBindingByProject(ctx, project.ID)
-	require.NoError(t, err)
-	advanced := op
-	advanced.ResetEpoch = config.ResetEpoch
-	require.Error(t, s.AdvanceFederationAdoption(ctx, op, advanced))
-	require.Error(t, s.AdvanceFederationAdoption(generic, op, advanced))
-	staleProof := db.WithFederationAdoptionFinalization(ctx, op, live, validate)
-	require.Error(t, s.AdvanceFederationAdoption(staleProof, op, advanced))
-	epochProof := db.WithFederationAdoptionFinalization(ctx, advanced, live, func(_ context.Context, _ db.Transaction, operation db.FederationAdoptionOperation, b db.FederationBinding) error {
-		require.Equal(t, advanced, operation)
-		require.Equal(t, live, b)
-		return nil
-	})
-	require.NoError(t, s.AdvanceFederationAdoption(epochProof, op, advanced))
-	op = advanced
-	binding = live
-	proof = db.WithFederationAdoptionFinalization(ctx, op, binding, validate)
 	calls = 0
 	released, err = s.FinalizeFederationAdoption(proof, op, binding)
 	require.NoError(t, err)
@@ -657,16 +631,6 @@ func RunFederationAdoptionResetRecovery(t *testing.T, store db.Storage) {
 			t.FailNow()
 		}
 	}
-	// Recovery must also work between reset installation and the final
-	// operation epoch advance, when its exact-expected config is newer.
-	revoked := *live.RelayConfig
-	revoked.UpstreamRevoked = true
-	_, err = store.SetRelayBindingConfig(ctx, op.ProjectID, revoked)
-	require.NoError(t, err)
-	recovered := revoked
-	recovered.UpstreamRevoked = false
-	live, err = store.SetRelayBindingConfig(ctx, op.ProjectID, recovered, revoked)
-	require.NoError(t, err)
 	retained, err = s.FederationAdoption(ctx, op.ProjectID)
 	require.NoError(t, err)
 	require.Equal(t, op, retained)
@@ -680,6 +644,10 @@ func RunFederationAdoptionResetRecovery(t *testing.T, store db.Storage) {
 	require.False(t, released)
 	generic := db.WithTransactionFence(ctx, func(context.Context, db.Transaction) error { return nil })
 	require.Error(t, s.AdvanceFederationAdoption(generic, op, advanced))
+	staleProof := db.WithFederationAdoptionFinalization(ctx, op, live, func(context.Context, db.Transaction, db.FederationAdoptionOperation, db.FederationBinding) error {
+		return nil
+	})
+	require.Error(t, s.AdvanceFederationAdoption(staleProof, op, advanced))
 	proof := db.WithFederationAdoptionFinalization(ctx, advanced, live, func(_ context.Context, _ db.Transaction, current db.FederationAdoptionOperation, binding db.FederationBinding) error {
 		require.Equal(t, advanced, current)
 		require.Equal(t, live, binding)

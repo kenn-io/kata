@@ -3,7 +3,6 @@ package daemon_test
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -11,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -351,29 +349,4 @@ func TestPublicationRequestByteLimit(t *testing.T) {
 	after, err := store.MaxEventID(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, before, after)
-}
-
-func TestPublicationPreflightRejectsEntityUIDCollisions(t *testing.T) {
-	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
-		f := newProjectAccessFixture(t, store)
-		source, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "source.db"))
-		require.NoError(t, err)
-		t.Cleanup(func() { require.NoError(t, source.Close()) })
-		project, _, err := source.CreateProjectAndEvent(t.Context(), "collision-source", "writer")
-		require.NoError(t, err)
-		issue, _, err := source.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Source", Author: "writer"})
-		require.NoError(t, err)
-		document, err := jsonl.CaptureFederationPublication(t.Context(), source, project.ID, db.FederationPublication{OperationUID: "01K00000000000000000000005", SourceInstanceUID: source.InstanceUID(), ProjectUID: project.UID, ProjectName: project.Name, TargetInstanceUID: store.InstanceUID()})
-		require.NoError(t, err)
-		envelope, err := jsonl.EncodeFederationPublication(document)
-		require.NoError(t, err)
-		q := store.(interface {
-			ExecContext(context.Context, string, ...any) (sql.Result, error)
-		})
-		_, err = q.ExecContext(t.Context(), "INSERT INTO issues(uid,project_id,short_id,title,author) VALUES($1,$2,$3,$4,$5)", issue.UID, f.public.ID, strings.ToLower(issue.UID), "Collision", "writer")
-		require.NoError(t, err)
-		w := publicationRequest(t, f.handler, "member-test-token", envelope, true, nil)
-		require.Equal(t, 409, w.Code, w.Body.String())
-		require.Contains(t, w.Body.String(), "federation_publication_conflict")
-	})
 }

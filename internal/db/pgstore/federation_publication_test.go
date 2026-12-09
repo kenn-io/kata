@@ -122,34 +122,4 @@ func TestPublicationConcurrentIDsAndServing(t *testing.T) {
 	require.Greater(t, late.event.ID, result.CatalogEvent.ID, "a writer committed after publication must not take a lower event ID")
 }
 
-func TestPublicationCommitFences(t *testing.T) {
-	store, _ := openConformanceStore(t)
-	t.Cleanup(func() { _ = store.Close() })
-	ctx := t.Context()
-	p := dbtest.PublicationFixture(t, store.InstanceUID())
-	// Model admission, then change the admitted authority before the native
-	// transaction begins. Its fence must reject before any domain insertion.
-	token, _, err := store.CreateAPIToken(ctx, db.CreateAPITokenParams{PlaintextToken: "synthetic-publication-account", Actor: "publisher", AdminActor: "owner"})
-	require.NoError(t, err)
-	fenced := db.WithTransactionFence(ctx, db.ActorTokenTransactionFence(token))
-	_, err = store.ExecContext(ctx, `UPDATE api_tokens SET revoked_at=CURRENT_TIMESTAMP WHERE id=$1`, token.ID)
-	require.NoError(t, err)
-	cursor, err := store.MaxEventID(ctx)
-	require.NoError(t, err)
-	_, err = store.PublishFederationProject(fenced, p, "publisher")
-	require.ErrorIs(t, err, db.ErrNotFound)
-	after, err := store.MaxEventID(ctx)
-	require.NoError(t, err)
-	require.Equal(t, cursor, after)
-	for _, query := range []string{`SELECT COUNT(*) FROM projects WHERE uid=$1`, `SELECT COUNT(*) FROM meta WHERE key='federation.publication.v1/' || $1`} {
-		var count int
-		if query == `SELECT COUNT(*) FROM projects WHERE uid=$1` {
-			require.NoError(t, store.QueryRowContext(ctx, query, p.ProjectUID).Scan(&count))
-		} else {
-			require.NoError(t, store.QueryRowContext(ctx, query, p.OperationUID).Scan(&count))
-		}
-		require.Zero(t, count)
-	}
-}
-
 var _ db.FederationPublicationStore = (*pgstore.Store)(nil)

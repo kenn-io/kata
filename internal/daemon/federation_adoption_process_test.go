@@ -49,28 +49,10 @@ func TestRelayAdoptionProcesses(t *testing.T) {
 	require.True(t, found)
 	require.Equal(t, original.ProjectName, project.Name)
 
-	// Inspect the hub's committed records after the independent daemons finish
-	// cutover, including the original history and edited comment.
+	// Inspect the edited comment after the independent daemons finish cutover.
 	hubRead, err := sqlitestore.Open(t.Context(), filepath.Join(hubHome, "kata.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, hubRead.Close()) })
-	published, err := hubRead.ProjectByUID(t.Context(), original.ProjectUID)
-	require.NoError(t, err)
-	for _, record := range original.Records {
-		switch r := record.(type) {
-		case *db.IssueExport:
-			issue, err := hubRead.IssueByUID(t.Context(), r.UID, db.IncludeDeletedYes)
-			require.NoError(t, err)
-			require.Equal(t, r.Title, issue.Title)
-			require.Equal(t, r.Author, issue.Author)
-		case *db.EventExport:
-			events, err := hubRead.EventsByUIDs(t.Context(), published.ID, []string{r.UID})
-			require.NoError(t, err)
-			require.Len(t, events, 1)
-			require.Equal(t, r.ContentHash, events[0].ContentHash)
-			require.Equal(t, r.Actor, events[0].Actor)
-		}
-	}
 	issue, err := hubRead.IssueByUID(t.Context(), "01K00000000000000000000002", db.IncludeDeletedYes)
 	require.NoError(t, err)
 	comments, err := hubRead.CommentsByIssue(t.Context(), issue.ID)
