@@ -38,7 +38,9 @@ test('keeps the sync panel aligned when the task count grows', async ({
   const command = panel.getByRole('button', { name: /^Copy command:/ })
   await expect(command).toBeVisible()
   const note = panel.getByText('Project readers need daemon API', { exact: false })
-  expect((await command.locator('..').boundingBox())!.width).toBeLessThan((await note.boundingBox())!.width - 2)
+  expect((await command.locator('..').boundingBox())!.width).toBeLessThan(
+    (await note.boundingBox())!.width - 2,
+  )
   const before = await chip.boundingBox()
   await kata.seedIssue(page, credentials, { title: 'Task 9' })
   await expect(page.getByText('10 tasks', { exact: true })).toBeVisible()

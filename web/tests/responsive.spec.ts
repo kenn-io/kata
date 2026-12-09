@@ -468,7 +468,9 @@ test('a new Inbox scrolls its setup panel to the docs links', async ({ page, kat
   const command = page.getByRole('button', { name: 'Copy kata init' })
   await expect(command).toBeVisible()
   const leadIn = page.getByText("Run it in the repository's folder.")
-  expect((await command.locator('..').boundingBox())!.width).toBeLessThan((await leadIn.boundingBox())!.width - 2)
+  expect((await command.locator('..').boundingBox())!.width).toBeLessThan(
+    (await leadIn.boundingBox())!.width - 2,
+  )
   const fontSize = (element: Element) => getComputedStyle(element).fontSize
   expect(await command.evaluate(fontSize)).toBe(await leadIn.evaluate(fontSize))
   const docs = page.getByRole('navigation', { name: 'Kata documentation' })
