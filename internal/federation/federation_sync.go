@@ -13,8 +13,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
+	"uuid"
 
 	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/api"
@@ -66,6 +68,10 @@ var ErrFederationResetRequired = errors.New("federation reset required")
 // ErrRelayEnrollmentPending defers transport until negotiated local setup has
 // activated the retained candidate enrollment credential.
 var ErrRelayEnrollmentPending = errors.New("relay enrollment pending")
+
+// ErrProviderAuthorizationPending defers transport while a provider-managed
+// credential is awaiting approval or re-authorization.
+var ErrProviderAuthorizationPending = errors.New("federation provider authorization pending")
 
 // ErrFederationResetBlockedByPendingPush reports that a spoke cannot safely
 // reset because it still has local-origin events that the hub has not accepted.
@@ -219,6 +225,9 @@ func syncFederationOnceWithFence(
 	if creds.RelayEnrollmentPending {
 		return false, false, ErrRelayEnrollmentPending
 	}
+	if creds.ProviderAuthorizationPending() {
+		return false, false, ErrProviderAuthorizationPending
+	}
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 		return false, false, err
 	}
@@ -273,6 +282,215 @@ func syncFederationOnceWithFence(
 	return false, pushed, err
 }
 
+type directPushFlight struct {
+	done         chan struct{}
+	progress     chan struct{}
+	waiterJoined chan struct{}
+	cursor       int64
+	ackedIDs     map[int64]struct{}
+	err          error
+}
+
+func (f *directPushFlight) satisfiedLocked(through int64) bool {
+	if through <= 0 {
+		return false
+	}
+	if f.cursor >= through {
+		return true
+	}
+	_, ok := f.ackedIDs[through]
+	return ok
+}
+
+func (f *directPushFlight) notifyProgress(cursor int64) {
+	f.notifyAcked(cursor, nil)
+}
+
+func (f *directPushFlight) notifyAcked(cursor int64, eventIDs []int64) {
+	if f == nil {
+		return
+	}
+	directPushFlightsMu.Lock()
+	woke := false
+	if cursor > f.cursor {
+		f.cursor = cursor
+		for id := range f.ackedIDs {
+			if id <= f.cursor {
+				delete(f.ackedIDs, id)
+			}
+		}
+		woke = true
+	}
+	for _, id := range eventIDs {
+		if id <= f.cursor {
+			continue
+		}
+		if f.ackedIDs == nil {
+			f.ackedIDs = make(map[int64]struct{})
+		}
+		if _, exists := f.ackedIDs[id]; !exists {
+			f.ackedIDs[id] = struct{}{}
+			woke = true
+		}
+	}
+	if woke {
+		close(f.progress)
+		f.progress = make(chan struct{})
+	}
+	directPushFlightsMu.Unlock()
+}
+
+var (
+	directPushFlightsMu sync.Mutex
+	directPushFlights   = map[string]*directPushFlight{}
+)
+
+// WaitDirectPushWaiterForTest blocks until a second caller joins the active
+// direct push flight for (instanceUID, projectID), or ctx is canceled.
+func WaitDirectPushWaiterForTest(ctx context.Context, instanceUID string, projectID int64) error {
+	key := federationcoord.Key(instanceUID, projectID)
+	directPushFlightsMu.Lock()
+	flight := directPushFlights[key]
+	directPushFlightsMu.Unlock()
+	if flight == nil {
+		return errors.New("no active direct push flight")
+	}
+	select {
+	case <-flight.waiterJoined:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// acquireDirectPushFlight serializes direct spoke pushes for one project inside
+// this daemon process so an interactive claim push joins an in-flight
+// background push instead of sending duplicate events:ingest batches.
+// It returns (flight, finish, true, nil) when this caller owns the active push
+// flight, or (nil, nil, false, err) when a coalesced flight already satisfied
+// or resolved it. Targeted waiters (through > 0) wake as soon as the leader's
+// cursor reaches through, without waiting for later pages of a background drain.
+func acquireDirectPushFlight(
+	ctx context.Context,
+	store db.Storage,
+	binding *db.FederationBinding,
+	through int64,
+) (*directPushFlight, func(error), bool, error) {
+	key := federationcoord.Key(store.InstanceUID(), binding.ProjectID)
+	for {
+		directPushFlightsMu.Lock()
+		inFlight := directPushFlights[key]
+		if inFlight == nil {
+			flight := &directPushFlight{
+				done:         make(chan struct{}),
+				progress:     make(chan struct{}),
+				waiterJoined: make(chan struct{}, 1),
+				cursor:       binding.PushCursorEventID,
+			}
+			directPushFlights[key] = flight
+			directPushFlightsMu.Unlock()
+			finish := func(err error) {
+				flight.err = err
+				directPushFlightsMu.Lock()
+				if directPushFlights[key] == flight {
+					delete(directPushFlights, key)
+				}
+				directPushFlightsMu.Unlock()
+				close(flight.done)
+			}
+			current, err := store.FederationBindingByProject(ctx, binding.ProjectID)
+			if err != nil {
+				if errors.Is(err, db.ErrNotFound) {
+					finish(nil)
+					return nil, nil, false, nil
+				}
+				finish(err)
+				return nil, nil, false, err
+			}
+			if current.PushCursorEventID > binding.PushCursorEventID {
+				binding.PushCursorEventID = current.PushCursorEventID
+				flight.notifyProgress(binding.PushCursorEventID)
+			}
+			if !current.Enabled || !current.PushEnabled {
+				finish(nil)
+				return nil, nil, false, nil
+			}
+			if through > 0 && binding.PushCursorEventID >= through {
+				finish(nil)
+				return nil, nil, false, nil
+			}
+			return flight, finish, true, nil
+		}
+		if inFlight.satisfiedLocked(through) {
+			cursor := inFlight.cursor
+			directPushFlightsMu.Unlock()
+			if cursor > binding.PushCursorEventID {
+				binding.PushCursorEventID = cursor
+			}
+			return nil, nil, false, nil
+		}
+		progressCh := inFlight.progress
+		select {
+		case inFlight.waiterJoined <- struct{}{}:
+		default:
+		}
+		directPushFlightsMu.Unlock()
+
+		var done bool
+		if through > 0 {
+			select {
+			case <-inFlight.done:
+				done = true
+			case <-progressCh:
+			case <-ctx.Done():
+				return nil, nil, false, ctx.Err()
+			}
+		} else {
+			select {
+			case <-inFlight.done:
+				done = true
+			case <-ctx.Done():
+				return nil, nil, false, ctx.Err()
+			}
+		}
+		if !done {
+			directPushFlightsMu.Lock()
+			reached := inFlight.satisfiedLocked(through)
+			cursor := inFlight.cursor
+			directPushFlightsMu.Unlock()
+			if reached {
+				if cursor > binding.PushCursorEventID {
+					binding.PushCursorEventID = cursor
+				}
+				return nil, nil, false, nil
+			}
+			continue
+		}
+		current, err := store.FederationBindingByProject(ctx, binding.ProjectID)
+		if err != nil {
+			if errors.Is(err, db.ErrNotFound) {
+				return nil, nil, false, nil
+			}
+			return nil, nil, false, err
+		}
+		if current.PushCursorEventID > binding.PushCursorEventID {
+			binding.PushCursorEventID = current.PushCursorEventID
+		}
+		if !current.Enabled || !current.PushEnabled {
+			return nil, nil, false, nil
+		}
+		if through > 0 && binding.PushCursorEventID >= through {
+			return nil, nil, false, nil
+		}
+		if inFlight.err != nil &&
+			!errors.Is(inFlight.err, context.Canceled) &&
+			!errors.Is(inFlight.err, context.DeadlineExceeded) &&
+			!errors.Is(inFlight.err, errFederationRunnerLeaseInvalid) {
+			return nil, nil, false, inFlight.err
+		}
+	}
+}
+
 // syncDirectSpoke pushes and pulls one ordinary spoke binding to completion.
 func pushDirectSpoke(
 	ctx context.Context,
@@ -284,12 +502,18 @@ func pushDirectSpoke(
 	validateLease func(context.Context) error,
 	credentials config.FederationCredentialStore,
 	opts clientpkg.Opts,
-) error {
+) (retErr error) {
 	if binding.PushEnabled {
+		through := db.FederationPushThrough(ctx)
+		flight, finishFlight, acquired, err := acquireDirectPushFlight(ctx, store, binding, through)
+		if err != nil || !acquired || flight == nil || finishFlight == nil {
+			return err
+		}
+		defer func() { finishFlight(retErr) }()
+
 		retryBatchSize := 0
 		singleRunRetry := false
 		scanCursor := binding.PushCursorEventID
-		through := db.FederationPushThrough(ctx)
 		baselineOpen := false
 		stoppedEarly := false
 		hasRefused := false
@@ -490,6 +714,17 @@ func pushDirectSpoke(
 						if err := reloadFederationPushCursor(ctx, store, binding); err != nil {
 							return recordFederationSyncError(ctx, store, binding.ProjectID, err)
 						}
+						acceptedSet := make(map[string]struct{}, len(acceptedUIDs))
+						for _, uid := range acceptedUIDs {
+							acceptedSet[uid] = struct{}{}
+						}
+						acceptedIDs := make([]int64, 0, len(acceptedUIDs))
+						for _, ev := range batch {
+							if _, ok := acceptedSet[ev.UID]; ok {
+								acceptedIDs = append(acceptedIDs, ev.ID)
+							}
+						}
+						flight.notifyAcked(binding.PushCursorEventID, acceptedIDs)
 					}
 					scanCursor = max(scanCursor, nextScanCursor)
 					singleRunRetry = false
@@ -532,6 +767,7 @@ func pushDirectSpoke(
 					}
 				}
 				binding.PushCursorEventID = ack.PushCursorEventID
+				flight.notifyProgress(binding.PushCursorEventID)
 				scanCursor = max(scanCursor, ack.PushCursorEventID)
 				refusedComments.recordAcceptedThrough(batch, ack.PushCursorEventID)
 				singleRunRetry = false
@@ -1988,6 +2224,10 @@ type Runner struct {
 	Debounce      time.Duration
 	OnError       func(error)
 	OnSpokeResult func(projectID int64, err error)
+	// OnProviderRefused notifies the config reconciler when the hub refuses a
+	// provider-managed spoke credential with 401 or 403, so ended requests can
+	// be confirmed and replaced automatically.
+	OnProviderRefused func(projectName string, requestID uuid.UUID)
 	// OnSyncComplete wakes local reconciliation after a sync attempt. A failed
 	// acknowledgement can leave valid artifacts durably committed.
 	OnSyncComplete func()
@@ -2161,6 +2401,9 @@ func (r *Runner) runOnce(
 			markSourcePushed(awaiting, spoke.binding.HubProjectUID)
 		}
 		if turn.err != nil {
+			if errors.Is(turn.err, ErrProviderAuthorizationPending) {
+				continue
+			}
 			sources, err := pendingMoveSources(ctx, r.DB, spoke.binding.ProjectID, turn.err)
 			if err != nil {
 				errs = append(errs, err)
@@ -2303,7 +2546,8 @@ func (r *Runner) retryBlocked(
 }
 
 type retryTurnIdentity struct {
-	full, target [32]byte
+	full, target      [32]byte
+	providerRequestID uuid.UUID
 }
 
 type hubPullRetriesContextKey struct{}
@@ -2391,7 +2635,11 @@ func (r *Runner) retryIdentityAfterTurn(
 		return retryTurnIdentity{}, err
 	}
 	target, err := heldRetryIdentity(binding, credential)
-	return retryTurnIdentity{full: full, target: target}, err
+	id := retryTurnIdentity{full: full, target: target}
+	if binding.RelayConfig == nil && credential.Provider != nil && !credential.LeavePending {
+		id.providerRequestID = credential.Provider.RequestID
+	}
+	return id, err
 }
 
 // markSourcePushed records that the project with this hub UID pushed its
@@ -2491,6 +2739,10 @@ func (r *Runner) runSpokeTurn(
 		}
 		turn.remaining, turn.pushed, identity, turn.err = r.runSpoke(withHubPullRetries(ctx, pullCtx), spoke, credentialStore, validateLease, drain)
 	}()
+	if errors.Is(turn.err, ErrProviderAuthorizationPending) {
+		r.longPolls.stop(spoke.binding.ProjectID)
+		return turn
+	}
 	now := r.refusalNow()
 	pullSkipped := pullCtx.pullSkipped.Load()
 	if turn.err != nil || !pullSkipped {
@@ -2504,6 +2756,10 @@ func (r *Runner) runSpokeTurn(
 		}
 	default:
 		r.longPolls.stop(spoke.binding.ProjectID)
+		if reason, _, _ := classifySyncRetry(turn.err); reason == syncRetryRefused &&
+			r.OnProviderRefused != nil && identity.providerRequestID != (uuid.UUID{}) {
+			r.OnProviderRefused(spoke.project.Name, identity.providerRequestID)
+		}
 	}
 	return turn
 }
@@ -2577,6 +2833,9 @@ func (r *Runner) runSpoke(
 	// turnCredential is the stored credential this turn sends to the hub.
 	var turnCredential config.FederationCredential
 	defer func() {
+		if errors.Is(resultErr, ErrProviderAuthorizationPending) {
+			return
+		}
 		// Fingerprint before the result hook so the schedule belongs to
 		// the turn, not to a change made after it.
 		var identityErr error
@@ -2595,6 +2854,9 @@ func (r *Runner) runSpoke(
 	cred, _, err := credentialStore.FederationCredential(ctx, spoke.project.UID)
 	if err != nil {
 		return false, false, identity, errors.Join(err, r.DB.RecordFederationSyncError(ctx, binding.ProjectID, err, time.Now().UTC()))
+	}
+	if cred.ProviderAuthorizationPending() {
+		return false, false, identity, ErrProviderAuthorizationPending
 	}
 	turnCredential = cred
 	cred = config.FederationTransportCredential(
@@ -2673,6 +2935,9 @@ func retryPendingClaimsOnceWithFence(
 ) error {
 	if creds.RelayEnrollmentPending {
 		return ErrRelayEnrollmentPending
+	}
+	if creds.ProviderAuthorizationPending() {
+		return ErrProviderAuthorizationPending
 	}
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 		return err
@@ -3274,7 +3539,7 @@ func federationMoveSourceTokens(ctx context.Context, store db.Storage, credentia
 		if !found || credential.Token == "" {
 			continue
 		}
-		if credential.LeavePending || credential.RelayEnrollmentPending {
+		if credential.LeavePending || credential.RelayEnrollmentPending || credential.ProviderAuthorizationPending() {
 			if requiredSources[fromUID] {
 				return nil, db.ErrFederationMoveSourceUnauthorized
 			}

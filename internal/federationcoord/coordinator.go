@@ -17,6 +17,112 @@ type heldSet struct {
 	requests map[chan struct{}]context.CancelFunc
 }
 
+// rwGate is a writer-preferring reader-writer gate whose blocking acquires
+// respect context cancellation. Waiter channels are allocated per blocked
+// caller and cleared on wake so no channel outlives its caller's synctest
+// bubble across tests.
+type rwGate struct {
+	mu             sync.Mutex
+	readers        int
+	writing        bool
+	writersWaiting int
+	waiters        map[chan struct{}]struct{}
+}
+
+func newRWGate() *rwGate {
+	return &rwGate{}
+}
+
+func (g *rwGate) broadcastLocked() {
+	for ch := range g.waiters {
+		close(ch)
+	}
+	clear(g.waiters)
+}
+
+func (g *rwGate) addWaiterLocked() chan struct{} {
+	ch := make(chan struct{})
+	if g.waiters == nil {
+		g.waiters = make(map[chan struct{}]struct{})
+	}
+	g.waiters[ch] = struct{}{}
+	return ch
+}
+
+func (g *rwGate) rlock(ctx context.Context) error {
+	for {
+		g.mu.Lock()
+		if !g.writing && g.writersWaiting == 0 {
+			g.readers++
+			g.mu.Unlock()
+			return nil
+		}
+		ch := g.addWaiterLocked()
+		g.mu.Unlock()
+
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			g.mu.Lock()
+			delete(g.waiters, ch)
+			g.mu.Unlock()
+			return ctx.Err()
+		}
+	}
+}
+
+func (g *rwGate) tryRLock() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.writing || g.writersWaiting > 0 {
+		return false
+	}
+	g.readers++
+	return true
+}
+
+func (g *rwGate) runlock() {
+	g.mu.Lock()
+	g.readers--
+	if g.readers == 0 {
+		g.broadcastLocked()
+	}
+	g.mu.Unlock()
+}
+
+func (g *rwGate) lock(ctx context.Context) error {
+	g.mu.Lock()
+	g.writersWaiting++
+	for g.writing || g.readers > 0 {
+		ch := g.addWaiterLocked()
+		g.mu.Unlock()
+		select {
+		case <-ch:
+			g.mu.Lock()
+		case <-ctx.Done():
+			g.mu.Lock()
+			delete(g.waiters, ch)
+			g.writersWaiting--
+			if g.writersWaiting == 0 && !g.writing {
+				g.broadcastLocked()
+			}
+			g.mu.Unlock()
+			return ctx.Err()
+		}
+	}
+	g.writersWaiting--
+	g.writing = true
+	g.mu.Unlock()
+	return nil
+}
+
+func (g *rwGate) unlock() {
+	g.mu.Lock()
+	g.writing = false
+	g.broadcastLocked()
+	g.mu.Unlock()
+}
+
 // BeginHeld registers a request while its caller holds the sync gate.
 func BeginHeld(key string, cancel context.CancelFunc) func() {
 	value, _ := heldRequests.LoadOrStore(key, &heldSet{requests: make(map[chan struct{}]context.CancelFunc)})
@@ -47,7 +153,9 @@ func BeginSync(
 	projectID int64,
 ) (func(), error) {
 	gate := gateFor(key)
-	gate.RLock()
+	if err := gate.rlock(ctx); err != nil {
+		return nil, err
+	}
 	backendRelease := func() {}
 	if locker, ok := backend.(interface {
 		AcquireFederationProjectSharedLock(context.Context, int64) (func(), error)
@@ -55,11 +163,11 @@ func BeginSync(
 		var err error
 		backendRelease, err = locker.AcquireFederationProjectSharedLock(ctx, projectID)
 		if err != nil {
-			gate.RUnlock()
+			gate.runlock()
 			return nil, err
 		}
 	}
-	return coordinatedRelease(backendRelease, gate.RUnlock), nil
+	return coordinatedRelease(backendRelease, gate.runlock), nil
 }
 
 // ErrBusy asks an interactive caller to retry after an endpoint change finishes.
@@ -68,7 +176,7 @@ var ErrBusy = errors.New("federation endpoint is busy; retry shortly")
 // TryBeginSync admits shared transport without waiting behind a local rebind.
 func TryBeginSync(ctx context.Context, key string, backend any, projectID int64) (func(), error) {
 	gate := gateFor(key)
-	if !gate.TryRLock() {
+	if !gate.tryRLock() {
 		return nil, ErrBusy
 	}
 	backendRelease := func() {}
@@ -77,16 +185,16 @@ func TryBeginSync(ctx context.Context, key string, backend any, projectID int64)
 	}); ok {
 		release, acquired, err := locker.TryAcquireFederationProjectSharedLock(ctx, projectID)
 		if err != nil {
-			gate.RUnlock()
+			gate.runlock()
 			return nil, err
 		}
 		if !acquired {
-			gate.RUnlock()
+			gate.runlock()
 			return nil, ErrBusy
 		}
 		backendRelease = release
 	}
-	return coordinatedRelease(backendRelease, gate.RUnlock), nil
+	return coordinatedRelease(backendRelease, gate.runlock), nil
 }
 
 // BeginRebind drains existing transport operations and prevents new ones from
@@ -98,7 +206,9 @@ func BeginRebind(
 	projectID int64,
 ) (func(), error) {
 	gate := gateFor(key)
-	gate.Lock()
+	if err := gate.lock(ctx); err != nil {
+		return nil, err
+	}
 	if value, ok := heldRequests.Load(key); ok {
 		held := value.(*heldSet)
 		held.mu.Lock()
@@ -112,7 +222,7 @@ func BeginRebind(
 			select {
 			case <-done:
 			case <-ctx.Done():
-				gate.Unlock()
+				gate.unlock()
 				return nil, ctx.Err()
 			}
 		}
@@ -124,11 +234,11 @@ func BeginRebind(
 		var err error
 		backendRelease, err = locker.AcquireFederationProjectExclusiveLock(ctx, projectID)
 		if err != nil {
-			gate.Unlock()
+			gate.unlock()
 			return nil, err
 		}
 	}
-	return coordinatedRelease(backendRelease, gate.Unlock), nil
+	return coordinatedRelease(backendRelease, gate.unlock), nil
 }
 
 func coordinatedRelease(backendRelease, localRelease func()) func() {
@@ -141,7 +251,10 @@ func coordinatedRelease(backendRelease, localRelease func()) func() {
 	}
 }
 
-func gateFor(key string) *sync.RWMutex {
-	gate, _ := projectGates.LoadOrStore(key, &sync.RWMutex{})
-	return gate.(*sync.RWMutex)
+func gateFor(key string) *rwGate {
+	if existing, ok := projectGates.Load(key); ok {
+		return existing.(*rwGate)
+	}
+	gate, _ := projectGates.LoadOrStore(key, newRWGate())
+	return gate.(*rwGate)
 }

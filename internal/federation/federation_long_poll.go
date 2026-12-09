@@ -532,6 +532,9 @@ func (p *hubLongPolls) watch(ctx context.Context, projectID int64, poll *hubLong
 			}
 			var sleep time.Duration
 			reason, _, retryAfter := classifySyncRetry(err)
+			if reason == syncRetryRefused {
+				p.signal(projectID)
+			}
 			if reason == syncRetryUnavailable {
 				p.retries.recordSchedule(projectID, identity, identity, true, err, p.interval, p.now(), &version, binding.UpdatedAt)
 				if held.sleep > 0 {
@@ -707,7 +710,7 @@ func (p *hubLongPolls) pollTarget(ctx context.Context, projectID int64) (db.Fede
 		return binding, config.FederationCredential{}, false
 	}
 	credential, _, err := p.credentials.FederationCredential(ctx, project.UID)
-	if err != nil || credential.RelayEnrollmentPending || credential.LeavePending {
+	if err != nil || credential.RelayEnrollmentPending || credential.LeavePending || credential.ProviderAuthorizationPending() {
 		return binding, config.FederationCredential{}, false
 	}
 	if binding.HubURL == "" || binding.HubProjectID == 0 {

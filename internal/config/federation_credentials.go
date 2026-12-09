@@ -375,7 +375,7 @@ func (c FederationCredential) Metadata() FederationCredentialMetadata {
 	}
 	if c.Provider != nil {
 		metadata.ProviderStatus = string(c.Provider.Status)
-		if metadata.ProviderStatus == "" {
+		if metadata.ProviderStatus == "" || (c.Provider.EndedConfirmed && c.Provider.Status != federationprovider.StatusReleased) {
 			metadata.ProviderStatus = "pending"
 		}
 		if c.LeavePending && c.Provider.Status != federationprovider.StatusReleased {
@@ -386,6 +386,12 @@ func (c FederationCredential) Metadata() FederationCredentialMetadata {
 		}
 	}
 	return metadata
+}
+
+// ProviderAuthorizationPending reports whether a provider-managed credential
+// is not yet ready for hub transport (unapproved or confirmed ended).
+func (c FederationCredential) ProviderAuthorizationPending() bool {
+	return c.Provider != nil && (c.Provider.Status != federationprovider.StatusReady || c.Provider.EndedConfirmed)
 }
 
 // DeleteFederationCredential removes one project credential from

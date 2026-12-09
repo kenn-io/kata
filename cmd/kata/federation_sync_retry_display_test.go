@@ -142,3 +142,25 @@ func TestFederationStatusWithoutReconciliation(t *testing.T) {
 	require.NoError(t, printFederationStatusAgent(cmd, body))
 	require.NotContains(t, agent.String(), "reconciliation")
 }
+
+func TestFederationStatusProviderStatusPresentation(t *testing.T) {
+	for _, tc := range []struct {
+		status string
+		human  string
+	}{
+		{"denied", "provider: denied by the credential provider; retrying automatically; grant access on the hub to resume"},
+		{"pending", "provider: waiting for the credential provider to approve the request; sync resumes automatically"},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			body := api.FederationStatusBody{Statuses: []api.FederationProjectStatus{{ProjectName: "spoke-project", Role: "spoke", ProviderStatus: tc.status}}}
+			var human, agent bytes.Buffer
+			cmd := &cobra.Command{}
+			cmd.SetOut(&human)
+			require.NoError(t, printFederationStatus(cmd, body))
+			require.Contains(t, human.String(), tc.human)
+			cmd.SetOut(&agent)
+			require.NoError(t, printFederationStatusAgent(cmd, body))
+			require.Contains(t, agent.String(), "provider="+tc.status)
+		})
+	}
+}

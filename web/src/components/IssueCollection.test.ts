@@ -2754,11 +2754,14 @@ describe('IssueCollection', () => {
   })
 
   it('mounts the hover copy control only for the hovered or focused row', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    const onSelect = vi.fn()
     const { container } = render(IssueCollection, {
       props: {
         currentView: viewWithIssues(baseIssues),
         issueCatalog: baseIssues,
-        onSelect: vi.fn(),
+        onSelect,
       },
     })
     expect(screen.queryByRole('button', { name: /Copy task ID/ })).toBeNull()
@@ -2767,6 +2770,9 @@ describe('IssueCollection', () => {
     await fireEvent.pointerOver(firstRow)
     expect(screen.getByRole('button', { name: 'Copy task ID pay-rent' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Copy task ID review-example' })).toBeNull()
+    await fireEvent.click(screen.getByRole('button', { name: 'Copy task ID pay-rent' }))
+    expect(writeText).toHaveBeenCalledWith('pay-rent')
+    expect(onSelect).not.toHaveBeenCalled()
 
     const rowsContainer = container.querySelector('.table-rows')!
     await fireEvent.pointerLeave(rowsContainer)

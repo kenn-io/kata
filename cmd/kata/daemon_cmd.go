@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"uuid"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/activity"
@@ -1743,18 +1744,19 @@ func runDaemonProcess(
 	}
 	syncOutcome := daemon.NewSyncOutcomeObserver(telemetryReporter)
 	federationRetries := federation.NewSyncRetries()
-	federationWakes := startFederationRunner(
-		ctx, workers, waitableDrainAdmission, store, publisher, daemonLog, federationRetries, syncOutcome, embeddingWake,
-	)
+	federationWakes := federation.NewWakeQueue()
 	federationWake := federationWakes.WakeAll
 	startDueNotificationSweeper(
 		ctx, workers, waitableDrainAdmission, store, publisher, settings.Timezone, daemonLog,
 	)
 	startAssignmentSweeper(ctx, workers, waitableDrainAdmission, store, publisher, daemonLog)
-	federationConfigHealth, federationConfigProjectStatus := startFederationConfigReconciler(
+	federationConfigHealth, federationConfigProjectStatus, notifyProviderRefused := startFederationConfigReconciler(
 		ctx, workers, waitableDrainAdmission, dcfg, store, federationWake, func(event db.Event, fork activity.Admission) {
 			publisher.EventFrom(event.ProjectID, event, fork)
 		}, publisher.Reset, daemonLog,
+	)
+	startFederationRunner(
+		ctx, workers, waitableDrainAdmission, store, publisher, daemonLog, federationRetries, federationWakes, notifyProviderRefused, syncOutcome, embeddingWake,
 	)
 	gitHubSyncFetcher := newConfiguredGitHubSyncFetcher(dcfg.GitHubSync)
 	gitHubSyncProgress := githubsync.NewProgressTracker()
@@ -2292,18 +2294,20 @@ func startFederationRunner(
 	publisher daemon.EventPublisher,
 	daemonLog *log.Logger,
 	retries *federation.SyncRetries,
+	wake *federation.WakeQueue,
+	onProviderRefused func(string, uuid.UUID),
 	onSpokeResult func(string, int64, error),
 	onSyncComplete ...func(),
-) *federation.WakeQueue {
-	wake := federation.NewWakeQueue()
+) {
 	forwardWakes := daemon.SubscribeFederationWakes(publisher.Broadcaster, store, wake.WakeProject, wake.WakeAll)
 	workers.Go(func() { forwardWakes(ctx) })
 	runner := &federation.Runner{
-		DB:             store,
-		Interval:       federationRunnerInterval(),
-		Wake:           wake,
-		DrainAdmission: drainAdmission,
-		Retries:        retries,
+		DB:                store,
+		Interval:          federationRunnerInterval(),
+		Wake:              wake,
+		DrainAdmission:    drainAdmission,
+		Retries:           retries,
+		OnProviderRefused: onProviderRefused,
 		OnError: func(err error) {
 			daemonLog.Printf("federation: %v", err)
 		},
@@ -2330,7 +2334,6 @@ func startFederationRunner(
 			daemonLog.Printf("claim sweeper: %v", err)
 		}
 	})
-	return wake
 }
 
 // vectorsPathForDSN places the semantic-search sidecar next to the SQLite

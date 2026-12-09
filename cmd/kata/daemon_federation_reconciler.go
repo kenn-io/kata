@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	"uuid"
 
 	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/api"
@@ -15,6 +16,7 @@ type federationConfigReconciler interface {
 	Run(context.Context) error
 	Health() federation.Health
 	ProjectStatus(string) (federation.ProjectReconciliationStatus, bool)
+	NotifyProviderRefused(string, uuid.UUID)
 }
 
 var newFederationConfigReconciler = func(
@@ -33,7 +35,7 @@ func startFederationConfigReconciler(
 	projectEventSink func(db.Event, activity.Admission),
 	projectResetSink func(projectID, cursor int64),
 	daemonLog *log.Logger,
-) (func() api.FederationConfigHealth, func(string) (api.FederationConfigReconciliationStatus, bool)) {
+) (func() api.FederationConfigHealth, func(string) (api.FederationConfigReconciliationStatus, bool), func(string, uuid.UUID)) {
 	if len(daemonConfig.Federation.Projects) == 0 {
 		// Removed provider mappings still have exact cleanup work. A plain
 		// daemon with no provider state needs no reconciliation worker.
@@ -41,14 +43,14 @@ func startFederationConfigReconciler(
 		if err != nil {
 			return func() api.FederationConfigHealth {
 				return api.FederationConfigHealth{Pending: 1, LastErrorCategory: "credential_io"}
-			}, nil
+			}, nil, nil
 		}
 		pendingProvider := false
 		for _, credential := range credentials.Projects {
 			pendingProvider = pendingProvider || credential.Provider != nil
 		}
 		if !pendingProvider {
-			return nil, nil
+			return nil, nil, nil
 		}
 	}
 
@@ -104,5 +106,5 @@ func startFederationConfigReconciler(
 			LastErrorStatus:   status.LastErrorStatus,
 		}, true
 	}
-	return health, projectStatus
+	return health, projectStatus, reconciler.NotifyProviderRefused
 }
