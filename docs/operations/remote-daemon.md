@@ -419,7 +419,8 @@ deployment must hold up its end:
   listener, the proxy-asserted actor overwrites a token identity, so running
   direct token-holding clients and the proxy on the same listener discards their
   token identity. Give the proxy a Unix socket and direct clients a separate TCP
-  port.
+  port. A read-only or issue-scoped token keeps its own identity and limits on
+  a trusted listener: the header never replaces it.
 - **A proxy front-end cannot mint or revoke tokens.** Token-admin endpoints stay
   restricted to the bootstrap or loopback path regardless of the header. The
   proxy asserts identity, never token administration.

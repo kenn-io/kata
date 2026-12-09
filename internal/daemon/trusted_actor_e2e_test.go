@@ -521,3 +521,37 @@ func TestTrustedProxyHeader_DBTokenIdentityHeaderOverwrites(t *testing.T) {
 	assert.Contains(t, out, "upstream_kind=db_token",
 		"the close request used a DB token; that kind must appear in at least one warning")
 }
+
+// A trusted-proxy header names the actor but cannot lift a read-only token's
+// access: creates and closes still answer 403 token_read_only.
+func TestTrustedProxyHeader_ReadOnlyDBTokenStaysReadOnly(t *testing.T) {
+	ts, store, _ := startBearerProxyTestServer(t, "X-Kata-Actor",
+		bearerProxyOpts{Token: "bootstrap-token", RequireTokenIdentity: true})
+	_, _, err := store.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
+		PlaintextToken: "viewer-db-token",
+		Actor:          "viewer",
+		AdminActor:     db.BootstrapActor,
+		Access:         db.APITokenAccessRead,
+	})
+	require.NoError(t, err)
+	setup := map[string]string{"Authorization": "Bearer bootstrap-token", "X-Kata-Actor": "setup"}
+	projectID := trustedProxyCreateProject(t, ts, setup)
+	issueRef := trustedProxyCreateIssue(t, ts, projectID, setup)
+	viewer := map[string]string{"Authorization": "Bearer viewer-db-token", "X-Kata-Actor": "alice"}
+
+	resp, raw := doReq(t, ts, "POST",
+		"/api/v1/projects/"+strconv.FormatInt(projectID, 10)+"/issues",
+		map[string]any{"actor": "alice", "title": "proxied write"}, viewer)
+	assertAPIError(t, resp.StatusCode, raw, http.StatusForbidden, "token_read_only")
+
+	resp, raw = doReq(t, ts, "POST",
+		"/api/v1/projects/"+strconv.FormatInt(projectID, 10)+"/issues/"+issueRef+"/actions/close",
+		map[string]any{"actor": "alice", "reason": "done", "message": "closing through the proxy as a read-only viewer"},
+		viewer)
+	assertAPIError(t, resp.StatusCode, raw, http.StatusForbidden, "token_read_only")
+
+	resp, raw = doReq(t, ts, "GET",
+		"/api/v1/projects/"+strconv.FormatInt(projectID, 10)+"/issues/"+issueRef, nil, viewer)
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "read: %s", raw)
+	assert.Contains(t, string(raw), `"status":"open"`)
+}
