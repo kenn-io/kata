@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -34,6 +35,24 @@ import (
 	"go.kenn.io/kit/safefileio"
 )
 
+type adoptionHandlerFailureKey struct{}
+
+type adoptionHandlerFailures struct {
+	mu     sync.Mutex
+	errors []error
+}
+
+func (f *adoptionHandlerFailures) add(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.errors = append(f.errors, err)
+}
+
+func adoptionHandlerFailure(w http.ResponseWriter, r *http.Request, err error) {
+	r.Context().Value(adoptionHandlerFailureKey{}).(*adoptionHandlerFailures).add(err)
+	http.Error(w, "test handler failed", http.StatusInternalServerError)
+}
+
 type adoptionFixture struct {
 	hub     bridgeHubFixture
 	store   db.Storage
@@ -45,6 +64,12 @@ type adoptionFixture struct {
 
 func newAdoptionFixture(t *testing.T, intercept func(http.ResponseWriter, *http.Request, http.Handler)) adoptionFixture {
 	t.Helper()
+	failures := &adoptionHandlerFailures{}
+	t.Cleanup(func() {
+		failures.mu.Lock()
+		defer failures.mu.Unlock()
+		require.Empty(t, failures.errors, "adoption fixture handler failures")
+	})
 	home, err := os.MkdirTemp("", "kra-adoption-workflow-*")
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, os.RemoveAll(home)) })
@@ -64,17 +89,17 @@ func newAdoptionFixture(t *testing.T, intercept func(http.ResponseWriter, *http.
 	_, _, err = f.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: f.project.ID, Title: "Retained source issue", Author: "original-author"})
 	require.NoError(t, err)
 	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r = r.WithContext(context.WithValue(r.Context(), adoptionHandlerFailureKey{}, failures))
 		forward := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			req, err := http.NewRequestWithContext(r.Context(), r.Method, f.hub.root.server.URL+r.URL.RequestURI(), r.Body) //nolint:gosec // The URL is the fixture's loopback-only httptest server.
 			if err != nil {
-				t.Error(err)
+				adoptionHandlerFailure(w, r, err)
 				return
 			}
 			req.Header = r.Header.Clone()
 			response, err := f.hub.root.server.Client().Do(req) //nolint:gosec // The request targets the fixture's loopback-only httptest server.
 			if err != nil {
-				t.Error(err)
-				w.WriteHeader(http.StatusBadGateway)
+				adoptionHandlerFailure(w, r, err)
 				return
 			}
 			defer func() { _ = response.Body.Close() }()
@@ -314,10 +339,16 @@ func TestAdoptionAdmissionBeforePause(t *testing.T) {
 				response := httptest.NewRecorder()
 				next.ServeHTTP(response, r)
 				var body map[string]any
-				require.NoError(t, json.Unmarshal(response.Body.Bytes(), &body))
+				if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+					adoptionHandlerFailure(w, r, err)
+					return
+				}
 				body[tc.field] = tc.value
 				raw, err := json.Marshal(body)
-				require.NoError(t, err)
+				if err != nil {
+					adoptionHandlerFailure(w, r, err)
+					return
+				}
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = w.Write(raw)
 			})
@@ -378,20 +409,38 @@ func TestAdoptionFrozenResume(t *testing.T) {
 		f = newAdoptionFixture(t, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
 			if r.Method == "POST" && r.URL.Path == publicationPath {
 				raw, err := io.ReadAll(r.Body)
-				require.NoError(t, err)
+				if err != nil {
+					adoptionHandlerFailure(w, r, err)
+					return
+				}
 				r.Body = io.NopCloser(bytes.NewReader(raw))
 				var request struct {
 					Preflight bool           `json:"preflight"`
 					Envelope  jsontext.Value `json:"envelope"`
 				}
-				require.NoError(t, json.Unmarshal(raw, &request))
+				if err := json.Unmarshal(raw, &request); err != nil {
+					adoptionHandlerFailure(w, r, err)
+					return
+				}
 				if !request.Preflight {
 					op, err := f.store.(db.FederationAdoptionStore).FederationAdoption(r.Context(), f.project.ID)
-					require.NoError(t, err)
-					require.Equal(t, "transmitting", op.Phase)
+					if err != nil {
+						adoptionHandlerFailure(w, r, err)
+						return
+					}
+					if op.Phase != "transmitting" {
+						adoptionHandlerFailure(w, r, fmt.Errorf("phase = %q, want transmitting", op.Phase))
+						return
+					}
 					saved, err := config.ReadFederationAdoptionEnvelope(f.home, op.OperationUID, op.Digest)
-					require.NoError(t, err)
-					require.Equal(t, bytes.TrimSpace(saved), bytes.TrimSpace(request.Envelope))
+					if err != nil {
+						adoptionHandlerFailure(w, r, err)
+						return
+					}
+					if !bytes.Equal(bytes.TrimSpace(saved), bytes.TrimSpace(request.Envelope)) {
+						adoptionHandlerFailure(w, r, errors.New("saved envelope differs from transmitted envelope"))
+						return
+					}
 					envelopes = append(envelopes, saved)
 					if refuse {
 						w.Header().Set("Content-Type", "application/json")
@@ -402,14 +451,18 @@ func TestAdoptionFrozenResume(t *testing.T) {
 					if len(envelopes) == 1 {
 						recorder := httptest.NewRecorder()
 						next.ServeHTTP(recorder, r)
-						require.Equal(t, 200, recorder.Code, recorder.Body.String())
+						if recorder.Code != http.StatusOK {
+							adoptionHandlerFailure(w, r, fmt.Errorf("publication status = %d: %s", recorder.Code, recorder.Body.String()))
+							return
+						}
 						w.WriteHeader(503)
 						return
 					}
 				}
 			}
 			if r.URL.Path == "/api/v1/projects/resolve" || r.URL.Path == "/api/v1/projects/init" {
-				t.Error("known publication must never resolve or create by name")
+				adoptionHandlerFailure(w, r, errors.New("known publication must never resolve or create by name"))
+				return
 			}
 			next.ServeHTTP(w, r)
 		})
@@ -537,7 +590,10 @@ func TestAdoptionDisconnectRecovery(t *testing.T) {
 					if strings.HasPrefix(mode, "commit_then_") {
 						recorder := httptest.NewRecorder()
 						next.ServeHTTP(recorder, r)
-						require.Equal(t, 200, recorder.Code, recorder.Body.String())
+						if recorder.Code != http.StatusOK {
+							adoptionHandlerFailure(w, r, fmt.Errorf("publication status = %d: %s", recorder.Code, recorder.Body.String()))
+							return
+						}
 						w.Header().Set("Content-Type", "application/json")
 						w.WriteHeader(404)
 						if mode == "commit_then_404" {
@@ -1079,20 +1135,25 @@ func TestAdoptionPausePrecedesCapture(t *testing.T) {
 	})
 	catalog := f.hub.catalog(f.localOrigin(t))
 	blocked = true
-	captures := 0
+	type captureObservation struct {
+		op  db.FederationAdoptionOperation
+		err error
+	}
+	captures := make(chan captureObservation, 2)
 	probe := &adoptionCaptureProbe{Storage: f.store, FederationAdoptionStore: f.store.(db.FederationAdoptionStore), before: func(ctx context.Context) {
 		op, err := f.store.(db.FederationAdoptionStore).FederationAdoption(ctx, f.project.ID)
-		if err != nil {
-			t.Error(err)
-		} else if op.Phase != "preparing" {
-			t.Errorf("capture phase = %q, want preparing", op.Phase)
+		select {
+		case captures <- captureObservation{op, err}:
+		default:
 		}
-		captures++
 	}}
 	f.local = newAdoptionLocalDaemon(t, probe, catalog)
 	status, raw := adoptionConnect(t, f, false)
 	require.GreaterOrEqual(t, status, 500, string(raw))
-	require.Equal(t, 1, captures)
+	require.Len(t, captures, 1)
+	capture := <-captures
+	require.NoError(t, capture.err)
+	require.Equal(t, "preparing", capture.op.Phase)
 
 }
 
@@ -1200,19 +1261,28 @@ func TestAdoptionPublishedAttachRecovery(t *testing.T) {
 					f := newAdoptionFixture(t, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
 						if r.Method == http.MethodPost && r.URL.Path == publicationPath {
 							raw, err := io.ReadAll(r.Body)
-							require.NoError(t, err)
+							if err != nil {
+								adoptionHandlerFailure(w, r, err)
+								return
+							}
 							r.Body = io.NopCloser(bytes.NewReader(raw))
 							var request struct {
 								Preflight bool           `json:"preflight"`
 								Envelope  jsontext.Value `json:"envelope"`
 							}
-							require.NoError(t, json.Unmarshal(raw, &request))
+							if err := json.Unmarshal(raw, &request); err != nil {
+								adoptionHandlerFailure(w, r, err)
+								return
+							}
 							if !request.Preflight {
 								envelopes = append(envelopes, bytes.Clone(request.Envelope))
 								recorder := httptest.NewRecorder()
 								next.ServeHTTP(recorder, r)
 								var response api.FederationPublicationBody
-								require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &response))
+								if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+									adoptionHandlerFailure(w, r, err)
+									return
+								}
 								replays = append(replays, response.Replayed)
 								maps.Copy(w.Header(), recorder.Header())
 								w.WriteHeader(recorder.Code)
@@ -1230,8 +1300,12 @@ func TestAdoptionPublishedAttachRecovery(t *testing.T) {
 						sync := cfg.FederationAdoptionSync
 						cfg.FederationAdoptionSync = func(ctx context.Context, binding db.FederationBinding, credential config.FederationCredential, pulled func(int64, []db.Event), drained func(context.Context, db.FederationBinding) error) error {
 							op, err := f.store.(db.FederationAdoptionStore).FederationAdoption(ctx, f.project.ID)
-							require.NoError(t, err)
-							require.Equal(t, "attached", op.Phase)
+							if err != nil {
+								return err
+							}
+							if op.Phase != "attached" {
+								return fmt.Errorf("sync phase = %q, want attached", op.Phase)
+							}
 							attached = true
 							return sync(ctx, binding, credential, pulled, drained)
 						}
