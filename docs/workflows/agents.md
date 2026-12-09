@@ -163,8 +163,9 @@ kata agent setup
 Open Codex and run `/hooks` to trust its hooks. You can check readiness with
 `kata agent setup --check`.
 
-To set up other agents, name them with `kata agent setup gemini pi`, or run
-`kata agent-hook install` to set up every configured agent. The
+To install hooks for other agents, run `kata agent-hook install` (to set up every
+configured agent) or name specific harnesses such as `kata agent-hook install gemini pi`;
+then check their user-scope readiness with `kata agent setup --check gemini pi`. The
 `agent-hook install` command and `--contract-only` require Kata 0.19.0 or later.
 User scope is the default. Running bare installation discovers configured agents
 and installs their contract along with every available attention direction.

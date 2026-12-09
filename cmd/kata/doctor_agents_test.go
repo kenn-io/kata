@@ -192,3 +192,68 @@ func TestDoctorAgentRemovedAfterSetup(t *testing.T) {
 	require.Equal(t, "info", string(check.Status), check.Summary)
 	require.Contains(t, check.Summary, "not installed")
 }
+
+func TestDoctorListsPiAndOpenCodeAndSkipsUnconfiguredPrimaryWarnings(t *testing.T) {
+	t.Run("pi and opencode installed without claude or codex config", func(t *testing.T) {
+		home := isolateAgentHookHomes(t)
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, executableName("claude")), []byte("fixture"), 0o700)) //nolint:gosec // Executable fixture in a temporary directory.
+		require.NoError(t, os.WriteFile(filepath.Join(dir, executableName("codex")), []byte("fixture"), 0o700))  //nolint:gosec // Executable fixture in a temporary directory.
+		t.Setenv("PATH", dir)
+
+		_, err := runHookSetup(t, "install", "pi", "--executable", os.Args[0])
+		require.NoError(t, err)
+		_, err = runHookSetup(t, "install", "opencode", "--api", "v2", "--executable", os.Args[0])
+		require.NoError(t, err)
+
+		report := collectDoctor(t.Context())
+		checks := map[string]diagnostics.Check{}
+		for _, check := range report.Checks {
+			checks[check.ID] = check
+		}
+		require.Equal(t, diagnostics.StatusInfo, checks["agent.claude"].Status, checks["agent.claude"].Summary)
+		require.Empty(t, checks["agent.claude"].Fix)
+		require.Equal(t, diagnostics.StatusInfo, checks["agent.codex"].Status, checks["agent.codex"].Summary)
+		require.Empty(t, checks["agent.codex"].Fix)
+		require.Equal(t, diagnostics.StatusOK, checks["agent.pi"].Status, checks["agent.pi"].Summary)
+		require.Contains(t, checks["agent.pi"].Summary, "Pi: Kata hooks are ready")
+		require.Equal(t, diagnostics.StatusOK, checks["agent.opencode"].Status, checks["agent.opencode"].Summary)
+		require.Contains(t, checks["agent.opencode"].Summary, "OpenCode: Kata hooks are ready")
+		require.NoDirExists(t, filepath.Join(home, "codex"))
+	})
+
+	t.Run("configured claude still warns alongside installed pi", func(t *testing.T) {
+		home := isolateAgentHookHomes(t)
+		installClaudeAgentFixture(t)
+		require.NoError(t, os.MkdirAll(filepath.Join(home, "claude"), 0o700))
+		_, err := runHookSetup(t, "install", "pi", "--executable", os.Args[0])
+		require.NoError(t, err)
+
+		report := collectDoctor(t.Context())
+		checks := map[string]diagnostics.Check{}
+		for _, check := range report.Checks {
+			checks[check.ID] = check
+		}
+		require.Equal(t, diagnostics.StatusWarn, checks["agent.claude"].Status, checks["agent.claude"].Summary)
+		require.Equal(t, "kata agent setup", checks["agent.claude"].Fix)
+		require.Equal(t, diagnostics.StatusOK, checks["agent.pi"].Status, checks["agent.pi"].Summary)
+	})
+
+	t.Run("partial pi install warns with install command", func(t *testing.T) {
+		isolateAgentHookHomes(t)
+		t.Setenv("PATH", t.TempDir())
+		_, err := runHookSetup(t, "install", "pi", "--contract-only", "--executable", os.Args[0])
+		require.NoError(t, err)
+
+		report := collectDoctor(t.Context())
+		checks := map[string]diagnostics.Check{}
+		for _, check := range report.Checks {
+			checks[check.ID] = check
+		}
+		require.Equal(t, diagnostics.StatusInfo, checks["agent.claude"].Status, checks["agent.claude"].Summary)
+		require.Contains(t, checks["agent.claude"].Summary, "not installed")
+		require.Equal(t, diagnostics.StatusWarn, checks["agent.pi"].Status, checks["agent.pi"].Summary)
+		require.Contains(t, checks["agent.pi"].Summary, "attention hooks are not installed")
+		require.Equal(t, "kata agent-hook install pi", checks["agent.pi"].Fix)
+	})
+}
