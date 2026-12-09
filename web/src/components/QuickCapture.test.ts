@@ -55,6 +55,36 @@ describe('QuickCapture', () => {
     expect(add.disabled).toBe(true)
   })
 
+  it('starts on a default project, lets an explicit pick win, and falls back to the only project', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    const view = render(QuickCapture, {
+      props: {
+        open: true,
+        defaultProjectUID: 'b',
+        projects: [
+          { uid: 'a', name: 'Alpha' },
+          { uid: 'b', name: 'Beta' },
+        ],
+        onClose: vi.fn(),
+        onSubmit,
+      },
+    })
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
+      target: { value: 'Draft task' },
+    })
+    await fireEvent.click(screen.getByRole('combobox', { name: 'Project: Beta' }))
+    await fireEvent.click(screen.getByRole('option', { name: 'Alpha' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    expect(onSubmit).toHaveBeenCalledWith('Draft task', 'a')
+    await view.rerender({ open: false })
+    await view.rerender({
+      open: true,
+      defaultProjectUID: 'gone',
+      projects: [{ uid: 'a', name: 'Alpha' }],
+    })
+    expect(screen.getByRole('combobox', { name: 'Project: Alpha' })).toBeTruthy()
+  })
+
   it('selects a project and falls back to the Inbox', async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined)
     const view = render(QuickCapture, {
@@ -72,7 +102,7 @@ describe('QuickCapture', () => {
       target: { value: 'Draft task' },
     })
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add' }).disabled).toBe(true)
-    await view.rerender({ inboxUID: 'a' })
+    await view.rerender({ defaultProjectUID: 'a' })
     await fireEvent.click(screen.getByRole('combobox', { name: 'Project: Alpha' }))
     await fireEvent.click(screen.getByRole('option', { name: 'Beta' }))
     await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
@@ -80,9 +110,9 @@ describe('QuickCapture', () => {
     await view.rerender({ open: false })
     await view.rerender({ open: true })
     expect(screen.getByRole('combobox', { name: 'Project: Alpha' })).toBeTruthy()
-    await view.rerender({ inboxUID: 'b' })
+    await view.rerender({ defaultProjectUID: 'b' })
     expect(screen.getByRole('combobox', { name: 'Project: Beta' })).toBeTruthy()
-    await view.rerender({ inboxUID: 'a' })
+    await view.rerender({ defaultProjectUID: 'a' })
     await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
       target: { value: 'Draft task' },
     })

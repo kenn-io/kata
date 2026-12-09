@@ -12,7 +12,7 @@
     disabled?: boolean | undefined
     draftFenceGeneration?: number | undefined
     projects?: { uid: string; name: string }[] | undefined
-    inboxUID?: string | undefined
+    defaultProjectUID?: string | undefined
     onClose: () => void
     onSubmit: (title: string, projectUID?: string) => void | Promise<void>
   }
@@ -25,7 +25,7 @@
     disabled = false,
     draftFenceGeneration = 0,
     projects = undefined,
-    inboxUID = undefined,
+    defaultProjectUID = undefined,
     onClose,
     onSubmit,
   }: Props = $props()
@@ -38,8 +38,8 @@
   const effectiveProjectUID = $derived(
     projects?.some((project) => project.uid === selectedProjectUID)
       ? selectedProjectUID
-      : projects?.some((project) => project.uid === inboxUID)
-        ? inboxUID
+      : projects?.some((project) => project.uid === defaultProjectUID)
+        ? defaultProjectUID
         : !selectedProjectUID && projects?.length === 1
           ? (projects[0]?.uid ?? '')
           : '',

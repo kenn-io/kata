@@ -4307,7 +4307,7 @@ describe('App', () => {
     expect(snapshotViews.every((view) => view === 'all-open')).toBe(true)
   })
 
-  function stubFirstRunWrites() {
+  function stubFirstRunWrites({ staleCatalog = false } = {}) {
     history.replaceState(null, '', '/kata#direct=1')
     sessionStorage.setItem(
       'kata.web.session.v1',
@@ -4321,6 +4321,11 @@ describe('App', () => {
     const writes: { path: string; body: Record<string, unknown> }[] = []
     let importRefused = false
     let projectExists = false
+    const publishCatalog = () => {
+      current.catalog = [
+        { project, stats: { Open: 0, Closed: 0, LastEventAt: '2026-08-01T12:00:00.000Z' } },
+      ]
+    }
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -4332,9 +4337,7 @@ describe('App', () => {
           if (path === '/api/v1/projects') {
             if (typeof body.name !== 'string') throw new Error('Expected a project name')
             project.name = body.name
-            current.catalog = [
-              { project, stats: { Open: 0, Closed: 0, LastEventAt: '2026-08-01T12:00:00.000Z' } },
-            ]
+            if (!staleCatalog) publishCatalog()
             const created = !projectExists
             projectExists = true
             return Response.json({ created, project })
@@ -4370,6 +4373,7 @@ describe('App', () => {
           if (path.endsWith('/issues')) {
             if (typeof body.title !== 'string') throw new Error('Expected a task title')
             issue.title = body.title
+            if (staleCatalog) publishCatalog()
             current.collection = [issue]
             current.catalog[0]!.stats.Open = 1
             return Response.json({ issue }, { status: 201 })
@@ -4394,6 +4398,23 @@ describe('App', () => {
       '/api/v1/projects/7/issues',
     ])
     expect(writes[2]!.body.title).toBe('Renew passport')
+    expect(await screen.findByText('Renew passport')).toBeTruthy()
+  })
+
+  it('writes the first task from the empty Inbox while the catalog is stale', async () => {
+    const { writes } = stubFirstRunWrites({ staleCatalog: true })
+    render(App)
+    const input = await screen.findByRole('textbox', { name: 'Quick capture' })
+    await fireEvent.input(input, { target: { value: 'Renew passport' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(writes.length).toBe(3))
+    expect(writes.map(({ path }) => path)).toEqual([
+      '/api/v1/projects',
+      '/api/v1/projects/7/metadata',
+      '/api/v1/projects/7/issues',
+    ])
+    expect(writes[2]!.body.title).toBe('Renew passport')
+    expect(screen.queryByText('Task project is not available.')).toBeNull()
     expect(await screen.findByText('Renew passport')).toBeTruthy()
   })
 

@@ -1702,7 +1702,9 @@
   projects={projectWideMutationAllowed
     ? projection.projects.map((project) => ({ uid: project.uid, name: project.name }))
     : undefined}
-  inboxUID={inboxProject?.uid}
+  defaultProjectUID={(projectView && !searchFilters.query.trim()
+    ? selectedProject?.uid
+    : undefined) ?? inboxProject?.uid}
   onClose={() => {
     captureOpen = false
   }}

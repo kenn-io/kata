@@ -651,13 +651,18 @@
     return activeDaemonID ? { ...intent, daemonID: activeDaemonID } : intent
   }
 
+  let createdInbox: Pick<ProjectOut, 'id' | 'uid' | 'metadata'> | undefined
+
   async function createProject(name: string, makeInbox = false): Promise<{ changed: boolean }> {
     let changed = false
     const accepted = await runMutation({}, async (context) => {
       const result = await initProject(context.body({ name }, requestActor))
       if (result.status !== 200) return result
       changed = result.data.created
-      return makeInbox ? patchInboxProject(result.data.project, context) : result
+      if (!makeInbox) return result
+      const patched = await patchInboxProject(result.data.project, context)
+      if (patched.status === 200) createdInbox = patched.data.project
+      return patched
     })
     if (!accepted) {
       if (changed && mutationState.kind === 'domain-error') await refreshSnapshot(true)
@@ -767,12 +772,14 @@
     parent?: { projectID: number; projectUID: string; issueUID: string },
     projectUID?: string,
   ): Promise<void> {
+    const isTarget = (project: Pick<ProjectOut, 'uid' | 'metadata'>) =>
+      projectUID ? project.uid === projectUID : project.metadata?.role === 'inbox'
     const project = parent
       ? authority?.snapshot?.catalog?.find(({ project }) => project.id === parent.projectID)
           ?.project
-      : authority?.snapshot?.catalog?.find(({ project }) =>
-          projectUID ? project.uid === projectUID : project.metadata?.role === 'inbox',
-        )?.project
+      : (authority?.snapshot?.catalog?.find(({ project }) => isTarget(project))?.project ??
+        (createdInbox && isTarget(createdInbox) ? createdInbox : undefined))
+    createdInbox = undefined
     if (!project) throw new Error('Task project is not available.')
 
     const create =

@@ -2639,7 +2639,7 @@ describe('AppShell', () => {
     expect(within(drawer).queryByRole('textbox', { name: 'New project name' })).toBeNull()
   })
 
-  test.each(['settings'] as const)(
+  test.each(['settings', 'today'] as const)(
     'creates a task from %s without navigating away',
     async (view) => {
       const current = snapshot()
@@ -2676,6 +2676,76 @@ describe('AppShell', () => {
       expect(onNavigate).not.toHaveBeenCalled()
     },
   )
+
+  test.each([
+    {
+      name: 'a project page',
+      text: undefined,
+      pick: undefined,
+      shown: 'other-project',
+      expected: '01J00000000000000000000003',
+    },
+    {
+      name: 'a project page, choosing the Inbox',
+      text: undefined,
+      pick: 'example-project',
+      shown: 'other-project',
+      expected: '01J00000000000000000000002',
+    },
+    {
+      name: 'a project page with a search',
+      text: 'passport',
+      pick: undefined,
+      shown: 'example-project',
+      expected: '01J00000000000000000000002',
+    },
+  ])('starts New task on $name', async ({ text, pick, shown, expected }) => {
+    const current = snapshot()
+    current.catalog[0]!.project.metadata = { role: 'inbox' }
+    current.catalog.push({
+      ...current.catalog[0]!,
+      project: {
+        ...current.catalog[0]!.project,
+        id: 8,
+        uid: '01J00000000000000000000003',
+        name: 'other-project',
+        metadata: {},
+      },
+    })
+    const onCreateIssue = vi.fn(async () => {})
+    render(AppShell, {
+      props: {
+        route: {
+          kind: 'kata',
+          projectUID: '01J00000000000000000000003',
+          graph: false,
+          filters: {
+            status: [],
+            owner: [],
+            label: [],
+            relationship: [],
+            ...(text ? { text } : {}),
+          },
+        },
+        snapshot: current,
+        loading: false,
+        ...mutationProps({ onCreateIssue }),
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      },
+    })
+
+    await fireEvent.click(screen.getByRole('button', { name: 'New task' }))
+    const input = screen.getByRole('textbox', { name: 'Quick capture' })
+    await fireEvent.input(input, { target: { value: 'Example task' } })
+    await fireEvent.click(screen.getByRole('combobox', { name: `Project: ${shown}` }))
+    if (pick) await fireEvent.click(screen.getByRole('option', { name: pick }))
+    else await fireEvent.keyDown(input, { key: 'Escape' })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() =>
+      expect(onCreateIssue).toHaveBeenCalledWith('Example task', undefined, expected),
+    )
+  })
 
   test('shows a rejected capture error once on Settings', async () => {
     const onCreateIssue = vi.fn().mockRejectedValue(new Error('validation: Action refused'))
