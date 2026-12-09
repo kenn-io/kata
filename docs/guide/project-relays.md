@@ -1,7 +1,7 @@
 ---
 title: Share projects between hubs
 description: Connect a selected project to another Kata daemon, relay it to your devices, and understand sync and recovery.
-last_edited: 2026-12-07
+last_edited: 2026-12-08
 ---
 
 # Share projects between hubs
@@ -212,7 +212,7 @@ source-pause warning. Native project creation currently previews visibility
 workflow accepts no custom visibility restriction. Preflight changes no
 project, credential or file.
 
-The source must be active, standalone and self-contained. Issues, comment
+The source must have visibility `all`; adoption refuses restricted visibility rather than widening access on the hub. The source must be active, standalone and self-contained. Issues, comment
 replies and edits, labels, intra-project links and soft-deleted issues are
 supported. Existing federation, unresolved claims, integrations, automation,
 purge/reset boundaries and non-replayable history are refused. Choose a source

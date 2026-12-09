@@ -160,6 +160,9 @@ func ResumeFederationAdoption(ctx context.Context, cfg ServerConfig, in *api.Con
 		return body, api.NewError(503, "federation_adoption_unavailable", "source store does not support adoption", "", nil)
 	}
 	project, err := cfg.DB.ProjectByName(ctx, in.Body.ProjectName)
+	if errors.Is(err, db.ErrNotFound) {
+		return body, api.NewError(http.StatusNotFound, "project_not_found", "project not found", "", nil)
+	}
 	if err != nil {
 		return body, internalAPIError(err)
 	}
@@ -217,6 +220,13 @@ func ResumeFederationAdoption(ctx context.Context, cfg ServerConfig, in *api.Con
 		}
 		if err := requireAdoptionActorProjectAccess(ctx, cfg.DB, localActor, project.UID); err != nil {
 			return body, err
+		}
+		policy, err := cfg.DB.ProjectAccessPolicy(ctx, project.UID)
+		if err != nil {
+			return body, internalAPIError(err)
+		}
+		if policy.Visibility != "all" {
+			return body, adoptionRestrictedVisibility(policy.Visibility)
 		}
 		operationUID, err := uid.New()
 		if err != nil {
@@ -286,13 +296,26 @@ func ResumeFederationAdoption(ctx context.Context, cfg ServerConfig, in *api.Con
 			if errors.Is(err, db.ErrNotFound) {
 				return projectAccessDenied()
 			}
-			return err
+			if err != nil {
+				return err
+			}
+			var visibility string
+			if err := tx.QueryRowContext(fenceCtx, `SELECT COALESCE((SELECT visibility FROM project_access_policies WHERE project_uid=$1),'all')`, project.UID).Scan(&visibility); err != nil {
+				return err
+			}
+			if visibility != "all" {
+				return adoptionRestrictedVisibility(visibility)
+			}
+			return nil
 		})
 		op, err = native.BeginFederationAdoption(beginCtx, op)
 		ensureFederationReplicaMu.Unlock()
 		if err != nil {
 			if apiErr, ok := errors.AsType[*api.APIError](err); ok {
 				return body, apiErr
+			}
+			if errors.Is(err, db.ErrFederationAdoptionConflict) {
+				return body, adoptionConflict("source changed during adoption admission")
 			}
 			return body, adoptionSourceError(err)
 		}
@@ -323,7 +346,7 @@ func ResumeFederationAdoption(ctx context.Context, cfg ServerConfig, in *api.Con
 		}
 		op = next
 	}
-	raw, _, err := readAdoptionEnvelope(home, op)
+	raw, counts, err := readAdoptionEnvelope(home, op)
 	if err != nil && op.Phase == "frozen" && errors.Is(err, os.ErrNotExist) {
 		rebuilt, captureErr := captureAdoption(ctx, cfg.DB, op)
 		if captureErr != nil {
@@ -339,20 +362,12 @@ func ResumeFederationAdoption(ctx context.Context, cfg ServerConfig, in *api.Con
 		if _, writeErr := config.WriteFederationAdoptionEnvelope(home, op.OperationUID, frozen); writeErr != nil {
 			return body, adoptionRecoveryError()
 		}
-		raw, _, err = readAdoptionEnvelope(home, op)
+		raw, counts, err = readAdoptionEnvelope(home, op)
 	}
 	if err != nil {
 		return body, adoptionRecoveryError()
 	}
 	if op.Phase == "attached" {
-		_, document, err := readAdoptionEnvelope(home, op)
-		if err != nil {
-			return body, adoptionRecoveryError()
-		}
-		counts, err := db.ValidateFederationPublication(document)
-		if err != nil {
-			return body, adoptionRecoveryError()
-		}
 		body.Counts = &api.FederationPublicationCounts{Issues: counts.Issues, Comments: counts.Comments, Events: counts.Events}
 		body.HubProjectID = op.HubProjectID
 		body.OperationUID = op.OperationUID
@@ -398,6 +413,7 @@ func ResumeFederationAdoption(ctx context.Context, cfg ServerConfig, in *api.Con
 			if advanceErr := native.AdvanceFederationAdoption(ctx, op, next); advanceErr != nil {
 				return body, internalAPIError(advanceErr)
 			}
+			return body, api.NewError(e.Status, e.Code, "publication was definitely rejected; disconnect this unused adoption before starting again", adoptionDisconnectCommand(project.Name), nil)
 		}
 		return body, adoptionHubError(err)
 	}
@@ -589,22 +605,25 @@ func adoptionSourceError(err error) error {
 	if errors.Is(err, db.ErrFederationPublicationTooLarge) {
 		return api.NewError(413, "federation_publication_too_large", "source exceeds publication capacity", "reduce the supported source before retrying", nil)
 	}
-	return api.NewError(409, "federation_adoption_ineligible", "source is not an eligible standalone project with self-contained replayable history", "choose a source without project.author_rewritten history; resolve federation, claims, integrations, automation, purge/reset boundaries or external historical references before adopting", nil)
+	if errors.Is(err, db.ErrFederationPublicationInvalid) {
+		return api.NewError(409, "federation_adoption_ineligible", "source is not an eligible standalone project with self-contained replayable history", err.Error(), nil)
+	}
+	return internalAPIError(err)
 }
 
-func readAdoptionEnvelope(home string, op db.FederationAdoptionOperation) ([]byte, db.FederationPublication, error) {
+func readAdoptionEnvelope(home string, op db.FederationAdoptionOperation) ([]byte, db.FederationPublicationCounts, error) {
 	raw, err := config.ReadFederationAdoptionEnvelope(home, op.OperationUID, op.Digest)
 	if err != nil {
-		return nil, db.FederationPublication{}, err
+		return nil, db.FederationPublicationCounts{}, err
 	}
-	document, err := federationpublication.Decode(raw)
+	document, counts, err := federationpublication.DecodeWithCounts(raw)
 	if err != nil {
-		return nil, document, err
+		return nil, db.FederationPublicationCounts{}, err
 	}
 	if document.OperationUID != op.OperationUID || document.SourceInstanceUID != op.SourceInstanceUID || document.ProjectUID != op.ProjectUID || document.TargetInstanceUID != op.TargetInstanceUID || document.ProjectName != op.ProjectName || document.Digest != op.Digest {
-		return nil, document, db.ErrFederationAdoptionConflict
+		return nil, db.FederationPublicationCounts{}, db.ErrFederationAdoptionConflict
 	}
-	return raw, document, nil
+	return raw, counts, nil
 }
 
 func attachAdoption(ctx context.Context, cfg ServerConfig, in *api.ConnectFederationBridgeRequest, hub adoptionHub, op db.FederationAdoptionOperation, hubName string) (db.FederationBinding, config.FederationCredential, error) {
@@ -874,4 +893,8 @@ func disconnectFederationAdoption(ctx context.Context, cfg ServerConfig, in *api
 	}
 	result.Body.Status = "disconnected"
 	return result, true, nil
+}
+
+func adoptionRestrictedVisibility(visibility string) error {
+	return api.NewError(409, "federation_adoption_ineligible", "restricted source cannot be published", "source visibility is "+visibility+"; adoption requires visibility all", nil)
 }

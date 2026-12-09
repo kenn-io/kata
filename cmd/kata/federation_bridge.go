@@ -82,12 +82,17 @@ Retry the identical command after interruptions or a pending result.`,
 				return err
 			}
 			warning := ""
-			if body.Status == "ready" && !body.HubLinksChecked {
+			if body.Status == "ready" && !adoptExisting && !body.HubLinksChecked {
 				warning = "the hub did not check cross-project issue links; connect fails if the project has any"
 			}
 			if currentOutputMode() == outputAgent {
 				if adoptExisting {
-					return writeAgentOKLine(cmd.OutOrStdout(), "federation-bridge-connect", agentRowField("project", body.ProjectName), agentRowField("status", body.Status), agentRowField("phase", body.Phase), agentRowField("operation_uid", body.OperationUID), agentRowField("source_paused", fmt.Sprint(body.SourcePaused)), agentRowField("visibility", body.Visibility), agentOptionalRowField("warning", &body.Warning))
+					fields := []agentField{agentRowField("project", body.ProjectName), agentRowField("status", body.Status), agentRowField("phase", body.Phase), agentRowField("operation_uid", body.OperationUID), agentRowField("source_paused", fmt.Sprint(body.SourcePaused)), agentRowField("visibility", body.Visibility), agentRowField("hub", body.HubCatalog), agentRowField("upstream_account", body.UpstreamAccount), agentRowField("local_account", body.LocalAccount)}
+					if body.Counts != nil {
+						fields = append(fields, agentRowField("issues", fmt.Sprint(body.Counts.Issues)), agentRowField("comments", fmt.Sprint(body.Counts.Comments)), agentRowField("events", fmt.Sprint(body.Counts.Events)))
+					}
+					fields = append(fields, agentOptionalRowField("warning", &body.Warning))
+					return writeAgentOKLine(cmd.OutOrStdout(), "federation-bridge-connect", fields...)
 				}
 				return writeAgentOKLine(cmd.OutOrStdout(), "federation-bridge-connect", agentRowField("project", body.ProjectName), agentRowField("status", body.Status), agentRowField("direction", body.Direction), agentRowField("hub", body.HubCatalog), agentRowField("upstream_account", body.UpstreamAccount), agentRowField("local_account", body.LocalAccount), agentOptionalRowField("warning", &warning))
 			}

@@ -309,13 +309,29 @@ func Capture(ctx context.Context, store db.Storage, projectID int64, p db.Federa
 		publicationAbsent(snapshot.ExportExternalRootBindings(ctx, f)), publicationAbsent(snapshot.ExportExternalFieldStates(ctx, f)),
 		publicationAbsent(snapshot.ExportFederationBindings(ctx, f)), publicationAbsent(snapshot.ExportFederationSyncStatus(ctx, f)),
 		publicationAbsent(snapshot.ExportFederationQuarantine(ctx, f)), publicationAbsent(snapshot.ExportFederationEnrollments(ctx, f)),
-		publicationAbsent(snapshot.ExportIssueClaims(ctx, f)), publicationAbsent(snapshot.ExportPendingClaimRequests(ctx, f)),
+
 		publicationAbsent(snapshot.ExportCronJobs(ctx, f)), publicationAbsent(snapshot.ExportCronWorkflows(ctx, f)), publicationAbsent(snapshot.ExportCronRuns(ctx, f)),
 		publicationAbsent(snapshot.ExportPurgeLog(ctx, f)), publicationAbsent(snapshot.ExportProjectPurgeLog(ctx, f)),
 	}
 	for _, err := range checks {
 		if err != nil {
 			return db.FederationPublication{}, err
+		}
+	}
+	for claim, err := range snapshot.ExportIssueClaims(ctx, f) {
+		if err != nil {
+			return db.FederationPublication{}, err
+		}
+		if claim.ReleasedAt == nil {
+			return db.FederationPublication{}, publicationInvalid(fmt.Errorf("source contains unresolved issue_claim records"))
+		}
+	}
+	for request, err := range snapshot.ExportPendingClaimRequests(ctx, f) {
+		if err != nil {
+			return db.FederationPublication{}, err
+		}
+		if request.ResolvedAt == nil && request.RejectedAt == nil {
+			return db.FederationPublication{}, publicationInvalid(fmt.Errorf("source contains unresolved pending_claim_request records"))
 		}
 	}
 	if err := publicationAppend(&p, budget, snapshot.ExportIssues(ctx, f)); err != nil {
@@ -330,7 +346,7 @@ func Capture(ctx context.Context, store db.Storage, projectID int64, p db.Federa
 	if err := publicationAppend(&p, budget, snapshot.ExportLinks(ctx, f)); err != nil {
 		return db.FederationPublication{}, err
 	}
-	if err := publicationAppend(&p, budget, reader.ExportFederationPublicationEvents(ctx, projectID)); err != nil {
+	if err := publicationAppend(&p, budget, publicationEvents(reader.ExportFederationPublicationEvents(ctx, projectID))); err != nil {
 		return db.FederationPublication{}, err
 	}
 	// Encoding validates original content before canonicalization; decoding
@@ -374,4 +390,17 @@ func publicationAppend[T any](p *db.FederationPublication, budget *publicationBu
 		p.Records = append(p.Records, record)
 	}
 	return nil
+}
+
+func publicationEvents(events iter.Seq2[db.EventExport, error]) iter.Seq2[db.EventExport, error] {
+	return func(yield func(db.EventExport, error) bool) {
+		for event, err := range events {
+			if err == nil && strings.HasPrefix(event.Type, "claim.") {
+				continue
+			}
+			if !yield(event, err) {
+				return
+			}
+		}
+	}
 }

@@ -236,3 +236,8 @@ func publicationLastIDTx(ctx context.Context, tx *sql.Tx) (int64, error) {
 	err := tx.QueryRowContext(ctx, `SELECT last_insert_rowid()`).Scan(&id)
 	return id, err
 }
+
+// CheckFederationPublicationCollisions reports existing entity identities during preflight.
+func (d *Store) CheckFederationPublicationCollisions(ctx context.Context, p db.FederationPublication) error {
+	return db.CheckFederationPublicationEntityCollisions(ctx, d, p)
+}

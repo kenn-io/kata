@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -53,6 +54,7 @@ type FederationPublicationStore interface {
 	// The actor is resolved from current server authentication, never from the
 	// source document's historical authors.
 	PublishFederationProject(context.Context, FederationPublication, string) (FederationPublicationResult, error)
+	CheckFederationPublicationCollisions(context.Context, FederationPublication) error
 }
 
 // FederationPublicationSnapshotReader reads original event rows through the
@@ -274,7 +276,7 @@ func (x publicationIndex) validateEvent(e EventExport, introduced, comments map[
 	switch e.Type {
 	case "issue.created", "issue.snapshot", "issue.updated", "issue.assigned", "issue.unassigned", "issue.assignment_renewed", "issue.assignment_expired", "issue.priority_set", "issue.priority_cleared", "issue.closed", "issue.reopened", "issue.soft_deleted", "issue.restored", "issue.commented", "issue.comment_edited", "issue.labeled", "issue.unlabeled", "issue.linked", "issue.unlinked", "issue.links_changed", "issue.metadata_updated", "project.created", "project.renamed", "project.metadata_updated":
 	default:
-		return errors.New("unsupported publication event type")
+		return fmt.Errorf("unsupported publication event type %q", e.Type)
 	}
 	var payload map[string]jsontext.Value
 	if json.Unmarshal(e.Payload, &payload) != nil || payload == nil {
@@ -505,9 +507,33 @@ func (x publicationIndex) validateProjection(p FoldProjection) error {
 	if len(p.Issues) != len(x.issues) || len(p.Comments) != len(x.comments) {
 		return errors.New("projection/history entity disagreement")
 	}
+	legacyTouches := map[string]map[time.Time]bool{}
+	for _, event := range x.events {
+		if event.Type != "issue.commented" || event.IssueUID == nil {
+			continue
+		}
+		payload := PayloadMap(event.Payload)
+		if len(payload["updated_at"]) != 0 {
+			continue
+		}
+		created, ok := StringValue(payload["created_at"])
+		if !ok {
+			continue
+		}
+		stamp, err := time.Parse(time.RFC3339Nano, created)
+		if err != nil {
+			continue
+		}
+		touches := legacyTouches[*event.IssueUID]
+		if touches == nil {
+			touches = map[time.Time]bool{}
+			legacyTouches[*event.IssueUID] = touches
+		}
+		touches[stamp.UTC()] = true
+	}
 	for _, i := range x.issues {
 		f := p.Issues[i.UID]
-		if f.UID != i.UID || f.ShortID != i.ShortID || f.ProjectUID != x.project.UID || f.Title != i.Title || f.Body != i.Body || f.Author != i.Author || f.Status != i.Status || !reflect.DeepEqual(f.Owner, i.Owner) || !reflect.DeepEqual(f.Priority, i.Priority) || !reflect.DeepEqual(f.ClosedReason, i.ClosedReason) || !publicationEqualTime(f.CreatedAt, i.CreatedAt) || !publicationEqualTime(f.UpdatedAt, i.UpdatedAt) || !publicationEqualTimePtr(f.ClosedAt, i.ClosedAt) || !publicationEqualTimePtr(f.DeletedAt, i.DeletedAt) || !publicationEqualTimePtr(f.AssignmentExpiresOn, i.AssignmentExpiresOn) || !publicationEqualJSON(p.IssueMetadata[i.UID], i.Metadata) {
+		if f.UID != i.UID || f.ShortID != i.ShortID || f.ProjectUID != x.project.UID || f.Title != i.Title || f.Body != i.Body || f.Author != i.Author || f.Status != i.Status || !reflect.DeepEqual(f.Owner, i.Owner) || !reflect.DeepEqual(f.Priority, i.Priority) || !reflect.DeepEqual(f.ClosedReason, i.ClosedReason) || !publicationEqualTime(f.CreatedAt, i.CreatedAt) || !publicationIssueUpdatedAtMatches(legacyTouches[i.UID], f.UpdatedAt, i.UpdatedAt) || !publicationEqualTimePtr(f.ClosedAt, i.ClosedAt) || !publicationEqualTimePtr(f.DeletedAt, i.DeletedAt) || !publicationEqualTimePtr(f.AssignmentExpiresOn, i.AssignmentExpiresOn) || !publicationEqualJSON(p.IssueMetadata[i.UID], i.Metadata) {
 			return errors.New("issue projection/history disagreement")
 		}
 	}
@@ -547,6 +573,21 @@ func (x publicationIndex) validateProjection(p FoldProjection) error {
 		return errors.New("project metadata/history disagreement")
 	}
 	return nil
+}
+
+// Legacy SQLite comments stored nanoseconds for the comment and milliseconds
+// for the issue touch. Accept only the exact truncation of a matching legacy
+// comment, without weakening other projection comparisons.
+func publicationIssueUpdatedAtMatches(legacyTouches map[time.Time]bool, folded, stored string) bool {
+	if publicationEqualTime(folded, stored) {
+		return true
+	}
+	full, err := time.Parse(time.RFC3339Nano, folded)
+	if err != nil {
+		return false
+	}
+	native, err := time.Parse(time.RFC3339Nano, stored)
+	return err == nil && full.Truncate(time.Millisecond).Equal(native) && legacyTouches[full.UTC()]
 }
 
 func publicationEqualTime(a, b string) bool {
@@ -591,7 +632,7 @@ var publicationPayloadFields = map[string]string{
 	"issue.reopened":           "reopened_at updated_at",
 	"issue.soft_deleted":       "deleted_at reason",
 	"issue.restored":           "restored_at updated_at",
-	"issue.commented":          "comment_uid author teammate body created_at reply_to_uid reply_kind idempotency_key idempotency_fingerprint",
+	"issue.commented":          "comment_uid author teammate body created_at updated_at reply_to_uid reply_kind idempotency_key idempotency_fingerprint",
 	"issue.comment_edited":     "comment_uid body edited_at",
 	"issue.labeled":            "label updated_at",
 	"issue.unlabeled":          "label updated_at",
@@ -705,6 +746,44 @@ func publicationPayloadShape(kind string, p map[string]jsontext.Value) error {
 		return requireStrings("name")
 	case "project.renamed", "project.author_rewritten":
 		return requireStrings("from", "to")
+	}
+	return nil
+}
+
+// CheckFederationPublicationEntityCollisions checks destination identity namespaces.
+func CheckFederationPublicationEntityCollisions(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, p FederationPublication) error {
+	groups := map[string][]string{"issues": {}, "comments": {}, "events": {}}
+	for _, record := range p.Records {
+		switch r := record.(type) {
+		case *IssueExport:
+			groups["issues"] = append(groups["issues"], r.UID)
+		case *CommentExport:
+			groups["comments"] = append(groups["comments"], r.UID)
+		case *EventExport:
+			groups["events"] = append(groups["events"], r.UID)
+		}
+	}
+	for _, table := range []string{"issues", "comments", "events"} {
+		ids := groups[table]
+		for len(ids) > 0 {
+			n := min(len(ids), 256)
+			args := make([]any, n)
+			placeholders := make([]string, n)
+			for i := range n {
+				args[i] = ids[i]
+				placeholders[i] = fmt.Sprintf("$%d", i+1)
+			}
+			var found bool
+			if err := q.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM "+table+" WHERE uid IN ("+strings.Join(placeholders, ",")+"))", args...).Scan(&found); err != nil {
+				return err
+			}
+			if found {
+				return ErrFederationPublicationConflict
+			}
+			ids = ids[n:]
+		}
 	}
 	return nil
 }

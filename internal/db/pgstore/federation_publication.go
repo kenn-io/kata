@@ -245,3 +245,8 @@ func (s *Store) publishFederationProjectTx(ctx context.Context, tx *sql.Tx, p db
 	result.CatalogEvent = &event
 	return result, nil
 }
+
+// CheckFederationPublicationCollisions reports existing entity identities during preflight.
+func (s *Store) CheckFederationPublicationCollisions(ctx context.Context, p db.FederationPublication) error {
+	return db.CheckFederationPublicationEntityCollisions(ctx, s, p)
+}

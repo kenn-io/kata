@@ -78,6 +78,9 @@ func registerFederationPublication(h huma.API, cfg ServerConfig) {
 					return nil, publicationAPIError(err)
 				}
 			}
+			if err := store.CheckFederationPublicationCollisions(ctx, document); err != nil {
+				return nil, publicationAPIError(err)
+			}
 			return out, nil
 		}
 		result, err := store.PublishFederationProject(ctx, document, actor)

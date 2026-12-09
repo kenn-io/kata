@@ -269,6 +269,8 @@ func TestAdoptionActorAccessIsRecheckedBeforeInstallingPause(t *testing.T) {
 		next.ServeHTTP(w, r)
 	})
 	teamUID := setAdoptionProjectTeamAccess(t, f.store, f.project.UID, "local-member")
+	_, _, err := f.store.SetProjectAccessPolicy(t.Context(), db.ProjectAccessPolicy{ProjectUID: f.project.UID, Visibility: "all"}, "admin")
+	require.NoError(t, err)
 	origin := f.localOrigin(t)
 	publicationRequests.Store(0)
 	probe := &adoptionActorAccessRevoker{
@@ -281,9 +283,9 @@ func TestAdoptionActorAccessIsRecheckedBeforeInstallingPause(t *testing.T) {
 	status, raw := adoptionConnect(t, f, false)
 	assert.Equal(t, http.StatusNotFound, status, string(raw))
 	assert.Equal(t, "not_found", bridgeErrorCode(t, raw))
-	assert.True(t, probe.revoked.Load(), "the test revokes membership after the precheck reads it")
+	assert.True(t, probe.revoked.Load(), "the test revokes access after the precheck")
 	assert.Zero(t, publicationRequests.Load(), "a failed transactional check must precede hub publication")
-	_, err := f.store.(db.FederationAdoptionStore).FederationAdoption(t.Context(), f.project.ID)
+	_, err = f.store.(db.FederationAdoptionStore).FederationAdoption(t.Context(), f.project.ID)
 	assert.ErrorIs(t, err, db.ErrNotFound, "a failed transactional check must not pause the source")
 	_, err = f.hub.store.ProjectByUID(t.Context(), f.project.UID)
 	assert.ErrorIs(t, err, db.ErrNotFound, "a failed transactional check must not publish the hub project")
@@ -567,6 +569,9 @@ func TestAdoptionDisconnectRecovery(t *testing.T) {
 			})
 			status, raw := adoptionConnect(t, f, false)
 			require.GreaterOrEqual(t, status, 400, string(raw))
+			if mode == "definite_invalid" {
+				require.Contains(t, string(raw), "kata federation bridge disconnect")
+			}
 			native := f.store.(db.FederationAdoptionStore)
 			op, err := native.FederationAdoption(t.Context(), f.project.ID)
 			require.NoError(t, err)
@@ -1089,18 +1094,16 @@ type adoptionActorAccessRevoker struct {
 	revoked atomic.Bool
 }
 
-func (s *adoptionActorAccessRevoker) AccessibleProjectUIDs(ctx context.Context, actor string) ([]string, error) {
-	uids, err := s.Storage.AccessibleProjectUIDs(ctx, actor)
-	if err != nil {
-		return nil, err
-	}
-	if actor == "local-member" && s.revoked.CompareAndSwap(false, true) {
-		_, err := s.SetTeamMembership(ctx, s.teamUID, actor, false, "admin")
-		if err != nil {
-			return nil, err
+func (s *adoptionActorAccessRevoker) BeginFederationAdoption(ctx context.Context, op db.FederationAdoptionOperation) (db.FederationAdoptionOperation, error) {
+	if s.revoked.CompareAndSwap(false, true) {
+		if _, err := s.SetTeamMembership(ctx, s.teamUID, "local-member", false, "admin"); err != nil {
+			return db.FederationAdoptionOperation{}, err
+		}
+		if _, _, err := s.SetProjectAccessPolicy(ctx, db.ProjectAccessPolicy{ProjectUID: op.ProjectUID, Visibility: "teams", TeamUIDs: []string{s.teamUID}}, "admin"); err != nil {
+			return db.FederationAdoptionOperation{}, err
 		}
 	}
-	return uids, nil
+	return s.FederationAdoptionStore.BeginFederationAdoption(ctx, op)
 }
 
 func (s *adoptionCaptureProbe) BeginExportSnapshot(ctx context.Context) (db.Storage, func() error, error) {
@@ -1510,4 +1513,27 @@ func TestAdoptionBridgeStatusShowsRecordedSyncFailure(t *testing.T) {
 	assert.NotEqual(t, "adoption_pending", body.CredentialStatus, "credential status reports the saved credential")
 	require.NotNil(t, body.Federation)
 	require.NotNil(t, body.Federation.LastError)
+}
+
+func TestAdoptionRejectsRestrictedSourceBeforePause(t *testing.T) {
+	f := newAdoptionFixture(t, nil)
+	setAdoptionProjectTeamAccess(t, f.store, f.project.UID, "local-member")
+	for _, preview := range []bool{true, false} {
+		status, raw := adoptionConnect(t, f, preview)
+		require.Equal(t, 409, status, string(raw))
+		require.Equal(t, "federation_adoption_ineligible", bridgeErrorCode(t, raw))
+		require.Contains(t, string(raw), "teams")
+		_, err := f.store.(db.FederationAdoptionStore).FederationAdoption(t.Context(), f.project.ID)
+		require.ErrorIs(t, err, db.ErrNotFound)
+	}
+}
+
+func TestAdoptionMissingSourceReturnsNotFound(t *testing.T) {
+	f := newAdoptionFixture(t, nil)
+	body := bridgeConnectBody("missing-project", true)
+	body["project_name"] = "missing-project"
+	body["adopt_existing"] = true
+	status, _, raw := f.local.request(t, http.MethodPost, "/api/v1/federation/bridges", "", body, bridgeOwnerHeaders)
+	require.Equal(t, 404, status, string(raw))
+	require.Equal(t, "project_not_found", bridgeErrorCode(t, raw))
 }

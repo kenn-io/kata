@@ -518,7 +518,11 @@ func (p *FoldProjection) applyComment(e FoldEvent, payload map[string]jsontext.V
 		createdAt = e.CreatedAt
 	}
 	p.setComment(commentUID, uid, author, teammate, body, createdAt, replyTo, replyKind, editedAt, clockOf(e))
-	p.touchIssue(uid, createdAt)
+	updatedAt, _ := stringValue(payload["updated_at"])
+	if updatedAt == "" {
+		updatedAt = createdAt
+	}
+	p.touchIssue(uid, updatedAt)
 }
 
 func (p *FoldProjection) applyCommentEdited(e FoldEvent, payload map[string]jsontext.Value) {

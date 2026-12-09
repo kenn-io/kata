@@ -112,6 +112,10 @@ var storageScenarios = []scenario{
 		RunFederationAdoptionRevocationRecovery(t, store)
 		return nil
 	}},
+	{name: "FederationPublicationNativeCapture", runWithBackend: func(t *testing.T, store db.Storage, backend Backend) error {
+		RunFederationPublicationNativeCapture(t, store, backend)
+		return nil
+	}},
 	{name: "FederationPublicationCapacity", runWithBackend: func(t *testing.T, store db.Storage, backend Backend) error {
 		RunFederationPublicationCapacity(t, store, backend)
 		return nil
