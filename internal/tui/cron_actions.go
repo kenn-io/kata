@@ -105,15 +105,11 @@ func (m Model) cronActionCurrent(a cronPending) bool {
 		return ref.kind == cronJobs && data.projectErr == nil && data.jobsErr == nil && slices.Contains(data.project.controls, "run_request") && data.project.pause == nil &&
 			job != nil && job.DeletedAt == nil && job.Definition.Enabled && job.Definition.Action.Kind == "execute" && job.DefinitionEventUID == a.expected
 	}
-	if ref.kind != cronRuns || data.projectErr != nil || data.runsErr != nil || !slices.Contains(data.project.controls, "cancel_request") {
+	if ref.kind != cronRuns || data.projectErr != nil || !slices.Contains(data.project.controls, "cancel_request") {
 		return false
 	}
-	for _, run := range data.runs {
-		if run.UID == a.target {
-			return run.Status == "running" && run.Revision == a.revision
-		}
-	}
-	return false
+	run, ok := m.cronShownRun(a.target)
+	return ok && run.Status == "running" && run.Revision == a.revision
 }
 
 // cronArchiveCurrent reports whether the selected job or workflow is still the
@@ -235,10 +231,8 @@ func (m Model) selectedCronAction(kind string) (cronPending, bool) {
 			a.kind = cronResume
 		}
 	}
-	for _, run := range m.cron.data.runs {
-		if run.UID == ref.uid {
-			a.revision = run.Revision
-		}
+	if run, ok := m.cronShownRun(ref.uid); ok {
+		a.revision = run.Revision
 	}
 	return a, m.cronActionCurrent(a)
 }

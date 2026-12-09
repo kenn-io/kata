@@ -1496,10 +1496,16 @@ func requireAPIVersion(ctx context.Context, apiClient *generated.Client, minimum
 		return err
 	}
 	if semver.Compare(reported, "v"+minimum) < 0 {
-		return fmt.Errorf("%s; upgrade the daemon", requirement)
+		return apiVersionError{requirement}
 	}
 	return nil
 }
+
+// apiVersionError reports a daemon older than an operation requires, as
+// distinct from a failed version check.
+type apiVersionError struct{ requirement string }
+
+func (e apiVersionError) Error() string { return e.requirement + "; upgrade the daemon" }
 
 // daemonAPIVersion returns the daemon's API schema version as a semver
 // string with the "v" prefix. It errors, naming requirement, when the health
@@ -1514,7 +1520,7 @@ func daemonAPIVersion(ctx context.Context, apiClient *generated.Client, requirem
 		reported = *health.APISchemaVersion
 	}
 	if !semver.IsValid("v" + reported) {
-		return "", fmt.Errorf("%s; upgrade the daemon", requirement)
+		return "", apiVersionError{requirement}
 	}
 	return "v" + reported, nil
 }

@@ -32,19 +32,26 @@ import (
 // bands across wide terminals so the page reads as a focused document,
 // not a half-empty workspace.
 func (dm detailModel) View(width, height int, chrome viewChrome) string {
+	titleBar := renderTitleBar(width, chrome.scope, chrome.version, chrome.daemon)
+	if height == 1 {
+		return titleBar
+	}
 	if dm.loading {
-		return statusStyle.Render("loading…")
+		return titleBar + "\n" + statusStyle.Render("loading…")
 	}
 	if dm.issue == nil {
-		return statusStyle.Render("no issue selected")
+		return titleBar + "\n" + statusStyle.Render("no issue selected")
 	}
 	if width <= 0 || height < listMinHeight {
-		return dm.renderTinyFallback(width)
+		body := dm.renderTinyFallback(width, max(height-1, 0))
+		if body == "" {
+			return titleBar
+		}
+		return titleBar + "\n" + body
 	}
 	helpRows := detailHelpRows(dm, chrome)
 	footerLines := helpLines(helpRows, width)
 	footer := renderFooterHelpTable(helpRows, width)
-	titleBar := renderTitleBar(width, chrome.scope, chrome.version, chrome.daemon)
 	// Top chrome (title + blank) + bottom chrome (info + footer) frame
 	// the viewport. Whatever rows are left belong to the document.
 	visible := max(height-2-1-footerLines, 1)
@@ -58,15 +65,15 @@ func (dm detailModel) View(width, height int, chrome viewChrome) string {
 }
 
 // renderTinyFallback is the degraded render for terminals below the
-// minimum height. Window the document with whatever space is left so
-// the user still sees something instead of an error or blank screen.
-func (dm detailModel) renderTinyFallback(width int) string {
+// minimum height. Window only the rows the caller can actually display.
+func (dm detailModel) renderTinyFallback(width, visible int) string {
 	if width <= 0 {
 		width = 1
 	}
+	visible = max(visible, 0)
 	docLines, _ := dm.detailDocumentLines(width, viewChrome{})
-	scroll := clampScroll(dm.scroll, len(docLines), detailMinBodyRows)
-	return strings.Join(windowDocLines(docLines, scroll, detailMinBodyRows, width), "\n")
+	scroll := clampScroll(dm.scroll, len(docLines), visible)
+	return strings.Join(windowDocLines(docLines, scroll, visible, width), "\n")
 }
 
 // clampScroll keeps dm.scroll within [0, viewportMaxStart) for the
@@ -475,13 +482,6 @@ func renderInfoPrompt(s inputState, innerWidth int) string {
 // promptTitleFloor is the least width a prompt title keeps when the typed text
 // is itself wider than the row.
 const promptTitleFloor = 8
-
-// detailMinBodyRows / detailMinTabRows are the floors so neither
-// pane collapses to zero on small terminals.
-const (
-	detailMinBodyRows = 4
-	detailMinTabRows  = 3
-)
 
 // detailAnchors records the document row index where each section
 // begins, plus the document row of the section cursor. Tab and j/k

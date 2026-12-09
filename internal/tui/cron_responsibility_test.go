@@ -68,7 +68,11 @@ func TestCronDefinitionUnknownAssignmentInDetail(t *testing.T) {
 		m.width, m.height = 100, 70
 		m.cron.data.jobs[0].Definition.Options = map[string]any{"adapter": "adapter-a", "executor": "preferred-worker"}
 		m.cron.data.runs[0].Actor = "runner"
-		view := ansi.Strip(sendKey(m, tea.KeyEnter).viewBody())
+		m = sendKey(m, tea.KeyEnter)
+		if tab == '2' {
+			m = withJobHistory(m, m.cron.data.runs)
+		}
+		view := ansi.Strip(m.viewBody())
 		require.Contains(t, view, "worker (creator)")
 		require.Regexp(t, `Actor: +unknown`, view)
 		require.Regexp(t, `(?m)Runtime: +unknown *$`, view)

@@ -18,7 +18,7 @@ import (
 	"go.kenn.io/kit/tui/termtext"
 )
 
-var cronTabNames = [...]string{"kata カタ", "jobs", "runs", "workflows"}
+var cronTabNames = [...]string{"kata", "jobs", "runs", "workflows"}
 
 // A nonzero digit past nanoseconds would be lost by time.Parse.
 var cronStepSubnanosecond = regexp.MustCompile(`\.[0-9]{9}[0-9]*[1-9][0-9]*(Z|[+-])`)
@@ -40,6 +40,7 @@ type cronLine struct {
 func cronTabs(tab int) string {
 	names := slices.Clone(cronTabNames[:])
 	names[tab] = tabActive.Render("[" + names[tab] + "]")
+	names[cronKata] += " カタ"
 	return strings.Join(names, " ")
 }
 func cronSchedule(t generated.TriggerResponse) string {
@@ -393,6 +394,7 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 			if uid := deref(j.Definition.Action.WorkflowUID); uid != "" {
 				cronDefinitionLink(&d, p, uid, "", "", true)
 			}
+			cronStatsField(&d, m.cronTopHistory())
 			def := j.Definition
 			if deref(def.Action.Prompt) != "" {
 				d.section("Prompt")
@@ -406,15 +408,17 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 			}
 			d.section("Definition")
 			d.json(def)
-			cronHistory(&d, p, ref)
+			cronJobRuns(&d, m.cronTopHistory(), ref.uid, m.cron.runEvents)
 		}
 	case cronRuns:
-		for _, r := range p.runs {
-			if r.UID != ref.uid {
-				continue
-			}
+		runs, pinned := p.runs, ""
+		if n := len(m.cron.stack); n > 0 && m.cron.stack[n-1].run != nil {
+			runs, pinned = []generated.CronRun{*m.cron.stack[n-1].run}, " · loaded observation, kept on refresh"
+		}
+		if i := slices.IndexFunc(runs, func(r generated.CronRun) bool { return r.UID == ref.uid }); i >= 0 {
+			r := runs[i]
 			name = r.UID
-			d.field("Status", cronRunStatus(r))
+			d.field("Status", cronRunStatus(r)+pinned)
 			if r.Status == "running" && r.Staleness != nil {
 				d.field("Stale at", r.Staleness.StaleAt.Format(time.RFC3339Nano))
 			}
@@ -663,6 +667,7 @@ func cronKeyRows(m Model) []helplayout.HelpItem {
 	}
 	if len(m.cron.stack) == 0 {
 		rows = slices.Insert(rows, 2, helplayout.HelpItem{Key: "/", Description: "filter"})
+		rows = append(rows, helplayout.HelpItem{Key: "Tab/S-Tab", Description: "cycle tabs"})
 	}
 	if jobScope || workflowScope {
 		rows = slices.Insert(rows, 3, helplayout.HelpItem{Key: "n/e", Description: "new/edit"})
@@ -700,17 +705,8 @@ func cronNoticeRows(m Model) int {
 	}
 	return 0
 }
-func renderCron(m Model) string {
-	if m.scope.allProjects || m.scope.projectID == 0 {
-		body := []string{renderTitleBar(m.width, m.scope, kataVersion, m.chrome().daemon), cronTabs(m.cron.tab), "", "Press P to pick a project, then 2 for Jobs, 3 for Runs, or 4 for Workflows."}
-		help := cronHelpRows(m)
-		for range max(m.height-len(body)-helpLines(help, m.width)-cronNoticeRows(m), 1) {
-			body = append(body, "")
-		}
-		return strings.Join(append(body, renderFooterHelpTable(help, m.width)), "\n")
-	}
-	title, header, lines := cronScreen(m)
-	help := cronHelpRows(m)
+
+func cronRenderErrors(m Model) []string {
 	errors := []string{}
 	if m.cron.data != nil {
 		for _, read := range []struct {
@@ -727,6 +723,32 @@ func renderCron(m Model) string {
 			}
 		}
 	}
+	return errors
+}
+
+func cronListViewportRows(m Model, header string, errors []string) int {
+	bodyRows := 3 // tab header, stats line, and the spacer below them
+	if header != "" {
+		bodyRows++
+	}
+	if cronProjectBanner(m) != "" {
+		bodyRows++
+	}
+	return max(m.height-bodyRows-max(len(errors), 1)-helpLines(cronHelpRows(m), m.width)-cronNoticeRows(m), 1)
+}
+
+func renderCron(m Model) string {
+	if m.scope.allProjects || m.scope.projectID == 0 {
+		body := []string{renderTabHeader(m.width, m.cron.tab, m.scope, kataVersion, m.chrome().daemon), "", "Press P to pick a project, then 2 for Jobs, 3 for Runs, or 4 for Workflows."}
+		help := cronHelpRows(m)
+		for range max(m.height-len(body)-helpLines(help, m.width)-cronNoticeRows(m), 1) {
+			body = append(body, "")
+		}
+		return strings.Join(append(body, renderFooterHelpTable(help, m.width)), "\n")
+	}
+	title, header, lines := cronScreen(m)
+	help := cronHelpRows(m)
+	errors := cronRenderErrors(m)
 	query := m.cron.lists[m.cron.tab].query
 	left, right := title, ""
 	if len(m.cron.stack) == 0 {
@@ -745,12 +767,11 @@ func renderCron(m Model) string {
 		}
 	} else if query != "" {
 		right = "/" + query
-	} else if m.cron.out {
+	} else if m.cron.out || (m.cronTopHistory() != nil && m.cronTopHistory().out) {
 		right = "loading…"
 	}
 	body := []string{
-		renderTitleBar(m.width, m.scope, kataVersion, m.chrome().daemon),
-		cronTabs(m.cron.tab),
+		renderTabHeader(m.width, m.cron.tab, m.scope, kataVersion, m.chrome().daemon),
 	}
 	if banner := cronProjectBanner(m); banner != "" {
 		body = append(body, banner)
@@ -762,7 +783,7 @@ func renderCron(m Model) string {
 	if header != "" {
 		body = append(body, tableHeaderStyle.Render("  "+header))
 	}
-	budget := max(m.height-len(body)-max(len(errors), 1)-helpLines(help, m.width)-cronNoticeRows(m), 1)
+	budget := cronListViewportRows(m, header, errors)
 	cursor := min(max(*m.cronCursor(), 0), max(len(lines)-1, 0))
 	start, end := windowBounds(len(lines), cursor, budget)
 	if len(lines) == 0 {
@@ -828,8 +849,7 @@ func cronHelp(m Model) string {
 		intro[i] = strings.Join(termtext.Wrap(s, max(m.width, 1)), "\n")
 	}
 	body := []string{
-		renderTitleBar(m.width, m.scope, kataVersion, m.chrome().daemon),
-		cronTabs(m.cron.tab),
+		renderTabHeader(m.width, m.cron.tab, m.scope, kataVersion, m.chrome().daemon),
 		"",
 		strings.Join(intro, "\n"),
 		"",

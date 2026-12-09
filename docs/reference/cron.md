@@ -852,6 +852,8 @@ Windows filter by start instant, or creation when no start was recorded. The rea
 
 `workflow_uid` matches the `workflow_uid` recorded on each observation. It scans the project index, so sparse matches can examine more than 10,000 index entries. Unknown well-formed job or workflow UIDs return empty statistics, as with the run list.
 
+In `kata tui`, a job's detail on the Jobs tab shows this read for the default window on one line, for example `30d: 42 runs · 92% ok · median 3m12s · p95 8m40s · failing ×3`. The success rate rounds down to a whole percent; the median and p95 are omitted when no run has a duration, and `failing ×N` appears only during a failure streak. When the read is truncated, the label changes to `Since:` followed by the oldest scanned run time in UTC, and `N+ runs` gives the count. The line loads each time the detail opens and refreshes with `r` and with the run list; a slow read does not hold the lists. A failed read, or a daemon older than API 0.89.0, shows a notice on that line and leaves the rest of the detail unchanged.
+
 ## Independent run evidence
 
 To notify an inbox recipient when an observation reports a failure, see [Alert on cron run failures](../guide/cron-failure-alerts.md).
@@ -1395,11 +1397,12 @@ need read capability and never forward.
 | HTTP `listCronRuns` (omitted `limit`) | 100 | 100 |
 | CLI `kata cron run list` | 100 | 100 |
 | TUI Runs tab | Newest 100 (fixed): runs other than `skipped` on 0.92.0+ daemons, runs of any status on older ones | 100 |
+| TUI job detail | 20 (fixed) | 20 |
 | MCP `kata_cron_runs` | 20 | 100 |
 
 The TUI Runs tab does not show skipped runs on 0.92.0+ daemons; list them with `kata cron run list --status skipped` for the same project and daemon.
 
-CLI `--limit` and MCP `limit` accept values from 1 to 100, and MCP uses the shared default for paginated results. HTTP, CLI, and MCP return `next_before_uid`; pass it as `before_uid`, or `--before-uid` in the CLI, for the next page. The TUI loads only the newest page.
+CLI `--limit` and MCP `limit` accept values from 1 to 100, and MCP uses the shared default for paginated results. HTTP, CLI, and MCP return `next_before_uid`; pass it as `before_uid`, or `--before-uid` in the CLI, for the next page. The TUI Runs tab loads only the newest page. A job's TUI detail reads that job's runs 20 at a time and follows `next_before_uid` when you load older runs. Relevant events refresh the newest page until an older page is loaded. Then the pages remain as read, with a possible-change notice after an event; press `r` to reload them. Failed reads retain the loaded pages and offer a retry.
 
 ### Events and records
 

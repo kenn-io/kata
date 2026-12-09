@@ -1,34 +1,34 @@
 kata — keybindings
 
-Global                                 Detail                                               Forms
-?         help                         tab/C-j           next tab                           ctrl+o         save or apply
-q/ctrl+c  quit                         shift+tab/C-k     prev tab                           esc            cancel
-1-4       switch tab                   enter             jump to referenced issue           tab/shift+tab  change field
-P         projects                     esc/backspace     back                               ctrl+e         open editor
-I         inbox                        e                 edit body                          ctrl+u         clear prompt
-D         daemons                      c                 new comment
-F         federation                   R                 typed reply to selected comment    Filters
-C         credentials                  ]                 next comment link                  /       search
-T         attention                    [                 previous comment link              ctrl+t  daemon search (in /)
-L         toggle layout                p                 set parent                         s       cycle status filter
-                                       b                 add blocker                        f       filter (form)
-Graph                                  l                 add related                        c       clear filters
-k           up                         +                 add label                          ctrl+r  reset filter form
-j           down                       -                 remove label
-up/C-p      scroll up                  a                 assign owner
-down/C-n    scroll down                A                 clear owner
-pgup/M-v    page up                    t                 timed assignment
-pgdown/C-v  page down                  !                 set priority
-g/C-M-<     first                      O                 set repeat
-G/C-M->     last                       U                 upload attachment
-enter       open detail                w                 save attachment to a file
-space       expand/collapse            delete/backspace  unlink attachment
+Global                                           Detail                                               Forms
+?         help                                   tab/C-j           next tab                           ctrl+o         save or apply
+q/ctrl+c  quit                                   shift+tab/C-k     prev tab                           esc            cancel
+1-4       switch tab (Tab/Shift+Tab in lists)    enter             jump to referenced issue           tab/shift+tab  change field
+P         projects                               esc/backspace     back                               ctrl+e         open editor
+I         inbox                                  e                 edit body                          ctrl+u         clear prompt
+D         daemons                                c                 new comment
+F         federation                             R                 typed reply to selected comment    Filters
+C         credentials                            ]                 next comment link                  /       search
+T         attention                              [                 previous comment link              ctrl+t  daemon search (in /)
+L         toggle layout                          p                 set parent                         s       cycle status filter
+                                                 b                 add blocker                        f       filter (form)
+Graph                                            l                 add related                        c       clear filters
+k           up                                   +                 add label                          ctrl+r  reset filter form
+j           down                                 -                 remove label
+up/C-p      scroll up                            a                 assign owner
+down/C-n    scroll down                          A                 clear owner
+pgup/M-v    page up                              t                 timed assignment
+pgdown/C-v  page down                            !                 set priority
+g/C-M-<     first                                O                 set repeat
+G/C-M->     last                                 U                 upload attachment
+enter       open detail                          w                 save attachment to a file
+space       expand/collapse                      delete/backspace  unlink attachment
 right       expand
-left        collapse                   Children
-E           expand/collapse all        N      new child
-n           new issue (form)           j/k    move child cursor
-v           toggle flat/nested view    ↑↓     scroll detail viewport
-o           cycle child order          enter  open child
+left        collapse                             Children
+E           expand/collapse all                  N      new child
+n           new issue (form)                     j/k    move child cursor
+v           toggle flat/nested view              ↑↓     scroll detail viewport
+o           cycle child order                    enter  open child
 x           close
 V           close with evidence
 r           reopen
