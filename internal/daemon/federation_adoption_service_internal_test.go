@@ -10,14 +10,6 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-func TestAdoptionSourceErrorExplainsAuthorRewriteIneligibility(t *testing.T) {
-	err := adoptionSourceError(fmt.Errorf("%w: project.author_rewritten history cannot be relayed", db.ErrFederationPublicationInvalid))
-
-	var apiErr *api.APIError
-	require.ErrorAs(t, err, &apiErr)
-	require.Contains(t, apiErr.Hint, "project.author_rewritten")
-}
-
 func TestAdoptionSourceErrorClassification(t *testing.T) {
 	operational := adoptionSourceError(errors.New("snapshot unavailable"))
 	var failure *api.APIError

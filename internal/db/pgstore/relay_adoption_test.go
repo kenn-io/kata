@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
@@ -70,18 +69,14 @@ func TestFederationAdoptionCoordination(t *testing.T) {
 		_, err := s.BeginFederationAdoption(ctx, op)
 		frozen <- err
 	}()
-	early := false
-	select {
-	case err := <-frozen:
-		early = true
-		assert.Fail(t, "freeze passed an admitted writer", "error: %v", err)
-	case <-time.After(100 * time.Millisecond): //nolint:kennlint // deadlinetest: Absence window: the held native lock must keep the competing operation blocked.
-	}
+	require.Eventually(t, func() bool { //nolint:kennlint // deadlinetest: PostgreSQL lock observation requires polling.
+		var blocked bool
+		err := s.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)))`, pid).Scan(&blocked)
+		return err == nil && blocked
+	}, 5*time.Second, 10*time.Millisecond)
 	require.NoError(t, blocker.Commit())
 	require.NoError(t, <-writer)
-	if !early {
-		require.NoError(t, <-frozen)
-	}
+	require.NoError(t, <-frozen)
 	op, err = s.FederationAdoption(ctx, project.ID)
 	require.NoError(t, err)
 	_, _, err = other.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "late", Author: "member"})
@@ -90,6 +85,8 @@ func TestFederationAdoptionCoordination(t *testing.T) {
 	held, err := other.BeginTx(ctx, nil)
 	require.NoError(t, err)
 	defer func() { _ = held.Rollback() }()
+	var heldPID int
+	require.NoError(t, held.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&heldPID))
 	var id int64
 	require.NoError(t, held.QueryRowContext(ctx, `SELECT id FROM projects WHERE id=$1 FOR SHARE`, project.ID).Scan(&id))
 	next := op
@@ -98,17 +95,13 @@ func TestFederationAdoptionCoordination(t *testing.T) {
 	next.EnvelopePath = "path"
 	advanced := make(chan error, 1)
 	go func() { advanced <- s.AdvanceFederationAdoption(ctx, op, next) }()
-	early = false
-	select {
-	case err := <-advanced:
-		early = true
-		assert.Fail(t, "CAS did not take exclusive operation lock", "error: %v", err)
-	case <-time.After(100 * time.Millisecond): //nolint:kennlint // deadlinetest: Absence window: the held native lock must keep the competing operation blocked.
-	}
+	require.Eventually(t, func() bool { //nolint:kennlint // deadlinetest: PostgreSQL lock observation requires polling.
+		var blocked bool
+		err := s.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)))`, heldPID).Scan(&blocked)
+		return err == nil && blocked
+	}, 5*time.Second, 10*time.Millisecond)
 	require.NoError(t, held.Commit())
-	if !early {
-		require.NoError(t, <-advanced)
-	}
+	require.NoError(t, <-advanced)
 	// Both connections compete against one complete expected descriptor.
 	a := next
 	a.Phase = "transmitting"
@@ -207,11 +200,11 @@ func TestFederationAdoptionRootPinDrainsBeforeEligibility(t *testing.T) {
 		_, err := s.BeginFederationAdoption(ctx, db.FederationAdoptionOperation{OperationUID: "00000000000000000000000011", SourceInstanceUID: s.InstanceUID(), ProjectUID: project.UID, ProjectID: project.ID, TargetInstanceUID: "00000000000000000000000012", TargetOrigin: "https://hub.example", Account: "member", CatalogName: "hub", ProjectName: project.Name})
 		frozen <- err
 	}()
-	select {
-	case err := <-frozen:
-		t.Fatalf("Begin passed the admitted root-pin writer: %v", err)
-	case <-time.After(100 * time.Millisecond): //nolint:kennlint // deadlinetest: Absence window while the native pin writer is blocked after admission.
-	}
+	require.Eventually(t, func() bool { //nolint:kennlint // deadlinetest: PostgreSQL lock observation requires polling.
+		var blocked bool
+		err := s.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)))`, pid).Scan(&blocked)
+		return err == nil && blocked
+	}, 5*time.Second, 10*time.Millisecond)
 	require.NoError(t, blocker.Commit())
 	require.NoError(t, <-writer)
 	require.ErrorIs(t, <-frozen, db.ErrFederationAdoptionConflict)

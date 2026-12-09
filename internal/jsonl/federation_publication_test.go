@@ -266,18 +266,6 @@ func TestFederationPublicationPreservesPayloadBytes(t *testing.T) {
 	}
 }
 
-// A capacity refusal must occur while collecting the source, before advancing
-// to later iterators. This uses the native capacity override at a small size.
-func TestFederationPublicationCaptureCapacity(t *testing.T) {
-	source, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "source.db"), db.WithRelayCheckpointCapacity(64))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, source.Close()) })
-	p, _, err := source.CreateProjectAndEvent(t.Context(), "example-project", "writer")
-	require.NoError(t, err)
-	_, err = jsonl.CaptureFederationPublication(t.Context(), source, p.ID, db.FederationPublication{OperationUID: "01K00000000000000000000005", SourceInstanceUID: source.InstanceUID(), ProjectUID: p.UID, TargetInstanceUID: "01K00000000000000000000006", ProjectName: p.Name})
-	require.ErrorIs(t, err, db.ErrFederationPublicationTooLarge)
-}
-
 type publicationBudgetSource struct{ db.Storage }
 type publicationBudgetSnapshot struct {
 	db.Storage
@@ -298,15 +286,26 @@ func (s publicationBudgetSnapshot) ExportFederationPublicationEvents(context.Con
 }
 
 func TestFederationPublicationCaptureStopsAtBudget(t *testing.T) {
-	source, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "source.db"), db.WithRelayCheckpointCapacity(4096))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, source.Close()) })
-	p, _, err := source.CreateProjectAndEvent(t.Context(), "example-project", "writer")
-	require.NoError(t, err)
-	_, _, err = source.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: p.ID, Title: "Large issue", Body: strings.Repeat("x", 8192), Author: "writer"})
-	require.NoError(t, err)
-	_, err = jsonl.CaptureFederationPublication(t.Context(), publicationBudgetSource{source}, p.ID, db.FederationPublication{OperationUID: "01K00000000000000000000005", SourceInstanceUID: source.InstanceUID(), ProjectUID: p.UID, TargetInstanceUID: "01K00000000000000000000006", ProjectName: p.Name})
-	require.ErrorIs(t, err, db.ErrFederationPublicationTooLarge, "later event stream must never be consumed")
+	t.Run("project only", func(t *testing.T) {
+		source, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "source.db"), db.WithRelayCheckpointCapacity(64))
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, source.Close()) })
+		p, _, err := source.CreateProjectAndEvent(t.Context(), "example-project", "writer")
+		require.NoError(t, err)
+		_, err = jsonl.CaptureFederationPublication(t.Context(), source, p.ID, db.FederationPublication{OperationUID: "01K00000000000000000000005", SourceInstanceUID: source.InstanceUID(), ProjectUID: p.UID, TargetInstanceUID: "01K00000000000000000000006", ProjectName: p.Name})
+		require.ErrorIs(t, err, db.ErrFederationPublicationTooLarge)
+	})
+	t.Run("issue before events", func(t *testing.T) {
+		source, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "source.db"), db.WithRelayCheckpointCapacity(4096))
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, source.Close()) })
+		p, _, err := source.CreateProjectAndEvent(t.Context(), "example-project", "writer")
+		require.NoError(t, err)
+		_, _, err = source.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: p.ID, Title: "Large issue", Body: strings.Repeat("x", 8192), Author: "writer"})
+		require.NoError(t, err)
+		_, err = jsonl.CaptureFederationPublication(t.Context(), publicationBudgetSource{source}, p.ID, db.FederationPublication{OperationUID: "01K00000000000000000000005", SourceInstanceUID: source.InstanceUID(), ProjectUID: p.UID, TargetInstanceUID: "01K00000000000000000000006", ProjectName: p.Name})
+		require.ErrorIs(t, err, db.ErrFederationPublicationTooLarge, "later event stream must never be consumed")
+	})
 }
 
 func TestFederationPublicationHistoricalOutsideReference(t *testing.T) {
@@ -395,134 +394,135 @@ func TestFederationPublicationRichHistory(t *testing.T) {
 	}
 }
 
-func TestFederationPublicationCapturesNativeMutationPayloads(t *testing.T) {
-	source, project := publicationSource(t, "sqlite")
-	ctx := t.Context()
-	issues, err := source.ListIssues(ctx, db.ListIssuesParams{ProjectID: project.ID})
-	require.NoError(t, err)
-	require.Len(t, issues, 1)
-	issue := issues[0]
-	peer, _, err := source.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Related peer", Author: "writer"})
-	require.NoError(t, err)
-
-	_, _, _, err = source.UpdateOwner(ctx, issue.ID, new("worker"), "writer")
-	require.NoError(t, err)
-	title := "Renamed issue"
-	clearOwner := ""
-	_, err = source.EditIssueAtomic(ctx, db.EditIssueAtomicParams{IssueID: issue.ID, Actor: "writer", Title: &title, Owner: &clearOwner})
-	require.NoError(t, err)
-	priority := int64(2)
-	_, _, _, err = source.UpdatePriority(ctx, issue.ID, &priority, "writer")
-	require.NoError(t, err)
-	_, _, _, err = source.UpdatePriority(ctx, issue.ID, nil, "writer")
-	require.NoError(t, err)
-	_, err = source.EditIssueAtomic(ctx, db.EditIssueAtomicParams{IssueID: issue.ID, Actor: "writer", AddRelated: []int64{peer.ID}})
-	require.NoError(t, err)
-
-	publication, err := jsonl.CaptureFederationPublication(ctx, source, project.ID, db.FederationPublication{
-		OperationUID: "01K00000000000000000000005", SourceInstanceUID: source.InstanceUID(),
-		ProjectUID: project.UID, TargetInstanceUID: "01K00000000000000000000006", ProjectName: project.Name,
-	})
-	require.NoError(t, err)
-	encoded, err := jsonl.EncodeFederationPublication(publication)
-	require.NoError(t, err)
-	decoded, err := jsonl.DecodeFederationPublication(encoded)
-	require.NoError(t, err)
-
-	var sawIssueEdit, sawPriorityClear, sawRelated bool
-	var beforePayloads, afterPayloads []string
-	for _, record := range publication.Records {
-		if event, ok := record.(*db.EventExport); ok {
-			beforePayloads = append(beforePayloads, string(event.Payload))
-			switch event.Type {
-			case "issue.updated":
-				var payload map[string]jsontext.Value
-				require.NoError(t, json.Unmarshal(event.Payload, &payload))
-				if payload["old_title"] != nil {
-					require.JSONEq(t, `"Portable issue"`, string(payload["old_title"]))
-					require.Equal(t, jsontext.Value("null"), payload["owner"])
-					require.JSONEq(t, `"worker"`, string(payload["old_owner"]))
-					sawIssueEdit = true
-				}
-			case "issue.priority_cleared":
-				var payload map[string]jsontext.Value
-				require.NoError(t, json.Unmarshal(event.Payload, &payload))
-				require.JSONEq(t, `2`, string(payload["old_priority"]))
-				sawPriorityClear = true
-			case "issue.links_changed":
-				var payload map[string]jsontext.Value
-				require.NoError(t, json.Unmarshal(event.Payload, &payload))
-				var refs, uids []string
-				require.NoError(t, json.Unmarshal(payload["related_added"], &refs))
-				require.NoError(t, json.Unmarshal(payload["related_added_uids"], &uids))
-				require.Equal(t, []string{peer.ShortID}, refs)
-				require.Equal(t, []string{peer.UID}, uids)
-				sawRelated = true
-			}
-		}
-	}
-	for _, record := range decoded.Records {
-		if event, ok := record.(*db.EventExport); ok {
-			afterPayloads = append(afterPayloads, string(event.Payload))
-		}
-	}
-	require.Equal(t, beforePayloads, afterPayloads, "publication round trips retain each native payload byte-for-byte")
-	require.True(t, sawIssueEdit)
-	require.True(t, sawPriorityClear)
-	require.True(t, sawRelated)
-}
-
-func TestFederationPublicationCapturesNativeNullOwnerPayloads(t *testing.T) {
+func TestFederationPublicationCapturesNativePayloads(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
 		t.Run(backend, func(t *testing.T) {
-			source, project := publicationSource(t, backend)
-			ctx := t.Context()
-			issues, err := source.ListIssues(ctx, db.ListIssuesParams{ProjectID: project.ID})
-			require.NoError(t, err)
-			require.Len(t, issues, 1)
-			issue := issues[0]
+			t.Run("mutations", func(t *testing.T) {
+				source, project := publicationSource(t, backend)
+				ctx := t.Context()
+				issues, err := source.ListIssues(ctx, db.ListIssuesParams{ProjectID: project.ID})
+				require.NoError(t, err)
+				require.Len(t, issues, 1)
+				issue := issues[0]
+				peer, _, err := source.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Related peer", Author: "writer"})
+				require.NoError(t, err)
 
-			owner := "worker"
-			_, _, changed, err := source.UpdateOwner(ctx, issue.ID, &owner, "writer")
-			require.NoError(t, err)
-			require.True(t, changed)
-			_, unassigned, changed, err := source.UnassignOwner(ctx, issue.ID, "writer", &owner)
-			require.NoError(t, err)
-			require.True(t, changed)
-			require.NotNil(t, unassigned)
+				_, _, _, err = source.UpdateOwner(ctx, issue.ID, new("worker"), "writer")
+				require.NoError(t, err)
+				title := "Renamed issue"
+				clearOwner := ""
+				_, err = source.EditIssueAtomic(ctx, db.EditIssueAtomicParams{IssueID: issue.ID, Actor: "writer", Title: &title, Owner: &clearOwner})
+				require.NoError(t, err)
+				priority := int64(2)
+				_, _, _, err = source.UpdatePriority(ctx, issue.ID, &priority, "writer")
+				require.NoError(t, err)
+				_, _, _, err = source.UpdatePriority(ctx, issue.ID, nil, "writer")
+				require.NoError(t, err)
+				_, err = source.EditIssueAtomic(ctx, db.EditIssueAtomicParams{IssueID: issue.ID, Actor: "writer", AddRelated: []int64{peer.ID}})
+				require.NoError(t, err)
 
-			base := time.Now().UTC().Truncate(time.Second)
-			_, err = source.ClaimOwner(ctx, db.ClaimOwnerParams{
-				IssueID: issue.ID, Actor: owner, TTL: time.Minute, Now: base,
+				publication, err := jsonl.CaptureFederationPublication(ctx, source, project.ID, db.FederationPublication{
+					OperationUID: "01K00000000000000000000005", SourceInstanceUID: source.InstanceUID(),
+					ProjectUID: project.UID, TargetInstanceUID: "01K00000000000000000000006", ProjectName: project.Name,
+				})
+				require.NoError(t, err)
+				encoded, err := jsonl.EncodeFederationPublication(publication)
+				require.NoError(t, err)
+				decoded, err := jsonl.DecodeFederationPublication(encoded)
+				require.NoError(t, err)
+
+				var sawIssueEdit, sawPriorityClear, sawRelated bool
+				var beforePayloads, afterPayloads []string
+				for _, record := range publication.Records {
+					if event, ok := record.(*db.EventExport); ok {
+						beforePayloads = append(beforePayloads, string(event.Payload))
+						switch event.Type {
+						case "issue.updated":
+							var payload map[string]jsontext.Value
+							require.NoError(t, json.Unmarshal(event.Payload, &payload))
+							if payload["old_title"] != nil {
+								require.JSONEq(t, `"Portable issue"`, string(payload["old_title"]))
+								require.Equal(t, jsontext.Value("null"), payload["owner"])
+								require.JSONEq(t, `"worker"`, string(payload["old_owner"]))
+								sawIssueEdit = true
+							}
+						case "issue.priority_cleared":
+							var payload map[string]jsontext.Value
+							require.NoError(t, json.Unmarshal(event.Payload, &payload))
+							require.JSONEq(t, `2`, string(payload["old_priority"]))
+							sawPriorityClear = true
+						case "issue.links_changed":
+							var payload map[string]jsontext.Value
+							require.NoError(t, json.Unmarshal(event.Payload, &payload))
+							var refs, uids []string
+							require.NoError(t, json.Unmarshal(payload["related_added"], &refs))
+							require.NoError(t, json.Unmarshal(payload["related_added_uids"], &uids))
+							require.Equal(t, []string{peer.ShortID}, refs)
+							require.Equal(t, []string{peer.UID}, uids)
+							sawRelated = true
+						}
+					}
+				}
+				for _, record := range decoded.Records {
+					if event, ok := record.(*db.EventExport); ok {
+						afterPayloads = append(afterPayloads, string(event.Payload))
+					}
+				}
+				require.Equal(t, beforePayloads, afterPayloads, "publication round trips retain each native payload byte-for-byte")
+				require.True(t, sawIssueEdit)
+				require.True(t, sawPriorityClear)
+				require.True(t, sawRelated)
 			})
-			require.NoError(t, err)
-			expired, err := source.ExpireAssignments(ctx, db.ExpireAssignmentsParams{
-				ProjectID: project.ID, Now: base.Add(time.Minute),
-			})
-			require.NoError(t, err)
-			require.Len(t, expired, 1)
-			require.Equal(t, "issue.assignment_expired", expired[0].Type)
+			t.Run("null owner", func(t *testing.T) {
+				source, project := publicationSource(t, backend)
+				ctx := t.Context()
+				issues, err := source.ListIssues(ctx, db.ListIssuesParams{ProjectID: project.ID})
+				require.NoError(t, err)
+				require.Len(t, issues, 1)
+				issue := issues[0]
 
-			publication := capturePublication(t, source, project)
-			sawUnassigned, sawExpired := false, false
-			for _, record := range publication.Records {
-				event, ok := record.(*db.EventExport)
-				if !ok {
-					continue
+				owner := "worker"
+				_, _, changed, err := source.UpdateOwner(ctx, issue.ID, &owner, "writer")
+				require.NoError(t, err)
+				require.True(t, changed)
+				_, unassigned, changed, err := source.UnassignOwner(ctx, issue.ID, "writer", &owner)
+				require.NoError(t, err)
+				require.True(t, changed)
+				require.NotNil(t, unassigned)
+
+				base := time.Now().UTC().Truncate(time.Second)
+				_, err = source.ClaimOwner(ctx, db.ClaimOwnerParams{
+					IssueID: issue.ID, Actor: owner, TTL: time.Minute, Now: base,
+				})
+				require.NoError(t, err)
+				expired, err := source.ExpireAssignments(ctx, db.ExpireAssignmentsParams{
+					ProjectID: project.ID, Now: base.Add(time.Minute),
+				})
+				require.NoError(t, err)
+				require.Len(t, expired, 1)
+				require.Equal(t, "issue.assignment_expired", expired[0].Type)
+
+				publication := capturePublication(t, source, project)
+				sawUnassigned, sawExpired := false, false
+				for _, record := range publication.Records {
+					event, ok := record.(*db.EventExport)
+					if !ok {
+						continue
+					}
+					if event.Type != "issue.unassigned" && event.Type != "issue.assignment_expired" {
+						continue
+					}
+					payload := db.PayloadMap(event.Payload)
+					require.Equal(t, jsontext.Value("null"), payload["owner"], event.Type)
+					if event.Type == "issue.unassigned" {
+						sawUnassigned = true
+					} else {
+						sawExpired = true
+					}
 				}
-				if event.Type != "issue.unassigned" && event.Type != "issue.assignment_expired" {
-					continue
-				}
-				payload := db.PayloadMap(event.Payload)
-				require.Equal(t, jsontext.Value("null"), payload["owner"], event.Type)
-				if event.Type == "issue.unassigned" {
-					sawUnassigned = true
-				} else {
-					sawExpired = true
-				}
-			}
-			require.True(t, sawUnassigned)
-			require.True(t, sawExpired)
+				require.True(t, sawUnassigned)
+				require.True(t, sawExpired)
+			})
 		})
 	}
 }
@@ -639,20 +639,6 @@ func TestFederationPublicationCapturesCloseSubjectAndDeleteReason(t *testing.T) 
 			}
 			require.Equal(t, "host-subject", subject)
 			require.Equal(t, "duplicate of another issue", reason)
-		})
-	}
-}
-
-func TestFederationPublicationCapturesNativeComment(t *testing.T) {
-	for _, backend := range []string{"sqlite", "postgres"} {
-		t.Run(backend, func(t *testing.T) {
-			source, project := publicationSource(t, backend)
-			issues, err := source.ListIssues(t.Context(), db.ListIssuesParams{ProjectID: project.ID})
-			require.NoError(t, err)
-			require.Len(t, issues, 1)
-			_, _, err = source.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issues[0].ID, Author: "writer", Body: "Discussion"})
-			require.NoError(t, err)
-			capturePublication(t, source, project)
 		})
 	}
 }

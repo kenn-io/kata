@@ -1,10 +1,11 @@
-package jsonl_test
+package jsonl
 
 import (
 	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json/v2"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -12,7 +13,7 @@ import (
 	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
-	"go.kenn.io/kata/internal/jsonl"
+	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
 // Same-instance backups retain operation markers while project copies omit
@@ -22,7 +23,12 @@ func TestFederationAdoptionOperationExport(t *testing.T) {
 		name string
 		open func(*testing.T) db.Storage
 	}{
-		{"sqlite", func(t *testing.T) db.Storage { return openExportTestDB(t) }},
+		{"sqlite", func(t *testing.T) db.Storage {
+			s, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "source.db"))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = s.Close() })
+			return s
+		}},
 		{"postgres", func(t *testing.T) db.Storage {
 			dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
 			t.Cleanup(cleanup)
@@ -70,12 +76,12 @@ func TestFederationAdoptionOperationExport(t *testing.T) {
 			require.Equal(t, publicationRaw, meta[publicationKey], "native metadata reads include publication identity")
 			require.Equal(t, "portable-value", meta["portable-example"])
 			for _, scoped := range []bool{false, true} {
-				opts := jsonl.ExportOptions{IncludeDeleted: true}
+				opts := ExportOptions{IncludeDeleted: true}
 				if scoped {
 					opts.ProjectID = project.ID
 				}
 				var out bytes.Buffer
-				require.NoError(t, jsonl.Export(ctx, store, &out, opts))
+				require.NoError(t, Export(ctx, store, &out, opts))
 				if scoped {
 					require.NotContains(t, out.String(), "federation.adoption.v1/")
 					require.NotContains(t, out.String(), "federation.publication.v1/")
@@ -83,19 +89,19 @@ func TestFederationAdoptionOperationExport(t *testing.T) {
 					require.Contains(t, out.String(), adoptionKey)
 					require.Contains(t, out.String(), publicationKey)
 				}
-				records, err := jsonl.NewDecoder(bytes.NewReader(out.Bytes())).ReadAll(ctx)
+				records, err := NewDecoder(bytes.NewReader(out.Bytes())).ReadAll(ctx)
 				require.NoError(t, err)
 				var ordinaryMeta, sourceIssue bool
 				for _, record := range records {
 					switch record.Kind {
-					case jsonl.KindMeta:
+					case KindMeta:
 						var m db.MetaKV
 						require.NoError(t, json.Unmarshal(record.Data, &m))
 						if m.Key == "portable-example" {
 							require.Equal(t, "portable-value", m.Value)
 							ordinaryMeta = true
 						}
-					case jsonl.KindIssue:
+					case KindIssue:
 						var exported db.IssueExport
 						require.NoError(t, json.Unmarshal(record.Data, &exported))
 						if exported.UID == issue.UID {
@@ -108,6 +114,26 @@ func TestFederationAdoptionOperationExport(t *testing.T) {
 				require.True(t, ordinaryMeta, "ordinary metadata must survive export, scoped=%v", scoped)
 				require.True(t, sourceIssue, "paused source content must remain readable, scoped=%v", scoped)
 			}
+			if sqlite, ok := store.(*sqlitestore.Store); ok {
+				var cutover bytes.Buffer
+				require.NoError(t, exportForCutover(ctx, sqlite, &cutover, ExportOptions{IncludeDeleted: true}))
+				cutoverMeta := exportedMetaValues(t, cutover.Bytes())
+				require.Equal(t, adoptionRaw, cutoverMeta[adoptionKey])
+				require.Equal(t, publicationRaw, cutoverMeta[publicationKey])
+				require.Equal(t, "portable-value", cutoverMeta["portable-example"])
+				var backup bytes.Buffer
+				require.NoError(t, Export(ctx, store, &backup, ExportOptions{IncludeDeleted: true}))
+				target, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "target.db"))
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = target.Close() })
+				require.NoError(t, Import(ctx, bytes.NewReader(backup.Bytes()), target))
+				var restored bytes.Buffer
+				require.NoError(t, Export(ctx, target, &restored, ExportOptions{IncludeDeleted: true}))
+				meta := exportedMetaValues(t, restored.Bytes())
+				require.Equal(t, adoptionRaw, meta[adoptionKey])
+				require.Equal(t, publicationRaw, meta[publicationKey])
+				require.Equal(t, "portable-value", meta["portable-example"])
+			}
 			// Exclusion must not clear durable control state or unpause writes.
 			retained, err := operations.FederationAdoption(ctx, project.ID)
 			require.NoError(t, err)
@@ -119,4 +145,20 @@ func TestFederationAdoptionOperationExport(t *testing.T) {
 			require.ErrorIs(t, err, db.ErrFederationAdoptionPaused)
 		})
 	}
+}
+
+func exportedMetaValues(t *testing.T, raw []byte) map[string]string {
+	t.Helper()
+	envelopes, err := NewDecoder(bytes.NewReader(raw)).ReadAll(t.Context())
+	require.NoError(t, err)
+	values := make(map[string]string)
+	for _, envelope := range envelopes {
+		if envelope.Kind != KindMeta {
+			continue
+		}
+		var record metaRecord
+		require.NoError(t, json.Unmarshal(envelope.Data, &record))
+		values[record.Key] = record.Value
+	}
+	return values
 }

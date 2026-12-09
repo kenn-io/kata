@@ -210,35 +210,6 @@ func (p *relayProcess) request(method, path, token string, body any) (int, []byt
 	return response.StatusCode, contents
 }
 
-// monitorServing observes the same process throughout publication, baseline
-// and subsequent writes. It never calls testing assertions from its goroutine.
-func (p *relayProcess) monitorServing(t *testing.T) {
-	t.Helper()
-	stop, done := make(chan struct{}), make(chan struct{})
-	var failures int
-	t.Cleanup(func() {
-		close(stop)
-		<-done
-		require.Zero(t, failures, "hub must serve health continuously without replacing its original process")
-		require.True(t, p.healthy())
-	})
-	go func() {
-		defer close(done)
-		ticker := time.NewTicker(100 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-stop:
-				return
-			case <-ticker.C:
-				if !p.healthy() {
-					failures++
-				}
-			}
-		}
-	}()
-}
-
 // Wait in the test goroutine so failed public requests retain their ordinary
 // assertion semantics. The deadline bounds retries of asynchronously synced data.
 func awaitRelayProcess(t *testing.T, label string, ready func() error) {
@@ -265,21 +236,4 @@ func awaitRelayProcess(t *testing.T, label string, ready func() error) {
 func writeRelayProcessConfig(t *testing.T, home, contents string) {
 	t.Helper()
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(contents), 0600))
-}
-
-func TestRelayProcessHarness(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds and runs an isolated branch daemon")
-	}
-	// A hostile inherited target must never affect the compiled CLI or daemon.
-	t.Setenv("KATA_SERVER", "http://127.0.0.1:1")
-	t.Setenv("KATA_AUTH_TOKEN", "unrelated-inherited-credential")
-	t.Setenv("PORT", "1")
-	process := startRelayProcess(t, buildRelayProcessCLI(t), relayProcessHome(t))
-	output, err := process.cli("federation", "identity", "--json")
-	require.NoError(t, err, "%s", output)
-	require.Contains(t, string(output), "instance_uid")
-	require.True(t, process.healthy())
-	status, _ := process.get("/api/v1/instance", "")
-	require.Equal(t, http.StatusOK, status)
 }

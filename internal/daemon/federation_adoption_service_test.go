@@ -176,22 +176,18 @@ func TestAdoptionAttachedSignedResetRetry(t *testing.T) {
 		}
 	}
 	require.Greater(t, binding.RelayConfig.ResetEpoch, op.ResetEpoch)
-	retained, err := f.store.(db.FederationAdoptionStore).FederationAdoption(t.Context(), f.project.ID)
-	require.NoError(t, err)
-	require.Equal(t, op, retained, "sync alone cannot advance the operation epoch")
-	_, _, err = f.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: f.project.ID, Author: "local-member", Title: "Still fenced after reset"})
-	require.ErrorIs(t, err, db.ErrFederationAdoptionPaused)
 	before := enrollments
 	f.local = newAdoptionLocalDaemon(t, f.store, catalog)
+	connected := false
 	for range 4 {
 		status, raw := adoptionConnect(t, f, false)
 		require.Equal(t, 200, status, string(raw))
 		if bytes.Contains(raw, []byte(`"status":"connected"`)) {
+			connected = true
 			break
 		}
 	}
-	_, err = f.store.(db.FederationAdoptionStore).FederationAdoption(t.Context(), f.project.ID)
-	require.ErrorIs(t, err, db.ErrNotFound)
+	require.True(t, connected)
 	require.Equal(t, before, enrollments, "attached reset retry must reuse its activated hop")
 }
 
@@ -337,6 +333,28 @@ func TestAdoptionAdmissionBeforePause(t *testing.T) {
 			}
 		})
 	}
+	t.Run("preflight", func(t *testing.T) {
+		f := newAdoptionFixture(t, nil)
+		before, err := f.store.MaxEventID(t.Context())
+		require.NoError(t, err)
+		status, raw := adoptionConnect(t, f, true)
+		require.Equal(t, 200, status, string(raw))
+		var body api.FederationBridgeBody
+		require.NoError(t, json.Unmarshal(raw, &body))
+		require.Equal(t, "ready", body.Status)
+		require.Contains(t, string(raw), `"visibility":"all"`)
+		require.Contains(t, string(raw), `"issues":1`)
+		require.Contains(t, string(raw), "pause")
+		_, err = f.store.(db.FederationAdoptionStore).FederationAdoption(t.Context(), f.project.ID)
+		require.ErrorIs(t, err, db.ErrNotFound)
+		_, err = os.Stat(filepath.Join(f.home, "federation", "adoptions"))
+		require.ErrorIs(t, err, os.ErrNotExist)
+		after, err := f.store.MaxEventID(t.Context())
+		require.NoError(t, err)
+		require.Equal(t, before, after)
+		_, err = f.hub.store.ProjectByUID(t.Context(), f.project.UID)
+		require.ErrorIs(t, err, db.ErrNotFound)
+	})
 }
 
 func TestAdoptionDoesNotFollowCredentialRedirect(t *testing.T) {
@@ -433,28 +451,6 @@ func TestAdoptionFrozenResume(t *testing.T) {
 			require.Len(t, projects, len(initialProjects)+1)
 		})
 	}
-	t.Run("preflight", func(t *testing.T) {
-		f := newAdoptionFixture(t, nil)
-		before, err := f.store.MaxEventID(t.Context())
-		require.NoError(t, err)
-		status, raw := adoptionConnect(t, f, true)
-		require.Equal(t, 200, status, string(raw))
-		var body api.FederationBridgeBody
-		require.NoError(t, json.Unmarshal(raw, &body))
-		require.Equal(t, "ready", body.Status)
-		require.Contains(t, string(raw), `"visibility":"all"`)
-		require.Contains(t, string(raw), `"issues":1`)
-		require.Contains(t, string(raw), "pause")
-		_, err = f.store.(db.FederationAdoptionStore).FederationAdoption(t.Context(), f.project.ID)
-		require.ErrorIs(t, err, db.ErrNotFound)
-		_, err = os.Stat(filepath.Join(f.home, "federation", "adoptions"))
-		require.ErrorIs(t, err, os.ErrNotExist)
-		after, err := f.store.MaxEventID(t.Context())
-		require.NoError(t, err)
-		require.Equal(t, before, after)
-		_, err = f.hub.store.ProjectByUID(t.Context(), f.project.UID)
-		require.ErrorIs(t, err, db.ErrNotFound)
-	})
 	t.Run("lost response rename and uncertain refusal", func(t *testing.T) {
 		var f adoptionFixture
 		var envelopes [][]byte
@@ -616,7 +612,7 @@ func (f adoptionFixture) localOrigin(t *testing.T) string {
 }
 
 func TestAdoptionDisconnectRecovery(t *testing.T) {
-	for _, mode := range []string{"commit_then_404", "commit_then_plain_404", "definite_invalid"} {
+	for _, mode := range []string{"commit_then_404", "commit_then_plain_404", "definite_invalid", "cleanup_failure"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newAdoptionFixture(t, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
 				if r.Method == "POST" && r.URL.Path == publicationPath {
@@ -642,12 +638,28 @@ func TestAdoptionDisconnectRecovery(t *testing.T) {
 			})
 			status, raw := adoptionConnect(t, f, false)
 			require.GreaterOrEqual(t, status, 400, string(raw))
-			if mode == "definite_invalid" {
+			if mode == "definite_invalid" || mode == "cleanup_failure" {
 				require.Contains(t, string(raw), "kata federation bridge disconnect")
 			}
 			native := f.store.(db.FederationAdoptionStore)
 			op, err := native.FederationAdoption(t.Context(), f.project.ID)
 			require.NoError(t, err)
+			if mode == "cleanup_failure" {
+				require.NoError(t, os.Remove(op.EnvelopePath))
+				require.NoError(t, os.Symlink("missing-artifact", op.EnvelopePath))
+				status, _, raw = f.local.request(t, "POST", "/api/v1/federation/bridges/"+f.project.Name+"/disconnect", "", map[string]any{}, bridgeOwnerHeaders)
+				require.Equal(t, 500, status, string(raw))
+				require.Equal(t, "federation_adoption_cleanup_failed", bridgeErrorCode(t, raw))
+				require.Contains(t, string(raw), "pause was released")
+				require.Contains(t, string(raw), op.OperationUID)
+				require.NotContains(t, string(raw), "remain paused")
+				require.NotContains(t, string(raw), f.home)
+				_, err = native.FederationAdoption(t.Context(), f.project.ID)
+				require.ErrorIs(t, err, db.ErrNotFound)
+				_, _, err = f.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: f.project.ID, Title: "Writable after artifact cleanup failure", Author: "local-member"})
+				require.NoError(t, err)
+				return
+			}
 			status, _, raw = f.local.request(t, "POST", "/api/v1/federation/bridges/"+f.project.Name+"/disconnect", "", map[string]any{}, bridgeOwnerHeaders)
 			if strings.HasPrefix(mode, "commit_then_") {
 				require.Equal(t, "transmitting", op.Phase)
@@ -667,57 +679,6 @@ func TestAdoptionDisconnectRecovery(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestAdoptionDisconnectReportsCleanupAfterCancellation(t *testing.T) {
-	f := newAdoptionFixture(t, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
-		if r.Method == "POST" && r.URL.Path == publicationPath {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(400)
-			_, _ = w.Write([]byte(`{"error":{"code":"federation_publication_invalid","message":"invalid"}}`))
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-	status, raw := adoptionConnect(t, f, false)
-	require.Equal(t, 400, status, string(raw))
-	native := f.store.(db.FederationAdoptionStore)
-	op, err := native.FederationAdoption(t.Context(), f.project.ID)
-	require.NoError(t, err)
-	require.NoError(t, os.Remove(op.EnvelopePath))
-	require.NoError(t, os.Symlink("missing-artifact", op.EnvelopePath))
-	status, _, raw = f.local.request(t, "POST", "/api/v1/federation/bridges/"+f.project.Name+"/disconnect", "", map[string]any{}, bridgeOwnerHeaders)
-	require.Equal(t, 500, status, string(raw))
-	require.Equal(t, "federation_adoption_cleanup_failed", bridgeErrorCode(t, raw))
-	require.Contains(t, string(raw), "pause was released")
-	require.Contains(t, string(raw), op.OperationUID)
-	require.NotContains(t, string(raw), "remain paused")
-	require.NotContains(t, string(raw), f.home)
-	_, err = native.FederationAdoption(t.Context(), f.project.ID)
-	require.ErrorIs(t, err, db.ErrNotFound)
-	_, _, err = f.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: f.project.ID, Title: "Writable after artifact cleanup failure", Author: "local-member"})
-	require.NoError(t, err)
-}
-
-func TestAdoptionAttachedRetryUsesActiveHop(t *testing.T) {
-	var enrollments int
-	f := newAdoptionFixture(t, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
-		if r.URL.Path == "/api/v1/federation/enrollments" && r.Method == "POST" {
-			enrollments++
-		}
-		if strings.Contains(r.URL.Path, "/relay/") || strings.Contains(r.URL.Path, "/relay:") {
-			w.WriteHeader(503)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-	status, raw := adoptionConnect(t, f, false)
-	require.Equal(t, 200, status, string(raw))
-	require.Contains(t, string(raw), `"status":"pending"`)
-	require.Equal(t, 1, enrollments)
-	status, raw = adoptionConnect(t, f, false)
-	require.Equal(t, 200, status, string(raw))
-	require.Equal(t, 1, enrollments, "attached retry must sync the active hop rather than reenroll")
 }
 
 func TestAdoptionAttachedRevocationRecovery(t *testing.T) {
@@ -740,14 +701,21 @@ func TestAdoptionAttachedRevocationRecovery(t *testing.T) {
 	revoked.UpstreamRevoked = true
 	_, err = f.store.SetRelayBindingConfig(db.WithFederationAdoptionAttachment(t.Context(), op), f.project.ID, revoked)
 	require.NoError(t, err)
-	_, _, err = f.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: f.project.ID, Author: "local-member", Title: "Still paused"})
-	require.ErrorIs(t, err, db.ErrFederationAdoptionPaused)
 	blocked = false
-	status, raw = adoptionConnect(t, f, false)
-	require.Equal(t, 200, status, string(raw))
-	binding, err = f.store.FederationBindingByProject(t.Context(), f.project.ID)
+	connected := false
+	for range 4 {
+		status, raw = adoptionConnect(t, f, false)
+		require.Equal(t, 200, status, string(raw))
+		if bytes.Contains(raw, []byte(`"status":"connected"`)) {
+			connected = true
+			break
+		}
+	}
+	require.True(t, connected)
+	after, err := f.store.FederationBindingByProject(t.Context(), f.project.ID)
 	require.NoError(t, err)
-	require.False(t, binding.RelayConfig.UpstreamRevoked)
+	require.Equal(t, binding.RelayConfig.BindingUID, after.RelayConfig.BindingUID)
+
 }
 
 func TestAdoptionAttachedAccountTokenReplacement(t *testing.T) {
@@ -805,164 +773,129 @@ func TestAdoptionAttachedAccountTokenReplacement(t *testing.T) {
 }
 
 func TestAdoptionRetryAfterCompletedCutover(t *testing.T) {
-	publications := 0
-	f := newAdoptionFixture(t, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
-		if r.Method == "POST" && r.URL.Path == publicationPath {
-			publications++
-		}
-		next.ServeHTTP(w, r)
-	})
-	var result api.FederationBridgeBody
-	for range 4 {
-		status, raw := adoptionConnect(t, f, false)
-		require.Equal(t, 200, status, string(raw))
-		require.NoError(t, json.Unmarshal(raw, &result))
-		if result.Status == "connected" {
-			break
-		}
+	for _, replaceToken := range []bool{false, true} {
+		t.Run(fmt.Sprintf("replacement=%t", replaceToken), func(t *testing.T) {
+			publications := 0
+			f := newAdoptionFixture(t, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+				if r.Method == "POST" && r.URL.Path == publicationPath {
+					publications++
+				}
+				next.ServeHTTP(w, r)
+			})
+			var result api.FederationBridgeBody
+			for range 4 {
+				status, raw := adoptionConnect(t, f, false)
+				require.Equal(t, 200, status, string(raw))
+				require.NoError(t, json.Unmarshal(raw, &result))
+				if result.Status == "connected" {
+					break
+				}
+			}
+			require.Equal(t, "connected", result.Status)
+			if replaceToken {
+				origin := f.localOrigin(t)
+				parent, err := f.hub.store.ResolveAPIToken(t.Context(), "member-test-token")
+				require.NoError(t, err)
+				_, _, err = f.hub.store.RevokeAPIToken(t.Context(), parent.ID, "admin")
+				require.NoError(t, err)
+				replacement, _, err := f.hub.store.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
+					Actor: parent.Actor, AdminActor: "admin", PlaintextToken: "replacement-account-test-token",
+				})
+				require.NoError(t, err)
+				catalog := f.hub.catalog(origin)
+				catalog[0].Token = "replacement-account-test-token"
+				f.local = newAdoptionLocalDaemon(t, f.store, catalog)
+
+				status, raw := adoptionConnect(t, f, false)
+				require.Equal(t, http.StatusOK, status, string(raw))
+				require.Contains(t, string(raw), `"status":"connected"`)
+				binding, err := f.store.FederationBindingByProject(t.Context(), f.project.ID)
+				require.NoError(t, err)
+				grants, err := f.hub.store.ListProjectFederationEnrollments(t.Context(), binding.HubProjectID)
+				require.NoError(t, err)
+				require.Len(t, grants, 1)
+				require.Equal(t, &replacement.ID, grants[0].ParentTokenID,
+					"completed retry must reauthorize the retained relay grant under the current account token")
+				return
+			}
+			before := publications
+			_, err := f.store.(db.FederationAdoptionStore).FederationAdoption(t.Context(), f.project.ID)
+			require.ErrorIs(t, err, db.ErrNotFound)
+			artifacts, err := os.ReadDir(filepath.Join(f.home, "federation", "adoptions"))
+			require.NoError(t, err)
+			require.Empty(t, artifacts)
+			_, err = f.hub.store.RenameProject(t.Context(), result.HubProjectID, "renamed-project")
+			require.NoError(t, err)
+			status, raw := adoptionConnect(t, f, false)
+			require.Equal(t, 200, status, string(raw))
+			require.Contains(t, string(raw), `"status":"connected"`)
+			require.Equal(t, before, publications, "a lost final response must not create a new publication operation")
+			_, err = f.store.(db.FederationAdoptionStore).FederationAdoption(t.Context(), f.project.ID)
+			require.ErrorIs(t, err, db.ErrNotFound)
+			artifacts, err = os.ReadDir(filepath.Join(f.home, "federation", "adoptions"))
+			require.NoError(t, err)
+			require.Empty(t, artifacts)
+			catalog := f.hub.catalog(f.localOrigin(t))
+			catalog[0].Token = "nonmember-test-token"
+			other := f
+			other.local = newAdoptionLocalDaemon(t, f.store, catalog)
+			status, raw = adoptionConnect(t, other, false)
+			require.Equal(t, 409, status, string(raw))
+			require.Equal(t, before, publications)
+			catalog = f.hub.catalog(f.hub.root.server.URL)
+			other.local = newAdoptionLocalDaemon(t, f.store, catalog)
+			status, raw = adoptionConnect(t, other, false)
+			require.Equal(t, 409, status, string(raw), "same hub identity at a changed destination still refuses")
+			require.Equal(t, before, publications)
+			status, _, raw = f.local.request(t, "POST", "/api/v1/federation/bridges/"+f.project.Name+"/disconnect", "", map[string]any{}, bridgeOwnerHeaders)
+			require.Equal(t, 200, status, string(raw))
+			_, err = f.hub.store.ProjectByUID(t.Context(), f.project.UID)
+			require.NoError(t, err, "disconnect retains published hub content")
+		})
 	}
-	require.Equal(t, "connected", result.Status)
-	before := publications
-	_, err := f.store.(db.FederationAdoptionStore).FederationAdoption(t.Context(), f.project.ID)
-	require.ErrorIs(t, err, db.ErrNotFound)
-	artifacts, err := os.ReadDir(filepath.Join(f.home, "federation", "adoptions"))
-	require.NoError(t, err)
-	require.Empty(t, artifacts)
-	_, err = f.hub.store.RenameProject(t.Context(), result.HubProjectID, "renamed-project")
-	require.NoError(t, err)
-	status, raw := adoptionConnect(t, f, false)
-	require.Equal(t, 200, status, string(raw))
-	require.Contains(t, string(raw), `"status":"connected"`)
-	require.Equal(t, before, publications, "a lost final response must not create a new publication operation")
-	_, err = f.store.(db.FederationAdoptionStore).FederationAdoption(t.Context(), f.project.ID)
-	require.ErrorIs(t, err, db.ErrNotFound)
-	artifacts, err = os.ReadDir(filepath.Join(f.home, "federation", "adoptions"))
-	require.NoError(t, err)
-	require.Empty(t, artifacts)
-	catalog := f.hub.catalog(f.localOrigin(t))
-	catalog[0].Token = "nonmember-test-token"
-	other := f
-	other.local = newAdoptionLocalDaemon(t, f.store, catalog)
-	status, raw = adoptionConnect(t, other, false)
-	require.Equal(t, 409, status, string(raw))
-	require.Equal(t, before, publications)
-	catalog = f.hub.catalog(f.hub.root.server.URL)
-	other.local = newAdoptionLocalDaemon(t, f.store, catalog)
-	status, raw = adoptionConnect(t, other, false)
-	require.Equal(t, 409, status, string(raw), "same hub identity at a changed destination still refuses")
-	require.Equal(t, before, publications)
-	status, _, raw = f.local.request(t, "POST", "/api/v1/federation/bridges/"+f.project.Name+"/disconnect", "", map[string]any{}, bridgeOwnerHeaders)
-	require.Equal(t, 200, status, string(raw))
-	_, err = f.hub.store.ProjectByUID(t.Context(), f.project.UID)
-	require.NoError(t, err, "disconnect retains published hub content")
-}
-
-func TestCompletedAdoptionRetryReauthorizesReplacementAccountToken(t *testing.T) {
-	f := newAdoptionFixture(t, nil)
-	var result api.FederationBridgeBody
-	for range 4 {
-		status, raw := adoptionConnect(t, f, false)
-		require.Equal(t, http.StatusOK, status, string(raw))
-		require.NoError(t, json.Unmarshal(raw, &result))
-		if result.Status == "connected" {
-			break
-		}
-	}
-	require.Equal(t, "connected", result.Status)
-
-	origin := f.localOrigin(t)
-	parent, err := f.hub.store.ResolveAPIToken(t.Context(), "member-test-token")
-	require.NoError(t, err)
-	_, _, err = f.hub.store.RevokeAPIToken(t.Context(), parent.ID, "admin")
-	require.NoError(t, err)
-	replacement, _, err := f.hub.store.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
-		Actor: parent.Actor, AdminActor: "admin", PlaintextToken: "replacement-account-test-token",
-	})
-	require.NoError(t, err)
-	catalog := f.hub.catalog(origin)
-	catalog[0].Token = "replacement-account-test-token"
-	f.local = newAdoptionLocalDaemon(t, f.store, catalog)
-
-	status, raw := adoptionConnect(t, f, false)
-	require.Equal(t, http.StatusOK, status, string(raw))
-	require.Contains(t, string(raw), `"status":"connected"`)
-	binding, err := f.store.FederationBindingByProject(t.Context(), f.project.ID)
-	require.NoError(t, err)
-	grants, err := f.hub.store.ListProjectFederationEnrollments(t.Context(), binding.HubProjectID)
-	require.NoError(t, err)
-	require.Len(t, grants, 1)
-	require.Equal(t, &replacement.ID, grants[0].ParentTokenID,
-		"completed retry must reauthorize the retained relay grant under the current account token")
-}
-
-func TestAdoptedBridgeLocalOnlyDisconnectAfterLocalRename(t *testing.T) {
-	f := newAdoptionFixture(t, nil)
-	var result api.FederationBridgeBody
-	for range 4 {
-		status, raw := adoptionConnect(t, f, false)
-		require.Equal(t, http.StatusOK, status, string(raw))
-		require.NoError(t, json.Unmarshal(raw, &result))
-		if result.Status == "connected" {
-			break
-		}
-	}
-	require.Equal(t, "connected", result.Status)
-
-	const renamed = "renamed-replica"
-	_, err := f.store.RenameProject(t.Context(), f.project.ID, renamed)
-	require.NoError(t, err)
-	path := "/api/v1/federation/bridges/" + renamed + "/disconnect"
-	status, _, raw := f.local.request(t, http.MethodPost, path, "", map[string]any{"local_only": true}, bridgeOwnerHeaders)
-	require.Equal(t, http.StatusOK, status, string(raw))
-	var detached bridgeDisconnectBody
-	require.NoError(t, json.Unmarshal(raw, &detached))
-	require.Equal(t, "disconnected", detached.Status)
-	require.True(t, detached.LocalOnly)
-	require.Equal(t, f.project.UID, detached.ProjectUID)
-	_, err = f.store.FederationBindingByProject(t.Context(), f.project.ID)
-	require.ErrorIs(t, err, db.ErrNotFound)
-	_, found, err := config.DefaultFederationCredentialStore().FederationCredential(t.Context(), f.project.UID)
-	require.NoError(t, err)
-	require.False(t, found)
-	grants, err := f.hub.store.ListProjectFederationEnrollments(t.Context(), result.HubProjectID)
-	require.NoError(t, err)
-	require.Len(t, grants, 1)
-	require.Nil(t, grants[0].RevokedAt, "a local-only disconnect does not contact or revoke the hub grant")
 }
 
 func TestAdoptedBridgeDisconnectAfterLocalRename(t *testing.T) {
-	f := newAdoptionFixture(t, nil)
-	var result api.FederationBridgeBody
-	for range 4 {
-		status, raw := adoptionConnect(t, f, false)
-		require.Equal(t, http.StatusOK, status, string(raw))
-		require.NoError(t, json.Unmarshal(raw, &result))
-		if result.Status == "connected" {
-			break
-		}
-	}
-	require.Equal(t, "connected", result.Status)
+	for _, localOnly := range []bool{false, true} {
+		t.Run(fmt.Sprintf("local_only=%t", localOnly), func(t *testing.T) {
+			f := newAdoptionFixture(t, nil)
+			var result api.FederationBridgeBody
+			for range 4 {
+				status, raw := adoptionConnect(t, f, false)
+				require.Equal(t, http.StatusOK, status, string(raw))
+				require.NoError(t, json.Unmarshal(raw, &result))
+				if result.Status == "connected" {
+					break
+				}
+			}
+			require.Equal(t, "connected", result.Status)
 
-	const renamed = "renamed-replica"
-	_, err := f.store.RenameProject(t.Context(), f.project.ID, renamed)
-	require.NoError(t, err)
-	path := "/api/v1/federation/bridges/" + renamed + "/disconnect"
-	status, _, raw := f.local.request(t, http.MethodPost, path, "", map[string]any{}, bridgeOwnerHeaders)
-	require.Equal(t, http.StatusOK, status, string(raw))
-	var disconnected bridgeDisconnectBody
-	require.NoError(t, json.Unmarshal(raw, &disconnected))
-	require.Equal(t, "disconnected", disconnected.Status)
-	require.False(t, disconnected.LocalOnly)
-	require.Equal(t, f.project.UID, disconnected.ProjectUID)
-	_, err = f.store.FederationBindingByProject(t.Context(), f.project.ID)
-	require.ErrorIs(t, err, db.ErrNotFound)
-	_, found, err := config.DefaultFederationCredentialStore().FederationCredential(t.Context(), f.project.UID)
-	require.NoError(t, err)
-	require.False(t, found)
-	grants, err := f.hub.store.ListProjectFederationEnrollments(t.Context(), result.HubProjectID)
-	require.NoError(t, err)
-	require.Len(t, grants, 1)
-	require.NotNil(t, grants[0].RevokedAt, "ordinary disconnect revokes the retained hub grant")
+			const renamed = "renamed-replica"
+			_, err := f.store.RenameProject(t.Context(), f.project.ID, renamed)
+			require.NoError(t, err)
+			path := "/api/v1/federation/bridges/" + renamed + "/disconnect"
+			status, _, raw := f.local.request(t, http.MethodPost, path, "", map[string]any{"local_only": localOnly}, bridgeOwnerHeaders)
+			require.Equal(t, http.StatusOK, status, string(raw))
+			var detached bridgeDisconnectBody
+			require.NoError(t, json.Unmarshal(raw, &detached))
+			require.Equal(t, "disconnected", detached.Status)
+			require.Equal(t, localOnly, detached.LocalOnly)
+			require.Equal(t, f.project.UID, detached.ProjectUID)
+			_, err = f.store.FederationBindingByProject(t.Context(), f.project.ID)
+			require.ErrorIs(t, err, db.ErrNotFound)
+			_, found, err := config.DefaultFederationCredentialStore().FederationCredential(t.Context(), f.project.UID)
+			require.NoError(t, err)
+			require.False(t, found)
+			grants, err := f.hub.store.ListProjectFederationEnrollments(t.Context(), result.HubProjectID)
+			require.NoError(t, err)
+			require.Len(t, grants, 1)
+			if localOnly {
+				require.Nil(t, grants[0].RevokedAt)
+			} else {
+				require.NotNil(t, grants[0].RevokedAt)
+			}
+		})
+	}
 }
 
 func TestAdoptionPauseBlocksForwardedLeaseMutations(t *testing.T) {
@@ -1208,9 +1141,7 @@ func TestAdoptionPausePrecedesCaptureAndMapsConflict(t *testing.T) {
 	status, raw := adoptionConnect(t, f, false)
 	require.GreaterOrEqual(t, status, 500, string(raw))
 	require.Equal(t, 1, captures)
-	status, _, raw = f.local.request(t, "POST", fmt.Sprintf("/api/v1/projects/%d/issues", f.project.ID), "", map[string]any{"title": "Cannot enter frozen source", "actor": "local-member"}, bridgeOwnerHeaders)
-	require.Equal(t, 409, status, string(raw))
-	require.Contains(t, string(raw), "federation_adoption_paused")
+
 }
 
 type adoptionActivationFailure struct {

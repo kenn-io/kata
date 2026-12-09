@@ -12,14 +12,13 @@ import (
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
+// These assignments keep the exported project-policy constants source-compatible.
 var (
 	_ generated.SetProjectAccessRequestBodyVisibility = generated.All
 	_ generated.SetProjectAccessRequestBodyVisibility = generated.Teams
 )
 
-// These assignments keep the existing exported project-policy constants
-// source-compatible after publication adds its independent visibility enum.
-func TestGeneratedPublicationPreservesRecordNumbers(t *testing.T) {
+func TestGeneratedPublicationPreservesEnvelope(t *testing.T) {
 	document := dbtest.PublicationFixture(t, "01K00000000000000000000006")
 	document.Digest = ""
 	issue := document.Records[1].(*db.IssueExport)
@@ -50,19 +49,6 @@ func TestGeneratedPublicationPreservesRecordNumbers(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(raw), `"decimal":1.0`)
 	require.Contains(t, string(raw), `"large":9007199254740993`)
-}
-
-func TestGeneratedPublicationPreservesEnvelope(t *testing.T) {
-	document := dbtest.PublicationFixture(t, "01K00000000000000000000006")
-	document.Digest = ""
-	original, err := federationpublication.Encode(document)
-	require.NoError(t, err)
-	var body generated.PublishFederationProjectBody
-	require.NoError(t, json.Unmarshal(original, &body.Envelope))
-	// false requests a commit and must be present on the wire.
-	require.NoError(t, body.Validate())
-	raw, err := json.Marshal(body)
-	require.NoError(t, err)
 	var wire struct {
 		Preflight *bool          `json:"preflight"`
 		Envelope  jsontext.Value `json:"envelope"`

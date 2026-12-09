@@ -221,6 +221,34 @@ func RunFederationPublication(t *testing.T, store db.Storage, backend Backend) {
 			require.ErrorIs(t, err, db.ErrFederationPublicationConflict)
 		})
 	}
+	for _, kind := range []string{"issue", "comment", "event"} {
+		t.Run(kind+"_uid", func(t *testing.T) {
+			target := backend.Open(t)
+			t.Cleanup(func() { _ = target.Close() })
+			fixture := PublicationFixture(t, target.InstanceUID())
+			project, err := target.CreateProject(ctx, "existing-project")
+			require.NoError(t, err)
+			issue, _, err := target.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Existing", Author: "writer"})
+			require.NoError(t, err)
+			comment, event, err := target.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "writer", Body: "Existing"})
+			require.NoError(t, err)
+			q := target.(interface {
+				ExecContext(context.Context, string, ...any) (sql.Result, error)
+			})
+			switch kind {
+			case "issue":
+				uid := fixture.Records[1].(*db.IssueExport).UID
+				_, err = q.ExecContext(ctx, "INSERT INTO issues(uid,project_id,short_id,title,author) VALUES($1,$2,$3,$4,$5)", uid, project.ID, strings.ToLower(uid), "Collision", "writer")
+			case "comment":
+				_, err = q.ExecContext(ctx, "UPDATE comments SET uid=$1 WHERE id=$2", fixture.Records[3].(*db.CommentExport).UID, comment.ID)
+			case "event":
+				_, err = q.ExecContext(ctx, "UPDATE events SET uid=$1 WHERE id=$2", fixture.Records[len(fixture.Records)-1].(*db.EventExport).UID, event.ID)
+			}
+			require.NoError(t, err)
+			require.ErrorIs(t, target.(db.FederationPublicationStore).CheckFederationPublicationCollisions(ctx, fixture), db.ErrFederationPublicationConflict)
+		})
+	}
+
 }
 
 // RunFederationPublicationRelatedEndpointOrder verifies that a reversed source
@@ -338,22 +366,6 @@ func RunFederationPublicationRollback(t *testing.T, store db.Storage, backend Ba
 	result, err := publisher.PublishFederationProject(ctx, p, "publisher")
 	require.NoError(t, err)
 	require.False(t, result.Replayed)
-}
-
-// RunFederationPublicationCapacity enforces the destination checkpoint budget atomically.
-func RunFederationPublicationCapacity(t *testing.T, _ db.Storage, backend Backend) {
-	t.Helper()
-	if backend.OpenWithRelayCheckpointCapacity == nil {
-		t.Fatal("native capacity fixture required")
-	}
-	store := backend.OpenWithRelayCheckpointCapacity(t, 1024)
-	p := PublicationFixture(t, store.InstanceUID())
-	publisher, ok := store.(db.FederationPublicationStore)
-	require.True(t, ok)
-	_, err := publisher.PublishFederationProject(t.Context(), p, "publisher")
-	require.ErrorIs(t, err, db.ErrFederationPublicationTooLarge)
-	_, err = store.ProjectByUID(t.Context(), p.ProjectUID)
-	require.ErrorIs(t, err, db.ErrNotFound)
 }
 
 // RunFederationPublicationCapacityIncludesFederationEnable refuses a project

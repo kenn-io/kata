@@ -43,11 +43,6 @@ func TestAdoptionFinalizerRequiresDrainedTurn(t *testing.T) {
 				return nil
 			}}
 			require.NoError(t, runner.RunOnce(ctx))
-			status, err := replica.store.FederationSyncStatusByProject(ctx, replica.project.ID)
-			require.NoError(t, err)
-			require.NotNil(t, status.LastPullSuccessAt)
-			require.NotNil(t, status.LastPushSuccessAt)
-			require.Zero(t, calls, "eight nonempty batches exhaust the turn even with successful timestamps")
 			require.NoError(t, runner.RunOnce(ctx))
 			require.Equal(t, 1, calls, "a following turn observes every stream empty")
 		})

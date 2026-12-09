@@ -46,13 +46,35 @@ func TestPublicationConcurrentIDsAndServing(t *testing.T) {
 		err := store.QueryRowContext(ctx, `SELECT pid FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)) LIMIT 1`, holderPID).Scan(&publisherPID)
 		return err == nil
 	}, 5*time.Second, 10*time.Millisecond)
-	// Health uses this same live pool; no real daemon or credentials are used.
-	readCtx, cancel := context.WithTimeout(ctx, time.Second)
-	defer cancel()
-	require.NoError(t, store.PingContext(readCtx))
-	got, err := store.ProjectByID(readCtx, unrelated.ID)
-	require.NoError(t, err)
-	require.Equal(t, unrelated.UID, got.UID)
+	// Observe reads completing while publication remains blocked by the holder.
+	read := make(chan error, 1)
+	go func() {
+		if err := store.PingContext(ctx); err != nil {
+			read <- err
+			return
+		}
+		got, err := store.ProjectByID(ctx, unrelated.ID)
+		if err == nil && got.UID != unrelated.UID {
+			err = errors.New("unrelated project identity changed")
+		}
+		read <- err
+	}()
+	var readErr error
+	completed := false
+	require.Eventually(t, func() bool { //nolint:kennlint // deadlinetest: PostgreSQL lock observation requires polling.
+		var blocked bool
+		err := store.QueryRowContext(ctx, `SELECT $1=ANY(pg_blocking_pids($2))`, holderPID, publisherPID).Scan(&blocked)
+		if err != nil || !blocked {
+			return false
+		}
+		select {
+		case readErr = <-read:
+			completed = true
+		default:
+		}
+		return completed
+	}, 5*time.Second, 10*time.Millisecond)
+	require.NoError(t, readErr)
 	// Competing native identity allocation may finish its event only after the
 	// publication releases events_sequence. It must not reuse an imported ID.
 	type native struct {

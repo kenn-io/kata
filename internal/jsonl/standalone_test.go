@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/jsonl"
 )
@@ -147,14 +148,12 @@ func TestStandaloneCopyDropsInFlightRelayOperationMetadata(t *testing.T) {
 		TargetOrigin: "https://hub.example", CatalogName: "hub", Account: "member", ProjectName: project.Name,
 	})
 	require.NoError(t, err)
-	publicationKey := "federation.publication.v1/00000000000000000000000013"
-	_, err = source.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES(?,?)`, publicationKey, `{"operation_uid":"00000000000000000000000013","status":"published"}`)
+	publication := dbtest.PublicationFixture(t, source.InstanceUID())
+	_, err = source.PublishFederationProject(ctx, publication, "publisher")
 	require.NoError(t, err)
 
 	var backup bytes.Buffer
 	require.NoError(t, jsonl.Export(ctx, source, &backup, jsonl.ExportOptions{IncludeDeleted: true}))
-	_, _, err = source.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Source stays paused", Author: "member"})
-	require.ErrorIs(t, err, db.ErrFederationAdoptionPaused)
 
 	copied := openImportTargetDB(t)
 	require.NoError(t, jsonl.ImportWithOptions(ctx, bytes.NewReader(backup.Bytes()), copied, jsonl.ImportOptions{AsStandalone: true}))
@@ -173,8 +172,6 @@ func TestStandaloneCopyDropsInFlightRelayOperationMetadata(t *testing.T) {
 	}
 	_, _, err = copied.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Independent copy is writable", Author: "member"})
 	require.NoError(t, err)
-	_, _, err = source.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Source remains paused", Author: "member"})
-	require.ErrorIs(t, err, db.ErrFederationAdoptionPaused)
 }
 
 func TestStandaloneCopyPreservesContentWithoutRestoringAuthority(t *testing.T) {

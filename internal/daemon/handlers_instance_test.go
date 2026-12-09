@@ -25,13 +25,15 @@ func TestInstance_ReturnsLocalUID(t *testing.T) {
 	ts, d := startDefaultTestServer(t)
 
 	var body struct {
-		InstanceUID          string `json:"instance_uid"`
-		WebUIContractVersion string `json:"web_ui_contract_version"`
+		InstanceUID             string `json:"instance_uid"`
+		WebUIContractVersion    string `json:"web_ui_contract_version"`
+		RelayPublicationVersion int    `json:"relay_publication_version"`
 	}
 	getAndUnmarshal(t, ts, "/api/v1/instance", http.StatusOK, &body)
 	assert.Equal(t, d.db.InstanceUID(), body.InstanceUID)
 	assert.True(t, uid.Valid(body.InstanceUID), "instance_uid %q invalid", body.InstanceUID)
 	assert.Equal(t, api.UISnapshotContractVersion, body.WebUIContractVersion)
+	assert.Equal(t, 1, body.RelayPublicationVersion)
 }
 
 // TestInstance_503WhenUIDUnset covers spec §8.8 second bullet: the handler

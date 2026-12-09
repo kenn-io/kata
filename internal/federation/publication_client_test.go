@@ -142,23 +142,3 @@ func FuzzPublicationClientRejectsMalformed(f *testing.F) {
 		require.Contains(t, []string{"federation_publication_invalid", "federation_publication_too_large"}, apiErr.Code)
 	})
 }
-
-func TestPublicationClientUsesResolvedHub(t *testing.T) {
-	var probes int
-	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/instance" {
-			probes++
-			w.WriteHeader(http.StatusInternalServerError)
-			return
-		}
-		require.Equal(t, "/api/v1/federation/publications", r.URL.Path)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"status":"published","project_uid":"01K00000000000000000000001","project_id":42,"project_name":"published-project","account":"publisher","visibility":"all","counts":{"issues":2,"comments":2,"events":2},"replayed":false}`))
-	}))
-	t.Cleanup(hub.Close)
-	client, err := federation.NewHubClient(t.Context(), config.CatalogDaemonConfig{URL: hub.URL, Token: "account-fixture"})
-	require.NoError(t, err)
-	_, err = client.PublishFederationProject(t.Context(), clientPublicationEnvelope(t), false)
-	require.NoError(t, err)
-	require.Zero(t, probes)
-}

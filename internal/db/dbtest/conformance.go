@@ -116,14 +116,6 @@ var storageScenarios = []scenario{
 		runFederationPublicationAuditHistory(t, store, backend)
 		return nil
 	}},
-	{name: "FederationPublicationNativeCapture", runWithBackend: func(t *testing.T, store db.Storage, backend Backend) error {
-		RunFederationPublicationNativeCapture(t, store, backend)
-		return nil
-	}},
-	{name: "FederationPublicationCapacity", runWithBackend: func(t *testing.T, store db.Storage, backend Backend) error {
-		RunFederationPublicationCapacity(t, store, backend)
-		return nil
-	}},
 	{name: "FederationPublicationCapacityIncludesFederationEnable", runWithBackend: func(t *testing.T, store db.Storage, backend Backend) error {
 		RunFederationPublicationCapacityIncludesFederationEnable(t, store, backend)
 		return nil

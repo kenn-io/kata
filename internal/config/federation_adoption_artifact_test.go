@@ -2,7 +2,6 @@ package config
 
 import (
 	"encoding/json/v2"
-	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -38,6 +37,12 @@ func adoptionArtifactBytes(t testing.TB, payload []byte) []byte {
 
 func TestFederationAdoptionEnvelopeLifecycle(t *testing.T) {
 	home := adoptionArtifactHome(t)
+	require.NoError(t, RemoveFederationAdoptionEnvelope(home, adoptionArtifactUID))
+	entries, err := os.ReadDir(home)
+	require.NoError(t, err)
+	require.Empty(t, entries)
+	_, err = WriteFederationAdoptionEnvelope("", adoptionArtifactUID, []byte("data"))
+	require.Error(t, err)
 	raw := adoptionArtifactBytes(t, []byte("retained history"))
 	path, err := WriteFederationAdoptionEnvelope(home, adoptionArtifactUID, raw)
 	require.NoError(t, err)
@@ -55,31 +60,13 @@ func TestFederationAdoptionEnvelopeLifecycle(t *testing.T) {
 	got, err := ReadFederationAdoptionEnvelope(home, adoptionArtifactUID, adoptionArtifactDigest)
 	require.NoError(t, err)
 	require.Equal(t, raw, got)
-	entries, err := os.ReadDir(filepath.Dir(path))
+	entries, err = os.ReadDir(filepath.Dir(path))
 	require.NoError(t, err)
 	require.Len(t, entries, 1, "successful atomic writes leave only the envelope")
 	require.NoError(t, RemoveFederationAdoptionEnvelope(home, adoptionArtifactUID))
 	require.NoError(t, RemoveFederationAdoptionEnvelope(home, adoptionArtifactUID))
 	_, err = ReadFederationAdoptionEnvelope(home, adoptionArtifactUID, adoptionArtifactDigest)
 	require.ErrorIs(t, err, os.ErrNotExist)
-}
-
-func TestFederationAdoptionEnvelopeInvalidSelectors(t *testing.T) {
-	for _, id := range []string{"", ".", "..", "../outside", "/tmp/outside", `..\outside`, adoptionArtifactUID + "/outside", strings.Repeat("A", 27), "81HZNQ7VFPK1XGD8R5MABCD4EX"} {
-		t.Run(id, func(t *testing.T) {
-			home := adoptionArtifactHome(t)
-			_, err := WriteFederationAdoptionEnvelope(home, id, []byte("data"))
-			require.Error(t, err)
-			_, err = ReadFederationAdoptionEnvelope(home, id, adoptionArtifactDigest)
-			require.Error(t, err)
-			require.Error(t, RemoveFederationAdoptionEnvelope(home, id))
-			entries, err := os.ReadDir(home)
-			require.NoError(t, err)
-			require.Empty(t, entries)
-		})
-	}
-	_, err := WriteFederationAdoptionEnvelope("", adoptionArtifactUID, []byte("data"))
-	require.Error(t, err)
 }
 
 func TestFederationAdoptionEnvelopeReadRefusesWrongDigestAndMalformedJSON(t *testing.T) {
@@ -180,20 +167,10 @@ func TestFederationAdoptionEnvelopeRefusesLinksAndDirectories(t *testing.T) {
 	})
 }
 
-func TestFederationAdoptionEnvelopeMissingCleanupHasNoSideEffects(t *testing.T) {
-	home := adoptionArtifactHome(t)
-	require.NoError(t, RemoveFederationAdoptionEnvelope(home, adoptionArtifactUID))
-	_, err := ReadFederationAdoptionEnvelope(home, adoptionArtifactUID, adoptionArtifactDigest)
-	require.True(t, errors.Is(err, os.ErrNotExist))
-	entries, err := os.ReadDir(home)
-	require.NoError(t, err)
-	require.Empty(t, entries)
-}
-
 func FuzzFederationAdoptionEnvelopeInvalidUID(f *testing.F) {
-	f.Add("../other")
-	f.Add("")
-	f.Add("bad\x00uid")
+	for _, id := range []string{"", ".", "..", "../outside", "/tmp/outside", `..\outside`, adoptionArtifactUID + "/outside", strings.Repeat("A", 27), "81HZNQ7VFPK1XGD8R5MABCD4EX", "bad\x00uid"} {
+		f.Add(id)
+	}
 	f.Fuzz(func(t *testing.T, operationUID string) {
 		if uid.Valid(operationUID) {
 			return
@@ -204,5 +181,8 @@ func FuzzFederationAdoptionEnvelopeInvalidUID(f *testing.F) {
 		_, err = ReadFederationAdoptionEnvelope(home, operationUID, adoptionArtifactDigest)
 		require.Error(t, err)
 		require.Error(t, RemoveFederationAdoptionEnvelope(home, operationUID))
+		entries, err := os.ReadDir(home)
+		require.NoError(t, err)
+		require.Empty(t, entries)
 	})
 }

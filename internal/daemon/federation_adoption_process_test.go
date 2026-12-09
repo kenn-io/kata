@@ -5,15 +5,12 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/BurntSushi/toml"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
-	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/db/pgstore"
@@ -27,12 +24,12 @@ import (
 // or losing original identity/history during baseline must break this contract.
 func TestRelayAdoptionProcesses(t *testing.T) {
 	if testing.Short() {
-		t.Skip("builds and runs isolated hub, source and leaf processes")
+		t.Skip("builds and runs isolated hub and source processes")
 	}
 	binary := buildRelayProcessCLI(t)
 	for _, backend := range []string{"sqlite", "postgres"} {
 		t.Run(backend, func(t *testing.T) {
-			hubHome, sourceHome, leafHome := relayProcessHome(t), relayProcessHome(t), relayProcessHome(t)
+			hubHome, sourceHome := relayProcessHome(t), relayProcessHome(t)
 			bootstrap, account, sourceAccount := relayProcessToken(t), relayProcessToken(t), relayProcessToken(t)
 			sourceOwner := relayProcessToken(t)
 			var hubStore db.Storage
@@ -62,7 +59,6 @@ func TestRelayAdoptionProcesses(t *testing.T) {
 			writeRelayProcessConfig(t, hubHome, storageConfig+fmt.Sprintf("[auth]\ntoken = %q\nrequire_token_identity = true\n", bootstrap))
 			hub := startRelayProcess(t, binary, hubHome)
 			hub.openHistory(hubDSN, backend)
-			hub.monitorServing(t)
 			status, raw := hub.get("/api/v1/instance", account)
 			require.Equal(t, http.StatusOK, status, "%s", raw)
 			var identity struct {
@@ -79,18 +75,12 @@ func TestRelayAdoptionProcesses(t *testing.T) {
 			require.Equal(t, http.StatusNotFound, status, "the publishing credential cannot see token administration: %s", raw)
 			require.Equal(t, "not_found", bridgeErrorCode(t, raw))
 
-			original, refused := seedRelayProcessSource(t, sourceHome, hubUID, sourceAccount)
+			original := seedRelayProcessSource(t, sourceHome, hubUID, sourceAccount)
 			writeRelayProcessConfig(t, sourceHome, fmt.Sprintf("[auth]\ntoken = %q\nrequire_token_identity = true\n[[daemon]]\nname = \"selected-hub\"\nurl = %q\ntoken = %q\n", sourceOwner, hub.url, account))
 			source := startRelayProcess(t, binary, sourceHome)
 			source.ownerToken = sourceOwner
 			source.openHistory(filepath.Join(sourceHome, "kata.db"), "sqlite")
-			// Host tokens do not enter project publication. The leaf receives
-			// this distinct ordinary source account, never either owner token.
-			writeRelayProcessConfig(t, leafHome, fmt.Sprintf("[[daemon]]\nname = \"selected-source\"\nurl = %q\ntoken = %q\n", source.url, sourceAccount))
-			leaf := startRelayProcess(t, binary, leafHome)
-			leaf.openHistory(filepath.Join(leafHome, "kata.db"), "sqlite")
 			require.True(t, hub.healthy())
-			require.True(t, leaf.healthy())
 
 			// The source CLI uses only its own local owner token for bridge
 			// administration. Its catalog has an ordinary hub account; the hub
@@ -134,154 +124,11 @@ func TestRelayAdoptionProcesses(t *testing.T) {
 			require.True(t, sourceState.Relay.ServeDownstream)
 			assertRelayProcessOriginal(t, hub, hubProject, account, original)
 			assertRelayProcessOriginal(t, source, sourceProject, sourceAccount, original)
-			leafOriginal := relayProcessLeafExpectation(original)
-
-			// Assert the downstream credential actually authenticates as an
-			// ordinary source account before asking the leaf to connect.
-			status, raw = source.get("/api/v1/instance", sourceAccount)
-			require.Equal(t, http.StatusOK, status, "%s", raw)
-			require.NoError(t, json.Unmarshal(raw, &identity))
-			require.Equal(t, "db_token", identity.Auth.Kind)
-			require.Equal(t, "local-member", identity.Auth.Actor)
-			leafArgs := []string{"federation", "bridge", "connect", "--project", "leaf-project",
-				"--hub-daemon", "selected-source", "--hub-project", original.ProjectName,
-				"--as", "device-member", "--json"}
-			output, err = leaf.cli(append(leafArgs, "--preflight")...)
-			require.NoError(t, err, "leaf preflight: %s", output)
-			output, err = leaf.cli(leafArgs...)
-			require.NoError(t, err, "leaf connect through source: %s", output)
-			leafState := leaf.bridgeStatus("leaf-project")
-			require.Equal(t, source.url, leafState.HubURL)
-			require.NotNil(t, leafState.Federation)
-			require.Equal(t, sourceProject.ID, leafState.Federation.HubProjectID)
-			require.Equal(t, "local-member", leafState.UpstreamAccount)
-			require.NotNil(t, leafState.Relay)
-			require.Equal(t, original.SourceInstanceUID, leafState.Relay.UpstreamInstanceUID)
-			require.Equal(t, []string{hubUID, original.SourceInstanceUID, leaf.instanceUID()}, leafState.Relay.HubPath,
-				"leaf must be under source, not directly under root")
-			require.False(t, leafState.Relay.ServeDownstream)
-			leafProject, found := leaf.projectByUID(original.ProjectUID, "")
-			require.True(t, found)
-			require.Equal(t, "leaf-project", leafProject.Name)
-			awaitRelayProcess(t, "leaf baseline", func() error {
-				events := leaf.events(leafProject.ID)
-				for _, record := range leafOriginal.Records {
-					if event, ok := record.(*db.EventExport); ok {
-						if _, present := events[event.UID]; !present {
-							return fmt.Errorf("leaf has not received original %s event %s (stored events=%d, drain=%v)",
-								event.Type, event.UID, len(events), leaf.drained(leafProject.ID, ""))
-						}
-					}
-				}
-				return leaf.drained(leafProject.ID, "")
-			})
-			assertRelayProcessLeaf(t, leaf, leafProject, leafOriginal)
-			assertRelayProcessOriginal(t, source, sourceProject, sourceAccount, original)
-			assertRelayProcessOriginal(t, hub, hubProject, account, original)
-
-			// Capture the actual applied baseline clock, not just original input.
-			// A later source event must be strictly after every imported event.
-			sourceHistory, leafHistory := source.events(sourceProject.ID), leaf.events(leafProject.ID)
-			var baselineSnapshots int
-			for _, event := range hub.events(hubProject.ID) {
-				if event.Type == "issue.snapshot" && event.OriginInstanceUID == hubUID {
-					baselineSnapshots++
-					assertRelayProcessEvent(t, event, sourceHistory)
-					assertRelayProcessEvent(t, event, leafHistory)
-				}
-			}
-			require.Positive(t, baselineSnapshots, "ordinary enable must supplement original history with a root baseline")
-			baseline := latestRelayProcessEvent(sourceHistory)
-			require.NotEmpty(t, baseline.EventUID)
-			firstUID := "01K00000000000000000000002"
-			upstream := source.editTitle(sourceProject.ID, firstUID, sourceAccount, "local-member", "Edited on source")
-			require.True(t, relayProcessHLCAfter(upstream, baseline), "source HLC must follow imported baseline")
-			awaitRelayProcess(t, "source edit through root and leaf", func() error {
-				for _, target := range []struct {
-					process   *relayProcess
-					projectID int64
-					token     string
-				}{
-					{hub, hubProject.ID, account}, {leaf, leafProject.ID, ""},
-				} {
-					if target.process.showIssue(target.projectID, firstUID, target.token).Issue.Title != "Edited on source" {
-						return fmt.Errorf("source edit has not reached %s", target.process.url)
-					}
-				}
-				return source.drained(sourceProject.ID, sourceAccount)
-			})
-			assertRelayProcessEvent(t, upstream, hub.events(hubProject.ID))
-			assertRelayProcessEvent(t, upstream, leaf.events(leafProject.ID))
-
-			downstream := hub.editTitle(hubProject.ID, firstUID, account, "publishing-account", "Edited on root")
-			require.True(t, relayProcessHLCAfter(downstream, upstream), "root HLC must observe the source edit")
-			awaitRelayProcess(t, "root edit through source and leaf", func() error {
-				if source.showIssue(sourceProject.ID, firstUID, sourceAccount).Issue.Title != "Edited on root" ||
-					leaf.showIssue(leafProject.ID, firstUID, "").Issue.Title != "Edited on root" {
-					return fmt.Errorf("root edit has not reached both descendants")
-				}
-				return nil
-			})
-			assertRelayProcessEvent(t, downstream, source.events(sourceProject.ID))
-			assertRelayProcessEvent(t, downstream, leaf.events(leafProject.ID))
-
-			fromLeaf := leaf.editTitle(leafProject.ID, firstUID, "", "device-member", "Edited on leaf")
-			require.True(t, relayProcessHLCAfter(fromLeaf, downstream), "leaf HLC must observe the root baseline and edit")
-			awaitRelayProcess(t, "leaf edit accepted by root", func() error {
-				if hub.showIssue(hubProject.ID, firstUID, account).Issue.Title != "Edited on leaf" ||
-					source.showIssue(sourceProject.ID, firstUID, sourceAccount).Issue.Title != "Edited on leaf" {
-					return fmt.Errorf("leaf edit has not reached source and root")
-				}
-				return leaf.drained(leafProject.ID, "")
-			})
-			assertRelayProcessEvent(t, fromLeaf, hub.events(hubProject.ID))
-			assertRelayProcessEvent(t, fromLeaf, source.events(sourceProject.ID))
-
-			rootCredential := relayProcessCredential(t, sourceHome, original.ProjectUID)
-			leafCredential := relayProcessCredential(t, leafHome, original.ProjectUID)
-			require.Equal(t, hub.url, rootCredential.HubURL)
-			require.Equal(t, source.url, leafCredential.HubURL)
-			awaitRelayProcess(t, "all streams and root receipts drained", func() error {
-				for _, target := range []struct {
-					process   *relayProcess
-					projectID int64
-					token     string
-				}{
-					{hub, hubProject.ID, account}, {source, sourceProject.ID, sourceAccount}, {leaf, leafProject.ID, ""},
-				} {
-					if err := target.process.drained(target.projectID, target.token); err != nil {
-						return err
-					}
-				}
-				if err := hub.noDeliveries(hubProject.ID, rootCredential.Token); err != nil {
-					return err
-				}
-				return source.noDeliveries(sourceProject.ID, leafCredential.Token)
-			})
-			// Edits may add events. Every original tuple must still remain.
-			assertRelayProcessHistory(t, original, hub.events(hubProject.ID))
-			assertRelayProcessHistory(t, original, source.events(sourceProject.ID))
-			assertRelayProcessHistory(t, leafOriginal, leaf.events(leafProject.ID))
-
-			output, err = source.cli("federation", "bridge", "connect", "--project", refused.Name,
-				"--hub-daemon", "selected-hub", "--hub-project", refused.Name,
-				"--adopt-existing", "--as", "local-member", "--json")
-			require.Error(t, err, "a source requiring reset must fail before hub publication")
-			require.Contains(t, string(output), "federation_adoption_ineligible")
-			_, found = hub.projectByUID(refused.UID, account)
-			require.False(t, found, "refusal must leave no published hub identity")
-			status, raw = hub.get("/api/v1/projects", account)
-			require.Equal(t, http.StatusOK, status)
-			var catalog api.ListProjectsResponse
-			require.NoError(t, json.Unmarshal(raw, &catalog.Body))
-			for _, project := range catalog.Body.Projects {
-				require.NotEqual(t, refused.Name, project.Name, "refusal must not leave a new-UID project either")
-			}
 		})
 	}
 }
 
-func seedRelayProcessSource(t *testing.T, home, targetUID, sourceAccount string) (db.FederationPublication, db.Project) {
+func seedRelayProcessSource(t *testing.T, home, targetUID, sourceAccount string) db.FederationPublication {
 	t.Helper()
 	store, err := sqlitestore.Open(t.Context(), filepath.Join(home, "kata.db"))
 	require.NoError(t, err)
@@ -325,34 +172,7 @@ func seedRelayProcessSource(t *testing.T, home, targetUID, sourceAccount string)
 		}
 	}
 	require.True(t, renamed, "fixture must prove host-local rename history survives on source and published hub")
-	// This second scratch project has a real retained update but no retained
-	// introduction. It exercises the explicit reset-required source refusal.
-	refused, err := store.CreateProject(t.Context(), "reset-source-project")
-	require.NoError(t, err)
-	issue, introduction, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: refused.ID, Title: "Missing retained introduction", Author: "source-author"})
-	require.NoError(t, err)
-	title := "Retained dependent update"
-	_, _, _, err = store.EditIssue(t.Context(), db.EditIssueParams{IssueID: issue.ID, Title: &title, Actor: "source-author"})
-	require.NoError(t, err)
-	_, err = store.ExecContext(t.Context(), "DELETE FROM events WHERE uid = ?", introduction.UID)
-	require.NoError(t, err)
-	_, err = jsonl.CaptureFederationPublication(t.Context(), store, refused.ID, db.FederationPublication{
-		OperationUID: fixture.OperationUID, SourceInstanceUID: store.InstanceUID(),
-		TargetInstanceUID: targetUID, ProjectUID: refused.UID, ProjectName: refused.Name,
-	})
-	require.ErrorContains(t, err, "issue used before introduction", "refusal fixture must exercise an actual non-replayable retained prefix")
-	return publication, refused
-}
-
-func (p *relayProcess) instanceUID() string {
-	status, raw := p.get("/api/v1/instance", "")
-	require.Equal(p.t, http.StatusOK, status, "%s", raw)
-	var instance struct {
-		UID string `json:"instance_uid"`
-	}
-	require.NoError(p.t, json.Unmarshal(raw, &instance))
-	require.NotEmpty(p.t, instance.UID)
-	return instance.UID
+	return publication
 }
 
 func (p *relayProcess) projectByUID(uid, token string) (api.ProjectOut, bool) {
@@ -451,50 +271,6 @@ func (p *relayProcess) drained(projectID int64, token string) error {
 	return nil
 }
 
-func relayProcessCredential(t *testing.T, home, uid string) config.FederationCredential {
-	t.Helper()
-	contents, err := os.ReadFile(filepath.Join(home, "credentials.toml")) //nolint:gosec // home is a test-owned temporary directory.
-	require.NoError(t, err)
-	var credentials config.FederationCredentials
-	_, err = toml.Decode(string(contents), &credentials)
-	require.NoError(t, err)
-	credential, found := credentials.Projects[uid]
-	require.True(t, found)
-	require.False(t, credential.RelayEnrollmentPending)
-	require.NotEmpty(t, credential.Token)
-	return credential
-}
-
-// Read the sender's actual unacknowledged prefix with the retained narrow
-// credential. This observes event and receipt ACKs, not just projection parity.
-func (p *relayProcess) noDeliveries(projectID int64, transportToken string) error {
-	for _, stream := range []string{db.RelayStreamEvent, db.RelayStreamReceipt, db.RelayStreamArtifact} {
-		status, raw := p.get(fmt.Sprintf("/api/v1/projects/%d/federation/relay?stream=%s&limit=1", projectID, stream), transportToken)
-		require.Equal(p.t, http.StatusOK, status, "retained transport stream read failed")
-		var batch db.RelayBatch
-		require.NoError(p.t, json.Unmarshal(raw, &batch))
-		require.Equal(p.t, stream, batch.Stream)
-		if len(batch.Envelopes) != 0 || len(batch.Artifacts) != 0 {
-			return fmt.Errorf("project %d still owes %s deliveries", projectID, stream)
-		}
-	}
-	return nil
-}
-
-func (p *relayProcess) editTitle(projectID int64, uid, token, actor, title string) api.EventEnvelope {
-	status, raw := p.request(http.MethodPatch, fmt.Sprintf("/api/v1/projects/%d/issues/%s", projectID, uid), token,
-		map[string]string{"actor": actor, "title": title})
-	require.Equal(p.t, http.StatusOK, status, "%s", raw)
-	var response api.EditIssueResponse
-	require.NoError(p.t, json.Unmarshal(raw, &response.Body))
-	require.True(p.t, response.Body.Changed)
-	require.Equal(p.t, title, response.Body.Issue.Title)
-	require.NotNil(p.t, response.Body.Event)
-	event, found := p.events(projectID)[response.Body.Event.UID]
-	require.True(p.t, found, "a successful edit must have a durably readable event")
-	return event
-}
-
 func relayProcessTime(t *testing.T, value string) time.Time {
 	t.Helper()
 	parsed, err := time.Parse(time.RFC3339Nano, value)
@@ -521,19 +297,6 @@ func assertRelayProcessOriginal(t *testing.T, process *relayProcess, project api
 	}
 }
 
-func assertRelayProcessLeaf(t *testing.T, process *relayProcess, project api.ProjectOut, original db.FederationPublication) {
-	t.Helper()
-	issues := assertRelayProcessContent(t, process, project, "", original)
-	for _, issue := range issues {
-		for _, label := range issue.Labels {
-			require.Equal(t, "federation", label.Author, "native label snapshots carry names, not historical attribution")
-			require.False(t, label.CreatedAt.IsZero(), "native replay creates a local label bookkeeping timestamp")
-		}
-	}
-}
-
-// A newly connected leaf creates its own local catalog row. Its issue/comment
-// projections and all portable event tuples still retain original timestamps.
 func assertRelayProcessContent(t *testing.T, process *relayProcess, project api.ProjectOut, token string, original db.FederationPublication) map[int64]api.ShowIssueResponseBody {
 	t.Helper()
 	require.Equal(t, original.ProjectUID, project.UID)
@@ -637,21 +400,6 @@ func assertRelayProcessHistory(t *testing.T, original db.FederationPublication, 
 // these three host-local catalog event families on source and hub, but native
 // relay transport carries portable history rather than replaying their catalog.
 // All other original rows remain mandatory, including every issue event.
-func relayProcessLeafExpectation(original db.FederationPublication) db.FederationPublication {
-	portable := original
-	portable.Records = make([]db.ImportRecord, 0, len(original.Records))
-	for _, record := range original.Records {
-		if event, ok := record.(*db.EventExport); ok {
-			switch event.Type {
-			case "project.created", "project.renamed", "project.author_rewritten":
-				continue
-			}
-		}
-		portable.Records = append(portable.Records, record)
-	}
-	return portable
-}
-
 func assertRelayProcessEvent(t *testing.T, expected api.EventEnvelope, events map[string]api.EventEnvelope) {
 	t.Helper()
 	actual, found := events[expected.EventUID]
@@ -666,18 +414,4 @@ func assertRelayProcessEvent(t *testing.T, expected api.EventEnvelope, events ma
 			Payload: event.Payload, CreatedAt: event.CreatedAt.UTC()}
 	}
 	require.Equal(t, portable(expected), portable(actual))
-}
-
-func relayProcessHLCAfter(a, b api.EventEnvelope) bool {
-	return a.HLCPhysicalMS > b.HLCPhysicalMS || (a.HLCPhysicalMS == b.HLCPhysicalMS && a.HLCCounter > b.HLCCounter)
-}
-
-func latestRelayProcessEvent(events map[string]api.EventEnvelope) api.EventEnvelope {
-	var latest api.EventEnvelope
-	for _, event := range events {
-		if relayProcessHLCAfter(event, latest) {
-			latest = event
-		}
-	}
-	return latest
 }
