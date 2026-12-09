@@ -100,7 +100,9 @@ func (h toolHandlers) cronListScope(ctx context.Context, selector *string) (proj
 // filters invalid. Each would otherwise decode as an omitted predicate and
 // widen the read, so a present value must say something.
 func restrictCronFleetSchema(schema *jsonschema.Schema) {
-	schema.Properties["project"].Type, schema.Properties["project"].Types = "string", nil
+	if project := schema.Properties["project"]; project != nil {
+		project.Type, project.Types = "string", nil
+	}
 	one := 1
 	for _, name := range []string{"status", "issue_uid", "executor_label", "teammate"} {
 		if field := schema.Properties[name]; field != nil {
