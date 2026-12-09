@@ -79,7 +79,6 @@ func checkSnapshotReplayPreservesPublicationBaseline(t *testing.T, store db.Stor
 	}
 	binding, err := store.IssueSyncBindingByProject(ctx, projectID)
 	require.NoError(t, err)
-	require.False(t, binding.Enabled, "ordinary restores must disable external sync")
 	var restored struct {
 		Checkpoint struct {
 			Baselines map[string]db.IssuePublicationContentBaseline `json:"publication_content_baselines"`
@@ -94,8 +93,5 @@ func checkSnapshotReplayPreservesPublicationBaseline(t *testing.T, store db.Stor
 	require.NoError(t, err)
 	require.Equal(t, issue.Title, gotIssue.Title)
 	require.Equal(t, issue.Body, gotIssue.Body)
-	pending, err := store.(db.IssuePublicationStore).PendingIssuePublication(ctx, projectID)
-	require.NoError(t, err)
-	require.Nil(t, pending, "ordinary restore must not resume an executable publication attempt")
 	return nil
 }

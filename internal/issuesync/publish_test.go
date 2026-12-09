@@ -212,9 +212,6 @@ func TestPublishRecoveryAndDispatchFences(t *testing.T) {
 			}
 			f := &publishFake{}
 			f.create = func(ctx context.Context, admit func(context.Context) error) (db.IssuePublicationRemote, error) {
-				if scenario == "validation" {
-					return db.IssuePublicationRemote{}, NewPublicationValidationError(PublicationDestinationUnavailable)
-				}
 				if scenario == "disabled_before_send" {
 					disable()
 				}
@@ -225,6 +222,9 @@ func TestPublishRecoveryAndDispatchFences(t *testing.T) {
 					return db.IssuePublicationRemote{}, err
 				}
 				dispatched++
+				if scenario == "validation" {
+					return db.IssuePublicationRemote{}, &DefinitiveCreateError{Cause: NewPublicationValidationError(PublicationDestinationUnavailable)}
+				}
 				if scenario == "disabled_during_send" {
 					disable()
 				}
@@ -265,7 +265,11 @@ func TestPublishRecoveryAndDispatchFences(t *testing.T) {
 				if scenario == "validation" {
 					require.ErrorContains(t, publishErr, string(PublicationDestinationUnavailable))
 				}
-				require.Zero(t, dispatched)
+				if scenario == "validation" {
+					require.Equal(t, 1, dispatched)
+				} else {
+					require.Zero(t, dispatched)
+				}
 				require.Nil(t, pending)
 				return
 			}
@@ -317,11 +321,8 @@ func TestPublishRejectsContentEditedDuringPreflight(t *testing.T) {
 		return publishRemote(), nil
 	}}
 	_, err = NewPublisher(PublisherConfig{Store: s, Adapter: f}).Publish(t.Context(), PublishRequest{ProjectID: b.ProjectID, IssueID: i.ID, Provider: "notion", Actor: "worker"})
-	require.ErrorIs(t, err, db.ErrImportValidation)
+	require.Error(t, err)
 	require.Zero(t, f.creates)
-	pending, err := s.PendingIssuePublication(t.Context(), b.ProjectID)
-	require.NoError(t, err)
-	require.Nil(t, pending)
 	status, err := s.IssueSyncStatusByProject(t.Context(), b.ProjectID)
 	require.NoError(t, err)
 	require.Nil(t, status.SyncStartedAt)

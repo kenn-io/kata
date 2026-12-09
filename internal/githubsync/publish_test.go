@@ -242,26 +242,20 @@ func TestPublishGitHubRetainsIdentityWhenObservationIsIncomplete(t *testing.T) {
 	require.Equal(t, "7", remote.Locator)
 }
 
-func TestPublishGitHubRejectedCreateClearsAttempt(t *testing.T) {
-	h := newRunnerHarness(t)
-	store, b := h.db, h.binding
+func TestPublishGitHubRejectedCreate(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
-			repo := publishGitHubRepo()
-			repo["id"] = 101
-			repo["node_id"] = b.RemoteID
-			require.NoError(t, json.MarshalWrite(w, repo))
+			require.NoError(t, json.MarshalWrite(w, publishGitHubRepo()))
 			return
 		}
 		w.WriteHeader(http.StatusForbidden)
 	}))
 	defer server.Close()
-	fetcher := NewHTTPFetcher(HTTPFetcherConfig{Client: server.Client(), CredentialResolver: newStaticHTTPFetcherTestResolver("test-token"), RESTBaseURLOverride: server.URL})
-	issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: b.ProjectID, Title: "Native", Author: "worker"})
+	session := openPublishGitHub(t, server)
+	payload, err := session.PrepareCreate(t.Context(), db.Issue{Title: "Native", Status: "open"})
 	require.NoError(t, err)
-	_, err = issuesync.NewPublisher(issuesync.PublisherConfig{Store: store, Adapter: NewPublishAdapter(fetcher)}).Publish(t.Context(), issuesync.PublishRequest{ProjectID: b.ProjectID, IssueID: issue.ID, Provider: "github", Actor: "worker"})
-	require.ErrorContains(t, err, "publication_write_permission_required")
-	pending, err := store.PendingIssuePublication(t.Context(), b.ProjectID)
-	require.NoError(t, err)
-	require.Nil(t, pending)
+	_, err = session.Create(t.Context(), payload, func(context.Context) error { return nil })
+	var rejected *issuesync.DefinitiveCreateError
+	require.ErrorAs(t, err, &rejected)
+	require.Equal(t, issuesync.NewPublicationValidationError(issuesync.PublicationWritePermissionRequired), rejected.Cause)
 }

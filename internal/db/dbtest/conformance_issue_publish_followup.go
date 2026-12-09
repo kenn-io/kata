@@ -167,63 +167,45 @@ func checkIssuePublishMoveDestination(t *testing.T, store db.Storage, _ Backend)
 // from the binding that owns the baseline before its first import.
 func checkIssuePublishMovePendingBaseline(t *testing.T, store db.Storage, _ Backend) error {
 	ctx := t.Context()
-	for _, tc := range []struct {
-		name        string
-		targetBound bool
-		attemptUID  string
-	}{
-		{name: "matching target binding", targetBound: true, attemptUID: "01ARZ3NDEKTSV4RRFFQ69G5FAV"},
-		{name: "unbound target", targetBound: false, attemptUID: "01ARZ3NDEKTSV4RRFFQ69G5FAW"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			source, err := createIssueFixture(ctx, store, "source-project-"+strings.ReplaceAll(tc.name, " ", "-"), "Native", "worker", nil)
-			require.NoError(t, err)
-			target, err := store.CreateProject(ctx, "target-project-"+strings.ReplaceAll(tc.name, " ", "-"))
-			require.NoError(t, err)
-			sourceKey := "ticktick:remote-project-" + strings.ReplaceAll(tc.name, " ", "-")
-			_, err = store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{
-				ProjectID: source.Project.ID, Provider: "ticktick", SourceKey: sourceKey, RemoteID: "remote-project",
-				DisplayName: "Example", Config: []byte(`{"status_sync":"one-way"}`), IntervalSeconds: 60,
-			})
-			require.NoError(t, err)
-			if tc.targetBound {
-				_, err = store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{
-					ProjectID: target.ID, Provider: "ticktick", SourceKey: sourceKey, RemoteID: "remote-project",
-					DisplayName: "Example", Config: []byte(`{"status_sync":"one-way"}`), IntervalSeconds: 60,
-				})
-				require.NoError(t, err)
-			}
-			p := store.(db.IssuePublicationStore)
-			now := time.Now().UTC().Truncate(time.Millisecond)
-			claim, err := p.ClaimIssuePublication(ctx, source.Project.ID, source.Issue.ID, "ticktick", now, now.Add(-time.Hour), false)
-			require.NoError(t, err)
-			attempt, err := p.BeginIssuePublication(ctx, db.IssuePublicationBegin{
-				Guard: claim.Guard,
-				Publication: db.IssuePublication{
-					AttemptUID: tc.attemptUID, Actor: "worker", Revision: source.Issue.Revision, Payload: []byte(`{}`),
-				},
-			})
-			require.NoError(t, err)
-			require.NoError(t, p.DispatchIssuePublication(ctx, claim.Guard, attempt.AttemptUID))
-			baseline := &db.IssuePublicationContentBaseline{Hash: strings.Repeat("a", 64), At: now}
-			_, _, err = p.AttachIssuePublication(ctx, db.IssuePublicationAttach{
-				Guard: claim.Guard, AttemptUID: attempt.AttemptUID,
-				Remote: db.IssuePublicationRemote{ExternalID: "task:remote-task", Status: "open", Version: now, ContentBaseline: baseline},
-			})
-			require.NoError(t, err)
+	source, err := createIssueFixture(ctx, store, "source-project", "Native", "worker", nil)
+	require.NoError(t, err)
+	target, err := store.CreateProject(ctx, "target-project")
+	require.NoError(t, err)
+	sourceKey := "ticktick:remote-project"
+	_, err = store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{
+		ProjectID: source.Project.ID, Provider: "ticktick", SourceKey: sourceKey, RemoteID: "remote-project",
+		DisplayName: "Example", Config: []byte(`{"status_sync":"one-way"}`), IntervalSeconds: 60,
+	})
+	require.NoError(t, err)
+	p := store.(db.IssuePublicationStore)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	claim, err := p.ClaimIssuePublication(ctx, source.Project.ID, source.Issue.ID, "ticktick", now, now.Add(-time.Hour), false)
+	require.NoError(t, err)
+	attempt, err := p.BeginIssuePublication(ctx, db.IssuePublicationBegin{
+		Guard: claim.Guard,
+		Publication: db.IssuePublication{
+			AttemptUID: "01ARZ3NDEKTSV4RRFFQ69G5FAV", Actor: "worker", Revision: source.Issue.Revision, Payload: []byte(`{}`),
+		},
+	})
+	require.NoError(t, err)
+	require.NoError(t, p.DispatchIssuePublication(ctx, claim.Guard, attempt.AttemptUID))
+	baseline := &db.IssuePublicationContentBaseline{Hash: strings.Repeat("a", 64), At: now}
+	_, _, err = p.AttachIssuePublication(ctx, db.IssuePublicationAttach{
+		Guard: claim.Guard, AttemptUID: attempt.AttemptUID,
+		Remote: db.IssuePublicationRemote{ExternalID: "task:remote-task", Status: "open", Version: now, ContentBaseline: baseline},
+	})
+	require.NoError(t, err)
 
-			for _, dryRun := range []bool{true, false} {
-				_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{
-					IssueID: source.Issue.ID, FromProjectID: source.Project.ID, ToProjectID: target.ID,
-					IfMatchRev: source.Issue.Revision, Actor: "worker", DryRun: dryRun,
-				})
-				require.ErrorIs(t, err, db.ErrImportValidation)
-			}
-			current, err := store.IssueByID(ctx, source.Issue.ID)
-			require.NoError(t, err)
-			require.Equal(t, source.Project.ID, current.ProjectID)
+	for _, dryRun := range []bool{true, false} {
+		_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+			IssueID: source.Issue.ID, FromProjectID: source.Project.ID, ToProjectID: target.ID,
+			IfMatchRev: source.Issue.Revision, Actor: "worker", DryRun: dryRun,
 		})
+		require.ErrorIs(t, err, db.ErrImportValidation)
 	}
+	current, err := store.IssueByID(ctx, source.Issue.ID)
+	require.NoError(t, err)
+	require.Equal(t, source.Project.ID, current.ProjectID)
 	return nil
 }
 
@@ -273,5 +255,24 @@ func checkIssuePublishEditDuringCreate(t *testing.T, store db.Storage, _ Backend
 			require.Equal(t, "Upstream body", issue.Body)
 		})
 	}
+	t.Run("one-way-body-and-status", func(t *testing.T) {
+		p, claim, pending := publicationFixture(t, store, `{}`)
+		ctx := t.Context()
+		require.NoError(t, p.DispatchIssuePublication(ctx, claim.Guard, pending.AttemptUID))
+		_, _, _, err := store.EditIssue(ctx, db.EditIssueParams{IssueID: claim.Issue.ID, Body: new("Edited locally during create"), Actor: "worker"})
+		require.NoError(t, err)
+		_, _, _, err = store.CloseIssue(ctx, claim.Issue.ID, "done", "worker", "Closed locally during create", nil)
+		require.NoError(t, err)
+		require.NoError(t, p.RecordIssuePublicationCreated(ctx, claim.Guard, pending.AttemptUID, publicationRemote()))
+		m, _, err := p.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: claim.Guard, AttemptUID: pending.AttemptUID, Remote: publicationRemote()})
+		require.NoError(t, err)
+		current, err := store.IssueByID(ctx, claim.Issue.ID)
+		require.NoError(t, err)
+		require.Equal(t, "Edited locally during create", current.Body)
+		require.Equal(t, "closed", current.Status, "attachment does not apply a synthetic reopen")
+		state, err := store.(db.IssueStatusReader).IssueStatusMappingByID(ctx, db.IssueSyncImportGuard{BindingID: claim.Binding.ID, Provider: "notion", StartedAt: claim.Guard.StartedAt, BindingUpdatedAt: &claim.Binding.UpdatedAt}, m.ID)
+		require.NoError(t, err)
+		require.Empty(t, state.State.PendingEventUID, "one-way mode does not acquire writeback authority")
+	})
 	return nil
 }

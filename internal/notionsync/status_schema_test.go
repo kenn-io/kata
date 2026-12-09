@@ -146,7 +146,7 @@ func TestGroupModeReenablePreservesIdentityAndAllowsExplicitLegacyOptIn(t *testi
 	require.Error(t, err)
 }
 
-func TestGroupModeAllowsInitialTodoSelectionAtTwoWayOptIn(t *testing.T) {
+func TestGroupModeAllowsInitialTodoSelectionAtReenable(t *testing.T) {
 	ds := groupSchema()
 	ds.Properties[1].Groups[2].Name = "Waiting"
 	previous, err := ResolveConfig(ds, Selectors{}, "")

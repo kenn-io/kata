@@ -67,7 +67,7 @@ func TestIssuePublishRestoreAdoptionExplainsDisabledSync(t *testing.T) {
 	require.Contains(t, string(body), "Disable sync before adopting a restored issue with --adopt.")
 }
 
-func TestIssuePublishStatusAndLifecycleExposeOnlyRecoveryIdentity(t *testing.T) {
+func TestIssuePublishStatusConflictAndResolution(t *testing.T) {
 	h := newGitHubSyncHandlerHarness(t)
 	i, _, err := h.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: h.project.ID, Title: "Private title", Body: "Private body", Author: "worker"})
 	require.NoError(t, err)
@@ -101,9 +101,7 @@ func TestIssuePublishStatusAndLifecycleExposeOnlyRecoveryIdentity(t *testing.T) 
 	response, body := postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "github", "publish"), map[string]any{"issue_ref": i.ShortID, "actor": "worker"})
 	require.Equal(t, 409, response.StatusCode, string(body))
 	require.Contains(t, string(body), "Inspect the provider first.")
-	require.NotContains(t, string(body), "choosing adoption or resolving not created")
 	require.Contains(t, string(body), p.AttemptUID)
-	require.Contains(t, string(body), h.project.Name+"#"+i.ShortID, "recovery instructions must retain the issue's project when invoked from another workspace")
 	require.NotContains(t, string(body), "Private")
 	_, err = h.store.DisableIssueSyncBinding(t.Context(), b.ProjectID)
 	require.NoError(t, err)

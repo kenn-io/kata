@@ -84,6 +84,10 @@ func TestPublishNotionExplicitTodoGroupCreatesOpen(t *testing.T) {
 			return jsonResponse(t, databaseWire()), nil
 		case "/v1/pages":
 			creates++
+			var payload map[string]any
+			require.NoError(t, json.UnmarshalRead(r.Body, &payload))
+			properties := payload["properties"].(map[string]any)
+			require.Equal(t, map[string]any{"status": map[string]any{"id": "ready"}}, properties["s%3A1"])
 			return jsonResponse(t, statusPageWire(new("ready"))), nil
 		default:
 			t.Fatalf("unexpected provider endpoint %s", r.URL.Path)
@@ -94,9 +98,8 @@ func TestPublishNotionExplicitTodoGroupCreatesOpen(t *testing.T) {
 	require.NoError(t, err)
 	payload, err := s.PrepareCreate(t.Context(), db.Issue{Title: "Native", Status: "open"})
 	require.NoError(t, err)
-	remote, err := s.Create(t.Context(), payload, func(context.Context) error { return nil })
+	_, err = s.Create(t.Context(), payload, func(context.Context) error { return nil })
 	require.NoError(t, err)
-	require.Equal(t, "open", remote.Status)
 	require.Equal(t, 1, creates)
 }
 

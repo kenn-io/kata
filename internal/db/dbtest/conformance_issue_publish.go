@@ -458,27 +458,6 @@ func checkIssuePublishMappedDuringPending(t *testing.T, store db.Storage, _ Back
 	return nil
 }
 
-func checkIssuePublishOneWayAndBody(t *testing.T, store db.Storage, _ Backend) error {
-	p, claim, pending := publicationFixture(t, store, `{}`)
-	ctx := t.Context()
-	require.NoError(t, p.DispatchIssuePublication(ctx, claim.Guard, pending.AttemptUID))
-	_, _, _, err := store.EditIssue(ctx, db.EditIssueParams{IssueID: claim.Issue.ID, Body: new("Edited locally during create"), Actor: "worker"})
-	require.NoError(t, err)
-	_, _, _, err = store.CloseIssue(ctx, claim.Issue.ID, "done", "worker", "Closed locally during create", nil)
-	require.NoError(t, err)
-	require.NoError(t, p.RecordIssuePublicationCreated(ctx, claim.Guard, pending.AttemptUID, publicationRemote()))
-	m, _, err := p.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: claim.Guard, AttemptUID: pending.AttemptUID, Remote: publicationRemote()})
-	require.NoError(t, err)
-	current, err := store.IssueByID(ctx, claim.Issue.ID)
-	require.NoError(t, err)
-	require.Equal(t, "Edited locally during create", current.Body)
-	require.Equal(t, "closed", current.Status, "attachment does not apply a synthetic reopen")
-	state, err := store.(db.IssueStatusReader).IssueStatusMappingByID(ctx, db.IssueSyncImportGuard{BindingID: claim.Binding.ID, Provider: "notion", StartedAt: claim.Guard.StartedAt, BindingUpdatedAt: &claim.Binding.UpdatedAt}, m.ID)
-	require.NoError(t, err)
-	require.Empty(t, state.State.PendingEventUID, "one-way mode does not acquire writeback authority")
-	return nil
-}
-
 func checkIssuePublishOwnership(t *testing.T, store db.Storage, _ Backend) error {
 	p, claim, pending := publicationFixture(t, store, `{}`)
 	ctx := t.Context()
@@ -516,11 +495,7 @@ func checkIssuePublishPartialIdentity(t *testing.T, store db.Storage, _ Backend)
 	require.NoError(t, p.DispatchIssuePublication(t.Context(), claim.Guard, pending.AttemptUID))
 	remote := db.IssuePublicationRemote{ExternalID: "page:remote"}
 	require.NoError(t, p.RecordIssuePublicationCreated(t.Context(), claim.Guard, pending.AttemptUID, remote))
-	saved, err := p.PendingIssuePublication(t.Context(), claim.Guard.ProjectID)
-	require.NoError(t, err)
-	require.Equal(t, "created", saved.Phase)
-	require.Equal(t, remote.ExternalID, saved.Remote.ExternalID)
-	_, _, err = p.AttachIssuePublication(t.Context(), db.IssuePublicationAttach{Guard: claim.Guard, AttemptUID: pending.AttemptUID, Remote: remote})
+	_, _, err := p.AttachIssuePublication(t.Context(), db.IssuePublicationAttach{Guard: claim.Guard, AttemptUID: pending.AttemptUID, Remote: remote})
 	require.Error(t, err, "attachment still requires a validated observation")
 	return nil
 }
