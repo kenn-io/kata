@@ -36,6 +36,18 @@ func TestInstance_ReturnsLocalUID(t *testing.T) {
 	assert.Equal(t, 1, body.RelayPublicationVersion)
 }
 
+// A hub whose storage cannot publish must not advertise publication, so
+// adoption refuses it before source writes pause.
+func TestInstancePublicationUnsupportedStorage(t *testing.T) {
+	_, d := startDefaultTestServer(t)
+	ts := startTestServer(t, daemon.ServerConfig{DB: struct{ db.Storage }{d.db}, StartedAt: time.Now().UTC()})
+	var body struct {
+		RelayPublicationVersion int `json:"relay_publication_version"`
+	}
+	getAndUnmarshal(t, ts, "/api/v1/instance", http.StatusOK, &body)
+	require.Zero(t, body.RelayPublicationVersion)
+}
+
 // TestInstance_503WhenUIDUnset covers spec §8.8 second bullet: the handler
 // returns 503 instance_uid_unset when the *sqlitestore.Store's cached InstanceUID() is
 // empty. In production this is theoretical (db.Open always seeds the row);

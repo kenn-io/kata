@@ -38,7 +38,7 @@ func registerInstanceHandlers(humaAPI huma.API, cfg ServerConfig) {
 		out.Body.Version = version.Version
 		out.Body.SchemaVersion = sv
 		out.Body.RelayProtocolVersion = db.RelayProtocolVersion
-		out.Body.RelayPublicationVersion = 1
+		out.Body.RelayPublicationVersion = relayPublicationVersion(cfg.DB)
 		out.Body.ProvenanceProtocolVersion = 1
 		out.Body.EmbeddingArtifactProtocolVersion = 1
 		out.Body.WebUIContractVersion = api.UISnapshotContractVersion
@@ -53,6 +53,15 @@ func registerInstanceHandlers(humaAPI huma.API, cfg ServerConfig) {
 		out.Body.Auth = instanceAuthInfo(ctx, cfg)
 		return out, nil
 	})
+}
+
+// relayPublicationVersion advertises publication only when the storage can
+// perform it, so adoption refuses the hub before pausing source writes.
+func relayPublicationVersion(store db.Storage) int {
+	if _, ok := store.(db.FederationPublicationStore); ok {
+		return 1
+	}
+	return 0
 }
 
 func instanceAuthInfo(ctx context.Context, cfg ServerConfig) api.AuthInfoOut {
