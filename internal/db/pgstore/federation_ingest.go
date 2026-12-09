@@ -442,7 +442,8 @@ func (s *Store) IngestFederationEvents(
 						return err
 					}
 				}
-				event, err := s.insertEventTx(ctx, tx, insert)
+				// The change replays the pushing home's copy, not the request teammate's work.
+				event, err := s.insertEventTx(db.WithoutEventTeammate(ctx), tx, insert)
 				if err != nil {
 					return err
 				}

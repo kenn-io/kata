@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-08
+last_edited: 2026-12-09
 ---
 
 # HTTP API schema
@@ -428,12 +428,31 @@ daemons can ignore the `issue` query and return unfiltered project events. When
 the header is missing or changes between pages, the TUI stops pagination and
 prompts you to upgrade the daemon.
 
+### Request contribution
+
+Native issue and claim mutations accept an optional `X-Kata-Teammate` header
+(1–64 ASCII letters, digits, dots, underscores, or hyphens, starting with a
+letter or digit). An empty value suppresses contribution. After authenticating
+the request, the daemon rejects an invalid handle with HTTP `400`
+(`invalid_teammate`).
+
+The daemon records valid handles as `attributed_teammate` in the raw JSON
+payload of native issue and claim events before hashing, and preserves the
+field in full and scoped issue history. It is display-only: it never changes
+the accountable actor, comment `teammate`, issue metadata, inbox routing, or
+idempotency keys. System writes, project/cron/snapshot mutations, imported
+history, and background sync do not inherit request contribution. Retries keep
+the committed event's attribution. Older daemons ignore the header with no
+version preflight required; see the [CLI](cli.md) and [MCP](mcp.md) references
+for client flags and tool inputs.
+
 ### Version history
 
 This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.113.0` | Native issue and claim mutations accept `X-Kata-Teammate` (returning `400 invalid_teammate` after auth on bad handles) and record `attributed_teammate` in event payloads. Older daemons ignore the header. |
 | `0.112.0` | `GET /projects/{project_id}/cron/workflows` names omitted [held legacy workflows](cron.md#held-legacy-workflows) in `held_workflow_uids`. `kata cron export --all` requires this version. |
 | `0.110.0` | Link writes refused because one project is a spoke and the other is not a spoke of the same hub return `409 link_server_mismatch` with `data.spoke_project` and `data.other_project`; link writes refused by a relay boundary return `409 relay_link_unsupported`. Both were `federated_read_only` before. See [Adopting an existing project](../operations/federation.md#adopting-an-existing-project). |
 | `0.109.0` | Adds `GET /api/v1/cron/jobs` and `GET /api/v1/cron/runs` across active authorized projects. Both run lists accept `reason` plus repeated `status`, `issue_uid`, `executor_label`, `teammate`, and `since` filters and echo them in `filters`; fleet responses label referenced projects. A cursor outside the selected history returns `404 not_found`. See [cron fleet reads](cron.md#read-cron-across-projects). |

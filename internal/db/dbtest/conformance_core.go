@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -1515,12 +1516,13 @@ func checkExpiredAssignmentAttentionHandoff(t *testing.T, store db.Storage) erro
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			issue, claim := claimed(t, tc.name, tc.attention)
-			events, err := store.ExpireAssignments(ctx, db.ExpireAssignmentsParams{ProjectID: project.ID, Now: base.Add(2 * time.Minute)})
+			events, err := store.ExpireAssignments(selection.WithRequest(ctx, "worker-1"), db.ExpireAssignmentsParams{ProjectID: project.ID, Now: base.Add(2 * time.Minute)})
 			require.NoError(t, err)
 			if tc.flip {
 				require.Len(t, events, 2)
 				assert.Equal(t, "issue.metadata_updated", events[1].Type)
 				assert.Equal(t, "system", events[1].Actor)
+				assert.NotContains(t, events[1].Payload, "attributed_teammate")
 			} else {
 				require.Len(t, events, 1)
 			}

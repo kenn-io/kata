@@ -18,6 +18,7 @@ import (
 	connectorclient "go.kenn.io/kata/internal/connector"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
+	"go.kenn.io/kata/internal/teammate/selection"
 	katauid "go.kenn.io/kata/internal/uid"
 	"go.kenn.io/kata/pkg/connector"
 )
@@ -610,14 +611,17 @@ func TestPauseResumeAndUnbindPreserveStorageEvents(t *testing.T) {
 		Locator: "root-1", Actor: "tester",
 	})
 	require.NoError(t, err)
-	paused, event, err := h.service.Pause(t.Context(), h.issue.ID, "tester", "operator_pause")
+	ctx := selection.WithRequest(t.Context(), "worker-1")
+	paused, event, err := h.service.Pause(ctx, h.issue.ID, "tester", "operator_pause")
 	require.NoError(t, err)
 	assert.False(t, paused.Enabled)
 	assert.Equal(t, "issue.external_root_paused", event.Type)
-	resumed, event, err := h.service.Resume(t.Context(), h.issue.ID, "tester")
+	assert.Contains(t, event.Payload, `"attributed_teammate":"worker-1"`)
+	resumed, event, err := h.service.Resume(ctx, h.issue.ID, "tester")
 	require.NoError(t, err)
 	assert.True(t, resumed.Enabled)
 	assert.Equal(t, "issue.external_root_resumed", event.Type)
+	assert.Contains(t, event.Payload, `"attributed_teammate":"worker-1"`)
 	unbound, event, err := h.service.Unbind(t.Context(), h.issue.ID, "tester")
 	require.NoError(t, err)
 	assert.False(t, unbound.Active)
@@ -1443,10 +1447,12 @@ func TestResolvePendingCommentSkipClearsWithClosedAuditAndNoPublish(t *testing.T
 	h := newServiceHarness(t)
 	binding, local, pendingAt := h.preparePendingComment(t, "Do not publish this")
 
-	resolved, event, err := h.service.ResolvePendingComment(t.Context(), ResolvePendingCommentParams{
+	ctx := selection.WithRequest(t.Context(), "worker-1")
+	resolved, event, err := h.service.ResolvePendingComment(ctx, ResolvePendingCommentParams{
 		IssueID: h.issue.ID, Actor: "tester", Action: "skip",
 	})
 	require.NoError(t, err)
+	assert.Contains(t, event.Payload, `"attributed_teammate":"worker-1"`)
 	assert.Empty(t, resolved.PendingCommentUID)
 	assert.Empty(t, resolved.ClaimToken)
 	assert.Equal(t, "skip", pendingResolutionAction(t, event))

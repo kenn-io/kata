@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-07
+last_edited: 2026-12-09
 ---
 
 # CLI reference
@@ -52,7 +52,7 @@ flag names compactly, and `kata --help` has their full descriptions.
 | `--project <name-or-id>` | Select a project by name; `show` and `comment` also accept a numeric project ID for bare UID refs. Otherwise resolve `.kata.toml` at or above `--workspace`. Qualified refs select their project by exact name. |
 | `--daemon <name>` | Target a named daemon catalog entry. Without it, select `KATA_SERVER`, workspace config, `active_daemon`, then local. |
 | `--as <actor>` | Override the actor for this command. An explicitly empty value is a validation error; actor fallback applies only when the flag is absent. |
-| `--teammate <handle>` | Attribute supported comments, new issues, and cron run observations to one teammate under the accountable actor. An explicit empty value suppresses `KATA_TEAMMATE`. |
+| `--teammate <handle>` | Attribute native issue actions, supported comments, new issues, and cron run observations to one teammate under the accountable actor. An explicit empty value suppresses `KATA_TEAMMATE`. |
 | `--agent` | Emit an `OK` or `ERR` status line, then command-specific details. Use in agent sessions. |
 | `--json` | Emit the full JSON envelope for scripts. |
 | `--format <mode>` | Select an output mode explicitly. General commands accept `human`, `json`, or `agent`; `quickstart` also accepts `contract`. |
@@ -1166,12 +1166,18 @@ identical requests return the original result, while changing the body,
 participant, target, or kind with that key returns a conflict. Equivalent target
 spellings share a receipt.
 
-`KATA_TEAMMATE` sets an optional default for comment creation. `--teammate`
+`KATA_TEAMMATE` sets an optional default for request attribution and comment creation.
+An invalid nonempty default causes CLI issue mutations to fail validation. Reads remain available. `--teammate`
 overrides it, and `--teammate=''` suppresses it for one command. A nonempty
-teammate requires daemon API 0.18.0 or newer and is stored separately from the
-accountable author. On `kata create`, the same default writes the string to the
-new issue's initial `metadata.teammate`. Commenting on an existing issue never
-changes that issue metadata.
+comment teammate requires daemon API 0.18.0 or newer and is stored separately
+from the accountable author. On `kata create`, the same default writes the string
+to the new issue's initial `metadata.teammate`. Commenting on an existing issue
+never changes that issue metadata.
+
+Native issue actions also carry this selection as optional request
+contribution in raw event history. It does not change the accountable actor
+or comment addressing. Older daemons may ignore this header without refusing
+the write. See [Request contribution](http-api.md#request-contribution).
 
 `kata comment edit` replaces the current comment body while keeping the comment
 UID, author, teammate, creation time, reply edge, and thread position. Read

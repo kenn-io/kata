@@ -28,6 +28,7 @@ import (
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 	"go.kenn.io/kata/internal/projectscope"
+	"go.kenn.io/kata/internal/teammate/selection"
 )
 
 // projectScopedClaimActionEvent rewrites the lease action response's event
@@ -1159,6 +1160,9 @@ func (c *claimHubClient) ClaimIssue(
 		return api.ClaimResponseBody{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if err := selection.EditRequest(ctx, req, c.baseURL); err != nil {
+		return api.ClaimResponseBody{}, err
+	}
 	if attemptID != "" {
 		req.Header.Set(api.ClaimAttemptHeader, attemptID)
 	}
@@ -1363,7 +1367,7 @@ func (c *claimHubClient) ClaimStatus(ctx context.Context, hubProjectID int64, re
 	if c.transportErr != nil {
 		return api.ClaimStatusBody{}, c.transportErr
 	}
-	apiClient, err := generated.NewDefaultClient(c.baseURL, runtime.WithHTTPClient(claimHubDoer{c.client}))
+	apiClient, err := generated.NewDefaultClient(c.baseURL, runtime.WithHTTPClient(claimHubDoer{c.client, c.baseURL}))
 	if err != nil {
 		return api.ClaimStatusBody{}, err
 	}
@@ -1389,7 +1393,7 @@ func (c *claimHubClient) claimAction(
 	if c.transportErr != nil {
 		return api.ClaimActionResponseBody{}, c.transportErr
 	}
-	apiClient, err := generated.NewDefaultClient(c.baseURL, runtime.WithHTTPClient(claimHubDoer{c.client}))
+	apiClient, err := generated.NewDefaultClient(c.baseURL, runtime.WithHTTPClient(claimHubDoer{c.client, c.baseURL}))
 	if err != nil {
 		return api.ClaimActionResponseBody{}, err
 	}
@@ -1445,10 +1449,16 @@ func normalizeForwardedClaimStatus(body *api.ClaimStatusBody) {
 }
 
 // claimHubDoer keeps error bodies bounded while generated operations own requests.
-type claimHubDoer struct{ client *http.Client }
+type claimHubDoer struct {
+	client *http.Client
+	origin string
+}
 
 func (d claimHubDoer) Do(ctx context.Context, req *http.Request) (*http.Response, error) {
 	req = req.Clone(ctx)
+	if err := selection.EditRequest(ctx, req, d.origin); err != nil {
+		return nil, err
+	}
 	if err := addClaimForwardProjectScope(ctx, req); err != nil {
 		return nil, err
 	}
