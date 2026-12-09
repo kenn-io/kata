@@ -311,7 +311,8 @@ In identity mode:
 - Attributed writes require a DB-backed token.
 - The daemon derives the actor from the token and ignores body-provided actor
   strings for mutations.
-- A token created with `kata tokens create --read-only` can read but not write.
+- A token created with `kata tokens create --read-only` cannot change issues,
+  projects, tokens or settings.
   See [Read-only tokens](../reference/http-api.md#read-only-tokens).
 
 If you are an administrator, inspect retained credentials with

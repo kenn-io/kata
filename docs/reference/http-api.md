@@ -754,13 +754,14 @@ issue-sync status, and the UI snapshot. The history of a deleted issue stays
 limited to callers who could restore it. Connector administration stays
 refused even with `allow_identity_connector_administration`. Every request
 that changes an issue, project, token or setting returns
-`403 token_read_only`; MCP write tools stay listed and fail the same way. Two
-requests stay available: MCP event subscriptions, which deliver only events
-the token can read, and anonymous usage telemetry. The token resolves a
-project by name or alias without attaching a first-seen alias. A
-`start_path` resolve in a plain or git folder answers as for any token; inside
-a `.kata.toml` workspace, where discovery can attach a local alias or repair
-the file, it returns `403 token_read_only`. The
+`403 token_read_only`; MCP write tools stay listed and fail the same way.
+Besides reads, the token may resolve projects and make two requests that
+change none of these: MCP event subscriptions, which deliver only events the
+token can read, and anonymous usage telemetry. It resolves a project by name
+or alias without attaching a first-seen alias. A `start_path` resolve in a
+plain or git folder answers as for a write token; inside a `.kata.toml`
+workspace, where discovery can attach a local alias or repair the file, it
+returns `403 token_read_only`. The
 access level is fixed when the token is created. Creating a read-only token
 requires identity mode; otherwise the request returns
 `409 token_identity_mode_required`.

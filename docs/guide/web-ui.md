@@ -413,7 +413,7 @@ load the administrator credential inventory.
 
 ## Manage access
 
-An administrator can open **Settings** > **Access** to manage tokens, teams, and project visibility. Under **Tokens**, select **New token**, enter an account and an optional name, check **Read-only** for an account that should read but not write, and select **Create**. Copy the token before selecting **Done** or reloading: Kata shows it only once. Select **Revoke** beside a live token to cut off its access. A shared-token server cannot create per-person tokens.
+An administrator can open **Settings** > **Access** to manage tokens, teams, and project visibility. Under **Tokens**, select **New token**, enter an account and an optional name, check **Read-only** for an account that should read but not change issues, projects, tokens or settings, and select **Create**. Copy the token before selecting **Done** or reloading: Kata shows it only once. Select **Revoke** beside a live token to cut off its access. A shared-token server cannot create per-person tokens.
 
 The token list includes live, expired, and revoked tokens. Filter it by state, scope, and account or name. Each row shows its name, ID, account, scope, and dates, and a **Read-only** chip on read-only tokens. Last use is best-effort, not a request-by-request access log. The list does not include token values, hashes, or token-file paths.
 

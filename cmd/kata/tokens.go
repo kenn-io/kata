@@ -124,7 +124,7 @@ func tokensCreateCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&actor, "actor", "", "actor this token identifies")
 	cmd.Flags().StringVar(&name, "name", "", "human label for the token")
-	cmd.Flags().BoolVar(&readOnly, "read-only", false, "create a token that can read but not write")
+	cmd.Flags().BoolVar(&readOnly, "read-only", false, "create a token that cannot change issues, projects, tokens or settings")
 	cmd.Flags().StringVar(&issue, "issue", "", "limit the token to this issue subtree")
 	cmd.Flags().StringVar(&expiresIn, "expires-in", "", "token lifetime; required with --issue")
 	cmd.Flags().StringVar(&tokenFile, "token-file", "", "new owner-only file for scoped token plaintext")

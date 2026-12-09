@@ -22,7 +22,8 @@ type APITokenAccess string
 const (
 	// APITokenAccessWrite permits every operation the token's actor may perform.
 	APITokenAccessWrite APITokenAccess = "write"
-	// APITokenAccessRead permits reads only; the daemon refuses every mutation.
+	// APITokenAccessRead permits reads; the daemon refuses every change to
+	// issues, projects, tokens and settings.
 	APITokenAccessRead APITokenAccess = "read"
 )
 

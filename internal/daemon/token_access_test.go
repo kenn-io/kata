@@ -65,6 +65,12 @@ func TestReadOnlyToken_MutationsRefused(t *testing.T) {
 		map[string]any{"actor": "someone"}, bearer("viewer-token"))
 	assertAPIError(t, resp.StatusCode, bs, http.StatusForbidden, "token_read_only")
 
+	// The refusal runs before project authorization, so it does not reveal
+	// whether a project exists.
+	resp, bs = envDoRaw(t, env, http.MethodPost, projectPath(pid+1000)+"/issues",
+		map[string]any{"actor": "viewer", "title": "new"}, bearer("viewer-token"))
+	assertAPIError(t, resp.StatusCode, bs, http.StatusForbidden, "token_read_only")
+
 	// A writer on the same daemon is unaffected.
 	resp, bs = envDoRaw(t, env, http.MethodPost, projectPath(pid)+"/issues",
 		map[string]any{"actor": "writer", "title": "new"}, bearer("writer-token"))
@@ -99,11 +105,6 @@ func TestReadOnlyToken_ResolvesProjectWithoutAttachingAlias(t *testing.T) {
 		map[string]any{"start_path": t.TempDir()}, bearer("viewer-token"))
 	assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
 
-	// Discovery in a git folder only reads, so it answers as for any token.
-	resp, bs = envDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
-		map[string]any{"start_path": testfix.InitGitRepo(t)}, bearer("viewer-token"))
-	assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
-
 	// Discovery in a workspace attaches a local alias, so it is refused.
 	workspace := t.TempDir()
 	testfix.WriteKataToml(t, workspace, "target")
@@ -113,6 +114,16 @@ func TestReadOnlyToken_ResolvesProjectWithoutAttachingAlias(t *testing.T) {
 	aliases, err = env.DB.ProjectAliases(t.Context(), project.ID)
 	require.NoError(t, err)
 	assert.Empty(t, aliases)
+
+	// Discovery in a git folder only reads, so its registered alias resolves.
+	gitDir := testfix.InitGitRepo(t)
+	_, err = env.DB.AttachAlias(t.Context(), project.ID, "local://"+gitDir, "local")
+	require.NoError(t, err)
+	resp, bs = envDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
+		map[string]any{"start_path": gitDir}, bearer("viewer-token"))
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", bs)
+	require.NoError(t, json.Unmarshal(bs, &resolved))
+	assert.Equal(t, project.ID, resolved.Project.ID)
 }
 
 func TestReadOnlyToken_InstanceReportsAccess(t *testing.T) {
