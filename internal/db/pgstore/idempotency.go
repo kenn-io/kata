@@ -116,7 +116,7 @@ func (s *Store) LookupCommentIdempotency(
 	if err != nil {
 		return nil, fmt.Errorf("comment idempotency match comment: %w", err)
 	}
-	if err := db.HydrateCommentDisplays(ctx, tx.QueryContext, []*db.Comment{&comment}, dollarPlaceholder); err != nil {
+	if err := db.HydrateCommentDisplays(ctx, tx.QueryContext, []*db.Comment{&comment}, dollarPlaceholder, db.PostgresCommentUIDExpr); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {

@@ -179,7 +179,7 @@ func (s *Store) editComment(
 			return err
 		}
 		if comment.Body == params.Body {
-			return db.HydrateCommentDisplays(ctx, tx.QueryContext, []*db.Comment{&comment}, dollarPlaceholder)
+			return db.HydrateCommentDisplays(ctx, tx.QueryContext, []*db.Comment{&comment}, dollarPlaceholder, db.PostgresCommentUIDExpr)
 		}
 		var externallyOwned bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
@@ -226,7 +226,7 @@ func (s *Store) editComment(
 			return err
 		}
 		event, changed = &created, true
-		return db.HydrateCommentDisplays(ctx, tx.QueryContext, []*db.Comment{&comment}, dollarPlaceholder)
+		return db.HydrateCommentDisplays(ctx, tx.QueryContext, []*db.Comment{&comment}, dollarPlaceholder, db.PostgresCommentUIDExpr)
 	})
 	return comment, event, changed, err
 }
@@ -372,7 +372,7 @@ func (s *Store) CommentsByIssue(ctx context.Context, issueID int64) ([]db.Commen
 	for i := range comments {
 		pointers[i] = &comments[i]
 	}
-	if err := db.HydrateCommentDisplays(ctx, tx.QueryContext, pointers, dollarPlaceholder); err != nil {
+	if err := db.HydrateCommentDisplays(ctx, tx.QueryContext, pointers, dollarPlaceholder, db.PostgresCommentUIDExpr); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {

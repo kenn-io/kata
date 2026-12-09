@@ -1335,7 +1335,7 @@ func commentByUIDForIssueTx(ctx context.Context, tx *sql.Tx, issueID int64, comm
 }
 
 func hydrateCommentTx(ctx context.Context, tx *sql.Tx, c db.Comment) (db.Comment, error) {
-	err := db.HydrateCommentDisplays(ctx, tx.QueryContext, []*db.Comment{&c}, func(int) string { return "?" })
+	err := db.HydrateCommentDisplays(ctx, tx.QueryContext, []*db.Comment{&c}, func(int) string { return "?" }, db.SQLiteCommentUIDExpr)
 	return c, err
 }
 
@@ -1647,7 +1647,7 @@ func (d *Store) CommentsByIssue(ctx context.Context, issueID int64) ([]db.Commen
 	for i := range out {
 		comments[i] = &out[i]
 	}
-	if err := db.HydrateCommentDisplays(ctx, tx.QueryContext, comments, func(int) string { return "?" }); err != nil {
+	if err := db.HydrateCommentDisplays(ctx, tx.QueryContext, comments, func(int) string { return "?" }, db.SQLiteCommentUIDExpr); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {

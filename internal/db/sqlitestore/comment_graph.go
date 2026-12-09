@@ -45,7 +45,7 @@ func (d *Store) ReadCommentGraph(ctx context.Context, query db.CommentGraphQuery
 	data, err := db.ReadCommentGraphTx(ctx, tx, query,
 		func(int) string { return "?" },
 		func(value string) (time.Time, error) { return time.Parse(time.RFC3339Nano, value) },
-		db.SQLiteCommentReplyTargetUIDExpr,
+		db.SQLiteCommentReplyTargetUIDExpr, db.SQLiteCommentUIDExpr,
 		strings.ReplaceAll(commentAttributionColumn, "comments.", "c."),
 	)
 	if err != nil {

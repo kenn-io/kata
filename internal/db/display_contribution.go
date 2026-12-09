@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"strings"
 
 	"go.kenn.io/kata/internal/teammate"
 	uidpkg "go.kenn.io/kata/internal/uid"
@@ -63,9 +64,47 @@ func DisplayFor(values map[string]string, id string) (string, bool) {
 	return value, found
 }
 
-// CommentDisplayContributions folds retained creation events for one issue.
+// SQLiteCommentUIDExpr and PostgresCommentUIDExpr read an issue.commented
+// event's comment UID; the events table must be aliased as e.
+const (
+	SQLiteCommentUIDExpr   = `json_extract(e.payload,'$.comment_uid')`
+	PostgresCommentUIDExpr = `(e.payload::jsonb->>'comment_uid')`
+)
+
+// CommentDisplayContributions folds every retained creation event for one issue.
 func CommentDisplayContributions(ctx context.Context, query func(context.Context, string, ...any) (*sql.Rows, error), issueID int64, bind func(int) string) (map[string]string, error) {
-	rows, err := query(ctx, `SELECT uid,origin_instance_uid,type,issue_uid,hlc_physical_ms,hlc_counter,created_at,payload FROM events WHERE issue_uid=(SELECT uid FROM issues WHERE id=`+bind(1)+`) AND type IN ('issue.commented','issue.created','issue.snapshot','issue.moved','issue.restated') UNION ALL SELECT uid,'','_display_comment','',0,0,COALESCE(teammate,''),'' FROM comments WHERE issue_id=`+bind(2), issueID, issueID)
+	return selectedCommentDisplayContributions(ctx, query, issueID, nil, bind, "")
+}
+
+// commentDisplayRows reads one issue's display evidence. Non-empty uids limit
+// the comment rows and issue.commented events to those comments (matched
+// case-insensitively, as DisplayFor does); creation, snapshot, move and
+// restate events always load.
+func commentDisplayRows(ctx context.Context, query func(context.Context, string, ...any) (*sql.Rows, error), issueID int64, uids []string, bind func(int) string, uidExpr string) (*sql.Rows, error) {
+	args := []any{issueID}
+	in := func(column string) string {
+		marks := make([]string, len(uids))
+		for i, id := range uids {
+			args = append(args, strings.ToLower(id))
+			marks[i] = bind(len(args))
+		}
+		return "lower(" + column + ") IN (" + strings.Join(marks, ",") + ")"
+	}
+	events, comments := "", ""
+	if len(uids) > 0 {
+		events = " AND (e.type<>'issue.commented' OR " + in(uidExpr) + ")"
+	}
+	text := `SELECT e.uid,e.origin_instance_uid,e.type,e.issue_uid,e.hlc_physical_ms,e.hlc_counter,e.created_at,e.payload FROM events e WHERE e.issue_uid=(SELECT uid FROM issues WHERE id=` + bind(1) + `) AND e.type IN ('issue.commented','issue.created','issue.snapshot','issue.moved','issue.restated')` + events + ` UNION ALL SELECT uid,'','_display_comment','',0,0,COALESCE(teammate,''),'' FROM comments WHERE issue_id=`
+	args = append(args, issueID)
+	text += bind(len(args))
+	if len(uids) > 0 {
+		comments = " AND " + in("uid")
+	}
+	return query(ctx, text+comments, args...)
+}
+
+func selectedCommentDisplayContributions(ctx context.Context, query func(context.Context, string, ...any) (*sql.Rows, error), issueID int64, uids []string, bind func(int) string, uidExpr string) (map[string]string, error) {
+	rows, err := commentDisplayRows(ctx, query, issueID, uids, bind, uidExpr)
 	if err != nil {
 		return nil, err
 	}
@@ -119,26 +158,38 @@ func CommentDisplayContributions(ctx context.Context, query func(context.Context
 	return result, nil
 }
 
-// HydrateCommentDisplays reads each owning issue once and attaches its retained labels.
-func HydrateCommentDisplays(ctx context.Context, query func(context.Context, string, ...any) (*sql.Rows, error), comments []*Comment, bind func(int) string) error {
-	byIssue := make(map[int64]map[string]string)
+// HydrateCommentDisplays reads each owning issue once, limited to the selected comments, and attaches their retained labels.
+func HydrateCommentDisplays(ctx context.Context, query func(context.Context, string, ...any) (*sql.Rows, error), comments []*Comment, bind func(int) string, uidExpr string) error {
+	byIssue, uids := make(map[int64]map[string]string), commentUIDsByIssue(comments)
 	for _, comment := range comments {
 		values, ok := byIssue[comment.IssueID]
 		if !ok {
 			var err error
-			values, err = CommentDisplayContributions(ctx, query, comment.IssueID, bind)
+			values, err = selectedCommentDisplayContributions(ctx, query, comment.IssueID, uids[comment.IssueID], bind, uidExpr)
 			if err != nil {
 				return err
 			}
 			byIssue[comment.IssueID] = values
 		}
-		value, found := DisplayFor(values, comment.UID)
-		if !found {
-			value = CommentDisplayContribution(nil, comment.Teammate)
-		}
-		comment.AttributedTeammate = &value
+		attachCommentDisplay(comment, values)
 	}
 	return nil
+}
+
+func commentUIDsByIssue(comments []*Comment) map[int64][]string {
+	result := map[int64][]string{}
+	for _, comment := range comments {
+		result[comment.IssueID] = append(result[comment.IssueID], comment.UID)
+	}
+	return result
+}
+
+func attachCommentDisplay(comment *Comment, values map[string]string) {
+	value, found := DisplayFor(values, comment.UID)
+	if !found {
+		value = CommentDisplayContribution(nil, comment.Teammate)
+	}
+	comment.AttributedTeammate = &value
 }
 
 // CommentDisplayContribution falls back to routing data only when talking to an older daemon.

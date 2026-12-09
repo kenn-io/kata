@@ -74,7 +74,7 @@ func ReadCommentGraphTx(
 	query CommentGraphQuery,
 	bind func(int) string,
 	parseTime func(string) (time.Time, error),
-	replyTargetUIDExpr string,
+	replyTargetUIDExpr, commentUIDExpr string,
 	attributionExpr string,
 ) (CommentGraphData, error) {
 	data := CommentGraphData{
@@ -306,7 +306,7 @@ selected AS (SELECT uid,reply_to_uid FROM visible WHERE issue_id=` + bind(len(st
 			pointers = append(pointers, &target.Record.Comment)
 		}
 	}
-	if err := HydrateCommentDisplays(ctx, tx.QueryContext, pointers, bind); err != nil {
+	if err := HydrateCommentDisplays(ctx, tx.QueryContext, pointers, bind, commentUIDExpr); err != nil {
 		return data, err
 	}
 	return data, nil
