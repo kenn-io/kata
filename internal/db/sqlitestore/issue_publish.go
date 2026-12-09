@@ -44,7 +44,7 @@ func pendingPublicationTx(ctx context.Context, tx db.Transaction, projectUID str
 		return nil, err
 	}
 	var p db.IssuePublication
-	if err := json.Unmarshal([]byte(raw), &p); err != nil {
+	if err := json.Unmarshal([]byte(raw), &p); err != nil || p.Version != 1 {
 		return nil, fmt.Errorf("invalid publication recovery state: %w", db.ErrImportValidation)
 	}
 	return &p, nil
@@ -103,7 +103,7 @@ func (s *Store) ClaimIssuePublication(ctx context.Context, projectID, issueID in
 			return nil
 		}
 		if pending != nil && pending.IssueUID != issue.UID {
-			return fmt.Errorf("%w: another issue has an unresolved publication", db.ErrImportValidation)
+			return pendingPublicationError(ctx, tx, pending)
 		}
 		if !b.Enabled && !recovery {
 			return db.ErrIssueSyncNotEnabled

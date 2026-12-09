@@ -210,6 +210,35 @@ func checkIssuePublishImportFence(t *testing.T, store db.Storage, backend Backen
 	return nil
 }
 
+func checkIssuePublishPendingDetails(t *testing.T, store db.Storage, _ Backend) error {
+	p, claim, pending := publicationFixture(t, store, `{}`)
+	other, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: claim.Issue.ProjectID, Title: "Other", Author: "worker"})
+	require.NoError(t, err)
+	_, err = p.ClaimIssuePublication(t.Context(), claim.Issue.ProjectID, other.ID, "notion", time.Now(), time.Now().Add(-time.Hour), true)
+	var blocked *db.IssuePublicationPendingError
+	require.ErrorAs(t, err, &blocked)
+	require.NotNil(t, blocked)
+	require.Equal(t, pending.AttemptUID, blocked.AttemptUID)
+	require.Equal(t, claim.Issue.UID, blocked.IssueUID)
+	require.Contains(t, err.Error(), "--resolve-not-created")
+	return nil
+}
+
+func checkIssuePublishPendingVersion(t *testing.T, store db.Storage, _ Backend) error {
+	p, claim, pending := publicationFixture(t, store, `{}`)
+	pending.Version = 2
+	raw, err := json.Marshal(pending)
+	require.NoError(t, err)
+	writer := store.(interface {
+		ExecContext(context.Context, string, ...any) (sql.Result, error)
+	})
+	_, err = writer.ExecContext(t.Context(), `UPDATE meta SET value=$1 WHERE key=$2`, string(raw), db.IssuePublicationMetaPrefix+claim.Issue.ProjectUID)
+	require.NoError(t, err)
+	_, err = p.PendingIssuePublication(t.Context(), claim.Issue.ProjectID)
+	require.ErrorIs(t, err, db.ErrImportValidation)
+	return nil
+}
+
 func checkIssuePublishConflict(t *testing.T, store db.Storage, _ Backend) error {
 	p, claim, pending := publicationFixture(t, store, `{}`)
 	ctx := t.Context()

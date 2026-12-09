@@ -99,6 +99,8 @@ var storageScenarios = []scenario{
 	{name: "setup finished delivery", methods: []string{"PrepareSetupFinished", "CompleteSetupFinished", "SystemProject", "CloseIssue", "SoftDeleteIssue", "RemoveProject"}, runWithBackend: checkSetupFinishedDelivery},
 	{name: "IssuePublishCapacityRecovery", runWithBackend: checkIssuePublishCapacityRecovery},
 	{name: "IssuePublishStatusReadDuringWrite", runWithBackend: checkIssuePublishStatusReadDuringWrite},
+	{name: "IssuePublishPendingDetails", runWithBackend: checkIssuePublishPendingDetails},
+	{name: "IssuePublishPendingVersion", runWithBackend: checkIssuePublishPendingVersion},
 	{name: "IssuePublishFederatedLifecycle", runWithBackend: checkIssuePublishFederatedLifecycle},
 	{name: "IssuePublishKnownRemoteMappingFence", runWithBackend: checkIssuePublishKnownRemoteMappingFence},
 

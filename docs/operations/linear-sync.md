@@ -1,7 +1,7 @@
 ---
 title: Linear sync
 description: "Mirror one Linear team or project into Kata and optionally synchronize completion and reopen."
-last_edited: 2026-12-07
+last_edited: 2026-12-08
 ---
 
 # Linear sync
@@ -25,7 +25,7 @@ kata sync linear status
 The binding must be enabled for a new publication. Only the initial title and
 body are sent. Linear then owns the imported content: the next ordinary sync
 updates the same Kata issue UID, with the existing source formatting and
-source-newer rules. Later local content edits stay local. Publishing preserves
+source-newer rules. A newer upstream change replaces local title and body edits. Publishing preserves
 the binding's one-way or two-way status setting and adds no second binding.
 
 The daemon API key needs issue-create access to the bound team and optional project. The team must expose an active open workflow state.

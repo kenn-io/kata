@@ -1,7 +1,7 @@
 ---
 title: Twenty sync
 description: Mirror Twenty workspace tasks into native Kata issues with self-hosted support and optional two-way status sync.
-last_edited: 2026-12-07
+last_edited: 2026-12-08
 ---
 
 # Twenty sync
@@ -26,7 +26,7 @@ kata sync twenty status
 The binding must be enabled for a new publication. Only the initial title and
 body are sent. Twenty then owns the imported content: the next ordinary sync
 updates the same Kata issue UID, with the existing source formatting and
-source-newer rules. Later local content edits stay local. Publishing preserves
+source-newer rules. A newer upstream change replaces local title and body edits. Publishing preserves
 the binding's one-way or two-way status setting and adds no second binding.
 
 The daemon API key needs task-create access in the bound workspace. The live task schema must accept the configured open status and `bodyV2` Markdown. Required custom fields without defaults prevent publishing because this command does not supply custom fields.

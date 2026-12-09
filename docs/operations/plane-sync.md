@@ -1,7 +1,7 @@
 ---
 title: Plane sync
 description: Mirror a Plane project into native Kata issues with daemon-owned API credentials and optional two-way status sync.
-last_edited: 2026-12-07
+last_edited: 2026-12-08
 ---
 
 # Plane sync
@@ -25,7 +25,7 @@ kata sync plane status
 The binding must be enabled for a new publication. Only the initial title and
 body are sent. Plane then owns the imported content: the next ordinary sync
 updates the same Kata issue UID, with the existing source formatting and
-source-newer rules. Later local content edits stay local. Publishing preserves
+source-newer rules. A newer upstream change replaces local title and body edits. Publishing preserves
 the binding's one-way or two-way status setting and adds no second binding.
 
 The daemon API key needs work-item create access to the bound project. Publishing selects an open workflow state and sends the Markdown body as escaped readable HTML; it does not execute embedded HTML.

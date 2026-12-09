@@ -1,7 +1,7 @@
 ---
 title: Notion sync
 description: Mirror a Notion task data source into Kata with workflow groups, optional two-way status, and bounded polling.
-last_edited: 2026-12-07
+last_edited: 2026-12-08
 ---
 
 # Notion sync
@@ -26,7 +26,7 @@ kata sync notion status
 The binding must be enabled for a new publication. Only the initial title and
 body are sent. Notion then owns the imported content: the next ordinary sync
 updates the same Kata issue UID, with the existing source formatting and
-source-newer rules. Later local content edits stay local. Publishing preserves
+source-newer rules. A newer upstream change replaces local title and body edits. Publishing preserves
 the binding's one-way or two-way status setting and adds no second binding.
 
 The shared database must grant the daemon connection read-content and insert-content capabilities. Two-way status still requires update-content. Publishing uses the configured title property and synchronous Markdown content. The live workflow must supply a known open status. Re-enable a one-way binding with `--todo-group` to set its initial open target without changing status direction. Legacy bindings without a live workflow-group mapping cannot publish.
