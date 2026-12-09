@@ -600,6 +600,9 @@ func TestSearch_ContinuationKeepsEffectiveStatus(t *testing.T) {
 			require.NoError(t, err, stderr)
 			_, command, ok := strings.Cut(stderr, "continue with ")
 			require.True(t, ok, stderr)
+			command, _, _ = strings.Cut(command, "\n")
+			// Windows prints a PowerShell command; compare the arguments it passes.
+			command = strings.Join(retryShellArgs(t, command), " ")
 			if tc.want == "" {
 				assert.NotContains(t, command, "--status")
 			} else {
