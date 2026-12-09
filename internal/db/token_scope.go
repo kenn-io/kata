@@ -16,6 +16,29 @@ const (
 	APITokenScopeIssueSubtree APITokenScopeKind = "issue_subtree"
 )
 
+// APITokenAccess is the immutable access level of one identity token.
+type APITokenAccess string
+
+const (
+	// APITokenAccessWrite permits every operation the token's actor may perform.
+	APITokenAccessWrite APITokenAccess = "write"
+	// APITokenAccessRead permits reads; the daemon refuses every change to
+	// issues, projects, tokens and settings.
+	APITokenAccessRead APITokenAccess = "read"
+)
+
+// NormalizeAPITokenAccess maps "" to write and rejects unknown values.
+func NormalizeAPITokenAccess(a APITokenAccess) (APITokenAccess, error) {
+	switch a {
+	case "", APITokenAccessWrite:
+		return APITokenAccessWrite, nil
+	case APITokenAccessRead:
+		return APITokenAccessRead, nil
+	default:
+		return "", fmt.Errorf("unknown token access %q", a)
+	}
+}
+
 // APITokenScope is the redacted, stable identity of one native token grant.
 type APITokenScope struct {
 	Kind         APITokenScopeKind `json:"kind"`

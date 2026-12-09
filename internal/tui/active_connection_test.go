@@ -6,10 +6,12 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kit/tui/helplayout"
 )
 
 // Every view shows the connection status when it needs attention.
@@ -172,6 +174,56 @@ func TestActiveConnectionHeaderReadOnlyAccount(t *testing.T) {
 			m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: AuthInfo{Kind: tc.kind}})
 			header, _, _ := strings.Cut(stripANSI(m.viewContent()), "\n")
 			require.True(t, strings.HasPrefix(header, "Read-only · Hub: Local daemon · Account: "+tc.account+" · "), "header: %s", header)
+			assertHelpItemAbsent(t, flattenHelpRows(m.queueHelpRows()), helplayout.HelpItem{Key: "n", Description: "new"})
+			assertHelpItemAbsent(t, attentionHelpRows(m)[0], helplayout.HelpItem{Key: "c", Description: "clear"})
 		})
 	}
+}
+
+// A read-only database token shows Read-only with its account and blocks writes.
+func TestActiveConnectionHeaderReadOnlyToken(t *testing.T) {
+	m := newTestModel()
+	m.width = 160
+	m.height = 24
+	m.list = listModel{issues: hierarchyIssues()}
+	m.detail = hierarchyDetailModel(focusChildren)
+	newIssue := helplayout.HelpItem{Key: "n", Description: "new"}
+	writeHints := []helplayout.HelpItem{
+		{Key: "N", Description: "child"}, {Key: "x", Description: "close"}, {Key: "!", Description: "priority"},
+	}
+	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: AuthInfo{Kind: "db_token", Actor: "viewer", Access: "read"}})
+	require.False(t, m.mutationAllowed(true))
+	header, _, _ := strings.Cut(stripANSI(m.viewContent()), "\n")
+	require.True(t, strings.HasPrefix(header, "Read-only · Hub: Local daemon · Account: viewer · "), "header: %s", header)
+	for _, hint := range writeHints {
+		assertHelpItemAbsent(t, flattenHelpRows(m.queueHelpRows()), hint)
+		assertHelpItemAbsent(t, flattenHelpRows(m.detailHelpRows()), hint)
+	}
+	assertHelpItemAbsent(t, flattenHelpRows(m.queueHelpRows()), newIssue)
+	assertHelpItemAbsent(t, flattenHelpRows(m.detailHelpRows()), helplayout.HelpItem{Key: "e", Description: "edit"})
+	require.Equal(t, key{}, m.helpKeymap().NewIssue)
+
+	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: AuthInfo{Kind: "db_token", Actor: "writer", Access: "write"}})
+	require.True(t, m.mutationAllowed(true))
+	for _, hint := range writeHints {
+		assertHelpItemPresent(t, flattenHelpRows(m.queueHelpRows()), hint)
+		assertHelpItemPresent(t, flattenHelpRows(m.detailHelpRows()), hint)
+	}
+	assertHelpItemPresent(t, flattenHelpRows(m.queueHelpRows()), newIssue)
+	require.NotEqual(t, key{}, m.helpKeymap().NewIssue)
+}
+
+// The stacked detail view scrolls by the footer it draws, which is shorter
+// for a read-only connection.
+func TestReadOnlyDetailScrollCountsDrawnFooter(t *testing.T) {
+	m := newTestModel()
+	m.view = viewDetail
+	m.detail = hierarchyDetailModel(focusChildren)
+	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: AuthInfo{Kind: "db_token", Actor: "viewer", Access: "read"}})
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = next.(Model)
+
+	drawn := helpLines(detailHelpRows(m.detail, m.chrome()), 80)
+	require.Equal(t, drawn, helpLines(detailHelpRows(m.detail, m.detail.scrollChrome()), 80))
+	require.Less(t, drawn, helpLines(detailHelpRows(m.detail, viewChrome{}), 80), "the read-only footer is shorter")
 }

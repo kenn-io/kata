@@ -33,6 +33,7 @@ type tokenCLIOut struct {
 	CreatedAt  time.Time         `json:"created_at"`
 	LastUsedAt *time.Time        `json:"last_used_at"`
 	RevokedAt  *time.Time        `json:"revoked_at"`
+	Access     string            `json:"access,omitempty"`
 }
 
 type createTokenCLIResponse struct {
@@ -59,9 +60,10 @@ func newTokensCmd() *cobra.Command {
 
 func tokensCreateCmd() *cobra.Command {
 	var actor, name, issue, expiresIn, tokenFile string
+	var readOnly bool
 	var teamNames []string
 	cmd := &cobra.Command{
-		Use:   "create --actor <actor> [--name <name>] [--expires-in <duration>] [--issue <ref> --token-file <path>]",
+		Use:   "create --actor <actor> [--name <name>] [--read-only] [--expires-in <duration>] [--issue <ref> --token-file <path>]",
 		Short: "create an identity token",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -71,7 +73,7 @@ func tokensCreateCmd() *cobra.Command {
 			}
 			scoped := strings.TrimSpace(issue) != "" || strings.TrimSpace(tokenFile) != ""
 			if scoped {
-				return createScopedToken(cmd, actor, name, issue, expiresIn, tokenFile, teamNames)
+				return createScopedToken(cmd, actor, name, issue, expiresIn, tokenFile, readOnly, teamNames)
 			}
 
 			var lifetimeSeconds *int64
@@ -87,11 +89,14 @@ func tokensCreateCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := requireReadOnlyTokenSupport(a, readOnly); err != nil {
+				return err
+			}
 			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
 			if err != nil {
 				return err
 			}
-			payload := &generated.CreateTokenBody{Actor: actor, ExpiresInSeconds: lifetimeSeconds}
+			payload := &generated.CreateTokenBody{Actor: actor, ExpiresInSeconds: lifetimeSeconds, Access: readOnlyTokenAccess(readOnly)}
 			payload.TeamUids, err = resolveInitialTeamUIDs(a.ctx, apiClient, teamNames)
 			if err != nil {
 				return err
@@ -119,6 +124,7 @@ func tokensCreateCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&actor, "actor", "", "actor this token identifies")
 	cmd.Flags().StringVar(&name, "name", "", "human label for the token")
+	cmd.Flags().BoolVar(&readOnly, "read-only", false, "create a token that cannot change issues, projects, tokens or settings")
 	cmd.Flags().StringVar(&issue, "issue", "", "limit the token to this issue subtree")
 	cmd.Flags().StringVar(&expiresIn, "expires-in", "", "token lifetime; required with --issue")
 	cmd.Flags().StringVar(&tokenFile, "token-file", "", "new owner-only file for scoped token plaintext")
@@ -126,7 +132,25 @@ func tokensCreateCmd() *cobra.Command {
 	return cmd
 }
 
-func createScopedToken(cmd *cobra.Command, actor, name, issue, expiresIn, tokenPath string, teamNames []string) (retErr error) {
+// readOnlyTokenAccess returns the read access level for --read-only and nil
+// otherwise, so a default request is unchanged.
+func readOnlyTokenAccess(readOnly bool) *generated.CreateTokenRequestBodyAccess {
+	if !readOnly {
+		return nil
+	}
+	return new(generated.CreateTokenRequestBodyAccessRead)
+}
+
+// requireReadOnlyTokenSupport asks the daemon to upgrade before --read-only
+// sends an access level an older daemon would reject as an unknown field.
+func requireReadOnlyTokenSupport(a daemonAPI, readOnly bool) error {
+	if !readOnly {
+		return nil
+	}
+	return requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, apiVersionReadOnlyTokens, "read-only tokens")
+}
+
+func createScopedToken(cmd *cobra.Command, actor, name, issue, expiresIn, tokenPath string, readOnly bool, teamNames []string) (retErr error) {
 	issue = strings.TrimSpace(issue)
 	expiresIn = strings.TrimSpace(expiresIn)
 	tokenPath = strings.TrimSpace(tokenPath)
@@ -149,6 +173,9 @@ func createScopedToken(cmd *cobra.Command, actor, name, issue, expiresIn, tokenP
 	}
 	a, err := dialDaemon(cmd.Context())
 	if err != nil {
+		return err
+	}
+	if err := requireReadOnlyTokenSupport(a, readOnly); err != nil {
 		return err
 	}
 	apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
@@ -184,6 +211,7 @@ func createScopedToken(cmd *cobra.Command, actor, name, issue, expiresIn, tokenP
 		Actor:            actor,
 		Scope:            &generated.TokenScopeIn{Kind: generated.IssueSubtree, ProjectUID: scope.ProjectUID, RootIssueUID: scope.RootIssueUID},
 		ExpiresInSeconds: new(int64(duration / time.Second)),
+		Access:           readOnlyTokenAccess(readOnly),
 	}
 	payload.TeamUids, err = resolveInitialTeamUIDs(a.ctx, apiClient, teamNames)
 	if err != nil {
@@ -221,6 +249,9 @@ func createScopedToken(cmd *cobra.Command, actor, name, issue, expiresIn, tokenP
 		Kind: scope.Kind, ProjectUID: scope.ProjectUID, RootIssueUID: scope.RootIssueUID,
 	}, duration); err != nil {
 		return cleanupScopedTokenCreation(a, response.Token.ID, err)
+	}
+	if readOnly && response.Token.Access != string(generated.TokenOutAccessRead) {
+		return cleanupScopedTokenCreation(a, response.Token.ID, errors.New("daemon returned a scoped token without read-only access"))
 	}
 	if err := reservation.Commit(response.Plaintext); err != nil {
 		return cleanupScopedTokenCreation(a, response.Token.ID, err)
@@ -435,22 +466,26 @@ func printTokenCreated(cmd *cobra.Command, out createTokenCLIResponse) error {
 					return err
 				}
 			}
+			if out.Token.Access != "" {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), " access=%s", agentValue(out.Token.Access)); err != nil {
+					return err
+				}
+			}
 			if _, err := fmt.Fprintln(cmd.OutOrStdout()); err != nil {
 				return err
 			}
 		}
 		return writeAgentField(cmd.OutOrStdout(), "Token", agentValue(out.Plaintext))
 	}
+	line := fmt.Sprintf("created token id=%d actor=%s", out.Token.ID, textsafe.Line(out.Token.Actor))
 	if out.Token.Name != nil {
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "created token id=%d actor=%s name=%s\n",
-			out.Token.ID, textsafe.Line(out.Token.Actor), textsafe.Line(*out.Token.Name)); err != nil {
-			return err
-		}
-	} else {
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "created token id=%d actor=%s\n",
-			out.Token.ID, textsafe.Line(out.Token.Actor)); err != nil {
-			return err
-		}
+		line += " name=" + textsafe.Line(*out.Token.Name)
+	}
+	if out.Token.Access != "" {
+		line += " access=" + textsafe.Line(out.Token.Access)
+	}
+	if _, err := fmt.Fprintln(cmd.OutOrStdout(), line); err != nil {
+		return err
 	}
 	if !flags.Quiet {
 		if _, err := fmt.Fprintln(cmd.OutOrStdout(), "Copy this token now. It will not be shown again."); err != nil {
@@ -476,8 +511,13 @@ func printTokensList(cmd *cobra.Command, out listTokensCLIResponse) error {
 				agentRowField("id", strconv.FormatInt(tok.ID, 10)),
 				agentRowField("actor", tok.Actor),
 				agentOptionalRowField("name", tok.Name),
-				agentRowField("revoked", strconv.FormatBool(tok.RevokedAt != nil)),
 			}
+			if tok.Access != "" {
+				fields = append(fields, agentRowField("access", tok.Access))
+			}
+			fields = append(fields,
+				agentRowField("revoked", strconv.FormatBool(tok.RevokedAt != nil)),
+			)
 			if tok.Scope != nil {
 				fields = append(fields,
 					agentRowField("scope", tok.Scope.Kind),
@@ -494,7 +534,7 @@ func printTokensList(cmd *cobra.Command, out listTokensCLIResponse) error {
 		}
 		return nil
 	}
-	if _, err := fmt.Fprintln(cmd.OutOrStdout(), "id  actor  name  scope  project_uid  root_issue_uid  expires_at  revoked"); err != nil {
+	if _, err := fmt.Fprintln(cmd.OutOrStdout(), "id  actor  name  access  scope  project_uid  root_issue_uid  expires_at  revoked"); err != nil {
 		return err
 	}
 	for _, tok := range out.Tokens {
@@ -515,8 +555,8 @@ func printTokensList(cmd *cobra.Command, out listTokensCLIResponse) error {
 		if tok.ExpiresAt != nil {
 			expiresAt = tok.ExpiresAt.UTC().Format(time.RFC3339)
 		}
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%d  %s  %s  %s  %s  %s  %s  %s\n",
-			tok.ID, textsafe.Line(tok.Actor), textsafe.Line(name), textsafe.Line(scopeKind),
+		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%d  %s  %s  %s  %s  %s  %s  %s  %s\n",
+			tok.ID, textsafe.Line(tok.Actor), textsafe.Line(name), textsafe.Line(tok.Access), textsafe.Line(scopeKind),
 			textsafe.Line(projectUID), textsafe.Line(rootIssueUID), textsafe.Line(expiresAt),
 			textsafe.Line(revoked)); err != nil {
 			return err

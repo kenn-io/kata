@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-08
+last_edited: 2026-12-09
 ---
 
 # HTTP API schema
@@ -434,6 +434,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.111.0` | Adds the token access level: `POST /api/v1/tokens` accepts `access: "read"`, token listings report `access`, and `GET /api/v1/instance` reports `auth.access`. Mutations made with a read-only token return `403 token_read_only`. See [Read-only tokens](#read-only-tokens). |
 | `0.110.0` | Link writes refused because one project is a spoke and the other is not a spoke of the same hub return `409 link_server_mismatch` with `data.spoke_project` and `data.other_project`; link writes refused by a relay boundary return `409 relay_link_unsupported`. Both were `federated_read_only` before. See [Adopting an existing project](../operations/federation.md#adopting-an-existing-project). |
 | `0.109.0` | Adds `GET /api/v1/cron/jobs` and `GET /api/v1/cron/runs` across active authorized projects. Both run lists accept `reason` plus repeated `status`, `issue_uid`, `executor_label`, `teammate`, and `since` filters and echo them in `filters`; fleet responses label referenced projects. A cursor outside the selected history returns `404 not_found`. See [cron fleet reads](cron.md#read-cron-across-projects). |
 | `0.108.0` | Adds `POST /api/v1/projects/{project_id}/cron/runs/{run_uid}/reap` so operators can record an `unknown` outcome for abandoned running runs under their own attribution. |
@@ -737,6 +738,43 @@ An ordinary account token may also include `expires_in_seconds` without
 `scope`. The lifetime must be positive and within the server's duration range.
 The token keeps its account authority until it expires; omitting the field or
 passing zero keeps the existing non-expiring ordinary credential.
+
+## Read-only tokens
+
+`POST /api/v1/tokens` accepts `access`, either `write` (the default) or `read`:
+
+```json
+{ "actor": "viewer-1", "name": "laptop", "access": "read" }
+```
+
+A read-only token reads what its account can read, except a deleted issue's
+history view and connector administration, and cannot change issues, projects,
+tokens or settings. It reads issues, comments, events, the event stream,
+issue-sync status, and the UI snapshot. The `?issue=` history of a deleted
+issue stays limited to callers who could restore it. For a token without an
+issue scope, the global and project event feeds, their stream and the MCP
+`kata_events` tool carry every event of a readable project, deleted issues'
+included, as they do for any reader of the project. Connector administration
+stays refused even with `allow_identity_connector_administration`. Every
+request that changes an issue, project, token or setting returns
+`403 token_read_only`; MCP write tools stay listed and fail the same way. Besides
+reads, the token may resolve projects and make two requests that change none of
+these: MCP event subscriptions, whose inbox-change pings carry no issue or
+project content, and anonymous usage telemetry. It resolves a project by name
+or alias without attaching a first-seen alias. A `start_path` resolve in a
+plain or git folder answers as for a write token; inside a `.kata.toml`
+workspace, where discovery can attach a local alias or repair the file, it
+returns `403 token_read_only`. The access level is fixed when the token is
+created. Creating a read-only token requires identity mode; otherwise the
+request returns `409 token_identity_mode_required`.
+
+Token rows include `access`. `GET /api/v1/instance` reports `auth.access` for a
+database-backed token, and reports `web_ui_capabilities.writable` as `false`
+for a read-only one. A browser session signed in with a read-only token keeps
+the existing browser `403 read_only` code for refused mutations, and a
+read-only issue-scoped token keeps `403 scoped_operation_forbidden` outside its
+subtree. Federation connect refuses a read-only hub token with
+`409 hub_readonly`, as it does a read-only listener.
 
 ## Issue-scoped credentials
 

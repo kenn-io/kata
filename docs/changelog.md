@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-08
+last_edited: 2026-12-09
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -9,6 +9,14 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Give viewers on a shared identity-mode daemon a read-only token:
+  `kata tokens create --actor viewer --read-only`, or **Read-only** under
+  **Settings** > **Access** in the web UI. The token reads what its account
+  can read, except a deleted issue's history view and connector
+  administration, and cannot change issues, projects, tokens or settings; the
+  TUI and web UI show the connection as read-only. Token listings show each
+  token's access. Existing tokens keep write access (schema `61`, API
+  `0.111.0`). See [Read-only tokens](reference/http-api.md#read-only-tokens).
 - Tell a refused link apart from a read-only project. For projects without a
   relay, a link write is refused with `409 link_server_mismatch` when one
   project is a spoke (a disabled spoke binding counts) and the other is not a

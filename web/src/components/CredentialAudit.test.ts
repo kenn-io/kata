@@ -5,7 +5,7 @@ import { setGeneratedFetch } from '../lib/api/client'
 import type { MutationContext } from '../lib/mutations/controller'
 import type { TokenOut } from '../lib/api/generated'
 import CredentialAudit from './CredentialAudit.svelte'
-import { requestURL } from '../test/fetch'
+import { requestJSON, requestURL } from '../test/fetch'
 
 const tokens: TokenOut[] = [
   {
@@ -13,6 +13,7 @@ const tokens: TokenOut[] = [
     name: 'Build worker',
     actor: 'agent-a',
     state: 'live',
+    access: 'write',
     created_at: '2026-09-14T10:00:00Z',
     expires_at: '2026-09-16T10:00:00Z',
     last_used_at: '2026-09-15T09:30:00Z',
@@ -28,6 +29,7 @@ const tokens: TokenOut[] = [
     name: null,
     actor: 'admin-user',
     state: 'expired',
+    access: 'write',
     created_at: '2026-09-01T10:00:00Z',
     expires_at: '2026-09-10T10:00:00Z',
     last_used_at: null,
@@ -38,6 +40,7 @@ const tokens: TokenOut[] = [
     name: '<img src=x onerror=alert(1)>',
     actor: '<script>alert(1)</script>',
     state: 'revoked',
+    access: 'write',
     created_at: '2026-08-01T10:00:00Z',
     last_used_at: '2026-08-02T10:00:00Z',
     revoked_at: '2026-08-03T10:00:00Z',
@@ -139,6 +142,38 @@ describe('CredentialAudit', () => {
     expect(screen.queryByRole('button', { name: /revoke/i })).toBeNull()
   })
 
+  it('creates a read-only token when Read-only is checked', async () => {
+    const bodies: unknown[] = []
+    setGeneratedFetch(async (_input, init) => {
+      bodies.push(requestJSON(init?.body))
+      return Response.json({ plaintext: 'example-secret', token: tokens[0] })
+    })
+    const onMutation = async (
+      _draft: unknown,
+      mutate: (context: MutationContext) => Promise<unknown>,
+    ) => {
+      await mutate({ headers: new Headers(), body: (body) => body })
+      return true
+    }
+    render(CredentialAudit, { props: auditProps({ onMutation }) })
+    await fireEvent.click(screen.getByRole('button', { name: 'New token' }))
+    await fireEvent.input(screen.getByLabelText('Account'), { target: { value: 'example-bot' } })
+    await fireEvent.input(screen.getByLabelText('Name'), { target: { value: 'Build' } })
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'Read-only' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    await waitFor(() => expect(bodies).toHaveLength(1))
+    expect(bodies[0]).toEqual({ actor: 'example-bot', name: 'Build', access: 'read' })
+  })
+
+  it('marks a read-only credential', () => {
+    render(CredentialAudit, {
+      props: auditProps({ tokens: [{ ...tokens[0]!, access: 'read' }, tokens[1]!] }),
+    })
+    const rows = within(screen.getByRole('list', { name: 'Credentials' })).getAllByRole('listitem')
+    expect(rows[0]!.textContent).toContain('Read-only')
+    expect(rows[1]!.textContent).not.toContain('Read-only')
+  })
+
   it('shows both expiry and revocation dates for a revoked credential', () => {
     const revoked = { ...tokens[2]!, expires_at: '2026-09-10T10:00:00Z' }
     render(CredentialAudit, { props: auditProps({ tokens: [revoked] }) })
@@ -174,8 +209,8 @@ describe('CredentialAudit', () => {
     expect(screen.getByText('Build worker')).not.toBeNull()
     expect(screen.queryByText('admin-user')).toBeNull()
 
-    await fireEvent.click(screen.getByRole('combobox', { name: 'Credential scope: Any access' }))
-    await fireEvent.click(screen.getByRole('option', { name: 'Full access' }))
+    await fireEvent.click(screen.getByRole('combobox', { name: 'Credential scope: Any scope' }))
+    await fireEvent.click(screen.getByRole('option', { name: 'All issues' }))
     expect(screen.getByText('No matching credentials')).not.toBeNull()
 
     await fireEvent.click(screen.getByRole('combobox', { name: 'Credential state: Live' }))

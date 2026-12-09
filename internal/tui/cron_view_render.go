@@ -612,17 +612,21 @@ func cronKeyRows(m Model) []helplayout.HelpItem {
 	if len(m.cron.stack) == 0 {
 		rows = slices.Insert(rows, 2, helplayout.HelpItem{Key: "/", Description: "filter"})
 	}
+	canWrite := m.mutationAllowed(false)
 	if jobScope || workflowScope {
-		rows = slices.Insert(rows, 3, helplayout.HelpItem{Key: "n/e", Description: "new/edit"})
-		at := 4
-		if jobScope && m.cron.data != nil && slices.Contains(m.cron.data.project.controls, "job_pause") && (m.cron.help || m.cronEnabledAvailable()) {
+		at := 3
+		if canWrite {
+			rows = slices.Insert(rows, at, helplayout.HelpItem{Key: "n/e", Description: "new/edit"})
+			at++
+		}
+		if jobScope && m.cron.data != nil && slices.Contains(m.cron.data.project.controls, "job_pause") && (m.cron.help && canWrite || m.cronEnabledAvailable()) {
 			rows = slices.Insert(rows, at, helplayout.HelpItem{Key: "p", Description: "pause/resume"})
 			at++
 		}
 		if archive, ok := m.cronArchiveAvailable(); ok {
 			rows = slices.Insert(rows, at, helplayout.HelpItem{Key: "x", Description: archive.dialogVerbLower()})
 			at++
-		} else if m.cron.help {
+		} else if m.cron.help && canWrite {
 			rows = slices.Insert(rows, at, helplayout.HelpItem{Key: "x", Description: "archive/restore"})
 			at++
 		}
@@ -631,10 +635,10 @@ func cronKeyRows(m Model) []helplayout.HelpItem {
 		}
 	}
 	if m.cron.data != nil {
-		if jobScope && slices.Contains(m.cron.data.project.controls, "run_request") && (m.cron.help || m.cronRunRequestAvailable()) {
+		if jobScope && slices.Contains(m.cron.data.project.controls, "run_request") && (m.cron.help && canWrite || m.cronRunRequestAvailable()) {
 			rows = append(rows, helplayout.HelpItem{Key: "R", Description: "request run"})
 		}
-		if slices.Contains(m.cron.data.project.controls, "cancel_request") && (m.cron.help || m.cron.tab == cronRuns || len(m.cron.stack) > 0 && m.cron.stack[len(m.cron.stack)-1].ref.kind == cronRuns) {
+		if canWrite && slices.Contains(m.cron.data.project.controls, "cancel_request") && (m.cron.help || m.cron.tab == cronRuns || len(m.cron.stack) > 0 && m.cron.stack[len(m.cron.stack)-1].ref.kind == cronRuns) {
 			rows = append(rows, helplayout.HelpItem{Key: "X", Description: "request cancel"})
 		}
 	}

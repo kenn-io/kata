@@ -341,17 +341,25 @@ func (a AuditClosesResponseBody) Validate() error {
 }
 
 type AuthInfoOut struct {
-	Actor                 *string        `json:"actor,omitempty"`
-	AllowedActions        []string       `json:"allowed_actions,omitempty"`
-	CloseRequiresEvidence *bool          `json:"close_requires_evidence,omitempty"`
-	ExpiresAt             *time.Time     `json:"expires_at,omitempty"`
-	Kind                  string         `json:"kind" validate:"required"`
-	Scope                 *TokenScopeOut `json:"scope,omitempty"`
-	TokenAuditRead        *bool          `json:"token_audit_read,omitempty"`
+	Access                *AuthInfoOutAccess `json:"access,omitempty"`
+	Actor                 *string            `json:"actor,omitempty"`
+	AllowedActions        []string           `json:"allowed_actions,omitempty"`
+	CloseRequiresEvidence *bool              `json:"close_requires_evidence,omitempty"`
+	ExpiresAt             *time.Time         `json:"expires_at,omitempty"`
+	Kind                  string             `json:"kind" validate:"required"`
+	Scope                 *TokenScopeOut     `json:"scope,omitempty"`
+	TokenAuditRead        *bool              `json:"token_audit_read,omitempty"`
 }
 
 func (a AuthInfoOut) Validate() error {
 	var errors runtime.ValidationErrors
+	if a.Access != nil {
+		if v, ok := any(a.Access).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Access", err)
+			}
+		}
+	}
 	if err := typesValidator.Var(a.Kind, "required"); err != nil {
 		errors = errors.Append("Kind", err)
 	}
@@ -1392,15 +1400,23 @@ func (c CreateTeamRequestBody) Validate() error {
 }
 
 type CreateTokenRequestBody struct {
-	Actor            string        `json:"actor" validate:"required"`
-	ExpiresInSeconds *int64        `json:"expires_in_seconds,omitempty"`
-	Name             *string       `json:"name,omitempty"`
-	Scope            *TokenScopeIn `json:"scope,omitempty"`
-	TeamUids         []string      `json:"team_uids,omitempty"`
+	Access           *CreateTokenRequestBodyAccess `json:"access,omitempty"`
+	Actor            string                        `json:"actor" validate:"required"`
+	ExpiresInSeconds *int64                        `json:"expires_in_seconds,omitempty"`
+	Name             *string                       `json:"name,omitempty"`
+	Scope            *TokenScopeIn                 `json:"scope,omitempty"`
+	TeamUids         []string                      `json:"team_uids,omitempty"`
 }
 
 func (c CreateTokenRequestBody) Validate() error {
 	var errors runtime.ValidationErrors
+	if c.Access != nil {
+		if v, ok := any(c.Access).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Access", err)
+			}
+		}
+	}
 	if err := typesValidator.Var(c.Actor, "required"); err != nil {
 		errors = errors.Append("Actor", err)
 	}
@@ -8754,6 +8770,7 @@ func (t TeamResponseBody) Validate() error {
 }
 
 type TokenOut struct {
+	Access     TokenOutAccess `json:"access" validate:"required"`
 	Actor      string         `json:"actor" validate:"required"`
 	CreatedAt  time.Time      `json:"created_at" validate:"required"`
 	ExpiresAt  *time.Time     `json:"expires_at,omitempty"`
@@ -8767,6 +8784,11 @@ type TokenOut struct {
 
 func (t TokenOut) Validate() error {
 	var errors runtime.ValidationErrors
+	if v, ok := any(t.Access).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Access", err)
+		}
+	}
 	if err := typesValidator.Var(t.Actor, "required"); err != nil {
 		errors = errors.Append("Actor", err)
 	}

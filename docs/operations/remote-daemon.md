@@ -1,7 +1,7 @@
 ---
 title: Remote daemon
 description: Serve Kata to trusted private-network clients with explicit authentication and transport settings.
-last_edited: 2026-12-03
+last_edited: 2026-12-09
 ---
 
 # Remote daemon
@@ -311,6 +311,9 @@ In identity mode:
 - Attributed writes require a DB-backed token.
 - The daemon derives the actor from the token and ignores body-provided actor
   strings for mutations.
+- A token created with `kata tokens create --read-only` cannot change issues,
+  projects, tokens or settings.
+  See [Read-only tokens](../reference/http-api.md#read-only-tokens).
 
 If you are an administrator, inspect retained credentials with
 `kata tokens list`, press `C` in the TUI, or open **Access** in the Web UI.
@@ -461,8 +464,9 @@ You cannot combine `require_token_identity = true` with `--insecure-readonly`.
 
 ## What this mode does not provide
 
-Kata provides identity tokens and fixed issue-subtree grants, not per-actor
-roles, project ACLs, impersonation scopes, or an OAuth provider. A reverse proxy
+Kata provides identity tokens with a read or write access level and fixed
+issue-subtree grants, not per-actor roles, project ACLs, impersonation scopes,
+or an OAuth provider. A reverse proxy
 can own user authentication and assert the actor (see
 [Trusted-proxy actor header](#trusted-proxy-actor-header)). Repository, machine,
 and network isolation remain your responsibility.

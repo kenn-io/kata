@@ -137,7 +137,17 @@ func (m Model) mutationAllowed(withinSubtree bool) bool {
 	if m.authCapabilitiesRequired && !m.authCapabilitiesReady {
 		return false
 	}
+	if m.activeAuth.Access == "read" || readOnlyAuthKind(m.activeAuth.Kind) {
+		return false
+	}
 	return !m.issueScoped || (withinSubtree && m.scopedWritable)
+}
+
+// readOnlyAuthKind reports connections whose writes the daemon always
+// refuses: an anonymous read-only listener, the bootstrap token and a proxy
+// that sent no account.
+func readOnlyAuthKind(kind string) bool {
+	return kind == "insecure_readonly" || kind == "bootstrap" || kind == "trusted_proxy_absent"
 }
 
 type evidenceCloseAPI interface {

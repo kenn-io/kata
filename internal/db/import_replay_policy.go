@@ -572,6 +572,7 @@ type ReplayTokenCreated struct {
 	Name        *string        `json:"name,omitempty"`
 	Scope       *APITokenScope `json:"scope,omitempty"`
 	ExpiresAt   *time.Time     `json:"expires_at,omitempty"`
+	Access      APITokenAccess `json:"access,omitempty"`
 }
 
 // ReplayTokenRevoked is the durable token.revoked projection payload.
@@ -605,6 +606,11 @@ func DecodeReplayTokenCreated(payload []byte) (ReplayTokenCreated, error) {
 	if err := ValidateAPITokenGrant(record.Scope, record.ExpiresAt); err != nil {
 		return ReplayTokenCreated{}, fmt.Errorf("decode token.created payload: %w", err)
 	}
+	access, err := NormalizeAPITokenAccess(record.Access)
+	if err != nil {
+		return ReplayTokenCreated{}, fmt.Errorf("decode token.created payload: %w", err)
+	}
+	record.Access = access
 	return record, nil
 }
 

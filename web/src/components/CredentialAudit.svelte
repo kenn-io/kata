@@ -6,6 +6,7 @@
   import {
     Avatar,
     Button,
+    Checkbox,
     Chip,
     CopyCommand,
     Notice,
@@ -55,10 +56,15 @@
   }: Props = $props()
   let actor = $state('')
   let name = $state('')
+  let readOnly = $state(false)
   let creating = $state(false)
 
   async function create(): Promise<void> {
-    const draft = { actor: actor.trim(), name: name.trim() }
+    const draft = {
+      actor: actor.trim(),
+      name: name.trim(),
+      ...(readOnly ? { access: 'read' as const } : {}),
+    }
     if (!draft.actor || !onMutation || pending || issuedToken) return
     const reportIssued = onIssued
     const saved = await onMutation(draft, async (context) => {
@@ -71,6 +77,7 @@
     if (saved) {
       actor = ''
       name = ''
+      readOnly = false
       creating = false
       await onRefresh()
     }
@@ -93,8 +100,8 @@
     { value: 'revoked', label: 'Revoked' },
   ]
   const scopeOptions: SelectDropdownOption[] = [
-    { value: 'all', label: 'Any access' },
-    { value: 'unscoped', label: 'Full access' },
+    { value: 'all', label: 'Any scope' },
+    { value: 'unscoped', label: 'All issues' },
     { value: 'scoped', label: 'One issue subtree' },
   ]
 
@@ -198,6 +205,7 @@
             disabled={pending}
           />
           <input aria-label="Name" placeholder="Name" bind:value={name} disabled={pending} />
+          <Checkbox label="Read-only" bind:checked={readOnly} disabled={pending} />
           <Button type="submit" size="sm" disabled={pending}>Create</Button>
         </form>
       {:else}
@@ -243,6 +251,9 @@
                 <Avatar name={token.actor} decorative size={16} />
                 <span>{token.actor}</span>
               </span>
+              {#if token.access === 'read'}
+                <Chip size="xs" uppercase={false}>Read-only</Chip>
+              {/if}
               {#if token.state !== 'live'}
                 <Chip size="xs" tone="danger" uppercase={false}
                   >{token.state === 'expired' ? 'Expired' : 'Revoked'}</Chip
