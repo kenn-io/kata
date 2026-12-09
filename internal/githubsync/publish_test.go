@@ -192,7 +192,7 @@ func TestPublishGitHubCreateNeverRetries(t *testing.T) {
 }
 
 func TestPublishGitHubValidationBeforeCreate(t *testing.T) {
-	for _, scenario := range []string{"long_body", "denied"} {
+	for _, scenario := range []string{"long_body", "long_title", "denied"} {
 		t.Run(scenario, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				if scenario == "denied" {
@@ -205,11 +205,13 @@ func TestPublishGitHubValidationBeforeCreate(t *testing.T) {
 			session := openPublishGitHub(t, server)
 			issue := db.Issue{Title: "Native", Status: "open"}
 			switch scenario {
+			case "long_title":
+				issue.Title = strings.Repeat("x", 257)
 			case "long_body":
 				issue.Body = strings.Repeat("界", 65537)
 			}
 			_, err := session.PrepareCreate(t.Context(), issue)
-			if scenario == "long_body" {
+			if scenario == "long_body" || scenario == "long_title" {
 				require.Equal(t, issuesync.NewPublicationValidationError(issuesync.PublicationContentInvalid), err)
 			} else {
 				var status *issuesync.StatusError
@@ -238,4 +240,28 @@ func TestPublishGitHubRetainsIdentityWhenObservationIsIncomplete(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, "issue-id:456", remote.ExternalID)
 	require.Equal(t, "7", remote.Locator)
+}
+
+func TestPublishGitHubRejectedCreateClearsAttempt(t *testing.T) {
+	h := newRunnerHarness(t)
+	store, b := h.db, h.binding
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			repo := publishGitHubRepo()
+			repo["id"] = 101
+			repo["node_id"] = b.RemoteID
+			require.NoError(t, json.MarshalWrite(w, repo))
+			return
+		}
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer server.Close()
+	fetcher := NewHTTPFetcher(HTTPFetcherConfig{Client: server.Client(), CredentialResolver: newStaticHTTPFetcherTestResolver("test-token"), RESTBaseURLOverride: server.URL})
+	issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: b.ProjectID, Title: "Native", Author: "worker"})
+	require.NoError(t, err)
+	_, err = issuesync.NewPublisher(issuesync.PublisherConfig{Store: store, Adapter: NewPublishAdapter(fetcher)}).Publish(t.Context(), issuesync.PublishRequest{ProjectID: b.ProjectID, IssueID: issue.ID, Provider: "github", Actor: "worker"})
+	require.ErrorContains(t, err, "publication_write_permission_required")
+	pending, err := store.PendingIssuePublication(t.Context(), b.ProjectID)
+	require.NoError(t, err)
+	require.Nil(t, pending)
 }

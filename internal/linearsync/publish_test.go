@@ -20,7 +20,7 @@ func openPublishLinear(t *testing.T, c *Client, cfg Config) issuesync.PublishSes
 	require.NoError(t, err)
 	return session
 }
-func publishLinearTransport(t *testing.T, _ Config, create func(map[string]any) (*http.Response, error), read func() map[string]any) roundTrip {
+func publishLinearTransport(t *testing.T, create func(map[string]any) (*http.Response, error), read func() map[string]any, noOpen ...bool) roundTrip {
 	t.Helper()
 	return func(r *http.Request) (*http.Response, error) {
 		require.Equal(t, endpoint, r.URL.String())
@@ -32,6 +32,9 @@ func publishLinearTransport(t *testing.T, _ Config, create func(map[string]any) 
 		case strings.Contains(query, "KataLinearProject"):
 			return dataResponse(map[string]any{"project": map[string]any{"id": projectID, "name": "Example project", "archivedAt": nil, "trashed": false, "teams": map[string]any{"nodes": []any{map[string]any{"id": teamID}}}}}), nil
 		case strings.Contains(query, "KataLinearStates"):
+			if len(noOpen) > 0 && noOpen[0] {
+				return dataResponse(map[string]any{"workflowStates": map[string]any{"nodes": []any{map[string]any{"id": stateID, "type": "completed", "position": 0, "team": map[string]any{"id": teamID}}}, "pageInfo": map[string]any{"hasNextPage": false}}}), nil
+			}
 			return dataResponse(map[string]any{"workflowStates": map[string]any{"nodes": []any{map[string]any{"id": stateID, "type": "unstarted", "position": 0, "team": map[string]any{"id": teamID}, "archivedAt": nil}}, "pageInfo": map[string]any{"hasNextPage": false}}}), nil
 		case strings.Contains(query, "KataLinearCreate"):
 			return create(v)
@@ -60,7 +63,7 @@ func TestPublishLinearCreateAndRead(t *testing.T) {
 					}
 					return i
 				}
-				c := mockClient(t, publishLinearTransport(t, cfg, func(v map[string]any) (*http.Response, error) {
+				c := mockClient(t, publishLinearTransport(t, func(v map[string]any) (*http.Response, error) {
 					creates++
 					require.Equal(t, 1, admissions)
 					input := map[string]any{"teamId": teamID, "title": "Native 🐟", "description": body, "stateId": stateID}
@@ -87,7 +90,7 @@ func TestPublishLinearCreateAndRead(t *testing.T) {
 	}
 }
 func TestPublishLinearOneSendAndIdentityFences(t *testing.T) {
-	for _, scenario := range []string{"drop", "503", "false", "errors", "malformed", "redirect", "wrong_team", "wrong_project", "incomplete", "admission"} {
+	for _, scenario := range []string{"drop", "503", "false", "errors", "malformed", "redirect", "wrong_team", "wrong_project", "incomplete", "admission", "oversize", "no_open"} {
 		t.Run(scenario, func(t *testing.T) {
 			creates := 0
 			cfg := testConfig()
@@ -105,7 +108,7 @@ func TestPublishLinearOneSendAndIdentityFences(t *testing.T) {
 				}
 				return i
 			}
-			c := mockClient(t, publishLinearTransport(t, cfg, func(map[string]any) (*http.Response, error) {
+			c := mockClient(t, publishLinearTransport(t, func(map[string]any) (*http.Response, error) {
 				creates++
 				switch scenario {
 				case "drop":
@@ -122,9 +125,21 @@ func TestPublishLinearOneSendAndIdentityFences(t *testing.T) {
 					return res, nil
 				}
 				return dataResponse(map[string]any{"issueCreate": map[string]any{"success": scenario != "false", "issue": wire()}}), nil
-			}, wire))
+			}, wire, scenario == "no_open"))
 			s := openPublishLinear(t, c, cfg)
-			payload, err := s.PrepareCreate(t.Context(), db.Issue{Title: "Native", Status: "open"})
+			issue := db.Issue{Title: "Native", Status: "open"}
+			if scenario == "oversize" {
+				issue.Body = strings.Repeat("x", (1<<20)+1)
+			}
+			payload, err := s.PrepareCreate(t.Context(), issue)
+			if scenario == "oversize" || scenario == "no_open" {
+				want := issuesync.PublicationContentInvalid
+				if scenario == "no_open" {
+					want = issuesync.PublicationOpenTargetRequired
+				}
+				require.Equal(t, issuesync.NewPublicationValidationError(want), err)
+				return
+			}
 			require.NoError(t, err)
 			remote, err := s.Create(t.Context(), payload, func(context.Context) error {
 				if scenario == "admission" {
@@ -158,7 +173,7 @@ func TestPublishLinearSourceTimestampUsesImportPrecision(t *testing.T) {
 	cfg := testConfig()
 	wire := wireIssue()
 	wire["updatedAt"] = "2026-10-01T09:00:00.123456Z"
-	c := mockClient(t, publishLinearTransport(t, cfg, func(map[string]any) (*http.Response, error) {
+	c := mockClient(t, publishLinearTransport(t, func(map[string]any) (*http.Response, error) {
 		return dataResponse(map[string]any{"issueCreate": map[string]any{"success": true, "issue": wire}}), nil
 	}, func() map[string]any { return wire }))
 	s := openPublishLinear(t, c, cfg)

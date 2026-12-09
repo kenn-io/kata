@@ -101,6 +101,12 @@ func TestPublishNotionAfterOneWayReenableAddsOpenTarget(t *testing.T) {
 }
 
 func TestPublishNotionOneSendAndSourceFences(t *testing.T) {
+	c, _ := testClient(t, func(*http.Request) (*http.Response, error) {
+		t.Fatal("invalid binding reached provider")
+		return nil, nil
+	})
+	_, err := NewAdapter(nil, c).OpenPublish(t.Context(), db.IssueSyncBinding{Provider: "notion", Config: []byte(`{}`)})
+	require.Equal(t, issuesync.NewPublicationValidationError(issuesync.PublicationBindingInvalid), err)
 	for _, scenario := range []string{"drop", "503", "malformed", "async", "redirect", "wrong_parent", "incomplete", "title_removed", "admission", "oversize"} {
 		t.Run(scenario, func(t *testing.T) {
 			creates, admissions := 0, 0

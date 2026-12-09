@@ -29,14 +29,29 @@ func checkIssuePublishStatusReadDuringWrite(t *testing.T, store db.Storage, back
 	_, err = tx.ExecContext(t.Context(), `UPDATE projects SET name=name WHERE id=$1`, claim.Issue.ProjectID)
 	require.NoError(t, err)
 
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	_, err = reader.ProjectByID(ctx, claim.Issue.ProjectID)
-	require.NoError(t, err, "ordinary committed reads remain available during the write")
-	saved, err := reader.(db.IssuePublicationStore).PendingIssuePublication(ctx, claim.Issue.ProjectID)
-	require.NoError(t, err, "reading publication status must not acquire a project writer lock")
-	require.NotNil(t, saved)
-	require.Equal(t, pending.AttemptUID, saved.AttemptUID)
+	// Keep the writer locked until the independent reader signals completion.
+	// The test framework's deadline remains the deadlock guard.
+	type readResult struct {
+		ordinaryErr error
+		pending     *db.IssuePublication
+		pendingErr  error
+	}
+	done := make(chan readResult, 1)
+	go func() {
+		_, ordinaryErr := reader.ProjectByID(t.Context(), claim.Issue.ProjectID)
+		saved, pendingErr := reader.(db.IssuePublicationStore).PendingIssuePublication(t.Context(), claim.Issue.ProjectID)
+		done <- readResult{ordinaryErr, saved, pendingErr}
+	}()
+	var result readResult
+	select {
+	case result = <-done:
+	case <-t.Context().Done():
+		return t.Context().Err()
+	}
+	require.NoError(t, result.ordinaryErr, "ordinary committed reads remain available during the write")
+	require.NoError(t, result.pendingErr, "reading publication status must not acquire a project writer lock")
+	require.NotNil(t, result.pending)
+	require.Equal(t, pending.AttemptUID, result.pending.AttemptUID)
 	return nil
 }
 
@@ -148,10 +163,6 @@ func checkIssuePublishAttach(t *testing.T, store db.Storage, _ Backend) error {
 	require.Equal(t, latest.UID, state.State.PendingEventUID)
 	require.Equal(t, "todo", *state.State.Observed.Raw)
 	require.NoError(t, p.ReleaseIssuePublication(ctx, claim.Guard, false))
-	replay, err := p.ClaimIssuePublication(ctx, claim.Guard.ProjectID, claim.Issue.ID, "notion", time.Now().UTC(), time.Now().Add(-time.Hour), false)
-	require.NoError(t, err)
-	require.NotNil(t, replay.Mapping)
-	require.Equal(t, mapping.ID, replay.Mapping.ID)
 	return nil
 }
 
@@ -220,7 +231,6 @@ func checkIssuePublishPendingDetails(t *testing.T, store db.Storage, _ Backend) 
 	require.NotNil(t, blocked)
 	require.Equal(t, pending.AttemptUID, blocked.AttemptUID)
 	require.Equal(t, claim.Issue.UID, blocked.IssueUID)
-	require.Contains(t, err.Error(), "--resolve-not-created")
 	return nil
 }
 

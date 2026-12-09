@@ -197,7 +197,7 @@ func TestPublishAmbiguousNeverRetriesAndAdopts(t *testing.T) {
 }
 
 func TestPublishRecoveryAndDispatchFences(t *testing.T) {
-	for _, scenario := range []string{"disabled_before_send", "disabled_during_send", "horizon", "restore", "wrong_scope"} {
+	for _, scenario := range []string{"disabled_before_send", "disabled_during_send", "horizon", "restore", "wrong_scope", "validation"} {
 		t.Run(scenario, func(t *testing.T) {
 			s := testStore(t)
 			b := testBinding(t, s, "example-project", "notion")
@@ -211,6 +211,9 @@ func TestPublishRecoveryAndDispatchFences(t *testing.T) {
 			}
 			f := &publishFake{}
 			f.create = func(ctx context.Context, admit func(context.Context) error) (db.IssuePublicationRemote, error) {
+				if scenario == "validation" {
+					return db.IssuePublicationRemote{}, NewPublicationValidationError(PublicationDestinationUnavailable)
+				}
 				if scenario == "disabled_before_send" {
 					disable()
 				}
@@ -257,7 +260,10 @@ func TestPublishRecoveryAndDispatchFences(t *testing.T) {
 				require.Nil(t, pending)
 				return
 			}
-			if scenario == "disabled_before_send" || scenario == "horizon" {
+			if scenario == "disabled_before_send" || scenario == "horizon" || scenario == "validation" {
+				if scenario == "validation" {
+					require.ErrorContains(t, publishErr, string(PublicationDestinationUnavailable))
+				}
 				require.Zero(t, dispatched)
 				require.Nil(t, pending)
 				return
@@ -318,21 +324,6 @@ func TestPublishRejectsContentEditedDuringPreflight(t *testing.T) {
 	status, err := s.IssueSyncStatusByProject(t.Context(), b.ProjectID)
 	require.NoError(t, err)
 	require.Nil(t, status.SyncStartedAt)
-}
-
-func TestPublishKnownPreDispatchFailureClearsAttempt(t *testing.T) {
-	s := testStore(t)
-	b := testBinding(t, s, "example-project", "notion")
-	i, _, err := s.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: b.ProjectID, Title: "Native", Author: "worker"})
-	require.NoError(t, err)
-	f := &publishFake{create: func(context.Context, func(context.Context) error) (db.IssuePublicationRemote, error) {
-		return db.IssuePublicationRemote{}, NewPublicationValidationError(PublicationDestinationUnavailable)
-	}}
-	_, err = NewPublisher(PublisherConfig{Store: s, Adapter: f}).Publish(t.Context(), PublishRequest{ProjectID: b.ProjectID, IssueID: i.ID, Provider: "notion", Actor: "worker"})
-	require.ErrorContains(t, err, string(PublicationDestinationUnavailable))
-	pending, err := s.PendingIssuePublication(t.Context(), b.ProjectID)
-	require.NoError(t, err)
-	require.Nil(t, pending)
 }
 
 func TestPublishMappedRecoveryArguments(t *testing.T) {

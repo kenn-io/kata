@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -80,7 +81,7 @@ func TestPublishPlaneEscapedBodyAndRecovery(t *testing.T) {
 	}
 }
 func TestPublishPlaneOneSendAndPreflight(t *testing.T) {
-	for _, scenario := range []string{"drop", "503", "malformed", "redirect", "wrong_project", "read_failure", "no_open_state", "denied", "admission"} {
+	for _, scenario := range []string{"drop", "503", "malformed", "redirect", "wrong_project", "read_failure", "no_open_state", "denied", "admission", "oversize"} {
 		t.Run(scenario, func(t *testing.T) {
 			creates := 0
 			readbacks := 0
@@ -144,9 +145,22 @@ func TestPublishPlaneOneSendAndPreflight(t *testing.T) {
 			defer server.Close()
 			s := openPublishPlane(t, server.URL)
 			issue := db.Issue{Title: "Native", Status: "open"}
+			if scenario == "oversize" {
+				issue.Body = strings.Repeat("&", (1<<20)/4)
+			}
 			payload, err := s.PrepareCreate(t.Context(), issue)
+			if scenario == "oversize" {
+				require.Equal(t, issuesync.NewPublicationValidationError(issuesync.PublicationContentInvalid), err)
+				return
+			}
 			if scenario == "no_open_state" || scenario == "denied" {
-				require.Error(t, err)
+				if scenario == "no_open_state" {
+					require.Equal(t, issuesync.NewPublicationValidationError(issuesync.PublicationOpenTargetRequired), err)
+				} else {
+					var status *issuesync.StatusError
+					require.ErrorAs(t, err, &status)
+					require.Equal(t, http.StatusForbidden, status.HTTPStatus)
+				}
 				require.Zero(t, creates)
 				return
 			}

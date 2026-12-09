@@ -21,7 +21,7 @@ func TestPublishTwenty(t *testing.T) {
 		w.WriteHeader(http.StatusBadGateway)
 	}))
 	defer destination.Close()
-	for _, scenario := range []string{"success", "empty_body", "optional_custom", "schema", "drop", "503", "malformed", "empty_response", "redirect", "read_failure", "closed", "admission"} {
+	for _, scenario := range []string{"success", "empty_body", "optional_custom", "required_custom", "schema", "drop", "503", "malformed", "empty_response", "redirect", "read_failure", "closed", "admission"} {
 		t.Run(scenario, func(t *testing.T) {
 			creates, admissions := 0, 0
 			client, c, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
@@ -36,8 +36,12 @@ func TestPublishTwenty(t *testing.T) {
 					if scenario == "schema" {
 						fields[1]["type"] = "TEXT"
 					}
-					if scenario == "optional_custom" {
-						fields = append(fields, map[string]any{"id": "44444444-4444-4444-8444-444444444444", "name": "customRequired", "type": "TEXT", "isActive": true, "isSystem": false, "isNullable": scenario == "optional_custom", "defaultValue": nil})
+					if scenario == "optional_custom" || scenario == "required_custom" {
+						field := map[string]any{"id": "44444444-4444-4444-8444-444444444444", "name": "customOptional", "type": "TEXT", "isActive": true, "isSystem": false, "isNullable": true, "defaultValue": nil}
+						if scenario == "required_custom" {
+							field["name"], field["isNullable"] = "customRequired", false
+						}
+						fields = append(fields, field)
 					}
 					standardMetadata(t, w, r, workspaceID, fields)
 					return
@@ -97,6 +101,10 @@ func TestPublishTwenty(t *testing.T) {
 				i.Body = ""
 			}
 			payload, err := session.PrepareCreate(t.Context(), i)
+			if scenario == "required_custom" {
+				require.Equal(t, issuesync.NewPublicationValidationError(issuesync.PublicationTwentyRequiredField), err)
+				return
+			}
 			if scenario == "schema" {
 				require.Equal(t, issuesync.NewPublicationValidationError(issuesync.PublicationSchemaInvalid), err)
 				return

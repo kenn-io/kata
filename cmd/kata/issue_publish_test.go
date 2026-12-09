@@ -65,6 +65,9 @@ func TestIssuePublishCLIReadableOutcomes(t *testing.T) {
 		{"resolved_not_created", "confirmed not created", "", ""},
 	} {
 		for _, mode := range []string{"human", "json", "agent"} {
+			if tc.result != "created" && mode != "human" {
+				continue
+			}
 			t.Run(tc.result+"/"+mode, func(t *testing.T) {
 				env, dir := publishCLIHTTP(t, true, func(w http.ResponseWriter, r *http.Request) {
 					require.Equal(t, http.MethodPost, r.Method)

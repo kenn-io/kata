@@ -18,7 +18,7 @@ func TestPublishRoundTrip(t *testing.T) {
 	store := adapterStore(t)
 	cfg := testConfig()
 	b := adapterBinding(t, store, cfg)
-	client := mockClient(t, publishLinearTransport(t, cfg, func(map[string]any) (*http.Response, error) {
+	client := mockClient(t, publishLinearTransport(t, func(map[string]any) (*http.Response, error) {
 		creates++
 		return dataResponse(map[string]any{"issueCreate": map[string]any{"success": true, "issue": wireIssue()}}), nil
 	}, wireIssue))

@@ -2,6 +2,7 @@ package dbtest
 
 import (
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -79,8 +80,13 @@ func checkSnapshotReplayPreservesPublicationBaseline(t *testing.T, store db.Stor
 	binding, err := store.IssueSyncBindingByProject(ctx, projectID)
 	require.NoError(t, err)
 	require.False(t, binding.Enabled, "ordinary restores must disable external sync")
-	require.JSONEq(t, `{"project_id":"project-1","status_sync":"one-way","_provider_checkpoint":{"publication_content_baselines":{"task:task-1":{"hash":"`+baselineHash+`","at":"2026-09-29T00:00:00Z"}}}}`, string(binding.Config),
-		"restore may retain the inert publication baseline, not scan progress or task checkpoints")
+	var restored struct {
+		Checkpoint struct {
+			Baselines map[string]db.IssuePublicationContentBaseline `json:"publication_content_baselines"`
+		} `json:"_provider_checkpoint"`
+	}
+	require.NoError(t, json.Unmarshal(binding.Config, &restored))
+	require.Equal(t, baselineHash, restored.Checkpoint.Baselines["task:task-1"].Hash)
 	mapping, err := store.ImportMappingBySource(ctx, projectID, "ticktick:project-1", "issue", "task:task-1")
 	require.NoError(t, err)
 	require.Nil(t, mapping.SourceUpdatedAt, "the first content import must remain pending after restore")

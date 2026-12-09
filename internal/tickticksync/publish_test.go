@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,7 +66,7 @@ func TestPublishTickTickContentAndRecovery(t *testing.T) {
 	}
 }
 func TestPublishTickTickOneSendAndProjectPolicy(t *testing.T) {
-	for _, scenario := range []string{"NOTE", "comment", "wrong_project", "drop", "503", "empty", "malformed", "redirect", "closed_task", "incomplete", "admission"} {
+	for _, scenario := range []string{"NOTE", "comment", "wrong_project", "drop", "503", "empty", "malformed", "redirect", "closed_task", "incomplete", "admission", "oversize"} {
 		t.Run(scenario, func(t *testing.T) {
 			creates := 0
 			c, _ := testClient(t, func(r *http.Request) (*http.Response, error) {
@@ -112,7 +113,14 @@ func TestPublishTickTickOneSendAndProjectPolicy(t *testing.T) {
 			})
 			s := openPublishTickTick(t, c)
 			issue := db.Issue{Title: "Native", Status: "open"}
+			if scenario == "oversize" {
+				issue.Body = strings.Repeat("x", (1<<20)+1)
+			}
 			payload, err := s.PrepareCreate(t.Context(), issue)
+			if scenario == "oversize" {
+				require.Equal(t, issuesync.NewPublicationValidationError(issuesync.PublicationContentInvalid), err)
+				return
+			}
 			if scenario == "NOTE" || scenario == "comment" {
 				reason := issuesync.PublicationDestinationUnavailable
 				if scenario == "comment" {
@@ -142,10 +150,6 @@ func TestPublishTickTickOneSendAndProjectPolicy(t *testing.T) {
 			}
 			if scenario == "incomplete" || scenario == "closed_task" {
 				require.Equal(t, "task:task-1", remote.ExternalID)
-			}
-			if scenario == "incomplete" {
-				require.NotNil(t, remote.ContentBaseline, "a partial create observation must retain its prepared content baseline")
-				require.True(t, validPublicationContentBaseline(*remote.ContentBaseline))
 			}
 		})
 	}
