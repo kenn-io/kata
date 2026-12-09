@@ -193,6 +193,7 @@ CREATE INDEX idx_comments_issue ON comments(issue_id, created_at);
 
 CREATE INDEX idx_comments_reply_to ON comments(reply_to_uid) WHERE reply_to_uid IS NOT NULL;
 CREATE INDEX idx_comments_uid_handle ON comments((lower(substr(uid, 21))));
+CREATE INDEX idx_comments_reply_to_handle ON comments((lower(substr(reply_to_uid, 21))));
 
 CREATE TABLE links (
   id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -353,6 +354,7 @@ CREATE INDEX idx_events_moved_from_id ON events((payload::jsonb->>'from_project_
 CREATE INDEX idx_events_project_moves ON events(project_id, id) WHERE type = 'issue.moved';
 CREATE INDEX idx_events_reset_from ON events((payload::jsonb->>'from_project_uid'), (payload::jsonb->>'from_short_id')) WHERE type = 'sync.reset_required';
 CREATE INDEX idx_events_reply_to ON events((payload::jsonb->>'reply_to_uid')) WHERE type = 'issue.commented' AND (payload::jsonb->>'reply_to_uid') IS NOT NULL;
+CREATE INDEX idx_events_reply_to_lower ON events((lower(payload::jsonb->>'reply_to_uid'))) WHERE type = 'issue.commented';
 CREATE INDEX idx_events_related_issue_uid ON events(related_issue_uid) WHERE related_issue_uid IS NOT NULL;
 CREATE INDEX idx_events_origin_instance ON events(origin_instance_uid);
 CREATE INDEX idx_events_origin_project_id
@@ -927,6 +929,7 @@ CREATE TABLE federation_entity_provenance (
  PRIMARY KEY(project_uid,kind,entity_uid),
  FOREIGN KEY(project_uid,event_uid) REFERENCES federation_event_provenance(project_uid,event_uid) ON DELETE CASCADE
 );
+CREATE INDEX idx_federation_entity_provenance_upper ON federation_entity_provenance(project_uid,kind,(upper(entity_uid)));
 
 -- Per-hop source mappings retain retry identities independently of source history.
 CREATE TABLE federation_relay_outbox (

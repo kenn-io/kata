@@ -627,3 +627,25 @@ grants remain sufficient, and runtime credentials cannot migrate. SQLite
 upgrades in place. Start the matching schema 60 binary after migration. Older
 binaries cannot open schema 60; rollback requires the pre-upgrade backup and
 matching older binary.
+
+## Schema 62: comment identity indexes
+
+Comment identifiers match regardless of letter case. Reply duplicate checks,
+confirmation notifications and comment reads compared reply targets and
+creation proofs case-insensitively without an index, so each one read every
+reply or proof in the project. The 60→62 migration adds
+`idx_comments_reply_to_handle` on `comments(lower(substr(reply_to_uid, 21)))`
+and `idx_federation_entity_provenance_upper` on
+`federation_entity_provenance(project_uid, kind, upper(entity_uid))`, and
+`idx_events_reply_to_lower` on the lowercased reply target in comment events,
+then runs `ANALYZE` on those tables. Fresh PostgreSQL and SQLite databases include the
+same indexes. Schema 61 is reserved for another change and is skipped here.
+
+Stop serving daemons and imports, back up the database, and run
+`kata storage postgres migrate` with schema-owner credentials. Building the
+indexes reads `comments`, `events`, and `federation_entity_provenance` once and blocks
+writes to those tables while it runs, so allow an offline window that fits their
+size. Existing table grants remain sufficient, and runtime credentials cannot
+migrate. SQLite upgrades in place. Start the matching schema 62 binary after
+migration. Older binaries cannot open schema 62; rollback requires the
+pre-upgrade backup and matching older binary.

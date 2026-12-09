@@ -27,14 +27,19 @@ func rewindSchema55(ctx context.Context, t *testing.T, admin *sql.DB, schema str
 	require.NoError(t, err)
 }
 
-// stampSchemaVersion marks schema as at version. Below 60 it drops the schema
-// 60 cron summary indexes, and below 59 it returns cron_runs to its shape
+// stampSchemaVersion marks schema as at version. Below 62 it drops the schema
+// 62 reply-target and provenance identity indexes, below 60 the schema 60 cron summary indexes,
+// and below 59 it returns cron_runs to its shape
 // before schema 59 (the status constraint a fresh schema no longer has, and no
 // skipped-run index), so a fixture cannot leave a newer shape behind an older
 // stamp. Every fixture that downgrades a schema stamps through here. The
 // cron_runs step is skipped when the table is gone.
 func stampSchemaVersion(ctx context.Context, t *testing.T, admin *sql.DB, schema, version string) {
 	t.Helper()
+	if n, err := strconv.Atoi(version); err != nil || n < 62 {
+		_, err := admin.ExecContext(ctx, fmt.Sprintf(`DROP INDEX IF EXISTS %s.idx_comments_reply_to_handle; DROP INDEX IF EXISTS %s.idx_federation_entity_provenance_upper; DROP INDEX IF EXISTS %s.idx_events_reply_to_lower`, schema, schema, schema)) // #nosec G201 -- schema is a fixed test identifier.
+		require.NoError(t, err)
+	}
 	if n, err := strconv.Atoi(version); err != nil || n < 60 {
 		dropSchema60CronSummaryIndexes(ctx, t, admin, schema)
 	}

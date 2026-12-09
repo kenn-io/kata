@@ -53,7 +53,7 @@ func TestCronSummaryIndexesUpgradeVersion59InPlace(t *testing.T) {
 	}
 	fresh := definitions(d)
 	require.Len(t, fresh, 2)
-	for _, name := range []string{"idx_events_cron_summary_v2", "idx_cron_runs_summary_v2"} {
+	for _, name := range []string{"idx_events_cron_summary_v2", "idx_cron_runs_summary_v2", "idx_comments_reply_to_handle", "idx_federation_entity_provenance_upper", "idx_events_reply_to_lower"} {
 		_, err = d.ExecContext(ctx, `DROP INDEX `+name)
 		require.NoError(t, err)
 	}
