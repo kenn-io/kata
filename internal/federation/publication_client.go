@@ -16,7 +16,7 @@ import (
 )
 
 // PublishFederationProject sends the frozen object through the selected catalog
-// account. Capability and target identity are checked before any mutation. The
+// account. The caller resolves capability and target identity before any mutation. The
 // publication path never falls back to owner replay or direct enrollment.
 func (c *HubClient) PublishFederationProject(ctx context.Context, envelopeBytes []byte, preflight bool) (api.FederationPublicationBody, error) {
 	var out api.FederationPublicationBody
@@ -35,29 +35,6 @@ func (c *HubClient) PublishFederationProject(ctx context.Context, envelopeBytes 
 	client, err := c.publicationAPIClient()
 	if err != nil {
 		return out, err
-	}
-	instanceResponse, callErr := client.InstanceWithResponse(ctx)
-	if instanceResponse == nil {
-		if callErr != nil {
-			return out, hubCallError(callErr, "publication instance probe")
-		}
-		return out, hubError(ErrHubUnavailable, "publication instance probe", 0)
-	}
-	if len(instanceResponse.Body) > maxHubResponseBytes {
-		return out, hubError(ErrHubValidation, "publication instance response", instanceResponse.StatusCode)
-	}
-	if err := publicationResponseError("publication instance probe", instanceResponse.StatusCode, instanceResponse.Body, callErr); err != nil {
-		return out, err
-	}
-	if instanceResponse.JSON200 == nil {
-		return out, hubError(ErrHubValidation, "publication instance response", instanceResponse.StatusCode)
-	}
-	instance := *instanceResponse.JSON200
-	if instance.RelayPublicationVersion == nil || *instance.RelayPublicationVersion != 1 {
-		return out, publicationUnsupported()
-	}
-	if instance.InstanceUID != document.TargetInstanceUID {
-		return out, api.NewError(http.StatusConflict, "federation_publication_conflict", "selected hub identity does not match the publication target", "", nil)
 	}
 
 	var envelope generated.FederationPublicationEnvelope

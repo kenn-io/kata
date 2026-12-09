@@ -346,6 +346,8 @@ func ResumeFederationAdoption(ctx context.Context, cfg ServerConfig, in *api.Con
 		}
 		op = next
 	}
+	// After publication the source is bound and cannot be recaptured; counts and
+	// hub name exist only in the saved envelope, so retries must reuse its bytes.
 	raw, counts, err := readAdoptionEnvelope(home, op)
 	if err != nil && op.Phase == "frozen" && errors.Is(err, os.ErrNotExist) {
 		rebuilt, captureErr := captureAdoption(ctx, cfg.DB, op)

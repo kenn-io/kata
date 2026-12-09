@@ -274,7 +274,7 @@ func (x publicationIndex) validateEvent(e EventExport, introduced, comments map[
 		return errors.New("author-rewrite history cannot be relayed")
 	}
 	switch e.Type {
-	case "issue.created", "issue.snapshot", "issue.updated", "issue.assigned", "issue.unassigned", "issue.assignment_renewed", "issue.assignment_expired", "issue.priority_set", "issue.priority_cleared", "issue.closed", "issue.reopened", "issue.soft_deleted", "issue.restored", "issue.commented", "issue.comment_edited", "issue.labeled", "issue.unlabeled", "issue.linked", "issue.unlinked", "issue.links_changed", "issue.metadata_updated", "project.created", "project.renamed", "project.metadata_updated":
+	case "claim.acquired", "claim.released", "claim.expired", "claim.force_released", "claim.violated", "issue.scheduled_reached", "issue.created", "issue.snapshot", "issue.updated", "issue.assigned", "issue.unassigned", "issue.assignment_renewed", "issue.assignment_expired", "issue.priority_set", "issue.priority_cleared", "issue.closed", "issue.reopened", "issue.soft_deleted", "issue.restored", "issue.commented", "issue.comment_edited", "issue.labeled", "issue.unlabeled", "issue.linked", "issue.unlinked", "issue.links_changed", "issue.metadata_updated", "project.created", "project.renamed", "project.metadata_updated":
 	default:
 		return fmt.Errorf("unsupported publication event type %q", e.Type)
 	}
@@ -302,7 +302,7 @@ func (x publicationIndex) validateEvent(e EventExport, introduced, comments map[
 			subject = s
 		}
 	}
-	if strings.HasPrefix(e.Type, "issue.") {
+	if strings.HasPrefix(e.Type, "issue.") || strings.HasPrefix(e.Type, "claim.") {
 		subjectIssue = x.issueUIDs[subject]
 		if subjectIssue == nil {
 			return errors.New("unknown issue subject")
@@ -619,6 +619,12 @@ func publicationEqualJSON(a, b jsontext.Value) bool {
 // Closed payload shapes prevent ignored future fields from concealing typed
 // references. All state reduction remains in the shared fold engine.
 var publicationPayloadFields = map[string]string{
+	"claim.acquired":           "claim_uid holder holder_instance_uid client_kind claim_kind purpose acquired_at expires_at released_at reason",
+	"claim.released":           "claim_uid holder holder_instance_uid client_kind claim_kind purpose acquired_at expires_at released_at reason",
+	"claim.expired":            "claim_uid holder holder_instance_uid client_kind claim_kind purpose acquired_at expires_at released_at reason",
+	"claim.force_released":     "claim_uid holder holder_instance_uid client_kind claim_kind purpose acquired_at expires_at released_at reason",
+	"claim.violated":           "claim_uid holder holder_instance_uid client_kind claim_kind purpose acquired_at expires_at released_at reason issue_uid offending_event_uid offending_event_type offending_origin_instance_uid actor",
+	"issue.scheduled_reached":  "field value timezone instant",
 	"issue.created":            "uid short_id title body author owner assignment_expires_on priority status closed_reason closed_at deleted_at metadata labels links comments created_at updated_at revision idempotency_key idempotency_fingerprint",
 	"issue.snapshot":           "uid short_id title body author owner assignment_expires_on priority status closed_reason closed_at deleted_at metadata labels links comments created_at updated_at revision",
 	"issue.updated":            "title old_title body owner old_owner assignment_expires_on priority old_priority status closed_reason closed_at deleted_at created_at updated_at",

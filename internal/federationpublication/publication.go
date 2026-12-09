@@ -346,7 +346,7 @@ func Capture(ctx context.Context, store db.Storage, projectID int64, p db.Federa
 	if err := publicationAppend(&p, budget, snapshot.ExportLinks(ctx, f)); err != nil {
 		return db.FederationPublication{}, err
 	}
-	if err := publicationAppend(&p, budget, publicationEvents(reader.ExportFederationPublicationEvents(ctx, projectID))); err != nil {
+	if err := publicationAppend(&p, budget, reader.ExportFederationPublicationEvents(ctx, projectID)); err != nil {
 		return db.FederationPublication{}, err
 	}
 	// Encoding validates original content before canonicalization; decoding
@@ -390,17 +390,4 @@ func publicationAppend[T any](p *db.FederationPublication, budget *publicationBu
 		p.Records = append(p.Records, record)
 	}
 	return nil
-}
-
-func publicationEvents(events iter.Seq2[db.EventExport, error]) iter.Seq2[db.EventExport, error] {
-	return func(yield func(db.EventExport, error) bool) {
-		for event, err := range events {
-			if err == nil && strings.HasPrefix(event.Type, "claim.") {
-				continue
-			}
-			if !yield(event, err) {
-				return
-			}
-		}
-	}
 }

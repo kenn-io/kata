@@ -113,7 +113,7 @@ Retry the identical command after interruptions or a pending result.`,
 		},
 	}
 	cmd.Flags().StringVar(&catalog, "hub-daemon", "", "configured hub daemon holding the upstream user credential")
-	cmd.Flags().StringVar(&hubProject, "hub-project", "", "existing project on the selected hub")
+	cmd.Flags().StringVar(&hubProject, "hub-project", "", "hub project name (must match --project for adoption)")
 	cmd.Flags().BoolVar(&preflight, "preflight", false, "preview the selected account and project without enrollment")
 	cmd.Flags().BoolVar(&adoptExisting, "adopt-existing", false, "publish the populated standalone source, pausing writes until initial relay sync drains")
 	cmd.Flags().BoolVar(&serveDownstream, "serve-downstream", false, "also relay the selected project to this daemon's own spokes")
