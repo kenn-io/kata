@@ -252,7 +252,7 @@ func (s *Store) publishFederationProjectTx(ctx context.Context, tx *sql.Tx, p db
 
 // CheckFederationPublicationCollisions runs the whole publication, including
 // the post-enable capacity check, in a transaction that always rolls back.
-func (s *Store) CheckFederationPublicationCollisions(ctx context.Context, p db.FederationPublication) error {
-	_, err := s.publishFederationProject(ctx, p, db.FederationPublicationPreflightAccount, false)
+func (s *Store) CheckFederationPublicationCollisions(ctx context.Context, p db.FederationPublication, actor string) error {
+	_, err := s.publishFederationProject(ctx, p, actor, false)
 	return err
 }

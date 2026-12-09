@@ -53,7 +53,7 @@ type FederationPublicationStore interface {
 	// The actor is resolved from current server authentication, never from the
 	// source document's historical authors.
 	PublishFederationProject(context.Context, FederationPublication, string) (FederationPublicationResult, error)
-	CheckFederationPublicationCollisions(context.Context, FederationPublication) error
+	CheckFederationPublicationCollisions(context.Context, FederationPublication, string) error
 }
 
 // FederationPublicationSnapshotReader reads original event rows through the
@@ -739,7 +739,3 @@ func publicationPayloadShape(kind string, p map[string]jsontext.Value) error {
 	}
 	return nil
 }
-
-// FederationPublicationPreflightAccount attributes the rolled-back publication
-// that preflight runs; the real publish uses the authenticated account.
-const FederationPublicationPreflightAccount = "publication-preflight"

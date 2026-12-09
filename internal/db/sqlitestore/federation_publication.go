@@ -234,7 +234,7 @@ func publicationLastIDTx(ctx context.Context, tx *sql.Tx) (int64, error) {
 
 // CheckFederationPublicationCollisions runs the whole publication, including
 // the post-enable capacity check, in a transaction that always rolls back.
-func (d *Store) CheckFederationPublicationCollisions(ctx context.Context, p db.FederationPublication) error {
-	_, err := d.publishFederationProject(ctx, p, db.FederationPublicationPreflightAccount, false)
+func (d *Store) CheckFederationPublicationCollisions(ctx context.Context, p db.FederationPublication, actor string) error {
+	_, err := d.publishFederationProject(ctx, p, actor, false)
 	return err
 }

@@ -151,8 +151,8 @@ func (s *publicationResponseFailure) PublishFederationProject(ctx context.Contex
 	}
 	return s.Storage.(db.FederationPublicationStore).PublishFederationProject(ctx, p, actor)
 }
-func (s *publicationResponseFailure) CheckFederationPublicationCollisions(ctx context.Context, p db.FederationPublication) error {
-	return s.Storage.(db.FederationPublicationStore).CheckFederationPublicationCollisions(ctx, p)
+func (s *publicationResponseFailure) CheckFederationPublicationCollisions(ctx context.Context, p db.FederationPublication, actor string) error {
+	return s.Storage.(db.FederationPublicationStore).CheckFederationPublicationCollisions(ctx, p, actor)
 }
 func (s *publicationResponseFailure) ProjectAccessPolicy(ctx context.Context, uid string) (db.ProjectAccessPolicy, error) {
 	if s.fail {

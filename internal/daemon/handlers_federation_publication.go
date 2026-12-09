@@ -68,7 +68,7 @@ func registerFederationPublication(h huma.API, cfg ServerConfig) {
 			Visibility: "all", Counts: api.FederationPublicationCounts{Issues: counts.Issues, Comments: counts.Comments, Events: counts.Events},
 		}}
 		if *request.Preflight {
-			if err := store.CheckFederationPublicationCollisions(ctx, document); err != nil {
+			if err := store.CheckFederationPublicationCollisions(ctx, document, actor); err != nil {
 				return nil, publicationAPIError(err)
 			}
 			return out, nil

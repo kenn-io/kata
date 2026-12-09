@@ -251,7 +251,7 @@ func RunFederationPublication(t *testing.T, store db.Storage, backend Backend) {
 				_, err = q.ExecContext(ctx, "UPDATE events SET uid=$1 WHERE id=$2", fixture.Records[len(fixture.Records)-1].(*db.EventExport).UID, event.ID)
 			}
 			require.NoError(t, err)
-			require.ErrorIs(t, target.(db.FederationPublicationStore).CheckFederationPublicationCollisions(ctx, fixture), db.ErrFederationPublicationConflict)
+			require.ErrorIs(t, target.(db.FederationPublicationStore).CheckFederationPublicationCollisions(ctx, fixture, "publisher"), db.ErrFederationPublicationConflict)
 		})
 	}
 
@@ -413,7 +413,40 @@ func RunFederationPublicationPreflightPostEnableCapacity(t *testing.T, store db.
 	limited, p := publicationCapacityStore(t, store, backend)
 	limitedPublisher, ok := limited.(db.FederationPublicationStore)
 	require.True(t, ok)
-	require.ErrorIs(t, limitedPublisher.CheckFederationPublicationCollisions(t.Context(), p), db.ErrFederationPublicationTooLarge)
+	require.ErrorIs(t, limitedPublisher.CheckFederationPublicationCollisions(t.Context(), p, "publisher"), db.ErrFederationPublicationTooLarge)
 	_, err := limited.ProjectByUID(t.Context(), p.ProjectUID)
 	require.ErrorIs(t, err, db.ErrNotFound, "preflight never leaves a project behind")
+
+	for _, tc := range []struct {
+		name    string
+		account string
+		tooBig  bool
+		extra   int64
+	}{
+		{name: "short account", account: "a"},
+		{name: "long account", account: strings.Repeat("a", 1024), tooBig: true, extra: 300},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			probeStore := backend.Open(t)
+			probe := PublicationFixture(t, probeStore.InstanceUID())
+			result, err := probeStore.(db.FederationPublicationStore).PublishFederationProject(t.Context(), probe, "publication-preflight")
+			require.NoError(t, err)
+			size, err := probeStore.(db.RelayCheckpointMeasurer).RelayCheckpointSize(t.Context(), result.Project.ID)
+			require.NoError(t, err)
+			// The status measurement omits a capture actor; the extra room puts
+			// the old placeholder between the short and long account cases.
+			limited := backend.OpenWithRelayCheckpointCapacity(t, size.Bytes+tc.extra)
+			p := PublicationFixture(t, limited.InstanceUID())
+			publisher := limited.(db.FederationPublicationStore)
+			preflightErr := publisher.CheckFederationPublicationCollisions(t.Context(), p, tc.account)
+			_, publishErr := publisher.PublishFederationProject(t.Context(), p, tc.account)
+			if tc.tooBig {
+				require.ErrorIs(t, publishErr, db.ErrFederationPublicationTooLarge)
+				require.ErrorIs(t, preflightErr, db.ErrFederationPublicationTooLarge)
+			} else {
+				require.NoError(t, publishErr)
+				require.NoError(t, preflightErr)
+			}
+		})
+	}
 }
