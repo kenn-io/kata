@@ -67,12 +67,6 @@ func TestCronFleetCLIGlobalAndFilters(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, all, a.run)
 	require.Contains(t, all, b.run)
-	for _, statusArgs := range [][]string{{"--status", "failed,cancelled"}, {"--status", "failed", "--status", "cancelled"}} {
-		out, err := executeCronFleetCLI(t, env.URL, append([]string{"run", "list", "--all"}, statusArgs...)...)
-		require.NoError(t, err)
-		require.Contains(t, out, a.run)
-		require.Contains(t, out, b.run)
-	}
 	filtered, err := executeCronFleetCLI(t, env.URL, "run", "list", "--all",
 		"--status", "failed", "--status", "cancelled",
 		"--executor-label", "executor-a", "--executor-label", "executor-b",

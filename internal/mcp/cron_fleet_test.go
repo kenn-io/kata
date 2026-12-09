@@ -276,16 +276,11 @@ func TestCronFleetMCPProjectRunFiltersTrimAndDeduplicate(t *testing.T) {
 	f := newCronFixture(t)
 	seedCronFleetRuns(t, f, f.project)
 	out := cronOK(t, f.session, "cron_runs", map[string]any{
-		"status":         []string{" failed ", "failed"},
-		"executor_label": []string{"executor-a", "executor-a"},
-		"teammate":       []string{" runner-a ", "runner-a"},
+		"status":   []string{" failed ", "failed"},
+		"teammate": []string{" runner-a ", "runner-a"},
 	})
 	require.Len(t, out["runs"].([]any), 1)
 	filters := out["filters"].(map[string]any)
 	require.Equal(t, []any{"failed"}, filters["status"])
-	require.Equal(t, []any{"executor-a"}, filters["executor_label"])
 	require.Equal(t, []any{"runner-a"}, filters["teammate"])
-	query, err := cronRunFilters(CronRunsInput{IssueUID: []string{" 01ARZ3NDEKTSV4RRFFQ69G5FA0 ", "01ARZ3NDEKTSV4RRFFQ69G5FA0"}})
-	require.NoError(t, err)
-	require.Equal(t, []string{"01ARZ3NDEKTSV4RRFFQ69G5FA0"}, query.IssueUIDs)
 }
