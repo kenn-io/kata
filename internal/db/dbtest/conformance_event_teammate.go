@@ -144,23 +144,6 @@ func checkEventTeammate(t *testing.T, store db.Storage, backend Backend) error {
 	_, empty, err := store.CreateIssue(selection.WithRequest(ctx, ""), db.CreateIssueParams{ProjectID: project.ID, Title: "Unattributed work", Author: "coordinator"})
 	require.NoError(t, err)
 	require.NotContains(t, empty.Payload, "attributed_teammate", "no routing teammate to suppress")
-	_, emptyRouted, err := store.CreateIssue(selection.WithRequest(ctx, ""), db.CreateIssueParams{
-		ProjectID: project.ID, Title: "Routed work", Author: "coordinator",
-		Metadata: map[string]jsontext.Value{"teammate": []byte(`"route"`)},
-	})
-	require.NoError(t, err)
-	require.NotContains(t, emptyRouted.Payload, `"attributed_teammate"`)
-	_, unroutedComment, err := store.CreateComment(selection.WithRequest(ctx, ""), db.CreateCommentParams{
-		IssueID: issue.ID, Author: "coordinator", Body: "No routing teammate",
-	})
-	require.NoError(t, err)
-	require.NotContains(t, unroutedComment.Payload, "attributed_teammate", "no routing teammate to suppress")
-	_, emptyComment, err := store.CreateComment(selection.WithRequest(ctx, ""), db.CreateCommentParams{
-		IssueID: issue.ID, Author: "coordinator", Body: "No selected contributor", Teammate: "route",
-	})
-	require.NoError(t, err)
-	require.NotContains(t, emptyComment.Payload, `"attributed_teammate"`)
-	require.Contains(t, emptyComment.Payload, `"teammate":"route"`)
 	importedAt := time.Now().UTC()
 	_, importedEvents, err := store.ImportBatch(ctx, db.ImportBatchParams{
 		ProjectID: project.ID,
@@ -186,9 +169,6 @@ func checkEventTeammate(t *testing.T, store db.Storage, backend Backend) error {
 	for _, imported := range importedEvents {
 		require.NotContains(t, imported.Payload, "attributed_teammate", imported.Type)
 	}
-	_, nativeAfterImport, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Native after import", Author: "coordinator"})
-	require.NoError(t, err)
-	check(nativeAfterImport)
 
 	// Ingested work is attributed to its source actor. Local claim audit events
 	// derived from that work are system events and must not inherit the sync

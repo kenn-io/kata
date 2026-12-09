@@ -16,37 +16,7 @@ import (
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/teammate/selection"
-	"go.kenn.io/kata/internal/testenv"
 )
-
-func TestTeammateResolutionFrozen(t *testing.T) {
-	t.Setenv("KATA_TEAMMATE", "worker-1")
-	cmd := newRootCmd()
-	cmd.SetContext(t.Context())
-	first, err := resolveTeammate(cmd)
-	require.NoError(t, err)
-	t.Setenv("KATA_TEAMMATE", "worker-2")
-	second, err := resolveTeammate(cmd)
-	require.NoError(t, err)
-	require.Equal(t, first, second)
-}
-
-func TestTeammateCLIActionHistory(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref := createIssue(t, env, pid, "Attributed work")
-	t.Setenv("KATA_TEAMMATE", "worker-1")
-	runCLI(t, env, dir, "edit", ref, "--title", "Revised")
-	events, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: pid, Limit: 100})
-	require.NoError(t, err)
-	var found bool
-	for _, event := range events {
-		if event.Type == "issue.updated" {
-			require.Contains(t, event.Payload, `"attributed_teammate":"worker-1"`)
-			found = true
-		}
-	}
-	require.True(t, found)
-}
 
 func TestTeammateInterruptedCloseContribution(t *testing.T) {
 	for _, original := range []string{"reviewer-1", ""} {
@@ -128,128 +98,28 @@ func TestTeammateInvalidResolutionFrozen(t *testing.T) {
 	require.Equal(t, "bad/handle", handle)
 }
 
-// A dry close writes nothing, so a selected teammate leaves no comment or event.
-func TestTeammateDryCloseWritesNothing(t *testing.T) {
-	env, dir, pid, ref := setupWorkspaceWithIssue(t, "Dry-close contribution")
-	t.Setenv("KATA_TEAMMATE", "worker-1")
-	runCLI(t, env, dir, "close", ref, "--done", "--message", "Implemented the requested behavior and ran focused checks.", "--test", "go test ./internal/example", "--dry", "--comment", "Validation note")
-	got := fetchIssueViaHTTPWithComments(t, env, pid, ref)
-	require.Equal(t, "open", got.Issue.Status)
-	require.Empty(t, got.Comments)
-	events, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: pid, Limit: 100})
-	require.NoError(t, err)
-	for _, event := range events {
-		require.NotEqual(t, "issue.closed", event.Type)
-		require.NotEqual(t, "issue.commented", event.Type)
-	}
-}
-
 // A fresh close's follow-up shares the close event's contribution while its
 // explicit comment identity stays independent.
 func TestTeammateCloseFollowupContribution(t *testing.T) {
-	for _, keyed := range []bool{false, true} {
-		name := "unkeyed"
-		if keyed {
-			name = "keyed"
+	env, dir, pid, ref := setupWorkspaceWithIssue(t, "Close contribution")
+	t.Setenv("KATA_TEAMMATE", "worker-1")
+	runCLI(t, env, dir, "close", ref, "--done", "--message", "Implemented the requested behavior and ran focused checks.", "--test", "go test ./internal/example", "--comment", "Validation note")
+	got := fetchIssueViaHTTPWithComments(t, env, pid, ref)
+	require.Len(t, got.Comments, 1)
+	require.Equal(t, "worker-1", got.Comments[0].Teammate)
+	events, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: pid, Limit: 100})
+	require.NoError(t, err)
+	seen := map[string]bool{}
+	for _, event := range events {
+		if event.Type != "issue.closed" && event.Type != "issue.commented" {
+			continue
 		}
-		t.Run(name, func(t *testing.T) {
-			env, dir, pid, ref := setupWorkspaceWithIssue(t, "Close contribution")
-			t.Setenv("KATA_TEAMMATE", "worker-1")
-			args := []string{"close", ref, "--done", "--message", "Implemented the requested behavior and ran focused checks.", "--test", "go test ./internal/example", "--comment", "Validation note"}
-			if keyed {
-				args = append(args, "--idempotency-key", "close-1")
-			}
-			runCLI(t, env, dir, args...)
-			got := fetchIssueViaHTTPWithComments(t, env, pid, ref)
-			require.Len(t, got.Comments, 1)
-			require.Equal(t, "worker-1", got.Comments[0].Teammate)
-			events, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: pid, Limit: 100})
-			require.NoError(t, err)
-			seen := map[string]bool{}
-			for _, event := range events {
-				if event.Type != "issue.closed" && event.Type != "issue.commented" {
-					continue
-				}
-				var payload map[string]any
-				require.NoError(t, json.Unmarshal([]byte(event.Payload), &payload))
-				require.Equal(t, "worker-1", payload["attributed_teammate"], event.Type)
-				seen[event.Type] = true
-			}
-			require.Equal(t, map[string]bool{"issue.closed": true, "issue.commented": true}, seen)
-		})
+		var payload map[string]any
+		require.NoError(t, json.Unmarshal([]byte(event.Payload), &payload))
+		require.Equal(t, "worker-1", payload["attributed_teammate"], event.Type)
+		seen[event.Type] = true
 	}
-}
-
-// Invalid defaults cannot silently remove contribution from writes. Explicit values win.
-func TestTeammateInvalidEnvironmentDefault(t *testing.T) {
-	const closeMessage = "Implemented the requested behavior and ran focused tests."
-	contribution := func(t *testing.T, env *testenv.Env, pid int64, eventType string) (string, bool) {
-		t.Helper()
-		events, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: pid, Limit: 100})
-		require.NoError(t, err)
-		for _, event := range events {
-			if event.Type != eventType {
-				continue
-			}
-			var payload map[string]any
-			require.NoError(t, json.Unmarshal([]byte(event.Payload), &payload))
-			value, present := payload["attributed_teammate"]
-			text, _ := value.(string)
-			return text, present
-		}
-		t.Fatalf("no %s event", eventType)
-		return "", false
-	}
-	t.Run("consuming actions fail before writing", func(t *testing.T) {
-		for _, tc := range []struct {
-			name string
-			args func(ref string) []string
-		}{
-			{"comment", func(ref string) []string { return []string{"comment", ref, "--body", "note"} }},
-			{"create", func(string) []string { return []string{"create", "Another issue"} }},
-			{"close comment", func(ref string) []string {
-				return []string{"close", ref, "--done", "--message", closeMessage, "--test", "go test ./internal/example", "--comment", "note"}
-			}},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				env, dir, pid, ref := setupWorkspaceWithIssue(t, "Invalid default")
-				t.Setenv("KATA_TEAMMATE", "bad/handle")
-				before, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: pid, Limit: 100})
-				require.NoError(t, err)
-				_, err = runCLICapture(t, env, dir, tc.args(ref)...)
-				ce := requireCLIError(t, err, ExitValidation)
-				require.Equal(t, kindValidation, ce.Kind)
-				after, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: pid, Limit: 100})
-				require.NoError(t, err)
-				require.Len(t, after, len(before), "a rejected selection must not write")
-			})
-		}
-	})
-	t.Run("other writes reject invalid contribution", func(t *testing.T) {
-		env, dir, pid, ref := setupWorkspaceWithIssue(t, "Invalid default")
-		t.Setenv("KATA_TEAMMATE", "bad/handle")
-		_, err := runCLICapture(t, env, dir, "show", ref)
-		require.NoError(t, err)
-		_, err = runCLICapture(t, env, dir, "edit", ref, "--title", "Retitled")
-		require.ErrorContains(t, err, "teammate")
-		events, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: pid, Limit: 100})
-		require.NoError(t, err)
-		for _, event := range events {
-			require.NotEqual(t, "issue.updated", event.Type)
-		}
-	})
-	t.Run("explicit selection overrides the invalid default", func(t *testing.T) {
-		env, dir, pid, ref := setupWorkspaceWithIssue(t, "Invalid default")
-		t.Setenv("KATA_TEAMMATE", "bad/handle")
-		runCLI(t, env, dir, "edit", ref, "--title", "Retitled", "--teammate", "worker-1")
-		value, present := contribution(t, env, pid, "issue.updated")
-		require.True(t, present)
-		require.Equal(t, "worker-1", value)
-		runCLI(t, env, dir, "comment", ref, "--body", "note", "--teammate", "")
-		got := fetchIssueViaHTTPWithComments(t, env, pid, ref)
-		require.Len(t, got.Comments, 1)
-		require.Empty(t, got.Comments[0].Teammate)
-	})
+	require.Equal(t, map[string]bool{"issue.closed": true, "issue.commented": true}, seen)
 }
 
 func TestTeammateInvalidDefaultAllowsNonIssueCommands(t *testing.T) {

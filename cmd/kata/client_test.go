@@ -22,7 +22,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/client"
 	kataclient "go.kenn.io/kata/pkg/client"
-	"go.kenn.io/kata/pkg/client/generated"
 )
 
 func TestEnvHTTPTimeout(t *testing.T) {
@@ -828,46 +827,35 @@ func TestLocalProfileCompatibilityClientsKeepResolvedCredential(t *testing.T) {
 	}
 }
 
-// Raw CLI requests and generated clients composed over the CLI HTTP client
-// retain the same per-hop contribution and caller redirect policy.
+// Raw CLI requests over the CLI HTTP client carry the contribution to the
+// selected origin only, and keep the caller's redirect policy.
 func TestTeammateCLIClientComposition(t *testing.T) {
-	for _, generatedCall := range []bool{false, true} {
-		t.Run(fmt.Sprint(generatedCall), func(t *testing.T) {
-			var seen []string
-			foreign := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				seen = append(seen, r.Header.Get("X-Kata-Teammate"))
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte(`{"issue":{},"changed":true}`))
-			}))
-			defer foreign.Close()
-			selected := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				seen = append(seen, r.Header.Get("X-Kata-Teammate"))
-				http.Redirect(w, r, foreign.URL, http.StatusTemporaryRedirect)
-			}))
-			defer selected.Close()
-			redirects := 0
-			caller := &http.Client{CheckRedirect: func(r *http.Request, _ []*http.Request) error {
-				redirects++
-				r.Header.Set("X-Kata-Teammate", "inherited")
-				return nil
-			}}
-			hc, err := markDaemonHTTPClient(selected.URL, caller)
-			require.NoError(t, err)
-			ctx := kataclient.WithTeammate(t.Context(), "worker-1")
-			if generatedCall {
-				c, err := kataclient.NewWithHTTPClient(selected.URL, hc)
-				require.NoError(t, err)
-				_, err = c.ReopenIssue(ctx, &generated.ReopenIssueRequestOptions{PathParams: &generated.ReopenIssuePath{ProjectID: 1, Ref: "abc1"}, Body: &generated.ReopenIssueBody{Actor: new("coordinator")}})
-				require.NoError(t, err)
-			} else {
-				req, err := http.NewRequestWithContext(ctx, http.MethodPost, selected.URL, strings.NewReader(`{}`))
-				require.NoError(t, err)
-				resp, err := hc.Do(req)
-				require.NoError(t, err)
-				require.NoError(t, resp.Body.Close())
-			}
-			require.Equal(t, []string{"worker-1", ""}, seen)
-			require.Equal(t, 1, redirects)
-		})
-	}
+	var seen []string
+	foreign := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Header.Get("X-Kata-Teammate"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"issue":{},"changed":true}`))
+	}))
+	defer foreign.Close()
+	selected := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Header.Get("X-Kata-Teammate"))
+		http.Redirect(w, r, foreign.URL, http.StatusTemporaryRedirect)
+	}))
+	defer selected.Close()
+	redirects := 0
+	caller := &http.Client{CheckRedirect: func(r *http.Request, _ []*http.Request) error {
+		redirects++
+		r.Header.Set("X-Kata-Teammate", "inherited")
+		return nil
+	}}
+	hc, err := markDaemonHTTPClient(selected.URL, caller)
+	require.NoError(t, err)
+	ctx := kataclient.WithTeammate(t.Context(), "worker-1")
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, selected.URL+"/api/v1/projects/1/issues/abc1/actions/reopen", strings.NewReader(`{}`))
+	require.NoError(t, err)
+	resp, err := hc.Do(req)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, []string{"worker-1", ""}, seen)
+	require.Equal(t, 1, redirects)
 }

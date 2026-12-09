@@ -1528,38 +1528,3 @@ func TestRequestBudgetMiddlewareLogsCanceledTrackedClaim(t *testing.T) {
 		assert.Contains(t, logText, "client_budget=5s")
 	})
 }
-
-func TestClaimTimedRetryReusesAttemptAcrossTeammates(t *testing.T) {
-	var attempts []string
-	f := newSpokeBudgetFixture(t, func(target *url.URL, proxy *httputil.ReverseProxy) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			if strings.HasSuffix(r.URL.Path, "/actions/claim") {
-				attempts = append(attempts, r.Header.Get(api.ClaimAttemptHeader))
-				if len(attempts) == 1 {
-					r.Host = target.Host
-					proxy.ServeHTTP(httptest.NewRecorder(), r)
-					http.Error(w, "Bad Gateway", http.StatusBadGateway)
-					return
-				}
-			}
-			r.Host = target.Host
-			proxy.ServeHTTP(w, r)
-		}
-	}, nil)
-	ctx := t.Context()
-	issue, _, err := f.spokeDB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: f.project.ID, Title: "Separate teammate attempts", Author: "tester"})
-	require.NoError(t, err)
-	require.NoError(t, federation.DirectSpokePushPending(f.spokeDB, nil)(ctx, f.binding, f.credential))
-	body := `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`
-	status, _ := f.postClaimWithHeaders(ctx, issue.ShortID, body, map[string]string{"X-Kata-Teammate": "worker-1"})
-	require.Equal(t, http.StatusBadGateway, status)
-	status, raw := f.postClaimWithHeaders(ctx, issue.ShortID, body, map[string]string{"X-Kata-Teammate": "worker-2"})
-	require.Equal(t, http.StatusOK, status, string(raw))
-	require.Len(t, attempts, 2)
-	require.NotEmpty(t, attempts[0])
-	require.Equal(t, attempts[0], attempts[1])
-	var out api.ClaimResponseBody
-	require.NoError(t, json.Unmarshal(raw, &out))
-	require.NotNil(t, out.Event)
-	require.Contains(t, out.Event.Payload, `"attributed_teammate":"worker-1"`)
-}

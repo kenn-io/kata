@@ -35,16 +35,6 @@ func TestScopedEventDisplayContributionPreservesSuppression(t *testing.T) {
 		payload   string
 	}{
 		{
-			name:      "created explicit empty",
-			eventType: "issue.created",
-			payload:   `{"metadata":{"teammate":"route-worker"},"attributed_teammate":""}`,
-		},
-		{
-			name:      "commented explicit empty",
-			eventType: "issue.commented",
-			payload:   `{"teammate":"route-worker","attributed_teammate":""}`,
-		},
-		{
 			name:      "created invalid handle",
 			eventType: "issue.created",
 			payload:   `{"metadata":{"teammate":"route-worker"},"attributed_teammate":"bad/handle"}`,

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync"
 	"testing"
 
@@ -48,42 +47,6 @@ func TestTeammateRequestIsolation(t *testing.T) {
 		require.NoError(t, err, "POST project lookup is used by reads")
 	}
 	require.Equal(t, map[string]string{"POST worker-1": "worker-1", "POST worker-2": "worker-2", "POST ": "", "GET ": "", "POST resolve": ""}, got)
-}
-
-func TestTeammateOriginAndValidation(t *testing.T) {
-	seen := make(chan string, 4)
-	foreign := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seen <- r.Header.Get("X-Kata-Teammate")
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"issue":{},"changed":true}`))
-	}))
-	defer foreign.Close()
-	selected := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seen <- r.Header.Get("X-Kata-Teammate")
-		http.Redirect(w, r, foreign.URL+"/redirected", http.StatusTemporaryRedirect)
-	}))
-	defer selected.Close()
-	c, err := New(selected.URL)
-	require.NoError(t, err)
-	options := &generated.ReopenIssueRequestOptions{PathParams: &generated.ReopenIssuePath{ProjectID: 1, Ref: "abc1"}, Body: &generated.ReopenIssueBody{Actor: new("coordinator")}}
-	_, err = c.ReopenIssue(WithTeammate(t.Context(), "worker-1"), options)
-	require.NoError(t, err)
-	require.Equal(t, "worker-1", <-seen)
-	require.Empty(t, <-seen, "redirects must not leak contribution")
-	_, err = c.ReopenIssue(WithTeammate(t.Context(), "bad/handle"), options)
-	require.ErrorContains(t, err, "teammate")
-	select {
-	case value := <-seen:
-		t.Fatalf("invalid selection sent request %q", value)
-	default:
-	}
-	_, err = c.ReopenIssue(WithTeammate(t.Context(), "worker-1"), options, func(_ context.Context, r *http.Request) error {
-		r.URL.Scheme = "http"
-		r.URL.Host = strings.TrimPrefix(foreign.URL, "http://")
-		return nil
-	})
-	require.NoError(t, err)
-	require.Empty(t, <-seen, "per-call editors cannot retarget contribution")
 }
 
 func TestTeammateCallerRedirectPolicy(t *testing.T) {

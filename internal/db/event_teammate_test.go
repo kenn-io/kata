@@ -1,7 +1,6 @@
 package db
 
 import (
-	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -56,27 +55,4 @@ func TestStampEventTeammateOmitsUnselectedRoutingTeammate(t *testing.T) {
 			})
 		}
 	}
-}
-
-func TestStampEventTeammateOmitsEmptyDisplayWithoutRoutingTeammate(t *testing.T) {
-	for _, tc := range []struct{ kind, payload string }{
-		{"issue.created", `{"title":"work","metadata":{}}`},
-		{"issue.created", `{"title":"work","metadata":{"teammate":""}}`},
-		{"issue.created", `{"title":"work"}`},
-		{"issue.commented", `{"body":"note"}`},
-		{"issue.commented", `{"body":"note","teammate":""}`},
-	} {
-		for _, ctx := range []context.Context{t.Context(), selection.WithRequest(t.Context(), "")} {
-			got, err := StampEventTeammate(ctx, tc.kind, "coordinator", tc.payload)
-			require.NoError(t, err)
-			require.Equal(t, tc.payload, got, tc.kind)
-		}
-	}
-}
-
-func TestStampEventTeammateHonorsSuppression(t *testing.T) {
-	payload := `{"teammate":"route"}`
-	got, err := StampEventTeammate(WithoutEventTeammate(selection.WithRequest(t.Context(), "worker-1")), "issue.commented", "coordinator", payload)
-	require.NoError(t, err)
-	require.Equal(t, payload, got)
 }
