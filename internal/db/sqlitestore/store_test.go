@@ -93,6 +93,8 @@ func TestClaimAcceptanceMigrationUpgradesVersion53(t *testing.T) {
 	}
 	_, err = d.ExecContext(ctx, `ALTER TABLE pending_claim_requests DROP COLUMN accepted_upstream`)
 	require.NoError(t, err)
+	_, err = d.ExecContext(ctx, `ALTER TABLE api_tokens DROP COLUMN access`)
+	require.NoError(t, err)
 	_, err = d.ExecContext(ctx, `UPDATE meta SET value='53' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
@@ -124,6 +126,8 @@ func TestPendingClaimUpgradeSetsAsideExistingRequests(t *testing.T) {
 		_, err = d.ExecContext(ctx, `DROP INDEX `+name)
 		require.NoError(t, err)
 	}
+	_, err = d.ExecContext(ctx, `ALTER TABLE api_tokens DROP COLUMN access`)
+	require.NoError(t, err)
 	_, err = d.ExecContext(ctx, `UPDATE meta SET value='57' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())

@@ -99,6 +99,8 @@ func TestUpgradeInPlaceRebuildsCronRunsWithoutStatusCheck(t *testing.T) {
 	require.NoError(t, err)
 	_, err = d.ExecContext(ctx, `INSERT INTO cron_runs(uid,project_id,job_uid,definition_event_uid,actor,status) VALUES('01ARZ3NDEKTSV4RRFFQ69G5FB0',?,?,?,'worker','skipped')`, project.ID, cronRunStatusJob, cronRunStatusEvent)
 	require.Error(t, err, "schema 58 rejects skipped")
+	_, err = d.ExecContext(ctx, `ALTER TABLE api_tokens DROP COLUMN access`)
+	require.NoError(t, err)
 	_, err = d.ExecContext(ctx, `UPDATE meta SET value='58' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
@@ -136,6 +138,8 @@ func stage58(t *testing.T, prepare func(ctx context.Context, d *sqlitestore.Stor
 		require.NoError(t, err)
 	}
 	prepare(ctx, d)
+	_, err = d.ExecContext(ctx, `ALTER TABLE api_tokens DROP COLUMN access`)
+	require.NoError(t, err)
 	_, err = d.ExecContext(ctx, `UPDATE meta SET value='58' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())

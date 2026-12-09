@@ -375,6 +375,7 @@ CREATE TABLE api_tokens (
   created_at   TEXT NOT NULL DEFAULT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
   last_used_at TEXT,
   revoked_at   TEXT,
+  access       TEXT NOT NULL DEFAULT 'write',
   CHECK (length(token_hash) = 64),
   CHECK (length(trim(actor)) > 0),
   CHECK (actor <> 'bootstrap'),

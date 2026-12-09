@@ -233,10 +233,11 @@ WHERE e.type IN ('token.created','token.revoked') ORDER BY e.id ASC`)
 				scopeRootIssueUID = record.Scope.RootIssueUID
 			}
 			_, err = tx.ExecContext(ctx, `INSERT INTO api_tokens(
-id,token_hash,actor,name,scope_kind,scope_project_uid,scope_root_issue_uid,expires_at,created_at
-) OVERRIDING SYSTEM VALUE VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, record.TokenID,
+id,token_hash,actor,name,scope_kind,scope_project_uid,scope_root_issue_uid,expires_at,created_at,access
+) OVERRIDING SYSTEM VALUE VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, record.TokenID,
 				record.TokenHash, record.TargetActor, record.Name, scopeKind, scopeProjectUID,
-				scopeRootIssueUID, storedNullTime{Time: record.ExpiresAt}, event.createdAt)
+				scopeRootIssueUID, storedNullTime{Time: record.ExpiresAt}, event.createdAt,
+				string(record.Access))
 			if err != nil {
 				return fmt.Errorf("replay token.created %d: %w", record.TokenID, mapSQLError(err, nil))
 			}

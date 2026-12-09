@@ -107,6 +107,9 @@ var cronRunStatusUncheckedMigrationSQL string
 //go:embed migrations/000060_cron_summary_v2_indexes.up.sql
 var cronSummaryV2IndexesMigrationSQL string
 
+//go:embed migrations/000061_api_token_access.up.sql
+var apiTokenAccessMigrationSQL string
+
 // Migration is one immutable Postgres schema transition. Assets form an exact
 // version chain; callers applying them externally must stamp ToVersion only
 // after SQL succeeds in the same transaction.
@@ -178,6 +181,7 @@ var migrationAssets = []Migration{
 	{FromVersion: 57, ToVersion: 58, Name: "000058_pending_claim_set_aside.up.sql", SQL: pendingClaimSetAsideMigrationSQL},
 	{FromVersion: 58, ToVersion: 59, Name: "000059_cron_run_status_unchecked.up.sql", SQL: cronRunStatusUncheckedMigrationSQL},
 	{FromVersion: 59, ToVersion: 60, Name: "000060_cron_summary_v2_indexes.up.sql", SQL: cronSummaryV2IndexesMigrationSQL},
+	{FromVersion: 60, ToVersion: 61, Name: "000061_api_token_access.up.sql", SQL: apiTokenAccessMigrationSQL},
 }
 
 // Migrations returns forward migrations from previously released Postgres

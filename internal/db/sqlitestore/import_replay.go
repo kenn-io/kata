@@ -1471,10 +1471,11 @@ func replayAPITokenProjection(ctx context.Context, tx *sql.Tx) error {
 			if _, err := tx.ExecContext(ctx,
 				`INSERT INTO api_tokens(
 					id, token_hash, actor, name, scope_kind, scope_project_uid,
-					scope_root_issue_uid, expires_at, created_at
-				) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					scope_root_issue_uid, expires_at, created_at, access
+				) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				rec.TokenID, rec.TokenHash, rec.TargetActor, rec.Name, scopeKind,
-				scopeProjectUID, scopeRootIssueUID, formatOptionalSQLiteTime(rec.ExpiresAt), createdAt); err != nil {
+				scopeProjectUID, scopeRootIssueUID, formatOptionalSQLiteTime(rec.ExpiresAt), createdAt,
+				string(rec.Access)); err != nil {
 				return fmt.Errorf("replay token.created %d: %w", rec.TokenID, err)
 			}
 		case "token.revoked":

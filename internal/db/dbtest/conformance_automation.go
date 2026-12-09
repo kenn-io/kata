@@ -112,6 +112,8 @@ func checkAPITokensAndSystemProject(t *testing.T, store db.Storage) error {
 	require.NotNil(t, createdPayload.Name)
 	assert.Equal(t, "laptop", *createdPayload.Name)
 	assert.NotContains(t, created.Payload, "secret-token")
+	assert.Equal(t, db.APITokenAccessWrite, token.Access)
+	assert.Contains(t, created.Payload, `"access":"write"`)
 
 	resolved, err := store.ResolveAPIToken(ctx, "secret-token")
 	if err != nil {
@@ -156,6 +158,45 @@ func checkAPITokensAndSystemProject(t *testing.T, store db.Storage) error {
 	assert.ErrorIs(t, err, db.ErrNotFound)
 	_, _, err = store.RevokeAPIToken(ctx, token.ID, db.BootstrapActor)
 	assert.ErrorIs(t, err, db.ErrNotFound)
+
+	viewer, viewerEvent, err := store.CreateAPIToken(ctx, db.CreateAPITokenParams{
+		PlaintextToken: "viewer-secret-token",
+		Actor:          "viewer",
+		AdminActor:     db.BootstrapActor,
+		Access:         db.APITokenAccessRead,
+	})
+	if err != nil {
+		return fmt.Errorf("create read-only api token: %w", err)
+	}
+	assert.Equal(t, db.APITokenAccessRead, viewer.Access)
+	assert.Contains(t, viewerEvent.Payload, `"access":"read"`)
+	resolvedViewer, err := store.ResolveAPIToken(ctx, "viewer-secret-token")
+	if err != nil {
+		return fmt.Errorf("resolve read-only api token: %w", err)
+	}
+	assert.Equal(t, db.APITokenAccessRead, resolvedViewer.Access)
+	listed, err := store.ListAPITokens(ctx)
+	if err != nil {
+		return fmt.Errorf("list api tokens with read-only token: %w", err)
+	}
+	accessByID := map[int64]db.APITokenAccess{}
+	for _, tok := range listed {
+		accessByID[tok.ID] = tok.Access
+	}
+	assert.Equal(t, db.APITokenAccessWrite, accessByID[token.ID])
+	assert.Equal(t, db.APITokenAccessRead, accessByID[viewer.ID])
+	revokedViewer, _, err := store.RevokeAPIToken(ctx, viewer.ID, db.BootstrapActor)
+	if err != nil {
+		return fmt.Errorf("revoke read-only api token: %w", err)
+	}
+	assert.Equal(t, db.APITokenAccessRead, revokedViewer.Access)
+	_, _, err = store.CreateAPIToken(ctx, db.CreateAPITokenParams{
+		PlaintextToken: "admin-secret-token",
+		Actor:          "viewer",
+		AdminActor:     db.BootstrapActor,
+		Access:         "admin",
+	})
+	assert.Error(t, err)
 
 	expiresAt := time.Now().UTC().Add(8 * time.Hour).Truncate(time.Millisecond)
 	scopeProject, err := store.CreateProject(ctx, "scoped-token-project")
