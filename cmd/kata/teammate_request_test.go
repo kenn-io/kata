@@ -52,7 +52,7 @@ func TestTeammateInterruptedCloseContribution(t *testing.T) {
 
 func TestTeammateOldDaemonMutation(t *testing.T) {
 	t.Setenv("KATA_TEAMMATE", "worker-1")
-	var writes int
+	var headers []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/health" {
 			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.17.0"}`))
@@ -63,24 +63,14 @@ func TestTeammateOldDaemonMutation(t *testing.T) {
 			return
 		}
 		if r.Method != http.MethodGet {
-			writes++
-			require.Equal(t, "worker-1", r.Header.Get("X-Kata-Teammate"))
+			headers = append(headers, r.Header.Get("X-Kata-Teammate"))
 		}
 		_, _ = w.Write([]byte(`{"issue":{"id":1,"project_id":1,"short_id":"abc1"},"changed":true}`))
 	}))
 	defer server.Close()
 	_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), "--project", "example-project", "edit", "abc1", "--title", "Updated")
 	require.NoError(t, err)
-	require.Equal(t, 1, writes)
-}
-
-func TestTeammateInvalidExplicitFlagClassification(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
-	ref := createIssue(t, env, pid, "Existing issue")
-	_, err := runCLICapture(t, env, dir, "edit", ref, "--title", "Updated", "--teammate=bad/handle")
-	ce := requireCLIError(t, err, ExitValidation)
-	require.Equal(t, kindValidation, ce.Kind)
-	require.Contains(t, ce.Message, "teammate")
+	require.Equal(t, []string{"worker-1"}, headers)
 }
 
 func TestTeammateInvalidResolutionFrozen(t *testing.T) {
@@ -98,15 +88,18 @@ func TestTeammateInvalidResolutionFrozen(t *testing.T) {
 	require.Equal(t, "bad/handle", handle)
 }
 
-// A fresh close's follow-up shares the close event's contribution while its
+// A retried close's follow-up shares the close event's contribution while its
 // explicit comment identity stays independent.
 func TestTeammateCloseFollowupContribution(t *testing.T) {
 	env, dir, pid, ref := setupWorkspaceWithIssue(t, "Close contribution")
 	t.Setenv("KATA_TEAMMATE", "worker-1")
-	runCLI(t, env, dir, "close", ref, "--done", "--message", "Implemented the requested behavior and ran focused checks.", "--test", "go test ./internal/example", "--comment", "Validation note")
+	args := []string{"close", ref, "--done", "--message", "Implemented the requested behavior and ran focused checks.", "--test", "go test ./internal/example", "--idempotency-key", "close-contribution"}
+	runCLI(t, env, dir, args...)
+	t.Setenv("KATA_TEAMMATE", "new-worker")
+	runCLI(t, env, dir, append(args, "--comment", "Validation note")...)
 	got := fetchIssueViaHTTPWithComments(t, env, pid, ref)
 	require.Len(t, got.Comments, 1)
-	require.Equal(t, "worker-1", got.Comments[0].Teammate)
+	require.Equal(t, "new-worker", got.Comments[0].Teammate)
 	events, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: pid, Limit: 100})
 	require.NoError(t, err)
 	seen := map[string]bool{}

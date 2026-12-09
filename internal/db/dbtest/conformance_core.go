@@ -1499,7 +1499,7 @@ func checkExpiredAssignmentAttentionHandoff(t *testing.T, store db.Storage) erro
 		issue, _ := claimed(t, "replacement before expiry", `"ok"`)
 		claim, err := store.ClaimOwner(ctx, db.ClaimOwnerParams{IssueID: issue.ID, Actor: "next-worker", TTL: time.Hour, Force: true, Now: base.Add(30 * time.Second)})
 		require.NoError(t, err)
-		events, err := store.ExpireAssignments(selection.WithRequest(ctx, "worker-1"), db.ExpireAssignmentsParams{ProjectID: project.ID, Now: base.Add(2 * time.Minute)})
+		events, err := store.ExpireAssignments(ctx, db.ExpireAssignmentsParams{ProjectID: project.ID, Now: base.Add(2 * time.Minute)})
 		require.NoError(t, err)
 		assert.Empty(t, events)
 		stored, err := store.IssueByID(ctx, issue.ID)

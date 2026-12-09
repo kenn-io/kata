@@ -41,12 +41,12 @@ func TestTeammateRequestIsolation(t *testing.T) {
 		_, err = c.ResolveProject(WithTeammate(parent, handle), &generated.ResolveProjectRequestOptions{
 			Body: &generated.ResolveProjectBody{Name: new("example-project")},
 		}, func(_ context.Context, r *http.Request) error {
-			r.Header.Set("Idempotency-Key", "resolve")
+			r.Header.Set("Idempotency-Key", "resolve-"+handle)
 			return nil
 		})
 		require.NoError(t, err, "POST project lookup is used by reads")
 	}
-	require.Equal(t, map[string]string{"POST worker-1": "worker-1", "POST worker-2": "worker-2", "POST ": "", "GET ": "", "POST resolve": ""}, got)
+	require.Equal(t, map[string]string{"POST worker-1": "worker-1", "POST worker-2": "worker-2", "POST ": "", "GET ": "", "POST resolve-worker-1": "", "POST resolve-bad/handle": ""}, got)
 }
 
 func TestTeammateCallerRedirectPolicy(t *testing.T) {

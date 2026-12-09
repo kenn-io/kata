@@ -290,6 +290,8 @@ func TestMCPDisplayContributionPerCall(t *testing.T) {
 	}{
 		{"kata_create", map[string]any{"title": "New work", "idempotency_key": "create-display", "project": "spoke-project"}, 1},
 		{"kata_comment", map[string]any{"body": "Progress", "idempotency_key": "comment-display"}, 1},
+		{"kata_notify", map[string]any{"to": "recipient", "message": "Review"}, 1},
+		{"kata_notify", map[string]any{"to": "recipient", "clear": true}, 1},
 		{"kata_edit_comment", map[string]any{"body": "Updated progress", "comment_ref": "c:abc123"}, 1},
 		{"kata_move", map[string]any{"to_project": "hub-project", "revision": 7, "single": true}, 1},
 		{"kata_bridge_bind", map[string]any{"connector": "example-connector", "external": "root-locator"}, 1},

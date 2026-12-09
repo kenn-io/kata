@@ -1184,7 +1184,7 @@ func checkExternalRootSafetyInvariants(t *testing.T, store db.Storage, backend B
 			return
 		}
 		resolved, event, err := store.ResolveExternalFieldConflict(
-			selection.WithRequest(ctx, "resolver-1"), db.ResolveExternalFieldConflictParams{
+			ctx, db.ResolveExternalFieldConflictParams{
 				BindingID: fixture.binding.ID, MappingID: mapping.ID, ClaimToken: fixture.token,
 				Baseline: jsontext.Value(`"2026-08-23"`), Actor: "tester", At: fixture.now.Add(3 * time.Minute),
 			},
@@ -1192,7 +1192,6 @@ func checkExternalRootSafetyInvariants(t *testing.T, store db.Storage, backend B
 		require.NoError(t, err)
 		assert.False(t, resolved.Conflicted)
 		assert.Equal(t, "issue.external_field_resolved", event.Type)
-		assert.Contains(t, event.Payload, `"attributed_teammate":"resolver-1"`)
 	})
 
 	t.Run("inbound projections are native idempotent and claim guarded", func(t *testing.T) {

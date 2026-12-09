@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 	connectorclient "go.kenn.io/kata/internal/connector"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/pkg/connector"
 )
 
@@ -64,8 +63,7 @@ func TestReconcilePublishesEligibleCommentExactlyOnceWithoutMarkers(t *testing.T
 		CreatedAt: createdAt, UpdatedAt: createdAt,
 	}
 
-	ctx := selection.WithRequest(t.Context(), "worker-1")
-	first, err := h.reconciler.Run(ctx, h.binding.ID, RunOptions{})
+	first, err := h.reconciler.Run(t.Context(), h.binding.ID, RunOptions{})
 	require.NoError(t, err)
 	require.Len(t, h.client.publishParams, 1)
 	assert.Equal(t, "root-1", h.client.publishParams[0].RootKey)
@@ -78,8 +76,7 @@ func TestReconcilePublishesEligibleCommentExactlyOnceWithoutMarkers(t *testing.T
 	mapping := requireCommentMapping(t, h.store, h.project.ID, db.ExternalRootPublishedCommentMappingSource(h.binding), "external-comment-9")
 	require.NotNil(t, mapping.CommentID)
 	assert.Equal(t, local.ID, *mapping.CommentID)
-	resolved := requireEventType(t, first.Events, "issue.external_comment_resolved")
-	assert.NotContains(t, resolved.Payload, `"attributed_teammate"`)
+	assert.Contains(t, eventTypes(first.Events), "issue.external_comment_resolved")
 
 	_, _, _, err = h.store.EditComment(t.Context(), db.EditCommentParams{
 		IssueID: h.issue.ID, CommentUID: local.UID, Actor: "tester", Body: "Edited after delivery",

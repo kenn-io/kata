@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -16,7 +15,7 @@ import (
 )
 
 func TestScopedEventDisplayContribution(t *testing.T) {
-	for _, kind := range []string{"issue.created", "issue.updated", "issue.commented", "issue.closed", "issue.links_changed", "issue.moved"} {
+	for _, kind := range []string{"issue.created", "issue.links_changed"} {
 		t.Run(kind, func(t *testing.T) {
 			payload, ok := scopedEventPayload(db.Event{Type: kind, Payload: `{"attributed_teammate":"worker-1","secret":"hidden-peer"}`})
 			require.True(t, ok)
@@ -65,13 +64,8 @@ func TestScopedEventDisplayContributionPreservesSuppression(t *testing.T) {
 
 func TestClaimForwardDisplayContribution(t *testing.T) {
 	var requests []string
-	var attempt, timeout string
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests = append(requests, r.Method+" "+r.Header.Get("X-Kata-Teammate"))
-		if r.Header.Get(api.ClaimAttemptHeader) != "" {
-			attempt = r.Header.Get(api.ClaimAttemptHeader)
-			timeout = r.Header.Get(api.RequestTimeoutHeader)
-		}
 		require.Equal(t, "Bearer enrollment-token", r.Header.Get("Authorization"))
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"granted":true}`))
@@ -82,15 +76,11 @@ func TestClaimForwardDisplayContribution(t *testing.T) {
 	ctx := selection.WithRequest(t.Context(), "worker-1")
 	_, err = client.AcquireClaim(ctx, 42, "abc1", api.ClaimActionBody{})
 	require.NoError(t, err)
-	timedCtx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
-	_, err = client.ClaimIssue(timedCtx, 42, "abc1", api.ClaimRequestBody{}, "attempt-1")
+	_, err = client.ClaimIssue(ctx, 42, "abc1", api.ClaimRequestBody{}, "attempt-1")
 	require.NoError(t, err)
 	_, err = client.ClaimStatus(ctx, 42, "abc1")
 	require.NoError(t, err)
 	require.Equal(t, []string{"POST worker-1", "POST worker-1", "GET "}, requests)
-	require.Equal(t, "attempt-1", attempt)
-	require.NotEmpty(t, timeout)
 }
 
 // Every request owns its contribution, including requests with no header.

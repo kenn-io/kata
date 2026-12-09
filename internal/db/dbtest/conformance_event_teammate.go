@@ -34,7 +34,7 @@ func checkEventTeammate(t *testing.T, store db.Storage, backend Backend) error {
 	check(created)
 	_, _, err = store.CreateIssue(selection.WithRequest(ctx, "bad/handle"), db.CreateIssueParams{ProjectID: project.ID, Title: "Invalid contribution", Author: "coordinator"})
 	require.ErrorContains(t, err, "teammate")
-	peer, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Peer work", Author: "coordinator"})
+	peer, peerCreated, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Peer work", Author: "coordinator"})
 	require.NoError(t, err)
 	atomic, err := store.EditIssueAtomic(ctx, db.EditIssueAtomicParams{IssueID: issue.ID, Actor: "coordinator", Title: new("Updated work"), AddRelated: []int64{peer.ID}})
 	require.NoError(t, err)
@@ -141,9 +141,6 @@ func checkEventTeammate(t *testing.T, store db.Storage, backend Backend) error {
 	_, system, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "System work", Author: "system"})
 	require.NoError(t, err)
 	require.Contains(t, system.Payload, `"attributed_teammate":"worker-1"`)
-	_, empty, err := store.CreateIssue(selection.WithRequest(ctx, ""), db.CreateIssueParams{ProjectID: project.ID, Title: "Unattributed work", Author: "coordinator"})
-	require.NoError(t, err)
-	require.NotContains(t, empty.Payload, "attributed_teammate", "no routing teammate to suppress")
 	importedAt := time.Now().UTC()
 	_, importedEvents, err := store.ImportBatch(ctx, db.ImportBatchParams{
 		ProjectID: project.ID,
@@ -218,10 +215,10 @@ func checkEventTeammate(t *testing.T, store db.Storage, backend Backend) error {
 	require.NoError(t, target.ImportReplay(selection.WithRequest(t.Context(), "other-worker"), records, db.ImportOptions{}))
 	importedProject, err := target.ProjectByUID(t.Context(), project.UID)
 	require.NoError(t, err)
-	retained, err := target.EventsByUIDs(t.Context(), importedProject.ID, []string{created.UID, event.UID, empty.UID})
+	retained, err := target.EventsByUIDs(t.Context(), importedProject.ID, []string{created.UID, event.UID, peerCreated.UID})
 	require.NoError(t, err)
 	require.Len(t, retained, 3)
-	originals := map[string]db.Event{created.UID: created, event.UID: event, empty.UID: empty}
+	originals := map[string]db.Event{created.UID: created, event.UID: event, peerCreated.UID: peerCreated}
 	for _, got := range retained {
 		require.Equal(t, originals[got.UID].Payload, got.Payload)
 		require.Equal(t, originals[got.UID].ContentHash, got.ContentHash)

@@ -831,15 +831,13 @@ func TestLocalProfileCompatibilityClientsKeepResolvedCredential(t *testing.T) {
 // selected origin only, and keep the caller's redirect policy.
 func TestTeammateCLIClientComposition(t *testing.T) {
 	var seen []string
-	foreign := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seen = append(seen, r.Header.Get("X-Kata-Teammate"))
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"issue":{},"changed":true}`))
-	}))
-	defer foreign.Close()
 	selected := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen = append(seen, r.Header.Get("X-Kata-Teammate"))
-		http.Redirect(w, r, foreign.URL, http.StatusTemporaryRedirect)
+		if !strings.HasSuffix(r.URL.Path, "/final") {
+			http.Redirect(w, r, r.URL.Path+"/final", http.StatusTemporaryRedirect)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
 	}))
 	defer selected.Close()
 	redirects := 0
@@ -856,6 +854,6 @@ func TestTeammateCLIClientComposition(t *testing.T) {
 	resp, err := hc.Do(req)
 	require.NoError(t, err)
 	require.NoError(t, resp.Body.Close())
-	require.Equal(t, []string{"worker-1", ""}, seen)
+	require.Equal(t, []string{"worker-1", "worker-1"}, seen)
 	require.Equal(t, 1, redirects)
 }
