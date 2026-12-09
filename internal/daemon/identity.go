@@ -50,7 +50,11 @@ type Principal struct {
 	Name      *string
 	Scope     *db.APITokenScope
 	ExpiresAt *time.Time
+	Access    db.APITokenAccess
 }
+
+// readOnly reports whether the principal is a database token minted with read access.
+func (p Principal) readOnly() bool { return p.Access == db.APITokenAccessRead }
 
 type principalContextKey struct{}
 type insecureReadonlyContextKey struct{}
@@ -113,6 +117,9 @@ func ensureAttributedWriteAllowed(ctx context.Context) error {
 	p, ok := PrincipalFromContext(ctx)
 	if !ok {
 		return nil
+	}
+	if p.readOnly() {
+		return errTokenReadOnly()
 	}
 	switch p.Kind {
 	case PrincipalBootstrap:
@@ -228,5 +235,6 @@ func principalFromAPIToken(tok db.APIToken) Principal {
 		Name:      tok.Name,
 		Scope:     tok.Scope,
 		ExpiresAt: tok.ExpiresAt,
+		Access:    tok.Access,
 	}
 }

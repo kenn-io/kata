@@ -1,0 +1,1 @@
+Identity tokens gain a read or write access level; read-only tokens get 403 token_read_only on mutations.

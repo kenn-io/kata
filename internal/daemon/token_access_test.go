@@ -1,0 +1,150 @@
+package daemon_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/testenv"
+)
+
+func newReadOnlyTokenEnv(t *testing.T) *testenv.Env {
+	t.Helper()
+	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
+	for plaintext, access := range map[string]db.APITokenAccess{
+		"viewer-token": db.APITokenAccessRead,
+		"writer-token": db.APITokenAccessWrite,
+	} {
+		_, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
+			PlaintextToken: plaintext,
+			Actor:          plaintext[:len(plaintext)-len("-token")],
+			AdminActor:     db.BootstrapActor,
+			Access:         access,
+		})
+		require.NoError(t, err)
+	}
+	return env
+}
+
+func TestReadOnlyToken_ReadsSucceed(t *testing.T) {
+	env := newReadOnlyTokenEnv(t)
+	pid := mkProject(t, env, "github.com/test/a", "a")
+	mkIssue(t, env, pid, "visible")
+
+	resp, bs := envDoRaw(t, env, http.MethodGet, projectPath(pid)+"/issues", nil, bearer("viewer-token"))
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", bs)
+	assert.Contains(t, string(bs), "visible")
+
+	resp, bs = envDoRaw(t, env, http.MethodGet, "/api/v1/events?after_id=0", nil, bearer("viewer-token"))
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", bs)
+}
+
+func TestReadOnlyToken_MutationsRefused(t *testing.T) {
+	env := newReadOnlyTokenEnv(t)
+	pid := mkProject(t, env, "github.com/test/a", "a")
+	issue := mkIssue(t, env, pid, "close me")
+
+	resp, bs := envDoRaw(t, env, http.MethodPost, projectPath(pid)+"/issues",
+		map[string]any{"actor": "viewer", "title": "new"}, bearer("viewer-token"))
+	assertAPIError(t, resp.StatusCode, bs, http.StatusForbidden, "token_read_only")
+	issues, err := env.DB.ListIssues(t.Context(), db.ListIssuesParams{ProjectID: pid})
+	require.NoError(t, err)
+	assert.Len(t, issues, 1)
+
+	resp, bs = envDoRaw(t, env, http.MethodPost, issuePathRef(pid, issue.ShortID, "actions/close"),
+		map[string]any{"actor": "viewer", "reason": "done", "message": "closing as read-only viewer"},
+		bearer("viewer-token"))
+	assertAPIError(t, resp.StatusCode, bs, http.StatusForbidden, "token_read_only")
+	got, err := env.DB.IssueByID(t.Context(), issue.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "open", got.Status)
+
+	resp, bs = envDoRaw(t, env, http.MethodPost, "/api/v1/tokens",
+		map[string]any{"actor": "someone"}, bearer("viewer-token"))
+	assertAPIError(t, resp.StatusCode, bs, http.StatusForbidden, "token_read_only")
+
+	// A writer on the same daemon is unaffected.
+	resp, bs = envDoRaw(t, env, http.MethodPost, projectPath(pid)+"/issues",
+		map[string]any{"actor": "writer", "title": "new"}, bearer("writer-token"))
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", bs)
+}
+
+func TestReadOnlyToken_ResolvesProjectWithoutAttachingAlias(t *testing.T) {
+	env := newReadOnlyTokenEnv(t)
+	project, err := env.DB.CreateProject(t.Context(), "target")
+	require.NoError(t, err)
+
+	resp, bs := envDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
+		map[string]any{
+			"name":  "target",
+			"alias": map[string]any{"identity": "github.com/example/target", "kind": "git"},
+		}, bearer("viewer-token"))
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", bs)
+	var resolved struct {
+		Project struct {
+			ID int64 `json:"id"`
+		} `json:"project"`
+	}
+	require.NoError(t, json.Unmarshal(bs, &resolved))
+	assert.Equal(t, project.ID, resolved.Project.ID)
+	aliases, err := env.DB.ProjectAliases(t.Context(), project.ID)
+	require.NoError(t, err)
+	assert.Empty(t, aliases)
+
+	resp, bs = envDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
+		map[string]any{"start_path": t.TempDir()}, bearer("viewer-token"))
+	assertAPIError(t, resp.StatusCode, bs, http.StatusForbidden, "token_read_only")
+}
+
+func TestReadOnlyToken_InstanceReportsAccess(t *testing.T) {
+	env := newReadOnlyTokenEnv(t)
+	for token, want := range map[string]struct {
+		access   string
+		writable bool
+	}{
+		"viewer-token": {access: "read", writable: false},
+		"writer-token": {access: "write", writable: true},
+	} {
+		resp, bs := envDoRaw(t, env, http.MethodGet, "/api/v1/instance", nil, bearer(token))
+		require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", bs)
+		var body struct {
+			Auth struct {
+				Access string `json:"access"`
+			} `json:"auth"`
+			WebUICapabilities struct {
+				Writable bool `json:"writable"`
+			} `json:"web_ui_capabilities"`
+		}
+		require.NoError(t, json.Unmarshal(bs, &body))
+		assert.Equal(t, want.access, body.Auth.Access, token)
+		assert.Equal(t, want.writable, body.WebUICapabilities.Writable, token)
+	}
+}
+
+func TestCreateToken_ReadAccess(t *testing.T) {
+	plain := testenv.New(t, testenv.WithAuthToken("bootstrap-token"))
+	resp, bs := envDoRaw(t, plain, http.MethodPost, "/api/v1/tokens",
+		map[string]any{"actor": "viewer", "access": "read"}, bearer("bootstrap-token"))
+	assertAPIError(t, resp.StatusCode, bs, http.StatusConflict, "token_identity_mode_required")
+
+	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
+	for access, want := range map[string]string{"read": "read", "": "write"} {
+		body := map[string]any{"actor": "viewer"}
+		if access != "" {
+			body["access"] = access
+		}
+		resp, bs = envDoRaw(t, env, http.MethodPost, "/api/v1/tokens", body, bearer("bootstrap-token"))
+		require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", bs)
+		var created struct {
+			Token struct {
+				Access string `json:"access"`
+			} `json:"token"`
+		}
+		require.NoError(t, json.Unmarshal(bs, &created))
+		assert.Equal(t, want, created.Token.Access)
+	}
+}

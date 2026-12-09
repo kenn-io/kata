@@ -25,7 +25,7 @@ func registerTokenHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err := ensureTokenAdminAllowed(ctx); err != nil {
 			return nil, err
 		}
-		if (cfg.Auth.Token != "" || in.Body.Scope != nil) && !cfg.Auth.RequireTokenIdentity {
+		if (cfg.Auth.Token != "" || in.Body.Scope != nil || in.Body.Access == string(db.APITokenAccessRead)) && !cfg.Auth.RequireTokenIdentity {
 			return nil, api.NewError(409, "token_identity_mode_required",
 				"identity tokens are not accepted while auth.require_token_identity is false",
 				"set auth.require_token_identity = true and restart the daemon before creating identity tokens", nil)
@@ -60,6 +60,7 @@ func registerTokenHandlers(humaAPI huma.API, cfg ServerConfig) {
 			Scope:          scope,
 			ExpiresAt:      expiresAt,
 			TeamUIDs:       teams,
+			Access:         db.APITokenAccess(in.Body.Access),
 		})
 		if err != nil {
 			return nil, internalAPIError(err)
@@ -133,6 +134,7 @@ func tokenOut(tok db.APIToken, observedAt time.Time) api.TokenOut {
 		RevokedAt:  tok.RevokedAt,
 		State:      tokenLifecycleState(tok, observedAt),
 		ExpiresAt:  tok.ExpiresAt,
+		Access:     string(tok.Access),
 	}
 	if tok.Scope != nil {
 		out.Scope = tokenScopeOut(tok.Scope)

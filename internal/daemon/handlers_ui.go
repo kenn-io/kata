@@ -857,6 +857,9 @@ func effectiveUIPolicy(ctx context.Context, cfg ServerConfig, anyEnabledSpoke bo
 		policy.Capabilities.Writable = false
 		policy.Capabilities.Updates = "poll"
 	}
+	if principal, ok := PrincipalFromContext(ctx); ok && principal.readOnly() {
+		policy.Capabilities.Writable = false
+	}
 	if principal, ok := PrincipalFromContext(ctx); ok && principal.Actor != "" {
 		policy.Capabilities.ActorPolicy = "identity"
 	}

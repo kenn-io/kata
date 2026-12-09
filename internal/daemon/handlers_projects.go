@@ -175,10 +175,11 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return &api.ResolveProjectResponse{Body: out}, nil
 		}
 		if principal, ok := PrincipalFromContext(ctx); ok &&
-			principal.Kind == PrincipalBootstrap &&
+			(principal.Kind == PrincipalBootstrap || principal.readOnly()) &&
 			in.Body.Alias != nil && strings.TrimSpace(in.Body.StartPath) == "" {
-			// Bootstrap may resolve an existing alias, or fall back to the
-			// supplied project name, without attaching a first-seen alias.
+			// Bootstrap and read-only tokens may resolve an existing alias, or
+			// fall back to the supplied project name, without attaching a
+			// first-seen alias.
 			out, err := resolveByAliasInput(ctx, cfg.DB, in.Body.Alias, in.Body.Name, false)
 			if err != nil {
 				return nil, err

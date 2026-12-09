@@ -66,6 +66,7 @@ func instanceAuthInfo(ctx context.Context, cfg ServerConfig) api.AuthInfoOut {
 		Kind:      requestAuthKind(ctx),
 		Actor:     principal.Actor,
 		ExpiresAt: principal.ExpiresAt,
+		Access:    string(principal.Access),
 	}
 	if principal.Scope != nil {
 		out.Scope = tokenScopeOut(principal.Scope)
