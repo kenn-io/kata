@@ -52,6 +52,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
   state.
   Before, PostgreSQL refused such a batch with a parent cycle when the item
   adding the new parent came first.
+- Report an unusable `[federation.signing] external_url`, such as a plain
+  `http://` URL, as a configuration error that names the field and its https
+  rule instead of `invalid federation request signature`, and do the same for
+  `kata federation join --hub-url` with signing flags.
 
 ## 0.26.0
 <small>2026-12-08</small>
