@@ -36,15 +36,14 @@ type CronRunPruneGroup struct {
 
 // CronRunPruneResult reports the selected batch for preview or deletion.
 type CronRunPruneResult struct {
-	DryRun            bool                `json:"dry_run"`
-	Before            time.Time           `json:"before"`
-	Keep              int                 `json:"keep"`
-	Pruned            int                 `json:"pruned"`
-	Retained          int                 `json:"retained"`
-	EventsDeleted     int                 `json:"events_deleted"`
-	More              bool                `json:"more"`
-	ResetAfterEventID int64               `json:"reset_after_event_id,omitempty"`
-	Groups            []CronRunPruneGroup `json:"groups"`
+	ResetAfterEventID   int64               `json:"-"`
+	DryRun              bool                `json:"dry_run"`
+	Pruned              int                 `json:"pruned"`
+	Retained            int                 `json:"retained"`
+	EventsDeleted       int                 `json:"events_deleted"`
+	More                bool                `json:"more"`
+	ReplicasWillRebuild bool                `json:"replicas_will_rebuild,omitempty"`
+	Groups              []CronRunPruneGroup `json:"groups"`
 }
 
 type pruneRun struct {
@@ -76,7 +75,7 @@ func (a CronSQL) PruneRuns(ctx context.Context, in PruneCronRuns) (CronRunPruneR
 	var result CronRunPruneResult
 	err := a.transactProject(ctx, in.ProjectID, func(tx *sql.Tx) error {
 		// Reset retry-local results: serializable transactions can run again.
-		result = CronRunPruneResult{DryRun: in.DryRun, Before: in.Before, Keep: in.Keep, Groups: []CronRunPruneGroup{}}
+		result = CronRunPruneResult{DryRun: in.DryRun, Groups: []CronRunPruneGroup{}}
 		if !HasTransactionFence(ctx) {
 			if err := LockCronProject(ctx, tx, in.ProjectID); err != nil {
 				return err
@@ -177,6 +176,7 @@ func (a CronSQL) PruneRuns(ctx context.Context, in PruneCronRuns) (CronRunPruneR
 		if err != nil {
 			return err
 		}
+		result.ReplicasWillRebuild = result.ResetAfterEventID > 0
 		return RecordProjectStreamResets(ctx, tx, []string{project.UID}, result.ResetAfterEventID)
 	})
 	if err != nil {
@@ -210,31 +210,28 @@ func countScopedCronRuns(ctx context.Context, tx *sql.Tx, in PruneCronRuns) (map
 }
 
 func (a CronSQL) selectPruneRuns(ctx context.Context, tx *sql.Tx, in PruneCronRuns) ([]pruneRun, bool, error) {
-	// Kind separates job and workflow groups. Rank before narrowing so workflow
-	// filtering never changes a job's newest retained evidence.
-	protectedJobs := `SELECT kept.value FROM (
- SELECT DISTINCT job_uid FROM cron_runs WHERE project_id=$1 AND job_uid IS NOT NULL
- ) AS jobs CROSS JOIN json_each((
- SELECT json_group_array(uid) FROM (
- SELECT uid FROM cron_runs WHERE project_id=$1 AND job_uid=jobs.job_uid
- ORDER BY created_at DESC,uid DESC LIMIT $2) AS newest
- )) AS kept`
-	if a.Postgres {
-		protectedJobs = `SELECT newest.uid FROM (
- SELECT DISTINCT job_uid FROM cron_runs WHERE project_id=$1 AND job_uid IS NOT NULL
- ) AS jobs CROSS JOIN LATERAL (
- SELECT uid FROM cron_runs WHERE project_id=$1 AND job_uid=jobs.job_uid
- ORDER BY created_at DESC,uid DESC LIMIT $2) AS newest`
-	}
-	query := `SELECT uid,CASE WHEN job_uid IS NOT NULL THEN 'job' ELSE 'workflow' END AS kind,
+	// Protect each job's newest Keep runs and each workflow's newest Keep runs
+	// before narrowing by job_uid or workflow_uid. A run that carries both
+	// participates in both partitions so switching a job away from a workflow
+	// never drops that workflow's newest evidence.
+	query := `WITH protected AS (
+ SELECT uid FROM (
+  SELECT uid,ROW_NUMBER() OVER(PARTITION BY job_uid ORDER BY created_at DESC,uid DESC) AS rn
+  FROM cron_runs WHERE project_id=$1 AND job_uid IS NOT NULL
+ ) AS jobs WHERE rn<=$2
+ UNION
+ SELECT uid FROM (
+  SELECT uid,ROW_NUMBER() OVER(PARTITION BY workflow_uid ORDER BY created_at DESC,uid DESC) AS rn
+  FROM cron_runs WHERE project_id=$1 AND workflow_uid IS NOT NULL
+ ) AS workflows WHERE rn<=$2
+)
+SELECT uid,CASE WHEN job_uid IS NOT NULL THEN 'job' ELSE 'workflow' END AS kind,
  COALESCE(job_uid,workflow_uid) AS group_uid,status,created_at,updated_at
- FROM cron_runs WHERE project_id=$1 AND uid NOT IN (` + protectedJobs + `
- UNION ALL SELECT uid FROM (
- SELECT uid,ROW_NUMBER() OVER(PARTITION BY workflow_uid ORDER BY created_at DESC,uid DESC) AS rank
- FROM cron_runs WHERE project_id=$1 AND job_uid IS NULL) AS ranked WHERE rank<=$2)
+FROM cron_runs
+WHERE project_id=$1 AND uid NOT IN (SELECT uid FROM protected)
  AND status IN ('succeeded','failed','cancelled','unknown','skipped') AND created_at<$3
  AND ($4='' OR job_uid=$4) AND ($5='' OR workflow_uid=$5)
- ORDER BY created_at ASC,uid ASC`
+ORDER BY created_at ASC,uid ASC`
 	rows, err := tx.QueryContext(ctx, query, in.ProjectID, in.Keep, in.Before.Format(CronRunCreatedAtFormat), in.JobUID, in.WorkflowUID)
 	if err != nil {
 		return nil, false, err
@@ -255,6 +252,8 @@ func (a CronSQL) selectPruneRuns(ctx context.Context, tx *sql.Tx, in PruneCronRu
 		if err != nil {
 			return nil, false, err
 		}
+		// updated_at is stored as variable-precision RFC3339Nano text ('Z' > '.'),
+		// so exact instant comparison must happen after parsing in Go.
 		if !r.created.Before(in.Before) || !at.Before(in.Before) {
 			continue
 		}

@@ -25,7 +25,8 @@ func registerCronRunPruneHandler(h huma.API, cfg ServerConfig) {
 		if in.Body.Before.IsZero() || in.Body.Before.After(time.Now().Add(-24*time.Hour)) {
 			return nil, api.NewError(400, "validation", "before must be at least 24 hours old", "", nil)
 		}
-		if !in.Body.DryRun {
+		dryRun := in.Body.DryRun == nil || *in.Body.DryRun
+		if !dryRun {
 			if err := validateExactConfirm(in.Confirm, fmt.Sprintf("PRUNE %s cron runs", project.Name)); err != nil {
 				return nil, err
 			}
@@ -38,7 +39,7 @@ func registerCronRunPruneHandler(h huma.API, cfg ServerConfig) {
 			Limit:       in.Body.Limit,
 			JobUID:      in.Body.JobUID,
 			WorkflowUID: in.Body.WorkflowUID,
-			DryRun:      in.Body.DryRun,
+			DryRun:      dryRun,
 		})
 		if errors.Is(err, db.ErrFederatedSpokeUnsupported) {
 			return nil, api.NewError(409, "federated_admin_required", err.Error(), "run this command against the project's owning hub", nil)

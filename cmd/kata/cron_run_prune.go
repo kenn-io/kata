@@ -51,12 +51,14 @@ Counts describe this batch. Preview each batch before deleting it.`,
 			if keep < 1 || keep > 1000 || limit < 1 || limit > 20000 {
 				return cronCLIValidation("--keep must be 1..1000 and --limit must be 1..20000")
 			}
-			for name, value := range map[string]*string{"job": &job, "workflow": &workflow} {
-				if cmd.Flags().Changed(name) || *value != "" {
-					*value, err = normalizedCronCLIUID(*value)
-					if err != nil {
-						return err
-					}
+			if cmd.Flags().Changed("job") || job != "" {
+				if job, err = normalizedCronCLIUID(job); err != nil {
+					return err
+				}
+			}
+			if cmd.Flags().Changed("workflow") || workflow != "" {
+				if workflow, err = normalizedCronCLIUID(workflow); err != nil {
+					return err
 				}
 			}
 			a, err := dialDaemon(cmd.Context())
@@ -84,6 +86,7 @@ Counts describe this batch. Preview each batch before deleting it.`,
 			if err != nil {
 				return err
 			}
+			dryRun := !force
 			response, err := client.PruneCronRunsWithResponse(cmd.Context(), &generated.PruneCronRunsRequestOptions{
 				PathParams: &generated.PruneCronRunsPath{ProjectID: project.ID},
 				Header:     &generated.PruneCronRunsHeaders{XKataConfirm: &confirm},
@@ -94,7 +97,7 @@ Counts describe this batch. Preview each batch before deleting it.`,
 					Limit:       &limit,
 					JobUID:      optionalString(job),
 					WorkflowUID: optionalString(workflow),
-					DryRun:      !force,
+					DryRun:      &dryRun,
 				},
 			})
 			if response == nil {
@@ -137,7 +140,7 @@ func renderCronRunPrune(out io.Writer, result db.CronRunPruneResult) error {
 	if _, err := fmt.Fprintf(out, "%s %d runs (%d retained) and %d observation events (more: %t).\n", verb, result.Pruned, result.Retained, result.EventsDeleted, result.More); err != nil {
 		return err
 	}
-	if result.ResetAfterEventID > 0 {
+	if result.ReplicasWillRebuild {
 		if _, err := fmt.Fprintln(out, "Replicas will rebuild."); err != nil {
 			return err
 		}
@@ -150,16 +153,18 @@ func renderCronRunPrune(out io.Writer, result db.CronRunPruneResult) error {
 		return err
 	}
 	for _, group := range result.Groups {
-		kind, id := "workflow", group.WorkflowUID
-		if group.JobUID != nil {
-			kind, id = "job", group.JobUID
-		}
-		if id == nil {
+		var kind, id string
+		switch {
+		case group.JobUID != nil:
+			kind, id = "job", *group.JobUID
+		case group.WorkflowUID != nil:
+			kind, id = "workflow", *group.WorkflowUID
+		default:
 			continue
 		}
 		if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%s\n",
 			kind,
-			textsafe.Line(*id),
+			textsafe.Line(id),
 			textsafe.Line(group.Name),
 			group.Pruned,
 			group.Retained,

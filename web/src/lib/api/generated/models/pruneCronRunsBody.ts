@@ -5,7 +5,7 @@
 export interface PruneCronRunsBody {
   actor?: string
   before: string
-  dry_run: boolean
+  dry_run?: boolean
   /**
    * @minLength 26
    * @maxLength 26

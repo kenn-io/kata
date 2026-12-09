@@ -87,7 +87,7 @@ func TestCronPruneDirectSpokeReset(t *testing.T) {
 				require.NoError(t, json.Unmarshal(raw, &pruned))
 				require.Equal(t, 2, pruned.Pruned)
 				require.Equal(t, 1, pruned.Retained)
-				require.Positive(t, pruned.ResetAfterEventID)
+				require.True(t, pruned.ReplicasWillRebuild)
 
 				beforeRecovery, err := hub.FederationBindingByProject(ctx, project.ID)
 				require.NoError(t, err)

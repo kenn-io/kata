@@ -1404,17 +1404,20 @@ kata cron run prune --older-than 90d --keep 10 --limit 5000 \
   --force --confirm "PRUNE example-project cron runs" --json
 ```
 
-Without `--force`, the command previews one batch. `--older-than` accepts Go
-durations such as `2160h` and whole days such as `90d`. The daemon requires an
-absolute cutoff at least 24 hours old, and both `created_at` and `updated_at`
-must be strictly before it. Only terminal runs (`succeeded`, `failed`,
-`cancelled`, `unknown`, and `skipped`) are eligible; `running` runs stay.
+Without `--force`, the command previews one batch (HTTP requests also default
+`dry_run` to `true` when omitted). `--older-than` accepts Go durations such as
+`2160h` and whole days such as `90d`. The daemon requires an absolute cutoff at
+least 24 hours old, and both `created_at` and `updated_at` must be strictly
+before it. Only terminal runs (`succeeded`, `failed`, `cancelled`, `unknown`,
+and `skipped`) are eligible; `running` runs stay.
 
-Each job or workflow keeps its newest `--keep` runs across all statuses,
-ordered by creation time and then UID (default 10, range 1–1000). `--job <uid>`
-or `--workflow <uid>` narrows selection after that ranking. `--limit` caps the
-oldest eligible batch (default 5000, range 1–20000). The response reports
-`pruned`, `retained`, `events_deleted`, `more`, and per-group status counts,
+Each job keeps its newest `--keep` runs and each workflow keeps its newest
+`--keep` runs across all statuses, ordered by creation time and then UID
+(default 10, range 1–1000). A run that carries both a job and a workflow counts
+toward both protected sets. `--job <uid>` or `--workflow <uid>` narrows
+selection after that ranking. `--limit` caps the oldest eligible batch (default
+5000, range 1–20000). The response reports `pruned`, `retained`,
+`events_deleted`, `more`, `replicas_will_rebuild`, and per-group status counts,
 retained counts, and creation windows.
 
 Deletion removes selected `cron_runs` rows and their `cron.run.observed` and

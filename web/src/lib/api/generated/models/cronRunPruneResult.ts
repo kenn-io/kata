@@ -4,14 +4,12 @@
 import type { CronRunPruneGroup } from './cronRunPruneGroup.ts'
 
 export interface CronRunPruneResult {
-  before: string
   dry_run: boolean
   events_deleted: number
   groups: CronRunPruneGroup[]
-  keep: number
   more: boolean
   pruned: number
-  reset_after_event_id?: number
+  replicas_will_rebuild?: boolean
   retained: number
   [key: string]: unknown
 }

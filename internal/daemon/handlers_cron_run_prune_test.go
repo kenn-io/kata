@@ -57,18 +57,19 @@ func TestCronRunPruneAPI(t *testing.T) {
 	env, project, jobUID := cronPruneHTTPFixture(t)
 	cutoff := time.Now().Add(-48 * time.Hour).UTC()
 
-	// Preview succeeds without confirmation and does not delete runs.
+	// Omitted dry_run defaults to true (safe preview without confirmation).
 	status, raw := postCronPrune(t, env, project.ID, map[string]any{
-		"actor": "operator", "before": cutoff, "keep": 1, "limit": 1, "dry_run": true,
+		"actor": "operator", "before": cutoff, "keep": 1, "limit": 1,
 	}, nil)
 	require.Equal(t, http.StatusOK, status, string(raw))
+	require.NotContains(t, string(raw), "reset_after_event_id")
 	var preview db.CronRunPruneResult
 	require.NoError(t, json.Unmarshal(raw, &preview))
 	require.True(t, preview.DryRun)
 	require.Equal(t, 1, preview.Pruned)
 	require.Equal(t, 2, preview.Retained)
 	require.True(t, preview.More)
-	require.Zero(t, preview.ResetAfterEventID)
+	require.False(t, preview.ReplicasWillRebuild)
 	require.Len(t, preview.Groups, 1)
 	require.NotNil(t, preview.Groups[0].JobUID)
 	require.Equal(t, jobUID, *preview.Groups[0].JobUID)
@@ -95,19 +96,20 @@ func TestCronRunPruneAPI(t *testing.T) {
 		"actor": "operator", "before": cutoff, "keep": 1, "dry_run": false,
 	}, map[string]string{"X-Kata-Confirm": "PRUNE example-project cron runs"})
 	require.Equal(t, http.StatusOK, status, string(raw))
+	require.NotContains(t, string(raw), "reset_after_event_id")
 	var committed db.CronRunPruneResult
 	require.NoError(t, json.Unmarshal(raw, &committed))
 	require.False(t, committed.DryRun)
 	require.Equal(t, 2, committed.Pruned)
 	require.Equal(t, 1, committed.Retained)
 	require.False(t, committed.More)
-	require.Positive(t, committed.ResetAfterEventID)
+	require.True(t, committed.ReplicasWillRebuild)
 
 	select {
 	case msg := <-sub.Ch:
 		require.Equal(t, daemon.StreamKindReset, msg.Kind)
 		require.Equal(t, project.ID, msg.ProjectID)
-		require.Equal(t, committed.ResetAfterEventID, msg.ResetID)
+		require.Positive(t, msg.ResetID)
 	default:
 		t.Fatal("expected reset broadcast after committed prune")
 	}

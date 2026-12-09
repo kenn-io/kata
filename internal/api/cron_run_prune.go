@@ -14,7 +14,7 @@ type PruneCronRunsBody struct {
 	Limit       int       `json:"limit,omitempty" default:"5000" minimum:"1" maximum:"20000"`
 	JobUID      string    `json:"job_uid,omitempty" minLength:"26" maxLength:"26"`
 	WorkflowUID string    `json:"workflow_uid,omitempty" minLength:"26" maxLength:"26"`
-	DryRun      bool      `json:"dry_run"`
+	DryRun      *bool     `json:"dry_run,omitempty" default:"true"`
 }
 
 // PruneCronRunsRequest confirms irreversible removal at the owning hub.

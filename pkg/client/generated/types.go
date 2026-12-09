@@ -2149,22 +2149,17 @@ func (c CronRunPruneGroup) Validate() error {
 }
 
 type CronRunPruneResult struct {
-	Before            time.Time           `json:"before" validate:"required"`
-	DryRun            bool                `json:"dry_run"`
-	EventsDeleted     int64               `json:"events_deleted"`
-	Groups            []CronRunPruneGroup `json:"groups" validate:"required"`
-	Keep              int64               `json:"keep"`
-	More              bool                `json:"more"`
-	Pruned            int64               `json:"pruned"`
-	ResetAfterEventID *int64              `json:"reset_after_event_id,omitempty"`
-	Retained          int64               `json:"retained"`
+	DryRun              bool                `json:"dry_run"`
+	EventsDeleted       int64               `json:"events_deleted"`
+	Groups              []CronRunPruneGroup `json:"groups" validate:"required"`
+	More                bool                `json:"more"`
+	Pruned              int64               `json:"pruned"`
+	ReplicasWillRebuild *bool               `json:"replicas_will_rebuild,omitempty"`
+	Retained            int64               `json:"retained"`
 }
 
 func (c CronRunPruneResult) Validate() error {
 	var errors runtime.ValidationErrors
-	if err := typesValidator.Var(c.Before, "required"); err != nil {
-		errors = errors.Append("Before", err)
-	}
 	if err := typesValidator.Var(c.Groups, "required"); err != nil {
 		errors = errors.Append("Groups", err)
 	}
@@ -6797,7 +6792,7 @@ func (p ProjectStatsOut) Validate() error {
 type PruneCronRunsBody struct {
 	Actor       *string   `json:"actor,omitempty"`
 	Before      time.Time `json:"before" validate:"required"`
-	DryRun      bool      `json:"dry_run"`
+	DryRun      *bool     `json:"dry_run,omitempty"`
 	JobUID      *string   `json:"job_uid,omitempty" validate:"omitempty,max=26,min=26"`
 	Keep        *int64    `json:"keep,omitempty" validate:"omitempty,gte=1,lte=1000"`
 	Limit       *int64    `json:"limit,omitempty" validate:"omitempty,gte=1,lte=20000"`

@@ -77,7 +77,7 @@ func TestCronRunPruneCLIPreviewAndConfirmation(t *testing.T) {
 	require.False(t, committed.DryRun)
 	require.Equal(t, 2, committed.Pruned)
 	require.Equal(t, 1, committed.Retained)
-	require.Positive(t, committed.ResetAfterEventID)
+	require.True(t, committed.ReplicasWillRebuild)
 
 	// Human render of a committed result announces replica rebuild.
 	var rendered bytes.Buffer

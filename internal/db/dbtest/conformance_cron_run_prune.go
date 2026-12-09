@@ -84,6 +84,8 @@ func checkCronRunPrune(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	wf, _, err := store.PutCronWorkflow(ctx, db.PutCronWorkflow{ProjectID: project.ID, Name: "Nightly", Actor: "operator", Definition: wfDef})
 	require.NoError(t, err)
+	wfOld, _, err := store.PutCronWorkflow(ctx, db.PutCronWorkflow{ProjectID: project.ID, Name: "Legacy", Actor: "operator", Definition: wfDef})
+	require.NoError(t, err)
 	jobDef, err := cron.ParseJob([]byte(`{"version":1,"kind":"job","trigger":{"kind":"manual"},"action":{"kind":"execute","workflow_uid":"` + wf.UID + `"},"issue":{"kind":"per-run","title":"Run"},"overlap":"forbid","catchup":"skip"}`))
 	require.NoError(t, err)
 	job, _, err := store.PutCronJob(ctx, db.PutCronJob{ProjectID: project.ID, Name: "Daily", Actor: "operator", Definition: jobDef})
@@ -92,13 +94,19 @@ func checkCronRunPrune(t *testing.T, store db.Storage) error {
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	cutoff := base.Add(10 * 24 * time.Hour)
 
-	// Job runs: 6 total
+	// Earlier runs where job ran wfOld (3 runs): job's newest 2 are much later,
+	// so wfOld's own partition must still protect old2 and old3 while pruning old1.
+	old1 := observeAgedRun(t, store, project, &job.UID, &job.DefinitionEventUID, &wfOld.UID, &wfOld.DefinitionEventUID, "operator", "succeeded", base.Add(1*time.Hour), base.Add(1*time.Hour))
+	old2 := observeAgedRun(t, store, project, &job.UID, &job.DefinitionEventUID, &wfOld.UID, &wfOld.DefinitionEventUID, "operator", "succeeded", base.Add(2*time.Hour), base.Add(2*time.Hour))
+	old3 := observeAgedRun(t, store, project, &job.UID, &job.DefinitionEventUID, &wfOld.UID, &wfOld.DefinitionEventUID, "operator", "succeeded", base.Add(3*time.Hour), base.Add(3*time.Hour))
+
+	// Job runs on wf: 6 total
 	// - old succeeded (day 1) -> eligible
 	// - old skipped (day 2) -> eligible
 	// - old failed (day 3) -> eligible
 	// - old running (day 4) -> never eligible
 	// - old created (day 5) but updated after cutoff -> not eligible
-	// - newest succeeded (day 11) -> kept by keep=2 (along with day 5)
+	// - newest succeeded (day 11) -> kept by keep=2 (along with day 5 for job)
 	j1 := observeAgedRun(t, store, project, &job.UID, &job.DefinitionEventUID, &wf.UID, &wf.DefinitionEventUID, "operator", "succeeded", base.Add(1*24*time.Hour), base.Add(1*24*time.Hour))
 	j2 := observeAgedRun(t, store, project, &job.UID, &job.DefinitionEventUID, &wf.UID, &wf.DefinitionEventUID, "operator", "skipped", base.Add(2*24*time.Hour), base.Add(2*24*time.Hour))
 	j3 := observeAgedRun(t, store, project, &job.UID, &job.DefinitionEventUID, &wf.UID, &wf.DefinitionEventUID, "operator", "failed", base.Add(3*24*time.Hour), base.Add(3*24*time.Hour))
@@ -106,10 +114,9 @@ func checkCronRunPrune(t *testing.T, store db.Storage) error {
 	jRecentUpdate := observeAgedRun(t, store, project, &job.UID, &job.DefinitionEventUID, &wf.UID, &wf.DefinitionEventUID, "operator", "cancelled", base.Add(5*24*time.Hour), cutoff.Add(time.Hour))
 	jNewest := observeAgedRun(t, store, project, &job.UID, &job.DefinitionEventUID, &wf.UID, &wf.DefinitionEventUID, "operator", "succeeded", cutoff.Add(24*time.Hour), cutoff.Add(24*time.Hour))
 
-	// Workflow-only runs: 3 total (keep=2 protects w2, w3; only w1 is eligible)
+	// Workflow-only runs on wf: w1 (day 0.5, eligible) and w2 (day 7, kept in wf's top 2 with jNewest).
 	w1 := observeAgedRun(t, store, project, nil, nil, &wf.UID, &wf.DefinitionEventUID, "operator", "unknown", base.Add(12*time.Hour), base.Add(12*time.Hour))
-	w2 := observeAgedRun(t, store, project, nil, nil, &wf.UID, &wf.DefinitionEventUID, "operator", "succeeded", base.Add(6*24*time.Hour), base.Add(6*24*time.Hour))
-	w3 := observeAgedRun(t, store, project, nil, nil, &wf.UID, &wf.DefinitionEventUID, "operator", "succeeded", base.Add(7*24*time.Hour), base.Add(7*24*time.Hour))
+	w2 := observeAgedRun(t, store, project, nil, nil, &wf.UID, &wf.DefinitionEventUID, "operator", "succeeded", base.Add(7*24*time.Hour), base.Add(7*24*time.Hour))
 
 	// Invalid parameters fail closed.
 	for _, bad := range []db.PruneCronRuns{
@@ -123,69 +130,74 @@ func checkCronRunPrune(t *testing.T, store db.Storage) error {
 		require.ErrorIs(t, err, cron.ErrInvalid)
 	}
 
-	// Preview with limit=2 selects w1 (oldest) and j1 without mutating state.
+	// Preview with limit=2 selects old1 (hour 1) and w1 (hour 12) without mutating state.
 	preview, err := store.PruneCronRuns(ctx, db.PruneCronRuns{
 		ProjectID: project.ID, Actor: "operator", Before: cutoff, Keep: 2, Limit: 2, DryRun: true,
 	})
 	require.NoError(t, err)
 	require.True(t, preview.DryRun)
 	require.Equal(t, 2, preview.Pruned)
-	require.Equal(t, 7, preview.Retained)
+	require.Equal(t, 9, preview.Retained)
 	require.Equal(t, 2, preview.EventsDeleted)
 	require.True(t, preview.More)
+	require.False(t, preview.ReplicasWillRebuild)
 	require.Zero(t, preview.ResetAfterEventID)
 	require.Len(t, preview.Groups, 2)
-	require.NotNil(t, preview.Groups[0].WorkflowUID)
-	require.Equal(t, wf.UID, *preview.Groups[0].WorkflowUID)
-	require.Equal(t, "Nightly", preview.Groups[0].Name)
+	require.NotNil(t, preview.Groups[0].JobUID)
+	require.Equal(t, job.UID, *preview.Groups[0].JobUID)
+	require.Equal(t, "Daily", preview.Groups[0].Name)
 	require.Equal(t, 1, preview.Groups[0].Pruned)
-	require.Equal(t, 2, preview.Groups[0].Retained)
-	require.Equal(t, 1, preview.Groups[0].Counts["unknown"])
-	require.NotNil(t, preview.Groups[1].JobUID)
-	require.Equal(t, job.UID, *preview.Groups[1].JobUID)
-	require.Equal(t, "Daily", preview.Groups[1].Name)
+	require.Equal(t, 8, preview.Groups[0].Retained)
+	require.Equal(t, 1, preview.Groups[0].Counts["succeeded"])
+	require.NotNil(t, preview.Groups[1].WorkflowUID)
+	require.Equal(t, wf.UID, *preview.Groups[1].WorkflowUID)
+	require.Equal(t, "Nightly", preview.Groups[1].Name)
 	require.Equal(t, 1, preview.Groups[1].Pruned)
-	require.Equal(t, 5, preview.Groups[1].Retained)
-	require.Equal(t, 1, preview.Groups[1].Counts["succeeded"])
+	require.Equal(t, 1, preview.Groups[1].Retained)
+	require.Equal(t, 1, preview.Groups[1].Counts["unknown"])
 
 	runsBeforeCommit, err := store.ListCronRuns(ctx, db.CronRunList{ProjectID: project.ID, Limit: 20})
 	require.NoError(t, err)
-	require.Len(t, runsBeforeCommit, 9)
+	require.Len(t, runsBeforeCommit, 11)
 
-	// Commit batch 1 (limit=2): deletes w1 and j1 and records a reset cursor.
+	// Commit batch 1 (limit=2): deletes old1 and w1 and records a reset cursor.
 	batch1, err := store.PruneCronRuns(ctx, db.PruneCronRuns{
 		ProjectID: project.ID, Actor: "operator", Before: cutoff, Keep: 2, Limit: 2, DryRun: false,
 	})
 	require.NoError(t, err)
 	require.False(t, batch1.DryRun)
 	require.Equal(t, 2, batch1.Pruned)
-	require.Equal(t, 7, batch1.Retained)
+	require.Equal(t, 9, batch1.Retained)
 	require.Equal(t, 2, batch1.EventsDeleted)
 	require.True(t, batch1.More)
+	require.True(t, batch1.ReplicasWillRebuild)
 	require.Positive(t, batch1.ResetAfterEventID)
 
 	uiCursor, err := store.(db.UIStore).UIEventCursor(ctx)
 	require.NoError(t, err)
 	require.GreaterOrEqual(t, uiCursor, batch1.ResetAfterEventID)
 
+	_, err = store.CronRun(ctx, project.ID, old1.UID)
+	require.ErrorIs(t, err, db.ErrNotFound)
 	_, err = store.CronRun(ctx, project.ID, w1.UID)
 	require.ErrorIs(t, err, db.ErrNotFound)
-	_, err = store.CronRun(ctx, project.ID, j1.UID)
-	require.ErrorIs(t, err, db.ErrNotFound)
 
-	// Commit batch 2 filtered by job_uid: deletes j2 (skipped) and j3 (failed).
+	// Commit batch 2 filtered by job_uid: deletes j1 (succeeded), j2 (skipped), j3 (failed),
+	// while keeping old2 and old3 because they are wfOld's newest 2 runs.
 	batch2, err := store.PruneCronRuns(ctx, db.PruneCronRuns{
 		ProjectID: project.ID, Actor: "operator", Before: cutoff, Keep: 2, Limit: 10, JobUID: job.UID, DryRun: false,
 	})
 	require.NoError(t, err)
-	require.Equal(t, 2, batch2.Pruned)
-	require.Equal(t, 3, batch2.Retained)
+	require.Equal(t, 3, batch2.Pruned)
+	require.Equal(t, 5, batch2.Retained)
 	require.False(t, batch2.More)
+	require.True(t, batch2.ReplicasWillRebuild)
 	require.Greater(t, batch2.ResetAfterEventID, batch1.ResetAfterEventID)
 	require.Len(t, batch2.Groups, 1)
+	require.Equal(t, 1, batch2.Groups[0].Counts["succeeded"])
 	require.Equal(t, 1, batch2.Groups[0].Counts["skipped"])
 	require.Equal(t, 1, batch2.Groups[0].Counts["failed"])
-	require.Equal(t, 3, batch2.Groups[0].Retained)
+	require.Equal(t, 5, batch2.Groups[0].Retained)
 
 	// Empty retry changes nothing and records no new reset.
 	empty, err := store.PruneCronRuns(ctx, db.PruneCronRuns{
@@ -193,20 +205,23 @@ func checkCronRunPrune(t *testing.T, store db.Storage) error {
 	})
 	require.NoError(t, err)
 	require.Zero(t, empty.Pruned)
-	require.Equal(t, 5, empty.Retained)
+	require.Equal(t, 6, empty.Retained)
 	require.Zero(t, empty.EventsDeleted)
+	require.False(t, empty.ReplicasWillRebuild)
 	require.Zero(t, empty.ResetAfterEventID)
 	require.Empty(t, empty.Groups)
 
-	// Retained runs remain intact: jRunning, jRecentUpdate, jNewest, w2, w3.
+	// Retained runs remain intact: old2, old3, jRunning, jRecentUpdate, jNewest, w2.
 	remaining, err := store.ListCronRuns(ctx, db.CronRunList{ProjectID: project.ID, Limit: 20})
 	require.NoError(t, err)
 	gotUIDs := make([]string, 0, len(remaining))
 	for _, r := range remaining {
 		gotUIDs = append(gotUIDs, r.UID)
 	}
-	require.ElementsMatch(t, []string{jRunning.UID, jRecentUpdate.UID, jNewest.UID, w2.UID, w3.UID}, gotUIDs)
-	// Pruned runs j2/j3 are gone.
+	require.ElementsMatch(t, []string{old2.UID, old3.UID, jRunning.UID, jRecentUpdate.UID, jNewest.UID, w2.UID}, gotUIDs)
+	// Pruned runs j1/j2/j3 are gone.
+	_, err = store.CronRun(ctx, project.ID, j1.UID)
+	require.ErrorIs(t, err, db.ErrNotFound)
 	_, err = store.CronRun(ctx, project.ID, j2.UID)
 	require.ErrorIs(t, err, db.ErrNotFound)
 	_, err = store.CronRun(ctx, project.ID, j3.UID)
