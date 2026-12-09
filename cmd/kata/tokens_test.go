@@ -539,3 +539,33 @@ func TestTokensCreateCommand_ReadOnly(t *testing.T) {
 	assert.Contains(t, agentOut, "- id="+strconv.FormatInt(viewer.ID, 10)+" actor=viewer access=read")
 	assert.Contains(t, agentOut, "- id="+strconv.FormatInt(writer.ID, 10)+" actor=writer access=write")
 }
+
+func TestTokensCreateCommand_ReadOnlyAsksOlderDaemonToUpgrade(t *testing.T) {
+	for _, args := range [][]string{
+		{"tokens", "create", "--actor", "viewer", "--read-only"},
+		{"tokens", "create", "--actor", "viewer", "--read-only", "--issue", "example-project#abc4",
+			"--expires-in", "1h", "--token-file", privateTokenFilePath(t)},
+	} {
+		created := false
+		server := scopedTokenTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/v1/health":
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.110.0"}`))
+			case "/api/v1/tokens":
+				created = true
+				http.Error(w, "unknown field access", http.StatusUnprocessableEntity)
+			default:
+				http.NotFound(w, r)
+			}
+		})
+		t.Cleanup(server.Close)
+
+		_, err := runCmdOutput(t, &testenv.Env{URL: server.URL}, args...)
+		var cliErr *cliError
+		require.ErrorAs(t, err, &cliErr, args)
+		assert.Equal(t, "daemon_api_too_old", cliErr.Code, args)
+		assert.Contains(t, cliErr.Message, "read-only tokens requires daemon API 0.111.0")
+		assert.False(t, created, "refuse before sending the access level")
+	}
+}

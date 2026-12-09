@@ -19,7 +19,7 @@ import (
 // here. It is refused only the reads that need administrator or federation
 // authority, so a new read an ordinary identity token may call, tagged with
 // another capability, fails here too.
-func TestReadOnlyTokenOperationsDoNotMutate(t *testing.T) {
+func TestReadOnlyTokenOperationPolicy(t *testing.T) {
 	srv := NewServer(ServerConfig{})
 	t.Cleanup(func() { _ = srv.Close() })
 

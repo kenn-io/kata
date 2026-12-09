@@ -754,7 +754,9 @@ token does not see it. Every API operation that changes state returns
 `403 token_read_only`, including token administration. The token can still
 resolve a project by name or alias, but resolving never attaches a first-seen
 alias for it, and a `start_path` resolve returns `403 token_read_only`. MCP
-write tools stay listed and fail the same way. The
+write tools stay listed and fail the same way. MCP event subscriptions stay
+available: they store only the subscription, which delivers events the token
+can read. The
 access level is fixed when the token is created. Creating a read-only token
 requires identity mode; otherwise the request returns
 `409 token_identity_mode_required`.

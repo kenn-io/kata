@@ -631,7 +631,7 @@ matching older binary.
 ## Schema 61: token access level
 
 Identity tokens gain an access level, so an administrator can mint a token that
-reads everything its actor can read but cannot change anything. The 60→61
+reads what its actor can read but cannot write. The 60→61
 migration adds `api_tokens.access`, defaulting to `write`, so every existing
 token keeps its current access. Stop daemons and imports, back up the database,
 and run `kata storage postgres migrate` with schema-owner credentials. Adding

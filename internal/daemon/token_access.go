@@ -18,8 +18,9 @@ func errTokenReadOnly() error {
 }
 
 // readOnlyTokenOperationAllowed reports whether a read-only token may call
-// operationID. Read operations are allowed, plus three that change nothing a
-// reader can see:
+// operationID. Read operations are allowed; they include the MCP event
+// subscription routes, which store only a subscription that delivers events
+// the token can read. Three other operations change nothing a reader can see:
 //   - getIssueSyncStatus: a status read tagged manage with the other issue-sync
 //     routes; its handler admits every identity token.
 //   - resolveProject: the handler refuses its alias-attaching and start_path

@@ -89,6 +89,9 @@ func tokensCreateCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := requireReadOnlyTokenSupport(a, readOnly); err != nil {
+				return err
+			}
 			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
 			if err != nil {
 				return err
@@ -138,6 +141,15 @@ func readOnlyTokenAccess(readOnly bool) *generated.CreateTokenRequestBodyAccess 
 	return new(generated.CreateTokenRequestBodyAccessRead)
 }
 
+// requireReadOnlyTokenSupport asks the daemon to upgrade before --read-only
+// sends an access level an older daemon would reject as an unknown field.
+func requireReadOnlyTokenSupport(a daemonAPI, readOnly bool) error {
+	if !readOnly {
+		return nil
+	}
+	return requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, apiVersionReadOnlyTokens, "read-only tokens")
+}
+
 func createScopedToken(cmd *cobra.Command, actor, name, issue, expiresIn, tokenPath string, readOnly bool, teamNames []string) (retErr error) {
 	issue = strings.TrimSpace(issue)
 	expiresIn = strings.TrimSpace(expiresIn)
@@ -161,6 +173,9 @@ func createScopedToken(cmd *cobra.Command, actor, name, issue, expiresIn, tokenP
 	}
 	a, err := dialDaemon(cmd.Context())
 	if err != nil {
+		return err
+	}
+	if err := requireReadOnlyTokenSupport(a, readOnly); err != nil {
 		return err
 	}
 	apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)

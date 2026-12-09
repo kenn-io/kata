@@ -1099,8 +1099,8 @@ only a SHA-256 hash. If you lose a token, revoke it and create a new one. To
 bound an ordinary token's lifetime, pass `--expires-in 4h`; omitting it keeps
 the existing non-expiring lifetime.
 
-For a viewer who should see everything but never appear as an author, create a
-read-only token:
+For a viewer who should read the daemon's issues but never appear as an
+author, create a read-only token:
 
 ```sh
 kata tokens create --actor viewer --name laptop --read-only
