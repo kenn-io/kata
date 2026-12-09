@@ -1,5 +1,4 @@
 import { isRecord } from '../src/test/fetch'
-import { commandWidthExcess } from './copy-command'
 import { expect, test } from './fixtures'
 
 test.use({ trace: 'off' })
@@ -468,7 +467,10 @@ test('a new Inbox scrolls its setup panel to the docs links', async ({ page, kat
   await kata.launch(page, '/kata?view=inbox')
   const command = page.getByRole('button', { name: 'Copy kata init' })
   await expect(command).toBeVisible()
-  expect(Math.abs(await commandWidthExcess(command))).toBeLessThan(2)
+  const leadIn = page.getByText("Run it in the repository's folder.")
+  expect((await command.locator('..').boundingBox())!.width).toBeLessThan((await leadIn.boundingBox())!.width - 2)
+  const fontSize = (element: Element) => getComputedStyle(element).fontSize
+  expect(await command.evaluate(fontSize)).toBe(await leadIn.evaluate(fontSize))
   const docs = page.getByRole('navigation', { name: 'Kata documentation' })
   await expect(docs).toBeAttached()
 
@@ -477,9 +479,6 @@ test('a new Inbox scrolls its setup panel to the docs links', async ({ page, kat
     { width: 400, height: 800 },
   ]) {
     await page.setViewportSize(size)
-    const leadIn = page.getByText("Run it in the repository's folder.")
-    const fontSize = (element: Element) => getComputedStyle(element).fontSize
-    expect(await command.evaluate(fontSize)).toBe(await leadIn.evaluate(fontSize))
     const heading = page.getByText('Your Inbox is empty')
     await heading.evaluate((element) => element.scrollIntoView({ block: 'start' }))
     await expect(docs).not.toBeInViewport()

@@ -2,7 +2,6 @@ import { spawnSync } from 'node:child_process'
 import type { Page } from '@playwright/test'
 
 import { isRecord } from '../src/test/fetch'
-import { commandWidthExcess } from './copy-command'
 import { expect, test, type BrowserCredentials, type KataFixture } from './fixtures'
 
 async function enableSync(page: Page, kata: KataFixture, actor: string): Promise<void> {
@@ -38,7 +37,8 @@ test('keeps the sync panel aligned when the task count grows', async ({
   await chip.click()
   const command = panel.getByRole('button', { name: /^Copy command:/ })
   await expect(command).toBeVisible()
-  expect(Math.abs(await commandWidthExcess(command))).toBeLessThan(2)
+  const note = panel.getByText('Project readers need daemon API', { exact: false })
+  expect((await command.locator('..').boundingBox())!.width).toBeLessThan((await note.boundingBox())!.width - 2)
   const before = await chip.boundingBox()
   await kata.seedIssue(page, credentials, { title: 'Task 9' })
   await expect(page.getByText('10 tasks', { exact: true })).toBeVisible()
