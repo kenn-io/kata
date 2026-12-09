@@ -146,7 +146,11 @@ func registerProjectTools(server *sdkmcp.Server, handlers toolHandlers) {
 	addTool(server, "kata.project_restore", "Restore project", "Restore an archived in-scope project.", additive, handlers.projectRestore)
 	addTool(server, "kata.project_show", "Show project", "Read one project with its metadata and workspace aliases.", read, handlers.projectShow)
 	addTool(server, "kata.project_update", "Update project", "Rename, patch metadata, rewrite authors, or detach an alias.", mutating, handlers.projectUpdate)
-	addTool(server, "kata.projects", "List projects", "List or select projects inside the startup scope.", read, handlers.projects)
+	registerProjectsTool(server, handlers)
+}
+
+func registerProjectsTool(server *sdkmcp.Server, handlers toolHandlers) {
+	addTool(server, "kata.projects", "List projects", "List or select projects inside the startup scope.", toolHints(true, false, false), handlers.projects)
 }
 
 func registerSystemTools(server *sdkmcp.Server, handlers toolHandlers) {

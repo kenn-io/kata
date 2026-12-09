@@ -13,6 +13,18 @@ func ServeStartupSections() []string {
 	return []string{"issue_discovery", "issue_mutation"}
 }
 
+// ServeStartupTools returns the single tools kata mcp serve publishes beside
+// its sections, so clients that keep the first tool list can close tasks and
+// list projects.
+func ServeStartupTools() []string {
+	return []string{"kata.close", "kata.projects"}
+}
+
+var startupToolRegisters = map[string]func(*sdkmcp.Server, toolHandlers){
+	"kata.close":    registerCloseTool,
+	"kata.projects": registerProjectsTool,
+}
+
 // LoadedSections retains section selections across servers with the same
 // principal and options. Its zero value is ready to use; it holds no servers.
 type LoadedSections struct {
@@ -133,6 +145,13 @@ func registerSectionLoaders(server *sdkmcp.Server, options Options) error {
 		if definition, ok := byID[id]; ok {
 			load(definition)
 		}
+	}
+	for _, name := range options.StartupTools {
+		register, ok := startupToolRegisters[name]
+		if !ok {
+			return fmt.Errorf("unknown MCP startup tool %q", name)
+		}
+		register(server, handlers)
 	}
 	return nil
 }

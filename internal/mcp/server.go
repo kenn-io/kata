@@ -69,6 +69,8 @@ type Options struct {
 	EnableTokenAdmin  bool
 	// StartupSections preloads section IDs; empty keeps the loader-only catalog.
 	StartupSections []string
+	// StartupTools preloads single tools by internal name, beside their sections.
+	StartupTools []string
 	// ObserveToolCall must return immediately; nil disables activity reporting.
 	ObserveToolCall func()
 }
@@ -254,7 +256,7 @@ func registerIssueLifecycleTools(server *sdkmcp.Server, handlers toolHandlers) {
 	additive := toolHints(false, false, false)
 	mutating := toolHints(false, true, false)
 	addTool(server, "kata.audit_closes", "Audit closes", "List close records with bounded project and time filters.", read, handlers.auditCloses)
-	addContributionTool(server, handlers, "kata.close", "Close issue", "Close a completed issue with a reason, substantive message, and typed evidence. Work whose PR is open and not merged is not complete.", mutating, handlers.close)
+	registerCloseTool(server, handlers)
 	addContributionTool(server, handlers, "kata.delete", "Delete issue", "Soft-delete an issue after exact confirmation.", mutating, handlers.deleteIssue)
 	addTool(server, "kata.purge", "Purge issue", "Irreversibly purge a soft-deleted issue after exact confirmation.", mutating, handlers.purgeIssue)
 	addContributionTool(server, handlers, "kata.reopen", "Reopen issue", "Reopen a closed issue when new work is required.", mutating, handlers.reopen)
@@ -294,6 +296,10 @@ func addContributionTool[In contributionInput, Out any](
 		}
 		return handler(ctx, req, in)
 	})
+}
+
+func registerCloseTool(server *sdkmcp.Server, handlers toolHandlers) {
+	addContributionTool(server, handlers, "kata.close", "Close issue", "Close a completed issue with a reason, substantive message, and typed evidence. Work whose PR is open and not merged is not complete.", toolHints(false, true, false), handlers.close)
 }
 
 func addTool[In, Out any](
