@@ -138,7 +138,15 @@ func TestFederationPublicationClosedEnvelope(t *testing.T) {
 		require.ErrorIs(t, err, db.ErrFederationPublicationInvalid)
 		require.Contains(t, err.Error(), "unsupported record kind")
 	}
-	// A valid digest must not admit a record shape that cannot round-trip.
+}
+
+// Version 1 freezes one typed record shape. A digest over a different shape
+// must not be accepted and later fail to re-encode as that same operation.
+func TestFederationPublicationRejectsAmbiguousRecordShape(t *testing.T) {
+	source, p := publicationSource(t, "sqlite")
+	publication := capturePublication(t, source, p)
+	encoded, err := federationpublication.Encode(publication)
+	require.NoError(t, err)
 	var wire map[string]jsontext.Value
 	require.NoError(t, json.Unmarshal(encoded, &wire))
 	var records []map[string]jsontext.Value
