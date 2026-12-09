@@ -81,7 +81,7 @@ func (s *githubPublishSession) PrepareCreate(ctx context.Context, issue db.Issue
 }
 func validateGitHubCreate(p githubCreatePayload) error {
 	if strings.TrimSpace(p.Title) == "" || !utf8.ValidString(p.Title) || !utf8.ValidString(p.Body) || utf8.RuneCountInString(p.Title) > 256 || utf8.RuneCountInString(p.Body) > 65536 {
-		return issuesync.NewPublicationValidationError(issuesync.PublicationGitHubContentInvalid)
+		return issuesync.NewPublicationValidationError(issuesync.PublicationContentInvalid)
 	}
 	return nil
 }

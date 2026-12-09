@@ -74,7 +74,7 @@ func (s *linearPublishSession) PrepareCreate(ctx context.Context, issue db.Issue
 }
 func validateLinearCreate(payload linearCreatePayload) error {
 	if strings.TrimSpace(payload.Title) == "" || !utf8.ValidString(payload.Title) || !utf8.ValidString(payload.Description) || strings.ContainsAny(payload.Title+payload.Description, "\x00") || len(payload.Description) > maxDescriptionBytes {
-		return issuesync.NewPublicationValidationError(issuesync.PublicationLinearContentInvalid)
+		return issuesync.NewPublicationValidationError(issuesync.PublicationContentInvalid)
 	}
 	return nil
 }

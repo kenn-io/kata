@@ -99,12 +99,7 @@ func (s *ticktickPublishSession) PrepareCreate(ctx context.Context, issue db.Iss
 	if !validTime(s.contentBaselineAt) {
 		s.contentBaselineAt = s.session.client.cfg.Now().UTC().Truncate(time.Millisecond)
 	}
-	baselineTask := Task{ProjectID: p.ProjectID, Title: p.Title, Content: p.Content, Kind: "TEXT", Items: []ChecklistItem{}}
-	baselineHash, err := publicationContentHash(baselineTask)
-	if err != nil {
-		return nil, err
-	}
-	baseline := &db.IssuePublicationContentBaseline{Hash: baselineHash, At: s.contentBaselineAt}
+	baseline := &db.IssuePublicationContentBaseline{At: s.contentBaselineAt}
 	return json.Marshal(ticktickPreparedCreate{Title: p.Title, ProjectID: p.ProjectID, Content: p.Content, ContentBaseline: baseline})
 }
 func (s *ticktickPublishSession) Create(ctx context.Context, raw jsontext.Value, admit func(context.Context) error) (db.IssuePublicationRemote, error) {
@@ -166,24 +161,16 @@ func (s *ticktickPublishSession) Create(ctx context.Context, raw jsontext.Value,
 	if task.Content == "" {
 		task.Content = p.Content
 	}
-	baseline := prepared.ContentBaseline
-	if baseline == nil {
-		hash, hashErr := publicationContentHash(task)
-		if hashErr != nil {
-			return remote, hashErr
-		}
-		baseline = &db.IssuePublicationContentBaseline{Hash: hash, At: s.contentBaselineAt}
+	baseline, err := taskPublicationBaseline(task, prepared.ContentBaseline, s.contentBaselineAt)
+	if err != nil {
+		return remote, err
 	}
-	if !validPublicationContentBaseline(*baseline) {
-		return remote, fmt.Errorf("invalid TickTick publication content baseline")
-	}
-	baselineCopy := *baseline
-	remote.ContentBaseline = &baselineCopy
+	remote.ContentBaseline = baseline
 	observed, err := s.observation(task)
 	if err != nil {
 		return remote, err
 	}
-	observed.ContentBaseline = &baselineCopy
+	observed.ContentBaseline = baseline
 	if observed.Status != "open" {
 		return remote, fmt.Errorf("TickTick created task is not open")
 	}
@@ -219,19 +206,9 @@ func (s *ticktickPublishSession) ReadCreated(ctx context.Context, identity db.Is
 	if err != nil {
 		return zero, err
 	}
-	baseline := identity.ContentBaseline
-	if baseline == nil {
-		hash, err := publicationContentHash(task)
-		if err != nil {
-			return zero, err
-		}
-		baseline = &db.IssuePublicationContentBaseline{Hash: hash, At: observed.Version}
-	} else {
-		if !validPublicationContentBaseline(*baseline) {
-			return zero, fmt.Errorf("invalid TickTick publication content baseline")
-		}
-		copied := *identity.ContentBaseline
-		baseline = &copied
+	baseline, err := taskPublicationBaseline(task, identity.ContentBaseline, observed.Version)
+	if err != nil {
+		return zero, err
 	}
 	observed.ContentBaseline = baseline
 	return observed, nil
@@ -249,11 +226,23 @@ func (s *ticktickPublishSession) ReadCreatedWithPrepared(
 	if prepared.ContentBaseline == nil {
 		return s.ReadCreated(ctx, identity)
 	}
-	if !validPublicationContentBaseline(*prepared.ContentBaseline) {
+	if !validTime(prepared.ContentBaseline.At) {
 		return db.IssuePublicationRemote{}, fmt.Errorf("invalid TickTick recovery baseline")
 	}
 	identity.ContentBaseline = prepared.ContentBaseline
 	return s.ReadCreated(ctx, identity)
+}
+
+func taskPublicationBaseline(task Task, prepared *db.IssuePublicationContentBaseline, at time.Time) (*db.IssuePublicationContentBaseline, error) {
+	if prepared != nil {
+		at = prepared.At
+	}
+	hash, err := publicationContentHash(task)
+	baseline := &db.IssuePublicationContentBaseline{Hash: hash, At: at}
+	if err != nil || !validPublicationContentBaseline(*baseline) {
+		return nil, fmt.Errorf("invalid TickTick publication content baseline")
+	}
+	return baseline, nil
 }
 
 func validPublicationContentBaseline(baseline db.IssuePublicationContentBaseline) bool {

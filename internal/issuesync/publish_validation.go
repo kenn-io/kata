@@ -13,18 +13,10 @@ const (
 	PublicationNotionOpenTargetRequired PublicationValidation = "publication_notion_open_target_required"
 	// PublicationTwentyRequiredField means task creation needs an unsupported field.
 	PublicationTwentyRequiredField PublicationValidation = "publication_twenty_required_field"
-	// PublicationGitHubContentInvalid means content violates GitHub create limits.
-	PublicationGitHubContentInvalid PublicationValidation = "publication_github_content_invalid"
 	// PublicationGitHubAdoptionInvalid means GitHub needs a repository issue number.
 	PublicationGitHubAdoptionInvalid PublicationValidation = "publication_github_adoption_invalid"
 	// PublicationContentInvalid means content requires valid UTF-8, no NULs, and bounded title and body.
 	PublicationContentInvalid PublicationValidation = "publication_content_invalid"
-	// PublicationLinearContentInvalid means Linear content requires a bounded description.
-	PublicationLinearContentInvalid PublicationValidation = "publication_linear_content_invalid"
-	// PublicationPlaneContentInvalid means Plane content requires bounded title and escaped HTML.
-	PublicationPlaneContentInvalid PublicationValidation = "publication_plane_content_invalid"
-	// PublicationNotionContentInvalid means Notion content requires bounded title and serialized payload.
-	PublicationNotionContentInvalid PublicationValidation = "publication_notion_content_invalid"
 	// PublicationDestinationUnavailable means the destination is unavailable or mismatched.
 	PublicationDestinationUnavailable PublicationValidation = "publication_destination_unavailable"
 	// PublicationWritePermissionRequired means the destination explicitly lacks write permission.
@@ -61,18 +53,10 @@ func publicationValidationDetails(code string) (message, hint string, ok bool) {
 		return "Choose an open Notion status.", "Re-enable Notion sync with workflow groups and --todo-group; use --open-status to select the initial status when needed.", true
 	case PublicationTwentyRequiredField:
 		return "Twenty requires an additional task field before publication.", "Make the additional required task field optional or give it a default in Twenty, then publish again.", true
-	case PublicationGitHubContentInvalid:
-		return "GitHub publication content is invalid or exceeds its limits.", "Use valid UTF-8, a nonempty title of at most 256 characters, and a body of at most 65536 characters, then publish again.", true
 	case PublicationGitHubAdoptionInvalid:
 		return "GitHub adoption requires a repository issue number.", "Use the issue number from the bound repository, then publish again.", true
 	case PublicationContentInvalid:
-		return "Publication content is invalid or exceeds its limits.", "Use valid UTF-8 without NUL characters, a nonempty title, and a title and body of at most 1 MiB each, then publish again.", true
-	case PublicationLinearContentInvalid:
-		return "Linear publication content is invalid or exceeds its limits.", "Use valid UTF-8 without NUL characters, a nonempty title, and a description of at most 1 MiB, then publish again.", true
-	case PublicationPlaneContentInvalid:
-		return "Plane publication content is invalid or exceeds its limits.", "Use valid UTF-8 without NUL characters, a nonempty title of at most 255 characters, and a body whose escaped HTML fits 1 MiB, then publish again.", true
-	case PublicationNotionContentInvalid:
-		return "Notion publication content is invalid or exceeds its limits.", "Use valid UTF-8, a nonempty title of at most 200000 characters, and shorten the title or body until the serialized request fits 500 KiB, then publish again.", true
+		return "Publication content is invalid or exceeds its limits.", "Use valid UTF-8 without NUL characters and a nonempty title; shorten the title or body to meet the provider limits, then publish again.", true
 	case PublicationDestinationUnavailable:
 		return "The publication destination is unavailable or does not match the binding.", "Restore an active destination with creation enabled, or re-enable sync against the intended source, then publish again.", true
 	case PublicationWritePermissionRequired:

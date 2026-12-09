@@ -93,7 +93,7 @@ func (s *notionPublishSession) PrepareCreate(ctx context.Context, issue db.Issue
 		return nil, issuesync.NewPublicationValidationError(issuesync.PublicationOpenIssueRequired)
 	}
 	if strings.TrimSpace(issue.Title) == "" || !utf8.ValidString(issue.Title) || !utf8.ValidString(issue.Body) {
-		return nil, issuesync.NewPublicationValidationError(issuesync.PublicationNotionContentInvalid)
+		return nil, issuesync.NewPublicationValidationError(issuesync.PublicationContentInvalid)
 	}
 	cfg, schema, err := s.source(ctx)
 	if err != nil {
@@ -105,7 +105,7 @@ func (s *notionPublishSession) PrepareCreate(ctx context.Context, issue db.Issue
 	}
 	title := []rune(issue.Title)
 	if len(title) > 200000 {
-		return nil, issuesync.NewPublicationValidationError(issuesync.PublicationNotionContentInvalid)
+		return nil, issuesync.NewPublicationValidationError(issuesync.PublicationContentInvalid)
 	}
 	var parts []notionCreateText
 	for len(title) > 0 {
@@ -122,7 +122,7 @@ func (s *notionPublishSession) PrepareCreate(ctx context.Context, issue db.Issue
 		return nil, err
 	}
 	if len(raw) > maxNotionCreateBytes {
-		return nil, issuesync.NewPublicationValidationError(issuesync.PublicationNotionContentInvalid)
+		return nil, issuesync.NewPublicationValidationError(issuesync.PublicationContentInvalid)
 	}
 	return raw, nil
 }

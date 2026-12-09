@@ -52,7 +52,7 @@ func (s *planePublishSession) PrepareCreate(ctx context.Context, issue db.Issue)
 		return nil, issuesync.NewPublicationValidationError(issuesync.PublicationOpenIssueRequired)
 	}
 	if !utf8.ValidString(issue.Body) || strings.ContainsRune(issue.Body, '\x00') {
-		return nil, issuesync.NewPublicationValidationError(issuesync.PublicationPlaneContentInvalid)
+		return nil, issuesync.NewPublicationValidationError(issuesync.PublicationContentInvalid)
 	}
 	var body bytes.Buffer
 	if err := goldmark.Convert([]byte(issue.Body), &body); err != nil {
@@ -81,7 +81,7 @@ func (s *planePublishSession) PrepareCreate(ctx context.Context, issue db.Issue)
 }
 func validatePlaneCreate(p planeCreatePayload) error {
 	if strings.TrimSpace(p.Name) == "" || !utf8.ValidString(p.Name) || utf8.RuneCountInString(p.Name) > 255 || strings.ContainsRune(p.Name, '\x00') || !utf8.ValidString(p.DescriptionHTML) || strings.ContainsRune(p.DescriptionHTML, '\x00') || len(p.DescriptionHTML) > maxDescriptionBytes {
-		return issuesync.NewPublicationValidationError(issuesync.PublicationPlaneContentInvalid)
+		return issuesync.NewPublicationValidationError(issuesync.PublicationContentInvalid)
 	}
 	return nil
 }

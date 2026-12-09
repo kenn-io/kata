@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/uid"
 )
@@ -33,15 +32,13 @@ type PreparedPublishRecoverySession interface {
 	ReadCreatedWithPrepared(context.Context, db.IssuePublicationRemote, jsontext.Value) (db.IssuePublicationRemote, error)
 }
 
-// PublisherConfig supplies storage, provider access, admission, and event delivery.
+// PublisherConfig supplies storage, provider access, and event delivery.
 type PublisherConfig struct {
-	Store          db.Storage
-	Adapter        PublishAdapter
-	Clock          func() time.Time
-	RunTimeout     time.Duration
-	DrainAdmission activity.WaitableAdmission
-	EventSink      func(context.Context, int64, []db.Event) error
-	EventSinkFrom  func(context.Context, int64, []db.Event, activity.Admission) error
+	Store      db.Storage
+	Adapter    PublishAdapter
+	Clock      func() time.Time
+	RunTimeout time.Duration
+	EventSink  func(context.Context, int64, []db.Event) error
 }
 
 // Publisher coordinates one foreground create or explicit recovery operation.
@@ -119,15 +116,6 @@ func (p *Publisher) Publish(ctx context.Context, r PublishRequest) (PublishResul
 	if !ok || p.config.Adapter == nil {
 		return zero, publishFailure("publishing_unavailable", nil, "")
 	}
-	var lease *activity.Lease
-	if p.config.DrainAdmission != nil {
-		var admitted bool
-		lease, admitted, _ = p.config.DrainAdmission()
-		if !admitted {
-			return zero, publishFailure("daemon_draining", nil, "")
-		}
-	}
-	defer lease.Release()
 	ctx, cancel := context.WithTimeout(ctx, p.config.RunTimeout)
 	defer cancel()
 	pending, err := store.PendingIssuePublication(ctx, r.ProjectID)
@@ -194,7 +182,7 @@ func (p *Publisher) Publish(ctx context.Context, r PublishRequest) (PublishResul
 			return zero, e
 		}
 		result.Result = "resolved_not_created"
-		return result, p.deliver(r.ProjectID, events, lease)
+		return result, p.deliver(r.ProjectID, events)
 	}
 	if pending != nil && r.Adopt == "" && (pending.Phase != "created" || pending.Remote == nil) {
 		return zero, failure("publication_requires_recovery", pending)
@@ -271,7 +259,7 @@ func (p *Publisher) Publish(ctx context.Context, r PublishRequest) (PublishResul
 				retain = true
 				return zero, failure("publication_not_dispatched", pending)
 			}
-			if e := p.deliver(r.ProjectID, events, lease); e != nil {
+			if e := p.deliver(r.ProjectID, events); e != nil {
 				return zero, e
 			}
 			return zero, failure(publicationValidationCode(err, "publication_not_dispatched"), nil)
@@ -306,22 +294,15 @@ func (p *Publisher) Publish(ctx context.Context, r PublishRequest) (PublishResul
 	}
 	result.ExternalID = mapping.ExternalID
 	result.URL = remote.URL
-	return result, p.deliver(r.ProjectID, events, lease)
+	return result, p.deliver(r.ProjectID, events)
 }
 
-func (p *Publisher) deliver(projectID int64, events []db.Event, lease *activity.Lease) error {
+func (p *Publisher) deliver(projectID int64, events []db.Event) error {
 	if len(events) == 0 {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), runnerCleanupTimeout)
 	defer cancel()
-	if p.config.EventSinkFrom != nil {
-		var fork activity.Admission
-		if lease != nil {
-			fork = lease.Fork
-		}
-		return p.config.EventSinkFrom(ctx, projectID, events, fork)
-	}
 	if p.config.EventSink != nil {
 		return p.config.EventSink(ctx, projectID, events)
 	}

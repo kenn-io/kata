@@ -101,3 +101,9 @@ func TestTwentyStatusConfigSeparatesClassificationFromWriteTarget(t *testing.T) 
 		})
 	}
 }
+
+func TestPublicationBaselineRejectsUnknownMembers(t *testing.T) {
+	config := jsontext.Value(`{"_provider_checkpoint":{"publication_content_baselines":{"task:old":{"hash":"abc","at":"2026-01-01T00:00:00Z","future":true}}}}`)
+	_, err := db.WithIssueSyncPublicationContentBaseline(config, "task:new", db.IssuePublicationContentBaseline{Hash: "def", At: time.Now()})
+	require.ErrorIs(t, err, db.ErrImportValidation)
+}

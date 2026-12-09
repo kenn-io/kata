@@ -314,7 +314,7 @@ func WithIssueSyncPublicationContentBaseline(
 	}
 	baselines := map[string]IssuePublicationContentBaseline{}
 	if raw, ok := checkpoint[IssueSyncPublicationContentBaselinesKey]; ok {
-		if json.Unmarshal(raw, &baselines) != nil || baselines == nil {
+		if json.Unmarshal(raw, &baselines, json.RejectUnknownMembers(true)) != nil || baselines == nil {
 			return nil, invalid
 		}
 	}
