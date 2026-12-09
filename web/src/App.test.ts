@@ -4331,7 +4331,7 @@ describe('App', () => {
         { project, stats: { Open: 0, Closed: 0, LastEventAt: '2026-08-01T12:00:00.000Z' } },
       ]
       if (otherInbox) {
-        // Another client designates a different Inbox before this one's write.
+        // Another client designates a different Inbox after this one's designation.
         current.catalog.push({
           project: { ...project, id: 8, uid: 'other-inbox', metadata: { role: 'inbox' } },
           stats: { Open: 0, Closed: 0, LastEventAt: '2026-08-01T12:00:00.000Z' },
@@ -4357,7 +4357,10 @@ describe('App', () => {
           }
           if (path.endsWith('/metadata')) {
             project.metadata.role = 'inbox'
-            return Response.json({ changed: true, project })
+            const patched = Response.json({ changed: true, project })
+            // The competing Inbox lands before the issue request is made.
+            if (otherInbox) publishCatalog()
+            return patched
           }
           if (path.endsWith('/imports')) {
             if (!importRefused) {
