@@ -1,7 +1,7 @@
 ---
 title: Federation
 description: Configure and operate trusted Kata hub-and-spoke federation across SQLite or PostgreSQL daemons.
-last_edited: 2026-12-07
+last_edited: 2026-12-08
 ---
 
 # Federation
@@ -1561,11 +1561,15 @@ Choose `intent` based on what the local replica needs:
   local data.
 
 Before asking the helper for approval, Kata saves its candidate credential. If
-approval is pending, waiting for sign-in, or hit by a temporary failure, Kata
-retries the same request, including after a restart. A `denied` or `conflict`
-decision stops automatic authorization retries and shows up as a conflict in
-daemon health. Restarting does not clear that decision; remove the mapping and
-restart to release the saved request before you configure a new one.
+approval is pending, waiting for sign-in, denied, or hit by a temporary
+failure, Kata retries the same request with bounded exponential backoff,
+including after a restart. While denied, `kata federation status` reports the
+denied provider status and a pending `reconciliation` schedule; once access is
+granted on the hub, syncing resumes automatically without editing `config.toml`
+or removing local data. A `conflict` decision stops automatic authorization
+retries and shows up as a conflict in daemon health. Restarting does not clear
+a `conflict` decision; remove the mapping and restart to release the saved
+request before you configure a new one.
 
 After approval, ordinary sync uses the saved credential directly and does not
 run the helper for every task. The provider controls approval and whether
@@ -1574,8 +1578,20 @@ supplied expiry without displaying credentials or helper arguments.
 
 At startup, Kata does not contact the hub for a mapping whose binding already
 matches its approved credential, so new and changed mappings are not queued
-behind connected ones. The federation runner reports a hub that later refuses
-such a project in `sync_retry`.
+behind connected ones. When the hub later refuses a provider-managed credential
+with HTTP `401` or `403`, the federation runner reports it in `sync_retry` and
+asks the reconciler to check the saved request with the provider's read-only
+`confirm_ended` operation. If the provider cannot confirm that access ended,
+Kata keeps the saved credential and binding intact and lets `sync_retry` retry
+later. Once `confirm_ended` returns `released`, Kata records that confirmation,
+sends `release` for the ended request, mints a fresh request and candidate
+token, and authorizes the replacement automatically while keeping the local
+project, its tasks, cursors, and unsent local edits. Sync, direct pushes, and
+forwarded requests wait until the provider returns `ready`. If a rotated
+approval for a bound replica names a different actor than the binding, Kata
+refuses to save it as `ready` (`binding_conflict`) and keeps local edits
+unquarantined until the provider approves the bound actor or you leave and
+rejoin.
 
 If the helper cannot run, exits with an error, or answers with something Kata
 cannot read, the mapping stays pending with the category `provider_failed` and
@@ -1637,9 +1653,11 @@ On restart, Kata:
    is already running finishes first, and new syncs wait for this step.
 
 Until the provider approves the new request, the replica cannot sync with the
-hub. Its local tasks stay readable. Pending approval and temporary failures
-retry as for a first approval. A `denied` decision keeps the replica and its
-data; restore the earlier intent and restart to ask for that access again.
+hub. Its local tasks stay readable. Pending approval, denials, and temporary
+failures retry as for a first approval. A `denied` decision keeps the replica
+and its data and recovers automatically once the requested access is granted;
+you can also restore the earlier intent and restart to ask for that access
+again.
 An approval for a different hub project is refused as `binding_conflict`, and
 the binding is unchanged. A switch also reports `binding_conflict`, and contacts
 no provider, while an interrupted `kata federation rebind` has left the binding

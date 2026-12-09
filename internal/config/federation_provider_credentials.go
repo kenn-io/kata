@@ -31,6 +31,11 @@ type FederationProviderCredential struct {
 	// revoked the approval, so the next attempt finishes the release and asks
 	// for a new approval even when the mapping's intent matches this one.
 	ReleaseStarted bool `toml:"release_started,omitempty"`
+	// EndedConfirmed records that confirm_ended reported the saved request's
+	// access has already ended on the hub. The next attempt finishes release
+	// and replaces the request with a fresh candidate without blocking on
+	// unsent local work.
+	EndedConfirmed bool `toml:"ended_confirmed,omitempty"`
 }
 
 // Equal compares the whole retained credential by value, including optional
@@ -61,6 +66,7 @@ func (credential FederationCredential) Equal(other FederationCredential) bool {
 		left.EnrollmentID != right.EnrollmentID ||
 		left.PreviousActor != right.PreviousActor ||
 		left.ReleaseStarted != right.ReleaseStarted ||
+		left.EndedConfirmed != right.EndedConfirmed ||
 		!left.ExpiresAt.Equal(right.ExpiresAt)) {
 		return false
 	}

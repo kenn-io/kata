@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"uuid"
 
 	"go.kenn.io/kata/internal/httpurl"
 
@@ -110,14 +111,15 @@ type ProjectReconciliationStatus struct {
 }
 
 type reconciliationState struct {
-	state             string
-	terminal          bool
-	nextAttempt       time.Time
-	nextDelay         time.Duration
-	lastAttempt       *time.Time
-	lastSuccess       *time.Time
-	lastErrorCategory string
-	lastErrorStatus   int
+	state               string
+	terminal            bool
+	checkEndedRequestID uuid.UUID
+	nextAttempt         time.Time
+	nextDelay           time.Duration
+	lastAttempt         *time.Time
+	lastSuccess         *time.Time
+	lastErrorCategory   string
+	lastErrorStatus     int
 }
 
 // Reconciler serially reconciles due mappings while maintaining independent
@@ -134,6 +136,7 @@ type Reconciler struct {
 	projectEventSinkFrom func(db.Event, activity.Admission)
 	drainAdmission       activity.WaitableAdmission
 	logger               *log.Logger
+	recheck              chan struct{}
 
 	mu           sync.Mutex
 	states       []reconciliationState
@@ -160,6 +163,7 @@ func NewReconciler(cfg ReconcilerConfig) *Reconciler {
 		projectEventSinkFrom: cfg.ProjectEventSinkFrom,
 		drainAdmission:       cfg.DrainAdmission,
 		logger:               cfg.Logger,
+		recheck:              make(chan struct{}, 1),
 		states:               make([]reconciliationState, len(targets)),
 	}
 }
@@ -173,6 +177,13 @@ func (r *Reconciler) Run(ctx context.Context) error {
 		return err
 	}
 	for {
+		// Drain any wakeup queued before this scan; targets modified before
+		// this point are visited in the loop below, while a concurrent
+		// NotifyProviderRefused after this point re-arms r.recheck.
+		select {
+		case <-r.recheck:
+		default:
+		}
 		now := r.clock.Now()
 		attempted := false
 		admissionReopened := false
@@ -200,12 +211,12 @@ func (r *Reconciler) Run(ctx context.Context) error {
 			}
 			attempted = true
 			attemptAt := r.clock.Now()
-			r.markAttemptStarted(i, attemptAt)
+			refusedRequestID := r.startAttempt(i, attemptAt)
 			err := func() error {
 				if drain != nil {
 					defer drain.Release()
 				}
-				return r.reconcile(ctx, r.targets[i], drain)
+				return r.reconcile(ctx, r.targets[i], drain, refusedRequestID)
 			}()
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return ctxErr
@@ -221,8 +232,12 @@ func (r *Reconciler) Run(ctx context.Context) error {
 
 		next, ok := r.nextDue()
 		if !ok {
-			<-ctx.Done()
-			return ctx.Err()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-r.recheck:
+				continue
+			}
 		}
 		delay := next.Sub(r.clock.Now())
 		if delay <= 0 {
@@ -233,6 +248,9 @@ func (r *Reconciler) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			timer.Stop()
 			return ctx.Err()
+		case <-r.recheck:
+			timer.Stop()
+			continue
 		case <-timer.C():
 			timer.Stop()
 		}
@@ -308,7 +326,41 @@ func (r *Reconciler) ProjectStatus(spokeProject string) (ProjectReconciliationSt
 	return ProjectReconciliationStatus{}, false
 }
 
-func (r *Reconciler) reconcile(ctx context.Context, target Target, drain *activity.Lease) error {
+// NotifyProviderRefused wakes reconciliation for a provider-managed spoke
+// whose hub rejected requestID with 401 or 403, so Kata can confirm whether
+// that request ended and replace it without manual teardown.
+func (r *Reconciler) NotifyProviderRefused(spokeProject string, requestID uuid.UUID) {
+	if r == nil || requestID == (uuid.UUID{}) {
+		return
+	}
+	r.mu.Lock()
+	signaled := false
+	for i := range r.targets {
+		if r.targets[i].removeProvider != nil ||
+			len(r.targets[i].Mapping.CredentialProvider) == 0 ||
+			r.targets[i].Mapping.SpokeProject != spokeProject {
+			continue
+		}
+		state := &r.states[i]
+		if state.terminal {
+			continue
+		}
+		state.checkEndedRequestID = requestID
+		if state.state == "reconciled" {
+			state.nextAttempt = time.Time{}
+		}
+		signaled = true
+	}
+	r.mu.Unlock()
+	if signaled && r.recheck != nil {
+		select {
+		case r.recheck <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (r *Reconciler) reconcile(ctx context.Context, target Target, drain *activity.Lease, refusedRequestID uuid.UUID) error {
 	if target.removeProvider != nil {
 		if retained, err := r.providerMappingRetained(ctx, *target.removeProvider); err != nil || retained {
 			return err
@@ -342,7 +394,7 @@ func (r *Reconciler) reconcile(ctx context.Context, target Target, drain *activi
 	}
 	return reconcileMapping(
 		ctx, r.store, r.credentials, hub, target.Catalog, target.Mapping, r.wake,
-		projectEventSink, r.projectResetSink,
+		projectEventSink, r.projectResetSink, refusedRequestID,
 	)
 }
 
@@ -350,8 +402,13 @@ func (r *Reconciler) due(index int, now time.Time) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	state := r.states[index]
-	return state.state != "reconciled" && !state.terminal &&
-		(state.nextAttempt.IsZero() || !state.nextAttempt.After(now))
+	if state.terminal {
+		return false
+	}
+	if state.state == "reconciled" {
+		return state.checkEndedRequestID != (uuid.UUID{})
+	}
+	return state.nextAttempt.IsZero() || !state.nextAttempt.After(now)
 }
 
 func (r *Reconciler) nextDue() (time.Time, bool) {
@@ -360,7 +417,13 @@ func (r *Reconciler) nextDue() (time.Time, bool) {
 	var next time.Time
 	for i := range r.states {
 		state := &r.states[i]
-		if state.state == "reconciled" || state.terminal {
+		if state.terminal {
+			continue
+		}
+		if state.state == "reconciled" {
+			if state.checkEndedRequestID != (uuid.UUID{}) {
+				return r.clock.Now(), true
+			}
 			continue
 		}
 		if next.IsZero() || state.nextAttempt.Before(next) {
@@ -370,10 +433,13 @@ func (r *Reconciler) nextDue() (time.Time, bool) {
 	return next, !next.IsZero()
 }
 
-func (r *Reconciler) markAttemptStarted(index int, attemptAt time.Time) {
+func (r *Reconciler) startAttempt(index int, attemptAt time.Time) uuid.UUID {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.states[index].lastAttempt = new(attemptAt)
+	refusedRequestID := r.states[index].checkEndedRequestID
+	r.states[index].checkEndedRequestID = uuid.UUID{}
+	return refusedRequestID
 }
 
 func (r *Reconciler) recordAttempt(index int, attemptAt time.Time, err error) {
@@ -387,7 +453,7 @@ func (r *Reconciler) recordAttempt(index int, attemptAt time.Time, err error) {
 			stateName = "conflict"
 		}
 		if decision, ok := errors.AsType[*providerDecisionError](err); ok &&
-			(decision.status == federationprovider.StatusDenied || decision.status == federationprovider.StatusConflict) {
+			decision.status == federationprovider.StatusConflict {
 			stateName = "conflict"
 			terminal = true
 		}
@@ -515,7 +581,7 @@ func ReconcileMapping(
 	mapping config.FederationProjectConfig,
 	wake func(),
 ) error {
-	return reconcileMapping(ctx, store, credentials, hub, catalog, mapping, wake, nil, nil)
+	return reconcileMapping(ctx, store, credentials, hub, catalog, mapping, wake, nil, nil, uuid.UUID{})
 }
 
 func reconcileMapping(
@@ -528,9 +594,10 @@ func reconcileMapping(
 	wake func(),
 	projectEventSink func(db.Event),
 	projectResetSink func(projectID, cursor int64),
+	refusedRequestID uuid.UUID,
 ) error {
 	if mapping.CredentialProvider != nil {
-		return reconcileProviderMapping(ctx, store, credentials, catalog, mapping, wake, projectEventSink, projectResetSink)
+		return reconcileProviderMapping(ctx, store, credentials, catalog, mapping, wake, projectEventSink, projectResetSink, refusedRequestID)
 	}
 	if store == nil || credentials == nil || hub == nil ||
 		mapping.Hub != catalog.Name ||

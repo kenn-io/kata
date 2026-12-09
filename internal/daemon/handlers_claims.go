@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -718,10 +719,21 @@ func remapCachedClaimActionResponse(
 	return remote, nil
 }
 
+const defaultClaimHubHTTPTimeout = 10 * time.Second
+
 func claimForwardClient(
 	ctx context.Context,
 	cfg ServerConfig,
 	binding db.FederationBinding,
+) (*claimHubClient, config.FederationCredential, error) {
+	return claimForwardClientWithTimeout(ctx, cfg, binding, defaultClaimHubHTTPTimeout)
+}
+
+func claimForwardClientWithTimeout(
+	ctx context.Context,
+	cfg ServerConfig,
+	binding db.FederationBinding,
+	timeout time.Duration,
 ) (*claimHubClient, config.FederationCredential, error) {
 	project, err := cfg.DB.ProjectByID(ctx, binding.ProjectID)
 	if err != nil {
@@ -731,7 +743,7 @@ func claimForwardClient(
 	if err != nil {
 		return nil, config.FederationCredential{}, internalAPIError(err)
 	}
-	return newClaimForwardClient(ctx, binding, cred)
+	return newClaimForwardClientWithTimeout(ctx, binding, cred, timeout)
 }
 
 // Show classifies optional setup cancellation before API conversion loses
@@ -749,8 +761,15 @@ func showClaimForwardClient(ctx context.Context, cfg ServerConfig, binding db.Fe
 }
 
 func newClaimForwardClient(ctx context.Context, binding db.FederationBinding, cred config.FederationCredential) (*claimHubClient, config.FederationCredential, error) {
+	return newClaimForwardClientWithTimeout(ctx, binding, cred, defaultClaimHubHTTPTimeout)
+}
+
+func newClaimForwardClientWithTimeout(ctx context.Context, binding db.FederationBinding, cred config.FederationCredential, timeout time.Duration) (*claimHubClient, config.FederationCredential, error) {
 	if cred.RelayEnrollmentPending {
 		return nil, config.FederationCredential{}, api.NewError(http.StatusServiceUnavailable, "federation_offline", "relay enrollment pending", "finish bridge enrollment before forwarding claims", nil)
+	}
+	if cred.ProviderAuthorizationPending() {
+		return nil, config.FederationCredential{}, api.NewError(http.StatusServiceUnavailable, "federation_offline", "federation provider authorization pending", "wait for provider authorization before forwarding requests", nil)
 	}
 	if strings.TrimSpace(cred.Token) == "" {
 		return nil, config.FederationCredential{}, api.NewError(http.StatusServiceUnavailable, "federation_offline", "federation claim credentials are unavailable", "", nil)
@@ -758,7 +777,7 @@ func newClaimForwardClient(ctx context.Context, binding db.FederationBinding, cr
 	cred = config.FederationTransportCredential(
 		binding.HubURL, binding.HubProjectID, binding.AllowInsecure, cred,
 	)
-	client, err := newClaimHubClient(ctx, cred.HubURL, cred.Token, cred.AllowInsecure, cred.Signing)
+	client, err := newClaimHubClientWithTimeout(ctx, cred.HubURL, cred.Token, cred.AllowInsecure, cred.Signing, timeout)
 	if err != nil {
 		return nil, config.FederationCredential{}, api.NewError(http.StatusServiceUnavailable, "federation_offline", err.Error(), "", nil)
 	}
@@ -876,6 +895,58 @@ func isTransportClaimError(err error) bool {
 	return !errors.As(err, &statusErr)
 }
 
+// isAmbiguousClaimError reports errors where a transmitted claim request may
+// still have committed on the hub, including transport drops, upstream relay
+// post-commit errors (such as claim_pending, federation_pull_failed, any error
+// carrying data.sent=true or data.pending=true, or internal_error), and
+// reverse-proxy gateway 5xx responses without a Kata error envelope.
+// Pre-transmission refusals (federation_offline with sent!=true,
+// access_unavailable, admission/busy) and definitive 4xx conflicts return false.
+func isAmbiguousClaimError(err error) bool {
+	if forwardedHubBusy(err) != nil {
+		return false
+	}
+	if isTransportClaimError(err) {
+		return true
+	}
+	statusErr, ok := errors.AsType[*claimHubStatusError](err)
+	if !ok || statusErr == nil {
+		return false
+	}
+	var env api.ErrorEnvelope
+	if json.Unmarshal([]byte(statusErr.Body), &env) == nil && env.Error.Data != nil {
+		if sent, ok := env.Error.Data["sent"].(bool); ok && sent {
+			return true
+		}
+		if pending, ok := env.Error.Data["pending"].(bool); ok && pending {
+			return true
+		}
+	}
+	code := hubStatusErrorCode(statusErr)
+	if code == api.CodeClaimPending || code == "federation_pull_failed" {
+		return true
+	}
+	if statusErr.StatusCode >= http.StatusInternalServerError && statusErr.StatusCode < 600 {
+		return code != "federation_offline" && code != "access_unavailable"
+	}
+	return false
+}
+
+// isDefinitiveClaimRejection reports 4xx hub rejections (excluding 429 busy)
+// that definitively resolve a claim attempt and allow clearing a saved retry
+// identifier. Transient 5xx refusals (federation_offline, access_unavailable,
+// server_busy) and transport errors do not clear an earlier pending attempt.
+func isDefinitiveClaimRejection(err error) bool {
+	if isAmbiguousClaimError(err) || forwardedHubBusy(err) != nil {
+		return false
+	}
+	statusErr, ok := errors.AsType[*claimHubStatusError](err)
+	if !ok || statusErr == nil {
+		return false
+	}
+	return statusErr.StatusCode >= http.StatusBadRequest && statusErr.StatusCode < http.StatusInternalServerError
+}
+
 type claimHubClient struct {
 	baseURL      string
 	client       *http.Client
@@ -934,12 +1005,22 @@ func newClaimHubClient(
 	allowInsecure bool,
 	signing *signingpolicy.Source,
 ) (*claimHubClient, error) {
-	httpClient, err := newClaimHubHTTPClient(ctx, baseURL)
+	return newClaimHubClientWithTimeout(ctx, baseURL, token, allowInsecure, signing, defaultClaimHubHTTPTimeout)
+}
+
+func newClaimHubClientWithTimeout(
+	ctx context.Context,
+	baseURL, token string,
+	allowInsecure bool,
+	signing *signingpolicy.Source,
+	timeout time.Duration,
+) (*claimHubClient, error) {
+	httpClient, err := newClaimHubHTTPClient(ctx, baseURL, timeout)
 	if err != nil {
 		if errors.Is(err, errClaimHubTransportUnavailable) {
 			return &claimHubClient{
 				baseURL:      strings.TrimRight(baseURL, "/"),
-				client:       &http.Client{Timeout: 10 * time.Second},
+				client:       &http.Client{Timeout: timeout},
 				transportErr: err,
 			}, nil
 		}
@@ -971,9 +1052,16 @@ func configureClaimHubBearerClient(c *http.Client, baseURL, token string, allowI
 	return policy.ConfigureClient(c, baseURL, token)
 }
 
-func newClaimHubHTTPClient(ctx context.Context, baseURL string) (*http.Client, error) {
+var claimHubTransportForTest func(baseURL string) http.RoundTripper
+
+func newClaimHubHTTPClient(ctx context.Context, baseURL string, timeout time.Duration) (*http.Client, error) {
 	if !strings.HasPrefix(baseURL, "http://kata.invalid") {
-		return &http.Client{Timeout: 10 * time.Second}, nil
+		if fn := claimHubTransportForTest; fn != nil {
+			if tr := fn(baseURL); tr != nil {
+				return &http.Client{Transport: tr, Timeout: timeout}, nil
+			}
+		}
+		return &http.Client{Timeout: timeout}, nil
 	}
 	ns, err := daemonruntime.NewNamespace()
 	if err != nil {
@@ -996,7 +1084,7 @@ func newClaimHubHTTPClient(ctx context.Context, baseURL string) (*http.Client, e
 		if !claimHubPing(ctx, probe) {
 			continue
 		}
-		return &http.Client{Transport: claimUnixTransport(path), Timeout: 10 * time.Second}, nil
+		return &http.Client{Transport: claimUnixTransport(path), Timeout: timeout}, nil
 	}
 	return nil, fmt.Errorf("%w: no unix-socket daemon found", errClaimHubTransportUnavailable)
 }
@@ -1055,6 +1143,7 @@ func (c *claimHubClient) ClaimIssue(
 	hubProjectID int64,
 	ref string,
 	body api.ClaimRequestBody,
+	attemptID string,
 ) (api.ClaimResponseBody, error) {
 	if c.transportErr != nil {
 		return api.ClaimResponseBody{}, c.transportErr
@@ -1070,6 +1159,13 @@ func (c *claimHubClient) ClaimIssue(
 		return api.ClaimResponseBody{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if attemptID != "" {
+		req.Header.Set(api.ClaimAttemptHeader, attemptID)
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		remainingMS := max(time.Until(deadline).Milliseconds(), int64(1))
+		req.Header.Set(api.RequestTimeoutHeader, strconv.FormatInt(remainingMS, 10))
+	}
 	if err := addClaimForwardProjectScope(ctx, req); err != nil {
 		return api.ClaimResponseBody{}, err
 	}
@@ -1113,6 +1209,17 @@ func applyForwardedAssignmentClaim(
 	issueUID string,
 	forwarded api.ClaimResponseBody,
 ) (*api.ClaimResponse, error) {
+	unlockApply, err := cfg.forwardedClaims.lockApply(ctx, issueUID)
+	if err != nil {
+		return nil, err
+	}
+	defer unlockApply()
+
+	pendingPublish := cfg.forwardedClaims.takeUnpublishedIssue(issueUID)
+	defer func() {
+		cfg.forwardedClaims.setUnpublishedIssue(issueUID, pendingPublish)
+	}()
+
 	receivedEvents := make([]db.Event, 0, len(forwarded.ReplayEvents)+len(forwarded.Events))
 	receivedEvents = append(receivedEvents, forwarded.ReplayEvents...)
 	receivedEvents = append(receivedEvents, forwarded.Events...)
@@ -1121,10 +1228,9 @@ func applyForwardedAssignmentClaim(
 		allUIDs = append(allUIDs, event.UID)
 	}
 	type eventGroup struct {
-		projectID    int64
-		eventUIDs    []string
-		insertedUIDs map[string]struct{}
-		seenUIDs     map[string]struct{}
+		projectID int64
+		eventUIDs []string
+		seenUIDs  map[string]struct{}
 	}
 	groupsByProject := make(map[int64]*eventGroup)
 	groups := make([]*eventGroup, 0, len(receivedEvents))
@@ -1146,8 +1252,8 @@ func applyForwardedAssignmentClaim(
 		group := groupsByProject[eventProjectID]
 		if group == nil {
 			group = &eventGroup{
-				projectID: eventProjectID, insertedUIDs: make(map[string]struct{}),
-				seenUIDs: make(map[string]struct{}),
+				projectID: eventProjectID,
+				seenUIDs:  make(map[string]struct{}),
 			}
 			groupsByProject[eventProjectID] = group
 			groups = append(groups, group)
@@ -1161,7 +1267,7 @@ func applyForwardedAssignmentClaim(
 			return nil, err
 		}
 		if inserted {
-			group.insertedUIDs[event.UID] = struct{}{}
+			pendingPublish[event.UID] = struct{}{}
 		}
 	}
 	for _, group := range groups {
@@ -1175,16 +1281,19 @@ func applyForwardedAssignmentClaim(
 		if err != nil {
 			return nil, err
 		}
-		insertedEvents := make([]db.Event, 0, len(group.insertedUIDs))
+		publishEvents := make([]db.Event, 0, len(stored))
 		for _, event := range stored {
 			storedByUID[event.UID] = event
-			if _, inserted := group.insertedUIDs[event.UID]; inserted {
-				insertedEvents = append(insertedEvents, event)
+			if _, ok := pendingPublish[event.UID]; ok {
+				publishEvents = append(publishEvents, event)
 			}
 		}
 		// Publish each committed event under its envelope project before any
 		// response-only issue or projection read can fail.
-		cfg.Publish().Events(group.projectID, insertedEvents)
+		cfg.Publish().Events(group.projectID, publishEvents)
+		for _, event := range publishEvents {
+			delete(pendingPublish, event.UID)
+		}
 	}
 	events := make([]db.Event, 0, len(allUIDs))
 	for _, uid := range allUIDs {

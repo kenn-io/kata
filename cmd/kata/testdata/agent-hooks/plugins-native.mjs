@@ -49,13 +49,14 @@ async function start(id){
  for(const h of registrations){if(api==='amp')await h.get('session.start')?.({thread:{id}},{$:async()=>({exitCode:0,stdout:workspace+'\n',stderr:''}),system:{}});
  else if(api==='v1')await h['chat.message']?.({sessionID:id},{});else await h.get('prompt')?.({sessionID:id,prompt:{text:'hello'}})}
 }
-async function prompt(id){
+async function contextMessages(id){
  const system=api==='v2'?[{type:'text',text:'authored'}]:['authored'];let messages=[];
  for(const h of registrations){if(api==='amp'){const r=await h.get('agent.start')?.({thread:{id}},{$:async()=>({exitCode:0,stdout:workspace+'\n',stderr:''}),system:{}});if(r?.message){assert.equal(r.message.display,false);messages.push(r.message.content)}}
  else if(api==='v1')await h['experimental.chat.system.transform']?.({sessionID:id},{system});else await h.get('context')?.({sessionID:id,system})}
  if(api!=='amp'){assert.deepEqual(system[0],api==='v2'?{type:'text',text:'authored'}:'authored');messages=system.slice(1).map(s=>typeof s==='string'?s:s.text)}
- assert.equal(messages.length,1,'one selected context contribution');return messages[0];
+ return messages;
 }
+async function prompt(id){const messages=await contextMessages(id);assert.equal(messages.length,1,'one selected context contribution');return messages[0];}
 if(mode==='project-context-lookup-failure'){
  const system=[{type:'text',text:'authored'}];
  await registrations[0].get('context')({sessionID:'other-session',system});
@@ -80,7 +81,12 @@ if(api!=='amp'){
  const parentCalls=await attentionCalls();assert.equal(parentCalls.length,1);
  await start('child-session');await start('lookup-failure');await start('lookup-missing');
  assert.deepEqual(await attentionCalls(),parentCalls,'child or unresolved sessions cannot replace parent attention ownership');
- assert.match(await prompt('child-session'),/fresh request/,'child context still refreshes inbox');
+ assert.deepEqual(await contextMessages('child-session'),[],'a child session gets neither the contract nor the inbox');
+ if(api==='v1'){
+  for(const id of ['lookup-failure','lookup-missing'])assert.match(await prompt(id),/contract:source/,'an unresolved v1 lookup keeps the contract');
+  const system=['authored'];for(const h of registrations)await h['experimental.chat.system.transform']?.({},{system});
+  assert.match(system.slice(1).join('\n'),/contract:source/,'a v1 transform without a session id keeps the contract');
+ }
 }
 if(api==='amp'&&mode==='single-user-contract-retry'){
  const concurrent=await Promise.all([prompt('native-session'),prompt('native-session')]);
