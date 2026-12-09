@@ -113,7 +113,7 @@ var storageScenarios = []scenario{
 		return nil
 	}},
 	{name: "FederationPublicationAuditHistory", runWithBackend: func(t *testing.T, store db.Storage, backend Backend) error {
-		RunFederationPublicationAuditHistory(t, store, backend)
+		runFederationPublicationAuditHistory(t, store, backend)
 		return nil
 	}},
 	{name: "FederationPublicationNativeCapture", runWithBackend: func(t *testing.T, store db.Storage, backend Backend) error {

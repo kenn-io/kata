@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -374,9 +375,7 @@ func TestAdoptionFrozenResume(t *testing.T) {
 						var response api.FederationPublicationBody
 						require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &response))
 						replays = append(replays, response.Replayed)
-						for key, values := range recorder.Header() {
-							w.Header()[key] = values
-						}
+						maps.Copy(w.Header(), recorder.Header())
 						w.WriteHeader(recorder.Code)
 						_, _ = w.Write(recorder.Body.Bytes())
 						return

@@ -10,7 +10,7 @@ import (
 	"go.kenn.io/kata/internal/federationpublication"
 )
 
-func RunFederationPublicationAuditHistory(t *testing.T, target db.Storage, backend Backend) {
+func runFederationPublicationAuditHistory(t *testing.T, target db.Storage, backend Backend) {
 	for _, kind := range []string{"claim", "schedule"} {
 		t.Run(kind, func(t *testing.T) {
 			ctx := t.Context()
