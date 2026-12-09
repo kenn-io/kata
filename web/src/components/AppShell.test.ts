@@ -2821,6 +2821,8 @@ describe('AppShell', () => {
     },
   )
   test('offers repository and agent setup only for an empty workspace on a local daemon', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
     const empty = snapshot()
     empty.catalog = []
     empty.collection = []
@@ -2845,6 +2847,8 @@ describe('AppShell', () => {
     ]
     expect(setup().every((element) => element !== null)).toBe(true)
     expect(screen.getByRole('region', { name: 'Add a task' })).not.toBeNull()
+    await fireEvent.click(screen.getByRole('button', { name: 'Copy kata init' }))
+    expect(writeText).toHaveBeenCalledWith('kata init')
 
     // `kata init` on this machine cannot reach a remote daemon.
     await view.rerender({

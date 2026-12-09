@@ -956,6 +956,10 @@ func federationLeaveCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			a.client, err = longRunningClientForResolved(ctx, a.resolved)
+			if err != nil {
+				return err
+			}
 			disposition := "detach"
 			if deleteFlag {
 				disposition = "archive"
@@ -2499,6 +2503,10 @@ func formatProviderStatus(status string) string {
 		return "waiting for project approval"
 	case federationprovider.StatusSignInRequired:
 		return "sign in through the configured credential provider"
+	case federationprovider.StatusDenied:
+		return "denied by the credential provider; retrying automatically; grant access on the hub to resume"
+	case "pending":
+		return "waiting for the credential provider to approve the request; sync resumes automatically"
 	case "cleanup_pending":
 		return "cleanup pending; retry federation leave when the provider is available"
 	case federationprovider.StatusReleased:

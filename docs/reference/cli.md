@@ -84,7 +84,7 @@ Kata writes errors to stderr in your selected output mode.
 | 4 | Not found. |
 | 5 | Conflict. |
 | 6 | Confirmation required. |
-| 7 | Daemon unavailable or server busy. |
+| 7 | Daemon unavailable, federation offline, claim pending, or server busy. |
 | 8 | Wait timeout. |
 
 CLI panics exit with code 1 as internal errors, while daemon and background task
@@ -1381,6 +1381,15 @@ individual identity tokens. See
 Pass `--if-unowned` when competing workers must claim only a currently
 unassigned issue; it conflicts even if the current actor already holds the
 assignment. `--force` may replace another actor's assignment.
+
+On a push-enabled spoke, `kata claim --ttl` bounds its pending push, hub claim,
+and move recovery under one deadline inside `KATA_HTTP_TIMEOUT` (default 5 s).
+If the hub stalls before the claim is sent, Kata exits with code 7 and
+`federation_offline`, naming the project and hub leg. If the request was already
+written to the hub, Kata exits with code 7 and `claim_pending`; retrying the
+same `--if-unowned --ttl` command on that spoke recovers the assignment if the
+first attempt committed on the hub, without taking over another session's claim.
+Raise `KATA_HTTP_TIMEOUT` when a slow hub needs more time.
 
 An actual owner change advances the issue revision, while a repeated permanent
 claim by the same owner does not. Passing `--if-match` on a later metadata write

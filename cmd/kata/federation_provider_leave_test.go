@@ -32,7 +32,7 @@ func TestProviderCleanupStartupReportsUnreadableCredentials(t *testing.T) {
 	workers := newDaemonWorkerGroup()
 	var health func() api.FederationConfigHealth
 	require.NotPanics(t, func() {
-		health, _ = startFederationConfigReconciler(ctx, workers, nil, &config.DaemonConfig{}, env.DB, nil, nil, nil, nil)
+		health, _, _ = startFederationConfigReconciler(ctx, workers, nil, &config.DaemonConfig{}, env.DB, nil, nil, nil, nil)
 	})
 	require.NotNil(t, health)
 	waitCtx, stopWaiting := context.WithTimeout(t.Context(), 3*time.Second)
@@ -44,8 +44,6 @@ func TestProviderCleanupStartupReportsUnreadableCredentials(t *testing.T) {
 
 func TestFederationLeaveUsesProviderAndRetainsOfflineCleanup(t *testing.T) {
 	resetFlags(t)
-	// The HTTP request must cover the external helper's bounded attempt.
-	t.Setenv("KATA_HTTP_TIMEOUT", (2 * federationprovider.AttemptTimeout).String())
 	env := testenv.New(t)
 	t.Setenv("KATA_TEST_LEAVE_PROVIDER", "1")
 	t.Setenv("KATA_TEST_LEAVE_DECISION", "unavailable")
@@ -84,8 +82,12 @@ func TestFederationLeaveUsesProviderAndRetainsOfflineCleanup(t *testing.T) {
 	require.True(t, found)
 	assert.True(t, c.Equal(untouched), "archive refusal must precede provider release")
 
+	t.Setenv("KATA_TEST_LEAVE_DELAY", "3s")
+	t.Setenv("KATA_HTTP_TIMEOUT", "2s")
 	_, _, err = runCmdCapture(t, env, "federation", "leave", "--project", project.Name, "--yes")
+	t.Setenv("KATA_HTTP_TIMEOUT", "5s")
 	require.Error(t, err)
+	t.Setenv("KATA_TEST_LEAVE_DELAY", "")
 	assert.Contains(t, err.Error(), "cleanup is pending")
 	binding, err := env.DB.FederationBindingByProject(t.Context(), project.ID)
 	require.NoError(t, err)
@@ -138,7 +140,7 @@ func TestFederationLeaveUsesProviderAndRetainsOfflineCleanup(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	workers := newDaemonWorkerGroup()
-	health, _ := startFederationConfigReconciler(ctx, workers, nil, &config.DaemonConfig{}, env.DB, cancel, nil, nil, nil)
+	health, _, _ := startFederationConfigReconciler(ctx, workers, nil, &config.DaemonConfig{}, env.DB, cancel, nil, nil, nil)
 	require.NotNil(t, health)
 	waitCtx, waitCancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer waitCancel()

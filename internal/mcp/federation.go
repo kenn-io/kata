@@ -516,7 +516,7 @@ func (h toolHandlers) federationLeave(ctx context.Context, _ *sdkmcp.CallToolReq
 		}
 	}
 	preflight, prepare, abort := phase == "preflight", phase == "prepare", phase == "abort"
-	response, err := h.options.Client.LeaveFederationReplica(ctx, &generated.LeaveFederationReplicaRequestOptions{PathParams: &generated.LeaveFederationReplicaPath{ProjectID: project.ID}, Body: &generated.LeaveFederationReplicaBody{Actor: &h.options.Actor, Disposition: &disposition, Force: optionalTrue(input.Force), Preflight: optionalTrue(preflight), Prepare: optionalTrue(prepare), Abort: optionalTrue(abort), PreparationID: optionalString(preparationID)}})
+	response, err := h.withLongRunningClient().options.Client.LeaveFederationReplica(ctx, &generated.LeaveFederationReplicaRequestOptions{PathParams: &generated.LeaveFederationReplicaPath{ProjectID: project.ID}, Body: &generated.LeaveFederationReplicaBody{Actor: &h.options.Actor, Disposition: &disposition, Force: optionalTrue(input.Force), Preflight: optionalTrue(preflight), Prepare: optionalTrue(prepare), Abort: optionalTrue(abort), PreparationID: optionalString(preparationID)}})
 	if err != nil {
 		return nil, FederationLeaveOutput{}, err
 	}

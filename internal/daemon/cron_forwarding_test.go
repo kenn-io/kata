@@ -436,6 +436,7 @@ func (s *overlappingPushStore) PendingFederationPushEvents(ctx context.Context, 
 }
 
 func TestCronSpokeForwardPushOnlyOverlap(t *testing.T) {
+	var pushReads atomic.Int32
 	f := newCronForwardFixture(t, func(f *cronForwardFixture, cfg *daemon.ServerConfig) {
 		enrollment := createClaimEnrollment(t, f.hub, f.hp.ID, f.spoke.DB.InstanceUID(), "push")
 		f.credential.Token = enrollment.Token
@@ -448,15 +449,18 @@ func TestCronSpokeForwardPushOnlyOverlap(t *testing.T) {
 			}
 			store := &overlappingPushStore{Storage: f.spoke.DB, arrivals: make(chan struct{}, 2), proceed: make(chan struct{})}
 			results := make(chan error, 2)
-			for range 2 {
-				go func() { results <- federation.PushDirectSpoke(ctx, store, b, c.HubProjectID, client) }()
+			go func() { results <- federation.PushDirectSpoke(ctx, store, b, c.HubProjectID, client) }()
+			select {
+			case <-store.arrivals:
+			case <-ctx.Done():
+				return ctx.Err()
 			}
-			for range 2 {
-				select {
-				case <-store.arrivals:
-				case <-ctx.Done():
-					return ctx.Err()
-				}
+			// A concurrent push on the same project joins the active flight
+			// instead of issuing a second PendingFederationPushEvents batch.
+			go func() { results <- federation.PushDirectSpoke(ctx, store, b, c.HubProjectID, client) }()
+			if err := federation.WaitDirectPushWaiterForTest(ctx, f.spoke.DB.InstanceUID(), b.ProjectID); err != nil {
+				close(store.proceed)
+				return err
 			}
 			close(store.proceed)
 			for range 2 {
@@ -464,6 +468,7 @@ func TestCronSpokeForwardPushOnlyOverlap(t *testing.T) {
 					return err
 				}
 			}
+			pushReads.Store(store.reads.Load())
 			return nil
 		}
 	})
@@ -471,6 +476,7 @@ func TestCronSpokeForwardPushOnlyOverlap(t *testing.T) {
 	require.NoError(t, err)
 	response, raw := f.put(t, cronHTTPUID(t), "")
 	require.Equalf(t, 200, response.StatusCode, "%s", raw)
+	require.Equal(t, int32(1), pushReads.Load(), "overlapping direct pushes must coalesce into one push flight")
 	require.Equal(t, int32(1), f.writes.Load())
 	require.Zero(t, f.polls.Load(), "push-only authoring must not poll")
 	events, err := f.hub.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: f.hp.ID, IssueUID: f.parent.UID, Types: []string{"issue.created"}, Limit: 10})

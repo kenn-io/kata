@@ -5,9 +5,13 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"net/http/httptrace"
+	"net/url"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -183,7 +187,7 @@ func registerOwnershipHandlers(humaAPI huma.API, cfg ServerConfig) {
 				"pass ttl_seconds to bound the assignment; enrollment claims cannot be permanent", nil)
 		}
 		if in.Body.TTLSeconds != nil {
-			forwarded, handled, forwardErr := forwardTimedAssignmentClaim(ctx, cfg, in, issue, actor)
+			forwarded, handled, forwardErr := forwardTimedAssignmentClaim(ctx, cfg, in, issue, actor, principal)
 			if handled {
 				return forwarded, forwardErr
 			}
@@ -196,6 +200,25 @@ func registerOwnershipHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if in.Body.TTLSeconds != nil {
 			ttl = time.Duration(*in.Body.TTLSeconds) * time.Second
 		}
+		attemptID := claimAttemptFromContext(ctx)
+		attemptKey := committedClaimKey{issueUID: issue.UID, actor: actor}
+		trackAttempt := in.Body.IfUnowned && in.Body.TTLSeconds != nil && attemptID != ""
+		var unlockClaim func()
+		if trackAttempt {
+			var lockErr error
+			unlockClaim, lockErr = cfg.forwardedClaims.lockClaim(ctx, attemptKey)
+			if lockErr != nil {
+				return nil, lockErr
+			}
+		}
+		releaseClaimLock := func() {
+			if unlockClaim != nil {
+				unlockClaim()
+				unlockClaim = nil
+			}
+		}
+		defer releaseClaimLock()
+
 		var result db.ClaimResult
 		err = cfg.DB.RetryTransient(ctx, func() error {
 			var err error
@@ -206,6 +229,34 @@ func registerOwnershipHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return err
 		})
 		if errors.Is(err, db.ErrAlreadyAssigned) {
+			if trackAttempt &&
+				result.CurrentOwner != nil && *result.CurrentOwner == actor &&
+				result.Issue.AssignmentExpiresOn != nil {
+				if committedEvents, matched := cfg.forwardedClaims.matchCommitted(
+					attemptKey, attemptID, principal.HolderInstanceUID,
+					*result.Issue.AssignmentExpiresOn, time.Now().UTC(),
+				); matched {
+					releaseClaimLock()
+					claimEvents, _, scopeErr := scopedMutationEvents(ctx, cfg.DB, committedEvents)
+					if scopeErr != nil {
+						return nil, scopeErr
+					}
+					var claimEvent *db.Event
+					if len(claimEvents) > 0 {
+						claimEvent = &claimEvents[len(claimEvents)-1]
+					}
+					out := &api.ClaimResponse{}
+					out.Body.Issue = result.Issue
+					out.Body.Event = claimEvent
+					out.Body.Events = nonNilEvents(claimEvents)
+					out.Body.Changed = false
+					if principal.Enrollment {
+						shapeEnrollmentClaimResponse(&out.Body)
+					}
+					return out, nil
+				}
+			}
+			releaseClaimLock()
 			currentOwner := "unknown"
 			if result.CurrentOwner != nil {
 				currentOwner = *result.CurrentOwner
@@ -224,11 +275,21 @@ func registerOwnershipHandlers(humaAPI huma.API, cfg ServerConfig) {
 				details)
 		}
 		if err != nil {
+			releaseClaimLock()
 			return nil, internalAPIError(err)
 		}
 
 		if result.Changed {
+			if trackAttempt && len(result.Events) > 0 && result.Issue.AssignmentExpiresOn != nil {
+				cfg.forwardedClaims.recordCommitted(
+					attemptKey, attemptID, principal.HolderInstanceUID,
+					*result.Issue.AssignmentExpiresOn, result.Events, time.Now().UTC(),
+				)
+			}
+			releaseClaimLock()
 			cfg.Publish().EventsByProject(result.Events)
+		} else {
+			releaseClaimLock()
 		}
 		var replayEvents []db.Event
 		if principal.Enrollment && result.Event != nil && result.Event.Type == "issue.assignment_renewed" {
@@ -380,18 +441,38 @@ func forwardTimedAssignmentClaim(
 	in *api.ClaimRequest,
 	issue db.Issue,
 	actor string,
+	principal claimPrincipal,
 ) (*api.ClaimResponse, bool, error) {
-	finishTransport, err := beginClaimFederationTransport(ctx, cfg, issue.ProjectID)
+	startedAt := time.Now()
+	budget := forwardClaimBudget(ctx)
+	claimCtx, cancelClaim := context.WithTimeout(ctx, budget)
+	defer cancelClaim()
+
+	finishTransport, err := beginClaimFederationTransport(claimCtx, cfg, issue.ProjectID)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, true, ctx.Err()
+		}
+		if claimCtx.Err() != nil {
+			projectName := claimProjectLabel(claimCtx, cfg.DB, issue.ProjectID)
+			return nil, true, claimTimeoutError(ctx, cfg, "federation_transport", projectName, "", startedAt, budget, false, err)
+		}
 		return nil, true, err
 	}
 	defer finishTransport()
 
-	binding, err := cfg.DB.FederationBindingByProject(ctx, issue.ProjectID)
+	binding, err := cfg.DB.FederationBindingByProject(claimCtx, issue.ProjectID)
 	if errors.Is(err, db.ErrNotFound) {
 		return nil, false, nil
 	}
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, true, ctx.Err()
+		}
+		if claimCtx.Err() != nil {
+			projectName := claimProjectLabel(claimCtx, cfg.DB, issue.ProjectID)
+			return nil, true, claimTimeoutError(ctx, cfg, "federation_transport", projectName, "", startedAt, budget, false, err)
+		}
 		return nil, true, internalAPIError(err)
 	}
 	if !binding.Enabled || binding.Role != db.FederationRoleSpoke {
@@ -403,33 +484,82 @@ func forwardTimedAssignmentClaim(
 		// error instead of forwarding a local-only write.
 		return nil, false, nil
 	}
-	remote, cred, err := claimForwardClient(ctx, cfg, binding)
+
+	projectName := claimProjectLabel(claimCtx, cfg.DB, issue.ProjectID)
+	hubHost := hubHostLabel(binding.HubURL)
+	canonicalHub := canonicalHubURL(binding.HubURL)
+
+	setRequestProgress(ctx, "claimIssue", "hub_client",
+		fmt.Sprintf("preparing hub connection to %s for project %s", hubHost, projectName),
+		projectName, hubHost)
+	remote, cred, err := claimForwardClientWithTimeout(claimCtx, cfg, binding, 0)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, true, ctx.Err()
+		}
+		if claimCtx.Err() != nil {
+			return nil, true, claimTimeoutError(ctx, cfg, "hub_client", projectName, hubHost, startedAt, budget, false, err)
+		}
 		return nil, true, err
 	}
 	if binding.RelayConfig == nil && cfg.FederationPushPending != nil {
-		kept, err := cfg.DB.FederationKeptIssue(ctx, binding.ProjectID, issue.UID)
+		kept, err := cfg.DB.FederationKeptIssue(claimCtx, binding.ProjectID, issue.UID)
 		if err != nil {
+			if ctx.Err() != nil {
+				return nil, true, ctx.Err()
+			}
+			if claimCtx.Err() != nil {
+				return nil, true, claimTimeoutError(ctx, cfg, "push_pending", projectName, hubHost, startedAt, budget, false, err)
+			}
 			return nil, true, internalAPIError(err)
 		}
 		if !kept {
-			targetID, err := db.PendingFederationMaterializingEventID(ctx, cfg.DB, binding.ProjectID, binding.PushCursorEventID, issue.UID)
+			targetID, err := db.PendingFederationMaterializingEventID(claimCtx, cfg.DB, binding.ProjectID, binding.PushCursorEventID, issue.UID)
 			if err != nil {
+				if ctx.Err() != nil {
+					return nil, true, ctx.Err()
+				}
+				if claimCtx.Err() != nil {
+					return nil, true, claimTimeoutError(ctx, cfg, "push_pending", projectName, hubHost, startedAt, budget, false, err)
+				}
 				return nil, true, internalAPIError(err)
 			}
 			if targetID > 0 {
-				// The push includes earlier events in ID order and stops after the target.
-				pushCtx, cancelPush := context.WithTimeout(ctx, 15*time.Second)
-				pushErr := cfg.FederationPushPending(db.WithFederationPushThrough(pushCtx, targetID), binding, cred)
-				cancelPush()
+				// The push includes earlier events in ID order, stops after the
+				// target, and shares this claim's single deadline.
+				pushDetail := fmt.Sprintf("waiting on hub %s to ingest pending events for project %s", hubHost, projectName)
+				setRequestProgress(ctx, "claimIssue", "push_pending", pushDetail, projectName, hubHost)
+				pushErr := cfg.FederationPushPending(db.WithFederationPushThrough(claimCtx, targetID), binding, cred)
 				if err := ctx.Err(); err != nil {
 					return nil, true, err
 				}
-				current, routeErr := cfg.DB.FederationBindingByProject(ctx, issue.ProjectID)
-				if routeErr != nil || !sameDocbankForwardRoute(current, binding) {
-					return nil, true, attachmentError(http.StatusServiceUnavailable, "federation_offline")
+				if claimCtx.Err() != nil {
+					if busy := syncHubBusy(pushErr, binding.HubURL); busy != nil {
+						logSlowForwardClaim(ctx, cfg, "push_pending", pushDetail, projectName, hubHost, startedAt, budget, false, pushErr)
+						return nil, true, busy
+					}
+					return nil, true, claimTimeoutError(ctx, cfg, "push_pending", projectName, hubHost, startedAt, budget, false, pushErr)
 				}
-				pending, err := pendingPushMayMaterializeIssue(ctx, cfg.DB, current, issue.UID)
+				current, routeErr := cfg.DB.FederationBindingByProject(claimCtx, issue.ProjectID)
+				if err := ctx.Err(); err != nil {
+					return nil, true, err
+				}
+				if claimCtx.Err() != nil {
+					return nil, true, claimTimeoutError(ctx, cfg, "push_pending", projectName, hubHost, startedAt, budget, false, routeErr)
+				}
+				if routeErr != nil || !sameDocbankForwardRoute(current, binding) {
+					return nil, true, api.NewError(http.StatusServiceUnavailable, "federation_offline",
+						fmt.Sprintf("federation route changed for project %s while pushing pending events; claim was not sent", projectName),
+						"retry the claim after federation sync settles",
+						map[string]any{"leg": "push_pending", "project": projectName, "hub": hubHost, "sent": false})
+				}
+				pending, err := pendingPushMayMaterializeIssue(claimCtx, cfg.DB, current, issue.UID)
+				if err := ctx.Err(); err != nil {
+					return nil, true, err
+				}
+				if claimCtx.Err() != nil {
+					return nil, true, claimTimeoutError(ctx, cfg, "push_pending", projectName, hubHost, startedAt, budget, false, err)
+				}
 				if err != nil {
 					return nil, true, internalAPIError(err)
 				}
@@ -437,27 +567,206 @@ func forwardTimedAssignmentClaim(
 					if busy := syncHubBusy(pushErr, binding.HubURL); busy != nil {
 						return nil, true, busy
 					}
-					return nil, true, attachmentError(http.StatusServiceUnavailable, "federation_offline")
+					return nil, true, api.NewError(http.StatusServiceUnavailable, "federation_offline",
+						fmt.Sprintf("failed to push pending events for project %s to hub %s; claim was not sent", projectName, hubHost),
+						"retry once federation sync catches up",
+						map[string]any{"leg": "push_pending", "project": projectName, "hub": hubHost, "sent": false})
 				}
 			}
 		}
 	}
+
 	body := in.Body
 	body.Actor = actor
-	forwarded, err := remote.ClaimIssue(ctx, cred.HubProjectID, issue.UID, body)
+	attemptKey := claimAttemptKey{
+		issueUID:          issue.UID,
+		actor:             actor,
+		callerInstanceUID: principal.HolderInstanceUID,
+	}
+	var ttl time.Duration
+	if body.TTLSeconds != nil {
+		ttl = time.Duration(*body.TTLSeconds) * time.Second
+	}
+	incomingAttempt := claimAttemptFromContext(ctx)
+	var attemptID string
+	managePending := body.IfUnowned && ttl > 0 && incomingAttempt == ""
+	if managePending {
+		unlockForward, lockErr := cfg.forwardedClaims.lockForward(claimCtx, attemptKey)
+		if lockErr != nil {
+			if ctx.Err() != nil {
+				return nil, true, ctx.Err()
+			}
+			return nil, true, claimTimeoutError(ctx, cfg, "hub_claim", projectName, hubHost, startedAt, budget, false, lockErr)
+		}
+		defer unlockForward()
+	}
+	if body.IfUnowned && ttl > 0 {
+		if incomingAttempt != "" {
+			// Downstream spoke forwarded its own attempt ID through this relay:
+			// namespace it under the authenticated downstream instance so
+			// competing spokes sharing an actor never collide.
+			attemptID = relayAttemptID(principal.HolderInstanceUID, incomingAttempt)
+		} else {
+			attemptID = cfg.forwardedClaims.attemptFor(attemptKey, canonicalHub, time.Now().UTC())
+		}
+	}
+
+	claimDetail := fmt.Sprintf("waiting on hub %s to confirm timed claim for project %s", hubHost, projectName)
+	setRequestProgress(ctx, "claimIssue", "hub_claim", claimDetail, projectName, hubHost)
+	forwarded, sent, err := sendForwardedClaim(claimCtx, remote, cred.HubProjectID, issue.UID, body, attemptID)
 	if err != nil {
+		now := time.Now().UTC()
+		if managePending && attemptID != "" && sent && isAmbiguousClaimError(err) {
+			cfg.forwardedClaims.recordPending(attemptKey, attemptID, canonicalHub, ttl, now)
+		} else if managePending && isDefinitiveClaimRejection(err) {
+			cfg.forwardedClaims.completeAttempt(attemptKey, attemptID, ttl, now)
+		}
+		if ctx.Err() != nil {
+			return nil, true, ctx.Err()
+		}
+		if claimCtx.Err() != nil {
+			if busy := forwardedHubBusy(err); busy != nil {
+				logSlowForwardClaim(ctx, cfg, "hub_claim", claimDetail, projectName, hubHost, startedAt, budget, sent, err)
+				return nil, true, busy
+			}
+			return nil, true, claimTimeoutError(ctx, cfg, "hub_claim", projectName, hubHost, startedAt, budget, sent, err)
+		}
 		return nil, true, assignmentClaimForwardError(err)
 	}
 	if forwarded.Issue.ProjectUID != "" && forwarded.Issue.ProjectUID != binding.HubProjectUID {
-		if err := syncForwardedAssignmentDestination(ctx, cfg, binding, issue.UID, forwarded.Issue.ProjectUID); err != nil {
-			return nil, true, err
+		moveDetail := fmt.Sprintf("waiting on hub %s to sync moved destination project for %s", hubHost, projectName)
+		setRequestProgress(ctx, "claimIssue", "sync_moved_destination", moveDetail, projectName, hubHost)
+		if err := syncForwardedAssignmentDestination(claimCtx, cfg, binding, issue.UID, forwarded.Issue.ProjectUID); err != nil {
+			if managePending && attemptID != "" {
+				cfg.forwardedClaims.recordPending(attemptKey, attemptID, canonicalHub, ttl, time.Now().UTC())
+			}
+			if ctx.Err() != nil {
+				return nil, true, ctx.Err()
+			}
+			if claimCtx.Err() != nil {
+				return nil, true, claimTimeoutError(ctx, cfg, "sync_moved_destination", projectName, hubHost, startedAt, budget, true, err)
+			}
+			return nil, true, markPostCommitClaimError(err)
 		}
 	}
-	response, err := applyForwardedAssignmentClaim(ctx, cfg, issue.ProjectID, issue.UID, forwarded)
+	setRequestProgress(ctx, "claimIssue", "apply_local",
+		fmt.Sprintf("applying confirmed hub claim locally for project %s", projectName),
+		projectName, hubHost)
+	response, err := applyForwardedAssignmentClaim(claimCtx, cfg, issue.ProjectID, issue.UID, forwarded)
 	if err != nil {
-		return nil, true, claimAPIError(err)
+		if managePending && attemptID != "" {
+			cfg.forwardedClaims.recordPending(attemptKey, attemptID, canonicalHub, ttl, time.Now().UTC())
+		}
+		if ctx.Err() != nil {
+			return nil, true, ctx.Err()
+		}
+		if claimCtx.Err() != nil {
+			return nil, true, claimTimeoutError(ctx, cfg, "apply_local", projectName, hubHost, startedAt, budget, true, err)
+		}
+		return nil, true, markPostCommitClaimError(claimAPIError(err))
+	}
+	if managePending {
+		cfg.forwardedClaims.completeAttempt(attemptKey, attemptID, ttl, time.Now().UTC())
 	}
 	return response, true, nil
+}
+
+func sendForwardedClaim(
+	ctx context.Context,
+	remote *claimHubClient,
+	hubProjectID int64,
+	issueUID string,
+	body api.ClaimRequestBody,
+	attemptID string,
+) (api.ClaimResponseBody, bool, error) {
+	var sent atomic.Bool
+	traceCtx := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		WroteHeaders: func() {
+			sent.Store(true)
+		},
+		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			if info.Err == nil {
+				sent.Store(true)
+			}
+		},
+	})
+	forwarded, err := remote.ClaimIssue(traceCtx, hubProjectID, issueUID, body, attemptID)
+	return forwarded, sent.Load(), err
+}
+
+func claimProjectLabel(ctx context.Context, store db.Storage, projectID int64) string {
+	if ctx.Err() != nil {
+		return fmt.Sprintf("project %d", projectID)
+	}
+	project, err := store.ProjectByID(ctx, projectID)
+	if err == nil && strings.TrimSpace(project.Name) != "" {
+		return project.Name
+	}
+	return fmt.Sprintf("project %d", projectID)
+}
+
+func hubHostLabel(rawURL string) string {
+	parsed, err := url.Parse(rawURL)
+	if err == nil && strings.TrimSpace(parsed.Host) != "" {
+		return parsed.Host
+	}
+	return strings.TrimSpace(rawURL)
+}
+
+func canonicalHubURL(rawURL string) string {
+	if canonical, err := httpurl.CanonicalHTTPBaseURL(rawURL); err == nil {
+		return canonical
+	}
+	return strings.TrimRight(strings.TrimSpace(rawURL), "/")
+}
+
+func claimTimeoutError(
+	ctx context.Context,
+	cfg ServerConfig,
+	leg, projectName, hubHost string,
+	startedAt time.Time,
+	budget time.Duration,
+	sent bool,
+	cause error,
+) error {
+	var msg, hint string
+	if !sent {
+		switch leg {
+		case "federation_transport":
+			msg = fmt.Sprintf("timed out waiting for federation sync lock on project %s; claim was not sent", projectName)
+			hint = "retry shortly, or raise KATA_HTTP_TIMEOUT"
+		case "hub_client":
+			msg = fmt.Sprintf("timed out preparing hub connection to %s for project %s; claim was not sent", hubHost, projectName)
+			hint = "retry shortly, or raise KATA_HTTP_TIMEOUT"
+		case "push_pending":
+			msg = fmt.Sprintf("timed out waiting on hub %s to ingest pending events for project %s; claim was not sent", hubHost, projectName)
+			hint = "retry once federation sync catches up, or raise KATA_HTTP_TIMEOUT"
+		default:
+			msg = fmt.Sprintf("timed out connecting to hub %s for timed claim on project %s; claim was not sent", hubHost, projectName)
+			hint = "retry shortly, or raise KATA_HTTP_TIMEOUT"
+		}
+		logSlowForwardClaim(ctx, cfg, leg, msg, projectName, hubHost, startedAt, budget, false, cause)
+		data := map[string]any{"leg": leg, "project": projectName, "sent": false}
+		if hubHost != "" {
+			data["hub"] = hubHost
+		}
+		return api.NewError(http.StatusServiceUnavailable, "federation_offline", msg, hint, data)
+	}
+	switch leg {
+	case "sync_moved_destination":
+		msg = fmt.Sprintf("timed out waiting on hub %s to sync moved destination project for %s; claim result is pending", hubHost, projectName)
+	case "apply_local":
+		msg = fmt.Sprintf("timed out applying confirmed hub claim locally for project %s; claim result is pending", projectName)
+	default:
+		msg = fmt.Sprintf("timed out waiting on hub %s to confirm timed claim for project %s; claim result is pending", hubHost, projectName)
+	}
+	hint = "retry the same claim command shortly, or raise KATA_HTTP_TIMEOUT"
+	logSlowForwardClaim(ctx, cfg, leg, msg, projectName, hubHost, startedAt, budget, true, cause)
+	data := map[string]any{"leg": leg, "project": projectName, "sent": true, "pending": true}
+	if hubHost != "" {
+		data["hub"] = hubHost
+	}
+	return api.NewError(http.StatusGatewayTimeout, api.CodeClaimPending, msg, hint, data)
 }
 
 func syncForwardedAssignmentDestination(
@@ -502,16 +811,19 @@ func syncForwardedAssignmentDestination(
 	}
 	if !found || strings.TrimSpace(credential.Token) == "" {
 		return api.NewError(http.StatusServiceUnavailable, "federation_offline",
-			"destination federation pull credentials are unavailable", "", nil)
+			"destination federation pull credentials are unavailable", "",
+			map[string]any{"leg": "sync_moved_destination", "sent": true, "pending": true})
 	}
 	credentialBase, err := httpurl.CanonicalHTTPBaseURL(credential.HubURL)
 	if err != nil || credentialBase != destinationBase || credential.HubProjectID != binding.HubProjectID {
 		return api.NewError(http.StatusServiceUnavailable, "federation_offline",
-			"destination federation credentials do not match the joined project", "", nil)
+			"destination federation credentials do not match the joined project", "",
+			map[string]any{"leg": "sync_moved_destination", "sent": true, "pending": true})
 	}
 	if cfg.FederationPullOnce == nil {
 		return api.NewError(http.StatusServiceUnavailable, "federation_offline",
-			"synchronous federation pull is unavailable", "", nil)
+			"synchronous federation pull is unavailable", "",
+			map[string]any{"leg": "sync_moved_destination", "sent": true, "pending": true})
 	}
 	credential = config.FederationTransportCredential(
 		binding.HubURL, binding.HubProjectID, binding.AllowInsecure, credential,
@@ -559,6 +871,18 @@ func syncForwardedAssignmentDestination(
 				"destination federation sync made no progress before materializing the moved issue", "retry the claim after federation sync succeeds", nil)
 		}
 	}
+}
+
+func markPostCommitClaimError(err error) error {
+	apiErr, ok := errors.AsType[*api.APIError](err)
+	if !ok || apiErr == nil {
+		return err
+	}
+	data := make(map[string]any, len(apiErr.Data)+2)
+	maps.Copy(data, apiErr.Data)
+	data["sent"] = true
+	data["pending"] = true
+	return api.NewError(apiErr.Status, apiErr.Code, apiErr.Message, apiErr.Hint, data)
 }
 
 func assignmentClaimForwardError(err error) error {
