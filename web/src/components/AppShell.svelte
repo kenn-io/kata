@@ -1801,7 +1801,6 @@
   .first-run-path p {
     margin: 0;
     color: var(--text-secondary);
-    font-size: var(--font-size-sm);
   }
   .first-run-description {
     margin: 0 0 10px;
