@@ -192,7 +192,17 @@ func TestMCPServePublishesTaskToolsInFirstCatalog(t *testing.T) {
 		require.NotContains(t, names, name)
 	}
 
-	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_load_issue_lifecycle"})
+	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_load_issue_discovery"})
+	require.NoError(t, err)
+	require.False(t, result.IsError)
+	content, ok := result.StructuredContent.(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, true, content["loaded"])
+	after, err := session.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	require.Equal(t, first.Tools, after.Tools)
+
+	result, err = session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_load_issue_lifecycle"})
 	require.NoError(t, err)
 	require.False(t, result.IsError)
 	lifecycle, err := session.ListTools(t.Context(), nil)
@@ -204,16 +214,6 @@ func TestMCPServePublishesTaskToolsInFirstCatalog(t *testing.T) {
 		}
 	}
 	require.Equal(t, 1, closes)
-
-	result, err = session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_load_issue_discovery"})
-	require.NoError(t, err)
-	require.False(t, result.IsError)
-	content, ok := result.StructuredContent.(map[string]any)
-	require.True(t, ok)
-	require.Equal(t, true, content["loaded"])
-	after, err := session.ListTools(t.Context(), nil)
-	require.NoError(t, err)
-	require.Len(t, after.Tools, len(lifecycle.Tools))
 }
 
 func TestMCPServeHTTPServesStreamableEndpointAndHealth(t *testing.T) {
