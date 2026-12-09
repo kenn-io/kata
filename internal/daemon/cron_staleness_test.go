@@ -46,7 +46,7 @@ func TestCronRunStalenessReads(t *testing.T) {
 			t.Helper()
 			beforeRead, err := env.DB.MaxEventID(t.Context())
 			require.NoError(t, err)
-			for _, route := range []string{path + "/" + input.UID, path} {
+			for _, route := range []string{path + "/" + input.UID, path, "/api/v1/cron/runs"} {
 				status, raw := cronHTTP(t, env, http.MethodGet, route, nil)
 				require.Equalf(t, 200, status, "%s", raw)
 				var response struct {
@@ -55,7 +55,7 @@ func TestCronRunStalenessReads(t *testing.T) {
 				}
 				require.NoError(t, json.Unmarshal(raw, &response))
 				run := response.Run
-				if route == path {
+				if route != path+"/"+input.UID {
 					require.Len(t, response.Runs, 1)
 					run = response.Runs[0]
 				}
