@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	uidpkg "go.kenn.io/kata/internal/uid"
 )
 
 // SQLiteCommentReplyTargetUIDExpr must match the expression in idx_events_reply_to.
@@ -150,8 +152,8 @@ func ReadCommentGraphTx(
 selected AS (SELECT uid,reply_to_uid FROM visible WHERE issue_id=` + bind(len(statementArgs)) + `)
 ` + commentGraphSelect + ` WHERE c.uid IN (
  SELECT uid FROM selected
- UNION SELECT v.uid FROM selected s CROSS JOIN visible v WHERE v.reply_to_uid=s.uid
- UNION SELECT v.uid FROM visible v JOIN selected s ON v.uid=s.reply_to_uid
+ UNION SELECT v.uid FROM selected s CROSS JOIN visible v WHERE lower(substr(v.reply_to_uid,21))=lower(substr(s.uid,21)) AND upper(v.reply_to_uid)=upper(s.uid)
+ UNION SELECT v.uid FROM visible v JOIN selected s ON lower(substr(v.uid,21))=lower(substr(s.reply_to_uid,21)) AND upper(v.uid)=upper(s.reply_to_uid)
 )`
 	}
 	rows, err := tx.QueryContext(ctx, statement, statementArgs...)
@@ -164,13 +166,34 @@ selected AS (SELECT uid,reply_to_uid FROM visible WHERE issue_id=` + bind(len(st
 			_ = rows.Close()
 			return data, err
 		}
-		RecordExposedIssue(ctx, record.Comment.IssueID)
 		data.Comments = append(data.Comments, record)
 	}
 	err = rows.Err()
 	_ = rows.Close()
 	if err != nil {
 		return data, err
+	}
+	if query.SelectedIssueID > 0 {
+		var selected []Comment
+		for _, r := range data.Comments {
+			if r.Comment.IssueID == query.SelectedIssueID {
+				selected = append(selected, r.Comment)
+			}
+		}
+		data.Comments = slices.DeleteFunc(data.Comments, func(r CommentGraphRecord) bool {
+			if r.Comment.IssueID == query.SelectedIssueID {
+				return false
+			}
+			for _, c := range selected {
+				if r.Comment.ReplyToUID != "" && uidpkg.Canonical(r.Comment.ReplyToUID) == uidpkg.Canonical(c.UID) || c.ReplyToUID != "" && uidpkg.Canonical(c.ReplyToUID) == uidpkg.Canonical(r.Comment.UID) {
+					return false
+				}
+			}
+			return true
+		})
+	}
+	for _, record := range data.Comments {
+		RecordExposedIssue(ctx, record.Comment.IssueID)
 	}
 	if query.SelectedIssueID > 0 && len(data.Comments) > 0 {
 		uids, err := readCommentGraphUIDs(ctx, tx, where, args, query.SelectedIssueID, bind)
@@ -182,11 +205,11 @@ selected AS (SELECT uid,reply_to_uid FROM visible WHERE issue_id=` + bind(len(st
 
 	visible := make(map[string]bool, len(data.Comments))
 	for _, record := range data.Comments {
-		visible[record.Comment.UID] = true
+		visible[uidpkg.Canonical(record.Comment.UID)] = true
 	}
 	for index, record := range data.Comments {
 		targetUID := record.Comment.ReplyToUID
-		if targetUID == "" || visible[targetUID] {
+		if targetUID == "" || visible[uidpkg.Canonical(targetUID)] {
 			continue
 		}
 		if query.AllowedIssueIDs != nil {
@@ -202,10 +225,38 @@ selected AS (SELECT uid,reply_to_uid FROM visible WHERE issue_id=` + bind(len(st
 		}
 
 		targetArgs := []any{targetUID}
-		targetWhere := " WHERE c.uid=" + bind(1) + " AND i.deleted_at IS NULL AND p.deleted_at IS NULL AND " + projectPredicate(&targetArgs)
-		target, err := scanCommentGraphRecord(tx.QueryRowContext(ctx,
-			commentGraphSelect+targetWhere, targetArgs...), parseTime)
-		if err == nil {
+		targetExpr := "c.uid=" + bind(1)
+		if uidpkg.Valid(uidpkg.Canonical(targetUID)) {
+			targetArgs = append(targetArgs, targetUID)
+			targetExpr = "lower(substr(c.uid,21))=lower(substr(" + bind(1) + ",21)) AND upper(c.uid)=upper(" + bind(2) + ")"
+		}
+		targetWhere := " WHERE " + targetExpr + " AND i.deleted_at IS NULL AND p.deleted_at IS NULL AND " + projectPredicate(&targetArgs)
+		targetRows, err := tx.QueryContext(ctx, commentGraphSelect+targetWhere, targetArgs...)
+		if err != nil {
+			return data, err
+		}
+		var matches []CommentGraphRecord
+		for targetRows.Next() {
+			candidate, err := scanCommentGraphRecord(targetRows, parseTime)
+			if err != nil {
+				_ = targetRows.Close()
+				return data, err
+			}
+			if uidpkg.Canonical(candidate.Comment.UID) == uidpkg.Canonical(targetUID) {
+				matches = append(matches, candidate)
+			}
+		}
+		err = targetRows.Err()
+		_ = targetRows.Close()
+		if err != nil {
+			return data, err
+		}
+		if len(matches) > 1 {
+			data.Targets[targetUID] = CommentGraphTarget{Status: "pending"}
+			continue
+		}
+		if len(matches) == 1 {
+			target := matches[0]
 			targetWhere := " WHERE i.project_id=" + bind(1) + " AND i.deleted_at IS NULL AND p.deleted_at IS NULL"
 			targetArgs := []any{target.ProjectID}
 			if _, loaded := data.CommentUIDsByProject[target.ProjectID]; !loaded {
@@ -218,9 +269,6 @@ selected AS (SELECT uid,reply_to_uid FROM visible WHERE issue_id=` + bind(len(st
 			RecordExposedIssue(ctx, target.Comment.IssueID)
 			data.Targets[targetUID] = CommentGraphTarget{Status: "moved", Record: &target}
 			continue
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return data, err
 		}
 
 		var status string
@@ -249,6 +297,18 @@ selected AS (SELECT uid,reply_to_uid FROM visible WHERE issue_id=` + bind(len(st
 		}
 		data.Targets[targetUID] = state
 	}
+	pointers := make([]*Comment, 0, len(data.Comments)+len(data.Targets))
+	for i := range data.Comments {
+		pointers = append(pointers, &data.Comments[i].Comment)
+	}
+	for _, target := range data.Targets {
+		if target.Record != nil {
+			pointers = append(pointers, &target.Record.Comment)
+		}
+	}
+	if err := HydrateCommentDisplays(ctx, tx.QueryContext, pointers, bind); err != nil {
+		return data, err
+	}
 	return data, nil
 }
 
@@ -262,7 +322,7 @@ func readCommentGraphUIDs(ctx context.Context, tx *sql.Tx, where string, args []
 		where += ` AND i.id=c.issue_id AND p.id=i.project_id AND lower(substr(c.uid,21)) IN (
  SELECT lower(substr(uid,21)) FROM comments WHERE issue_id=` + bind(n-2) + `
  UNION SELECT lower(substr(reply_to_uid,21)) FROM comments WHERE issue_id=` + bind(n-1) + ` AND reply_to_uid IS NOT NULL
- UNION SELECT lower(substr(r.uid,21)) FROM comments s JOIN comments r ON r.reply_to_uid=s.uid WHERE s.issue_id=` + bind(n) + `)`
+ UNION SELECT lower(substr(r.uid,21)) FROM comments s JOIN comments r ON lower(substr(r.reply_to_uid,21))=lower(substr(s.uid,21)) WHERE s.issue_id=` + bind(n) + `)`
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT c.uid`+from+where, args...) // #nosec G202 -- Callers supply static predicates and bind every value.
 	if err != nil {
@@ -282,7 +342,7 @@ func readCommentGraphUIDs(ctx context.Context, tx *sql.Tx, where string, args []
 
 // commentGraphPurgedTargetEvidenceSQL builds the indexed missing-target probe.
 func commentGraphPurgedTargetEvidenceSQL(bind func(int) string, replyTargetUIDExpr string) string {
-	return `SELECT EXISTS(SELECT 1 FROM events e JOIN purge_log p ON p.issue_uid=e.related_issue_uid WHERE e.type='issue.commented' AND ` + replyTargetUIDExpr + "=" + bind(1) + ")"
+	return `SELECT EXISTS(SELECT 1 FROM events e JOIN purge_log p ON p.issue_uid=e.related_issue_uid WHERE e.type='issue.commented' AND ` + "lower(" + replyTargetUIDExpr + ")=lower(" + bind(1) + ")" + ")"
 }
 
 func commentGraphPurgedTargetEvidence(
@@ -293,10 +353,11 @@ func commentGraphPurgedTargetEvidence(
 	replyTargetUIDExpr string,
 ) (bool, error) {
 	var removed bool
-	err := tx.QueryRowContext(ctx,
-		commentGraphPurgedTargetEvidenceSQL(bind, replyTargetUIDExpr),
-		targetCommentUID,
-	).Scan(&removed)
+	query := commentGraphPurgedTargetEvidenceSQL(bind, replyTargetUIDExpr)
+	if !uidpkg.Valid(uidpkg.Canonical(targetCommentUID)) {
+		query = `SELECT EXISTS(SELECT 1 FROM events e JOIN purge_log p ON p.issue_uid=e.related_issue_uid WHERE e.type='issue.commented' AND ` + replyTargetUIDExpr + "=" + bind(1) + ")"
+	}
+	err := tx.QueryRowContext(ctx, query, targetCommentUID).Scan(&removed) // #nosec G202 -- Expressions and placeholders come from the store, not user input.
 	return removed, err
 }
 

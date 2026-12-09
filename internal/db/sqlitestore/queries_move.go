@@ -211,6 +211,10 @@ func (d *Store) moveIssueProjectTx(ctx context.Context, tx *sql.Tx, in db.MoveIs
 		return out, fmt.Errorf("rehome external root bindings: %w", err)
 	}
 
+	commentDisplay, err := db.CommentDisplayContributionsForMove(ctx, tx, in.IssueID, func(int) string { return "?" })
+	if err != nil {
+		return out, err
+	}
 	payloadFields := map[string]any{
 		"issue_uid":        issueUID,
 		"from_project_uid": fromProjectUID,
@@ -218,6 +222,9 @@ func (d *Store) moveIssueProjectTx(ctx context.Context, tx *sql.Tx, in db.MoveIs
 		"to_project_uid":   toProjectUID,
 		"to_short_id":      newShortID,
 		"updated_at":       ts,
+	}
+	if len(commentDisplay) > 0 {
+		payloadFields["comment_display_contributions"] = commentDisplay
 	}
 	var federated bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM federation_bindings WHERE project_id=$1)`, in.FromProjectID).Scan(&federated); err != nil {

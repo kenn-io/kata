@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"sort"
 	"time"
+
+	uidpkg "go.kenn.io/kata/internal/uid"
 )
 
 // FoldEvents applies events in deterministic HLC order and returns the resulting
@@ -655,6 +657,30 @@ func (p *FoldProjection) applyMoved(e FoldEvent, payload map[string]jsontext.Val
 	}
 	advanceIssueUpdatedAt(&issue, issueUpdatedAt(e, payload))
 	p.Issues[uid] = issue
+	var raw map[string]jsontext.Value
+	if json.Unmarshal(payload["comment_display_contributions"], &raw) == nil {
+		values := make(map[string]string, len(raw))
+		for id, value := range raw {
+			values[id] = displayHandle(value)
+		}
+		identities := make(map[string]int)
+		for id, comment := range p.Comments {
+			if comment.IssueUID == uid {
+				identities[uidpkg.Canonical(id)]++
+			}
+		}
+		for id, comment := range p.Comments {
+			if comment.IssueUID == uid {
+				if value, ok := DisplayFor(values, id); ok {
+					if _, exact := values[id]; !exact && identities[uidpkg.Canonical(id)] > 1 {
+						continue
+					}
+					comment.AttributedTeammate = value
+					p.Comments[id] = comment
+				}
+			}
+		}
+	}
 }
 
 func (p *FoldProjection) applyAuthorRewritten(e FoldEvent, payload map[string]jsontext.Value) {

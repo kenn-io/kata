@@ -45,8 +45,11 @@ const RelayCrossLinksEventFeature = "relay_cross_links_v1"
 // RelayReceiptRevisionFeature identifies support for revised receipt identities.
 const RelayReceiptRevisionFeature = "relay_receipt_revision_v1"
 
+// CommentDisplayEventFeature protects retained comment contributors.
+const CommentDisplayEventFeature = "comment_display_v1"
+
 // SupportedEventFeatures lists event capabilities understood by this daemon.
-const SupportedEventFeatures = CronRunSummaryV2Feature + "," + CronEventFeature + "," + CronRunSessionsEventFeature + "," + CronWorkflowArgvEventFeature + "," + DocbankOriginEventFeature + "," + IssueMoveEventFeature + "," + RepeatedAdoptionEventFeature + "," + IssueDateZoneEventFeature + "," + RelayCrossLinksEventFeature + "," + CronRunSkippedEventFeature + "," + RelayReceiptRevisionFeature
+const SupportedEventFeatures = CronRunSummaryV2Feature + "," + CronEventFeature + "," + CronRunSessionsEventFeature + "," + CronWorkflowArgvEventFeature + "," + DocbankOriginEventFeature + "," + IssueMoveEventFeature + "," + RepeatedAdoptionEventFeature + "," + IssueDateZoneEventFeature + "," + RelayCrossLinksEventFeature + "," + CronRunSkippedEventFeature + "," + RelayReceiptRevisionFeature + "," + CommentDisplayEventFeature
 
 // Native cron job projections are immutable and retained as tombstones, so a
 // positive job result remains valid for that project UID's lifetime.
@@ -88,11 +91,38 @@ func PayloadRequiredFeatures(kind, payload string) (string, error) {
 	if native {
 		zone = MergeEventFeatures(zone, CronEventFeature)
 	}
-	required := MergeEventFeatures(EventRequiredFeatures(kind), zone, origin, skipped, sessions, summary)
+	required := MergeEventFeatures(EventRequiredFeatures(kind), zone, origin, skipped, sessions, summary, commentDisplayFeature(kind, payload))
 	if argv {
 		required = MergeEventFeatures(required, CronWorkflowArgvEventFeature)
 	}
 	return required, nil
+}
+
+func commentDisplayFeature(kind, payload string) string {
+	if kind != "issue.snapshot" && kind != "issue.created" && kind != "issue.moved" && kind != RepeatedImportEventType {
+		return ""
+	}
+	fields := PayloadMap([]byte(payload))
+	if kind == "issue.moved" {
+		var contributions map[string]jsontext.Value
+		if json.Unmarshal(fields["comment_display_contributions"], &contributions) == nil && len(contributions) > 0 {
+			return CommentDisplayEventFeature
+		}
+		fields = PayloadMap(fields["snapshot"])
+	}
+	var comments []struct {
+		Teammate           string         `json:"teammate"`
+		AttributedTeammate jsontext.Value `json:"attributed_teammate"`
+	}
+	if json.Unmarshal(fields["comments"], &comments) != nil {
+		return ""
+	}
+	for _, comment := range comments {
+		if len(comment.AttributedTeammate) > 0 && snapshotDisplay(comment.AttributedTeammate, "") != snapshotDisplay(nil, comment.Teammate) {
+			return CommentDisplayEventFeature
+		}
+	}
+	return ""
 }
 
 func runSessionFeature(kind, payload string) (string, error) {

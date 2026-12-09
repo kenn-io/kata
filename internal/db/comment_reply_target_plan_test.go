@@ -34,3 +34,17 @@ func TestPurgedReplyTargetEvidenceUsesReplyIndex(t *testing.T) {
 	require.Contains(t, joined, "USING INDEX idx_events_reply_to", "plan: %s", joined)
 	require.NotContains(t, joined, "SCAN e", "plan: %s", joined)
 }
+
+func TestPurgedReplyTargetPreservesOpaqueSpelling(t *testing.T) {
+	pool, err := sql.Open("sqlite", ":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, pool.Close()) })
+	_, err = pool.ExecContext(t.Context(), `CREATE TABLE events(type TEXT, payload TEXT, related_issue_uid TEXT); CREATE TABLE purge_log(issue_uid TEXT); INSERT INTO purge_log VALUES ('issue'); INSERT INTO events VALUES ('issue.commented', '{"reply_to_uid":"Comment-A"}', 'issue')`)
+	require.NoError(t, err)
+	tx, err := pool.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	removed, err := commentGraphPurgedTargetEvidence(t.Context(), tx, "comment-a", func(int) string { return "?" }, SQLiteCommentReplyTargetUIDExpr)
+	require.NoError(t, err)
+	require.False(t, removed, "opaque IDs must not match by letter case")
+}

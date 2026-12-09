@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	uidpkg "go.kenn.io/kata/internal/uid"
 )
 
 func scanRootPin(row rowScanner) (db.RootKeyPin, error) {
@@ -328,6 +329,9 @@ func (d *Store) ApplyUpstreamAttribution(ctx context.Context, pin db.RootKeyPin,
 func (d *Store) EntityAttribution(ctx context.Context, projectUID, kind, entityUID string) (db.AttributionReceipt, error) {
 	if !db.ProjectAttributionVisible(ctx, projectUID) {
 		return db.AttributionReceipt{}, db.ErrNotFound
+	}
+	if kind == "comment" && uidpkg.Valid(uidpkg.Canonical(entityUID)) {
+		return readReceipt(d.QueryRowContext(ctx, `SELECT p.receipt FROM federation_entity_provenance e JOIN federation_event_provenance p ON p.project_uid=e.project_uid AND p.event_uid=e.event_uid WHERE e.project_uid=? AND e.kind=? AND upper(e.entity_uid)=upper(?) ORDER BY e.event_uid LIMIT 1`, projectUID, kind, entityUID))
 	}
 	return readReceipt(d.QueryRowContext(ctx, `SELECT p.receipt FROM federation_entity_provenance e JOIN federation_event_provenance p ON p.project_uid=e.project_uid AND p.event_uid=e.event_uid WHERE e.project_uid=? AND e.kind=? AND e.entity_uid=?`, projectUID, kind, entityUID))
 }

@@ -1313,7 +1313,7 @@ func (d *Store) CountAllIssues(ctx context.Context, p db.ListAllIssuesParams) (i
 	return total, err
 }
 
-func commentByUIDForIssueTx(ctx context.Context, tx *sql.Tx, issueID int64, commentUID string) (db.Comment, error) {
+func commentRowByUIDForIssueTx(ctx context.Context, tx *sql.Tx, issueID int64, commentUID string) (db.Comment, error) {
 	c, err := scanComment(tx.QueryRowContext(ctx,
 		`SELECT `+commentColumns+` FROM comments WHERE issue_id = ? AND uid = ?`,
 		issueID, commentUID))
@@ -1326,7 +1326,20 @@ func commentByUIDForIssueTx(ctx context.Context, tx *sql.Tx, issueID int64, comm
 	return c, nil
 }
 
-func commentByIDTx(ctx context.Context, tx *sql.Tx, commentID int64) (db.Comment, error) {
+func commentByUIDForIssueTx(ctx context.Context, tx *sql.Tx, issueID int64, commentUID string) (db.Comment, error) {
+	c, err := commentRowByUIDForIssueTx(ctx, tx, issueID, commentUID)
+	if err != nil {
+		return c, err
+	}
+	return hydrateCommentTx(ctx, tx, c)
+}
+
+func hydrateCommentTx(ctx context.Context, tx *sql.Tx, c db.Comment) (db.Comment, error) {
+	err := db.HydrateCommentDisplays(ctx, tx.QueryContext, []*db.Comment{&c}, func(int) string { return "?" })
+	return c, err
+}
+
+func commentByIDRowTx(ctx context.Context, tx *sql.Tx, commentID int64) (db.Comment, error) {
 	c, err := scanComment(tx.QueryRowContext(ctx,
 		`SELECT `+commentColumns+` FROM comments WHERE id = ?`,
 		commentID))
@@ -1337,6 +1350,14 @@ func commentByIDTx(ctx context.Context, tx *sql.Tx, commentID int64) (db.Comment
 		return db.Comment{}, fmt.Errorf("read comment: %w", err)
 	}
 	return c, nil
+}
+
+func commentByIDTx(ctx context.Context, tx *sql.Tx, commentID int64) (db.Comment, error) {
+	c, err := commentByIDRowTx(ctx, tx, commentID)
+	if err != nil {
+		return c, err
+	}
+	return hydrateCommentTx(ctx, tx, c)
 }
 
 // CreateComment appends a comment + issue.commented event in one tx, bumping
@@ -1520,11 +1541,15 @@ func (d *Store) editComment(ctx context.Context, p db.EditCommentParams) (db.Com
 	if err != nil {
 		return db.Comment{}, nil, false, err
 	}
-	comment, err := commentByUIDForIssueTx(ctx, tx, p.IssueID, p.CommentUID)
+	comment, err := commentRowByUIDForIssueTx(ctx, tx, p.IssueID, p.CommentUID)
 	if err != nil {
 		return db.Comment{}, nil, false, err
 	}
 	if comment.Body == p.Body {
+		comment, err = hydrateCommentTx(ctx, tx, comment)
+		if err != nil {
+			return db.Comment{}, nil, false, err
+		}
 		if err := tx.Commit(); err != nil {
 			return db.Comment{}, nil, false, err
 		}
@@ -1593,7 +1618,12 @@ func (d *Store) editComment(ctx context.Context, p db.EditCommentParams) (db.Com
 // CommentsByIssue returns every comment on issueID in chronological order
 // (created_at, then id as a stable tiebreaker).
 func (d *Store) CommentsByIssue(ctx context.Context, issueID int64) ([]db.Comment, error) {
-	rows, err := d.QueryContext(ctx,
+	tx, err := d.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, err := tx.QueryContext(ctx,
 		`SELECT `+commentColumns+` FROM comments WHERE issue_id = ?`, issueID)
 	if err != nil {
 		return nil, err
@@ -1608,6 +1638,19 @@ func (d *Store) CommentsByIssue(ctx context.Context, issueID int64) ([]db.Commen
 		out = append(out, c)
 	}
 	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	comments := make([]*db.Comment, len(out))
+	for i := range out {
+		comments[i] = &out[i]
+	}
+	if err := db.HydrateCommentDisplays(ctx, tx.QueryContext, comments, func(int) string { return "?" }); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	slices.SortFunc(out, func(a, b db.Comment) int {

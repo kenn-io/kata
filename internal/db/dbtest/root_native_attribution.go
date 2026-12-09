@@ -3,6 +3,7 @@ package dbtest
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"strings"
 	"sync"
 	"testing"
 
@@ -42,6 +43,9 @@ func RunRootNativeAttribution(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	require.Equal(t, "company-member", commentReceipt.AccountableActor)
 	require.Equal(t, "reviewer", commentReceipt.Teammate)
+	mixedCaseReceipt, err := store.EntityAttribution(ctx, project.UID, "comment", strings.ToLower(comment.UID))
+	require.NoError(t, err)
+	require.Equal(t, commentReceipt, mixedCaseReceipt)
 	graph, err := store.ReadCommentGraph(ctx, db.CommentGraphQuery{ProjectID: project.ID, SelectedIssueID: issue.ID})
 	require.NoError(t, err)
 	require.Len(t, graph.Comments, 1)
