@@ -16,6 +16,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `kata agent-hook install opencode` with your original flags and restart
   OpenCode. See
   [Native extension setup](workflows/agents.md#native-extension-setup).
+- Archive and restore cron jobs and workflows in `kata tui`: press `x` on the
+  Jobs or Workflows tab to archive the selected definition, or restore it when
+  it is archived, and `a` on a list to show archived definitions. `x` acts on the
+  revision you selected, so a concurrent change is refused and nothing changes.
+  See the [`kata tui` keys](reference/cli.md#daemon-and-diagnostics).
 
 ## 0.26.0
 <small>2026-12-08</small>
