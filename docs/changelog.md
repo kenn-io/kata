@@ -10,9 +10,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
 ## Unreleased
 
 - Add opt-in `--receipt` on `kata cron job create`, `update`, and `restore` to
-  return a versioned JSON envelope containing the original saved response
-  alongside bounded advisory schedule preview and runtime inventory
-  diagnostics. See [mutation receipts](reference/cron.md#mutation-receipts).
+  return a versioned JSON envelope holding the saved response and an advisory
+  schedule preview. See [mutation receipts](reference/cron.md#mutation-receipts).
 - Share one tab navigation header across every `kata tui` screen, with `Tab`
   and `Shift+Tab` cycling tabs in full-width lists and the connection banner
   shown only when the connection needs attention. Page a cron job's own runs

@@ -2923,10 +2923,9 @@ as Markdown without contacting a daemon. It matches the installed CLI version
 and covers job choices, adapter options, schedules, and delivery checks.
 
 Job `create`, `update`, and `restore` accept `--receipt` for a versioned JSON
-envelope containing the original saved response and bounded advisory diagnostics.
-Default output is unchanged. Unsupported or failed diagnostics do not fail a
-successful mutation; `--quiet` skips those reads. See
-[mutation receipts](cron.md#mutation-receipts) for statuses and readiness limits.
+envelope containing the saved response and an advisory schedule preview.
+Default output is unchanged; preview failures do not fail a saved mutation, and
+`--quiet` skips the preview read. See [mutation receipts](cron.md#mutation-receipts).
 
 ```sh
 kata cron export --all --output cron-bundle.json
