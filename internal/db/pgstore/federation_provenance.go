@@ -331,7 +331,7 @@ func (d *Store) EntityAttribution(ctx context.Context, projectUID, kind, entityU
 		return db.AttributionReceipt{}, db.ErrNotFound
 	}
 	if kind == "comment" && uidpkg.Valid(uidpkg.Canonical(entityUID)) {
-		return readReceipt(d.QueryRowContext(ctx, `SELECT p.receipt FROM federation_entity_provenance e JOIN federation_event_provenance p ON p.project_uid=e.project_uid AND p.event_uid=e.event_uid WHERE e.project_uid=$1 AND e.kind=$2 AND upper(e.entity_uid)=upper($3) ORDER BY e.event_uid LIMIT 1`, projectUID, kind, entityUID))
+		return readReceipt(d.QueryRowContext(ctx, `SELECT p.receipt FROM federation_entity_provenance e JOIN federation_event_provenance p ON p.project_uid=e.project_uid AND p.event_uid=e.event_uid WHERE e.project_uid=$1 AND e.kind=$2 AND upper(e.entity_uid)=upper($3) AND (e.entity_uid=$3 OR (SELECT count(*) FROM comments c WHERE upper(c.uid)=upper($3))=1) ORDER BY (e.entity_uid=$3) DESC, e.event_uid LIMIT 1`, projectUID, kind, entityUID))
 	}
 	return readReceipt(d.QueryRowContext(ctx, `SELECT p.receipt FROM federation_entity_provenance e JOIN federation_event_provenance p ON p.project_uid=e.project_uid AND p.event_uid=e.event_uid WHERE e.project_uid=$1 AND e.kind=$2 AND e.entity_uid=$3`, projectUID, kind, entityUID))
 }
