@@ -136,20 +136,8 @@ describe('projectIssueDetail', () => {
           body: 'Edited',
           created_at: '2026-09-13T12:00:00Z',
         },
-      ],
-    })
-    expect(model.comments[0]).toMatchObject({
-      teammate: 'route',
-      attributedTeammate: 'writer',
-    })
-  })
-
-  it('treats null display as absent while preserving explicit empty suppression', () => {
-    const model = projectIssueDetail({
-      issue: { uid: '01TASK', title: 'Review', status: 'open' },
-      comments: [
         {
-          id: 1,
+          id: 2,
           author: 'actor',
           teammate: 'route',
           attributed_teammate: null,
@@ -157,7 +145,7 @@ describe('projectIssueDetail', () => {
           created_at: '2026-09-13T12:00:00Z',
         },
         {
-          id: 2,
+          id: 3,
           author: 'actor',
           teammate: 'route',
           attributed_teammate: '',
@@ -166,8 +154,9 @@ describe('projectIssueDetail', () => {
         },
       ],
     })
-    expect(model.comments[0]).not.toHaveProperty('attributedTeammate')
-    expect(model.comments[1]).toHaveProperty('attributedTeammate', '')
+    expect(model.comments[0]).toMatchObject({ teammate: 'route', attributedTeammate: 'writer' })
+    expect(model.comments[1]).not.toHaveProperty('attributedTeammate')
+    expect(model.comments[2]).toHaveProperty('attributedTeammate', '')
   })
 
   it('projects an optional teammate without inventing one for legacy comments', () => {

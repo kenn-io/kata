@@ -415,6 +415,20 @@ func TestDeletedSourceShowRedactsHostDeniedMovedReplyTarget(t *testing.T) {
 	assert.NotContains(t, string(body), targetComment.UID)
 }
 
+func TestCommentRetryOmittingReplyTargetConflicts(t *testing.T) {
+	h, ts, pid, ref := bootstrapProjectWithIssue(t)
+	issue, err := h.DB().IssueByID(t.Context(), ref)
+	require.NoError(t, err)
+	target, _, err := h.DB().CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "agent", Body: "original"})
+	require.NoError(t, err)
+	headers := map[string]string{"Idempotency-Key": "reply-retry"}
+	path := issueURL(pid, ref, "comments")
+	first := postWithHeader(t, ts, path, headers, map[string]any{"actor": "agent", "body": "response", "reply_to": target.UID, "kind": "reply"})
+	requireOK(t, first)
+	retry := postWithHeader(t, ts, path, headers, map[string]any{"actor": "agent", "body": "response"})
+	assertAPIError(t, retry.status, retry.body, http.StatusConflict, "idempotency_mismatch")
+}
+
 func TestCommentEndpoint_IdempotencyRejectsDifferentBody(t *testing.T) {
 	_, ts, pid, issueID := bootstrapProjectWithIssue(t)
 	path := issueURL(pid, issueID, "comments")

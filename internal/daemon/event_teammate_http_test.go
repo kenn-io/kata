@@ -39,20 +39,6 @@ func TestRequestDisplayContribution(t *testing.T) {
 	require.Equal(t, 400, invalid.status)
 }
 
-func TestCommentRetryOmittingReplyTargetConflicts(t *testing.T) {
-	h, ts, pid, ref := bootstrapProjectWithIssue(t)
-	issue, err := h.DB().IssueByID(t.Context(), ref)
-	require.NoError(t, err)
-	target, _, err := h.DB().CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "agent", Body: "original"})
-	require.NoError(t, err)
-	headers := map[string]string{"Idempotency-Key": "reply-retry"}
-	path := issueURL(pid, ref, "comments")
-	first := postWithHeader(t, ts, path, headers, map[string]any{"actor": "agent", "body": "response", "reply_to": target.UID, "kind": "reply"})
-	requireOK(t, first)
-	retry := postWithHeader(t, ts, path, headers, map[string]any{"actor": "agent", "body": "response"})
-	assertAPIError(t, retry.status, retry.body, http.StatusConflict, "idempotency_mismatch")
-}
-
 func TestRequestContributionAuthenticatesFirst(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("display-test-token"))
 	for _, test := range []struct {

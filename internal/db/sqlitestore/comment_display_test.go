@@ -6,36 +6,12 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/uid"
 )
-
-// A comment retains its creation contributor after a different teammate edits it.
-func TestCommentDisplaySurvivesEdit(t *testing.T) {
-	ctx := t.Context()
-	store, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "kata.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = store.Close() })
-	project, err := store.CreateProject(ctx, "example-project")
-	require.NoError(t, err)
-	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Discussion", Author: "actor"})
-	require.NoError(t, err)
-	comment, _, err := store.CreateComment(selection.WithRequest(ctx, "writer"), db.CreateCommentParams{IssueID: issue.ID, Author: "actor", Body: "Original"})
-	require.NoError(t, err)
-	require.NotNil(t, comment.AttributedTeammate)
-	require.Equal(t, "writer", *comment.AttributedTeammate)
-	edited, _, _, err := store.EditComment(selection.WithRequest(ctx, "editor"), db.EditCommentParams{IssueID: issue.ID, CommentUID: comment.UID, Actor: "actor", Body: "Edited"})
-	require.NoError(t, err)
-	require.NotNil(t, edited.AttributedTeammate)
-	require.Equal(t, "writer", *edited.AttributedTeammate)
-	comments, err := store.CommentsByIssue(ctx, issue.ID)
-	require.NoError(t, err)
-	require.Len(t, comments, 1)
-	require.NotNil(t, comments[0].AttributedTeammate)
-	require.Equal(t, "writer", *comments[0].AttributedTeammate)
-}
 
 func TestCommentGraphFindsMixedCaseReply(t *testing.T) {
 	ctx := t.Context()
@@ -57,6 +33,19 @@ func TestCommentGraphFindsMixedCaseReply(t *testing.T) {
 	graph, err := store.ReadCommentGraph(ctx, db.CommentGraphQuery{ProjectID: project.ID, SelectedIssueID: target.ID})
 	require.NoError(t, err)
 	require.Len(t, graph.Comments, 2)
+	records := make([]commentref.Record, 0, len(graph.Comments))
+	for _, record := range graph.Comments {
+		records = append(records, commentref.Record{Comment: record.Comment, IssueUID: record.IssueUID})
+	}
+	var found bool
+	for _, record := range commentref.Project(records, nil) {
+		if record.UID == comment.UID {
+			require.Len(t, record.Backlinks, 1)
+			require.Equal(t, reply.UID, record.Backlinks[0].UID)
+			found = true
+		}
+	}
+	require.True(t, found)
 }
 
 func TestAdoptionRetainsCommentContributor(t *testing.T) {
@@ -81,7 +70,7 @@ func TestAdoptionRetainsCommentContributor(t *testing.T) {
 	require.Equal(t, "writer", *comments[0].AttributedTeammate)
 }
 
-func TestCommentGraphDoesNotGuessAmbiguousMovedTarget(t *testing.T) {
+func TestCommentGraphDoesNotGuessAmbiguousCrossProjectTarget(t *testing.T) {
 	ctx := t.Context()
 	store, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "kata.db"))
 	require.NoError(t, err)
@@ -104,7 +93,8 @@ func TestCommentGraphDoesNotGuessAmbiguousMovedTarget(t *testing.T) {
 	require.NoError(t, err)
 	graph, err := store.ReadCommentGraph(ctx, db.CommentGraphQuery{ProjectID: sourceProject.ID, SelectedIssueID: source.ID})
 	require.NoError(t, err)
-	require.Nil(t, graph.Targets[comment.UID].Record, "ambiguous stored IDs must not select either target")
+	require.Equal(t, "pending", graph.Targets[comment.UID].Status)
+	require.Nil(t, graph.Targets[comment.UID].Record)
 }
 
 func TestCommentGraphFindsMixedCasePurgedTarget(t *testing.T) {

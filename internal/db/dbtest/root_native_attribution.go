@@ -1,8 +1,10 @@
 package dbtest
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"database/sql"
 	"strings"
 	"sync"
 	"testing"
@@ -81,6 +83,44 @@ func RunRootNativeAttribution(t *testing.T, store db.Storage) {
 	issues, err := store.ListIssues(ctx, db.ListIssuesParams{ProjectID: project.ID})
 	require.NoError(t, err)
 	require.Len(t, issues, 2, "proof failure rolls back the projection too")
+	// Legacy databases may contain comment identities differing only by case.
+	variantIssue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Variants", Author: "actor"})
+	require.NoError(t, err)
+	firstComment, _, err := store.CreateComment(db.WithRootAttribution(ctx, signer, "first"), db.CreateCommentParams{IssueID: variantIssue.ID, Author: "a", Body: "first"})
+	require.NoError(t, err)
+	secondComment, _, err := store.CreateComment(db.WithRootAttribution(ctx, signer, "second"), db.CreateCommentParams{IssueID: variantIssue.ID, Author: "b", Body: "second"})
+	require.NoError(t, err)
+	lower := strings.ToLower(firstComment.UID)
+	executor := store.(interface {
+		ExecContext(context.Context, string, ...any) (sql.Result, error)
+	})
+	_, err = executor.ExecContext(ctx, `UPDATE comments SET uid=$1 WHERE id=$2`, lower, secondComment.ID)
+	require.NoError(t, err)
+	_, err = executor.ExecContext(ctx, `UPDATE federation_entity_provenance SET entity_uid=$1 WHERE project_uid=$2 AND kind='comment' AND entity_uid=$3`, lower, project.UID, secondComment.UID)
+	require.NoError(t, err)
+	for _, tc := range []struct{ uid, actor string }{{firstComment.UID, "first"}, {lower, "second"}} {
+		receipt, err := store.EntityAttribution(ctx, project.UID, "comment", tc.uid)
+		require.NoError(t, err)
+		require.Equal(t, tc.actor, receipt.AccountableActor)
+	}
+	mixed := firstComment.UID
+	for i, c := range mixed {
+		if c >= 'A' && c <= 'Z' {
+			mixed = mixed[:i] + strings.ToLower(mixed[i:i+1]) + mixed[i+1:]
+			break
+		}
+	}
+	_, err = store.EntityAttribution(ctx, project.UID, "comment", mixed)
+	require.ErrorIs(t, err, db.ErrNotFound)
+	comments, err := store.CommentsByIssue(ctx, variantIssue.ID)
+	require.NoError(t, err)
+	require.Len(t, comments, 2)
+	byUID := map[string]string{}
+	for _, c := range comments {
+		byUID[c.UID] = c.AccountableActor
+	}
+	require.Equal(t, map[string]string{firstComment.UID: "first", lower: "second"}, byUID)
+
 	team, _, err := store.CreateTeam(ctx, "project-team", "admin")
 	require.NoError(t, err)
 	_, err = store.SetTeamMembership(ctx, team.UID, "company-member", true, "admin")

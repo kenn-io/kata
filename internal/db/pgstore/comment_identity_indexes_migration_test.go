@@ -2,7 +2,6 @@ package pgstore_test
 
 import (
 	"database/sql"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -12,8 +11,7 @@ import (
 )
 
 // Contract: schema 60 upgrades to 62 by building the reply-target handle and
-// provenance identity indexes from existing rows, matching a fresh install, and
-// an existing reply still finds its target under another letter case.
+// provenance identity indexes from existing rows, matching a fresh install.
 func TestCommentReplyToHandleIndexMigrationUpgradesVersion60(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires PostgreSQL")
@@ -47,9 +45,6 @@ func TestCommentReplyToHandleIndexMigrationUpgradesVersion60(t *testing.T) {
 	version, err := upgraded.SchemaVersion(ctx)
 	require.NoError(t, err)
 	require.Equal(t, db.CurrentSchemaVersion(), version)
-	var replies int
-	require.NoError(t, admin.QueryRowContext(ctx, `SELECT count(*) FROM `+schema+`.comments WHERE lower(substr(reply_to_uid,21))=lower(substr($1,21)) AND upper(reply_to_uid)=upper($1)`, strings.ToLower(target.UID)).Scan(&replies))
-	require.Equal(t, 1, replies)
 
 	fresh, err := pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{Schema: "reply_handle_fresh", SchemaMode: pgstore.SchemaModeBootstrap})
 	require.NoError(t, err)

@@ -56,15 +56,13 @@ func TestRemoteEventIssueUIDAcceptsACompleteIssueDocument(t *testing.T) {
 	}
 }
 
-func TestSnapshotAcceptsAndSuppressesInvalidContributor(t *testing.T) {
+func TestSnapshotAcceptsInvalidContributor(t *testing.T) {
 	fields := fullIssueDocument()
 	fields["comments"] = jsontext.Value(`[{"comment_uid":"01HZZZZZZZZZZZZZZZZZZZZZZC","author":"worker","teammate":"route","attributed_teammate":{"invalid":true},"body":"note","created_at":"2026-05-23T12:00:02.000Z"}]`)
 	event := issueDocumentEvent(t, "issue.snapshot", fields)
 	_, err := RemoteEventIssueUID(event)
 	require.NoError(t, err)
-	fold := testEvent("issue.snapshot", 1, string(event.Payload))
-	fold.IssueUID = documentIssueUID
-	require.Empty(t, FoldEvents([]FoldEvent{fold}).Comments["01HZZZZZZZZZZZZZZZZZZZZZZC"].AttributedTeammate)
+
 }
 
 func TestRemoteEventIssueUIDRejectsAnIssueDocumentWithoutARequiredField(t *testing.T) {

@@ -3,15 +3,11 @@ package main
 import (
 	"bytes"
 	"encoding/json/v2"
-	"os"
-	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
-	"hegel.dev/go/hegel"
 )
 
 func TestEventsDisplayContribution(t *testing.T) {
@@ -32,44 +28,24 @@ func TestShowDisplayContribution(t *testing.T) {
 	var human, agent bytes.Buffer
 	require.NoError(t, printShowHuman(&human, response, "example-project", nil))
 	require.NoError(t, printShowAgent(&agent, response, "example-project", "show"))
-	if os.Getenv("KATA_DISPLAY_PHASE") != "before" {
-		require.Contains(t, human.String(), "coordinator / writer")
-		require.NotContains(t, human.String(), "coordinator / route")
-		require.Contains(t, human.String(), "reviewer / legacy")
-		require.Contains(t, agent.String(), "attributed_teammate=writer")
-		require.Contains(t, agent.String(), "teammate=route")
-	}
-	if root := os.Getenv("KATA_DISPLAY_CAPTURE_DIR"); root != "" {
-		// #nosec G703 -- The developer explicitly selects this local test-artifact directory.
-		require.NoError(t, os.MkdirAll(root, 0750))
-		phase := os.Getenv("KATA_DISPLAY_PHASE")
-		if phase == "" {
-			phase = "after"
-		}
-		// #nosec G703 -- The developer explicitly selects the local test-artifact path and phase.
-		require.NoError(t, os.WriteFile(filepath.Join(root, "cli-"+phase+"-show.ansi"), human.Bytes(), 0600))
-		cmd := &cobra.Command{}
-		var events bytes.Buffer
-		cmd.SetOut(&events)
-		require.NoError(t, printEventsHuman(cmd, []byte(`{"events":[{"event_id":1,"type":"issue.created","project_id":1,"actor":"coordinator","attributed_teammate":"planner","created_at":"2026-08-01T12:00:00Z"},{"event_id":2,"type":"issue.commented","project_id":1,"actor":"coordinator","attributed_teammate":"writer","created_at":"2026-08-01T12:01:00Z"},{"event_id":3,"type":"issue.comment_edited","project_id":1,"actor":"editor","attributed_teammate":"editor","created_at":"2026-08-01T12:05:00Z"}]}`)))
-		// #nosec G703 -- The developer explicitly selects the local test-artifact path and phase.
-		require.NoError(t, os.WriteFile(filepath.Join(root, "cli-"+phase+"-events.ansi"), events.Bytes(), 0600))
-	}
-}
+	require.Contains(t, human.String(), "coordinator / writer")
+	require.NotContains(t, human.String(), "coordinator / route")
+	require.Contains(t, human.String(), "reviewer / legacy")
+	require.Contains(t, agent.String(), "attributed_teammate=writer")
+	require.Contains(t, agent.String(), "teammate=route")
 
-func TestShowAgentRetainsPresentCommentAttributionProperty(t *testing.T) {
-	hegel.Test(t, func(ht *hegel.T) {
-		display := hegel.Draw(ht, hegel.SampledFrom([]string{"writer-1", "reviewer-2"}))
-		empty := ""
-		for _, testCase := range []struct {
-			name           string
-			value          *string
-			wantAttributed []string
-		}{
-			{name: "absent"},
-			{name: "empty", value: &empty, wantAttributed: []string{`attributed_teammate=""`}},
-			{name: "nonempty", value: &display, wantAttributed: []string{"attributed_teammate=" + display}},
-		} {
+	display := "writer-1"
+	empty := ""
+	for _, testCase := range []struct {
+		name           string
+		value          *string
+		wantAttributed []string
+	}{
+		{name: "absent"},
+		{name: "empty", value: &empty, wantAttributed: []string{`attributed_teammate=""`}},
+		{name: "nonempty", value: &display, wantAttributed: []string{"attributed_teammate=" + display}},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
 			response := showResponseForCLI{
 				Comments: []cliShowComment{{
 					UID: "comment-1", Author: "coordinator", CreatedAt: "2026-11-04T12:00:00Z",
@@ -78,9 +54,7 @@ func TestShowAgentRetainsPresentCommentAttributionProperty(t *testing.T) {
 				}},
 			}
 			var agent bytes.Buffer
-			if err := printShowAgent(&agent, response, "example-project", "show"); err != nil {
-				ht.Fatalf("print agent show: %v", err)
-			}
+			require.NoError(t, printShowAgent(&agent, response, "example-project", "show"))
 			// Whole tokens keep the routing teammate from satisfying, or
 			// leaking into, the contributor field.
 			var attributed, routing []string
@@ -92,12 +66,8 @@ func TestShowAgentRetainsPresentCommentAttributionProperty(t *testing.T) {
 					routing = append(routing, token)
 				}
 			}
-			if !slices.Equal(attributed, testCase.wantAttributed) {
-				ht.Fatalf("agent show contributor tokens for %s = %q, want %q: %s", testCase.name, attributed, testCase.wantAttributed, agent.String())
-			}
-			if !slices.Equal(routing, []string{"teammate=route-worker"}) {
-				ht.Fatalf("agent show routing tokens for %s = %q: %s", testCase.name, routing, agent.String())
-			}
-		}
-	}, hegel.WithTestCases(50), hegel.WithDatabase(t.TempDir()))
+			require.Equal(t, testCase.wantAttributed, attributed)
+			require.Equal(t, []string{"teammate=route-worker"}, routing)
+		})
+	}
 }

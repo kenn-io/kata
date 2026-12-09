@@ -38,11 +38,7 @@ func TestTeammateInterruptedCloseContribution(t *testing.T) {
 				found = true
 				var payload map[string]any
 				require.NoError(t, json.Unmarshal([]byte(event.Payload), &payload))
-				if original == "" {
-					require.NotContains(t, payload, "attributed_teammate")
-				} else {
-					require.Equal(t, original, payload["attributed_teammate"])
-				}
+				require.Equal(t, original, payload["attributed_teammate"])
 				require.Equal(t, "new-worker", payload["teammate"], "explicit comment addressing remains main's")
 			}
 			require.True(t, found)
@@ -177,7 +173,7 @@ func TestTeammateCloseFollowupMissingOrMalformedEvent(t *testing.T) {
 					found = true
 					if mode == "reused-missing" {
 						require.Empty(t, commentHeader)
-						require.NotContains(t, event.Payload, `"attributed_teammate"`)
+						require.Contains(t, event.Payload, `"attributed_teammate":""`)
 					} else {
 						require.Equal(t, "worker-1", commentHeader)
 						require.Contains(t, event.Payload, `"attributed_teammate":"worker-1"`)

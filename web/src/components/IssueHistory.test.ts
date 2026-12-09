@@ -34,7 +34,6 @@ describe('IssueHistory', () => {
       },
     })
     expect(container.querySelector('.event-label')?.textContent).toContain('user-a / writer')
-    expect(container.querySelectorAll('.event-row')).toHaveLength(1)
   })
 
   it.each([

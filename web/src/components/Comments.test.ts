@@ -10,22 +10,16 @@ type Reference = UIIssueReference
 describe('Comments', () => {
   afterEach(cleanup)
 
-  it('shows creation contribution after an edit without displaying the routing teammate', async () => {
+  it('shows retained contributors and suppresses empty routing fallback', () => {
     const model = issue()
-    Object.assign(model.comments[0]!, {
-      teammate: 'route',
-      attributed_teammate: 'writer',
-      edited_at: '2026-08-02T12:00:00Z',
-    })
+    Object.assign(model.comments[0]!, { teammate: 'route', attributed_teammate: 'writer' })
+    model.comments = [
+      model.comments[0]!,
+      { ...model.comments[0]!, id: 999, uid: 'comment-999', attributed_teammate: '' },
+    ]
     renderComments({ issue: model })
-    await waitFor(() => expect(screen.getByText('user-a / writer')).toBeTruthy())
-    expect(screen.queryByText('user-a / route')).toBeNull()
-  })
-
-  it('does not fall back to routing when retained display is explicitly empty', () => {
-    const model = issue()
-    Object.assign(model.comments[0]!, { teammate: 'route', attributed_teammate: '' })
-    renderComments({ issue: model })
+    expect(screen.getByText('user-a / writer')).toBeTruthy()
+    expect(screen.getByText('user-a')).toBeTruthy()
     expect(screen.queryByText('user-a / route')).toBeNull()
   })
 

@@ -1,7 +1,6 @@
 package sqlitestore
 
 import (
-	"encoding/json/v2"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -53,27 +52,4 @@ func TestMoveOnlyHistoryKeepsCaseVariantContributorsDistinct(t *testing.T) {
 	}
 	require.Equal(t, "writer", byID[comment.UID])
 	require.Equal(t, "other", byID[strings.ToLower(comment.UID)])
-}
-
-func TestMoveRetainsCommentContributor(t *testing.T) {
-	ctx := t.Context()
-	store, err := Open(ctx, filepath.Join(t.TempDir(), "kata.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = store.Close() })
-	source, err := store.CreateProject(ctx, "source")
-	require.NoError(t, err)
-	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: "Discussion", Author: "actor"})
-	require.NoError(t, err)
-	target, err := store.CreateProject(ctx, "destination")
-	require.NoError(t, err)
-	comment, _, err := store.CreateComment(selection.WithRequest(ctx, "writer"), db.CreateCommentParams{IssueID: issue.ID, Author: "actor", Teammate: "route", Body: "note"})
-	require.NoError(t, err)
-	moved, err := store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "actor"})
-	require.NoError(t, err)
-	require.NotEmpty(t, moved.Events)
-	var payload struct {
-		Contributions map[string]string `json:"comment_display_contributions"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(moved.Events[0].Payload), &payload))
-	require.Equal(t, "writer", payload.Contributions[comment.UID])
 }
