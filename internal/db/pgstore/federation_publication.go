@@ -6,7 +6,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"strings"
 
 	"go.kenn.io/kata/internal/db"
 )
@@ -21,16 +20,19 @@ type publicationCompletion struct {
 	ProjectID                                                                       int64
 }
 
+// errPublicationRolledBack ends a preflight transaction after every check passed.
+var errPublicationRolledBack = errors.New("publication preflight rolled back")
+
 // PublishFederationProject writes the project and frozen history in one transaction.
 func (s *Store) PublishFederationProject(ctx context.Context, p db.FederationPublication, account string) (db.FederationPublicationResult, error) {
-	if _, err := db.ValidateFederationPublication(p); err != nil {
+	return s.publishFederationProject(ctx, p, account, true)
+}
+
+// publishFederationProject commits the publication, or rolls it back after
+// every check has passed when commit is false.
+func (s *Store) publishFederationProject(ctx context.Context, p db.FederationPublication, account string, commit bool) (db.FederationPublicationResult, error) {
+	if err := db.ValidateFederationPublicationRequest(p, account, s.instanceUID); err != nil {
 		return db.FederationPublicationResult{}, err
-	}
-	if !db.ValidReplayContentHash(p.Digest) || strings.TrimSpace(account) == "" {
-		return db.FederationPublicationResult{}, db.ErrFederationPublicationInvalid
-	}
-	if p.TargetInstanceUID != s.instanceUID {
-		return db.FederationPublicationResult{}, db.ErrFederationPublicationConflict
 	}
 	// The wire codec owns canonical digest/64 MiB validation. Pure record and
 	// projection checks happen above, before the native writer/event locks.
@@ -44,11 +46,17 @@ func (s *Store) PublishFederationProject(ctx context.Context, p db.FederationPub
 		}
 		var err error
 		result, err = s.publishFederationProjectTx(ctx, tx, p, account)
+		if err == nil && !commit {
+			err = errPublicationRolledBack
+		}
 		return err
 	})
 	var state interface{ SQLState() string }
 	if errors.As(err, &state) && state.SQLState() == "23505" {
 		err = db.ErrFederationPublicationConflict
+	}
+	if errors.Is(err, errPublicationRolledBack) {
+		err = nil
 	}
 	return result, err
 }
@@ -242,7 +250,8 @@ func (s *Store) publishFederationProjectTx(ctx context.Context, tx *sql.Tx, p db
 	return result, nil
 }
 
-// CheckFederationPublicationCollisions reports existing entity identities during preflight.
+// CheckFederationPublicationCollisions runs the whole publication, including
+// the post-enable capacity check, in a transaction that always rolls back.
 func (s *Store) CheckFederationPublicationCollisions(ctx context.Context, p db.FederationPublication) error {
-	return db.CheckFederationPublicationEntityCollisions(ctx, s, p)
+	return db.ErrorOnly(s.publishFederationProject(ctx, p, db.FederationPublicationPreflightAccount, false))
 }

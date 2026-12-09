@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -741,40 +740,25 @@ func publicationPayloadShape(kind string, p map[string]jsontext.Value) error {
 	return nil
 }
 
-// CheckFederationPublicationEntityCollisions checks destination identity namespaces.
-func CheckFederationPublicationEntityCollisions(ctx context.Context, q interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, p FederationPublication) error {
-	groups := map[string][]string{"issues": {}, "comments": {}, "events": {}}
-	for _, record := range p.Records {
-		switch r := record.(type) {
-		case *IssueExport:
-			groups["issues"] = append(groups["issues"], r.UID)
-		case *CommentExport:
-			groups["comments"] = append(groups["comments"], r.UID)
-		case *EventExport:
-			groups["events"] = append(groups["events"], r.UID)
-		}
+// FederationPublicationPreflightAccount attributes the rolled-back publication
+// that preflight runs; the real publish uses the authenticated account.
+const FederationPublicationPreflightAccount = "publication-preflight"
+
+// ValidateFederationPublicationRequest applies the checks that precede any
+// storage write for a publication owned by the instance instanceUID.
+func ValidateFederationPublicationRequest(p FederationPublication, account, instanceUID string) error {
+	if _, err := ValidateFederationPublication(p); err != nil {
+		return err
 	}
-	for _, table := range []string{"issues", "comments", "events"} {
-		ids := groups[table]
-		for len(ids) > 0 {
-			n := min(len(ids), 256)
-			args := make([]any, n)
-			placeholders := make([]string, n)
-			for i := range n {
-				args[i] = ids[i]
-				placeholders[i] = fmt.Sprintf("$%d", i+1)
-			}
-			var found bool
-			if err := q.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM "+table+" WHERE uid IN ("+strings.Join(placeholders, ",")+"))", args...).Scan(&found); err != nil {
-				return err
-			}
-			if found {
-				return ErrFederationPublicationConflict
-			}
-			ids = ids[n:]
-		}
+	if !ValidReplayContentHash(p.Digest) || strings.TrimSpace(account) == "" {
+		return ErrFederationPublicationInvalid
+	}
+	if p.TargetInstanceUID != instanceUID {
+		return ErrFederationPublicationConflict
 	}
 	return nil
 }
+
+// ErrorOnly drops a result, keeping the error, for callers that run an
+// operation only for its checks.
+func ErrorOnly[T any](_ T, err error) error { return err }

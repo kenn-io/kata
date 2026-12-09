@@ -369,9 +369,9 @@ func RunFederationPublicationRollback(t *testing.T, store db.Storage, backend Ba
 	require.False(t, result.Replayed)
 }
 
-// RunFederationPublicationCapacityIncludesFederationEnable refuses a project
-// whose initial federation baseline would make its checkpoint too large.
-func RunFederationPublicationCapacityIncludesFederationEnable(t *testing.T, store db.Storage, backend Backend) {
+// publicationCapacityStore returns a store whose relay checkpoint capacity is
+// one byte below the size of the fixture project after federation is enabled.
+func publicationCapacityStore(t *testing.T, store db.Storage, backend Backend) (db.Storage, db.FederationPublication) {
 	t.Helper()
 	require.NotNil(t, backend.OpenWithRelayCheckpointCapacity, "native capacity fixture required")
 	publisher, ok := store.(db.FederationPublicationStore)
@@ -388,10 +388,30 @@ func RunFederationPublicationCapacityIncludesFederationEnable(t *testing.T, stor
 	require.Positive(t, capacity)
 
 	limited := backend.OpenWithRelayCheckpointCapacity(t, capacity)
+	return limited, PublicationFixture(t, limited.InstanceUID())
+}
+
+// RunFederationPublicationCapacityIncludesFederationEnable refuses a project
+// whose initial federation baseline would make its checkpoint too large.
+func RunFederationPublicationCapacityIncludesFederationEnable(t *testing.T, store db.Storage, backend Backend) {
+	t.Helper()
+	limited, p := publicationCapacityStore(t, store, backend)
 	limitedPublisher, ok := limited.(db.FederationPublicationStore)
 	require.True(t, ok)
-	_, err = limitedPublisher.PublishFederationProject(t.Context(), PublicationFixture(t, limited.InstanceUID()), "publisher")
+	_, err := limitedPublisher.PublishFederationProject(t.Context(), p, "publisher")
 	require.ErrorIs(t, err, db.ErrFederationPublicationTooLarge)
-	_, err = limited.ProjectByUID(t.Context(), probe.ProjectUID)
+	_, err = limited.ProjectByUID(t.Context(), p.ProjectUID)
 	require.ErrorIs(t, err, db.ErrNotFound, "an over-capacity post-enable project is not published")
+}
+
+// RunFederationPublicationPreflightPostEnableCapacity requires preflight to
+// refuse the same over-capacity project without leaving it behind.
+func RunFederationPublicationPreflightPostEnableCapacity(t *testing.T, store db.Storage, backend Backend) {
+	t.Helper()
+	limited, p := publicationCapacityStore(t, store, backend)
+	limitedPublisher, ok := limited.(db.FederationPublicationStore)
+	require.True(t, ok)
+	require.ErrorIs(t, limitedPublisher.CheckFederationPublicationCollisions(t.Context(), p), db.ErrFederationPublicationTooLarge)
+	_, err := limited.ProjectByUID(t.Context(), p.ProjectUID)
+	require.ErrorIs(t, err, db.ErrNotFound, "preflight never leaves a project behind")
 }

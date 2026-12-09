@@ -120,6 +120,10 @@ var storageScenarios = []scenario{
 		RunFederationPublicationCapacityIncludesFederationEnable(t, store, backend)
 		return nil
 	}},
+	{name: "FederationPublicationPreflightPostEnableCapacity", runWithBackend: func(t *testing.T, store db.Storage, backend Backend) error {
+		RunFederationPublicationPreflightPostEnableCapacity(t, store, backend)
+		return nil
+	}},
 	{name: "FederationPublicationRollback", runWithBackend: func(t *testing.T, store db.Storage, backend Backend) error {
 		RunFederationPublicationRollback(t, store, backend)
 		return nil
