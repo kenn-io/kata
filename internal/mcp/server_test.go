@@ -142,7 +142,7 @@ func TestServerRejectsInvalidStartupSections(t *testing.T) {
 	}
 }
 
-func TestServeStartupToolsCloseTaskAndListProjectsWithoutRefresh(t *testing.T) {
+func TestServeStartupCloseTaskAndListProjectsWithoutRefresh(t *testing.T) {
 	env := testenv.New(t)
 	_, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
@@ -150,7 +150,7 @@ func TestServeStartupToolsCloseTaskAndListProjectsWithoutRefresh(t *testing.T) {
 	require.NoError(t, err)
 	session := connectRawTestServerWithOptions(t, Options{
 		Client: client, Scope: NewAllScope(), Actor: "example-agent", Version: "test",
-		StartupSections: ServeStartupSections(), StartupTools: ServeStartupTools(),
+		StartupSections: ServeStartupSections(), ServeStartup: true,
 	})
 	created := callWorkflowTool(t, session, "kata_create", map[string]any{
 		"project": "example-project", "title": "Fix the README", "idempotency_key": "fix-readme",
@@ -164,15 +164,6 @@ func TestServeStartupToolsCloseTaskAndListProjectsWithoutRefresh(t *testing.T) {
 	require.Equal(t, "closed", closed["issue"].(map[string]any)["status"])
 	projects := callWorkflowTool(t, session, "kata_projects", map[string]any{})
 	require.Contains(t, string(mustJSON(t, projects)), "example-project")
-}
-
-func TestServerRejectsUnknownStartupTool(t *testing.T) {
-	server, err := New(Options{
-		Client: inertTestClient(t), Scope: NewAllScope(), Actor: "example-agent", Version: "test-version",
-		StartupTools: []string{"kata.reopen"},
-	})
-	require.ErrorContains(t, err, `unknown MCP startup tool "kata.reopen"`)
-	require.Nil(t, server)
 }
 
 func TestSectionLoaderActivatesOnlyItsTypedToolsAndIsIdempotent(t *testing.T) {
