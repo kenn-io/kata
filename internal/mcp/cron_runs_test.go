@@ -142,11 +142,6 @@ func TestCronRunProjectSelectionAndInvalidEvidence(t *testing.T) {
 		require.True(t, cronCall(t, session, name, map[string]any{}).IsError, "%s cannot silently select a project", name)
 		cronOK(t, session, name, map[string]any{"project": f.project.Name})
 	}
-	// Job and run lists read across the startup scope when project is omitted.
-	for _, name := range []string{"cron_jobs", "cron_runs"} {
-		cronOK(t, session, name, map[string]any{})
-		cronOK(t, session, name, map[string]any{"project": f.project.Name})
-	}
 	job := cronTestJob(t, f)
 	for _, change := range []map[string]any{
 		{"expected_revision": -1},

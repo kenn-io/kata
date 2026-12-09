@@ -38,12 +38,12 @@ func cronCLIFile(t *testing.T, value any) string {
 	return file
 }
 func executeCronCLI(t *testing.T, base string, stdin io.Reader, args ...string) (string, string, error) {
-	return executeCronCLIMode(t, base, stdin, true, args...)
+	return executeCronCLIMode(t, base, stdin, true, true, args...)
 }
 func executeCronCLIWithoutJSON(t *testing.T, base string, stdin io.Reader, args ...string) (string, string, error) {
-	return executeCronCLIMode(t, base, stdin, false, args...)
+	return executeCronCLIMode(t, base, stdin, false, true, args...)
 }
-func executeCronCLIMode(t *testing.T, base string, stdin io.Reader, jsonOutput bool, args ...string) (string, string, error) {
+func executeCronCLIMode(t *testing.T, base string, stdin io.Reader, jsonOutput, bound bool, args ...string) (string, string, error) {
 	t.Helper()
 	resetFlags(t)
 	command := newRootCmd()
@@ -52,7 +52,10 @@ func executeCronCLIMode(t *testing.T, base string, stdin io.Reader, jsonOutput b
 	command.SetErr(&diagnostic)
 	command.SetIn(stdin)
 	command.SetContext(contextWithBaseURL(t.Context(), base))
-	rootArgs := []string{"--project", "spoke-project"}
+	var rootArgs []string
+	if bound {
+		rootArgs = []string{"--project", "spoke-project"}
+	}
 	if jsonOutput {
 		rootArgs = append(rootArgs, "--json")
 	}

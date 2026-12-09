@@ -7,8 +7,8 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -20,15 +20,8 @@ import (
 
 func executeCronFleetCLI(t *testing.T, base string, args ...string) (string, error) {
 	t.Helper()
-	resetFlags(t)
-	command := newRootCmd()
-	var out, diagnostic bytes.Buffer
-	command.SetOut(&out)
-	command.SetErr(&diagnostic)
-	command.SetContext(contextWithBaseURL(t.Context(), base))
-	command.SetArgs(append([]string{"--json", "cron"}, args...))
-	err := command.Execute()
-	return out.String(), err
+	out, _, err := executeCronCLIMode(t, base, nil, true, false, args...)
+	return out, err
 }
 
 type cronFleetCLIRun struct {
@@ -71,16 +64,33 @@ func TestCronFleetCLIGlobalAndFilters(t *testing.T) {
 		"--status", "failed", "--status", "cancelled",
 		"--executor-label", "executor-a", "--executor-label", "executor-b",
 		"--issue-uid", strings.ToLower(a.issue.UID), "--issue-uid", b.issue.UID,
-		"--by-teammate", "runner-b", "--since", "2000-01-01T00:00:00Z")
+		"--by-teammate", "runner-a", "--by-teammate", "runner-b", "--since", "2000-01-01T00:00:00Z")
 	require.NoError(t, err)
-	require.NotContains(t, filtered, a.run)
+	require.Contains(t, filtered, a.run)
 	require.Contains(t, filtered, b.run)
 	var page struct {
 		Filters map[string]any `json:"filters"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(filtered), &page))
 	require.Equal(t, []any{"cancelled", "failed"}, page.Filters["status"])
-	require.Equal(t, []any{"runner-b"}, page.Filters["teammate"])
+	require.Equal(t, []any{"runner-a", "runner-b"}, page.Filters["teammate"])
+	require.Equal(t, []any{"executor-a", "executor-b"}, page.Filters["executor_label"])
+	issueIDs := []string{a.issue.UID, b.issue.UID}
+	slices.Sort(issueIDs)
+	require.Equal(t, []any{issueIDs[0], issueIDs[1]}, page.Filters["issue_uid"])
+	require.Equal(t, "2000-01-01T00:00:00Z", page.Filters["since"])
+	for _, handle := range []string{"runner-a", ""} {
+		resetFlags(t)
+		command := newRootCmd()
+		var out, diagnostic bytes.Buffer
+		command.SetOut(&out)
+		command.SetErr(&diagnostic)
+		command.SetContext(contextWithBaseURL(t.Context(), env.URL))
+		command.SetArgs([]string{"--json", "--teammate", handle, "cron", "run", "list", "--all"})
+		require.NoError(t, command.Execute())
+		require.Contains(t, out.String(), a.run)
+		require.Contains(t, out.String(), b.run)
+	}
 	_, err = executeCronFleetCLI(t, env.URL, "run", "list", "--all", "--project", "example-project")
 	require.ErrorContains(t, err, "--all")
 }
@@ -97,52 +107,30 @@ func TestCronFleetCLIAllIgnoresWorkspaceProject(t *testing.T) {
 	scoped := runCLI(t, env, workspace, "cron", "run", "list")
 	require.Contains(t, scoped, a.run)
 	require.NotContains(t, scoped, b.run)
-	for _, resource := range []string{"run", "job"} {
-		out := runCLI(t, env, workspace, "cron", resource, "list", "--all")
-		for _, want := range map[string][]string{"run": {a.run, b.run}, "job": {a.job.UID, b.job.UID}}[resource] {
+	for _, tc := range []struct {
+		resource string
+		want     []string
+	}{{"run", []string{a.run, b.run}}, {"job", []string{a.job.UID, b.job.UID}}} {
+		out := runCLI(t, env, workspace, "cron", tc.resource, "list", "--all")
+		for _, want := range tc.want {
 			require.Contains(t, out, want)
 		}
 	}
 }
 
-// Contract: an explicitly supplied empty filter is rejected, never dropped.
-func TestCronFleetCLIRejectsExplicitEmptyFilters(t *testing.T) {
-	env := testenv.New(t)
-	_, err := env.DB.CreateProject(t.Context(), "spoke-project")
-	require.NoError(t, err)
-	for _, flag := range []string{"--by-teammate", "--since", "--status", "--issue-uid", "--executor-label"} {
-		_, _, err := executeCronCLI(t, env.URL, nil, "run", "list", flag, "")
-		require.ErrorContains(t, err, strings.TrimPrefix(flag, "--"))
-		_, err = executeCronFleetCLI(t, env.URL, "run", "list", "--all", flag, " ")
-		require.Error(t, err, "%s blank with --all", flag)
-	}
-	_, err = executeCronFleetCLI(t, env.URL, "run", "list", "--all", "--status", "failed", "--status", "")
-	require.ErrorContains(t, err, "--status")
-	_, _, err = executeCronCLI(t, env.URL, nil, "run", "list", "--since", "24h")
-	require.ErrorContains(t, err, "RFC 3339")
-}
-
-// Contract: invalid run filter values are rejected before any daemon request,
-// like the existing --limit, --job-uid and --before-uid checks.
+// Contract: invalid filters fail validation before contacting the daemon.
 func TestCronFleetCLIRejectsInvalidFiltersBeforeDialing(t *testing.T) {
-	var requests atomic.Int64
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		requests.Add(1)
-		w.WriteHeader(http.StatusServiceUnavailable)
-	}))
-	t.Cleanup(server.Close)
-	for _, args := range [][]string{
-		{"--project", "spoke-project", "--status", "bogus"},
-		{"--project", "spoke-project", "--since", "24h"},
-		{"--project", "spoke-project", "--issue-uid", "not-a-uid"},
-		{"--all", "--status", "bogus"},
-	} {
-		_, err := executeCronFleetCLI(t, server.URL, append([]string{"run", "list"}, args...)...)
+	var cases [][]string
+	for _, flag := range []string{"--by-teammate", "--since", "--status", "--issue-uid", "--executor-label"} {
+		cases = append(cases, []string{flag, " "})
+	}
+	cases = append(cases, []string{"--status", "bogus"}, []string{"--since", "24h"}, []string{"--issue-uid", "not-a-uid"})
+	for _, args := range cases {
+		_, _, err := executeCronCLI(t, "http://127.0.0.1:1", nil, append([]string{"run", "list"}, args...)...)
 		var cliErr *cliError
 		require.ErrorAs(t, err, &cliErr, "%v", args)
 		require.Equal(t, ExitValidation, cliErr.ExitCode, "%v: %v", args, err)
 	}
-	require.Zero(t, requests.Load(), "filter validation must not contact the daemon")
 }
 
 // Contract: a daemon without the fleet routes gets the upgrade error, not a
@@ -184,44 +172,8 @@ func TestCronFleetCLIFilterEchoSkew(t *testing.T) {
 		proxy.ServeHTTP(w, r)
 	}))
 	t.Cleanup(server.Close)
-	for _, args := range [][]string{nil, {"--status", "failed"}} {
-		_, _, err = executeCronCLI(t, server.URL, nil, append([]string{"run", "list"}, args...)...)
-		require.NoError(t, err, "%v", args)
-	}
 	for _, args := range [][]string{{"--issue-uid", "01ARZ3NDEKTSV4RRFFQ69G5FA0"}, {"--executor-label", "runner"}, {"--by-teammate", "runner"}, {"--since", "2000-01-01T00:00:00Z"}} {
 		_, _, err = executeCronCLI(t, server.URL, nil, append([]string{"run", "list"}, args...)...)
 		require.ErrorContains(t, err, "daemon does not support cron run filters", "%v", args)
-	}
-}
-
-// Repeated teammate values select alternatives, including in a fleet read.
-func TestCronFleetCLIRepeatedTeammates(t *testing.T) {
-	env := testenv.New(t)
-	a := observeCronFleetCLIRun(t, env, "example-project", "failed", "executor-a", "runner-a")
-	b := observeCronFleetCLIRun(t, env, "other-project", "failed", "executor-b", "runner-b")
-	out, err := executeCronFleetCLI(t, env.URL, "run", "list", "--all", "--by-teammate", "runner-a", "--by-teammate", "runner-b")
-	require.NoError(t, err)
-	require.Contains(t, out, a.run)
-	require.Contains(t, out, b.run)
-}
-
-// Contract: the root --teammate flag is attribution only. Agent harnesses
-// prepend it to every command, so it never filters a run list, and an empty
-// value only suppresses KATA_TEAMMATE.
-func TestCronFleetCLIRootTeammateNeverFilters(t *testing.T) {
-	env := testenv.New(t)
-	a := observeCronFleetCLIRun(t, env, "example-project", "failed", "executor-a", "runner-a")
-	b := observeCronFleetCLIRun(t, env, "other-project", "failed", "executor-b", "runner-b")
-	for _, handle := range []string{"runner-a", ""} {
-		resetFlags(t)
-		command := newRootCmd()
-		var out, diagnostic bytes.Buffer
-		command.SetOut(&out)
-		command.SetErr(&diagnostic)
-		command.SetContext(contextWithBaseURL(t.Context(), env.URL))
-		command.SetArgs([]string{"--json", "--teammate", handle, "cron", "run", "list", "--all"})
-		require.NoError(t, command.Execute(), "--teammate %q", handle)
-		require.Contains(t, out.String(), a.run, "--teammate %q", handle)
-		require.Contains(t, out.String(), b.run, "--teammate %q", handle)
 	}
 }

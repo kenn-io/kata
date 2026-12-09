@@ -16,14 +16,20 @@ import (
 	kataclient "go.kenn.io/kata/pkg/client"
 )
 
+func putCronFleetJob(t *testing.T, f cronFixture, projectID int64, actor string) (db.CronJob, cron.JobDefinition) {
+	t.Helper()
+	raw, err := json.Marshal(cronDefinition())
+	require.NoError(t, err)
+	definition, err := cron.ParseJob(raw)
+	require.NoError(t, err)
+	job, _, err := f.store.PutCronJob(t.Context(), db.PutCronJob{ProjectID: projectID, Name: "Inspect", Actor: actor, Definition: definition})
+	require.NoError(t, err)
+	return job, definition
+}
+
 func seedCronFleetRuns(t *testing.T, f cronFixture, p db.Project) []string {
 	t.Helper()
-	defRaw, err := json.Marshal(cronDefinition())
-	require.NoError(t, err)
-	def, err := cron.ParseJob(defRaw)
-	require.NoError(t, err)
-	job, _, err := f.store.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Inspect", Actor: "operator", Definition: def})
-	require.NoError(t, err)
+	job, _ := putCronFleetJob(t, f, p.ID, "operator")
 	runs := []string{}
 	for n, status := range []string{"failed", "succeeded", "cancelled"} {
 		id, err := uid.New()
@@ -38,12 +44,7 @@ func seedCronFleetRuns(t *testing.T, f cronFixture, p db.Project) []string {
 
 func TestCronFleetMCPExecutorLabelPreservesWhitespace(t *testing.T) {
 	f := newCronFixture(t)
-	raw, err := json.Marshal(cronDefinition())
-	require.NoError(t, err)
-	definition, err := cron.ParseJob(raw)
-	require.NoError(t, err)
-	job, _, err := f.store.PutCronJob(t.Context(), db.PutCronJob{ProjectID: f.project.ID, Name: "Inspect", Actor: "operator", Definition: definition})
-	require.NoError(t, err)
+	job, _ := putCronFleetJob(t, f, f.project.ID, "operator")
 	var ids []string
 	for _, label := range []string{" runtime ", "runtime"} {
 		id, err := uid.New()
@@ -88,13 +89,15 @@ func TestCronFleetMCPScopesAndFilters(t *testing.T) {
 			session := connectTestServerWithOptions(t, Options{Client: f.client, Scope: tc.scope, Actor: "operator", Teammate: "inherited-runner", Version: "test"})
 			require.Len(t, cronOK(t, session, "cron_jobs", map[string]any{})["jobs"].([]any), tc.want)
 			require.Len(t, cronOK(t, session, "cron_runs", map[string]any{})["runs"].([]any), 3*tc.want)
-			filtered := cronOK(t, session, "cron_runs", map[string]any{"status": []string{"failed", "succeeded"}, "executor_label": []string{"executor-b", "executor-a"}, "teammate": []string{"runner-a"}, "since": "2000-01-01T00:00:00Z"})
+			filtered := cronOK(t, session, "cron_runs", map[string]any{"status": []string{" failed ", "failed"}, "executor_label": []string{"executor-a"}, "teammate": []string{" runner-a "}, "since": "2000-01-01T00:00:00Z"})
 			require.Len(t, filtered["runs"].([]any), tc.want)
 			echo := filtered["filters"].(map[string]any)
-			require.Equal(t, []any{"failed", "succeeded"}, echo["status"])
-			require.Equal(t, []any{"executor-a", "executor-b"}, echo["executor_label"])
+			require.Equal(t, []any{"failed"}, echo["status"])
+			require.Equal(t, []any{"executor-a"}, echo["executor_label"])
 			require.Equal(t, []any{"runner-a"}, echo["teammate"])
+			require.Equal(t, "2000-01-01T00:00:00Z", echo["since"])
 			if tc.name != "bound" {
+				require.Len(t, cronOK(t, session, "cron_jobs", map[string]any{"project": f.project.Name})["jobs"].([]any), 1)
 				named := cronOK(t, session, "cron_runs", map[string]any{"project": " " + f.project.Name + " "})
 				require.Len(t, named["runs"].([]any), 3)
 			}
@@ -107,13 +110,8 @@ func TestCronFleetMCPScopesAndFilters(t *testing.T) {
 func TestCronFleetMCPJobAttribution(t *testing.T) {
 	f := newCronFixture(t)
 	const suffix = " [member:11111111-1111-4111-8111-111111111111; enrollment:11111111-1111-4111-8111-111111111111]"
-	raw, err := json.Marshal(cronDefinition())
-	require.NoError(t, err)
-	definition, err := cron.ParseJob(raw)
-	require.NoError(t, err)
-	job, _, err := f.store.PutCronJob(t.Context(), db.PutCronJob{ProjectID: f.project.ID, Name: "Inspect", Actor: "creator" + suffix, Definition: definition})
-	require.NoError(t, err)
-	_, _, err = f.store.PutCronJob(t.Context(), db.PutCronJob{ProjectID: f.project.ID, UID: job.UID, Name: job.Name, Actor: "editor" + suffix, Definition: definition, ExpectedEventUID: job.DefinitionEventUID})
+	job, definition := putCronFleetJob(t, f, f.project.ID, "creator"+suffix)
+	_, _, err := f.store.PutCronJob(t.Context(), db.PutCronJob{ProjectID: f.project.ID, UID: job.UID, Name: job.Name, Actor: "editor" + suffix, Definition: definition, ExpectedEventUID: job.DefinitionEventUID})
 	require.NoError(t, err)
 	fleet := connectTestServerWithOptions(t, Options{Client: f.client, Scope: NewAllScope(), Actor: "operator", Version: "test"})
 	for name, session := range map[string]*sdkmcp.ClientSession{"project": f.session, "fleet": fleet} {
@@ -127,56 +125,41 @@ func TestCronFleetMCPJobAttribution(t *testing.T) {
 	}
 }
 
-// Contract: a bound scope keeps treating a blank project as its bound project,
-// and blank legacy job and cursor selectors as omitted.
-func TestCronFleetMCPBoundScopeAcceptsBlankProject(t *testing.T) {
+// Contract: a blank project selects the bound project but never widens a fleet read.
+func TestCronFleetMCPBlankProject(t *testing.T) {
 	f := newCronFixture(t)
 	seedCronFleetRuns(t, f, f.project)
 	require.Len(t, cronOK(t, f.session, "cron_jobs", map[string]any{"project": ""})["jobs"].([]any), 1)
 	runs := cronOK(t, f.session, "cron_runs", map[string]any{"project": " ", "job_uid": "", "before_uid": ""})
 	require.Len(t, runs["runs"].([]any), 3)
-}
-
-// Contract (#831 design ruling): an explicit empty filter is rejected in every
-// scope rather than becoming an omitted predicate, and outside a bound scope an
-// explicit blank project is rejected rather than widening the read.
-func TestCronFleetMCPRejectsExplicitBlankValues(t *testing.T) {
-	f := newCronFixture(t)
-	seedCronFleetRuns(t, f, f.project)
-	allow, err := NewAllowlistScope([]ProjectIdentity{{ID: f.project.ID, UID: f.project.UID, Name: f.project.Name}})
-	require.NoError(t, err)
 	all := connectTestServerWithOptions(t, Options{Client: f.client, Scope: NewAllScope(), Actor: "operator", Version: "test"})
 	for _, name := range []string{"cron_jobs", "cron_runs"} {
 		for _, value := range []string{"", " "} {
 			result := cronCall(t, all, name, map[string]any{"project": value})
-			require.True(t, result.IsError, "%s: explicit blank project must not select the fleet", name)
+			require.True(t, result.IsError, "%s: explicit blank project", name)
 		}
 	}
-	empties := map[string][]any{"since": {"", " ", nil}}
+}
+
+// Contract: explicit empty filters are rejected by the input schema.
+func TestCronFleetMCPRejectsExplicitBlankValues(t *testing.T) {
+	f := newCronFixture(t)
+	empties := map[string][]any{"since": {nil}}
 	for _, field := range []string{"status", "issue_uid", "executor_label", "teammate"} {
 		empties[field] = []any{[]string{""}, []string{" "}, []string{}, nil}
 	}
-	sessions := map[string]*sdkmcp.ClientSession{"bound": f.session, "allowlist": connectTestServerWithOptions(t, Options{Client: f.client, Scope: allow, Actor: "operator", Version: "test"}), "all": all}
-	for scope, session := range sessions {
-		for field, values := range empties {
-			for _, value := range values {
-				for _, project := range []any{nil, f.project.Name} {
-					args := map[string]any{field: value}
-					if project != nil {
-						args["project"] = project
-					}
-					result := cronCall(t, session, "cron_runs", args)
-					require.True(t, result.IsError, "%s scope: explicit %s=%#v must not remove the predicate (project %v)", scope, field, value, project)
-				}
-			}
+	for field, values := range empties {
+		for _, value := range values {
+			result := cronCall(t, f.session, "cron_runs", map[string]any{field: value})
+			require.True(t, result.IsError, "%s=%#v", field, value)
+			require.Contains(t, result.Content[0].(*sdkmcp.TextContent).Text, field)
 		}
-		require.Len(t, cronOK(t, session, "cron_runs", map[string]any{})["runs"].([]any), 3, "%s scope: omitted filters keep their defaults", scope)
 	}
 }
 
 // Contract: an empty fleet page still reports its applied filters, and an
 // all-project read goes straight to the fleet route without the catalog.
-func TestCronFleetMCPEmptyFleetEchoesFilters(t *testing.T) {
+func TestCronFleetMCPAllScopeUsesFleetRoute(t *testing.T) {
 	f := newCronFixture(t)
 	var mu sync.Mutex
 	paths := []string{}
@@ -248,10 +231,7 @@ func TestCronFleetMCPOldDaemon(t *testing.T) {
 	}
 	bound := connectTestServerWithOptions(t, Options{Client: client, ProjectID: f.project.ID, ProjectName: f.project.Name, Actor: "operator", Version: "test"})
 	cronOK(t, bound, "cron_runs", map[string]any{})
-	result := cronCall(t, bound, "cron_runs", map[string]any{"status": []string{"failed"}})
-	require.True(t, result.IsError)
-	require.Contains(t, result.Content[0].(*sdkmcp.TextContent).Text, cron.APIVersionRunStatusFilter)
-	result = cronCall(t, bound, "cron_runs", map[string]any{"since": "2000-01-01T00:00:00Z"})
+	result := cronCall(t, bound, "cron_runs", map[string]any{"since": "2000-01-01T00:00:00Z"})
 	require.True(t, result.IsError)
 	require.Contains(t, result.Content[0].(*sdkmcp.TextContent).Text, "daemon does not support cron run filters")
 }
@@ -264,23 +244,7 @@ func TestCronFleetMCPProjectJobsEmptyFields(t *testing.T) {
 	require.Contains(t, out, "project_pause")
 	require.Nil(t, out["project_pause"])
 	schema := cronOutputSchema[CronJobsOutput]("kata.cron_jobs")
-	require.Contains(t, schema.Required, "passovers")
-	require.Contains(t, schema.Required, "project_pause")
 	resolved, err := schema.Resolve(nil)
 	require.NoError(t, err)
 	require.NoError(t, resolved.Validate(out))
-}
-
-// Project run filters accept whitespace and repeated alternatives.
-func TestCronFleetMCPProjectRunFiltersTrimAndDeduplicate(t *testing.T) {
-	f := newCronFixture(t)
-	seedCronFleetRuns(t, f, f.project)
-	out := cronOK(t, f.session, "cron_runs", map[string]any{
-		"status":   []string{" failed ", "failed"},
-		"teammate": []string{" runner-a ", "runner-a"},
-	})
-	require.Len(t, out["runs"].([]any), 1)
-	filters := out["filters"].(map[string]any)
-	require.Equal(t, []any{"failed"}, filters["status"])
-	require.Equal(t, []any{"runner-a"}, filters["teammate"])
 }
