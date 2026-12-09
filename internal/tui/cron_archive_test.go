@@ -262,6 +262,15 @@ func TestCronArchiveHelpRows(t *testing.T) {
 
 	help, _ := updateModel(m, keyRune('?'))
 	require.Regexp(t, `x\s+archive/restore`, stripANSI(help.viewBody()))
+
+	require.Contains(t, stripANSI(m.viewBody()), "n/e new/edit")
+	readOnly, _ := m.handleAuthCapabilities(authCapabilitiesMsg{connGen: m.connGen, auth: AuthInfo{Kind: "db_token", Actor: "viewer", Access: "read"}})
+	body := stripANSI(readOnly.viewBody())
+	require.NotContains(t, body, "n/e new/edit")
+	require.NotContains(t, body, "x archive")
+	require.Contains(t, body, "a archived", "reads stay on offer")
+	readOnlyHelp, _ := updateModel(readOnly, keyRune('?'))
+	require.NotRegexp(t, `x\s+archive/restore`, stripANSI(readOnlyHelp.viewBody()))
 }
 
 // The dialog and its choices stay readable on the terminal sizes the TUI

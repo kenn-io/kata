@@ -1159,6 +1159,9 @@ func (m Model) mutationForKey(msg tea.KeyPressMsg) (withinSubtree, mutation bool
 		return false, true
 	case m.keymap.Close.matches(msg), m.keymap.CloseWithEvidence.matches(msg), m.keymap.Reopen.matches(msg), m.keymap.SetDates.matches(msg):
 		return true, true
+	case m.keymap.NewChild.matches(msg), m.keymap.SetPriority.matches(msg):
+		// The list acts on its selected row as the detail view acts on its issue.
+		return true, true
 	case !m.detailIsActive():
 		return false, false
 	case m.keymap.SetRecurrence.matches(msg):
@@ -1226,6 +1229,7 @@ func (m Model) listRenderedDataRows() int {
 }
 
 func (m Model) cacheDetailViewport(dm detailModel) detailModel {
+	dm.writesHidden = m.writesHidden()
 	dm.lastDetailWidth = 0
 	dm.lastDetailHeight = 0
 	dm.lastDetailSplit = false

@@ -71,7 +71,7 @@ func listHelpRows(lm listModel, chrome viewChrome) [][]helplayout.HelpItem {
 	if chrome.input.kind != inputNone {
 		return inputHelpRows(chrome.input, chrome.daemonSearch)
 	}
-	return appendUndoHint(lm.queueHelpRows(chrome.deleteHidden, chrome.moveHidden, chrome.writesHidden), chrome.undoAvailable)
+	return appendUndoHint(lm.queueHelpRows(chrome.deleteHidden, chrome.moveHidden, chrome.writesHidden), chrome.undoAvailable && !chrome.writesHidden)
 }
 
 func detailHelpRows(dm detailModel, chrome viewChrome) [][]helplayout.HelpItem {
@@ -81,7 +81,7 @@ func detailHelpRows(dm detailModel, chrome viewChrome) [][]helplayout.HelpItem {
 	if chrome.input.kind != inputNone {
 		return inputHelpRows(chrome.input, chrome.daemonSearch)
 	}
-	return appendUndoHint(dm.detailHelpRows(chrome.deleteHidden, chrome.writesHidden), chrome.undoAvailable)
+	return appendUndoHint(dm.detailHelpRows(chrome.deleteHidden, chrome.writesHidden), chrome.undoAvailable && !chrome.writesHidden)
 }
 
 func appendUndoHint(rows [][]helplayout.HelpItem, available bool) [][]helplayout.HelpItem {

@@ -173,6 +173,8 @@ func TestActiveConnectionHeaderReadOnlyAccount(t *testing.T) {
 			m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: AuthInfo{Kind: tc.kind}})
 			header, _, _ := strings.Cut(stripANSI(m.viewContent()), "\n")
 			require.True(t, strings.HasPrefix(header, "Read-only · Hub: Local daemon · Account: "+tc.account+" · "), "header: %s", header)
+			assertHelpItemAbsent(t, flattenHelpRows(m.queueHelpRows()), helplayout.HelpItem{Key: "n", Description: "new"})
+			assertHelpItemAbsent(t, attentionHelpRows(m)[0], helplayout.HelpItem{Key: "c", Description: "clear"})
 		})
 	}
 }

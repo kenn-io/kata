@@ -546,3 +546,18 @@ func TestCloseFormAttachmentSelectorCyclesThroughEveryAttachment(t *testing.T) {
 	m, _ = stepModel(m, tea.KeyPressMsg{Code: tea.KeyLeft})
 	assert.Contains(t, view(), "report.pdf · 2048 bytes (3 of 3)", "left from none wraps to the last attachment")
 }
+
+// A read-only connection hides N and ! from the list footer, so the keys do
+// nothing there either: one predicate decides both.
+func TestReadOnlyConnectionListIgnoresChildAndPriorityKeys(t *testing.T) {
+	m := initialModel(Options{})
+	m.view = viewList
+	m.scope = scope{projectID: 7}
+	m.list.issues = []Issue{attachmentIssue(t, "report.pdf")}
+	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: AuthInfo{Kind: "db_token", Actor: "viewer", Access: "read"}})
+
+	m, _ = stepModel(m, runeKey('!'))
+	assert.False(t, m.list.pendingPriority)
+	m, _ = stepModel(m, runeKey('N'))
+	assert.Equal(t, inputNone, m.input.kind)
+}
