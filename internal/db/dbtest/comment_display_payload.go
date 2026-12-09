@@ -23,7 +23,7 @@ func CheckSelectedCommentPayloadSize(t *testing.T, store db.Storage, query func(
 	require.NoError(t, err)
 	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: "Discussion", Author: "actor"})
 	require.NoError(t, err)
-	var comments []db.Comment
+	comments := make([]db.Comment, 0, 81)
 	body := strings.Repeat("x", 16384)
 	for i := range 81 {
 		c, _, err := store.CreateComment(selection.WithRequest(ctx, fmt.Sprintf("writer%d", i)), db.CreateCommentParams{IssueID: issue.ID, Author: "actor", Body: body})
