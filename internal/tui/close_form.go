@@ -137,6 +137,9 @@ func (m Model) mutationAllowed(withinSubtree bool) bool {
 	if m.authCapabilitiesRequired && !m.authCapabilitiesReady {
 		return false
 	}
+	if m.activeAuth.Access == "read" {
+		return false
+	}
 	return !m.issueScoped || (withinSubtree && m.scopedWritable)
 }
 

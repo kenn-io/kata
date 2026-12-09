@@ -77,6 +77,10 @@ func renderCredentialCard(token TokenInfo, selected bool, width int) []string {
 		name = sanitizeForLine(*token.Name)
 	}
 	actor := sanitizeForLine(token.Actor)
+	access := "—"
+	if token.Access != "" {
+		access = sanitizeForLine(token.Access)
+	}
 	scope, project, root := "global", "—", "—"
 	if token.Scope != nil {
 		scope = sanitizeForLine(token.Scope.Kind)
@@ -84,8 +88,8 @@ func renderCredentialCard(token TokenInfo, selected bool, width int) []string {
 		root = sanitizeForLine(token.Scope.RootIssueUID)
 	}
 	lines := []string{
-		fmt.Sprintf("%sstate %s  ID %d  name %s  actor %s", marker,
-			sanitizeForLine(token.State), token.ID, name, actor),
+		fmt.Sprintf("%sstate %s  access %s  ID %d  name %s  actor %s", marker,
+			sanitizeForLine(token.State), access, token.ID, name, actor),
 		fmt.Sprintf("  scope %s  project %s  root %s", scope, project, root),
 		fmt.Sprintf("  created %s  expires %s", formatCredentialTime(token.CreatedAt), formatOptionalCredentialTime(token.ExpiresAt)),
 		fmt.Sprintf("  last observed use %s  revoked %s", formatOptionalCredentialTime(token.LastUsedAt), formatOptionalCredentialTime(token.RevokedAt)),

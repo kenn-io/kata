@@ -496,3 +496,43 @@ func scopedTokenTestServer(t *testing.T, next http.HandlerFunc) *httptest.Server
 		}
 	}))
 }
+
+func TestTokensCreateCommand_ReadOnly(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
+	project, err := env.DB.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	root, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
+		ProjectID: project.ID, Title: "Delegated work", Author: "coordinator",
+	})
+	require.NoError(t, err)
+
+	out := requireCmdOutput(t, env, "tokens", "create", "--actor", "viewer", "--read-only")
+	assert.Contains(t, out, "access=read")
+	viewer, err := env.DB.ResolveAPIToken(t.Context(), extractTokenPlaintext(t, out))
+	require.NoError(t, err)
+	assert.Equal(t, db.APITokenAccessRead, viewer.Access)
+
+	out = requireCmdOutput(t, env, "tokens", "create", "--actor", "writer")
+	assert.Contains(t, out, "access=write")
+	writer, err := env.DB.ResolveAPIToken(t.Context(), extractTokenPlaintext(t, out))
+	require.NoError(t, err)
+	assert.Equal(t, db.APITokenAccessWrite, writer.Access)
+
+	tokenFile := privateTokenFilePath(t)
+	requireCmdOutput(t, env, "tokens", "create", "--read-only",
+		"--issue", project.Name+"#"+root.ShortID, "--actor", "scoped-viewer",
+		"--expires-in", "1h", "--token-file", tokenFile)
+	secret, err := os.ReadFile(tokenFile) //nolint:gosec // tokenFile is a test-owned temporary path.
+	require.NoError(t, err)
+	scoped, err := env.DB.ResolveAPIToken(t.Context(), strings.TrimSpace(string(secret)))
+	require.NoError(t, err)
+	assert.Equal(t, db.APITokenAccessRead, scoped.Access)
+	require.NotNil(t, scoped.Scope)
+
+	listed := requireCmdOutput(t, env, "tokens", "list")
+	assert.Contains(t, listed, "id  actor  name  access  scope")
+	assert.Contains(t, listed, strconv.FormatInt(viewer.ID, 10)+"  viewer    read  ")
+	agentOut := requireCmdOutput(t, env, "--agent", "tokens", "list")
+	assert.Contains(t, agentOut, "- id="+strconv.FormatInt(viewer.ID, 10)+" actor=viewer access=read")
+	assert.Contains(t, agentOut, "- id="+strconv.FormatInt(writer.ID, 10)+" actor=writer access=write")
+}

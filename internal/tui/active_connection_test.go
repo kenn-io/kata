@@ -175,3 +175,17 @@ func TestActiveConnectionHeaderReadOnlyAccount(t *testing.T) {
 		})
 	}
 }
+
+// A read-only database token shows Read-only with its account and blocks writes.
+func TestActiveConnectionHeaderReadOnlyToken(t *testing.T) {
+	m := newTestModel()
+	m.width = 160
+	m.height = 24
+	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: AuthInfo{Kind: "db_token", Actor: "viewer", Access: "read"}})
+	require.False(t, m.mutationAllowed(true))
+	header, _, _ := strings.Cut(stripANSI(m.viewContent()), "\n")
+	require.True(t, strings.HasPrefix(header, "Read-only · Hub: Local daemon · Account: viewer · "), "header: %s", header)
+
+	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: AuthInfo{Kind: "db_token", Actor: "writer", Access: "write"}})
+	require.True(t, m.mutationAllowed(true))
+}
