@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 func newReadOnlyTokenEnv(t *testing.T) *testenv.Env {
@@ -98,9 +99,21 @@ func TestReadOnlyToken_ResolvesProjectWithoutAttachingAlias(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, aliases)
 
+	// A folder that is not a workspace gets the same answer a write token
+	// gets, so the TUI can fall back to the projects view.
 	resp, bs = envDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
 		map[string]any{"start_path": t.TempDir()}, bearer("viewer-token"))
+	assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
+
+	// Discovery in a workspace attaches a local alias, so it is refused.
+	workspace := t.TempDir()
+	testfix.WriteKataToml(t, workspace, "target")
+	resp, bs = envDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
+		map[string]any{"start_path": workspace}, bearer("viewer-token"))
 	assertAPIError(t, resp.StatusCode, bs, http.StatusForbidden, "token_read_only")
+	aliases, err = env.DB.ProjectAliases(t.Context(), project.ID)
+	require.NoError(t, err)
+	assert.Empty(t, aliases)
 }
 
 func TestReadOnlyToken_InstanceReportsAccess(t *testing.T) {

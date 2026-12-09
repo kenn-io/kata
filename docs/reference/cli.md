@@ -2844,9 +2844,9 @@ restart the daemon in that mode. If identity mode is disabled on a shared-token
 daemon, it refuses token creation rather than minting a bearer credential it
 does not accept.
 
-Pass `--read-only` to create a token that can read what its account can read
-but cannot change anything. The daemon refuses every write made with it,
-usually with `token_read_only`. Token listings show each token's `access`, `read` or
+Pass `--read-only` to create a token that reads what its account can read,
+except the history of deleted issues, and cannot write: the daemon refuses
+every write made with it. Token listings show each token's `access`, `read` or
 `write`. You can combine `--read-only` with `--issue`.
 
 The `--issue` form creates a finite-lived credential for that issue and its

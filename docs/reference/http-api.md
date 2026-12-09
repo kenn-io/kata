@@ -747,16 +747,18 @@ passing zero keeps the existing non-expiring ordinary credential.
 { "actor": "viewer-1", "name": "laptop", "access": "read" }
 ```
 
-A read-only token reads what its account can read: issues, comments, events,
-the event stream, issue-sync status, and the UI snapshot. The history of a
-deleted issue stays limited to callers who could restore it, so a read-only
-token does not see it. Every API operation that changes state returns
-`403 token_read_only`, including token administration. The token can still
-resolve a project by name or alias, but resolving never attaches a first-seen
-alias for it, and a `start_path` resolve returns `403 token_read_only`. MCP
-write tools stay listed and fail the same way. MCP event subscriptions stay
-available: they store only the subscription, which delivers events the token
-can read. The
+A read-only token reads what its account can read, except the history of
+deleted issues, and cannot write. It reads issues, comments, events, the event
+stream, issue-sync status, and the UI snapshot. The history of a deleted issue
+stays limited to callers who could restore it. The daemon refuses every write
+made with the token, including token administration, with
+`403 token_read_only`; MCP write tools stay listed and fail the same way. Two
+requests that change no issue, project, token or setting stay available: MCP
+event subscriptions, which deliver only events the token can read, and
+anonymous usage telemetry. The token resolves a project by name or alias
+without attaching a first-seen alias. A `start_path` resolve outside a
+workspace returns `404 project_not_initialized`, as for any token; inside one,
+where discovery would attach an alias, it returns `403 token_read_only`. The
 access level is fixed when the token is created. Creating a read-only token
 requires identity mode; otherwise the request returns
 `409 token_identity_mode_required`.

@@ -318,11 +318,11 @@ func TestCredentialsViewRendersRedactedFieldsAndSanitizesTerminalContent(t *test
 
 	rendered := stripANSI(m.viewContent())
 
-	assert.Contains(t, rendered, "state revoked")
+	assert.Contains(t, rendered, "state revoked  access read")
 	assert.Contains(t, rendered, "ID 12")
 	assert.Contains(t, rendered, "name deploy\\nnext")
 	assert.Contains(t, rendered, "actor agentactor")
-	assert.Contains(t, rendered, "scope issue_subtree  access read")
+	assert.Contains(t, rendered, "scope issue_subtree")
 	assert.Contains(t, rendered, "project 01PROJECT")
 	assert.Contains(t, rendered, "root 01ROOT")
 	assert.Contains(t, rendered, "created 2026-09-15 10:11:12Z")
@@ -335,8 +335,8 @@ func TestCredentialsViewRendersRedactedFieldsAndSanitizesTerminalContent(t *test
 	assert.NotContains(t, rendered, "hash")
 }
 
-// The access level stays visible at the minimum width beside a long name and
-// actor, which truncate first.
+// The access level stays visible at the minimum width: the name and actor
+// after it truncate first, and the scope line keeps its width.
 func TestCredentialsViewShowsAccessAtMinimumWidth(t *testing.T) {
 	name := "Build worker laptop"
 	m := newTestModel()
@@ -345,10 +345,13 @@ func TestCredentialsViewShowsAccessAtMinimumWidth(t *testing.T) {
 	m.credentials.available = true
 	m.credentials.tokens = []TokenInfo{{
 		ID: 12, Name: &name, Actor: "example-automation-bot", State: "live", Access: "read",
+		Scope:     &TokenScopeInfo{Kind: "issue_subtree", ProjectUID: "01HZNQ7VFPK1XGD8R5MABCD4EX", RootIssueUID: "01HZNQ7VFPK1XGD8R5MABCD5YZ"},
 		CreatedAt: time.Date(2026, 9, 15, 10, 11, 12, 0, time.UTC),
 	}}
 
-	assert.Contains(t, stripANSI(m.viewContent()), "scope global  access read")
+	rendered := stripANSI(m.viewContent())
+	assert.Contains(t, rendered, "state live  access read")
+	assert.Contains(t, rendered, "  scope issue_subtree  project 01HZNQ7VFPK1XGD8R5MABCD4EX  root 01HZNQ7VFPK1")
 }
 
 func TestCredentialsViewPublishesContextualFooterBindings(t *testing.T) {

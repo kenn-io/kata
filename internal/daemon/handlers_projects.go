@@ -174,13 +174,19 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			out := api.ProjectResolveBody{Project: scopedProjectOut(project)}
 			return &api.ResolveProjectResponse{Body: out}, nil
 		}
-		if principal, ok := PrincipalFromContext(ctx); ok &&
-			(principal.Kind == PrincipalBootstrap || principal.readOnly()) &&
+		principal, authenticated := PrincipalFromContext(ctx)
+		if authenticated && principal.Kind == PrincipalBootstrap &&
 			in.Body.Alias != nil && strings.TrimSpace(in.Body.StartPath) == "" {
-			// Bootstrap and read-only tokens may resolve an existing alias, or
-			// fall back to the supplied project name, without attaching a
-			// first-seen alias.
+			// Bootstrap may resolve an existing alias, or fall back to the
+			// supplied project name, without attaching a first-seen alias.
 			out, err := resolveByAliasInput(ctx, cfg.DB, in.Body.Alias, in.Body.Name, false)
+			if err != nil {
+				return nil, err
+			}
+			return &api.ResolveProjectResponse{Body: *out}, nil
+		}
+		if authenticated && principal.readOnly() {
+			out, err := resolveProjectReadOnly(ctx, cfg.DB, in)
 			if err != nil {
 				return nil, err
 			}
@@ -761,6 +767,33 @@ func projectMutationActor(ctx context.Context, actor string) (string, error) {
 
 func resolveProjectRequestCanMutate(in *api.ResolveProjectRequest) bool {
 	return in.Body.Alias != nil || strings.TrimSpace(in.Body.StartPath) != ""
+}
+
+// resolveProjectReadOnly resolves a project for a read-only token without
+// writing. An alias is never attached on first sight. start_path discovery
+// can attach an alias or repair .kata.toml, so it runs only for a folder with
+// neither .kata.toml nor git, where its answer is project_not_initialized;
+// any other start_path is refused.
+func resolveProjectReadOnly(ctx context.Context, store db.Storage, in *api.ResolveProjectRequest) (*api.ProjectResolveBody, error) {
+	if in.Body.Alias != nil {
+		return resolveByAliasInput(ctx, store, in.Body.Alias, in.Body.Name, false)
+	}
+	startPath := strings.TrimSpace(in.Body.StartPath)
+	if in.Body.Name != "" || startPath == "" {
+		return resolveProject(ctx, store, nil, in.Body.Name, startPath)
+	}
+	abs, err := filepath.Abs(startPath)
+	if err != nil {
+		return nil, api.NewError(400, "validation", err.Error(), "", nil)
+	}
+	disc, err := config.DiscoverPaths(abs)
+	if err != nil {
+		return nil, projectDiscoveryError(err)
+	}
+	if disc.WorkspaceRoot != "" || disc.GitRoot != "" {
+		return nil, errTokenReadOnly()
+	}
+	return resolveProject(ctx, store, nil, "", startPath)
 }
 
 // resolveProject implements project resolution. Inputs are tried in

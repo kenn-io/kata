@@ -569,3 +569,38 @@ func TestTokensCreateCommand_ReadOnlyAsksOlderDaemonToUpgrade(t *testing.T) {
 		assert.False(t, created, "refuse before sending the access level")
 	}
 }
+
+func TestTokensCreateCommand_RevokesScopedWriteTokenForReadOnly(t *testing.T) {
+	const secret = "kata_write-secret"
+	revoked := false
+	server := scopedTokenTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/health":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.111.0"}`))
+		case "/api/v1/tokens":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"plaintext":%q,"token":{"id":7,"actor":"worker-a","access":"write","scope":{"kind":"issue_subtree","project_uid":"01HZNQ7VFPK1XGD8R5MABCD4EX","root_issue_uid":"01HZNQ7VFPK1XGD8R5MABCD5YZ"},"created_at":"2026-09-15T10:00:00Z","expires_at":"2026-09-15T11:00:00Z"}}`, secret)
+		case "/api/v1/tokens/7/actions/revoke":
+			revoked = true
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"token":{"id":7,"actor":"worker-a"}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	t.Cleanup(server.Close)
+	tokenFile := privateTokenFilePath(t)
+
+	out, err := runCmdOutput(t, &testenv.Env{URL: server.URL}, "tokens", "create", "--read-only",
+		"--issue", "example-project#abc4",
+		"--actor", "worker-a",
+		"--expires-in", "1h",
+		"--token-file", tokenFile)
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "without read-only access")
+	assert.NotContains(t, out, secret)
+	assert.True(t, revoked)
+	_, statErr := os.Lstat(tokenFile)
+	assert.ErrorIs(t, statErr, os.ErrNotExist)
+}

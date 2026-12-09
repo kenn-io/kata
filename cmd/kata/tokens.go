@@ -124,7 +124,7 @@ func tokensCreateCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&actor, "actor", "", "actor this token identifies")
 	cmd.Flags().StringVar(&name, "name", "", "human label for the token")
-	cmd.Flags().BoolVar(&readOnly, "read-only", false, "create a token that can read but not change anything")
+	cmd.Flags().BoolVar(&readOnly, "read-only", false, "create a token that can read but not write")
 	cmd.Flags().StringVar(&issue, "issue", "", "limit the token to this issue subtree")
 	cmd.Flags().StringVar(&expiresIn, "expires-in", "", "token lifetime; required with --issue")
 	cmd.Flags().StringVar(&tokenFile, "token-file", "", "new owner-only file for scoped token plaintext")
@@ -249,6 +249,9 @@ func createScopedToken(cmd *cobra.Command, actor, name, issue, expiresIn, tokenP
 		Kind: scope.Kind, ProjectUID: scope.ProjectUID, RootIssueUID: scope.RootIssueUID,
 	}, duration); err != nil {
 		return cleanupScopedTokenCreation(a, response.Token.ID, err)
+	}
+	if readOnly && response.Token.Access != string(generated.TokenOutAccessRead) {
+		return cleanupScopedTokenCreation(a, response.Token.ID, errors.New("daemon returned a scoped token without read-only access"))
 	}
 	if err := reservation.Commit(response.Plaintext); err != nil {
 		return cleanupScopedTokenCreation(a, response.Token.ID, err)
