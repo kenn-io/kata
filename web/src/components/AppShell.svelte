@@ -42,7 +42,7 @@
   import { normalizeKataUISnapshot, withPendingSelection } from '../lib/kata/projection'
   import { localDateString } from '../lib/kata/dates'
   import type {
-    KataTaskMutationResponse,
+    KataCreatedProject,
     KataCommentReplyIntent,
     KataTaskCloseRequest,
     KataTaskEditPatch,
@@ -137,7 +137,7 @@
     onNavigate: (route: AppRoute) => void | Promise<void>
     onShowAround: () => Promise<void>
     onImportGitHub: (repository: string) => Promise<void>
-    onCreateProject: (name: string, designateInbox?: boolean) => Promise<KataTaskMutationResponse>
+    onCreateProject: (name: string, designateInbox?: boolean) => Promise<KataCreatedProject>
     onListFolders?: ((path?: string) => Promise<UIFoldersResponseBody>) | undefined
     /** Links a checkout and resolves to its project's UID. */
     onLinkRepository?:
@@ -146,7 +146,7 @@
     onCreateIssue: (
       title: string,
       parent?: ChildParent,
-      projectUID?: string,
+      target?: string | { id: number; uid: string },
     ) => void | Promise<void>
     searchReferences: (query: string) => Promise<UIIssueReference[]>
     onMoveIssue: (toProjectUID: string) => boolean | Promise<boolean>
@@ -810,8 +810,8 @@
   }
 
   async function writeFirstTask(title: string): Promise<void> {
-    if (!inboxProject) await onCreateProject('Inbox', true)
-    await onCreateIssue(title)
+    const created = inboxProject ? undefined : (await onCreateProject('Inbox', true)).project
+    await onCreateIssue(title, undefined, created)
   }
 
   function beginNewTask(): void {
@@ -851,7 +851,7 @@
     openProject(projectUID)
   }
 
-  async function createProject(name: string): Promise<KataTaskMutationResponse> {
+  async function createProject(name: string): Promise<KataCreatedProject> {
     const task = creationIntent === 'task'
     const result = await onCreateProject(name, task)
     if (task && creationIntent === 'task') {

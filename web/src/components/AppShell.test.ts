@@ -2884,7 +2884,9 @@ describe('AppShell', () => {
           'Renew passport',
         )
         await fireEvent.keyDown(input, { key: 'Enter' })
-        await waitFor(() => expect(onCreateIssue).toHaveBeenCalledWith('Renew passport'))
+        await waitFor(() =>
+          expect(onCreateIssue).toHaveBeenCalledWith('Renew passport', undefined, undefined),
+        )
       } else {
         expect(screen.queryByRole('textbox', { name: 'Quick capture' })).toBeNull()
       }
@@ -3151,6 +3153,31 @@ describe('AppShell', () => {
     await fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(onCreateIssue).toHaveBeenCalledTimes(2))
     expect(onCreateProject).toHaveBeenCalledTimes(1)
+  })
+
+  test('files the first task in the project it just created', async () => {
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    const project = { id: 7, uid: 'created-inbox' }
+    const onCreateProject = vi.fn(async () => ({ changed: true, project }))
+    const onCreateIssue = vi.fn().mockResolvedValue(undefined)
+    render(AppShell, {
+      props: {
+        route: inboxRoute(),
+        snapshot: empty,
+        loading: false,
+        ...mutationProps(),
+        onNavigate: vi.fn(),
+        onCreateProject,
+        onCreateIssue,
+      },
+    })
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
+    await fireEvent.input(input, { target: { value: 'Renew passport' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(onCreateIssue).toHaveBeenCalledTimes(1))
+    expect(onCreateIssue).toHaveBeenCalledWith('Renew passport', undefined, project)
   })
 
   test('preserves the first task draft through stale, loading, and route changes until fenced', async () => {
