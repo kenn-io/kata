@@ -85,25 +85,11 @@ describe('AddRepositoryDialog', () => {
       expect(onLink).toHaveBeenCalledWith('/example/workspace/example-repo', undefined),
     )
   })
-  it('accepts a quoted Windows folder path', async () => {
-    const quoted = '"C:\\code\\webshop"'
-    const onListFolders = vi.fn(
-      async (path?: string): Promise<UIFoldersResponseBody> =>
-        path === 'C:\\code\\webshop'
-          ? { path, folders: [] }
-          : folders[path ?? '/example/workspace']!,
-    )
-    const { onLink } = setup(undefined, onListFolders)
-    await screen.findByRole('button', { name: 'example-repo' })
-    const input = screen.getByRole('textbox', { name: 'Folder path' })
-    await fireEvent.input(input, { target: { value: quoted } })
-    await fireEvent.keyDown(input, { key: 'Enter' })
-    await waitFor(() => expect(onListFolders).toHaveBeenLastCalledWith('C:\\code\\webshop'))
-    await fireEvent.input(input, { target: { value: quoted } })
-    await fireEvent.click(screen.getByRole('button', { name: 'Link' }))
-    await waitFor(() => expect(onLink).toHaveBeenCalledWith('C:\\code\\webshop', undefined))
-  })
-  it('leaves a bare quote pair as typed', async () => {
+  it.each([
+    ['"C:\\code\\webshop"', 'C:\\code\\webshop'],
+    ['""', '""'],
+    ['"C:\\a" "C:\\b"', '"C:\\a" "C:\\b"'],
+  ])('opens and links %s as %s', async (typed, expected) => {
     const onListFolders = vi.fn(
       async (path?: string): Promise<UIFoldersResponseBody> =>
         folders[path ?? '/example/workspace'] ?? { path: path ?? '', folders: [] },
@@ -111,26 +97,12 @@ describe('AddRepositoryDialog', () => {
     const { onLink } = setup(undefined, onListFolders)
     await screen.findByRole('button', { name: 'example-repo' })
     const input = screen.getByRole('textbox', { name: 'Folder path' })
-    await fireEvent.input(input, { target: { value: '""' } })
+    await fireEvent.input(input, { target: { value: typed } })
     await fireEvent.keyDown(input, { key: 'Enter' })
-    await waitFor(() => expect(onListFolders).toHaveBeenLastCalledWith('""'))
+    await waitFor(() => expect(onListFolders).toHaveBeenLastCalledWith(expected))
+    await fireEvent.input(input, { target: { value: typed } })
     await fireEvent.click(screen.getByRole('button', { name: 'Link' }))
-    await waitFor(() => expect(onLink).toHaveBeenCalledWith('""', undefined))
-  })
-  it('leaves adjacent quoted Windows folders as typed', async () => {
-    const multi = '"C:\\a" "C:\\b"'
-    const onListFolders = vi.fn(
-      async (path?: string): Promise<UIFoldersResponseBody> =>
-        folders[path ?? '/example/workspace'] ?? { path: path ?? '', folders: [] },
-    )
-    const { onLink } = setup(undefined, onListFolders)
-    await screen.findByRole('button', { name: 'example-repo' })
-    const input = screen.getByRole('textbox', { name: 'Folder path' })
-    await fireEvent.input(input, { target: { value: multi } })
-    await fireEvent.keyDown(input, { key: 'Enter' })
-    await waitFor(() => expect(onListFolders).toHaveBeenLastCalledWith(multi))
-    await fireEvent.click(screen.getByRole('button', { name: 'Link' }))
-    await waitFor(() => expect(onLink).toHaveBeenCalledWith(multi, undefined))
+    await waitFor(() => expect(onLink).toHaveBeenCalledWith(expected, undefined))
   })
   it('keeps an error in the dialog', async () => {
     setup(

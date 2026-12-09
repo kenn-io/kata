@@ -50,15 +50,7 @@
       linkGeneration++
     }
   })
-  function unquote(value: string): string {
-    const trimmed = value.trim()
-    return trimmed.length > 2 &&
-      trimmed.startsWith('"') &&
-      trimmed.endsWith('"') &&
-      !trimmed.slice(1, -1).includes('"')
-      ? trimmed.slice(1, -1)
-      : value
-  }
+  const unquote = (value: string) => value.match(/^\s*"([^"]+)"\s*$/)?.[1] ?? value
   async function load(nextPath?: string): Promise<void> {
     if (nextPath !== undefined) {
       nextPath = unquote(nextPath)
