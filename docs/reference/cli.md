@@ -2966,6 +2966,8 @@ kata cron run show <run-uid> --json
 kata cron run stats [--job-uid <uid> | --workflow-uid <uid>] [--since <RFC3339|Nd|Nh>] [--until <RFC3339>] [--bucket day] [--timezone <IANA>] --json
 kata cron run usage <run-uid> [--json|--agent]
 kata cron run reap <run-uid> [--apply] [--force] --json
+kata cron run prune --older-than 90d [--keep 10] [--limit 5000] [--job <uid> | --workflow <uid>]
+kata cron run prune --older-than 90d --force --confirm "PRUNE example-project cron runs" --json
 kata show <issue-ref> --planning-dates --json
 ```
 

@@ -313,6 +313,8 @@ var storageScenarios = []scenario{
 	{name: "run names", methods: []string{"ObserveCronRun", "ListCronRuns", "CronRun", "SoftDeleteIssue"}, run: checkRunNames},
 	{name: "cron run stats", methods: []string{"CronRunStats"}, run: checkCronRunStats},
 	{name: "cron run stats skipped", methods: []string{"CreateProject", "PutCronJob", "ObserveCronRun", "CronRunStats"}, run: checkCronRunStatsSkipped},
+	{name: "cron run prune", methods: []string{"CreateProject", "PutCronJob", "PutCronWorkflow", "ObserveCronRun", "PruneCronRuns", "CronRun", "ListCronRuns"}, run: checkCronRunPrune},
+	{name: "cron run prune relay reset", methods: []string{"CreateProject", "PutCronJob", "ObserveCronRun", "PruneCronRuns", "CreateRelayEnrollment"}, runWithBackend: checkCronPruneRelayReset},
 	{name: "cron backup tombstone round trip", methods: []string{"CreateProject", "PutCronJob", "PutCronWorkflow", "ObserveCronRun", "ImportReplay", "CronJob", "CronWorkflow", "CronRun", "ListCronJobs", "ListCronWorkflows"}, runWithBackend: checkCronBackupTombstoneRoundTrip},
 	{name: "cron summary step controls", methods: []string{"ObserveCronRun", "CronRun", "ListCronRuns"}, run: checkCronSummaryStepControls},
 	{name: "cron run reasons", methods: []string{"ObserveCronRun", "ListCronRuns"}, run: checkCronRunReasons},

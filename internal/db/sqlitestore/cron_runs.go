@@ -31,3 +31,8 @@ func (s *Store) ListCronRuns(ctx context.Context, in db.CronRunList) ([]db.CronR
 func (s *Store) CronRunStats(ctx context.Context, in db.CronRunStatsQuery) ([]cron.RunStatRow, bool, error) {
 	return s.cronSQL().RunStats(ctx, in)
 }
+
+// PruneCronRuns removes eligible terminal run evidence at the project's authority.
+func (s *Store) PruneCronRuns(ctx context.Context, in db.PruneCronRuns) (db.CronRunPruneResult, error) {
+	return s.cronSQL().PruneRuns(ctx, in)
+}

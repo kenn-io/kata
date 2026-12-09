@@ -1369,6 +1369,7 @@ All paths below are project-scoped. Prefix CLI entries with `kata cron` and MCP 
 | `GET` | `/api/v1/projects/{project_id}/cron/runs` | `listCronRuns` | `run list` | `cron_runs` |
 | `GET` | `/api/v1/projects/{project_id}/cron/runs/stats` | `getCronRunStats` | `run stats` | `cron_run_stats` |
 | `POST` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}/reap` | `reapCronRun` | `run reap` | — |
+| `POST` | `/api/v1/projects/{project_id}/cron/runs/actions/prune` | `pruneCronRuns` | `run prune` | — |
 | `GET` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}` | `showCronRun` | `run show` | `cron_run` |
 | `GET` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}/usage` | `getCronRunUsage` | `run usage` | — |
 | `PUT` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}` | `observeCronRun` | `run observe` | `cron_run_observe` |
@@ -1389,6 +1390,39 @@ unknown members, wrong envelope types, invalid UIDs, and bad queries return
 400; bodies above 1 MiB return 413. Missing or invalid definitions are
 document-stage results. Unknown or archived projects return 404. These routes
 need read capability and never forward.
+
+### Run retention
+
+The owning hub operator can preview and prune old terminal run evidence.
+Retention is manual; Kata does not prune automatically. Export history first if
+you need an archive:
+
+```sh
+kata export --project example-project --output history.jsonl --allow-running-daemon
+kata cron run prune --older-than 90d --keep 10 --limit 5000
+kata cron run prune --older-than 90d --keep 10 --limit 5000 \
+  --force --confirm "PRUNE example-project cron runs" --json
+```
+
+Without `--force`, the command previews one batch. `--older-than` accepts Go
+durations such as `2160h` and whole days such as `90d`. The daemon requires an
+absolute cutoff at least 24 hours old, and both `created_at` and `updated_at`
+must be strictly before it. Only terminal runs (`succeeded`, `failed`,
+`cancelled`, `unknown`, and `skipped`) are eligible; `running` runs stay.
+
+Each job or workflow keeps its newest `--keep` runs across all statuses,
+ordered by creation time and then UID (default 10, range 1–1000). `--job <uid>`
+or `--workflow <uid>` narrows selection after that ranking. `--limit` caps the
+oldest eligible batch (default 5000, range 1–20000). The response reports
+`pruned`, `retained`, `events_deleted`, `more`, and per-group status counts,
+retained counts, and creation windows.
+
+Deletion removes selected `cron_runs` rows and their `cron.run.observed` and
+`cron.run.snapshot` events within a 30-second transaction deadline, leaving
+definitions, issues, and kept runs intact. Each nonempty deletion records a
+project stream reset so browser streams, direct spokes, and relay descendants
+rebuild without the pruned runs. Spokes, upstream-bound relays, and projects
+with pending relay deliveries or prepared resets refuse pruning.
 
 ### Run list page size
 

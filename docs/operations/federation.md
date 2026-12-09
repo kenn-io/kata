@@ -1246,6 +1246,12 @@ has no root receipt and stays in place. New enrollments also use this path when
 a purge boundary or missing creation history makes ordinary replay incomplete,
 while uncompacted enrollment keeps the existing small-batch replay.
 
+Manual [cron run pruning](../reference/cron.md#run-retention) uses the same durable
+project reset boundary. Each nonempty batch forces direct spokes and relay
+descendants to rebuild without the removed runs. Pending relay deliveries and
+prepared resets awaiting activation block pruning until drained or revoked.
+Spokes and upstream-bound relays refuse both preview and deletion.
+
 The signed snapshot includes complete ordered manifests for retained artifacts
 that match each issue's current content, without vector bytes. Reset
 installation keeps validated portable bytes for retained issues, removes bytes

@@ -264,6 +264,10 @@ type ListCronRunsPath struct {
 	ProjectID int64 `json:"project_id"`
 }
 
+type PruneCronRunsPath struct {
+	ProjectID int64 `json:"project_id"`
+}
+
 type GetCronRunStatsPath struct {
 	ProjectID int64 `json:"project_id"`
 }
