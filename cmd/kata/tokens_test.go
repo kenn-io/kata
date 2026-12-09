@@ -571,7 +571,7 @@ func TestTokensCreateCommand_ReadOnlyAsksOlderDaemonToUpgrade(t *testing.T) {
 }
 
 func TestTokensCreateCommand_RevokesScopedWriteTokenForReadOnly(t *testing.T) {
-	const secret = "kata_write-secret"
+	const secret = "kata_mismatched-access-secret"
 	revoked := false
 	server := scopedTokenTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
