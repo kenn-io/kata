@@ -177,7 +177,7 @@ func (d *Store) ingestFederationEventsOnce(
 			})
 			continue
 		}
-		existingHash, err := federationEventHashByUID(ctx, tx, ev.EventUID)
+		existingHash, err := federationEventHashByUID(ctx, tx, projectUID, ev.EventUID)
 		if err == nil {
 			matches, err := federationEventHashMatches(ev, existingHash, boundActor, adoptionSnapshotAuthorState.overrideSnapshotAuthors)
 			if err != nil {
@@ -1083,7 +1083,7 @@ func insertFederationEventTx(
 	if affected > 0 {
 		return true, nil
 	}
-	existingHash, err := federationEventHashByUID(ctx, tx, ev.EventUID)
+	existingHash, err := federationEventHashByUID(ctx, tx, ev.ProjectUID, ev.EventUID)
 	if err != nil {
 		return false, err
 	}
@@ -1159,11 +1159,21 @@ func validateFederationEventHash(ev db.RemoteEvent) error {
 	return nil
 }
 
-func federationEventHashByUID(ctx context.Context, tx *sql.Tx, eventUID string) (string, error) {
+func federationEventHashByUID(ctx context.Context, tx *sql.Tx, projectUID, eventUID string) (string, error) {
 	var hash string
 	err := tx.QueryRowContext(ctx,
 		`SELECT content_hash FROM events WHERE uid = ?`, eventUID).Scan(&hash)
 	if errors.Is(err, sql.ErrNoRows) {
+		if projectUID != "" {
+			err = tx.QueryRowContext(ctx,
+				`SELECT value FROM meta WHERE key = ?`, db.CronPrunedEventMetadataPrefix+projectUID+"."+eventUID).Scan(&hash)
+			if err == nil {
+				return hash, nil
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return "", fmt.Errorf("lookup pruned federation event duplicate: %w", err)
+			}
+		}
 		return "", db.ErrNotFound
 	}
 	if err != nil {

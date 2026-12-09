@@ -11,6 +11,12 @@ import (
 	"go.kenn.io/kata/internal/cron"
 )
 
+// CronPrunedEventMetadataPrefix retains pruned observation event hashes in
+// daemon-local meta (<prefix><project_uid>.<event_uid> -> content_hash) so
+// direct writable replicas retrying unacknowledged pushes after pruning are
+// acknowledged as duplicates instead of recreating deleted runs.
+const CronPrunedEventMetadataPrefix = "cron_pruned_event."
+
 // PruneCronRuns selects one batch of old terminal run evidence at its authority.
 // Before is an absolute instant. The daemon additionally enforces a 24h age.
 type PruneCronRuns struct {
@@ -163,7 +169,7 @@ func (a CronSQL) PruneRuns(ctx context.Context, in PruneCronRuns) (CronRunPruneR
 			g := &result.Groups[index]
 			g.Retained = groupTotals[key] - g.Pruned
 		}
-		result.EventsDeleted, err = pruneRunEvents(ctx, tx, in.ProjectID, ids, in.DryRun, a.Postgres)
+		result.EventsDeleted, err = pruneRunEvents(ctx, tx, project, ids, in.DryRun, a.Postgres)
 		if err != nil {
 			return err
 		}
@@ -310,7 +316,7 @@ ORDER BY created_at ASC,uid ASC`
 	return selected, false, rows.Err()
 }
 
-func pruneRunEvents(ctx context.Context, tx *sql.Tx, projectID int64, selected []string, dry, postgres bool) (int, error) {
+func pruneRunEvents(ctx context.Context, tx *sql.Tx, project Project, selected []string, dry, postgres bool) (int, error) {
 	encoded, err := json.Marshal(selected)
 	if err != nil {
 		return 0, err
@@ -319,12 +325,19 @@ func pruneRunEvents(ctx context.Context, tx *sql.Tx, projectID int64, selected [
 	query := ` FROM events WHERE project_id=$1 AND ` + predicate
 	if dry {
 		var count int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*)`+query, projectID, string(encoded)).Scan(&count); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT count(*)`+query, project.ID, string(encoded)).Scan(&count); err != nil {
 			return 0, err
 		}
 		return count, nil
 	}
-	result, err := tx.ExecContext(ctx, `DELETE`+query, projectID, string(encoded))
+	// Retain pruned observation event hashes in the same transaction so direct
+	// writable replicas retrying an unacknowledged push after pruning are
+	// acknowledged as duplicates rather than recreating the deleted run.
+	//nolint:gosec // G202: predicate is fixed backend SQL; all values remain bound parameters.
+	if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) SELECT $3 || uid,content_hash`+query+` ON CONFLICT(key) DO UPDATE SET value=excluded.value`, project.ID, string(encoded), CronPrunedEventMetadataPrefix+project.UID+"."); err != nil {
+		return 0, err
+	}
+	result, err := tx.ExecContext(ctx, `DELETE`+query, project.ID, string(encoded))
 	if err != nil {
 		return 0, err
 	}
