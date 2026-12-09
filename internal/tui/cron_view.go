@@ -25,8 +25,11 @@ type cronRef struct {
 	uid  string
 }
 type cronFrame struct {
-	ref    cronRef
-	cursor int
+	ref         cronRef
+	cursor      int
+	selectedRun string
+	hist        *cronJobHistory
+	run         *generated.CronRun
 }
 type cronList struct {
 	cursor int
@@ -38,6 +41,7 @@ type cronData struct {
 	project                           cronProjectState
 	projectErr                        error
 	conn, scope, events, parentEvents uint64
+	runEvents                         uint64 // the run events its runs were read at
 	jobs                              []generated.CronJob
 	passovers                         map[string]*db.CronPassoverState
 	workflows                         []generated.CronWorkflow
@@ -78,6 +82,8 @@ type cronState struct {
 	form                 *cronForm
 	editSeq              uint64
 	showArchived         bool
+	runEvents            uint64
+	historySeq           uint64
 }
 
 // Synchronize after every update and retain visible records during refresh.
@@ -88,14 +94,15 @@ func (m Model) cronSync() (Model, tea.Cmd) {
 		}
 		m.cron = cronState{tab: m.cron.tab, conn: m.connGen, scope: m.scopeGen}
 	}
-	if m.view != viewCron || m.scope.allProjects || m.scope.projectID == 0 || m.cron.out {
+	if m.view != viewCron || m.scope.allProjects || m.scope.projectID == 0 {
 		return m, nil
 	}
-	if m.cron.data != nil && m.cron.data.events == m.cron.events {
-		return m, nil
+	m, history := m.cronSyncHistory()
+	if m.cron.out || (m.cron.data != nil && m.cron.data.events == m.cron.events) {
+		return m, history
 	}
 	m.cron.out = true
-	return m, m.fetchCron()
+	return m, combineCmds(history, m.fetchCron())
 }
 func (m Model) fetchCron() tea.Cmd {
 	reader, id, archived := m.api, m.scope.projectID, m.cron.showArchived
@@ -103,12 +110,18 @@ func (m Model) fetchCron() tea.Cmd {
 	// goroutine, and Update may replace m.cron.data meanwhile.
 	var progress map[string]cron.RecurringProgress
 	var parentOpen map[string]bool
-	readParents := true
+	readParents, readRuns := true, true
+	data := cronData{conn: m.connGen, scope: m.scopeGen, events: m.cron.events, parentEvents: m.cron.parentEvents, runEvents: m.cron.runEvents}
 	if previous := m.cron.data; previous != nil {
 		progress, parentOpen = previous.progress, previous.parentOpen
 		readParents = parentOpen == nil || previous.parentsIncomplete || previous.parentEvents != m.cron.parentEvents
+		// A job detail reads its own runs, so its refresh keeps the project's
+		// runs until a run event changes them.
+		readRuns = m.cronOpenJob() == "" || previous.runsErr != nil || previous.runEvents != m.cron.runEvents
+		if !readRuns {
+			data.runs, data.skippedLeftOut = previous.runs, previous.skippedLeftOut
+		}
 	}
-	data := cronData{conn: m.connGen, scope: m.scopeGen, events: m.cron.events, parentEvents: m.cron.parentEvents}
 	return func() tea.Msg {
 		data.project, data.projectErr = cronRead(reader.readCronProjectState, id)
 		if slices.Contains(data.project.controls, "run_request") || slices.Contains(data.project.controls, "cancel_request") {
@@ -121,8 +134,10 @@ func (m Model) fetchCron() tea.Cmd {
 		data.workflows, data.workflowsErr = cronRead(func(ctx context.Context, id int64) ([]generated.CronWorkflow, error) {
 			return reader.ListCronWorkflows(ctx, id, archived)
 		}, id)
-		list, err := cronRead(reader.ListCronRuns, id)
-		data.runs, data.skippedLeftOut, data.runsErr = list.runs, list.filtered, err
+		if readRuns {
+			list, err := cronRead(reader.ListCronRuns, id)
+			data.runs, data.skippedLeftOut, data.runsErr = list.runs, list.filtered, err
+		}
 		switch {
 		case data.jobsErr != nil:
 			// Without jobs no parent is known; show previews as unavailable and
@@ -238,8 +253,18 @@ func (m Model) leaveCron() Model {
 	}
 	return m
 }
+
+// Tab keeps its existing meaning in split panes, detail, filters and editors.
+func (m Model) canCycleTopLevelTabs() bool {
+	return m.view == viewList && m.layout != splitlayout.Split ||
+		m.view == viewCron && !m.cron.help && len(m.cron.stack) == 0
+}
+
 func (m Model) switchCronTab(key string) Model {
-	tab := int(key[0] - '1')
+	return m.switchCronTabIndex(int(key[0] - '1'))
+}
+
+func (m Model) switchCronTabIndex(tab int) Model {
 	if m.view != viewCron {
 		if tab == cronKata {
 			return m
@@ -298,7 +323,11 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		}
 		return m, nil
 	}
-	_, _, lines := cronScreen(m)
+	var cmd tea.Cmd
+	m.cron.stack = slices.Clone(m.cron.stack)
+	stackBefore := len(m.cron.stack)
+	_, header, lines := cronScreen(m)
+	pageRows := cronListViewportRows(m.withContentHeight(), header, cronRenderErrors(m))
 	cursor := m.cronCursor()
 	*cursor = min(max(*cursor, 0), max(len(lines)-1, 0))
 	switch {
@@ -311,9 +340,9 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case m.keymap.End.matches(msg):
 		*cursor = len(lines) - 1
 	case m.keymap.PageUp.matches(msg):
-		*cursor -= max(m.height-8, 1)
+		*cursor -= pageRows
 	case m.keymap.PageDown.matches(msg):
-		*cursor += max(m.height-8, 1)
+		*cursor += pageRows
 	case key == "R":
 		return m.routeCronRuntimeKey(db.CronRequestKindRun)
 	case key == "X":
@@ -339,8 +368,20 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			return next, cmd
 		}
 	case key == "enter" || key == "l":
-		if len(lines) > 0 && lines[*cursor].target.uid != "" {
-			m.cron.stack = append(m.cron.stack, cronFrame{ref: lines[*cursor].target})
+		if len(lines) > 0 && lines[*cursor].target.kind == cronLoadOlder {
+			if h := m.cronTopHistory(); h != nil {
+				m, cmd = m.cronReadHistory(h.next)
+			}
+		} else if len(lines) > 0 && lines[*cursor].target.kind == cronReloadNewest {
+			m, cmd = m.cronReadHistory("")
+		} else if len(lines) > 0 && lines[*cursor].target.uid != "" {
+			frame := cronFrame{ref: lines[*cursor].target}
+			if h := m.cronTopHistory(); h != nil && frame.ref.kind == cronRuns {
+				if i := slices.IndexFunc(h.runs, func(r generated.CronRun) bool { return r.UID == frame.ref.uid }); i >= 0 {
+					frame.run = &h.runs[i]
+				}
+			}
+			m.cron.stack = append(m.cron.stack, frame)
 		}
 	case key == "h" || key == "esc":
 		if len(m.cron.stack) > 0 {
@@ -355,9 +396,19 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case key == "r":
 		m.cron.events++
 		m.invalidateCronParentCache()
+		if m.cronOpenJob() != "" {
+			m, cmd = m.cronReadHistory("")
+		}
 	}
 	*cursor = min(max(*cursor, 0), max(len(lines)-1, 0))
-	return m, nil
+	if m.cronOpenJob() != "" && len(m.cron.stack) == stackBefore && *cursor < len(lines) {
+		selected := ""
+		if target := lines[*cursor].target; target.kind == cronRuns {
+			selected = target.uid
+		}
+		m.cron.stack[len(m.cron.stack)-1].selectedRun = selected
+	}
+	return m, cmd
 }
 
 func (p cronData) job(uid string) *generated.CronJob {

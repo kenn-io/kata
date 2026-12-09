@@ -1,5 +1,4 @@
- Project: example-project                                       kata カタ · dev
-kata カタ [jobs] runs workflows
+ kata カタ [jobs] runs workflows                 Project: example-project · dev
  jobs / Daily summary
 
 ▶ Author:   worker (creator)
@@ -12,6 +11,7 @@ kata カタ [jobs] runs workflows
             2026-05-04 07:00 UTC
   Action:   workflow Summary flow
   Workflow: Summary flow
+  30d:      42 runs · 92% ok · median 3m12s · p95 8m40s · failing ×3
 
   Definition
   {

@@ -1,5 +1,4 @@
- Project: example-project                                       kata カタ · dev
-kata カタ [jobs] runs workflows
+ kata カタ [jobs] runs workflows                 Project: example-project · dev
 
 A job is a schedule plus an action.
 A workflow is a named list of steps jobs can run.
@@ -8,17 +7,18 @@ it used.
 kata cron --help shows creation examples.
 
 Cron keys
-j/k    move
-↵/l    open
-/      filter
-n/e    new/edit
-p      pause/resume
-x      archive/restore
-a      archived
-h/esc  kata
-r      refresh
-1-4    tabs
-?      help
-q      quit
-R      request run
-X      request cancel
+j/k        move
+↵/l        open
+/          filter
+n/e        new/edit
+p          pause/resume
+x          archive/restore
+a          archived
+h/esc      kata
+r          refresh
+1-4        tabs
+?          help
+q          quit
+Tab/S-Tab  cycle tabs
+R          request run
+X          request cancel

@@ -2394,12 +2394,20 @@ experiments, and explicit tokenless private-network writes, see
 directly, pass an optional issue ref, such as `kata tui abc4`. The ref accepts
 the same bare short ID, qualified short ID, and full UID forms as `kata show`.
 
-**Cron tabs.** Press `1` for **Kata**, `2` for **Jobs**, `3` for **Runs**, or
-`4` for **Workflows**. **Runs** is read-only, while on **Jobs** and
+**Tabs.** The tab header stays visible on every screen, with **Kata** selected
+at startup. Press `1` for **Kata**, `2` for **Jobs**, `3` for **Runs**, or `4`
+for **Workflows**. In the full-width issue list and the cron lists, `Tab`
+cycles forward and `Shift+Tab` cycles backward, wrapping at either end. In
+split panes, issue details, filters, and forms, these keys keep their existing
+focus and field bindings. **Runs** is read-only, while on **Jobs** and
 **Workflows** you can create and change records as described below. Cron tabs
 show the current project. In **All projects**, press `P` to pick one. Each tab
 keeps its filter and position when you switch tabs, and returning to **Kata**
 keeps the issue you were browsing.
+
+Project and daemon names appear on the right of the tab row. A separate
+connection summary appears below it only when the connection needs attention;
+a healthy connection uses just the tab row.
 
 A job's detail lists its next three run times in the trigger's time zone, with
 the zone abbreviation so daylight-saving changes read clearly. A native
@@ -2427,6 +2435,7 @@ See [Cron](cron.md#preview-saved-jobs) for timezone rules and preview availabili
 | `/` | Filter a list; Enter applies the filter and Esc clears it. |
 | `r` | Refresh the loaded data. |
 | `1`–`4` | Switch tabs. |
+| `Tab` / `Shift+Tab` | Cycle tabs forward / backward from a list. |
 | `?` | Explain jobs, workflows, and runs, and show keybindings. |
 | `q` | Quit. |
 
@@ -2494,9 +2503,20 @@ job follows its catch-up policy for the time it was archived. Archiving and
 restoring are not part of `u` undo. Edit an archived definition after restoring
 it.
 
-**Runs** loads the newest 100 observations for the current project, and job and
-workflow details show matching runs from that loaded project history. Run
-details distinguish the recorded definition revision from the current job or
+**Runs** loads the newest 100 observations for the current project, and workflow
+details show matching runs from that loaded project history. A job's detail
+reads that job's own runs, 20 at a time and newest first, so it reaches runs
+older than the project's newest 100. Its summary counts exactly the loaded pages
+and reports whether the server returned an older-page cursor. Select
+**Load older runs** and press `Enter` to read the next page; if that read fails,
+the loaded pages stay and `Enter` retries the same page. New events refresh the
+newest page until an older page is loaded. After that the pages stay as read and
+a notice says runs may have changed when a relevant event arrives; press `r` to
+reload from the newest page along with the job and project state. A failed
+refresh keeps the loaded pages and `Enter` on its notice retries it. Opening a
+run from these pages shows that loaded observation, and going back keeps the
+pages. Leaving the job detail drops them, so reopening it reads the newest page.
+Run details distinguish the recorded definition revision from the current job or
 workflow, including definitions that have changed or disappeared.
 
 In the detail **Comments** tab, press `R` to reply to the selected comment.

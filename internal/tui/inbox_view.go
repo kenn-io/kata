@@ -125,6 +125,8 @@ func (m Model) leaveInbox() (Model, tea.Cmd) {
 	// The saved list may hold an ask whose answer is now dropped.
 	m.list.ranked = m.list.ranked.discardInFlight()
 	m.view, m.prevView, m.focus = previous.view, previous.prevView, previous.focus
+	// The connection row may have changed while the Inbox was open.
+	m.detail = m.applyDetailViewportCache(m.detail)
 	m.cache.drop()
 	m.pendingRefetch = false
 	m.nextDetailFollowGen++
