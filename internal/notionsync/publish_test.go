@@ -60,8 +60,9 @@ func TestPublishNotionTitleMarkdownAndRecovery(t *testing.T) {
 			adopted, err := s.ReadCreated(t.Context(), db.IssuePublicationRemote{ExternalID: testPageID})
 			require.NoError(t, err)
 			require.Equal(t, remote.ExternalID, adopted.ExternalID)
-			_, err = s.ReadCreated(t.Context(), remote)
+			restored, err := s.ReadCreated(t.Context(), remote)
 			require.NoError(t, err)
+			require.Equal(t, remote.ExternalID, restored.ExternalID)
 			require.Equal(t, 1, creates)
 		})
 	}

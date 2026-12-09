@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -26,7 +28,27 @@ func TestIssuePublishActionableValidation(t *testing.T) {
 	const source = "11111111-1111-4111-8111-111111111111"
 	const workspace = "22222222-2222-4222-8222-222222222222"
 	const secret = "private-diagnostic-token-and-payload"
-	transport := publicationValidationTransport(func(_ *http.Request) (*http.Response, error) {
+	known := false
+	transport := publicationValidationTransport(func(r *http.Request) (*http.Response, error) {
+		if known {
+			var req struct {
+				Query string `json:"query"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				return nil, err
+			}
+			var data any
+			if strings.Contains(req.Query, "KataLinearScope") {
+				data = map[string]any{"viewer": map[string]any{"organization": map[string]any{"id": workspace}}, "team": map[string]any{"id": source, "name": "Example", "organization": map[string]any{"id": workspace}}}
+			} else {
+				data = map[string]any{"workflowStates": map[string]any{"nodes": []any{map[string]any{"id": "33333333-3333-4333-8333-333333333333", "type": "completed", "position": 0, "team": map[string]any{"id": source}}}, "pageInfo": map[string]any{"hasNextPage": false}}}
+			}
+			raw, err := json.Marshal(map[string]any{"data": data})
+			if err != nil {
+				return nil, err
+			}
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(bytes.NewReader(raw))}, nil
+		}
 		status := http.StatusForbidden
 		body := map[string]any{"message": secret, "code": "publication_open_target_required"}
 		raw, err := json.Marshal(body)
@@ -57,6 +79,15 @@ func TestIssuePublishActionableValidation(t *testing.T) {
 	require.Equal(t, "publication_preflight_failed", cli.Code)
 	require.Equal(t, "publication preflight failed", cli.Message)
 	require.Contains(t, cli.Hint, "Check the binding")
+	require.NotContains(t, fmt.Sprintf("%+v", cli), secret)
+	known = true
+	_, _, err = runCLIWithErr(t, env, dir, "sync", "linear", "publish", issue.ShortID)
+	cli, ok = errors.AsType[*cliError](err)
+	require.True(t, ok, "%v", err)
+	require.Equal(t, "publication_open_target_required", cli.Code)
+	require.Equal(t, "No valid open status is configured.", cli.Message)
+	require.Equal(t, "Add an open status to the destination workflow or update the binding's open status selection, then publish again.", cli.Hint)
+	require.NotContains(t, fmt.Sprintf("%+v", cli), secret)
 	pending, pendingErr := env.DB.PendingIssuePublication(t.Context(), project.ID)
 	require.NoError(t, pendingErr)
 	require.Nil(t, pending)

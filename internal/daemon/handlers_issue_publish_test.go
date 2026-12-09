@@ -1,51 +1,22 @@
 package daemon_test
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/githubsync"
 )
 
-// An explicit publish must expose the existing issue's mapping without creating
-// another remote object, including on a binding disabled after publication.
-func TestIssuePublishMappedReplay(t *testing.T) {
-	const provider = "github"
-	h := newGitHubSyncHandlerHarness(t)
-	i, _, err := h.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: h.project.ID, Title: "Native issue", Author: "worker"})
-	require.NoError(t, err)
-	b, err := h.store.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{ProjectID: h.project.ID, Provider: provider, SourceKey: provider + ":source", RemoteID: "source", DisplayName: "Example source", Config: []byte(`{"host":"github.com","owner":"example-owner","repo":"example-repo","repo_id":123,"title_prefix":true}`), IntervalSeconds: 300})
-	require.NoError(t, err)
-	_, err = h.store.UpsertImportMapping(t.Context(), db.ImportMappingParams{ProjectID: h.project.ID, Source: b.SourceKey, ObjectType: "issue", ExternalID: "issue-id:42", IssueID: &i.ID})
-	require.NoError(t, err)
-	_, err = h.store.DisableIssueSyncBinding(t.Context(), h.project.ID)
-	require.NoError(t, err)
-	resp, body := postJSON(t, h.server, issueSyncEndpoint(h.project.ID, provider, "publish"), map[string]any{"issue_ref": i.ShortID, "actor": "worker"})
-	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-	var out map[string]any
-	require.NoError(t, json.Unmarshal(body, &out))
-	require.Equal(t, "already_published", out["result"])
-	require.Equal(t, i.UID, out["issue_uid"])
-	require.Equal(t, "issue-id:42", out["external_id"])
-}
 func TestIssuePublishRejectsInvalidRecoveryRequest(t *testing.T) {
 	h := newGitHubSyncHandlerHarness(t)
-	for _, body := range []map[string]any{
-		{"issue_ref": "abc4", "actor": "worker", "resolve_not_created": true},
-		{"issue_ref": "abc4", "actor": "worker", "adopt": ""},
-	} {
-		resp, raw := postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "github", "publish"), body)
-		assertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "invalid_publish_request")
-	}
+	body := map[string]any{"issue_ref": "abc4", "actor": "worker", "resolve_not_created": true}
+	resp, raw := postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "github", "publish"), body)
+	assertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "invalid_publish_request")
 }
 
 func TestIssuePublishRestoreAdoptionExplainsDisabledSync(t *testing.T) {
@@ -148,43 +119,6 @@ func TestIssuePublishRejectsProjectMismatch(t *testing.T) {
 	require.NoError(t, err)
 	resp, body := postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "github", "publish"), map[string]any{"issue_ref": i.UID, "actor": "worker"})
 	assertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_not_found")
-}
-
-type publishTestTransportResolver struct{}
-
-func (publishTestTransportResolver) Transport(_ context.Context, _ githubsync.Binding, base http.RoundTripper) (http.RoundTripper, error) {
-	return base, nil
-}
-func TestIssuePublishDisabledAdoptionThroughRealAdapter(t *testing.T) {
-	posts := 0
-	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/repos/example-owner/example-repo" {
-			require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"id": 123, "node_id": "R_example", "full_name": "example-owner/example-repo", "has_issues": true, "archived": false}))
-			return
-		}
-		if r.Method == http.MethodPost {
-			posts++
-		}
-		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"id": 456, "node_id": "I_example", "number": 7, "url": "https://api.github.com/repos/example-owner/example-repo/issues/7", "html_url": "https://github.com/example-owner/example-repo/issues/7", "title": "Native issue", "body": "Exact body", "state": "open", "created_at": "2026-09-01T00:00:00Z", "updated_at": "2026-09-02T00:00:00Z"}))
-	}))
-	defer remote.Close()
-	h := newGitHubSyncHandlerHarnessWithOpts(t, gitHubSyncHarnessOpts{omitFetcher: true, fetcherFactory: func(config.GitHubSyncConfig) githubsync.Fetcher {
-		return githubsync.NewHTTPFetcher(githubsync.HTTPFetcherConfig{Client: remote.Client(), RESTBaseURLOverride: remote.URL, CredentialResolver: publishTestTransportResolver{}})
-	}})
-	raw, err := githubsync.EncodeConfig(githubsync.Config{Host: "github.com", Owner: "example-owner", Repo: "example-repo", RepoID: 123})
-	require.NoError(t, err)
-	_, err = h.store.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{ProjectID: h.project.ID, Provider: "github", SourceKey: "github:R_example", RemoteID: "R_example", DisplayName: "Example source", Config: raw, IntervalSeconds: 300})
-	require.NoError(t, err)
-	i, _, err := h.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: h.project.ID, Title: "Native issue", Body: "Exact body", Author: "worker"})
-	require.NoError(t, err)
-	body := map[string]any{"issue_ref": i.ShortID, "actor": "worker"}
-	_, err = h.store.DisableIssueSyncBinding(t.Context(), h.project.ID)
-	require.NoError(t, err)
-	body["adopt"] = "7"
-	resp, result := postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "github", "publish"), body)
-	require.Equal(t, 200, resp.StatusCode, string(result))
-	require.Contains(t, string(result), "issue-id:456")
-	require.Zero(t, posts)
 }
 
 func TestIssuePublishRejectsArchivedProject(t *testing.T) {

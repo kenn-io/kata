@@ -88,6 +88,15 @@ func checkIssuePublishTransitions(t *testing.T, store db.Storage, backend Backen
 	require.NoError(t, err)
 	require.Equal(t, pending.AttemptUID, resumed.Pending.AttemptUID)
 	require.Error(t, other.DispatchIssuePublication(ctx, resumed.Guard, pending.AttemptUID), "claim expiry cannot permit another POST")
+	p2, claim2, pending2 := publicationFixture(t, backend.Open(t), `{}`)
+	require.NoError(t, p2.ReleaseIssuePublication(ctx, claim2.Guard, false))
+	now2 := time.Now().UTC().Add(time.Second)
+	recovery, err := p2.ClaimIssuePublication(ctx, claim2.Issue.ProjectID, claim2.Issue.ID, "notion", now2, now2.Add(-time.Hour), true)
+	require.NoError(t, err)
+	require.Error(t, p2.DispatchIssuePublication(ctx, recovery.Guard, pending2.AttemptUID), "prepared recovery cannot dispatch")
+	prepared, err := p2.PendingIssuePublication(ctx, claim2.Issue.ProjectID)
+	require.NoError(t, err)
+	require.Equal(t, "prepared", prepared.Phase)
 	return nil
 }
 
@@ -271,28 +280,6 @@ func checkIssuePublishConflict(t *testing.T, store db.Storage, _ Backend) error 
 	return nil
 }
 
-func checkIssuePublishDisableRecovery(t *testing.T, store db.Storage, _ Backend) error {
-	p, claim, pending := publicationFixture(t, store, `{}`)
-	ctx := t.Context()
-	require.NoError(t, p.DispatchIssuePublication(ctx, claim.Guard, pending.AttemptUID))
-	_, err := store.DisableIssueSyncBinding(ctx, claim.Issue.ProjectID)
-	require.NoError(t, err)
-	remote := publicationRemote()
-	require.NoError(t, p.RecordIssuePublicationCreated(ctx, claim.Guard, pending.AttemptUID, remote), "disable must not discard known remote result")
-	_, _, err = p.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: claim.Guard, AttemptUID: pending.AttemptUID, Remote: remote})
-	require.Error(t, err, "old configuration fence cannot attach")
-	require.NoError(t, p.ReleaseIssuePublication(ctx, claim.Guard, false))
-	now := time.Now().UTC().Add(time.Second)
-	recovery, err := p.ClaimIssuePublication(ctx, claim.Issue.ProjectID, claim.Issue.ID, "notion", now, now.Add(-time.Hour), true)
-	require.NoError(t, err)
-	_, _, err = p.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: recovery.Guard, AttemptUID: pending.AttemptUID, Remote: remote})
-	require.NoError(t, err)
-	binding, err := store.IssueSyncBindingByProject(ctx, claim.Issue.ProjectID)
-	require.NoError(t, err)
-	require.False(t, binding.Enabled)
-	return nil
-}
-
 func checkIssuePublishResolve(t *testing.T, store db.Storage, _ Backend) error {
 	p, claim, pending := publicationFixture(t, store, `{}`)
 	ctx := t.Context()
@@ -349,34 +336,37 @@ func checkIssuePublishDisabledAdoption(t *testing.T, store db.Storage, _ Backend
 	return nil
 }
 
-func checkIssuePublishPreparedRecovery(t *testing.T, store db.Storage, _ Backend) error {
-	p, claim, pending := publicationFixture(t, store, `{}`)
-	require.NoError(t, p.ReleaseIssuePublication(t.Context(), claim.Guard, false))
-	now := time.Now().UTC().Add(time.Second)
-	recovery, err := p.ClaimIssuePublication(t.Context(), claim.Issue.ProjectID, claim.Issue.ID, "notion", now, now.Add(-time.Hour), true)
-	require.NoError(t, err)
-	require.Error(t, p.DispatchIssuePublication(t.Context(), recovery.Guard, pending.AttemptUID), "recovery of prepared state is not a new create authorization")
-	saved, err := p.PendingIssuePublication(t.Context(), claim.Issue.ProjectID)
-	require.NoError(t, err)
-	require.Equal(t, "prepared", saved.Phase)
-	return nil
-}
-
-func checkIssuePublishConfigRecovery(t *testing.T, store db.Storage, _ Backend) error {
-	p, claim, pending := publicationFixture(t, store, `{}`)
-	ctx := t.Context()
-	require.NoError(t, p.DispatchIssuePublication(ctx, claim.Guard, pending.AttemptUID))
-	_, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: claim.Issue.ProjectID, Provider: "notion", SourceKey: claim.Binding.SourceKey, RemoteID: claim.Binding.RemoteID, DisplayName: "Example renamed", Config: []byte(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
-	require.NoError(t, err, "selector/status configuration changes do not delete source identity")
-	require.NoError(t, p.RecordIssuePublicationCreated(ctx, claim.Guard, pending.AttemptUID, publicationRemote()))
-	_, _, err = p.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: claim.Guard, AttemptUID: pending.AttemptUID, Remote: publicationRemote()})
-	require.Error(t, err, "old worker is fenced")
-	require.NoError(t, p.ReleaseIssuePublication(ctx, claim.Guard, false))
-	now := time.Now().UTC().Add(time.Second)
-	recovery, err := p.ClaimIssuePublication(ctx, claim.Issue.ProjectID, claim.Issue.ID, "notion", now, now.Add(-time.Hour), true)
-	require.NoError(t, err)
-	_, _, err = p.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: recovery.Guard, AttemptUID: pending.AttemptUID, Remote: publicationRemote()})
-	require.NoError(t, err, "explicit source-validated recovery must remain usable after config refresh")
+func checkIssuePublishConfigRecovery(t *testing.T, _ db.Storage, backend Backend) error {
+	for _, change := range []string{"config", "disable"} {
+		t.Run(change, func(t *testing.T) {
+			store := backend.Open(t)
+			p, claim, pending := publicationFixture(t, store, `{}`)
+			ctx := t.Context()
+			require.NoError(t, p.DispatchIssuePublication(ctx, claim.Guard, pending.AttemptUID))
+			var err error
+			if change == "disable" {
+				_, err = store.DisableIssueSyncBinding(ctx, claim.Issue.ProjectID)
+			} else {
+				_, err = store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: claim.Issue.ProjectID, Provider: "notion", SourceKey: claim.Binding.SourceKey, RemoteID: claim.Binding.RemoteID, DisplayName: "Example renamed", Config: []byte(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
+			}
+			require.NoError(t, err)
+			remote := publicationRemote()
+			require.NoError(t, p.RecordIssuePublicationCreated(ctx, claim.Guard, pending.AttemptUID, remote))
+			_, _, err = p.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: claim.Guard, AttemptUID: pending.AttemptUID, Remote: remote})
+			require.Error(t, err)
+			require.NoError(t, p.ReleaseIssuePublication(ctx, claim.Guard, false))
+			now := time.Now().UTC().Add(time.Second)
+			recovery, err := p.ClaimIssuePublication(ctx, claim.Issue.ProjectID, claim.Issue.ID, "notion", now, now.Add(-time.Hour), true)
+			require.NoError(t, err)
+			_, _, err = p.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: recovery.Guard, AttemptUID: pending.AttemptUID, Remote: remote})
+			require.NoError(t, err)
+			if change == "disable" {
+				binding, err := store.IssueSyncBindingByProject(ctx, claim.Issue.ProjectID)
+				require.NoError(t, err)
+				require.False(t, binding.Enabled)
+			}
+		})
+	}
 	return nil
 }
 
@@ -407,10 +397,13 @@ func checkIssuePublishInputFences(t *testing.T, store db.Storage, _ Backend) err
 	require.NoError(t, p.ReleaseIssuePublication(ctx, claim.Guard, false))
 	_, err = store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: claim.Issue.ProjectID, Source: claim.Binding.SourceKey, ObjectType: "issue", ExternalID: "page:existing", IssueID: &claim.Issue.ID})
 	require.NoError(t, err)
+	_, err = store.DisableIssueSyncBinding(ctx, claim.Issue.ProjectID)
+	require.NoError(t, err)
 	now := time.Now().UTC().Add(time.Second)
 	existing, err := p.ClaimIssuePublication(ctx, claim.Issue.ProjectID, claim.Issue.ID, "notion", now, now.Add(-time.Hour), false)
 	require.NoError(t, err, "mapped closed issue is an idempotent read")
 	require.NotNil(t, existing.Mapping)
+	require.Equal(t, "page:existing", existing.Mapping.ExternalID)
 	return nil
 }
 
@@ -489,14 +482,14 @@ func checkIssuePublishOwnership(t *testing.T, store db.Storage, _ Backend) error
 	return nil
 }
 
-// A successful remote identity must survive a failed follow-up observation.
-func checkIssuePublishPartialIdentity(t *testing.T, store db.Storage, _ Backend) error {
+// Attachment requires a validated remote observation.
+func checkIssuePublishRejectsUnobservedRemote(t *testing.T, store db.Storage, _ Backend) error {
 	p, claim, pending := publicationFixture(t, store, `{}`)
 	require.NoError(t, p.DispatchIssuePublication(t.Context(), claim.Guard, pending.AttemptUID))
 	remote := db.IssuePublicationRemote{ExternalID: "page:remote"}
 	require.NoError(t, p.RecordIssuePublicationCreated(t.Context(), claim.Guard, pending.AttemptUID, remote))
 	_, _, err := p.AttachIssuePublication(t.Context(), db.IssuePublicationAttach{Guard: claim.Guard, AttemptUID: pending.AttemptUID, Remote: remote})
-	require.Error(t, err, "attachment still requires a validated observation")
+	require.ErrorIs(t, err, db.ErrImportValidation, "attachment still requires a validated observation")
 	return nil
 }
 

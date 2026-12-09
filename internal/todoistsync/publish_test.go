@@ -119,8 +119,9 @@ func TestPublishTodoist(t *testing.T) {
 				} else {
 					require.Equal(t, row.UpdatedAt, *remote.SourceUpdatedAt)
 				}
-				_, err = session.ReadCreated(t.Context(), remote)
+				restored, err := session.ReadCreated(t.Context(), remote)
 				require.NoError(t, err)
+				require.Equal(t, remote.ExternalID, restored.ExternalID)
 				adopted, err := session.ReadCreated(t.Context(), db.IssuePublicationRemote{ExternalID: row.ID})
 				require.NoError(t, err)
 				require.Equal(t, remote.ExternalID, adopted.ExternalID)

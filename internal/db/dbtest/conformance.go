@@ -113,7 +113,6 @@ var storageScenarios = []scenario{
 	{name: "IssuePublishMappedDuringPending", runWithBackend: checkIssuePublishMappedDuringPending},
 	{name: "IssuePublishOwnership", runWithBackend: checkIssuePublishOwnership},
 
-	{name: "IssuePublishPreparedRecovery", runWithBackend: checkIssuePublishPreparedRecovery},
 	{name: "IssuePublishConfigRecovery", runWithBackend: checkIssuePublishConfigRecovery},
 	{name: "IssuePublishModeChangeDiscardsIntent", runWithBackend: checkIssuePublishModeChangeDiscardsIntent},
 	{name: "IssuePublishFederationAdoption", runWithBackend: checkIssuePublishFederationAdoption},
@@ -134,10 +133,9 @@ var storageScenarios = []scenario{
 	{name: "IssuePublishLegacyAliasCollision", runWithBackend: checkIssuePublishLegacyAliasCollision},
 	{name: "IssuePublishImportFence", runWithBackend: checkIssuePublishImportFence},
 	{name: "IssuePublishConflict", runWithBackend: checkIssuePublishConflict},
-	{name: "IssuePublishDisableRecovery", runWithBackend: checkIssuePublishDisableRecovery},
 
 	{name: "IssuePublishFederatedIntent", runWithBackend: checkIssuePublishFederatedIntent},
-	{name: "IssuePublishPartialIdentity", runWithBackend: checkIssuePublishPartialIdentity},
+	{name: "IssuePublishRejectsUnobservedRemote", runWithBackend: checkIssuePublishRejectsUnobservedRemote},
 	{name: "IssuePublishTransitions", runWithBackend: checkIssuePublishTransitions},
 	{name: "comment graph project access", methods: []string{"CreateProject", "CreateIssue", "CreateComment", "MoveIssueProject", "ReadCommentGraph"}, run: checkCommentGraphProjectAccess},
 	{name: "recurring adoption snapshots", run: checkRecurringAdoptionSnapshots},

@@ -57,8 +57,9 @@ func TestPublishTickTickContentAndRecovery(t *testing.T) {
 			require.Equal(t, "open", remote.Status)
 			require.Nil(t, remote.SourceUpdatedAt)
 			require.False(t, remote.Version.IsZero())
-			_, err = s.ReadCreated(t.Context(), remote)
+			restored, err := s.ReadCreated(t.Context(), remote)
 			require.NoError(t, err)
+			require.Equal(t, remote.ExternalID, restored.ExternalID)
 			adopted, err := s.ReadCreated(t.Context(), db.IssuePublicationRemote{ExternalID: "task-1"})
 			require.NoError(t, err)
 			require.Equal(t, remote.ExternalID, adopted.ExternalID)
@@ -156,7 +157,7 @@ func TestPublishTickTickOneSendAndProjectPolicy(t *testing.T) {
 	}
 }
 func TestPublishTickTickPreservesContentAcrossRecovery(t *testing.T) {
-	for _, scenario := range []string{"response_lost", "response_lost_staged", "incomplete", "import_failure_then_retry"} {
+	for _, scenario := range []string{"response_lost", "response_lost_staged", "incomplete", "import_failure_then_retry", "native_unchanged", "native_edited", "failed_attachment", "remote_checklist"} {
 		t.Run(scenario, func(t *testing.T) {
 			store, binding := adapterDB(t)
 			issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: binding.ProjectID, Title: "Native", Body: "Published body", Author: "worker"})
@@ -173,7 +174,7 @@ func TestPublishTickTickPreservesContentAcrossRecovery(t *testing.T) {
 					return reply(200, `{"id":"project-1","kind":"TASK","permission":"write"}`), nil
 				case "/open/v1/task":
 					creates++
-					if scenario == "response_lost" || scenario == "response_lost_staged" {
+					if scenario == "response_lost" || scenario == "response_lost_staged" || scenario == "native_unchanged" || scenario == "native_edited" || scenario == "remote_checklist" {
 						return nil, errors.New("response lost after creation")
 					}
 					if scenario == "incomplete" {
@@ -195,7 +196,12 @@ func TestPublishTickTickPreservesContentAcrossRecovery(t *testing.T) {
 				}
 			})
 			*clientNow = now
-			publisher := issuesync.NewPublisher(issuesync.PublisherConfig{Store: store, Adapter: NewAdapter(store, client), Clock: func() time.Time { return now }})
+			var publicationStore db.Storage = store
+			if scenario == "failed_attachment" {
+				publicationStore = &failPublicationAttachStore{Storage: store, IssuePublicationStore: store}
+			}
+			adapter := NewAdapter(store, client)
+			publisher := issuesync.NewPublisher(issuesync.PublisherConfig{Store: publicationStore, Adapter: adapter, Clock: func() time.Time { return now }})
 			req := issuesync.PublishRequest{ProjectID: binding.ProjectID, IssueID: issue.ID, Provider: "ticktick", Actor: "worker"}
 			_, err = publisher.Publish(t.Context(), req)
 			if scenario == "import_failure_then_retry" {
@@ -203,15 +209,30 @@ func TestPublishTickTickPreservesContentAcrossRecovery(t *testing.T) {
 			} else {
 				require.Error(t, err)
 			}
+			if scenario == "failed_attachment" {
+				require.ErrorContains(t, err, "publication_attachment_failed")
+			}
 			if scenario == "incomplete" {
 				pending, e := store.PendingIssuePublication(t.Context(), binding.ProjectID)
 				require.NoError(t, e)
 				require.NotNil(t, pending.Remote.ContentBaseline)
 				require.Equal(t, issue.UpdatedAt.UTC().Truncate(time.Millisecond), pending.Remote.ContentBaseline.At)
 			}
-			localTitle, localBody := "Local title after publication", "Local body after publication"
-			local, _, _, err := store.EditIssue(t.Context(), db.EditIssueParams{IssueID: issue.ID, Title: &localTitle, Body: &localBody, Actor: "worker"})
-			require.NoError(t, err)
+			remoteEdit := scenario == "native_unchanged" || scenario == "native_edited" || scenario == "failed_attachment" || scenario == "remote_checklist"
+			local := issue
+			if !remoteEdit || scenario == "native_edited" {
+				localTitle, localBody := "Local title after publication", "Local body after publication"
+				local, _, _, err = store.EditIssue(t.Context(), db.EditIssueParams{IssueID: issue.ID, Title: &localTitle, Body: &localBody, Actor: "worker"})
+				require.NoError(t, err)
+			}
+			if remoteEdit {
+				created.TimeZone = ""
+				created.Title, created.Content = "Remote title", "Remote body"
+				if scenario == "remote_checklist" {
+					created.Title, created.Content = issue.Title, issue.Body
+					created.Items = []ChecklistItem{{ID: "item-1", Title: "Remote step"}}
+				}
+			}
 			source := sourceData()
 			source.data.Tasks = []Task{created}
 			now = now.Add(31 * time.Minute)
@@ -226,7 +247,10 @@ func TestPublishTickTickPreservesContentAcrossRecovery(t *testing.T) {
 				require.NoError(t, e)
 				require.Contains(t, checkpoint.Versions, "task-1")
 			}
-			if scenario != "incomplete" && scenario != "import_failure_then_retry" {
+			if scenario == "failed_attachment" {
+				publisher = issuesync.NewPublisher(issuesync.PublisherConfig{Store: store, Adapter: adapter, Clock: func() time.Time { return now }})
+			}
+			if scenario != "incomplete" && scenario != "import_failure_then_retry" && scenario != "failed_attachment" {
 				req.Adopt = "task-1"
 			}
 			if scenario != "import_failure_then_retry" {
@@ -255,12 +279,22 @@ func TestPublishTickTickPreservesContentAcrossRecovery(t *testing.T) {
 			require.Zero(t, result.Import.Created)
 			after := mappedIssue(t, store, binding, "task-1")
 			require.Equal(t, issue.UID, after.UID)
-			require.Equal(t, local.Title, after.Title)
-			require.Equal(t, local.Body, after.Body)
+			wantTitle, wantBody := local.Title, local.Body
+			if remoteEdit && scenario != "native_edited" {
+				wantTitle, wantBody = "Remote title", "Remote body\n\n---\nImported from TickTick: https://ticktick.com/webapp/#p/project-1/tasks/task-1"
+				if scenario == "remote_checklist" {
+					wantTitle = issue.Title
+					wantBody = issue.Body + "\n\n- [ ] Remote step\n\n---\nImported from TickTick: https://ticktick.com/webapp/#p/project-1/tasks/task-1"
+				}
+			}
+			require.Equal(t, wantTitle, after.Title)
+			require.Equal(t, wantBody, after.Body)
 			checkpoint, err = DecodeCheckpoint(result.Binding.Config)
 			require.NoError(t, err)
 			require.NotEmpty(t, checkpoint.Versions["task-1"].Hash)
-			require.Equal(t, issue.UpdatedAt.UTC().Truncate(time.Millisecond), checkpoint.Versions["task-1"].Version)
+			if !remoteEdit {
+				require.Equal(t, issue.UpdatedAt.UTC().Truncate(time.Millisecond), checkpoint.Versions["task-1"].Version)
+			}
 			require.Empty(t, checkpoint.PublicationContentBaselines)
 			require.Equal(t, 1, creates)
 			if scenario == "import_failure_then_retry" {
@@ -334,78 +368,11 @@ func TestPublishTickTickRecoversCompletionBeforeFirstImport(t *testing.T) {
 	require.Equal(t, "open", reopened.Status, "TickTick's reopen must follow the recorded completion")
 }
 
-func TestPublishTickTickRemoteEditAfterLostCreate(t *testing.T) {
-	for _, scenario := range []string{"native_unchanged", "native_edited", "failed_attachment", "remote_checklist"} {
-		t.Run(scenario, func(t *testing.T) {
-			store, binding := adapterDB(t)
-			issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: binding.ProjectID, Title: "Native", Body: "Original body", Author: "worker"})
-			require.NoError(t, err)
-			now := time.Now().UTC().Truncate(time.Millisecond)
-			task := Task{ID: "task-1", ProjectID: "project-1", Title: issue.Title, Content: issue.Body, Status: new(0), Kind: "TEXT"}
-			client, clientNow := testClient(t, func(r *http.Request) (*http.Response, error) {
-				switch r.URL.Path {
-				case "/open/v1/project/project-1":
-					return reply(200, `{"id":"project-1","kind":"TASK","permission":"write"}`), nil
-				case "/open/v1/task":
-					if scenario == "failed_attachment" {
-						raw, e := json.Marshal(task)
-						require.NoError(t, e)
-						return reply(200, string(raw)), nil
-					}
-					return nil, errors.New("response lost after creation")
-				case "/open/v1/project/project-1/task/task-1":
-					raw, e := json.Marshal(task)
-					require.NoError(t, e)
-					return reply(200, string(raw)), nil
-				default:
-					return reply(404, `{}`), nil
-				}
-			})
-			*clientNow = now
-			var publicationStore db.Storage = store
-			if scenario == "failed_attachment" {
-				publicationStore = &failPublicationAttachStore{Storage: store, IssuePublicationStore: store}
-			}
-			adapter := NewAdapter(store, client)
-			publisher := issuesync.NewPublisher(issuesync.PublisherConfig{Store: publicationStore, Adapter: adapter, Clock: func() time.Time { return now }})
-			req := issuesync.PublishRequest{ProjectID: binding.ProjectID, IssueID: issue.ID, Provider: "ticktick", Actor: "worker"}
-			_, err = publisher.Publish(t.Context(), req)
-			require.Error(t, err)
-			if scenario == "failed_attachment" {
-				require.ErrorContains(t, err, "publication_attachment_failed")
-			}
-			wantTitle, wantBody := "Remote title", "Remote body\n\n---\nImported from TickTick: https://ticktick.com/webapp/#p/project-1/tasks/task-1"
-			if scenario == "native_edited" {
-				wantTitle, wantBody = "Local title", "Local body"
-				_, _, _, err = store.EditIssue(t.Context(), db.EditIssueParams{IssueID: issue.ID, Title: &wantTitle, Body: &wantBody, Actor: "worker"})
-				require.NoError(t, err)
-			}
-			task.Title, task.Content = "Remote title", "Remote body"
-			if scenario == "remote_checklist" {
-				task.Title, task.Content = issue.Title, issue.Body
-				task.Items = []ChecklistItem{{ID: "item-1", Title: "Remote step"}}
-				wantTitle = issue.Title
-				wantBody = "Original body\n\n- [ ] Remote step\n\n---\nImported from TickTick: https://ticktick.com/webapp/#p/project-1/tasks/task-1"
-			}
-			now = now.Add(31 * time.Minute)
-			*clientNow = now
-			if scenario == "failed_attachment" {
-				publisher = issuesync.NewPublisher(issuesync.PublisherConfig{Store: store, Adapter: adapter, Clock: func() time.Time { return now }})
-			} else {
-				req.Adopt = task.ID
-			}
-			_, err = publisher.Publish(t.Context(), req)
-			require.NoError(t, err)
-			source := sourceData()
-			source.data.Tasks = []Task{task}
-			now = now.Add(time.Minute)
-			runner := NewRunner(RunnerConfig{Store: store, Fetcher: source, Clock: func() time.Time { return now }})
-			_, err = runner.RunOnce(t.Context(), binding.ID)
-			require.NoError(t, err)
-			after := mappedIssue(t, store, binding, task.ID)
-			require.Equal(t, issue.UID, after.UID)
-			require.Equal(t, wantTitle, after.Title)
-			require.Equal(t, wantBody, after.Body)
-		})
-	}
+type failPublicationAttachStore struct {
+	db.Storage
+	db.IssuePublicationStore
+}
+
+func (s *failPublicationAttachStore) AttachIssuePublication(context.Context, db.IssuePublicationAttach) (db.ImportMapping, []db.Event, error) {
+	return db.ImportMapping{}, nil, errors.New("injected attachment failure")
 }
