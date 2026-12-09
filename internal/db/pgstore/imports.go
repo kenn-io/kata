@@ -113,6 +113,25 @@ func (s *Store) ImportBatch(
 			}
 		}
 
+		recordLinkEvents := func(linkEvents []db.Event) {
+			for _, ev := range linkEvents {
+				if ev.IssueID != nil {
+					pendingRevisions[*ev.IssueID] = struct{}{}
+				}
+				if ev.RelatedIssueID != nil {
+					pendingRevisions[*ev.RelatedIssueID] = struct{}{}
+				}
+			}
+			events = append(events, linkEvents...)
+		}
+		// Prune every item's dropped links before adding any, so a batch is
+		// judged on its end state rather than on the order of its items.
+		type plannedLinks struct {
+			state *importIssueState
+			item  db.ImportItem
+			plan  importLinkPlan
+		}
+		var linkPlans []plannedLinks
 		for _, item := range attemptParams.Items {
 			state := states[item.ExternalID]
 			if state == nil {
@@ -124,21 +143,23 @@ func (s *Store) ImportBatch(
 			if !reconcile {
 				continue
 			}
-			linkEvents, count, err := s.reconcileImportLinks(
+			linkEvents, plan, err := s.pruneImportLinks(
 				ctx, tx, attemptParams, state.issue, item, states, project, filter,
 			)
 			if err != nil {
 				return err
 			}
-			for _, ev := range linkEvents {
-				if ev.IssueID != nil {
-					pendingRevisions[*ev.IssueID] = struct{}{}
-				}
-				if ev.RelatedIssueID != nil {
-					pendingRevisions[*ev.RelatedIssueID] = struct{}{}
-				}
+			recordLinkEvents(linkEvents)
+			linkPlans = append(linkPlans, plannedLinks{state: state, item: item, plan: plan})
+		}
+		for _, planned := range linkPlans {
+			linkEvents, count, err := s.addImportLinks(
+				ctx, tx, attemptParams, planned.state.issue, planned.item, states, project, planned.plan,
+			)
+			if err != nil {
+				return err
 			}
-			events = append(events, linkEvents...)
+			recordLinkEvents(linkEvents)
 			result.Links += count
 		}
 		if len(pendingRevisions) > 0 {

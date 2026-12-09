@@ -17,6 +17,13 @@ func federationReadOnlyError(err error) error {
 			"create the issue in the target project and link it to the original issue", nil)
 	}
 	if errors.Is(err, db.ErrFederatedReadOnly) {
+		if mismatch, ok := errors.AsType[*db.LinkServerMismatchError](err); ok {
+			return api.NewError(409, "link_server_mismatch", mismatch.Error(), "",
+				map[string]any{"spoke_project": mismatch.From, "other_project": mismatch.To})
+		}
+		if errors.Is(err, db.ErrFederationCrossProjectBoundary) {
+			return api.NewError(409, "relay_link_unsupported", db.ErrFederationCrossProjectBoundary.Error(), "", nil)
+		}
 		if errors.Is(err, db.ErrRecurringHubRequired) {
 			return api.NewError(409, "federated_read_only", db.ErrRecurringHubRequired.Error(),
 				"Run the same command against the project's owning hub, for example with --daemon <hub-name>.", nil)

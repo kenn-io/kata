@@ -797,7 +797,9 @@ func TestMCPEventsPendingPingRechecksProjectSelection(t *testing.T) {
 				row, err := store.GetMCPEventSubscription(ctx, result.ID)
 				require.NoError(t, err)
 				require.Equal(t, db.MCPEventPendingEvent, row.PendingKind)
-				require.Equal(t, failed[0], row.PendingMessageID)
+				var pending mcpevents.Envelope
+				require.NoError(t, json.Unmarshal(row.PendingBody, &pending))
+				require.Equal(t, failed[0], pending.EventID)
 
 				got.setStatus(nil)
 				_, _, err = store.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: f.public.ID, Actor: db.BootstrapActor, Force: true})

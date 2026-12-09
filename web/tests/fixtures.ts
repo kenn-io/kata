@@ -58,7 +58,7 @@ export interface KataFixture {
   restart(): Promise<void>
   restartReadonly(): Promise<void>
   restartIdentity(enabled?: boolean): Promise<void>
-  prepareSyncDiagnostic(): Promise<void>
+  prepareSyncDiagnostic(name?: string): Promise<void>
   recordSyncDiagnosticError(): void
   clearSyncDiagnosticError(): void
   runSyncDiagnostic(shell: 'bash' | 'pwsh', command: string, legacy?: boolean): string
@@ -228,8 +228,7 @@ listen = "127.0.0.1:${port}"
     origin,
     projectID: project.id,
     projectUID: project.uid,
-    async prepareSyncDiagnostic() {
-      const name = `spoke \\"project"’s'\\`
+    async prepareSyncDiagnostic(name = `spoke \\"project"’s'\\`) {
       run(binary, ['projects', 'rename', 'example-project', name], workspace, environment)
     },
     recordSyncDiagnosticError() {

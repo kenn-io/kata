@@ -1,6 +1,34 @@
+import { commandWidthExcess } from './copy-command'
 import { expect, test } from './fixtures'
 
 test.use({ trace: 'off' })
+
+test('fits the large attachment command to its text', async ({ page, kata }) => {
+  await page.setViewportSize({ width: 1920, height: 900 })
+  const credentials = await kata.launch(page)
+  const issue = await kata.seedIssue(page, credentials, {
+    title: 'Example file',
+    metadata: {
+      'attachment.01JB3Z6V2K8M4Q9T1X5W7Y0RNA': {
+        name: 'example.pdf',
+        media_type: 'application/pdf',
+        size: 101 * 1024 * 1024,
+        docbank_version: '6f1c2e8a-2222-4222-8222-222222222222',
+      },
+    },
+  })
+  await page.route('**/api/v1/ui/snapshot?*', async (route) => {
+    const response = await route.fetch()
+    if (response.status() !== 200) return route.fulfill({ response })
+    const snapshot = (await response.json()) as { capabilities: Record<string, unknown> }
+    snapshot.capabilities.attachments = true
+    return route.fulfill({ response, json: snapshot })
+  })
+  await page.goto(`${kata.origin}/kata?issue=${issue.uid}`)
+  const command = page.getByRole('button', { name: /^Copy download command for example.pdf:/ })
+  await expect(command).toBeVisible()
+  expect(Math.abs(await commandWidthExcess(command))).toBeLessThan(2)
+})
 
 test('detail editing and close reasons round-trip through live Kata authority', async ({
   page,
