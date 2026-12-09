@@ -2,6 +2,7 @@ package notification
 
 import (
 	"encoding/json"
+	"encoding/json/jsontext"
 	"strings"
 	"testing"
 
@@ -72,25 +73,31 @@ func TestParseAutomaticRequiresTheCompleteCanonicalShape(t *testing.T) {
 	assert.False(t, ok)
 }
 
-func TestUnblockedRequestIsOneFixedMessage(t *testing.T) {
+func TestUnblockedRequestListsItsBlockers(t *testing.T) {
 	key := MetadataKey("worker-a")
-	raw, err := MarshalSystem(Unblocked, "")
+	const first, second = "01ARZ3NDEKTSV4RRFFQ69G5FA1", "01ARZ3NDEKTSV4RRFFQ69G5FA2"
+	raw, err := MarshalSystem(Unblocked, first+","+second)
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"from":"system","message":"No open blockers remain."}`, string(raw))
+	assert.JSONEq(t, `{"from":"system","message":"No open blockers remain.","blockers":["`+first+`","`+second+`"]}`, string(raw))
 	got, ok := ParseAutomatic(key, raw)
 	require.True(t, ok)
-	assert.Equal(t, Automatic{Recipient: "worker-a", Kind: Unblocked}, got)
+	assert.Equal(t, Automatic{Recipient: "worker-a", Kind: Unblocked, SourceValue: first + "," + second}, got)
+	assert.Equal(t, []string{first, second}, IssueReferences(raw))
 
-	// A request never names a blocker, so no named form is an automatic one.
-	_, err = MarshalSystem(Unblocked, "abcd")
-	require.Error(t, err)
-	for _, message := range []string{
-		"No open blockers remain. ",
-		"No open blockers remain",
-	} {
-		raw, err := json.Marshal(Value{From: "system", Message: message})
-		require.NoError(t, err)
-		_, ok := ParseAutomatic(key, raw)
-		assert.False(t, ok, message)
+	// The message names no blocker, and an unblock request lists at least one.
+	for _, source := range []string{"", "abcd", second + "," + first, first + "," + first} {
+		_, err = MarshalSystem(Unblocked, source)
+		require.Error(t, err, source)
 	}
+	for _, slot := range []string{
+		`{"from":"system","message":"No open blockers remain. ","blockers":["` + first + `"]}`,
+		`{"from":"system","message":"No open blockers remain"}`,
+		`{"from":"system","message":"No open blockers remain."}`,
+		`{"from":"system","message":"No open blockers remain.","blockers":[]}`,
+		`{"from":"system","message":"Deadline reached: 2026-09-16","blockers":["` + first + `"]}`,
+	} {
+		_, ok := ParseAutomatic(key, jsontext.Value(slot))
+		assert.False(t, ok, slot)
+	}
+	assert.Equal(t, []string{"<invalid>"}, IssueReferences(jsontext.Value(`{"blockers":"`+first+`"}`)))
 }

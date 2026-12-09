@@ -105,17 +105,20 @@ func projectNotificationJSONWithWalker(
 		(!bytes.Contains(raw, []byte(notification.KeyPrefix)) && !bytes.Contains(raw, []byte(`\u`))) {
 		return raw, nil
 	}
-	uids := map[string]bool{}
+	uids, issueUIDs := map[string]bool{}, map[string]bool{}
 	_, err := walk(raw, func(slot jsontext.Value) (bool, error) {
 		for _, uid := range notification.References(slot) {
 			uids[uid] = true
+		}
+		for _, uid := range notification.IssueReferences(slot) {
+			issueUIDs[uid] = true
 		}
 		return true, nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	if len(uids) == 0 {
+	if len(uids) == 0 && len(issueUIDs) == 0 {
 		return raw, nil
 	}
 	targets := make([]string, 0, len(uids))
@@ -126,14 +129,22 @@ func projectNotificationJSONWithWalker(
 	if err != nil {
 		return nil, err
 	}
+	issueIDs, err := notificationIssueIDsByUIDs(ctx, store, issueUIDs)
+	if err != nil {
+		return nil, err
+	}
 	allowed, scoped, err := issueScopedAllowedIDSet(ctx, store)
 	if err != nil {
 		return nil, err
 	}
 	readable := make(map[int64]bool)
 	return walk(raw, func(slot jsontext.Value) (bool, error) {
-		for _, uid := range notification.References(slot) {
+		refs := notification.References(slot)
+		for i, uid := range append(refs, notification.IssueReferences(slot)...) {
 			id, ok := ids[uid]
+			if i >= len(refs) {
+				id, ok = issueIDs[uid]
+			}
 			if !ok {
 				return false, nil
 			}
@@ -155,6 +166,23 @@ func projectNotificationJSONWithWalker(
 		}
 		return true, nil
 	})
+}
+
+// notificationIssueIDsByUIDs resolves the issues a notification names. An
+// issue that is missing or deleted is left out, so a slot naming it is hidden.
+func notificationIssueIDsByUIDs(ctx context.Context, store db.Storage, uids map[string]bool) (map[string]int64, error) {
+	ids := make(map[string]int64, len(uids))
+	for uid := range uids {
+		issue, err := store.IssueByUID(ctx, uid, db.IncludeDeletedNo)
+		if errors.Is(err, db.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		ids[uid] = issue.ID
+	}
+	return ids, nil
 }
 
 // Only event payload and metadata strings are decoded as JSON. Bodies and
@@ -241,25 +269,37 @@ func notificationEventStillVisible(ctx context.Context, store db.Storage, event 
 	if !notificationReadRestricted(ctx) {
 		return true, nil
 	}
-	var uids []string
+	var uids, issueUIDs []string
 	_, err := notification.WalkEventPayload(jsontext.Value(event.Payload), event.Type, func(slot jsontext.Value) (bool, error) {
 		uids = append(uids, notification.References(slot)...)
+		issueUIDs = append(issueUIDs, notification.IssueReferences(slot)...)
 		return true, nil
 	})
 	if err != nil {
 		return false, err
 	}
-	if len(uids) == 0 {
+	if len(uids) == 0 && len(issueUIDs) == 0 {
 		return true, nil
 	}
 	targets, err := store.CommentIssueIDsByUIDs(ctx, uids)
 	if err != nil {
 		return false, err
 	}
+	named := make(map[string]bool, len(issueUIDs))
+	for _, uid := range issueUIDs {
+		named[uid] = true
+	}
+	issueTargets, err := notificationIssueIDsByUIDs(ctx, store, named)
+	if err != nil {
+		return false, err
+	}
 	var ids []int64
 	seen := make(map[int64]bool)
-	for _, uid := range uids {
+	for i, uid := range append(uids, issueUIDs...) {
 		id, ok := targets[uid]
+		if i >= len(uids) {
+			id, ok = issueTargets[uid]
+		}
 		if !ok {
 			return false, nil
 		}

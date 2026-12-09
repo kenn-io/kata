@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"slices"
 	"strings"
 )
 
@@ -27,6 +28,30 @@ func References(raw jsontext.Value) []string {
 	for _, key := range []string{"from", "to"} {
 		if len(object[key]) > 0 && object[key][0] == '{' {
 			out = append(out, References(object[key])...)
+		}
+	}
+	return out
+}
+
+// IssueReferences returns the issue UIDs named by a notification slot or diff:
+// the blockers of an unblock request. A malformed list yields "<invalid>", which
+// names no issue.
+func IssueReferences(raw jsontext.Value) []string {
+	var object map[string]jsontext.Value
+	if json.Unmarshal(raw, &object) != nil {
+		return nil
+	}
+	var out []string
+	if list, ok := object["blockers"]; ok {
+		var uids []string
+		if json.Unmarshal(list, &uids) != nil || len(uids) == 0 || slices.Contains(uids, "") {
+			uids = []string{"<invalid>"}
+		}
+		out = append(out, uids...)
+	}
+	for _, key := range []string{"from", "to"} {
+		if len(object[key]) > 0 && object[key][0] == '{' {
+			out = append(out, IssueReferences(object[key])...)
 		}
 	}
 	return out

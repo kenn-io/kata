@@ -584,6 +584,25 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	message, ok := slot(blocked)
 	require.True(t, ok)
 	assert.Equal(t, unnamed, message)
+	// The request lists every blocker so reads can hide it from a caller
+	// denied one of them.
+	listed := func(issues ...db.Issue) []string {
+		var uids []string
+		for _, issue := range issues {
+			uids = append(uids, issue.UID)
+		}
+		slices.Sort(uids)
+		return uids
+	}
+	blockers := func() []string {
+		t.Helper()
+		got, err := store.IssueByID(ctx, blocked.ID)
+		require.NoError(t, err)
+		var values map[string]jsontext.Value
+		require.NoError(t, json.Unmarshal([]byte(got.Metadata), &values))
+		return notification.IssueReferences(values[notification.MetadataKey(worker)])
+	}
+	assert.Equal(t, listed(first, second), blockers())
 	assert.False(t, reconcile(blocked).Changed, "reconciling again writes nothing")
 
 	// A new open blocker clears the unread request; its close sends a new one.
@@ -598,6 +617,7 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	message, ok = slot(blocked)
 	require.True(t, ok)
 	assert.Equal(t, unnamed, message)
+	assert.Equal(t, listed(first, second, third), blockers(), "a cross-project blocker is listed too")
 
 	// Reopening the last blocker clears the unread request; closing it again
 	// sends a new one.

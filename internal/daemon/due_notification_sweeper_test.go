@@ -189,7 +189,7 @@ func TestDueNotificationSweeperNotifiesOwnerWhenLastBlockerClosesOverHTTP(t *tes
 	var values map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal([]byte(got.Metadata), &values))
 	assert.JSONEq(t,
-		`{"from":"system","message":"No open blockers remain."}`,
+		`{"from":"system","message":"No open blockers remain.","blockers":["`+blocker.UID+`"]}`,
 		string(values[notification.MetadataKey("worker")]),
 	)
 }

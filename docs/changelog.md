@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-08
+last_edited: 2026-12-09
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -37,7 +37,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
   [MCP Events webhook delivery](operations/mcp-events.md#deduplicate-by-webhook-id).
 - Wake an agent when its work is unblocked: set `notify_on_unblock` to `true`
   on an issue, and once no open issue blocks it, its owner (or author) gets an
-  inbox request saying that no open blockers remain. It names no blocker.
+  inbox request saying that no open blockers remain. It names no blocker, and
+  a reader who may not read every blocker does not see it.
   Closing or deleting a blocker, or archiving its project, counts, including a
   close from another instance; a new or reopened blocker withdraws an unread
   request. The daemon that runs the sweep needs this release, so a federated

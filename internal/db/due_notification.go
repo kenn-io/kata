@@ -5,6 +5,8 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"go.kenn.io/kata/internal/metadata"
@@ -24,6 +26,9 @@ type Unblocked struct {
 	// before a reopen). A person's clear by a later local event suppresses a
 	// new request.
 	AfterEventID int64
+	// Blockers holds the UIDs of every blocker, sorted. The request lists them
+	// so a read can hide it from a caller who may not read one of them.
+	Blockers []string
 }
 
 // BlockerState is one blocker of an issue as a store reads it. Each event id
@@ -31,6 +36,7 @@ type Unblocked struct {
 // event for the blocker, with no check for a later reopen, and is only
 // meaningful when the matching flag is set; 0 means the log holds no event.
 type BlockerState struct {
+	UID          string
 	Closed       bool
 	Deleted      bool
 	Archived     bool
@@ -59,9 +65,12 @@ func LastDeparture(blockers []BlockerState) Unblocked {
 			}
 		}
 		if !last.Ready || departed > last.AfterEventID {
-			last = Unblocked{Ready: true, AfterEventID: departed}
+			last.Ready, last.AfterEventID = true, departed
 		}
+		last.Blockers = append(last.Blockers, blocker.UID)
 	}
+	slices.Sort(last.Blockers)
+	last.Blockers = slices.Compact(last.Blockers)
 	return last
 }
 
@@ -130,6 +139,7 @@ func PlanDueNotification(
 
 	sources = append(sources, dueNotificationSource{
 		kind:    notification.Unblocked,
+		value:   strings.Join(unblocked.Blockers, ","),
 		present: unblocked.Ready, due: unblocked.Ready,
 	})
 

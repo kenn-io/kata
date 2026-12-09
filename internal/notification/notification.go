@@ -25,8 +25,9 @@ const (
 )
 
 // unblockedMessage is the whole message of an unblock request. It names no
-// blocker: a reader of the blocked issue may not be allowed to see the ones
-// that closed.
+// blocker. The request lists the blockers' UIDs under blockers so a read hides
+// it from a caller who may not read every one: the request appears when they
+// close.
 const unblockedMessage = "No open blockers remain."
 
 // Kind identifies the planning date that generated an automatic notification.
@@ -38,7 +39,8 @@ const (
 	// Deadline identifies a notification generated from deadline_on.
 	Deadline Kind = "deadline_on"
 	// Unblocked identifies a notification generated when an opted-in issue
-	// loses its last open blocker. It has no source value.
+	// loses its last open blocker. Its source value is the comma-joined
+	// sorted UIDs of the issue's blockers.
 	Unblocked Kind = "unblocked"
 )
 
@@ -50,6 +52,15 @@ type Value struct {
 	Re        string `json:"re,omitempty"`
 	Kind      string `json:"kind,omitempty"`
 	Broadcast bool   `json:"broadcast,omitzero"`
+}
+
+// systemValue is the payload of an automatic request. Only an unblock request
+// lists blockers.
+type systemValue struct {
+	From     string   `json:"from"`
+	Teammate string   `json:"teammate,omitempty"`
+	Message  string   `json:"message"`
+	Blockers []string `json:"blockers,omitempty"`
 }
 
 // DecodeValue reads an inbox entry without letting malformed optional fields
@@ -109,20 +120,40 @@ func MetadataKey(recipient string) string {
 	return KeyPrefix + base64.RawURLEncoding.EncodeToString([]byte(recipient))
 }
 
-// MarshalSystem builds the exact payload for a reached planning date.
+// MarshalSystem builds the exact payload for a reached planning date, or for
+// an unblock request from its comma-joined blocker UIDs.
 func MarshalSystem(kind Kind, sourceValue string) (jsontext.Value, error) {
-	message := unblockedMessage
-	if kind != Unblocked {
+	value := systemValue{From: "system", Message: unblockedMessage}
+	if kind == Unblocked {
+		blockers, ok := parseBlockers(sourceValue)
+		if !ok {
+			return nil, errors.New("invalid automatic notification source")
+		}
+		value.Blockers = blockers
+	} else {
 		prefix, ok := messagePrefix(kind)
 		if !ok || !validSourceValue(kind, sourceValue) {
 			return nil, errors.New("invalid automatic notification source")
 		}
-		message = prefix + sourceValue
-	} else if sourceValue != "" {
-		return nil, errors.New("invalid automatic notification source")
+		value.Message = prefix + sourceValue
 	}
-	encoded, err := json.Marshal(Value{From: "system", Message: message})
+	encoded, err := json.Marshal(value)
 	return jsontext.Value(encoded), err
+}
+
+// parseBlockers splits an unblock source value into its blocker UIDs, which
+// must be ULIDs in strictly increasing order.
+func parseBlockers(sourceValue string) ([]string, bool) {
+	if sourceValue == "" {
+		return nil, false
+	}
+	blockers := strings.Split(sourceValue, ",")
+	for i, uid := range blockers {
+		if len(uid) != 26 || (i > 0 && blockers[i-1] >= uid) {
+			return nil, false
+		}
+	}
+	return blockers, true
 }
 
 // ParseAutomatic recognizes only exact system-generated notification payloads.
@@ -132,7 +163,15 @@ func ParseAutomatic(key string, raw jsontext.Value) (Automatic, bool) {
 		return Automatic{}, false
 	}
 	var fields map[string]jsontext.Value
-	if json.Unmarshal(raw, &fields) != nil || len(fields) != 2 {
+	if json.Unmarshal(raw, &fields) != nil {
+		return Automatic{}, false
+	}
+	_, hasBlockers := fields["blockers"]
+	want := 2
+	if hasBlockers {
+		want = 3
+	}
+	if len(fields) != want {
 		return Automatic{}, false
 	}
 	if _, ok := fields["from"]; !ok {
@@ -141,12 +180,19 @@ func ParseAutomatic(key string, raw jsontext.Value) (Automatic, bool) {
 	if _, ok := fields["message"]; !ok {
 		return Automatic{}, false
 	}
-	var value Value
+	var value systemValue
 	if json.Unmarshal(raw, &value) != nil || value.From != "system" || value.Teammate != "" {
 		return Automatic{}, false
 	}
 	if value.Message == unblockedMessage {
-		return Automatic{Recipient: recipient, Kind: Unblocked}, true
+		sourceValue := strings.Join(value.Blockers, ",")
+		if _, ok := parseBlockers(sourceValue); !ok {
+			return Automatic{}, false
+		}
+		return Automatic{Recipient: recipient, Kind: Unblocked, SourceValue: sourceValue}, true
+	}
+	if hasBlockers {
+		return Automatic{}, false
 	}
 	for _, kind := range []Kind{Scheduled, Deadline} {
 		prefix, _ := messagePrefix(kind)
