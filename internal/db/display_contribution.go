@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
 	"strings"
 
 	"go.kenn.io/kata/internal/teammate"
@@ -68,6 +69,30 @@ const (
 	PostgresCommentUIDExpr = `(e.payload::jsonb->>'comment_uid')`
 )
 
+// SQLiteSelectedPayloadExpr and PostgresSelectedPayloadExpr are format strings
+// reading an events payload with its embedded comments limited to the selected
+// ones; the %s is a lower(comment_uid) IN (...) test over the alias c. Created,
+// snapshot and restated payloads hold them at comments, moved payloads at
+// snapshot.comments; every other payload passes through unchanged.
+const (
+	sqliteCommentsPath = `(CASE e.type WHEN 'issue.moved' THEN '$.snapshot.comments' ELSE '$.comments' END)`
+	// pgSetPath and pgReadPath name the same arrays as a jsonb_set path and a jsonpath.
+	pgSetPath    = `(CASE e.type WHEN 'issue.moved' THEN '{snapshot,comments}' ELSE '{comments}' END)::text[]`
+	pgReadPath   = `(CASE e.type WHEN 'issue.moved' THEN '$.snapshot.comments[*]' ELSE '$.comments[*]' END)::jsonpath`
+	payloadKinds = `e.type IN ('issue.created','issue.snapshot','issue.restated','issue.moved')`
+
+	SQLiteSelectedPayloadExpr = `CASE WHEN ` + payloadKinds + ` THEN json_set(e.payload,` + sqliteCommentsPath +
+		`,json((SELECT json_group_array(json(c.value)) FROM json_each(e.payload,` + sqliteCommentsPath + `) c WHERE %s))) ELSE e.payload END`
+	PostgresSelectedPayloadExpr = `CASE WHEN ` + payloadKinds + ` THEN jsonb_set(e.payload::jsonb,` + pgSetPath +
+		`,COALESCE((SELECT jsonb_agg(c.value) FROM jsonb_path_query(e.payload::jsonb,` + pgReadPath + `) c(value) WHERE %s),'[]'::jsonb))::text ELSE e.payload END`
+)
+
+// selectedPayloadExprs picks the payload expression for a store by its comment UID expression.
+var selectedPayloadExprs = map[string]string{
+	SQLiteCommentUIDExpr:   SQLiteSelectedPayloadExpr,
+	PostgresCommentUIDExpr: PostgresSelectedPayloadExpr,
+}
+
 // SnapshotCommentDisplays sets the retained contributor on each of one
 // issue's snapshot comments, read in the same transaction.
 func SnapshotCommentDisplays(ctx context.Context, query func(context.Context, string, ...any) (*sql.Rows, error), issueID int64, bind func(int) string, comments []IssueDocumentComment) error {
@@ -86,31 +111,63 @@ func SnapshotCommentDisplays(ctx context.Context, query func(context.Context, st
 }
 
 // commentDisplayRows reads one issue's display evidence. Non-empty uids limit
-// the comment rows and issue.commented events to those comments (matched
-// case-insensitively, as DisplayFor does); creation, snapshot, move and
-// restate events always load.
+// the comment rows, issue.commented events, and the comments embedded in
+// creation, snapshot, move and restate payloads to those comments (matched
+// case-insensitively, as DisplayFor does); those events always load.
 func commentDisplayRows(ctx context.Context, query func(context.Context, string, ...any) (*sql.Rows, error), issueID int64, uids []string, bind func(int) string, uidExpr string) (*sql.Rows, error) {
-	args := []any{issueID}
-	in := func(column string) string {
-		marks := make([]string, len(uids))
-		for i, id := range uids {
-			args = append(args, strings.ToLower(id))
-			marks[i] = bind(len(args))
-		}
-		return "lower(" + column + ") IN (" + strings.Join(marks, ",") + ")"
-	}
-	events, comments := "", ""
-	if len(uids) > 0 {
-		events = " AND (e.type<>'issue.commented' OR " + in(uidExpr) + ")"
-	}
-	text := `SELECT e.uid,e.origin_instance_uid,e.type,e.issue_uid,e.hlc_physical_ms,e.hlc_counter,e.created_at,e.payload FROM events e WHERE e.issue_uid=(SELECT uid FROM issues WHERE id=` + bind(1) + `) AND e.type IN ('issue.commented','issue.created','issue.snapshot','issue.moved','issue.restated')` + events + ` UNION ALL SELECT uid,'','_display_comment','',0,0,COALESCE(teammate,''),'' FROM comments WHERE issue_id=`
-	args = append(args, issueID)
-	text += bind(len(args))
-	if len(uids) > 0 {
-		comments = " AND " + in("uid")
-	}
-	return query(ctx, text+comments, args...)
+	a := &displayArgs{bind: bind, uids: uids}
+	// Placeholders are numbered in text order, which positional drivers need.
+	payload := a.payload(uidExpr)
+	text := displayEventsSelect + payload + displayEventsFrom + a.add(issueID) + displayEventsWhere +
+		a.filter(" AND (e.type<>'issue.commented' OR ", uidExpr, ")") +
+		displayCommentsSelect + a.add(issueID) + a.filter(" AND ", "uid", "")
+	return query(ctx, text, a.args...)
 }
+
+// displayArgs collects query arguments and renders the selected-UID tests.
+type displayArgs struct {
+	args []any
+	bind func(int) string
+	uids []string
+}
+
+func (a *displayArgs) add(value any) string {
+	a.args = append(a.args, value)
+	return a.bind(len(a.args))
+}
+
+// in tests column, lowercased, against the selected UIDs.
+func (a *displayArgs) in(column string) string {
+	marks := make([]string, len(a.uids))
+	for i, id := range a.uids {
+		marks[i] = a.add(strings.ToLower(id))
+	}
+	return "lower(" + column + ") IN (" + strings.Join(marks, ",") + ")"
+}
+
+// payload is the events payload column, limited to the selected comments when
+// there are any.
+func (a *displayArgs) payload(uidExpr string) string {
+	if len(a.uids) == 0 {
+		return "e.payload"
+	}
+	return fmt.Sprintf(selectedPayloadExprs[uidExpr], a.in(strings.ReplaceAll(uidExpr, "e.payload", "c.value")))
+}
+
+// filter wraps the selected-UID test on column, or is empty without a selection.
+func (a *displayArgs) filter(before, column, after string) string {
+	if len(a.uids) == 0 {
+		return ""
+	}
+	return before + a.in(column) + after
+}
+
+const (
+	displayEventsSelect   = `SELECT e.uid,e.origin_instance_uid,e.type,e.issue_uid,e.hlc_physical_ms,e.hlc_counter,e.created_at,`
+	displayEventsFrom     = ` FROM events e WHERE e.issue_uid=(SELECT uid FROM issues WHERE id=`
+	displayEventsWhere    = `) AND e.type IN ('issue.commented','issue.created','issue.snapshot','issue.moved','issue.restated')`
+	displayCommentsSelect = ` UNION ALL SELECT uid,'','_display_comment','',0,0,COALESCE(teammate,''),'' FROM comments WHERE issue_id=`
+)
 
 // selectedCommentDisplayContributions returns a label for every comment row
 // it reads, keyed by its stored spelling, and each row's routing teammate.
