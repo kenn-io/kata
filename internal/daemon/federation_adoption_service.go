@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/kata/internal/federationpublication"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 	"go.kenn.io/kata/internal/httpurl"
+	"go.kenn.io/kata/internal/shellquote"
 	"go.kenn.io/kata/internal/uid"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -51,7 +52,7 @@ func rejectAdoptionDuringPreparedFederationLeave(ctx context.Context, cfg Server
 }
 
 func adoptionDisconnectCommand(projectName string) string {
-	return "kata federation bridge disconnect --project " + projectName
+	return "kata federation bridge disconnect --project " + shellquote.Quote(projectName)
 }
 
 // adoptionPausedPreparationError names the cancellation that releases a pause

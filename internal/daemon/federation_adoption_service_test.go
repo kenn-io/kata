@@ -1476,15 +1476,20 @@ func TestAdoptionPreparationFailureNamesCancellation(t *testing.T) {
 	disconnect := "kata federation bridge disconnect --project shared-replica"
 	t.Run("first_save", func(t *testing.T) {
 		f := newAdoptionFixture(t, nil)
+		var err error
+		f.project, err = f.store.RenameProject(t.Context(), f.project.ID, "shared replica")
+		require.NoError(t, err)
 		require.NoError(t, os.MkdirAll(filepath.Join(f.home, "federation"), 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(f.home, "federation", "adoptions"), nil, 0o600))
-		status, raw := adoptionConnect(t, f, false)
+		request := bridgeConnectBody(f.project.Name, false)
+		request["project_name"], request["adopt_existing"] = f.project.Name, true
+		status, _, raw := f.local.request(t, http.MethodPost, "/api/v1/federation/bridges", "", request, bridgeOwnerHeaders)
 		require.GreaterOrEqual(t, status, 400, string(raw))
 		var body failure
 		require.NoError(t, json.Unmarshal(raw, &body), string(raw))
 		assert.NotEqual(t, "federation_adoption_recovery_required", body.Error.Code)
 		assert.Contains(t, body.Error.Message, "has not started")
-		assert.Contains(t, body.Error.Hint, disconnect)
+		assert.Contains(t, body.Error.Hint, "kata federation bridge disconnect --project 'shared replica'")
 		assert.NotContains(t, string(raw), "backup")
 	})
 	t.Run("oversized_source", func(t *testing.T) {
