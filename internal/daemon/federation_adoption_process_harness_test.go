@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/db"
 	kitdaemon "go.kenn.io/kit/daemon"
 )
 
@@ -86,7 +85,6 @@ type relayProcess struct {
 	pid        int
 	exited     chan struct{}
 	client     *http.Client
-	history    db.Storage
 }
 
 func startRelayProcess(t *testing.T, binary, home string) *relayProcess {

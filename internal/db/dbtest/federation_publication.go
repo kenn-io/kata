@@ -186,8 +186,9 @@ func RunFederationPublication(t *testing.T, store db.Storage, backend Backend) {
 				other.ProjectUID = "01K00000000000000000000010"
 			}
 			_, err := publisher.PublishFederationProject(ctx, other, actor)
-			require.Error(t, err)
-			if change != "project" {
+			if change == "project" {
+				require.ErrorIs(t, err, db.ErrFederationPublicationInvalid)
+			} else {
 				require.ErrorIs(t, err, db.ErrFederationPublicationConflict)
 			}
 		})

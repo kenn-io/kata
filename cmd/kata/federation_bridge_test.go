@@ -70,8 +70,8 @@ func TestFederationBridgeAdoptionFlagAndPendingOutput(t *testing.T) {
 	out, err := runFederationRebindAgainstServer(t, server.URL, "--project", "source-project", "federation", "bridge", "connect", "--hub-daemon", "example-hub", "--hub-project", "source-project", "--adopt-existing")
 	require.NoError(t, err)
 	require.Contains(t, out, "pending")
-	require.Contains(t, out, "paused")
-	require.Contains(t, out, "all")
+	require.Contains(t, out, "visibility: all")
+	require.Contains(t, out, "issues: 2; comments: 1; events: 4")
 }
 
 func TestFederationBridgeStatusUsesLocalProject(t *testing.T) {

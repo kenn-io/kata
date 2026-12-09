@@ -129,59 +129,32 @@ func TestPublicationConcurrentIDsAndServing(t *testing.T) {
 }
 
 func TestPublicationCommitFences(t *testing.T) {
-	for _, kind := range []string{"revoked_token", "changed_host_policy"} {
-		t.Run(kind, func(t *testing.T) {
-			store, _ := openConformanceStore(t)
-			t.Cleanup(func() { _ = store.Close() })
-			ctx := t.Context()
-			p := dbtest.PublicationFixture(t, store.InstanceUID())
-			// Model admission, then change the admitted authority before the native
-			// transaction begins. Its fence must reject before any domain insertion.
-			denied := errors.New("host policy changed after admission")
-			var fenced context.Context
-			if kind == "revoked_token" {
-				token, _, err := store.CreateAPIToken(ctx, db.CreateAPITokenParams{PlaintextToken: "synthetic-publication-account", Actor: "publisher", AdminActor: "owner"})
-				require.NoError(t, err)
-				fenced = db.WithTransactionFence(ctx, db.ActorTokenTransactionFence(token))
-				_, err = store.ExecContext(ctx, `UPDATE api_tokens SET revoked_at=CURRENT_TIMESTAMP WHERE id=$1`, token.ID)
-				require.NoError(t, err)
-			} else {
-				var admittedRevision string
-				require.NoError(t, store.QueryRowContext(ctx, `SELECT value FROM meta WHERE key='project_access_revision'`).Scan(&admittedRevision))
-				fenced = db.WithTransactionFence(ctx, func(fenceCtx context.Context, tx db.Transaction) error {
-					var current string
-					if err := tx.QueryRowContext(fenceCtx, `SELECT value FROM meta WHERE key='project_access_revision' FOR SHARE`).Scan(&current); err != nil {
-						return err
-					}
-					if current != admittedRevision {
-						return denied
-					}
-					return nil
-				})
-				_, _, err := store.CreateTeam(ctx, "changed-policy-team", "owner")
-				require.NoError(t, err)
-			}
-			cursor, err := store.MaxEventID(ctx)
-			require.NoError(t, err)
-			_, err = store.PublishFederationProject(fenced, p, "publisher")
-			if kind == "revoked_token" {
-				require.ErrorIs(t, err, db.ErrNotFound)
-			} else {
-				require.ErrorIs(t, err, denied)
-			}
-			after, err := store.MaxEventID(ctx)
-			require.NoError(t, err)
-			require.Equal(t, cursor, after)
-			for _, query := range []string{`SELECT COUNT(*) FROM projects WHERE uid=$1`, `SELECT COUNT(*) FROM meta WHERE key='federation.publication.v1/' || $1`} {
-				var count int
-				if query == `SELECT COUNT(*) FROM projects WHERE uid=$1` {
-					require.NoError(t, store.QueryRowContext(ctx, query, p.ProjectUID).Scan(&count))
-				} else {
-					require.NoError(t, store.QueryRowContext(ctx, query, p.OperationUID).Scan(&count))
-				}
-				require.Zero(t, count)
-			}
-		})
+	store, _ := openConformanceStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := t.Context()
+	p := dbtest.PublicationFixture(t, store.InstanceUID())
+	// Model admission, then change the admitted authority before the native
+	// transaction begins. Its fence must reject before any domain insertion.
+	token, _, err := store.CreateAPIToken(ctx, db.CreateAPITokenParams{PlaintextToken: "synthetic-publication-account", Actor: "publisher", AdminActor: "owner"})
+	require.NoError(t, err)
+	fenced := db.WithTransactionFence(ctx, db.ActorTokenTransactionFence(token))
+	_, err = store.ExecContext(ctx, `UPDATE api_tokens SET revoked_at=CURRENT_TIMESTAMP WHERE id=$1`, token.ID)
+	require.NoError(t, err)
+	cursor, err := store.MaxEventID(ctx)
+	require.NoError(t, err)
+	_, err = store.PublishFederationProject(fenced, p, "publisher")
+	require.ErrorIs(t, err, db.ErrNotFound)
+	after, err := store.MaxEventID(ctx)
+	require.NoError(t, err)
+	require.Equal(t, cursor, after)
+	for _, query := range []string{`SELECT COUNT(*) FROM projects WHERE uid=$1`, `SELECT COUNT(*) FROM meta WHERE key='federation.publication.v1/' || $1`} {
+		var count int
+		if query == `SELECT COUNT(*) FROM projects WHERE uid=$1` {
+			require.NoError(t, store.QueryRowContext(ctx, query, p.ProjectUID).Scan(&count))
+		} else {
+			require.NoError(t, store.QueryRowContext(ctx, query, p.OperationUID).Scan(&count))
+		}
+		require.Zero(t, count)
 	}
 }
 

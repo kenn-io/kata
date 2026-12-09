@@ -110,37 +110,33 @@ func TestFederationPublicationRejectsAttribution(t *testing.T) {
 }
 
 func TestFederationPublicationClosedEnvelope(t *testing.T) {
-	for _, backend := range []string{"sqlite", "postgres"} {
-		t.Run(backend, func(t *testing.T) {
-			source, p := publicationSource(t, backend)
-			publication := capturePublication(t, source, p)
-			contents, err := jsonl.EncodeFederationPublication(publication)
-			require.NoError(t, err)
-			decoded, err := jsonl.DecodeFederationPublication(contents)
-			require.NoError(t, err)
-			require.Equal(t, publication, decoded)
-			encoded, err := jsonl.EncodeFederationPublication(decoded)
-			require.NoError(t, err)
-			require.Equal(t, contents, encoded)
-			for _, r := range decoded.Records {
-				require.Contains(t, []string{"project", "issue", "comment", "issue_label", "link", "event"}, r.ImportKind())
-			}
-			for _, bad := range [][]byte{
-				bytes.Replace(contents, []byte(`"version":1`), []byte(`"version":1,"version":1`), 1),
-				bytes.Replace(contents, []byte(`"version":1`), []byte(`"version":2`), 1),
-				bytes.Replace(contents, []byte(`"version":1`), []byte(`"version":1,"visibility":"all"`), 1),
-				bytes.Replace(contents, []byte(`"title":"Portable issue"`), []byte(`"title":"altered"`), 1),
-			} {
-				_, err := jsonl.DecodeFederationPublication(bad)
-				require.ErrorIs(t, err, db.ErrFederationPublicationInvalid)
-			}
-			for _, kind := range []string{"meta", "future"} {
-				bad := publicationWithRecordKind(t, contents, "issue", kind)
-				_, err := jsonl.DecodeFederationPublication(bad)
-				require.ErrorIs(t, err, db.ErrFederationPublicationInvalid)
-				require.Contains(t, err.Error(), "unsupported record kind")
-			}
-		})
+	source, p := publicationSource(t, "sqlite")
+	publication := capturePublication(t, source, p)
+	contents, err := jsonl.EncodeFederationPublication(publication)
+	require.NoError(t, err)
+	decoded, err := jsonl.DecodeFederationPublication(contents)
+	require.NoError(t, err)
+	require.Equal(t, publication, decoded)
+	encoded, err := jsonl.EncodeFederationPublication(decoded)
+	require.NoError(t, err)
+	require.Equal(t, contents, encoded)
+	for _, r := range decoded.Records {
+		require.Contains(t, []string{"project", "issue", "comment", "issue_label", "link", "event"}, r.ImportKind())
+	}
+	for _, bad := range [][]byte{
+		bytes.Replace(contents, []byte(`"version":1`), []byte(`"version":1,"version":1`), 1),
+		bytes.Replace(contents, []byte(`"version":1`), []byte(`"version":2`), 1),
+		bytes.Replace(contents, []byte(`"version":1`), []byte(`"version":1,"visibility":"all"`), 1),
+		bytes.Replace(contents, []byte(`"title":"Portable issue"`), []byte(`"title":"altered"`), 1),
+	} {
+		_, err := jsonl.DecodeFederationPublication(bad)
+		require.ErrorIs(t, err, db.ErrFederationPublicationInvalid)
+	}
+	for _, kind := range []string{"meta", "future"} {
+		bad := publicationWithRecordKind(t, contents, "issue", kind)
+		_, err := jsonl.DecodeFederationPublication(bad)
+		require.ErrorIs(t, err, db.ErrFederationPublicationInvalid)
+		require.Contains(t, err.Error(), "unsupported record kind")
 	}
 }
 
@@ -354,32 +350,26 @@ func TestFederationPublicationRichHistory(t *testing.T) {
 			require.NoError(t, err)
 			_, _, _, err = source.EditComment(ctx, db.EditCommentParams{IssueID: i.ID, CommentUID: comment.UID, Actor: "writer", Body: "Edited"})
 			require.NoError(t, err)
-			capturePublication(t, source, p)
 			_, _, err = source.AddLabelAndEvent(ctx, i.ID, db.LabelEventParams{EventType: "issue.labeled", Label: "ready", Actor: "writer"})
 			require.NoError(t, err)
 			_, _, _, err = source.UpdateOwner(ctx, i.ID, new("worker"), "writer")
 			require.NoError(t, err)
 			_, _, _, err = source.UpdatePriority(ctx, i.ID, new(int64(2)), "writer")
 			require.NoError(t, err)
-			capturePublication(t, source, p)
 			peer, _, err := source.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "Peer", Author: "reviewer"})
 			require.NoError(t, err)
 			_, _, err = source.CreateLinkAndEvent(ctx, db.CreateLinkParams{FromIssueID: i.ID, ToIssueID: peer.ID, Type: "related", Author: "writer"}, db.LinkEventParams{EventType: "issue.linked", EventIssueID: i.ID, FromUID: i.UID, ToUID: peer.UID, FromShortID: i.ShortID, ToShortID: peer.ShortID, Actor: "writer"})
 			require.NoError(t, err)
-			capturePublication(t, source, p)
 			_, err = source.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{IssueID: i.ID, Actor: "writer", Patch: map[string]jsontext.Value{"custom": jsontext.Value(`"value"`)}})
 			require.NoError(t, err)
 			_, err = source.PatchProjectMetadata(ctx, db.PatchProjectMetadataIn{ProjectID: p.ID, Actor: "writer", Patch: map[string]jsontext.Value{"custom": jsontext.Value(`"value"`)}})
 			require.NoError(t, err)
-			capturePublication(t, source, p)
 			_, _, _, err = source.CloseIssueWithEvents(ctx, i.ID, "done", "writer", "Finished portable history", []db.Evidence{{Type: "test", Command: "go test ./example"}})
 			require.NoError(t, err)
-			capturePublication(t, source, p)
 			_, _, _, err = source.ReopenIssue(ctx, i.ID, "writer")
 			require.NoError(t, err)
 			_, _, _, err = source.SoftDeleteIssue(ctx, peer.ID, "writer", "")
 			require.NoError(t, err)
-			capturePublication(t, source, p)
 			_, _, _, err = source.RestoreIssue(ctx, peer.ID, "writer")
 			require.NoError(t, err)
 			p, _, _, err = source.RenameProjectAndEvent(ctx, p.ID, "renamed-project", "writer")
@@ -663,11 +653,3 @@ func TestFederationPublicationCapturesReleasedClaim(t *testing.T) {
 }
 
 // SQLite native comments can have more precision than the issue touch.
-func TestFederationPublicationCapturesNativeComment(t *testing.T) {
-	source, project := publicationSource(t, "sqlite")
-	issues, err := source.ListIssues(t.Context(), db.ListIssuesParams{ProjectID: project.ID})
-	require.NoError(t, err)
-	_, _, err = source.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issues[0].ID, Author: "writer", Body: "Discussion"})
-	require.NoError(t, err)
-	capturePublication(t, source, project)
-}

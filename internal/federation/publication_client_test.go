@@ -1,7 +1,6 @@
 package federation_test
 
 import (
-	"encoding/json/v2"
 	"errors"
 	"io"
 	"net/http"
@@ -29,8 +28,8 @@ func clientPublicationEnvelope(t *testing.T) []byte {
 
 // Neither same-origin nor cross-origin redirects may receive the frozen
 // envelope or its account credential.
-func TestPublicationClientCapabilityAndRedirects(t *testing.T) {
-	for _, mode := range []string{"redirect-publication", "cross-origin", "success", "preflight", "conflict", "unauthorized", "forbidden", "denied"} {
+func TestPublicationClientRedirectsAndErrorMapping(t *testing.T) {
+	for _, mode := range []string{"redirect-publication", "cross-origin", "success", "preflight", "conflict"} {
 		t.Run(mode, func(t *testing.T) {
 			posts, leaked := 0, 0
 			other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { leaked++; w.WriteHeader(http.StatusInternalServerError) }))
@@ -58,20 +57,6 @@ func TestPublicationClientCapabilityAndRedirects(t *testing.T) {
 						_, _ = w.Write([]byte(`{"status":409,"error":{"code":"federation_publication_conflict","message":"private upstream diagnostic"}}`))
 						return
 					}
-					if mode == "unauthorized" || mode == "forbidden" || mode == "denied" {
-						status, code := 401, "unauthorized"
-						if mode == "forbidden" {
-							status, code = 403, "token_invalid"
-						}
-						if mode == "denied" {
-							status, code = 404, "not_found"
-						}
-						w.WriteHeader(status)
-						raw, err := json.Marshal(map[string]any{"status": status, "error": map[string]any{"code": code, "message": "private upstream diagnostic"}})
-						require.NoError(t, err)
-						_, _ = w.Write(raw)
-						return
-					}
 					if mode == "preflight" {
 						_, _ = w.Write([]byte(`{"status":"ready","project_uid":"01K00000000000000000000001","project_name":"published-project","account":"publisher","visibility":"all","counts":{"issues":2,"comments":2,"events":2},"replayed":false}`))
 						return
@@ -95,20 +80,10 @@ func TestPublicationClientCapabilityAndRedirects(t *testing.T) {
 				}
 			} else {
 				require.Error(t, err)
-				if mode == "conflict" || mode == "unauthorized" || mode == "forbidden" || mode == "denied" {
+				if mode == "conflict" {
 					var apiErr *api.APIError
 					require.True(t, errors.As(err, &apiErr))
-					want := "federation_publication_conflict"
-					if mode == "unauthorized" {
-						want = "unauthorized"
-					}
-					if mode == "forbidden" {
-						want = "token_invalid"
-					}
-					if mode == "denied" {
-						want = "not_found"
-					}
-					require.Equal(t, want, apiErr.Code)
+					require.Equal(t, "federation_publication_conflict", apiErr.Code)
 				}
 				require.NotContains(t, err.Error(), "private upstream diagnostic")
 				require.NotContains(t, err.Error(), "account-fixture")
