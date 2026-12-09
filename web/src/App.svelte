@@ -663,10 +663,8 @@
       if (result.status !== 200) return result
       changed = result.data.created
       if (!makeInbox) return result
-      const patched = await patchInboxProject(result.data.project, context)
-      if (patched.status === 200)
-        project = { id: patched.data.project.id, uid: patched.data.project.uid }
-      return patched
+      project = { id: result.data.project.id, uid: result.data.project.uid }
+      return patchInboxProject(result.data.project, context)
     })
     if (!accepted) {
       if (changed && mutationState.kind === 'domain-error') await refreshSnapshot(true)
@@ -776,15 +774,14 @@
     parent?: { projectID: number; projectUID: string; issueUID: string },
     target?: string | { id: number; uid: string },
   ): Promise<void> {
-    const projectUID = typeof target === 'string' ? target : undefined
-    const isTarget = (project: Pick<ProjectOut, 'uid' | 'metadata'>) =>
-      projectUID ? project.uid === projectUID : project.metadata?.role === 'inbox'
     const project = parent
       ? authority?.snapshot?.catalog?.find(({ project }) => project.id === parent.projectID)
           ?.project
       : typeof target === 'object'
         ? target
-        : authority?.snapshot?.catalog?.find(({ project }) => isTarget(project))?.project
+        : authority?.snapshot?.catalog?.find(({ project }) =>
+            target ? project.uid === target : project.metadata?.role === 'inbox',
+          )?.project
     if (!project) throw new Error('Task project is not available.')
 
     const create =
