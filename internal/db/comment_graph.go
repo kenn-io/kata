@@ -65,6 +65,41 @@ type CommentGraphData struct {
 	Targets              map[string]CommentGraphTarget
 }
 
+// selectedCommentGraphStatement scopes the graph read to the selected issue, its
+// direct reply neighbors, and comments whose UIDs differ only in case, so
+// ambiguity matches the project-wide graph.
+func selectedCommentGraphStatement(commentGraphSelect, where string, args []any, selectedIssueID int64, bind func(int) string) (string, []any) {
+	args = append(slices.Clone(args), selectedIssueID)
+	// #nosec G202 -- Only backend placeholders and static predicates are concatenated.
+	return `WITH visible AS (SELECT c.uid,c.issue_id,c.reply_to_uid` + commentGraphFrom + where + `),
+selected AS (SELECT uid,reply_to_uid FROM visible WHERE issue_id=` + bind(len(args)) + `)
+` + commentGraphSelect + ` WHERE c.uid IN (
+ SELECT uid FROM selected
+ UNION SELECT v.uid FROM selected s CROSS JOIN visible v WHERE lower(substr(v.reply_to_uid,21))=lower(substr(s.uid,21)) AND upper(v.reply_to_uid)=upper(s.uid)
+ UNION SELECT v.uid FROM visible v JOIN selected s ON lower(substr(v.uid,21))=lower(substr(s.reply_to_uid,21)) AND upper(v.uid)=upper(s.reply_to_uid)
+ UNION SELECT v.uid FROM visible v JOIN selected s ON lower(substr(v.uid,21))=lower(substr(s.uid,21)) AND upper(v.uid)=upper(s.uid)
+)`, args
+}
+
+// filterSelectedCommentGraph keeps only canonical reply edges, since SQL upper()
+// also folds opaque IDs.
+func filterSelectedCommentGraph(comments []CommentGraphRecord, selectedIssueID int64) []CommentGraphRecord {
+	uids, targets := map[string]bool{}, map[string]bool{}
+	for _, r := range comments {
+		if r.Comment.IssueID == selectedIssueID {
+			uids[uidpkg.Canonical(r.Comment.UID)] = true
+			if r.Comment.ReplyToUID != "" {
+				targets[uidpkg.Canonical(r.Comment.ReplyToUID)] = true
+			}
+		}
+	}
+	return slices.DeleteFunc(comments, func(r CommentGraphRecord) bool {
+		uid := uidpkg.Canonical(r.Comment.UID)
+		return r.Comment.IssueID != selectedIssueID && !uids[uid] && !targets[uid] &&
+			(r.Comment.ReplyToUID == "" || !uids[uidpkg.Canonical(r.Comment.ReplyToUID)])
+	})
+}
+
 // ReadCommentGraphTx reads graph inputs using the backend's placeholder and
 // timestamp conventions. The caller resolves issue scope in the same
 // transaction before calling this helper.
@@ -143,18 +178,9 @@ func ReadCommentGraphTx(
 		}
 		return data, rows.Err()
 	}
-	statement := commentGraphSelect + where // #nosec G202 -- Only backend placeholders and static predicates are concatenated.
-	statementArgs := args
+	statement, statementArgs := commentGraphSelect+where, args // #nosec G202 -- Only backend placeholders and static predicates are concatenated.
 	if query.SelectedIssueID > 0 {
-		statementArgs = append(slices.Clone(args), query.SelectedIssueID)
-		// #nosec G202 -- Only backend placeholders and static predicates are concatenated.
-		statement = `WITH visible AS (SELECT c.uid,c.issue_id,c.reply_to_uid` + commentGraphFrom + where + `),
-selected AS (SELECT uid,reply_to_uid FROM visible WHERE issue_id=` + bind(len(statementArgs)) + `)
-` + commentGraphSelect + ` WHERE c.uid IN (
- SELECT uid FROM selected
- UNION SELECT v.uid FROM selected s CROSS JOIN visible v WHERE lower(substr(v.reply_to_uid,21))=lower(substr(s.uid,21)) AND upper(v.reply_to_uid)=upper(s.uid)
- UNION SELECT v.uid FROM visible v JOIN selected s ON lower(substr(v.uid,21))=lower(substr(s.reply_to_uid,21)) AND upper(v.uid)=upper(s.reply_to_uid)
-)`
+		statement, statementArgs = selectedCommentGraphStatement(commentGraphSelect, where, args, query.SelectedIssueID, bind)
 	}
 	rows, err := tx.QueryContext(ctx, statement, statementArgs...)
 	if err != nil {
@@ -174,20 +200,7 @@ selected AS (SELECT uid,reply_to_uid FROM visible WHERE issue_id=` + bind(len(st
 		return data, err
 	}
 	if query.SelectedIssueID > 0 {
-		// SQL upper() also folds opaque IDs; keep only canonical reply edges.
-		uids, targets := map[string]bool{}, map[string]bool{}
-		for _, r := range data.Comments {
-			if r.Comment.IssueID == query.SelectedIssueID {
-				uids[uidpkg.Canonical(r.Comment.UID)] = true
-				if r.Comment.ReplyToUID != "" {
-					targets[uidpkg.Canonical(r.Comment.ReplyToUID)] = true
-				}
-			}
-		}
-		data.Comments = slices.DeleteFunc(data.Comments, func(r CommentGraphRecord) bool {
-			return r.Comment.IssueID != query.SelectedIssueID && !targets[uidpkg.Canonical(r.Comment.UID)] &&
-				(r.Comment.ReplyToUID == "" || !uids[uidpkg.Canonical(r.Comment.ReplyToUID)])
-		})
+		data.Comments = filterSelectedCommentGraph(data.Comments, query.SelectedIssueID)
 	}
 	for _, record := range data.Comments {
 		RecordExposedIssue(ctx, record.Comment.IssueID)
