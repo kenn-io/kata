@@ -463,6 +463,48 @@ test('the navigation sidebar resizes and collapses, and keeps both across reload
   await expect.poll(async () => (await sidebar.boundingBox())!.width).toBe(startWidth + 120)
 })
 
+test('the navigation and detail handles are one pixel with no extra border beside them', async ({
+  page,
+  kata,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 800 })
+  const credentials = await kata.launch(page)
+  const issue = await kata.seedIssue(page, credentials, { title: 'Divider example' })
+  await page.goto(`${kata.origin}/kata?issue=${issue.uid}`)
+
+  const sidebar = page.locator('.kata-sidebar')
+  const navHandle = page.getByRole('separator', { name: 'Resize sidebar' })
+  await expect(navHandle).toBeVisible()
+  const nav = (await navHandle.boundingBox())!
+  expect(nav.width).toBe(1)
+  const sidebarBox = (await sidebar.boundingBox())!
+  expect(nav.x).toBe(sidebarBox.x + sidebarBox.width)
+
+  const sash = page.locator('.kata-sash')
+  const panesHandle = sash.getByRole('separator', { name: 'Resize Kata panes' })
+  const detail = page.locator('.detail-column')
+  const expectSeam = async (axis: 'x' | 'y') => {
+    const size = axis === 'x' ? 'width' : 'height'
+    const handle = (await panesHandle.boundingBox())!
+    const pane = (await detail.boundingBox())!
+    expect(handle[size]).toBe(1)
+    expect(pane[axis]).toBe(handle[axis] + 1)
+    const edge = axis === 'x' ? 'borderLeftWidth' : 'borderTopWidth'
+    expect(
+      await detail.evaluate((el, key) => getComputedStyle(el)[key as 'borderLeftWidth'], edge),
+    ).toBe('0px')
+  }
+
+  await expect(sash).toHaveAttribute('data-orientation', 'horizontal')
+  await expectSeam('x')
+
+  await page.getByRole('button', { name: 'Display' }).click()
+  await page.getByRole('radio', { name: 'Below list' }).click()
+  await page.keyboard.press('Escape')
+  await expect(sash).toHaveAttribute('data-orientation', 'vertical')
+  await expectSeam('y')
+})
+
 test('a new Inbox scrolls its setup panel to the docs links', async ({ page, kata }) => {
   await page.setViewportSize({ width: 1440, height: 520 })
   await kata.launch(page, '/kata?view=inbox')
