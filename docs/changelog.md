@@ -9,6 +9,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Add opt-in `--receipt` on `kata cron job create`, `update`, and `restore` to
+  return a versioned JSON envelope containing the original saved response
+  alongside bounded advisory schedule preview and runtime inventory
+  diagnostics. See [mutation receipts](reference/cron.md#mutation-receipts).
 - Share one tab navigation header across every `kata tui` screen, with `Tab`
   and `Shift+Tab` cycling tabs in full-width lists and the connection banner
   shown only when the connection needs attention. Page a cron job's own runs
@@ -16,7 +20,6 @@ All notable changes to kata, grouped by release. Versioned releases start with
   duration, and failure streak in its job detail (statistics require daemon API
   `0.89.0` or newer). See [Terminal UI](reference/cli.md#terminal-ui) and
   [cron statistics](reference/cron.md#run-statistics).
-
 - Tell a refused link apart from a read-only project. For projects without a
   relay, a link write is refused with `409 link_server_mismatch` when one
   project is a spoke (a disabled spoke binding counts) and the other is not a

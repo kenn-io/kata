@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-07
+last_edited: 2026-12-09
 ---
 
 # CLI reference
@@ -2921,6 +2921,12 @@ route.
 `kata cron guide` prints the embedded [authoring guide](../guide/cron-authoring.md)
 as Markdown without contacting a daemon. It matches the installed CLI version
 and covers job choices, adapter options, schedules, and delivery checks.
+
+Job `create`, `update`, and `restore` accept `--receipt` for a versioned JSON
+envelope containing the original saved response and bounded advisory diagnostics.
+Default output is unchanged. Unsupported or failed diagnostics do not fail a
+successful mutation; `--quiet` skips those reads. See
+[mutation receipts](cron.md#mutation-receipts) for statuses and readiness limits.
 
 ```sh
 kata cron export --all --output cron-bundle.json
