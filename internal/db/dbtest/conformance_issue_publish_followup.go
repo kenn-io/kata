@@ -253,3 +253,32 @@ func checkIssuePublishMovePendingBaseline(t *testing.T, store db.Storage, _ Back
 	}
 	return nil
 }
+
+func checkIssuePublishEditDuringCreate(t *testing.T, store db.Storage, _ Backend) error {
+	ctx := t.Context()
+	p, claim, pending := publicationFixture(t, store, `{}`)
+	require.NoError(t, p.DispatchIssuePublication(ctx, claim.Guard, pending.AttemptUID))
+	_, _, _, err := store.EditIssue(ctx, db.EditIssueParams{IssueID: claim.Issue.ID, Actor: "worker", Title: new("Local edit")})
+	require.NoError(t, err)
+	remoteAt := time.Now().UTC().Add(time.Minute).Truncate(time.Millisecond)
+	remote := db.IssuePublicationRemote{ExternalID: "page:remote", Status: "open", Version: remoteAt, SourceUpdatedAt: &remoteAt}
+	_, _, err = p.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: claim.Guard, AttemptUID: pending.AttemptUID, Remote: remote})
+	require.NoError(t, err)
+	_, _, err = store.ImportBatch(ctx, db.ImportBatchParams{ProjectID: claim.Issue.ProjectID, Source: claim.Binding.SourceKey, Actor: "sync", Items: []db.ImportItem{{ExternalID: remote.ExternalID, Title: "Native title", Author: "worker", Status: "open", CreatedAt: remoteAt, UpdatedAt: remoteAt}}})
+	require.NoError(t, err)
+	issue, err := store.IssueByID(ctx, claim.Issue.ID)
+	require.NoError(t, err)
+	require.Equal(t, "Local edit", issue.Title)
+	_, _, err = store.ImportBatch(ctx, db.ImportBatchParams{ProjectID: claim.Issue.ProjectID, Source: claim.Binding.SourceKey, Actor: "sync", Items: []db.ImportItem{{ExternalID: remote.ExternalID, Title: "Native title", Author: "worker", Status: "open", CreatedAt: remoteAt, UpdatedAt: remoteAt}}})
+	require.NoError(t, err)
+	issue, err = store.IssueByID(ctx, claim.Issue.ID)
+	require.NoError(t, err)
+	require.Equal(t, "Local edit", issue.Title)
+	later := remoteAt.Add(time.Minute)
+	_, _, err = store.ImportBatch(ctx, db.ImportBatchParams{ProjectID: claim.Issue.ProjectID, Source: claim.Binding.SourceKey, Actor: "sync", Items: []db.ImportItem{{ExternalID: remote.ExternalID, Title: "Upstream edit", Author: "worker", Status: "open", CreatedAt: remoteAt, UpdatedAt: later}}})
+	require.NoError(t, err)
+	issue, err = store.IssueByID(ctx, claim.Issue.ID)
+	require.NoError(t, err)
+	require.Equal(t, "Upstream edit", issue.Title)
+	return nil
+}

@@ -372,10 +372,11 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		(db.SameImportTimestamp(*mapping.SourceUpdatedAt, item.UpdatedAt) || item.UpdatedAt.After(*mapping.SourceUpdatedAt))
 	// Keep older observations from gaining current-version label authority on
 	// their next replay. The source timestamp is independent of local edits.
+	sourceBehind := mapping.SourceUpdatedAt != nil && mapping.SourceUpdatedAt.After(item.UpdatedAt)
 	sourceUpdatedAt := item.UpdatedAt
 	_, observedPresentation := p.ReconcileLabelsForUnchanged[item.ExternalID]
-	if (p.ReconcileLabelsForUnchanged != nil || p.ReconcileStatusForUnchanged) && mapping.SourceUpdatedAt != nil &&
-		(mapping.SourceUpdatedAt.After(sourceUpdatedAt) || (p.ReconcileLabelsForUnchanged != nil && !observedPresentation)) {
+	if mapping.SourceUpdatedAt != nil && (sourceBehind || ((p.ReconcileLabelsForUnchanged != nil || p.ReconcileStatusForUnchanged) &&
+		(mapping.SourceUpdatedAt.After(sourceUpdatedAt) || (p.ReconcileLabelsForUnchanged != nil && !observedPresentation)))) {
 		sourceUpdatedAt = *mapping.SourceUpdatedAt
 	}
 	updateMapping := func(issueID int64) error {
@@ -394,7 +395,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		}
 		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &evt, nil
 	}
-	if item.UpdatedAt.After(existing.UpdatedAt) {
+	if !sourceBehind && item.UpdatedAt.After(existing.UpdatedAt) {
 		updated, evt, err := d.updateImportedIssue(ctx, tx, p, item, existing, projectName)
 		if err != nil {
 			return nil, nil, err

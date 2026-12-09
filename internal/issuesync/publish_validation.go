@@ -15,6 +15,8 @@ const (
 	PublicationTwentyRequiredField PublicationValidation = "publication_twenty_required_field"
 	// PublicationGitHubContentInvalid means content violates GitHub create limits.
 	PublicationGitHubContentInvalid PublicationValidation = "publication_github_content_invalid"
+	// PublicationGitHubAdoptionInvalid means GitHub needs a repository issue number.
+	PublicationGitHubAdoptionInvalid PublicationValidation = "publication_github_adoption_invalid"
 	// PublicationContentInvalid means content requires valid UTF-8, no NULs, and bounded title and body.
 	PublicationContentInvalid PublicationValidation = "publication_content_invalid"
 	// PublicationLinearContentInvalid means Linear content requires a bounded description.
@@ -61,6 +63,8 @@ func publicationValidationDetails(code string) (message, hint string, ok bool) {
 		return "Twenty requires an additional task field before publication.", "Make the additional required task field optional or give it a default in Twenty, then publish again.", true
 	case PublicationGitHubContentInvalid:
 		return "GitHub publication content is invalid or exceeds its limits.", "Use valid UTF-8, a nonempty title of at most 256 characters, and a body of at most 65536 characters, then publish again.", true
+	case PublicationGitHubAdoptionInvalid:
+		return "GitHub adoption requires a repository issue number.", "Use the issue number from the bound repository, then publish again.", true
 	case PublicationContentInvalid:
 		return "Publication content is invalid or exceeds its limits.", "Use valid UTF-8 without NUL characters, a nonempty title, and a title and body of at most 1 MiB each, then publish again.", true
 	case PublicationLinearContentInvalid:
@@ -99,3 +103,9 @@ func publicationValidationCode(err error, fallback string) string {
 	}
 	return fallback
 }
+
+// DefinitiveCreateError identifies a provider rejection that guarantees no object was created.
+type DefinitiveCreateError struct{ Cause error }
+
+func (e *DefinitiveCreateError) Error() string { return e.Cause.Error() }
+func (e *DefinitiveCreateError) Unwrap() error { return e.Cause }

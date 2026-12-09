@@ -197,6 +197,7 @@ func (s *Store) BeginIssuePublication(ctx context.Context, params db.IssuePublic
 		}
 		p.Version, p.InstanceUID, p.ProjectUID, p.IssueUID = 1, s.InstanceUID(), g.ProjectUID, g.IssueUID
 		p.BindingID, p.Provider, p.SourceKey = b.ID, b.Provider, b.SourceKey
+		p.ContentRevision = &g.ContentRevision
 		configDigest := sha256.Sum256(b.Config)
 		p.ConfigDigest = hex.EncodeToString(configDigest[:])
 		payloadDigest := sha256.Sum256(p.Payload)
@@ -378,6 +379,15 @@ func (s *Store) AttachIssuePublication(ctx context.Context, params db.IssuePubli
 		if remote.SourceUpdatedAt != nil {
 			sourceAt = remote.SourceUpdatedAt.UTC().Format(time.RFC3339Nano)
 		}
+		// Fence the frozen source version when native content changed during create.
+		// The next strictly newer upstream version can still take ownership.
+		if p != nil && (p.ContentRevision == nil || *p.ContentRevision != issue.ContentRevision) && !remote.Version.IsZero() {
+			baseline := remote.Version
+			if remote.SourceUpdatedAt != nil {
+				baseline = *remote.SourceUpdatedAt
+			}
+			sourceAt = baseline.Add(time.Millisecond).UTC().Format(time.RFC3339Nano)
+		}
 		for _, alias := range remote.LegacyExternalIDs {
 			if alias == "" || alias == remote.ExternalID {
 				continue
@@ -507,8 +517,12 @@ func (s *Store) ResolveIssuePublication(ctx context.Context, params db.IssuePubl
 	var events []db.Event
 	err := s.publicationTx(ctx, g.ProjectID, func(tx *sql.Tx) error {
 		events = nil
-		if _, err := publicationBindingTx(ctx, tx, g); err != nil {
+		var active int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM issue_sync_status WHERE binding_id=$1 AND sync_started_at=$2`, g.BindingID, g.StartedAt.UTC().Format(sqliteTimeFormat)).Scan(&active); err != nil {
 			return err
+		}
+		if active != 1 {
+			return db.ErrIssueSyncAlreadyRunning
 		}
 		pending, err := pendingPublicationTx(ctx, tx, g.ProjectUID)
 		if err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -101,6 +102,14 @@ func (s *githubPublishSession) Create(ctx context.Context, payload jsontext.Valu
 	}
 	var wire statusIssue
 	if err := s.session.statusRequest(ctx, http.MethodPost, repositoryEndpoint(s.session.binding)+"/issues", body, &wire, func() error { return admit(ctx) }); err != nil {
+		var status *issuesync.StatusError
+		if errors.As(err, &status) && !status.Ambiguous && (status.HTTPStatus == 400 || status.HTTPStatus == 401 || status.HTTPStatus == 403 || status.HTTPStatus == 404 || status.HTTPStatus == 410 || status.HTTPStatus == 422) {
+			reason := issuesync.PublicationDestinationUnavailable
+			if status.HTTPStatus == 401 || status.HTTPStatus == 403 {
+				reason = issuesync.PublicationWritePermissionRequired
+			}
+			return zero, &issuesync.DefinitiveCreateError{Cause: issuesync.NewPublicationValidationError(reason)}
+		}
 		return zero, err
 	}
 	return s.observation(wire, wire.ID, wire.Number)
@@ -119,7 +128,7 @@ func (s *githubPublishSession) ReadCreated(ctx context.Context, identity db.Issu
 	}
 	number, err := strconv.Atoi(numberText)
 	if err != nil || number <= 0 || strconv.Itoa(number) != numberText {
-		return zero, fmt.Errorf("GitHub adoption requires a repository issue number")
+		return zero, issuesync.NewPublicationValidationError(issuesync.PublicationGitHubAdoptionInvalid)
 	}
 	if err := s.verifyRepository(ctx, false); err != nil {
 		return zero, err

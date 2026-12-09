@@ -86,3 +86,27 @@ func TestPublishRoundTrip(t *testing.T) {
 		})
 	}
 }
+
+func TestPublishGitHubRejectedCreateClearsAttempt(t *testing.T) {
+	h := newRunnerHarness(t)
+	store, b := h.db, h.binding
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			repo := publishGitHubRepo()
+			repo["id"] = 101
+			repo["node_id"] = b.RemoteID
+			require.NoError(t, json.MarshalWrite(w, repo))
+			return
+		}
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer server.Close()
+	fetcher := NewHTTPFetcher(HTTPFetcherConfig{Client: server.Client(), CredentialResolver: newStaticHTTPFetcherTestResolver("test-token"), RESTBaseURLOverride: server.URL})
+	issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: b.ProjectID, Title: "Native", Author: "worker"})
+	require.NoError(t, err)
+	_, err = issuesync.NewPublisher(issuesync.PublisherConfig{Store: store, Adapter: NewPublishAdapter(fetcher)}).Publish(t.Context(), issuesync.PublishRequest{ProjectID: b.ProjectID, IssueID: issue.ID, Provider: "github", Actor: "worker"})
+	require.ErrorContains(t, err, "publication_write_permission_required")
+	pending, err := store.PendingIssuePublication(t.Context(), b.ProjectID)
+	require.NoError(t, err)
+	require.Nil(t, pending)
+}

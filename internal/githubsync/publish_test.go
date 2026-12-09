@@ -142,6 +142,9 @@ func TestPublishGitHubSourceAndIdentityFences(t *testing.T) {
 			}
 			_, err = session.ReadCreated(t.Context(), identity)
 			require.Error(t, err)
+			if scenario == "url_input" {
+				require.ErrorContains(t, err, "repository issue number")
+			}
 			require.Zero(t, posts)
 		})
 	}

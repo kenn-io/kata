@@ -22,6 +22,7 @@ type IssuePublication struct {
 	SourceKey       string                  `json:"source_key"`
 	ConfigDigest    string                  `json:"config_digest"`
 	Revision        int64                   `json:"revision"`
+	ContentRevision *int64                  `json:"content_revision,omitempty"`
 	PendingEventUID string                  `json:"pending_event_uid,omitempty"`
 	SnapshotEventID int64                   `json:"snapshot_event_id"`
 	Actor           string                  `json:"actor"`

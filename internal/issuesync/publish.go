@@ -141,6 +141,22 @@ func (p *Publisher) Publish(ctx context.Context, r PublishRequest) (PublishResul
 	}
 	result := PublishResult{Provider: r.Provider, IssueUID: claim.Issue.UID, IssueRef: claim.Issue.ShortID, SourceKey: claim.Binding.SourceKey}
 	if claim.Mapping != nil {
+		if r.ResolveNotCreated {
+			return zero, publishFailure("publication_attempt_mismatch", nil, "")
+		}
+		if r.Adopt != "" {
+			session, e := p.config.Adapter.OpenPublish(ctx, claim.Binding)
+			if e != nil || session == nil {
+				return zero, publishFailure(publicationValidationCode(e, "publication_source_unavailable"), nil, "")
+			}
+			remote, e := session.ReadCreated(ctx, db.IssuePublicationRemote{ExternalID: r.Adopt})
+			if e != nil {
+				return zero, publishFailure(publicationValidationCode(e, "publication_recovery_read_failed"), nil, "")
+			}
+			if remote.ExternalID != claim.Mapping.ExternalID {
+				return zero, publishFailure("publication_adoption_mismatch", nil, "")
+			}
+		}
 		result.ExternalID = claim.Mapping.ExternalID
 		result.Result = "already_published"
 		return result, nil
@@ -211,7 +227,7 @@ func (p *Publisher) Publish(ctx context.Context, r PublishRequest) (PublishResul
 			remote, err = session.ReadCreated(ctx, identity)
 		}
 		if err != nil {
-			return zero, failure("publication_recovery_read_failed", pending)
+			return zero, failure(publicationValidationCode(err, "publication_recovery_read_failed"), pending)
 		}
 		result.Result = "recovered"
 	} else {
@@ -246,8 +262,19 @@ func (p *Publisher) Publish(ctx context.Context, r PublishRequest) (PublishResul
 			pending.Phase = "dispatching"
 			return nil
 		})
-		if !dispatched {
-			return zero, failure("publication_not_dispatched", pending)
+		var rejected *DefinitiveCreateError
+		if !dispatched || (remote.ExternalID == "" && errors.As(err, &rejected)) {
+			cleanup, done := context.WithTimeout(context.Background(), runnerCleanupTimeout)
+			events, clearErr := store.ResolveIssuePublication(cleanup, db.IssuePublicationResolve{Guard: claim.Guard, AttemptUID: saved.AttemptUID, Actor: r.Actor, Message: "Provider create was not sent or was definitively rejected."})
+			done()
+			if clearErr != nil {
+				retain = true
+				return zero, failure("publication_not_dispatched", pending)
+			}
+			if e := p.deliver(r.ProjectID, events, lease); e != nil {
+				return zero, e
+			}
+			return zero, failure(publicationValidationCode(err, "publication_not_dispatched"), nil)
 		}
 		// A known identity is durable even when the caller or binding changed during
 		// the remote request. Live authority is checked separately on attachment.

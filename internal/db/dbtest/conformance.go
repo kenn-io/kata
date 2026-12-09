@@ -120,6 +120,7 @@ var storageScenarios = []scenario{
 	{name: "IssuePublishFederationAdoption", runWithBackend: checkIssuePublishFederationAdoption},
 	{name: "IssuePublishMoveDestination", runWithBackend: checkIssuePublishMoveDestination},
 	{name: "IssuePublishMovePendingBaseline", runWithBackend: checkIssuePublishMovePendingBaseline},
+	{name: "IssuePublishEditDuringCreate", runWithBackend: checkIssuePublishEditDuringCreate},
 	{name: "IssuePublishPreflightContent", runWithBackend: checkIssuePublishPreflightContent},
 	{name: "IssuePublishTickTickRecoveryStatus", runWithBackend: checkIssuePublishTickTickRecoveryStatus},
 	{name: "IssuePublishInputFences", runWithBackend: checkIssuePublishInputFences},
