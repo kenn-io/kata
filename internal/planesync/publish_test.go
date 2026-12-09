@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
-	"html"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -28,7 +27,11 @@ func publishPlanePrefix() string {
 	return "/api/v1/workspaces/example-workspace/projects/" + testProjectID + "/"
 }
 func TestPublishPlaneEscapedBodyAndRecovery(t *testing.T) {
-	for _, body := range []string{"", "# 世界\n<script>alert('x')</script> & **text**"} {
+	for _, tc := range []struct{ body, html string }{
+		{"", ""},
+		{"# Heading\n\n**bold** and [link](https://example.com)", `<h1>Heading</h1>` + "\n" + `<p><strong>bold</strong> and <a href="https://example.com">link</a></p>` + "\n"},
+	} {
+		body := tc.body
 		t.Run(body, func(t *testing.T) {
 			creates, admissions := 0, 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -44,11 +47,10 @@ func TestPublishPlaneEscapedBodyAndRecovery(t *testing.T) {
 					require.Equal(t, 1, admissions)
 					var payload map[string]any
 					require.NoError(t, json.UnmarshalRead(r.Body, &payload))
-					wantHTML := ""
-					if body != "" {
-						wantHTML = "<pre>" + html.EscapeString(body) + "</pre>"
-					}
-					require.Equal(t, map[string]any{"name": "Native 🐟", "description_html": wantHTML, "state": unstartedStateID}, payload)
+					require.Equal(t, map[string]any{"name": "Native 🐟", "description_html": tc.html, "state": unstartedStateID}, payload)
+					markdown, err := descriptionMarkdown(payload["description_html"].(string), "https://example.com")
+					require.NoError(t, err)
+					require.Equal(t, body, markdown)
 					w.WriteHeader(201)
 					sendPlaneJSON(t, w, wireItem())
 				case publishPlanePrefix() + "work-items/" + testItemID + "/":

@@ -1,15 +1,16 @@
 package planesync
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
-	"html"
 	"net/http"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/yuin/goldmark"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/issuesync"
 )
@@ -53,11 +54,11 @@ func (s *planePublishSession) PrepareCreate(ctx context.Context, issue db.Issue)
 	if !utf8.ValidString(issue.Body) || strings.ContainsRune(issue.Body, '\x00') {
 		return nil, issuesync.NewPublicationValidationError(issuesync.PublicationPlaneContentInvalid)
 	}
-	body := ""
-	if issue.Body != "" {
-		body = "<pre>" + html.EscapeString(issue.Body) + "</pre>"
+	var body bytes.Buffer
+	if err := goldmark.Convert([]byte(issue.Body), &body); err != nil {
+		return nil, err
 	}
-	payload := planeCreatePayload{Name: issue.Title, DescriptionHTML: body}
+	payload := planeCreatePayload{Name: issue.Title, DescriptionHTML: body.String()}
 	if err := validatePlaneCreate(payload); err != nil {
 		return nil, err
 	}

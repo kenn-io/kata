@@ -376,7 +376,7 @@ func (s *Store) AttachIssuePublication(ctx context.Context, params db.IssuePubli
 		}
 		// Fence the frozen source version when native content changed during create.
 		// The next strictly newer upstream version can still take ownership.
-		if p != nil && (p.ContentRevision == nil || *p.ContentRevision != issue.ContentRevision) && !remote.Version.IsZero() {
+		if p != nil && remote.ContentBaseline == nil && (p.ContentRevision == nil || *p.ContentRevision != issue.ContentRevision) && !remote.Version.IsZero() {
 			baseline := remote.Version
 			if remote.SourceUpdatedAt != nil {
 				baseline = *remote.SourceUpdatedAt
