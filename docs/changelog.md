@@ -9,6 +9,14 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Tell a refused link apart from a read-only project. For projects without a
+  relay, a link write is refused with `409 link_server_mismatch` when one
+  project is a spoke (a disabled spoke binding counts) and the other is not a
+  spoke of the same hub, with the two projects in `data.spoke_project` and
+  `data.other_project`. A link write refused by a relay boundary returns
+  `409 relay_link_unsupported`. A client creating or editing an issue can retry
+  without the link (API `0.110.0`; older daemons return `federated_read_only`).
+  See [links between spoke projects](operations/federation.md#adopting-an-existing-project).
 - Keep OpenCode subagents focused: a session started with a parent, such as a
   task-tool subagent, no longer gets the Kata contract or the lead's inbox in
   either generated plugin; the lead keeps both. With v1 plugins, children still
