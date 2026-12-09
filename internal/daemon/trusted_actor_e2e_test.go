@@ -555,4 +555,20 @@ func TestTrustedProxyHeader_ReadOnlyDBTokenStaysReadOnly(t *testing.T) {
 		"/api/v1/projects/"+strconv.FormatInt(projectID, 10)+"/issues/"+issueRef, nil, viewer)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "read: %s", raw)
 	assert.Contains(t, string(raw), `"status":"open"`)
+
+	// Reads keep the token's own actor, so the header cannot pick whose
+	// projects the token sees.
+	resp, raw = doReq(t, ts, "GET", "/api/v1/instance", nil, viewer)
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "instance: %s", raw)
+	var instance struct {
+		Auth struct {
+			Kind   string `json:"kind"`
+			Actor  string `json:"actor"`
+			Access string `json:"access"`
+		} `json:"auth"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &instance), string(raw))
+	assert.Equal(t, "db_token", instance.Auth.Kind)
+	assert.Equal(t, "viewer", instance.Auth.Actor)
+	assert.Equal(t, "read", instance.Auth.Access)
 }
