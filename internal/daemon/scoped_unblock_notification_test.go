@@ -73,6 +73,17 @@ func TestUnblockRequestHiddenFromReadersDeniedABlocker(t *testing.T) {
 					require.Contains(t, string(body), "No open blockers remain.", path)
 				}
 			}
+			// A refused replace:false names the held request only to a caller
+			// who may read it.
+			resp, body := envDoRaw(t, env, http.MethodPost, base+"/notifications",
+				map[string]any{"to": "coordinator", "message": "mine", "replace": false},
+				map[string]string{"Authorization": "Bearer worker-token"})
+			require.Equal(t, http.StatusConflict, resp.StatusCode, string(body))
+			if tc.blockerOutside {
+				require.NotContains(t, string(body), "No open blockers remain.")
+			} else {
+				require.Contains(t, string(body), "No open blockers remain.")
+			}
 		})
 	}
 }

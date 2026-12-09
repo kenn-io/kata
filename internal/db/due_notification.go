@@ -165,6 +165,18 @@ func PlanDueNotification(
 			patch[key] = jsontext.Value("null")
 		}
 	}
+	// An unread unblock request whose blocker list changed while the issue
+	// stayed unblocked (a link added to a closed issue, or removed) is the same
+	// request: it is rewritten in place, whatever cleared an earlier one.
+	if automatic, ok := notification.ParseAutomatic(targetKey, values[targetKey]); ok &&
+		automatic.Kind == notification.Unblocked && unblocked.Ready && string(patch[targetKey]) == "null" {
+		desired, err := notification.MarshalSystem(notification.Unblocked, strings.Join(unblocked.Blockers, ","))
+		if err != nil {
+			return nil, err
+		}
+		patch[targetKey] = desired
+		return patch, nil
+	}
 
 	if raw, occupied := values[targetKey]; occupied && string(raw) != "null" {
 		if clearing, ok := patch[targetKey]; !ok || string(clearing) != "null" {

@@ -182,6 +182,12 @@ func TestPlanDueNotificationUnblocked(t *testing.T) {
 		stale := `{"from":"system","message":"No open blockers remain.","blockers":["` + other + `"]}`
 		patch := plan(`{"notify_on_unblock":true,"`+key+`":`+stale+`}`, "worker-a", true, nil)
 		assert.JSONEq(t, sent, string(patch[key]))
+		// A person cleared an earlier request after the departure that now
+		// counts; the unread request is still the same one, and a reached
+		// schedule waits behind it as before.
+		history := []Event{setEvent(11, "null", stale), setEvent(12, stale, "null"), setEvent(13, "null", stale)}
+		patch = plan(`{"notify_on_unblock":true,"scheduled_on":"2026-09-01","`+key+`":`+stale+`}`, "worker-a", true, history)
+		assert.JSONEq(t, sent, string(patch[key]))
 	})
 	t.Run("clears a request when no blocker link remains", func(t *testing.T) {
 		patch := plan(`{"`+key+`":`+sent+`}`, "worker-a", false, nil)

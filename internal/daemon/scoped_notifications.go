@@ -129,7 +129,7 @@ func projectNotificationJSONWithWalker(
 	if err != nil {
 		return nil, err
 	}
-	issueIDs, err := notificationIssueIDsByUIDs(ctx, store, issueUIDs)
+	blockers, err := notificationBlockersByUIDs(ctx, store, issueUIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -138,13 +138,10 @@ func projectNotificationJSONWithWalker(
 		return nil, err
 	}
 	readable := make(map[int64]bool)
+	blockerReadable := make(map[int64]bool)
 	return walk(raw, func(slot jsontext.Value) (bool, error) {
-		refs := notification.References(slot)
-		for i, uid := range append(refs, notification.IssueReferences(slot)...) {
+		for _, uid := range notification.References(slot) {
 			id, ok := ids[uid]
-			if i >= len(refs) {
-				id, ok = issueIDs[uid]
-			}
 			if !ok {
 				return false, nil
 			}
@@ -164,25 +161,45 @@ func projectNotificationJSONWithWalker(
 			}
 			db.RecordIssueScopeTarget(ctx, id)
 		}
+		for _, uid := range notification.IssueReferences(slot) {
+			blocker, ok := blockers[uid]
+			if !ok {
+				return false, nil
+			}
+			if _, ok := allowed[blocker.ID]; scoped && !ok {
+				return false, nil
+			}
+			visible, known := blockerReadable[blocker.ID]
+			if !known {
+				visible, err = notificationProjectReadable(ctx, blocker.ProjectID, blocker.ProjectUID)
+				if err != nil {
+					return false, err
+				}
+				blockerReadable[blocker.ID] = visible
+			}
+			if !visible {
+				return false, nil
+			}
+			db.RecordIssueScopeTarget(ctx, blocker.ID)
+		}
 		return true, nil
 	})
 }
 
-// notificationIssueIDsByUIDs resolves the issues a notification names. An
-// issue that is missing or deleted is left out, so a slot naming it is hidden.
-func notificationIssueIDsByUIDs(ctx context.Context, store db.Storage, uids map[string]bool) (map[string]int64, error) {
-	ids := make(map[string]int64, len(uids))
-	for uid := range uids {
-		issue, err := store.IssueByUID(ctx, uid, db.IncludeDeletedNo)
-		if errors.Is(err, db.ErrNotFound) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		ids[uid] = issue.ID
+// notificationBlockersByUIDs resolves the blockers an unblock request lists.
+// A deleted blocker, or one in an archived project, still departed and still
+// resolves: whether a caller sees the request depends only on whether it may
+// read each blocker's project. The lookup applies the caller's scope, so a
+// blocker outside it is left out and the request is hidden.
+func notificationBlockersByUIDs(ctx context.Context, store db.Storage, uids map[string]bool) (map[string]db.Issue, error) {
+	if len(uids) == 0 {
+		return nil, nil
 	}
-	return ids, nil
+	list := make([]string, 0, len(uids))
+	for uid := range uids {
+		list = append(list, uid)
+	}
+	return store.IssuesByUIDs(ctx, list, db.IncludeDeletedYes)
 }
 
 // Only event payload and metadata strings are decoded as JSON. Bodies and
@@ -289,17 +306,14 @@ func notificationEventStillVisible(ctx context.Context, store db.Storage, event 
 	for _, uid := range issueUIDs {
 		named[uid] = true
 	}
-	issueTargets, err := notificationIssueIDsByUIDs(ctx, store, named)
+	blockers, err := notificationBlockersByUIDs(ctx, store, named)
 	if err != nil {
 		return false, err
 	}
 	var ids []int64
 	seen := make(map[int64]bool)
-	for i, uid := range append(uids, issueUIDs...) {
+	for _, uid := range uids {
 		id, ok := targets[uid]
-		if i >= len(uids) {
-			id, ok = issueTargets[uid]
-		}
 		if !ok {
 			return false, nil
 		}
@@ -310,6 +324,20 @@ func notificationEventStillVisible(ctx context.Context, store db.Storage, event 
 			}
 			seen[id] = true
 			ids = append(ids, id)
+		}
+	}
+	for _, uid := range issueUIDs {
+		blocker, ok := blockers[uid]
+		if !ok {
+			return false, nil
+		}
+		if !seen[blocker.ID] {
+			readable, err := notificationProjectReadable(ctx, blocker.ProjectID, blocker.ProjectUID)
+			if err != nil || !readable {
+				return false, err
+			}
+			seen[blocker.ID] = true
+			ids = append(ids, blocker.ID)
 		}
 	}
 	if scope := issueScopeFromContext(ctx); scope != nil {

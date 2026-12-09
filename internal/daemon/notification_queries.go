@@ -104,10 +104,10 @@ func notificationHistoryVisibleTx(ctx context.Context, tx *sql.Tx, uid string, a
 	return notificationTargetVisibleTx(ctx, tx, `SELECT c.issue_id, i.project_id, p.uid FROM comments c JOIN issues i ON i.id=c.issue_id JOIN projects p ON p.id=i.project_id WHERE c.uid=$1 AND i.deleted_at IS NULL AND p.deleted_at IS NULL`, uid, allowed)
 }
 
-// notificationIssueVisibleTx applies the same rule to an issue a notification
-// names, such as a blocker of an unblock request.
+// notificationIssueVisibleTx applies the same rule to a blocker an unblock
+// request lists. A deleted blocker still departed, so it is not filtered out.
 func notificationIssueVisibleTx(ctx context.Context, tx *sql.Tx, uid string, allowed map[int64]bool) (bool, error) {
-	return notificationTargetVisibleTx(ctx, tx, `SELECT i.id, i.project_id, p.uid FROM issues i JOIN projects p ON p.id=i.project_id WHERE i.uid=$1 AND i.deleted_at IS NULL AND p.deleted_at IS NULL`, uid, allowed)
+	return notificationTargetVisibleTx(ctx, tx, `SELECT i.id, i.project_id, p.uid FROM issues i JOIN projects p ON p.id=i.project_id WHERE i.uid=$1`, uid, allowed)
 }
 
 func notificationTargetVisibleTx(ctx context.Context, tx *sql.Tx, query, uid string, allowed map[int64]bool) (bool, error) {

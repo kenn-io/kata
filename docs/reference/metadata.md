@@ -126,8 +126,8 @@ Set `notify_on_unblock` to `true` on an issue to have the daemon send its owner
 (or its author when it is unowned) an inbox request once no open issue blocks it
 any more. The request says "No open blockers remain." and names no blocker; use
 `kata show` on the issue to see which blockers closed. It lists the blockers'
-UIDs under `blockers`, so a token or host that may not read every blocker does
-not see the request, in the issue's metadata or in its events.
+UIDs under `blockers`, and reads drop it from the issue's metadata and events
+for a token or host that may not read every blocker's project.
 A new blocker, or a reopened one, clears an unread request, and the issue is
 notified again when its last blocker closes.
 Existing manual inbox content wins until cleared. Closing, deleting or
