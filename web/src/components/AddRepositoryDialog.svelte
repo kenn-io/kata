@@ -50,8 +50,16 @@
       linkGeneration++
     }
   })
+  function unquote(value: string): string {
+    const trimmed = value.trim()
+    const quote = trimmed[0]
+    return trimmed.length > 1 && (quote === '"' || quote === "'") && trimmed.endsWith(quote)
+      ? trimmed.slice(1, -1)
+      : value
+  }
   async function load(nextPath?: string): Promise<void> {
     if (nextPath !== undefined) {
+      nextPath = unquote(nextPath)
       path = nextPath
       chosen = true
     }
@@ -76,6 +84,7 @@
   }
   async function link(): Promise<void> {
     if (!chosen || !path.trim() || linking) return
+    path = unquote(path)
     linking = true
     const generation = ++linkGeneration
     linkError = undefined
