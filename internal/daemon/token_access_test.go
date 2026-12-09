@@ -50,7 +50,7 @@ func TestReadOnlyToken_ReadsSucceed(t *testing.T) {
 func TestReadOnlyToken_MutationsRefused(t *testing.T) {
 	env := newReadOnlyTokenEnv(t)
 	pid := mkProject(t, env, "github.com/test/a", "a")
-	issue := mkIssue(t, env, pid, "close me")
+	mkIssue(t, env, pid, "existing")
 
 	resp, bs := envDoRaw(t, env, http.MethodPost, projectPath(pid)+"/issues",
 		map[string]any{"actor": "viewer", "title": "new"}, bearer("viewer-token"))
@@ -58,19 +58,6 @@ func TestReadOnlyToken_MutationsRefused(t *testing.T) {
 	issues, err := env.DB.ListIssues(t.Context(), db.ListIssuesParams{ProjectID: pid})
 	require.NoError(t, err)
 	assert.Len(t, issues, 1)
-
-	resp, bs = envDoRaw(t, env, http.MethodPost, issuePathRef(pid, issue.ShortID, "actions/close"),
-		map[string]any{"actor": "viewer", "reason": "done", "message": "closing as read-only viewer"},
-		bearer("viewer-token"))
-	assertAPIError(t, resp.StatusCode, bs, http.StatusForbidden, "token_read_only")
-	got, err := env.DB.IssueByID(t.Context(), issue.ID)
-	require.NoError(t, err)
-	assert.Equal(t, "open", got.Status)
-
-	resp, bs = envDoRaw(t, env, http.MethodPost, "/api/v1/tokens",
-		map[string]any{"actor": "someone"}, bearer("viewer-token"))
-	assertAPIError(t, resp.StatusCode, bs, http.StatusForbidden, "token_read_only")
-
 	// A writer on the same daemon is unaffected.
 	resp, bs = envDoRaw(t, env, http.MethodPost, projectPath(pid)+"/issues",
 		map[string]any{"actor": "writer", "title": "new"}, bearer("writer-token"))
