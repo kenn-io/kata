@@ -452,6 +452,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.125.0` | Adds `POST /projects/{project_id}/issue-sync/{provider}/publish`, which creates an upstream object for an open native issue and attaches its mapping. `adopt` attaches a confirmed remote object instead, and `attempt` with `resolve_not_created` settles an inspected uncertain attempt. Issue sync status reports a retained attempt in `pending_publication`. |
 | `0.119.0` | Cron job show and list accept `include=delivery` for a consistent native recurring delivery view. |
 | `0.118.0` | Adds `GET /api/v1/projects/{project_id}/cron/jobs/{cron_uid}/dispatch` for native recurring dispatch explanations. |
 | `0.117.0` | `GET /projects/{project_id}/cron/jobs/{cron_uid}` includes `last_run`, the job's latest run or `null`. Both `GET /projects/{project_id}/cron/jobs` and `GET /api/v1/cron/jobs` return `last_runs` and accept a repeatable `status` filter, including `never_ran`. Older daemons omit both fields and ignore the filter. |
@@ -461,7 +462,6 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 | `0.113.0` | Native issue and claim mutations accept `X-Kata-Teammate` (returning `400 invalid_teammate` after auth on bad handles) and record `attributed_teammate` in event payloads. Older daemons ignore the header. |
 | `0.112.0` | `GET /projects/{project_id}/cron/workflows` names omitted [held legacy workflows](cron.md#held-legacy-workflows) in `held_workflow_uids`. `kata cron export --all` requires this version. |
 | `0.110.0` | Link writes refused because one project is a spoke and the other is not a spoke of the same hub return `409 link_server_mismatch` with `data.spoke_project` and `data.other_project`; link writes refused by a relay boundary return `409 relay_link_unsupported`. Both were `federated_read_only` before. See [Adopting an existing project](../operations/federation.md#adopting-an-existing-project). |
-| `0.110.0` | Adds `POST /projects/{project_id}/issue-sync/{provider}/publish`, which creates an upstream object for an open native issue and attaches its mapping. `adopt` attaches a confirmed remote object instead, and `attempt` with `resolve_not_created` settles an inspected uncertain attempt. Issue sync status reports a retained attempt in `pending_publication`. |
 | `0.109.0` | Adds `GET /api/v1/cron/jobs` and `GET /api/v1/cron/runs` across active authorized projects. Both run lists accept `reason` plus repeated `status`, `issue_uid`, `executor_label`, `teammate`, and `since` filters and echo them in `filters`; fleet responses label referenced projects. A cursor outside the selected history returns `404 not_found`. See [cron fleet reads](cron.md#read-cron-across-projects). |
 | `0.108.0` | Adds `POST /api/v1/projects/{project_id}/cron/runs/{run_uid}/reap` so operators can record an `unknown` outcome for abandoned running runs under their own attribution. |
 | `0.107.0` | Cron workflow steps accept `kind: "argv"` with a literal `argv` string array, gated by event feature `cron_workflow_argv_v1`. See [Workflow definitions](cron.md#workflow-definitions). |
