@@ -2,8 +2,8 @@
 kata カタ jobs [runs] workflows
  / search                                             1 loaded run · newest 100
 
-  Status          Job          Occurrence   Started     Ended       Summary
-▶ running · stale Daily summa…              05-01 10:00 —           Report ready
+  Status          Job               Actor        Executor     Summary
+▶ running · stale Daily summary     worker       executor-a   Report ready
 
 
 

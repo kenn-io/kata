@@ -7,10 +7,12 @@ import (
 )
 
 // SupportedVersion reports whether this reader understands the definition.
-func (j JobDefinition) SupportedVersion() bool { return j.Version == 1 }
+func (j JobDefinition) SupportedVersion() bool { return supportedVersion(int64(j.Version)) }
 
 // SupportedVersion reports whether this reader understands the definition.
-func (f WorkflowDefinition) SupportedVersion() bool { return f.Version == 1 }
+func (f WorkflowDefinition) SupportedVersion() bool { return supportedVersion(int64(f.Version)) }
+
+func supportedVersion(version int64) bool { return version == 1 }
 
 // HasArgvSteps reports whether the workflow contains any literal argv step.
 func (f WorkflowDefinition) HasArgvSteps() bool {

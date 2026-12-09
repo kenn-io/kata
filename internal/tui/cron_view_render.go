@@ -172,58 +172,103 @@ func cronWorkflowUsage(p cronData, uid string) string {
 	return cronCount(len(p.workflowJobs(uid)), "job")
 }
 
+// cronColumn is one list column. Width 0 shares the remaining width. A row too
+// narrow for every column drops them in increasing drop order; 0 never drops.
+// Established fields outrank the author, and run attribution outranks timing.
+type cronColumn struct {
+	header string
+	width  int
+	drop   int
+}
+
+var cronColumns = [...][]cronColumn{
+	nil,
+	{{"Job", 0, 0}, {"State", 7, 0}, {"Trigger", 17, 4}, {"Action", 18, 3}, {"Last loaded run", 18, 2}, {"Author", 12, 1}},
+	{{"Status", 10, 0}, {"Job", 0, 0}, {"Occurrence", 12, 1}, {"Started", 11, 2}, {"Ended", 11, 3}, {"Actor", 12, 6}, {"Executor", 12, 5}, {"Summary", 0, 4}},
+	{{"Workflow", 0, 0}, {"Steps", 5, 4}, {"Used by", 7, 5}, {"Last loaded run", 18, 3}, {"Updated", 11, 2}, {"Author", 12, 1}},
+}
+
+// cronMinFlex is the narrowest name or summary worth keeping a column for.
+const cronMinFlex = 12
+
+// cronVisibleColumns returns the indexes of the columns that fit width and
+// the width of each column.
+func cronVisibleColumns(cols []cronColumn, width int) ([]int, []int) {
+	keep := make([]int, len(cols))
+	for i := range keep {
+		keep[i] = i
+	}
+	for {
+		fixed, flex := 2+len(keep)-1, 0
+		for _, i := range keep {
+			fixed += cols[i].width
+			if cols[i].width == 0 {
+				flex++
+			}
+		}
+		next := -1
+		if flex > 0 && (width-fixed)/flex < cronMinFlex {
+			for k, i := range keep {
+				if d := cols[i].drop; d > 0 && (next < 0 || d < cols[keep[next]].drop) {
+					next = k
+				}
+			}
+		}
+		if next < 0 {
+			widths := make([]int, len(cols))
+			for _, i := range keep {
+				widths[i] = cols[i].width
+				if widths[i] == 0 {
+					widths[i] = max((width-fixed)/max(flex, 1), 1)
+				}
+			}
+			return keep, widths
+		}
+		keep = slices.Delete(keep, next, next+1)
+	}
+}
+
 func cronScreen(m Model) (string, string, []cronLine) {
 	if len(m.cron.stack) > 0 {
 		return cronDetail(m, m.cron.stack[len(m.cron.stack)-1].ref)
 	}
-	headers := [][]string{
-		nil,
-		{"Job", "State", "Trigger", "Action", "Last loaded run"},
-		{"Status", "Job", "Occurrence", "Started", "Ended", "Summary"},
-		{"Workflow", "Steps", "Used by", "Last loaded run", "Updated"},
-	}[m.cron.tab]
-	// Fixed columns leave the name and summary the remaining cells.
-	widths := [][]int{
-		nil,
-		{0, 7, 17, 18, 18},
-		{10, 0, 12, 11, 11, 0},
-		{0, 5, 7, 18, 11},
-	}[m.cron.tab]
-	archivedShown := m.cron.showArchived && m.cron.data != nil && (m.cron.tab == cronJobs && slices.ContainsFunc(m.cron.data.jobs, func(j generated.CronJob) bool { return j.DeletedAt != nil }))
-	if archivedShown {
+	cols := cronColumns[m.cron.tab]
+	if m.cron.showArchived && m.cron.data != nil && m.cron.tab == cronJobs && slices.ContainsFunc(m.cron.data.jobs, func(j generated.CronJob) bool { return j.DeletedAt != nil }) {
 		// Reserve the longer state word only when an archived job is listed.
-		widths[1] = 8
+		cols = slices.Clone(cols)
+		cols[1].width = 8
 	}
 	if m.cron.tab == cronRuns && m.cron.data != nil && slices.ContainsFunc(m.cron.data.runs, func(r generated.CronRun) bool {
 		return cronRunStatus(r) != r.Status
 	}) {
 		// Reserve the marker only when shown, preserving summary space otherwise.
-		widths[0] = 15
+		cols = slices.Clone(cols)
+		cols[0].width = 15
 	}
-	fixed := 2 + len(widths) - 1
-	flex := 0
-	for _, w := range widths {
-		fixed += w
-		if w == 0 {
-			flex++
-		}
-	}
-	widths = slices.Clone(widths)
-	for i, w := range widths {
-		if w == 0 {
-			widths[i] = max((m.width-fixed)/flex, 1)
+	visible, widths := cronVisibleColumns(cols, m.width)
+	// Wide Jobs rows share the name's surplus with Action (column 3), which
+	// keeps its own width when the name is narrower.
+	if m.cron.tab == cronJobs && slices.Contains(visible, 3) {
+		if surplus := widths[0] - widths[3]; surplus > 0 {
+			widths[0] -= surplus / 2
+			widths[3] += surplus / 2
 		}
 	}
 	format := func(cells []string) string {
-		out := make([]string, len(cells))
-		for i, c := range cells {
-			out[i] = padToWidth(truncate(sanitizeForLine(c), widths[i]), widths[i])
+		out := make([]string, 0, len(visible))
+		for _, i := range visible {
+			out = append(out, padToWidth(truncate(sanitizeForLine(cells[i]), widths[i]), widths[i]))
 		}
-		return strings.Join(out, " ")
+		return truncate(strings.Join(out, " "), max(m.width-2, 0))
+	}
+	headers := make([]string, len(cols))
+	for i, c := range cols {
+		headers[i] = c.header
 	}
 	lines := []cronLine{}
-	add := func(uid string, cells []string) {
-		if cronMatches(sanitizeForLine(strings.Join(cells, " ")), m.cron.lists[m.cron.tab].query) {
+	// Filtering matches every field, visible at this width or not.
+	add := func(uid string, cells []string, extra string) {
+		if cronMatches(sanitizeForLine(strings.Join(cells, " ")+" "+extra), m.cron.lists[m.cron.tab].query) {
 			lines = append(lines, cronLine{text: format(cells), target: cronRef{m.cron.tab, uid}})
 		}
 	}
@@ -235,11 +280,12 @@ func cronScreen(m Model) (string, string, []cronLine) {
 				if j.DeletedAt != nil && !m.cron.showArchived {
 					continue
 				}
-				add(j.UID, []string{j.Name, cronJobState(j), cronSchedule(j.Definition.Trigger), cronAction(*p, j), cronLast(runs, j.UID, false)})
+				r, _ := cronJobResponsibility(j)
+				add(j.UID, []string{j.Name, cronJobState(j), cronSchedule(j.Definition.Trigger), cronAction(*p, j), cronLast(runs, j.UID, false), authorname.Display(j.Author)}, cronPreferenceSearch(r))
 			}
 		case cronRuns:
 			for _, r := range runs {
-				add(r.UID, []string{cronRunStatus(r), cronRunName(*p, r), deref(r.OccurrenceKey), cronTime(r.StartedAt), cronTime(r.EndedAt), cronSummaryPreview(r.Summary)})
+				add(r.UID, []string{cronRunStatus(r), cronRunName(*p, r), deref(r.OccurrenceKey), cronTime(r.StartedAt), cronTime(r.EndedAt), authorname.Display(r.Actor), cronExecutor(r), cronSummaryPreview(r.Summary)}, deref(r.Teammate))
 			}
 		case cronWorkflows:
 			for _, w := range p.workflows {
@@ -250,7 +296,8 @@ func cronScreen(m Model) (string, string, []cronLine) {
 					}
 					name = "(archived) " + name
 				}
-				add(w.UID, []string{name, fmt.Sprint(len(w.Definition.Steps)), cronWorkflowUsage(*p, w.UID), cronLast(runs, w.UID, true), cronTime(&w.UpdatedAt)})
+				r, _ := cronWorkflowResponsibility(w)
+				add(w.UID, []string{name, fmt.Sprint(len(w.Definition.Steps)), cronWorkflowUsage(*p, w.UID), cronLast(runs, w.UID, true), cronTime(&w.UpdatedAt), authorname.Display(w.Author)}, cronPreferenceSearch(r))
 			}
 		}
 	}
@@ -335,6 +382,8 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 	case cronJobs:
 		if j := p.job(ref.uid); j != nil {
 			name = j.Name
+			r, ok := cronJobResponsibility(*j)
+			cronResponsibilityFields(&d, j.Author, j.Definition.Version, r, ok)
 			d.field("State", cronJobState(*j))
 			d.field("Schedule", cronScheduleDetail(j.Definition.Trigger))
 			if label, times := cronNextRuns(p, *j, renderNow()); len(times) > 0 && j.DeletedAt == nil {
@@ -386,7 +435,7 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 			d.field("Ended", cronTime(r.EndedAt))
 			d.field("Recorded", r.CreatedAt.Format(time.RFC3339))
 			d.field("Actor", authorname.Display(r.Actor))
-			d.field("Executor", ownerText(r.ExecutorLabel))
+			d.field("Executor", cronExecutor(r))
 			d.field("Teammate", ownerText(r.Teammate))
 			d.field("Issue", cronRunIssue(r))
 			var sessions []string
@@ -412,9 +461,12 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 	case cronWorkflows:
 		if w := p.workflow(ref.uid); w != nil {
 			name = w.Name
+			r, ok := cronWorkflowResponsibility(*w)
+			cronResponsibilityFields(&d, w.Author, w.Definition.Version, r, ok)
 			if w.DeletedAt != nil {
 				d.field("State", "archived")
 			}
+			d.field("Updated", cronTime(&w.UpdatedAt))
 			d.section("About")
 			d.text(deref(w.Definition.About), cronRef{})
 			d.section("Input")
@@ -582,7 +634,7 @@ func cronHistory(d *cronDoc, p cronData, ref cronRef) {
 	d.text(cronObservationSummary(runs, p.skippedLeftOut), cronRef{})
 	d.section("Loaded run links · newest 100")
 	for _, r := range runs {
-		d.text(cronRunStatus(r)+" · "+r.CreatedAt.Format(time.RFC3339)+" · "+cronSummaryPreview(r.Summary), cronRef{cronRuns, r.UID})
+		d.text(cronRunStatus(r)+" · "+r.CreatedAt.Format(time.RFC3339)+" · "+cronRunAttribution(r)+" · "+cronSummaryPreview(r.Summary), cronRef{cronRuns, r.UID})
 	}
 }
 

@@ -1,0 +1,24 @@
+ Project: example-project                                       kata カタ · dev
+kata カタ jobs runs [workflows]
+ / search                                                            1 workflow
+
+  Workflow             Steps Used by Last loaded run    Updated     Author
+▶ Summary flow         1     1 job   succeeded 1h ago   05-01 12:00 worker
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ j/k move ▕ ↵/l open▕ / filter▕ n/e new/edit▕ x archive▕ a archived▕ h/esc kata
+ r refresh▕ 1-4 tabs▕ ? help  ▕ q quit
