@@ -270,12 +270,13 @@ func checkOfflineAgentSetup(ctx context.Context, capability agentHookCapability,
 	if err != nil {
 		return agentsetup.Status{}, err
 	}
-	return checkOfflineAgentSetupWithPrefs(ctx, capability, workspace, prefs)
+	status, _, err := inspectOfflineAgentSetupWithPrefs(ctx, capability, workspace, prefs)
+	return status, err
 }
 
-func checkOfflineAgentSetupWithPrefs(ctx context.Context, capability agentHookCapability, workspace string, prefs config.AgentHooksConfig) (agentsetup.Status, error) {
+func inspectOfflineAgentSetupWithPrefs(ctx context.Context, capability agentHookCapability, workspace string, prefs config.AgentHooksConfig) (agentsetup.Status, bool, error) {
 	if err := ctx.Err(); err != nil {
-		return agentsetup.Status{}, err
+		return agentsetup.Status{}, false, err
 	}
 	targets, err := selectNativeAgentHookTargets([]string{capability.Name}, false, "user", "", workspace)
 	if err != nil {
@@ -283,23 +284,24 @@ func checkOfflineAgentSetupWithPrefs(ctx context.Context, capability agentHookCa
 			State:    agentsetup.StateUnknown,
 			Reason:   err.Error(),
 			NextStep: fmt.Sprintf("kata agent-hook status %s", capability.Name),
-		}, nil
+		}, false, nil
 	}
 	if len(targets) == 0 {
 		return agentsetup.Status{
 			State:    agentsetup.StateUnknown,
 			Reason:   fmt.Sprintf("no hook target for %s", capability.Name),
 			NextStep: fmt.Sprintf("kata agent-hook status %s", capability.Name),
-		}, nil
+		}, false, nil
 	}
 	plan, user, err := inspectNativeAgentHookTarget(targets[0], workspace)
+	owned := plan.hasOwnedHooks()
 	if err != nil {
 		return agentsetup.Status{
 			State:      agentsetup.StateUnknown,
 			Reason:     err.Error(),
 			NextStep:   fmt.Sprintf("kata agent-hook status %s", capability.Name),
 			ConfigPath: user.ConfigPath,
-		}, nil
+		}, owned, nil
 	}
 	wantContract := capability.Contract && prefs.ContractEnabled(capability.Name)
 	var required, absent []agentHookKind
@@ -340,7 +342,7 @@ func checkOfflineAgentSetupWithPrefs(ctx context.Context, capability agentHookCa
 			NextStep:   repairCmd,
 			ConfigPath: plan.Path,
 			HookCount:  hookCount,
-		}, nil
+		}, owned, nil
 	}
 	if len(absent) == 0 {
 		reason := agentSetupOfflineNote
@@ -352,9 +354,18 @@ func checkOfflineAgentSetupWithPrefs(ctx context.Context, capability agentHookCa
 			Reason:     reason,
 			ConfigPath: plan.Path,
 			HookCount:  hookCount,
-		}, nil
+		}, owned, nil
 	}
 	if hookCount == 0 && len(absent) == len(required) {
+		if owned {
+			return agentsetup.Status{
+				State:      agentsetup.StateOutdated,
+				Reason:     "Kata hooks need updating",
+				NextStep:   repairCmd,
+				ConfigPath: plan.Path,
+				HookCount:  0,
+			}, true, nil
+		}
 		reason := "Kata hooks are not installed"
 		if !wantContract {
 			reason = "attention hooks are not installed"
@@ -365,7 +376,7 @@ func checkOfflineAgentSetupWithPrefs(ctx context.Context, capability agentHookCa
 			NextStep:   repairCmd,
 			ConfigPath: plan.Path,
 			HookCount:  0,
-		}, nil
+		}, false, nil
 	}
 	reason, nextStep := absentAgentHookStatus(capability.Name, absent, repairCmd)
 	return agentsetup.Status{
@@ -374,7 +385,7 @@ func checkOfflineAgentSetupWithPrefs(ctx context.Context, capability agentHookCa
 		NextStep:   nextStep,
 		ConfigPath: plan.Path,
 		HookCount:  hookCount,
-	}, nil
+	}, owned, nil
 }
 
 func offlineAgentInstallCommand(capability agentHookCapability, wantContract, needsAttention bool) string {

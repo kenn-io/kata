@@ -833,14 +833,14 @@ func TestAgentSetupCheckPiAndOpenCode(t *testing.T) {
 		require.Equal(t, "contract hook is not installed", noContract.Rows[0].Reason)
 		require.Equal(t, "kata agent-hook install opencode --contract-only", noContract.Rows[0].NextStep)
 
-		// Restoring contract and then removing registration from opencode.json reports missing.
+		// Restoring contract and then removing registration from opencode.json reports outdated.
 		_, err = runHookSetup(t, "install", "opencode", "--api", "v2", "--contract-only", "--executable", os.Args[0])
 		require.NoError(t, err)
 		openCodeCfg := filepath.Join(home, ".config", "opencode", "opencode.json")
 		writeAgentHookConfig(t, openCodeCfg, map[string]any{"plugin": []any{}})
 		unregistered, err := runAgentSetup(t, "--check", "opencode")
 		require.Error(t, err)
-		require.Equal(t, "missing", unregistered.Rows[0].State)
+		require.Equal(t, "outdated", unregistered.Rows[0].State)
 		require.Equal(t, 0, unregistered.Rows[0].HookCount)
 		require.Equal(t, "kata agent-hook install opencode", unregistered.Rows[0].NextStep)
 

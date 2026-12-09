@@ -67,8 +67,8 @@ func doctorInstalledOtherAgents(ctx context.Context, workspace string) []diagnos
 		}
 		var include bool
 		check := diagnostics.Run("agent."+capability.Name, "agent", func() diagnostics.Check {
-			status, err := checkOfflineAgentSetupWithPrefs(ctx, capability, workspace, prefs)
-			if err != nil || (status.State != agentsetup.StateOK && status.HookCount == 0) {
+			status, owned, err := inspectOfflineAgentSetupWithPrefs(ctx, capability, workspace, prefs)
+			if err != nil || (status.State != agentsetup.StateOK && status.HookCount == 0 && !owned) {
 				return diagnostics.Check{}
 			}
 			include = true

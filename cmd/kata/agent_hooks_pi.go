@@ -72,6 +72,9 @@ func planPiAgentHooks(opts nativeAgentHookOptions, remove bool) (nativeAgentHook
 	}
 	meta := piAgentHookMetadata{Format: "kata-pi", Version: 1, Scope: scope, Workspace: workspace, Executable: opts.Executable, Source: opts.Source, SourceSet: opts.SourceSet}
 	if exists {
+		if bytes.HasPrefix(data, []byte(piAgentHookMetadataPrefix)) {
+			plan.CurrentOwnedArtifact = true
+		}
 		previous, err := parsePiAgentHookMetadata(data)
 		if err != nil {
 			return plan, fmt.Errorf("preserving Pi extension %q: %w", plan.Path, err)

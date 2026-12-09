@@ -38,9 +38,15 @@ type nativeAgentHookPlan struct {
 	Contract, AttentionStart, AttentionEnd                      bool
 	CurrentContract, CurrentAttentionStart, CurrentAttentionEnd bool
 	CurrentOwnedContract, CurrentOwnedAttention                 bool
+	CurrentOwnedArtifact                                        bool
 	CurrentAPI                                                  string
 	MusePolicyChanged                                           bool
 	Warnings                                                    []string
+}
+
+func (p nativeAgentHookPlan) hasOwnedHooks() bool {
+	return p.CurrentContract || p.CurrentAttentionStart || p.CurrentAttentionEnd ||
+		p.CurrentOwnedContract || p.CurrentOwnedAttention || p.CurrentOwnedArtifact
 }
 
 // Configs may be managed through dotfile symlinks, including a linked home.

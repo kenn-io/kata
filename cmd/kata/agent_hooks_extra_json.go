@@ -113,9 +113,16 @@ func planExtraJSONHooks(opts nativeAgentHookOptions, remove bool, path string, d
 	}
 	museTypesValid := opts.Agent != "muse" || extraMuseRegistrationTypesValid(registrations)
 	var current [3]bool
+	var ownedContract, ownedAttention bool
 	partialRegistration := false
 	for _, registration := range registrations {
 		kind := extraHookKind(opts.Agent, registration.handler)
+		switch kind {
+		case contractHook:
+			ownedContract = true
+		case attentionStartHook, attentionEndHook:
+			ownedAttention = true
+		}
 		if index := extraKindIndex(kind); index >= 0 && extraJSONRegistrationEligible(opts.Agent, registration, kind) && globalEnabled && museTypesValid {
 			current[index] = true
 		} else if kind != "" {
@@ -124,6 +131,8 @@ func planExtraJSONHooks(opts nativeAgentHookOptions, remove bool, path string, d
 	}
 	desired := extraHookDesired(opts, remove, current)
 	plan := extraHookPlan(path, current, desired, opts.Agent)
+	plan.CurrentOwnedContract = ownedContract
+	plan.CurrentOwnedAttention = ownedAttention
 	if !museTypesValid {
 		plan.Warnings = append(plan.Warnings, "Muse "+path+" has malformed handler field types; the whole native source is inactive until those fields are repaired")
 	}

@@ -217,6 +217,8 @@ func planMuseAgentHooks(opts nativeAgentHookOptions, remove bool) (nativeAgentHo
 			}
 		}
 		plan.CurrentContract = plan.CurrentContract || managedCurrentContract
+		plan.CurrentOwnedContract = plan.CurrentOwnedContract || managedPlan.CurrentOwnedContract
+		plan.CurrentOwnedAttention = plan.CurrentOwnedAttention || managedPlan.CurrentOwnedAttention
 		plan.Contract = plan.Contract || managedPlan.Contract
 		forwarding := extraMuseForwardsAttention(allowlist)
 		plan.CurrentAttentionStart = managedPlan.CurrentAttentionStart && configuredManaged && forwarding

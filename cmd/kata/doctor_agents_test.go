@@ -256,4 +256,65 @@ func TestDoctorListsPiAndOpenCodeAndSkipsUnconfiguredPrimaryWarnings(t *testing.
 		require.Contains(t, checks["agent.pi"].Summary, "attention hooks are not installed")
 		require.Equal(t, "kata agent-hook install pi", checks["agent.pi"].Fix)
 	})
+
+	t.Run("inactive or broken owned installations retain doctor diagnostics while unrelated configs stay omitted", func(t *testing.T) {
+		home := isolateAgentHookHomes(t)
+		t.Setenv("PATH", t.TempDir())
+
+		// ZCode installed then disabled via hooks.enabled=false.
+		_, err := runHookSetup(t, "install", "zcode", "--executable", os.Args[0])
+		require.NoError(t, err)
+		zcodePath := filepath.Join(home, ".zcode", "cli", "config.json")
+		zcodeDoc := readAgentHookConfig(t, zcodePath)
+		zcodeDoc["hooks"].(map[string]any)["enabled"] = false
+		writeAgentHookConfig(t, zcodePath, zcodeDoc)
+
+		// Droid installed then every hook handler disabled.
+		_, err = runHookSetup(t, "install", "droid", "--executable", os.Args[0])
+		require.NoError(t, err)
+		droidPath := filepath.Join(home, ".factory", "hooks.json")
+		droidDoc := readAgentHookConfig(t, droidPath)
+		for _, rawGroups := range droidDoc {
+			for _, rawGroup := range rawGroups.([]any) {
+				for _, rawHandler := range rawGroup.(map[string]any)["hooks"].([]any) {
+					rawHandler.(map[string]any)["enabled"] = false
+				}
+			}
+		}
+		writeAgentHookConfig(t, droidPath, droidDoc)
+
+		// Pi installed then edited while keeping the Kata header.
+		_, err = runHookSetup(t, "install", "pi", "--executable", os.Args[0])
+		require.NoError(t, err)
+		piPath := filepath.Join(home, ".pi", "agent", "extensions", "kata.js")
+		piBytes, err := os.ReadFile(piPath) //nolint:gosec // G304: isolated test home.
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(piPath, append(piBytes, []byte("\n// local edit\n")...), 0o600)) //nolint:gosec // G703: isolated test home under TempDir.
+
+		// Unrelated malformed OpenCode config with no Kata plugin stays omitted.
+		openCodeCfg := filepath.Join(home, ".config", "opencode", "opencode.json")
+		require.NoError(t, os.MkdirAll(filepath.Dir(openCodeCfg), 0o700))
+		require.NoError(t, os.WriteFile(openCodeCfg, []byte("{invalid"), 0o600))
+
+		report := collectDoctor(t.Context())
+		checks := map[string]diagnostics.Check{}
+		for _, check := range report.Checks {
+			checks[check.ID] = check
+		}
+		require.Equal(t, diagnostics.StatusWarn, checks["agent.zcode"].Status, checks["agent.zcode"].Summary)
+		require.Equal(t, "kata agent-hook install zcode", checks["agent.zcode"].Fix)
+		require.Equal(t, diagnostics.StatusWarn, checks["agent.droid"].Status, checks["agent.droid"].Summary)
+		require.Equal(t, "kata agent-hook install droid", checks["agent.droid"].Fix)
+		require.Equal(t, diagnostics.StatusWarn, checks["agent.pi"].Status, checks["agent.pi"].Summary)
+		require.Equal(t, "kata agent-hook status pi", checks["agent.pi"].Fix)
+		_, hasOpenCode := checks["agent.opencode"]
+		require.False(t, hasOpenCode, "unrelated malformed config without Kata hooks should stay omitted")
+
+		// Replacing Pi's file with an unrelated user-authored extension omits agent.pi.
+		require.NoError(t, os.WriteFile(piPath, []byte("// user-authored extension\n"), 0o600)) //nolint:gosec // G703: isolated test home under TempDir.
+		afterReport := collectDoctor(t.Context())
+		for _, check := range afterReport.Checks {
+			require.NotEqual(t, "agent.pi", check.ID, "unrelated user-authored Pi script should stay omitted")
+		}
+	})
 }
