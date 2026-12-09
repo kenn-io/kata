@@ -291,11 +291,11 @@ func (a *Adapter) seedReturningTasks(ctx context.Context, b db.IssueSyncBinding,
 		}
 		if m.SourceUpdatedAt == nil {
 			if baseline, hasBaseline := cp.PublicationContentBaselines[m.ExternalID]; hasBaseline {
-				baselineHash, err := publicationContentHash(task)
+				seen, err := a.publicationSeen(ctx, m, task, baseline)
 				if err != nil {
 					return nil, err
 				}
-				if baselineHash == baseline.Hash {
+				if seen {
 					at := baseline.At.UTC().Truncate(time.Millisecond)
 					cp.Versions[id] = TaskVersion{
 						Hash: hash, Status: *task.Status, CompletedTime: task.CompletedTime,
@@ -325,6 +325,23 @@ func (a *Adapter) seedReturningTasks(ctx context.Context, b db.IssueSyncBinding,
 		cp.PublicationContentBaselines = nil
 	}
 	return consumedBaselines, nil
+}
+
+// publicationSeen reports whether the published baseline already covers the
+// task. A native title or body edit during the pending attempt keeps the local
+// content, so it also counts as seen; otherwise a remote edit is imported.
+func (a *Adapter) publicationSeen(ctx context.Context, m db.ImportMapping, task Task, baseline db.IssuePublicationContentBaseline) (bool, error) {
+	hash, err := publicationContentHash(task)
+	if err != nil || hash == baseline.Hash || m.IssueID == nil {
+		return err == nil, err
+	}
+	issue, err := a.store.IssueByID(ctx, *m.IssueID)
+	if err != nil {
+		return false, err
+	}
+	task.Title, task.Content = issue.Title, issue.Body
+	hash, err = publicationContentHash(task)
+	return hash != baseline.Hash, err
 }
 
 // unimportedMissingTasks lists checkpointed tasks absent from the current

@@ -190,6 +190,10 @@ func (s *ticktickPublishSession) observation(task Task) (db.IssuePublicationRemo
 	return db.IssuePublicationRemote{ExternalID: "task:" + task.ID, URL: "https://ticktick.com/webapp/#p/" + task.ProjectID + "/tasks/" + task.ID, Status: obs.Status, RawStatus: obs.RawStatus, ClosedReason: obs.ClosedReason, Version: obs.Version}, nil
 }
 func (s *ticktickPublishSession) ReadCreated(ctx context.Context, identity db.IssuePublicationRemote) (db.IssuePublicationRemote, error) {
+	return s.readCreated(ctx, identity, nil)
+}
+
+func (s *ticktickPublishSession) readCreated(ctx context.Context, identity db.IssuePublicationRemote, prepared *ticktickPreparedCreate) (db.IssuePublicationRemote, error) {
 	var zero db.IssuePublicationRemote
 	id := strings.TrimPrefix(identity.ExternalID, "task:")
 	if ValidateID(id) != nil {
@@ -206,7 +210,7 @@ func (s *ticktickPublishSession) ReadCreated(ctx context.Context, identity db.Is
 	if err != nil {
 		return zero, err
 	}
-	baseline, err := taskPublicationBaseline(task, identity.ContentBaseline, observed.Version)
+	baseline, err := taskPublicationBaseline(preparedBaselineTask(task, prepared), identity.ContentBaseline, observed.Version)
 	if err != nil {
 		return zero, err
 	}
@@ -230,7 +234,16 @@ func (s *ticktickPublishSession) ReadCreatedWithPrepared(
 		return db.IssuePublicationRemote{}, fmt.Errorf("invalid TickTick recovery baseline")
 	}
 	identity.ContentBaseline = prepared.ContentBaseline
-	return s.ReadCreated(ctx, identity)
+	return s.readCreated(ctx, identity, &prepared)
+}
+
+// preparedBaselineTask baselines the content Kata published rather than a remote
+// title or content edit made before recovery, so the first import applies it.
+func preparedBaselineTask(task Task, prepared *ticktickPreparedCreate) Task {
+	if prepared != nil {
+		task.Title, task.Content = prepared.Title, prepared.Content
+	}
+	return task
 }
 
 func taskPublicationBaseline(task Task, prepared *db.IssuePublicationContentBaseline, at time.Time) (*db.IssuePublicationContentBaseline, error) {
