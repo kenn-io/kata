@@ -110,7 +110,7 @@
       {disabled}
     >
       <CalendarIcon size="13" strokeWidth="1.9" aria-hidden="true" />
-      <span class:placeholder={!value}>{displayValue}</span>
+      <span class="date-picker-value" class:placeholder={!value}>{displayValue}</span>
     </Button>
   </span>
 
@@ -186,7 +186,7 @@
     color: var(--text-primary);
   }
 
-  :global(.date-picker-trigger.kit-button > span) {
+  .date-picker-value {
     flex: 1;
     min-width: 0;
     overflow: hidden;
