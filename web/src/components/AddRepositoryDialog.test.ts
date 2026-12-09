@@ -117,6 +117,21 @@ describe('AddRepositoryDialog', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Link' }))
     await waitFor(() => expect(onLink).toHaveBeenCalledWith('""', undefined))
   })
+  it('leaves adjacent quoted Windows folders as typed', async () => {
+    const multi = '"C:\\a" "C:\\b"'
+    const onListFolders = vi.fn(
+      async (path?: string): Promise<UIFoldersResponseBody> =>
+        folders[path ?? '/example/workspace'] ?? { path: path ?? '', folders: [] },
+    )
+    const { onLink } = setup(undefined, onListFolders)
+    await screen.findByRole('button', { name: 'example-repo' })
+    const input = screen.getByRole('textbox', { name: 'Folder path' })
+    await fireEvent.input(input, { target: { value: multi } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(onListFolders).toHaveBeenLastCalledWith(multi))
+    await fireEvent.click(screen.getByRole('button', { name: 'Link' }))
+    await waitFor(() => expect(onLink).toHaveBeenCalledWith(multi, undefined))
+  })
   it('keeps an error in the dialog', async () => {
     setup(
       vi.fn(async () => {
