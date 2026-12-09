@@ -2934,6 +2934,11 @@ route.
 as Markdown without contacting a daemon. It matches the installed CLI version
 and covers job choices, adapter options, schedules, and delivery checks.
 
+Job `create`, `update`, and `restore` accept `--receipt` for a versioned JSON
+envelope containing the saved response and an advisory schedule preview.
+Default output is unchanged; preview failures do not fail a saved mutation, and
+`--quiet` skips the preview read. See [mutation receipts](cron.md#mutation-receipts).
+
 ```sh
 kata cron export --all --output cron-bundle.json
 kata cron job create --uid <job-uid> --file job.json --json

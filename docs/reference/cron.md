@@ -1,7 +1,7 @@
 ---
 title: Cron
 description: Recurring child issues, shared job definitions, and attributed run evidence.
-last_edited: 2026-12-08
+last_edited: 2026-12-09
 ---
 
 Kata creates recurring child issues and inbox requests from enabled native notification jobs, and stores portable job definitions, workflow definitions, and independent run observations.
@@ -242,6 +242,30 @@ backlog delivery. A spoke validates its local replica without forwarding and
 warns `hub_owned` for native jobs; the owning hub remains the write authority.
 Workflows return no schedule. Enrollment bearer credentials cannot call these
 routes.
+
+### Mutation receipts
+
+Add `--receipt` to job `create`, `update`, or `restore` to wrap the saved
+response with an advisory schedule preview in one JSON envelope:
+
+```sh
+kata cron job create --uid 01J00000000000000000000001 --file job.json --receipt --json
+kata cron job update 01J00000000000000000000001 --expected-event-uid <event-uid> --file replacement.json --receipt --json
+```
+
+Without `--receipt`, output stays unchanged and no extra read runs. With
+`--receipt`, the envelope carries `receipt_version: 1`, `action`, `persisted`
+(the verbatim saved response, including unknown members and exact JSON numbers),
+`diagnostics` (`as_of` and `preview`), and `warnings`.
+
+The preview calls `POST /api/v1/projects/{project_id}/cron/jobs/validate` with
+a three-second timeout and reports status `available`, `skipped` (quiet mode,
+paused/deleted job, or closed parent), or `unavailable` (older daemon, timeout,
+or unrecognized schedule basis). Native jobs report times only from
+`stored_progress`; adapter jobs report trigger candidates from
+`adapter_trigger`. A failed mutation keeps its existing error with no receipt;
+once saved, a failed preview never fails the command. `--quiet --json --receipt`
+keeps the receipt without reading the preview; quiet text mode emits nothing.
 
 ### Edit in place
 

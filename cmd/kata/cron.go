@@ -107,6 +107,7 @@ type cronCLIOptions struct {
 	parentIncompatible                          bool
 	count                                       int
 	includeDeleted                              bool
+	receipt                                     bool
 	discardMissed                               bool
 	limit                                       int64
 	beforeUID, jobUID, reason                   string
@@ -204,6 +205,10 @@ func newCronOperationCmd(resource, action string) *cobra.Command {
 		command.Flags().StringVar(&options.until, "until", "", "RFC3339 exclusive end instant")
 		command.Flags().StringVar(&options.bucket, "bucket", "", "none or day")
 		command.Flags().StringVar(&options.timezone, "timezone", "", "IANA time zone for day buckets")
+	}
+	if resource == "job" && (action == "create" || action == "update" || action == "restore") {
+		command.Flags().BoolVar(&options.receipt, "receipt", false, "return the saved response with an advisory schedule preview")
+		command.Long += "\n--receipt returns versioned JSON. Saved changes survive a failed preview; --quiet skips the preview read."
 	}
 	return command
 }
@@ -504,6 +509,9 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 	}
 	if flags.Quiet && currentOutputMode() != outputJSON {
 		return nil
+	}
+	if o.receipt {
+		return emitJSON(cmd.OutOrStdout(), buildCronReceipt(cmd.Context(), client, project.ID, o.action, raw, flags.Quiet))
 	}
 	return emitJSON(cmd.OutOrStdout(), jsontext.Value(raw))
 }
