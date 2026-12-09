@@ -242,13 +242,9 @@ func (s *ticktickPublishSession) ReadCreatedWithPrepared(
 	return s.readCreated(ctx, identity, &prepared)
 }
 
-// taskPublicationBaseline keeps a saved baseline, which records the published
-// content, because recomputing it from a task edited since would hide that edit
-// from the first import.
 func taskPublicationBaseline(task Task, prepared *db.IssuePublicationContentBaseline, at time.Time) (*db.IssuePublicationContentBaseline, error) {
 	if prepared != nil && validPublicationContentBaseline(*prepared) {
-		saved := *prepared
-		return &saved, nil
+		return prepared, nil
 	}
 	return computedPublicationBaseline(task, prepared, at)
 }
