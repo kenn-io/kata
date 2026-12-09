@@ -215,11 +215,12 @@ func TestCreateLink_ParentReplaceKeepsOldParentWhenRelayBoundaryRejectsNewParent
 	require.NoError(t, env.DB.QueryRowContext(t.Context(),
 		`SELECT COUNT(*) FROM events WHERE project_id=? AND type='issue.unlinked'`, projectID).Scan(&beforeUnlinks))
 
-	resp, _ := postLinkRaw(t, env, projectID, childID, map[string]any{
+	resp, raw := envDoRaw(t, env, http.MethodPost, issuePath(projectID, childID, "links"), map[string]any{
 		"actor": "tester", "type": "parent",
 		"to_ref": newProject.Name + "#" + newParent.ShortID, "replace": true,
-	})
-	assert.NotEqual(t, http.StatusOK, resp.StatusCode)
+	}, nil)
+	assert.Equal(t, http.StatusConflict, resp.StatusCode)
+	assert.Equal(t, "relay_link_unsupported", linkErrorCode(t, raw))
 	parent, err := env.DB.ParentOf(t.Context(), childID)
 	require.NoError(t, err)
 	assert.Equal(t, oldParent.ID, parent.ToIssueID, "the rejected replacement must preserve the existing parent")
@@ -276,11 +277,12 @@ func TestCreateLink_ParentReplaceKeepsOldParentWhenRelayBoundaryChangesAfterPref
 	t.Cleanup(httpServer.Close)
 	raceEnv := *env
 	raceEnv.URL = httpServer.URL
-	resp, _ := postLinkRaw(t, &raceEnv, projectID, childID, map[string]any{
+	resp, raw := envDoRaw(t, &raceEnv, http.MethodPost, issuePath(projectID, childID, "links"), map[string]any{
 		"actor": "tester", "type": "parent",
 		"to_ref": newProject.Name + "#" + newParent.ShortID, "replace": true,
-	})
+	}, nil)
 	assert.Equal(t, http.StatusConflict, resp.StatusCode)
+	assert.Equal(t, "relay_link_unsupported", linkErrorCode(t, raw))
 	parent, err := env.DB.ParentOf(t.Context(), childID)
 	require.NoError(t, err)
 	assert.Equal(t, oldParentID, parent.ToIssueID,
@@ -670,9 +672,124 @@ func TestHTTPLinkServerBoundary(t *testing.T) {
 	require.Equal(t, http.StatusConflict, resp.StatusCode, string(raw))
 	var body struct {
 		Error struct {
+			Code string         `json:"code"`
+			Data map[string]any `json:"data"`
+		} `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &body))
+	require.Equal(t, "link_server_mismatch", body.Error.Code)
+	require.Equal(t, "server-b", body.Error.Data["spoke_project"])
+	require.Equal(t, "server-a", body.Error.Data["other_project"])
+
+	resp, raw = envDoRaw(t, env, http.MethodPost, issuesURL(a.ID), map[string]any{
+		"actor": "tester", "title": "child",
+		"links": []map[string]any{{"type": "parent", "to_ref": to.UID}},
+	}, nil)
+	require.Equal(t, http.StatusConflict, resp.StatusCode, string(raw))
+	body.Error.Data = nil
+	require.NoError(t, json.Unmarshal(raw, &body))
+	require.Equal(t, "link_server_mismatch", body.Error.Code)
+	require.Equal(t, "server-b", body.Error.Data["spoke_project"])
+	require.Equal(t, "server-a", body.Error.Data["other_project"])
+}
+
+func TestHTTPLinkServerBoundaryEditAndParentReplace(t *testing.T) {
+	env := testenv.New(t)
+	ctx := t.Context()
+	a, err := env.DB.CreateProject(ctx, "server-a")
+	require.NoError(t, err)
+	b, err := env.DB.CreateProject(ctx, "server-b")
+	require.NoError(t, err)
+	child, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: a.ID, Title: "child", Author: "tester"})
+	require.NoError(t, err)
+	oldParent, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: a.ID, Title: "old parent", Author: "tester"})
+	require.NoError(t, err)
+	remote, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: b.ID, Title: "remote", Author: "tester"})
+	require.NoError(t, err)
+	resp, raw := envDoRaw(t, env, http.MethodPost, issuePathRef(a.ID, child.ShortID, "links"), map[string]any{
+		"actor": "tester", "type": "parent", "to_ref": oldParent.UID,
+	}, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	_, err = env.DB.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: b.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: b.ID, HubProjectUID: b.UID, Actor: "tester", Enabled: true, PushEnabled: true})
+	require.NoError(t, err)
+
+	assertMismatch := func(raw []byte) {
+		t.Helper()
+		var body struct {
+			Error struct {
+				Code string         `json:"code"`
+				Data map[string]any `json:"data"`
+			} `json:"error"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &body))
+		require.Equal(t, "link_server_mismatch", body.Error.Code)
+		require.Equal(t, "server-b", body.Error.Data["spoke_project"])
+		require.Equal(t, "server-a", body.Error.Data["other_project"])
+	}
+
+	resp, raw = envDoRaw(t, env, http.MethodPatch, issuePathRef(a.ID, child.ShortID, ""), map[string]any{
+		"actor":       "tester",
+		"links_delta": map[string]any{"add_related": []string{remote.UID}},
+	}, nil)
+	require.Equal(t, http.StatusConflict, resp.StatusCode, string(raw))
+	assertMismatch(raw)
+
+	resp, raw = envDoRaw(t, env, http.MethodPost, issuePathRef(a.ID, child.ShortID, "links"), map[string]any{
+		"actor": "tester", "type": "parent", "to_ref": remote.UID, "replace": true,
+	}, nil)
+	require.Equal(t, http.StatusConflict, resp.StatusCode, string(raw))
+	assertMismatch(raw)
+	parent, err := env.DB.ParentOf(ctx, child.ID)
+	require.NoError(t, err)
+	require.Equal(t, oldParent.ID, parent.ToIssueID, "the refused replacement must keep the old parent")
+}
+
+func TestCreateIssueWithLinks_RelayBoundaryRefusalCode(t *testing.T) {
+	env := testenv.New(t)
+	projectID, _, _ := setupTwoIssues(t, env)
+	project, err := env.DB.ProjectByID(t.Context(), projectID)
+	require.NoError(t, err)
+	enableTestRelayBoundary(t, env, project)
+	other, err := env.DB.CreateProject(t.Context(), "unshared-project")
+	require.NoError(t, err)
+	otherIssueID := createIssueViaHTTP(t, env, other.ID, "unshared")
+	otherIssue, err := env.DB.IssueByID(t.Context(), otherIssueID)
+	require.NoError(t, err)
+
+	resp, raw := envDoRaw(t, env, http.MethodPost, issuesURL(projectID), map[string]any{
+		"actor": "tester", "title": "child",
+		"links": []map[string]any{{"type": "parent", "to_ref": other.Name + "#" + otherIssue.ShortID}},
+	}, nil)
+	require.Equal(t, http.StatusConflict, resp.StatusCode, string(raw))
+	assert.Equal(t, "relay_link_unsupported", linkErrorCode(t, raw))
+}
+
+func linkErrorCode(t *testing.T, raw []byte) string {
+	t.Helper()
+	var body struct {
+		Error struct {
 			Code string `json:"code"`
 		} `json:"error"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &body))
-	require.Equal(t, "federated_read_only", body.Error.Code)
+	return body.Error.Code
+}
+
+func TestCreateLink_RelayBoundaryRefusalCode(t *testing.T) {
+	env := testenv.New(t)
+	projectID, childID, _ := setupTwoIssues(t, env)
+	project, err := env.DB.ProjectByID(t.Context(), projectID)
+	require.NoError(t, err)
+	enableTestRelayBoundary(t, env, project)
+	other, err := env.DB.CreateProject(t.Context(), "unshared-project")
+	require.NoError(t, err)
+	otherIssueID := createIssueViaHTTP(t, env, other.ID, "unshared")
+	otherIssue, err := env.DB.IssueByID(t.Context(), otherIssueID)
+	require.NoError(t, err)
+
+	resp, raw := envDoRaw(t, env, http.MethodPost, issuePath(projectID, childID, "links"), map[string]any{
+		"actor": "tester", "type": "related", "to_ref": other.Name + "#" + otherIssue.ShortID,
+	}, nil)
+	require.Equal(t, http.StatusConflict, resp.StatusCode, string(raw))
+	assert.Equal(t, "relay_link_unsupported", linkErrorCode(t, raw))
 }

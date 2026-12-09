@@ -100,6 +100,7 @@ var alreadyImplemented = map[string]bool{
 	"CronJob":             true,
 	"CronWorkflow":        true,
 	"CronWorkflowMetadata": true,
+	"ListAllCronJobs":     true,
 	"ListCronJobs":        true,
 	"ListCronWorkflows":   true,
 	"ListCronJobVersions": true, // cron_versions.go

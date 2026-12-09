@@ -33,6 +33,8 @@ type cronWriteTestAPI struct {
 	shown         db.CronJob
 	showErr       error
 	issueUIDs     map[string]string
+	archives      []CronArchiveChange
+	archiveErr    error
 }
 
 func (a *cronWriteTestAPI) ShowCronJob(context.Context, int64, string) (CronJobRead, error) {
@@ -42,6 +44,11 @@ func (a *cronWriteTestAPI) ShowCronJob(context.Context, int64, string) (CronJobR
 func (a *cronWriteTestAPI) PutCronJob(_ context.Context, _ int64, uid string, w kataapi.PutCronJobBody) error {
 	a.puts = append(a.puts, cronPut{uid, w})
 	return a.nextPutError(kataapi.CronJobFrom(a.shown))
+}
+
+func (a *cronWriteTestAPI) ArchiveCronDefinition(_ context.Context, _ int64, change CronArchiveChange) error {
+	a.archives = append(a.archives, change)
+	return a.archiveErr
 }
 
 type workflowPut struct {
@@ -344,7 +351,7 @@ func TestCronEditDefinitionRoundTripsThroughDaemon(t *testing.T) {
 	m.api = c
 	m.list.actor = "alice"
 	m = sendRune(m, '2')
-	list, err := c.ListCronJobs(t.Context(), project.ID)
+	list, err := c.ListCronJobs(t.Context(), project.ID, false)
 	require.NoError(t, err)
 	m, _ = updateModel(m, cronLoadedMsg(cronData{conn: m.connGen, scope: m.scopeGen, jobs: list.Jobs}))
 
@@ -554,7 +561,7 @@ func TestCronNativeCreateRefreshesParentActivity(t *testing.T) {
 	require.NotNil(t, m.cron.form)
 	require.NotNil(t, m.cron.form.conflict)
 	require.Equal(t, f.uid, m.cron.form.conflict.UID)
-	list, err := c.ListCronJobs(t.Context(), project.ID)
+	list, err := c.ListCronJobs(t.Context(), project.ID, false)
 	require.NoError(t, err)
 	jobs := list.Jobs
 	require.Len(t, jobs, 1)

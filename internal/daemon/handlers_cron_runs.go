@@ -29,6 +29,7 @@ func cronRunAPIError(ctx context.Context, cfg ServerConfig, err error, projectID
 }
 func registerCronRunHandlers(h huma.API, cfg ServerConfig) {
 	registerCronReapHandler(h, cfg)
+	registerCronFleetHandlers(h, cfg)
 	base := "/api/v1/projects/{project_id}/cron"
 	huma.Register(h, huma.Operation{OperationID: "getCronCapabilities", Method: http.MethodGet, Path: base + "/capabilities"}, func(ctx context.Context, in *api.CronProjectRequest) (*api.CronCapabilitiesResponse, error) {
 		project, err := activeProjectByID(ctx, cfg.DB, in.ProjectID)
@@ -205,20 +206,22 @@ func registerCronRunHandlers(h huma.API, cfg ServerConfig) {
 		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
-		runs, err := cfg.DB.ListCronRuns(ctx, db.CronRunList{ProjectID: in.ProjectID, JobUID: in.JobUID, Statuses: in.Statuses, Reason: in.Reason, Limit: in.Limit, BeforeUID: in.BeforeUID})
+		query, err := in.Native(in.ProjectID, nil)
+		if err != nil {
+			return nil, err
+		}
+		runs, err := cfg.DB.ListCronRuns(ctx, query)
 		if err != nil {
 			return nil, cronRunAPIError(ctx, cfg, err, in.ProjectID, "")
 		}
 		out := &api.CronRunsResponse{}
+		filters := query.CronRunFilters
+		out.Body.Filters = &filters
 		out.Body.Runs, err = cronRunsWithStaleness(ctx, cfg, runs)
 		if err != nil {
 			return nil, cronRunAPIError(ctx, cfg, err, in.ProjectID, "")
 		}
-		limit := in.Limit
-		if limit == 0 || limit > 100 {
-			limit = 100
-		}
-		if len(runs) == limit {
+		if len(runs) == query.Limit {
 			out.Body.NextBeforeUID = runs[len(runs)-1].UID
 		}
 		return out, nil

@@ -219,7 +219,7 @@ func TestWorkflowArgvFormAndDetailView(t *testing.T) {
 	require.Equal(t, []string{"/usr/bin/env", "", "  spaces  "}, rec.Definition.Steps[0].Argv)
 
 	// Detail renderer prints Argv as JSON so empty and whitespace arguments remain visible.
-	loaded, err := c.ListCronWorkflows(t.Context(), project.ID)
+	loaded, err := c.ListCronWorkflows(t.Context(), project.ID, false)
 	require.NoError(t, err)
 	m.cron.data = &cronData{workflows: loaded}
 	_, _, lines := cronDetail(m, cronRef{kind: cronWorkflows, uid: uid})

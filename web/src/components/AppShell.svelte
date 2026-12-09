@@ -1042,12 +1042,7 @@
         {#if workspaceEmpty && localDaemon}
           <section class="first-run-path" aria-labelledby="first-run-repository-title">
             <h3 id="first-run-repository-title">Link a Git repository</h3>
-            <CopyCommand
-              command="kata init"
-              label="kata init"
-              ariaLabel="Copy kata init"
-              width="fill"
-            />
+            <CopyCommand command="kata init" label="kata init" ariaLabel="Copy kata init" />
             <p>
               Run it in the repository's folder. Coding agents working there share its task list.
             </p>
@@ -1789,6 +1784,7 @@
     flex-direction: column;
     gap: 8px;
     min-width: 0;
+    font-size: var(--font-size-sm);
     text-align: left;
   }
   .first-run-paths.setup .first-run-path {
@@ -1805,7 +1801,6 @@
   .first-run-path p {
     margin: 0;
     color: var(--text-secondary);
-    font-size: var(--font-size-sm);
   }
   .first-run-description {
     margin: 0 0 10px;

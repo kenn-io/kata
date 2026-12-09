@@ -20,5 +20,5 @@ Project cron paused · operator · Maintenance
 
 
 
- j/k move ▕ ↵/l open▕ / filter▕ n/e new/edit▕ p pause/resume▕ h/esc kata
- r refresh▕ 1-4 tabs▕ ? help  ▕ q quit
+ j/k move  ▕ ↵/l open  ▕ / filter ▕ n/e new/edit▕ p pause/resume▕ x archive
+ a archived▕ h/esc kata▕ r refresh▕ 1-4 tabs    ▕ ? help        ▕ q quit

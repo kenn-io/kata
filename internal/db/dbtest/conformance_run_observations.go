@@ -341,7 +341,7 @@ func checkIndependentRunObservations(t *testing.T, store db.Storage) error {
 	require.Len(t, second, 1)
 	require.NotEqual(t, first[0].UID, second[0].UID)
 	_, err = store.ListCronRuns(ctx, db.CronRunList{ProjectID: other.ID, BeforeUID: first[0].UID})
-	require.Error(t, err)
+	require.ErrorIs(t, err, db.ErrNotFound)
 	runs := []db.CronRunExport{}
 	for run, err := range store.ExportCronRuns(ctx, db.ExportFilter{ProjectID: &project.ID}) {
 		require.NoError(t, err)

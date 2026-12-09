@@ -61,6 +61,7 @@ var storageScenarios = []scenario{
 	{name: "event teammate", runWithBackend: checkEventTeammate},
 	{name: "cron definition editors", methods: []string{"AdoptProjectIntoFederation", "PutCronJob", "PutCronWorkflow", "CronJob", "CronWorkflow", "ListCronJobs", "ListCronWorkflows", "CronJobControlRead", "ListCronJobControlReads"}, run: checkCronDefinitionEditors},
 	{name: "cron definition editor retained history", methods: []string{"InsertRemoteEvent", "MaterializeFederatedProject", "CronJob", "CronWorkflow"}, runWithBackend: checkCronDefinitionEditorHistory},
+	{name: "cron fleet reads", methods: []string{"CreateProject", "PutCronJob", "ObserveCronRun", "ListCronRuns", "ListAllCronJobs", "RemoveProject"}, run: checkCronFleetReads},
 	{name: "former instance identities", methods: []string{"ImportReplay", "FormerInstanceUIDs", "ExportMeta", "ExportEvents"}, runWithBackend: checkFormerInstanceIdentities},
 	{name: "argv compatibility stored reads", methods: []string{"CreateProject", "PutCronWorkflow", "CronWorkflow", "CronWorkflowMetadata", "ListCronWorkflows", "PutCronJob", "ObserveCronRun"}, runWithBackend: checkArgvCompatStoredReads},
 	{name: "argv retained materialization", methods: []string{"CreateProject"}, runWithBackend: checkArgvCompatRetainedMaterialization},
@@ -1311,6 +1312,21 @@ var storageScenarios = []scenario{
 			"UpsertFederationBinding",
 		},
 		run: checkExternalImportEdgeCases,
+	},
+	{
+		name: "external import parent cycle",
+		methods: []string{
+			"CreateLink", "CreateProject", "ImportBatch", "ImportMappingBySource",
+			"IssueByID", "LinkByEndpoints", "LinkByID", "MaxEventID",
+		},
+		run: checkImportParentCycle,
+	},
+	{
+		name: "external import parent swap",
+		methods: []string{
+			"CreateProject", "ImportBatch", "ImportMappingBySource", "LinkByEndpoints",
+		},
+		run: checkImportParentSwap,
 	},
 	{
 		name: "external import comment timestamp precision",

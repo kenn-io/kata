@@ -177,27 +177,45 @@ func checkCronDefinitionVersionsCorruptionMerge(t *testing.T, store db.Storage) 
 		require.NoError(t, err)
 		require.Len(t, page.Versions, 1)
 		require.True(t, page.Versions[0].Current)
+		if tc.uid == job.UID {
+			_, _, updateErr := store.PutCronJob(ctx, db.PutCronJob{ProjectID: target.ID, UID: tc.uid, Name: "Updated", Actor: "editor", Definition: job.Definition, ExpectedEventUID: page.Versions[0].EventUID})
+			require.NoError(t, updateErr)
+		} else {
+			_, _, updateErr := store.PutCronWorkflow(ctx, db.PutCronWorkflow{ProjectID: target.ID, UID: tc.uid, Name: "Updated", Actor: "editor", Definition: workflow.Definition, ExpectedEventUID: page.Versions[0].EventUID})
+			require.NoError(t, updateErr)
+		}
 	}
 	// Contract: an undecodable matching event is reported, never promoted to
 	// current, and cannot prevent other decodable versions being returned.
 	q := store.(interface {
 		ExecContext(context.Context, string, ...any) (sql.Result, error)
 	})
-	payload := map[string]jsontext.Value{}
-	events, err := store.EventsByUIDs(ctx, target.ID, []string{job.DefinitionEventUID})
-	require.NoError(t, err)
-	require.Len(t, events, 1)
-	require.NoError(t, json.Unmarshal([]byte(events[0].Payload), &payload))
-	payload["project_uid"] = jsontext.Value(`"invalid"`)
-	broken, err := json.Marshal(payload)
-	require.NoError(t, err)
-	_, err = q.ExecContext(ctx, `UPDATE events SET payload=$1 WHERE uid=$2`, string(broken), job.DefinitionEventUID)
-	require.NoError(t, err)
-	page, err := store.ListCronJobVersions(ctx, db.CronVersionList{ProjectID: target.ID, UID: job.UID})
-	require.NoError(t, err)
-	require.NotNil(t, page.Versions)
-	require.Empty(t, page.Versions)
-	require.Equal(t, []string{job.DefinitionEventUID}, page.SkippedEventUIDs)
+	for _, tc := range []struct {
+		uid  string
+		list func(context.Context, db.CronVersionList) (db.CronVersionPage, error)
+	}{{job.UID, store.ListCronJobVersions}, {workflow.UID, store.ListCronWorkflowVersions}} {
+		page, err := tc.list(ctx, db.CronVersionList{ProjectID: target.ID, UID: tc.uid})
+		require.NoError(t, err)
+		require.Len(t, page.Versions, 2)
+		newest := page.Versions[0].EventUID
+		older := page.Versions[1].EventUID
+		events, err := store.EventsByUIDs(ctx, target.ID, []string{newest})
+		require.NoError(t, err)
+		require.Len(t, events, 1)
+		payload := map[string]jsontext.Value{}
+		require.NoError(t, json.Unmarshal([]byte(events[0].Payload), &payload))
+		payload["project_uid"] = jsontext.Value(`"invalid"`)
+		broken, err := json.Marshal(payload)
+		require.NoError(t, err)
+		_, err = q.ExecContext(ctx, `UPDATE events SET payload=$1 WHERE uid=$2`, string(broken), newest)
+		require.NoError(t, err)
+		page, err = tc.list(ctx, db.CronVersionList{ProjectID: target.ID, UID: tc.uid})
+		require.NoError(t, err)
+		require.Len(t, page.Versions, 1)
+		require.Equal(t, older, page.Versions[0].EventUID)
+		require.False(t, page.Versions[0].Current)
+		require.Equal(t, []string{newest}, page.SkippedEventUIDs)
+	}
 
 	return nil
 }

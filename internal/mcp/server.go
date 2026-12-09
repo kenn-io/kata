@@ -407,6 +407,8 @@ func inputSchemaFor[T any](toolName string) *jsonschema.Schema {
 	case "kata.ready":
 		setNumberBounds("limit", 1, maximumResultLimit)
 		forbidTrueWith("unowned", "owner")
+	case "kata.cron_job_history":
+		setNumberBounds("limit", 1, maximumResultLimit)
 	case "kata.show":
 		setEnum("kind", "reply", "confirm", "refute", "supersede")
 		setStringBounds("ref", 1, 256)
