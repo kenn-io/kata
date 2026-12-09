@@ -743,22 +743,3 @@ func publicationPayloadShape(kind string, p map[string]jsontext.Value) error {
 // FederationPublicationPreflightAccount attributes the rolled-back publication
 // that preflight runs; the real publish uses the authenticated account.
 const FederationPublicationPreflightAccount = "publication-preflight"
-
-// ValidateFederationPublicationRequest applies the checks that precede any
-// storage write for a publication owned by the instance instanceUID.
-func ValidateFederationPublicationRequest(p FederationPublication, account, instanceUID string) error {
-	if _, err := ValidateFederationPublication(p); err != nil {
-		return err
-	}
-	if !ValidReplayContentHash(p.Digest) || strings.TrimSpace(account) == "" {
-		return ErrFederationPublicationInvalid
-	}
-	if p.TargetInstanceUID != instanceUID {
-		return ErrFederationPublicationConflict
-	}
-	return nil
-}
-
-// ErrorOnly drops a result, keeping the error, for callers that run an
-// operation only for its checks.
-func ErrorOnly[T any](_ T, err error) error { return err }

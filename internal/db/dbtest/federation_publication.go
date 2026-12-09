@@ -384,10 +384,7 @@ func publicationCapacityStore(t *testing.T, store db.Storage, backend Backend) (
 	require.NoError(t, err)
 	after, err := measurer.RelayCheckpointSize(t.Context(), probeResult.Project.ID)
 	require.NoError(t, err)
-	capacity := after.Bytes - 1
-	require.Positive(t, capacity)
-
-	limited := backend.OpenWithRelayCheckpointCapacity(t, capacity)
+	limited := backend.OpenWithRelayCheckpointCapacity(t, after.Bytes-1)
 	return limited, PublicationFixture(t, limited.InstanceUID())
 }
 

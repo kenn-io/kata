@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"strings"
 
 	"go.kenn.io/kata/internal/db"
 )
@@ -28,8 +29,14 @@ func (d *Store) PublishFederationProject(ctx context.Context, p db.FederationPub
 // publishFederationProject commits the publication, or rolls it back after
 // every check has passed when commit is false.
 func (d *Store) publishFederationProject(ctx context.Context, p db.FederationPublication, account string, commit bool) (db.FederationPublicationResult, error) {
-	if err := db.ValidateFederationPublicationRequest(p, account, d.instanceUID); err != nil {
+	if _, err := db.ValidateFederationPublication(p); err != nil {
 		return db.FederationPublicationResult{}, err
+	}
+	if !db.ValidReplayContentHash(p.Digest) || strings.TrimSpace(account) == "" {
+		return db.FederationPublicationResult{}, db.ErrFederationPublicationInvalid
+	}
+	if p.TargetInstanceUID != d.instanceUID {
+		return db.FederationPublicationResult{}, db.ErrFederationPublicationConflict
 	}
 	// The wire codec owns canonical digest/64 MiB validation. Pure record and
 	// projection checks happen above, before the native writer/event locks.
@@ -192,10 +199,6 @@ func (d *Store) publishFederationProjectTx(ctx context.Context, tx *sql.Tx, p db
 	}
 	// Enable federation before publication commits and check the resulting
 	// checkpoint, so an oversized project is rejected atomically.
-	const capacitySavepoint = "federation_publication_capacity"
-	if _, err := tx.ExecContext(ctx, `SAVEPOINT `+capacitySavepoint); err != nil {
-		return result, err
-	}
 	if _, err := d.enableProjectFederationTx(ctx, tx, projectID, account); err != nil {
 		return result, err
 	}
@@ -205,9 +208,6 @@ func (d *Store) publishFederationProjectTx(ctx context.Context, tx *sql.Tx, p db
 	}
 	if err = size.CapacityError(p.ProjectUID); err != nil {
 		return result, fmt.Errorf("%w: %w", db.ErrFederationPublicationTooLarge, err)
-	}
-	if _, err := tx.ExecContext(ctx, `RELEASE SAVEPOINT `+capacitySavepoint); err != nil {
-		return result, err
 	}
 	want.ProjectID = projectID
 	marker, err := json.Marshal(want)
@@ -235,5 +235,6 @@ func publicationLastIDTx(ctx context.Context, tx *sql.Tx) (int64, error) {
 // CheckFederationPublicationCollisions runs the whole publication, including
 // the post-enable capacity check, in a transaction that always rolls back.
 func (d *Store) CheckFederationPublicationCollisions(ctx context.Context, p db.FederationPublication) error {
-	return db.ErrorOnly(d.publishFederationProject(ctx, p, db.FederationPublicationPreflightAccount, false))
+	_, err := d.publishFederationProject(ctx, p, db.FederationPublicationPreflightAccount, false)
+	return err
 }

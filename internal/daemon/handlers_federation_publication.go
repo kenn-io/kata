@@ -68,16 +68,6 @@ func registerFederationPublication(h huma.API, cfg ServerConfig) {
 			Visibility: "all", Counts: api.FederationPublicationCounts{Issues: counts.Issues, Comments: counts.Comments, Events: counts.Events},
 		}}
 		if *request.Preflight {
-			for _, lookup := range []func() (db.Project, error){
-				func() (db.Project, error) { return cfg.DB.ProjectByNameIncludingArchived(ctx, document.ProjectName) },
-				func() (db.Project, error) { return cfg.DB.ProjectByUID(ctx, document.ProjectUID) },
-			} {
-				if _, err := lookup(); err == nil {
-					return nil, publicationAPIError(db.ErrFederationPublicationConflict)
-				} else if !errors.Is(err, db.ErrNotFound) {
-					return nil, publicationAPIError(err)
-				}
-			}
 			if err := store.CheckFederationPublicationCollisions(ctx, document); err != nil {
 				return nil, publicationAPIError(err)
 			}
