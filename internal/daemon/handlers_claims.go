@@ -28,7 +28,7 @@ import (
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 	"go.kenn.io/kata/internal/projectscope"
-	"go.kenn.io/kata/internal/teammate"
+	"go.kenn.io/kata/internal/teammate/selection"
 )
 
 // projectScopedClaimActionEvent rewrites the lease action response's event
@@ -1160,7 +1160,7 @@ func (c *claimHubClient) ClaimIssue(
 		return api.ClaimResponseBody{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if err := teammate.EditRequest(ctx, req, c.baseURL); err != nil {
+	if err := selection.EditRequest(ctx, req, c.baseURL); err != nil {
 		return api.ClaimResponseBody{}, err
 	}
 	if attemptID != "" {
@@ -1456,7 +1456,7 @@ type claimHubDoer struct {
 
 func (d claimHubDoer) Do(ctx context.Context, req *http.Request) (*http.Response, error) {
 	req = req.Clone(ctx)
-	if err := teammate.EditRequest(ctx, req, d.origin); err != nil {
+	if err := selection.EditRequest(ctx, req, d.origin); err != nil {
 		return nil, err
 	}
 	if err := addClaimForwardProjectScope(ctx, req); err != nil {

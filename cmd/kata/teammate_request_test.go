@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/teammate"
+	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -117,8 +117,9 @@ func TestTeammateInvalidResolutionFrozen(t *testing.T) {
 	second, secondErr := resolveTeammate(cmd)
 	require.Equal(t, first, second)
 	require.Same(t, firstErr, secondErr)
-	_, present := teammate.FromRequest(cmd.Context())
-	require.False(t, present, "invalid optional default must not become request contribution")
+	handle, present := selection.FromRequest(cmd.Context())
+	require.True(t, present)
+	require.Equal(t, "bad/handle", handle)
 }
 
 // A dry close writes nothing, so a selected teammate leaves no comment or event.

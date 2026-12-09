@@ -5,6 +5,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/teammate"
+	"go.kenn.io/kata/internal/teammate/selection"
 )
 
 // withEventTeammate runs after general authentication. Self-authenticating
@@ -15,8 +16,8 @@ func withEventTeammate(next http.Handler, selfAuthenticated selfAuthenticatedRou
 		handle := ""
 		switch r.Method {
 		case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
-			if _, present := r.Header[http.CanonicalHeaderKey(teammate.Header)]; present {
-				handle = r.Header.Get(teammate.Header)
+			if _, present := r.Header[http.CanonicalHeaderKey(selection.Header)]; present {
+				handle = r.Header.Get(selection.Header)
 				if !selfAuthenticated.matches(r) {
 					if err := teammate.Validate(handle); err != nil {
 						api.WriteEnvelope(w, http.StatusBadRequest, "invalid_teammate", err.Error())
@@ -27,7 +28,7 @@ func withEventTeammate(next http.Handler, selfAuthenticated selfAuthenticatedRou
 		}
 		// Each request owns its contribution, even if the daemon's parent
 		// context inherited a selection when it was launched.
-		r = r.WithContext(teammate.WithRequest(r.Context(), handle))
+		r = r.WithContext(selection.WithRequest(r.Context(), handle))
 		next.ServeHTTP(w, r)
 	})
 }

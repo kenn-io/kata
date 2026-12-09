@@ -20,7 +20,6 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/httpurl"
-	"go.kenn.io/kata/internal/teammate/selection"
 )
 
 func registerOwnershipHandlers(humaAPI huma.API, cfg ServerConfig) {
@@ -579,9 +578,7 @@ func forwardTimedAssignmentClaim(
 
 	body := in.Body
 	body.Actor = actor
-	selectedTeammate, _ := selection.FromRequest(ctx)
 	attemptKey := claimAttemptKey{
-		teammate:          selectedTeammate,
 		issueUID:          issue.UID,
 		actor:             actor,
 		callerInstanceUID: principal.HolderInstanceUID,

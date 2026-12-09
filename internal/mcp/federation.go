@@ -9,7 +9,7 @@ import (
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"go.kenn.io/kata/internal/teammate"
+	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -268,7 +268,7 @@ func (h toolHandlers) leaseSteal(ctx context.Context, _ *sdkmcp.CallToolRequest,
 		return nil, LeaseOutput{}, contributionErr
 	}
 	// Pass the resolved value, including explicit empty, through every stage.
-	handle, _ := teammate.FromRequest(ctx)
+	handle, _ := selection.FromRequest(ctx)
 	acquire := LeaseInput{Teammate: &handle, Ref: input.Ref, Action: "acquire", TTLSeconds: input.TTLSeconds, Purpose: input.Purpose}
 	_, acquired, err := h.lease(ctx, nil, acquire)
 	if err != nil {

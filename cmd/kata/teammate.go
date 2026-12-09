@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.kenn.io/kata/internal/teammate"
+	"go.kenn.io/kata/internal/teammate/selection"
 )
 
 type teammateResolutionKey struct{}
@@ -35,7 +36,7 @@ func resolveTeammate(cmd *cobra.Command) (string, error) {
 	}
 	ctx = context.WithValue(ctx, teammateResolutionKey{}, teammateResolution{value, err})
 	// Keep invalid defaults in the request so mutation transport rejects them.
-	ctx = teammate.WithRequest(ctx, value)
+	ctx = selection.WithRequest(ctx, value)
 	cmd.SetContext(ctx)
 	return value, err
 }

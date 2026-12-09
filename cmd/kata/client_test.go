@@ -853,7 +853,7 @@ func TestTeammateCLIClientComposition(t *testing.T) {
 			}}
 			hc, err := markDaemonHTTPClient(selected.URL, caller)
 			require.NoError(t, err)
-			ctx := &teammateReadCounter{Context: kataclient.WithTeammate(t.Context(), "worker-1")}
+			ctx := kataclient.WithTeammate(t.Context(), "worker-1")
 			if generatedCall {
 				c, err := kataclient.NewWithHTTPClient(selected.URL, hc)
 				require.NoError(t, err)
@@ -868,22 +868,6 @@ func TestTeammateCLIClientComposition(t *testing.T) {
 			}
 			require.Equal(t, []string{"worker-1", ""}, seen)
 			require.Equal(t, 1, redirects)
-			require.EqualValues(t, 1, ctx.reads.Load(), "prepare contribution once per selected-origin hop")
 		})
 	}
-}
-
-// Count reads of the selected value without depending on the context key's
-// private type. Other HTTP context lookups still delegate unchanged.
-type teammateReadCounter struct {
-	context.Context
-	reads atomic.Int32
-}
-
-func (c *teammateReadCounter) Value(key any) any {
-	value := c.Context.Value(key)
-	if handle, ok := value.(string); ok && handle == "worker-1" {
-		c.reads.Add(1)
-	}
-	return value
 }

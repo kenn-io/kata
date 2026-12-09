@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/teammate"
+	"go.kenn.io/kata/internal/teammate/selection"
 )
 
 type claimPrincipal struct {
@@ -38,7 +39,7 @@ func resolveClaimPrincipal(
 	if err != nil {
 		return ctx, principal, err
 	}
-	handle, _ := teammate.FromRequest(ctx)
+	handle, _ := selection.FromRequest(ctx)
 	if err := teammate.Validate(handle); err != nil {
 		return ctx, claimPrincipal{}, api.NewError(http.StatusBadRequest, "invalid_teammate", err.Error(), "", nil)
 	}

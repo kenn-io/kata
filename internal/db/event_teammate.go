@@ -7,22 +7,21 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/teammate"
+	"go.kenn.io/kata/internal/teammate/selection"
 )
-
-type eventTeammateSuppressionKey struct{}
 
 // WithoutEventTeammate suppresses display attribution for writes derived from
 // imported or provider-owned history while preserving request cancellation.
 func WithoutEventTeammate(ctx context.Context) context.Context {
-	return context.WithValue(teammate.WithRequest(ctx, ""), eventTeammateSuppressionKey{}, true)
+	return selection.WithRequest(ctx, "")
 }
 
 // StampEventTeammate appends the display field before native event hashing.
 // Existing payload spelling is retained; imported events never call this helper.
 func StampEventTeammate(ctx context.Context, kind, _, payload string) (string, error) {
-	handle, _ := teammate.FromRequest(ctx)
+	handle, _ := selection.FromRequest(ctx)
 	if ctx.Value(recurringWriteKey{}) == true ||
-		ctx.Value(eventTeammateSuppressionKey{}) == true || !contributorEvent(kind) {
+		!contributorEvent(kind) {
 		return payload, nil
 	}
 	if handle == "" {

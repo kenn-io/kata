@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	connectorclient "go.kenn.io/kata/internal/connector"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/teammate"
+	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/pkg/connector"
 )
 
@@ -64,7 +64,7 @@ func TestReconcilePublishesEligibleCommentExactlyOnceWithoutMarkers(t *testing.T
 		CreatedAt: createdAt, UpdatedAt: createdAt,
 	}
 
-	ctx := teammate.WithRequest(t.Context(), "worker-1")
+	ctx := selection.WithRequest(t.Context(), "worker-1")
 	first, err := h.reconciler.Run(ctx, h.binding.ID, RunOptions{})
 	require.NoError(t, err)
 	require.Len(t, h.client.publishParams, 1)

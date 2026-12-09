@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/teammate"
+	"go.kenn.io/kata/internal/teammate/selection"
 )
 
 func checkExternalRootBindings(t *testing.T, store db.Storage, backend Backend) error {
@@ -357,7 +357,7 @@ func checkExternalRootBindings(t *testing.T, store db.Storage, backend Backend) 
 	conflictAt := stateAt.Add(time.Minute)
 	// A teammate-tagged sync records the provider's conflict; the teammate
 	// did not author it, while an explicit resolution is their own write.
-	syncCtx := teammate.WithRequest(ctx, "worker-1")
+	syncCtx := selection.WithRequest(ctx, "worker-1")
 	conflicted, event, err := store.UpsertExternalFieldState(syncCtx, db.ExternalFieldStateParams{
 		BindingID: binding.ID, MappingID: mappingTwo.ID, ClaimToken: fieldClaimToken,
 		Baseline:         jsontext.Value(`"2026-08-20"`),

@@ -9,14 +9,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/teammate"
+	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/uid"
 )
 
 // The contribution is request display data: native writes hash it, while
 // system events and replay retain their own bytes and identities.
 func checkEventTeammate(t *testing.T, store db.Storage, backend Backend) error {
-	ctx := teammate.WithRequest(t.Context(), "worker-1")
+	ctx := selection.WithRequest(t.Context(), "worker-1")
 	project, err := store.CreateProject(ctx, "contribution-project")
 	require.NoError(t, err)
 	issue, created, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Work", Author: "coordinator", Metadata: map[string]jsontext.Value{"teammate": []byte(`"explicit-owner"`)}})
@@ -32,7 +32,7 @@ func checkEventTeammate(t *testing.T, store db.Storage, backend Backend) error {
 		require.Equal(t, event.ContentHash, hash, event.Type)
 	}
 	check(created)
-	_, _, err = store.CreateIssue(teammate.WithRequest(ctx, "bad/handle"), db.CreateIssueParams{ProjectID: project.ID, Title: "Invalid contribution", Author: "coordinator"})
+	_, _, err = store.CreateIssue(selection.WithRequest(ctx, "bad/handle"), db.CreateIssueParams{ProjectID: project.ID, Title: "Invalid contribution", Author: "coordinator"})
 	require.ErrorContains(t, err, "teammate")
 	peer, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Peer work", Author: "coordinator"})
 	require.NoError(t, err)
@@ -141,21 +141,21 @@ func checkEventTeammate(t *testing.T, store db.Storage, backend Backend) error {
 	_, system, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "System work", Author: "system"})
 	require.NoError(t, err)
 	require.Contains(t, system.Payload, `"attributed_teammate":"worker-1"`)
-	_, empty, err := store.CreateIssue(teammate.WithRequest(ctx, ""), db.CreateIssueParams{ProjectID: project.ID, Title: "Unattributed work", Author: "coordinator"})
+	_, empty, err := store.CreateIssue(selection.WithRequest(ctx, ""), db.CreateIssueParams{ProjectID: project.ID, Title: "Unattributed work", Author: "coordinator"})
 	require.NoError(t, err)
 	require.NotContains(t, empty.Payload, "attributed_teammate", "no routing teammate to suppress")
-	_, emptyRouted, err := store.CreateIssue(teammate.WithRequest(ctx, ""), db.CreateIssueParams{
+	_, emptyRouted, err := store.CreateIssue(selection.WithRequest(ctx, ""), db.CreateIssueParams{
 		ProjectID: project.ID, Title: "Routed work", Author: "coordinator",
 		Metadata: map[string]jsontext.Value{"teammate": []byte(`"route"`)},
 	})
 	require.NoError(t, err)
 	require.NotContains(t, emptyRouted.Payload, `"attributed_teammate"`)
-	_, unroutedComment, err := store.CreateComment(teammate.WithRequest(ctx, ""), db.CreateCommentParams{
+	_, unroutedComment, err := store.CreateComment(selection.WithRequest(ctx, ""), db.CreateCommentParams{
 		IssueID: issue.ID, Author: "coordinator", Body: "No routing teammate",
 	})
 	require.NoError(t, err)
 	require.NotContains(t, unroutedComment.Payload, "attributed_teammate", "no routing teammate to suppress")
-	_, emptyComment, err := store.CreateComment(teammate.WithRequest(ctx, ""), db.CreateCommentParams{
+	_, emptyComment, err := store.CreateComment(selection.WithRequest(ctx, ""), db.CreateCommentParams{
 		IssueID: issue.ID, Author: "coordinator", Body: "No selected contributor", Teammate: "route",
 	})
 	require.NoError(t, err)
@@ -215,7 +215,7 @@ func checkEventTeammate(t *testing.T, store db.Storage, backend Backend) error {
 	require.NoError(t, err)
 	remoteClosed := newRemoteEvent(t, claimProject, &claimedIssue.UID, "issue.closed", "sync-worker", spokeUID, 100,
 		jsontext.Value(`{"issue_uid":"`+claimedIssue.UID+`","reason":"done","closed_at":"2026-05-23T12:01:00.000Z"}`))
-	ingested, err := store.IngestFederationEvents(teammate.WithRequest(t.Context(), "sync-worker"), db.FederationIngestParams{
+	ingested, err := store.IngestFederationEvents(selection.WithRequest(t.Context(), "sync-worker"), db.FederationIngestParams{
 		ProjectID: claimProject.ID, SpokeInstanceUID: spokeUID, BoundActor: "sync-worker",
 		Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: remoteClosed}},
 	})
@@ -235,7 +235,7 @@ func checkEventTeammate(t *testing.T, store db.Storage, backend Backend) error {
 	require.NoError(t, err)
 	target := backend.Open(t)
 	t.Cleanup(func() { require.NoError(t, target.Close()) })
-	require.NoError(t, target.ImportReplay(teammate.WithRequest(t.Context(), "other-worker"), records, db.ImportOptions{}))
+	require.NoError(t, target.ImportReplay(selection.WithRequest(t.Context(), "other-worker"), records, db.ImportOptions{}))
 	importedProject, err := target.ProjectByUID(t.Context(), project.UID)
 	require.NoError(t, err)
 	retained, err := target.EventsByUIDs(t.Context(), importedProject.ID, []string{created.UID, event.UID, empty.UID})

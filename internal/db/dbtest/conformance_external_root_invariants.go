@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/teammate"
+	"go.kenn.io/kata/internal/teammate/selection"
 )
 
 type externalRootSafetyFixture struct {
@@ -1053,7 +1053,7 @@ func checkExternalRootSafetyInvariants(t *testing.T, store db.Storage, backend B
 			Patch: patch, ExpectedIssueRevision: fixture.issue.Revision,
 		}
 		projected, event, changed, err := store.ApplyExternalFieldProjection(
-			teammate.WithRequest(ctx, "worker-1"), params,
+			selection.WithRequest(ctx, "worker-1"), params,
 		)
 		require.NoError(t, err)
 		assert.True(t, changed)
@@ -1184,7 +1184,7 @@ func checkExternalRootSafetyInvariants(t *testing.T, store db.Storage, backend B
 			return
 		}
 		resolved, event, err := store.ResolveExternalFieldConflict(
-			teammate.WithRequest(ctx, "resolver-1"), db.ResolveExternalFieldConflictParams{
+			selection.WithRequest(ctx, "resolver-1"), db.ResolveExternalFieldConflictParams{
 				BindingID: fixture.binding.ID, MappingID: mapping.ID, ClaimToken: fixture.token,
 				Baseline: jsontext.Value(`"2026-08-23"`), Actor: "tester", At: fixture.now.Add(3 * time.Minute),
 			},
@@ -1760,7 +1760,7 @@ func checkExternalRootSafetyInvariants(t *testing.T, store db.Storage, backend B
 		require.True(t, providerCreated)
 
 		comment, events, created, err := store.EnsureExternalRootLifecycleRequest(
-			teammate.WithRequest(ctx, "worker-1"), params,
+			selection.WithRequest(ctx, "worker-1"), params,
 		)
 		require.NoError(t, err)
 		assert.True(t, created)

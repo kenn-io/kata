@@ -18,7 +18,7 @@ import (
 	connectorclient "go.kenn.io/kata/internal/connector"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
-	"go.kenn.io/kata/internal/teammate"
+	"go.kenn.io/kata/internal/teammate/selection"
 	katauid "go.kenn.io/kata/internal/uid"
 	"go.kenn.io/kata/pkg/connector"
 )
@@ -611,7 +611,7 @@ func TestPauseResumeAndUnbindPreserveStorageEvents(t *testing.T) {
 		Locator: "root-1", Actor: "tester",
 	})
 	require.NoError(t, err)
-	ctx := teammate.WithRequest(t.Context(), "worker-1")
+	ctx := selection.WithRequest(t.Context(), "worker-1")
 	paused, event, err := h.service.Pause(ctx, h.issue.ID, "tester", "operator_pause")
 	require.NoError(t, err)
 	assert.False(t, paused.Enabled)
@@ -1447,7 +1447,7 @@ func TestResolvePendingCommentSkipClearsWithClosedAuditAndNoPublish(t *testing.T
 	h := newServiceHarness(t)
 	binding, local, pendingAt := h.preparePendingComment(t, "Do not publish this")
 
-	ctx := teammate.WithRequest(t.Context(), "worker-1")
+	ctx := selection.WithRequest(t.Context(), "worker-1")
 	resolved, event, err := h.service.ResolvePendingComment(ctx, ResolvePendingCommentParams{
 		IssueID: h.issue.ID, Actor: "tester", Action: "skip",
 	})

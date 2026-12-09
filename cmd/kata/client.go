@@ -22,7 +22,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/client"
-	"go.kenn.io/kata/internal/teammate"
+	"go.kenn.io/kata/internal/teammate/selection"
 )
 
 // defaultHTTPTimeout is the per-request budget for non-streaming CLI calls.
@@ -473,7 +473,7 @@ func markDaemonHTTPClientWith(baseURL string, hc *http.Client, describe func(*da
 	if describe != nil {
 		describe(&marked)
 	}
-	hc.Transport = teammate.WrapTransport(baseURL, marked)
+	hc.Transport = selection.WrapTransport(baseURL, marked)
 	checkRedirect := hc.CheckRedirect
 	hc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		var err error

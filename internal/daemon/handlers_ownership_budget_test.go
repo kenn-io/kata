@@ -1314,14 +1314,16 @@ func TestClaim_TimedAssignmentGateway502AfterHubCommitRecoversOnRetry(t *testing
 	require.NoError(t, err)
 	require.NoError(t, federation.DirectSpokePushPending(f.spokeDB, nil)(t.Context(), f.binding, f.credential))
 
-	status, _ := f.postClaim(t.Context(), issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
+	status, _ := f.postClaimWithHeaders(t.Context(), issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, map[string]string{"X-Kata-Teammate": "worker-1"})
 	require.Equal(t, http.StatusBadGateway, status)
 
 	// Retrying --if-unowned --ttl recovers the committed claim cleanly.
-	status, raw := f.postClaim(t.Context(), issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
+	status, raw := f.postClaimWithHeaders(t.Context(), issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, map[string]string{"X-Kata-Teammate": "worker-2"})
 	require.Equal(t, http.StatusOK, status, string(raw))
 	var out api.ClaimResponseBody
 	require.NoError(t, json.Unmarshal(raw, &out))
+	require.NotNil(t, out.Event)
+	assert.Contains(t, out.Event.Payload, `"attributed_teammate":"worker-1"`)
 	require.NotNil(t, out.Issue.Owner)
 	assert.Equal(t, "tester", *out.Issue.Owner)
 }
@@ -1527,13 +1529,15 @@ func TestRequestBudgetMiddlewareLogsCanceledTrackedClaim(t *testing.T) {
 	})
 }
 
-func TestClaimTimedRetrySeparatesTeammates(t *testing.T) {
+func TestClaimTimedRetryReusesAttemptAcrossTeammates(t *testing.T) {
 	var attempts []string
 	f := newSpokeBudgetFixture(t, func(target *url.URL, proxy *httputil.ReverseProxy) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			if strings.HasSuffix(r.URL.Path, "/actions/claim") {
 				attempts = append(attempts, r.Header.Get(api.ClaimAttemptHeader))
 				if len(attempts) == 1 {
+					r.Host = target.Host
+					proxy.ServeHTTP(httptest.NewRecorder(), r)
 					http.Error(w, "Bad Gateway", http.StatusBadGateway)
 					return
 				}
@@ -1553,5 +1557,9 @@ func TestClaimTimedRetrySeparatesTeammates(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, string(raw))
 	require.Len(t, attempts, 2)
 	require.NotEmpty(t, attempts[0])
-	require.NotEqual(t, attempts[0], attempts[1])
+	require.Equal(t, attempts[0], attempts[1])
+	var out api.ClaimResponseBody
+	require.NoError(t, json.Unmarshal(raw, &out))
+	require.NotNil(t, out.Event)
+	require.Contains(t, out.Event.Payload, `"attributed_teammate":"worker-1"`)
 }

@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/teammate"
+	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -473,7 +473,7 @@ func checkFederationRepeatedImportPlacement(t *testing.T, source db.Storage, bac
 	})
 	// The push carries a request teammate, but the link the hub rebuilds
 	// from the copy is the pushing home's history, not that teammate's work.
-	pushed, err := pushRepeatedImportBaselineWithFeatures(teammate.WithRequest(ctx, "worker-1"), t, hub, h.target.ID, enrollment, origin, copied, db.SupportedEventFeatures)
+	pushed, err := pushRepeatedImportBaselineWithFeatures(selection.WithRequest(ctx, "worker-1"), t, hub, h.target.ID, enrollment, origin, copied, db.SupportedEventFeatures)
 	require.NoError(t, err)
 	var linked []db.Event
 	for _, event := range pushed.Events {

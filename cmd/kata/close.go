@@ -396,17 +396,17 @@ func runActionWithHeaders(
 		if original == nil {
 			original = response.Body.Event
 		}
+		var contribution struct {
+			Teammate string `json:"attributed_teammate"`
+		}
 		if original != nil {
-			var contribution struct {
-				Teammate string `json:"attributed_teammate"`
-			}
 			if err := json.Unmarshal([]byte(original.Payload), &contribution); err != nil {
 				return fmt.Errorf("decode close event contribution: %w", err)
 			}
-			// A retry inherits the committed display value, including its absence.
-			// The explicit comment identity above remains independent.
-			ctx = kataclient.WithTeammate(ctx, contribution.Teammate)
 		}
+		// A retry inherits the committed display value, including its absence.
+		// The explicit comment identity above remains independent.
+		ctx = kataclient.WithTeammate(ctx, contribution.Teammate)
 	}
 	commentErr := postFollowupCommentWithKey(
 		ctx, client, baseURL, commentProjectID, commentIssueRef, actor, comment, handle, commentKey,
