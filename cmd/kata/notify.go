@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/notification"
+	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -87,18 +88,17 @@ its open children (at most 50); --teammates adds their teammate inboxes.`,
 			if len(message) > notificationMessageMaxBytes {
 				return notificationValidationError("--message must be at most 1024 bytes")
 			}
-			var senderTeammate string
-			if !clearRequest {
-				var err error
-				senderTeammate, err = resolveTeammate(cmd)
-				if err != nil {
-					return err
-				}
+			senderTeammate, teammateErr := resolveTeammate(cmd)
+			if teammateErr != nil && !clearRequest {
+				return teammateErr
 			}
 
 			ctx, baseURL, pid, ref, err := resolveIssueRefForCommand(cmd, args[0])
 			if err != nil {
 				return err
+			}
+			if teammateErr != nil {
+				ctx = selection.WithRequest(ctx, "")
 			}
 			client, err := httpClientFor(ctx, baseURL)
 			if err != nil {

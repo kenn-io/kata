@@ -125,13 +125,20 @@ func TestTeammateInvalidDefaultAllowsNonIssueCommands(t *testing.T) {
 }
 
 func TestTeammateCloseFollowupMissingOrMalformedEvent(t *testing.T) {
-	for _, mode := range []string{"missing", "malformed"} {
+	for _, mode := range []string{"missing", "malformed", "reused-missing"} {
 		t.Run(mode, func(t *testing.T) {
 			env, dir, pid, ref := setupWorkspaceWithIssue(t, "Close with old response")
 			t.Setenv("KATA_TEAMMATE", "worker-1")
+			if mode == "reused-missing" {
+				runCLI(t, env, dir, "close", ref, "--done", "--message", "Implemented the requested behavior and ran focused tests.", "--test", "go test ./internal/example", "--idempotency-key", "old-close")
+			}
+			var commentHeader string
 			target, err := url.Parse(env.URL)
 			require.NoError(t, err)
 			proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(target); r.Out.Header.Set("Accept-Encoding", "identity") }, ModifyResponse: func(resp *http.Response) error {
+				if strings.HasSuffix(resp.Request.URL.Path, "/comments") {
+					commentHeader = resp.Request.Header.Get(selection.Header)
+				}
 				if !strings.HasSuffix(resp.Request.URL.Path, "/actions/close") {
 					return nil
 				}
@@ -142,7 +149,7 @@ func TestTeammateCloseFollowupMissingOrMalformedEvent(t *testing.T) {
 				if err := resp.Body.Close(); err != nil {
 					return err
 				}
-				if mode == "missing" {
+				if mode == "missing" || mode == "reused-missing" {
 					delete(body, "event")
 					delete(body, "original_event")
 				} else {
@@ -168,7 +175,13 @@ func TestTeammateCloseFollowupMissingOrMalformedEvent(t *testing.T) {
 			for _, event := range events {
 				if event.Type == "issue.commented" {
 					found = true
-					require.Contains(t, event.Payload, `"attributed_teammate":"worker-1"`)
+					if mode == "reused-missing" {
+						require.Empty(t, commentHeader)
+						require.NotContains(t, event.Payload, `"attributed_teammate"`)
+					} else {
+						require.Equal(t, "worker-1", commentHeader)
+						require.Contains(t, event.Payload, `"attributed_teammate":"worker-1"`)
+					}
 				}
 			}
 			require.True(t, found)

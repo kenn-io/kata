@@ -44,7 +44,7 @@ func TestRequestContributionAuthenticatesFirst(t *testing.T) {
 		{"", "bad/handle", http.StatusUnauthorized},
 		{"display-test-token", "bad/handle", http.StatusBadRequest},
 	} {
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, env.URL+"/api/v1/projects", strings.NewReader(`{"name":"example-project"}`))
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, env.URL+"/api/v1/projects", strings.NewReader(`{"name":"example-project","actor":"test-author"}`))
 		require.NoError(t, err)
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Kata-Teammate", test.handle)
@@ -53,8 +53,17 @@ func TestRequestContributionAuthenticatesFirst(t *testing.T) {
 		}
 		resp, err := env.HTTP.Do(req)
 		require.NoError(t, err)
-		require.NoError(t, resp.Body.Close())
 		require.Equal(t, test.status, resp.StatusCode)
+		if test.token != "" {
+			var body struct {
+				Error struct {
+					Code string `json:"code"`
+				} `json:"error"`
+			}
+			require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+			require.Equal(t, "invalid_teammate", body.Error.Code)
+		}
+		require.NoError(t, resp.Body.Close())
 	}
 }
 
@@ -65,6 +74,6 @@ func TestReadIgnoresInvalidContributionHeader(t *testing.T) {
 	req.Header.Set("X-Kata-Teammate", "bad/handle")
 	resp, err := ts.Client().Do(req)
 	require.NoError(t, err)
-	defer resp.Body.Close()
+	defer func() { require.NoError(t, resp.Body.Close()) }()
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 }

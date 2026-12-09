@@ -454,8 +454,8 @@ writes, project, cron, snapshot, imported history, and queued replay do not
 acquire a request contribution. A user request with actor `system` can still
 carry a selected teammate. Retries preserve the committed event's contribution;
 a recovered keyed close follow-up uses that close event's contribution, including its absence.
-If the response contains neither an original nor a returned event, the follow-up
-keeps the current invocation's selection.
+If neither event is visible, a reused response clears the follow-up attribution;
+a non-reused response keeps the current invocation's selection.
 
 Older daemons can ignore the optional header and still accept ordinary writes
 and MCP startup. Explicit comment-body attribution retains its existing API

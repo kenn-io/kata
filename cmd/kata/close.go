@@ -400,7 +400,7 @@ func runActionWithHeaders(
 			Teammate string `json:"attributed_teammate"`
 		}
 		// A retry inherits a decodable committed value, including its absence.
-		if original != nil && json.Unmarshal([]byte(original.Payload), &contribution) == nil {
+		if original == nil && response.Body.Reused || original != nil && json.Unmarshal([]byte(original.Payload), &contribution) == nil {
 			ctx = kataclient.WithTeammate(ctx, contribution.Teammate)
 		}
 	}

@@ -43,7 +43,7 @@ func EditRequest(ctx context.Context, req *http.Request, origin string) error {
 	mutation := req.Method == http.MethodPost || req.Method == http.MethodPut || req.Method == http.MethodPatch || req.Method == http.MethodDelete
 	selected, originErr := httpurl.CanonicalHTTPOrigin(origin)
 	target, targetErr := httpurl.CanonicalHTTPOrigin(req.URL.String())
-	if !mutation || !(strings.Contains(req.URL.Path, "/issues/") || strings.HasSuffix(req.URL.Path, "/issues")) || originErr != nil || targetErr != nil || selected != target {
+	if !mutation || (!strings.Contains(req.URL.Path, "/issues/") && !strings.HasSuffix(req.URL.Path, "/issues")) || originErr != nil || targetErr != nil || selected != target {
 		req.Header.Del(Header)
 		return nil
 	}

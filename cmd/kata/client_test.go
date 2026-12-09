@@ -834,7 +834,7 @@ func TestTeammateCLIClientComposition(t *testing.T) {
 	selected := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen = append(seen, r.Header.Get("X-Kata-Teammate"))
 		if !strings.HasSuffix(r.URL.Path, "/final") {
-			http.Redirect(w, r, r.URL.Path+"/final", http.StatusTemporaryRedirect)
+			http.Redirect(w, r, "/api/v1/projects/1/issues/abc1/actions/reopen/final", http.StatusTemporaryRedirect)
 			return
 		}
 		w.WriteHeader(http.StatusOK)
