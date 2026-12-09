@@ -176,7 +176,7 @@ func linearPublicationObservation(cfg Config, schema statusSchema, raw jsontext.
 	remote.RawStatus = obs.RawStatus
 	remote.ClosedReason = obs.ClosedReason
 	remote.Version = obs.Version
-	remote.SourceUpdatedAt = &issue.UpdatedAt
+	remote.SourceUpdatedAt = &remote.Version
 	if issue.URL != "" {
 		if !issueURL(issue.URL) {
 			return remote, fmt.Errorf("invalid Linear publication URL")

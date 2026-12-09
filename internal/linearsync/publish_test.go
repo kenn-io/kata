@@ -153,3 +153,19 @@ func TestPublishLinearOneSendAndIdentityFences(t *testing.T) {
 		})
 	}
 }
+
+func TestPublishLinearSourceTimestampUsesImportPrecision(t *testing.T) {
+	cfg := testConfig()
+	wire := wireIssue()
+	wire["updatedAt"] = "2026-10-01T09:00:00.123456Z"
+	c := mockClient(t, publishLinearTransport(t, cfg, func(map[string]any) (*http.Response, error) {
+		return dataResponse(map[string]any{"issueCreate": map[string]any{"success": true, "issue": wire}}), nil
+	}, func() map[string]any { return wire }))
+	s := openPublishLinear(t, c, cfg)
+	payload, err := s.PrepareCreate(t.Context(), db.Issue{Title: "Native", Status: "open"})
+	require.NoError(t, err)
+	remote, err := s.Create(t.Context(), payload, func(context.Context) error { return nil })
+	require.NoError(t, err)
+	require.NotNil(t, remote.SourceUpdatedAt)
+	require.Equal(t, remote.Version, *remote.SourceUpdatedAt)
+}
