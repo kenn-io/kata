@@ -166,14 +166,20 @@ func planMuseAgentHooks(opts nativeAgentHookOptions, remove bool) (nativeAgentHo
 	if managedPath != "" {
 		managedData, managedExists, err := readNativeAgentHookFile(managedPath)
 		if err != nil {
-			return nativeAgentHookPlan{}, err
+			return plan, err
 		}
 		managedRoot, err := parseExtraJSON(managedData, managedExists)
 		if err != nil {
-			return nativeAgentHookPlan{}, err
+			if managedExists && filepath.Base(managedPath) == "kata-managed-hooks.json" {
+				plan.CurrentOwnedArtifact = true
+			}
+			return plan, err
 		}
 		if err := validateExtraMuseManagedFile(managedRoot); err != nil {
-			return nativeAgentHookPlan{}, err
+			if managedExists && filepath.Base(managedPath) == "kata-managed-hooks.json" {
+				plan.CurrentOwnedArtifact = true
+			}
+			return plan, err
 		}
 		managedOpts := opts
 		managedOpts.Contract = remove && opts.Contract
@@ -181,7 +187,10 @@ func planMuseAgentHooks(opts nativeAgentHookOptions, remove bool) (nativeAgentHo
 		managedOpts.Attention = opts.Attention && (remove || opts.ManagedAttention || reuseManaged)
 		managedPlan, managedContent, err := planExtraJSONHooks(managedOpts, remove, managedPath, managedData, managedExists, false)
 		if err != nil {
-			return nativeAgentHookPlan{}, err
+			if managedExists && filepath.Base(managedPath) == "kata-managed-hooks.json" {
+				plan.CurrentOwnedArtifact = true
+			}
+			return plan, err
 		}
 		managedCurrentContract := managedPlan.CurrentContract
 		plan.Warnings = append(plan.Warnings, managedPlan.Warnings...)
@@ -217,6 +226,8 @@ func planMuseAgentHooks(opts nativeAgentHookOptions, remove bool) (nativeAgentHo
 			}
 		}
 		plan.CurrentContract = plan.CurrentContract || managedCurrentContract
+		plan.CurrentOwnedContract = plan.CurrentOwnedContract || managedPlan.CurrentOwnedContract
+		plan.CurrentOwnedAttention = plan.CurrentOwnedAttention || managedPlan.CurrentOwnedAttention
 		plan.Contract = plan.Contract || managedPlan.Contract
 		forwarding := extraMuseForwardsAttention(allowlist)
 		plan.CurrentAttentionStart = managedPlan.CurrentAttentionStart && configuredManaged && forwarding

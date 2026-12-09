@@ -268,15 +268,21 @@ this text in a harness-native response. To load it in every session, see
 ## Agent setup
 
 In Kata 0.24.0 and later, `kata agent setup [<harness>...]` installs user hooks
-for the agents you name. If you pass no names, it selects installed Claude Code
-and Codex. To check readiness without installing anything, add `--check`. When
-Codex hooks need review, open Codex and run `/hooks`. When an agent has
-`[agent_hooks.<agent>].contract = false` in `<KATA_HOME>/config.toml`, `kata agent setup`
-manages only its attention hooks and reports `ok` with `contract supplied elsewhere`
-when they are current. Under the default selection, absent hooks are named
-individually (for example, a missing contract hook recommends
-`kata agent-hook install <agent> --contract-only`). The command exits with code 1
-when a selected agent needs attention.
+for Claude Code and Codex and checks readiness for any agents you name. If you
+pass no names, it selects installed Claude Code, Codex, and Antigravity CLI
+(`agy`). To check readiness without installing anything, add `--check`. For
+other Kata hook harnesses such as Pi and OpenCode, `kata agent setup --check <harness>`
+inspects the owned user-scope artifacts offline using the same status check as
+`kata agent-hook status`, reporting `ok` with an offline caveat when configured
+and `kata agent-hook install <harness>` when hooks are missing (offline checks
+cannot confirm runtime loading or embedded executable paths in JS adapters).
+When Codex hooks need review, open Codex and run `/hooks`.
+When an agent has `[agent_hooks.<agent>].contract = false` in
+`<KATA_HOME>/config.toml`, `kata agent setup` manages only its attention hooks
+and reports `ok` with `contract supplied elsewhere` when they are current. Under
+the default selection, absent hooks are named individually (for example, a
+missing contract hook recommends `kata agent-hook install <agent> --contract-only`).
+The command exits with code 1 when a selected agent needs attention.
 
 ## Agent hook
 

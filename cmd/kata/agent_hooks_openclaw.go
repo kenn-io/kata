@@ -116,6 +116,9 @@ func planOpenClawAgentHooks(opts nativeAgentHookOptions, remove bool) (nativeAge
 		}
 		plan.Changes = append(plan.Changes, nativeAgentHookChange{Path: path, Original: data, OriginalExists: exists})
 	}
+	if plan.Changes[0].OriginalExists && bytes.HasPrefix(plan.Changes[0].Original, []byte(openClawManagedPrefix)) {
+		plan.CurrentOwnedArtifact = true
+	}
 	raw := plan.Changes[3].Original
 	cfg := map[string]any{}
 	if len(raw) > 0 {

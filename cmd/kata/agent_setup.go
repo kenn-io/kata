@@ -17,7 +17,10 @@ import (
 	"go.kenn.io/kit/agentsetup"
 )
 
-const agentSetupContractSuppliedElsewhere = "contract supplied elsewhere"
+const (
+	agentSetupContractSuppliedElsewhere = "contract supplied elsewhere"
+	agentSetupOfflineNote               = "offline, cannot confirm runtime loading"
+)
 
 func agentSetupOptions(name string) (nativeAgentHookOptions, error) {
 	workspace, err := agentHookWorkspacePath()
@@ -70,11 +73,18 @@ func agentSetupItems(name, workspace string) ([]agentsetup.Item, error) {
 func agentSetupItemsWithWarnings(name, workspace string, warn func(string)) ([]agentsetup.Item, error) {
 	item := agentsetup.Item{Name: "hooks"}
 	if name != "claude" && name != "codex" {
-		item.Check = func(context.Context) (agentsetup.Status, error) {
-			return agentsetup.Status{
-				State: agentsetup.StateUnknown, Reason: "Hook inspection is unavailable for this agent",
-				NextStep: "Inspect hooks in the agent",
-			}, nil
+		capability, err := lookupAgentHookCapability(name)
+		if err != nil {
+			item.Check = func(context.Context) (agentsetup.Status, error) {
+				return agentsetup.Status{
+					State: agentsetup.StateUnknown, Reason: "Hook inspection is unavailable for this agent",
+					NextStep: "kata agent-hook status",
+				}, nil
+			}
+			return []agentsetup.Item{item}, nil
+		}
+		item.Check = func(ctx context.Context) (agentsetup.Status, error) {
+			return checkOfflineAgentSetup(ctx, capability, workspace)
 		}
 		return []agentsetup.Item{item}, nil
 	}
@@ -240,7 +250,7 @@ func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opt
 				NextStep: "kata agent setup", ConfigPath: status.ConfigPath, HookCount: 0,
 			}, nil
 		}
-		reason, nextStep := absentAgentHookStatus(name, absentKinds)
+		reason, nextStep := absentAgentHookStatus(name, absentKinds, "kata agent setup")
 		return agentsetup.Status{
 			State: agentsetup.StateOutdated, Reason: reason,
 			NextStep: nextStep, ConfigPath: status.ConfigPath, HookCount: status.HookCount,
@@ -252,7 +262,154 @@ func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opt
 	return status, nil
 }
 
-func absentAgentHookStatus(name string, absent []agentHookKind) (reason, nextStep string) {
+func checkOfflineAgentSetup(ctx context.Context, capability agentHookCapability, workspace string) (agentsetup.Status, error) {
+	if err := ctx.Err(); err != nil {
+		return agentsetup.Status{}, err
+	}
+	prefs, err := config.ReadAgentHooksConfig()
+	if err != nil {
+		return agentsetup.Status{}, err
+	}
+	status, _, err := inspectOfflineAgentSetupWithPrefs(ctx, capability, workspace, prefs)
+	return status, err
+}
+
+func inspectOfflineAgentSetupWithPrefs(ctx context.Context, capability agentHookCapability, workspace string, prefs config.AgentHooksConfig) (agentsetup.Status, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return agentsetup.Status{}, false, err
+	}
+	targets, err := selectNativeAgentHookTargets([]string{capability.Name}, false, "user", "", workspace)
+	if err != nil {
+		return agentsetup.Status{
+			State:    agentsetup.StateUnknown,
+			Reason:   err.Error(),
+			NextStep: fmt.Sprintf("kata agent-hook status %s", capability.Name),
+		}, false, nil
+	}
+	if len(targets) == 0 {
+		return agentsetup.Status{
+			State:    agentsetup.StateUnknown,
+			Reason:   fmt.Sprintf("no hook target for %s", capability.Name),
+			NextStep: fmt.Sprintf("kata agent-hook status %s", capability.Name),
+		}, false, nil
+	}
+	plan, user, err := inspectNativeAgentHookTarget(targets[0], workspace)
+	owned := plan.hasOwnedHooks()
+	if err != nil {
+		return agentsetup.Status{
+			State:      agentsetup.StateUnknown,
+			Reason:     err.Error(),
+			NextStep:   fmt.Sprintf("kata agent-hook status %s", capability.Name),
+			ConfigPath: user.ConfigPath,
+		}, owned, nil
+	}
+	wantContract := capability.Contract && prefs.ContractEnabled(capability.Name)
+	var required, absent []agentHookKind
+	if wantContract {
+		required = append(required, contractHook)
+		if !plan.CurrentContract {
+			absent = append(absent, contractHook)
+		}
+	}
+	if capability.AttentionStart {
+		required = append(required, attentionStartHook)
+		if !plan.CurrentAttentionStart {
+			absent = append(absent, attentionStartHook)
+		}
+	}
+	if capability.AttentionEnd {
+		required = append(required, attentionEndHook)
+		if !plan.CurrentAttentionEnd {
+			absent = append(absent, attentionEndHook)
+		}
+	}
+	hookCount := 0
+	if plan.CurrentContract {
+		hookCount++
+	}
+	if plan.CurrentAttentionStart {
+		hookCount++
+	}
+	if plan.CurrentAttentionEnd {
+		hookCount++
+	}
+	needsAttention := slices.Contains(absent, attentionStartHook) || slices.Contains(absent, attentionEndHook)
+	repairCmd := offlineAgentInstallCommand(capability, wantContract, needsAttention)
+	if hookCount > 0 && agentHookUsesKit(capability.Name) && offlineKitEntriesMissingExecutable(user.Entries, wantContract, capability) {
+		return agentsetup.Status{
+			State:      agentsetup.StateOutdated,
+			Reason:     "Kata hooks need updating",
+			NextStep:   repairCmd,
+			ConfigPath: plan.Path,
+			HookCount:  hookCount,
+		}, owned, nil
+	}
+	if len(absent) == 0 {
+		reason := agentSetupOfflineNote
+		if capability.Contract && !wantContract {
+			reason = agentSetupContractSuppliedElsewhere + "; " + agentSetupOfflineNote
+		}
+		return agentsetup.Status{
+			State:      agentsetup.StateOK,
+			Reason:     reason,
+			ConfigPath: plan.Path,
+			HookCount:  hookCount,
+		}, owned, nil
+	}
+	if hookCount == 0 && len(absent) == len(required) {
+		if owned {
+			return agentsetup.Status{
+				State:      agentsetup.StateOutdated,
+				Reason:     "Kata hooks need updating",
+				NextStep:   repairCmd,
+				ConfigPath: plan.Path,
+				HookCount:  0,
+			}, true, nil
+		}
+		reason := "Kata hooks are not installed"
+		if !wantContract {
+			reason = "attention hooks are not installed"
+		}
+		return agentsetup.Status{
+			State:      agentsetup.StateMissing,
+			Reason:     reason,
+			NextStep:   repairCmd,
+			ConfigPath: plan.Path,
+			HookCount:  0,
+		}, false, nil
+	}
+	reason, nextStep := absentAgentHookStatus(capability.Name, absent, repairCmd)
+	return agentsetup.Status{
+		State:      agentsetup.StateOutdated,
+		Reason:     reason,
+		NextStep:   nextStep,
+		ConfigPath: plan.Path,
+		HookCount:  hookCount,
+	}, owned, nil
+}
+
+func offlineAgentInstallCommand(capability agentHookCapability, wantContract, needsAttention bool) string {
+	cmd := "kata agent-hook install " + capability.Name
+	if capability.Contract && !wantContract {
+		cmd += " --contract=false"
+	}
+	if capability.Name == "muse" && needsAttention {
+		cmd += " --managed-attention"
+	}
+	return cmd
+}
+
+func offlineKitEntriesMissingExecutable(entries []agentHookStatusEntry, wantContract bool, capability agentHookCapability) bool {
+	for _, entry := range entries {
+		required := (entry.Kind == "contract" && wantContract) || (entry.Kind == "attention" && (capability.AttentionStart || capability.AttentionEnd))
+		if required && !entry.ExecutableExists {
+			return true
+		}
+	}
+	return false
+}
+
+func absentAgentHookStatus(name string, absent []agentHookKind, repairCmd string) (reason, nextStep string) {
 	hasContract := slices.Contains(absent, contractHook)
 	hasStart := slices.Contains(absent, attentionStartHook)
 	hasEnd := slices.Contains(absent, attentionEndHook)
@@ -260,17 +417,17 @@ func absentAgentHookStatus(name string, absent []agentHookKind) (reason, nextSte
 	case hasContract && !hasStart && !hasEnd:
 		return "contract hook is not installed", fmt.Sprintf("kata agent-hook install %s --contract-only", name)
 	case !hasContract && hasStart && hasEnd:
-		return "attention hooks are not installed", "kata agent setup"
+		return "attention hooks are not installed", repairCmd
 	case !hasContract && hasStart:
-		return "attention start hook is not installed", "kata agent setup"
+		return "attention start hook is not installed", repairCmd
 	case !hasContract && hasEnd:
-		return "attention end hook is not installed", "kata agent setup"
+		return "attention end hook is not installed", repairCmd
 	case hasContract && hasStart:
-		return "contract and attention start hooks are not installed", "kata agent setup"
+		return "contract and attention start hooks are not installed", repairCmd
 	case hasContract && hasEnd:
-		return "contract and attention end hooks are not installed", "kata agent setup"
+		return "contract and attention end hooks are not installed", repairCmd
 	default:
-		return "Kata hooks need updating", "kata agent setup"
+		return "Kata hooks need updating", repairCmd
 	}
 }
 
@@ -376,6 +533,9 @@ func newAgentSetupCmd() *cobra.Command {
 			cmd.PrintErrln(warning)
 		}
 		for i, row := range report.Rows {
+			if row.AgentName == row.Agent {
+				report.Rows[i].AgentName = agentSetupDisplayName(row.Agent)
+			}
 			if names, ok := strings.CutPrefix(row.NextStep, "kata agent setup --agent "); ok {
 				report.Rows[i].NextStep = "kata agent setup " + strings.ReplaceAll(names, ",", " ")
 			}

@@ -56,7 +56,7 @@ from the selected daemon.
 
 | Check ID | What it checks | Suggested next step |
 | --- | --- | --- |
-| `agent.claude`, `agent.codex` | User-scope hook configuration and readiness (respecting `[agent_hooks.<agent>].contract = false`); project hooks from `kata init --agent-hooks` do not clear it | Run the suggested install/setup command (`kata agent setup`, or `kata agent-hook install <agent> --contract-only` when only the contract hook is absent); for untrusted Codex hooks, open Codex and run `/hooks`. |
+| `agent.claude`, `agent.codex`, `agent.<harness>` | User-scope hook configuration and readiness for Claude Code, Codex, and any other harness with installed Kata hooks (respecting `[agent_hooks.<agent>].contract = false`); project hooks from `kata init --agent-hooks` do not clear it. Unconfigured Claude Code or Codex installs report `info` instead of `warn` when another agent's hooks are installed. | Run the suggested install/setup command (`kata agent setup`, `kata agent-hook install <agent>`, or `kata agent-hook install <agent> --contract-only` when only the contract hook is absent); for untrusted Codex hooks, open Codex and run `/hooks`. |
 | `config.daemon` | Local daemon/client config (`[display]`, `[create]`, `[agent_hooks]`) and environment overrides | Check spelling, types, URLs and supported fields in `<KATA_HOME>/config.toml`. |
 | `config.workspace` | Workspace path, project binding and local override syntax; ignored keys | Correct `.kata.toml`/`.kata.local.toml`, or supply `--project`. |
 | `config.hooks` | Local `hooks.toml` validation, including events that can fire | Correct events, commands, timeouts and tunable fields. |

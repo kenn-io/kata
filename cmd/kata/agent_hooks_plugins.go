@@ -156,6 +156,9 @@ func planPluginAgentHooks(opts nativeAgentHookOptions, agent string, remove bool
 		return plan, err
 	}
 	if exists && directoryExists {
+		if bytes.HasPrefix(data, []byte(pluginAgentHookMetadataPrefix)) || bytes.HasPrefix(directoryData, []byte(pluginAgentHookMetadataPrefix)) {
+			plan.CurrentOwnedArtifact = true
+		}
 		return plan, fmt.Errorf("preserving conflicting native plugin entries; move one aside before installing")
 	}
 	if directoryExists {
@@ -185,6 +188,9 @@ func planPluginAgentHooks(opts nativeAgentHookOptions, agent string, remove bool
 		meta = recoveryMeta
 	}
 	if exists || recovered {
+		if recovered || bytes.HasPrefix(data, []byte(pluginAgentHookMetadataPrefix)) {
+			plan.CurrentOwnedArtifact = true
+		}
 		if exists {
 			meta, err = parsePluginAgentHookMetadata(data)
 			if err != nil {
