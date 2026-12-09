@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-07
+last_edited: 2026-12-09
 ---
 
 # CLI reference
@@ -2831,7 +2831,7 @@ membership and credential rules.
 ## Remote and identity tokens
 
 ```sh
-kata tokens create --actor <actor> [--name <name>] [--expires-in <duration>] [--team <team>]
+kata tokens create --actor <actor> [--name <name>] [--read-only] [--expires-in <duration>] [--team <team>]
 kata tokens create --actor <actor> --issue <project#ref> \
   --expires-in <duration> --token-file <new-private-path>
 kata tokens list
@@ -2843,6 +2843,11 @@ Use identity tokens when a remote or shared daemon sets
 restart the daemon in that mode. If identity mode is disabled on a shared-token
 daemon, it refuses token creation rather than minting a bearer credential it
 does not accept.
+
+Pass `--read-only` to create a token that can read everything its account can
+read but cannot change anything. Every write made with it fails with
+`token_read_only`. Token listings show each token's `access`, `read` or
+`write`. You can combine `--read-only` with `--issue`.
 
 The `--issue` form creates a finite-lived credential for that issue and its
 current descendants. Creating an issue-scoped token always requires identity

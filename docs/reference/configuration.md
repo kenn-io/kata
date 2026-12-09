@@ -1,7 +1,7 @@
 ---
 title: Configuration
 description: Reference Kata environment variables, workspace files, daemon settings, authentication, and integrations.
-last_edited: 2026-12-07
+last_edited: 2026-12-09
 ---
 
 # Configuration
@@ -1098,6 +1098,16 @@ Unscoped `tokens create` prints the plaintext token once, and the daemon stores
 only a SHA-256 hash. If you lose a token, revoke it and create a new one. To
 bound an ordinary token's lifetime, pass `--expires-in 4h`; omitting it keeps
 the existing non-expiring lifetime.
+
+For a viewer who should see everything but never appear as an author, create a
+read-only token:
+
+```sh
+kata tokens create --actor viewer --name laptop --read-only
+```
+
+The CLI, TUI, web UI, and MCP tools then refuse every write with
+`token_read_only`, and the TUI and web UI show the connection as read-only.
 
 Kata refuses `tokens create` when a shared token is configured but
 `require_token_identity` is false, preventing you from minting a credential

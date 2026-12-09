@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-08
+last_edited: 2026-12-09
 ---
 
 # HTTP API schema
@@ -738,6 +738,29 @@ An ordinary account token may also include `expires_in_seconds` without
 `scope`. The lifetime must be positive and within the server's duration range.
 The token keeps its account authority until it expires; omitting the field or
 passing zero keeps the existing non-expiring ordinary credential.
+
+## Read-only tokens
+
+`POST /api/v1/tokens` accepts `access`, either `write` (the default) or `read`:
+
+```json
+{ "actor": "viewer-1", "name": "laptop", "access": "read" }
+```
+
+A read-only token reads everything its account can read: issues, comments,
+events, the event stream, and the UI snapshot. Every operation that changes
+state returns `403 token_read_only`, including token administration. The token
+can still resolve a project by name or alias, but resolving never attaches a
+first-seen alias for it, and a `start_path` resolve returns
+`403 token_read_only`. MCP write tools stay listed and fail the same way. The
+access level is fixed when the token is created. Creating a read-only token
+requires identity mode; otherwise the request returns
+`409 token_identity_mode_required`.
+
+Token rows include `access`. `GET /api/v1/instance` reports `auth.access` for a
+database-backed token, and reports `web_ui_capabilities.writable` as `false`
+for a read-only one. A browser session signed in with a read-only token keeps
+the existing browser `403 read_only` code for refused mutations.
 
 ## Issue-scoped credentials
 
