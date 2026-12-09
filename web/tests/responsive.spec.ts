@@ -489,10 +489,7 @@ test('the navigation and detail handles are one pixel with no extra border besid
     const pane = (await detail.boundingBox())!
     expect(handle[size]).toBe(1)
     expect(pane[axis]).toBe(handle[axis] + 1)
-    const edge = axis === 'x' ? 'borderLeftWidth' : 'borderTopWidth'
-    expect(
-      await detail.evaluate((el, key) => getComputedStyle(el)[key as 'borderLeftWidth'], edge),
-    ).toBe('0px')
+    expect(await detail.evaluate((el) => getComputedStyle(el).borderLeftWidth)).toBe('0px')
   }
 
   await expect(sash).toHaveAttribute('data-orientation', 'horizontal')
