@@ -2,6 +2,7 @@ package uid_test
 
 import (
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -77,4 +78,13 @@ func TestValidAndValidPrefixRejectBadInput(t *testing.T) {
 	assert.False(t, uid.ValidPrefix(valid+"0"))
 	assert.False(t, uid.ValidPrefix("8"))
 	assert.False(t, uid.ValidPrefix(valid[:7]+"I"))
+}
+
+func TestCanonicalNormalizesOnlyValidULIDs(t *testing.T) {
+	const canonical = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	require.True(t, uid.Valid(canonical))
+	assert.Equal(t, canonical, uid.Canonical(strings.ToLower(canonical)))
+	assert.Equal(t, "legacy-Comment", uid.Canonical("legacy-Comment"))
+	longS := strings.Replace(canonical, "S", "\u017F", 1)
+	assert.Equal(t, longS, uid.Canonical(longS))
 }
