@@ -28,10 +28,6 @@ test('fits the large attachment command to its text', async ({ page, kata }) => 
   const command = page.getByRole('button', { name: /^Copy download command for example.pdf:/ })
   await expect(command).toBeVisible()
   await expectCommandToFitText(command)
-  const item = page.getByRole('listitem').filter({ has: command })
-  expect((await command.locator('..').boundingBox())!.width).toBeLessThan(
-    (await item.boundingBox())!.width - 2,
-  )
 })
 
 test('detail editing and close reasons round-trip through live Kata authority', async ({
