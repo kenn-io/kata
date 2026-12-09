@@ -3,6 +3,7 @@ package pgstore_test
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -13,8 +14,14 @@ import (
 )
 
 func TestIssueUIDPrefixGrowth(t *testing.T) {
+	if testing.Short() {
+		t.Skip("growthtest: growth checks skip under -short")
+	}
+	pgstore.ParallelTestSlot(t)
 	var large *pgstore.Store
 	var stores []*pgstore.Store
+	var analyzeOnce sync.Once
+	measureBlocks := postgresBlockFetches(t, func() []*pgstore.Store { return stores })
 	dbtest.RunIssueUIDPrefixGrowth(t, func(t *testing.T) db.Storage {
 		store, _ := openConformanceStore(t)
 		// Prepared statements and block counts belong to one session.
@@ -31,9 +38,15 @@ func TestIssueUIDPrefixGrowth(t *testing.T) {
 		_, err := postgres.ExecContext(t.Context(), `INSERT INTO issues(uid,short_id,project_id,title,author)
 SELECT $2||lpad(x::text,22,'0'),lpad(x::text,6,'0'),CASE x%2 WHEN 0 THEN $3::bigint ELSE $4::bigint END,'Unrelated issue','agent' FROM generate_series(1+$5::integer,$1+$5::integer) n(x)`, size, prefix, evenProject, oddProject, offset)
 		require.NoError(t, err)
-		_, err = postgres.ExecContext(t.Context(), `ANALYZE issues`)
-		require.NoError(t, err)
-	}, postgresBlockFetches(t, func() []*pgstore.Store { return stores }), 1)
+	}, func(run, reset func()) float64 {
+		analyzeOnce.Do(func() {
+			for _, store := range stores {
+				_, err := store.ExecContext(t.Context(), `ANALYZE issues`)
+				require.NoError(t, err)
+			}
+		})
+		return measureBlocks(run, reset)
+	}, 1)
 
 	ctx := t.Context()
 	project, err := large.ProjectByName(ctx, "example-project")

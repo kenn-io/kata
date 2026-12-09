@@ -20,6 +20,11 @@ type RelayDisconnectFenceStore interface {
 	FenceFederationLeave(context.Context, int64) error
 }
 
+// EndedFederationLeaveFenceStore fences a leave after the provider confirms access ended.
+type EndedFederationLeaveFenceStore interface {
+	FenceEndedFederationLeave(context.Context, int64) error
+}
+
 // RelayLocalDetacher detaches a relay replica without its upstream hub. It
 // discards the binding's undeliverable outbox, inbox and cursor state, keeps
 // the project and its issues, and refuses while downstream enrollments remain

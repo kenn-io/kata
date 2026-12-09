@@ -5,7 +5,8 @@
   import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert'
   import {
     Chip,
-    CopyButton,
+    CopyCommand,
+    SegmentedControl,
     autoReposition,
     dismissable,
     floatingPopoverStyle,
@@ -36,6 +37,7 @@
     return result
   })
 
+  let shell = $state<'bash' | 'powershell'>('bash')
   let open = $state(false)
   // The chip's host: placement measures it, and Escape focuses its button.
   let trigger = $state<HTMLDivElement>()
@@ -294,33 +296,23 @@
                 >For a remote daemon, select it with its --daemon profile or KATA_SERVER.</span
               >
               {#if bashCommand === powershellCommand}
-                <div class="command">
-                  <code {@attach overlayScrollbars({ axis: 'x' })}>{bashCommand}</code>
-                  <CopyButton
-                    text={bashCommand}
-                    ariaLabel="Copy command"
-                    copiedAriaLabel="Copied command"
-                  />
-                </div>
+                <CopyCommand command={bashCommand} width="fill" />
               {:else}
-                <span class="shell">Bash/Zsh</span>
-                <div class="command">
-                  <code {@attach overlayScrollbars({ axis: 'x' })}>{bashCommand}</code>
-                  <CopyButton
-                    text={bashCommand}
-                    ariaLabel="Copy Bash/Zsh command"
-                    copiedAriaLabel="Copied Bash/Zsh command"
-                  />
-                </div>
-                <span class="shell">PowerShell</span>
-                <div class="command">
-                  <code {@attach overlayScrollbars({ axis: 'x' })}>{powershellCommand}</code>
-                  <CopyButton
-                    text={powershellCommand}
-                    ariaLabel="Copy PowerShell command"
-                    copiedAriaLabel="Copied PowerShell command"
-                  />
-                </div>
+                <SegmentedControl
+                  class="shell-switch"
+                  ariaLabel="Shell"
+                  options={[
+                    { value: 'bash', label: 'Bash/Zsh' },
+                    { value: 'powershell', label: 'PowerShell' },
+                  ]}
+                  value={shell}
+                  onchange={(value) => (shell = value as 'bash' | 'powershell')}
+                />
+                <CopyCommand
+                  width="fill"
+                  label={shell === 'bash' ? 'Bash/Zsh command' : 'PowerShell command'}
+                  command={shell === 'bash' ? bashCommand : powershellCommand}
+                />
               {/if}
               <span class="sync-note"
                 >Project readers need daemon API 0.49.0 or later; owners can use older daemons.</span
@@ -396,7 +388,7 @@
     flex-direction: column;
     gap: var(--space-5);
     /* As wide as its longest line, from 360px up to 560px; a command longer
-       than that scrolls sideways inside its own box. */
+       than that wraps inside its own box. */
     width: max-content;
     min-width: min(360px, calc(100vw - var(--space-6)));
     max-width: min(560px, calc(100vw - var(--space-6)));
@@ -458,6 +450,9 @@
     min-width: 0;
     color: var(--text-primary);
   }
+  .sync-attention :global(.shell-switch) {
+    align-self: flex-start;
+  }
   .sync-note {
     color: var(--text-secondary);
     font-size: var(--font-size-xs);
@@ -477,34 +472,5 @@
     margin: 0;
     min-width: 0;
     color: var(--text-primary);
-  }
-  /* The command sits in an inset box and scrolls sideways inside it. */
-  .command {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    min-width: 0;
-    padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
-    border-radius: var(--radius-md);
-    background: var(--bg-inset);
-  }
-  .shell {
-    margin-bottom: calc(-1 * var(--space-1));
-    color: var(--text-secondary);
-    font-size: var(--font-size-xs);
-  }
-  .shell ~ .shell {
-    margin-top: var(--space-2);
-  }
-  code {
-    flex: 1;
-    font-size: var(--font-size-xs);
-    overflow-wrap: anywhere;
-    min-width: 0;
-  }
-  .command code {
-    overflow-x: auto;
-    overflow-wrap: normal;
-    white-space: pre;
   }
 </style>

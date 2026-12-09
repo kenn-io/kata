@@ -27,6 +27,9 @@ func doctorAgentInWorkspace(ctx context.Context, name, workspace string) diagnos
 	case agentsetup.StateOK:
 		result.Status = diagnostics.StatusOK
 		result.Summary = display + ": Kata hooks are ready"
+		if status.Reason != "" {
+			result.Summary += " (" + status.Reason + ")"
+		}
 	case agentsetup.StateUntrusted:
 		result.Summary = fmt.Sprintf("%s: %d Kata hooks wait for review", display, status.HookCount)
 	}

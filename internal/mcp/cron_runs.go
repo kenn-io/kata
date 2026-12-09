@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 
 // CronRunsInput requests a bounded project history page.
 type CronRunsInput struct {
+	Reason string `json:"reason,omitempty" jsonschema:"Reason code; matches structured evidence first, then an exact legacy reason line"`
 	CronProjectInput
 	Limit     *int64   `json:"limit,omitempty" jsonschema:"Results from 1 through 100; omit for 20"`
 	BeforeUID string   `json:"before_uid,omitempty" jsonschema:"next_before_uid from the preceding page"`
@@ -80,6 +82,23 @@ func restrictCronSessionSchema(schema *jsonschema.Schema) {
 	incomplete.Type, incomplete.Types, incomplete.Const = "boolean", nil, &marker
 }
 
+// UnmarshalJSON validates the original summary before generated optional fields can erase
+// explicit null members during decoding and re-encoding. The daemon applies the
+// summary size limit to canonical bytes, so escaped text is not measured here.
+func (in *CronRunObserveInput) UnmarshalJSON(raw []byte) error {
+	var document struct {
+		Summary jsontext.Value `json:"summary"`
+	}
+	if err := json.Unmarshal(raw, &document); err != nil {
+		return err
+	}
+	var summary cron.Summary
+	if err := summary.UnmarshalJSON(document.Summary); err != nil {
+		return err
+	}
+	type plain CronRunObserveInput
+	return json.Unmarshal(raw, (*plain)(in))
+}
 func registerCronRunTools(server *sdkmcp.Server, h toolHandlers) {
 	read := toolHints(true, false, false)
 	addCronTool(server, "kata.cron_run_stats", "Summarize cron runs", "Read bounded statistics for retained runs in a time window.", read, h.cronRunStats)
@@ -133,6 +152,14 @@ func (h toolHandlers) cronRuns(ctx context.Context, _ *sdkmcp.CallToolRequest, i
 	if limit < 1 || limit > maximumResultLimit {
 		return nil, generated.ListCronRunsResponse{}, errors.New("limit must be from 1 through 100")
 	}
+	if in.Reason != "" {
+		if !cron.ValidReason(in.Reason) {
+			return nil, generated.ListCronRunsResponse{}, errors.New("invalid reason code")
+		}
+		if err := h.requireDaemonAPI(ctx, api.CronRunReasonAPIVersion, "cron run reason filtering"); err != nil {
+			return nil, generated.ListCronRunsResponse{}, err
+		}
+	}
 	var err error
 	if in.BeforeUID != "" {
 		in.BeforeUID, err = cronUID(in.BeforeUID)
@@ -167,7 +194,7 @@ func (h toolHandlers) cronRuns(ctx context.Context, _ *sdkmcp.CallToolRequest, i
 	if err != nil {
 		return nil, generated.ListCronRunsResponse{}, err
 	}
-	return cronResult(h.options.Client.ListCronRuns(ctx, &generated.ListCronRunsRequestOptions{PathParams: &generated.ListCronRunsPath{ProjectID: p.ID}, Query: &generated.ListCronRunsQuery{Limit: &limit, JobUID: optionalString(in.JobUID), BeforeUID: optionalString(in.BeforeUID), Status: status}}))
+	return cronResult(h.options.Client.ListCronRuns(ctx, &generated.ListCronRunsRequestOptions{PathParams: &generated.ListCronRunsPath{ProjectID: p.ID}, Query: &generated.ListCronRunsQuery{Reason: optionalString(in.Reason), Limit: &limit, JobUID: optionalString(in.JobUID), BeforeUID: optionalString(in.BeforeUID), Status: status}}))
 }
 func (h toolHandlers) cronRun(ctx context.Context, _ *sdkmcp.CallToolRequest, in CronIdentityInput) (*sdkmcp.CallToolResult, generated.ShowCronRunResponse, error) {
 	id, err := cronUID(in.UID)
@@ -204,6 +231,15 @@ func (h toolHandlers) cronRunObserve(ctx context.Context, _ *sdkmcp.CallToolRequ
 		}
 		if !supported {
 			return nil, generated.ObserveCronRunResponse{}, fmt.Errorf("cron run sessions require daemon API %s or newer; upgrade the daemon", cron.APIVersionRunSessions)
+		}
+	}
+	if summaryDoc.UsesV2() {
+		supported, err := h.daemonSupportsAPIVersion(ctx, cron.APIVersionRunSummaryV2)
+		if err != nil {
+			return nil, generated.ObserveCronRunResponse{}, err
+		}
+		if !supported {
+			return nil, generated.ObserveCronRunResponse{}, fmt.Errorf("structured cron run summaries require daemon API %s or newer; upgrade the daemon", cron.APIVersionRunSummaryV2)
 		}
 	}
 	var summary generated.Summary

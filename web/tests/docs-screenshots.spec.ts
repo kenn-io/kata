@@ -147,6 +147,55 @@ test('captures stable Web UI documentation states from synthetic issues', async 
   await expect(page.getByRole('menuitemradio', { name: /example-local/ })).toBeVisible()
   await expect(page.getByRole('menuitemradio', { name: /example-remote/ })).toBeVisible()
   await capture(page, join(outputDir, 'daemon-switcher.png'), replacements)
+
+  const attention = await kata.seedIssue(page, credentials, {
+    title: 'Confirm staging rollout window',
+    owner: 'user-b',
+    labels: ['release'],
+    priority: 1,
+    metadata: {
+      'work.attention': 'needs-human',
+      'work.attention_msg': 'Choose a maintenance window before tagging.',
+    },
+  })
+  const completed = await kata.seedIssue(page, credentials, {
+    title: 'Publish release checklist',
+    owner: 'user-a',
+    labels: ['docs'],
+    priority: 2,
+  })
+  const closed = await kata.request(
+    page,
+    credentials,
+    'POST',
+    `/api/v1/projects/${kata.projectID}/issues/${completed.uid}/actions/close`,
+    {
+      actor: 'user-a',
+      reason: 'done',
+      message: 'Published the release checklist and verified links.',
+      evidence: [{ type: 'test', command: 'make docs-check' }],
+    },
+  )
+  expect(closed.ok()).toBe(true)
+
+  const boardReplacements = [
+    ...replacements,
+    ...issueReplacements(attention, 'attn', '01K0000000000000000000005'),
+    ...issueReplacements(completed, 'done', '01K0000000000000000000006'),
+  ]
+
+  await page.goto(`${kata.origin}/kata?scope=${kata.projectUID}&layout=board`)
+  await expect(page.getByRole('heading', { name: /^Open\b/ })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /^In progress\b/ })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /^Needs attention\b/ })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /^Closed\b/ })).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: 'Confirm staging rollout window', exact: true }),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: 'Publish release checklist', exact: true }),
+  ).toBeVisible()
+  await capture(page, join(outputDir, 'board.png'), boardReplacements)
 })
 
 interface CaptureReplacement {

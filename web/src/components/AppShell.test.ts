@@ -142,7 +142,7 @@ describe('AppShell', () => {
         'Open, 1 card',
         'In progress, 0 cards',
         'Needs attention, 0 cards',
-        'Done, 0 cards',
+        'Closed, 0 cards',
       ])
       expect(screen.queryByRole('button', { name: 'Edit board columns' })).toBeNull()
     })
@@ -261,7 +261,7 @@ describe('AppShell', () => {
       expect(onNavigate.mock.lastCall?.[0]).toMatchObject({ filters: { status: [] } })
     })
 
-    test('warns before a board card that blocks open tasks is moved to Done', async () => {
+    test('warns before a board card that blocks open tasks is moved to Closed', async () => {
       const current = snapshot()
       const blockerUID = '01J00000000000000000000001' // the fixture's Example issue
       // Blocks one open task the board shows nothing of, and one closed task.
@@ -295,7 +295,7 @@ describe('AppShell', () => {
       })
 
       await fireEvent.click(screen.getByRole('button', { name: 'Actions for Example issue' }))
-      await fireEvent.click(screen.getByRole('menuitem', { name: 'Move to Done' }))
+      await fireEvent.click(screen.getByRole('menuitem', { name: 'Move to Closed' }))
 
       const dialog = await screen.findByRole('dialog', { name: 'Complete task' })
       expect(within(dialog).getByText(/1 open task\s+loses this blocker\./)).toBeTruthy()
@@ -369,7 +369,7 @@ describe('AppShell', () => {
         },
       })
 
-      expect(screen.getByRole('region', { name: 'Done, 45 cards' })).toBeTruthy()
+      expect(screen.getByRole('region', { name: 'Closed, 45 cards' })).toBeTruthy()
       await fireEvent.click(screen.getByRole('button', { name: 'Show 15 more' }))
       expect(onShowMoreBoardDone).toHaveBeenCalledOnce()
     })
@@ -482,7 +482,7 @@ describe('AppShell', () => {
       ).toBe(true)
     })
 
-    test('remembers a collapsed Done column', async () => {
+    test('remembers a collapsed Closed column', async () => {
       const onPreferencesChange = vi.fn()
       render(AppShell, {
         props: {
@@ -496,7 +496,7 @@ describe('AppShell', () => {
         },
       })
 
-      await fireEvent.click(screen.getByRole('button', { name: 'Collapse Done' }))
+      await fireEvent.click(screen.getByRole('button', { name: 'Collapse Closed' }))
 
       expect(onPreferencesChange).toHaveBeenCalledWith(
         expect.objectContaining({ collapsedBoardColumns: ['done'] }),
@@ -1316,6 +1316,26 @@ describe('AppShell', () => {
     expect(screen.getByLabelText<HTMLInputElement>('New team name').disabled).toBe(false)
   })
 
+  test('keeps a new token visible when switching settings tabs', async () => {
+    setGeneratedFetch(async (input) => {
+      if (requestURL(input).endsWith('/api/v1/tokens'))
+        return Response.json({ plaintext: 'example-secret' })
+      return isTeamsList(input) ? Response.json({ teams: [] }) : policyResponse('all', [], 1)
+    })
+    const props = accessProps(executeAccessMutation)
+    const onIssued = vi.fn()
+    const view = render(AppShell, { props: { ...props, onIssued } })
+    await fireEvent.click(screen.getByRole('button', { name: 'New token' }))
+    await fireEvent.input(screen.getByLabelText('Account'), { target: { value: 'example-bot' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    await waitFor(() => expect(onIssued).toHaveBeenCalled())
+    await view.rerender({ issuedToken: 'example-secret' })
+    expect(await screen.findByText('example-secret')).not.toBeNull()
+    await view.rerender({ route: settingsRoute('appearance') })
+    await view.rerender({ route: settingsRoute('access') })
+    expect(screen.getByText('example-secret')).not.toBeNull()
+  })
+
   test('shows Teams and Project visibility as separate sections for an access administrator', () => {
     setGeneratedFetch(async (input) =>
       isTeamsList(input) ? Response.json({ teams: [] }) : policyResponse('all', [], 1),
@@ -1336,7 +1356,7 @@ describe('AppShell', () => {
     })
     expect(screen.getByRole('heading', { name: 'Teams' })).not.toBeNull()
     expect(screen.getByRole('heading', { name: 'Project visibility' })).not.toBeNull()
-    expect(screen.getByRole('tab', { name: 'Teams and visibility' })).not.toBeNull()
+    expect(screen.getByRole('tab', { name: 'Access' })).not.toBeNull()
   })
 
   test('creates a team through the existing mutation authority and refreshes the list', async () => {
@@ -1711,32 +1731,42 @@ describe('AppShell', () => {
     expect(screen.queryByRole('heading', { name: 'Teams' })).toBeNull()
   })
 
-  test.each(['nonadmin', 'readonly', 'stale', 'expired', 'switching', 'remote', 'reconnecting'])(
-    'withholds access management from %s authority',
-    (kind) => {
-      const current = snapshot()
-      current.capabilities.token_audit_read = kind !== 'nonadmin'
-      current.capabilities.access_admin = kind !== 'nonadmin' && kind !== 'readonly'
-      if (kind === 'readonly') current.capabilities.writable = false
-      if (kind === 'expired') current.capabilities.expires_at = '2000-01-01T00:00:00Z'
-      render(AppShell, {
-        props: {
-          route: settingsRoute('access'),
-          snapshot: current,
-          loading: false,
-          ...mutationProps(),
-          stale: kind === 'stale',
-          daemonSwitching: kind === 'switching',
-          reconnecting: kind === 'reconnecting',
-          activeDaemonID: kind === 'remote' ? 'remote-hub' : undefined,
-          onNavigate: vi.fn(),
-          onCreateProject: vi.fn(async () => ({ changed: true })),
-        },
-      })
-      expect(screen.queryByRole('heading', { name: 'Teams' })).toBeNull()
-      expect(screen.queryByRole('tab', { name: 'Teams and visibility' })).toBeNull()
-    },
-  )
+  test.each([
+    'admin',
+    'nonadmin',
+    'readonly',
+    'stale',
+    'expired',
+    'switching',
+    'remote',
+    'reconnecting',
+  ])('withholds access management from %s authority', (kind) => {
+    const current = snapshot()
+    current.capabilities.token_audit_read = kind !== 'nonadmin'
+    current.capabilities.access_admin = kind !== 'nonadmin' && kind !== 'readonly'
+    if (kind === 'readonly') current.capabilities.writable = false
+    if (kind === 'expired') current.capabilities.expires_at = '2000-01-01T00:00:00Z'
+    render(AppShell, {
+      props: {
+        route: settingsRoute('access'),
+        snapshot: current,
+        loading: false,
+        ...mutationProps(),
+        stale: kind === 'stale',
+        daemonSwitching: kind === 'switching',
+        reconnecting: kind === 'reconnecting',
+        activeDaemonID: kind === 'remote' ? 'remote-hub' : undefined,
+        onAccessMutation: executeAccessMutation,
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      },
+    })
+    const allowed = kind === 'admin'
+    expect(screen.queryByRole('heading', { name: 'Teams' }) !== null).toBe(allowed)
+    expect(screen.queryByRole('button', { name: 'New token' }) !== null).toBe(allowed)
+    if (kind === 'nonadmin') expect(screen.queryByRole('tab', { name: 'Access' })).toBeNull()
+    else expect(screen.getByRole('group', { name: 'Credential filters' })).toBeTruthy()
+  })
 
   test('lists Credentials in Settings only with the advertised capability', async () => {
     const onNavigate = vi.fn<(route: AppRoute) => void>()
@@ -1754,17 +1784,18 @@ describe('AppShell', () => {
       },
     })
 
-    await fireEvent.click(screen.getByRole('tab', { name: 'Credentials' }))
+    await fireEvent.click(screen.getByRole('tab', { name: 'Access' }))
     expect(onNavigate).toHaveBeenCalledWith({
       kind: 'kata',
-      view: 'credentials',
+      view: 'settings',
+      section: 'access',
       graph: false,
       filters: { status: [], owner: [], label: [], relationship: [] },
     })
 
     const unauthorized = snapshot()
     await view.rerender({ snapshot: unauthorized })
-    expect(screen.queryByRole('tab', { name: 'Credentials' })).toBeNull()
+    expect(screen.queryByRole('tab', { name: 'Access' })).toBeNull()
   })
 
   test('keeps the accepted Settings section when access becomes unavailable', async () => {
@@ -1779,7 +1810,7 @@ describe('AppShell', () => {
       onCreateProject: vi.fn(async () => ({ changed: true })),
     }
     const view = render(AppShell, { props })
-    await fireEvent.click(screen.getByRole('tab', { name: 'Teams and visibility' }))
+    await fireEvent.click(screen.getByRole('tab', { name: 'Access' }))
     expect(screen.getByRole('tab', { name: 'General' }).getAttribute('aria-selected')).toBe('true')
     await view.rerender({ ...props, stale: true })
     expect(screen.getByRole('tab', { name: 'General' }).getAttribute('aria-selected')).toBe('true')
@@ -1794,7 +1825,8 @@ describe('AppShell', () => {
       props: {
         route: {
           kind: 'kata',
-          view: 'credentials',
+          view: 'settings',
+          section: 'access',
           graph: false,
           filters: { status: [], owner: [], label: [], relationship: [] },
         },
@@ -1818,12 +1850,10 @@ describe('AppShell', () => {
       },
     })
 
-    expect(screen.getByRole('heading', { name: 'Credentials' })).not.toBeNull()
+    expect(screen.getByRole('heading', { name: 'Tokens' })).not.toBeNull()
     expect(screen.getByText('Worker')).not.toBeNull()
     expect(screen.queryByLabelText('Search tasks')).toBeNull()
-    expect(screen.getByRole('tab', { name: 'Credentials' }).getAttribute('aria-selected')).toBe(
-      'true',
-    )
+    expect(screen.getByRole('tab', { name: 'Access' }).getAttribute('aria-selected')).toBe('true')
     expect(screen.getByRole('button', { name: 'Settings' }).classList).toContain('active')
     expect(screen.getByRole('button', { name: 'Today' }).classList).not.toContain('active')
     expect(screen.queryByRole('button', { name: 'Back to issues' })).toBeNull()
@@ -2609,7 +2639,7 @@ describe('AppShell', () => {
     expect(within(drawer).queryByRole('textbox', { name: 'New project name' })).toBeNull()
   })
 
-  test.each(['settings', 'credentials'] as const)(
+  test.each(['settings'] as const)(
     'creates a task from %s without navigating away',
     async (view) => {
       const current = snapshot()
@@ -2790,6 +2820,144 @@ describe('AppShell', () => {
       }
     },
   )
+  test('offers repository and agent setup only for an empty workspace on a local daemon', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    const local = { id: 'local', url: '', local: true, default: true, auth: 'none' as const }
+    const view = render(AppShell, {
+      props: {
+        route: inboxRoute(),
+        snapshot: empty,
+        loading: false,
+        ...mutationProps(),
+        daemons: [{ ...local, health: 'connected' as const }],
+        activeDaemonID: 'local',
+        repositoryLinkingAllowed: true,
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      },
+    })
+    const setup = () => [
+      screen.queryByRole('region', { name: 'Link a Git repository' }),
+      screen.queryByRole('region', { name: 'Set up with your coding agent' }),
+      screen.queryByRole('navigation', { name: 'Kata documentation' }),
+    ]
+    expect(setup().every((element) => element !== null)).toBe(true)
+    expect(screen.getByRole('region', { name: 'Add a task' })).not.toBeNull()
+    await fireEvent.click(screen.getByRole('button', { name: 'Copy kata init' }))
+    expect(writeText).toHaveBeenCalledWith('kata init')
+
+    // `kata init` on this machine cannot reach a remote daemon.
+    await view.rerender({
+      daemons: [
+        {
+          id: 'remote',
+          url: 'https://daemon.example',
+          default: true,
+          auth: 'token',
+          health: 'connected',
+        },
+      ],
+      activeDaemonID: 'remote',
+    })
+    expect(setup().every((element) => element === null)).toBe(true)
+    expect(screen.getByRole('textbox', { name: 'Quick capture' })).not.toBeNull()
+
+    await view.rerender({
+      daemons: [{ ...local, health: 'connected' }],
+      activeDaemonID: 'local',
+      snapshot: snapshot(),
+    })
+    expect(setup().every((element) => element === null)).toBe(true)
+  })
+
+  test('hides repository and agent setup when the CLI defaults to another daemon', () => {
+    // Plain `kata init` follows config.toml's active daemon, not the daemon this
+    // page selected, so a remote CLI default would put the project elsewhere.
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    render(AppShell, {
+      props: {
+        route: inboxRoute(),
+        snapshot: empty,
+        loading: false,
+        ...mutationProps(),
+        daemons: [
+          { id: 'local', url: '', local: true, default: false, auth: 'none', health: 'connected' },
+          {
+            id: 'remote',
+            url: 'https://daemon.example',
+            default: true,
+            auth: 'token',
+            health: 'connected',
+          },
+        ],
+        activeDaemonID: 'local',
+        repositoryLinkingAllowed: false,
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      },
+    })
+    expect(screen.getByRole('region', { name: 'Add a task' })).not.toBeNull()
+    expect(screen.queryByRole('region', { name: 'Link a Git repository' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Set up with your coding agent' })).toBeNull()
+  })
+
+  test('hides repository and agent setup on a server opened by its network address', () => {
+    // A server with no daemon catalog lists itself as its own local daemon.
+    vi.stubGlobal('location', new URL('http://192.0.2.10:7777/kata?view=inbox'))
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    render(AppShell, {
+      props: {
+        route: inboxRoute(),
+        snapshot: empty,
+        loading: false,
+        ...mutationProps(),
+        daemons: [
+          { id: 'local', url: '', local: true, default: true, auth: 'none', health: 'connected' },
+        ],
+        activeDaemonID: 'local',
+        repositoryLinkingAllowed: true,
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      },
+    })
+    expect(screen.getByRole('region', { name: 'Add a task' })).not.toBeNull()
+    expect(screen.queryByRole('region', { name: 'Link a Git repository' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Set up with your coding agent' })).toBeNull()
+  })
+
+  test('keeps a first-task draft focused when the first task arrives', async () => {
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    const view = render(AppShell, {
+      props: {
+        route: inboxRoute(),
+        snapshot: empty,
+        loading: false,
+        ...mutationProps(),
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      },
+    })
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
+    input.focus()
+    await fireEvent.input(input, { target: { value: 'Example draft' } })
+
+    await view.rerender({ snapshot: snapshot() })
+
+    expect(screen.queryByRole('region', { name: 'Add a task' })).toBeNull()
+    expect(document.activeElement).toBe(input)
+    expect(input.value).toBe('Example draft')
+  })
+
   test('keeps a GitHub retry available when a partial import adds tasks', async () => {
     const empty = snapshot()
     empty.collection = []
@@ -3591,8 +3759,6 @@ describe('AppShell', () => {
     await waitFor(() => expect(document.title).toBe('All open · Kata'))
     await view.rerender({ route: { kind: 'kata', view: 'settings', graph: false, filters } })
     await waitFor(() => expect(document.title).toBe('Settings · Kata'))
-    await view.rerender({ route: { kind: 'kata', view: 'credentials', graph: false, filters } })
-    await waitFor(() => expect(document.title).toBe('Credentials · Kata'))
     const issueRoute = {
       kind: 'kata' as const,
       issueUID: '01J00000000000000000000003',
@@ -3878,7 +4044,8 @@ function settingsRoute(section?: SettingsSection) {
 function credentialsRoute() {
   return {
     kind: 'kata' as const,
-    view: 'credentials' as const,
+    view: 'settings' as const,
+    section: 'access' as const,
     graph: false,
     filters: { status: [], owner: [], label: [], relationship: [] },
   }

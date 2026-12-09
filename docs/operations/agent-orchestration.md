@@ -1,7 +1,7 @@
 ---
 title: Agent orchestration
 description: Coordinate agent work through Kata issues, attention metadata, branches, and fan-out/join workflows.
-last_edited: 2026-11-23
+last_edited: 2026-12-08
 ---
 
 # Agent orchestration
@@ -91,8 +91,9 @@ To load the contract in every session, run
 The [agent-hook reference](../reference/cli.md#agent-hook) covers user contract
 hooks and attention bundles in user or project scope. The installer adds the
 available attention hooks by default (use `--contract-only` or
-`--attention=false` for contracts only), and the launcher must provide the
-tracked issue in `KATA_REF`.
+`--attention=false` for contracts only, or `--contract=false` for
+attention-only hooks when another tool supplies the contract), and the launcher
+must provide the tracked issue in `KATA_REF`.
 
 Do not rely on the agent remembering to update attention on its own. Agents
 forget to clear or raise it, and an issue stuck at a stale `ok` is worse than no

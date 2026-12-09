@@ -13,6 +13,10 @@ import (
 // forward supersedes, which downstream work blocks an install, or how a
 // checkpoint is translated per hop.
 type RelayResetBackend interface {
+	// RequireProjectEventFeatures checks peer support inside this transaction.
+	RequireProjectEventFeatures(context.Context, string) error
+	// RequireRepresentableWorkflows refuses to replace undecodable workflow history.
+	RequireRepresentableWorkflows(context.Context, int64) error
 	// AuthorizeRelayRelease checks the projects referenced by a checkpoint.
 	AuthorizeRelayRelease(ctx context.Context, projectUID string, events []RemoteEvent) error
 	// ProjectUID returns the UID of a project row.

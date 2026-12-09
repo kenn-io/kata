@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-04
+last_edited: 2026-12-07
 ---
 
 # Dormant native cron storage
@@ -66,29 +66,26 @@ See [Cron](../reference/cron.md) for API/CLI documents,
 and [PostgreSQL migrations](../development/postgres-migrations.md) for schema
 history and startup validation.
 
-## Reserved argv step kind
+## Literal argv workflow steps
 
-The event feature `cron_workflow_argv_v1` is reserved for a future `argv`
-workflow step kind. Kata does not advertise it or accept argv steps. Workflow
-decoding rejects any argv step, including one that carries only its kind, on
-reads, lists, snapshots and remote admission. Legacy federation push inspects the raw
-workflow payload and sends an argv workflow only to a target that advertises
-the feature.
+The event feature `cron_workflow_argv_v1` gates literal `argv` workflow steps.
+Each `argv` step carries a non-empty string array with a non-empty `argv[0]`,
+no NUL bytes, and neither `command` nor `prompt`; `command` and `prompt` steps
+cannot carry `argv`. Storage and API paths preserve each element verbatim
+without shell parsing, while execution remains the adapter's responsibility.
 
-Workflow definitions with a null document, steps array, step or step kind are
-also invalid for execution and remote admission. Owner backup and restore retain
-historically decodable documents and their original event payloads. Folding
-retains the winning document and its definition clock, including tombstones.
-Any undecodable retained workflow event blocks materialization of its owning project's
-cron state instead of allowing an older version to reappear.
+Legacy kind-only `argv` steps (missing an `argv` array) and workflow definitions
+with a null document, steps array, step, or step kind remain held and fail strict
+decoding on reads, snapshots, resets, and remote admission. Owner backup and
+restore retain historically decodable documents and their original event payloads.
+Folding retains the winning document and its definition clock, including
+tombstones. Any undecodable retained workflow event blocks materialization of its
+owning project's cron state instead of allowing an older version to reappear.
 
-An older daemon could store either shape from an imported backup or federated
-history. SQLite schema 31 through 40 can upgrade with these held documents.
-Reads and snapshots remain unavailable for a held workflow. A full replacement
-with its current event UID is accepted; retained unsupported history still
-blocks snapshots and adoption.
-See the [recovery procedure](../reference/cron.md#held-legacy-workflows).
-
-Enabling argv needs coordinated relay publication, project-history negotiation,
-reset and adoption handling, client preservation and adapter conformance. These
-dependencies are tracked in [issue 1072](https://github.com/kenn-io/kata/issues/1072).
+SQLite schema 31 through 40 can upgrade with held legacy documents. Federation
+reads, direct spoke push, relay delivery, reset checkpoints, adoption, and direct
+rejoin negotiate `cron_workflow_argv_v1` before sending `argv` workflow history
+to peers. Legacy and relay resets also refuse to replace a project or installed
+checkpoint while held undecodable workflow history remains.
+See [Workflow definitions](../reference/cron.md#workflow-definitions) and the
+[recovery procedure](../reference/cron.md#held-legacy-workflows).

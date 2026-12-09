@@ -74,3 +74,29 @@ func TestCronWorkflowOpaqueNumbers(t *testing.T) {
 	require.Equal(t, "9007199254740993", string(decoded.Workflow.Definition.Options["integer"]))
 	require.Equal(t, "9007199254740993", string(decoded.Workflow.Definition.Steps[0].Options["integer"]))
 }
+
+func TestCronWorkflowArgvMCP(t *testing.T) {
+	f := newCronFixture(t)
+	id := cronNewUID(t, f.session)
+	wantArgv := []any{"/usr/bin/env", "", "  spaces  ", "$(whoami); | &&", "line1\nline2"}
+	def := map[string]any{
+		"version": 1,
+		"steps": []any{
+			map[string]any{"key": "literal", "kind": "argv", "argv": wantArgv},
+		},
+	}
+	created := cronRecord(t, f.session, "cron_workflow_create", map[string]any{"uid": id, "name": "Literal argv", "definition": def}, "workflow")
+	shown := cronRecord(t, f.session, "cron_workflow", map[string]any{"uid": id}, "workflow")
+	require.Equal(t, created, shown)
+	steps := shown["definition"].(map[string]any)["steps"].([]any)
+	require.Equal(t, wantArgv, steps[0].(map[string]any)["argv"])
+
+	for _, bad := range []map[string]any{
+		{"version": 1, "steps": []any{map[string]any{"key": "bad", "kind": "argv", "argv": []any{"echo", nil}}}},
+		{"version": 1, "steps": []any{map[string]any{"key": "bad", "kind": "argv", "argv": []any{}}}},
+		{"version": 1, "steps": []any{map[string]any{"key": "bad", "kind": "argv", "argv": []any{""}}}},
+		{"version": 1, "steps": []any{map[string]any{"key": "bad", "kind": "command", "command": "true", "argv": []any{"true"}}}},
+	} {
+		require.True(t, cronCall(t, f.session, "cron_workflow_create", map[string]any{"uid": cronNewUID(t, f.session), "name": "Invalid", "definition": bad}).IsError)
+	}
+}

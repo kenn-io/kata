@@ -47,6 +47,7 @@ func TestReadFederationQuietPageBudget(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	pgstore.ParallelTestSlot(t)
 	store, project, issue, after := seedReadFederationQuiet(t, 5_000)
 
 	for _, analyzed := range []bool{false, true} {
@@ -103,6 +104,8 @@ func explainedEventPage(t *testing.T, tx *sql.Tx, visited *float64) func(string,
 type federationPagePlan struct {
 	NodeType  string               `json:"Node Type"`
 	Relation  string               `json:"Relation Name"`
+	IndexName string               `json:"Index Name"`
+	ScanDir   string               `json:"Scan Direction"`
 	Rows      float64              `json:"Actual Rows"`
 	Loops     float64              `json:"Actual Loops"`
 	Filtered  float64              `json:"Rows Removed by Filter"`
@@ -111,12 +114,16 @@ type federationPagePlan struct {
 }
 
 func (p federationPagePlan) visitedEvents() float64 {
+	return p.visitedRelation("events")
+}
+
+func (p federationPagePlan) visitedRelation(relation string) float64 {
 	var rows float64
-	if p.Relation == "events" {
+	if p.Relation == relation {
 		rows = (p.Rows + p.Filtered + p.Rechecked) * p.Loops
 	}
 	for _, child := range p.Plans {
-		rows += child.visitedEvents()
+		rows += child.visitedRelation(relation)
 	}
 	return rows
 }
@@ -133,6 +140,30 @@ func (p federationPagePlan) hasSeqScanOnEvents() bool {
 	return false
 }
 
+func (p federationPagePlan) hasExecutedSeqScanOnEvents() bool {
+	if p.NodeType == "Seq Scan" && p.Relation == "events" && p.Loops > 0 {
+		return true
+	}
+	for _, child := range p.Plans {
+		if child.hasExecutedSeqScanOnEvents() {
+			return true
+		}
+	}
+	return false
+}
+
+func (p federationPagePlan) hasExecutedEventsPKeyForwardScan() bool {
+	if p.Relation == "events" && p.IndexName == "events_pkey" && p.ScanDir != "Backward" && p.Loops > 0 {
+		return true
+	}
+	for _, child := range p.Plans {
+		if child.hasExecutedEventsPKeyForwardScan() {
+			return true
+		}
+	}
+	return false
+}
+
 // A federation fold reads the project's history plus moved issues' history
 // from other projects. The plan scans the event table once and checks the
 // project's issues and the moves through hashed subplans. A plan that re-runs
@@ -141,6 +172,7 @@ func TestFederationFoldEventsBudget(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
 	store, _ := openConformanceStore(t)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
@@ -214,6 +246,7 @@ func TestReadFederationBulkMovePageBudget(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	pgstore.ParallelTestSlot(t)
 	for _, interleaved := range []bool{false, true} {
 		t.Run(fmt.Sprintf("interleaved=%t", interleaved), func(t *testing.T) {
 			store, _ := openConformanceStore(t)
@@ -243,6 +276,7 @@ func TestPGFederationFoldScopedUnrelatedProjectBudget(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
 	store, _ := openConformanceStore(t)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
@@ -286,6 +320,7 @@ func TestPGFederationFoldScopedMovedHistoryBudget(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
+	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
 	store, _ := openConformanceStore(t)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })

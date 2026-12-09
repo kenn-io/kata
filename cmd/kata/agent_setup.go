@@ -3,13 +3,21 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
+	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kit/agenthook"
 	"go.kenn.io/kit/agentsetup"
 )
+
+const agentSetupContractSuppliedElsewhere = "contract supplied elsewhere"
 
 func agentSetupOptions(name string) (nativeAgentHookOptions, error) {
 	workspace, err := agentHookWorkspacePath()
@@ -30,9 +38,23 @@ func agentSetupOptionsInWorkspace(name, workspace string) (nativeAgentHookOption
 	}
 	opts := targets[0].options
 	opts.Executable, _, err = resolveAgentHookExecutable("", defaultAgentHookExecutableEnv())
-	opts.Contract, opts.Attention = true, true
+	if err != nil {
+		return opts, err
+	}
+	prefs, err := config.ReadAgentHooksConfig()
+	if err != nil {
+		return opts, err
+	}
+	opts.Contract, opts.Attention = prefs.ContractEnabled(name), true
 	opts.OwnershipMarkers = agentHookConfigOwnershipMarkers(agenthook.Agent(opts.Agent), opts.ConfigPath, opts.Executable)
-	return opts, err
+	return opts, nil
+}
+
+func agentSetupRequiredKinds(opts nativeAgentHookOptions) []agentHookKind {
+	if opts.Contract {
+		return []agentHookKind{contractHook, attentionStartHook, attentionEndHook}
+	}
+	return []agentHookKind{attentionStartHook, attentionEndHook}
 }
 
 func setupHookRegistration(opts nativeAgentHookOptions, kind agentHookKind, workspace string) agenthook.InstallOptions {
@@ -60,7 +82,7 @@ func agentSetupItemsWithWarnings(name, workspace string, warn func(string)) ([]a
 	if err != nil {
 		return nil, err
 	}
-	kinds := []agentHookKind{contractHook, attentionStartHook, attentionEndHook}
+	kinds := agentSetupRequiredKinds(opts)
 	item.Install = func(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -117,61 +139,211 @@ func checkAgentSetupInWorkspace(ctx context.Context, name, workspace string) (ag
 
 func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opts nativeAgentHookOptions, kinds []agentHookKind) (agentsetup.Status, error) {
 	status := agentsetup.Status{State: agentsetup.StateOK}
-	missing := false
-	var problem agentsetup.Status
+	var missingKinds, outdatedKinds []agentHookKind
+	var missingReason string
 	for _, kind := range kinds {
-		probe, cancel := context.WithTimeout(ctx, 5*time.Second)
+		probe := ctx
+		cancel := func() {}
+		// Kit v0.64.1 bounds each Codex check at 28 seconds.
+		if agenthook.Agent(name) != agenthook.AgentCodex {
+			probe, cancel = context.WithTimeout(ctx, 5*time.Second)
+		}
 		result, err := agenthook.Check(probe, agenthook.Agent(name), setupHookRegistration(opts, kind, workspace))
 		cancel()
 		if err != nil {
 			return agentsetup.Status{}, err
 		}
 		state := agentsetup.State(result.State)
+		if result.State == agenthook.CheckForeign {
+			state = agentsetup.StateOutdated
+		}
 		if state == agentsetup.StateUntrusted {
 			if status.State == agentsetup.StateOK {
 				status.State, status.Reason, status.NextStep = state, result.Reason, result.NextStep
 			}
 			status.HookCount += result.HookCount
-			status.ConfigPath = result.ConfigPath
+			if status.ConfigPath == "" {
+				status.ConfigPath = result.ConfigPath
+			}
 			continue
 		}
 		status.HookCount += result.HookCount
 		if status.ConfigPath == "" {
 			status.ConfigPath = result.ConfigPath
 		}
-		if state == agentsetup.StateMissing || state == agentsetup.StateOutdated {
-			missing = true
-			problem = agentsetup.Status{State: state, Reason: result.Reason, NextStep: "kata agent setup"}
-			continue
-		}
-		if state != agentsetup.StateOK {
+		switch state {
+		case agentsetup.StateMissing:
+			missingKinds = append(missingKinds, kind)
+			if missingReason == "" {
+				missingReason = result.Reason
+			}
+		case agentsetup.StateOutdated:
+			outdatedKinds = append(outdatedKinds, kind)
+		case agentsetup.StateOK:
+		default:
 			return agentsetup.Status{
 				State: state, Reason: result.Reason, NextStep: result.NextStep,
 				ConfigPath: result.ConfigPath, HookCount: result.HookCount,
 			}, nil
 		}
 	}
-	if status.ConfigPath != "" && status.HookCount > 0 {
+	var absentKinds []agentHookKind
+	if status.ConfigPath != "" && (status.HookCount > 0 || len(missingKinds) > 0) {
 		entries, err := inspectAgentHookEntries(agenthook.Agent(name), status.ConfigPath)
 		if err != nil {
 			return agentsetup.Status{}, err
 		}
 		contract, start, end := kitAgentHookConfigured(agenthook.Agent(name), entries)
-		if !contract || !start || !end {
+		owned := make(map[agentHookKind]bool, len(entries))
+		for _, entry := range entries {
+			if entry.Kind != "" {
+				owned[entry.Kind] = true
+			}
+		}
+		configured := map[agentHookKind]bool{
+			contractHook:       contract,
+			attentionStartHook: start,
+			attentionEndHook:   end,
+		}
+		for _, kind := range kinds {
+			if slices.Contains(missingKinds, kind) {
+				if owned[kind] {
+					outdatedKinds = append(outdatedKinds, kind)
+				} else {
+					absentKinds = append(absentKinds, kind)
+				}
+				continue
+			}
+			if !configured[kind] && !slices.Contains(outdatedKinds, kind) {
+				outdatedKinds = append(outdatedKinds, kind)
+			}
+		}
+	} else {
+		absentKinds = missingKinds
+	}
+	if len(outdatedKinds) > 0 {
+		return agentsetup.Status{
+			State: agentsetup.StateOutdated, Reason: "Kata hooks need updating",
+			NextStep: "kata agent setup", ConfigPath: status.ConfigPath, HookCount: status.HookCount,
+		}, nil
+	}
+	if len(absentKinds) > 0 {
+		if status.HookCount == 0 && len(absentKinds) == len(kinds) {
+			reason := missingReason
+			if !opts.Contract {
+				reason = "attention hooks are not installed"
+			} else if reason == "" {
+				reason = "Kata hooks are not installed"
+			}
 			return agentsetup.Status{
-				State: agentsetup.StateOutdated, Reason: "Kata hooks need updating",
-				NextStep: "kata agent setup", ConfigPath: status.ConfigPath, HookCount: status.HookCount,
+				State: agentsetup.StateMissing, Reason: reason,
+				NextStep: "kata agent setup", ConfigPath: status.ConfigPath, HookCount: 0,
 			}, nil
 		}
+		reason, nextStep := absentAgentHookStatus(name, absentKinds)
+		return agentsetup.Status{
+			State: agentsetup.StateOutdated, Reason: reason,
+			NextStep: nextStep, ConfigPath: status.ConfigPath, HookCount: status.HookCount,
+		}, nil
 	}
-	if missing {
-		if status.HookCount > 0 {
-			problem.State, problem.Reason = agentsetup.StateOutdated, "Kata hooks need updating"
-		}
-		problem.ConfigPath, problem.HookCount = status.ConfigPath, status.HookCount
-		return problem, nil
+	if status.State == agentsetup.StateOK && !opts.Contract {
+		status.Reason = agentSetupContractSuppliedElsewhere
 	}
 	return status, nil
+}
+
+func absentAgentHookStatus(name string, absent []agentHookKind) (reason, nextStep string) {
+	hasContract := slices.Contains(absent, contractHook)
+	hasStart := slices.Contains(absent, attentionStartHook)
+	hasEnd := slices.Contains(absent, attentionEndHook)
+	switch {
+	case hasContract && !hasStart && !hasEnd:
+		return "contract hook is not installed", fmt.Sprintf("kata agent-hook install %s --contract-only", name)
+	case !hasContract && hasStart && hasEnd:
+		return "attention hooks are not installed", "kata agent setup"
+	case !hasContract && hasStart:
+		return "attention start hook is not installed", "kata agent setup"
+	case !hasContract && hasEnd:
+		return "attention end hook is not installed", "kata agent setup"
+	case hasContract && hasStart:
+		return "contract and attention start hooks are not installed", "kata agent setup"
+	case hasContract && hasEnd:
+		return "contract and attention end hooks are not installed", "kata agent setup"
+	default:
+		return "Kata hooks need updating", "kata agent setup"
+	}
+}
+
+func writeAgentSetupReportText(w io.Writer, report agentsetup.Report, checkCommand string) error {
+	hasOKNote := slices.ContainsFunc(report.Rows, func(row agentsetup.Row) bool {
+		return row.State == agentsetup.StateOK && row.HookCount > 0 && row.Reason != ""
+	})
+	if !hasOKNote {
+		return report.WriteText(w, checkCommand)
+	}
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	failures := 0
+	for _, row := range report.Rows {
+		state, detail := string(row.State), row.Reason
+		if row.State == agentsetup.StateUntrusted || row.State == agentsetup.StateModified {
+			state = "needs you"
+		}
+		switch {
+		case row.State == agentsetup.StateOK && row.ToolCount != nil:
+			detail = fmt.Sprintf("%d tools", *row.ToolCount)
+		case row.State == agentsetup.StateOK && row.HookCount > 0:
+			detail = fmt.Sprintf("%s in %s", agentSetupCount(row.HookCount, "hook"), agentSetupHomePath(row.ConfigPath))
+			if row.Reason != "" {
+				detail += " (" + row.Reason + ")"
+			}
+		case row.State != agentsetup.StateOK:
+			failures++
+			if row.HookCount > 0 {
+				detail = fmt.Sprintf("%s: %s", agentSetupCount(row.HookCount, "hook"), detail)
+			}
+			if row.NextStep != "" && detail != "" {
+				detail += ": "
+			}
+			detail += row.NextStep
+		}
+		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", agentSetupTextCell(row.AgentName), agentSetupTextCell(row.Piece), agentSetupTextCell(state), agentSetupTextCell(detail)); err != nil {
+			return err
+		}
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	summary := "Done."
+	if failures > 0 {
+		summary = "Attention needed for " + agentSetupCount(failures, "step") + "."
+	}
+	if failures > 0 && checkCommand != "" {
+		summary += fmt.Sprintf(" Run `%s` afterwards.", checkCommand)
+	}
+	_, err := fmt.Fprintln(w, summary)
+	return err
+}
+
+func agentSetupTextCell(s string) string {
+	return strings.NewReplacer("\n", " ", "\r", " ", "\t", " ", "\v", " ", "\f", " ", "\xff", " ").Replace(s)
+}
+
+func agentSetupCount(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
+}
+
+func agentSetupHomePath(path string) string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return path
+	}
+	if rel, err := filepath.Rel(home, path); err == nil && filepath.IsLocal(rel) {
+		return "~/" + filepath.ToSlash(rel)
+	}
+	return path
 }
 
 func newAgentSetupCmd() *cobra.Command {
@@ -185,9 +357,16 @@ func newAgentSetupCmd() *cobra.Command {
 		report, err := agentsetup.Run(cmd.Context(), agentsetup.Options{
 			Agents: args, CheckOnly: check, SetupCommand: "kata agent setup", RepairCommand: "kata agent setup",
 			Items: func(name string) ([]agentsetup.Item, error) {
-				return agentSetupItemsWithWarnings(name, workspace, func(warning string) {
+				items, err := agentSetupItemsWithWarnings(name, workspace, func(warning string) {
 					warnings = append(warnings, warning)
 				})
+				if err != nil || !check {
+					return items, err
+				}
+				for i := range items {
+					items[i].Install = nil
+				}
+				return items, nil
 			},
 		})
 		if err != nil {
@@ -204,7 +383,7 @@ func newAgentSetupCmd() *cobra.Command {
 		if currentOutputMode() == outputJSON {
 			err = emitJSON(cmd.OutOrStdout(), report)
 		} else {
-			err = report.WriteText(cmd.OutOrStdout(), "kata agent setup --check")
+			err = writeAgentSetupReportText(cmd.OutOrStdout(), report, "kata agent setup --check")
 		}
 		if err != nil {
 			return err

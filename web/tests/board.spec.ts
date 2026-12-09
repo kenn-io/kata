@@ -73,12 +73,12 @@ test('the phone column strip keeps the column in view named on screen', async ({
   const strip = page.getByRole('navigation', { name: 'Board columns' })
   await expect(strip.getByRole('button', { name: /^Open/ })).toHaveAttribute('aria-current', 'true')
 
-  // Scroll the board, not the strip, all the way to Done.
+  // Scroll the board, not the strip, all the way to Closed.
   await page.locator('.board-columns').evaluate((columns) => {
     columns.scrollTo({ left: columns.scrollWidth, behavior: 'instant' })
   })
 
-  const done = strip.getByRole('button', { name: /^Done/ })
+  const done = strip.getByRole('button', { name: /^Closed/ })
   await expect(done).toHaveAttribute('aria-current', 'true')
   await expect
     .poll(() => done.evaluate((element) => element.getBoundingClientRect().right))

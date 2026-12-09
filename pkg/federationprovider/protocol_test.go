@@ -156,20 +156,26 @@ func TestReadyGrantKeepsReadOnlyAndAllowsOptionalClaimAndExpiry(t *testing.T) {
 }
 
 func TestReleaseAcceptsOriginalTargetContextWithoutToken(t *testing.T) {
-	raw := strings.Replace(authorizationJSON(), `"authorize"`, `"release"`, 1)
-	raw = strings.Replace(raw, `,"candidate_token":"`+authorizationRequest().CandidateToken+`"`, "", 1)
-	request, err := federationprovider.DecodeRequest(strings.NewReader(raw))
-	require.NoError(t, err)
-	require.Equal(t, "hub-project", request.Project)
-	require.Equal(t, "https://hub.example/tools/tasks", request.HubURL)
-	require.Empty(t, request.CandidateToken)
-	for _, invalid := range []string{
-		strings.Replace(raw, "https://", "http://", 1),
-		strings.Replace(raw, "hub-project", "", 1),
-		strings.Replace(raw, `"collaborate"`, `"admin"`, 1),
-		strings.TrimSuffix(raw, "}") + `,"candidate_token":""}`,
-	} {
-		_, err := federationprovider.DecodeRequest(strings.NewReader(invalid))
-		require.ErrorIs(t, err, federationprovider.ErrInvalidRequest)
+	for _, operation := range []string{"release", "confirm_ended"} {
+		t.Run(operation, func(t *testing.T) {
+			raw := strings.Replace(authorizationJSON(), `"authorize"`, `"`+operation+`"`, 1)
+			raw = strings.Replace(raw, `,"candidate_token":"`+authorizationRequest().CandidateToken+`"`, "", 1)
+			request, err := federationprovider.DecodeRequest(strings.NewReader(raw))
+			require.NoError(t, err)
+			require.Equal(t, "hub-project", request.Project)
+			require.Equal(t, "https://hub.example/tools/tasks", request.HubURL)
+			require.Empty(t, request.CandidateToken)
+			var output bytes.Buffer
+			require.NoError(t, federationprovider.WriteResponse(&output, request, federationprovider.Response{Version: 1, Operation: operation, RequestID: request.RequestID, Status: federationprovider.StatusReleased}))
+			for _, invalid := range []string{
+				strings.Replace(raw, "https://", "http://", 1),
+				strings.Replace(raw, "hub-project", "", 1),
+				strings.Replace(raw, `"collaborate"`, `"admin"`, 1),
+				strings.TrimSuffix(raw, "}") + `,"candidate_token":""}`,
+			} {
+				_, err := federationprovider.DecodeRequest(strings.NewReader(invalid))
+				require.ErrorIs(t, err, federationprovider.ErrInvalidRequest)
+			}
+		})
 	}
 }

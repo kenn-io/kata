@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-12-05
+last_edited: 2026-12-07
 ---
 
 # Model Context Protocol server
@@ -341,7 +341,7 @@ Stop only when `complete` is `true`.
 ## Find tools for a task
 
 Tool discovery is available starting in Kata 0.23.0. In Kata 0.23.0 and
-0.24.0, call `kata.search_tools`; the next release uses `kata_search_tools`.
+0.24.0, call `kata.search_tools`; Kata 0.25.0 and later use `kata_search_tools`.
 It finds an operation without knowing which section owns it. For example:
 
 ```json
@@ -377,21 +377,19 @@ permission to invoke it.
 
 ## Progressive tool catalog
 
-At startup, the catalog exposes read-only section loaders and `kata_skills`.
+At startup, `kata mcp serve` exposes issue discovery and mutation tools,
+read-only section loaders, and `kata_skills`.
 Starting in Kata 0.23.0, it also exposes `kata_search_tools`. Kata 0.23.0 and
-0.24.0 use the dotted names `kata.skills` and `kata.search_tools`. Call the
-loader you need, then
+0.24.0 use the dotted names `kata.skills` and `kata.search_tools`; Kata 0.25.0
+and later use underscores. For other sections, call the loader you need, then
 refresh the tool list when the server sends the standard
-`notifications/tools/list_changed` notification. That keeps only the detailed
-typed tools for your current task in the model context instead of loading
-every tool up front.
+`notifications/tools/list_changed` notification. This adds their detailed typed
+tools to the catalog without loading every section up front.
 
 The first `tools/list` from the workspace-bound default `kata mcp serve` is
-about 23 KB for 20 tools. With every default-available section loaded, it
-grows to about 271 KB for 112 tools, with output schemas accounting for about
-two thirds. A test keeps these catalogs under 24 KB and 289 KB, including
-every section loader. Detailed storage, team, and token tools require startup
-flags and fall outside these default catalogs.
+about 92 KB for 37 tools. With every default-available section loaded, it
+grows to about 310 KB for 124 tools. Detailed storage, team, and token tools
+require startup flags and fall outside these default catalogs.
 
 | Loader | Detailed tools |
 | --- | --- |
@@ -510,7 +508,8 @@ loader call with no priming hook required. All loaders remain available and
 idempotent, so clients can still load other sections progressively. To keep
 the default loader-only initial catalog, omit the setting or set
 `startup_sections = []`. These settings apply only to the daemon mount;
-`kata mcp serve` always uses progressive loading.
+`kata mcp serve` starts with issue discovery and mutation tools and loads other
+sections progressively.
 
 ## Native cron through MCP
 
@@ -569,14 +568,21 @@ collisions do not change validity or tool success.
 and returns `next_before_uid` to pass back as `before_uid` for the next page.
 Use `job_uid` to filter history and `status` (an array of statuses; a run matches any of them) to keep only runs with those statuses, such as `["succeeded", "failed"]` to leave out `skipped`, and see
 [Run list page size](cron.md#run-list-page-size) for the HTTP, CLI, and TUI
-defaults. On daemon API `0.95.0` or newer, running runs returned by
-`kata_cron_runs` and `kata_cron_run` include advisory `staleness` (see
-[Stale running runs](cron.md#stale-running-runs)). `kata_cron_run_observe` requires a caller-retained run UID,
-`expected_revision` (`0` for new evidence), a job or workflow reference with
-its definition event UID, status, and a versioned summary. Identical retries
-return `replayed: true`, while distinct run UIDs for one scheduled occurrence
-remain separate observations. Recording evidence does not launch execution,
-claim an issue, or change its status.
+defaults. The optional `reason` input filters by structured reason, or an exact
+legacy `reason: <code>` first line, before pagination; structured reasons take
+precedence. Each reason-filtered call requires daemon API `0.102.0` or newer and
+refuses an older daemon before listing runs. On daemon API `0.95.0` or newer,
+running runs returned by `kata_cron_runs` and `kata_cron_run` include advisory
+`staleness` (see [Stale running runs](cron.md#stale-running-runs)).
+`kata_cron_run_observe` requires a caller-retained run UID, `expected_revision`
+(`0` for new evidence), a job or workflow reference with its definition event
+UID, status, and a versioned summary. Identical retries return `replayed: true`,
+while distinct run UIDs for one scheduled occurrence remain separate
+observations. Recording evidence does not launch execution, claim an issue, or
+change its status. Summaries can include structured reasons, triggers, steps,
+usage and inert log references; see
+[run summaries](cron.md#structured-run-summaries) for validation, retry and
+coordinated peer-upgrade rules.
 
 Enabled native `notify` jobs activate the existing daemon delivery, while
 execution jobs and workflows require an installed external adapter. Call
@@ -598,13 +604,16 @@ guide. Call it with no arguments to list the catalog, or pass a guide name:
 
 In Kata 0.23.0 and later, the available guide names are `setup`, `quickstart`,
 `workflow`, `issues`, `claiming`, `closing`, `teammates`, `scheduling`, and
-`events`. Read `workflow` at the start of a session and before your first
-write. `quickstart` walks through search, creation, ownership, findings, and
-completion using native JSON tool calls. The guides describe the connected
-server's scope, section loaders, required idempotency keys, and typed close
-evidence without requiring shell commands. The Markdown body comes back once
-as text content, while structured content holds the guide's name, title, and
-summary. `setup` also returns `managed_block`.
+`events`. Newer servers add `cron`, which returns the embedded
+[cron authoring guide](../guide/cron-authoring.md) that `kata cron guide`
+prints; read it before defining a cron job. Read `workflow` at the start of a
+session and before your first write. `quickstart` walks through search,
+creation, ownership, findings, and completion using native JSON tool calls.
+The guides describe the connected server's scope, section loaders, required
+idempotency keys, and typed close evidence without requiring shell commands.
+The Markdown body comes back once as text content, while structured content
+holds the guide's name, title, and summary. `setup` also returns
+`managed_block`.
 
 ### Install MCP-only instructions
 
@@ -927,9 +936,11 @@ requests use the caller's exact token as the subscription owner, while static
 mounts use the daemon's backend credential. The daemon owns all subscription
 state.
 
-A forwarder advertises Events on stdio and on the MCP 2026-07-28 HTTP path. It
-does not advertise or serve Events on legacy-session HTTP, where `events/*`
-receives the SDK's plain HTTP 400 "not handled" response.
+A forwarder advertises Events on the MCP 2026-07-28 HTTP path and on stdio
+revisions from 2026-07-28 on. A stdio `initialize` that negotiates an older
+revision does not advertise Events. Legacy-session HTTP neither advertises nor
+serves Events, and `events/*` there receives the SDK's plain HTTP 400 "not
+handled" response. `events/list` accepts and ignores an optional `cursor`.
 
 `kata.inbox.changed` accepts an exact `for` recipient along with optional
 `project_uids` and `issue_uid` filters. `project_uids` must be non-empty,

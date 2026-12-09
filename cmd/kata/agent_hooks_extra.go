@@ -287,6 +287,8 @@ func extraHookDesired(opts nativeAgentHookOptions, remove bool, current [3]bool)
 	} else {
 		if opts.Contract && contract {
 			desired[0] = true
+		} else if opts.RemoveContract {
+			desired[0] = false
 		}
 		if opts.Attention {
 			desired[1], desired[2] = start, end

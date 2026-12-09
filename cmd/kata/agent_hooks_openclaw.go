@@ -209,6 +209,9 @@ func planOpenClawAgentHooks(opts nativeAgentHookOptions, remove bool) (nativeAge
 	} else {
 		if opts.Contract {
 			desired.Contract = true
+		} else if opts.RemoveContract {
+			desired.Contract = false
+			desired.ShareInbox = false
 		}
 		if opts.Attention {
 			desired.Attention = true

@@ -3,9 +3,11 @@
   import { MediaQuery } from 'svelte/reactivity'
   import {
     Button,
+    CopyCommand,
     DetailDrawer,
     EmptyState,
     MEDIA,
+    Notice,
     IconButton,
     Checkbox,
     PageHeader,
@@ -63,6 +65,7 @@
   } from '../lib/state/preferences'
   import AccessManagement from './AccessManagement.svelte'
   import AddRepositoryDialog from './AddRepositoryDialog.svelte'
+  import AgentSetupPrompt from './AgentSetupPrompt.svelte'
   import DisplayMenu from './DisplayMenu.svelte'
   import IssueBoard from './IssueBoard.svelte'
   import type { MutationContext, MutationResult } from '../lib/mutations/controller'
@@ -110,6 +113,11 @@
     credentialTokens?: readonly TokenOut[] | undefined
     credentialLoading?: boolean | undefined
     credentialError?: string | undefined
+    issuedToken?: string | undefined
+    onIssued?:
+      | ((token: string, daemonID: string | undefined, account: string | undefined) => void)
+      | undefined
+    onDismissIssued?: (() => void) | undefined
     searchSettingsPostFetch?: typeof fetch | undefined
     canAdministerDaemon?: boolean | undefined
     /** The page's own daemon is selected and signed in, even while its authority refreshes. */
@@ -212,6 +220,9 @@
     credentialTokens = [],
     credentialLoading = false,
     credentialError = undefined,
+    issuedToken = undefined,
+    onIssued = undefined,
+    onDismissIssued = undefined,
     searchSettingsPostFetch = fetch,
     canAdministerDaemon = false,
     daemonSettingsSelected = false,
@@ -260,12 +271,7 @@
   // links, and history. Any other route change waits for its snapshot.
   let pendingSelection = $derived.by(() => {
     if (!requestedRoute?.issueUID || requestedRoute.graph) return undefined
-    if (
-      requestedRoute.view === 'settings' ||
-      requestedRoute.view === 'credentials' ||
-      acceptedRoute.view === 'settings' ||
-      acceptedRoute.view === 'credentials'
-    ) {
+    if (requestedRoute.view === 'settings' || acceptedRoute.view === 'settings') {
       return undefined
     }
     if (
@@ -288,6 +294,14 @@
     return () => clearInterval(timer)
   })
   let activeConnection = $derived(daemons.find((daemon) => daemon.id === activeDaemonID))
+  // `kata init` and agent setup reach only a daemon on this machine, and only
+  // when the CLI's active daemon is that one too. A server opened directly also
+  // reports itself as its own local daemon.
+  let localDaemon = $derived(
+    repositoryLinkingAllowed &&
+      (activeConnection ? activeConnection.local === true : !activeDaemonID) &&
+      loopbackHost(globalThis.location?.hostname ?? ''),
+  )
   let credentialExpired = $derived(
     snapshot.capabilities.expires_at !== undefined &&
       Date.parse(snapshot.capabilities.expires_at) <= connectionNow,
@@ -336,7 +350,7 @@
   let linkFilters = $state(createKataLinkFilters('all'))
   let navigationGeneration = $state(0)
   let viewer = $derived(attentionViewer(snapshot.capabilities.account))
-  let daemonRoute = $derived(route.view === 'credentials' || route.view === 'settings')
+  let daemonRoute = $derived(route.view === 'settings')
   let settingsHost = $derived.by(() => {
     const remote = activeConnection && !activeConnection.local ? activeConnection.url : undefined
     const host = remote ? new URL(remote).hostname : globalThis.location?.hostname
@@ -363,9 +377,8 @@
   )
   // An unavailable section falls back to General without reading its data.
   let settingsSection = $derived.by<SettingsSectionID>(() => {
-    if (route.view === 'credentials') return credentialAuditAvailable ? 'credentials' : 'appearance'
     const section = route.section ?? 'search'
-    return (section === 'access' && !accessAdministrationAvailable) ||
+    return (section === 'access' && !accessAdministrationAvailable && !credentialAuditAvailable) ||
       (section === 'backups' && !daemonSettingsAvailable)
       ? 'appearance'
       : section
@@ -378,7 +391,6 @@
   let filterRoute = $derived(
     requestedRoute &&
       requestedRoute.view !== 'settings' &&
-      requestedRoute.view !== 'credentials' &&
       viewNameForRoute(requestedRoute) === viewName &&
       requestedRoute.projectUID === route.projectUID
       ? requestedRoute
@@ -546,29 +558,29 @@
     })
   }
 
-  // Credentials keeps its own address; every other section is a Settings one.
+  // Keep the selected section in the Settings address.
   function openSettingsSection(section: SettingsSectionID): void {
     if (
       section === settingsSection &&
-      (section === 'credentials'
-        ? route.view === 'credentials'
-        : route.view === 'settings' && (route.section ?? 'search') === section)
+      route.view === 'settings' &&
+      (route.section ?? 'search') === section
     )
       return
     navigate({
       kind: 'kata',
-      ...(section === 'credentials'
-        ? { view: 'credentials' as const }
-        : { view: 'settings' as const, section }),
+      view: 'settings',
+      section,
       graph: false,
       filters: emptyShareableFilters(),
     })
   }
 
+  function loopbackHost(host: string): boolean {
+    return host === 'localhost' || host === '[::1]' || /^127\./.test(host)
+  }
+
   function omitRestartHost(host: string): boolean {
-    return (
-      host === 'localhost' || host === '[::1]' || /^127\./.test(host) || host.endsWith('.invalid')
-    )
+    return loopbackHost(host) || host.endsWith('.invalid')
   }
 
   // The landing route has no view and means Inbox, but adding a scope or issue
@@ -856,7 +868,7 @@
   }
 
   function viewNameForRoute(current: AppRoute): KataTaskViewName {
-    if (current.view === 'credentials' || current.view === 'settings') return 'all'
+    if (current.view === 'settings') return 'all'
     // The board spans a project or all open work, never a dated system view.
     if (current.board) return 'all'
     if (current.view) return current.view === 'all-open' ? 'all' : current.view
@@ -933,7 +945,7 @@
 
   function scopeLabel(): string {
     if (selectedProject) return selectedProject.name
-    // Its Done column holds closed tasks, so "All open" would be wrong.
+    // Its Closed column holds closed tasks, so "All open" would be wrong.
     if (boardRoute) return 'All tasks'
     return viewLabel()
   }
@@ -954,7 +966,6 @@
 
   function tabTitle(): string {
     if (route.view === 'settings') return 'Settings'
-    if (route.view === 'credentials') return 'Credentials'
     if (route.issueUID) {
       if (projection.selected_state === 'archived') return `Archived issue ${route.issueUID}`
       if (projection.selected_state === 'missing') return `Issue unavailable ${route.issueUID}`
@@ -1007,18 +1018,42 @@
   >
     <div class="first-run-actions">
       {#if workspaceEmpty}<p class="first-run-description">
-          Write a task and press Enter. You can sort it into a project later.
+          Kata tracks tasks and handoffs for you and your coding agents.
         </p>{/if}
-      <QuickCapture
-        open
-        inline
-        bind:draft={firstDraft}
-        {mutationMessage}
-        disabled={mutationPending || loading || writeBlockedReason !== undefined}
-        {draftFenceGeneration}
-        onClose={() => {}}
-        onSubmit={writeFirstTask}
-      />
+      <!-- One QuickCapture instance across the empty and filled states keeps a draft's focus. -->
+      <div class={['first-run-paths', { setup: workspaceEmpty }]}>
+        <section
+          class="first-run-path"
+          aria-labelledby={workspaceEmpty ? 'first-run-task-title' : undefined}
+        >
+          {#if workspaceEmpty}<h3 id="first-run-task-title">Add a task</h3>{/if}
+          <QuickCapture
+            open
+            inline
+            bind:draft={firstDraft}
+            {mutationMessage}
+            disabled={mutationPending || loading || writeBlockedReason !== undefined}
+            {draftFenceGeneration}
+            onClose={() => {}}
+            onSubmit={writeFirstTask}
+          />
+          {#if workspaceEmpty}<p>Press Enter to save. You can sort it into a project later.</p>{/if}
+        </section>
+        {#if workspaceEmpty && localDaemon}
+          <section class="first-run-path" aria-labelledby="first-run-repository-title">
+            <h3 id="first-run-repository-title">Link a Git repository</h3>
+            <CopyCommand
+              command="kata init"
+              label="kata init"
+              ariaLabel="Copy kata init"
+              width="fill"
+            />
+            <p>
+              Run it in the repository's folder. Coding agents working there share its task list.
+            </p>
+          </section>
+        {/if}
+      </div>
       {#if workspaceEmpty || !activeDaemonID || activeConnection?.local === true}
         <div class="first-run-options">
           {#if workspaceEmpty}
@@ -1071,6 +1106,7 @@
           {/if}
         </div>
       {/if}
+      {#if workspaceEmpty && localDaemon}<AgentSetupPrompt />{/if}
     </div>
   </EmptyState>
 {/snippet}
@@ -1270,13 +1306,29 @@
               />
             {/key}
           {/snippet}
+          {#snippet accessNotice()}
+            {#if mutationMessage && !captureOpen && onAccessMutation}
+              <Notice variant="inline" live tone="error" message={mutationMessage} />
+            {/if}
+          {/snippet}
           {#snippet credentials()}
-            <CredentialAudit
-              tokens={credentialTokens}
-              loading={credentialLoading}
-              error={credentialError}
-              onRefresh={onRefreshCredentials}
-            />
+            {#key activeDaemonID ?? 'direct'}
+              <CredentialAudit
+                tokens={credentialTokens}
+                loading={credentialLoading}
+                error={credentialError}
+                onRefresh={onRefreshCredentials}
+                pending={mutationPending}
+                sharedToken={snapshot.capabilities.auth_kind === 'static_token'}
+                {issuedToken}
+                onIssued={(
+                  (daemonID, account) => (token: string) =>
+                    onIssued?.(token, daemonID, account)
+                )(activeDaemonID, snapshot.capabilities.account)}
+                {onDismissIssued}
+                onMutation={accessAdministrationAvailable ? onAccessMutation : undefined}
+              />
+            {/key}
           {/snippet}
           {#snippet access()}
             {#if onAccessMutation}
@@ -1284,7 +1336,6 @@
                 <AccessManagement
                   projects={snapshot.catalog}
                   pending={mutationPending || loading || !accessAdministrationAvailable}
-                  message={captureOpen ? undefined : mutationMessage}
                   onMutation={onAccessMutation}
                 />
               {/key}
@@ -1706,7 +1757,7 @@
     padding-top: 35px;
   }
   :global(.first-run.workspace-empty .kit-empty-state__title) {
-    width: min(620px, 100%);
+    width: min(720px, 100%);
     max-width: none;
     text-align: left;
     color: var(--text-primary);
@@ -1725,7 +1776,36 @@
     flex-direction: column;
     align-items: flex-start;
     gap: 8px;
-    width: min(620px, 100%);
+    width: min(720px, 100%);
+  }
+  .first-run-paths {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+    gap: 12px;
+    width: 100%;
+  }
+  .first-run-path {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    text-align: left;
+  }
+  .first-run-paths.setup .first-run-path {
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    padding: 12px 16px;
+  }
+  .first-run-path h3 {
+    margin: 0;
+    color: var(--text-primary);
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-semibold, 600);
+  }
+  .first-run-path p {
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
   }
   .first-run-description {
     margin: 0 0 10px;

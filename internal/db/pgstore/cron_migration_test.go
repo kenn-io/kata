@@ -28,6 +28,7 @@ func dropNativeCronSchema(ctx context.Context, t *testing.T, admin *sql.DB, sche
 }
 
 func TestNativeCronMigrationPreservesVersion30(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
 	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
@@ -108,6 +109,7 @@ func cronPhysicalShape(ctx context.Context, t *testing.T, admin *sql.DB, schema 
 }
 
 func TestNativeCronMigrationRollback(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
 	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)

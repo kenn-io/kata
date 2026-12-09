@@ -1,7 +1,7 @@
 ---
 title: Semantic search
 description: Configure hybrid semantic search and understand embeddings, ranking, fallbacks, and operations.
-last_edited: 2026-12-04
+last_edited: 2026-12-07
 ---
 
 # Semantic search
@@ -46,7 +46,7 @@ You can turn on search by meaning from the web UI or from the CLI.
 To enable it in the web UI, open `kata ui`, open **Settings** at the bottom of the sidebar,
 and choose **Turn on** under **Search by meaning**. **Settings** applies to
 every project on the daemon. **Turn on** downloads any missing files and saves
-the setting. When prompted, choose **Restart daemon** and confirm.
+the setting. When prompted, choose **Restart server…** and confirm.
 
 Every project and client on the daemon disconnects briefly during the restart.
 At a stable browser address, a direct local session reconnects automatically,

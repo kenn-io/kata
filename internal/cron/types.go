@@ -60,11 +60,12 @@ type JobDefinition struct {
 	Options        jsontext.Value    `json:"options,omitempty"`
 }
 
-// WorkflowStep is a portable command or prompt with earlier-step dependencies.
+// WorkflowStep is a portable command, argv, or prompt step with earlier-step dependencies.
 type WorkflowStep struct {
 	Key     string         `json:"key"`
 	Kind    string         `json:"kind"`
 	Command string         `json:"command,omitempty"`
+	Argv    []string       `json:"argv,omitempty"`
 	Prompt  string         `json:"prompt,omitempty"`
 	After   []string       `json:"after,omitempty"`
 	Retries int            `json:"retries,omitzero"`

@@ -1,15 +1,15 @@
 package db
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"strings"
 )
 
-// CronWorkflowArgvEventFeature is reserved for literal argument workflow steps.
-// Recognizing a required format does not make this daemon a supported decoder;
-// keep it out of SupportedEventFeatures until the complete contract is supported.
+// CronWorkflowArgvEventFeature identifies support for literal argv workflow steps.
 const CronWorkflowArgvEventFeature = "cron_workflow_argv_v1"
 
 // workflowDefinitionEvent derives membership from the declared event registry.
@@ -84,4 +84,33 @@ func payloadHasArgvWorkflow(kind, payload string) (argv bool, err error) {
 		argv = argv || stepKind == "argv"
 	}
 	return argv, nil
+}
+
+// projectWorkflowArgvRequired reports whether any stored workflow row for the
+// project, including tombstones, uses the argv step kind. Escaped JSON rows
+// are inspected alongside literal matches so held or escaped rows cannot skip
+// negotiation.
+func projectWorkflowArgvRequired(ctx context.Context, q interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, projectUID string) (bool, error) {
+	const query = `SELECT w.definition_json FROM cron_workflows w JOIN projects p ON p.id=w.project_id WHERE p.uid=$1 AND (w.definition_json LIKE '%argv%' OR w.definition_json LIKE '%\u%' ESCAPE '!')`
+	rows, err := q.QueryContext(ctx, query, projectUID)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return false, err
+		}
+		argv, err := payloadHasArgvWorkflow("cron.workflow.snapshot", `{"definition":`+raw+`}`)
+		if err != nil {
+			return false, err
+		}
+		if argv {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }

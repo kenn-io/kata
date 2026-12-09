@@ -1595,13 +1595,7 @@ func (d *Store) UnresolvedClaimViolationsForIssue(
 	if limit == 0 {
 		return []db.ClaimViolationSummary{}, count, nil
 	}
-	rows, err := d.QueryContext(ctx, claimViolationSelect+`
-		 WHERE e.project_id = ?
-		   AND e.issue_uid = ?
-		   AND e.type = 'claim.violated'
-		   AND e.id > ?
-		 ORDER BY e.id DESC
-		 LIMIT ?`, projectID, issueUID, cutoff, limit)
+	rows, err := d.QueryContext(ctx, issueClaimViolationsQuery, projectID, issueUID, cutoff, limit)
 	if err != nil {
 		return nil, 0, fmt.Errorf("list unresolved claim violations for issue: %w", err)
 	}
@@ -1673,18 +1667,31 @@ const claimViolationSelect = `
 	  FROM events e
 	  LEFT JOIN issues i ON i.project_id = e.project_id AND i.uid = e.issue_uid`
 
+// issueClaimViolationsQuery lists one issue's violations after the cutoff.
+// Unary + keeps the planner on the issue's events rather than every project
+// event after the cutoff.
+const issueClaimViolationsQuery = claimViolationSelect + `
+	 WHERE +e.project_id = ?
+	   AND e.issue_uid = ?
+	   AND e.type = 'claim.violated'
+	   AND e.id > ?
+	 ORDER BY e.id DESC
+	 LIMIT ?`
+
 func claimViolationCutoffForIssue(ctx context.Context, q queryer, projectID int64, issueUID string) (int64, error) {
 	var cutoff int64
+	// Unary + keeps project_id out of index selection: without ANALYZE
+	// statistics SQLite otherwise walks every event in the project.
 	err := q.QueryRowContext(ctx, `
 		SELECT COALESCE(
 			(SELECT MAX(id)
 			   FROM events
-			  WHERE project_id = ?
+			  WHERE +project_id = ?
 			    AND issue_uid = ?
 			    AND type IN ('claim.released', 'claim.expired', 'claim.force_released')),
-				(SELECT MIN(id)
+			(SELECT MIN(id)
 			   FROM events
-			  WHERE project_id = ?
+			  WHERE +project_id = ?
 			    AND issue_uid = ?
 			    AND type = 'claim.acquired'),
 			9223372036854775807)`,
@@ -1703,10 +1710,11 @@ func countUnresolvedClaimViolationsForIssue(
 	cutoff int64,
 ) (int64, error) {
 	var count int64
+	// Unary + keeps the count on the issue's events after the cutoff.
 	err := q.QueryRowContext(ctx, `
 		SELECT COUNT(*)
 		  FROM events
-		 WHERE project_id = ?
+		 WHERE +project_id = ?
 		   AND issue_uid = ?
 		   AND type = 'claim.violated'
 		   AND id > ?`, projectID, issueUID, cutoff).Scan(&count)

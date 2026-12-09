@@ -69,8 +69,9 @@ const cronCommandRequestExample = `  # Adapter command job: save as command.json
 func cronRequestHelp(resource string) string {
 	if resource == "workflow" {
 		return `Both name and definition are required. The definition needs version: 1 and
-a nonempty steps array. Each step needs a unique key, kind, and the matching
-command or prompt. after names earlier step keys.`
+a nonempty steps array. Each step needs a unique key, kind ("command", "argv",
+or "prompt"), and the matching command, argv array, or prompt. after names
+earlier step keys.`
 	}
 	return `Both name and definition are required. A job definition needs version: 1,
 kind: "job", trigger, action, overlap, and catchup. enabled defaults to false.
@@ -79,7 +80,8 @@ workflow_uid. Commands belong in workflow steps, referenced by workflow_uid.
 A recurring notify job needs issue.kind: "per-run", title, and parent_uid
 (or --parent); its overlap must be "allow". The examples use catchup: "latest"
 to deliver only the newest occurrence after downtime. The adapter resolves
-checkout_key locally; options.agent selects its prompt agent (adapter-specific).`
+checkout_key locally; options.agent selects its prompt agent (adapter-specific).
+Before writing a job, read kata cron guide for authoring decisions.`
 }
 
 func cronRequestExamples(resource, action string) string {

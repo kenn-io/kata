@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-05
+last_edited: 2026-12-08
 ---
 
 # HTTP API schema
@@ -284,15 +284,16 @@ target release.
 The first-party CLI checks `api_schema_version` before sending requests where an
 older daemon could ignore a filter and return unfiltered rows. Status-filtered
 `search` requires API `0.20.0`, label-filtered `search` and filtered
-`ready --all` require API `0.8.0`, and filtered `list --all` requires API
-`0.9.0`. If the daemon is too old, the CLI stops before running the filtered
-query and tells the operator to upgrade. `kata mcp serve` runs the same check
-once at startup and requires API `0.11.0`, because its relationship tools always
-send the pinned-target fields and its close-audit paging relies on `event_id`.
-Status-filtered `kata_search` calls also check for API `0.20.0` before project
-fanout. Paginated `kata_list` and explicit single-project lexical `kata_search`
-require API `0.27.0`, and the CLI checks that same version before using new list
-options or explicit lexical pagination.
+`ready --all` require API `0.8.0`, filtered `list --all` requires API
+`0.9.0`, and reason-filtered `cron run list` and MCP `kata_cron_runs` require
+API `0.102.0`. If the daemon is too old, the CLI stops before running the
+filtered query and tells the operator to upgrade. `kata mcp serve` runs the
+same check once at startup and requires API `0.11.0`, because its relationship
+tools always send the pinned-target fields and its close-audit paging relies on
+`event_id`. Status-filtered `kata_search` calls also check for API `0.20.0`
+before project fanout. Paginated `kata_list` and explicit single-project
+lexical `kata_search` require API `0.27.0`, and the CLI checks that same
+version before using new list options or explicit lexical pagination.
 
 Close requests may include an explicit `transcript`. See the
 [configuration reference](configuration.md#closing-session-transcripts) for
@@ -353,6 +354,13 @@ and refuse to render issue detail.
 
 API contract versions advance independently of Kata release versions:
 
+- Kata 0.25.0 includes API `0.101.0` (the changes from `0.72.0` through
+  `0.101.0` below). `If-Match` write guards require `0.75.0`,
+  `kata notify --no-replace` requires `0.78.0`, replica cron execution policy
+  requires `0.79.0`, daemon settings require `0.80.0`, cron pause and runtime
+  requests require `0.91.0`, `skipped` cron runs require `0.92.0`, cron
+  validation requires `0.94.0`, board closed-issue paging requires `0.96.0`, and live
+  AgentsView run usage requires `0.100.0`.
 - Kata 0.24.0 includes API `0.71.0` (the changes from `0.44.0` through `0.71.0`
   below). Direct-spoke hub semantic search requires `0.55.0`, held federation
   polls require `0.67.0`, atomic label swaps require `0.70.0`, and multiplexed
@@ -426,6 +434,10 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.108.0` | Adds `POST /api/v1/projects/{project_id}/cron/runs/{run_uid}/reap` so operators can record an `unknown` outcome for abandoned running runs under their own attribution. |
+| `0.107.0` | Cron workflow steps accept `kind: "argv"` with a literal `argv` string array, gated by event feature `cron_workflow_argv_v1`. See [Workflow definitions](cron.md#workflow-definitions). |
+| `0.106.0` | Cron job and workflow responses include nullable `updated_by`, the actor of the winning definition event. Older daemons omit the field. |
+| `0.102.0` | Cron run summaries accept `reason`, `trigger`, `usage`, `steps` and `log_ref`. `GET /projects/{project_id}/cron/runs` accepts `reason`; older daemons ignore this query. |
 | `0.101.0` | `GET /api/v1/embeddings/local` can report `indexing.cause` while indexing fails. |
 | `0.100.0` | Read live cron run usage, discover the configured usage source in cron capabilities, and inspect AgentsView status in doctor diagnostics. See [live run cost](cron.md#live-run-cost). |
 | `0.99.0` | `GET /api/v1/ui/folders` lists the subfolders of an absolute or `~`-relative `path` for local web sessions, so the browser can pick a repository to link; other sessions get `403 web_local_operation_forbidden`. Project init responses can include a `warning` when the daemon cannot add `.kata.local.toml` to `.gitignore`. |
@@ -440,6 +452,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 | `0.90.0` | Adds `GET /api/v1/projects/{project_id}/notifications/actor` so project readers can resolve the effective notification actor for a project. |
 | `0.89.0` | Adds `GET /projects/{project_id}/cron/runs/stats` for bounded retained-run statistics. |
 | `0.88.0` | Import GitHub issues from the browser. |
+| `0.87.0` | Federation status adds structured `last_hub_errors` entries with each hub's `code`, `message`, `hint`, and `data`, omitted when `omit_errors=true`. |
 | `0.86.0` | Read locally retained cron job and workflow definition history. |
 | `0.85.0` | Local embeddings status reports the configured endpoint, model, and dimensions. |
 | `0.84.0` | Close events can include the host principal subject. |
@@ -781,7 +794,7 @@ can still refuse an otherwise allowed action.
 time: `revoked` takes precedence over `expired`, and every remaining row is
 `live`. A `live` row does not prove the worker is running or that its root
 issue is still usable. See
-[credential auditing](../guide/web-ui.md#audit-provisioned-credentials) for
+[credential auditing](../guide/web-ui.md#manage-access) for
 operator access and last-use limitations.
 
 Scoped project responses keep their required field types by returning an empty
@@ -836,6 +849,22 @@ unavailable. A hub may also include `replay_events` carrying the assignment
 history needed to apply a renewal after the spoke missed earlier events. The
 spoke persists those prerequisites before the mutation events and omits them
 from the client-facing response.
+
+A forwarded timed claim shares one deadline across pushing pending spoke events,
+sending the claim to the hub, and synchronizing any cross-project move before
+applying the response locally. When a client sends `X-Kata-Request-Timeout-Ms`,
+the daemon leaves headroom inside that budget (up to 60 s) so it returns a
+structured response before the client drops the connection; callers without the
+header get a 15 s combined ceiling. If the deadline expires before the claim
+reaches the hub, the spoke returns `503 federation_offline` (or `429
+server_busy` when the hub refused with admission limits) naming the slow leg,
+project, and hub, with `sent: false` in `error.data`. Once the request has been
+written to the hub, a timeout returns `504 claim_pending` (`sent: true`,
+`pending: true`) and logs the slow leg in `daemon.log`. For `--if-unowned` timed
+claims, the spoke correlates ambiguous attempts with `X-Kata-Claim-Attempt` so
+retrying the same claim on that spoke recovers the assignment if the earlier
+attempt committed on the hub while still rejecting claims held by other sessions
+or spokes.
 
 ## Resolving projects inside mutations
 

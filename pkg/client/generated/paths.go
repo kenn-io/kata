@@ -295,6 +295,15 @@ func (r RequestCronRunCancelPath) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(r))
 }
 
+type ReapCronRunPath struct {
+	ProjectID int64  `json:"project_id"`
+	RunUID    string `json:"run_uid" validate:"required"`
+}
+
+func (r ReapCronRunPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(r))
+}
+
 type GetCronRunUsagePath struct {
 	ProjectID int64  `json:"project_id"`
 	RunUID    string `json:"run_uid" validate:"required"`

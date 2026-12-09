@@ -28,10 +28,23 @@ var sharedPostgresServers = struct {
 	byImage map[string]sharedPostgresServer
 }{byImage: map[string]sharedPostgresServer{}}
 
+// sharedPostgresAdminPools reuses one small admin pool per server DSN across
+// isolated test databases so tests do not fork and hold a dedicated admin
+// backend for every database they create.
+var sharedPostgresAdminPools = struct {
+	sync.Mutex
+	byDSN map[string]*sql.DB
+}{byDSN: map[string]*sql.DB{}}
+
 type sharedPostgresServer struct {
 	dsn string
 	err error
 }
+
+// pgvectorImage is the PostgreSQL 17 server that automatic test containers
+// run when KATA_TEST_POSTGRES_DSN is unset. The digest keeps the pgvector
+// version fixed until Renovate proposes a bump.
+const pgvectorImage = "pgvector/pgvector:1.0.0-pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061"
 
 const postgresAutoContainerEnv = "KATA_TEST_POSTGRES_AUTO_CONTAINER"
 const plainPostgresDSNEnv = "KATA_TEST_PLAIN_POSTGRES_DSN"
@@ -60,7 +73,7 @@ const plainPostgresDSNEnv = "KATA_TEST_PLAIN_POSTGRES_DSN"
 //nolint:revive // t is the canonical first arg for testing helpers
 func NewPostgresContainer(t *testing.T, ctx context.Context) (string, func()) {
 	return newPostgresContainer(
-		ctx, t, "pgvector/pgvector:pg17", os.Getenv("KATA_TEST_POSTGRES_DSN"),
+		ctx, t, pgvectorImage, os.Getenv("KATA_TEST_POSTGRES_DSN"),
 	)
 }
 
@@ -70,7 +83,7 @@ func NewPostgresContainer(t *testing.T, ctx context.Context) (string, func()) {
 //nolint:revive // t is the canonical first arg for testing helpers
 func NewPostgresWithPgvectorContainer(t *testing.T, ctx context.Context) (string, func()) {
 	dsn, cleanup := newPostgresContainer(
-		ctx, t, "pgvector/pgvector:pg17", os.Getenv("KATA_TEST_POSTGRES_DSN"),
+		ctx, t, pgvectorImage, os.Getenv("KATA_TEST_POSTGRES_DSN"),
 	)
 	if err := installTestPgvector(ctx, dsn); err != nil {
 		cleanup()
@@ -146,7 +159,7 @@ func NewPostgresTemplate(prepare func(ctx context.Context, dsn string) error) *P
 //nolint:revive // t is the canonical first arg for testing helpers
 func (tmpl *PostgresTemplate) NewDatabase(t testing.TB, ctx context.Context) (string, func()) {
 	t.Helper()
-	baseDSN := postgresServerDSN(ctx, t, "pgvector/pgvector:pg17", os.Getenv("KATA_TEST_POSTGRES_DSN"))
+	baseDSN := postgresServerDSN(ctx, t, pgvectorImage, os.Getenv("KATA_TEST_POSTGRES_DSN"))
 	server := tmpl.on(ctx, baseDSN)
 	if server.err != nil {
 		t.Fatalf("prepare PostgreSQL test template: %v", server.err)
@@ -302,6 +315,23 @@ func skipAutomaticPostgresContainer(goos, autostart string) bool {
 	return goos == "windows" || autostart == "0"
 }
 
+func sharedPostgresAdminPool(baseDSN string) (*sql.DB, error) {
+	sharedPostgresAdminPools.Lock()
+	defer sharedPostgresAdminPools.Unlock()
+	if pool, ok := sharedPostgresAdminPools.byDSN[baseDSN]; ok {
+		return pool, nil
+	}
+	pool, err := sql.Open("pgx", baseDSN)
+	if err != nil {
+		return nil, fmt.Errorf("open PostgreSQL test server: %w", err)
+	}
+	pool.SetMaxIdleConns(4)
+	pool.SetMaxOpenConns(16)
+	pool.SetConnMaxIdleTime(time.Minute)
+	sharedPostgresAdminPools.byDSN[baseDSN] = pool
+	return pool, nil
+}
+
 // newIsolatedPostgresDatabase turns a server DSN, from the explicit CI service
 // or the shared container, into one database per test. Unlike a container
 // that fails to start, an unusable server is fatal: CI must never report
@@ -316,25 +346,19 @@ func newIsolatedPostgresDatabase(ctx context.Context, t testing.TB, baseDSN, tem
 	if err != nil {
 		t.Fatalf("%v", err)
 	}
-	admin, err := sql.Open("pgx", baseDSN)
+	admin, err := sharedPostgresAdminPool(baseDSN)
 	if err != nil {
-		t.Fatalf("open PostgreSQL test server: %v", err)
-	}
-	if err := admin.PingContext(ctx); err != nil {
-		_ = admin.Close()
-		t.Fatalf("connect PostgreSQL test server: %v", err)
+		t.Fatalf("%v", err)
 	}
 	create := `CREATE DATABASE "` + databaseName + `"` //nolint:gosec // G202: generated test database name, not input.
 	if template != "" {
 		create += ` TEMPLATE "` + template + `"`
 	}
 	if _, err := admin.ExecContext(ctx, create); err != nil {
-		_ = admin.Close()
 		t.Fatalf("create isolated Postgres test database: %v", err)
 	}
 	cleanup := func() {
 		_, _ = admin.ExecContext(context.Background(), `DROP DATABASE "`+databaseName+`" WITH (FORCE)`)
-		_ = admin.Close()
 	}
 	return u.String(), cleanup
 }

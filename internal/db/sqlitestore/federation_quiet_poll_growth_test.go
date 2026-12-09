@@ -12,12 +12,12 @@ import (
 
 func TestQuietFederationPollGrowth(t *testing.T) {
 	open, measure := sqliteQuietPollGrowth(t)
-	dbtest.RunQuietFederationPollGrowth(t, open, measure, 1)
+	dbtest.RunQuietFederationPollGrowth(t, open, false, measure, 1)
 }
 
 func TestResumedFederationPollGrowth(t *testing.T) {
 	open, measure := sqliteQuietPollGrowth(t)
-	dbtest.RunResumedFederationPollGrowth(t, open, measure, 1)
+	dbtest.RunResumedFederationPollGrowth(t, open, false, measure, 1)
 }
 
 // sqliteQuietPollGrowth opens stores whose page reads can be counted and

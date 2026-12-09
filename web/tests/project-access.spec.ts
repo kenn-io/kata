@@ -103,6 +103,27 @@ test('identity bootstrap manages access without ordinary write authority', async
     await expect(page.getByRole('heading', { name: 'Teams', exact: true })).toBeVisible()
     const snapshot = await kata.snapshot(page, credentials)
     expect(snapshot.capabilities).toMatchObject({ writable: false, access_admin: true })
+    await page.getByRole('button', { name: 'New token' }).click()
+    await page.getByLabel('Account', { exact: true }).fill('example-bot')
+    await page.getByLabel('Name', { exact: true }).fill('Example bot')
+    await page.getByRole('button', { name: 'Create', exact: true }).click()
+    await expect(page.getByText(/Copy this token now/)).toBeVisible()
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], {
+      origin: kata.origin,
+    })
+    const copyToken = page.getByRole('button', { name: 'Copy token' })
+    const token = await copyToken.locator('code').innerText()
+    expect(token).not.toBe('')
+    await copyToken.click()
+    await expect(page.getByRole('status').filter({ hasText: /^Copied$/ })).toHaveText('Copied')
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(token)
+    await page.getByRole('button', { name: 'Done' }).click()
+    await expect(page.getByText(/Copy this token now/)).toHaveCount(0)
+    page.once('dialog', (dialog) => void dialog.accept())
+    await page.getByRole('button', { name: 'Revoke Example bot' }).click()
+    await expect(page.locator('.credential').filter({ hasText: 'Example bot' })).toContainText(
+      'Revoked',
+    )
     await createTeam(page, 'Identity team')
     await openTeam(page, 'Identity team')
     await addMember(page, 'example-member')

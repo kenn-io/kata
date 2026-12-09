@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-05
+last_edited: 2026-12-08
 ---
 
 # Agent workflows
@@ -185,6 +185,7 @@ kata agent-hook install codex pi
 kata agent-hook install codex --local
 kata init --agent-hooks=codex,pi
 kata agent-hook install codex --contract-only
+kata agent-hook install claude --contract=false
 ```
 
 `init --agent-hooks` accepts comma-separated names and installs a project
@@ -194,8 +195,18 @@ can use configured user agents as evidence and selects only project-capable
 targets. Conflicting scope or component flags fail before writing anything.
 
 If a script only needs the contract, pass `--contract-only` or
-`--attention=false` (`--attention` remains accepted). Repeatable
-`init --with-agent-hooks` also installs project bundles. The older
+`--attention=false` (`--attention` remains accepted). If another plugin or tool
+already supplies Kata's contract and you only want Kata's attention hooks, pass
+`--contract=false`: on install it writes or updates attention hooks, removes
+Kata's owned contract hook while keeping foreign hooks, and in default user
+scope (without `--local`, `--config`, or `--dry`) records
+`[agent_hooks.<agent>].contract = false` in `<KATA_HOME>/config.toml` so
+`kata agent setup`, `kata agent setup --check`, and `kata doctor` accept
+attention-only hooks (`ok` with `contract supplied elsewhere`) without
+re-adding the contract hook. Reinstalling in default user scope with contracts
+enabled clears that preference; see
+[Agent hook preferences](../reference/configuration.md#agent-hook-preferences).
+Repeatable `init --with-agent-hooks` also installs project bundles. The older
 `--with-hooks` and `--with-codex-hooks` flags keep their commands and trust
 identities. Do not combine another hook selector with `--agent-hooks`.
 
@@ -303,6 +314,12 @@ existing bundle before changing its API. Follow the installed plugin's
 dependency and reload guidance. An exact owned v2 package manifest keeps
 registration ownership if its generated entrypoint is missing, so repair and
 removal can recover safely, while edited or ambiguous artifacts stay untouched.
+A session OpenCode starts with a parent, such as a task-tool subagent, gets
+neither the contract nor the inbox; its lead keeps both. With v1 plugins,
+children still receive them when OpenCode's system-transform hook passes no
+session id or the session lookup fails; a v2 plugin adds neither when the
+lookup fails. Rerun `kata agent-hook install opencode` with the flags you
+installed it with and restart OpenCode to pick up this behavior.
 
 OpenClaw installs a native package along with its discovery and permission
 registration. Prompt and workspace capture must be authorized even for
@@ -347,6 +364,7 @@ kata agent-hook status codex --config /path/to/second-codex-home/hooks.json
 kata agent-hook install pi --source ./agent-prompt.txt
 kata agent-hook uninstall pi
 kata agent-hook uninstall pi --contract-only
+kata agent-hook uninstall claude --contract=false
 ```
 
 `status` runs offline and reports capabilities separately from owned configured
@@ -373,7 +391,9 @@ workspace.
 A contract-only reinstall is additive and leaves existing attention enabled.
 Default uninstall removes the full owned bundle, while
 `uninstall --contract-only` (or `--attention=false`) removes contracts and keeps
-independent attention, including attention-only extensions where needed.
+independent attention, including attention-only extensions where needed, and
+`uninstall --contract=false` removes only attention hooks while preserving the
+contract hook.
 Generated code records a digest so unchanged extensions remain upgradeable and
 removable when Kata's templates change. Foreign hooks and edited code, metadata,
 or package manifests are preserved. Automatic skips and Muse partial setup
@@ -873,11 +893,10 @@ kata mcp serve \
   --http-token-env KATA_MCP_HTTP_TOKEN
 ```
 
-The server starts with section loaders, so an agent loads only the detailed
-issue, project, administration, automation, or event tools it needs for its
-task. Pass `--workspace` or `--project` for an explicit project, `--projects`
-for a fixed allowlist, or `--all` to use every project visible to the selected
-daemon. The actor stays fixed at startup. See the
+The server starts with issue discovery and mutation tools. Section loaders add
+other detailed tools as needed. Pass `--workspace` or `--project` for an
+explicit project, `--projects` for a fixed allowlist, or `--all` to use every
+project visible to the selected daemon. The actor stays fixed at startup. See the
 [MCP reference](../reference/mcp.md) for transport configuration and exact
 schemas.
 

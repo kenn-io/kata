@@ -1,0 +1,41 @@
+{% set md_href = none %}
+{% if page and page.canonical_url %}
+  {% set site_origin = config.site_url | replace('/docs/', '') %}
+  {% if page.canonical_url == config.site_url %}
+    {% set md_href = "/docs/index.md" %}
+  {% elif page.canonical_url[-1:] == "/" %}
+    {% set md_href = (page.canonical_url[:-1] ~ ".md") | replace(site_origin, "") %}
+  {% endif %}
+{% endif %}
+{% if md_href or page.edit_url %}
+  <div class="kata-page-actions">
+    {% if md_href %}
+      <div class="kata-md-actions" role="group" aria-label="Markdown">
+        <a href="{{ md_href }}" class="kata-md-action" data-view-markdown>View as Markdown</a>
+        <button type="button" class="kata-md-action" data-copy-markdown="{{ md_href }}">Copy Markdown</button>
+        <a href="/llms.txt" class="kata-md-action">llms.txt</a>
+      </div>
+    {% endif %}
+    {% if page.edit_url %}
+      <div class="kata-source-actions">
+        {% if "content.action.edit" in features %}
+          <a href="{{ page.edit_url }}" title="{{ lang.t('action.edit') }}" class="md-content__button md-icon" rel="edit">
+            {% set icon = config.theme.icon.edit or "material/file-edit-outline" %}
+            {% include ".icons/" ~ icon ~ ".svg" %}
+          </a>
+        {% endif %}
+        {% if "content.action.view" in features %}
+          {% if "/blob/" in page.edit_url %}
+            {% set part = "/blob/" %}
+          {% else %}
+            {% set part = "/edit/" %}
+          {% endif %}
+          <a href="{{ page.edit_url | replace(part, '/raw/') }}" title="{{ lang.t('action.view') }}" class="md-content__button md-icon">
+            {% set icon = config.theme.icon.view or "material/file-eye-outline" %}
+            {% include ".icons/" ~ icon ~ ".svg" %}
+          </a>
+        {% endif %}
+      </div>
+    {% endif %}
+  </div>
+{% endif %}

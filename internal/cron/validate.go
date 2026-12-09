@@ -46,6 +46,9 @@ func ParseWorkflow(input []byte) (WorkflowDefinition, error) {
 	if err := decode(input, &workflow, DefinitionLimit); err != nil {
 		return workflow, err
 	}
+	if err := CheckWorkflowNullShapes(input); err != nil {
+		return WorkflowDefinition{}, err
+	}
 	return workflow, workflow.Validate()
 }
 
@@ -227,12 +230,16 @@ func (f WorkflowDefinition) Validate() error {
 		}
 		switch step.Kind {
 		case "command":
-			if strings.TrimSpace(step.Command) == "" || step.Prompt != "" {
+			if strings.TrimSpace(step.Command) == "" || step.Prompt != "" || len(step.Argv) > 0 {
 				return stepError("command step requires only command")
 			}
 		case "prompt":
-			if strings.TrimSpace(step.Prompt) == "" || step.Command != "" {
+			if strings.TrimSpace(step.Prompt) == "" || step.Command != "" || len(step.Argv) > 0 {
 				return stepError("prompt step requires only prompt")
+			}
+		case "argv":
+			if err := validateArgvStep(step); err != nil {
+				return fmt.Errorf("step %d %q: %w", i+1, step.Key, err)
 			}
 		default:
 			return stepError("unknown step kind")

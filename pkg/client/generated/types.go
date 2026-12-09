@@ -1518,6 +1518,9 @@ type CronJob struct {
 	Revision           int64                     `json:"revision"`
 	UID                string                    `json:"uid" validate:"required"`
 	UpdatedAt          time.Time                 `json:"updated_at" validate:"required"`
+
+	// UpdatedBy Actor of the winning definition event, or null when that event is not held locally.
+	UpdatedBy *string `json:"updated_by" validate:"required"`
 }
 
 func (c CronJob) Validate() error {
@@ -1549,6 +1552,11 @@ func (c CronJob) Validate() error {
 	}
 	if err := typesValidator.Var(c.UpdatedAt, "required"); err != nil {
 		errors = errors.Append("UpdatedAt", err)
+	}
+	if c.UpdatedBy != nil {
+		if err := typesValidator.Var(c.UpdatedBy, "required"); err != nil {
+			errors = errors.Append("UpdatedBy", err)
+		}
 	}
 	if len(errors) == 0 {
 		return nil
@@ -2273,6 +2281,9 @@ type CronWorkflow struct {
 	Revision           int64                          `json:"revision"`
 	UID                string                         `json:"uid" validate:"required"`
 	UpdatedAt          time.Time                      `json:"updated_at" validate:"required"`
+
+	// UpdatedBy Actor of the winning definition event, or null when that event is not held locally.
+	UpdatedBy *string `json:"updated_by" validate:"required"`
 }
 
 func (c CronWorkflow) Validate() error {
@@ -2304,6 +2315,11 @@ func (c CronWorkflow) Validate() error {
 	}
 	if err := typesValidator.Var(c.UpdatedAt, "required"); err != nil {
 		errors = errors.Append("UpdatedAt", err)
+	}
+	if c.UpdatedBy != nil {
+		if err := typesValidator.Var(c.UpdatedBy, "required"); err != nil {
+			errors = errors.Append("UpdatedBy", err)
+		}
 	}
 	if len(errors) == 0 {
 		return nil
@@ -2404,6 +2420,7 @@ func (c CronWorkflowResponseBody) Validate() error {
 
 type CronWorkflowStep struct {
 	After   []string       `json:"after,omitempty"`
+	Argv    []string       `json:"argv,omitempty"`
 	Command *string        `json:"command,omitempty"`
 	Key     string         `json:"key" validate:"required"`
 	Kind    string         `json:"kind" validate:"required"`
@@ -2425,6 +2442,7 @@ func (c CronWorkflowStep) Validate() error {
 
 type CronWorkflowStepResponse struct {
 	After   []string       `json:"after,omitempty"`
+	Argv    []string       `json:"argv,omitempty"`
 	Command *string        `json:"command,omitempty"`
 	Key     string         `json:"key" validate:"required"`
 	Kind    string         `json:"kind" validate:"required"`
@@ -7073,6 +7091,44 @@ func (r ReadyResponseBody) Validate() error {
 	return errors
 }
 
+type ReapCronRunBody struct {
+	Actor            *string `json:"actor,omitempty"`
+	ExpectedRevision int64   `json:"expected_revision" validate:"gte=1"`
+	Force            *bool   `json:"force,omitempty"`
+}
+
+func (r ReapCronRunBody) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(r))
+}
+
+type ReapCronRunResponseBody struct {
+	Events []Event `json:"events" validate:"required"`
+	Run    CronRun `json:"run"`
+}
+
+func (r ReapCronRunResponseBody) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(r.Events, "required"); err != nil {
+		errors = errors.Append("Events", err)
+	}
+	for i, item := range r.Events {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Events[%d]", i), err)
+			}
+		}
+	}
+	if v, ok := any(r.Run).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Run", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type RebindFederationReplicaRequestBody struct {
 	HubCatalog string `json:"hub_catalog" validate:"required"`
 }
@@ -8408,12 +8464,17 @@ func (s SkipFederationQuarantineRequestBody) Validate() error {
 }
 
 type Summary struct {
-	InputTokens        *int64    `json:"input_tokens,omitempty"`
-	Message            *string   `json:"message,omitempty"`
-	OutputTokens       *int64    `json:"output_tokens,omitempty"`
-	Sessions           []Session `json:"sessions,omitempty"`
-	SessionsIncomplete *bool     `json:"sessions_incomplete,omitempty"`
-	Version            int64     `json:"version"`
+	InputTokens        *int64        `json:"input_tokens,omitempty"`
+	LogRef             *string       `json:"log_ref,omitempty"`
+	Message            *string       `json:"message,omitempty"`
+	OutputTokens       *int64        `json:"output_tokens,omitempty"`
+	Reason             *string       `json:"reason,omitempty"`
+	Sessions           []Session     `json:"sessions,omitempty"`
+	SessionsIncomplete *bool         `json:"sessions_incomplete,omitempty"`
+	Steps              []SummaryStep `json:"steps,omitzero"`
+	Trigger            *string       `json:"trigger,omitempty"`
+	Usage              *SummaryUsage `json:"usage,omitempty"`
+	Version            int64         `json:"version"`
 }
 
 func (s Summary) Validate() error {
@@ -8431,6 +8492,20 @@ func (s Summary) Validate() error {
 			}
 		}
 	}
+	for i, item := range s.Steps {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Steps[%d]", i), err)
+			}
+		}
+	}
+	if s.Usage != nil {
+		if v, ok := any(s.Usage).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Usage", err)
+			}
+		}
+	}
 	if len(errors) == 0 {
 		return nil
 	}
@@ -8438,12 +8513,17 @@ func (s Summary) Validate() error {
 }
 
 type SummaryResponse struct {
-	InputTokens        *int64            `json:"input_tokens,omitempty"`
-	Message            *string           `json:"message,omitempty"`
-	OutputTokens       *int64            `json:"output_tokens,omitempty"`
-	Sessions           []SessionResponse `json:"sessions,omitempty"`
-	SessionsIncomplete *bool             `json:"sessions_incomplete,omitempty"`
-	Version            int64             `json:"version"`
+	InputTokens        *int64                `json:"input_tokens,omitempty"`
+	LogRef             *string               `json:"log_ref,omitempty"`
+	Message            *string               `json:"message,omitempty"`
+	OutputTokens       *int64                `json:"output_tokens,omitempty"`
+	Reason             *string               `json:"reason,omitempty"`
+	Sessions           []SessionResponse     `json:"sessions,omitempty"`
+	SessionsIncomplete *bool                 `json:"sessions_incomplete,omitempty"`
+	Steps              []SummaryStepResponse `json:"steps,omitzero"`
+	Trigger            *string               `json:"trigger,omitempty"`
+	Usage              *SummaryUsageResponse `json:"usage,omitempty"`
+	Version            int64                 `json:"version"`
 }
 
 func (s SummaryResponse) Validate() error {
@@ -8461,10 +8541,78 @@ func (s SummaryResponse) Validate() error {
 			}
 		}
 	}
+	for i, item := range s.Steps {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Steps[%d]", i), err)
+			}
+		}
+	}
+	if s.Usage != nil {
+		if v, ok := any(s.Usage).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Usage", err)
+			}
+		}
+	}
 	if len(errors) == 0 {
 		return nil
 	}
 	return errors
+}
+
+type SummaryStep struct {
+	Attempts  *int64  `json:"attempts,omitempty"`
+	EndedAt   *string `json:"ended_at,omitempty"`
+	ExitCode  *int32  `json:"exit_code,omitempty"`
+	Key       string  `json:"key" validate:"required"`
+	Message   *string `json:"message,omitempty"`
+	Reason    *string `json:"reason,omitempty"`
+	StartedAt *string `json:"started_at,omitempty"`
+	Status    string  `json:"status" validate:"required"`
+}
+
+func (s SummaryStep) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(s))
+}
+
+type SummaryStepResponse struct {
+	Attempts  *int64  `json:"attempts,omitempty"`
+	EndedAt   *string `json:"ended_at,omitempty"`
+	ExitCode  *int32  `json:"exit_code,omitempty"`
+	Key       string  `json:"key" validate:"required"`
+	Message   *string `json:"message,omitempty"`
+	Reason    *string `json:"reason,omitempty"`
+	StartedAt *string `json:"started_at,omitempty"`
+	Status    string  `json:"status" validate:"required"`
+}
+
+func (s SummaryStepResponse) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(s))
+}
+
+type SummaryUsage struct {
+	CacheReadTokens  *int64  `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens *int64  `json:"cache_write_tokens,omitempty"`
+	CostMicros       *int64  `json:"cost_micros,omitempty"`
+	Currency         *string `json:"currency,omitempty"`
+	Model            string  `json:"model" validate:"required"`
+}
+
+func (s SummaryUsage) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(s))
+}
+
+type SummaryUsageResponse struct {
+	CacheReadTokens  *int64  `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens *int64  `json:"cache_write_tokens,omitempty"`
+	CostMicros       *int64  `json:"cost_micros,omitempty"`
+	Currency         *string `json:"currency,omitempty"`
+	Model            string  `json:"model" validate:"required"`
+}
+
+func (s SummaryUsageResponse) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(s))
 }
 
 type Team struct {

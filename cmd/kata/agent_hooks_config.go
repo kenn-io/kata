@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.kenn.io/kata/internal/jsonutil"
 	"go.kenn.io/kit/agenthook"
@@ -552,7 +553,7 @@ func effectiveAgentHookDefault(agent agenthook.Agent, entry agentHookEntry) bool
 		}
 	}
 	if agent == agenthook.AgentCodex {
-		if timeout, exists := entry.Fields["timeout"]; exists && !sufficientCodexContractTimeout(timeout) {
+		if timeout, exists := entry.Fields["timeout"]; exists && !sufficientCodexHookTimeout(timeout, entry.Kind) {
 			return false
 		}
 		windows, _ := entry.Fields["commandWindows"].(string)
@@ -566,13 +567,19 @@ func effectiveAgentHookDefault(agent agenthook.Agent, entry agentHookEntry) bool
 	return entry.Command != ""
 }
 
-func sufficientCodexContractTimeout(value any) bool {
+func sufficientCodexHookTimeout(value any, kind agentHookKind) bool {
 	raw, ok := value.(jsontext.Value)
 	if !ok {
 		return false
 	}
 	seconds, err := strconv.ParseInt(string(raw), 10, 64)
-	return err == nil && seconds >= codexDefaultContractTimeoutSecs
+	if err != nil {
+		return false
+	}
+	if kind == attentionEndHook {
+		return seconds == int64(codexSessionEndTimeout/time.Second)
+	}
+	return seconds >= codexDefaultContractTimeoutSecs
 }
 
 func ownedAgentHookEntriesMatch(current, desired []agentHookEntry, kind agentHookKind) bool {
@@ -597,10 +604,10 @@ func ownedAgentHookEntriesMatch(current, desired []agentHookEntry, kind agentHoo
 	return true
 }
 
-// Non-execution group metadata stays in place when a built-in handler already
-// matches. Conditional behavior still requires repair to the requested default.
+// Inert group metadata stays in place when a built-in handler matches.
+// Conditions and ownership tags require repair to the requested default.
 func sameAgentHookGroupBehavior(before, after map[string]any) bool {
-	for _, key := range []string{"if", "condition", "enabled", "disabled", "async", "once"} {
+	for _, key := range []string{"if", "condition", "enabled", "disabled", "async", "once", "_managedBy"} {
 		if !reflect.DeepEqual(before[key], after[key]) {
 			return false
 		}
@@ -700,7 +707,7 @@ func planOwnedAgentHookSnapshot(agent agenthook.Agent, path string, original []b
 	if err := os.WriteFile(stagePath, validationData, 0o600); err != nil { //nolint:gosec // G703: OS-created temporary directory plus fixed basename.
 		return plan, err
 	}
-	if _, err := agenthook.PlanUninstall(agent, stagePath, agentContractMarker); err != nil {
+	if _, err := agenthook.PlanUninstall(agent, agenthook.InstallOptions{ConfigPath: stagePath, Marker: agentContractMarker, ReplaceForeign: true}); err != nil {
 		return plan, err
 	}
 	current, err := parseAgentHookEntries(agent, original)
@@ -745,9 +752,10 @@ func planOwnedAgentHookSnapshot(agent agenthook.Agent, path string, original []b
 	if opts != nil {
 		options := *opts
 		options.ConfigPath = stagePath
+		options.ReplaceForeign = true
 		planned, err = agenthook.PlanInstall(agent, options)
 	} else {
-		planned, err = agenthook.PlanUninstall(agent, stagePath, marker)
+		planned, err = agenthook.PlanUninstall(agent, agenthook.InstallOptions{ConfigPath: stagePath, Marker: marker, ReplaceForeign: true})
 	}
 	if err != nil {
 		return plan, err
@@ -828,7 +836,7 @@ func protectAgentHookCommands(agent agenthook.Agent, data []byte, entries, desir
 		}
 	}
 	// Kit retains group fields during reinstall. Move owned handlers out of
-	// conditional groups so the requested default registration can run.
+	// conditional or managed groups so the requested registration can run.
 	for _, entry := range slices.Backward(entries) {
 		if entry.GroupIndex < 0 || classifyAgentHookHandlerFromEntry(entry) != kind || sameAgentHookGroupBehavior(entry.GroupFields, nil) {
 			continue
@@ -1078,7 +1086,7 @@ func cloneYAMLAgentHooksAlias(data []byte) ([]byte, error) {
 }
 
 func validateAgentHookSnapshot(agent agenthook.Agent, path string, data []byte) error {
-	_, nativeErr := agenthook.PlanUninstall(agent, path, agentContractMarker)
+	_, nativeErr := agenthook.PlanUninstall(agent, agenthook.InstallOptions{ConfigPath: path, Marker: agentContractMarker, ReplaceForeign: true})
 	if nativeErr == nil || agent != agenthook.AgentHermes {
 		return nativeErr
 	}
@@ -1095,7 +1103,7 @@ func validateAgentHookSnapshot(agent agenthook.Agent, path string, data []byte) 
 	if err := os.WriteFile(stagePath, validationData, 0o600); err != nil { //nolint:gosec // G703: OS-created temporary directory plus fixed basename.
 		return err
 	}
-	if _, err := agenthook.PlanUninstall(agent, stagePath, agentContractMarker); err != nil {
+	if _, err := agenthook.PlanUninstall(agent, agenthook.InstallOptions{ConfigPath: stagePath, Marker: agentContractMarker, ReplaceForeign: true}); err != nil {
 		return nativeErr
 	}
 	return nil

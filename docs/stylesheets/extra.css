@@ -251,3 +251,94 @@
     background-color: CanvasText;
   }
 }
+
+/* Per-page Markdown twin and llms.txt utility bar above the page heading. */
+.md-typeset .kata-page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem 0.75rem;
+  margin-bottom: 0.85rem;
+}
+
+.md-typeset .kata-md-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.md-typeset .kata-md-action {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.22rem 0.55rem;
+  border: 1px solid color-mix(in srgb, var(--md-default-fg-color) 20%, transparent);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--md-default-fg-color--light);
+  cursor: pointer;
+  font-family: var(--md-code-font);
+  font-size: 0.65rem;
+  line-height: 1.4;
+  text-decoration: none;
+  transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+
+.md-typeset .kata-md-action:hover,
+.md-typeset .kata-md-action:focus-visible {
+  border-color: var(--md-primary-fg-color);
+  color: var(--md-primary-fg-color);
+  background: color-mix(in srgb, var(--md-primary-fg-color) 8%, transparent);
+}
+
+.md-typeset .kata-md-action[data-copy-state="copied"] {
+  border-color: var(--md-accent-fg-color);
+  color: var(--md-accent-fg-color);
+}
+
+.md-typeset .kata-md-action:focus-visible {
+  outline: 2px solid var(--md-accent-fg-color);
+  outline-offset: 2px;
+}
+
+.md-typeset .kata-source-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-left: auto;
+}
+
+.md-typeset .kata-source-actions .md-content__button {
+  float: none;
+  margin: 0;
+  padding: 0.15rem;
+}
+
+@media screen and (max-width: 30em) {
+  .md-typeset .kata-page-actions {
+    gap: 0.35rem 0.5rem;
+    margin-bottom: 0.65rem;
+  }
+
+  .md-typeset .kata-md-actions {
+    gap: 0.3rem;
+  }
+
+  .md-typeset .kata-md-action {
+    padding: 0.2rem 0.44rem;
+    font-size: 0.59rem;
+  }
+}
+
+.kata-footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.85rem;
+  margin-top: 0.25rem;
+}
+
+.kata-footer-sep {
+  opacity: 0.5;
+}
