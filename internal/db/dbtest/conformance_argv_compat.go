@@ -44,6 +44,17 @@ func checkArgvCompatStoredReads(t *testing.T, store db.Storage, backend Backend)
 			require.NoError(t, err)
 			require.Len(t, listed, 1)
 			require.Equal(t, healthy.UID, listed[0].UID)
+			catalog, err := store.ListCronWorkflowCatalog(ctx, db.CronList{ProjectID: project.ID, IncludeDeleted: true})
+			require.NoError(t, err)
+			require.Equal(t, listed, catalog.Workflows)
+			require.Equal(t, []string{workflow.UID}, catalog.HeldUIDs)
+			live, err := store.ListCronWorkflowCatalog(ctx, db.CronList{ProjectID: project.ID})
+			require.NoError(t, err)
+			if deleted == nil {
+				require.Equal(t, []string{workflow.UID}, live.HeldUIDs)
+			} else {
+				require.Empty(t, live.HeldUIDs, "tombstoned held rows follow the list's live-only policy")
+			}
 			tx, err := q.BeginTx(ctx, nil)
 			require.NoError(t, err)
 			snapshot, snapshotErr := db.CronDefinitionSnapshots(ctx, tx, project)

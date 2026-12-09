@@ -5411,7 +5411,8 @@ func (l ListCronVersionsResponseBody) Validate() error {
 }
 
 type ListCronWorkflowsResponseBody struct {
-	Workflows []CronWorkflow `json:"workflows" validate:"required"`
+	HeldWorkflowUids []string       `json:"held_workflow_uids,omitempty"`
+	Workflows        []CronWorkflow `json:"workflows" validate:"required"`
 }
 
 func (l ListCronWorkflowsResponseBody) Validate() error {

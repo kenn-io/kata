@@ -46,6 +46,7 @@ type Storage interface {
 	ListRecurringCronJobs(context.Context, string, int) ([]RecurringCronCandidate, error)
 	DispatchRecurringCron(context.Context, DispatchRecurringCronIn) (DispatchRecurringCronOut, error)
 	ListCronWorkflows(context.Context, CronList) ([]CronWorkflow, error)
+	ListCronWorkflowCatalog(context.Context, CronList) (CronWorkflowCatalog, error)
 	ExportCronJobs(context.Context, ExportFilter) iter.Seq2[CronJobExport, error]
 	ExportCronWorkflows(context.Context, ExportFilter) iter.Seq2[CronWorkflowExport, error]
 	ExportCronRuns(context.Context, ExportFilter) iter.Seq2[CronRunExport, error]

@@ -2903,6 +2903,7 @@ as Markdown without contacting a daemon. It matches the installed CLI version
 and covers job choices, adapter options, schedules, and delivery checks.
 
 ```sh
+kata cron export --all --output cron-bundle.json
 kata cron job create --uid <job-uid> --file job.json --json
 kata cron job validate --file job.json [--uid <job-uid>] [--expected-event-uid <event-uid>] [--parent <issue-ref>] [--count 5] [--from <RFC3339>]
 kata cron workflow validate --file workflow.json [--uid <workflow-uid>] [--expected-event-uid <event-uid>]
@@ -2935,6 +2936,8 @@ kata cron run usage <run-uid> [--json|--agent]
 kata cron run reap <run-uid> [--apply] [--force] --json
 kata show <issue-ref> --planning-dates --json
 ```
+
+See [export definitions](cron.md#export-definitions) for portable bundles.
 
 Recurring job create and update commands also accept `--parent <issue-ref>`.
 See [recurring child issues](cron.md#recurring-child-issues) for the request

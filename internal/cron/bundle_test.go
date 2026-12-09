@@ -1,0 +1,142 @@
+package cron
+
+import (
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"hegel.dev/go/hegel"
+)
+
+const bundleTestUID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+const bundleWorkflowUID = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
+
+func testBundle() Bundle {
+	return Bundle{Format: "kata.cron.bundle", Version: 1, Source: BundleSource{ProjectUID: bundleTestUID, ProjectName: "source-project", ExportedAt: "2026-11-04T00:00:00Z"}, Jobs: []BundleDefinition{}, Workflows: []BundleDefinition{{UID: bundleWorkflowUID, Name: "Inspect", Definition: jsontext.Value(`{"version":1,"steps":[{"key":"inspect","kind":"command","command":"git status"}]}`)}}}
+}
+
+func TestBundleRejectsMalformedEnvelope(t *testing.T) {
+	cases := map[string]func(*Bundle){
+		"format": func(b *Bundle) { b.Format = "other" }, "version": func(b *Bundle) { b.Version = 2 },
+		"source UID":  func(b *Bundle) { b.Source.ProjectUID = strings.ToLower(bundleTestUID) },
+		"source name": func(b *Bundle) { b.Source.ProjectName = " " }, "timestamp": func(b *Bundle) { b.Source.ExportedAt = "yesterday" },
+		"entry UID":          func(b *Bundle) { b.Workflows[0].UID = "bad" },
+		"name":               func(b *Bundle) { b.Workflows[0].Name = strings.Repeat("x", 257) },
+		"missing definition": func(b *Bundle) { b.Workflows[0].Definition = nil },
+		"null definition":    func(b *Bundle) { b.Workflows[0].Definition = []byte("null") },
+		"duplicate identity": func(b *Bundle) { b.Workflows = append(b.Workflows, b.Workflows[0]) },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) { b := testBundle(); mutate(&b); require.Error(t, b.Validate()) })
+	}
+}
+
+func TestBundleHistoricalDefinitionsAndKindScopedIdentity(t *testing.T) {
+	b := testBundle()
+	b.Workflows[0].Definition = []byte(`{"version":1,"steps":[]}`)
+	b.Jobs = append(b.Jobs, BundleDefinition{UID: bundleWorkflowUID, Name: "Historical", Definition: []byte(`{"version":1,"action":{"workflow_uid":"` + bundleWorkflowUID + `"}}`)})
+	require.NoError(t, b.Validate(), "archives use structural read validation, not current write validation")
+	b.Workflows = nil
+	require.ErrorContains(t, b.Validate(), "workflow")
+}
+
+func TestBundleCountAndEncodedLimit(t *testing.T) {
+	const limit = 3
+	const maxBytes = 1024
+	b := testBundle()
+	b.Workflows = nil
+	for i := range limit {
+		b.Workflows = append(b.Workflows, BundleDefinition{UID: fmt.Sprintf("01ARZ3NDEKTSV4RRFFQ69G%04d", i), Name: "Inspect", Definition: []byte(`{"version":1,"steps":[]}`)})
+	}
+	require.NoError(t, b.validate(limit, maxBytes))
+	b.Jobs = append(b.Jobs, BundleDefinition{UID: bundleWorkflowUID, Name: "Inspect", Definition: []byte(`{"version":1}`)})
+	require.ErrorContains(t, b.validate(limit, maxBytes), "3 definitions")
+	b.Jobs = nil
+	// Each definition fits alone; together they exceed the encoded archive limit.
+	about := strings.Repeat("x", maxBytes/2)
+	for i := range b.Workflows[:2] {
+		b.Workflows[i].Definition = []byte(`{"about":"` + about + `","version":1,"steps":[]}`)
+	}
+	require.ErrorContains(t, b.validate(limit, maxBytes), "size")
+	b.Workflows = nil
+	require.NoError(t, b.validate(limit, maxBytes), "empty export is valid")
+}
+
+func TestBundleTimestampGrammar(t *testing.T) {
+	for _, stamp := range []string{"2026-11-04T1:00:00Z", "2026-11-04T00:00:00,5Z", "2026-11-04T00:00:00+24:00", "2026-11-04T00:00:00+01:60", "2026-02-30T00:00:00Z"} {
+		b := testBundle()
+		b.Source.ExportedAt = stamp
+		require.Error(t, b.Validate(), stamp)
+	}
+	for _, stamp := range []string{"2026-11-04T01:00:00Z", "2024-02-29T00:00:00.123456789-03:30"} {
+		b := testBundle()
+		b.Source.ExportedAt = stamp
+		require.NoError(t, b.Validate(), stamp)
+	}
+}
+
+func TestBundleOpaqueNumericTokensProperty(t *testing.T) {
+	hegel.Test(t, func(ht *hegel.T) {
+		n := hegel.Draw(ht, hegel.Integers[uint64](0, ^uint64(0)))
+		token := fmt.Sprintf("%d", n)
+		spelling := hegel.Draw(ht, hegel.SampledFrom([]string{token, token + ".0", token + "e9999", "-0", "123456789012345678901234567890"}))
+		b := testBundle()
+		b.Workflows[0].Definition = []byte(`{"version":1,"options":{"z":1,"a":` + spelling + `},"steps":[{"options":{"n":` + spelling + `}}]}`)
+		b.Jobs = []BundleDefinition{{UID: bundleTestUID, Name: "Historical", Definition: []byte(`{"version":1,"options":{"z":1,"a":` + spelling + `}}`)}}
+		require.NoError(ht, b.Validate())
+		raw, err := json.Marshal(b, json.Deterministic(true), jsontext.ReorderRawObjects(true))
+		require.NoError(ht, err)
+		var parsed Bundle
+		require.NoError(ht, json.Unmarshal(raw, &parsed))
+		require.Contains(ht, string(parsed.Workflows[0].Definition), `"a":`+spelling)
+		require.Contains(ht, string(parsed.Jobs[0].Definition), `"a":`+spelling)
+	}, hegel.WithTestCases(100))
+}
+
+func TestBundleNameByteBounds(t *testing.T) {
+	for _, name := range []string{"", " \t\n"} {
+		b := testBundle()
+		b.Workflows[0].Name = name
+		require.ErrorIs(t, b.Validate(), ErrInvalid)
+	}
+	for _, size := range []int{255, 256, 257} {
+		b := testBundle()
+		b.Workflows[0].Name = " \t" + strings.Repeat("é", size/2) + strings.Repeat("x", size%2) + "\n"
+		if size <= 256 {
+			require.NoError(t, b.Validate())
+		} else {
+			require.ErrorIs(t, b.Validate(), ErrInvalid)
+		}
+	}
+}
+
+func TestBundleRejectsUnsupportedDefinitionVersions(t *testing.T) {
+	for _, kind := range []string{"workflow", "job"} {
+		t.Run(kind, func(t *testing.T) {
+			b := testBundle()
+			if kind == "workflow" {
+				b.Workflows[0].Definition = []byte(`{"version":2,"steps":[]}`)
+			} else {
+				b.Jobs = []BundleDefinition{{UID: bundleTestUID, Name: "job", Definition: []byte(`{"version":2}`)}}
+			}
+			require.ErrorContains(t, b.Validate(), "unsupported")
+		})
+	}
+}
+
+func TestBundleNestedStructuralStrictness(t *testing.T) {
+	for _, document := range []string{
+		`{"version":1,"options":{"x":1,"x":2}}`,
+		`{"version":1,"action":{"unknown":true}}`,
+	} {
+		b := testBundle()
+		b.Jobs = []BundleDefinition{{UID: bundleTestUID, Name: "Inspect", Definition: []byte(document)}}
+		require.ErrorIs(t, b.Validate(), ErrInvalid, document)
+	}
+	b := testBundle()
+	b.Workflows[0].Definition = []byte(`{"version":1,"steps":[{"unknown":true}]}`)
+	require.ErrorIs(t, b.Validate(), ErrInvalid)
+}

@@ -523,3 +523,37 @@ func TestCronJobCreateExplainsUnsupportedCron(t *testing.T) {
 	require.Contains(t, response.Error.Message, "invalid cron expression")
 	require.Contains(t, response.Error.Message, "L, W, and # syntax is not supported")
 }
+
+func TestCronWorkflowListReportsHeldUIDsWithoutChangingWorkflows(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("tok"))
+	project := seedProject(t, env, "workflow-example")
+	path := fmt.Sprintf("/api/v1/projects/%d/cron/workflows", project.ID)
+	definition := cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "inspect", Kind: "command", Command: "true"}}}
+	create := func(name string) db.CronWorkflow {
+		status, raw := cronHTTP(t, env, http.MethodPost, path, map[string]any{"actor": "worker", "name": name, "definition": definition})
+		require.Equalf(t, 201, status, "%s", raw)
+		var response struct {
+			Workflow db.CronWorkflow `json:"workflow"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &response))
+		return response.Workflow
+	}
+	supported, held := create("Supported"), create("Held")
+	status, raw := cronHTTP(t, env, http.MethodGet, path, nil)
+	require.Equalf(t, 200, status, "%s", raw)
+	require.NotContains(t, string(raw), "held_workflow_uids")
+
+	// Test-local row fixture: an older daemon stored the reserved argv step kind.
+	_, err := env.DB.ExecContext(t.Context(), `UPDATE cron_workflows SET definition_json=$1 WHERE uid=$2`, `{"version":1,"steps":[{"key":"reserved","kind":"argv"}]}`, held.UID)
+	require.NoError(t, err)
+	status, raw = cronHTTP(t, env, http.MethodGet, path, nil)
+	require.Equalf(t, 200, status, "%s", raw)
+	var listed struct {
+		Workflows        []db.CronWorkflow `json:"workflows"`
+		HeldWorkflowUIDs []string          `json:"held_workflow_uids"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &listed))
+	require.Len(t, listed.Workflows, 1)
+	require.Equal(t, supported.UID, listed.Workflows[0].UID)
+	require.Equal(t, []string{held.UID}, listed.HeldWorkflowUIDs)
+}
