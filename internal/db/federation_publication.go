@@ -501,11 +501,7 @@ func (x publicationIndex) validateProjection(p FoldProjection) error {
 		if event.Type != "issue.commented" || event.IssueUID == nil {
 			continue
 		}
-		payload := PayloadMap(event.Payload)
-		if len(payload["updated_at"]) != 0 {
-			continue
-		}
-		created, ok := StringValue(payload["created_at"])
+		created, ok := StringValue(PayloadMap(event.Payload)["created_at"])
 		if !ok {
 			continue
 		}
