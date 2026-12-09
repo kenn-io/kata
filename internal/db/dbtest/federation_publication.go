@@ -142,6 +142,20 @@ func RunFederationPublication(t *testing.T, store db.Storage, backend Backend) {
 	require.Nil(t, retry.CatalogEvent)
 	require.Equal(t, renamed, retry.Project)
 	require.Equal(t, oldID, retry.Project.ID)
+	// A completion marker with an unknown member must not authorize a retry.
+	nativeMarker := store.(interface {
+		ExecContext(context.Context, string, ...any) (sql.Result, error)
+		QueryRowContext(context.Context, string, ...any) *sql.Row
+	})
+	key := db.FederationPublicationPrefix + p.OperationUID
+	var marker string
+	require.NoError(t, nativeMarker.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, key).Scan(&marker))
+	_, err = nativeMarker.ExecContext(ctx, `UPDATE meta SET value=$1 WHERE key=$2`, marker[:len(marker)-1]+`,"unknown":true}`, key)
+	require.NoError(t, err)
+	_, err = publisher.PublishFederationProject(ctx, p, "publisher")
+	require.ErrorIs(t, err, db.ErrFederationPublicationConflict)
+	_, err = nativeMarker.ExecContext(ctx, `UPDATE meta SET value=$1 WHERE key=$2`, marker, key)
+	require.NoError(t, err)
 	comments, err := store.CommentsByIssue(ctx, importedIssue.ID)
 	require.NoError(t, err)
 	for _, comment := range comments {

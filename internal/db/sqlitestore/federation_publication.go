@@ -67,7 +67,7 @@ func (d *Store) publishFederationProjectTx(ctx context.Context, tx *sql.Tx, p db
 	err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, db.FederationPublicationPrefix+p.OperationUID).Scan(&raw)
 	if err == nil {
 		var retained publicationCompletion
-		if json.Unmarshal([]byte(raw), &retained) != nil || retained.ProjectID <= 0 {
+		if json.Unmarshal([]byte(raw), &retained, json.RejectUnknownMembers(true)) != nil || retained.ProjectID <= 0 {
 			return result, db.ErrFederationPublicationConflict
 		}
 		want.ProjectID = retained.ProjectID

@@ -81,7 +81,7 @@ func (s FederationAdoptionSQL) Read(ctx context.Context, projectID int64) (Feder
 		return FederationAdoptionOperation{}, err
 	}
 	var op FederationAdoptionOperation
-	if err := json.Unmarshal([]byte(raw), &op); err != nil {
+	if err := json.Unmarshal([]byte(raw), &op, json.RejectUnknownMembers(true)); err != nil {
 		return op, fmt.Errorf("decode relay adoption: %w", err)
 	}
 	if op.ProjectID != projectID || op.SourceInstanceUID != s.InstanceUID {

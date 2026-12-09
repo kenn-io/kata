@@ -27,7 +27,6 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/agentsview"
-	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
@@ -1894,6 +1893,7 @@ func runDaemonProcess(
 	// Start the Events worker only after the last fallible startup step, so an
 	// earlier failure cannot leave it running past the store closing.
 	mcpEvents, mcpEventsReason := startDaemonMCPEvents(ctx, workers, dcfg, ns.DBHash, store, broadcaster, daemonLog)
+	adoptionCallbacks := federation.NewAdoptionCallbacks(store, config.DefaultFederationCredentialStore())
 	srv := daemon.NewServer(daemon.ServerConfig{
 		CronExecution:             dcfg.Cron,
 		LocalEmbeddings:           localSetup,
@@ -1919,55 +1919,47 @@ func runDaemonProcess(
 		FederationPullOnce: func(ctx context.Context, binding db.FederationBinding, credential config.FederationCredential) error {
 			return federation.SyncFederationPullOnlyOnceWithPulledEvents(ctx, store, binding, credential, client.Opts{}, publisher.Events)
 		},
-		EmbeddingWake:     embeddingWake,
-		FederationCatalog: append([]config.CatalogDaemonConfig(nil), dcfg.Daemons...),
-		FederationAdoptionPublish: func(ctx context.Context, c config.CatalogDaemonConfig, raw []byte, preview bool) (api.FederationPublicationBody, error) {
-			h, err := federation.NewHubClient(ctx, c)
-			if err != nil {
-				return api.FederationPublicationBody{}, err
-			}
-			return h.PublishFederationProject(ctx, raw, preview)
-		},
-		FederationAdoptionSync: func(ctx context.Context, b db.FederationBinding, c config.FederationCredential, pulled func(int64, []db.Event), drained func(context.Context, db.FederationBinding) error) error {
-			return federation.SyncFederationOnceWithCallbacks(ctx, store, b, c, client.Opts{}, pulled, drained)
-		},
-		WebDaemons:             append([]config.CatalogDaemonConfig(nil), dcfg.Daemons...),
-		WebSyncHubs:            dcfg.WebSyncHubs(),
-		ActiveWebDaemon:        dcfg.ActiveDaemon,
-		GitHubSyncFetcher:      gitHubSyncFetcher,
-		GitHubSyncConfig:       dcfg.GitHubSync,
-		GitHubSyncWake:         gitHubSyncWake,
-		GitHubSyncProgress:     gitHubSyncProgress,
-		NotionSyncFetcher:      notionSyncFetcher,
-		NotionSyncConfig:       dcfg.NotionSync,
-		NotionSyncWake:         notionSyncWake,
-		NotionSyncProgress:     notionSyncProgress,
-		TickTickSyncFetcher:    tickTickSyncFetcher,
-		TickTickSyncConfig:     dcfg.TickTickSync,
-		TickTickSyncWake:       tickTickSyncWake,
-		TickTickSyncProgress:   tickTickSyncProgress,
-		PlaneSyncFetcher:       planeSyncFetcher,
-		PlaneSyncConfig:        dcfg.PlaneSync,
-		PlaneSyncWake:          planeSyncWake,
-		PlaneSyncProgress:      planeSyncProgress,
-		LinearSyncFetcher:      linearSyncFetcher,
-		LinearSyncConfig:       dcfg.LinearSync,
-		LinearSyncWake:         linearSyncWake,
-		LinearSyncProgress:     linearSyncProgress,
-		TwentySyncFetcher:      twentySyncFetcher,
-		TwentySyncConfig:       dcfg.TwentySync,
-		TwentySyncWake:         twentySyncWake,
-		TwentySyncProgress:     twentySyncProgress,
-		TodoistSyncFetcher:     todoistSyncFetcher,
-		TodoistSyncConfig:      dcfg.TodoistSync,
-		TodoistSyncWake:        todoistSyncWake,
-		TodoistSyncProgress:    todoistSyncProgress,
-		ExternalRootRegistry:   externalRootRegistry,
-		ExternalRootService:    externalRootService,
-		ExternalRootReconciler: externalRootReconciler,
-		ExternalRootWake:       externalRootWake,
-		FederationPushPending:  federation.DirectSpokePushPending(store, publisher.Events),
-		FederationHubClient:    federation.CredentialHTTPClient,
+		EmbeddingWake:             embeddingWake,
+		FederationCatalog:         append([]config.CatalogDaemonConfig(nil), dcfg.Daemons...),
+		FederationAdoptionPublish: adoptionCallbacks.Publish,
+		FederationAdoptionSync:    adoptionCallbacks.Sync,
+		WebDaemons:                append([]config.CatalogDaemonConfig(nil), dcfg.Daemons...),
+		WebSyncHubs:               dcfg.WebSyncHubs(),
+		ActiveWebDaemon:           dcfg.ActiveDaemon,
+		GitHubSyncFetcher:         gitHubSyncFetcher,
+		GitHubSyncConfig:          dcfg.GitHubSync,
+		GitHubSyncWake:            gitHubSyncWake,
+		GitHubSyncProgress:        gitHubSyncProgress,
+		NotionSyncFetcher:         notionSyncFetcher,
+		NotionSyncConfig:          dcfg.NotionSync,
+		NotionSyncWake:            notionSyncWake,
+		NotionSyncProgress:        notionSyncProgress,
+		TickTickSyncFetcher:       tickTickSyncFetcher,
+		TickTickSyncConfig:        dcfg.TickTickSync,
+		TickTickSyncWake:          tickTickSyncWake,
+		TickTickSyncProgress:      tickTickSyncProgress,
+		PlaneSyncFetcher:          planeSyncFetcher,
+		PlaneSyncConfig:           dcfg.PlaneSync,
+		PlaneSyncWake:             planeSyncWake,
+		PlaneSyncProgress:         planeSyncProgress,
+		LinearSyncFetcher:         linearSyncFetcher,
+		LinearSyncConfig:          dcfg.LinearSync,
+		LinearSyncWake:            linearSyncWake,
+		LinearSyncProgress:        linearSyncProgress,
+		TwentySyncFetcher:         twentySyncFetcher,
+		TwentySyncConfig:          dcfg.TwentySync,
+		TwentySyncWake:            twentySyncWake,
+		TwentySyncProgress:        twentySyncProgress,
+		TodoistSyncFetcher:        todoistSyncFetcher,
+		TodoistSyncConfig:         dcfg.TodoistSync,
+		TodoistSyncWake:           todoistSyncWake,
+		TodoistSyncProgress:       todoistSyncProgress,
+		ExternalRootRegistry:      externalRootRegistry,
+		ExternalRootService:       externalRootService,
+		ExternalRootReconciler:    externalRootReconciler,
+		ExternalRootWake:          externalRootWake,
+		FederationPushPending:     federation.DirectSpokePushPending(store, publisher.Events),
+		FederationHubClient:       federation.CredentialHTTPClient,
 		CloseThrottle: daemon.CloseThrottlePolicy{
 			SiblingBurstEnabled: dcfg.Close.Throttle.ThrottleEnabled(),
 			SiblingBurstWindow:  closeThrottleWindow,
@@ -2313,10 +2305,8 @@ func startFederationRunner(
 	forwardWakes := daemon.SubscribeFederationWakes(publisher.Broadcaster, store, wake.WakeProject, wake.WakeAll)
 	workers.Go(func() { forwardWakes(ctx) })
 	runner := &federation.Runner{
-		DB: store,
-		OnRelayDrained: func(ctx context.Context, b db.FederationBinding) error {
-			return daemon.FinalizeFederationAdoptionAfterSync(ctx, daemon.ServerConfig{DB: store, FederationCredentials: config.DefaultFederationCredentialStore()}, b)
-		},
+		DB:                store,
+		OnRelayDrained:    federation.NewAdoptionCallbacks(store, config.DefaultFederationCredentialStore()).OnRelayDrained,
 		Interval:          federationRunnerInterval(),
 		Wake:              wake,
 		DrainAdmission:    drainAdmission,

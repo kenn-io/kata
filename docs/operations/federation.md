@@ -456,6 +456,8 @@ operation has no automatic expiry. The source remains paused until the active
 credential and binding are durable, the first baseline has been applied and a
 fully drained sync turn validates deliveries, root receipts, claims and
 quarantine. Successful request or sync timestamps alone do not release it.
+Don't run an older kata binary against a database with a pending adoption,
+because it doesn't know the source pause. Finish or cancel the adoption first.
 
 ### Retry or disconnect publication
 

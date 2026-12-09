@@ -104,17 +104,10 @@ func newAdoptionLocalDaemon(t *testing.T, store db.Storage, catalog []config.Cat
 
 func newAdoptionLocalDaemonUsing(t *testing.T, store db.Storage, catalog []config.CatalogDaemonConfig, credentials config.FederationCredentialStore, configure ...func(*daemon.ServerConfig)) projectAccessFixture {
 	t.Helper()
+	adoptionCallbacks := federation.NewAdoptionCallbacks(store, credentials)
 	cfg := daemon.ServerConfig{DB: store, Auth: config.AuthConfig{Token: "local-owner-test-token"}, FederationCredentials: credentials, FederationCatalog: catalog,
-		FederationAdoptionPublish: func(ctx context.Context, c config.CatalogDaemonConfig, raw []byte, preview bool) (api.FederationPublicationBody, error) {
-			h, err := federation.NewHubClient(ctx, c)
-			if err != nil {
-				return api.FederationPublicationBody{}, err
-			}
-			return h.PublishFederationProject(ctx, raw, preview)
-		},
-		FederationAdoptionSync: func(ctx context.Context, b db.FederationBinding, c config.FederationCredential, pulled func(int64, []db.Event), drained func(context.Context, db.FederationBinding) error) error {
-			return federation.SyncFederationOnceWithCallbacks(ctx, store, b, c, client.Opts{}, pulled, drained)
-		},
+		FederationAdoptionPublish: adoptionCallbacks.Publish,
+		FederationAdoptionSync:    adoptionCallbacks.Sync,
 	}
 	for _, apply := range configure {
 		apply(&cfg)

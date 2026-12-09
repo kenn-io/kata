@@ -66,6 +66,20 @@ func RunFederationAdoptionFence(t *testing.T, store db.Storage) {
 	read, err := adoption.FederationAdoption(ctx, source.ID)
 	require.NoError(t, err)
 	require.Equal(t, op, read)
+	// An unrecognized marker member must not be silently discarded.
+	nativeMarker := store.(interface {
+		ExecContext(context.Context, string, ...any) (sql.Result, error)
+		QueryRowContext(context.Context, string, ...any) *sql.Row
+	})
+	key := db.FederationAdoptionPrefix + source.UID
+	var marker string
+	require.NoError(t, nativeMarker.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, key).Scan(&marker))
+	_, err = nativeMarker.ExecContext(ctx, `UPDATE meta SET value=$1 WHERE key=$2`, marker[:len(marker)-1]+`,"unknown":true}`, key)
+	require.NoError(t, err)
+	_, err = adoption.FederationAdoption(ctx, source.ID)
+	require.Error(t, err)
+	_, err = nativeMarker.ExecContext(ctx, `UPDATE meta SET value=$1 WHERE key=$2`, marker, key)
+	require.NoError(t, err)
 	beforeEvents, err := store.EventsAfter(ctx, db.EventsAfterParams{Limit: 1000})
 	require.NoError(t, err)
 	beforeLabels, err := store.LabelsByIssue(ctx, issue.ID)
