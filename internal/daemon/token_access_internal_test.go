@@ -15,28 +15,45 @@ import (
 )
 
 // Contract: a read-only token reaches no mutating operation except the two
-// named exceptions, so a write operation tagged with read capability fails here.
+// named exceptions, so a write operation tagged with read capability fails
+// here. It is refused only the reads that need administrator or federation
+// authority, so a new read an ordinary identity token may call, tagged with
+// another capability, fails here too.
 func TestReadOnlyTokenOperationsDoNotMutate(t *testing.T) {
 	srv := NewServer(ServerConfig{})
 	t.Cleanup(func() { _ = srv.Close() })
 
-	var exceptions []string
+	var allowedMutations, refusedReads []string
 	for _, pathItem := range srv.API().OpenAPI().Paths {
 		for _, operation := range []*huma.Operation{
 			pathItem.Get, pathItem.Put, pathItem.Post, pathItem.Delete,
 			pathItem.Options, pathItem.Head, pathItem.Patch, pathItem.Trace,
 		} {
-			if operation == nil || !readOnlyTokenOperationAllowed(operation.OperationID) {
+			if operation == nil {
 				continue
 			}
 			policy, ok := hostOperationPolicy(operation.OperationID)
 			require.True(t, ok, operation.OperationID)
-			if policy.Mutation {
-				exceptions = append(exceptions, operation.OperationID)
+			allowed := readOnlyTokenOperationAllowed(operation.OperationID)
+			if allowed && policy.Mutation {
+				allowedMutations = append(allowedMutations, operation.OperationID)
+			}
+			if !allowed && !policy.Mutation {
+				refusedReads = append(refusedReads, operation.OperationID)
 			}
 		}
 	}
-	assert.ElementsMatch(t, []string{"resolveProject", "captureTelemetryEvent"}, exceptions)
+	assert.ElementsMatch(t, []string{"resolveProject", "captureTelemetryEvent"}, allowedMutations)
+	assert.ElementsMatch(t, []string{
+		// Token, team and project-access administration.
+		"listTokens", "listTeams", "showTeam", "getProjectAccess",
+		// Connector administration and operator diagnostics.
+		"doctor", "listConnectors", "listConnectorFields", "getConnectorStatus", "getExternalRootBridge",
+		// Federation transport and administration, authorized by enrollment.
+		"federatedDocbankCapabilities", "federatedDocbankContent", "getFederationProjectMetadata",
+		"pollFederationProjectEvents", "searchFederationProject", "watchFederationProjectEvents",
+		"listFederationEnrollments",
+	}, refusedReads)
 	assert.False(t, readOnlyTokenOperationAllowed("noSuchOperation"))
 }
 

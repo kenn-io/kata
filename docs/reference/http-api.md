@@ -747,12 +747,14 @@ passing zero keeps the existing non-expiring ordinary credential.
 { "actor": "viewer-1", "name": "laptop", "access": "read" }
 ```
 
-A read-only token reads everything its account can read: issues, comments,
-events, the event stream, and the UI snapshot. Every operation that changes
-state returns `403 token_read_only`, including token administration. The token
-can still resolve a project by name or alias, but resolving never attaches a
-first-seen alias for it, and a `start_path` resolve returns
-`403 token_read_only`. MCP write tools stay listed and fail the same way. The
+A read-only token reads what its account can read: issues, comments, events,
+the event stream, issue-sync status, and the UI snapshot. The history of a
+deleted issue stays limited to callers who could restore it, so a read-only
+token does not see it. Every API operation that changes state returns
+`403 token_read_only`, including token administration. The token can still
+resolve a project by name or alias, but resolving never attaches a first-seen
+alias for it, and a `start_path` resolve returns `403 token_read_only`. MCP
+write tools stay listed and fail the same way. The
 access level is fixed when the token is created. Creating a read-only token
 requires identity mode; otherwise the request returns
 `409 token_identity_mode_required`.
@@ -760,7 +762,10 @@ requires identity mode; otherwise the request returns
 Token rows include `access`. `GET /api/v1/instance` reports `auth.access` for a
 database-backed token, and reports `web_ui_capabilities.writable` as `false`
 for a read-only one. A browser session signed in with a read-only token keeps
-the existing browser `403 read_only` code for refused mutations.
+the existing browser `403 read_only` code for refused mutations, and a
+read-only issue-scoped token keeps `403 scoped_operation_forbidden` outside its
+subtree. Federation connect refuses a read-only hub token with
+`409 hub_readonly`, as it does a read-only listener.
 
 ## Issue-scoped credentials
 

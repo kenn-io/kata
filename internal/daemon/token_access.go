@@ -18,8 +18,10 @@ func errTokenReadOnly() error {
 }
 
 // readOnlyTokenOperationAllowed reports whether a read-only token may call
-// operationID. Read operations are allowed, plus two that change nothing a
+// operationID. Read operations are allowed, plus three that change nothing a
 // reader can see:
+//   - getIssueSyncStatus: a status read tagged manage with the other issue-sync
+//     routes; its handler admits every identity token.
 //   - resolveProject: the handler refuses its alias-attaching and start_path
 //     forms for read-only tokens.
 //   - captureTelemetryEvent: anonymous usage capture with no project data. The
@@ -29,7 +31,7 @@ func errTokenReadOnly() error {
 // Unknown operations are refused.
 func readOnlyTokenOperationAllowed(operationID string) bool {
 	switch operationID {
-	case "resolveProject", "captureTelemetryEvent":
+	case "getIssueSyncStatus", "resolveProject", "captureTelemetryEvent":
 		return true
 	}
 	policy, ok := hostOperationPolicy(operationID)

@@ -5,7 +5,7 @@ import { setGeneratedFetch } from '../lib/api/client'
 import type { MutationContext } from '../lib/mutations/controller'
 import type { TokenOut } from '../lib/api/generated'
 import CredentialAudit from './CredentialAudit.svelte'
-import { requestURL } from '../test/fetch'
+import { requestJSON, requestURL } from '../test/fetch'
 
 const tokens: TokenOut[] = [
   {
@@ -143,13 +143,15 @@ describe('CredentialAudit', () => {
   })
 
   it('creates a read-only token when Read-only is checked', async () => {
-    setGeneratedFetch(async () => Response.json({ plaintext: 'example-secret', token: tokens[0] }))
-    const drafts: unknown[] = []
+    const bodies: unknown[] = []
+    setGeneratedFetch(async (_input, init) => {
+      bodies.push(requestJSON(init?.body))
+      return Response.json({ plaintext: 'example-secret', token: tokens[0] })
+    })
     const onMutation = async (
-      draft: unknown,
+      _draft: unknown,
       mutate: (context: MutationContext) => Promise<unknown>,
     ) => {
-      drafts.push(draft)
       await mutate({ headers: new Headers(), body: (body) => body })
       return true
     }
@@ -159,8 +161,8 @@ describe('CredentialAudit', () => {
     await fireEvent.input(screen.getByLabelText('Name'), { target: { value: 'Build' } })
     await fireEvent.click(screen.getByRole('checkbox', { name: 'Read-only' }))
     await fireEvent.click(screen.getByRole('button', { name: 'Create' }))
-    await waitFor(() => expect(drafts).toHaveLength(1))
-    expect(drafts[0]).toEqual({ actor: 'example-bot', name: 'Build', access: 'read' })
+    await waitFor(() => expect(bodies).toHaveLength(1))
+    expect(bodies[0]).toEqual({ actor: 'example-bot', name: 'Build', access: 'read' })
   })
 
   it('marks a read-only credential', () => {

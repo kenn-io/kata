@@ -1106,8 +1106,9 @@ read-only token:
 kata tokens create --actor viewer --name laptop --read-only
 ```
 
-The CLI, TUI, web UI, and MCP tools then refuse every write with
-`token_read_only`, and the TUI and web UI show the connection as read-only.
+The daemon then refuses every write made with that token from the CLI, TUI,
+web UI, and MCP tools, and the TUI and web UI show the connection as read-only.
+See [Read-only tokens](http-api.md#read-only-tokens) for the error codes.
 
 Kata refuses `tokens create` when a shared token is configured but
 `require_token_identity` is false, preventing you from minting a credential

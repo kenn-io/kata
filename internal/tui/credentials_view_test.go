@@ -311,7 +311,7 @@ func TestCredentialsViewRendersRedactedFieldsAndSanitizesTerminalContent(t *test
 	m.credentials.available = true
 	m.credentials.observedAt = created.Add(30 * time.Minute)
 	m.credentials.tokens = []TokenInfo{{
-		ID: 12, Name: &name, Actor: "agent\u202eactor", State: "revoked",
+		ID: 12, Name: &name, Actor: "agent\u202eactor", State: "revoked", Access: "read",
 		Scope:     &TokenScopeInfo{Kind: "issue_subtree", ProjectUID: "01PROJECT", RootIssueUID: "01ROOT"},
 		CreatedAt: created, ExpiresAt: &expires, LastUsedAt: &used, RevokedAt: &revoked,
 	}}
@@ -321,7 +321,7 @@ func TestCredentialsViewRendersRedactedFieldsAndSanitizesTerminalContent(t *test
 	assert.Contains(t, rendered, "state revoked")
 	assert.Contains(t, rendered, "ID 12")
 	assert.Contains(t, rendered, "name deploy\\nnext")
-	assert.Contains(t, rendered, "actor agentactor")
+	assert.Contains(t, rendered, "actor agentactor  access read")
 	assert.Contains(t, rendered, "scope issue_subtree")
 	assert.Contains(t, rendered, "project 01PROJECT")
 	assert.Contains(t, rendered, "root 01ROOT")

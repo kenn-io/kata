@@ -41,6 +41,9 @@ func TestReadOnlyToken_ReadsSucceed(t *testing.T) {
 
 	resp, bs = envDoRaw(t, env, http.MethodGet, "/api/v1/events?after_id=0", nil, bearer("viewer-token"))
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", bs)
+
+	resp, bs = envDoRaw(t, env, http.MethodGet, projectPath(pid)+"/issue-sync/github/status", nil, bearer("viewer-token"))
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", bs)
 }
 
 func TestReadOnlyToken_MutationsRefused(t *testing.T) {
@@ -126,10 +129,15 @@ func TestReadOnlyToken_InstanceReportsAccess(t *testing.T) {
 }
 
 func TestCreateToken_ReadAccess(t *testing.T) {
-	plain := testenv.New(t, testenv.WithAuthToken("bootstrap-token"))
-	resp, bs := envDoRaw(t, plain, http.MethodPost, "/api/v1/tokens",
-		map[string]any{"actor": "viewer", "access": "read"}, bearer("bootstrap-token"))
+	// A local no-auth daemon may pre-provision write tokens, but a read-only
+	// token needs identity mode like a scoped one.
+	local := testenv.New(t)
+	resp, bs := envDoRaw(t, local, http.MethodPost, "/api/v1/tokens",
+		map[string]any{"actor": "viewer", "access": "read"}, nil)
 	assertAPIError(t, resp.StatusCode, bs, http.StatusConflict, "token_identity_mode_required")
+	resp, bs = envDoRaw(t, local, http.MethodPost, "/api/v1/tokens",
+		map[string]any{"actor": "writer"}, nil)
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", bs)
 
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	for access, want := range map[string]string{"read": "read", "": "write"} {

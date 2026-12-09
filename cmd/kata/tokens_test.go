@@ -512,6 +512,9 @@ func TestTokensCreateCommand_ReadOnly(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, db.APITokenAccessRead, viewer.Access)
 
+	agentOut := requireCmdOutput(t, env, "--agent", "tokens", "create", "--actor", "agent-viewer", "--name", "laptop", "--read-only")
+	assert.Contains(t, agentOut, " actor=agent-viewer name=laptop access=read\n")
+
 	out = requireCmdOutput(t, env, "tokens", "create", "--actor", "writer")
 	assert.Contains(t, out, "access=write")
 	writer, err := env.DB.ResolveAPIToken(t.Context(), extractTokenPlaintext(t, out))
@@ -532,7 +535,7 @@ func TestTokensCreateCommand_ReadOnly(t *testing.T) {
 	listed := requireCmdOutput(t, env, "tokens", "list")
 	assert.Contains(t, listed, "id  actor  name  access  scope")
 	assert.Contains(t, listed, strconv.FormatInt(viewer.ID, 10)+"  viewer    read  ")
-	agentOut := requireCmdOutput(t, env, "--agent", "tokens", "list")
+	agentOut = requireCmdOutput(t, env, "--agent", "tokens", "list")
 	assert.Contains(t, agentOut, "- id="+strconv.FormatInt(viewer.ID, 10)+" actor=viewer access=read")
 	assert.Contains(t, agentOut, "- id="+strconv.FormatInt(writer.ID, 10)+" actor=writer access=write")
 }
