@@ -9,6 +9,14 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Tell a refused link apart from a read-only project. For projects without a
+  relay, a link write is refused with `409 link_server_mismatch` when one
+  project is a spoke (a disabled spoke binding counts) and the other is not a
+  spoke of the same hub, with the two projects in `data.spoke_project` and
+  `data.other_project`. A link write refused by a relay boundary returns
+  `409 relay_link_unsupported`. A client creating or editing an issue can retry
+  without the link (API `0.110.0`; older daemons return `federated_read_only`).
+  See [links between spoke projects](operations/federation.md#adopting-an-existing-project).
 - Keep OpenCode subagents focused: a session started with a parent, such as a
   task-tool subagent, no longer gets the Kata contract or the lead's inbox in
   either generated plugin; the lead keeps both. With v1 plugins, children still
@@ -16,6 +24,17 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `kata agent-hook install opencode` with your original flags and restart
   OpenCode. See
   [Native extension setup](workflows/agents.md#native-extension-setup).
+- Archive and restore cron jobs and workflows in `kata tui`: press `x` on the
+  Jobs or Workflows tab to archive the selected definition, or restore it when
+  it is archived, and `a` on a list to show archived definitions. `x` acts on the
+  revision you selected, so a concurrent change is refused and nothing changes.
+  See the [`kata tui` keys](reference/cli.md#daemon-and-diagnostics).
+- Deduplicate MCP Events webhooks by `webhook-id`: each staged delivery now
+  signs its own message ID instead of reusing `eventId`, and a retry keeps the
+  same ID, including for messages staged before the upgrade. Native MCP
+  `events/subscribe` and refresh refuse a private callback without a trusted
+  grant with `Forbidden` (`-32024`) and `destination_not_allowed`. See
+  [MCP Events webhook delivery](operations/mcp-events.md#deduplicate-by-webhook-id).
 - See why a closed issue closed: `kata show` prints `[closed · done]`, or
   `[closed · superseded by abcd]` and `[closed · duplicate of abcd]` when the
   close named a successor, and `kata search` and `kata list` show the same
@@ -24,6 +43,23 @@ All notable changes to kata, grouped by release. Versioned releases start with
   caller's history shows the close and the caller can read it (API `0.111.0`;
   older daemons omit it and the CLI prints the reason alone). See
   [Closed issue successor](reference/http-api.md#closed-issue-successor).
+
+**Bug fixes**
+
+- Refuse a source import (the imports API or an issue sync) on SQLite when an
+  imported parent link would close a cycle with local parent links, writing
+  nothing from the batch, as PostgreSQL already did. Before, SQLite stored the
+  link and left a parent loop that kept both issues from closing.
+- Return `400 validation` from the imports API for an imported parent link that
+  would close a cycle, and `409 parent_already_set` for one that targets an
+  issue that already has a local parent, matching the links API. Before, both
+  backends answered these with `500`.
+- Accept a source import that swaps an imported parent and child in one batch,
+  whatever the order of its items. An import now removes every link its source
+  dropped, across the batch, before adding any, so a batch is judged on its end
+  state.
+  Before, PostgreSQL refused such a batch with a parent cycle when the item
+  adding the new parent came first.
 
 ## 0.26.0
 <small>2026-12-08</small>
