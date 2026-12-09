@@ -335,7 +335,7 @@ func TestPublishTickTickRecoversCompletionBeforeFirstImport(t *testing.T) {
 }
 
 func TestPublishTickTickRemoteEditAfterLostCreate(t *testing.T) {
-	for _, scenario := range []string{"native_unchanged", "native_edited", "failed_attachment"} {
+	for _, scenario := range []string{"native_unchanged", "native_edited", "failed_attachment", "remote_checklist"} {
 		t.Run(scenario, func(t *testing.T) {
 			store, binding := adapterDB(t)
 			issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: binding.ProjectID, Title: "Native", Body: "Original body", Author: "worker"})
@@ -381,6 +381,12 @@ func TestPublishTickTickRemoteEditAfterLostCreate(t *testing.T) {
 				require.NoError(t, err)
 			}
 			task.Title, task.Content = "Remote title", "Remote body"
+			if scenario == "remote_checklist" {
+				task.Title, task.Content = issue.Title, issue.Body
+				task.Items = []ChecklistItem{{ID: "item-1", Title: "Remote step"}}
+				wantTitle = issue.Title
+				wantBody = "Original body\n\n- [ ] Remote step\n\n---\nImported from TickTick: https://ticktick.com/webapp/#p/project-1/tasks/task-1"
+			}
 			now = now.Add(31 * time.Minute)
 			*clientNow = now
 			if scenario == "failed_attachment" {

@@ -211,9 +211,9 @@ func (s *ticktickPublishSession) readCreated(ctx context.Context, identity db.Is
 		return zero, err
 	}
 	if prepared != nil {
-		// Baseline the published content so the first import applies a remote
-		// title or content edit made before recovery.
-		task.Title, task.Content = prepared.Title, prepared.Content
+		// Baseline only published fields so the first import applies remote
+		// additions and edits made before recovery.
+		task = Task{ProjectID: task.ProjectID, Title: prepared.Title, Content: prepared.Content}
 	}
 	baseline, err := taskPublicationBaseline(task, identity.ContentBaseline, observed.Version)
 	if err != nil {
