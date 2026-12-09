@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -31,19 +32,26 @@ func clientPublicationEnvelope(t *testing.T) []byte {
 func TestPublicationClientRedirectsAndErrorMapping(t *testing.T) {
 	for _, mode := range []string{"redirect-publication", "cross-origin", "success", "preflight", "conflict"} {
 		t.Run(mode, func(t *testing.T) {
-			posts, leaked := 0, 0
-			other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { leaked++; w.WriteHeader(http.StatusInternalServerError) }))
+			var posts, leaked atomic.Int32
+			type requestObservation struct {
+				authorization string
+				body          []byte
+				err           error
+			}
+			observations := make(chan requestObservation, 2)
+			other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				leaked.Add(1)
+				w.WriteHeader(http.StatusInternalServerError)
+			}))
 			t.Cleanup(other.Close)
 			envelope := clientPublicationEnvelope(t)
 			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				require.Equal(t, "Bearer account-fixture", r.Header.Get("Authorization"))
 				w.Header().Set("Content-Type", "application/json")
 				switch r.URL.Path {
 				case "/api/v1/federation/publications":
-					posts++
-					raw, err := io.ReadAll(r.Body)
-					require.NoError(t, err)
-					require.Contains(t, string(raw), string(envelope), "transmit exact frozen bytes")
+					posts.Add(1)
+					raw, readErr := io.ReadAll(r.Body)
+					observations <- requestObservation{r.Header.Get("Authorization"), raw, readErr}
 					if mode == "redirect-publication" {
 						http.Redirect(w, r, "/redirected", http.StatusTemporaryRedirect)
 						return
@@ -63,7 +71,7 @@ func TestPublicationClientRedirectsAndErrorMapping(t *testing.T) {
 					}
 					_, _ = w.Write([]byte(`{"status":"published","project_uid":"01K00000000000000000000001","project_id":42,"project_name":"published-project","account":"publisher","visibility":"all","counts":{"issues":2,"comments":2,"events":2},"replayed":false}`))
 				default:
-					leaked++
+					leaked.Add(1)
 					w.WriteHeader(500)
 				}
 			}))
@@ -88,14 +96,18 @@ func TestPublicationClientRedirectsAndErrorMapping(t *testing.T) {
 				require.NotContains(t, err.Error(), "private upstream diagnostic")
 				require.NotContains(t, err.Error(), "account-fixture")
 			}
-			require.Zero(t, leaked)
-			require.Equal(t, 1, posts)
+			require.Zero(t, leaked.Load())
+			require.EqualValues(t, 1, posts.Load())
+			observation := <-observations
+			require.NoError(t, observation.err)
+			require.Equal(t, "Bearer account-fixture", observation.authorization)
+			require.Contains(t, string(observation.body), string(envelope), "transmit exact frozen bytes")
 			if mode == "redirect-publication" || mode == "cross-origin" {
 				mode = "success"
 				result, err := client.PublishFederationProject(t.Context(), envelope, false)
 				require.NoError(t, err, "redirect refusal retains the original pinned origin")
 				require.Equal(t, int64(42), result.ProjectID)
-				require.Zero(t, leaked)
+				require.Zero(t, leaked.Load())
 			}
 		})
 	}

@@ -74,6 +74,11 @@ func RunFederationPublication(t *testing.T, store db.Storage, backend Backend) {
 	require.Equal(t, "project.created", result.CatalogEvent.Type)
 	require.Equal(t, p.ProjectUID, result.Project.UID)
 	require.NotEqual(t, int64(71), result.Project.ID)
+	binding, err := store.FederationBindingByProject(ctx, result.Project.ID)
+	require.NoError(t, err)
+	require.Equal(t, db.FederationRoleHub, binding.Role)
+	require.True(t, binding.Enabled)
+	require.Equal(t, result.Project.UID, binding.HubProjectUID)
 	for _, record := range p.Records {
 		switch r := record.(type) {
 		case *db.IssueExport:

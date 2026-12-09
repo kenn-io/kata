@@ -1,4 +1,4 @@
-package jsonl_test
+package federationpublication_test
 
 import (
 	"bytes"
@@ -21,7 +21,7 @@ import (
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
 	"go.kenn.io/kata/internal/db/sqlitestore"
-	"go.kenn.io/kata/internal/jsonl"
+	"go.kenn.io/kata/internal/federationpublication"
 )
 
 func publicationSource(t *testing.T, backend string) (db.Storage, db.Project) {
@@ -49,7 +49,7 @@ func publicationSource(t *testing.T, backend string) (db.Storage, db.Project) {
 
 func capturePublication(t *testing.T, source db.Storage, p db.Project) db.FederationPublication {
 	t.Helper()
-	publication, err := jsonl.CaptureFederationPublication(t.Context(), source, p.ID, db.FederationPublication{
+	publication, err := federationpublication.Capture(t.Context(), source, p.ID, db.FederationPublication{
 		OperationUID: "01K00000000000000000000005", SourceInstanceUID: source.InstanceUID(),
 		ProjectUID: p.UID, TargetInstanceUID: "01K00000000000000000000006", ProjectName: p.Name,
 	})
@@ -100,7 +100,7 @@ func TestFederationPublicationRejectsAttribution(t *testing.T) {
 				ProjectUID: p.UID, AuthorityUID: source.InstanceUID(),
 				KeyID: db.RootPublicKeyID(public), PublicKey: public,
 			}))
-			_, err = jsonl.CaptureFederationPublication(t.Context(), source, p.ID, db.FederationPublication{
+			_, err = federationpublication.Capture(t.Context(), source, p.ID, db.FederationPublication{
 				OperationUID: "01K00000000000000000000005", SourceInstanceUID: source.InstanceUID(),
 				ProjectUID: p.UID, ProjectName: p.Name, TargetInstanceUID: "01K00000000000000000000006",
 			})
@@ -112,12 +112,12 @@ func TestFederationPublicationRejectsAttribution(t *testing.T) {
 func TestFederationPublicationClosedEnvelope(t *testing.T) {
 	source, p := publicationSource(t, "sqlite")
 	publication := capturePublication(t, source, p)
-	contents, err := jsonl.EncodeFederationPublication(publication)
+	contents, err := federationpublication.Encode(publication)
 	require.NoError(t, err)
-	decoded, err := jsonl.DecodeFederationPublication(contents)
+	decoded, err := federationpublication.Decode(contents)
 	require.NoError(t, err)
 	require.Equal(t, publication, decoded)
-	encoded, err := jsonl.EncodeFederationPublication(decoded)
+	encoded, err := federationpublication.Encode(decoded)
 	require.NoError(t, err)
 	require.Equal(t, contents, encoded)
 	for _, r := range decoded.Records {
@@ -129,24 +129,16 @@ func TestFederationPublicationClosedEnvelope(t *testing.T) {
 		bytes.Replace(contents, []byte(`"version":1`), []byte(`"version":1,"visibility":"all"`), 1),
 		bytes.Replace(contents, []byte(`"title":"Portable issue"`), []byte(`"title":"altered"`), 1),
 	} {
-		_, err := jsonl.DecodeFederationPublication(bad)
+		_, err := federationpublication.Decode(bad)
 		require.ErrorIs(t, err, db.ErrFederationPublicationInvalid)
 	}
 	for _, kind := range []string{"meta", "future"} {
 		bad := publicationWithRecordKind(t, contents, "issue", kind)
-		_, err := jsonl.DecodeFederationPublication(bad)
+		_, err := federationpublication.Decode(bad)
 		require.ErrorIs(t, err, db.ErrFederationPublicationInvalid)
 		require.Contains(t, err.Error(), "unsupported record kind")
 	}
-}
-
-// Version 1 freezes one typed record shape. A digest over a different shape
-// must not be accepted and later fail to re-encode as that same operation.
-func TestFederationPublicationRejectsAmbiguousRecordShape(t *testing.T) {
-	source, p := publicationSource(t, "sqlite")
-	publication := capturePublication(t, source, p)
-	encoded, err := jsonl.EncodeFederationPublication(publication)
-	require.NoError(t, err)
+	// A valid digest must not admit a record shape that cannot round-trip.
 	var wire map[string]jsontext.Value
 	require.NoError(t, json.Unmarshal(encoded, &wire))
 	var records []map[string]jsontext.Value
@@ -172,7 +164,7 @@ func TestFederationPublicationRejectsAmbiguousRecordShape(t *testing.T) {
 	require.NoError(t, err)
 	malformed, err := json.Marshal(wire)
 	require.NoError(t, err)
-	_, err = jsonl.DecodeFederationPublication(malformed)
+	_, err = federationpublication.Decode(malformed)
 	require.ErrorIs(t, err, db.ErrFederationPublicationInvalid)
 }
 
@@ -218,7 +210,7 @@ func TestFederationPublicationCaptureRejectsOriginalCorruption(t *testing.T) {
 				_, err := source.(*pgstore.Store).ExecContext(t.Context(), query+"$1", p.ID)
 				require.NoError(t, err)
 			}
-			_, err := jsonl.CaptureFederationPublication(t.Context(), source, p.ID, db.FederationPublication{OperationUID: "01K00000000000000000000005", SourceInstanceUID: source.InstanceUID(), ProjectUID: p.UID, TargetInstanceUID: "01K00000000000000000000006", ProjectName: p.Name})
+			_, err := federationpublication.Capture(t.Context(), source, p.ID, db.FederationPublication{OperationUID: "01K00000000000000000000005", SourceInstanceUID: source.InstanceUID(), ProjectUID: p.UID, TargetInstanceUID: "01K00000000000000000000006", ProjectName: p.Name})
 			require.ErrorIs(t, err, db.ErrFederationPublicationInvalid)
 		})
 	}
@@ -246,9 +238,9 @@ func TestFederationPublicationPreservesPayloadBytes(t *testing.T) {
 			_, err := executor.ExecContext(t.Context(), query, payload, original.ID)
 			require.NoError(t, err)
 			publication := capturePublication(t, source, p)
-			wire, err := jsonl.EncodeFederationPublication(publication)
+			wire, err := federationpublication.Encode(publication)
 			require.NoError(t, err)
-			decoded, err := jsonl.DecodeFederationPublication(wire)
+			decoded, err := federationpublication.Decode(wire)
 			require.NoError(t, err)
 			for _, record := range decoded.Records {
 				if event, ok := record.(*db.EventExport); ok && event.ID == original.ID {
@@ -269,7 +261,9 @@ type publicationBudgetSnapshot struct {
 }
 
 func (s publicationBudgetSource) BeginExportSnapshot(ctx context.Context) (db.Storage, func() error, error) {
-	snapshot, release, err := s.Storage.(relaySnapshotter).BeginExportSnapshot(ctx)
+	snapshot, release, err := s.Storage.(interface {
+		BeginExportSnapshot(context.Context) (db.Storage, func() error, error)
+	}).BeginExportSnapshot(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -288,7 +282,7 @@ func TestFederationPublicationCaptureStopsAtBudget(t *testing.T) {
 		t.Cleanup(func() { require.NoError(t, source.Close()) })
 		p, _, err := source.CreateProjectAndEvent(t.Context(), "example-project", "writer")
 		require.NoError(t, err)
-		_, err = jsonl.CaptureFederationPublication(t.Context(), source, p.ID, db.FederationPublication{OperationUID: "01K00000000000000000000005", SourceInstanceUID: source.InstanceUID(), ProjectUID: p.UID, TargetInstanceUID: "01K00000000000000000000006", ProjectName: p.Name})
+		_, err = federationpublication.Capture(t.Context(), source, p.ID, db.FederationPublication{OperationUID: "01K00000000000000000000005", SourceInstanceUID: source.InstanceUID(), ProjectUID: p.UID, TargetInstanceUID: "01K00000000000000000000006", ProjectName: p.Name})
 		require.ErrorIs(t, err, db.ErrFederationPublicationTooLarge)
 	})
 	t.Run("issue before events", func(t *testing.T) {
@@ -299,7 +293,7 @@ func TestFederationPublicationCaptureStopsAtBudget(t *testing.T) {
 		require.NoError(t, err)
 		_, _, err = source.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: p.ID, Title: "Large issue", Body: strings.Repeat("x", 8192), Author: "writer"})
 		require.NoError(t, err)
-		_, err = jsonl.CaptureFederationPublication(t.Context(), publicationBudgetSource{source}, p.ID, db.FederationPublication{OperationUID: "01K00000000000000000000005", SourceInstanceUID: source.InstanceUID(), ProjectUID: p.UID, TargetInstanceUID: "01K00000000000000000000006", ProjectName: p.Name})
+		_, err = federationpublication.Capture(t.Context(), publicationBudgetSource{source}, p.ID, db.FederationPublication{OperationUID: "01K00000000000000000000005", SourceInstanceUID: source.InstanceUID(), ProjectUID: p.UID, TargetInstanceUID: "01K00000000000000000000006", ProjectName: p.Name})
 		require.ErrorIs(t, err, db.ErrFederationPublicationTooLarge, "later event stream must never be consumed")
 	})
 }
@@ -323,7 +317,7 @@ func TestFederationPublicationHistoricalOutsideReference(t *testing.T) {
 			_, err = source.DeleteLinkAndEvent(ctx, link, ev)
 			require.NoError(t, err)
 			assertRefused := func() {
-				_, err := jsonl.CaptureFederationPublication(ctx, source, p.ID, db.FederationPublication{OperationUID: "01K00000000000000000000005", SourceInstanceUID: source.InstanceUID(), ProjectUID: p.UID, TargetInstanceUID: "01K00000000000000000000006", ProjectName: p.Name})
+				_, err := federationpublication.Capture(ctx, source, p.ID, db.FederationPublication{OperationUID: "01K00000000000000000000005", SourceInstanceUID: source.InstanceUID(), ProjectUID: p.UID, TargetInstanceUID: "01K00000000000000000000006", ProjectName: p.Name})
 				require.ErrorIs(t, err, db.ErrFederationPublicationInvalid)
 			}
 			assertRefused()
@@ -411,14 +405,14 @@ func TestFederationPublicationCapturesNativePayloads(t *testing.T) {
 				_, err = source.EditIssueAtomic(ctx, db.EditIssueAtomicParams{IssueID: issue.ID, Actor: "writer", AddRelated: []int64{peer.ID}})
 				require.NoError(t, err)
 
-				publication, err := jsonl.CaptureFederationPublication(ctx, source, project.ID, db.FederationPublication{
+				publication, err := federationpublication.Capture(ctx, source, project.ID, db.FederationPublication{
 					OperationUID: "01K00000000000000000000005", SourceInstanceUID: source.InstanceUID(),
 					ProjectUID: project.UID, TargetInstanceUID: "01K00000000000000000000006", ProjectName: project.Name,
 				})
 				require.NoError(t, err)
-				encoded, err := jsonl.EncodeFederationPublication(publication)
+				encoded, err := federationpublication.Encode(publication)
 				require.NoError(t, err)
-				decoded, err := jsonl.DecodeFederationPublication(encoded)
+				decoded, err := federationpublication.Decode(encoded)
 				require.NoError(t, err)
 
 				var sawIssueEdit, sawPriorityClear, sawRelated bool
@@ -531,7 +525,7 @@ func FuzzFederationPublicationEnvelope(f *testing.F) {
 		&db.ProjectExport{ID: 1, UID: project, Name: event.ProjectName, CreatedAt: stamp, Metadata: []byte(`{}`), Revision: 1},
 		&db.IssueExport{ID: 2, UID: issue, ProjectID: 1, ShortID: "ab34", Title: "Portable issue", Author: "writer", Status: "open", CreatedAt: stamp, UpdatedAt: stamp, Metadata: []byte(`{}`), Revision: 1}, event,
 	}}
-	accepted, err := jsonl.EncodeFederationPublication(seed)
+	accepted, err := federationpublication.Encode(seed)
 	if err != nil {
 		f.Fatal(err)
 	}
@@ -563,13 +557,13 @@ func FuzzFederationPublicationEnvelope(f *testing.F) {
 			raw, err = json.Marshal(wire)
 			require.NoError(t, err)
 		}
-		publication, err := jsonl.DecodeFederationPublication(raw)
+		publication, err := federationpublication.Decode(raw)
 		if err != nil {
 			return
 		}
-		encoded, err := jsonl.EncodeFederationPublication(publication)
+		encoded, err := federationpublication.Encode(publication)
 		require.NoError(t, err)
-		again, err := jsonl.DecodeFederationPublication(encoded)
+		again, err := federationpublication.Decode(encoded)
 		require.NoError(t, err)
 		require.Equal(t, publication, again)
 		// Returned records own their raw bytes, even when the caller reuses
@@ -599,14 +593,14 @@ func TestFederationPublicationCapturesCloseSubjectAndDeleteReason(t *testing.T) 
 			_, _, _, err = source.SoftDeleteIssue(ctx, deleted.ID, "writer", "duplicate of another issue")
 			require.NoError(t, err)
 
-			publication, err := jsonl.CaptureFederationPublication(ctx, source, project.ID, db.FederationPublication{
+			publication, err := federationpublication.Capture(ctx, source, project.ID, db.FederationPublication{
 				OperationUID: "01K00000000000000000000005", SourceInstanceUID: source.InstanceUID(),
 				ProjectUID: project.UID, TargetInstanceUID: "01K00000000000000000000006", ProjectName: project.Name,
 			})
 			require.NoError(t, err)
-			encoded, err := jsonl.EncodeFederationPublication(publication)
+			encoded, err := federationpublication.Encode(publication)
 			require.NoError(t, err)
-			decoded, err := jsonl.DecodeFederationPublication(encoded)
+			decoded, err := federationpublication.Decode(encoded)
 			require.NoError(t, err)
 			var subject, reason string
 			for _, record := range decoded.Records {
@@ -643,7 +637,7 @@ func TestFederationPublicationCapturesReleasedClaim(t *testing.T) {
 			now := time.Now().UTC()
 			_, err = source.AcquireClaim(t.Context(), db.AcquireClaimParams{ProjectID: project.ID, IssueRef: issues[0].ShortID, Principal: principal, ClaimKind: "hard", Now: now})
 			require.NoError(t, err)
-			_, err = jsonl.CaptureFederationPublication(t.Context(), source, project.ID, db.FederationPublication{OperationUID: "01K00000000000000000000005", SourceInstanceUID: source.InstanceUID(), ProjectUID: project.UID, TargetInstanceUID: "01K00000000000000000000006", ProjectName: project.Name})
+			_, err = federationpublication.Capture(t.Context(), source, project.ID, db.FederationPublication{OperationUID: "01K00000000000000000000005", SourceInstanceUID: source.InstanceUID(), ProjectUID: project.UID, TargetInstanceUID: "01K00000000000000000000006", ProjectName: project.Name})
 			require.ErrorIs(t, err, db.ErrFederationPublicationInvalid)
 			_, err = source.ReleaseClaim(t.Context(), db.ReleaseClaimParams{ProjectID: project.ID, IssueRef: issues[0].ShortID, Principal: principal, Reason: "complete", Now: now.Add(time.Second)})
 			require.NoError(t, err)

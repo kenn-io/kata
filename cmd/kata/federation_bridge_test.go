@@ -123,11 +123,17 @@ func TestFederationBridgeAgentOutput(t *testing.T) {
 }
 
 func TestFederationBridgeAdoptionAgentPreflight(t *testing.T) {
-	server := newFederationRebindCLIServer(t, func(w http.ResponseWriter, _ *http.Request) {
+	var posted map[string]any
+	var decodeErr error
+	server := newFederationRebindCLIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		decodeErr = json.NewDecoder(r.Body).Decode(&posted)
 		writeFederationRebindJSON(t, w, map[string]any{"project_name": "source-project", "hub_catalog": "example-hub", "upstream_account": "member", "local_account": "local-member", "status": "ready", "direction": "bidirectional", "visibility": "all", "counts": map[string]any{"issues": 2, "comments": 1, "events": 4}})
 	})
 	out, err := runFederationRebindAgainstServer(t, server.URL, "--agent", "--project", "source-project", "federation", "bridge", "connect", "--hub-daemon", "example-hub", "--hub-project", "source-project", "--adopt-existing", "--preflight")
 	require.NoError(t, err)
+	require.NoError(t, decodeErr)
+	require.Equal(t, true, posted["preflight"])
+	require.Equal(t, true, posted["adopt_existing"])
 	for _, field := range []string{"hub=example-hub", "upstream_account=member", "local_account=local-member", "issues=2", "comments=1", "events=4"} {
 		require.Contains(t, out, field)
 	}

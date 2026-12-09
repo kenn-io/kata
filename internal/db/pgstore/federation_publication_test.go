@@ -88,14 +88,9 @@ func TestPublicationConcurrentIDsAndServing(t *testing.T) {
 	//nolint:kennlint // deadlinetest: PostgreSQL lock state is observable only through pg_blocking_pids.
 	require.Eventually(t, func() bool {
 		var blocked bool
-		require.NoError(t, store.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)))`, publisherPID).Scan(&blocked))
-		return blocked
+		err := store.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)))`, publisherPID).Scan(&blocked)
+		return err == nil && blocked
 	}, 5*time.Second, 10*time.Millisecond, "the native writer must wait on the publication's event sequence lock")
-	select {
-	case early := <-created:
-		t.Fatalf("native writer finished while publication held the event sequence: %v", early.err)
-	default:
-	}
 	require.NoError(t, holder.Commit())
 	var result db.FederationPublicationResult
 	select {

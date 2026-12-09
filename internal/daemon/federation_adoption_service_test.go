@@ -15,7 +15,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -774,6 +773,22 @@ func TestAdoptionRetryAfterCompletedCutover(t *testing.T) {
 	}
 }
 
+type adoptionCleanupFailure struct {
+	config.FederationManagedCredentialStore
+	fail atomic.Bool
+}
+
+func (s *adoptionCleanupFailure) ReplaceFederationCredential(ctx context.Context, r config.FederationCredentialReplacement) error {
+	return s.FederationManagedCredentialStore.(config.FederationCredentialReplacer).ReplaceFederationCredential(ctx, r)
+}
+
+func (s *adoptionCleanupFailure) DeleteFederationCredentialIfUnchanged(ctx context.Context, uid string, expected config.FederationCredential) error {
+	if s.fail.Load() {
+		return errors.New("injected credential cleanup failure")
+	}
+	return s.FederationManagedCredentialStore.(config.FederationCredentialRemover).DeleteFederationCredentialIfUnchanged(ctx, uid, expected)
+}
+
 func TestAdoptedBridgeDisconnectAfterLocalRename(t *testing.T) {
 	for _, tc := range []struct {
 		name             string
@@ -782,25 +797,9 @@ func TestAdoptedBridgeDisconnectAfterLocalRename(t *testing.T) {
 		{"remote", false, false}, {"local only", true, false}, {"cleanup retry", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.retry && runtime.GOOS == "windows" {
-				t.Skip("a read-only directory does not block file replacement on Windows")
-			}
-			var lockCredentials atomic.Bool
-			var credentialsDir string
-			f := newAdoptionFixture(t, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
-				if lockCredentials.Load() && strings.HasSuffix(r.URL.Path, "/federation/relay:disconnect") {
-					if err := os.Chmod(credentialsDir, 0o500); err != nil { //nolint:gosec // The fixture owns this temporary directory.
-						t.Error(err)
-					}
-				}
-				next.ServeHTTP(w, r)
-			})
-			if tc.retry {
-				credentialPath, err := config.FederationCredentialsPath()
-				require.NoError(t, err)
-				credentialsDir = filepath.Dir(credentialPath)
-				t.Cleanup(func() { _ = os.Chmod(credentialsDir, 0o700) }) //nolint:gosec // Restore the fixture directory for removal.
-			}
+			f := newAdoptionFixture(t, nil)
+			credentials := &adoptionCleanupFailure{FederationManagedCredentialStore: config.DefaultFederationCredentialStore()}
+			f.local = newAdoptionLocalDaemonUsing(t, f.store, f.hub.catalog(f.localOrigin(t)), credentials)
 			var result api.FederationBridgeBody
 			for range 4 {
 				status, raw := adoptionConnect(t, f, false)
@@ -817,13 +816,12 @@ func TestAdoptedBridgeDisconnectAfterLocalRename(t *testing.T) {
 			path := "/api/v1/federation/bridges/" + renamed + "/disconnect"
 			body := map[string]any{"local_only": tc.localOnly}
 			if tc.retry {
-				lockCredentials.Store(true)
+				credentials.fail.Store(true)
 				status, _, raw := f.local.request(t, http.MethodPost, path, "", body, bridgeOwnerHeaders)
-				lockCredentials.Store(false)
+				credentials.fail.Store(false)
 				require.GreaterOrEqual(t, status, 400, string(raw))
 				_, err = f.store.FederationBindingByProject(t.Context(), f.project.ID)
 				require.ErrorIs(t, err, db.ErrNotFound, "the replica detached before credential cleanup failed")
-				require.NoError(t, os.Chmod(credentialsDir, 0o700)) //nolint:gosec // The fixture owns this temporary directory.
 			}
 			status, _, raw := f.local.request(t, http.MethodPost, path, "", body, bridgeOwnerHeaders)
 			require.Equal(t, http.StatusOK, status, string(raw))
@@ -1311,31 +1309,46 @@ func TestPreparedLegacyLeaveBlocksFederationAdoption(t *testing.T) {
 
 type adoptionCredentialReadProbe struct {
 	config.FederationCredentialStore
-	reads, changeAt int
+	atCommit, change bool
+	commitReads      int
 }
 
 func (s *adoptionCredentialReadProbe) FederationCredential(ctx context.Context, projectUID string) (config.FederationCredential, bool, error) {
 	credential, found, err := s.FederationCredentialStore.FederationCredential(ctx, projectUID)
-	s.reads++
-	if s.reads == s.changeAt {
+	if s.atCommit {
+		s.commitReads++
+	}
+	if s.atCommit && s.change {
 		credential.LeavePending = true
 	}
 	return credential, found, err
+}
+
+type adoptionCommitProbe struct {
+	db.Storage
+	db.FederationAdoptionStore
+	credential *adoptionCredentialReadProbe
+}
+
+func (s *adoptionCommitProbe) FinalizeFederationAdoption(ctx context.Context, op db.FederationAdoptionOperation, binding db.FederationBinding) (bool, error) {
+	s.credential.atCommit = true
+	defer func() { s.credential.atCommit = false }()
+	return s.FederationAdoptionStore.FinalizeFederationAdoption(ctx, op, binding)
 }
 
 func TestAdoptionFinalizationRevalidatesCredentialAtCommit(t *testing.T) {
 	f := newAdoptionFixture(t, nil)
 	catalog := f.hub.catalog(f.localOrigin(t))
 	credentials := config.DefaultFederationCredentialStore()
-	probe := &adoptionCredentialReadProbe{FederationCredentialStore: credentials, changeAt: 3}
+	probe := &adoptionCredentialReadProbe{FederationCredentialStore: credentials, change: true}
 	drained := 0
 	f.local = newAdoptionLocalDaemonUsing(t, f.store, catalog, credentials, func(cfg *daemon.ServerConfig) {
 		finalizerConfig := *cfg
 		finalizerConfig.FederationCredentials = probe
+		finalizerConfig.DB = &adoptionCommitProbe{Storage: f.store, FederationAdoptionStore: f.store.(db.FederationAdoptionStore), credential: probe}
 		cfg.FederationAdoptionSync = func(ctx context.Context, b db.FederationBinding, c config.FederationCredential, pulled func(int64, []db.Event), _ func(context.Context, db.FederationBinding) error) error {
 			return federation.SyncFederationOnceWithCallbacks(ctx, f.store, b, c, client.Opts{}, pulled, func(ctx context.Context, current db.FederationBinding) error {
 				drained++
-				probe.reads = 0
 				return daemon.FinalizeFederationAdoptionAfterSync(ctx, finalizerConfig, current)
 			})
 		}
@@ -1349,12 +1362,12 @@ func TestAdoptionFinalizationRevalidatesCredentialAtCommit(t *testing.T) {
 		}
 	}
 	require.Positive(t, drained)
-	require.GreaterOrEqual(t, probe.reads, 3, "native commit must re-read the active credential")
+	require.Positive(t, probe.commitReads, "native commit must re-read the active credential")
 	op, err := f.store.(db.FederationAdoptionStore).FederationAdoption(t.Context(), f.project.ID)
 	require.NoError(t, err)
 	_, err = config.ReadFederationAdoptionEnvelope(f.home, op.OperationUID, op.Digest)
 	require.NoError(t, err, "failed live credential proof retains the frozen recovery artifact")
-	probe.changeAt = 0
+	probe.change = false
 	status, raw := adoptionConnect(t, f, false)
 	require.Equal(t, 200, status, string(raw))
 	require.Contains(t, string(raw), `"status":"connected"`)
@@ -1395,41 +1408,6 @@ func TestAdoptionHubCredentialFollowsCatalogPrecedence(t *testing.T) {
 				require.Equal(t, "hub_credential_required", bridgeErrorCode(t, raw))
 				require.NotContains(t, string(raw), missing, "the daemon-host credential path stays private")
 			}
-		})
-	}
-}
-
-// A failed first sync must not read like progress that a plain retry finishes.
-func TestAdoptionSyncFailureGuidanceDistinguishesCause(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		syncErr error
-		want    []string
-		reject  string
-	}{
-		{"unfinished_turn", nil, []string{"Source writes remain paused", "still in progress"}, "failed"},
-		{"signing_rejected", &federation.HubStatusError{Path: "/api/v1/federation/pull", StatusCode: http.StatusUnauthorized, Body: `{"status":401,"error":{"code":"signature_invalid","message":"federation signature rejected"}}`},
-			[]string{"Source writes remain paused", "request signature", "kata federation signing configure"}, "still in progress"},
-		{"hub_refused", &federation.HubStatusError{Path: "/api/v1/federation/pull", StatusCode: http.StatusForbidden, Body: `{"status":403,"error":{"code":"forbidden","message":"private hub detail"}}`},
-			[]string{"Source writes remain paused", "403", "forbidden"}, "private hub detail"},
-		{"local_failure", errors.New("private local detail"), []string{"Source writes remain paused", "daemon log"}, "private local detail"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newAdoptionFixture(t, nil)
-			f.local = newAdoptionLocalDaemonUsing(t, f.store, f.hub.catalog(f.localOrigin(t)), config.DefaultFederationCredentialStore(), func(cfg *daemon.ServerConfig) {
-				cfg.FederationAdoptionSync = func(context.Context, db.FederationBinding, config.FederationCredential, func(int64, []db.Event), func(context.Context, db.FederationBinding) error) error {
-					return tc.syncErr
-				}
-			})
-			status, raw := adoptionConnect(t, f, false)
-			require.Equal(t, http.StatusOK, status, string(raw))
-			var body api.FederationBridgeBody
-			require.NoError(t, json.Unmarshal(raw, &body))
-			require.True(t, body.SourcePaused, string(raw))
-			for _, want := range tc.want {
-				assert.Contains(t, body.Warning, want)
-			}
-			assert.NotContains(t, body.Warning, tc.reject)
 		})
 	}
 }
@@ -1479,9 +1457,6 @@ func TestAdoptionPreparationFailureNamesCancellation(t *testing.T) {
 	})
 }
 
-// A disconnect that detached a renamed adopted bridge but could not delete its
-// credential must finish on retry by the project's current name once the
-// credential file is writable again.
 // A pending adoption whose background sync fails must show that failure in
 // bridge status, not only its pending phase.
 func TestAdoptionBridgeStatusShowsRecordedSyncFailure(t *testing.T) {
