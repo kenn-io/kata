@@ -107,6 +107,16 @@ func TestCronRunPruneAPI(t *testing.T) {
 
 	select {
 	case msg := <-sub.Ch:
+		require.Equal(t, daemon.StreamKindEvent, msg.Kind)
+		require.Equal(t, project.ID, msg.ProjectID)
+		require.NotNil(t, msg.Event)
+		require.Equal(t, "project.cron_runs_pruned", msg.Event.Type)
+		require.Equal(t, "operator", msg.Event.Actor)
+	default:
+		t.Fatal("expected audit event broadcast after committed prune")
+	}
+	select {
+	case msg := <-sub.Ch:
 		require.Equal(t, daemon.StreamKindReset, msg.Kind)
 		require.Equal(t, project.ID, msg.ProjectID)
 		require.Positive(t, msg.ResetID)
@@ -137,15 +147,19 @@ func TestCronRunPruneInvalidBounds(t *testing.T) {
 }
 
 func TestCronRunPruneSpokeRefusal(t *testing.T) {
-	env, project, _ := cronPruneHTTPFixture(t)
-	_, err := env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{
-		ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://daemon.example",
-		HubProjectID: 1, HubProjectUID: project.UID, Actor: "operator", Enabled: true,
-	})
-	require.NoError(t, err)
-	status, raw := postCronPrune(t, env, project.ID, map[string]any{
-		"actor": "operator", "before": time.Now().Add(-48 * time.Hour).UTC(), "keep": 1, "dry_run": true,
-	}, nil)
-	require.Equal(t, http.StatusConflict, status, string(raw))
-	require.Contains(t, string(raw), `"federated_admin_required"`)
+	for _, enabled := range []bool{true, false} {
+		t.Run(fmt.Sprintf("enabled=%t", enabled), func(t *testing.T) {
+			env, project, _ := cronPruneHTTPFixture(t)
+			_, err := env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{
+				ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://daemon.example",
+				HubProjectID: 1, HubProjectUID: project.UID, Actor: "operator", Enabled: enabled,
+			})
+			require.NoError(t, err)
+			status, raw := postCronPrune(t, env, project.ID, map[string]any{
+				"actor": "operator", "before": time.Now().Add(-48 * time.Hour).UTC(), "keep": 1, "dry_run": true,
+			}, nil)
+			require.Equal(t, http.StatusConflict, status, string(raw))
+			require.Contains(t, string(raw), `"federated_admin_required"`)
+		})
+	}
 }

@@ -36,6 +36,7 @@ type CronRunPruneGroup struct {
 
 // CronRunPruneResult reports the selected batch for preview or deletion.
 type CronRunPruneResult struct {
+	AuditEvent          *Event              `json:"-"`
 	ResetAfterEventID   int64               `json:"-"`
 	DryRun              bool                `json:"dry_run"`
 	Pruned              int                 `json:"pruned"`
@@ -91,12 +92,16 @@ func (a CronSQL) PruneRuns(ctx context.Context, in PruneCronRuns) (CronRunPruneR
 		if err := CheckProjectAccessTransaction(ctx, tx, project.UID); err != nil {
 			return err
 		}
+		if err := requireCronRootTx(ctx, tx, in.ProjectID); err != nil {
+			return err
+		}
 		if a.PruneGate != nil {
 			if err := a.PruneGate(ctx, tx, project); err != nil {
 				return err
 			}
 		}
-		if _, err := a.effectiveMutationActor(ctx, tx, in.ProjectID, in.Actor); err != nil {
+		actor, err := a.effectiveMutationActor(ctx, tx, in.ProjectID, in.Actor)
+		if err != nil {
 			return err
 		}
 		groupTotals, totalInScope, err := countScopedCronRuns(ctx, tx, in)
@@ -171,6 +176,46 @@ func (a CronSQL) PruneRuns(ctx context.Context, in PruneCronRuns) (CronRunPruneR
 		}
 		if err := deleteProjectRows(ctx, tx, "cron_runs", "uid", in.ProjectID, values); err != nil {
 			return err
+		}
+		if a.InsertEvent != nil {
+			payload, err := json.Marshal(struct {
+				Before        time.Time           `json:"before"`
+				Keep          int                 `json:"keep"`
+				Limit         int                 `json:"limit"`
+				JobUID        string              `json:"job_uid,omitempty"`
+				WorkflowUID   string              `json:"workflow_uid,omitempty"`
+				Pruned        int                 `json:"pruned"`
+				Retained      int                 `json:"retained"`
+				EventsDeleted int                 `json:"events_deleted"`
+				More          bool                `json:"more"`
+				Groups        []CronRunPruneGroup `json:"groups"`
+			}{
+				Before:        in.Before,
+				Keep:          in.Keep,
+				Limit:         in.Limit,
+				JobUID:        in.JobUID,
+				WorkflowUID:   in.WorkflowUID,
+				Pruned:        result.Pruned,
+				Retained:      result.Retained,
+				EventsDeleted: result.EventsDeleted,
+				More:          result.More,
+				Groups:        result.Groups,
+			})
+			if err != nil {
+				return err
+			}
+			auditEvent, err := a.InsertEvent(ctx, tx, CronEvent{
+				ProjectID:   project.ID,
+				ProjectUID:  project.UID,
+				ProjectName: project.Name,
+				Type:        "project.cron_runs_pruned",
+				Actor:       actor,
+				Payload:     string(payload),
+			})
+			if err != nil {
+				return err
+			}
+			result.AuditEvent = &auditEvent
 		}
 		result.ResetAfterEventID, err = a.ReserveResetCursor(ctx, tx)
 		if err != nil {

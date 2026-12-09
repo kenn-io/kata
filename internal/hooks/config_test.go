@@ -510,7 +510,7 @@ func TestMatch_ProjectAndRecurrenceEventsRecognized(t *testing.T) {
 	eventTypes := []string{
 		"project.created", "project.renamed", "project.merged", "project.removed",
 		"project.restored", "project.alias_removed", "project.author_rewritten",
-		"project.federation_enabled",
+		"project.cron_runs_pruned", "project.federation_enabled",
 		"recurrence.created", "recurrence.updated", "recurrence.deleted",
 		"recurrence.materialized", "recurrence.materialization_skipped",
 	}

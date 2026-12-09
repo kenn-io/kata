@@ -32,7 +32,7 @@ var knownEventTypes = map[string]struct{}{
 	"issue.external_field_resolved":   {},
 	"project.created":                 {}, "project.renamed": {}, "project.merged": {},
 	"project.removed": {}, "project.restored": {}, "project.alias_removed": {},
-	"project.author_rewritten": {}, "project.federation_enabled": {},
+	"project.author_rewritten": {}, "project.cron_runs_pruned": {}, "project.federation_enabled": {},
 	"recurrence.created": {}, "recurrence.updated": {}, "recurrence.deleted": {},
 	"recurrence.materialized": {}, "recurrence.materialization_skipped": {},
 	// Definition mutations and run observations are hook-visible product events.

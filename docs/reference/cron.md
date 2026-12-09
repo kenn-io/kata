@@ -1422,10 +1422,12 @@ retained counts, and creation windows.
 
 Deletion removes selected `cron_runs` rows and their `cron.run.observed` and
 `cron.run.snapshot` events within a 30-second transaction deadline, leaving
-definitions, issues, and kept runs intact. Each nonempty deletion records a
-project stream reset so browser streams, direct spokes, and relay descendants
-rebuild without the pruned runs. Spokes, upstream-bound relays, and projects
-with pending relay deliveries or prepared resets refuse pruning.
+definitions, issues, and kept runs intact. Each nonempty deletion appends an
+immutable `project.cron_runs_pruned` audit event with the effective actor,
+cutoff, settings, and counts, then records a project stream reset so browser
+streams, direct spokes, and relay descendants rebuild without the pruned runs.
+Replicas (including disabled ones) and projects with pending relay deliveries
+or prepared resets refuse pruning.
 
 ### Run list page size
 

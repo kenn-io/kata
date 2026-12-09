@@ -10,9 +10,6 @@ import (
 
 func (d *Store) cronSQL() db.CronSQL {
 	return db.CronSQL{PruneGate: func(ctx context.Context, tx *sql.Tx, project db.Project) error {
-		if err := ensureFederatedSpokeUnsupportedTx(ctx, tx, project.ID); err != nil {
-			return err
-		}
 		return rejectPendingRelayResetTx(ctx, tx, project)
 	}, ReserveResetCursor: func(ctx context.Context, tx *sql.Tx) (int64, error) {
 		cursor, err := reserveEventSequence(ctx, tx, true)

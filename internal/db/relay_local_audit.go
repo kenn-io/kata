@@ -6,7 +6,7 @@ package db
 // retain relay delivery intent.
 func RelayEventIsLocalAudit(eventType string) bool {
 	switch eventType {
-	case "project.created", "project.renamed", "project.merged", "project.author_rewritten", "project.federation_enabled", "project.alias_removed",
+	case "project.created", "project.renamed", "project.merged", "project.author_rewritten", "project.cron_runs_pruned", "project.federation_enabled", "project.alias_removed",
 		"recurrence.created", "recurrence.updated", "recurrence.deleted", "recurrence.materialized", "recurrence.materialization_skipped",
 		"close.throttled", "claim.acquired", "claim.released", "claim.expired", "claim.force_released", "claim.violated",
 		"issue.scheduled_reached":
