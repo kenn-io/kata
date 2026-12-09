@@ -845,7 +845,7 @@ same project prints bare; one in another project is qualified
 rows add `reason` and `successor` keys. JSON carries `closed_reason` on each
 issue, and `successor` on the issue in `show` and `list`, or on each `results[]`
 entry beside `issue` in `search` (see [Closed issue
-successor](http-api.md#closed-issue-successor), API `0.110.0`). The daemon shows
+successor](http-api.md#closed-issue-successor), API `0.111.0`). The daemon shows
 the successor when the close is visible in the caller's history of the issue and
 the caller can read the successor; closes recorded before successors were stored
 as UIDs show the reason alone. Embedded hosts are the exception and get a

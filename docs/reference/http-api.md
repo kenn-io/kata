@@ -434,7 +434,8 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
-| `0.110.0` | Show, list and search responses carry `successor` for issues closed as duplicate or superseded. |
+| `0.111.0` | Show, list and search responses carry `successor` for issues closed as duplicate or superseded. |
+| `0.109.0` | Adds `GET /api/v1/cron/jobs` and `GET /api/v1/cron/runs` across active authorized projects. Both run lists accept `reason` plus repeated `status`, `issue_uid`, `executor_label`, `teammate`, and `since` filters and echo them in `filters`; fleet responses label referenced projects. A cursor outside the selected history returns `404 not_found`. See [cron fleet reads](cron.md#read-cron-across-projects). |
 | `0.108.0` | Adds `POST /api/v1/projects/{project_id}/cron/runs/{run_uid}/reap` so operators can record an `unknown` outcome for abandoned running runs under their own attribution. |
 | `0.107.0` | Cron workflow steps accept `kind: "argv"` with a literal `argv` string array, gated by event feature `cron_workflow_argv_v1`. See [Workflow definitions](cron.md#workflow-definitions). |
 | `0.106.0` | Cron job and workflow responses include nullable `updated_by`, the actor of the winning definition event. Older daemons omit the field. |
@@ -915,7 +916,7 @@ get a successor only when it is in the closed issue's own project and the issue
 is still in the project it was closed in. A search hit whose row the shared
 server served carries none. When the shared server answers semantically, the
 local row wins for an issue both sides return and keeps its successor; when it
-answers lexically, the higher-ranked copy wins. Requires API 0.110.0.
+answers lexically, the higher-ranked copy wins. Requires API 0.111.0.
 
 ## Listing issues
 

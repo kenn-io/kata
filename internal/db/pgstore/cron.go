@@ -62,7 +62,6 @@ func (s *Store) ListRecurringCronJobs(ctx context.Context, after string, limit i
 func (s *Store) DispatchRecurringCron(ctx context.Context, in db.DispatchRecurringCronIn) (db.DispatchRecurringCronOut, error) {
 	return s.cronSQL().DispatchRecurring(ctx, in)
 }
-
 // SetCronProjectPause changes root-owned policy in the cron project transaction.
 func (s *Store) SetCronProjectPause(ctx context.Context, in db.SetCronProjectPauseIn) (db.PatchProjectMetadataOut, error) {
 	return s.cronSQL().SetProjectPause(ctx, in)
@@ -101,4 +100,9 @@ func (s *Store) CronJobControlRead(ctx context.Context, pid int64, id string) (d
 // ListCronJobControlReads returns consistent definition/cutoff pairs.
 func (s *Store) ListCronJobControlReads(ctx context.Context, pid int64, includeDeleted bool) ([]db.CronJobControlRead, error) {
 	return s.cronSQL().JobControlReads(ctx, pid, includeDeleted)
+}
+
+// ListAllCronJobs lists jobs across active authorized projects.
+func (s *Store) ListAllCronJobs(ctx context.Context, in db.CronAllList) ([]db.CronJob, error) {
+	return s.cronSQL().AllJobs(ctx, in)
 }

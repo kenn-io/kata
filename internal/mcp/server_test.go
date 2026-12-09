@@ -309,6 +309,7 @@ func TestServerPublishesCurrentToolsOnly(t *testing.T) {
 		"kata_cron_job_create",
 		"kata_cron_job_delete",
 		"kata_cron_job_inputs",
+		"kata_cron_job_history",
 		"kata_cron_job_pause",
 		"kata_cron_job_restore",
 		"kata_cron_job_request_run",
@@ -408,7 +409,7 @@ func TestServerPublishesCurrentToolsOnly(t *testing.T) {
 		"kata_cron_workflows": true, "kata_cron_workflow": true, "kata_cron_workflow_create": true, "kata_cron_workflow_update": true, "kata_cron_workflow_delete": true, "kata_cron_workflow_restore": true, "kata_cron_workflow_validate": true, "kata_cron_runs": true, "kata_cron_run_stats": true, "kata_cron_run": true, "kata_cron_run_observe": true,
 		"kata_cron_job_request_run": true, "kata_cron_run_request_cancel": true, "kata_cron_request_list": true,
 		"kata_cron_project_pause": true, "kata_cron_project_resume": true,
-		"kata_cron_new_uid": true, "kata_cron_capabilities": true, "kata_cron_jobs": true, "kata_cron_job": true, "kata_cron_job_inputs": true, "kata_cron_job_create": true, "kata_cron_job_update": true, "kata_cron_job_delete": true, "kata_cron_job_pause": true, "kata_cron_job_restore": true, "kata_cron_job_resume": true, "kata_cron_job_validate": true,
+		"kata_cron_new_uid": true, "kata_cron_capabilities": true, "kata_cron_jobs": true, "kata_cron_job": true, "kata_cron_job_history": true, "kata_cron_job_inputs": true, "kata_cron_job_create": true, "kata_cron_job_update": true, "kata_cron_job_delete": true, "kata_cron_job_pause": true, "kata_cron_job_restore": true, "kata_cron_job_resume": true, "kata_cron_job_validate": true,
 		"kata_federation_bridge_connect": true, "kata_federation_bridge_disconnect": true, "kata_federation_bridge_status": true,
 		"kata_project_access_set": true, "kata_project_access_show": true,
 		"kata_audit_closes": true,
@@ -478,7 +479,7 @@ func TestServerToolAnnotationsMatchMutationRisk(t *testing.T) {
 
 	readOnly := map[string]bool{
 		"kata_cron_workflows": true, "kata_cron_workflow": true, "kata_cron_workflow_validate": true, "kata_cron_runs": true, "kata_cron_run_stats": true, "kata_cron_run": true,
-		"kata_cron_capabilities": true, "kata_cron_jobs": true, "kata_cron_job": true, "kata_cron_job_inputs": true, "kata_cron_job_validate": true, "kata_cron_new_uid": true,
+		"kata_cron_capabilities": true, "kata_cron_jobs": true, "kata_cron_job": true, "kata_cron_job_history": true, "kata_cron_job_inputs": true, "kata_cron_job_validate": true, "kata_cron_new_uid": true,
 		"kata_cron_request_list":        true,
 		"kata_skills":                   true,
 		"kata_search_tools":             true,

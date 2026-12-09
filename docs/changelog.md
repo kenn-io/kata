@@ -21,7 +21,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
   close named a successor, and `kata search` and `kata list` show the same
   reason and successor on closed rows. `--agent` output adds the reason and
   successor, and show, list and search responses carry `successor` when the
-  caller's history shows the close and the caller can read it (API `0.110.0`;
+  caller's history shows the close and the caller can read it (API `0.111.0`;
   older daemons omit it and the CLI prints the reason alone). See
   [Closed issue successor](reference/http-api.md#closed-issue-successor).
 
