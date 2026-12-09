@@ -1311,6 +1311,21 @@ var storageScenarios = []scenario{
 		run: checkExternalImportEdgeCases,
 	},
 	{
+		name: "external import parent cycle",
+		methods: []string{
+			"CreateLink", "CreateProject", "ImportBatch", "ImportMappingBySource",
+			"IssueByID", "LinkByEndpoints", "LinkByID", "MaxEventID",
+		},
+		run: checkImportParentCycle,
+	},
+	{
+		name: "external import parent swap",
+		methods: []string{
+			"CreateProject", "ImportBatch", "ImportMappingBySource", "LinkByEndpoints",
+		},
+		run: checkImportParentSwap,
+	},
+	{
 		name: "external import comment timestamp precision",
 		methods: []string{
 			"CommentsByIssue", "CreateProject", "EventsAfter", "ImportBatch",

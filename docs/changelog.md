@@ -22,6 +22,23 @@ All notable changes to kata, grouped by release. Versioned releases start with
   revision you selected, so a concurrent change is refused and nothing changes.
   See the [`kata tui` keys](reference/cli.md#daemon-and-diagnostics).
 
+**Bug fixes**
+
+- Refuse a source import (the imports API or an issue sync) on SQLite when an
+  imported parent link would close a cycle with local parent links, writing
+  nothing from the batch, as PostgreSQL already did. Before, SQLite stored the
+  link and left a parent loop that kept both issues from closing.
+- Return `400 validation` from the imports API for an imported parent link that
+  would close a cycle, and `409 parent_already_set` for one that targets an
+  issue that already has a local parent, matching the links API. Before, both
+  backends answered these with `500`.
+- Accept a source import that swaps an imported parent and child in one batch,
+  whatever the order of its items. An import now removes every link its source
+  dropped, across the batch, before adding any, so a batch is judged on its end
+  state.
+  Before, PostgreSQL refused such a batch with a parent cycle when the item
+  adding the new parent came first.
+
 ## 0.26.0
 <small>2026-12-08</small>
 
