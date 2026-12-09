@@ -206,9 +206,8 @@ func (s *Store) publishFederationProjectTx(ctx context.Context, tx *sql.Tx, p db
 	if err != nil {
 		return result, err
 	}
-	// Check the checkpoint after the federation baseline that adoption will
-	// immediately create. Simulate the real enable path inside this transaction
-	// so an oversized post-enable project is rejected before publication commits.
+	// Enable federation before publication commits and check the resulting
+	// checkpoint, so an oversized project is rejected atomically.
 	const capacitySavepoint = "federation_publication_capacity"
 	if _, err := tx.ExecContext(ctx, `SAVEPOINT `+capacitySavepoint); err != nil {
 		return result, err
@@ -222,9 +221,6 @@ func (s *Store) publishFederationProjectTx(ctx context.Context, tx *sql.Tx, p db
 	}
 	if err = size.CapacityError(p.ProjectUID); err != nil {
 		return result, fmt.Errorf("%w: %w", db.ErrFederationPublicationTooLarge, err)
-	}
-	if _, err := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT `+capacitySavepoint); err != nil {
-		return result, err
 	}
 	if _, err := tx.ExecContext(ctx, `RELEASE SAVEPOINT `+capacitySavepoint); err != nil {
 		return result, err

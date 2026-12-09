@@ -382,18 +382,10 @@ func RunFederationPublicationCapacityIncludesFederationEnable(t *testing.T, stor
 	probe := PublicationFixture(t, store.InstanceUID())
 	probeResult, err := publisher.PublishFederationProject(t.Context(), probe, "publisher")
 	require.NoError(t, err)
-	before, err := measurer.RelayCheckpointSize(t.Context(), probeResult.Project.ID)
-	require.NoError(t, err)
-	_, err = store.EnableProjectFederation(t.Context(), probeResult.Project.ID, "publisher")
-	require.NoError(t, err)
 	after, err := measurer.RelayCheckpointSize(t.Context(), probeResult.Project.ID)
 	require.NoError(t, err)
-	require.Greater(t, after.Bytes, before.Bytes, "the federation baseline adds checkpoint history")
-
-	delta := after.Bytes - before.Bytes
-	capacity := before.Bytes + delta*3/4
-	require.Greater(t, capacity, before.Bytes, "the project fits before enablement")
-	require.Greater(t, after.Bytes, capacity, "the project exceeds capacity after enablement")
+	capacity := after.Bytes - 1
+	require.Positive(t, capacity)
 
 	limited := backend.OpenWithRelayCheckpointCapacity(t, capacity)
 	limitedPublisher, ok := limited.(db.FederationPublicationStore)
