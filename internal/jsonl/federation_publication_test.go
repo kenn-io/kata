@@ -662,27 +662,18 @@ func TestFederationPublicationCapturesReleasedClaim(t *testing.T) {
 	}
 }
 
-// Older native comments did not record the millisecond issue touch separately.
-func TestFederationPublicationCapturesLegacyNativeComment(t *testing.T) {
-	source, project := publicationSource(t, "sqlite")
-	issues, err := source.ListIssues(t.Context(), db.ListIssuesParams{ProjectID: project.ID})
-	require.NoError(t, err)
-	_, _, err = source.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issues[0].ID, Author: "writer", Body: "Discussion"})
-	require.NoError(t, err)
-	p := capturePublication(t, source, project)
-	p.Digest = ""
-	for _, record := range p.Records {
-		event, ok := record.(*db.EventExport)
-		if !ok || event.Type != "issue.commented" {
-			continue
-		}
-		var payload map[string]jsontext.Value
-		require.NoError(t, json.Unmarshal(event.Payload, &payload))
-		delete(payload, "updated_at")
-		event.Payload, err = json.Marshal(payload)
-		require.NoError(t, err)
-		require.NoError(t, db.PrepareReplayEvent(event, p.ProjectUID, event.ProjectName, true))
+// SQLite native comments can have more precision than the issue touch.
+func TestFederationPublicationCapturesNativeComment(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			source, project := publicationSource(t, backend)
+			issues, err := source.ListIssues(t.Context(), db.ListIssuesParams{ProjectID: project.ID})
+			require.NoError(t, err)
+			_, _, err = source.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issues[0].ID, Author: "writer", Body: "Discussion"})
+			require.NoError(t, err)
+			p := capturePublication(t, source, project)
+			_, err = db.ValidateFederationPublication(p)
+			require.NoError(t, err)
+		})
 	}
-	_, err = db.ValidateFederationPublication(p)
-	require.NoError(t, err)
 }

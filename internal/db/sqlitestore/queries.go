@@ -1424,7 +1424,6 @@ func (d *Store) createComment(ctx context.Context, p db.CreateCommentParams) (db
 		Teammate               string `json:"teammate,omitempty"`
 		Body                   string `json:"body"`
 		CreatedAt              string `json:"created_at"`
-		UpdatedAt              string `json:"updated_at"`
 		IdempotencyKey         string `json:"idempotency_key,omitempty"`
 		IdempotencyFingerprint string `json:"idempotency_fingerprint,omitempty"`
 	}{
@@ -1434,7 +1433,6 @@ func (d *Store) createComment(ctx context.Context, p db.CreateCommentParams) (db
 		Teammate:               p.Teammate,
 		Body:                   p.Body,
 		CreatedAt:              createdAt,
-		UpdatedAt:              mutationAt,
 		IdempotencyKey:         p.IdempotencyKey,
 		IdempotencyFingerprint: p.IdempotencyFingerprint,
 	})

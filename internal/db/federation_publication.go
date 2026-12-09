@@ -564,8 +564,8 @@ func (x publicationIndex) validateProjection(p FoldProjection) error {
 	return nil
 }
 
-// Legacy SQLite comments stored nanoseconds for the comment and milliseconds
-// for the issue touch. Accept only the exact truncation of a matching legacy
+// SQLite comments store nanoseconds for the comment and milliseconds
+// for the issue touch. Accept only the exact truncation of a matching native
 // comment, without weakening other projection comparisons.
 func publicationIssueUpdatedAtMatches(legacyTouches map[time.Time]bool, folded, stored string) bool {
 	if publicationEqualTime(folded, stored) {
@@ -627,7 +627,7 @@ var publicationPayloadFields = map[string]string{
 	"issue.reopened":           "reopened_at updated_at",
 	"issue.soft_deleted":       "deleted_at reason",
 	"issue.restored":           "restored_at updated_at",
-	"issue.commented":          "comment_uid author teammate body created_at updated_at reply_to_uid reply_kind idempotency_key idempotency_fingerprint",
+	"issue.commented":          "comment_uid author teammate body created_at reply_to_uid reply_kind idempotency_key idempotency_fingerprint",
 	"issue.comment_edited":     "comment_uid body edited_at",
 	"issue.labeled":            "label updated_at",
 	"issue.unlabeled":          "label updated_at",
