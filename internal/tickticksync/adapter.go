@@ -328,7 +328,7 @@ func (a *Adapter) seedReturningTasks(ctx context.Context, b db.IssueSyncBinding,
 }
 
 // publicationSeen reports whether the published baseline already covers the
-// task. A native title or body edit during the pending attempt keeps the local
+// task. A native title or body edit after the baseline keeps the local
 // content, so it also counts as seen; otherwise a remote edit is imported.
 func (a *Adapter) publicationSeen(ctx context.Context, m db.ImportMapping, task Task, baseline db.IssuePublicationContentBaseline) (bool, error) {
 	hash, err := publicationContentHash(task)
@@ -339,9 +339,31 @@ func (a *Adapter) publicationSeen(ctx context.Context, m db.ImportMapping, task 
 	if err != nil {
 		return false, err
 	}
-	task.Title, task.Content = issue.Title, issue.Body
-	hash, err = publicationContentHash(task)
-	return hash != baseline.Hash, err
+	return a.contentEditedSince(ctx, issue, baseline.At)
+}
+
+// contentEditedSince reports whether a title or body edit of the issue was
+// recorded after at. Other updates, such as closing, do not count.
+func (a *Adapter) contentEditedSince(ctx context.Context, issue db.Issue, at time.Time) (bool, error) {
+	for after := int64(0); ; {
+		events, err := a.store.EventsAfter(ctx, db.EventsAfterParams{AfterID: after, ProjectID: issue.ProjectID, IssueUID: issue.UID, Types: []string{"issue.updated"}, Limit: 100})
+		if err != nil || len(events) == 0 {
+			return false, err
+		}
+		for _, e := range events {
+			var fields struct {
+				Title *string `json:"title"`
+				Body  *string `json:"body"`
+			}
+			if err := json.Unmarshal([]byte(e.Payload), &fields); err != nil {
+				return false, err
+			}
+			if e.CreatedAt.After(at) && (fields.Title != nil || fields.Body != nil) {
+				return true, nil
+			}
+			after = e.ID
+		}
+	}
 }
 
 // unimportedMissingTasks lists checkpointed tasks absent from the current

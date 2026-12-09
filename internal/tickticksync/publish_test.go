@@ -410,3 +410,30 @@ func TestPublishTickTickRemoteEditAfterLostCreate(t *testing.T) {
 		})
 	}
 }
+
+func TestPublishTickTickImportsRemoteTitleAndMetadata(t *testing.T) {
+	store, binding := adapterDB(t)
+	issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: binding.ProjectID, Title: "Native", Body: "Body", Author: "worker"})
+	require.NoError(t, err)
+	task := Task{ID: "task-1", ProjectID: "project-1", Title: issue.Title, Content: issue.Body, Status: new(0), Kind: "TEXT"}
+	client, _ := testClient(t, func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/open/v1/project/project-1" {
+			return reply(200, `{"id":"project-1","kind":"TASK","permission":"write"}`), nil
+		}
+		require.Equal(t, "/open/v1/task", r.URL.Path)
+		raw, err := json.Marshal(task)
+		require.NoError(t, err)
+		return reply(200, string(raw)), nil
+	})
+	_, err = issuesync.NewPublisher(issuesync.PublisherConfig{Store: store, Adapter: NewAdapter(store, client)}).Publish(t.Context(), issuesync.PublishRequest{ProjectID: binding.ProjectID, IssueID: issue.ID, Provider: "ticktick", Actor: "worker"})
+	require.NoError(t, err)
+	task.Title, task.TimeZone = "Remote title", "America/Vancouver"
+	source := sourceData()
+	source.data.Tasks = []Task{task}
+	runner := NewRunner(RunnerConfig{Store: store, Fetcher: source, Clock: func() time.Time { return time.Now().UTC().Add(time.Minute) }})
+	_, err = runner.RunOnce(t.Context(), binding.ID)
+	require.NoError(t, err)
+	after := mappedIssue(t, store, binding, task.ID)
+	require.Equal(t, issue.UID, after.UID)
+	require.Equal(t, task.Title, after.Title)
+}
