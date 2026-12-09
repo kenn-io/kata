@@ -31,6 +31,7 @@ describe('QuickCapture', () => {
     const view = render(QuickCapture, {
       props: {
         open: true,
+        defaultProjectUID: 'gone',
         projects: [{ uid: 'a', name: 'Alpha' }],
         onClose: vi.fn(),
         onSubmit,
@@ -72,7 +73,7 @@ describe('QuickCapture', () => {
       target: { value: 'Draft task' },
     })
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add' }).disabled).toBe(true)
-    await view.rerender({ inboxUID: 'a' })
+    await view.rerender({ defaultProjectUID: 'a' })
     await fireEvent.click(screen.getByRole('combobox', { name: 'Project: Alpha' }))
     await fireEvent.click(screen.getByRole('option', { name: 'Beta' }))
     await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
@@ -80,9 +81,9 @@ describe('QuickCapture', () => {
     await view.rerender({ open: false })
     await view.rerender({ open: true })
     expect(screen.getByRole('combobox', { name: 'Project: Alpha' })).toBeTruthy()
-    await view.rerender({ inboxUID: 'b' })
+    await view.rerender({ defaultProjectUID: 'b' })
     expect(screen.getByRole('combobox', { name: 'Project: Beta' })).toBeTruthy()
-    await view.rerender({ inboxUID: 'a' })
+    await view.rerender({ defaultProjectUID: 'a' })
     await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
       target: { value: 'Draft task' },
     })

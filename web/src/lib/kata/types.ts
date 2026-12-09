@@ -355,6 +355,11 @@ export interface KataTaskMutationResponse {
   changed: boolean
 }
 
+export interface KataCreatedProject extends KataTaskMutationResponse {
+  /** The project the daemon returned for a created Inbox. */
+  project?: { id: number; uid: string }
+}
+
 export interface KataPinnedDaemonOptions {
   daemonId: string
 }
