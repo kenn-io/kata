@@ -1,10 +1,12 @@
 package sqlitestore_test
 
 import (
+	"testing"
+
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"testing"
 )
 
 func TestPublicationRetainsFederationBaseline(t *testing.T) {
