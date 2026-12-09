@@ -2,7 +2,6 @@
 kata カタ [jobs] runs workflows
  jobs / Digest
 
-    "version": 1
   }
 
   Run history from the latest 100 project runs
@@ -13,7 +12,8 @@ kata カタ [jobs] runs workflows
   skipped, ? unknown
 
   Loaded run links · newest 100
-  succeeded · 2026-05-01T11:00:00Z · Report ready
+  succeeded · 2026-05-01T11:00:00Z · actor worker · executor executor-a · Report
+  ready
 
   Requests (1)
   run · pending · 01ARZ3NDEKTSV4RRFFQ69G5FB9

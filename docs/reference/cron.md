@@ -10,6 +10,42 @@ For native notification jobs, the owning hub daemon handles delivery, and consum
 
 You can browse jobs, runs, and workflows for the current project in `kata tui` using the `2`, `3`, and `4` tabs. From the **Jobs** and **Workflows** tabs, you can also create and edit jobs and workflows. For shortcuts, see the [`kata tui` keys](cli.md#daemon-and-diagnostics).
 
+### Actor and runtime visibility
+
+The Jobs and Workflows lists add an **Author** column: the definition's
+creator, preserved when someone edits it. On narrow terminals the lists drop
+Author first, then other columns, so each list keeps its name and Jobs keeps
+**State**. Filtering still matches every column.
+
+Open a definition to see who is responsible for running it:
+
+- **Actor** and **Runtime** read `unknown` for adapter jobs and workflows,
+  because Kata has no runtime registration that says who runs the next
+  occurrence.
+- Native recurring issue jobs show **Runtime** `owning daemon (health unknown)`.
+  This names the delivery mechanism, not a particular host.
+- A definition version this Kata build does not support shows
+  `not classified`, with no runtime or preferences inferred.
+
+The detail also shows any **Adapter preference** or **Executor preference** from
+string-valued `options.adapter` and `options.executor`. These are adapter
+configuration, not proof of an active runtime installation. Workflow
+preferences describe that workflow's document; they do not override or inherit
+a job's preferences.
+
+The Runs list adds **Actor** and **Executor** columns. On narrow terminals it
+drops Occurrence, Started, Ended, and Summary before them. Run details and
+definition run history also show the reported actor and executor. The executor
+is the run's `executor_label`; missing or blank labels read `unreported`. Labels
+are self-reported evidence. Past runs do not assign future work. The teammate is
+separately available in run details.
+
+Kata has no registry of active adapter installations. `unknown` means no runtime
+assignment is known, not that no runtime exists. Federation enrollment proves
+replication/access, not execution eligibility. Detecting a known empty set of
+eligible runtimes requires a future registration mechanism; see
+[the runtime eligibility design note](https://github.com/kenn-io/kata/issues/824).
+
 For a run organized as dependent issues with human approval, see [Gated workflows](../workflows/gated-workflows.md).
 
 Before authoring a job, read [Author cron jobs with an agent](../guide/cron-authoring.md)
