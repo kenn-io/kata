@@ -414,25 +414,13 @@ func federationIssueComments(
 		output = append(output, comment)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, mapSQLError(err, nil)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
-	display, err := db.CommentDisplayContributions(ctx, tx.QueryContext, issueID, dollarPlaceholder)
-	if err != nil {
+	if err := db.SnapshotCommentDisplays(ctx, tx.QueryContext, issueID, dollarPlaceholder, output); err != nil {
 		return nil, err
-	}
-	for i := range output {
-		value, found := db.DisplayFor(display, output[i].CommentUID)
-		if !found {
-			value = db.CommentDisplayContribution(nil, output[i].Teammate)
-		}
-		encoded, err := json.Marshal(value)
-		if err != nil {
-			return nil, err
-		}
-		output[i].AttributedTeammate = encoded
 	}
 	return output, nil
 }

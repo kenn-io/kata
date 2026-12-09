@@ -59,20 +59,11 @@ func Length() int { return encodedLen }
 // Canonical returns the uppercase spelling of a valid ULID. Opaque IDs and
 // malformed values retain their exact spelling.
 func Canonical(value string) string {
-	if len(value) != encodedLen {
+	id, err := ulid.ParseStrict(value)
+	if err != nil {
 		return value
 	}
-	bytes := []byte(value)
-	for i, char := range bytes {
-		if char >= 'a' && char <= 'z' {
-			bytes[i] = char - ('a' - 'A')
-		}
-	}
-	canonical := string(bytes)
-	if Valid(canonical) {
-		return canonical
-	}
-	return value
+	return id.String()
 }
 
 // Valid reports whether s is a strict 26-character ULID.

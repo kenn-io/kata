@@ -1339,7 +1339,7 @@ func hydrateCommentTx(ctx context.Context, tx *sql.Tx, c db.Comment) (db.Comment
 	return c, err
 }
 
-func commentByIDRowTx(ctx context.Context, tx *sql.Tx, commentID int64) (db.Comment, error) {
+func commentByIDTx(ctx context.Context, tx *sql.Tx, commentID int64) (db.Comment, error) {
 	c, err := scanComment(tx.QueryRowContext(ctx,
 		`SELECT `+commentColumns+` FROM comments WHERE id = ?`,
 		commentID))
@@ -1348,14 +1348,6 @@ func commentByIDRowTx(ctx context.Context, tx *sql.Tx, commentID int64) (db.Comm
 	}
 	if err != nil {
 		return db.Comment{}, fmt.Errorf("read comment: %w", err)
-	}
-	return c, nil
-}
-
-func commentByIDTx(ctx context.Context, tx *sql.Tx, commentID int64) (db.Comment, error) {
-	c, err := commentByIDRowTx(ctx, tx, commentID)
-	if err != nil {
-		return c, err
 	}
 	return hydrateCommentTx(ctx, tx, c)
 }

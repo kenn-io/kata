@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	uidpkg "go.kenn.io/kata/internal/uid"
 )
 
 // Record adds read-time annotations to a persisted comment. UIDs are canonical;
@@ -67,7 +68,7 @@ func Project(records []Record, states map[string]TargetState) []Record {
 	ambiguous := make(map[string]bool)
 	for i, r := range records {
 		uids[i] = r.UID
-		identity := identityUID(r.UID)
+		identity := uidpkg.Canonical(r.UID)
 		if prior, seen := byUID[identity]; seen && records[prior].UID != r.UID {
 			ambiguous[identity] = true
 		}
@@ -96,7 +97,7 @@ func Project(records []Record, states map[string]TargetState) []Record {
 		if r.ReplyToUID == "" {
 			continue
 		}
-		if targetIndex, ok := byUID[identityUID(r.ReplyToUID)]; ok {
+		if targetIndex, ok := byUID[uidpkg.Canonical(r.ReplyToUID)]; ok {
 			target := records[targetIndex]
 			link := recordLink(target, r.ReplyKind, handles[target.UID], r.IssueUID)
 			link.TargetEdited = target.EditedAt != nil && target.EditedAt.After(r.CreatedAt)
@@ -178,7 +179,7 @@ func Resolve(records []Record, issueUID, input, project string) (Record, error) 
 	var found *Record
 	for _, r := range records {
 		if ref.UID != "" {
-			if !equalUID(r.UID, ref.UID) {
+			if uidpkg.Canonical(r.UID) != ref.UID {
 				continue
 			}
 		} else {

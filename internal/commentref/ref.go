@@ -27,9 +27,8 @@ type Ref struct {
 // Parse accepts full UIDs, c:<suffix>, <issue>:<suffix> and
 // <project>#<issue>:<suffix>. Only UID and suffix/issue case is normalized.
 func Parse(input string) (Ref, error) {
-	normalizedUID, isUID := canonicalUID(input)
-	if isUID {
-		return Ref{UID: normalizedUID}, nil
+	if uid.Valid(input) {
+		return Ref{UID: uid.Canonical(input)}, nil
 	}
 	colon := strings.LastIndexByte(input, ':')
 	if colon < 0 {
@@ -57,37 +56,13 @@ func Parse(input string) (Ref, error) {
 	return Ref{Project: project, IssueRef: issue.ShortID, Suffix: suffix}, nil
 }
 
-func canonicalUID(value string) (string, bool) {
-	canonical := uid.Canonical(value)
-	if !uid.Valid(canonical) {
-		return "", false
-	}
-	return canonical, true
-}
-
-func equalUID(left, right string) bool {
-	canonicalLeft, leftValid := canonicalUID(left)
-	canonicalRight, rightValid := canonicalUID(right)
-	return leftValid && rightValid && canonicalLeft == canonicalRight
-}
-
-func identityUID(value string) string {
-	if canonical, valid := canonicalUID(value); valid {
-		return canonical
-	}
-	return value
-}
-
 // Handles finds each UID's shortest unique project suffix. Repeated copies of
 // the same UID do not create an artificial collision.
 func Handles(uids []string) map[string]string {
 	counts := make(map[string]int)
 	unique := make(map[string]struct{}, len(uids))
 	for _, id := range uids {
-		canonical, ok := canonicalUID(id)
-		if ok {
-			unique[canonical] = struct{}{}
-		}
+		unique[uid.Canonical(id)] = struct{}{}
 	}
 	for id := range unique {
 		for n := MinLength; n <= shortid.MaxLength; n++ {
@@ -98,12 +73,8 @@ func Handles(uids []string) map[string]string {
 	}
 	result := make(map[string]string, len(uids))
 	for _, id := range uids {
-		canonical, ok := canonicalUID(id)
-		if !ok {
-			continue
-		}
 		for n := MinLength; n <= shortid.MaxLength; n++ {
-			suffix, err := shortid.Derive(canonical, n)
+			suffix, err := shortid.Derive(uid.Canonical(id), n)
 			if err == nil && counts[suffix] == 1 {
 				result[id] = suffix
 				break

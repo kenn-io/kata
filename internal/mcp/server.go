@@ -1014,10 +1014,9 @@ type ShowOutput struct {
 
 // EventSummary records the actual attributed event produced by a mutation.
 type EventSummary struct {
-	UID                string  `json:"uid"`
-	Type               string  `json:"type"`
-	Actor              string  `json:"actor"`
-	AttributedTeammate *string `json:"attributed_teammate,omitzero"`
+	UID   string `json:"uid"`
+	Type  string `json:"type"`
+	Actor string `json:"actor"`
 }
 
 // LinkPeerSummary identifies a relationship change endpoint.

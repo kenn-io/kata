@@ -29,20 +29,17 @@ func DisplayContribution(kind string, payload []byte) string {
 
 func displayHandle(raw jsontext.Value) string {
 	var value string
-	if json.Unmarshal(raw, &value) != nil || teammate.Validate(value) != nil {
+	if json.Unmarshal(raw, &value) != nil {
 		return ""
 	}
-	return value
+	return LegacyDisplayContribution(value)
 }
 
 func snapshotDisplay(raw jsontext.Value, fallback string) string {
 	if len(raw) != 0 {
 		return displayHandle(raw)
 	}
-	if teammate.Validate(fallback) != nil {
-		return ""
-	}
-	return fallback
+	return LegacyDisplayContribution(fallback)
 }
 
 // DisplayFor prefers an exact spelling, then a unique canonical match.
@@ -71,9 +68,21 @@ const (
 	PostgresCommentUIDExpr = `(e.payload::jsonb->>'comment_uid')`
 )
 
-// CommentDisplayContributions folds every retained creation event for one issue.
-func CommentDisplayContributions(ctx context.Context, query func(context.Context, string, ...any) (*sql.Rows, error), issueID int64, bind func(int) string) (map[string]string, error) {
-	return selectedCommentDisplayContributions(ctx, query, issueID, nil, bind, "")
+// SnapshotCommentDisplays sets the retained contributor on each of one
+// issue's snapshot comments, read in the same transaction.
+func SnapshotCommentDisplays(ctx context.Context, query func(context.Context, string, ...any) (*sql.Rows, error), issueID int64, bind func(int) string, comments []IssueDocumentComment) error {
+	display, _, err := selectedCommentDisplayContributions(ctx, query, issueID, nil, bind, "")
+	if err != nil {
+		return err
+	}
+	for i := range comments {
+		encoded, err := json.Marshal(display[comments[i].CommentUID])
+		if err != nil {
+			return err
+		}
+		comments[i].AttributedTeammate = encoded
+	}
+	return nil
 }
 
 // commentDisplayRows reads one issue's display evidence. Non-empty uids limit
@@ -103,10 +112,12 @@ func commentDisplayRows(ctx context.Context, query func(context.Context, string,
 	return query(ctx, text+comments, args...)
 }
 
-func selectedCommentDisplayContributions(ctx context.Context, query func(context.Context, string, ...any) (*sql.Rows, error), issueID int64, uids []string, bind func(int) string, uidExpr string) (map[string]string, error) {
+// selectedCommentDisplayContributions returns a label for every comment row
+// it reads, keyed by its stored spelling, and each row's routing teammate.
+func selectedCommentDisplayContributions(ctx context.Context, query func(context.Context, string, ...any) (*sql.Rows, error), issueID int64, uids []string, bind func(int) string, uidExpr string) (map[string]string, map[string]string, error) {
 	rows, err := commentDisplayRows(ctx, query, issueID, uids, bind, uidExpr)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	var events []FoldEvent
@@ -116,7 +127,7 @@ func selectedCommentDisplayContributions(ctx context.Context, query func(context
 		var event FoldEvent
 		var issue, payload sql.NullString
 		if err := rows.Scan(&event.UID, &event.OriginInstanceUID, &event.Type, &issue, &event.HLCPhysicalMS, &event.HLCCounter, &event.CreatedAt, &payload); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		event.IssueUID, event.Payload = issue.String, jsontext.Value(payload.String)
 		if event.Type == "_display_comment" {
@@ -127,7 +138,7 @@ func selectedCommentDisplayContributions(ctx context.Context, query func(context
 		events = append(events, event)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	result := map[string]string{}
 	for id, comment := range FoldEvents(events).Comments {
@@ -155,83 +166,62 @@ func selectedCommentDisplayContributions(ctx context.Context, query func(context
 		}
 		result[id] = value
 	}
-	return result, nil
+	return result, stored, nil
 }
 
 // HydrateCommentDisplays reads each owning issue once, limited to the selected comments, and attaches their retained labels.
 func HydrateCommentDisplays(ctx context.Context, query func(context.Context, string, ...any) (*sql.Rows, error), comments []*Comment, bind func(int) string, uidExpr string) error {
-	byIssue, uids := make(map[int64]map[string]string), commentUIDsByIssue(comments)
+	uids, byIssue := map[int64][]string{}, map[int64]map[string]string{}
+	for _, comment := range comments {
+		uids[comment.IssueID] = append(uids[comment.IssueID], comment.UID)
+	}
 	for _, comment := range comments {
 		values, ok := byIssue[comment.IssueID]
 		if !ok {
 			var err error
-			values, err = selectedCommentDisplayContributions(ctx, query, comment.IssueID, uids[comment.IssueID], bind, uidExpr)
+			values, _, err = selectedCommentDisplayContributions(ctx, query, comment.IssueID, uids[comment.IssueID], bind, uidExpr)
 			if err != nil {
 				return err
 			}
 			byIssue[comment.IssueID] = values
 		}
-		attachCommentDisplay(comment, values)
+		value, found := DisplayFor(values, comment.UID)
+		if !found {
+			value = LegacyDisplayContribution(comment.Teammate)
+		}
+		comment.AttributedTeammate = &value
 	}
 	return nil
-}
-
-func commentUIDsByIssue(comments []*Comment) map[int64][]string {
-	result := map[int64][]string{}
-	for _, comment := range comments {
-		result[comment.IssueID] = append(result[comment.IssueID], comment.UID)
-	}
-	return result
-}
-
-func attachCommentDisplay(comment *Comment, values map[string]string) {
-	value, found := DisplayFor(values, comment.UID)
-	if !found {
-		value = CommentDisplayContribution(nil, comment.Teammate)
-	}
-	comment.AttributedTeammate = &value
 }
 
 // CommentDisplayContribution falls back to routing data only when talking to an older daemon.
 func CommentDisplayContribution(value *string, fallback string) string {
 	if value != nil {
-		if teammate.Validate(*value) == nil {
-			return *value
-		}
-		return ""
+		fallback = *value
 	}
-	if teammate.Validate(fallback) == nil {
-		return fallback
-	}
-	return ""
+	return LegacyDisplayContribution(fallback)
 }
 
 // CommentDisplayContributionsForMove retains only values that differ from
 // the fallback an older snapshot would derive from the routing teammate.
 func CommentDisplayContributionsForMove(ctx context.Context, tx *sql.Tx, issueID int64, bind func(int) string) (map[string]string, error) {
-	values, err := CommentDisplayContributions(ctx, tx.QueryContext, issueID, bind)
+	values, routing, err := selectedCommentDisplayContributions(ctx, tx.QueryContext, issueID, nil, bind, "")
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT uid,teammate FROM comments WHERE issue_id=`+bind(1), issueID)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
 	result := map[string]string{}
-	for rows.Next() {
-		var id string
-		var routing sql.NullString
-		if err := rows.Scan(&id, &routing); err != nil {
-			return nil, err
-		}
-		value, ok := DisplayFor(values, id)
-		if ok && value != CommentDisplayContribution(nil, routing.String) {
-			result[id] = value
+	for id, fallback := range routing {
+		if values[id] != LegacyDisplayContribution(fallback) {
+			result[id] = values[id]
 		}
 	}
-	return result, rows.Err()
+	return result, nil
 }
 
 // LegacyDisplayContribution validates a legacy routing handle for display.
-func LegacyDisplayContribution(value string) string { return CommentDisplayContribution(nil, value) }
+func LegacyDisplayContribution(value string) string {
+	if teammate.Validate(value) != nil {
+		return ""
+	}
+	return value
+}

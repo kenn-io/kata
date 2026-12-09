@@ -1446,23 +1446,7 @@ func eventSummary(event *generated.Event) *EventSummary {
 	if event == nil || event.UID == "" {
 		return nil
 	}
-	return &EventSummary{UID: event.UID, Type: event.Type, Actor: authorname.Display(event.Actor), AttributedTeammate: eventAttributedTeammate(event.Payload)}
-}
-
-// eventAttributedTeammate reads the retained display contributor from a
-// mutation event payload. An invalid retained handle displays as suppressed,
-// as it does on event reads; an absent field stays absent.
-func eventAttributedTeammate(payload string) *string {
-	var fields struct {
-		AttributedTeammate *string `json:"attributed_teammate"`
-	}
-	if json.Unmarshal([]byte(payload), &fields) != nil || fields.AttributedTeammate == nil {
-		return nil
-	}
-	if teammate.Validate(*fields.AttributedTeammate) != nil {
-		return new("")
-	}
-	return fields.AttributedTeammate
+	return &EventSummary{UID: event.UID, Type: event.Type, Actor: authorname.Display(event.Actor)}
 }
 
 // displayActor formats an optional actor label without changing the record it

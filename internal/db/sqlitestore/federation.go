@@ -2129,20 +2129,8 @@ func federationIssueComments(ctx context.Context, tx *sql.Tx, issueID int64) ([]
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
-	display, err := db.CommentDisplayContributions(ctx, tx.QueryContext, issueID, func(int) string { return "?" })
-	if err != nil {
+	if err := db.SnapshotCommentDisplays(ctx, tx.QueryContext, issueID, func(int) string { return "?" }, out); err != nil {
 		return nil, err
-	}
-	for i := range out {
-		value, found := db.DisplayFor(display, out[i].CommentUID)
-		if !found {
-			value = db.CommentDisplayContribution(nil, out[i].Teammate)
-		}
-		encoded, err := json.Marshal(value)
-		if err != nil {
-			return nil, err
-		}
-		out[i].AttributedTeammate = encoded
 	}
 	return out, nil
 }

@@ -174,22 +174,19 @@ selected AS (SELECT uid,reply_to_uid FROM visible WHERE issue_id=` + bind(len(st
 		return data, err
 	}
 	if query.SelectedIssueID > 0 {
-		var selected []Comment
+		// SQL upper() also folds opaque IDs; keep only canonical reply edges.
+		uids, targets := map[string]bool{}, map[string]bool{}
 		for _, r := range data.Comments {
 			if r.Comment.IssueID == query.SelectedIssueID {
-				selected = append(selected, r.Comment)
+				uids[uidpkg.Canonical(r.Comment.UID)] = true
+				if r.Comment.ReplyToUID != "" {
+					targets[uidpkg.Canonical(r.Comment.ReplyToUID)] = true
+				}
 			}
 		}
 		data.Comments = slices.DeleteFunc(data.Comments, func(r CommentGraphRecord) bool {
-			if r.Comment.IssueID == query.SelectedIssueID {
-				return false
-			}
-			for _, c := range selected {
-				if r.Comment.ReplyToUID != "" && uidpkg.Canonical(r.Comment.ReplyToUID) == uidpkg.Canonical(c.UID) || c.ReplyToUID != "" && uidpkg.Canonical(c.ReplyToUID) == uidpkg.Canonical(r.Comment.UID) {
-					return false
-				}
-			}
-			return true
+			return r.Comment.IssueID != query.SelectedIssueID && !targets[uidpkg.Canonical(r.Comment.UID)] &&
+				(r.Comment.ReplyToUID == "" || !uids[uidpkg.Canonical(r.Comment.ReplyToUID)])
 		})
 	}
 	for _, record := range data.Comments {
