@@ -27,6 +27,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   would close a cycle, and `409 parent_already_set` for one that targets an
   issue that already has a local parent, matching the links API. Before, both
   backends answered these with `500`.
+- Accept a source import that swaps an imported parent and child in one batch,
+  whatever the order of its items. An import now removes every link its source
+  dropped, across the batch, before adding any, so a batch is judged on its end
+  state.
+  Before, PostgreSQL refused such a batch with a parent cycle when the item
+  adding the new parent came first.
 
 ## 0.26.0
 <small>2026-12-08</small>

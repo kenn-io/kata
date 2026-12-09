@@ -1,6 +1,7 @@
 package dbtest
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -122,5 +123,62 @@ func checkImportParentCycle(t *testing.T, store db.Storage) error {
 	assert.NoError(t, err)
 	_, err = store.LinkByEndpoints(ctx, issueA, issueC, "parent")
 	assert.ErrorIs(t, err, db.ErrNotFound)
+	return nil
+}
+
+// checkImportParentSwap pins that one batch can swap an imported parent and
+// child in either item order. The batch's end state has no cycle, so the item
+// that adds the new parent link must not be refused because the other item's
+// old link has not been removed yet.
+func checkImportParentSwap(t *testing.T, store db.Storage) error {
+	t.Helper()
+	ctx := t.Context()
+	at := time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC)
+	for _, cParentFirst := range []bool{true, false} {
+		project, err := store.CreateProject(ctx, fmt.Sprintf("spoke-project-swap-%v", cParentFirst))
+		if err != nil {
+			return err
+		}
+		// C starts as A's imported child.
+		before := []db.ImportItem{
+			{ExternalID: "issue-a", Title: "Issue A", Author: "user-a", Status: "open", CreatedAt: at, UpdatedAt: at},
+			{
+				ExternalID: "issue-c", Title: "Issue C", Author: "user-a", Status: "open", CreatedAt: at, UpdatedAt: at,
+				Links: []db.ImportLink{{Type: "parent", TargetExternalID: "issue-a"}},
+			},
+		}
+		if _, _, err := store.ImportBatch(ctx, db.ImportBatchParams{
+			ProjectID: project.ID, Source: "tracker", Actor: "agent-a", Items: before,
+		}); err != nil {
+			return err
+		}
+		issueID := func(externalID string) int64 {
+			mapping, err := store.ImportMappingBySource(ctx, project.ID, "tracker", "issue", externalID)
+			require.NoError(t, err)
+			require.NotNil(t, mapping.IssueID)
+			return *mapping.IssueID
+		}
+		issueA, issueC := issueID("issue-a"), issueID("issue-c")
+
+		// The source now has A under C and C with no parent.
+		later := at.Add(time.Hour)
+		aUnderC := db.ImportItem{
+			ExternalID: "issue-a", Title: "Issue A", Author: "user-a", Status: "open", CreatedAt: at, UpdatedAt: later,
+			Links: []db.ImportLink{{Type: "parent", TargetExternalID: "issue-c"}},
+		}
+		cNoParent := db.ImportItem{ExternalID: "issue-c", Title: "Issue C", Author: "user-a", Status: "open", CreatedAt: at, UpdatedAt: later}
+		swap := []db.ImportItem{aUnderC, cNoParent}
+		if !cParentFirst {
+			swap = []db.ImportItem{cNoParent, aUnderC}
+		}
+		_, _, err = store.ImportBatch(ctx, db.ImportBatchParams{
+			ProjectID: project.ID, Source: "tracker", Actor: "agent-a", Items: swap,
+		})
+		require.NoError(t, err, "swapping parent and child must succeed in either item order (A first=%v)", cParentFirst)
+		_, err = store.LinkByEndpoints(ctx, issueA, issueC, "parent")
+		assert.NoError(t, err, "A must end under C (A first=%v)", cParentFirst)
+		_, err = store.LinkByEndpoints(ctx, issueC, issueA, "parent")
+		assert.ErrorIs(t, err, db.ErrNotFound, "C's old parent link must be gone (A first=%v)", cParentFirst)
+	}
 	return nil
 }

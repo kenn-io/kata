@@ -218,7 +218,18 @@ func (s *Store) insertImportLabelEvent(
 	})
 }
 
-func (s *Store) reconcileImportLinks(
+// importLinkPlan carries one item's wanted links from pruneImportLinks to
+// addImportLinks. ImportBatch prunes every item before it adds any link, so a
+// batch that moves a parent link between items (A under C, and C no longer
+// under A) is judged on its end state, not on the order of its items.
+type importLinkPlan struct {
+	desired map[string]db.ImportLink
+	mapped  map[string]int64
+}
+
+// pruneImportLinks removes an item's imported links that its source no longer
+// lists, and returns the links still to add.
+func (s *Store) pruneImportLinks(
 	ctx context.Context,
 	tx *sql.Tx,
 	params db.ImportBatchParams,
@@ -227,9 +238,8 @@ func (s *Store) reconcileImportLinks(
 	states map[string]*importIssueState,
 	project db.Project,
 	linkTypeFilter map[string]bool,
-) ([]db.Event, int, error) {
+) ([]db.Event, importLinkPlan, error) {
 	events := []db.Event{}
-	created := 0
 	desired := map[string]db.ImportLink{}
 	for _, link := range item.Links {
 		if db.ImportLinkTypeAllowed(linkTypeFilter, link.Type) {
@@ -240,7 +250,7 @@ func (s *Store) reconcileImportLinks(
 WHERE project_id=$1 AND source=$2 AND object_type='link' AND issue_id=$3
 ORDER BY id FOR UPDATE`, params.ProjectID, params.Source, issue.ID)
 	if err != nil {
-		return nil, 0, fmt.Errorf("list source links: %w", mapSQLError(err, nil))
+		return nil, importLinkPlan{}, fmt.Errorf("list source links: %w", mapSQLError(err, nil))
 	}
 	type sourceLinkMapping struct {
 		id         int64
@@ -252,16 +262,16 @@ ORDER BY id FOR UPDATE`, params.ProjectID, params.Source, issue.ID)
 		var mapping sourceLinkMapping
 		if err := rows.Scan(&mapping.id, &mapping.externalID, &mapping.linkID); err != nil {
 			_ = rows.Close()
-			return nil, 0, fmt.Errorf("scan source link mapping: %w", mapSQLError(err, nil))
+			return nil, importLinkPlan{}, fmt.Errorf("scan source link mapping: %w", mapSQLError(err, nil))
 		}
 		sourceMappings = append(sourceMappings, mapping)
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
-		return nil, 0, mapSQLError(err, nil)
+		return nil, importLinkPlan{}, mapSQLError(err, nil)
 	}
 	if err := rows.Close(); err != nil {
-		return nil, 0, err
+		return nil, importLinkPlan{}, err
 	}
 
 	mappedLinks := map[string]int64{}
@@ -272,7 +282,7 @@ ORDER BY id FOR UPDATE`, params.ProjectID, params.Source, issue.ID)
 					ctx, tx, params, issue, importLink, states, mapping.linkID.Int64,
 				)
 				if err != nil {
-					return nil, 0, err
+					return nil, importLinkPlan{}, err
 				}
 				if matches {
 					mappedLinks[mapping.externalID] = mapping.linkID.Int64
@@ -280,7 +290,7 @@ ORDER BY id FOR UPDATE`, params.ProjectID, params.Source, issue.ID)
 				}
 			}
 			if _, err := tx.ExecContext(ctx, `DELETE FROM import_mappings WHERE id=$1`, mapping.id); err != nil {
-				return nil, 0, fmt.Errorf("delete stale source link mapping: %w", mapSQLError(err, nil))
+				return nil, importLinkPlan{}, fmt.Errorf("delete stale source link mapping: %w", mapSQLError(err, nil))
 			}
 			continue
 		}
@@ -292,29 +302,45 @@ ORDER BY id FOR UPDATE`, params.ProjectID, params.Source, issue.ID)
 					continue
 				}
 				if err := checkLinkEndpointsProjectAccessTx(ctx, tx, link.FromIssueID, link.ToIssueID); err != nil {
-					return nil, 0, err
+					return nil, importLinkPlan{}, err
 				}
 				if _, err := tx.ExecContext(ctx, `DELETE FROM links WHERE id=$1`, link.ID); err != nil {
-					return nil, 0, fmt.Errorf("delete source link: %w", mapSQLError(err, nil))
+					return nil, importLinkPlan{}, fmt.Errorf("delete source link: %w", mapSQLError(err, nil))
 				}
 				event, err := s.insertImportLinkEvent(
 					ctx, tx, params, issue, project, "issue.unlinked", link, item.UpdatedAt,
 				)
 				if err != nil {
-					return nil, 0, err
+					return nil, importLinkPlan{}, err
 				}
 				events = append(events, event)
 			} else if !errors.Is(err, db.ErrNotFound) {
-				return nil, 0, err
+				return nil, importLinkPlan{}, err
 			}
 		} else if !db.ImportLinkMappingExternalIDAllowed(item.ExternalID, mapping.externalID, linkTypeFilter) {
 			continue
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM import_mappings WHERE id=$1`, mapping.id); err != nil {
-			return nil, 0, fmt.Errorf("delete source link mapping: %w", mapSQLError(err, nil))
+			return nil, importLinkPlan{}, fmt.Errorf("delete source link mapping: %w", mapSQLError(err, nil))
 		}
 	}
+	return events, importLinkPlan{desired: desired, mapped: mappedLinks}, nil
+}
 
+// addImportLinks adds the links pruneImportLinks left to add.
+func (s *Store) addImportLinks(
+	ctx context.Context,
+	tx *sql.Tx,
+	params db.ImportBatchParams,
+	issue db.Issue,
+	item db.ImportItem,
+	states map[string]*importIssueState,
+	project db.Project,
+	plan importLinkPlan,
+) ([]db.Event, int, error) {
+	events := []db.Event{}
+	created := 0
+	desired, mappedLinks := plan.desired, plan.mapped
 	for externalID, importLink := range desired {
 		if _, exists := mappedLinks[externalID]; exists {
 			continue

@@ -1319,6 +1319,13 @@ var storageScenarios = []scenario{
 		run: checkImportParentCycle,
 	},
 	{
+		name: "external import parent swap",
+		methods: []string{
+			"CreateProject", "ImportBatch", "ImportMappingBySource", "LinkByEndpoints",
+		},
+		run: checkImportParentSwap,
+	},
+	{
 		name: "external import comment timestamp precision",
 		methods: []string{
 			"CommentsByIssue", "CreateProject", "EventsAfter", "ImportBatch",
