@@ -775,9 +775,31 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 			if binding.Role != db.FederationRoleSpoke {
 				return nil, api.NewError(http.StatusConflict, "not_a_spoke", "federation binding is not a spoke", "", nil)
 			}
-			if lifecycle, ok := cfg.DB.(db.RelayLifecycleStore); ok {
+			managed, managedAvailable := cfg.federationCredentialStore().(config.FederationManagedCredentialStore)
+			skipLifecycle := in.Body.Prepare && managedAvailable && binding.RelayConfig == nil
+			if !in.Body.Preflight && !in.Body.Prepare && disposition == "detach" && managedAvailable && binding.RelayConfig == nil {
+				project, err := cfg.DB.ProjectByID(ctx, in.ProjectID)
+				if err != nil {
+					return nil, internalAPIError(err)
+				}
+				saved, found, err := config.FindProjectManagedCredential(ctx, managed, project.UID, project.Name)
+				if err != nil {
+					return nil, federationReplicaAPIError(err)
+				}
+				skipLifecycle = found && saved.Credential.Provider != nil
+			}
+			if lifecycle, ok := cfg.DB.(db.RelayLifecycleStore); ok && !skipLifecycle {
 				if err := validateFederationLeaveDisposition(ctx, lifecycle, in.ProjectID, disposition == "detach"); err != nil {
-					return nil, federationRelayLeaveAPIError(ctx, cfg.DB, binding, err)
+					ended := false
+					if disposition == "detach" {
+						project, projectErr := cfg.DB.ProjectByID(ctx, in.ProjectID)
+						if projectErr == nil {
+							_, ended, err = providerAccessEnded(ctx, cfg.DB, managed, project, err)
+						}
+					}
+					if !ended {
+						return nil, federationRelayLeaveAPIError(ctx, cfg.DB, binding, err)
+					}
 				}
 			} else if binding.RelayConfig != nil {
 				return nil, api.NewError(http.StatusConflict, "federation_lifecycle_unavailable", "relay lifecycle preflight is unavailable", "", nil)
@@ -851,7 +873,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 						nil,
 					)
 				case findErr != nil:
-					return nil, internalAPIError(findErr)
+					return nil, federationReplicaAPIError(findErr)
 				case found:
 					body.PendingEnrollment = &api.PendingFederationEnrollmentCleanup{
 						ProviderManaged: match.Credential.Provider != nil,
@@ -913,7 +935,10 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 				return nil, internalAPIError(err)
 			}
 			if found && match.Credential.Provider != nil {
-				if _, err := ReleaseFederationProvider(ctx, cfg.DB, managed, in.ProjectID); err != nil {
+				if _, err := releaseFederationProvider(ctx, cfg.DB, managed, project, match.Credential.Provider.RequestID); err != nil {
+					if errors.Is(err, db.ErrFederationResetBlockedByPendingPush) || errors.Is(err, db.ErrFederationResetBlockedByDownstream) {
+						return nil, federationReplicaAPIError(err)
+					}
 					return nil, api.NewError(http.StatusServiceUnavailable, "federation_cleanup_pending",
 						"provider connection cleanup is pending",
 						"retry kata federation leave when the credential provider is available; the saved request is retained", nil)
@@ -1293,6 +1318,18 @@ func abortFederationReplicaLeave(
 	}}, nil
 }
 
+// federationLifecycleBlockedAPIError checks unconfirmed provider access first
+// because that refusal also carries the pending-push error that prompted it.
+func federationLifecycleBlockedAPIError(err error) *api.APIError {
+	if errors.Is(err, errFederationProviderAccessUnconfirmed) {
+		return api.NewError(http.StatusConflict, "federation_provider_access_unconfirmed", errFederationProviderAccessUnconfirmed.Error(), "retry leave once the credential provider confirms access ended", nil)
+	}
+	if errors.Is(err, db.ErrFederationResetBlockedByPendingPush) || errors.Is(err, db.ErrFederationResetBlockedByDownstream) {
+		return api.NewError(http.StatusConflict, "federation_lifecycle_blocked", "federation change requires resolved deliveries and detached downstream enrollments", "sync retained work through root acceptance and explicitly revoke or detach descendants, then retry", nil)
+	}
+	return nil
+}
+
 func federationReplicaAPIError(err error) error {
 	if busy := forwardedHubBusy(err); busy != nil {
 		return busy
@@ -1304,8 +1341,8 @@ func federationReplicaAPIError(err error) error {
 		return api.NewError(http.StatusConflict, "federation_project_identity_required", db.ErrFederationProjectIdentityRequired.Error(),
 			"leave the joined projects still replaying this history before adopting this former project under a different UID", nil)
 	}
-	if errors.Is(err, db.ErrFederationResetBlockedByPendingPush) || errors.Is(err, db.ErrFederationResetBlockedByDownstream) {
-		return api.NewError(http.StatusConflict, "federation_lifecycle_blocked", "federation change requires resolved deliveries and detached downstream enrollments", "sync retained work through root acceptance and explicitly revoke or detach descendants, then retry", nil)
+	if apiErr := federationLifecycleBlockedAPIError(err); apiErr != nil {
+		return apiErr
 	}
 	if errors.Is(err, db.ErrFederationNotSpoke) {
 		return api.NewError(

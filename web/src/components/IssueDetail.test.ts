@@ -108,7 +108,16 @@ function renderDetail(props: Partial<IssueDetailProps> = {}) {
 describe('IssueDetail', () => {
   afterEach(() => {
     cleanup()
+    vi.unstubAllGlobals()
     vi.useRealTimers()
+  })
+
+  it('copies the task ID from the detail header', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    renderDetail()
+    await fireEvent.click(screen.getByRole('button', { name: 'Copy task ID I-1' }))
+    expect(writeText).toHaveBeenCalledWith('I-1')
   })
 
   it('lists every reason the task needs attention, so it can be read before it is cleared', () => {

@@ -25,7 +25,7 @@
   import {
     Avatar,
     Chip,
-    CopyButton,
+    CopyValue,
     PageHeader,
     SplitResizeHandle,
     copyToClipboard,
@@ -1566,12 +1566,10 @@
     {/if}
     {#if showIDHover}
       <div class="id-hover">
-        <span>{issue.short_id}</span>
-        <CopyButton
-          text={issue.short_id}
+        <CopyValue
+          value={issue.short_id}
+          label="task ID"
           ariaLabel={`Copy task ID ${issue.short_id}`}
-          copiedAriaLabel={`Copied task ID ${issue.short_id}`}
-          title={`Copy task ID ${issue.short_id}`}
         />
       </div>
     {/if}
@@ -2140,11 +2138,6 @@
 
   .row:focus-visible ~ .id-hover {
     background: color-mix(in srgb, var(--accent-blue) 16%, var(--bg-surface));
-  }
-
-  .id-hover :global(.kit-copy-btn) {
-    width: 22px;
-    height: 22px;
   }
 
   .graph-action {

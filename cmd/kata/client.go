@@ -13,12 +13,14 @@ import (
 	"net/http/httptrace"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/client"
 )
 
@@ -515,6 +517,13 @@ func (t daemonErrorTransport) RoundTrip(req *http.Request) (*http.Response, erro
 	}
 	selected := req.URL.Scheme == t.origin.Scheme && req.URL.Host == t.origin.Host
 	request := req.Clone(state.ctx)
+	if selected && request.Header.Get(api.RequestTimeoutHeader) == "" {
+		if deadline, ok := state.ctx.Deadline(); ok {
+			if remaining := time.Until(deadline); remaining > 0 {
+				request.Header.Set(api.RequestTimeoutHeader, strconv.FormatInt(max(remaining.Milliseconds(), 1), 10))
+			}
+		}
+	}
 	resp, err := t.RoundTripper.RoundTrip(request)
 	if resp != nil && resp.Body != nil {
 		resp.Body = &daemonResponseBody{ReadCloser: resp.Body, state: state, selected: selected}

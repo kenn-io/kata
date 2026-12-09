@@ -1,7 +1,7 @@
 ---
 title: Web UI
 description: Browse and manage Kata projects and issues in the daemon-served browser application.
-last_edited: 2026-12-07
+last_edited: 2026-12-08
 ---
 
 # Web UI
@@ -75,12 +75,15 @@ The sidebar lists **Inbox**, **Needs attention**, **Today**, **Scheduled**, **De
   from the column headers. Choose a project in the **New task** dialog; each
   task uses the choice you make there. The designated
   [Inbox project](../reference/metadata.md#project-inbox-designation) is the
-  initial choice. With no projects, **New task** asks you to create one, makes
-  it Inbox, and opens task capture. On an empty Inbox, type a task and press
-  Enter to save it in an Inbox project, or choose **Show me around** to add a
-  Getting started project. Until Kata has any tasks, an empty Inbox served by
-  the daemon on this machine also shows `kata init` for linking a Git
-  repository and a setup prompt you can copy for your coding agent.
+  initial choice; if you have one project and no designated Inbox, **New task**
+  picks that project automatically. With no projects, **New task** asks you to
+  create one, makes it Inbox, and opens task capture. On an empty Inbox, type a
+  task and press Enter to save it in an Inbox project, or choose **Show me
+  around** to add a Getting started project. Until Kata has any tasks, an empty
+  Inbox served by the daemon on this machine explains what Kata does and offers
+  three starting paths—adding a task, linking a Git repository with
+  `kata init`, or copying a setup prompt for your coding agent—along with
+  documentation links; the setup panel clears once the workspace has a task.
   Choose **Bring in GitHub issues** and enter `owner/repo` to import open issues and keep them in sync. Kata uses a GitHub credential available to the daemon.
   This is separate from `kata inbox`,
   which reads

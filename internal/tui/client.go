@@ -25,6 +25,7 @@ import (
 	"go.kenn.io/kata/internal/telemetry"
 	katauid "go.kenn.io/kata/internal/uid"
 	"go.kenn.io/kata/pkg/client/generated"
+	"go.kenn.io/kata/pkg/federationprovider"
 	"go.kenn.io/kit/telemetry/posthog"
 	"golang.org/x/mod/semver"
 )
@@ -1125,6 +1126,8 @@ func (c *Client) RevokeFederationEnrollment(ctx context.Context, enrollmentID in
 	return decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, nil)
 }
 
+const federationLeaveRequestTimeout = 2*federationprovider.AttemptTimeout + 15*time.Second
+
 // LeaveFederationReplica tears down a local spoke replica (detach or archive).
 // This is the local-only daemon primitive; the hub revoke is composed by the
 // caller before invoking it, mirroring the CLI leave orchestration.
@@ -1138,7 +1141,7 @@ func (c *Client) LeaveFederationReplica(ctx context.Context, projectID int64, bo
 	if err := json.Unmarshal(encoded, &payload); err != nil {
 		return resp, err
 	}
-	apiClient, err := c.generatedClient()
+	apiClient, err := generated.NewDefaultClient(c.base, runtime.WithHTTPClient(tuiRequestDoer{client: c, timeout: federationLeaveRequestTimeout}))
 	if err != nil {
 		return resp, err
 	}

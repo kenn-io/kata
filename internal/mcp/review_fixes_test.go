@@ -1489,6 +1489,29 @@ func TestFederationLeaveRequiresPhaseAndCommitConfirmation(t *testing.T) {
 	require.Zero(t, requests.Load())
 }
 
+func TestFederationLeaveUsesLongRunningClient(t *testing.T) {
+	client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/projects" {
+			writeJSON(w, map[string]any{"projects": []any{projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "spoke-project")}})
+			return
+		}
+		http.NotFound(w, r)
+	})
+	longClient := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/federation/replicas/1/actions/leave" {
+			http.NotFound(w, r)
+			return
+		}
+		writeJSON(w, map[string]any{"project": projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "spoke-project"), "disposition": "detach", "detached": true})
+	})
+	scope, err := NewBoundScope(ProjectIdentity{ID: 1, Name: "spoke-project"})
+	require.NoError(t, err)
+	handlers := toolHandlers{options: Options{Client: client, LongRunningClient: longClient, Scope: scope, Actor: "worker"}}
+	_, output, err := handlers.federationLeave(t.Context(), nil, FederationLeaveInput{Project: "spoke-project", Phase: "commit", Confirm: "COMMIT FEDERATION LEAVE spoke-project"})
+	require.NoError(t, err)
+	require.True(t, output.Detached)
+}
+
 // An agent whose hub revoke failed after prepare releases that preparation
 // through the abort phase, using the preparation ID it sent with prepare.
 func TestFederationLeaveAbortPhaseReleasesPreparedLeave(t *testing.T) {
