@@ -616,7 +616,6 @@ func checkIssuePublishCapacityRecovery(t *testing.T, store db.Storage, backend B
 	require.NoError(t, err)
 	require.Equal(t, "created", saved.Phase)
 	require.Equal(t, remote, *saved.Remote)
-	require.Equal(t, pending.PayloadDigest, saved.PayloadDigest)
 	raw, err := json.Marshal(saved)
 	require.NoError(t, err)
 	require.LessOrEqual(t, len(raw), 2*1024*1024)

@@ -190,17 +190,12 @@ func (s *Store) BeginIssuePublication(ctx context.Context, params db.IssuePublic
 		if p.AttemptUID == "" || p.Actor == "" || len(p.Payload) == 0 {
 			return db.ErrImportValidation
 		}
-		p.Version, p.InstanceUID, p.ProjectUID, p.IssueUID = 1, s.InstanceUID(), g.ProjectUID, g.IssueUID
+		p.Version, p.ProjectUID, p.IssueUID = 1, g.ProjectUID, g.IssueUID
 		p.BindingID, p.Provider, p.SourceKey = b.ID, b.Provider, b.SourceKey
 		p.ContentRevision = &g.ContentRevision
 		configDigest := sha256.Sum256(b.Config)
 		p.ConfigDigest = hex.EncodeToString(configDigest[:])
-		payloadDigest := sha256.Sum256(p.Payload)
-		p.PayloadDigest = hex.EncodeToString(payloadDigest[:])
-		p.CreatedAt, p.UpdatedAt, p.Phase = g.StartedAt, g.StartedAt, "prepared"
-		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(id),0) FROM events WHERE issue_id=$1`, g.IssueID).Scan(&p.SnapshotEventID); err != nil {
-			return err
-		}
+		p.UpdatedAt, p.Phase = g.StartedAt, "prepared"
 		raw, err := json.Marshal(p)
 		if err != nil {
 			return err

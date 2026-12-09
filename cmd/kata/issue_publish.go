@@ -32,7 +32,7 @@ func newIssuePublishCmd(provider string) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		if err := requireIssuePublish(a); err != nil {
+		if err := requireDaemonCapability(a, "issue_publish", "issue publishing"); err != nil {
 			return err
 		}
 		actor, _ := resolveActor(ctx, flags.As, nil)
@@ -84,42 +84,11 @@ func newIssuePublishCmd(provider string) *cobra.Command {
 
 func issuePublishHumanOutcome(result string) string {
 	switch result {
-	case "created":
-		return "created"
 	case "already_published":
 		return "already published"
-	case "recovered":
-		return "recovered"
 	case "resolved_not_created":
 		return "confirmed not created"
 	default:
 		return result
 	}
-}
-
-func requireIssuePublish(a daemonAPI) error {
-	client, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
-	if err != nil {
-		return err
-	}
-	response, callErr := client.InstanceWithResponse(a.ctx)
-	if response == nil {
-		return externalCLITransportError(response, callErr)
-	}
-	if err := externalCLITransportError(response, callErr); err != nil {
-		return err
-	}
-	if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
-		return err
-	}
-	var capability struct {
-		Supported bool `json:"issue_publish"`
-	}
-	if err := json.Unmarshal(response.Body, &capability); err != nil {
-		return err
-	}
-	if !capability.Supported {
-		return &cliError{Message: "the selected daemon does not support issue publishing; upgrade the daemon", Kind: kindValidation, Code: "issue_publish_unsupported", ExitCode: ExitValidation}
-	}
-	return nil
 }

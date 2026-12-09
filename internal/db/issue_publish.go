@@ -14,7 +14,6 @@ type IssuePublication struct {
 	Remote          *IssuePublicationRemote `json:"remote,omitempty"`
 	Version         int                     `json:"version"`
 	AttemptUID      string                  `json:"attempt_uid"`
-	InstanceUID     string                  `json:"instance_uid"`
 	ProjectUID      string                  `json:"project_uid"`
 	IssueUID        string                  `json:"issue_uid"`
 	BindingID       int64                   `json:"binding_id"`
@@ -24,13 +23,10 @@ type IssuePublication struct {
 	Revision        int64                   `json:"revision"`
 	ContentRevision *int64                  `json:"content_revision,omitempty"`
 	PendingEventUID string                  `json:"pending_event_uid,omitempty"`
-	SnapshotEventID int64                   `json:"snapshot_event_id"`
 	Actor           string                  `json:"actor"`
-	CreatedAt       time.Time               `json:"created_at"`
 	UpdatedAt       time.Time               `json:"updated_at"`
 	Phase           string                  `json:"phase"`
 	Payload         jsontext.Value          `json:"payload"`
-	PayloadDigest   string                  `json:"payload_digest"`
 }
 
 // IssuePublicationRemote is a validated provider observation. SourceUpdatedAt
