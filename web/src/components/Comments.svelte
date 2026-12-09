@@ -365,6 +365,7 @@
     {:else if sortedComments.length > 0}
       <div class="comment-list" bind:this={listElement}>
         {#each sortedComments as comment (comment.id)}
+          {@const contributor = comment.attributed_teammate ?? comment.teammate}
           {@const author = authorName(comment.author)}
           <article
             class="comment"
@@ -381,8 +382,8 @@
                 size={20}
               />
               <span class="author"
-                >{comment.author === selfActor ? 'You' : author}{comment.teammate
-                  ? ` / ${comment.teammate}`
+                >{comment.author === selfActor ? 'You' : author}{contributor
+                  ? ` / ${contributor}`
                   : ''}</span
               >
               <time datetime={comment.created_at} title={localDateTimeLabel(comment.created_at)}>

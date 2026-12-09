@@ -965,6 +965,9 @@ type LabelsOutput struct {
 
 // CommentSummary is a bounded comment representation.
 type CommentSummary struct {
+	// AttributedTeammate is the retained display contributor. An empty value
+	// deliberately suppresses the label; an absent one comes from an older daemon.
+	AttributedTeammate *string           `json:"attributed_teammate,omitzero"`
 	AccountableActor   *string           `json:"accountable_actor,omitempty"`
 	SourceActor        *string           `json:"source_actor,omitempty"`
 	AuthorityUID       *string           `json:"authority_uid,omitempty"`
@@ -1011,9 +1014,10 @@ type ShowOutput struct {
 
 // EventSummary records the actual attributed event produced by a mutation.
 type EventSummary struct {
-	UID   string `json:"uid"`
-	Type  string `json:"type"`
-	Actor string `json:"actor"`
+	UID                string  `json:"uid"`
+	Type               string  `json:"type"`
+	Actor              string  `json:"actor"`
+	AttributedTeammate *string `json:"attributed_teammate,omitzero"`
 }
 
 // LinkPeerSummary identifies a relationship change endpoint.
