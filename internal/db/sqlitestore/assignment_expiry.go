@@ -14,6 +14,7 @@ const defaultAssignmentExpiryLimit = 100
 // ExpireAssignments clears a bounded set of due assignments in one project.
 // A federated spoke never originates expiry events, even when push is enabled.
 func (d *Store) ExpireAssignments(ctx context.Context, p db.ExpireAssignmentsParams) ([]db.Event, error) {
+	ctx = db.WithoutEventTeammate(ctx)
 	return retryWrite1(ctx, d, func() ([]db.Event, error) {
 		return d.expireAssignments(ctx, p)
 	})

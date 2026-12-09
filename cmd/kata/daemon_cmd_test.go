@@ -43,6 +43,7 @@ import (
 	"go.kenn.io/kata/internal/issuesync"
 	"go.kenn.io/kata/internal/notionsync"
 	"go.kenn.io/kata/internal/rootbridge"
+	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/telemetry"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/vector"
@@ -4238,6 +4239,70 @@ func TestDaemonControlsSkipUnknownRecord(t *testing.T) {
 			assert.FileExists(t, path)
 		})
 	}
+}
+
+// Daemon startup must not copy the launch contribution into background sync.
+func TestDaemonLaunchContributionDoesNotReachBackgroundSync(t *testing.T) {
+	resetFlags(t)
+	setupKataEnv(t)
+	t.Setenv("PORT", "")
+	t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
+	t.Setenv("KATA_TEAMMATE", "launch-worker")
+	store, _, _ := newDaemonGitHubSyncStore(t)
+	t.Setenv("KATA_DB", store.Path())
+	require.NoError(t, store.Close())
+	started := make(chan context.Context, 1)
+	originalRunner, originalTelemetry := newGitHubSyncDaemonRunner, newTelemetryReporter
+	newTelemetryReporter = func(telemetry.Options) telemetry.Client { return &fakeTelemetryReporter{} }
+	newGitHubSyncDaemonRunner = func(_ githubsync.RunnerConfig) issueSyncDaemonRunner {
+		return &contributionSyncRunner{started: started}
+	}
+	t.Cleanup(func() { newGitHubSyncDaemonRunner, newTelemetryReporter = originalRunner, originalTelemetry })
+	type contextMarker struct{}
+	root := newRootCmd()
+	root.SetContext(context.WithValue(t.Context(), contextMarker{}, "preserved"))
+	require.NoError(t, root.PersistentPreRunE(root, nil))
+	ctx, cancel := context.WithCancel(root.Context())
+	done := make(chan error, 1)
+	go func() { done <- runDaemonProcess(ctx, "127.0.0.1:0", false, true, nil, io.Discard) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil && !errors.Is(err, context.Canceled) {
+				t.Errorf("daemon shutdown: %v", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Error("daemon did not stop after cancellation")
+		}
+	})
+	var workerContext context.Context
+	select {
+	case workerContext = <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("sync runner did not start")
+	}
+	require.Equal(t, "preserved", workerContext.Value(contextMarker{}))
+	handle, present := selection.FromRequest(workerContext)
+	require.True(t, present)
+	require.Empty(t, handle, "daemon startup must clear the launch teammate before the sync runner starts")
+	cancel()
+	select {
+	case <-workerContext.Done():
+	case <-time.After(time.Second):
+		t.Fatal("background sync did not stop after cancellation")
+	}
+	require.ErrorIs(t, workerContext.Err(), context.Canceled)
+}
+
+type contributionSyncRunner struct {
+	started chan<- context.Context
+}
+
+func (r *contributionSyncRunner) Run(ctx context.Context) error {
+	r.started <- ctx
+	<-ctx.Done()
+	return ctx.Err()
 }
 
 func TestDaemonStartsBackgroundWorkersAfterPublishingReadiness(t *testing.T) {

@@ -22,6 +22,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/client"
+	"go.kenn.io/kata/internal/teammate/selection"
 )
 
 // defaultHTTPTimeout is the per-request budget for non-streaming CLI calls.
@@ -443,20 +444,21 @@ func daemonBudgetFromContext(ctx context.Context) *daemonRequestBudget {
 }
 
 func markResolvedDaemonHTTPClient(resolved client.ResolvedDaemon, hc *http.Client) (*http.Client, error) {
-	hc, err := markDaemonHTTPClient(resolved.BaseURL, hc)
-	if err != nil {
-		return nil, err
-	}
-	transport := hc.Transport.(daemonErrorTransport)
-	transport.endpoint = safeResolvedDaemonEndpoint(resolved)
-	transport.unixSocket = resolved.UnixSocket != ""
-	hc.Transport = transport
-	return hc, nil
+	return markDaemonHTTPClientWith(resolved.BaseURL, hc, func(transport *daemonErrorTransport) {
+		transport.endpoint = safeResolvedDaemonEndpoint(resolved)
+		transport.unixSocket = resolved.UnixSocket != ""
+	})
 }
 
 // Only clients built for the selected daemon mark its dial failures. Hub
 // clients and requests redirected to other origins retain their own errors.
 func markDaemonHTTPClient(baseURL string, hc *http.Client) (*http.Client, error) {
+	return markDaemonHTTPClientWith(baseURL, hc, nil)
+}
+
+// markDaemonHTTPClientWith lets the caller describe the dial endpoint before
+// the contribution layer wraps the marked transport.
+func markDaemonHTTPClientWith(baseURL string, hc *http.Client, describe func(*daemonErrorTransport)) (*http.Client, error) {
 	origin, err := url.Parse(baseURL)
 	if err != nil {
 		return nil, err
@@ -467,7 +469,11 @@ func markDaemonHTTPClient(baseURL string, hc *http.Client) (*http.Client, error)
 	}
 	timeout := hc.Timeout
 	hc.Timeout = 0
-	hc.Transport = daemonErrorTransport{RoundTripper: transport, origin: origin, timeout: timeout}
+	marked := daemonErrorTransport{RoundTripper: transport, origin: origin, timeout: timeout}
+	if describe != nil {
+		describe(&marked)
+	}
+	hc.Transport = selection.WrapTransport(baseURL, marked)
 	checkRedirect := hc.CheckRedirect
 	hc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		var err error

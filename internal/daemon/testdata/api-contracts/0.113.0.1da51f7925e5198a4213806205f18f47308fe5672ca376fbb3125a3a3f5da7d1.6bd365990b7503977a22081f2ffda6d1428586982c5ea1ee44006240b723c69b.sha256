@@ -1,0 +1,1 @@
+Native issue and claim mutations accept X-Kata-Teammate, reject invalid handles with 400 invalid_teammate, and stamp attributed_teammate on events.

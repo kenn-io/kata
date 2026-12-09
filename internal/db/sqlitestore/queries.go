@@ -1856,7 +1856,7 @@ func (d *Store) closeIssueGuarded(
 		lastEventID = auditEvents[len(auditEvents)-1].ID
 	}
 	if p.Reason == "done" && issue.RecurrenceID != nil && issue.OccurrenceKey != nil {
-		if _, err := d.materializeNextTx(ctx, tx, *issue.RecurrenceID,
+		if _, err := d.materializeNextTx(db.WithoutEventTeammate(ctx), tx, *issue.RecurrenceID,
 			*issue.OccurrenceKey, p.Actor); err != nil {
 			return db.Issue{}, nil, false, fmt.Errorf("materialize next recurrence: %w", err)
 		}
@@ -2719,6 +2719,14 @@ func scheduleDefaultTimezone(recurrenceTimezone, daemonTimezone string) string {
 }
 
 func (d *Store) insertEventTx(ctx context.Context, tx *sql.Tx, in eventInsert) (db.Event, error) {
+	// Explicit event identity belongs to replay/ingest; never rewrite its bytes.
+	if in.UID == "" && in.OriginInstanceUID == "" && in.ContentHash == "" {
+		payload, err := db.StampEventTeammate(ctx, in.Type, in.Payload)
+		if err != nil {
+			return db.Event{}, err
+		}
+		in.Payload = payload
+	}
 	eventUID := in.UID
 	var err error
 	if eventUID == "" {

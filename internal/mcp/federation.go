@@ -19,6 +19,7 @@ type LeaseStatusInput struct {
 
 // LeaseInput selects a lease action for the startup actor.
 type LeaseInput struct {
+	ContributionInput
 	Ref        string `json:"ref"`
 	Action     string `json:"action"`
 	TTLSeconds int64  `json:"ttl_seconds,omitempty"`
@@ -27,12 +28,14 @@ type LeaseInput struct {
 
 // LeaseForceReleaseInput selects a lease for administrative release.
 type LeaseForceReleaseInput struct {
+	ContributionInput
 	Ref    string `json:"ref"`
 	Reason string `json:"reason"`
 }
 
 // LeaseStealInput selects a lease for resumable takeover.
 type LeaseStealInput struct {
+	ContributionInput
 	Ref        string `json:"ref"`
 	Reason     string `json:"reason"`
 	TTLSeconds int64  `json:"ttl_seconds,omitempty"`
@@ -154,10 +157,10 @@ type FederationQuarantineOutput struct {
 func registerLeaseTools(server *sdkmcp.Server, handlers toolHandlers) {
 	read := toolHints(true, false, false)
 	destructive := toolHints(false, true, false)
-	addTool(server, "kata.lease", "Manage lease", "Acquire, renew, or release the startup actor's federation write lease; renew extends the expiry on every call.", nonIdempotent(toolHints(false, true, false)), handlers.lease)
-	addTool(server, "kata.lease_force_release", "Force-release lease", "Administratively release another lease with a reason.", destructive, handlers.leaseForceRelease)
+	addContributionTool(server, handlers, "kata.lease", "Manage lease", "Acquire, renew, or release the startup actor's federation write lease; renew extends the expiry on every call.", nonIdempotent(toolHints(false, true, false)), handlers.lease)
+	addContributionTool(server, handlers, "kata.lease_force_release", "Force-release lease", "Administratively release another lease with a reason.", destructive, handlers.leaseForceRelease)
 	addTool(server, "kata.lease_status", "Lease status", "Read the current federation write lease for an issue.", read, handlers.leaseStatus)
-	addTool(server, "kata.lease_steal", "Steal lease", "Resumably force-release and acquire a lease as the startup actor.", destructive, handlers.leaseSteal)
+	addContributionTool(server, handlers, "kata.lease_steal", "Steal lease", "Resumably force-release and acquire a lease as the startup actor.", destructive, handlers.leaseSteal)
 }
 
 func registerFederationTools(server *sdkmcp.Server, handlers toolHandlers) {

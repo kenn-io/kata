@@ -392,6 +392,17 @@ func runActionWithHeaders(
 		}
 		commentProjectID = response.Body.Issue.ProjectID
 		commentIssueRef = response.Body.Issue.UID
+		original := response.Body.OriginalEvent
+		if original == nil {
+			original = response.Body.Event
+		}
+		var contribution struct {
+			Teammate string `json:"attributed_teammate"`
+		}
+		// A retry inherits a decodable committed value, including its absence.
+		if original == nil && response.Body.Reused || original != nil && json.Unmarshal([]byte(original.Payload), &contribution) == nil {
+			ctx = kataclient.WithTeammate(ctx, contribution.Teammate)
+		}
 	}
 	commentErr := postFollowupCommentWithKey(
 		ctx, client, baseURL, commentProjectID, commentIssueRef, actor, comment, handle, commentKey,

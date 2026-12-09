@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/kata/internal/searchhint"
 	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/internal/teammate"
+	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -483,6 +484,7 @@ func (h toolHandlers) create(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	if err != nil {
 		return nil, MutationOutput{}, err
 	}
+	ctx = kataclient.WithTeammate(ctx, handle)
 	title := strings.TrimSpace(input.Title)
 	if title == "" {
 		return nil, MutationOutput{}, errors.New("title must not be empty")
@@ -659,6 +661,7 @@ func (h toolHandlers) comment(ctx context.Context, _ *sdkmcp.CallToolRequest, in
 	if err != nil {
 		return nil, CommentOutput{}, err
 	}
+	ctx = kataclient.WithTeammate(ctx, handle)
 	if handle != "" {
 		health, err := h.options.Client.Health(ctx)
 		if err != nil {
@@ -1800,4 +1803,12 @@ func optionalCommentEnum[T ~string](value string) *T {
 	}
 	converted := T(value)
 	return &converted
+}
+
+func (h toolHandlers) contributionContext(ctx context.Context, override *string) (context.Context, error) {
+	handle, err := teammate.Resolve(override, h.options.Teammate)
+	if err != nil {
+		return ctx, err
+	}
+	return kataclient.WithTeammate(ctx, handle), nil
 }

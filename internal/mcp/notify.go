@@ -23,6 +23,8 @@ type NotifyInput struct {
 	Teammate  *string `json:"teammate,omitempty" jsonschema:"Sender teammate; empty suppresses the startup default"`
 }
 
+func (in NotifyInput) teammateOverride() *string { return in.Teammate }
+
 // NotifyOutput retains native mutation evidence and the resolved audience.
 type NotifyOutput struct {
 	MutationOutput
@@ -41,6 +43,8 @@ func (h toolHandlers) notify(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 			return nil, NotifyOutput{}, err
 		}
 	}
+	// Request attribution was already placed on ctx by addContributionTool;
+	// sends also keep it as the request's sender metadata.
 	handle := h.options.Teammate
 	if input.Teammate != nil {
 		handle = *input.Teammate

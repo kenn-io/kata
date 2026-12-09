@@ -1,6 +1,7 @@
 package dbtest
 
 import (
+	"context"
 	"encoding/json/v2"
 	"strings"
 	"testing"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -77,16 +79,16 @@ func newRepeatedImportHub(t *testing.T, source db.Storage, backend Backend) repe
 // the shape a migrate or adoption push uses.
 func pushRepeatedImportBaseline(t *testing.T, hub db.Storage, projectID, enrollmentID int64, spokeUID string, events []db.RemoteEvent) (db.FederationIngestResult, error) {
 	t.Helper()
-	return pushRepeatedImportBaselineWithFeatures(t, hub, projectID, enrollmentID, spokeUID, events, db.SupportedEventFeatures)
+	return pushRepeatedImportBaselineWithFeatures(t.Context(), t, hub, projectID, enrollmentID, spokeUID, events, db.SupportedEventFeatures)
 }
 
-func pushRepeatedImportBaselineWithFeatures(t *testing.T, hub db.Storage, projectID, enrollmentID int64, spokeUID string, events []db.RemoteEvent, features string) (db.FederationIngestResult, error) {
+func pushRepeatedImportBaselineWithFeatures(ctx context.Context, t *testing.T, hub db.Storage, projectID, enrollmentID int64, spokeUID string, events []db.RemoteEvent, features string) (db.FederationIngestResult, error) {
 	t.Helper()
 	batch := make([]db.FederationIngestEvent, 0, len(events))
 	for index, event := range events {
 		batch = append(batch, db.FederationIngestEvent{SourceEventID: int64(index + 1), Event: event})
 	}
-	return hub.IngestFederationEvents(t.Context(), db.FederationIngestParams{
+	return hub.IngestFederationEvents(ctx, db.FederationIngestParams{
 		EventFeatures: features, ProjectID: projectID, FederationEnrollmentID: enrollmentID,
 		SpokeInstanceUID: spokeUID, BoundActor: "operator", AllowSnapshotAuthorPreservation: true,
 		AdoptionBaseline:                 db.FederationAdoptionBaselineComplete,
@@ -200,7 +202,7 @@ func checkFederationRepeatedImport(t *testing.T, source db.Storage, backend Back
 	newer = append(newer, extra)
 
 	// A spoke that cannot replay a repeated import keeps the old refusal.
-	_, err = pushRepeatedImportBaselineWithFeatures(t, hub, h.target.ID, newerEnrollment, newerOrigin, newer, db.CronEventFeature)
+	_, err = pushRepeatedImportBaselineWithFeatures(ctx, t, hub, h.target.ID, newerEnrollment, newerOrigin, newer, db.CronEventFeature)
 	require.ErrorIs(t, err, db.ErrFederationIngestValidation)
 	require.ErrorContains(t, err, "targets existing issue")
 
@@ -469,8 +471,18 @@ func checkFederationRepeatedImportPlacement(t *testing.T, source db.Storage, bac
 			payload["links"] = []any{map[string]any{"type": "parent", "to_issue_uid": h.issueUID, "incoming": true, "author": "operator"}}
 		}
 	})
-	_, err = pushRepeatedImportBaseline(t, hub, h.target.ID, enrollment, origin, copied)
+	// The push carries a request teammate, but the link the hub rebuilds
+	// from the copy is the pushing home's history, not that teammate's work.
+	pushed, err := pushRepeatedImportBaselineWithFeatures(selection.WithRequest(ctx, "worker-1"), t, hub, h.target.ID, enrollment, origin, copied, db.SupportedEventFeatures)
 	require.NoError(t, err)
+	var linked []db.Event
+	for _, event := range pushed.Events {
+		if event.Type == "issue.linked" {
+			linked = append(linked, event)
+		}
+	}
+	require.Len(t, linked, 1)
+	require.NotContains(t, linked[0].Payload, "attributed_teammate", "a reconstructed link is imported history")
 	links, err := hub.LinksByIssue(ctx, issue.ID)
 	require.NoError(t, err)
 	require.Len(t, links, 1, "the copy's parent link is added once")
