@@ -119,3 +119,8 @@ func (d *Store) CronJobControlRead(ctx context.Context, pid int64, id string) (d
 func (d *Store) ListCronJobControlReads(ctx context.Context, pid int64, includeDeleted bool) ([]db.CronJobControlRead, error) {
 	return d.cronSQL().JobControlReads(ctx, pid, includeDeleted)
 }
+
+// ListAllCronJobs lists jobs across active authorized projects.
+func (d *Store) ListAllCronJobs(ctx context.Context, in db.CronAllList) ([]db.CronJob, error) {
+	return d.cronSQL().AllJobs(ctx, in)
+}
