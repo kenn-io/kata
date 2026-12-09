@@ -67,7 +67,7 @@ func TestPublishNotionTitleMarkdownAndRecovery(t *testing.T) {
 	}
 }
 
-func TestPublishNotionAfterOneWayReenableAddsOpenTarget(t *testing.T) {
+func TestPublishNotionExplicitTodoGroupCreatesOpen(t *testing.T) {
 	ds := groupSchema()
 	ds.Properties[1].Groups[2].Name = "Waiting"
 	next, err := ResolveConfig(ds, Selectors{StatusSync: "one-way", TodoGroup: "g-todo"}, "")
@@ -107,7 +107,7 @@ func TestPublishNotionOneSendAndSourceFences(t *testing.T) {
 	})
 	_, err := NewAdapter(nil, c).OpenPublish(t.Context(), db.IssueSyncBinding{Provider: "notion", Config: []byte(`{}`)})
 	require.Equal(t, issuesync.NewPublicationValidationError(issuesync.PublicationBindingInvalid), err)
-	for _, scenario := range []string{"drop", "503", "malformed", "async", "redirect", "wrong_parent", "incomplete", "title_removed", "admission", "oversize"} {
+	for _, scenario := range []string{"drop", "503", "malformed", "async", "redirect", "wrong_parent", "incomplete", "title_removed", "admission", "oversize", "no_open"} {
 		t.Run(scenario, func(t *testing.T) {
 			creates, admissions := 0, 0
 			c, _ := testClient(t, func(r *http.Request) (*http.Response, error) {
@@ -151,15 +151,26 @@ func TestPublishNotionOneSendAndSourceFences(t *testing.T) {
 				}
 			})
 			s := openPublishNotion(t, c)
+			if scenario == "no_open" {
+				cfg, err := ResolveConfig(groupSchema(), Selectors{}, "")
+				require.NoError(t, err)
+				cfg.TodoGroupID, cfg.OpenStatusID = "", ""
+				raw, err := EncodeConfig(cfg)
+				require.NoError(t, err)
+				s, err = NewAdapter(nil, c).OpenPublish(t.Context(), db.IssueSyncBinding{Provider: "notion", SourceKey: "notion:" + sourceID, RemoteID: sourceID, Config: raw})
+				require.NoError(t, err)
+			}
 			body := "Body"
 			if scenario == "oversize" {
 				body = strings.Repeat("界", 200000)
 			}
 			payload, err := s.PrepareCreate(t.Context(), db.Issue{Title: "Native", Body: body, Status: "open"})
-			if scenario == "title_removed" || scenario == "oversize" {
+			if scenario == "title_removed" || scenario == "oversize" || scenario == "no_open" {
 				want := issuesync.PublicationSchemaInvalid
 				if scenario == "oversize" {
 					want = issuesync.PublicationContentInvalid
+				} else if scenario == "no_open" {
+					want = issuesync.PublicationOpenTargetRequired
 				}
 				require.Equal(t, issuesync.NewPublicationValidationError(want), err)
 				return

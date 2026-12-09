@@ -446,6 +446,8 @@ func TestMatch_IssueMetadataUpdatedRecognized(t *testing.T) {
 
 func TestMatch_ExternalRootEventsRecognized(t *testing.T) {
 	eventTypes := []string{
+		"issue.published",
+		"issue.publication_resolved",
 		"issue.external_root_bound",
 		"issue.external_root_paused",
 		"issue.external_root_resumed",
@@ -601,21 +603,5 @@ func TestMatch_CronEventsRecognized(t *testing.T) {
 				t.Fatalf("issue wildcard unexpectedly matched %q", eventType)
 			}
 		})
-	}
-}
-
-func TestMatch_PublicationEventsRecognized(t *testing.T) {
-	for _, event := range []string{"issue.publication_resolved", "issue.published"} {
-		for _, pattern := range []string{event, "issue.*", "*"} {
-			t.Run(event+"/"+pattern, func(t *testing.T) {
-				_, match, err := compileEventMatcher(pattern)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if !match(event) {
-					t.Fatalf("%s must reach subscribed hooks", event)
-				}
-			})
-		}
 	}
 }

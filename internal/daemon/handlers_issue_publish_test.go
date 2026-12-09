@@ -23,9 +23,9 @@ func TestIssuePublishMappedReplay(t *testing.T) {
 	h := newGitHubSyncHandlerHarness(t)
 	i, _, err := h.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: h.project.ID, Title: "Native issue", Author: "worker"})
 	require.NoError(t, err)
-	b, err := h.store.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{ProjectID: h.project.ID, Provider: provider, SourceKey: provider + ":source", RemoteID: "source", DisplayName: "Example source", Config: []byte(`{}`), IntervalSeconds: 300})
+	b, err := h.store.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{ProjectID: h.project.ID, Provider: provider, SourceKey: provider + ":source", RemoteID: "source", DisplayName: "Example source", Config: []byte(`{"host":"github.com","owner":"example-owner","repo":"example-repo","repo_id":123,"title_prefix":true}`), IntervalSeconds: 300})
 	require.NoError(t, err)
-	_, err = h.store.UpsertImportMapping(t.Context(), db.ImportMappingParams{ProjectID: h.project.ID, Source: b.SourceKey, ObjectType: "issue", ExternalID: "native:42", IssueID: &i.ID})
+	_, err = h.store.UpsertImportMapping(t.Context(), db.ImportMappingParams{ProjectID: h.project.ID, Source: b.SourceKey, ObjectType: "issue", ExternalID: "issue-id:42", IssueID: &i.ID})
 	require.NoError(t, err)
 	_, err = h.store.DisableIssueSyncBinding(t.Context(), h.project.ID)
 	require.NoError(t, err)
@@ -35,14 +35,14 @@ func TestIssuePublishMappedReplay(t *testing.T) {
 	require.NoError(t, json.Unmarshal(body, &out))
 	require.Equal(t, "already_published", out["result"])
 	require.Equal(t, i.UID, out["issue_uid"])
-	require.Equal(t, "native:42", out["external_id"])
+	require.Equal(t, "issue-id:42", out["external_id"])
 }
 func TestIssuePublishRejectsInvalidRecoveryRequest(t *testing.T) {
+	h := newGitHubSyncHandlerHarness(t)
 	for _, body := range []map[string]any{
 		{"issue_ref": "abc4", "actor": "worker", "resolve_not_created": true},
 		{"issue_ref": "abc4", "actor": "worker", "adopt": ""},
 	} {
-		h := newGitHubSyncHandlerHarness(t)
 		resp, raw := postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "github", "publish"), body)
 		assertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "invalid_publish_request")
 	}
@@ -56,7 +56,7 @@ func TestIssuePublishRestoreAdoptionExplainsDisabledSync(t *testing.T) {
 	require.NoError(t, err)
 	_, err = h.store.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{
 		ProjectID: h.project.ID, Provider: "github", SourceKey: "github:source", RemoteID: "source",
-		DisplayName: "Example source", Config: []byte(`{}`), IntervalSeconds: 300,
+		DisplayName: "Example source", Config: []byte(`{"host":"github.com","owner":"example-owner","repo":"example-repo","repo_id":123,"title_prefix":true}`), IntervalSeconds: 300,
 	})
 	require.NoError(t, err)
 	resp, body := postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "github", "publish"), map[string]any{
@@ -71,7 +71,7 @@ func TestIssuePublishStatusAndLifecycleExposeOnlyRecoveryIdentity(t *testing.T) 
 	h := newGitHubSyncHandlerHarness(t)
 	i, _, err := h.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: h.project.ID, Title: "Private title", Body: "Private body", Author: "worker"})
 	require.NoError(t, err)
-	b, err := h.store.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{ProjectID: h.project.ID, Provider: "github", SourceKey: "github:source", RemoteID: "source", DisplayName: "Example source", Config: []byte(`{}`), IntervalSeconds: 300})
+	b, err := h.store.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{ProjectID: h.project.ID, Provider: "github", SourceKey: "github:source", RemoteID: "source", DisplayName: "Example source", Config: []byte(`{"host":"github.com","owner":"example-owner","repo":"example-repo","repo_id":123,"title_prefix":true}`), IntervalSeconds: 300})
 	require.NoError(t, err)
 	s := h.store.(db.IssuePublicationStore)
 	now := time.Now().UTC()
@@ -134,7 +134,7 @@ func TestIssuePublishStatusAndLifecycleExposeOnlyRecoveryIdentity(t *testing.T) 
 	default:
 		t.Fatal("resolution audit event was not broadcast")
 	}
-	require.NotEmpty(t, h.hooks.snapshot())
+	require.Contains(t, eventTypesFromSink(h.hooks.snapshot()), "issue.publication_resolved")
 }
 
 func TestIssuePublishRequiresAttributedPrincipal(t *testing.T) {

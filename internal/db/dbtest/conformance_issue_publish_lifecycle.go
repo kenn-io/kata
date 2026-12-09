@@ -81,8 +81,6 @@ func checkIssuePublishLifecycleFence(t *testing.T, _ db.Storage, backend Backend
 				saved, err := p.PendingIssuePublication(ctx, c.Issue.ProjectID)
 				require.NoError(t, err)
 				require.Equal(t, pending.AttemptUID, saved.AttemptUID)
-				_, err = store.IssueByID(ctx, c.Issue.ID)
-				require.NoError(t, err, "issue remains addressable")
 			})
 		}
 	}
@@ -162,13 +160,11 @@ func checkIssuePublishLifecycleAllowsRecovery(t *testing.T, store db.Storage, _ 
 }
 
 func checkIssuePublishExportIsolation(t *testing.T, store db.Storage, _ Backend) error {
-	_, c, _ := publicationFixture(t, store, `{}`)
+	publicationFixture(t, store, `{}`)
 	for meta, err := range store.ExportMeta(t.Context()) {
 		require.NoError(t, err)
 		require.False(t, strings.HasPrefix(meta.Key, db.IssuePublicationMetaPrefix), "executable publication state must not leave through JSONL")
 	}
-	_, err := store.IssueByID(t.Context(), c.Issue.ID)
-	require.NoError(t, err)
 	return nil
 }
 

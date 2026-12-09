@@ -124,8 +124,9 @@ func TestPublishTwenty(t *testing.T) {
 				require.NotNil(t, remote.SourceUpdatedAt)
 				_, err = session.ReadCreated(t.Context(), remote)
 				require.NoError(t, err)
-				_, err = session.ReadCreated(t.Context(), db.IssuePublicationRemote{ExternalID: taskID})
+				adopted, err := session.ReadCreated(t.Context(), db.IssuePublicationRemote{ExternalID: taskID})
 				require.NoError(t, err)
+				require.Equal(t, remote.ExternalID, adopted.ExternalID)
 			} else {
 				require.Error(t, err)
 				if scenario == "503" {

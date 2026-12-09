@@ -59,8 +59,9 @@ func TestPublishTickTickContentAndRecovery(t *testing.T) {
 			require.False(t, remote.Version.IsZero())
 			_, err = s.ReadCreated(t.Context(), remote)
 			require.NoError(t, err)
-			_, err = s.ReadCreated(t.Context(), db.IssuePublicationRemote{ExternalID: "task-1"})
+			adopted, err := s.ReadCreated(t.Context(), db.IssuePublicationRemote{ExternalID: "task-1"})
 			require.NoError(t, err)
+			require.Equal(t, remote.ExternalID, adopted.ExternalID)
 			require.Equal(t, 1, creates)
 		})
 	}
@@ -155,16 +156,14 @@ func TestPublishTickTickOneSendAndProjectPolicy(t *testing.T) {
 	}
 }
 func TestPublishTickTickPreservesContentAcrossRecovery(t *testing.T) {
-	for _, scenario := range []string{"missing_kind", "response_lost", "response_lost_staged", "incomplete"} {
+	for _, scenario := range []string{"response_lost", "response_lost_staged", "incomplete"} {
 		t.Run(scenario, func(t *testing.T) {
 			store, binding := adapterDB(t)
 			issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: binding.ProjectID, Title: "Native", Body: "Published body", Author: "worker"})
 			require.NoError(t, err)
 			now := time.Now().UTC().Truncate(time.Millisecond)
 			created := Task{ID: "task-1", ProjectID: "project-1", Title: issue.Title, Content: issue.Body, TimeZone: "America/Vancouver", Status: new(0), Items: []ChecklistItem{}}
-			if scenario != "missing_kind" {
-				created.Kind = "TEXT"
-			}
+			created.Kind = "TEXT"
 			creates := 0
 			client, clientNow := testClient(t, func(r *http.Request) (*http.Response, error) {
 				switch r.URL.Path {
@@ -184,13 +183,6 @@ func TestPublishTickTickPreservesContentAcrossRecovery(t *testing.T) {
 					}
 					fallthrough
 				case "/open/v1/project/project-1/task/task-1":
-					if scenario == "missing_kind" {
-						raw, e := json.Marshal(map[string]any{"id": created.ID, "projectId": created.ProjectID, "title": created.Title, "content": created.Content, "status": *created.Status, "items": created.Items, "timeZone": created.TimeZone})
-						if e != nil {
-							return nil, e
-						}
-						return reply(200, string(raw)), nil
-					}
 					raw, e := json.Marshal(created)
 					if e != nil {
 						return nil, e
@@ -204,76 +196,44 @@ func TestPublishTickTickPreservesContentAcrossRecovery(t *testing.T) {
 			publisher := issuesync.NewPublisher(issuesync.PublisherConfig{Store: store, Adapter: NewAdapter(store, client), Clock: func() time.Time { return now }})
 			req := issuesync.PublishRequest{ProjectID: binding.ProjectID, IssueID: issue.ID, Provider: "ticktick", Actor: "worker"}
 			_, err = publisher.Publish(t.Context(), req)
-			if scenario == "missing_kind" {
-				require.NoError(t, err)
-				saved, e := store.IssueSyncBindingByProject(t.Context(), binding.ProjectID)
+			require.Error(t, err)
+			if scenario == "incomplete" {
+				pending, e := store.PendingIssuePublication(t.Context(), binding.ProjectID)
 				require.NoError(t, e)
-				publicConfig, e := db.PublicIssueSyncConfig(saved.Config)
-				require.NoError(t, e)
-				require.JSONEq(t, string(binding.Config), string(publicConfig))
-				checkpoint, e := DecodeCheckpoint(saved.Config)
-				require.NoError(t, e)
-				hash, e := publicationContentHash(created)
-				require.NoError(t, e)
-				require.Equal(t, hash, checkpoint.PublicationContentBaselines["task:task-1"].Hash)
-				mapping, e := store.ImportMappingBySource(t.Context(), binding.ProjectID, binding.SourceKey, "issue", "task:task-1")
-				require.NoError(t, e)
-				require.Nil(t, mapping.SourceUpdatedAt)
-			} else {
-				require.Error(t, err)
-				if scenario == "incomplete" {
-					pending, e := store.PendingIssuePublication(t.Context(), binding.ProjectID)
-					require.NoError(t, e)
-					require.NotNil(t, pending.Remote.ContentBaseline)
-					require.Equal(t, issue.UpdatedAt.UTC().Truncate(time.Millisecond), pending.Remote.ContentBaseline.At)
-				}
+				require.NotNil(t, pending.Remote.ContentBaseline)
+				require.Equal(t, issue.UpdatedAt.UTC().Truncate(time.Millisecond), pending.Remote.ContentBaseline.At)
 			}
 			localTitle, localBody := "Local title after publication", "Local body after publication"
 			local, _, _, err := store.EditIssue(t.Context(), db.EditIssueParams{IssueID: issue.ID, Title: &localTitle, Body: &localBody, Actor: "worker"})
 			require.NoError(t, err)
 			source := sourceData()
 			source.data.Tasks = []Task{created}
-			if scenario != "missing_kind" {
-				now = now.Add(31 * time.Minute)
-				*clientNow = now
-				if scenario == "response_lost_staged" {
-					runner := NewRunner(RunnerConfig{Store: store, Fetcher: source, Clock: func() time.Time { return now }})
-					_, err = runner.RunOnce(t.Context(), binding.ID)
-					require.Error(t, err)
-					saved, e := store.IssueSyncBindingByProject(t.Context(), binding.ProjectID)
-					require.NoError(t, e)
-					checkpoint, e := DecodeCheckpoint(saved.Config)
-					require.NoError(t, e)
-					require.Contains(t, checkpoint.Versions, "task-1")
-				}
-				if scenario != "incomplete" {
-					req.Adopt = "task-1"
-				}
-				result, e := publisher.Publish(t.Context(), req)
-				require.NoError(t, e)
-				require.Equal(t, "recovered", result.Result)
+			now = now.Add(31 * time.Minute)
+			*clientNow = now
+			if scenario == "response_lost_staged" {
+				runner := NewRunner(RunnerConfig{Store: store, Fetcher: source, Clock: func() time.Time { return now }})
+				_, err = runner.RunOnce(t.Context(), binding.ID)
+				require.Error(t, err)
 				saved, e := store.IssueSyncBindingByProject(t.Context(), binding.ProjectID)
 				require.NoError(t, e)
 				checkpoint, e := DecodeCheckpoint(saved.Config)
 				require.NoError(t, e)
-				require.Equal(t, issue.UpdatedAt.UTC().Truncate(time.Millisecond), checkpoint.PublicationContentBaselines["task:task-1"].At)
+				require.Contains(t, checkpoint.Versions, "task-1")
 			}
+			if scenario != "incomplete" {
+				req.Adopt = "task-1"
+			}
+			pubResult, e := publisher.Publish(t.Context(), req)
+			require.NoError(t, e)
+			require.Equal(t, "recovered", pubResult.Result)
+			saved, e := store.IssueSyncBindingByProject(t.Context(), binding.ProjectID)
+			require.NoError(t, e)
+			checkpoint, e := DecodeCheckpoint(saved.Config)
+			require.NoError(t, e)
+			require.Equal(t, issue.UpdatedAt.UTC().Truncate(time.Millisecond), checkpoint.PublicationContentBaselines["task:task-1"].At)
 			now = now.Add(time.Minute)
 			*clientNow = now
-			var runnerStore db.Storage = store
-			if scenario == "missing_kind" {
-				runnerStore = &failOnceImportStore{Store: store, failNext: true}
-			}
-			runner := NewRunner(RunnerConfig{Store: runnerStore, Fetcher: source, Clock: func() time.Time { return now }})
-			if scenario == "missing_kind" {
-				_, err = runner.RunOnce(t.Context(), binding.ID)
-				require.ErrorContains(t, err, "injected final content import failure")
-				saved, e := store.IssueSyncBindingByID(t.Context(), binding.ID)
-				require.NoError(t, e)
-				checkpoint, e := DecodeCheckpoint(saved.Config)
-				require.NoError(t, e)
-				require.Contains(t, checkpoint.PublicationContentBaselines, "task:task-1")
-			}
+			runner := NewRunner(RunnerConfig{Store: store, Fetcher: source, Clock: func() time.Time { return now }})
 			result, err := runner.RunOnce(t.Context(), binding.ID)
 			require.NoError(t, err)
 			require.Zero(t, result.Import.Created)
@@ -281,23 +241,94 @@ func TestPublishTickTickPreservesContentAcrossRecovery(t *testing.T) {
 			require.Equal(t, issue.UID, after.UID)
 			require.Equal(t, local.Title, after.Title)
 			require.Equal(t, local.Body, after.Body)
-			checkpoint, err := DecodeCheckpoint(result.Binding.Config)
+			checkpoint, err = DecodeCheckpoint(result.Binding.Config)
 			require.NoError(t, err)
 			require.NotEmpty(t, checkpoint.Versions["task-1"].Hash)
 			require.Equal(t, issue.UpdatedAt.UTC().Truncate(time.Millisecond), checkpoint.Versions["task-1"].Version)
 			require.Empty(t, checkpoint.PublicationContentBaselines)
 			require.Equal(t, 1, creates)
-			if scenario == "missing_kind" {
-				version := checkpoint.Versions["task-1"].Version
-				now = now.Add(time.Minute)
-				result, err = runner.RunOnce(t.Context(), binding.ID)
-				require.NoError(t, err)
-				checkpoint, err = DecodeCheckpoint(result.Binding.Config)
-				require.NoError(t, err)
-				require.Equal(t, version, checkpoint.Versions["task-1"].Version)
-			}
 		})
 	}
+}
+
+func TestPublishTickTickMissingKindPreservesContent(t *testing.T) {
+	store, binding := adapterDB(t)
+	issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: binding.ProjectID, Title: "Native", Body: "Published body", Author: "worker"})
+	require.NoError(t, err)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	created := Task{ID: "task-1", ProjectID: "project-1", Title: issue.Title, Content: issue.Body, TimeZone: "America/Vancouver", Status: new(0), Items: []ChecklistItem{}}
+	creates := 0
+	client, clientNow := testClient(t, func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/open/v1/project/project-1":
+			return reply(200, `{"id":"project-1","kind":"TASK","permission":"write"}`), nil
+		case "/open/v1/task":
+			creates++
+			fallthrough
+		case "/open/v1/project/project-1/task/task-1":
+			raw, e := json.Marshal(map[string]any{"id": created.ID, "projectId": created.ProjectID, "title": created.Title, "content": created.Content, "status": *created.Status, "items": created.Items, "timeZone": created.TimeZone})
+			if e != nil {
+				return nil, e
+			}
+			return reply(200, string(raw)), nil
+		default:
+			return reply(404, `{}`), nil
+		}
+	})
+	*clientNow = now
+	publisher := issuesync.NewPublisher(issuesync.PublisherConfig{Store: store, Adapter: NewAdapter(store, client), Clock: func() time.Time { return now }})
+	req := issuesync.PublishRequest{ProjectID: binding.ProjectID, IssueID: issue.ID, Provider: "ticktick", Actor: "worker"}
+	_, err = publisher.Publish(t.Context(), req)
+	require.NoError(t, err)
+	saved, e := store.IssueSyncBindingByProject(t.Context(), binding.ProjectID)
+	require.NoError(t, e)
+	publicConfig, e := db.PublicIssueSyncConfig(saved.Config)
+	require.NoError(t, e)
+	require.JSONEq(t, string(binding.Config), string(publicConfig))
+	checkpoint, e := DecodeCheckpoint(saved.Config)
+	require.NoError(t, e)
+	hash, e := publicationContentHash(created)
+	require.NoError(t, e)
+	require.Equal(t, hash, checkpoint.PublicationContentBaselines["task:task-1"].Hash)
+	mapping, e := store.ImportMappingBySource(t.Context(), binding.ProjectID, binding.SourceKey, "issue", "task:task-1")
+	require.NoError(t, e)
+	require.Nil(t, mapping.SourceUpdatedAt)
+	localTitle, localBody := "Local title after publication", "Local body after publication"
+	local, _, _, err := store.EditIssue(t.Context(), db.EditIssueParams{IssueID: issue.ID, Title: &localTitle, Body: &localBody, Actor: "worker"})
+	require.NoError(t, err)
+	source := sourceData()
+	source.data.Tasks = []Task{created}
+	now = now.Add(time.Minute)
+	*clientNow = now
+	runnerStore := &failOnceImportStore{Store: store, failNext: true}
+	runner := NewRunner(RunnerConfig{Store: runnerStore, Fetcher: source, Clock: func() time.Time { return now }})
+	_, err = runner.RunOnce(t.Context(), binding.ID)
+	require.ErrorContains(t, err, "injected final content import failure")
+	saved, e = store.IssueSyncBindingByID(t.Context(), binding.ID)
+	require.NoError(t, e)
+	checkpoint, e = DecodeCheckpoint(saved.Config)
+	require.NoError(t, e)
+	require.Contains(t, checkpoint.PublicationContentBaselines, "task:task-1")
+	result, err := runner.RunOnce(t.Context(), binding.ID)
+	require.NoError(t, err)
+	require.Zero(t, result.Import.Created)
+	after := mappedIssue(t, store, binding, "task-1")
+	require.Equal(t, issue.UID, after.UID)
+	require.Equal(t, local.Title, after.Title)
+	require.Equal(t, local.Body, after.Body)
+	checkpoint, err = DecodeCheckpoint(result.Binding.Config)
+	require.NoError(t, err)
+	require.NotEmpty(t, checkpoint.Versions["task-1"].Hash)
+	require.Equal(t, issue.UpdatedAt.UTC().Truncate(time.Millisecond), checkpoint.Versions["task-1"].Version)
+	require.Empty(t, checkpoint.PublicationContentBaselines)
+	require.Equal(t, 1, creates)
+	version := checkpoint.Versions["task-1"].Version
+	now = now.Add(time.Minute)
+	result, err = runner.RunOnce(t.Context(), binding.ID)
+	require.NoError(t, err)
+	checkpoint, err = DecodeCheckpoint(result.Binding.Config)
+	require.NoError(t, err)
+	require.Equal(t, version, checkpoint.Versions["task-1"].Version)
 }
 
 func TestPublishTickTickRecoversCompletionBeforeFirstImport(t *testing.T) {

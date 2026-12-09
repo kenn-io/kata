@@ -191,6 +191,7 @@ func TestPublishAmbiguousNeverRetriesAndAdopts(t *testing.T) {
 			result, err := p.Publish(t.Context(), req)
 			require.NoError(t, err)
 			require.Equal(t, "recovered", result.Result)
+			require.Equal(t, 1, delivered)
 			require.Equal(t, 1, f.creates)
 		})
 	}

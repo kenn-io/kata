@@ -74,8 +74,9 @@ func TestPublishPlaneEscapedBodyAndRecovery(t *testing.T) {
 			require.Equal(t, "open", remote.Status)
 			_, err = s.ReadCreated(t.Context(), remote)
 			require.NoError(t, err)
-			_, err = s.ReadCreated(t.Context(), db.IssuePublicationRemote{ExternalID: testItemID})
+			adopted, err := s.ReadCreated(t.Context(), db.IssuePublicationRemote{ExternalID: testItemID})
 			require.NoError(t, err)
+			require.Equal(t, remote.ExternalID, adopted.ExternalID)
 			require.Equal(t, 1, creates)
 		})
 	}

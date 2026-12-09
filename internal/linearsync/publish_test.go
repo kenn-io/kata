@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
@@ -82,8 +83,9 @@ func TestPublishLinearCreateAndRead(t *testing.T) {
 				require.Equal(t, "open", remote.Status)
 				_, err = s.ReadCreated(t.Context(), remote)
 				require.NoError(t, err)
-				_, err = s.ReadCreated(t.Context(), db.IssuePublicationRemote{ExternalID: issueID})
+				adopted, err := s.ReadCreated(t.Context(), db.IssuePublicationRemote{ExternalID: issueID})
 				require.NoError(t, err)
+				require.Equal(t, remote.ExternalID, adopted.ExternalID)
 				require.Equal(t, 1, creates)
 			})
 		}
@@ -182,5 +184,5 @@ func TestPublishLinearSourceTimestampUsesImportPrecision(t *testing.T) {
 	remote, err := s.Create(t.Context(), payload, func(context.Context) error { return nil })
 	require.NoError(t, err)
 	require.NotNil(t, remote.SourceUpdatedAt)
-	require.Equal(t, remote.Version, *remote.SourceUpdatedAt)
+	require.Equal(t, time.Date(2026, 10, 1, 9, 0, 0, 123000000, time.UTC), *remote.SourceUpdatedAt)
 }
