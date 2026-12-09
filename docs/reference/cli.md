@@ -1167,8 +1167,7 @@ participant, target, or kind with that key returns a conflict. Equivalent target
 spellings share a receipt.
 
 `KATA_TEAMMATE` sets an optional default for request attribution and comment creation.
-An invalid nonempty default causes CLI mutations, including project, settings, and
-cron changes, to fail validation. Reads remain available. `--teammate`
+An invalid nonempty default causes CLI issue mutations to fail validation. Reads remain available. `--teammate`
 overrides it, and `--teammate=''` suppresses it for one command. A nonempty
 comment teammate requires daemon API 0.18.0 or newer and is stored separately
 from the accountable author. On `kata create`, the same default writes the string

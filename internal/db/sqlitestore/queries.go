@@ -1856,7 +1856,7 @@ func (d *Store) closeIssueGuarded(
 		lastEventID = auditEvents[len(auditEvents)-1].ID
 	}
 	if p.Reason == "done" && issue.RecurrenceID != nil && issue.OccurrenceKey != nil {
-		if _, err := d.materializeNextTx(ctx, tx, *issue.RecurrenceID,
+		if _, err := d.materializeNextTx(db.WithoutEventTeammate(ctx), tx, *issue.RecurrenceID,
 			*issue.OccurrenceKey, p.Actor); err != nil {
 			return db.Issue{}, nil, false, fmt.Errorf("materialize next recurrence: %w", err)
 		}

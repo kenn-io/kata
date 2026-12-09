@@ -5,8 +5,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/url"
+	"strings"
 
+	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kata/internal/lazyre"
 )
 
@@ -36,20 +37,13 @@ func FromRequest(ctx context.Context) (string, bool) {
 	return value, ok
 }
 
-// EditRequest applies the frozen selection only to mutations of the selected
+// EditRequest applies the frozen selection only to issue mutations of the selected
 // origin. It also strips inherited headers on reads and cross-origin redirects.
 func EditRequest(ctx context.Context, req *http.Request, origin string) error {
-	selected, err := url.Parse(origin)
-	if err != nil {
-		return err
-	}
 	mutation := req.Method == http.MethodPost || req.Method == http.MethodPut || req.Method == http.MethodPatch || req.Method == http.MethodDelete
-	// Project resolution uses POST for its lookup inputs. It is also used by
-	// reads and never contributes to an issue event, even when attaching an alias.
-	if req.URL.Path == "/api/v1/projects/resolve" {
-		mutation = false
-	}
-	if !mutation || req.URL.Scheme != selected.Scheme || req.URL.Host != selected.Host {
+	selected, originErr := httpurl.CanonicalHTTPOrigin(origin)
+	target, targetErr := httpurl.CanonicalHTTPOrigin(req.URL.String())
+	if !mutation || !(strings.Contains(req.URL.Path, "/issues/") || strings.HasSuffix(req.URL.Path, "/issues")) || originErr != nil || targetErr != nil || selected != target {
 		req.Header.Del(Header)
 		return nil
 	}

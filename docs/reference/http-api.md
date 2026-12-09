@@ -438,9 +438,9 @@ authenticates the request before rejecting an invalid handle with HTTP `400`.
 The CLI freezes explicit `--teammate` or `KATA_TEAMMATE` selection for the
 command. Go callers can use `client.WithTeammate(ctx, handle)`; MCP issue
 mutation tools accept an optional `teammate`, with an empty string overriding
-the startup default. Clients send the header only on mutations to the selected
+the startup default. Clients send the header only on issue mutations to the selected
 daemon origin. No harness detection is involved. Invalid explicit CLI flags are
-validation errors. An invalid environment default prevents mutations that would
+validation errors. An invalid environment default prevents issue mutations that would
 carry a contribution; reads remain available. The selection applies only to that request. Daemon workers,
 including background synchronization, do not inherit the launch selection.
 Interactive TUI and browser mutation selection is outside this transport scope.

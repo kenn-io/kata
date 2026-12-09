@@ -92,8 +92,8 @@ func TestTeammateCallerRedirectPolicy(t *testing.T) {
 			var seen []string
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				seen = append(seen, r.Header.Get("X-Kata-Teammate"))
-				if r.URL.Path != "/final" {
-					http.Redirect(w, r, "/final", http.StatusTemporaryRedirect)
+				if r.URL.Path != "/api/v1/issues/final" {
+					http.Redirect(w, r, "/api/v1/issues/final", http.StatusTemporaryRedirect)
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")

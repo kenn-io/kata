@@ -1,9 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -244,4 +250,65 @@ func TestTeammateInvalidEnvironmentDefault(t *testing.T) {
 		require.Len(t, got.Comments, 1)
 		require.Empty(t, got.Comments[0].Teammate)
 	})
+}
+
+func TestTeammateInvalidDefaultAllowsNonIssueCommands(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	t.Setenv("KATA_TEAMMATE", "bad/handle")
+	_, err := runCLICapture(t, env, dir, "projects", "rename", itoa(pid), "renamed-project")
+	require.NoError(t, err)
+	_, err = runCLICapture(t, env, dir, "tokens", "create", "--actor", "worker", "--expires-in", "1h")
+	require.NoError(t, err)
+}
+
+func TestTeammateCloseFollowupMissingOrMalformedEvent(t *testing.T) {
+	for _, mode := range []string{"missing", "malformed"} {
+		t.Run(mode, func(t *testing.T) {
+			env, dir, pid, ref := setupWorkspaceWithIssue(t, "Close with old response")
+			t.Setenv("KATA_TEAMMATE", "worker-1")
+			target, err := url.Parse(env.URL)
+			require.NoError(t, err)
+			proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(target); r.Out.Header.Set("Accept-Encoding", "identity") }, ModifyResponse: func(resp *http.Response) error {
+				if !strings.HasSuffix(resp.Request.URL.Path, "/actions/close") {
+					return nil
+				}
+				var body map[string]any
+				if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+					return err
+				}
+				if err := resp.Body.Close(); err != nil {
+					return err
+				}
+				if mode == "missing" {
+					delete(body, "event")
+					delete(body, "original_event")
+				} else {
+					body["event"] = map[string]any{"payload": "{"}
+					delete(body, "original_event")
+				}
+				data, err := json.Marshal(body)
+				if err != nil {
+					return err
+				}
+				resp.Body = io.NopCloser(bytes.NewReader(data))
+				resp.ContentLength = int64(len(data))
+				resp.Header.Set("Content-Length", strconv.Itoa(len(data)))
+				return nil
+			}}
+			server := httptest.NewServer(proxy)
+			t.Cleanup(server.Close)
+			_, _, err = executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), "--workspace", dir, "close", ref, "--done", "--message", "Implemented the requested behavior and ran focused tests.", "--test", "go test ./internal/example", "--idempotency-key", "old-close", "--comment", "Follow-up")
+			require.NoError(t, err)
+			events, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: pid, Limit: 100})
+			require.NoError(t, err)
+			var found bool
+			for _, event := range events {
+				if event.Type == "issue.commented" {
+					found = true
+					require.Contains(t, event.Payload, `"attributed_teammate":"worker-1"`)
+				}
+			}
+			require.True(t, found)
+		})
+	}
 }

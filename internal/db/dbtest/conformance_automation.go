@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -549,7 +550,7 @@ func checkRecurrences(t *testing.T, store db.Storage) error {
 	assert.Equal(t, materialized.NewIssueUID, skipped.NewIssueUID)
 	assert.Equal(t, materialized.OccurrenceKey, skipped.OccurrenceKey)
 	closedIssue, closeEvents, changed, err := store.CloseIssueWithEvents(
-		ctx, materialized.NewIssueID, "done", "scheduler", "completed", nil,
+		selection.WithRequest(ctx, "worker"), materialized.NewIssueID, "done", "scheduler", "completed", nil,
 	)
 	if err != nil {
 		return fmt.Errorf("close recurrence occurrence: %w", err)
@@ -559,6 +560,9 @@ func checkRecurrences(t *testing.T, store db.Storage) error {
 	require.NotEmpty(t, closeEvents)
 	assert.Equal(t, []string{"issue.closed", "issue.created", "recurrence.materialized"},
 		eventTypeNames(closeEvents))
+	assert.Contains(t, closeEvents[0].Payload, `"attributed_teammate":"worker"`)
+	assert.NotContains(t, closeEvents[1].Payload, "attributed_teammate")
+	assert.NotContains(t, closeEvents[2].Payload, "attributed_teammate")
 	issues, err := store.ListIssues(ctx, db.ListIssuesParams{ProjectID: project.ID})
 	if err != nil {
 		return fmt.Errorf("list recurrence issues after close: %w", err)

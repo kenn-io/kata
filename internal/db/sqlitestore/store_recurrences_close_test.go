@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/teammate/selection"
 )
 
 func TestCloseDone_MaterializesNextRecurrence(t *testing.T) {
@@ -250,4 +251,15 @@ func TestMaterializeNext_AfterConflict_NoRegressionOnReplay(t *testing.T) {
 	assert.False(t, out2.Skipped, "second call must materialize cleanly, not re-conflict")
 	assert.Equal(t, "2026-05-25", out2.OccurrenceKey)
 	assert.NotZero(t, out2.NewIssueID)
+}
+
+func TestCloseDone_RecurrenceCreationHasNoTeammate(t *testing.T) {
+	d, ctx, p, rec := setupRecurrence(t, db.CreateRecurrenceIn{Rule: "FREQ=WEEKLY", DTStart: "2026-05-11", Timezone: "UTC", Template: db.RecurrenceTemplate{Title: "Recurring task"}})
+	id, _ := seedRecurrenceInstance(t, d, p.ID, rec.ID, "2026-05-11", "Recurring task")
+	_, events, _, err := d.CloseIssueWithEvents(selection.WithRequest(ctx, "worker"), id, "done", "tester", "completed", nil)
+	require.NoError(t, err)
+	require.Equal(t, []string{"issue.closed", "issue.created", "recurrence.materialized"}, []string{events[0].Type, events[1].Type, events[2].Type})
+	require.Contains(t, events[0].Payload, `"attributed_teammate":"worker"`)
+	require.NotContains(t, events[1].Payload, "attributed_teammate")
+	require.NotContains(t, events[2].Payload, "attributed_teammate")
 }
