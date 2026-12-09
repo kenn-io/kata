@@ -3,6 +3,7 @@ package commentref
 import (
 	"encoding/json/v2"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -277,4 +278,15 @@ func assertIncomingEvidence(t *testing.T, body, kind string) {
 	require.Equal(t, reply.CreatedAt.Format(time.RFC3339), evidence["created_at"])
 	require.Equal(t, true, evidence["target_edited"])
 	require.Equal(t, "worker-a", evidence["teammate"])
+}
+
+func TestCommentGraphProjectionLeavesCaseAmbiguousTargetsUnresolved(t *testing.T) {
+	upper := Record{UID: "01ARZ3NDEKTSV4RRFFQ69G5FAV", Author: "reviewer", Body: "Upper", CreatedAt: time.Unix(1, 0)}
+	lower := Record{UID: strings.ToLower(upper.UID), Author: "other", Body: "Lower", CreatedAt: time.Unix(2, 0)}
+	reply := Record{UID: "01ARZ3NDEKTSV4RRFFQ69G5FAW", Author: "worker", Body: "Response", CreatedAt: time.Unix(3, 0), ReplyToUID: upper.UID, ReplyKind: "reply"}
+	got := Project([]Record{upper, lower, reply}, nil)
+	require.NotNil(t, got[2].Reply)
+	require.Equal(t, "pending", got[2].Reply.Status)
+	require.Empty(t, got[0].Backlinks)
+	require.Empty(t, got[1].Backlinks)
 }

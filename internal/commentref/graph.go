@@ -63,12 +63,20 @@ func Project(records []Record, states map[string]TargetState) []Record {
 	uids := make([]string, len(records))
 	byUID := make(map[string]int, len(records))
 	handles := make(map[string]string, len(records))
+	ambiguous := make(map[string]bool)
 	for i, r := range records {
 		uids[i] = r.UID
-		byUID[r.UID] = i
+		identity := identityUID(r.UID)
+		if prior, seen := byUID[identity]; seen && records[prior].UID != r.UID {
+			ambiguous[identity] = true
+		}
+		byUID[identity] = i
 		if r.Handle != "" {
 			handles[r.UID] = strings.TrimPrefix(r.Handle, "c:")
 		}
+	}
+	for identity := range ambiguous {
+		delete(byUID, identity)
 	}
 	if len(handles) != len(byUID) {
 		for uid, suffix := range Handles(uids) {
@@ -87,7 +95,7 @@ func Project(records []Record, states map[string]TargetState) []Record {
 		if r.ReplyToUID == "" {
 			continue
 		}
-		if targetIndex, ok := byUID[r.ReplyToUID]; ok {
+		if targetIndex, ok := byUID[identityUID(r.ReplyToUID)]; ok {
 			target := records[targetIndex]
 			link := recordLink(target, r.ReplyKind, handles[target.UID], r.IssueUID)
 			link.TargetEdited = target.EditedAt != nil && target.EditedAt.After(r.CreatedAt)
@@ -169,7 +177,7 @@ func Resolve(records []Record, issueUID, input, project string) (Record, error) 
 	var found *Record
 	for _, r := range records {
 		if ref.UID != "" {
-			if !strings.EqualFold(r.UID, ref.UID) {
+			if !equalUID(r.UID, ref.UID) {
 				continue
 			}
 		} else {
