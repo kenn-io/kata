@@ -43,7 +43,7 @@ func decodeEventReceived(event kataclient.Event) eventReceivedMsg {
 		issueUID:        p.IssueUID,
 		relatedIssueUID: p.RelatedIssueUID,
 	}
-	if strings.HasPrefix(p.Type, "cron.job.") || p.Type == "issue.updated" || p.Type == "issue.metadata_updated" || p.Type == "project.metadata_updated" {
+	if strings.HasPrefix(p.Type, "cron.job.") || strings.HasPrefix(p.Type, "cron.workflow.") || p.Type == "issue.updated" || p.Type == "issue.metadata_updated" || p.Type == "project.metadata_updated" {
 		out.cronPayload = p.Payload
 	}
 	if p.IssueShortID != nil {

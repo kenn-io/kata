@@ -2,8 +2,7 @@ package mcpevents
 
 import "errors"
 
-// Wire error codes (design spec §7.2). The numbers are provisional upstream, so
-// this table is the only place that spells them.
+// Wire error codes from SEP-3415 and Kata's implementation range.
 const (
 	// CodeHeaderMismatch rejects a routing header that disagrees with the body.
 	CodeHeaderMismatch = -32020

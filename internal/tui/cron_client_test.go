@@ -31,7 +31,7 @@ func TestCronClientEnabledTimeoutDoesNotChangeReadTimeout(t *testing.T) {
 	c := NewClient("https://daemon.example", hc)
 	_, err := c.CronJobEnabled(t.Context(), 42, "example-job", "example-event", "operator", false, false)
 	require.Error(t, err)
-	_, err = c.ListCronJobs(t.Context(), 42)
+	_, err = c.ListCronJobs(t.Context(), 42, false)
 	require.Error(t, err)
 
 	require.Len(t, remaining, 2)
@@ -97,13 +97,13 @@ func TestCronClientReadsStoredRecords(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, 200, run.HTTPResponse.StatusCode, string(run.Body))
-	list, err := c.ListCronJobs(ctx, project.ID)
+	list, err := c.ListCronJobs(ctx, project.ID, false)
 	require.NoError(t, err)
 	jobs := list.Jobs
 	require.Len(t, jobs, 1)
 	require.Equal(t, "Daily summary", jobs[0].Name)
 	require.Equal(t, project.ID, jobs[0].ProjectID)
-	workflows, err := c.ListCronWorkflows(ctx, project.ID)
+	workflows, err := c.ListCronWorkflows(ctx, project.ID, false)
 	require.NoError(t, err)
 	require.Len(t, workflows, 1)
 	require.Equal(t, "Summary flow", workflows[0].Name)
@@ -113,6 +113,73 @@ func TestCronClientReadsStoredRecords(t *testing.T) {
 	require.Len(t, runs, 1)
 	require.Equal(t, "Report ready", deref(runs[0].Summary.Message))
 	require.Equal(t, project.ID, runs[0].ProjectID)
+}
+
+// Archive and restore reach the daemon's guarded routes for both definition
+// kinds: a stale revision is refused with nothing changed, and the lists hide
+// archived definitions unless asked.
+func TestCronClientArchiveAndRestore(t *testing.T) {
+	env := testenv.New(t)
+	c := NewClient(env.URL, env.HTTP)
+	ctx := t.Context()
+	project, err := c.EnsureProject(ctx, "cron-archive-example", "alice")
+	require.NoError(t, err)
+	const jobUID, workflowUID = "01ARZ3NDEKTSV4RRFFQ69G5FAV", "01ARZ3NDEKTSV4RRFFQ69G5FAW"
+	require.NoError(t, c.PutCronWorkflow(ctx, project.ID, workflowUID, api.PutCronWorkflowBody{Name: "Deploy", Actor: "alice", Definition: api.CronWorkflowDefinitionFrom(workflowRecord().Definition)}))
+	require.NoError(t, c.PutCronJob(ctx, project.ID, jobUID, api.PutCronJobBody{Name: "Digest", Actor: "alice", Definition: api.CronJobDefinitionFrom(manualExecuteJob(`{}`))}))
+	job, err := c.ShowCronJob(ctx, project.ID, jobUID)
+	require.NoError(t, err)
+	workflow, err := c.ShowCronWorkflow(ctx, project.ID, workflowUID)
+	require.NoError(t, err)
+
+	counts := func(includeDeleted bool) (jobs, workflows int) {
+		list, err := c.ListCronJobs(ctx, project.ID, includeDeleted)
+		require.NoError(t, err)
+		flows, err := c.ListCronWorkflows(ctx, project.ID, includeDeleted)
+		require.NoError(t, err)
+		return len(list.Jobs), len(flows)
+	}
+	for _, tc := range []struct {
+		name   string
+		change CronArchiveChange
+	}{
+		{"job", CronArchiveChange{UID: jobUID, ExpectedEventUID: job.Job.DefinitionEventUID, Actor: "alice"}},
+		{"workflow", CronArchiveChange{UID: workflowUID, ExpectedEventUID: workflow.DefinitionEventUID, Actor: "alice", Workflow: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stale := tc.change
+			stale.ExpectedEventUID = "01ARZ3NDEKTSV4RRFFQ69G5FB9"
+			var apiErr *APIError
+			require.ErrorAs(t, c.ArchiveCronDefinition(ctx, project.ID, stale), &apiErr)
+			require.Equal(t, 409, apiErr.Status)
+			require.Equal(t, "cron_conflict", apiErr.Code)
+			jobs, workflows := counts(false)
+			require.Equal(t, 1, jobs)
+			require.Equal(t, 1, workflows, "a refused archive changes nothing")
+
+			require.NoError(t, c.ArchiveCronDefinition(ctx, project.ID, tc.change))
+			jobs, workflows = counts(false)
+			archivedJobs, archivedWorkflows := counts(true)
+			if tc.change.Workflow {
+				require.Equal(t, []int{1, 0, 1, 1}, []int{jobs, workflows, archivedJobs, archivedWorkflows})
+				shown, err := c.ShowCronWorkflow(ctx, project.ID, workflowUID)
+				require.NoError(t, err)
+				require.NotNil(t, shown.DeletedAt)
+				tc.change.ExpectedEventUID = shown.DefinitionEventUID
+			} else {
+				require.Equal(t, []int{0, 1, 1, 1}, []int{jobs, workflows, archivedJobs, archivedWorkflows})
+				shown, err := c.ShowCronJob(ctx, project.ID, jobUID)
+				require.NoError(t, err)
+				require.NotNil(t, shown.Job.DeletedAt)
+				tc.change.ExpectedEventUID = shown.Job.DefinitionEventUID
+			}
+
+			tc.change.Restore = true
+			require.NoError(t, c.ArchiveCronDefinition(ctx, project.ID, tc.change))
+			jobs, workflows = counts(false)
+			require.Equal(t, []int{1, 1}, []int{jobs, workflows})
+		})
+	}
 }
 
 func TestCronClientWriteGuardsEdits(t *testing.T) {
@@ -285,7 +352,7 @@ func TestCronClientPassoverEnvelope(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, cutoff, one.Passover.Through)
 	require.Equal(t, string(record.Definition.Options), string(one.Job.Definition.Options))
-	list, err := client.ListCronJobs(t.Context(), 7)
+	list, err := client.ListCronJobs(t.Context(), 7, false)
 	require.NoError(t, err)
 	require.Len(t, list.Jobs, 1)
 	require.Equal(t, one.Passover, list.Passovers[record.UID])

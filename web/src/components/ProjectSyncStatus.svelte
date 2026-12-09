@@ -296,7 +296,7 @@
                 >For a remote daemon, select it with its --daemon profile or KATA_SERVER.</span
               >
               {#if bashCommand === powershellCommand}
-                <CopyCommand command={bashCommand} width="fill" />
+                <CopyCommand command={bashCommand} />
               {:else}
                 <SegmentedControl
                   class="shell-switch"

@@ -83,6 +83,9 @@ func (m Model) routeCronJobKey(key string, lines []cronLine, cursor int) (Model,
 func (m Model) cronWorkflowChoices() []cronChoice {
 	var out []cronChoice
 	for _, w := range m.cron.data.workflows {
+		if w.DeletedAt != nil {
+			continue
+		}
 		out = append(out, cronChoice{w.UID, w.Name})
 	}
 	return out
@@ -128,7 +131,7 @@ func (m Model) cronEditOpened(msg cronEditOpenedMsg) (Model, tea.Cmd) {
 		return m.undoNotice("Could not open the job: "+msg.err.Error(), toastError)
 	}
 	if msg.record.DeletedAt != nil {
-		return m.undoNotice("The job was archived; use the CLI to restore it before editing", toastInfo)
+		return m.undoNotice("Job archived; restore it with x on the Jobs list (a shows archived)", toastInfo)
 	}
 	f, err := cronFormFor(msg.record, m.cronWorkflowChoices())
 	if err != nil {

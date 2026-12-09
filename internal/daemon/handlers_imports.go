@@ -79,6 +79,16 @@ func registerImportsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, externalRootContentOwnedAPIError()
 		case errors.Is(err, db.ErrImportValidation):
 			return nil, api.NewError(400, "validation", err.Error(), "", nil)
+		case errors.Is(err, db.ErrParentCycle):
+			// Same code as POST /links for a cycle; the batch wrote nothing.
+			return nil, api.NewError(400, "validation",
+				"an imported parent link would create a parent cycle",
+				"a parent link in this import points at one of its issue's descendants", nil)
+		case errors.Is(err, db.ErrParentAlreadySet):
+			// Same code as POST /links without replace; imports cannot replace.
+			return nil, api.NewError(409, "parent_already_set",
+				"an imported parent link targets an issue that already has a parent",
+				"remove the issue's current parent, or leave the link out of the import", nil)
 		case errors.Is(err, db.ErrFederatedReadOnly):
 			return nil, federationReadOnlyError(err)
 		case errors.Is(err, db.ErrNotFound):

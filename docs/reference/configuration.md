@@ -1249,7 +1249,11 @@ and subscribers cannot grant private access.
 
 Restart the daemon after changing these entries. Removing an entry withdraws
 its private access, and subsequent delivery attempts and subscription refreshes
-that resolve to private addresses fail with `destination_not_allowed`.
+that resolve to private addresses are refused. Native MCP subscribe and refresh
+return `Forbidden` (`-32024`) with `destination_not_allowed`. Daemon REST and
+operator delivery status report `destination_not_allowed`, while native delivery
+status omits that policy failure; see
+[MCP Events webhook delivery](../operations/mcp-events.md#subscribe).
 Unsubscribe remains available. Cached public consent can still be refreshed
 during a DNS outage; delivery independently checks DNS when it connects. An
 invalid policy that parses successfully disables Events with
