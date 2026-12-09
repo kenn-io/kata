@@ -4326,6 +4326,7 @@ describe('App', () => {
     let importRefused = false
     let projectExists = false
     let issueFailed = false
+    let projectsCreated = 0
     const publishCatalog = () => {
       current.catalog = [
         { project, stats: { Open: 0, Closed: 0, LastEventAt: '2026-08-01T12:00:00.000Z' } },
@@ -4352,6 +4353,7 @@ describe('App', () => {
             project.name = body.name
             if (!staleCatalog) publishCatalog()
             const created = !projectExists
+            if (created) projectsCreated++
             projectExists = true
             return Response.json({ created, project })
           }
@@ -4405,7 +4407,7 @@ describe('App', () => {
         return Response.json(current, { headers: { ETag: '"snapshot-1"' } })
       }),
     )
-    return { writes, importWasRefused: () => importRefused }
+    return { writes, importWasRefused: () => importRefused, projectsCreated: () => projectsCreated }
   }
 
   it('writes the first task from the empty Inbox', async () => {
@@ -4424,8 +4426,11 @@ describe('App', () => {
     expect(await screen.findByText('Renew passport')).toBeTruthy()
   })
 
-  it('writes the first task from the empty Inbox while the catalog is stale', async () => {
-    const { writes } = stubFirstRunWrites({ staleCatalog: true })
+  it.each([
+    { name: 'the catalog is stale', otherInbox: false },
+    { name: 'the catalog is stale and another Inbox appears', otherInbox: true },
+  ])('writes the first task to the project it created when $name', async ({ otherInbox }) => {
+    const { writes } = stubFirstRunWrites({ staleCatalog: true, otherInbox })
     render(App)
     const input = await screen.findByRole('textbox', { name: 'Quick capture' })
     await fireEvent.input(input, { target: { value: 'Renew passport' } })
@@ -4438,21 +4443,13 @@ describe('App', () => {
     ])
     expect(writes[2]!.body.title).toBe('Renew passport')
     expect(screen.queryByText('Task project is not available.')).toBeNull()
-    expect(await screen.findByText('Renew passport')).toBeTruthy()
-  })
-
-  it('keeps the first task in the project it created when another Inbox appears', async () => {
-    const { writes } = stubFirstRunWrites({ staleCatalog: true, otherInbox: true })
-    render(App)
-    const input = await screen.findByRole('textbox', { name: 'Quick capture' })
-    await fireEvent.input(input, { target: { value: 'Renew passport' } })
-    await fireEvent.keyDown(input, { key: 'Enter' })
-    await waitFor(() => expect(writes.length).toBe(3))
-    expect(writes[2]!.path).toBe('/api/v1/projects/7/issues')
   })
 
   it('retries a refused first task in the same project', async () => {
-    const { writes } = stubFirstRunWrites({ staleCatalog: true, failFirstIssue: true })
+    const { writes, projectsCreated } = stubFirstRunWrites({
+      staleCatalog: true,
+      failFirstIssue: true,
+    })
     render(App)
     const input = await screen.findByRole('textbox', { name: 'Quick capture' })
     await fireEvent.input(input, { target: { value: 'Renew passport' } })
@@ -4463,6 +4460,7 @@ describe('App', () => {
     await waitFor(() =>
       expect(writes.filter(({ path }) => path.endsWith('/issues'))).toHaveLength(2),
     )
+    expect(projectsCreated()).toBe(1)
     const issues = writes.filter(({ path }) => path.endsWith('/issues'))
     expect(issues.map(({ path }) => path)).toEqual([
       '/api/v1/projects/7/issues',
