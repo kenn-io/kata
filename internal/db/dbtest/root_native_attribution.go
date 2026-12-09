@@ -121,6 +121,25 @@ func RunRootNativeAttribution(t *testing.T, store db.Storage) {
 	}
 	require.Equal(t, map[string]string{firstComment.UID: "first", lower: "second"}, byUID)
 
+	// The receipt keeps its original spelling while the comment is restored with
+	// different casing. Other comments must not make this unique match ambiguous.
+	_, err = executor.ExecContext(ctx, `UPDATE comments SET uid=$1 WHERE id=$2`, strings.ToLower(comment.UID), comment.ID)
+	require.NoError(t, err)
+	t.Run("case-variant graph", func(t *testing.T) {
+		graph, err := store.ReadCommentGraph(ctx, db.CommentGraphQuery{ProjectID: project.ID, SelectedIssueID: issue.ID})
+		require.NoError(t, err)
+		require.Len(t, graph.Comments, 1)
+		require.Equal(t, "verified", graph.Comments[0].Comment.Verification)
+		require.Equal(t, "company-member", graph.Comments[0].Comment.AccountableActor)
+	})
+	t.Run("case-variant snapshot", func(t *testing.T) {
+		snapshot, err := store.(db.UIStore).ReadUISnapshot(ctx, db.UISnapshotQuery{SelectedIssueUID: issue.UID})
+		require.NoError(t, err)
+		require.Len(t, snapshot.Comments, 1)
+		require.Equal(t, "verified", snapshot.Comments[0].Verification)
+		require.Equal(t, "company-member", snapshot.Comments[0].AccountableActor)
+	})
+
 	team, _, err := store.CreateTeam(ctx, "project-team", "admin")
 	require.NoError(t, err)
 	_, err = store.SetTeamMembership(ctx, team.UID, "company-member", true, "admin")
