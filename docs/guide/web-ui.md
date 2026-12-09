@@ -74,8 +74,9 @@ The sidebar lists **Inbox**, **Needs attention**, **Today**, **Scheduled**, **De
   Narrow Inbox to one project with the **Project** filter, and sort it
   from the column headers. Choose a project in the **New task** dialog; each
   task uses the choice you make there. On a project page, that project is the
-  initial choice; elsewhere the designated
-  [Inbox project](../reference/metadata.md#project-inbox-designation) is; if you have one project and no designated Inbox, **New task**
+  initial choice. Elsewhere, the designated
+  [Inbox project](../reference/metadata.md#project-inbox-designation) is the
+  initial choice. If you have one project and no designated Inbox, **New task**
   picks that project automatically. With no projects, **New task** asks you to
   create one, makes it Inbox, and opens task capture. On an empty Inbox, type a
   task and press Enter to save it in an Inbox project, or choose **Show me
