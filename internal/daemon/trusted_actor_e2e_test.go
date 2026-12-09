@@ -527,8 +527,9 @@ func TestTrustedProxyHeader_DBTokenIdentityHeaderOverwrites(t *testing.T) {
 func TestTrustedProxyHeader_ReadOnlyDBTokenStaysReadOnly(t *testing.T) {
 	ts, store, _ := startBearerProxyTestServer(t, "X-Kata-Actor",
 		bearerProxyOpts{Token: "bootstrap-token", RequireTokenIdentity: true})
+	viewerPlain := "viewer-db-token"
 	_, _, err := store.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
-		PlaintextToken: "viewer-db-token",
+		PlaintextToken: viewerPlain,
 		Actor:          "viewer",
 		AdminActor:     db.BootstrapActor,
 		Access:         db.APITokenAccessRead,
@@ -537,7 +538,7 @@ func TestTrustedProxyHeader_ReadOnlyDBTokenStaysReadOnly(t *testing.T) {
 	setup := map[string]string{"Authorization": "Bearer bootstrap-token", "X-Kata-Actor": "setup"}
 	projectID := trustedProxyCreateProject(t, ts, setup)
 	issueRef := trustedProxyCreateIssue(t, ts, projectID, setup)
-	viewer := map[string]string{"Authorization": "Bearer viewer-db-token", "X-Kata-Actor": "alice"}
+	viewer := map[string]string{"Authorization": "Bearer " + viewerPlain, "X-Kata-Actor": "alice"}
 
 	resp, raw := doReq(t, ts, "POST",
 		"/api/v1/projects/"+strconv.FormatInt(projectID, 10)+"/issues",
