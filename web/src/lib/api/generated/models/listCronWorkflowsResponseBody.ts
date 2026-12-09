@@ -4,6 +4,7 @@
 import type { CronWorkflow } from './cronWorkflow.ts'
 
 export interface ListCronWorkflowsResponseBody {
+  held_workflow_uids?: string[]
   workflows: CronWorkflow[]
   [key: string]: unknown
 }

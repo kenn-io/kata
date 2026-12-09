@@ -23,10 +23,11 @@ func CronDefinitionSnapshots(ctx context.Context, tx *sql.Tx, project Project) (
 	if err != nil {
 		return nil, err
 	}
-	workflows, err := query.workflows(ctx, CronList{ProjectID: project.ID, IncludeDeleted: true}, true)
+	catalog, err := query.workflows(ctx, CronList{ProjectID: project.ID, IncludeDeleted: true}, true)
 	if err != nil {
 		return nil, err
 	}
+	workflows := catalog.Workflows
 	add := func(kind string, value CronDefinition, definition any) error {
 		raw, err := json.Marshal(definition)
 		if err != nil {

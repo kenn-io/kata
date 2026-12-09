@@ -70,6 +70,11 @@ func (d *Store) ListCronWorkflows(ctx context.Context, in db.CronList) ([]db.Cro
 	return d.cronSQL().Workflows(ctx, in)
 }
 
+// ListCronWorkflowCatalog lists workflow definitions with the held UIDs that list omits.
+func (d *Store) ListCronWorkflowCatalog(ctx context.Context, in db.CronList) (db.CronWorkflowCatalog, error) {
+	return d.cronSQL().WorkflowCatalog(ctx, in)
+}
+
 // ListRecurringCronJobs returns lightweight native scheduling candidates.
 func (d *Store) ListRecurringCronJobs(ctx context.Context, after string, limit int) ([]db.RecurringCronCandidate, error) {
 	return d.cronSQL().RecurringJobs(ctx, after, limit)

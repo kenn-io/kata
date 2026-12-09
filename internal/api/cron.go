@@ -259,5 +259,8 @@ type ListCronJobsResponse struct {
 type ListCronWorkflowsResponse struct {
 	Body struct {
 		Workflows []CronWorkflow `json:"workflows"`
+		// HeldWorkflowUIDs names workflows the list omits because current rules
+		// cannot represent them. Absent when none are held.
+		HeldWorkflowUIDs []string `json:"held_workflow_uids,omitempty"`
 	}
 }

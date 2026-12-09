@@ -76,6 +76,16 @@ type CronList struct {
 	IncludeDeleted bool
 }
 
+// CronWorkflowCatalog is one pass over a project's workflow rows. Workflows
+// matches what ListCronWorkflows returns. HeldUIDs names the rows that list
+// omits because current rules cannot represent them, and workflows whose
+// latest retained revision has no row for the same reason, under the same
+// tombstone policy as the list.
+type CronWorkflowCatalog struct {
+	Workflows []CronWorkflow
+	HeldUIDs  []string
+}
+
 // CronDefinitions is the dormant shared configuration storage API.
 type CronDefinitions interface {
 	PutCronJob(context.Context, PutCronJob) (CronJob, []Event, error)
@@ -85,4 +95,5 @@ type CronDefinitions interface {
 	CronWorkflowMetadata(context.Context, int64, string) (CronDefinition, error)
 	ListCronJobs(context.Context, CronList) ([]CronJob, error)
 	ListCronWorkflows(context.Context, CronList) ([]CronWorkflow, error)
+	ListCronWorkflowCatalog(context.Context, CronList) (CronWorkflowCatalog, error)
 }

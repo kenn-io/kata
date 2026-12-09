@@ -48,3 +48,12 @@ func TestWorkflowRevisionSupportLooksUpRevisions(t *testing.T) {
 	require.Contains(t, plan, "idx_events_cron_run_uid", "plan: %s", plan)
 	require.NotContains(t, plan, "USING INDEX idx_events_project_cron (project_id=?)", "plan: %s", plan)
 }
+
+// Restored held workflow detection runs on every workflow list. It must seek
+// workflow definition event types in idx_events_cron_run_uid instead of
+// scanning every cron.run.* observation for the project.
+func TestRestoredHeldWorkflowsUsesCronTypeIndex(t *testing.T) {
+	plan := sqliteCronPlan(t, restoredWorkflowEventsSQL(false), 1)
+	require.Contains(t, plan, "idx_events_cron_run_uid", "plan: %s", plan)
+	require.NotContains(t, plan, "USING INDEX idx_events_project_cron (project_id=?)", "plan: %s", plan)
+}

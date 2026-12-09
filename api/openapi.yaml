@@ -5188,6 +5188,10 @@ components:
     ListCronWorkflowsResponseBody:
       additionalProperties: true
       properties:
+        held_workflow_uids:
+          items:
+            type: string
+          type: array
         workflows:
           items:
             $ref: "#/components/schemas/CronWorkflow"
@@ -9069,7 +9073,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.110.0
+  version: 0.112.0
 openapi: 3.1.0
 paths:
   /api/v1/audit/closes:
