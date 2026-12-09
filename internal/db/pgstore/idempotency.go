@@ -112,7 +112,7 @@ func (s *Store) LookupCommentIdempotency(
 		return nil, fmt.Errorf("decode comment idempotency payload: %w", err)
 	}
 	comment, err := scanComment(tx.QueryRowContext(ctx,
-		commentSelect+` WHERE issue_id = $1 AND upper(uid) = upper($2) ORDER BY uid = $2 DESC LIMIT 1`, *event.IssueID, payload.CommentUID))
+		commentSelect+` WHERE issue_id = $1 AND upper(uid) = upper($2) AND (uid = $2 OR (SELECT count(*) FROM comments dup WHERE dup.issue_id = $1 AND upper(dup.uid) = upper($2)) = 1) ORDER BY uid = $2 DESC LIMIT 1`, *event.IssueID, payload.CommentUID))
 	if err != nil {
 		return nil, fmt.Errorf("comment idempotency match comment: %w", err)
 	}

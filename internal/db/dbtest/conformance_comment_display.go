@@ -117,3 +117,35 @@ func checkCommentIdempotencyImportedCase(t *testing.T, store db.Storage) error {
 	require.Equal(t, "writer", *retry.Comment.AttributedTeammate)
 	return nil
 }
+
+func checkCommentIdempotencyImportedAmbiguousCase(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Discussion", Author: "actor"})
+	require.NoError(t, err)
+	comment, _, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "actor", Body: "original", IdempotencyKey: "case-retry", IdempotencyFingerprint: "fixture"})
+	require.NoError(t, err)
+	records, err := CollectImportRecords(ctx, store, db.ExportFilter{})
+	require.NoError(t, err)
+	for _, record := range records {
+		if c, ok := record.(*db.CommentExport); ok && c.ID == comment.ID {
+			lower := strings.ToLower(comment.UID)
+			first := strings.IndexFunc(comment.UID, func(r rune) bool { return r >= 'A' && r <= 'Z' })
+			require.NotEqual(t, -1, first)
+			mixed := comment.UID[:first] + lower[first:first+1] + comment.UID[first+1:]
+			require.NotEqual(t, lower, mixed)
+			c.UID = lower
+			duplicate := *c
+			duplicate.ID++
+			duplicate.UID = mixed
+			duplicate.Body = "other"
+			records = append(records, &duplicate)
+		}
+	}
+	require.NoError(t, store.ImportReplay(ctx, records, db.ImportOptions{}))
+	retry, err := store.LookupCommentIdempotency(ctx, issue.UID, "case-retry", time.Now().Add(-time.Hour))
+	require.ErrorContains(t, err, "comment idempotency match comment: not found")
+	require.Nil(t, retry)
+	return nil
+}

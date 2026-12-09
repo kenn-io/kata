@@ -58,6 +58,7 @@ type scenario struct {
 var storageScenarios = []scenario{
 	{name: "comment display", run: checkCommentDisplay},
 	{name: "comment idempotency imported case", run: checkCommentIdempotencyImportedCase},
+	{name: "comment idempotency imported ambiguous case", run: checkCommentIdempotencyImportedAmbiguousCase},
 	{name: "comment display moved export", runWithBackend: checkCommentDisplayMovedExport},
 	{name: "event teammate", runWithBackend: checkEventTeammate},
 	{name: "cron definition editors", methods: []string{"AdoptProjectIntoFederation", "PutCronJob", "PutCronWorkflow", "CronJob", "CronWorkflow", "ListCronJobs", "ListCronWorkflows", "CronJobControlRead", "ListCronJobControlReads"}, run: checkCronDefinitionEditors},
