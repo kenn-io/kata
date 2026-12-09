@@ -205,11 +205,7 @@
             disabled={pending}
           />
           <input aria-label="Name" placeholder="Name" bind:value={name} disabled={pending} />
-          <Checkbox
-            label="Read-only"
-            bind:checked={readOnly}
-            disabled={pending}
-          />
+          <Checkbox label="Read-only" bind:checked={readOnly} disabled={pending} />
           <Button type="submit" size="sm" disabled={pending}>Create</Button>
         </form>
       {:else}
