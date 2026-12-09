@@ -85,26 +85,37 @@ describe('AddRepositoryDialog', () => {
       expect(onLink).toHaveBeenCalledWith('/example/workspace/example-repo', undefined),
     )
   })
-  it('accepts a quoted folder path', async () => {
+  it('accepts a quoted Windows folder path', async () => {
+    const quoted = '"C:\\code\\webshop"'
     const onListFolders = vi.fn(
       async (path?: string): Promise<UIFoldersResponseBody> =>
-        path === '/example/workspace/example-repo'
+        path === 'C:\\code\\webshop'
           ? { path, folders: [] }
           : folders[path ?? '/example/workspace']!,
     )
     const { onLink } = setup(undefined, onListFolders)
     await screen.findByRole('button', { name: 'example-repo' })
     const input = screen.getByRole('textbox', { name: 'Folder path' })
-    await fireEvent.input(input, { target: { value: '"/example/workspace/example-repo"' } })
+    await fireEvent.input(input, { target: { value: quoted } })
     await fireEvent.keyDown(input, { key: 'Enter' })
-    await waitFor(() =>
-      expect(onListFolders).toHaveBeenLastCalledWith('/example/workspace/example-repo'),
-    )
-    await fireEvent.input(input, { target: { value: '"/example/workspace/example-repo"' } })
+    await waitFor(() => expect(onListFolders).toHaveBeenLastCalledWith('C:\\code\\webshop'))
+    await fireEvent.input(input, { target: { value: quoted } })
     await fireEvent.click(screen.getByRole('button', { name: 'Link' }))
-    await waitFor(() =>
-      expect(onLink).toHaveBeenCalledWith('/example/workspace/example-repo', undefined),
+    await waitFor(() => expect(onLink).toHaveBeenCalledWith('C:\\code\\webshop', undefined))
+  })
+  it('leaves a bare quote pair as typed', async () => {
+    const onListFolders = vi.fn(
+      async (path?: string): Promise<UIFoldersResponseBody> =>
+        folders[path ?? '/example/workspace'] ?? { path: path ?? '', folders: [] },
     )
+    const { onLink } = setup(undefined, onListFolders)
+    await screen.findByRole('button', { name: 'example-repo' })
+    const input = screen.getByRole('textbox', { name: 'Folder path' })
+    await fireEvent.input(input, { target: { value: '""' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(onListFolders).toHaveBeenLastCalledWith('""'))
+    await fireEvent.click(screen.getByRole('button', { name: 'Link' }))
+    await waitFor(() => expect(onLink).toHaveBeenCalledWith('""', undefined))
   })
   it('keeps an error in the dialog', async () => {
     setup(

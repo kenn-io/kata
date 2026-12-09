@@ -52,8 +52,7 @@
   })
   function unquote(value: string): string {
     const trimmed = value.trim()
-    const quote = trimmed[0]
-    return trimmed.length > 1 && (quote === '"' || quote === "'") && trimmed.endsWith(quote)
+    return trimmed.length > 2 && trimmed.startsWith('"') && trimmed.endsWith('"')
       ? trimmed.slice(1, -1)
       : value
   }
