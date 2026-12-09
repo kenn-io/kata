@@ -210,7 +210,12 @@ func (s *ticktickPublishSession) readCreated(ctx context.Context, identity db.Is
 	if err != nil {
 		return zero, err
 	}
-	baseline, err := taskPublicationBaseline(preparedBaselineTask(task, prepared), identity.ContentBaseline, observed.Version)
+	if prepared != nil {
+		// Baseline the published content so the first import applies a remote
+		// title or content edit made before recovery.
+		task.Title, task.Content = prepared.Title, prepared.Content
+	}
+	baseline, err := taskPublicationBaseline(task, identity.ContentBaseline, observed.Version)
 	if err != nil {
 		return zero, err
 	}
@@ -235,15 +240,6 @@ func (s *ticktickPublishSession) ReadCreatedWithPrepared(
 	}
 	identity.ContentBaseline = prepared.ContentBaseline
 	return s.readCreated(ctx, identity, &prepared)
-}
-
-// preparedBaselineTask baselines the content Kata published rather than a remote
-// title or content edit made before recovery, so the first import applies it.
-func preparedBaselineTask(task Task, prepared *ticktickPreparedCreate) Task {
-	if prepared != nil {
-		task.Title, task.Content = prepared.Title, prepared.Content
-	}
-	return task
 }
 
 func taskPublicationBaseline(task Task, prepared *db.IssuePublicationContentBaseline, at time.Time) (*db.IssuePublicationContentBaseline, error) {

@@ -354,91 +354,55 @@ func TestPublishTickTickRecoversCompletionBeforeFirstImport(t *testing.T) {
 	require.Equal(t, "open", reopened.Status, "TickTick's reopen must follow the recorded completion")
 }
 
-func TestPublishTickTickImportsRemoteEditAfterLostCreate(t *testing.T) {
-	store, binding := adapterDB(t)
-	issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: binding.ProjectID, Title: "Native", Body: "Original body", Author: "worker"})
-	require.NoError(t, err)
-	now := time.Now().UTC().Truncate(time.Millisecond)
-	task := Task{ID: "task-1", ProjectID: "project-1", Title: issue.Title, Content: issue.Body, Status: new(0), Kind: "TEXT"}
-	client, clientNow := testClient(t, func(r *http.Request) (*http.Response, error) {
-		switch r.URL.Path {
-		case "/open/v1/project/project-1":
-			return reply(200, `{"id":"project-1","kind":"TASK","permission":"write"}`), nil
-		case "/open/v1/task":
-			return nil, errors.New("response lost after creation")
-		case "/open/v1/project/project-1/task/task-1":
-			raw, e := json.Marshal(task)
-			require.NoError(t, e)
-			return reply(200, string(raw)), nil
-		default:
-			return reply(404, `{}`), nil
-		}
-	})
-	*clientNow = now
-	publisher := issuesync.NewPublisher(issuesync.PublisherConfig{Store: store, Adapter: NewAdapter(store, client), Clock: func() time.Time { return now }})
-	req := issuesync.PublishRequest{ProjectID: binding.ProjectID, IssueID: issue.ID, Provider: "ticktick", Actor: "worker"}
-	_, err = publisher.Publish(t.Context(), req)
-	require.Error(t, err)
-	task.Title, task.Content = "Remote title", "Remote body"
-	now = now.Add(31 * time.Minute)
-	*clientNow = now
-	req.Adopt = task.ID
-	_, err = publisher.Publish(t.Context(), req)
-	require.NoError(t, err)
-	source := sourceData()
-	source.data.Tasks = []Task{task}
-	now = now.Add(time.Minute)
-	runner := NewRunner(RunnerConfig{Store: store, Fetcher: source, Clock: func() time.Time { return now }})
-	_, err = runner.RunOnce(t.Context(), binding.ID)
-	require.NoError(t, err)
-	after := mappedIssue(t, store, binding, task.ID)
-	require.Equal(t, issue.UID, after.UID)
-	require.Equal(t, task.Title, after.Title)
-	require.Equal(t, task.Content+"\n\n---\nImported from TickTick: https://ticktick.com/webapp/#p/project-1/tasks/task-1", after.Body)
-}
-
-func TestPublishTickTickKeepsLocalEditAfterLostCreate(t *testing.T) {
-	store, binding := adapterDB(t)
-	issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: binding.ProjectID, Title: "Native", Body: "Original body", Author: "worker"})
-	require.NoError(t, err)
-	now := time.Now().UTC().Truncate(time.Millisecond)
-	task := Task{ID: "task-1", ProjectID: "project-1", Title: issue.Title, Content: issue.Body, Status: new(0), Kind: "TEXT"}
-	client, clientNow := testClient(t, func(r *http.Request) (*http.Response, error) {
-		switch r.URL.Path {
-		case "/open/v1/project/project-1":
-			return reply(200, `{"id":"project-1","kind":"TASK","permission":"write"}`), nil
-		case "/open/v1/task":
-			return nil, errors.New("response lost after creation")
-		case "/open/v1/project/project-1/task/task-1":
-			raw, e := json.Marshal(task)
-			require.NoError(t, e)
-			return reply(200, string(raw)), nil
-		default:
-			return reply(404, `{}`), nil
-		}
-	})
-	*clientNow = now
-	publisher := issuesync.NewPublisher(issuesync.PublisherConfig{Store: store, Adapter: NewAdapter(store, client), Clock: func() time.Time { return now }})
-	req := issuesync.PublishRequest{ProjectID: binding.ProjectID, IssueID: issue.ID, Provider: "ticktick", Actor: "worker"}
-	_, err = publisher.Publish(t.Context(), req)
-	require.Error(t, err)
-	lt, lb := "Local T", "Local B"
-	_, _, _, err = store.EditIssue(t.Context(), db.EditIssueParams{IssueID: issue.ID, Title: &lt, Body: &lb, Actor: "worker"})
-	require.NoError(t, err)
-	task.Title, task.Content = "Remote title", "Remote body"
-	now = now.Add(31 * time.Minute)
-	*clientNow = now
-	req.Adopt = task.ID
-	_, err = publisher.Publish(t.Context(), req)
-	require.NoError(t, err)
-	source := sourceData()
-	source.data.Tasks = []Task{task}
-	now = now.Add(time.Minute)
-	runner := NewRunner(RunnerConfig{Store: store, Fetcher: source, Clock: func() time.Time { return now }})
-	_, err = runner.RunOnce(t.Context(), binding.ID)
-	require.NoError(t, err)
-	after := mappedIssue(t, store, binding, task.ID)
-	require.Equal(t, issue.UID, after.UID)
-	require.Equal(t, lt, after.Title)
-	require.Equal(t, lb, after.Body)
+func TestPublishTickTickRemoteEditAfterLostCreate(t *testing.T) {
+	for _, scenario := range []string{"native_unchanged", "native_edited"} {
+		t.Run(scenario, func(t *testing.T) {
+			store, binding := adapterDB(t)
+			issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: binding.ProjectID, Title: "Native", Body: "Original body", Author: "worker"})
+			require.NoError(t, err)
+			now := time.Now().UTC().Truncate(time.Millisecond)
+			task := Task{ID: "task-1", ProjectID: "project-1", Title: issue.Title, Content: issue.Body, Status: new(0), Kind: "TEXT"}
+			client, clientNow := testClient(t, func(r *http.Request) (*http.Response, error) {
+				switch r.URL.Path {
+				case "/open/v1/project/project-1":
+					return reply(200, `{"id":"project-1","kind":"TASK","permission":"write"}`), nil
+				case "/open/v1/task":
+					return nil, errors.New("response lost after creation")
+				case "/open/v1/project/project-1/task/task-1":
+					raw, e := json.Marshal(task)
+					require.NoError(t, e)
+					return reply(200, string(raw)), nil
+				default:
+					return reply(404, `{}`), nil
+				}
+			})
+			*clientNow = now
+			publisher := issuesync.NewPublisher(issuesync.PublisherConfig{Store: store, Adapter: NewAdapter(store, client), Clock: func() time.Time { return now }})
+			req := issuesync.PublishRequest{ProjectID: binding.ProjectID, IssueID: issue.ID, Provider: "ticktick", Actor: "worker"}
+			_, err = publisher.Publish(t.Context(), req)
+			require.Error(t, err)
+			wantTitle, wantBody := "Remote title", "Remote body\n\n---\nImported from TickTick: https://ticktick.com/webapp/#p/project-1/tasks/task-1"
+			if scenario == "native_edited" {
+				wantTitle, wantBody = "Local title", "Local body"
+				_, _, _, err = store.EditIssue(t.Context(), db.EditIssueParams{IssueID: issue.ID, Title: &wantTitle, Body: &wantBody, Actor: "worker"})
+				require.NoError(t, err)
+			}
+			task.Title, task.Content = "Remote title", "Remote body"
+			now = now.Add(31 * time.Minute)
+			*clientNow = now
+			req.Adopt = task.ID
+			_, err = publisher.Publish(t.Context(), req)
+			require.NoError(t, err)
+			source := sourceData()
+			source.data.Tasks = []Task{task}
+			now = now.Add(time.Minute)
+			runner := NewRunner(RunnerConfig{Store: store, Fetcher: source, Clock: func() time.Time { return now }})
+			_, err = runner.RunOnce(t.Context(), binding.ID)
+			require.NoError(t, err)
+			after := mappedIssue(t, store, binding, task.ID)
+			require.Equal(t, issue.UID, after.UID)
+			require.Equal(t, wantTitle, after.Title)
+			require.Equal(t, wantBody, after.Body)
+		})
+	}
 }
