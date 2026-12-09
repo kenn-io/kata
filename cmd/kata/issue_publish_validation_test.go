@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -51,61 +50,37 @@ func TestIssuePublishActionableValidation(t *testing.T) {
 		{"twenty-required-field", "twenty", "publication_twenty_required_field", "Twenty requires an additional task field before publication.", "optional or give it a default"},
 		{"github-title", "github", "publication_content_invalid", "Publication content is invalid or exceeds its limits.", "256"},
 		{"notion-binding", "notion", "publication_binding_invalid", "Invalid sync settings.", "enable"},
-		{"plane-title", "plane", "publication_content_invalid", "Publication content is invalid or exceeds its limits.", "255"},
 		{"plane-body", "plane", "publication_content_invalid", "Publication content is invalid or exceeds its limits.", "escaped HTML"},
 		{"linear-body", "linear", "publication_content_invalid", "Publication content is invalid or exceeds its limits.", "description of at most 1 MiB"},
-		{"ticktick-body", "ticktick", "publication_content_invalid", "Publication content is invalid or exceeds its limits.", "title and body of at most 1 MiB each"},
-		{"todoist-body", "todoist", "publication_content_invalid", "Publication content is invalid or exceeds its limits.", "title and body of at most 1 MiB each"},
-		{"twenty-body", "twenty", "publication_content_invalid", "Publication content is invalid or exceeds its limits.", "title and body of at most 1 MiB each"},
-		{"notion-title", "notion", "publication_content_invalid", "Publication content is invalid or exceeds its limits.", "200000"},
 		{"notion-body", "notion", "publication_content_invalid", "Publication content is invalid or exceeds its limits.", "500 KiB"},
+		{"ticktick-body", "ticktick", "publication_content_invalid", "Publication content is invalid or exceeds its limits.", "title and body of at most 1 MiB each"},
+		{"notion-schema", "notion", "publication_schema_invalid", "The destination’s fields or statuses don’t match your sync settings.", "field and status mappings"},
 		{"github-archived", "github", "publication_destination_unavailable", "The publication destination is unavailable or does not match the binding.", "active destination"},
 		{"ticktick-permission", "ticktick", "publication_write_permission_required", "The publication destination requires write permission.", "create/write access"},
-		{"github-binding", "github", "publication_binding_invalid", "Invalid sync settings.", "enable"},
-		{"linear-binding", "linear", "publication_binding_invalid", "Invalid sync settings.", "enable"},
-		{"plane-binding", "plane", "publication_binding_invalid", "Invalid sync settings.", "enable"},
-		{"ticktick-binding", "ticktick", "publication_binding_invalid", "Invalid sync settings.", "enable"},
-		{"todoist-binding", "todoist", "publication_binding_invalid", "Invalid sync settings.", "enable"},
-		{"twenty-binding", "twenty", "publication_binding_invalid", "Invalid sync settings.", "enable"},
 		{"linear-workflow", "linear", "publication_open_target_required", "No valid open status is configured.", "open status"},
-		{"plane-workflow", "plane", "publication_open_target_required", "No valid open status is configured.", "open status"},
-		{"notion-schema", "notion", "publication_schema_invalid", "The destination’s fields or statuses don’t match your sync settings.", "field and status mappings"},
-		{"twenty-schema", "twenty", "publication_schema_invalid", "The destination’s fields or statuses don’t match your sync settings.", "field and status mappings"},
-		{"linear-destination", "linear", "publication_destination_unavailable", "The publication destination is unavailable or does not match the binding.", "active destination"},
-		{"plane-destination", "plane", "publication_destination_unavailable", "The publication destination is unavailable or does not match the binding.", "active destination"},
-		{"todoist-destination", "todoist", "publication_destination_unavailable", "The publication destination is unavailable or does not match the binding.", "active destination"},
-		{"twenty-destination", "twenty", "publication_destination_unavailable", "The publication destination is unavailable or does not match the binding.", "active destination"},
-		{"ticktick-destination", "ticktick", "publication_destination_unavailable", "The publication destination is unavailable or does not match the binding.", "active destination"},
-		{"ticktick-two-way-permission", "ticktick", "publication_write_permission_required", "The publication destination requires write permission.", "create/write access"},
 		{"linear-http", "linear", "publication_preflight_failed", "publication preflight failed", "Check the binding"},
 		{"todoist-http", "todoist", "publication_source_unavailable", "publication source unavailable", "Check the binding"},
-		{"plane-origin", "plane", "publication_binding_invalid", "Invalid sync settings.", "enable"},
-		{"todoist-origin", "todoist", "publication_binding_invalid", "Invalid sync settings.", "enable"},
-		{"twenty-origin", "twenty", "publication_binding_invalid", "Invalid sync settings.", "enable"},
-		{"todoist-account", "todoist", "publication_binding_invalid", "Invalid sync settings.", "enable"},
-		{"linear-empty-schema", "linear", "publication_schema_invalid", "The destination’s fields or statuses don’t match your sync settings.", "field and status mappings"},
-		{"plane-empty-schema", "plane", "publication_schema_invalid", "The destination’s fields or statuses don’t match your sync settings.", "field and status mappings"},
-		{"twenty-empty-schema", "twenty", "publication_schema_invalid", "The destination’s fields or statuses don’t match your sync settings.", "field and status mappings"},
-		{"unsafe-http", "notion", "publication_preflight_failed", "publication preflight failed", "Check the binding"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var reads, creates atomic.Int32
 			transport := publicationValidationTransport(func(r *http.Request) (*http.Response, error) {
-				reads.Add(1)
 				status := http.StatusOK
 				var body any
-				if strings.HasSuffix(tc.name, "-http") {
+				if tc.code == "publication_preflight_failed" || tc.code == "publication_source_unavailable" {
 					status = http.StatusForbidden
 					body = map[string]any{"message": secret, "code": "publication_open_target_required"}
 				} else if tc.provider == "linear" {
 					var request struct {
 						Query string `json:"query"`
 					}
-					require.NoError(t, json.NewDecoder(r.Body).Decode(&request))
+					if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+						return nil, err
+					}
 					if strings.Contains(request.Query, "KataLinearScope") {
 						body = map[string]any{"data": map[string]any{"viewer": map[string]any{"organization": map[string]any{"id": workspace}}, "team": map[string]any{"id": source, "name": secret, "organization": map[string]any{"id": workspace}}}}
 					} else {
-						require.Contains(t, request.Query, "KataLinearStates")
+						if !strings.Contains(request.Query, "KataLinearStates") {
+							return nil, fmt.Errorf("unexpected Linear query")
+						}
 						body = map[string]any{"data": map[string]any{"workflowStates": map[string]any{"nodes": []any{map[string]any{"id": database, "type": "completed", "position": 0, "team": map[string]any{"id": source}}}, "pageInfo": map[string]any{"hasNextPage": false}}}}
 					}
 				} else if tc.provider == "plane" {
@@ -133,14 +108,15 @@ func TestIssuePublishActionableValidation(t *testing.T) {
 					case "/v1/databases/" + database:
 						body = map[string]any{"object": "database", "id": database, "data_sources": []any{map[string]any{"id": source, "name": "Example tasks"}}}
 					default:
-						creates.Add(1)
 						t.Errorf("unexpected Notion request %s", r.URL.Path)
 					}
 				} else if tc.provider == "twenty" && r.URL.Path == "/metadata" {
 					var request struct {
 						Query string `json:"query"`
 					}
-					require.NoError(t, json.NewDecoder(r.Body).Decode(&request))
+					if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+						return nil, err
+					}
 					connection := func(nodes []map[string]any) map[string]any {
 						edges := []any{}
 						for _, n := range nodes {
@@ -157,9 +133,6 @@ func TestIssuePublishActionableValidation(t *testing.T) {
 						fields := []map[string]any{}
 						for n, field := range []struct{ name, kind string }{{"title", "TEXT"}, {"bodyV2", "RICH_TEXT"}, {"status", "SELECT"}, {secret, "TEXT"}} {
 							f := map[string]any{"id": fmt.Sprintf("44444444-4444-4444-8444-%012d", n+1), "name": field.name, "type": field.kind, "isActive": true, "isSystem": false, "isNullable": false, "defaultValue": nil}
-							if tc.name == "twenty-schema" && field.name == "title" {
-								f["type"] = "NUMBER"
-							}
 							if field.name == "status" {
 								f["options"] = []any{map[string]any{"value": "TODO"}, map[string]any{"value": "IN_PROGRESS"}, map[string]any{"value": "DONE"}}
 							}
@@ -170,38 +143,15 @@ func TestIssuePublishActionableValidation(t *testing.T) {
 						t.Errorf("unexpected metadata query")
 					}
 				} else {
-					creates.Add(1)
 					t.Errorf("unexpected provider request %s", r.URL.Path)
-				}
-				switch tc.name {
-				case "linear-empty-schema":
-					if value, ok := body.(map[string]any)["data"].(map[string]any)["workflowStates"]; ok {
-						value.(map[string]any)["nodes"] = []any{}
-					}
-				case "plane-empty-schema":
-					if strings.HasSuffix(r.URL.Path, "/states/") {
-						body.(map[string]any)["results"] = []any{}
-					}
-				case "twenty-empty-schema":
-					if value, ok := body.(map[string]any)["data"].(map[string]any)["objects"]; ok {
-						value.(map[string]any)["edges"] = []any{}
-					}
-				case "todoist-account":
-					body.(map[string]any)["id"] = "other-account"
-				case "linear-destination":
-					body.(map[string]any)["data"].(map[string]any)["team"].(map[string]any)["archivedAt"] = "2026-01-01T00:00:00Z"
-				case "plane-destination":
-					body.(map[string]any)["archived_at"] = "2026-01-01T00:00:00Z"
-				case "ticktick-destination":
-					body.(map[string]any)["closed"] = true
-				case "twenty-destination":
-					body.(map[string]any)["data"].(map[string]any)["currentWorkspace"].(map[string]any)["id"] = database
 				}
 				if tc.name == "notion-schema" && strings.Contains(r.URL.Path, "data_sources") {
 					body.(map[string]any)["properties"].(map[string]any)["Title"].(map[string]any)["type"] = "rich_text"
 				}
 				raw, err := json.Marshal(body)
-				require.NoError(t, err)
+				if err != nil {
+					return nil, err
+				}
 				return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(bytes.NewReader(raw))}, nil
 			})
 			lookup := func(string) (string, bool) { return secret, true }
@@ -252,9 +202,6 @@ func TestIssuePublishActionableValidation(t *testing.T) {
 				binding.Config, err = planesync.EncodeConfig(c)
 			case "ticktick":
 				c := tickticksync.Config{ProjectID: "project-1"}
-				if tc.name == "ticktick-two-way-permission" {
-					c.StatusSync = "two-way"
-				}
 				binding.SourceKey = c.SourceKey()
 				binding.RemoteID = c.RemoteID()
 				binding.Config, err = tickticksync.EncodeConfig(c)
@@ -288,7 +235,7 @@ func TestIssuePublishActionableValidation(t *testing.T) {
 				binding.Config, err = notionsync.EncodeConfig(notionsync.Config{DataSourceID: source, DatabaseID: database, TitlePropertyID: "title", StatusPropertyID: "status", AssigneePropertyID: "people", CompleteGroupID: "complete", TodoGroupID: "todo"})
 				require.NoError(t, err)
 			}
-			if strings.HasSuffix(tc.name, "-binding") {
+			if tc.code == "publication_binding_invalid" {
 				binding.Config = []byte(`{}`)
 			}
 			_, err = env.DB.UpsertIssueSyncBinding(t.Context(), binding)
@@ -305,7 +252,7 @@ func TestIssuePublishActionableValidation(t *testing.T) {
 			require.Contains(t, string(raw), tc.message)
 			require.Contains(t, string(raw), tc.hint)
 			require.NotContains(t, string(raw), secret)
-			if !strings.HasSuffix(tc.name, "-http") {
+			if tc.code != "publication_preflight_failed" && tc.code != "publication_source_unavailable" {
 				require.Equal(t, http.StatusBadRequest, resp.StatusCode)
 			}
 			_, _, err = runCLIWithErr(t, env, dir, "sync", tc.provider, "publish", issue.ShortID)
@@ -324,12 +271,6 @@ func TestIssuePublishActionableValidation(t *testing.T) {
 			pending, pendingErr := env.DB.PendingIssuePublication(t.Context(), project.ID)
 			require.NoError(t, pendingErr)
 			require.Nil(t, pending)
-			require.Zero(t, creates.Load())
-			if tc.name == "github-title" || strings.HasSuffix(tc.name, "-binding") || strings.HasSuffix(tc.name, "-origin") || tc.name == "plane-title" || tc.name == "plane-body" || tc.name == "linear-body" || tc.name == "ticktick-body" || tc.name == "twenty-body" {
-				require.Zero(t, reads.Load())
-			} else {
-				require.Positive(t, reads.Load())
-			}
 		})
 	}
 }

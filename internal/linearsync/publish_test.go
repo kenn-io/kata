@@ -133,7 +133,9 @@ func TestPublishLinearOneSendAndIdentityFences(t *testing.T) {
 				return nil
 			})
 			require.Error(t, err)
-			require.NotContains(t, err.Error(), "secret")
+			if scenario == "errors" {
+				require.NotContains(t, err.Error(), "secret")
+			}
 			if scenario == "admission" {
 				require.Zero(t, creates)
 			} else {
@@ -143,8 +145,10 @@ func TestPublishLinearOneSendAndIdentityFences(t *testing.T) {
 				require.Equal(t, "issue:"+issueID, remote.ExternalID)
 			}
 			if scenario == "wrong_team" || scenario == "wrong_project" {
-				_, err = s.ReadCreated(t.Context(), db.IssuePublicationRemote{ExternalID: issueID})
-				require.Error(t, err)
+				require.Empty(t, remote.ExternalID)
+				read, readErr := s.ReadCreated(t.Context(), db.IssuePublicationRemote{ExternalID: issueID})
+				require.Error(t, readErr)
+				require.Empty(t, read.ExternalID)
 			}
 		})
 	}

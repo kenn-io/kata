@@ -1,7 +1,7 @@
 ---
 title: TickTick sync
 description: Import a scoped TickTick task project into Kata and send ordinary task completion back through the public API.
-last_edited: 2026-12-08
+last_edited: 2026-12-09
 ---
 
 # TickTick sync
@@ -27,7 +27,7 @@ kata sync ticktick status
 The binding must be enabled for a new publication. Only the initial title and
 body are sent. TickTick then owns the imported content: the next ordinary sync
 updates the same Kata issue UID, with the existing source formatting and
-source-newer rules. A newer upstream change replaces local title and body edits. Publishing preserves
+source-newer rules. Upstream content changes replace local edits under these rules. Publishing preserves
 the binding's one-way or two-way status setting and adds no second binding.
 Let one ordinary sync complete before moving the issue to another project bound
 to the same TickTick source. Kata blocks that move until the first import has

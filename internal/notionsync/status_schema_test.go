@@ -155,6 +155,13 @@ func TestGroupModeAllowsInitialTodoSelectionAtTwoWayOptIn(t *testing.T) {
 	next, err := ResolveConfig(ds, Selectors{StatusSync: "two-way", TodoGroup: "g-todo"}, "")
 	require.NoError(t, err)
 	require.NoError(t, ValidateReenable(previous, next))
+	previous, err = ResolveConfig(ds, Selectors{StatusSync: "one-way"}, "")
+	require.NoError(t, err)
+	require.Empty(t, previous.TodoGroupID)
+	next, err = ResolveConfig(ds, Selectors{StatusSync: "one-way", TodoGroup: "g-todo"}, "")
+	require.NoError(t, err)
+	require.Equal(t, previous.CompleteGroupID, next.CompleteGroupID)
+	require.NoError(t, ValidateReenable(previous, next))
 }
 
 func TestGroupConfigRoundTripPreservesOverrideAndMode(t *testing.T) {

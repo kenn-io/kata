@@ -1,7 +1,7 @@
 ---
 title: GitHub sync
 description: Configure GitHub issue synchronization, optional two-way status, credentials, mappings, and operational recovery.
-last_edited: 2026-12-08
+last_edited: 2026-12-09
 ---
 
 # GitHub sync
@@ -32,7 +32,7 @@ kata sync github status
 The binding must be enabled for a new publication. Only the initial title and
 body are sent. GitHub then owns the imported content: the next ordinary sync
 updates the same Kata issue UID, with the existing source formatting and
-source-newer rules. A newer upstream change replaces local title and body edits. Publishing preserves
+source-newer rules. Upstream changes normally replace local edits; see the [recovery exception](../reference/cli.md#publish-a-native-issue). Publishing preserves
 the binding's one-way or two-way status setting and adds no second binding.
 
 The daemon credential needs **Issues: write** permission in the bound

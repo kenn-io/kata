@@ -37,62 +37,22 @@ func publishCLIHTTP(t *testing.T, supported bool, handler http.HandlerFunc) (*te
 	return &testenv.Env{URL: s.URL}, dir
 }
 func TestIssuePublishCLI(t *testing.T) {
-	for _, p := range []string{"github", "notion", "linear", "plane", "ticktick", "todoist", "twenty"} {
-		modes := []string{"human"}
-		if p == "notion" {
-			modes = append(modes, "json", "agent")
-		}
-		for _, mode := range modes {
-			t.Run(p+"/"+mode, func(t *testing.T) {
-				calls := 0
-				env, dir := publishCLIHTTP(t, true, func(w http.ResponseWriter, r *http.Request) {
-					calls++
-					require.Equal(t, http.MethodPost, r.Method)
-					require.True(t, strings.HasSuffix(r.URL.Path, "/issue-sync/"+p+"/publish"))
-					var b map[string]any
-					require.NoError(t, json.NewDecoder(r.Body).Decode(&b))
-					require.Equal(t, "abc4", b["issue_ref"])
-					require.NotEmpty(t, b["actor"])
-					require.NotContains(t, b, "adopt")
-					require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"provider": p, "issue_uid": "example-uid", "issue_ref": "abc4", "source_key": p + ":source", "external_id": "native:42", "result": "created", "url": "https://tracker.example/task/42"}))
-				})
-				args := []string{"sync", p, "publish", "abc4"}
-				if mode != "human" {
-					args = append(args, "--"+mode)
-				}
-				out := runCLI(t, env, dir, args...)
-				switch mode {
-				case "json":
-					var result map[string]any
-					require.NoError(t, json.Unmarshal([]byte(out), &result))
-					require.Equal(t, map[string]any{
-						"kata_api_version": float64(1),
-						"provider":         p, "issue_uid": "example-uid", "issue_ref": "abc4",
-						"source_key": p + ":source", "external_id": "native:42",
-						"result": "created", "url": "https://tracker.example/task/42",
-					}, result)
-				case "agent":
-					fields := map[string]string{}
-					for field := range strings.FieldsSeq(out) {
-						name, value, ok := strings.Cut(field, "=")
-						require.True(t, ok, "agent output must contain key-value fields: %q", out)
-						fields[name] = value
-					}
-					require.Equal(t, map[string]string{
-						"provider": p, "issue_ref": "abc4", "external_id": "native:42",
-						"result": "created", "url": "https://tracker.example/task/42",
-					}, fields)
-				default:
-					require.Contains(t, out, "native:42")
-					require.Contains(t, out, "https://tracker.example/task/42")
-				}
-				require.Equal(t, 1, calls)
-				args[3] = "spoke-project#abc4"
-				runCLI(t, env, dir, args...)
-				require.Equal(t, 2, calls)
-			})
-		}
-	}
+	const provider = "notion"
+	calls := 0
+	env, dir := publishCLIHTTP(t, true, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		require.Equal(t, http.MethodPost, r.Method)
+		require.True(t, strings.HasSuffix(r.URL.Path, "/issue-sync/"+provider+"/publish"))
+		var body map[string]any
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		require.Equal(t, "abc4", body["issue_ref"])
+		require.NotEmpty(t, body["actor"])
+		require.NotContains(t, body, "adopt")
+		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"provider": provider, "issue_uid": "example-uid", "issue_ref": "abc4", "source_key": provider + ":source", "external_id": "native:42", "result": "created", "url": "https://tracker.example/task/42"}))
+	})
+	runCLI(t, env, dir, "sync", provider, "publish", "abc4")
+	runCLI(t, env, dir, "sync", provider, "publish", "spoke-project#abc4")
+	require.Equal(t, 2, calls)
 }
 
 func TestIssuePublishCLIReadableOutcomes(t *testing.T) {

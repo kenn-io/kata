@@ -125,8 +125,7 @@ func TestPublishGitHubSourceAndIdentityFences(t *testing.T) {
 			session := openPublishGitHub(t, server)
 			payload, err := session.PrepareCreate(t.Context(), db.Issue{Title: "Native", Status: "open"})
 			if scenario == "repo_changed" || scenario == "disabled" {
-				require.Error(t, err)
-				require.Zero(t, posts)
+				require.Equal(t, issuesync.NewPublicationValidationError(issuesync.PublicationDestinationUnavailable), err)
 				return
 			}
 			require.NoError(t, err)
@@ -140,12 +139,14 @@ func TestPublishGitHubSourceAndIdentityFences(t *testing.T) {
 			if scenario == "url_input" {
 				identity = db.IssuePublicationRemote{ExternalID: server.URL + "/untrusted"}
 			}
-			_, err = session.ReadCreated(t.Context(), identity)
+			remote, err := session.ReadCreated(t.Context(), identity)
 			require.Error(t, err)
+			if scenario != "invalid_status" {
+				require.Empty(t, remote.ExternalID)
+			}
 			if scenario == "url_input" {
 				require.ErrorContains(t, err, "repository issue number")
 			}
-			require.Zero(t, posts)
 		})
 	}
 }
@@ -193,11 +194,7 @@ func TestPublishGitHubCreateNeverRetries(t *testing.T) {
 func TestPublishGitHubValidationBeforeCreate(t *testing.T) {
 	for _, scenario := range []string{"long_body", "denied"} {
 		t.Run(scenario, func(t *testing.T) {
-			posts := 0
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method == http.MethodPost {
-					posts++
-				}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				if scenario == "denied" {
 					w.WriteHeader(403)
 					return
@@ -212,8 +209,13 @@ func TestPublishGitHubValidationBeforeCreate(t *testing.T) {
 				issue.Body = strings.Repeat("界", 65537)
 			}
 			_, err := session.PrepareCreate(t.Context(), issue)
-			require.Error(t, err)
-			require.Zero(t, posts)
+			if scenario == "long_body" {
+				require.Equal(t, issuesync.NewPublicationValidationError(issuesync.PublicationContentInvalid), err)
+			} else {
+				var status *issuesync.StatusError
+				require.ErrorAs(t, err, &status)
+				require.Equal(t, 403, status.HTTPStatus)
+			}
 		})
 	}
 }

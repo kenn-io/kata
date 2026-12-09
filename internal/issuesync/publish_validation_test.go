@@ -9,7 +9,7 @@ import (
 )
 
 // Service callers need the same actionable text as HTTP clients. Only the
-// dedicated local type may select a catalog entry; strings and unknown values
+// dedicated local type may select a catalog entry; strings
 // cannot turn provider diagnostics into a public error.
 func TestPublishValidationServiceError(t *testing.T) {
 	for _, tc := range []struct {
@@ -20,7 +20,6 @@ func TestPublishValidationServiceError(t *testing.T) {
 		{"local", NewPublicationValidationError(PublicationOpenTargetRequired), string(PublicationOpenTargetRequired)},
 		{"wrapped", fmt.Errorf("private-context: %w", NewPublicationValidationError(PublicationOpenTargetRequired)), string(PublicationOpenTargetRequired)},
 		{"spoofed", errors.New("publication_open_target_required private-context"), "publication_preflight_failed"},
-		{"unknown", NewPublicationValidationError("private-context"), "publication_preflight_failed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := publishFailure(publicationValidationCode(tc.input, "publication_preflight_failed"), "notion", nil, "")

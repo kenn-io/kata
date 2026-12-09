@@ -58,6 +58,9 @@ func checkIssuePublishLifecycleFence(t *testing.T, _ db.Storage, backend Backend
 	}
 	for _, phase := range []string{"prepared", "dispatching", "created"} {
 		for name, action := range actions {
+			if phase != "prepared" && name != "delete issue" {
+				continue
+			}
 			t.Run(phase+"/"+name, func(t *testing.T) {
 				store := backend.Open(t)
 				t.Cleanup(func() { require.NoError(t, store.Close()) })

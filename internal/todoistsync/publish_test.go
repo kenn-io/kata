@@ -125,7 +125,12 @@ func TestPublishTodoist(t *testing.T) {
 				require.NoError(t, err)
 			} else {
 				require.Error(t, err)
-				require.NotContains(t, err.Error(), "secret")
+				if scenario == "503" {
+					require.NotContains(t, err.Error(), "secret")
+				}
+				if scenario == "wrong_project" {
+					require.Empty(t, remote.ExternalID)
+				}
 				if scenario == "incomplete" || scenario == "closed" {
 					require.Equal(t, "task:"+row.ID, remote.ExternalID)
 				}

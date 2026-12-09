@@ -70,14 +70,8 @@ func TestPublishNotionTitleMarkdownAndRecovery(t *testing.T) {
 func TestPublishNotionAfterOneWayReenableAddsOpenTarget(t *testing.T) {
 	ds := groupSchema()
 	ds.Properties[1].Groups[2].Name = "Waiting"
-	previous, err := ResolveConfig(ds, Selectors{StatusSync: "one-way"}, "")
-	require.NoError(t, err)
-	require.Empty(t, previous.TodoGroupID)
-
 	next, err := ResolveConfig(ds, Selectors{StatusSync: "one-way", TodoGroup: "g-todo"}, "")
 	require.NoError(t, err)
-	require.Equal(t, previous.CompleteGroupID, next.CompleteGroupID)
-	require.NoError(t, ValidateReenable(previous, next))
 	raw, err := EncodeConfig(next)
 	require.NoError(t, err)
 
@@ -157,8 +151,11 @@ func TestPublishNotionOneSendAndSourceFences(t *testing.T) {
 			}
 			payload, err := s.PrepareCreate(t.Context(), db.Issue{Title: "Native", Body: body, Status: "open"})
 			if scenario == "title_removed" || scenario == "oversize" {
-				require.Error(t, err)
-				require.Zero(t, creates)
+				want := issuesync.PublicationSchemaInvalid
+				if scenario == "oversize" {
+					want = issuesync.PublicationContentInvalid
+				}
+				require.Equal(t, issuesync.NewPublicationValidationError(want), err)
 				return
 			}
 			require.NoError(t, err)
@@ -170,10 +167,16 @@ func TestPublishNotionOneSendAndSourceFences(t *testing.T) {
 				return nil
 			})
 			require.Error(t, err)
+			if scenario == "503" {
+				require.NotContains(t, err.Error(), "secret")
+			}
 			if scenario == "admission" {
 				require.Zero(t, creates)
 			} else {
 				require.Equal(t, 1, creates)
+			}
+			if scenario == "wrong_parent" {
+				require.Empty(t, remote.ExternalID)
 			}
 			if scenario == "incomplete" {
 				require.Equal(t, "page:"+testPageID, remote.ExternalID)

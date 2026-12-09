@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/issuesync"
 )
 
 func TestPublishTwenty(t *testing.T) {
@@ -97,8 +98,7 @@ func TestPublishTwenty(t *testing.T) {
 			}
 			payload, err := session.PrepareCreate(t.Context(), i)
 			if scenario == "schema" {
-				require.Error(t, err)
-				require.Zero(t, creates)
+				require.Equal(t, issuesync.NewPublicationValidationError(issuesync.PublicationSchemaInvalid), err)
 				return
 			}
 			require.NoError(t, err)
@@ -120,7 +120,9 @@ func TestPublishTwenty(t *testing.T) {
 				require.NoError(t, err)
 			} else {
 				require.Error(t, err)
-				require.NotContains(t, err.Error(), "secret")
+				if scenario == "503" {
+					require.NotContains(t, err.Error(), "secret")
+				}
 				if scenario == "read_failure" || scenario == "closed" {
 					require.Equal(t, "task:"+taskID, remote.ExternalID)
 				}

@@ -604,16 +604,18 @@ func TestMatch_CronEventsRecognized(t *testing.T) {
 	}
 }
 
-func TestMatch_PublicationResolvedRecognized(t *testing.T) {
-	for _, pattern := range []string{"issue.publication_resolved", "issue.*", "*"} {
-		t.Run(pattern, func(t *testing.T) {
-			_, match, err := compileEventMatcher(pattern)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !match("issue.publication_resolved") {
-				t.Fatal("publication resolution must reach subscribed hooks")
-			}
-		})
+func TestMatch_PublicationEventsRecognized(t *testing.T) {
+	for _, event := range []string{"issue.publication_resolved", "issue.published"} {
+		for _, pattern := range []string{event, "issue.*", "*"} {
+			t.Run(event+"/"+pattern, func(t *testing.T) {
+				_, match, err := compileEventMatcher(pattern)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !match(event) {
+					t.Fatalf("%s must reach subscribed hooks", event)
+				}
+			})
+		}
 	}
 }

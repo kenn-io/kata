@@ -1,7 +1,7 @@
 ---
 title: Todoist sync
 description: Import one Todoist project and optionally synchronize standalone task completion and reopening.
-last_edited: 2026-12-08
+last_edited: 2026-12-09
 ---
 
 # Todoist sync
@@ -26,7 +26,7 @@ kata sync todoist status
 The binding must be enabled for a new publication. Only the initial title and
 body are sent. Todoist then owns the imported content: the next ordinary sync
 updates the same Kata issue UID, with the existing source formatting and
-source-newer rules. A newer upstream change replaces local title and body edits. Publishing preserves
+source-newer rules. Upstream changes normally replace local edits; see the [recovery exception](../reference/cli.md#publish-a-native-issue). Publishing preserves
 the binding's one-way or two-way status setting and adds no second binding.
 
 The daemon token needs task-create access to the bound account and project. The project must be active.
