@@ -47,6 +47,10 @@ func (m Model) writesHidden() bool {
 	return !m.mutationAllowed(true)
 }
 
+func (m Model) detailFooter() detailFooter {
+	return detailFooter{deleteHidden: m.deleteHidden(), writesHidden: m.writesHidden(), undoAvailable: len(m.undoHistory.entries) > 0}
+}
+
 // helpKeymap is the keymap the help overlay lists: without the delete, move
 // and write keys when they are not on offer.
 func (m Model) helpKeymap() keymap {

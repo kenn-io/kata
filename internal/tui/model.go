@@ -436,9 +436,11 @@ func initialFilter(_ Options) ListFilter {
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	previousReads := m.detail.reads
 	previousConn, previousScope := m.connGen, m.scopeGen
+	m.detail.footer = m.detailFooter()
 	next, cmd := m.update(msg)
 	m = next.(Model).syncDaemonSearch()
 	m.cancelOrphanedTransfer()
+	m.detail.footer = m.detailFooter()
 	if m.detail.attachmentsEnabled != m.attachmentsEnabled {
 		// Detail models are created and restored in many places; this applies
 		// the capability only when one of them disagrees with it.
@@ -1173,12 +1175,12 @@ func (m Model) mutationForKey(msg tea.KeyPressMsg) (withinSubtree, mutation bool
 	case m.keymap.SetParent.matches(msg):
 		return false, true
 	default:
-		return true, m.keymap.NewChild.matches(msg) || m.keymap.EditBody.matches(msg) ||
+		return true, m.keymap.EditBody.matches(msg) ||
 			m.keymap.NewComment.matches(msg) || m.keymap.ReplyComment.matches(msg) || m.keymap.AddLabel.matches(msg) ||
 			m.keymap.RemoveLabel.matches(msg) || m.keymap.AssignOwner.matches(msg) ||
 			m.keymap.ClearOwner.matches(msg) || m.keymap.TimedAssignment.matches(msg) ||
 			m.keymap.AddBlocker.matches(msg) ||
-			m.keymap.AddLink.matches(msg) || m.keymap.SetPriority.matches(msg)
+			m.keymap.AddLink.matches(msg)
 	}
 }
 
@@ -1229,7 +1231,6 @@ func (m Model) listRenderedDataRows() int {
 }
 
 func (m Model) cacheDetailViewport(dm detailModel) detailModel {
-	dm.writesHidden = m.writesHidden()
 	dm.lastDetailWidth = 0
 	dm.lastDetailHeight = 0
 	dm.lastDetailSplit = false

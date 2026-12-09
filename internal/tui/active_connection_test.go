@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
 
@@ -210,4 +211,19 @@ func TestActiveConnectionHeaderReadOnlyToken(t *testing.T) {
 	}
 	assertHelpItemPresent(t, flattenHelpRows(m.queueHelpRows()), newIssue)
 	require.NotEqual(t, key{}, m.helpKeymap().NewIssue)
+}
+
+// The stacked detail view scrolls by the footer it draws, which is shorter
+// for a read-only connection.
+func TestReadOnlyDetailScrollCountsDrawnFooter(t *testing.T) {
+	m := newTestModel()
+	m.view = viewDetail
+	m.detail = hierarchyDetailModel(focusChildren)
+	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: AuthInfo{Kind: "db_token", Actor: "viewer", Access: "read"}})
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = next.(Model)
+
+	drawn := helpLines(detailHelpRows(m.detail, m.chrome()), 80)
+	require.Equal(t, drawn, helpLines(detailHelpRows(m.detail, m.detail.scrollChrome()), 80))
+	require.Less(t, drawn, helpLines(detailHelpRows(m.detail, viewChrome{}), 80), "the read-only footer is shorter")
 }

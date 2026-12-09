@@ -42,7 +42,6 @@ func (m Model) handleAuthCapabilities(msg authCapabilitiesMsg) (Model, tea.Cmd) 
 	m.authCapabilitiesRequired = true
 	if msg.err != nil {
 		m.authCapabilitiesReady = false
-		m.detail.writesHidden = true
 		m.attachmentsEnabled = false
 		m.activeAuth = AuthInfo{}
 		m.activeAuthError = msg.err.Error()
@@ -91,7 +90,6 @@ func (m Model) handleAuthCapabilities(msg authCapabilitiesMsg) (Model, tea.Cmd) 
 	m.issueScoped = msg.auth.Scope != nil
 	m.scopedWritable = slices.Contains(msg.auth.AllowedActions, "issue.edit")
 	m.closeRequiresEvidence = msg.auth.CloseRequiresEvidence
-	m.detail.writesHidden = m.writesHidden()
 	if !m.inputMutationAllowed() {
 		m.input = inputState{}
 	}

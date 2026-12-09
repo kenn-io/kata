@@ -161,9 +161,9 @@ type detailModel struct {
 	lastDetailHeight int
 	lastDetailSplit  bool
 	uidFormat        uidDisplayFormat
-	// writesHidden mirrors Model.writesHidden so stacked viewport math
-	// counts the same footer the view draws.
-	writesHidden bool
+	// footer mirrors the Model's footer inputs, refreshed before and after
+	// every Update, so stacked viewport math counts the footer the view draws.
+	footer detailFooter
 	// dm.modal was removed in M3b — the M3a/b input infrastructure on
 	// Model.input owns inline label/owner/link prompts now.
 }
@@ -657,7 +657,13 @@ func (dm detailModel) scrollChrome() viewChrome {
 	return viewChrome{scope: scope{
 		allProjects: dm.allProjects,
 		projectID:   dm.scopePID,
-	}, writesHidden: dm.writesHidden}
+	}, deleteHidden: dm.footer.deleteHidden, writesHidden: dm.footer.writesHidden, undoAvailable: dm.footer.undoAvailable}
+}
+
+// detailFooter is the Model state that decides which hints the detail footer
+// draws.
+type detailFooter struct {
+	deleteHidden, writesHidden, undoAvailable bool
 }
 
 // revealCursor scrolls the viewport so the focused section's cursor
