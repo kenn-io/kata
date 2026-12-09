@@ -88,7 +88,9 @@ func checkIssuePublishTransitions(t *testing.T, store db.Storage, backend Backen
 	require.NoError(t, err)
 	require.Equal(t, pending.AttemptUID, resumed.Pending.AttemptUID)
 	require.Error(t, other.DispatchIssuePublication(ctx, resumed.Guard, pending.AttemptUID), "claim expiry cannot permit another POST")
-	p2, claim2, pending2 := publicationFixture(t, backend.Open(t), `{}`)
+	recoveryStore := backend.Open(t)
+	t.Cleanup(func() { require.NoError(t, recoveryStore.Close()) })
+	p2, claim2, pending2 := publicationFixture(t, recoveryStore, `{}`)
 	require.NoError(t, p2.ReleaseIssuePublication(ctx, claim2.Guard, false))
 	now2 := time.Now().UTC().Add(time.Second)
 	recovery, err := p2.ClaimIssuePublication(ctx, claim2.Issue.ProjectID, claim2.Issue.ID, "notion", now2, now2.Add(-time.Hour), true)
@@ -340,6 +342,7 @@ func checkIssuePublishConfigRecovery(t *testing.T, _ db.Storage, backend Backend
 	for _, change := range []string{"config", "disable"} {
 		t.Run(change, func(t *testing.T) {
 			store := backend.Open(t)
+			t.Cleanup(func() { require.NoError(t, store.Close()) })
 			p, claim, pending := publicationFixture(t, store, `{}`)
 			ctx := t.Context()
 			require.NoError(t, p.DispatchIssuePublication(ctx, claim.Guard, pending.AttemptUID))
