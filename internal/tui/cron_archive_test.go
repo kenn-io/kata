@@ -637,6 +637,20 @@ func TestCronRunPageIgnoresArchivedToggle(t *testing.T) {
 	require.Contains(t, on, "Job: Old digest · no longer defined")
 }
 
+// An older daemon names no definitions, so run rows and job actions name them
+// from the loaded lists: an archived one reads as its bare UID either way.
+func TestCronListNamesIgnoreArchivedToggle(t *testing.T) {
+	m, api := archiveFixture(t)
+	run := api.data.runs[0]
+	run.JobUID, run.JobName, run.WorkflowName = new(archivedJobUID), nil, nil
+	job := api.data.jobs[0]
+	job.Definition.Action.WorkflowUID = new(archivedFlowUID)
+	off, on := *m.cron.data, *showArchived(t, m).cron.data
+	require.Equal(t, archivedJobUID, cronRunName(off, run))
+	require.Equal(t, archivedJobUID, cronRunName(on, run))
+	require.Equal(t, cronAction(off, job), cronAction(on, job))
+}
+
 // withExtraMember adds a member a newer daemon might send to the answer's
 // job or workflow.
 func withExtraMember(t *testing.T, body map[string]any) map[string]any {

@@ -376,12 +376,16 @@ func (p cronData) workflow(uid string) *generated.CronWorkflow {
 	}
 	return nil
 }
+
+// cronDefinitionName names a live job or workflow from the loaded lists, else
+// gives its bare UID. Archived definitions read the same whether or not a
+// lists them.
 func cronDefinitionName(p cronData, uid string, workflow bool) string {
 	if workflow {
-		if w := p.workflow(uid); w != nil {
+		if w := p.workflow(uid); w != nil && w.DeletedAt == nil {
 			return w.Name
 		}
-	} else if j := p.job(uid); j != nil {
+	} else if j := p.job(uid); j != nil && j.DeletedAt == nil {
 		return j.Name
 	}
 	return uid
