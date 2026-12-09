@@ -53,14 +53,15 @@ type IssueDocumentLink struct {
 
 // IssueDocumentComment is one comment in an IssueDocumentPayload.
 type IssueDocumentComment struct {
-	ReplyToUID string `json:"reply_to_uid,omitempty"`
-	ReplyKind  string `json:"reply_kind,omitempty"`
-	EditedAt   string `json:"edited_at,omitempty"`
-	CommentUID string `json:"comment_uid"`
-	Author     string `json:"author"`
-	Teammate   string `json:"teammate,omitempty"`
-	Body       string `json:"body"`
-	CreatedAt  string `json:"created_at"`
+	AttributedTeammate jsontext.Value `json:"attributed_teammate,omitzero"`
+	ReplyToUID         string         `json:"reply_to_uid,omitempty"`
+	ReplyKind          string         `json:"reply_kind,omitempty"`
+	EditedAt           string         `json:"edited_at,omitempty"`
+	CommentUID         string         `json:"comment_uid"`
+	Author             string         `json:"author"`
+	Teammate           string         `json:"teammate,omitempty"`
+	Body               string         `json:"body"`
+	CreatedAt          string         `json:"created_at"`
 }
 
 // issueDocumentRequiredFields lists the fields every issue.created and

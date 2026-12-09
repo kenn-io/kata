@@ -19,3 +19,23 @@ func TestDisplayContribution(t *testing.T) {
 		})
 	}
 }
+
+func TestFoldRetainsCommentContributor(t *testing.T) {
+	events := []FoldEvent{
+		testEvent("issue.commented", 1, `{"comment_uid":"comment-1","author":"a","teammate":"route","attributed_teammate":"writer","body":"old"}`),
+		testEvent("issue.comment_edited", 2, `{"comment_uid":"comment-1","body":"new","attributed_teammate":"editor"}`),
+	}
+	if got := FoldEvents(events).Comments["comment-1"].AttributedTeammate; got != "writer" {
+		t.Fatalf("contributor = %q, want writer", got)
+	}
+}
+
+func TestDisplayForCaseVariants(t *testing.T) {
+	values := map[string]string{"01ARZ3NDEKTSV4RRFFQ69G5FAV": "one", "01arz3ndektsv4rrffq69g5fav": "two"}
+	if got, ok := DisplayFor(values, "01ARZ3NDEKTSV4RRFFQ69G5FAV"); !ok || got != "one" {
+		t.Fatalf("exact = %q, %v", got, ok)
+	}
+	if _, ok := DisplayFor(values, "01Arz3ndektsv4rrffq69g5fav"); ok {
+		t.Fatal("ambiguous match")
+	}
+}
