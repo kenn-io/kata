@@ -1106,10 +1106,10 @@ author, create a read-only token:
 kata tokens create --actor viewer --name laptop --read-only
 ```
 
-The token reads what its account can read, except deleted-issue history and
-connector administration, and cannot change issues, projects, tokens or
-settings from the CLI, TUI, web UI, or MCP tools; the TUI and web UI show the
-connection as read-only. See [Read-only tokens](http-api.md#read-only-tokens)
+The token reads what its account can read, except a deleted issue's history
+view and connector administration, and cannot change issues, projects, tokens
+or settings from the CLI, TUI, web UI, or MCP tools; the TUI and web UI show
+the connection as read-only. See [Read-only tokens](http-api.md#read-only-tokens)
 for the error codes.
 
 Kata refuses `tokens create` when a shared token is configured but

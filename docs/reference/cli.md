@@ -2845,8 +2845,8 @@ daemon, it refuses token creation rather than minting a bearer credential it
 does not accept.
 
 Pass `--read-only` to create a token that reads what its account can read,
-except deleted-issue history and connector administration, and cannot change
-issues, projects, tokens or settings. Token listings show each token's
+except a deleted issue's history view and connector administration, and cannot
+change issues, projects, tokens or settings. Token listings show each token's
 `access`, `read` or `write`. You can combine `--read-only` with `--issue`.
 
 The `--issue` form creates a finite-lived credential for that issue and its

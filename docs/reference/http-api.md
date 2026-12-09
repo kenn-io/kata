@@ -747,11 +747,14 @@ passing zero keeps the existing non-expiring ordinary credential.
 { "actor": "viewer-1", "name": "laptop", "access": "read" }
 ```
 
-A read-only token reads what its account can read, except deleted-issue
-history and connector administration, and cannot change issues, projects,
-tokens or settings. It reads issues, comments, events, the event stream,
-issue-sync status, and the UI snapshot. The history of a deleted issue stays
-limited to callers who could restore it. Connector administration stays
+A read-only token reads what its account can read, except a deleted issue's
+history view and connector administration, and cannot change issues,
+projects, tokens or settings. It reads issues, comments, events, the event
+stream, issue-sync status, and the UI snapshot. The `?issue=` history of a
+deleted issue stays limited to callers who could restore it; the global and
+project event feeds, their stream and MCP event subscriptions carry every
+event of a readable project, deleted issues' included, as they do for any
+reader of the project. Connector administration stays
 refused even with `allow_identity_connector_administration`. Every request
 that changes an issue, project, token or setting returns
 `403 token_read_only`; MCP write tools stay listed and fail the same way.

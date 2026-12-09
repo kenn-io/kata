@@ -558,6 +558,8 @@ func TestReadOnlyConnectionListIgnoresChildAndPriorityKeys(t *testing.T) {
 
 	m, _ = stepModel(m, runeKey('!'))
 	assert.False(t, m.list.pendingPriority)
-	m, _ = stepModel(m, runeKey('N'))
+	// N opens its form through a returned command, so no command means no form.
+	m, cmd := stepModel(m, runeKey('N'))
+	assert.Nil(t, cmd)
 	assert.Equal(t, inputNone, m.input.kind)
 }
