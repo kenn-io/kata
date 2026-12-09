@@ -256,29 +256,49 @@ func checkIssuePublishMovePendingBaseline(t *testing.T, store db.Storage, _ Back
 
 func checkIssuePublishEditDuringCreate(t *testing.T, store db.Storage, _ Backend) error {
 	ctx := t.Context()
-	p, claim, pending := publicationFixture(t, store, `{}`)
-	require.NoError(t, p.DispatchIssuePublication(ctx, claim.Guard, pending.AttemptUID))
-	_, _, _, err := store.EditIssue(ctx, db.EditIssueParams{IssueID: claim.Issue.ID, Actor: "worker", Title: new("Local edit")})
-	require.NoError(t, err)
-	remoteAt := time.Now().UTC().Add(time.Minute).Truncate(time.Millisecond)
-	remote := db.IssuePublicationRemote{ExternalID: "page:remote", Status: "open", Version: remoteAt, SourceUpdatedAt: &remoteAt}
-	_, _, err = p.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: claim.Guard, AttemptUID: pending.AttemptUID, Remote: remote})
-	require.NoError(t, err)
-	_, _, err = store.ImportBatch(ctx, db.ImportBatchParams{ProjectID: claim.Issue.ProjectID, Source: claim.Binding.SourceKey, Actor: "sync", Items: []db.ImportItem{{ExternalID: remote.ExternalID, Title: "Native title", Author: "worker", Status: "open", CreatedAt: remoteAt, UpdatedAt: remoteAt}}})
-	require.NoError(t, err)
-	issue, err := store.IssueByID(ctx, claim.Issue.ID)
-	require.NoError(t, err)
-	require.Equal(t, "Local edit", issue.Title)
-	_, _, err = store.ImportBatch(ctx, db.ImportBatchParams{ProjectID: claim.Issue.ProjectID, Source: claim.Binding.SourceKey, Actor: "sync", Items: []db.ImportItem{{ExternalID: remote.ExternalID, Title: "Native title", Author: "worker", Status: "open", CreatedAt: remoteAt, UpdatedAt: remoteAt}}})
-	require.NoError(t, err)
-	issue, err = store.IssueByID(ctx, claim.Issue.ID)
-	require.NoError(t, err)
-	require.Equal(t, "Local edit", issue.Title)
-	later := remoteAt.Add(time.Minute)
-	_, _, err = store.ImportBatch(ctx, db.ImportBatchParams{ProjectID: claim.Issue.ProjectID, Source: claim.Binding.SourceKey, Actor: "sync", Items: []db.ImportItem{{ExternalID: remote.ExternalID, Title: "Upstream edit", Author: "worker", Status: "open", CreatedAt: remoteAt, UpdatedAt: later}}})
-	require.NoError(t, err)
-	issue, err = store.IssueByID(ctx, claim.Issue.ID)
-	require.NoError(t, err)
-	require.Equal(t, "Upstream edit", issue.Title)
+	for _, withBaseline := range []bool{false, true} {
+		t.Run(fmt.Sprintf("content-baseline-%v", withBaseline), func(t *testing.T) {
+			f, err := createIssueFixture(ctx, store, fmt.Sprintf("publication-fence-%v", withBaseline), "Native title", "worker", nil)
+			require.NoError(t, err)
+			binding, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: f.Project.ID, Provider: "notion", SourceKey: fmt.Sprintf("notion:fence-%v", withBaseline), RemoteID: "example", DisplayName: "Example", Config: []byte(`{}`), IntervalSeconds: 60})
+			require.NoError(t, err)
+			p := store.(db.IssuePublicationStore)
+			now := time.Now().UTC().Truncate(time.Millisecond)
+			claim, err := p.ClaimIssuePublication(ctx, f.Project.ID, f.Issue.ID, "notion", now, now.Add(-time.Hour), false)
+			require.NoError(t, err)
+			pending, err := p.BeginIssuePublication(ctx, db.IssuePublicationBegin{Guard: claim.Guard, Publication: db.IssuePublication{AttemptUID: "01ARZ3NDEKTSV4RRFFQ69G5FAV", Actor: "worker", Revision: f.Issue.Revision, Payload: []byte(`{}`)}})
+			require.NoError(t, err)
+			require.NoError(t, p.DispatchIssuePublication(ctx, claim.Guard, pending.AttemptUID))
+			_, _, _, err = store.EditIssue(ctx, db.EditIssueParams{IssueID: f.Issue.ID, Actor: "worker", Title: new("Local edit"), Body: new("Local body")})
+			require.NoError(t, err)
+			remoteAt := now.Add(time.Minute)
+			remote := db.IssuePublicationRemote{ExternalID: "page:remote", Status: "open", Version: remoteAt, SourceUpdatedAt: &remoteAt}
+			if withBaseline {
+				remote.ContentBaseline = &db.IssuePublicationContentBaseline{Hash: strings.Repeat("a", 64), At: remoteAt}
+			}
+			mapping, _, err := p.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: claim.Guard, AttemptUID: pending.AttemptUID, Remote: remote})
+			require.NoError(t, err)
+			require.NotNil(t, mapping.SourceUpdatedAt)
+			if withBaseline {
+				require.Equal(t, remoteAt, *mapping.SourceUpdatedAt, "content baseline does not use the timestamp fence")
+				return
+			}
+			require.Equal(t, remoteAt.Add(time.Millisecond), *mapping.SourceUpdatedAt)
+			batch := db.ImportBatchParams{ProjectID: f.Project.ID, Source: binding.SourceKey, Actor: "sync", Items: []db.ImportItem{{ExternalID: remote.ExternalID, Title: "Upstream edit", Body: "Upstream body", Author: "worker", Status: "open", CreatedAt: remoteAt, UpdatedAt: remoteAt}}}
+			_, _, err = store.ImportBatch(ctx, batch)
+			require.NoError(t, err)
+			issue, err := store.IssueByID(ctx, f.Issue.ID)
+			require.NoError(t, err)
+			require.Equal(t, "Local edit", issue.Title)
+			require.Equal(t, "Local body", issue.Body)
+			batch.Items[0].UpdatedAt = remoteAt.Add(2 * time.Millisecond)
+			_, _, err = store.ImportBatch(ctx, batch)
+			require.NoError(t, err)
+			issue, err = store.IssueByID(ctx, f.Issue.ID)
+			require.NoError(t, err)
+			require.Equal(t, "Upstream edit", issue.Title)
+			require.Equal(t, "Upstream body", issue.Body)
+		})
+	}
 	return nil
 }

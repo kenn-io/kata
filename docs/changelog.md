@@ -111,7 +111,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
   Todoist, or Twenty with `kata sync <provider> publish <issue-ref>`. The
   initial title and body become an upstream object attached to the same Kata
   issue. The provider owns the title and body; a newer upstream change replaces
-  local edits. Recover uncertain creates with
+  local edits, except as described under recovery. Recover uncertain creates with
   explicit adoption or inspected attempt resolution. See
   [publishing and recovery](reference/cli.md#publish-a-native-issue) and
   [restore reconciliation](operations/backup-restore.md#restore-with-published-issues).

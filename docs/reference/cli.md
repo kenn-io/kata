@@ -1736,6 +1736,11 @@ Publishing does not change the status-sync mode, add a binding, or enable later
 outbound title/body edits. Assignees, labels, comments,
 parents, dates, and custom fields are not copied.
 
+If a create response was lost and you edited the native issue while publication
+was in flight, an upstream edit made before adoption is not imported. The local
+title and body stay until the provider next changes the object. TickTick
+compares content and is not affected.
+
 A completed mapping returns `already_published` without another remote create,
 including when the issue is now closed or the binding is disabled. JSON output
 contains `provider`, `issue_uid`, `issue_ref`, `source_key`, `external_id`,

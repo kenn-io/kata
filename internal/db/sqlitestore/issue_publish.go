@@ -380,7 +380,9 @@ func (s *Store) AttachIssuePublication(ctx context.Context, params db.IssuePubli
 			sourceAt = remote.SourceUpdatedAt.UTC().Format(time.RFC3339Nano)
 		}
 		// Fence the frozen source version when native content changed during create.
-		// The next strictly newer upstream version can still take ownership.
+		// A recovery read has no creation timestamp, so an upstream edit made
+		// before adoption is also fenced. TickTick is exempt through its content
+		// baseline. A later upstream version can still take ownership.
 		if p != nil && remote.ContentBaseline == nil && (p.ContentRevision == nil || *p.ContentRevision != issue.ContentRevision) && !remote.Version.IsZero() {
 			baseline := remote.Version
 			if remote.SourceUpdatedAt != nil {
