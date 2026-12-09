@@ -2121,6 +2121,16 @@ arrived yet, and materializes the edge after both endpoint projects reach the
 same hub. Until then, the edge stays absent. Spoke projects that share links must use the same hub URL origin; different DNS names
 or IP aliases are separate federation groups by design.
 
+For projects without a relay, a link write is refused with
+`409 link_server_mismatch` when one of the two projects is a spoke and the
+other is not a spoke of the same hub URL; a disabled spoke binding still counts
+as a spoke. `data.spoke_project` names a spoke project of the link, and
+`data.other_project` names the project the error message asks to connect to
+that spoke's hub. The keys do not give the link direction. A link write refused
+by a relay boundary returns `409 relay_link_unsupported` without project names.
+For a create or edit, either refusal is about the link alone, so a client can
+retry without the link.
+
 Adoption snapshot events use the bound federation actor as their event actor.
 Kata preserves snapshot payload authors and comment authors, so adopted issues
 keep their original displayed content authors. New snapshots also preserve

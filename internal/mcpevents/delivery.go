@@ -99,6 +99,10 @@ func (s *Service) stage(ctx context.Context, c *claim, row db.MCPEventSubscripti
 		return stepError
 	}
 	eventID := "evt_" + random
+	messageRandom, err := randomHex(16)
+	if err != nil {
+		return stepError
+	}
 	body, err := json.Marshal(Envelope{
 		EventID: eventID, Name: EventName, Timestamp: s.now().UTC().Format(time.RFC3339Nano),
 		Data: Payload{Recipient: args.For},
@@ -107,7 +111,7 @@ func (s *Service) stage(ctx context.Context, c *claim, row db.MCPEventSubscripti
 		return stepError
 	}
 	zero := 0
-	pending := db.MCPEventPending{Kind: db.MCPEventPendingEvent, MessageID: eventID, Body: body}
+	pending := db.MCPEventPending{Kind: db.MCPEventPendingEvent, MessageID: "msg_" + messageRandom, Body: body}
 	ok, err := s.write(ctx, c, db.MCPEventDeliveryUpdate{
 		Pending: &pending, ClearDirty: true, AttemptCount: &zero, ClearNextAttempt: true,
 	})

@@ -189,6 +189,9 @@ Set `for` to one exact recipient, including its teammate suffix. You can
 optionally set `issue_uid` to narrow the subscription to one issue. The daemon
 rejects unknown arguments before sending any request to the callback URL.
 
+To stop delivery immediately, call `events/unsubscribe` with the same `name`
+and `arguments`, and a `delivery` object containing the callback `url`.
+
 The callback URL must use HTTPS, and by default every resolved address must be
 publicly routable. For a private-network receiver, operators can configure an
 [exact origin with static private pins](../reference/configuration.md#trusted-private-callbacks).
@@ -197,10 +200,11 @@ the original callback hostname. Loopback, link-local, reserved, and untrusted
 mixed-address destinations stay forbidden, and the daemon never follows
 redirects.
 
-A policy refusal reports `destination_not_allowed`, including in delivery's
-`lastError`. A syntactically valid private callback without a grant returns
-`CallbackEndpointError` (`-32027`) with `destination_not_allowed`. Policy
-refusals do not spend the failed-challenge budget, and a delivery refusal clears
+A policy refusal reports `destination_not_allowed` in REST and operator delivery
+status. Native MCP returns `Forbidden` (`-32024`) with that reason for a
+syntactically valid private callback without a grant, and omits `lastError`
+from native delivery status when the last failure was a local policy refusal.
+Policy refusals do not spend the failed-challenge budget, and a delivery refusal clears
 the prior receiver-failure run, so the next receiver failure starts a new run.
 Outbound requests carry no daemon bearer, browser credentials, or environment
 proxy. They use TLS 1.2 or newer and time out after 10 seconds.
@@ -272,8 +276,8 @@ concurrent challenges for one principal and URL are coalesced.
 
 Events deliveries follow the Standard Webhooks signature scheme:
 
-- `webhook-id`: identifies the message. It equals `eventId` for a ping and
-  `msg_terminated_…` for a terminated notice.
+- `webhook-id`: identifies the message independently of `eventId`. A terminated
+  notice uses `msg_terminated_…`.
 - `webhook-timestamp`: holds a fresh Unix-seconds signing time.
 - `webhook-signature`: holds one or more `v1,<base64-signature>` values, each
   computed as HMAC-SHA256 over `webhook-id + "." + webhook-timestamp + "." + body`
@@ -436,7 +440,8 @@ above that limit, and fails closed on malformed bodies.
 
 Servers advertise `capabilities.extensions["io.modelcontextprotocol/events"]`,
 along with the top-level `capabilities.events` alias for compatibility with the
-ChatGPT profile. Results carry `resultType: "complete"`.
+ChatGPT profile. Results carry `resultType: "complete"`. The wire contract
+follows the merged [SEP-3415](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/seps/3415-events-extension.md).
 
 Wire errors:
 
@@ -450,8 +455,8 @@ Wire errors:
 | CallbackEndpointError | `-32027` |
 | HeaderMismatch | `-32020` |
 
-Codes `-32023` through `-32027` are provisional upstream. Conditions specific to
-Kata, such as a disabled Events service, use `-32010` and a `reason`.
+Conditions specific to Kata, such as a disabled Events service, use `-32010`
+and a `reason`.
 
 ## Client behavior
 
@@ -462,7 +467,7 @@ documents from what has been observed.
 |---|---|---|
 | ChatGPT | Refreshes before `refreshBefore`, reuses its identity and last cursor, which Kata ignores. Its example omits `ttlMs`. | A subscribe and a verification challenge appear in a field report. Actual `ttlMs` traffic and failure recovery have not been observed. |
 | Mastra (PR) | Refreshes at the lesser of 60 seconds and 20 percent of the grant. May send `ttlMs: null`. | Not observed. |
-| Vercel AI SDK example | `ttlMs` of 1 hour. | Not observed. |
+| Vercel AI SDK | The example uses a `ttlMs` of 1 hour. Published `@ai-sdk/mcp` 2.0.105 adds the final capability, `Mcp-Name`, and independent `webhook-id` support ([PR 25451](https://github.com/vercel/ai/pull/25451)). | Not observed. |
 | Claude Code community channel | Refreshes at 80 percent of the lifetime. | A failed refresh is logged and not retried. |
 
 Because some clients do not recover from a failed refresh, a long grant or

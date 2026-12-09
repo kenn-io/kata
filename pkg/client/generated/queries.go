@@ -24,6 +24,59 @@ type AuditClosesQuery struct {
 	NoEvidence *bool   `json:"no_evidence,omitempty"`
 }
 
+type ListAllCronJobsQuery struct {
+	ProjectIds     []int64 `json:"project_ids,omitempty"`
+	IncludeDeleted *bool   `json:"include_deleted,omitempty"`
+}
+
+type ListAllCronRunsQuery struct {
+	ProjectIds []int64 `json:"project_ids,omitempty"`
+
+	// Reason Structured reason code, or an exact legacy reason first line
+	Reason    *string `json:"reason,omitempty"`
+	JobUID    *string `json:"job_uid,omitempty"`
+	Limit     *int64  `json:"limit,omitempty" validate:"omitempty,gte=0,lte=100"`
+	BeforeUID *string `json:"before_uid,omitempty"`
+
+	// Status List only runs with any of these statuses; repeat the parameter for several
+	Status []ListAllCronRunsQueryStatus `json:"status,omitempty"`
+
+	// IssueUID Repeatable; matches any listed issue UID
+	IssueUID []string `json:"issue_uid,omitempty"`
+
+	// ExecutorLabel Repeatable; matches any listed executor label
+	ExecutorLabel []string `json:"executor_label,omitempty"`
+
+	// Teammate Repeatable; matches any listed teammate
+	Teammate []string `json:"teammate,omitempty"`
+
+	// Since Inclusive recording time (created_at) as an RFC 3339 instant; when repeated, the latest applies
+	Since []string `json:"since,omitempty"`
+}
+
+func (l ListAllCronRunsQuery) Validate() error {
+	var errors runtime.ValidationErrors
+	if l.Limit != nil {
+		if err := typesValidator.Var(l.Limit, "omitempty,gte=0,lte=100"); err != nil {
+			errors = errors.Append("Limit", err)
+		}
+	}
+	if len(l.Status) > 6 {
+		errors = errors.Add("Status", fmt.Sprintf("must have at most 6 items, got %d", len(l.Status)))
+	}
+	for i, item := range l.Status {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Status[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type DigestGlobalQuery struct {
 	Since string   `json:"since" validate:"required"`
 	Until *string  `json:"until,omitempty"`
@@ -212,17 +265,34 @@ func (l ListCronRequestsQuery) Validate() error {
 
 type ListCronRunsQuery struct {
 	// Reason Structured reason code, or an exact legacy reason first line
-	Reason *string `json:"reason,omitempty"`
-	JobUID *string `json:"job_uid,omitempty"`
+	Reason    *string `json:"reason,omitempty"`
+	JobUID    *string `json:"job_uid,omitempty"`
+	Limit     *int64  `json:"limit,omitempty" validate:"omitempty,gte=0,lte=100"`
+	BeforeUID *string `json:"before_uid,omitempty"`
 
 	// Status List only runs with any of these statuses; repeat the parameter for several
-	Status    []ListCronRunsQueryStatus `json:"status,omitempty"`
-	Limit     *int64                    `json:"limit,omitempty" validate:"omitempty,gte=0,lte=100"`
-	BeforeUID *string                   `json:"before_uid,omitempty"`
+	Status []ListCronRunsQueryStatus `json:"status,omitempty"`
+
+	// IssueUID Repeatable; matches any listed issue UID
+	IssueUID []string `json:"issue_uid,omitempty"`
+
+	// ExecutorLabel Repeatable; matches any listed executor label
+	ExecutorLabel []string `json:"executor_label,omitempty"`
+
+	// Teammate Repeatable; matches any listed teammate
+	Teammate []string `json:"teammate,omitempty"`
+
+	// Since Inclusive recording time (created_at) as an RFC 3339 instant; when repeated, the latest applies
+	Since []string `json:"since,omitempty"`
 }
 
 func (l ListCronRunsQuery) Validate() error {
 	var errors runtime.ValidationErrors
+	if l.Limit != nil {
+		if err := typesValidator.Var(l.Limit, "omitempty,gte=0,lte=100"); err != nil {
+			errors = errors.Append("Limit", err)
+		}
+	}
 	if len(l.Status) > 6 {
 		errors = errors.Add("Status", fmt.Sprintf("must have at most 6 items, got %d", len(l.Status)))
 	}
@@ -231,11 +301,6 @@ func (l ListCronRunsQuery) Validate() error {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append(fmt.Sprintf("Status[%d]", i), err)
 			}
-		}
-	}
-	if l.Limit != nil {
-		if err := typesValidator.Var(l.Limit, "omitempty,gte=0,lte=100"); err != nil {
-			errors = errors.Append("Limit", err)
 		}
 	}
 	if len(errors) == 0 {

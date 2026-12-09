@@ -129,28 +129,48 @@ func (d *Store) importBatch(ctx context.Context, p db.ImportBatchParams) (db.Imp
 		}
 	}
 
+	recordLinkEvents := func(linkEvents []db.Event) {
+		for _, ev := range linkEvents {
+			if ev.IssueID != nil {
+				pendingRevisions[*ev.IssueID] = struct{}{}
+			}
+			if ev.RelatedIssueID != nil {
+				pendingRevisions[*ev.RelatedIssueID] = struct{}{}
+			}
+		}
+		events = append(events, linkEvents...)
+	}
+	// Prune every item's dropped links before adding any, so a batch is
+	// judged on its end state rather than on the order of its items.
+	type plannedLinks struct {
+		state *importIssueState
+		item  db.ImportItem
+		plan  importLinkPlan
+	}
+	var linkPlans []plannedLinks
 	for _, item := range p.Items {
 		state := states[item.ExternalID]
 		if state == nil {
 			continue
 		}
 		linkTypeFilter, reconcileLinks := db.ImportLinkReconcileFilter(p, item, state.created, state.sourceNewer)
-		if reconcileLinks {
-			linkEvents, n, err := d.reconcileImportLinks(ctx, tx, p, state.issue, item, states, projectName, linkTypeFilter)
-			if err != nil {
-				return db.ImportBatchResult{}, nil, err
-			}
-			for _, ev := range linkEvents {
-				if ev.IssueID != nil {
-					pendingRevisions[*ev.IssueID] = struct{}{}
-				}
-				if ev.RelatedIssueID != nil {
-					pendingRevisions[*ev.RelatedIssueID] = struct{}{}
-				}
-			}
-			events = append(events, linkEvents...)
-			result.Links += n
+		if !reconcileLinks {
+			continue
 		}
+		linkEvents, plan, err := d.pruneImportLinks(ctx, tx, p, state.issue, item, states, projectName, linkTypeFilter)
+		if err != nil {
+			return db.ImportBatchResult{}, nil, err
+		}
+		recordLinkEvents(linkEvents)
+		linkPlans = append(linkPlans, plannedLinks{state: state, item: item, plan: plan})
+	}
+	for _, planned := range linkPlans {
+		linkEvents, n, err := d.addImportLinks(ctx, tx, p, planned.state.issue, planned.item, states, projectName, planned.plan)
+		if err != nil {
+			return db.ImportBatchResult{}, nil, err
+		}
+		recordLinkEvents(linkEvents)
+		result.Links += n
 	}
 	if len(pendingRevisions) > 0 {
 		toBump := make([]int64, 0, len(pendingRevisions))
@@ -737,9 +757,19 @@ func (d *Store) insertLabelEvent(ctx context.Context, tx *sql.Tx, p db.ImportBat
 	return d.insertEventTx(ctx, tx, eventInsert{ProjectID: p.ProjectID, ProjectName: projectName, IssueID: &issue.ID, Type: eventType, Actor: p.Actor, Payload: string(payload)})
 }
 
-func (d *Store) reconcileImportLinks(ctx context.Context, tx *sql.Tx, p db.ImportBatchParams, issue db.Issue, item db.ImportItem, states map[string]*importIssueState, projectName string, linkTypeFilter map[string]bool) ([]db.Event, int, error) {
+// importLinkPlan carries one item's wanted links from pruneImportLinks to
+// addImportLinks. ImportBatch prunes every item before it adds any link, so a
+// batch that moves a parent link between items (A under C, and C no longer
+// under A) is judged on its end state, not on the order of its items.
+type importLinkPlan struct {
+	desired map[string]db.ImportLink
+	mapped  map[string]int64
+}
+
+// pruneImportLinks removes an item's imported links that its source no longer
+// lists, and returns the links still to add.
+func (d *Store) pruneImportLinks(ctx context.Context, tx *sql.Tx, p db.ImportBatchParams, issue db.Issue, item db.ImportItem, states map[string]*importIssueState, projectName string, linkTypeFilter map[string]bool) ([]db.Event, importLinkPlan, error) {
 	events := []db.Event{}
-	created := 0
 	desired := map[string]db.ImportLink{}
 	for _, l := range item.Links {
 		if !db.ImportLinkTypeAllowed(linkTypeFilter, l.Type) {
@@ -750,7 +780,7 @@ func (d *Store) reconcileImportLinks(ctx context.Context, tx *sql.Tx, p db.Impor
 
 	rows, err := tx.QueryContext(ctx, `SELECT id, external_id, link_id FROM import_mappings WHERE project_id = ? AND source = ? AND object_type = 'link' AND issue_id = ?`, p.ProjectID, p.Source, issue.ID)
 	if err != nil {
-		return nil, 0, fmt.Errorf("list source links: %w", err)
+		return nil, importLinkPlan{}, fmt.Errorf("list source links: %w", err)
 	}
 	type sourceLinkMapping struct {
 		id         int64
@@ -762,16 +792,16 @@ func (d *Store) reconcileImportLinks(ctx context.Context, tx *sql.Tx, p db.Impor
 		var m sourceLinkMapping
 		if err := rows.Scan(&m.id, &m.externalID, &m.linkID); err != nil {
 			_ = rows.Close()
-			return nil, 0, fmt.Errorf("scan source link mapping: %w", err)
+			return nil, importLinkPlan{}, fmt.Errorf("scan source link mapping: %w", err)
 		}
 		sourceMappings = append(sourceMappings, m)
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
-		return nil, 0, err
+		return nil, importLinkPlan{}, err
 	}
 	if err := rows.Close(); err != nil {
-		return nil, 0, err
+		return nil, importLinkPlan{}, err
 	}
 
 	mappedLinks := map[string]int64{}
@@ -780,7 +810,7 @@ func (d *Store) reconcileImportLinks(ctx context.Context, tx *sql.Tx, p db.Impor
 			if m.linkID.Valid {
 				matches, err := importLinkMappingMatches(ctx, tx, p, issue, importLink, states, m.linkID.Int64)
 				if err != nil {
-					return nil, 0, err
+					return nil, importLinkPlan{}, err
 				}
 				if matches {
 					mappedLinks[m.externalID] = m.linkID.Int64
@@ -788,7 +818,7 @@ func (d *Store) reconcileImportLinks(ctx context.Context, tx *sql.Tx, p db.Impor
 				}
 			}
 			if _, err := tx.ExecContext(ctx, `DELETE FROM import_mappings WHERE id = ?`, m.id); err != nil {
-				return nil, 0, fmt.Errorf("delete stale source link mapping: %w", err)
+				return nil, importLinkPlan{}, fmt.Errorf("delete stale source link mapping: %w", err)
 			}
 			continue
 		}
@@ -802,27 +832,34 @@ func (d *Store) reconcileImportLinks(ctx context.Context, tx *sql.Tx, p db.Impor
 					continue
 				}
 				if err := checkLinkEndpointsProjectAccessTx(ctx, tx, link.FromIssueID, link.ToIssueID); err != nil {
-					return nil, 0, err
+					return nil, importLinkPlan{}, err
 				}
 				if _, err := tx.ExecContext(ctx, `DELETE FROM links WHERE id = ?`, link.ID); err != nil {
-					return nil, 0, fmt.Errorf("delete source link: %w", err)
+					return nil, importLinkPlan{}, fmt.Errorf("delete source link: %w", err)
 				}
 				evt, err := d.insertLinkEvent(ctx, tx, p, issue, projectName, "issue.unlinked", link, item.UpdatedAt)
 				if err != nil {
-					return nil, 0, err
+					return nil, importLinkPlan{}, err
 				}
 				events = append(events, evt)
 			} else if !errors.Is(err, db.ErrNotFound) {
-				return nil, 0, err
+				return nil, importLinkPlan{}, err
 			}
 		} else if !db.ImportLinkMappingExternalIDAllowed(item.ExternalID, m.externalID, linkTypeFilter) {
 			continue
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM import_mappings WHERE id = ?`, m.id); err != nil {
-			return nil, 0, fmt.Errorf("delete source link mapping: %w", err)
+			return nil, importLinkPlan{}, fmt.Errorf("delete source link mapping: %w", err)
 		}
 	}
+	return events, importLinkPlan{desired: desired, mapped: mappedLinks}, nil
+}
 
+// addImportLinks adds the links pruneImportLinks left to add.
+func (d *Store) addImportLinks(ctx context.Context, tx *sql.Tx, p db.ImportBatchParams, issue db.Issue, item db.ImportItem, states map[string]*importIssueState, projectName string, plan importLinkPlan) ([]db.Event, int, error) {
+	events := []db.Event{}
+	created := 0
+	desired, mappedLinks := plan.desired, plan.mapped
 	for externalID, importLink := range desired {
 		if _, ok := mappedLinks[externalID]; ok {
 			continue
@@ -837,6 +874,9 @@ func (d *Store) reconcileImportLinks(ctx context.Context, tx *sql.Tx, p db.Impor
 		if _, err := scanLink(tx.QueryRowContext(ctx, linkSelect+` WHERE from_issue_id = ? AND to_issue_id = ? AND type = ?`, fromID, toID, importLink.Type)); err == nil {
 			continue
 		} else if !errors.Is(err, db.ErrNotFound) {
+			return nil, 0, err
+		}
+		if err := checkImportParentCycleTx(ctx, tx, importLink.Type, fromID, toID); err != nil {
 			return nil, 0, err
 		}
 		createdAt := item.UpdatedAt
@@ -875,6 +915,27 @@ func (d *Store) reconcileImportLinks(ctx context.Context, tx *sql.Tx, p db.Impor
 		created++
 	}
 	return events, created, nil
+}
+
+// checkImportParentCycleTx refuses an imported parent link that would close a
+// parent cycle. A child that already has a parent is left to the insert,
+// whose partial-parent UNIQUE index reports ErrParentAlreadySet; the caller
+// may skip that under PreserveLocalParentConflicts. This keeps the
+// PostgreSQL order: existing-parent conflict first, cycle check second.
+func checkImportParentCycleTx(ctx context.Context, tx *sql.Tx, linkType string, fromID, toID int64) error {
+	if linkType != "parent" {
+		return nil
+	}
+	var currentParentID int64
+	err := tx.QueryRowContext(ctx,
+		`SELECT to_issue_id FROM links WHERE from_issue_id = ? AND type = 'parent'`, fromID).Scan(&currentParentID)
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("lookup current parent: %w", err)
+	}
+	return assertNoParentCycleTx(ctx, tx, fromID, toID)
 }
 
 func (d *Store) insertLinkEvent(ctx context.Context, tx *sql.Tx, p db.ImportBatchParams, issue db.Issue, projectName, eventType string, link db.Link, updatedAt time.Time) (db.Event, error) {

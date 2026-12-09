@@ -1102,6 +1102,40 @@ are counted once.
 Every open fetches current usage from AgentsView. If a session has not been
 indexed yet, it reads “not in AgentsView yet”; run the command again.
 
+## Read cron across projects
+
+HTTP API `0.109.0` lets one request read cron jobs or runs across projects on the selected daemon, and lets both run lists filter before paging:
+
+| Route | Scope and parameters |
+| --- | --- |
+| `GET /api/v1/cron/jobs` | Active authorized projects; repeated `project_ids` narrows the set. `include_deleted=true` includes job tombstones. The list is not paginated and returns job definitions and project identities without per-project pause, passover, or control metadata (read `GET /api/v1/projects/{project_id}/cron/jobs` for control state). |
+| `GET /api/v1/cron/runs` | Active authorized projects; repeated `project_ids`, the run filters below, `limit`, and `before_uid`. |
+| `GET /api/v1/projects/{project_id}/cron/runs` | One active authorized project; the same run filters and paging. |
+
+Fleet responses include `projects`, an array of `{id, uid, name}` for the projects their rows reference. Archived projects are excluded, even with `include_deleted`. Job tombstones do not hide retained run history. Ordinary project read authority applies, and issue-subtree credentials cannot read cron. Omitting `project_ids` selects every active project the caller may read. A nonpositive or malformed project ID returns `400 validation`. As on the global issue list, an unknown project ID selects nothing; a restricted credential gets `404` for a project it cannot read.
+
+Every run filter except `job_uid` and `reason` can be repeated. Values of one parameter are alternatives, and different parameters must all match. Filters apply before the page limit:
+
+| Parameter | Match |
+| --- | --- |
+| `status` | Any listed status: `running`, `succeeded`, `failed`, `cancelled`, `skipped`, or `unknown`. |
+| `reason` | Structured reason code, or an exact legacy `reason: <code>` first line. |
+| `job_uid` | The job UID. |
+| `issue_uid` | Any listed issue UID, including retained evidence for a removed issue. |
+| `executor_label` | Any listed executor label. A filter value follows the observation rule (1 to 256 bytes of nonblank UTF-8), so every stored label can be selected. |
+| `teammate` | Any listed teammate name. |
+| `since` | Runs recorded (`created_at`) at or after an RFC 3339 instant. When repeated, the latest instant applies. |
+
+A blank value, such as `teammate=`, returns `400 validation` rather than dropping that filter. An empty `job_uid`, `reason`, or `before_uid` is still treated as omitted.
+
+Runs are ordered by `created_at` and then `uid`, newest first. `limit` accepts 0 through 100, and both 0 and omission mean 100. Pass the returned `next_before_uid` as `before_uid` for the next page. The cursor run must belong to the selected projects but need not match the filters. A cursor that is missing or outside the selection returns `404 not_found` on both run routes. Unchanged data pages without gaps or duplicates; paging does not freeze concurrent updates.
+
+Run responses include `filters`, the applied predicates: `status`, `issue_uid`, `executor_label`, and `teammate` as sorted, distinct arrays, `job_uid`, `reason`, and the effective `since`. UIDs are uppercase, the instant is UTC, and an empty predicate is omitted. An empty page still carries its filters. An older daemon ignores query parameters it does not know, so a client that sends filters must check this echo and refuse a response whose filters are missing or different. Clients can ignore echo fields they do not recognize.
+
+Fleet reads use local data as replicated. A personal hub shows its replicas as of their last sync, and selecting a company hub reads that hub's view. These reads do not forward requests or launch execution.
+
+To build each page, a fleet read sorts every run in the selected projects that matches its filters, so a page takes longer as history grows. To keep reads fast on a large history, narrow them with `project_ids`, `since`, `status`, `issue_uid`, `executor_label`, or `teammate`.
+
 ## Native issue planning dates
 
 Run `kata show <issue-ref> --planning-dates --json` or send a GET request to `/api/v1/projects/{project_id}/issues/{ref}/planning-dates` to read one consistent issue revision with required nullable `scheduled_on` and `deadline_on` objects. Each present object contains `field`, raw `value`, resolved `timezone`, and a UTC `instant`. The flat response also contains `project_id`, `issue_uid`, and ordinary `revision`.

@@ -2,13 +2,17 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"strings"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"go.kenn.io/kata/internal/authorname"
 	"go.kenn.io/kata/internal/cron"
+	"go.kenn.io/kata/internal/cronhistory"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -27,6 +31,117 @@ type CronJobCreateInput struct {
 type CronJobUpdateInput struct {
 	CronJobCreateInput
 	ExpectedEventUID string `json:"expected_event_uid"`
+}
+
+// CronJobHistoryInput selects one page of retained job definitions.
+type CronJobHistoryInput struct {
+	CronIdentityInput
+	Diff           bool   `json:"diff,omitempty" jsonschema:"Include exact field changes against the preceding retained version"`
+	Limit          *int64 `json:"limit,omitempty" jsonschema:"Results from 1 through 100; omit for 20"`
+	BeforeEventUID string `json:"before_event_uid,omitempty" jsonschema:"next_before_event_uid from the preceding page"`
+}
+
+type cronJobHistoryFields generated.CronDefinitionVersion
+
+// cronJobHistoryDefinition keeps a top-level JSON null distinct from an empty
+// object. The generated client uses map[string]any, while encoding/json/v2
+// encodes a nil map as {} by default.
+type cronJobHistoryDefinition map[string]any
+
+func (d cronJobHistoryDefinition) MarshalJSON() ([]byte, error) {
+	if d == nil {
+		return []byte("null"), nil
+	}
+	return json.Marshal(map[string]any(d))
+}
+
+// CronJobHistoryVersion is a retained job definition and its optional changes.
+type CronJobHistoryVersion struct {
+	cronJobHistoryFields
+	Definition cronJobHistoryDefinition `json:"definition"`
+	Changes    jsontext.Value           `json:"changes,omitzero"`
+}
+
+// CronJobHistoryOutput contains a page of job definition history.
+type CronJobHistoryOutput struct {
+	Versions           []CronJobHistoryVersion `json:"versions"`
+	NextBeforeEventUID *string                 `json:"next_before_event_uid,omitempty"`
+	SkippedEventUIDs   []string                `json:"skipped_event_uids,omitempty"`
+}
+
+func (h toolHandlers) cronJobHistory(ctx context.Context, _ *sdkmcp.CallToolRequest, in CronJobHistoryInput) (*sdkmcp.CallToolResult, CronJobHistoryOutput, error) {
+	var out CronJobHistoryOutput
+	id, err := cronUID(in.UID)
+	if err != nil {
+		return nil, out, err
+	}
+	in.BeforeEventUID = strings.ToUpper(strings.TrimSpace(in.BeforeEventUID))
+	project, err := h.createTarget(ctx, in.Project)
+	if err != nil {
+		return nil, out, err
+	}
+	fetch := func(ctx context.Context, limit *int64, cursor string) (*generated.ListCronVersionsResponseBody, error) {
+		return h.options.Client.ListCronJobVersions(ctx, &generated.ListCronJobVersionsRequestOptions{PathParams: &generated.ListCronJobVersionsPath{ProjectID: project.ID, CronUID: id}, Query: &generated.ListCronJobVersionsQuery{Limit: limit, BeforeEventUID: optionalString(cursor)}})
+	}
+	response, err := fetch(ctx, in.Limit, in.BeforeEventUID)
+	if err != nil {
+		return nil, out, err
+	}
+	out.NextBeforeEventUID, out.SkippedEventUIDs = response.NextBeforeEventUID, response.SkippedEventUids
+	out.Versions = make([]CronJobHistoryVersion, len(response.Versions))
+	for i, v := range response.Versions {
+		fields := cronJobHistoryFields(v)
+		if fields.Actor != nil {
+			display := authorname.Display(*fields.Actor)
+			fields.Actor = &display
+		}
+		out.Versions[i].cronJobHistoryFields = fields
+		out.Versions[i].Definition = cronJobHistoryDefinition(v.Definition)
+	}
+	if in.Diff {
+		page, err := cronHistoryPage(response)
+		if err != nil {
+			return nil, out, err
+		}
+		enriched, err := cronhistory.Diff(ctx, page, true, func(ctx context.Context, cursor string) (db.CronVersionPage, error) {
+			older, err := fetch(ctx, new(int64(1)), cursor)
+			if err != nil {
+				return db.CronVersionPage{}, err
+			}
+			return cronHistoryPage(older)
+		})
+		if err != nil {
+			return nil, out, err
+		}
+		for i := range out.Versions {
+			out.Versions[i].Changes = enriched.Versions[i].Changes
+		}
+		out.SkippedEventUIDs = enriched.SkippedEventUIDs
+	}
+	return successResult(), out, nil
+}
+
+// Convert only typed values needed by the shared differ. Marshal the opaque
+// document once, preserving the generated decoder's json.Number tokens.
+func cronHistoryPage(in *generated.ListCronVersionsResponseBody) (db.CronVersionPage, error) {
+	out := db.CronVersionPage{SkippedEventUIDs: in.SkippedEventUids, Versions: make([]db.CronDefinitionVersion, 0, len(in.Versions))}
+	if in.NextBeforeEventUID != nil {
+		out.NextBeforeEventUID = *in.NextBeforeEventUID
+	}
+	for _, v := range in.Versions {
+		var definition jsontext.Value
+		if v.Definition == nil {
+			definition = jsontext.Value(`null`)
+		} else {
+			var err error
+			definition, err = json.Marshal(v.Definition)
+			if err != nil {
+				return db.CronVersionPage{}, err
+			}
+		}
+		out.Versions = append(out.Versions, db.CronDefinitionVersion{Name: v.Name, Definition: definition, DeletedAt: v.DeletedAt})
+	}
+	return out, nil
 }
 
 func (h toolHandlers) cronJobs(ctx context.Context, _ *sdkmcp.CallToolRequest, in CronListInput) (*sdkmcp.CallToolResult, generated.ListCronJobsResponse, error) {

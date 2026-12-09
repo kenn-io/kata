@@ -91,6 +91,9 @@ func (m Model) routeCronWorkflowKey(key string, lines []cronLine, cursor int) (M
 	if !m.cronScope(cronWorkflows) || m.cron.data == nil {
 		return m, nil, false
 	}
+	if m.cron.action != nil {
+		return m, nil, true
+	}
 	if next, cmd, blocked := m.blockMutation(false); blocked {
 		return next, cmd, true
 	}
@@ -131,7 +134,7 @@ func (m Model) workflowOpened(msg workflowOpenedMsg) (Model, tea.Cmd) {
 		return m.undoNotice("Could not open the workflow: "+msg.err.Error(), toastError)
 	}
 	if msg.record.DeletedAt != nil {
-		return m.undoNotice("The workflow was archived; use the CLI to restore it before editing", toastInfo)
+		return m.undoNotice("Workflow archived; restore it with x on the Workflows list (a shows archived)", toastInfo)
 	}
 	f, err := workflowFormFor(msg.record)
 	if err != nil {
