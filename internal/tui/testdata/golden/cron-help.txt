@@ -13,6 +13,8 @@ j/k    move
 /      filter
 n/e    new/edit
 p      pause/resume
+x      archive/restore
+a      archived
 h/esc  kata
 r      refresh
 1-4    tabs

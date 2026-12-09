@@ -10,14 +10,30 @@ export type ListCronRunsParams = {
   reason?: string
   job_uid?: string
   /**
-   * List only runs with any of these statuses; repeat the parameter for several
-   * @maxItems 6
-   */
-  status?: ListCronRunsStatusItem[]
-  /**
    * @minimum 0
    * @maximum 100
    */
   limit?: number
   before_uid?: string
+  /**
+   * List only runs with any of these statuses; repeat the parameter for several
+   * @maxItems 6
+   */
+  status?: ListCronRunsStatusItem[]
+  /**
+   * Repeatable; matches any listed issue UID
+   */
+  issue_uid?: string[]
+  /**
+   * Repeatable; matches any listed executor label
+   */
+  executor_label?: string[]
+  /**
+   * Repeatable; matches any listed teammate
+   */
+  teammate?: string[]
+  /**
+   * Inclusive recording time (created_at) as an RFC 3339 instant; when repeated, the latest applies
+   */
+  since?: string[]
 }

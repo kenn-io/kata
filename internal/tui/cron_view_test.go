@@ -364,24 +364,32 @@ type cronReadTestAPI struct {
 	KataAPI
 	data  cronData
 	calls int
+	// archivedAsked records each list request's include_deleted flag.
+	archivedAsked []bool
 }
 
-func (a *cronReadTestAPI) ListCronJobs(_ context.Context, id int64) (CronJobsRead, error) {
+// listed mimics the daemon: archived definitions come back only when asked.
+func listed[T any](items []T, deletedAt func(T) *time.Time, includeDeleted bool) []T {
+	return slices.DeleteFunc(slices.Clone(items), func(item T) bool { return !includeDeleted && deletedAt(item) != nil })
+}
+
+func (a *cronReadTestAPI) ListCronJobs(_ context.Context, id int64, includeDeleted bool) (CronJobsRead, error) {
 	if id != 7 {
 		return CronJobsRead{}, fmt.Errorf("unexpected project %d", id)
 	}
 	a.calls++
+	a.archivedAsked = append(a.archivedAsked, includeDeleted)
 	if a.data.jobsErr != nil {
 		// Like the real client, a failed read returns no jobs or cutoffs.
 		return CronJobsRead{}, a.data.jobsErr
 	}
-	return CronJobsRead{slices.Clone(a.data.jobs), a.data.passovers}, nil
+	return CronJobsRead{listed(a.data.jobs, func(j generated.CronJob) *time.Time { return j.DeletedAt }, includeDeleted), a.data.passovers}, nil
 }
-func (a *cronReadTestAPI) ListCronWorkflows(_ context.Context, id int64) ([]generated.CronWorkflow, error) {
+func (a *cronReadTestAPI) ListCronWorkflows(_ context.Context, id int64, includeDeleted bool) ([]generated.CronWorkflow, error) {
 	if id != 7 {
 		return nil, fmt.Errorf("unexpected project %d", id)
 	}
-	return slices.Clone(a.data.workflows), a.data.workflowsErr
+	return listed(a.data.workflows, func(w generated.CronWorkflow) *time.Time { return w.DeletedAt }, includeDeleted), a.data.workflowsErr
 }
 func (a *cronReadTestAPI) ListCronRuns(_ context.Context, id int64) (CronRunPage, error) {
 	if id != 7 {

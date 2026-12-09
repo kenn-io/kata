@@ -219,7 +219,7 @@
                 {#if entry.size > 100 << 20}
                   {#if issueRef}
                     {@const command = `kata docbank attachments get ${shellQuote(issueRef)} ${shellQuote(entry.id)}`}
-                    <CopyCommand class="attachment-get-command" width="fill" label={`download command for ${entry.name}`} {command} />
+                    <CopyCommand class="attachment-get-command" label={`download command for ${entry.name}`} {command} />
                   {:else}
                     <code>kata docbank attachments get &lt;issue&gt; {entry.id}</code>
                   {/if}

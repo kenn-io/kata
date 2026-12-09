@@ -63,6 +63,7 @@ func registerCronTools(server *sdkmcp.Server, h toolHandlers) {
 	addCronTool(server, "kata.cron_new_uid", "Generate cron UID", "Generate and retain a UID before the first create or observe call. Creates and reserves nothing; the UID is unbound until creation. Reuse it after a lost response.", nonIdempotent(toolHints(true, false, false)), h.cronNewUID)
 	addCronTool(server, "kata.cron_capabilities", "Read cron capabilities", "Read the selected project's live cron capabilities under the configured daemon authority.", read, h.cronCapabilities)
 	addCronTool(server, "kata.cron_jobs", "List cron jobs", "List native notification and adapter execution definitions. Execution jobs need an external adapter; listing launches no work.", read, h.cronJobs)
+	addCronTool(server, "kata.cron_job_history", "Read cron job history", "Read locally retained job versions and optional exact field diffs.", read, h.cronJobHistory)
 	addCronTool(server, "kata.cron_job", "Read cron job", "Read one retained job UID, including its current definition_event_uid and reversible tombstone.", read, h.cronJob)
 	addCronTool(server, "kata.cron_job_inputs", "Resolve cron job inputs", "Read resolved declarations, fixed values, and launch errors for one job.", read, h.cronJobInputs)
 	addCronTool(server, "kata.cron_job_create", "Create cron job", "Create a typed job with a caller-retained UID from kata_cron_new_uid. Native notification jobs use daemon delivery; execution jobs require an external adapter. Retry retains UID and daemon conflicts. Read kata_skills {\"name\":\"cron\"} first.", toolHints(false, false, false), h.cronJobCreate)
@@ -168,6 +169,23 @@ func cronOutputSchema[Out any](name string) *jsonschema.Schema {
 		return schema
 	}
 	schema := schemaFor[Out]()
+	if name == "kata.cron_job_history" {
+		versions := schema.Properties["versions"]
+		if versions == nil || versions.Items == nil {
+			panic("cron job history output schema lacks versions items")
+		}
+		versions.Items.Properties["definition"] = &jsonschema.Schema{
+			Types: []string{"object", "null"}, AdditionalProperties: &jsonschema.Schema{},
+		}
+		versions.Items.Properties["changes"] = &jsonschema.Schema{
+			Types: []string{"array", "null"},
+			Items: &jsonschema.Schema{Type: "object", Properties: map[string]*jsonschema.Schema{
+				"op": {Type: "string"}, "path": {Type: "string"},
+				"before": {Description: "Value in the older version; absent when the field was added"},
+				"after":  {Description: "Value in the newer version; absent when the field was removed"},
+			}, Required: []string{"op", "path"}},
+		}
+	}
 	if name == "kata.cron_job_inputs" {
 		inputs := schema.Properties["inputs"]
 		if inputs == nil || inputs.Items == nil {

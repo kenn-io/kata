@@ -990,6 +990,27 @@ func (u UILaunchTargetResponseBodyReason) Validate() error {
 	}
 }
 
+type ListAllCronRunsQueryStatus string
+
+const (
+	ListAllCronRunsQueryStatusCancelled ListAllCronRunsQueryStatus = "cancelled"
+	ListAllCronRunsQueryStatusFailed    ListAllCronRunsQueryStatus = "failed"
+	ListAllCronRunsQueryStatusRunning   ListAllCronRunsQueryStatus = "running"
+	ListAllCronRunsQueryStatusSkipped   ListAllCronRunsQueryStatus = "skipped"
+	ListAllCronRunsQueryStatusSucceeded ListAllCronRunsQueryStatus = "succeeded"
+	ListAllCronRunsQueryStatusUnknown   ListAllCronRunsQueryStatus = "unknown"
+)
+
+// Validate checks if the ListAllCronRunsQueryStatus value is valid
+func (l ListAllCronRunsQueryStatus) Validate() error {
+	switch l {
+	case ListAllCronRunsQueryStatusCancelled, ListAllCronRunsQueryStatusFailed, ListAllCronRunsQueryStatusRunning, ListAllCronRunsQueryStatusSkipped, ListAllCronRunsQueryStatusSucceeded, ListAllCronRunsQueryStatusUnknown:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid ListAllCronRunsQueryStatus value, got: %v", l))
+	}
+}
+
 type ListAllIssuesQueryStatus string
 
 const (
