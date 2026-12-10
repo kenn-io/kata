@@ -2,14 +2,17 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"uuid"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kata/internal/metadata"
 )
 
@@ -148,7 +151,10 @@ func registerFederatedDocbankHandlers(h huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
-		e := metadata.Attachment{Origin: in.Origin, DocbankVersion: in.VersionID}
+		if in.SHA256 != "" && !metadata.ValidAttachmentSHA256(in.SHA256) {
+			return nil, attachmentError(400, "attachment_invalid")
+		}
+		e := metadata.Attachment{Origin: in.Origin, DocbankVersion: in.VersionID, SHA256: in.SHA256}
 		binding, err := docbankUpstream(ctx, cfg, project.ID)
 		if err != nil {
 			return nil, err
@@ -159,6 +165,13 @@ func registerFederatedDocbankHandlers(h huma.API, cfg ServerConfig) {
 		}
 		return &huma.StreamResponse{Body: func(hctx huma.Context) {
 			defer func() { _ = resp.Body.Close() }()
+			// Forward blob integrity headers when present so downstream hops
+			// can verify the stream; omit empty headers for older upstreams.
+			for _, name := range []string{"X-Docbank-Blob-Hash", "X-Docbank-Blob-Size"} {
+				if val := resp.Header.Get(name); val != "" {
+					hctx.SetHeader(name, val)
+				}
+			}
 			hctx.SetHeader("Content-Type", "application/octet-stream")
 			hctx.SetHeader("X-Content-Type-Options", "nosniff")
 			if _, err := io.Copy(hctx.BodyWriter(), resp.Body); err != nil {
@@ -192,16 +205,55 @@ func originDocbankContent(ctx context.Context, cfg ServerConfig, project db.Proj
 		if err := exposedDocbankNode(cfg, node); err != nil {
 			return nil, err
 		}
-		resp, err := cfg.Docbank.Content(ctx, attachment.DocbankVersion)
-		if err != nil {
-			return nil, docbankError(err, docbankContentErrors)
-		}
-		return resp, nil
+		return localOriginContent(ctx, cfg, version, attachment.DocbankVersion, attachment.SHA256)
 	}
 	if err := checkDocbankOrigin(ctx, cfg, project.ID, binding, attachment.Origin); err != nil {
 		return nil, err
 	}
-	return docbankForwardRequest(ctx, cfg, *binding, http.MethodGet, "versions/"+attachment.DocbankVersion.String()+"/content", url.Values{"project_uid": {project.UID}, "origin": {attachment.Origin}}, nil)
+	query := url.Values{"project_uid": {project.UID}, "origin": {attachment.Origin}}
+	if attachment.SHA256 != "" {
+		query.Set("sha256", attachment.SHA256)
+	}
+	resp, err := docbankForwardRequest(ctx, cfg, *binding, http.MethodGet, "versions/"+attachment.DocbankVersion.String()+"/content", query, nil)
+	if err != nil {
+		return nil, err
+	}
+	// Older upstream hubs/relays omit X-Docbank-Blob-* headers. Verify
+	// whenever either header is present so mixed-version upgrades keep
+	// streaming instead of returning 502.
+	if resp.Header.Get("X-Docbank-Blob-Hash") != "" || resp.Header.Get("X-Docbank-Blob-Size") != "" {
+		verified, err := docbank.VerifyContentResponse(resp, attachment.SHA256, -1)
+		if err != nil {
+			return nil, attachmentError(502, "attachment_content_invalid")
+		}
+		return verified, nil
+	}
+	return resp, nil
+}
+
+// localOriginContent reads an origin-marked version from this daemon's Docbank
+// and requires the response to prove the version catalog's size and checksum
+// (as well as any saved checksum pinned on the attachment reference).
+func localOriginContent(ctx context.Context, cfg ServerConfig, version docbank.Version, id uuid.UUID, expectedHash string) (*http.Response, error) {
+	wantHash := strings.ToLower(expectedHash)
+	if version.BlobHash != "" {
+		catalogHash := strings.ToLower(version.BlobHash)
+		if !metadata.ValidAttachmentSHA256(catalogHash) {
+			return nil, attachmentError(502, "attachment_content_invalid")
+		}
+		if wantHash != "" && catalogHash != wantHash {
+			return nil, attachmentError(502, "attachment_content_invalid")
+		}
+		wantHash = catalogHash
+	}
+	resp, err := cfg.Docbank.OriginContent(ctx, id, wantHash, version.Size)
+	if err != nil {
+		if errors.Is(err, docbank.ErrContentIntegrity) {
+			return nil, attachmentError(502, "attachment_content_invalid")
+		}
+		return nil, docbankError(err, docbankContentErrors)
+	}
+	return resp, nil
 }
 
 func checkDocbankOrigin(ctx context.Context, cfg ServerConfig, projectID int64, binding *db.FederationBinding, origin string) error {

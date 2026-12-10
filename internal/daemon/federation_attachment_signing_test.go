@@ -31,14 +31,15 @@ func TestFederationAttachmentSigningProfile(t *testing.T) {
 		length                        int64
 		wantStatus                    int
 		bulk                          bool
+		wantBudget                    time.Duration
 	}{
-		{"upload", "uploadFederatedDocbank", "POST", "/api/v1/projects/1/federation/docbank/issues/abc4/uploads", 128<<20 + 1, 401, true},
-		{"upload overflow", "uploadFederatedDocbank", "POST", "/api/v1/projects/1/federation/docbank/issues/abc4/uploads", 256<<20 + 1, 413, true},
-		{"content", "federatedDocbankContent", "GET", "/api/v1/projects/1/federation/docbank/versions/6f1c2e8a-2222-4222-8222-222222222222/content", 0, 401, true},
-		{"content body cap", "federatedDocbankContent", "GET", "/api/v1/projects/1/federation/docbank/versions/6f1c2e8a-2222-4222-8222-222222222222/content", 64<<10 + 1, 413, true},
-		{"link", "linkFederatedDocbank", "POST", "/api/v1/projects/1/federation/docbank/issues/abc4/links", 64<<10 + 1, 413, false},
-		{"capabilities", "federatedDocbankCapabilities", "GET", "/api/v1/projects/1/federation/docbank/capabilities", 0, 401, false},
-		{"ordinary", "getFederationProjectMetadata", "GET", "/api/v1/projects/1/federation/metadata", 64<<10 + 1, 413, false},
+		{"upload", "uploadFederatedDocbank", "POST", "/api/v1/projects/1/federation/docbank/issues/abc4/uploads", 128<<20 + 1, 401, true, 75 * time.Minute},
+		{"upload overflow", "uploadFederatedDocbank", "POST", "/api/v1/projects/1/federation/docbank/issues/abc4/uploads", 256<<20 + 1, 413, true, 75 * time.Minute},
+		{"content", "federatedDocbankContent", "GET", "/api/v1/projects/1/federation/docbank/versions/6f1c2e8a-2222-4222-8222-222222222222/content", 0, 401, true, 75 * time.Minute},
+		{"content body cap", "federatedDocbankContent", "GET", "/api/v1/projects/1/federation/docbank/versions/6f1c2e8a-2222-4222-8222-222222222222/content", 64<<10 + 1, 413, true, 75 * time.Minute},
+		{"link", "linkFederatedDocbank", "POST", "/api/v1/projects/1/federation/docbank/issues/abc4/links", 64<<10 + 1, 413, false, 75 * time.Minute},
+		{"capabilities", "federatedDocbankCapabilities", "GET", "/api/v1/projects/1/federation/docbank/capabilities", 0, 401, false, time.Minute},
+		{"ordinary", "getFederationProjectMetadata", "GET", "/api/v1/projects/1/federation/metadata", 64<<10 + 1, 413, false, time.Minute},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			api := huma.NewAPI(huma.DefaultConfig("fixture", "1"), humago.NewAdapter(http.NewServeMux(), ""))
@@ -58,11 +59,7 @@ func TestFederationAttachmentSigningProfile(t *testing.T) {
 			before := time.Now()
 			s.withFederationSigning(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("unauthorized handler called") }), true).ServeHTTP(w, r)
 			require.Equal(t, tc.wantStatus, w.Code, w.Body.String())
-			budget := time.Minute
-			if tc.bulk {
-				budget = 75 * time.Minute
-			}
-			require.WithinDuration(t, before.Add(budget), w.readDeadline, time.Second)
+			require.WithinDuration(t, before.Add(tc.wantBudget), w.readDeadline, time.Second)
 			require.Equal(t, w.readDeadline, w.writeDeadline)
 		})
 	}

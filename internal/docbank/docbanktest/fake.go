@@ -53,13 +53,20 @@ func New(t testing.TB) *Fake {
 func (f *Fake) Seed(path string, node docbank.Node, versions map[uuid.UUID][]byte) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	node.Size = int64(len(versions[node.CurrentVersionID]))
+	if current, ok := versions[node.CurrentVersionID]; ok {
+		sum := sha256.Sum256(current)
+		node.Size = int64(len(current))
+		node.BlobHash = hex.EncodeToString(sum[:])
+	} else {
+		node.Size = 0
+	}
 	node.Path = path
 	f.nodes[node.ID] = node
 	f.paths[path] = node.ID
 	for id, content := range versions {
+		sum := sha256.Sum256(content)
 		f.content[id.String()] = content
-		f.metadata[id.String()] = docbank.Version{ID: id, NodeID: node.ID, Size: int64(len(content))}
+		f.metadata[id.String()] = docbank.Version{ID: id, NodeID: node.ID, Size: int64(len(content)), BlobHash: hex.EncodeToString(sum[:])}
 	}
 }
 
@@ -235,8 +242,8 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			f.paths[fullPath] = nodeID
 		}
 		versionID := uuid.MustParse(version)
-		f.nodes[nodeID] = docbank.Node{ID: nodeID, Path: fullPath, Name: name, Kind: "file", Size: int64(len(b)), CurrentVersionID: versionID}
-		f.metadata[version] = docbank.Version{ID: versionID, NodeID: nodeID, Size: int64(len(b))}
+		f.nodes[nodeID] = docbank.Node{ID: nodeID, Path: fullPath, Name: name, Kind: "file", Size: int64(len(b)), CurrentVersionID: versionID, BlobHash: hash}
+		f.metadata[version] = docbank.Version{ID: versionID, NodeID: nodeID, Size: int64(len(b)), BlobHash: hash}
 		send(map[string]any{"node": map[string]string{"current_version_id": version}})
 	case r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/v1/versions/") && strings.HasSuffix(r.URL.Path, "/content"):
 		version := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/v1/versions/"), "/content")
