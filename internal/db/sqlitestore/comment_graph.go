@@ -47,6 +47,7 @@ func (d *Store) ReadCommentGraph(ctx context.Context, query db.CommentGraphQuery
 		func(value string) (time.Time, error) { return time.Parse(time.RFC3339Nano, value) },
 		db.SQLiteCommentReplyTargetUIDExpr, db.SQLiteCommentUIDExpr,
 		strings.ReplaceAll(commentAttributionColumn, "comments.", "c."),
+		commentGraphAllowedIssueIDs,
 	)
 	if err != nil {
 		return data, err
@@ -55,4 +56,17 @@ func (d *Store) ReadCommentGraph(ctx context.Context, query db.CommentGraphQuery
 		return db.CommentGraphData{}, err
 	}
 	return data, nil
+}
+
+// commentGraphAllowedIssueIDs binds the allowlist as one JSON array so scope
+// size cannot exceed SQLite's variable limit.
+func commentGraphAllowedIssueIDs(ids []int64, bind func(any) string) (string, bool) {
+	predicate, args := uiSQLiteIssueAllowlist("i.id", ids)
+	if predicate == "" {
+		return "", false
+	}
+	for _, arg := range args {
+		bind(arg)
+	}
+	return predicate, true
 }

@@ -74,6 +74,7 @@ func ReadCommentGraphTx(
 	parseTime func(string) (time.Time, error),
 	replyTargetUIDExpr, commentUIDExpr string,
 	attributionExpr string,
+	allowedIssueIDs func(ids []int64, bind func(any) string) (string, bool),
 ) (CommentGraphData, error) {
 	data := CommentGraphData{
 		Comments:             []CommentGraphRecord{},
@@ -98,12 +99,13 @@ func ReadCommentGraphTx(
 		where = " WHERE i.project_id=" + bind(1) + " AND p.deleted_at IS NULL AND (i.deleted_at IS NULL OR i.id=" + bind(2) + ")"
 	}
 	if query.AllowedIssueIDs != nil {
-		marks := make([]string, len(query.AllowedIssueIDs))
-		for index, id := range query.AllowedIssueIDs {
-			args = append(args, id)
-			marks[index] = bind(len(args))
+		predicate, ok := allowedIssueIDs(query.AllowedIssueIDs, func(value any) string {
+			args = append(args, value)
+			return bind(len(args))
+		})
+		if ok {
+			where += " AND " + predicate
 		}
-		where += " AND i.id IN (" + strings.Join(marks, ",") + ")"
 	}
 	where += " AND " + projectPredicate(&args)
 	if query.Reference != nil {
