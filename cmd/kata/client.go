@@ -650,6 +650,21 @@ func dialDaemon(ctx context.Context) (daemonAPI, error) {
 	return api, nil
 }
 
+// hubForwardHTTPTimeout is the default budget for commands whose daemon
+// request waits on a hub: bridge connect and disconnect, and replica rebind.
+// The daemon's hub client allows up to 20 s per request, enough to move past a
+// silent hub address; this adds response overhead.
+const hubForwardHTTPTimeout = 25 * time.Second
+
+// dialDaemonForHub is dialDaemon for a command whose request the daemon
+// forwards to a hub.
+func dialDaemonForHub(ctx context.Context) (daemonAPI, error) {
+	timeout := envHTTPTimeout(hubForwardHTTPTimeout)
+	return dialResolved(ctx, func(ctx context.Context, resolved client.ResolvedDaemon) (*http.Client, error) {
+		return resolvedHTTPClientWithTimeout(ctx, resolved, timeout)
+	})
+}
+
 func dialResolved(
 	ctx context.Context,
 	build func(context.Context, client.ResolvedDaemon) (*http.Client, error),
