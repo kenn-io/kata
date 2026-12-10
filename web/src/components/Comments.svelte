@@ -202,9 +202,9 @@
     })
   })
 
-  // Text typed after a post keeps only the part the post did not send.
+  // Only the text a post sent clears; anything typed since stays whole.
   function withoutPosted(text: string, posted: string | undefined): string {
-    return posted && text.startsWith(posted) ? text.slice(posted.length) : text
+    return text === posted ? '' : text
   }
 
   $effect(

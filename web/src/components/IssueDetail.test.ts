@@ -817,6 +817,32 @@ describe('IssueDetail drafts kept while away', () => {
     })
   })
 
+  it('keeps the editor closed when text typed after a save is canceled before the refresh', async () => {
+    const view = renderDetail({ issue: taskA(), draftResetGeneration: 0 })
+    await typeBody('Saved text')
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await settle()
+    await fireEvent.input(screen.getByLabelText('Edit description'), {
+      target: { value: 'Saved text and more' },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await view.rerender({
+      issue: taskA({ body: 'Saved text', content_revision: 2 }),
+      draftResetGeneration: 1,
+    })
+    expect(editor()).toBeNull()
+  })
+
+  it('reopens on the saved text, not the older one, before the refresh', async () => {
+    renderDetail({ issue: taskA() })
+    await typeBody('Saved text')
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await settle()
+    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit description' }))
+    expect(editor()?.value).toBe('Saved text')
+  })
+
   it('does not return the saved text when the refresh has not advanced', async () => {
     const drafts = new TaskDrafts()
     const view = renderDetail({ issue: taskA(), drafts })

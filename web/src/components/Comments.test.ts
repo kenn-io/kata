@@ -187,7 +187,7 @@ describe('Comments', () => {
       expect(composer().value).toBe('Lost post')
     })
 
-    it('returns only text typed after a post whose refresh has not advanced', async () => {
+    it('returns text typed after a post whole, since it may be a new comment', async () => {
       const drafts = new TaskDrafts()
       const first = renderComments({ drafts })
       await fireEvent.input(composer(), { target: { value: 'Posted' } })
@@ -195,16 +195,16 @@ describe('Comments', () => {
       await fireEvent.input(composer(), { target: { value: 'Posted and more' } })
       first.unmount()
       renderComments({ drafts })
-      expect(composer().value).toBe(' and more')
+      expect(composer().value).toBe('Posted and more')
     })
 
-    it('drops the posted part from the composer when the refresh lands after more typing', async () => {
+    it('keeps text typed after a post whole when the refresh lands', async () => {
       const view = renderComments({ draftResetGeneration: 0 })
       await fireEvent.input(composer(), { target: { value: 'Posted' } })
       await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
       await fireEvent.input(composer(), { target: { value: 'Posted and more' } })
       await view.rerender({ draftResetGeneration: 1 })
-      expect(composer().value).toBe(' and more')
+      expect(composer().value).toBe('Posted and more')
     })
 
     describe('a refused duplicate reply', () => {

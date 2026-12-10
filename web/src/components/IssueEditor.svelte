@@ -274,7 +274,7 @@
       resetTitleDraft()
     }
     if (pendingBodyResetUID === uid && pendingBodyResetGeneration !== nextGeneration) {
-      resetBodyDraft()
+      endSavedBodyEdit()
     }
   })
 
@@ -284,6 +284,21 @@
     titleDraft = ''
     pendingTitleResetUID = null
     pendingTitleResetGeneration = null
+  }
+
+  // Text typed after the save stays, now measured from the saved task.
+  function endSavedBodyEdit(): void {
+    const posted = pendingBodyResetValue!
+    const typed = editingBody ? bodyDraft : posted
+    resetBodyDraft()
+    if (typed === posted) return
+    restoreBody({
+      text: typed,
+      start: posted,
+      titleStart: bodyTitleStart,
+      conflict: false,
+      fromWrite: false,
+    })
   }
 
   function resetBodyDraft(): void {
@@ -431,7 +446,7 @@
   function startEditingBody(): void {
     if (actionsDisabled) return
     drafts.bodies.discard(issue.issue.uid)
-    bodyDraft = issue.issue.body
+    bodyDraft = pendingBodyResetValue ?? issue.issue.body
     bodyStart = issue.issue.body
     bodyTitleStart = issue.issue.title
     bodyRevision = issue.issue.content_revision
