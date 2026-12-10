@@ -40,7 +40,15 @@ type Config struct {
 	// SQLiteBusyTimeout overrides SQLite busy handlers; zero keeps 5s.
 	SQLiteBusyTimeout time.Duration
 	Postgres          pgstore.Config
+	// RequireMigrationConsent refuses upgrades of existing SQLite databases.
+	// The CLI sets this for development builds without explicit consent.
+	// Library callers retain automatic upgrades with the zero value.
+	RequireMigrationConsent bool
 }
+
+// ErrMigrationConsentRequired means startup policy refused an existing SQLite
+// schema upgrade. The caller supplies instructions for granting consent.
+var ErrMigrationConsentRequired = errors.New("SQLite migration requires consent")
 
 // InstalledFreshPostgresSchema reports whether store's open created its
 // configured Postgres schema. False is the safe answer for other backends and
@@ -134,7 +142,7 @@ func OpenWithConfig(ctx context.Context, dsn string, openConfig Config, opts ...
 	if openConfig.SQLiteBusyTimeout != 0 {
 		opts = append([]db.OpenOption{db.WithSQLiteBusyTimeout(openConfig.SQLiteBusyTimeout)}, opts...)
 	}
-	return openSQLite(ctx, path, cfg, opts)
+	return openSQLite(ctx, path, cfg, opts, openConfig.RequireMigrationConsent)
 }
 
 // PeekSchemaVersion reads a target's schema version without applying
@@ -162,6 +170,22 @@ func PeekSchemaVersion(ctx context.Context, dsn string) (int, error) {
 		path = strings.TrimPrefix(dsn, "sqlite://")
 	}
 	return sqlitestore.PeekSchemaVersion(ctx, path)
+}
+
+// CheckMigrationConsent checks SQLite upgrade eligibility without creating or
+// changing the database. Callers use it before stopping a running daemon; Open
+// checks the same policy again under the cutover lock.
+func CheckMigrationConsent(ctx context.Context, dsn string) error {
+	backend, err := BackendForDSN(dsn)
+	if err != nil || backend != BackendSQLite {
+		return err
+	}
+	path := strings.TrimPrefix(dsn, "sqlite://")
+	ver, needed, err := sqliteMigrationNeeded(ctx, path)
+	if err != nil || !needed {
+		return err
+	}
+	return sqliteMigrationConsentError(path, ver)
 }
 
 // PostgresMigrationLockHeld reports whether another process holds PostgreSQL's
@@ -211,34 +235,25 @@ func OpenReadOnly(ctx context.Context, dsn string, opts ...db.OpenOption) (db.St
 	return Open(ctx, dsn, append(opts, db.ReadOnly())...)
 }
 
-func openSQLite(ctx context.Context, path string, cfg db.OpenConfig, opts []db.OpenOption) (db.Storage, error) {
+func openSQLite(ctx context.Context, path string, cfg db.OpenConfig, opts []db.OpenOption, requireConsent bool) (db.Storage, error) {
 	if cfg.ReadOnly {
 		return sqlitestore.Open(ctx, path, opts...)
 	}
 	var ver int
-	var hasTables bool
-	var peekErr error
+	var needed bool
 	if err := jsonl.WithCutoverLock(ctx, path, func() error {
 		if err := jsonl.CheckCutoverSource(ctx, path); err != nil {
 			return err
 		}
-		ver, peekErr = sqlitestore.PeekSchemaVersion(ctx, path)
-		if peekErr == nil && ver == 0 {
-			var err error
-			hasTables, err = sqlitestore.HasUserTables(ctx, path)
-			return err
-		}
-		return nil
+		var err error
+		ver, needed, err = sqliteMigrationNeeded(ctx, path)
+		return err
 	}); err != nil {
 		return nil, err
 	}
-	switch {
-	case peekErr == nil && ver > db.CurrentSchemaVersion():
-		return nil, fmt.Errorf("schema_version %d at %s is newer than binary schema %d; use a newer kata binary",
-			ver, path, db.CurrentSchemaVersion())
-	case peekErr == nil && ver < db.CurrentSchemaVersion():
-		if ver == 0 && !hasTables {
-			break
+	if needed {
+		if requireConsent {
+			return nil, sqliteMigrationConsentError(path, ver)
 		}
 		// AutoCutover applies additive upgrades in place under the cutover
 		// lock; other older schemas use JSONL cutover. Re-peek afterwards
@@ -249,10 +264,35 @@ func openSQLite(ctx context.Context, path string, cfg db.OpenConfig, opts []db.O
 		if _, err := sqlitestore.PeekSchemaVersion(ctx, path); err != nil {
 			return nil, fmt.Errorf("peek after cutover: %w", err)
 		}
-	case peekErr != nil && !isFileNotExist(peekErr):
-		return nil, peekErr
 	}
 	return sqlitestore.Open(ctx, path, opts...)
+}
+
+func sqliteMigrationConsentError(path string, ver int) error {
+	return fmt.Errorf("%w: database %s from schema %d to %d", ErrMigrationConsentRequired, path, ver, db.CurrentSchemaVersion())
+}
+
+func sqliteMigrationNeeded(ctx context.Context, path string) (int, bool, error) {
+	ver, peekErr := sqlitestore.PeekSchemaVersion(ctx, path)
+	switch {
+	case peekErr == nil && ver > db.CurrentSchemaVersion():
+		return ver, false, fmt.Errorf("schema_version %d at %s is newer than binary schema %d; use a newer kata binary",
+			ver, path, db.CurrentSchemaVersion())
+	case peekErr == nil && ver < db.CurrentSchemaVersion():
+		if ver == 0 {
+			hasTables, err := sqlitestore.HasUserTables(ctx, path)
+			if err != nil {
+				return ver, false, err
+			}
+			if !hasTables {
+				break
+			}
+		}
+		return ver, true, nil
+	case peekErr != nil && !isFileNotExist(peekErr):
+		return ver, false, peekErr
+	}
+	return ver, false, nil
 }
 
 func isFileNotExist(err error) bool {

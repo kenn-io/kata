@@ -2161,7 +2161,7 @@ skipped record on stderr with its PID and reason, for example
 `skipping daemon pid=54 (another PID namespace)`.
 
 ```sh
-kata daemon start [--foreground] [--listen <host:port>] [--insecure-readonly]
+kata daemon start [--foreground] [--listen <host:port>] [--insecure-readonly] [--allow-dev-migration]
 kata daemon status
 kata daemon locate [--json | --agent]
 kata daemon diagnose [--expect-project-uid <uid>] [--json | --agent]
@@ -2291,25 +2291,35 @@ and fails in these cases:
 The error names both versions or schemas.
 
 `daemon start` starts a background daemon and returns after confirming startup.
+Development CLI daemons refuse to upgrade an existing older SQLite database and
+report its database and `KATA_HOME` paths. Use an isolated temporary `KATA_HOME`
+and `KATA_DB` for manual checks, or pass `daemon start --allow-dev-migration`
+(or set `KATA_ALLOW_DEV_MIGRATION=1`) to upgrade an existing database
+deliberately. Fresh databases, databases already at the binary's schema, clean
+release builds, explicit `kata import` operations, and embedded `kata.Service`
+callers keep automatic initialization or upgrades. PostgreSQL retains its
+configured schema startup policy.
+
 If the running local daemon was auto-started with `autostart_idle_timeout` in
-effect, `daemon start` stops it, starts an explicit daemon in its place, and
-reports the replaced PID. For a resident daemon, `daemon start` reports that
-the daemon is already running. For service managers, hosted deployments, and any
-setup where the daemon process should stay attached to the terminal, use
-`daemon start --foreground`. `daemon stop` waits until the daemon stops serving
-before reporting success.
+effect, `daemon start` checks development migration consent before stopping it,
+then starts an explicit daemon in its place and reports the replaced PID. For a
+resident daemon, `daemon start` reports that the daemon is already running. For
+service managers, hosted deployments, and any setup where the daemon process
+should stay attached to the terminal, use `daemon start --foreground`.
+`daemon stop` waits until the daemon stops serving before reporting success.
 
 `daemon restart` asks each running local daemon to replace itself in its
 original environment using the installed executable that the CLI invoked, while
 keeping its startup options, credentials, network, and idle policy. The CLI and
 daemon must see the same process IDs and executable paths. Separate PID or
 filesystem views can prevent daemon discovery or executable handoff. The
-selected executable validates configuration in the daemon's environment before
-stopping the daemon. If configuration validation fails, the daemon keeps
-serving. Listener binding happens during replacement startup. Explicit restart
-flags override startup options and persist through later restarts. To clear
-these overrides and use the current startup settings, run `kata daemon stop`
-followed by `kata daemon start`.
+selected executable validates configuration and development migration consent
+before stopping the daemon; set `KATA_ALLOW_DEV_MIGRATION=1` for a deliberate
+restart upgrade. If validation fails, the daemon keeps serving. Listener
+binding happens during replacement startup. Explicit restart flags override
+startup options and persist through later restarts. To clear these overrides
+and use the current startup settings, run `kata daemon stop` followed by
+`kata daemon start`.
 
 `kata daemon local-embeddings` configures semantic search for the current
 `KATA_HOME` and rejects `--daemon`. For a home without embeddings configured,

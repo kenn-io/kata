@@ -269,7 +269,7 @@ func TestDetachedStartFixture(t *testing.T) {
 	if mode == "retry-wrapper" {
 		t.Setenv("KATA_STARTUP_FIXTURE_MODE", "retry-child")
 		result, err := defaultLaunchDetachedDaemon(
-			t.Context(), nsDir, os.Getenv("KATA_STARTUP_FIXTURE_LISTEN"), false, true,
+			t.Context(), nsDir, os.Getenv("KATA_STARTUP_FIXTURE_LISTEN"), false, true, false,
 		)
 		require.NoError(t, err)
 		wantPID, err := strconv.Atoi(os.Getenv("KATA_STARTUP_EXPECTED_PID"))
@@ -314,7 +314,7 @@ func TestDetachedStartFixture(t *testing.T) {
 			}
 		})
 	}
-	result, err := defaultLaunchDetachedDaemon(ctx, nsDir, listen, false, true)
+	result, err := defaultLaunchDetachedDaemon(ctx, nsDir, listen, false, true, false)
 	if mode == "owner-drain" {
 		require.NoError(t, err)
 		require.Equal(t, "started", result.Action)
@@ -369,7 +369,7 @@ func runStartupFixture() {
 	if os.Getenv("KATA_STARTUP_FIXTURE_MODE") == "owner-drain" {
 		newTelemetryReporter = func(telemetry.Options) telemetry.Client { return &fakeTelemetryReporter{} }
 		// The parent test kills this daemon through cutover-child.pid.
-		if err := runDaemonProcess(ctx, "", false, true, newDaemonRestart(os.Stderr), os.Stderr); err != nil {
+		if err := runDaemonProcess(ctx, "", false, true, false, newDaemonRestart(os.Stderr), os.Stderr); err != nil {
 			_, _ = os.Stderr.WriteString(err.Error())
 			os.Exit(1)
 		}

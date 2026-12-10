@@ -409,6 +409,12 @@ func checkDaemonReplaceable(ctx context.Context, live PingInfo) error {
 	case storage.ValidateOnly && storage.Version != binarySchema:
 		return fmt.Errorf("%w: kata daemon %s uses PostgreSQL schema_version %d, but validate mode starts only on binary schema %d of this kata binary %s; stop the daemon and run this binary's kata storage postgres migrate first",
 			ErrDaemonNotReplaceable, daemonVersionLabel(live), storage.Version, binarySchema, currentVersionForEnsure())
+	case storage.Version > 0 && storage.Version < binarySchema && version.IsDevelopmentVersion(currentVersionForEnsure()) && os.Getenv("KATA_ALLOW_DEV_MIGRATION") != "1":
+		if dsn, err := config.KataDSN(ctx); err == nil && !isPostgresDSN(dsn) {
+			home, _ := config.KataHome()
+			return fmt.Errorf("%w: development build %s refuses to migrate SQLite database %s (schema %d -> %d) in KATA_HOME %s; use a temporary KATA_HOME and KATA_DB, or explicitly opt in with --allow-dev-migration or KATA_ALLOW_DEV_MIGRATION=1",
+				ErrDaemonNotReplaceable, currentVersionForEnsure(), strings.TrimPrefix(dsn, "sqlite://"), storage.Version, binarySchema, home)
+		}
 	}
 	return nil
 }
