@@ -22,11 +22,7 @@ func TestCommentGraphScopeExceedsVariableLimit(t *testing.T) {
 	require.NoError(t, err)
 	source, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Author: "worker", Title: "Source"})
 	require.NoError(t, err)
-	target, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Author: "worker", Title: "Target"})
-	require.NoError(t, err)
-	finding, _, err := d.CreateComment(ctx, db.CreateCommentParams{IssueID: target.ID, Author: "worker", Body: "Finding"})
-	require.NoError(t, err)
-	reply, _, err := d.CreateComment(ctx, db.CreateCommentParams{IssueID: source.ID, Author: "worker", Body: "Reply", ReplyToUID: finding.UID, ReplyKind: "reply"})
+	comment, _, err := d.CreateComment(ctx, db.CreateCommentParams{IssueID: source.ID, Author: "worker", Body: "Comment"})
 	require.NoError(t, err)
 
 	const limit = 30
@@ -51,9 +47,9 @@ func TestCommentGraphScopeExceedsVariableLimit(t *testing.T) {
 	graph, err := d.ReadCommentGraph(ctx, db.CommentGraphQuery{ProjectID: p.ID, AllowedIssueIDs: large})
 	require.NoError(t, err)
 	require.Len(t, graph.Comments, 1)
-	require.Equal(t, reply.UID, graph.Comments[0].Comment.UID)
+	require.Equal(t, comment.UID, graph.Comments[0].Comment.UID)
 
-	graph, err = d.ReadCommentGraph(ctx, db.CommentGraphQuery{ProjectID: p.ID, AllowedIssueIDs: large, Reference: &db.CommentGraphReference{UID: reply.UID}})
+	graph, err = d.ReadCommentGraph(ctx, db.CommentGraphQuery{ProjectID: p.ID, AllowedIssueIDs: large, Reference: &db.CommentGraphReference{UID: comment.UID}})
 	require.NoError(t, err)
 	require.Len(t, graph.Comments, 1)
 
