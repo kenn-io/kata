@@ -63,6 +63,7 @@ func TestSelectedCommentGraphWorkIgnoresUnrelatedBodies(t *testing.T) {
 					}
 					graph, err := ReadCommentGraphTx(ctx, tx, CommentGraphQuery{ProjectID: 1, SelectedIssueID: 1, Reference: reference},
 						func(int) string { return "?" },
+						SQLiteIssueAllowlist,
 						func(value string) (time.Time, error) { return time.Parse(time.RFC3339Nano, value) },
 						`json_extract(e.payload,'$.reply_to_uid')`, "NULL")
 					require.NoError(t, err)
@@ -126,6 +127,7 @@ func TestReadCommentGraphPendingTargetWork(t *testing.T) {
 		*work = referenceWork{}
 		graph, err := ReadCommentGraphTx(ctx, tx, CommentGraphQuery{ProjectID: 1, SelectedIssueID: 1},
 			func(int) string { return "?" },
+			SQLiteIssueAllowlist,
 			func(value string) (time.Time, error) { return time.Parse(time.RFC3339Nano, value) },
 			`json_extract(e.payload,'$.reply_to_uid')`, "NULL")
 		require.NoError(t, err)
@@ -198,6 +200,7 @@ func TestSelectedCommentGraphUsesLookupIndexes(t *testing.T) {
 			t.Cleanup(func() { _ = tx.Rollback() })
 			graph, err := ReadCommentGraphTx(ctx, tx, tc.query,
 				func(int) string { return "?" },
+				SQLiteIssueAllowlist,
 				func(value string) (time.Time, error) { return time.Parse(time.RFC3339Nano, value) },
 				`json_extract(e.payload,'$.reply_to_uid')`, "NULL")
 			require.NoError(t, err)

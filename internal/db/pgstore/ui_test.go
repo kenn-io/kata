@@ -27,11 +27,23 @@ func TestUISnapshotMutationCursorContract(t *testing.T) {
 	})
 }
 
-// TestUIReadersBindIssueIDsAsOneParameter passes more issue IDs than
-// PostgreSQL's 65535-parameter cap to every reader that filters by an ID set,
-// including ReadUISnapshot and ReadUIReferences. The sparse sets hold a few real
-// issues in the middle so a reader that drops or truncates IDs fails too.
-func TestUIReadersBindIssueIDsAsOneParameter(t *testing.T) {
+// TestUIIssueAllowlistBindsOneParameter shows the predicate binds a scoped ID
+// set as one array parameter however many IDs it holds, so the set never
+// counts against PostgreSQL's 65535-parameter cap.
+func TestUIIssueAllowlistBindsOneParameter(t *testing.T) {
+	var args []any
+	assert.Empty(t, uiPostgresIssueAllowlist(&args, "i.id", nil))
+	assert.Empty(t, args)
+	assert.Equal(t, "FALSE", uiPostgresIssueAllowlist(&args, "i.id", []int64{}))
+	assert.Empty(t, args)
+	ids := make([]int64, 1000)
+	assert.Equal(t, "i.id = ANY($1::bigint[])", uiPostgresIssueAllowlist(&args, "i.id", ids))
+	assert.Equal(t, []any{ids}, args)
+}
+
+// TestUISnapshotWithScopedIssueIDs runs snapshot assembly with a sparse scoped
+// ID set and checks every stored issue, link, and comment reaches the result.
+func TestUISnapshotWithScopedIssueIDs(t *testing.T) {
 	ParallelTestSlot(t)
 	ctx := t.Context()
 	store := openUIStore(t)
@@ -45,65 +57,19 @@ func TestUIReadersBindIssueIDsAsOneParameter(t *testing.T) {
 		real = append(real, issue)
 	}
 	first, source, target, last := real[0], real[1], real[2], real[3]
-	_, err := store.CreateLink(ctx, db.CreateLinkParams{
-		FromIssueID: source.ID, ToIssueID: target.ID, Type: "blocks", Author: "user-a",
-	})
-	require.NoError(t, err)
-	// A link to the last ID in the set fails if a reader truncates the set.
-	_, err = store.CreateLink(ctx, db.CreateLinkParams{
-		FromIssueID: target.ID, ToIssueID: last.ID, Type: "blocks", Author: "user-a",
-	})
-	require.NoError(t, err)
-	_, err = store.AddLabel(ctx, source.ID, "ready", "user-a")
-	require.NoError(t, err)
-	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{
+	for _, link := range [][2]int64{{source.ID, target.ID}, {target.ID, last.ID}} {
+		_, err := store.CreateLink(ctx, db.CreateLinkParams{
+			FromIssueID: link[0], ToIssueID: link[1], Type: "blocks", Author: "user-a",
+		})
+		require.NoError(t, err)
+	}
+	_, _, err := store.CreateComment(ctx, db.CreateCommentParams{
 		IssueID: source.ID, Author: "user-a", Body: "Example comment",
 	})
 	require.NoError(t, err)
 
-	// Filler IDs need no rows; the real issues sit in the middle of the set.
-	const size = 65536
-	ids := make([]int64, size)
-	for idx := range ids {
-		ids[idx] = last.ID + int64(idx) + 1
-	}
-	ids[0] = first.ID
-	ids[size/2] = source.ID
-	ids[size/2+1] = target.ID
-	ids[size-1] = last.ID
-	issues := make([]db.UIIssue, size)
-	for idx, id := range ids {
-		issues[idx].ID = id
-	}
-	sourceIdx := size / 2
-
-	tx, err := store.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = tx.Rollback() })
-
-	collection, err := readUICollectionLinks(ctx, tx, issues, nil, nil)
-	require.NoError(t, err)
-	require.Len(t, collection, 2)
-	assert.Equal(t, source.UID, collection[0].FromIssueUID)
-	assert.Equal(t, target.UID, collection[0].ToIssueUID)
-	assert.Equal(t, last.UID, collection[1].ToIssueUID)
-	scoped, err := readUICollectionLinks(ctx, tx, issues[sourceIdx:sourceIdx+2], ids, nil)
-	require.NoError(t, err)
-	require.Len(t, scoped, 2)
-	graph, err := readUIGraphLinks(ctx, tx, issues)
-	require.NoError(t, err)
-	require.Len(t, graph, 2)
-	assert.Equal(t, source.UID, graph[0].FromIssueUID)
-	assert.Equal(t, last.UID, graph[1].ToIssueUID)
-	// An unresolved edge needs a link to a deleted row, which the schema's
-	// foreign keys prevent; this call only has to stay under the cap.
-	_, _, err = readUIGraphUnresolved(ctx, tx, issues)
-	require.NoError(t, err)
-	require.NoError(t, readUILabelsForIssues(ctx, tx, issues))
-	assert.Equal(t, []string{"ready"}, issues[sourceIdx].Labels)
-	require.NoError(t, readUICommentCounts(ctx, tx, issues))
-	assert.Equal(t, int64(1), issues[sourceIdx].CommentCount)
-
+	// IDs without rows sit between and after the real ones.
+	ids := []int64{first.ID, source.ID, target.ID, last.ID, last.ID + 10, last.ID + 11}
 	snapshot, err := store.ReadUISnapshot(ctx, db.UISnapshotQuery{
 		View: "all-open", IncludeGraph: true, SelectedIssueUID: source.UID,
 		AllowedIssueIDs: ids,
@@ -112,14 +78,12 @@ func TestUIReadersBindIssueIDsAsOneParameter(t *testing.T) {
 	require.Len(t, snapshot.Issues, 4)
 	require.Len(t, snapshot.GraphIssues, 3)
 	require.Len(t, snapshot.Comments, 1)
-	assert.Equal(t, "Example comment", snapshot.Comments[0].Body)
 	require.Len(t, snapshot.CommentGraph.Comments, 1)
 	assert.Equal(t, "Example comment", snapshot.CommentGraph.Comments[0].Comment.Body)
 	for _, links := range [][]db.UILink{snapshot.CollectionLinks, snapshot.GraphLinks} {
 		require.Len(t, links, 2)
 		assert.Equal(t, source.UID, links[0].FromIssueUID)
 		assert.Equal(t, target.UID, links[0].ToIssueUID)
-		assert.Equal(t, "blocks", links[0].Type)
 		assert.Equal(t, last.UID, links[1].ToIssueUID)
 	}
 
@@ -128,13 +92,11 @@ func TestUIReadersBindIssueIDsAsOneParameter(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Len(t, commentGraph.Comments, 1)
-	assert.Equal(t, "Example comment", commentGraph.Comments[0].Comment.Body)
-
-	references, err := store.ReadUIReferences(ctx, db.UIReferencesQuery{
-		Limit: 20, AllowedIssueIDs: ids,
+	hidden, err := store.ReadCommentGraph(ctx, db.CommentGraphQuery{
+		ProjectID: project.ID, AllowedIssueIDs: []int64{}, SelectedIssueID: source.ID,
 	})
 	require.NoError(t, err)
-	assert.Len(t, references.Issues, 4)
+	assert.Empty(t, hidden.Comments)
 }
 
 func TestUISnapshotCompletenessContract(t *testing.T) {

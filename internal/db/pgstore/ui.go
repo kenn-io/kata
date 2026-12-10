@@ -100,9 +100,10 @@ func (s *Store) ReadUISnapshot(ctx context.Context, query db.UISnapshotQuery) (d
 			data.CommentGraph, err = db.ReadCommentGraphTx(ctx, tx,
 				db.CommentGraphQuery{
 					ProjectID: selected.ProjectID, AllowedIssueIDs: query.AllowedIssueIDs,
-					BindAllowedIssueIDsAsArray: true, SelectedIssueID: selected.ID,
+					SelectedIssueID: selected.ID,
 				},
 				func(n int) string { return fmt.Sprintf("$%d", n) },
+				uiPostgresIssueAllowlist,
 				parseStoredTime,
 				commentReplyTargetUIDExpr,
 				strings.ReplaceAll(commentAttributionColumn, "comments.", "c."),
