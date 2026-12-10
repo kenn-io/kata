@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -306,7 +307,7 @@ func (dm detailModel) dispatchTimedAssignment(api detailAPI, value string) tea.C
 	}
 	pid, ref, actor, gen := dm.scopePID, dm.issue.ShortID, dm.actor, dm.gen
 	return func() tea.Msg {
-		ctx, cancel := requestContext(api)
+		ctx, cancel := context.WithTimeout(context.Background(), claimTimedAssignmentTimeout)
 		defer cancel()
 		resp, err := api.ClaimTimedAssignment(ctx, pid, ref, actor, timeout)
 		return mutationDoneMsg{

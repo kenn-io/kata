@@ -564,12 +564,17 @@ func (c *Client) Assign(ctx context.Context, projectID int64, ref, owner, actor 
 	return &resp, nil
 }
 
+// claimTimedAssignmentTimeout bounds a timed claim. On a spoke the daemon
+// forwards it to the hub for up to 15 s, since the TUI sends no request budget;
+// this allows that forward plus response overhead.
+const claimTimedAssignmentTimeout = 20 * time.Second
+
 // ClaimTimedAssignment assigns the issue to actor for a bounded duration or
 // renews actor's current timed assignment.
 func (c *Client) ClaimTimedAssignment(
 	ctx context.Context, projectID int64, ref, actor string, ttl time.Duration,
 ) (*MutationResp, error) {
-	apiClient, err := c.generatedClient()
+	apiClient, err := generated.NewDefaultClient(c.base, runtime.WithHTTPClient(tuiRequestDoer{client: c, timeout: claimTimedAssignmentTimeout}))
 	if err != nil {
 		return nil, err
 	}
