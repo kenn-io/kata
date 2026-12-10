@@ -441,7 +441,9 @@ optional startup dependency is absent. Loaded tools keep their own input and
 output schemas and safety annotations; Kata never combines unrelated actions
 into a generic command tool.
 
-Every tool uses structured input and output. List-like results, including
+Every tool uses structured input and output. Each reply also carries its
+structured result as JSON text for clients that read only text, except
+`kata_skills`, whose text is its Markdown guide. List-like results, including
 `kata_audit_closes` rows, default to 20 and cap at 100. `kata_audit_closes`
 pages with an opaque `cursor` (returning `truncated` and `next_cursor`)
 validated against the close history below it, so shared timestamps cannot skip
