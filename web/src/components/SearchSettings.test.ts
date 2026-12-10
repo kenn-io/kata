@@ -89,15 +89,19 @@ describe('SearchSettings', () => {
       const postFetch = vi.fn<typeof fetch>(async () => new Response(null, { status: 202 }))
       const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
       vi.stubGlobal('confirm', confirm)
-      renderSettings({ postFetch, remoteHost })
+      const { container } = renderSettings({ postFetch, remoteHost })
       await settle()
+      expect(screen.getByText('Restart Kata to finish.')).not.toBeNull()
       await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
       expect(postFetch).not.toHaveBeenCalled()
       await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
       expect(postFetch).toHaveBeenCalledOnce()
-      expect(confirm).toHaveBeenCalledWith(
-        expect.stringContaining('If a service manager runs this server, restart it there instead.'),
-      )
+      const [message] = confirm.mock.calls[0] as [string]
+      expect(message).toContain('Restart Kata? It reconnects in a moment.')
+      expect(message).toContain('If anyone else is connected, they disconnect briefly.')
+      expect(message).toContain("If you sign in with a token, you'll need to enter it again.")
+      expect(message).not.toContain('service manager')
+      expect(container.textContent).not.toContain('Restart Kata to finish.')
       expect(screen.getByText('Restarting…')).not.toBeNull()
       await vi.advanceTimersByTimeAsync(4000)
       expect(screen.getByText('On', { exact: true })).not.toBeNull()
