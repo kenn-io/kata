@@ -3042,12 +3042,7 @@ describe('AppShell', () => {
     )
     const view = render(AppShell, {
       props: {
-        route: {
-          kind: 'kata',
-          view: 'inbox',
-          graph: false,
-          filters: { status: [], owner: [], label: [], relationship: [] },
-        },
+        route: inboxRoute(),
         snapshot: empty,
         loading: false,
         ...mutationProps(),
@@ -3103,62 +3098,79 @@ describe('AppShell', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Bring in' }))
   }
 
-  test('dismisses the Inbox import error and keeps it on screen while a retry runs', async () => {
+  test.each([
+    [
+      'tasks are present',
+      async (view: ReturnType<typeof renderFailedImport>['view']) => {
+        await view.rerender({ snapshot: snapshot() })
+      },
+    ],
+    [
+      'the Inbox is filtered to no results',
+      async (view: ReturnType<typeof renderFailedImport>['view']) => {
+        const filtered = snapshot()
+        filtered.collection = []
+        await view.rerender({
+          snapshot: filtered,
+          route: {
+            ...inboxRoute(),
+            filters: { status: [], owner: [], label: ['no-such-label'], relationship: [] },
+          },
+        })
+      },
+    ],
+    [
+      'a first-task draft keeps the form open over tasks',
+      async (view: ReturnType<typeof renderFailedImport>['view']) => {
+        await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
+          target: { value: 'Example draft' },
+        })
+        await view.rerender({ snapshot: snapshot() })
+      },
+    ],
+  ])('dismisses an import error once %s', async (_state, arrange) => {
+    const { view, rejects, onImportGitHub } = renderFailedImport()
+    await bringIn()
+    await arrange(view)
+    rejects[0]!(new Error('GitHub sync failed'))
+
+    await waitFor(() =>
+      expect(screen.getAllByRole('alert').map((alert) => alert.textContent?.trim())).toEqual([
+        expect.stringContaining('GitHub sync failed'),
+      ]),
+    )
+    await fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(onImportGitHub).toHaveBeenCalledTimes(1)
+  })
+
+  test('offers Dismiss without Retry under the form in an empty Inbox', async () => {
+    const { rejects } = renderFailedImport()
+    await bringIn()
+    rejects[0]!(new Error('GitHub sync failed'))
+
+    expect((await screen.findByRole('alert')).textContent).toBe('GitHub sync failed')
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Retry GitHub import' })).toBeNull()
+  })
+
+  test('clears the Inbox import error while a retry runs and shows the next failure', async () => {
     const { view, rejects, onImportGitHub } = renderFailedImport()
     await bringIn()
     await view.rerender({ snapshot: snapshot() })
     rejects[0]!(new Error('GitHub sync failed'))
-    const retry = await screen.findByRole<HTMLButtonElement>('button', {
-      name: 'Retry GitHub import',
-    })
 
-    await fireEvent.click(retry)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Retry GitHub import' }))
     expect(onImportGitHub).toHaveBeenCalledTimes(2)
-    expect(screen.getByRole('alert').textContent).toContain('GitHub sync failed')
+    expect(screen.queryByRole('alert')).toBeNull()
 
     rejects[1]!(new Error('GitHub rate limit'))
     await waitFor(() =>
       expect(screen.getByRole('alert').textContent).toContain('GitHub rate limit'),
     )
-
     await fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
     expect(screen.queryByRole('alert')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Retry GitHub import' })).toBeNull()
     expect(onImportGitHub).toHaveBeenCalledTimes(2)
-  })
-
-  test('shows a pending import failure after the Inbox is filtered to no results', async () => {
-    const { view, rejects } = renderFailedImport()
-    await bringIn()
-    const filtered = snapshot()
-    filtered.collection = []
-    await view.rerender({
-      snapshot: filtered,
-      route: {
-        kind: 'kata',
-        view: 'inbox',
-        graph: false,
-        filters: { status: [], owner: [], label: ['no-such-label'], relationship: [] },
-      },
-    })
-    rejects[0]!(new Error('GitHub sync failed'))
-
-    expect((await screen.findByRole('alert')).textContent).toContain('GitHub sync failed')
-    expect(screen.getByRole('button', { name: 'Retry GitHub import' })).toBeTruthy()
-  })
-
-  test('shows an import error once while a first-task draft keeps the form open', async () => {
-    const { view, rejects } = renderFailedImport()
-    await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
-      target: { value: 'Example draft' },
-    })
-    await bringIn()
-    await view.rerender({ snapshot: snapshot() })
-    rejects[0]!(new Error('GitHub sync failed'))
-
-    await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(1))
-    expect(screen.getByRole('alert').textContent).toBe('GitHub sync failed')
-    expect(document.querySelector('.github-import-error')).toBeNull()
   })
 
   test('offers GitHub import in an unfiltered empty Inbox and keeps errors retryable', async () => {

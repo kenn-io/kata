@@ -799,10 +799,10 @@
   })
 
   async function importGitHub(): Promise<void> {
+    githubError = ''
     const generation = draftFenceGeneration
     try {
       await onImportGitHub(githubRepository.trim())
-      githubError = ''
     } catch (error) {
       if (generation === draftFenceGeneration)
         githubError = error instanceof Error ? error.message : 'Could not import GitHub issues.'
@@ -1095,7 +1095,17 @@
                     disabled={mutationPending || !githubRepository.trim()}
                   />
                 </form>
-                {#if githubError}<p role="alert">{githubError}</p>{/if}
+                {#if githubError}
+                  <div class="github-import-alert">
+                    <p role="alert">{githubError}</p>
+                    <Button
+                      size="sm"
+                      label="Dismiss"
+                      disabled={mutationPending}
+                      onclick={() => (githubError = '')}
+                    />
+                  </div>
+                {/if}
               </div>
             </div>
           {/if}
@@ -1884,6 +1894,16 @@
     margin: 8px 0 0;
     color: var(--text-secondary);
     font-size: var(--font-size-sm);
+  }
+  .github-import-alert {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .github-import-alert p {
+    margin: 0;
   }
   .github-import-error {
     display: flex;
