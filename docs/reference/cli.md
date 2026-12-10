@@ -2978,7 +2978,7 @@ kata cron job create --uid <job-uid> --file job.json --json
 kata cron job validate --file job.json [--uid <job-uid>] [--expected-event-uid <event-uid>] [--parent <issue-ref>] [--count 5] [--from <RFC3339>]
 kata cron workflow validate --file workflow.json [--uid <workflow-uid>] [--expected-event-uid <event-uid>]
 kata cron job list [--all] [--include-deleted] [--status <status>[,<status>...]] --json
-kata cron job show <job-uid> --json
+kata cron job show <job-uid> [--why] --json
 kata cron job inputs <job-uid> --json
 kata cron job next <job-uid> --count 5 --json
 kata cron job edit <job-uid>

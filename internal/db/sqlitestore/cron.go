@@ -90,6 +90,11 @@ func (d *Store) DispatchRecurringCron(ctx context.Context, in db.DispatchRecurri
 	return d.cronSQL().DispatchRecurring(ctx, in)
 }
 
+// ExplainRecurringCron evaluates one consistent read without mutation fences.
+func (d *Store) ExplainRecurringCron(ctx context.Context, projectID int64, jobUID string, now time.Time) (db.RecurringExplanation, error) {
+	return d.cronSQL().ExplainRecurring(ctx, projectID, jobUID, now)
+}
+
 // SetCronProjectPause changes root-owned policy in the cron project transaction.
 func (d *Store) SetCronProjectPause(ctx context.Context, in db.SetCronProjectPauseIn) (db.PatchProjectMetadataOut, error) {
 	return d.cronSQL().SetProjectPause(ctx, in)

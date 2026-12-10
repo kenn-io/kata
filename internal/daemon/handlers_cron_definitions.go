@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -106,6 +107,18 @@ func matchesCronJobStatus(statuses []string, last *db.CronRunView) bool {
 		status = last.Status
 	}
 	return slices.Contains(statuses, status)
+}
+
+// isInvalidStateDispatchReason reports reasons where ExplainRecurringCron
+// returns a diagnostic gate alongside a non-nil validation error for stored
+// job state rather than an internal storage/transaction failure.
+func isInvalidStateDispatchReason(reason cron.DispatchReason) bool {
+	switch reason {
+	case cron.DispatchProgressInvalid, cron.DispatchPassoverInvalid, cron.DispatchScheduleInvalid, cron.DispatchRecipientInvalid:
+		return true
+	default:
+		return false
+	}
 }
 
 // checkCronLifecycleState refuses deleting a deleted definition or restoring
@@ -294,6 +307,34 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 		return cronJobControlResponse(ctx, cfg, in.ProjectID, in.UID)
+	})
+	huma.Register(h, huma.Operation{OperationID: "explainCronJobDispatch", Method: http.MethodGet, Path: path + "/{cron_uid}/dispatch"}, func(ctx context.Context, in *api.CronDefinitionRequest) (*api.CronDispatchResponse, error) {
+		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+			return nil, err
+		}
+		in.UID = strings.ToUpper(strings.TrimSpace(in.UID))
+		now := time.Now().UTC()
+		gate, err := cfg.DB.ExplainRecurringCron(ctx, in.ProjectID, in.UID, now)
+		if err != nil && !isInvalidStateDispatchReason(gate.Reason) {
+			logger := cfg.Logger
+			if logger == nil {
+				logger = slog.Default()
+			}
+			logger.ErrorContext(ctx, "explain recurring cron dispatch", "project_id", in.ProjectID, "job_uid", in.UID, "err", err)
+			return nil, api.NewError(http.StatusInternalServerError, "internal", "failed to evaluate recurring dispatch", "", nil)
+		}
+		if gate.Reason == cron.DispatchJobMissing || gate.Reason == cron.DispatchProjectUnavailable {
+			return nil, cronAPIError(ctx, cfg, db.ErrNotFound, in.ProjectID, in.UID, true)
+		}
+		out := &api.CronDispatchResponse{Body: api.CronDispatchExplanation{JobUID: in.UID, EvaluatedAt: now, Gate: gate}}
+		if cfg.CronRecorder != nil {
+			since := cfg.CronRecorder.ObservingSince()
+			out.Body.ObservingSince = &since
+			if gate.Reason != cron.DispatchExternalAdapter {
+				out.Body.Last, out.Body.LastNonIdle = cfg.CronRecorder.Last(in.ProjectID, in.UID)
+			}
+		}
+		return out, nil
 	})
 	huma.Register(h, huma.Operation{OperationID: "getCronJobInputs", Method: http.MethodGet, Path: path + "/{cron_uid}/inputs"}, func(ctx context.Context, in *api.CronDefinitionRequest) (*api.CronJobInputsResponse, error) {
 		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {

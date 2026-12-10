@@ -9,12 +9,15 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
@@ -297,8 +300,12 @@ func TestCronAuthorityAndCapabilities(t *testing.T) {
 		{http.StatusServiceUnavailable, "unavailable", "cron backend offline"},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == "/api/v1/health" {
+					writeJSON(w, map[string]any{"ok": true, "api_schema_version": api.CronDispatchAPIMinVersion})
+					return
+				}
 				w.WriteHeader(tc.status)
 				writeJSON(w, map[string]any{"status": tc.status, "error": map[string]any{"code": tc.code, "message": tc.message}})
 			}))
@@ -312,6 +319,7 @@ func TestCronAuthorityAndCapabilities(t *testing.T) {
 			}{
 				{"cron_capabilities", map[string]any{}},
 				{"cron_runtimes", map[string]any{}},
+				{"cron_job_dispatch", map[string]any{"uid": "01ARZ3NDEKTSV4RRFFQ69G5FAV"}},
 				{"cron_job_create", map[string]any{"uid": cronNewUID(t, s), "name": "Denied", "definition": cronDefinition()}},
 			} {
 				result := cronCall(t, s, call.name, call.args)
@@ -470,6 +478,117 @@ func TestCronFederatedAuthors(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, stored.Runtimes, 1)
 	require.Equal(t, actor, stored.Runtimes[0].Actor)
+}
+
+func TestCronJobDispatchRoute(t *testing.T) {
+	const id = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	for _, tc := range []struct {
+		name     string
+		observed bool
+	}{
+		{name: "unobserved"},
+		{name: "observed", observed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payload := map[string]any{
+				"observing_since": "2026-11-10T10:00:00Z", "job_uid": id, "evaluated_at": "2026-11-10T12:00:00Z",
+				"gate": map[string]any{"reason": "schedule_invalid", "detail": "The recurring definition or schedule is invalid."},
+				"last": nil, "last_non_idle": nil,
+			}
+			if tc.observed {
+				payload["last"] = map[string]any{
+					"at": "2026-11-10T11:00:00Z", "definition_event_uid": "01ARZ3NDEKTSV4RRFFQ69G5FAW",
+					"reason": "skipped", "delivered": 0, "more": false,
+				}
+				payload["last_non_idle"] = payload["last"]
+			}
+			var calls, healthCalls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == "/api/v1/health" {
+					healthCalls.Add(1)
+					writeJSON(w, map[string]any{"ok": true, "api_schema_version": api.CronDispatchAPIMinVersion})
+					return
+				}
+				calls.Add(1)
+				assert.Equal(t, http.MethodGet, r.Method)
+				assert.Equal(t, "/api/v1/projects/42/cron/jobs/"+id+"/dispatch", r.URL.Path)
+				writeJSON(w, payload)
+			}))
+			t.Cleanup(server.Close)
+			client, err := kataclient.NewWithHTTPClient(server.URL, server.Client())
+			require.NoError(t, err)
+			s := connectTestServerWithOptions(t, Options{Client: client, ProjectID: 42, ProjectName: "spoke-project", Actor: "example-agent", Version: "test"})
+			result := cronCall(t, s, "cron_job_dispatch", map[string]any{"uid": "  " + strings.ToLower(id) + "  "})
+			require.False(t, result.IsError, "%s", mustJSON(t, result))
+			want, err := json.Marshal(payload)
+			require.NoError(t, err)
+			require.JSONEq(t, string(want), result.Content[0].(*sdkmcp.TextContent).Text)
+			require.JSONEq(t, string(want), string(mustJSON(t, result.StructuredContent)))
+			require.EqualValues(t, 1, calls.Load())
+			require.EqualValues(t, 1, healthCalls.Load())
+			if tc.observed {
+				tools, err := s.ListTools(t.Context(), nil)
+				require.NoError(t, err)
+				var dispatchTool *sdkmcp.Tool
+				for _, tool := range tools.Tools {
+					if tool.Name == "kata_cron_job_dispatch" {
+						dispatchTool = tool
+						break
+					}
+				}
+				require.NotNil(t, dispatchTool)
+				var schema jsonschema.Schema
+				require.NoError(t, json.Unmarshal(mustJSON(t, dispatchTool.OutputSchema), &schema))
+				require.Equal(t, "object", schema.Type)
+				require.Contains(t, schema.Required, "last")
+				require.Contains(t, schema.Required, "last_non_idle")
+				resolved, err := schema.Resolve(nil)
+				require.NoError(t, err)
+				require.NoError(t, resolved.Validate(result.StructuredContent))
+			}
+		})
+	}
+
+	t.Run("old-daemon", func(t *testing.T) {
+		var calls, healthCalls atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/v1/health" {
+				healthCalls.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				writeJSON(w, map[string]any{"ok": true, "api_schema_version": "0.117.0"})
+				return
+			}
+			calls.Add(1)
+			http.NotFound(w, r)
+		}))
+		t.Cleanup(server.Close)
+		client, err := kataclient.NewWithHTTPClient(server.URL, server.Client())
+		require.NoError(t, err)
+		s := connectTestServerWithOptions(t, Options{Client: client, ProjectID: 42, ProjectName: "spoke-project", Actor: "example-agent", Version: "test"})
+		result := cronCall(t, s, "cron_job_dispatch", map[string]any{"uid": "  " + strings.ToLower(id) + "  "})
+		require.True(t, result.IsError)
+		require.Contains(t, result.Content[0].(*sdkmcp.TextContent).Text, "requires daemon API "+api.CronDispatchAPIMinVersion+" or newer")
+		require.Zero(t, calls.Load(), "older daemons must not receive the unsupported route")
+		require.EqualValues(t, 1, healthCalls.Load())
+	})
+
+	t.Run("invalid identity and scope", func(t *testing.T) {
+		var calls atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			calls.Add(1)
+			http.Error(w, "unexpected request", http.StatusInternalServerError)
+		}))
+		t.Cleanup(server.Close)
+		client, err := kataclient.NewWithHTTPClient(server.URL, server.Client())
+		require.NoError(t, err)
+		s := connectTestServerWithOptions(t, Options{Client: client, ProjectID: 42, ProjectName: "spoke-project", Actor: "example-agent", Version: "test"})
+		invalid := cronCall(t, s, "cron_job_dispatch", map[string]any{"uid": "short"})
+		require.True(t, invalid.IsError)
+		require.Contains(t, invalid.Content[0].(*sdkmcp.TextContent).Text, "cron UID must be a full ULID")
+		require.True(t, cronCall(t, s, "cron_job_dispatch", map[string]any{"uid": id, "project": "outside-project"}).IsError)
+		require.Zero(t, calls.Load(), "validate identity and scope before any health or dispatch request")
+	})
 }
 
 func TestCronJobEnabledTools(t *testing.T) {

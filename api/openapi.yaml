@@ -1288,6 +1288,80 @@ components:
         - updated_at
         - current
       type: object
+    CronDispatchExplanation:
+      additionalProperties: true
+      properties:
+        evaluated_at:
+          format: date-time
+          type: string
+        gate:
+          $ref: "#/components/schemas/RecurringExplanation"
+        job_uid:
+          type: string
+        last:
+          additionalProperties: true
+          properties:
+            at:
+              format: date-time
+              type: string
+            definition_event_uid:
+              type: string
+            delivered:
+              format: int64
+              type: integer
+            detail:
+              type: string
+            more:
+              type: boolean
+            reason:
+              type: string
+          required:
+            - at
+            - definition_event_uid
+            - reason
+            - delivered
+            - more
+          type:
+            - object
+            - "null"
+          x-omitempty: false
+        last_non_idle:
+          additionalProperties: true
+          properties:
+            at:
+              format: date-time
+              type: string
+            definition_event_uid:
+              type: string
+            delivered:
+              format: int64
+              type: integer
+            detail:
+              type: string
+            more:
+              type: boolean
+            reason:
+              type: string
+          required:
+            - at
+            - definition_event_uid
+            - reason
+            - delivered
+            - more
+          type:
+            - object
+            - "null"
+          x-omitempty: false
+        observing_since:
+          format: date-time
+          type: string
+      required:
+        - job_uid
+        - evaluated_at
+        - gate
+        - last
+        - last_non_idle
+      type: object
     CronExecutionPolicy:
       additionalProperties: true
       properties:
@@ -7192,6 +7266,16 @@ components:
         title:
           type: string
       type: object
+    RecurringExplanation:
+      additionalProperties: true
+      properties:
+        detail:
+          type: string
+        reason:
+          type: string
+      required:
+        - reason
+      type: object
     RelayAcceptance:
       additionalProperties: true
       properties:
@@ -9471,7 +9555,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.117.0
+  version: 0.118.0
 openapi: 3.1.0
 paths:
   /api/v1/audit/closes:
@@ -11415,6 +11499,34 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/CronJobResponseBody"
+          description: OK
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Error
+  /api/v1/projects/{project_id}/cron/jobs/{cron_uid}/dispatch:
+    get:
+      operationId: explainCronJobDispatch
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema:
+            format: int64
+            type: integer
+        - in: path
+          name: cron_uid
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CronDispatchExplanation"
           description: OK
         default:
           content:
