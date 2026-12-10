@@ -195,6 +195,13 @@ func cronOutputSchema[Out any](name string) *jsonschema.Schema {
 		return schema
 	}
 	schema := schemaFor[Out]()
+	if reflect.TypeFor[Out]() == reflect.TypeFor[generated.CronJobResponseBody]() {
+		// Job mutation endpoints never accept include=delivery, so omit the
+		// read-only delivery projection from their output schemas.
+		if job := schema.Properties["job"]; job != nil {
+			delete(job.Properties, "delivery")
+		}
+	}
 	if name == "kata.cron_job_history" {
 		versions := schema.Properties["versions"]
 		if versions == nil || versions.Items == nil {

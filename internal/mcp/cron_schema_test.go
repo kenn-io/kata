@@ -56,7 +56,8 @@ func TestCronJobInputsScalarOutputSchema(t *testing.T) {
 }
 
 // MCP job reads request include=delivery, so their output schemas expose the
-// optional delivery projection on job objects.
+// optional delivery projection on job objects, while mutation responses omit
+// it because mutation routes never populate delivery.
 func TestCronJobOutputSchemasExposeDelivery(t *testing.T) {
 	session := connectRawTestServerWithOptions(t, Options{
 		Client: inertTestClient(t), ProjectID: 42, ProjectName: "spoke-project",
@@ -64,28 +65,43 @@ func TestCronJobOutputSchemasExposeDelivery(t *testing.T) {
 	})
 	result, err := session.ListTools(t.Context(), nil)
 	require.NoError(t, err)
-	var walk func(tool string, node any) int
-	walk = func(tool string, node any) int {
+	wantDelivery := map[string]bool{
+		"kata_cron_job":         true,
+		"kata_cron_jobs":        true,
+		"kata_cron_job_create":  false,
+		"kata_cron_job_update":  false,
+		"kata_cron_job_delete":  false,
+		"kata_cron_job_pause":   false,
+		"kata_cron_job_resume":  false,
+		"kata_cron_job_restore": false,
+	}
+	var walk func(tool string, expectDelivery bool, node any) int
+	walk = func(tool string, expectDelivery bool, node any) int {
 		jobs := 0
 		switch value := node.(type) {
 		case map[string]any:
 			if properties, ok := value["properties"].(map[string]any); ok && properties["definition"] != nil && properties["definition_event_uid"] != nil {
-				require.Contains(t, properties, "delivery", tool)
+				if expectDelivery {
+					require.Contains(t, properties, "delivery", tool)
+				} else {
+					require.NotContains(t, properties, "delivery", tool)
+				}
 				jobs++
 			}
 			for _, child := range value {
-				jobs += walk(tool, child)
+				jobs += walk(tool, expectDelivery, child)
 			}
 		case []any:
 			for _, child := range value {
-				jobs += walk(tool, child)
+				jobs += walk(tool, expectDelivery, child)
 			}
 		}
 		return jobs
 	}
 	checked := map[string]bool{}
 	for _, tool := range result.Tools {
-		if tool.Name != "kata_cron_job" && tool.Name != "kata_cron_jobs" {
+		expectDelivery, ok := wantDelivery[tool.Name]
+		if !ok {
 			continue
 		}
 		require.NotNil(t, tool.OutputSchema, tool.Name)
@@ -93,8 +109,9 @@ func TestCronJobOutputSchemasExposeDelivery(t *testing.T) {
 		require.NoError(t, err)
 		var schema any
 		require.NoError(t, json.Unmarshal(data, &schema))
-		checked[tool.Name] = walk(tool.Name, schema) > 0
+		checked[tool.Name] = walk(tool.Name, expectDelivery, schema) > 0
 	}
-	require.True(t, checked["kata_cron_job"], "job read schema exposes delivery")
-	require.True(t, checked["kata_cron_jobs"], "job list schema exposes delivery")
+	for tool := range wantDelivery {
+		require.True(t, checked[tool], "checked job schema for %s", tool)
+	}
 }
