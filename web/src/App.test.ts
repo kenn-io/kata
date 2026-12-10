@@ -4904,6 +4904,142 @@ describe('App', () => {
     expect(keys[1]).toBe(keys[0])
   })
 
+  it('keeps description text typed after a save when a later refresh advances the cursor', async () => {
+    history.replaceState(null, '', '/kata?issue=01J00000000000000000000001#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const base = snapshot()
+    const view = (cursor: number) => ({
+      ...base,
+      cursor,
+      selected: {
+        state: 'available',
+        issue: base.collection[0],
+        comments: [],
+        labels: [],
+        links: [],
+        recurrences: [],
+        history: [],
+      },
+    })
+    let cursor = base.cursor
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        const target = new URL(request.url)
+        if (request.method === 'PATCH')
+          return Response.json({ issue: base.collection[0], events: [], changed: true })
+        if (target.pathname.endsWith('/comments') && request.method === 'POST') {
+          cursor += 1
+          return Response.json({
+            issue: base.collection[0],
+            comment: {
+              id: 9,
+              uid: '01J00000000000000000000009',
+              issue_id: 1,
+              author: 'user-a',
+              body: 'Another',
+              created_at: '2026-08-01T12:00:00.000Z',
+            },
+            event: null,
+            changed: true,
+          })
+        }
+        return Response.json(view(cursor), { headers: { ETag: `"snapshot-${cursor}"` } })
+      }),
+    )
+
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Edit description' }))
+    const editor = await screen.findByRole<HTMLTextAreaElement>('textbox', {
+      name: 'Edit description',
+    })
+    await fireEvent.input(editor, { target: { value: 'Saved' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(editor.disabled).toBe(false))
+    await fireEvent.input(editor, { target: { value: 'Saved and more' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
+    await fireEvent.input(await screen.findByRole('textbox', { name: 'Comment' }), {
+      target: { value: 'Another' },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
+    await waitFor(() => expect(cursor).toBe(base.cursor + 1))
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(
+      screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Edit description' }).value,
+    ).toBe('Saved and more')
+  })
+
+  it('keeps a replacement comment that starts with the posted text when a later refresh advances the cursor', async () => {
+    history.replaceState(null, '', '/kata?issue=01J00000000000000000000001#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const base = snapshot()
+    const view = (cursor: number) => ({
+      ...base,
+      cursor,
+      selected: {
+        state: 'available',
+        issue: base.collection[0],
+        comments: [],
+        labels: [],
+        links: [],
+        recurrences: [],
+        history: [],
+      },
+    })
+    let cursor = base.cursor
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        const target = new URL(request.url)
+        if (request.method === 'PATCH') {
+          cursor += 1
+          return Response.json({ issue: base.collection[0], events: [], changed: true })
+        }
+        if (target.pathname.endsWith('/comments') && request.method === 'POST')
+          return Response.json({
+            issue: base.collection[0],
+            comment: {
+              id: 9,
+              uid: '01J00000000000000000000009',
+              issue_id: 1,
+              author: 'user-a',
+              body: 'Thanks',
+              created_at: '2026-08-01T12:00:00.000Z',
+            },
+            event: null,
+            changed: true,
+          })
+        return Response.json(view(cursor), { headers: { ETag: `"snapshot-${cursor}"` } })
+      }),
+    )
+
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Add comment' }))
+    const composer = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Comment' })
+    await fireEvent.input(composer, { target: { value: 'Thanks' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
+    await waitFor(() => expect(composer.disabled).toBe(false))
+    await fireEvent.input(composer, { target: { value: 'Thanks again' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit description' }))
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Edit description' }), {
+      target: { value: 'Renamed' },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(cursor).toBe(base.cursor + 1))
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Comment' }).value).toBe(
+      'Thanks again',
+    )
+  })
+
   it('retries a typed reply with the same key and changes the key for force', async () => {
     history.replaceState(null, '', '/kata?issue=01J00000000000000000000001#direct=1')
     sessionStorage.setItem(
