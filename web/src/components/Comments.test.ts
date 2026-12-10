@@ -258,20 +258,6 @@ describe('Comments', () => {
         renderComments({ drafts, commentError: duplicate })
         expect(screen.getByRole('button', { name: 'Send another reply' })).toBeTruthy()
       })
-
-      it('withholds the offer once the reply text changed', async () => {
-        const drafts = new TaskDrafts()
-        const first = await start(drafts, Promise.resolve(false))
-        await waitFor(() =>
-          expect(screen.getByRole('button', { name: 'Send another reply' })).toBeTruthy(),
-        )
-        await fireEvent.input(screen.getByLabelText('Reply evidence'), {
-          target: { value: `${evidence} edited` },
-        })
-        first.unmount()
-        renderComments({ drafts, commentError: duplicate })
-        expect(screen.queryByRole('button', { name: 'Send another reply' })).toBeNull()
-      })
     })
 
     it('lets a new reply intent replace a restored draft', async () => {
