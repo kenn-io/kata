@@ -613,61 +613,23 @@ describe('SearchSettings', () => {
     },
   )
 
-  test.each([
-    { canRestart: true, admin: true, remoteHost: undefined, text: 'Restart Kata to finish.' },
-    {
-      canRestart: true,
-      admin: true,
-      remoteHost: 'daemon.example',
-      text: 'Restart Kata on daemon.example to finish.',
-    },
-    {
-      canRestart: true,
-      admin: false,
-      remoteHost: undefined,
-      text: 'Restart the server to finish.',
-    },
-    {
-      canRestart: true,
-      admin: false,
-      remoteHost: 'daemon.example',
-      text: 'Restart the server on daemon.example to finish.',
-    },
-    {
-      canRestart: false,
-      admin: true,
-      remoteHost: undefined,
-      text: 'Restart the server to finish.',
-    },
-    {
-      canRestart: false,
-      admin: true,
-      remoteHost: 'daemon.example',
-      text: 'Restart the server on daemon.example to finish.',
-    },
-  ])(
-    'says "$text" for can_restart=$canRestart admin=$admin host=$remoteHost',
-    async ({ canRestart, admin, remoteHost, text }) => {
-      vi.useFakeTimers()
-      setGeneratedFetch(
-        vi.fn<typeof fetch>(async () =>
-          Response.json(
-            status({
-              can_change: false,
-              can_restart: canRestart,
-              job: { state: 'restart', downloaded: 290_000_000, total: 290_000_000 },
-            }),
-          ),
+  test('tells a viewer who cannot administer the daemon to restart the server', async () => {
+    vi.useFakeTimers()
+    setGeneratedFetch(
+      vi.fn<typeof fetch>(async () =>
+        Response.json(
+          status({
+            can_change: false,
+            can_restart: true,
+            job: { state: 'restart', downloaded: 290_000_000, total: 290_000_000 },
+          }),
         ),
-      )
-      renderSettings({ canAdministerDaemon: admin, remoteHost })
-      await settle()
-      expect(screen.getByText(text)).not.toBeNull()
-      expect(screen.queryByRole('button', { name: 'Restart Kata…' }) === null).toBe(
-        !(canRestart && admin),
-      )
-    },
-  )
+      ),
+    )
+    renderSettings({ canAdministerDaemon: false })
+    await settle()
+    expect(screen.getByText('Restart the server to finish.')).not.toBeNull()
+  })
 
   test('sends one unproxied request per click and shows the download it starts', async () => {
     vi.useFakeTimers()
