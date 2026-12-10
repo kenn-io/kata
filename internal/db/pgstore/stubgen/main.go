@@ -94,6 +94,7 @@ var alreadyImplemented = map[string]bool{
 	"CronRun":                  true,
 	"ListCronRuns":             true,
 	"CronRunStats":             true,
+	"PruneCronRuns":            true,
 	"ReadFederation":           true, // federation_read.go
 	"PutCronJob":               true,
 	"PutCronWorkflow":          true,

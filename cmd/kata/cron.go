@@ -67,7 +67,7 @@ Agents: run kata cron guide before writing a job.`,
 	for _, action := range []string{"list", "show", "observe", "stats"} {
 		runs.AddCommand(newCronOperationCmd("run", action))
 	}
-	runs.AddCommand(newCronReapCmd(), newCronRequestWriteCmd(true), newCronUsageCmd())
+	runs.AddCommand(newCronReapCmd(), newCronRequestWriteCmd(true), newCronUsageCmd(), newCronRunPruneCmd())
 	requests := &cobra.Command{Use: "request", Short: "inspect advisory runtime requests"}
 	requests.AddCommand(newCronRequestListCmd())
 	command.AddCommand(requests)

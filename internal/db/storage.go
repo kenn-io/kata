@@ -32,6 +32,7 @@ type Storage interface {
 	CronRun(context.Context, int64, string) (CronRunView, error)
 	ListCronRuns(context.Context, CronRunList) ([]CronRunView, error)
 	CronRunStats(context.Context, CronRunStatsQuery) ([]cron.RunStatRow, bool, error)
+	PruneCronRuns(context.Context, PruneCronRuns) (CronRunPruneResult, error)
 	ValidateCronJob(context.Context, CronValidationInput) (CronValidation, error)
 	ValidateCronWorkflow(context.Context, CronValidationInput) (CronValidation, error)
 	PutCronJob(context.Context, PutCronJob) (CronJob, []Event, error)

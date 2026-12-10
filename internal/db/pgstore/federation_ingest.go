@@ -143,7 +143,7 @@ func (s *Store) IngestFederationEvents(
 				})
 				continue
 			}
-			existingHash, err := federationEventHashByUID(ctx, tx, event.EventUID)
+			existingHash, err := federationEventHashByUID(ctx, tx, projectUID, event.EventUID)
 			if err == nil {
 				matches, matchErr := federationEventHashMatches(
 					event, existingHash, boundActor, adoptionState.overrideSnapshotAuthors,
@@ -609,10 +609,20 @@ WHERE p.id=$1 AND p.deleted_at IS NULL`
 	return projectUID, projectName, nil
 }
 
-func federationEventHashByUID(ctx context.Context, tx *sql.Tx, eventUID string) (string, error) {
+func federationEventHashByUID(ctx context.Context, tx *sql.Tx, projectUID, eventUID string) (string, error) {
 	var hash string
 	err := tx.QueryRowContext(ctx, `SELECT content_hash FROM events WHERE uid=$1`, eventUID).Scan(&hash)
 	if errors.Is(err, sql.ErrNoRows) {
+		if projectUID != "" {
+			err = tx.QueryRowContext(ctx,
+				`SELECT value FROM meta WHERE key=$1`, db.CronPrunedEventMetadataPrefix+projectUID+"."+eventUID).Scan(&hash)
+			if err == nil {
+				return hash, nil
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return "", mapSQLError(err, nil)
+			}
+		}
 		return "", db.ErrNotFound
 	}
 	if err != nil {
