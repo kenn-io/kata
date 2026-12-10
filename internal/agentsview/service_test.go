@@ -1,6 +1,7 @@
 package agentsview
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"math"
@@ -123,38 +124,38 @@ func versionedTransport(next usageRoundTripFunc) http.RoundTripper {
 
 const notFoundBody = `{"error":{"code":"session_not_found","message":"not found"}}`
 
-func TestUsageLimitsConcurrentRequestsToFour(t *testing.T) {
+func TestUsageLooksUpEverySessionAtOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		var active, maximum atomic.Int32
+		var active atomic.Int32
 		release := make(chan struct{})
 		service, err := NewService(config.ResolvedAgentsView{URL: "https://agentsview.example", BrowserURL: "https://agentsview.example"}, false)
 		require.NoError(t, err)
-		service.current.http.Transport = versionedTransport(func(*http.Request) (*http.Response, error) {
-			n := active.Add(1)
-			defer active.Add(-1)
-			for {
-				old := maximum.Load()
-				if n <= old || maximum.CompareAndSwap(old, n) {
-					break
-				}
+		service.current.http.Transport = versionedTransport(func(r *http.Request) (*http.Response, error) {
+			active.Add(1)
+			select {
+			case <-release:
+				return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader(notFoundBody)), Header: make(http.Header)}, nil
+			case <-r.Context().Done():
+				return nil, r.Context().Err()
 			}
-			<-release
-			return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader(notFoundBody)), Header: make(http.Header)}, nil
 		})
 		sessions := make([]cron.Session, 8)
 		for i := range sessions {
 			sessions[i] = cron.Session{Agent: "example", SessionID: fmt.Sprint(i)}
 		}
-		done := make(chan error, 1)
+		done := make(chan RunUsage, 1)
 		go func() {
-			_, err := service.Usage(t.Context(), "run", cron.Summary{Sessions: &sessions})
-			done <- err
+			result, _ := service.Usage(t.Context(), "run", cron.Summary{Sessions: &sessions})
+			done <- result
 		}()
 		synctest.Wait()
-		gotMaximum := maximum.Load()
+		inFlight := active.Load()
 		close(release)
-		require.NoError(t, <-done)
-		require.EqualValues(t, 4, gotMaximum)
+		result := <-done
+		require.EqualValues(t, 8, inFlight)
+		for _, session := range result.Sessions {
+			require.Equal(t, "not_found", session.State)
+		}
 	})
 }
 
@@ -211,67 +212,21 @@ func TestUsageAssemblesRecordedSession(t *testing.T) {
 	}
 }
 
-func TestUsageQueueGetsFullLookupDeadline(t *testing.T) {
+func TestUsageCallerDeadlineExhaustsBudget(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		service, err := NewService(config.ResolvedAgentsView{URL: "https://agentsview.example"}, false)
 		require.NoError(t, err)
 		service.current.http.Transport = versionedTransport(func(r *http.Request) (*http.Response, error) {
-			select {
-			case <-time.After(1500 * time.Millisecond):
-				return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader(notFoundBody)), Header: make(http.Header)}, nil
-			case <-r.Context().Done():
-				return nil, r.Context().Err()
-			}
+			<-r.Context().Done()
+			return nil, r.Context().Err()
 		})
-		sessions := make([]cron.Session, 8)
-		for i := range sessions {
-			sessions[i] = cron.Session{Agent: "example", SessionID: fmt.Sprint(i)}
-		}
-		result, err := service.Usage(t.Context(), "run", cron.Summary{Sessions: &sessions})
-		require.NoError(t, err)
-		require.Len(t, result.Sessions, 8)
-		for _, session := range result.Sessions {
-			require.Equal(t, "not_found", session.State)
-		}
-	})
-}
-
-func TestUsageRequestBudgetExpiresWhileQueued(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		service, err := NewService(config.ResolvedAgentsView{URL: "https://agentsview.example"}, false)
-		require.NoError(t, err)
-		var versions, lookups atomic.Int32
-		service.current.http.Transport = usageRoundTripFunc(func(r *http.Request) (*http.Response, error) {
-			if r.URL.Path == "/api/v1/version" {
-				versions.Add(1)
-				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"api_version":15}`)), Header: make(http.Header)}, nil
-			}
-			lookups.Add(1)
-			return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader(notFoundBody)), Header: make(http.Header)}, nil
-		})
-		for range 4 {
-			service.slots <- struct{}{}
-		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
 		sessions := []cron.Session{{Agent: "example", SessionID: "id"}}
-		start := time.Now()
-		// The version check is the call that queues first; with every slot held it
-		// exhausts the request budget, so no lookup is ever admitted behind it.
-		result, err := service.Usage(t.Context(), "run", cron.Summary{Sessions: &sessions})
+		result, err := service.Usage(ctx, "run", cron.Summary{Sessions: &sessions})
 		require.NoError(t, err)
-		require.Equal(t, 5*time.Second, time.Since(start))
 		require.Equal(t, "budget_exhausted", result.Sessions[0].State)
 		require.Equal(t, "unknown", result.State)
-		synctest.Wait()
-		require.Zero(t, versions.Load())
-		require.Zero(t, lookups.Load())
-		for range 4 {
-			<-service.slots
-		}
-		result, err = service.Usage(t.Context(), "run", cron.Summary{Sessions: &sessions})
-		require.NoError(t, err)
-		require.Equal(t, "not_found", result.Sessions[0].State)
-		require.EqualValues(t, 1, versions.Load())
-		require.EqualValues(t, 1, lookups.Load())
 	})
 }
 
@@ -323,24 +278,6 @@ func TestUsageRejectsUnsupportedProducerVersion(t *testing.T) {
 			require.Zero(t, usageCalls.Load())
 		})
 	}
-}
-
-func TestProbeIndependentOfUsageSlots(t *testing.T) {
-	service, err := NewService(config.ResolvedAgentsView{URL: "https://agentsview.example"}, false)
-	require.NoError(t, err)
-	service.current.http.Transport = usageRoundTripFunc(func(r *http.Request) (*http.Response, error) {
-		body := notFoundBody
-		status := 404
-		if r.URL.Path == "/api/v1/version" {
-			body = `{"api_version":15}`
-			status = 200
-		}
-		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
-	})
-	for range 4 {
-		service.slots <- struct{}{}
-	}
-	require.Equal(t, "ok", service.Probe(t.Context()))
 }
 
 func TestUsageSupportedProducerVersions(t *testing.T) {
