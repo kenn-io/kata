@@ -104,12 +104,23 @@ func TestUIReadersBindIssueIDsAsOneParameter(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, snapshot.Issues, 4)
 	require.Len(t, snapshot.GraphIssues, 2)
+	require.Len(t, snapshot.Comments, 1)
+	assert.Equal(t, "Example comment", snapshot.Comments[0].Body)
+	require.Len(t, snapshot.CommentGraph.Comments, 1)
+	assert.Equal(t, "Example comment", snapshot.CommentGraph.Comments[0].Comment.Body)
 	for _, links := range [][]db.UILink{snapshot.CollectionLinks, snapshot.GraphLinks} {
 		require.Len(t, links, 1)
 		assert.Equal(t, source.UID, links[0].FromIssueUID)
 		assert.Equal(t, target.UID, links[0].ToIssueUID)
 		assert.Equal(t, "blocks", links[0].Type)
 	}
+
+	commentGraph, err := store.ReadCommentGraph(ctx, db.CommentGraphQuery{
+		ProjectID: project.ID, AllowedIssueIDs: ids, SelectedIssueID: source.ID,
+	})
+	require.NoError(t, err)
+	require.Len(t, commentGraph.Comments, 1)
+	assert.Equal(t, "Example comment", commentGraph.Comments[0].Comment.Body)
 
 	references, err := store.ReadUIReferences(ctx, db.UIReferencesQuery{
 		Limit: 20, AllowedIssueIDs: ids,
