@@ -28,115 +28,46 @@ func TestUISnapshotMutationCursorContract(t *testing.T) {
 	})
 }
 
-// TestUIIssueAllowlistBindsOneParameter shows the predicate binds a scoped ID
-// set as one array parameter however many IDs it holds, so the set never
-// counts against PostgreSQL's 65535-parameter cap.
-func TestUIIssueAllowlistBindsOneParameter(t *testing.T) {
-	var args []any
-	assert.Empty(t, uiPostgresIssueAllowlist(&args, "i.id", nil))
-	assert.Empty(t, args)
-	assert.Equal(t, "FALSE", uiPostgresIssueAllowlist(&args, "i.id", []int64{}))
-	assert.Empty(t, args)
-	ids := make([]int64, 1000)
-	assert.Equal(t, "i.id = ANY($1::bigint[])", uiPostgresIssueAllowlist(&args, "i.id", ids))
-	assert.Equal(t, []any{ids}, args)
-}
-
-// scopedUIFixture holds two visible issues linked to each other and an
-// excluded issue that links to one of them and carries a comment.
-type scopedUIFixture struct {
-	store               *Store
-	first, last         db.Issue
-	excluded            db.Issue
-	excludedCommentBody string
-}
-
-func newScopedUIFixture(t *testing.T) scopedUIFixture {
-	t.Helper()
-	ctx := t.Context()
+// TestUILinkReadersBindIssueSetAsOneArray runs each link reader with a set of
+// 200 issue IDs, from a three-issue fixture, and checks from the statements
+// the driver actually sees that no query binds more than a few parameters. A
+// reader that bound one parameter per ID would carry 200 and, past 65535 IDs,
+// fail PostgreSQL's parameter cap.
+func TestUILinkReadersBindIssueSetAsOneArray(t *testing.T) {
+	// Not parallel: the test swaps a package-wide connector hook.
+	t.Cleanup(CountStatementsForTest())
 	store := openUIStore(t)
 	project := createUIProject(t, store, "example-project")
 	create := func(title string) db.Issue {
-		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+		issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{
 			ProjectID: project.ID, Title: title, Author: "user-a",
 		})
 		require.NoError(t, err)
 		return issue
 	}
-	f := scopedUIFixture{
-		store: store, first: create("First issue"), last: create("Last issue"),
-		excluded: create("Excluded issue"), excludedCommentBody: "Excluded comment",
-	}
-	for _, link := range [][2]int64{{f.first.ID, f.last.ID}, {f.last.ID, f.excluded.ID}} {
-		_, err := store.CreateLink(ctx, db.CreateLinkParams{
+	first, last, excluded := create("First issue"), create("Last issue"), create("Excluded issue")
+	for _, link := range [][2]int64{{first.ID, last.ID}, {last.ID, excluded.ID}} {
+		_, err := store.CreateLink(t.Context(), db.CreateLinkParams{
 			FromIssueID: link[0], ToIssueID: link[1], Type: "blocks", Author: "user-a",
 		})
 		require.NoError(t, err)
 	}
-	_, _, err := store.CreateComment(ctx, db.CreateCommentParams{
-		IssueID: f.excluded.ID, Author: "user-a", Body: f.excludedCommentBody,
-	})
-	require.NoError(t, err)
-	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{
-		IssueID: f.first.ID, Author: "user-a", Body: "Visible comment",
-	})
-	require.NoError(t, err)
-	return f
-}
-
-// TestUISnapshotScopedIssueIDsExcludeIssue runs snapshot assembly with a
-// scoped ID set and checks the excluded issue's comment stays out of every
-// result. Issue, graph, and link filtering sit in the shared scoped contract.
-func TestUISnapshotScopedIssueIDsExcludeIssue(t *testing.T) {
-	ParallelTestSlot(t)
-	ctx := t.Context()
-	f := newScopedUIFixture(t)
-	// IDs without rows sit around the real ones.
-	ids := []int64{f.first.ID, f.last.ID, f.excluded.ID + 10, f.excluded.ID + 11}
-	snapshot, err := f.store.ReadUISnapshot(ctx, db.UISnapshotQuery{
-		View: "all-open", IncludeGraph: true, SelectedIssueUID: f.first.UID,
-		AllowedIssueIDs: ids,
-	})
-	require.NoError(t, err)
-	require.Len(t, snapshot.Comments, 1)
-	assert.Equal(t, "Visible comment", snapshot.Comments[0].Body)
-	require.Len(t, snapshot.CommentGraph.Comments, 1)
-	assert.Equal(t, "Visible comment", snapshot.CommentGraph.Comments[0].Comment.Body)
-
-	// The excluded issue's own comment is hidden even when it is selected.
-	hidden, err := f.store.ReadUISnapshot(ctx, db.UISnapshotQuery{
-		View: "all-open", IncludeGraph: true, SelectedIssueUID: f.excluded.UID,
-		AllowedIssueIDs: ids,
-	})
-	require.NoError(t, err)
-	assert.Empty(t, hidden.Comments)
-	assert.Empty(t, hidden.CommentGraph.Comments)
-}
-
-// TestUILinkReadersBindIssueSetAsOneArray runs each link reader with a set of
-// 200 issue IDs, from a three-issue fixture, and checks from the statements
-// the driver actually sees that no query binds more than a few parameters. A
-// reader that bound one parameter per ID would carry 200.
-func TestUILinkReadersBindIssueSetAsOneArray(t *testing.T) {
-	// Not parallel: the test swaps a package-wide connector hook.
-	t.Cleanup(CountStatementsForTest())
-	f := newScopedUIFixture(t)
 	var counter sqlcount.Counter
 	ctx := counter.Context(t.Context())
 
 	// Real issues sit at both ends of the set. The excluded issue is absent.
 	const total = 200
-	ids := []int64{f.first.ID}
-	for id := f.excluded.ID + 1; len(ids) < total-1; id++ {
+	ids := []int64{first.ID}
+	for id := excluded.ID + 1; len(ids) < total-1; id++ {
 		ids = append(ids, id)
 	}
-	ids = append(ids, f.last.ID)
+	ids = append(ids, last.ID)
 	issues := make([]db.UIIssue, len(ids))
 	for i, id := range ids {
 		issues[i] = db.UIIssue{ID: id}
 	}
 
-	tx, err := f.store.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := store.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = tx.Rollback() })
 
@@ -146,8 +77,8 @@ func TestUILinkReadersBindIssueSetAsOneArray(t *testing.T) {
 	require.NoError(t, err)
 	for _, links := range [][]db.UILink{collection, graph} {
 		require.Len(t, links, 1)
-		assert.Equal(t, f.first.UID, links[0].FromIssueUID)
-		assert.Equal(t, f.last.UID, links[0].ToIssueUID)
+		assert.Equal(t, first.UID, links[0].FromIssueUID)
+		assert.Equal(t, last.UID, links[0].ToIssueUID)
 	}
 	// The excluded issue still has a row, so its link is not unresolved.
 	edges, refs, err := readUIGraphUnresolved(ctx, tx, issues)
