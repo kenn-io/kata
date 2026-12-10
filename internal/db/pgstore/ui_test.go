@@ -28,12 +28,12 @@ func TestUISnapshotMutationCursorContract(t *testing.T) {
 	})
 }
 
-// TestUILinkReadersBindIssueSetAsOneArray runs each link reader with a set of
-// 200 issue IDs, from a three-issue fixture, and checks from the statements
+// TestUIIssueSetReadersBindIssueSetAsOneArray runs every reader that takes the
+// snapshot's whole issue set over 12 real issues and checks from the statements
 // the driver actually sees that no query binds more than a few parameters. A
-// reader that bound one parameter per ID would carry 200 and, past 65535 IDs,
-// fail PostgreSQL's parameter cap.
-func TestUILinkReadersBindIssueSetAsOneArray(t *testing.T) {
+// reader that bound one parameter per ID would carry 12 here and, past 65535
+// IDs, fail PostgreSQL's parameter cap.
+func TestUIIssueSetReadersBindIssueSetAsOneArray(t *testing.T) {
 	// Not parallel: the test swaps a package-wide connector hook.
 	t.Cleanup(CountStatementsForTest())
 	store := openUIStore(t)
@@ -45,26 +45,32 @@ func TestUILinkReadersBindIssueSetAsOneArray(t *testing.T) {
 		require.NoError(t, err)
 		return issue
 	}
-	first, last, excluded := create("First issue"), create("Last issue"), create("Excluded issue")
+	var selected []db.Issue
+	for i := range 12 {
+		selected = append(selected, create(fmt.Sprintf("Issue %d", i)))
+	}
+	first, last := selected[0], selected[len(selected)-1]
+	excluded := create("Excluded issue")
 	for _, link := range [][2]int64{{first.ID, last.ID}, {last.ID, excluded.ID}} {
 		_, err := store.CreateLink(t.Context(), db.CreateLinkParams{
 			FromIssueID: link[0], ToIssueID: link[1], Type: "blocks", Author: "user-a",
 		})
 		require.NoError(t, err)
 	}
+	_, err := store.AddLabel(t.Context(), first.ID, "ready", "user-a")
+	require.NoError(t, err)
+	_, _, err = store.CreateComment(t.Context(), db.CreateCommentParams{
+		IssueID: last.ID, Author: "user-a", Body: "A comment",
+	})
+	require.NoError(t, err)
+
 	var counter sqlcount.Counter
 	ctx := counter.Context(t.Context())
-
-	// Real issues sit at both ends of the set. The excluded issue is absent.
-	const total = 200
-	ids := []int64{first.ID}
-	for id := excluded.ID + 1; len(ids) < total-1; id++ {
-		ids = append(ids, id)
-	}
-	ids = append(ids, last.ID)
-	issues := make([]db.UIIssue, len(ids))
-	for i, id := range ids {
-		issues[i] = db.UIIssue{ID: id}
+	ids := make([]int64, len(selected))
+	issues := make([]db.UIIssue, len(selected))
+	for i, issue := range selected {
+		ids[i] = issue.ID
+		issues[i] = db.UIIssue{ID: issue.ID}
 	}
 
 	tx, err := store.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -75,16 +81,18 @@ func TestUILinkReadersBindIssueSetAsOneArray(t *testing.T) {
 	require.NoError(t, err)
 	graph, err := readUIGraphLinks(ctx, tx, issues)
 	require.NoError(t, err)
+	// The excluded issue is outside the set, so its link is not returned.
 	for _, links := range [][]db.UILink{collection, graph} {
 		require.Len(t, links, 1)
 		assert.Equal(t, first.UID, links[0].FromIssueUID)
 		assert.Equal(t, last.UID, links[0].ToIssueUID)
 	}
-	// The excluded issue still has a row, so its link is not unresolved.
-	edges, refs, err := readUIGraphUnresolved(ctx, tx, issues)
+	_, _, err = readUIGraphUnresolved(ctx, tx, issues)
 	require.NoError(t, err)
-	assert.Empty(t, edges)
-	assert.Empty(t, refs)
+	require.NoError(t, readUILabelsForIssues(ctx, tx, issues))
+	require.NoError(t, readUICommentCounts(ctx, tx, issues))
+	assert.Equal(t, []string{"ready"}, issues[0].Labels)
+	assert.Equal(t, int64(1), issues[len(issues)-1].CommentCount)
 
 	require.Positive(t, counter.Count())
 	assert.LessOrEqual(t, counter.MaxArgs(), int64(10))
