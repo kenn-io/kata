@@ -18,9 +18,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
 - Fail over quickly when a remote hub or daemon name resolves to several
   addresses and one stops answering. A connection to another host now gets 6
   seconds split across the resolved addresses (3 seconds each for two). Remote
-  request budgets in the CLI, `kata tui`, the Web UI daemon switcher, and hub
-  calls from the daemon are at least 11 seconds so a request can reach the
-  next address, and HTTP/2 connections whose peer goes silent are closed after
+  request budgets in the CLI, `kata tui`, the Web UI daemon switcher, and the
+  daemon's hub claim, connect, and rebind calls are at least 11 seconds so a
+  request can reach the next address, and HTTP/2 connections whose peer goes silent are closed after
   a missed ping. `kata claim` defaults to a 15-second budget so a spoke's
   forwarded hub claim has the same room. `kata events --tail` reconnects when
   its stream sends nothing, not even a heartbeat, for 60 seconds.
