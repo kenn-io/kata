@@ -4276,6 +4276,43 @@ describe('AppShell task selection', () => {
     expect(screen.queryByRole('status', { name: 'Loading comments' })).toBeNull()
   })
 
+  test('keeps an unsaved description while another task is open, until authority renews', async () => {
+    const props = {
+      route: { ...listRoute, issueUID: firstUID },
+      snapshot: twoTaskSnapshot(),
+      loading: false,
+      draftFenceGeneration: 0,
+      ...mutationProps(),
+      onNavigate: vi.fn(),
+      onCreateProject: vi.fn(async () => ({ changed: true })),
+    }
+    const { rerender } = render(AppShell, { props })
+    const openSecond = async () => {
+      const arrived = twoTaskSnapshot()
+      arrived.selected = {
+        ...arrived.selected!,
+        issue: { ...arrived.collection[1]!, body: 'Second body' },
+      }
+      await rerender({ ...props, route: { ...listRoute, issueUID: secondUID }, snapshot: arrived })
+    }
+    const description = () =>
+      screen.queryByRole<HTMLTextAreaElement>('textbox', { name: 'Edit description' })
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit description' }))
+    await fireEvent.input(screen.getByLabelText('Edit description'), {
+      target: { value: 'Half typed' },
+    })
+    await openSecond()
+    expect(description()).toBeNull()
+    await rerender(props)
+    expect(description()?.value).toBe('Half typed')
+
+    await openSecond()
+    await rerender({ ...props, draftFenceGeneration: 1, route: props.route })
+    await rerender({ ...props, draftFenceGeneration: 1 })
+    expect(description()).toBeNull()
+  })
+
   test('keeps the accepted task when the clicked task is not in the loaded list', async () => {
     const props = {
       route: { ...listRoute, issueUID: firstUID },

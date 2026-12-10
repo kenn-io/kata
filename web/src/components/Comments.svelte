@@ -1,6 +1,6 @@
 <script lang="ts">
   import DetailSection from './DetailSection.svelte'
-  import { tick } from 'svelte'
+  import { tick, untrack } from 'svelte'
   /* eslint-disable svelte/prefer-svelte-reactivity -- reference counts are a transient search-result lookup. */
   import { commentEvidenceLength, trimCommentEvidence } from '../lib/kata/commentEvidence'
   import { CommentRelations, CreationAttribution, authorName, creationFor } from '@kenn-io/kata-ui'
@@ -18,6 +18,7 @@
   } from '@kenn-io/kit-ui/utils/time'
 
   import type { UIIssueReference } from '../lib/api/generated'
+  import { TaskDrafts, type CommentDraft } from '../lib/kata/taskDrafts'
   import type { KataTaskDetail, KataCommentReplyIntent } from '../lib/kata/types'
 
   import type { KataCommentLink, KataReplyKind } from '@kenn-io/kata-ui'
@@ -46,6 +47,7 @@
     actionsDisabled?: boolean | undefined
     draftResetGeneration?: number | undefined
     draftFenceGeneration?: number | undefined
+    drafts?: TaskDrafts | undefined
     onAddComment: (
       uid: string,
       body: string,
@@ -75,6 +77,7 @@
     actionsDisabled = false,
     draftResetGeneration = 0,
     draftFenceGeneration = 0,
+    drafts = new TaskDrafts(),
     onAddComment,
   }: Props = $props()
 
@@ -108,11 +111,27 @@
     })
   })
 
-  let commentDraft = $state('')
+  // One instance per task (the parent keys it by uid): the draft arrives on
+  // mount and parks again on teardown.
+  const taskUID = untrack(() => issue.issue.uid)
+  let alive = true
+  let inflight: object | undefined
+  function fillComposer(draft: CommentDraft): boolean {
+    if (!alive || commentDraft !== '' || replyDraft) return false
+    commentDraft = draft.text
+    replyDraft = draft.reply ? { ...draft.reply, force: false } : undefined
+    return true
+  }
+  const restored = untrack(() => drafts.comments.take(taskUID, fillComposer))
+  let commentDraft = $state(restored?.text ?? '')
   let addingComment = $state(false)
   let composerElement = $state<HTMLFormElement>()
-  let replyDraft = $state<KataCommentReplyIntent | undefined>()
-  let lastInitialReply: KataCommentReplyIntent | undefined
+  let replyDraft = $state<KataCommentReplyIntent | undefined>(
+    restored?.reply ? { ...restored.reply, force: false } : undefined,
+  )
+  let lastInitialReply: KataCommentReplyIntent | undefined = untrack(() =>
+    restored ? initialReply : undefined,
+  )
   $effect(() => {
     if (initialReply !== lastInitialReply) {
       lastInitialReply = initialReply
@@ -172,7 +191,6 @@
   function linkLabel(link: KataCommentLink): string {
     return `${({ reply: 'Replies to', confirm: 'Confirms', refute: 'Refutes', supersede: 'Supersedes' } as Record<string, string>)[link.kind] ?? link.kind} ${link.handle ?? `(${link.status ?? 'unresolved'})`}${link.status && link.handle ? ` (${link.status})` : ''}`
   }
-  let commentDraftGeneration = $state(0)
   let commentDraftRevision = 0
   let lastDraftResetGeneration = $state<number | null>(null)
   let pendingCommentReset = $state<PendingDraftReset | null>(null)
@@ -186,9 +204,36 @@
       return tb - ta
     })
   })
-  const commentDraftFenced = $derived(
-    commentDraft.trim() !== '' && commentDraftGeneration !== draftFenceGeneration,
+
+  $effect(
+    () => () =>
+      untrack(() => {
+        alive = false
+        const pending = pendingCommentReset
+        const posted =
+          pending !== null &&
+          pending.value === commentDraft &&
+          pending.revision === commentDraftRevision
+        if (posted || (commentDraft === '' && !replyDraft)) return
+        drafts.comments.park(
+          taskUID,
+          { text: commentDraft, reply: replyDraft ? { ...replyDraft } : undefined },
+          inflight,
+        )
+      }),
   )
+
+  let lastDraftFenceGeneration: number | null = null
+  $effect(() => {
+    const generation = draftFenceGeneration
+    if (lastDraftFenceGeneration !== null && generation !== lastDraftFenceGeneration) {
+      commentDraft = ''
+      replyDraft = undefined
+      failedReplyKey = undefined
+      pendingCommentReset = null
+    }
+    lastDraftFenceGeneration = generation
+  })
 
   $effect(() => {
     const nextGeneration = draftResetGeneration
@@ -213,18 +258,11 @@
   function updateCommentDraft(value: string): void {
     if (value !== commentDraft && replyDraft?.force) replyDraft = { ...replyDraft, force: false }
     commentDraft = value
-    if (!actionsDisabled) commentDraftGeneration = draftFenceGeneration
     commentDraftRevision += 1
   }
 
   async function submitComment(): Promise<void> {
-    if (
-      actionsDisabled ||
-      commentDraftFenced ||
-      evidenceTooShort ||
-      (replyDraft && issue.issue.status !== 'open')
-    )
-      return
+    if (actionsDisabled || evidenceTooShort || (replyDraft && issue.issue.status !== 'open')) return
     const draft = commentDraft
     const body = replyDraft ? trimCommentEvidence(draft) : draft.trim()
     if (!body) return
@@ -233,14 +271,24 @@
     const draftRevision = commentDraftRevision
     const intent = replyDraft ? { ...replyDraft } : undefined
     const submittedReplyKey = currentReplyKey
-    const ok = intent
-      ? await onAddComment(mutationUID, body, intent)
-      : await onAddComment(mutationUID, body)
+    const token = {}
+    inflight = token
+    let ok = false
+    try {
+      ok = intent
+        ? await onAddComment(mutationUID, body, intent)
+        : await onAddComment(mutationUID, body)
+    } finally {
+      if (inflight === token) inflight = undefined
+    }
+    if (!alive) {
+      drafts.comments.settle(mutationUID, token, ok)
+      return
+    }
     if (!ok) {
       failedReplyKey = submittedReplyKey
       return
     }
-    if (issue.issue.uid !== mutationUID) return
     failedReplyKey = undefined
     if (intent && replyDraft?.replyTo === intent.replyTo && replyDraft?.kind === intent.kind) {
       replyDraft = undefined
@@ -320,7 +368,6 @@
       class="comment-submit"
       label="Add comment"
       disabled={actionsDisabled ||
-        commentDraftFenced ||
         evidenceTooShort ||
         (replyDraft ? trimCommentEvidence(commentDraft) : commentDraft.trim()) === '' ||
         Boolean(replyDraft && issue.issue.status !== 'open')}
@@ -328,7 +375,7 @@
     {#if duplicateReply}<Button
         size="sm"
         label="Send another reply"
-        disabled={actionsDisabled || commentDraftFenced || evidenceTooShort}
+        disabled={actionsDisabled || evidenceTooShort}
         onclick={() => {
           if (replyDraft) replyDraft = { ...replyDraft, force: true }
           void submitComment()

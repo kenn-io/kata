@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte'
 import type { ComponentProps } from 'svelte'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
   KataProjectSummary,
   KataTaskDetail,
@@ -9,6 +9,7 @@ import type {
 } from '../lib/kata/types'
 import type { UIIssueReference } from '../lib/api/generated'
 
+import { TaskDrafts } from '../lib/kata/taskDrafts'
 import IssueDetail from './IssueDetail.svelte'
 
 type IssueDetailProps = ComponentProps<typeof IssueDetail>
@@ -579,4 +580,193 @@ it('disables attachment uploads with blocked authority or disabled actions', asy
   expect(screen.getByRole('button', { name: 'Attach files' }).hasAttribute('disabled')).toBe(true)
   await view.rerender({ authorityBlocked: false, actionsDisabled: true })
   expect(screen.getByRole('button', { name: 'Attach files' }).hasAttribute('disabled')).toBe(true)
+})
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((r) => (resolve = r))
+  return { promise, resolve }
+}
+
+const taskA = (overrides: Partial<KataTaskDetail['issue']> = {}) =>
+  makeIssue({ content_revision: 1, ...overrides })
+const taskB = () => makeIssue({ uid: 'issue-2', id: 2, short_id: 'I-2', title: 'Second task' })
+const settle = () => new Promise((resolve) => setTimeout(resolve))
+const editor = () =>
+  screen.queryByRole<HTMLTextAreaElement>('textbox', { name: 'Edit description' })
+async function typeBody(value: string) {
+  await fireEvent.click(screen.getByRole('button', { name: 'Edit description' }))
+  await fireEvent.input(screen.getByLabelText('Edit description'), { target: { value } })
+}
+
+describe('IssueDetail drafts kept while away', () => {
+  beforeEach(cleanup)
+  afterEach(cleanup)
+
+  it('brings an unsaved description back after visiting another task', async () => {
+    const drafts = new TaskDrafts()
+    const view = renderDetail({ issue: taskA(), drafts })
+    await typeBody('Two paragraphs\n\nof text')
+    await view.rerender({ issue: taskB() })
+    expect(editor()).toBeNull()
+    await view.rerender({ issue: taskA() })
+    expect(editor()?.value).toBe('Two paragraphs\n\nof text')
+  })
+
+  it('brings it back after the task closes and reopens', async () => {
+    const drafts = new TaskDrafts()
+    const first = renderDetail({ issue: taskA(), drafts })
+    await typeBody('Left open')
+    first.unmount()
+    renderDetail({ issue: taskA(), drafts })
+    expect(editor()?.value).toBe('Left open')
+  })
+
+  it('forgets a saved description, even when the user leaves at once', async () => {
+    const drafts = new TaskDrafts()
+    const view = renderDetail({ issue: taskA(), drafts })
+    await typeBody('Saved text')
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await view.rerender({ issue: taskB() })
+    await view.rerender({ issue: taskA() })
+    expect(editor()).toBeNull()
+  })
+
+  it.each(['Cancel', 'Escape'])('forgets a description closed with %s', async (how) => {
+    const drafts = new TaskDrafts()
+    const view = renderDetail({ issue: taskA(), drafts })
+    await typeBody('Dropped text')
+    if (how === 'Cancel') await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    else await fireEvent.keyDown(screen.getByLabelText('Edit description'), { key: 'Escape' })
+    await view.rerender({ issue: taskB() })
+    await view.rerender({ issue: taskA() })
+    expect(editor()).toBeNull()
+  })
+
+  it('stays empty when a save lands after the user left, and opens with the text when it fails', async () => {
+    for (const ok of [true, false]) {
+      const drafts = new TaskDrafts()
+      const save = deferred<boolean>()
+      const view = renderDetail({ issue: taskA(), drafts, onEditIssue: () => save.promise })
+      await typeBody('Sending')
+      await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      await view.rerender({ issue: taskB() })
+      save.resolve(ok)
+      await settle()
+      expect(screen.getByRole('button', { name: 'Edit description' })).toBeTruthy()
+      await view.rerender({ issue: taskA() })
+      if (ok) expect(editor()).toBeNull()
+      else expect(editor()?.value).toBe('Sending')
+      cleanup()
+    }
+  })
+
+  it('opens with the text when a save fails after the user returned mid-save, and stays closed on success', async () => {
+    for (const ok of [true, false]) {
+      const drafts = new TaskDrafts()
+      const save = deferred<boolean>()
+      const view = renderDetail({ issue: taskA(), drafts, onEditIssue: () => save.promise })
+      await typeBody('Sending')
+      await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      await view.rerender({ issue: taskB() })
+      await view.rerender({ issue: taskA() })
+      expect(editor()).toBeNull()
+      save.resolve(ok)
+      await settle()
+      if (ok) expect(editor()).toBeNull()
+      else expect(editor()?.value).toBe('Sending')
+      cleanup()
+    }
+  })
+
+  it('keeps the text of a save that failed while the pane was unmounted', async () => {
+    const drafts = new TaskDrafts()
+    const save = deferred<boolean>()
+    const first = renderDetail({ issue: taskA(), drafts, onEditIssue: () => save.promise })
+    await typeBody('Sending')
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    first.unmount()
+    save.resolve(false)
+    await settle()
+    renderDetail({ issue: taskA(), drafts })
+    expect(editor()?.value).toBe('Sending')
+  })
+
+  it('shows the conflict warning on return and saves against the refreshed revision', async () => {
+    const drafts = new TaskDrafts()
+    const save = deferred<boolean>()
+    const onEditIssue = vi.fn(() => save.promise)
+    const view = renderDetail({ issue: taskA(), drafts, onEditIssue })
+    await typeBody('My version')
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await view.rerender({ issue: taskA({ body: 'Theirs', content_revision: 2 }) })
+    save.resolve(false)
+    await settle()
+    expect(screen.getByText(/Someone changed this task/)).toBeTruthy()
+    await view.rerender({ issue: taskB() })
+    await view.rerender({ issue: taskA({ body: 'Theirs', content_revision: 2 }) })
+    expect(editor()?.value).toBe('My version')
+    expect(screen.getByText(/Someone changed this task/)).toBeTruthy()
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(onEditIssue).toHaveBeenLastCalledWith('issue-1', {
+      body: 'My version',
+      expected_content_revision: 2,
+    })
+  })
+
+  it('shows the conflict warning when the failure lands after the return', async () => {
+    const drafts = new TaskDrafts()
+    const save = deferred<boolean>()
+    const view = renderDetail({ issue: taskA(), drafts, onEditIssue: () => save.promise })
+    await typeBody('My version')
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await view.rerender({ issue: taskB() })
+    await view.rerender({ issue: taskA({ body: 'Theirs', content_revision: 2 }) })
+    save.resolve(false)
+    await settle()
+    expect(editor()?.value).toBe('My version')
+    expect(screen.getByText(/Someone changed this task/)).toBeTruthy()
+  })
+
+  it('returns only text typed after a save whose refresh has not advanced', async () => {
+    const drafts = new TaskDrafts()
+    const view = renderDetail({ issue: taskA(), drafts })
+    await typeBody('Saved text')
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await settle()
+    await fireEvent.input(screen.getByLabelText('Edit description'), {
+      target: { value: 'Saved text and more' },
+    })
+    await view.rerender({ issue: taskB() })
+    await view.rerender({ issue: taskA() })
+    expect(editor()?.value).toBe('Saved text and more')
+    await fireEvent.keyDown(screen.getByLabelText('Edit description'), { key: 'Escape' })
+    await view.rerender({ issue: taskB() })
+    await view.rerender({ issue: taskA() })
+    expect(editor()).toBeNull()
+  })
+
+  it('does not return the saved text when the refresh has not advanced', async () => {
+    const drafts = new TaskDrafts()
+    const view = renderDetail({ issue: taskA(), drafts })
+    await typeBody('Saved text')
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await settle()
+    await view.rerender({ issue: taskB() })
+    await view.rerender({ issue: taskA() })
+    expect(editor()).toBeNull()
+  })
+
+  it('clears a parked and a mounted draft on a fence bump', async () => {
+    const drafts = new TaskDrafts()
+    const view = renderDetail({ issue: taskA(), drafts, draftFenceGeneration: 0 })
+    await typeBody('Parked')
+    await view.rerender({ issue: taskB() })
+    drafts.clear()
+    await view.rerender({ issue: taskA() })
+    expect(editor()).toBeNull()
+    await typeBody('Mounted')
+    await view.rerender({ draftFenceGeneration: 1 })
+    expect(editor()).toBeNull()
+  })
 })

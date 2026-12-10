@@ -3,6 +3,7 @@ import type { TypeaheadOption } from '@kenn-io/kit-ui'
 import type { UIIssueReference } from '../lib/api/generated'
 import type { AttentionViewer } from '../lib/kata/attention'
 import type { KataLinkFilters } from '../lib/kata/linkFilters'
+import type { TaskDrafts } from '../lib/kata/taskDrafts'
 import type {
   KataCommentReplyIntent,
   KataCreateRecurrenceInput,
@@ -48,6 +49,8 @@ export interface IssueEditorProps {
   administrativeActionsAllowed?: boolean | undefined
   draftResetGeneration?: number | undefined
   draftFenceGeneration?: number | undefined
+  // Unsaved description and comment text, kept while the user is on another task.
+  drafts?: TaskDrafts | undefined
   movePending?: boolean | undefined
   onMoveIssue: (toProjectUID: string) => boolean | Promise<boolean>
   onPatchMetadata: (uid: string, patch: Record<string, unknown>) => boolean | Promise<boolean>

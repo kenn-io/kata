@@ -38,6 +38,7 @@
   } from '../lib/kata/authority'
   import { type BoardColumnID, type BoardMovePlan } from '../lib/kata/board'
   import { attentionViewer } from '../lib/kata/attention'
+  import { TaskDrafts } from '../lib/kata/taskDrafts'
   import { createKataLinkFilters, type KataLinkFilters } from '../lib/kata/linkFilters'
   import { normalizeKataUISnapshot, withPendingSelection } from '../lib/kata/projection'
   import { localDateString } from '../lib/kata/dates'
@@ -751,6 +752,15 @@
     void draftFenceGeneration
     githubRepository = ''
     githubError = ''
+  })
+  // Unsaved description and comment text outlives a task view; a session end or
+  // server switch destroys the shell, and a renewal clears it here.
+  const taskDrafts = new TaskDrafts()
+  let lastTaskDraftFence: number | null = null
+  $effect(() => {
+    const generation = draftFenceGeneration
+    if (lastTaskDraftFence !== null && generation !== lastTaskDraftFence) taskDrafts.clear()
+    lastTaskDraftFence = generation
   })
   let firstDraft = $state('')
   let firstDraftKey: string | undefined
@@ -1661,6 +1671,7 @@
         administrativeActionsAllowed={!scopedAuthority}
         {draftResetGeneration}
         {draftFenceGeneration}
+        drafts={taskDrafts}
         movePending={mutationPending}
         {onMoveIssue}
         {onPatchMetadata}

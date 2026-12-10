@@ -3,9 +3,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { UIIssueReference } from '../lib/api/generated'
 import type { KataTaskDetail } from '../lib/kata/types'
+import { TaskDrafts } from '../lib/kata/taskDrafts'
 import Comments from './Comments.svelte'
 
 type Reference = UIIssueReference
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((r) => (resolve = r))
+  return { promise, resolve }
+}
 
 describe('Comments', () => {
   afterEach(cleanup)
@@ -59,36 +66,149 @@ describe('Comments', () => {
     expect(screen.getByLabelText<HTMLTextAreaElement>('Comment').value).toBe('')
   })
 
-  it('fences an old-authority draft until the user edits it under current authority', async () => {
-    const onAddComment = vi.fn(async () => true)
-    const view = renderComments({ onAddComment, draftFenceGeneration: 0 })
-
-    const composer = screen.getByLabelText<HTMLTextAreaElement>('Comment')
-    await fireEvent.input(composer, { target: { value: 'Old authority draft' } })
+  it('empties the composer and reply when authority renews', async () => {
+    const view = renderComments({
+      initialReply: { replyTo: 'target-one', kind: 'confirm', force: false },
+      draftFenceGeneration: 0,
+    })
+    await fireEvent.input(screen.getByLabelText('Reply evidence'), {
+      target: { value: 'Old authority draft' },
+    })
     await view.rerender({ draftFenceGeneration: 1 })
 
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add comment' }).disabled).toBe(
-      true,
-    )
-
-    await fireEvent.input(composer, { target: { value: 'Old authority draft, reviewed' } })
-    await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
-
-    expect(onAddComment).toHaveBeenCalledWith('issue-1', 'Old authority draft, reviewed')
+    expect(screen.getByLabelText<HTMLTextAreaElement>('Comment').value).toBe('')
+    expect(screen.queryByLabelText('Reply kind')).toBeNull()
   })
 
-  it('does not accept draft edits made while replacement authority is pending', async () => {
-    const view = renderComments({ draftFenceGeneration: 0 })
-    const composer = screen.getByLabelText<HTMLTextAreaElement>('Comment')
+  it('leaves an empty composer after a post whose refresh failed and authority renewed', async () => {
+    const onAddComment = vi.fn(async () => true)
+    const view = renderComments({ onAddComment, draftFenceGeneration: 0 })
+    await fireEvent.input(screen.getByLabelText('Comment'), { target: { value: 'Posted' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
+    await view.rerender({ draftFenceGeneration: 1 })
+    expect(screen.getByLabelText<HTMLTextAreaElement>('Comment').value).toBe('')
+  })
 
-    await fireEvent.input(composer, { target: { value: 'Old authority draft' } })
-    await view.rerender({ actionsDisabled: true, draftFenceGeneration: 1 })
-    await fireEvent.input(composer, { target: { value: 'Edited during renewal' } })
-    await view.rerender({ actionsDisabled: false })
+  describe('drafts kept while away', () => {
+    const composer = () => screen.getByLabelText<HTMLTextAreaElement>('Comment')
 
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add comment' }).disabled).toBe(
-      true,
+    it('brings typed text back after a remount', async () => {
+      const drafts = new TaskDrafts()
+      const first = renderComments({ drafts })
+      await fireEvent.input(composer(), { target: { value: 'Half typed' } })
+      first.unmount()
+      renderComments({ drafts })
+      expect(composer().value).toBe('Half typed')
+    })
+
+    it('keeps the reply target and kind', async () => {
+      const drafts = new TaskDrafts()
+      const first = renderComments({
+        drafts,
+        initialReply: { replyTo: 'target-one', kind: 'confirm', force: false },
+      })
+      await fireEvent.input(screen.getByLabelText('Reply evidence'), {
+        target: { value: 'Evidence typed for the confirmation' },
+      })
+      first.unmount()
+      renderComments({ drafts })
+      expect(screen.getByLabelText<HTMLTextAreaElement>('Reply evidence').value).toBe(
+        'Evidence typed for the confirmation',
+      )
+      expect(
+        screen.getByRole('radio', { name: 'Confirm, with evidence' }).getAttribute('aria-checked'),
+      ).toBe('true')
+    })
+
+    it('forgets a posted comment', async () => {
+      const drafts = new TaskDrafts()
+      const first = renderComments({ drafts })
+      await fireEvent.input(composer(), { target: { value: 'Posted text' } })
+      await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
+      first.unmount()
+      renderComments({ drafts })
+      expect(composer().value).toBe('')
+    })
+
+    it('shows an empty composer while a post runs, and stays empty when it succeeds', async () => {
+      const drafts = new TaskDrafts()
+      const post = deferred<boolean>()
+      const onCancelReply = vi.fn()
+      const first = renderComments({ drafts, onAddComment: () => post.promise, onCancelReply })
+      await fireEvent.input(composer(), { target: { value: 'In flight' } })
+      await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
+      first.unmount()
+      renderComments({ drafts })
+      expect(composer().value).toBe('')
+      post.resolve(true)
+      await waitFor(() => expect(composer().value).toBe(''))
+      expect(onCancelReply).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['rejected', false],
+      ['uncertain', false],
+    ])(
+      'returns the text with its target when a post fails (%s) during the return',
+      async (_n, ok) => {
+        const drafts = new TaskDrafts()
+        const post = deferred<boolean>()
+        const first = renderComments({
+          drafts,
+          onAddComment: () => post.promise,
+          initialReply: { replyTo: 'target-one', kind: 'refute', force: false },
+        })
+        await fireEvent.input(screen.getByLabelText('Reply evidence'), {
+          target: { value: 'Evidence that is long enough to post for this refutation' },
+        })
+        await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
+        first.unmount()
+        renderComments({ drafts })
+        expect(composer().value).toBe('')
+        post.resolve(ok)
+        await waitFor(() =>
+          expect(screen.getByLabelText<HTMLTextAreaElement>('Reply evidence').value).toBe(
+            'Evidence that is long enough to post for this refutation',
+          ),
+        )
+      },
     )
+
+    it('keeps text from a post that failed after the user left, for a later return', async () => {
+      const drafts = new TaskDrafts()
+      const post = deferred<boolean>()
+      const first = renderComments({ drafts, onAddComment: () => post.promise })
+      await fireEvent.input(composer(), { target: { value: 'Lost post' } })
+      await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
+      first.unmount()
+      post.resolve(false)
+      await new Promise((resolve) => setTimeout(resolve))
+      renderComments({ drafts })
+      expect(composer().value).toBe('Lost post')
+    })
+
+    it('returns only text typed after a post whose refresh has not advanced', async () => {
+      const drafts = new TaskDrafts()
+      const first = renderComments({ drafts })
+      await fireEvent.input(composer(), { target: { value: 'Posted' } })
+      await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
+      await fireEvent.input(composer(), { target: { value: 'Posted and more' } })
+      first.unmount()
+      renderComments({ drafts })
+      expect(composer().value).toBe('Posted and more')
+    })
+
+    it('returns text edited back to the posted string', async () => {
+      const drafts = new TaskDrafts()
+      const first = renderComments({ drafts })
+      await fireEvent.input(composer(), { target: { value: 'Posted' } })
+      await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
+      await fireEvent.input(composer(), { target: { value: 'Posted!' } })
+      await fireEvent.input(composer(), { target: { value: 'Posted' } })
+      first.unmount()
+      renderComments({ drafts })
+      expect(composer().value).toBe('Posted')
+    })
   })
 
   it('inserts short references and qualifies duplicate names', async () => {
