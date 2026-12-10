@@ -2173,6 +2173,26 @@ describe('App', () => {
     )
 
     it.each([
+      [
+        'cannot derive project name outside a workspace',
+        'Pick a Git repository, or type a project name.',
+      ],
+      ['project name taken', 'validation: project name taken'],
+    ])('shows a failed link once, in the dialog (%s)', async (detail, shown) => {
+      stubLocalDaemon(() =>
+        Response.json({ error: { code: 'validation', message: detail } }, { status: 400 }),
+      )
+
+      const dialog = await linkFromEmptyState()
+
+      await waitFor(() => {
+        expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toEqual([shown])
+        expect(document.querySelector('.mutation-message')).toBeNull()
+      })
+      expect(within(dialog).getByRole('alert').textContent).toBe(shown)
+    })
+
+    it.each([
       ['the roster disallows linking', { linkingAllowed: false }],
       ['the roster requires authentication', { rosterStatus: 401 }],
     ])('hides Add repository on a direct target when %s', async (_, options) => {
@@ -4309,6 +4329,72 @@ describe('App', () => {
     expect(await screen.findByText('Imported GitHub issue')).toBeTruthy()
     expect(existing.project.metadata.role).toBe('inbox')
     expect(snapshotViews.every((view) => view === 'all-open')).toBe(true)
+  })
+
+  const missingGitHubCredentials =
+    'no GitHub credentials for github.com/dana/site: configure [[github_sync.app]], set KATA_GITHUB_TOKEN with [github_sync].token_host = "github.com", or run `gh auth login --hostname github.com`'
+
+  function stubFailedImport(detail: string) {
+    history.replaceState(null, '', '/kata#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const current = snapshot()
+    current.capabilities.actor_policy = 'request'
+    current.catalog = []
+    current.collection = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        const url = new URL(request.url)
+        if (request.method === 'POST' && url.pathname === '/api/v1/ui/github-import')
+          return Response.json({ error: { code: 'validation', message: detail } }, { status: 400 })
+        if (request.method === 'POST' && url.pathname === '/api/v1/projects')
+          return Response.json(
+            { error: { code: 'conflict', message: 'project name taken' } },
+            { status: 409 },
+          )
+        return Response.json(current, { headers: { ETag: '"snapshot-1"' } })
+      }),
+    )
+  }
+
+  async function bringIn(): Promise<void> {
+    render(App)
+    const field = await screen.findByRole('textbox', { name: 'GitHub repository' })
+    await fireEvent.input(field, { target: { value: 'dana/site' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Bring in' }))
+  }
+
+  it.each([
+    [
+      missingGitHubCredentials,
+      'Install GitHub CLI and run `gh auth login` on the computer that runs Kata, then try again. If you just installed GitHub CLI, restart Kata first.',
+    ],
+    ['repository not found: dana/site', 'validation: repository not found: dana/site'],
+  ])('shows a failed GitHub import once, under the form (%s)', async (detail, shown) => {
+    stubFailedImport(detail)
+    await bringIn()
+    await waitFor(() => {
+      expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toEqual([shown])
+      expect(document.querySelector('.mutation-message')).toBeNull()
+    })
+  })
+
+  it('keeps the banner for another failed write after a failed import', async () => {
+    stubFailedImport(missingGitHubCredentials)
+    await bringIn()
+    await screen.findByText(/Install GitHub CLI/)
+    const input = await screen.findByRole('textbox', { name: 'Quick capture' })
+    await fireEvent.input(input, { target: { value: 'Renew passport' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() =>
+      expect(document.querySelector('.mutation-message')?.textContent).toBe(
+        'conflict: project name taken',
+      ),
+    )
   })
 
   function stubFirstRunWrites({

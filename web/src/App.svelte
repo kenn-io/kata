@@ -716,7 +716,13 @@
       importGitHubProject(context.body({ repository }, requestActor)),
     )
     if (!accepted)
-      throw new Error(mutationMessage(mutationState) ?? 'Could not import GitHub issues.')
+      throw new Error(
+        actionFailure(
+          (detail) => detail.includes('no GitHub credentials for '),
+          'Install GitHub CLI and run `gh auth login` on the computer that runs Kata, then try again. If you just installed GitHub CLI, restart Kata first.',
+          'Could not import GitHub issues.',
+        ),
+      )
   }
 
   async function listFolders(path?: string): Promise<UIFoldersResponseBody> {
@@ -756,7 +762,13 @@
       return result
     })
     if (!accepted || !linked) {
-      throw new Error(mutationMessage(mutationState) ?? 'Could not link this repository.')
+      throw new Error(
+        actionFailure(
+          (detail) => detail === 'cannot derive project name outside a workspace',
+          'Pick a Git repository, or type a project name.',
+          'Could not link this repository.',
+        ),
+      )
     }
     return { projectUID: linked.uid, ...(warning ? { warning } : {}) }
   }
@@ -1377,6 +1389,20 @@
   async function refreshMutationAuthority(): Promise<boolean> {
     const accepted = await refreshSnapshot(true)
     return accepted && authority?.stale === false && authority.canMutate
+  }
+
+  // The form or dialog that started the write shows its error, so the banner
+  // stays quiet. A known validation detail becomes a next step for people.
+  function actionFailure(
+    recognises: (detail: string) => boolean,
+    plain: string,
+    fallback: string,
+  ): string {
+    const state = mutationState
+    mutationState = { kind: 'idle' }
+    if (state.kind === 'domain-error' && state.code === 'validation' && recognises(state.detail))
+      return plain
+    return mutationMessage(state) ?? fallback
   }
 
   function mutationMessage(state: MutationState): string | undefined {
