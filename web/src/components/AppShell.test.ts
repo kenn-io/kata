@@ -2013,10 +2013,8 @@ describe('AppShell', () => {
         },
       })
 
-      const host = expected.match(/on (\S+) to finish/)?.[1]
-      const guidance = await screen.findByText(/to finish\./)
-      if (host) expect(guidance.textContent).toContain(host)
-      expect(guidance.textContent).not.toContain('proxy.example')
+      expect(await screen.findByText(expected)).not.toBeNull()
+      if (location.includes('proxy')) expect(screen.queryByText(/proxy\.example/)).toBeNull()
     },
   )
 

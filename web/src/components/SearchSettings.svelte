@@ -236,7 +236,7 @@
       })
       if (post === posts && !response.ok) {
         restartDeadline = 0
-        requestError = "Couldn't restart the server. Try again."
+        requestError = "Couldn't restart Kata. Try again."
       }
     } catch {
       // A lost response can mean the daemon is restarting.
@@ -309,7 +309,7 @@
             icon={errorIcon}
             message={setupDetails
               ? restarting
-                ? "Couldn't restart the server. Try again."
+                ? "Couldn't restart Kata. Try again."
                 : "Couldn't turn on search by meaning."
               : failure}
           />

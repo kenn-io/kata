@@ -333,7 +333,7 @@ describe('SearchSettings', () => {
     await settle()
     await fireEvent.click(screen.getByRole('button', { name: 'Restart Kata…' }))
     expect(
-      within(screen.getByRole('alert')).getByText("Couldn't restart the server. Try again.", {
+      within(screen.getByRole('alert')).getByText("Couldn't restart Kata. Try again.", {
         exact: true,
       }),
     ).not.toBeNull()
@@ -567,6 +567,49 @@ describe('SearchSettings', () => {
       )
       if (restarting) expect(details).toBeNull()
       else expect(details).not.toBeNull()
+    },
+  )
+
+  test.each([undefined, 'daemon.example'])(
+    'shows the manual restart step for host=%s after download',
+    async (remoteHost) => {
+      vi.useFakeTimers()
+      const read = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(Response.json(status()))
+        .mockResolvedValue(
+          Response.json(
+            status({
+              can_change: false,
+              job: { state: 'restart', downloaded: 290_000_000, total: 290_000_000 },
+            }),
+          ),
+        )
+      setGeneratedFetch(read)
+      const postFetch = vi.fn<typeof fetch>(async () =>
+        Response.json(
+          status({
+            can_change: false,
+            job: { state: 'downloading', downloaded: 0, total: 290_000_000 },
+          }),
+          { status: 202 },
+        ),
+      )
+      render(SearchSettings, {
+        props: { canAdministerDaemon: true, postFetch, remoteHost },
+      })
+      await settle()
+      await fireEvent.click(screen.getByRole('button', { name: 'Turn on' }))
+      await settle()
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(
+        screen.getByText(
+          remoteHost
+            ? `Restart the server on ${remoteHost} to finish.`
+            : 'Restart the server to finish.',
+        ),
+      ).not.toBeNull()
+      expect(screen.queryByRole('button', { name: 'Restart Kata…' })).toBeNull()
     },
   )
 
