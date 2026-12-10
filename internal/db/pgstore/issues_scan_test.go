@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -119,4 +120,32 @@ func TestIssueDestinationsMapsSelectPositionsToFields(t *testing.T) {
 	assert.True(t, issue.ClosedAt.Equal(time.Date(2026, 5, 24, 14, 2, 0, 0, time.UTC)))
 	require.NotNil(t, issue.DeletedAt)
 	assert.True(t, issue.DeletedAt.Equal(time.Date(2026, 5, 25, 15, 3, 0, 0, time.UTC)))
+}
+
+func TestUIDPrefixUpperBound(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		prefix string
+		want   string
+		wantOK bool
+	}{
+		{name: "ascii", prefix: "01ZX", want: "01ZY", wantOK: true},
+		{name: "ascii Z wraps to bracket", prefix: "01ZZ", want: "01Z[", wantOK: true},
+		{name: "lowercase", prefix: "02hznq7v", want: "02hznq7w", wantOK: true},
+		{name: "skips surrogate range", prefix: "a\uD7FF", want: "a\uE000", wantOK: true},
+		{name: "carries past max rune", prefix: "a" + string(utf8.MaxRune), want: "b", wantOK: true},
+		{name: "all max rune has no upper bound", prefix: string(utf8.MaxRune), want: "", wantOK: false},
+		{name: "empty", prefix: "", want: "", wantOK: false},
+		{name: "invalid utf8", prefix: string([]byte{0xff}), want: "", wantOK: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := uidPrefixUpperBound(tc.prefix)
+			assert.Equal(t, tc.wantOK, ok)
+			assert.Equal(t, tc.want, got)
+			if ok {
+				assert.True(t, utf8.ValidString(got))
+				assert.Less(t, tc.prefix, got)
+			}
+		})
+	}
 }
