@@ -9,6 +9,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Get a price for each session of a run with many recorded sessions in
+  `kata cron run usage`. The daemon now looks up all of a run's sessions in
+  AgentsView at once. It used to send four lookups at a time across every usage
+  read, so later sessions could report `usage lookup budget exhausted; retry`
+  while waiting their turn. See [live run cost](reference/cron.md#live-run-cost).
 - Mirror a GitLab project's issues, user notes, and same-project parent links
   into Kata with `kata sync gitlab enable`, including nested groups and
   self-managed hosts. Status is one-way by default; `--status-sync=two-way`
