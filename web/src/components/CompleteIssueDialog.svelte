@@ -121,7 +121,6 @@
     return completeReason === 'wontfix' ? `optional; ${minimum} if written` : minimum
   }
 
-  // What still blocks Complete, evidence or target before the note.
   function missingReason(): string | undefined {
     const length = completeMessage.trim().length
     if (completeReason === 'done' && evidenceValue.trim().length === 0) {
