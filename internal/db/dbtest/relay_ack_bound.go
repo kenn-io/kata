@@ -16,7 +16,13 @@ import (
 // a count above the number of deliveries.
 func RunRelayAckTouchesOnlyUnacknowledgedRows(t *testing.T, store db.Storage, backend Backend) {
 	require.NotNil(t, backend.InstallRelayAckRowCounter)
-	const deliveries, batch = 1000, 100
+	// Keep the fixture small: the row trigger measures exact UPDATE matches, so
+	// four batches already distinguish per-batch updates (deliveries) from
+	// prefix rewrites (batch * n * (n+1) / 2). Seeding hundreds of serializable
+	// CreateIssue transactions while parallel conformance tests hold
+	// serializable snapshots open overflows PostgreSQL's cluster-wide SIReadLock
+	// table under default max_pred_locks_per_transaction (SQLSTATE 53200).
+	const deliveries, batch = 16, 4
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "ack-bound-project")
 	require.NoError(t, err)
