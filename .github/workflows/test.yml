@@ -281,8 +281,10 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.3.2
 
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.66.0
+
       - name: Install frozen web dependencies
-        run: make web-install
+        run: kit-retry 3 5 make web-install
 
       - name: Build kata with the embedded web UI
         run: make build
