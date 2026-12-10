@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/metadata"
@@ -271,6 +272,27 @@ func (s *Store) IssuesByUIDs(ctx context.Context, uids []string, include db.Incl
 	return issues, mapSQLError(rows.Err(), nil)
 }
 
+// uidPrefixUpperBound returns the exclusive upper bound for a byte-order prefix
+// range on PostgreSQL's text_pattern_ops indexes. Returns ok=false when prefix
+// is empty, invalid UTF-8, or consists solely of utf8.MaxRune.
+func uidPrefixUpperBound(prefix string) (string, bool) {
+	if prefix == "" || !utf8.ValidString(prefix) {
+		return "", false
+	}
+	for end := len(prefix); end > 0; {
+		r, size := utf8.DecodeLastRuneInString(prefix[:end])
+		if r < utf8.MaxRune {
+			next := r + 1
+			if next == 0xD800 {
+				next = 0xE000
+			}
+			return prefix[:end-size] + string(next), true
+		}
+		end -= size
+	}
+	return "", false
+}
+
 // IssueUIDPrefixMatch returns case-sensitive UID-prefix matches in byte order.
 func (s *Store) IssueUIDPrefixMatch(
 	ctx context.Context,
@@ -281,21 +303,38 @@ func (s *Store) IssueUIDPrefixMatch(
 	if limit <= 0 {
 		limit = 20
 	}
-	query := issueSelect + ` WHERE i.uid LIKE $1`
-	args := []any{prefix + "%"}
+	// Express the prefix as explicit text_pattern_ops range bounds rather than
+	// LIKE $1 so PostgreSQL keeps the bounded index scan under both custom and
+	// cached generic plans.
+	var args []any
+	prefixPredicate := func(col string) string {
+		if prefix == "" {
+			return "TRUE"
+		}
+		args = append(args, prefix)
+		cond := fmt.Sprintf("%s ~>=~ $%d", col, len(args))
+		if upper, ok := uidPrefixUpperBound(prefix); ok {
+			args = append(args, upper)
+			cond += fmt.Sprintf(" AND %s ~<~ $%d", col, len(args))
+		}
+		return cond
+	}
+	var query string
 	if _, restricted := db.AuthorizedProjects(ctx); restricted {
 		// Bound each project's candidates before combining the authorized projects.
 		query = `SELECT ` + issueColumns + ` FROM projects p JOIN LATERAL (
-SELECT candidate.id FROM issues candidate WHERE candidate.project_id = p.id AND candidate.uid LIKE $1`
+SELECT candidate.* FROM issues candidate WHERE candidate.project_id = p.id AND ` + prefixPredicate("candidate.uid")
 		if include == db.IncludeDeletedNo {
 			query += ` AND candidate.deleted_at IS NULL`
 		}
-		query += ` ORDER BY candidate.uid USING ~<~ LIMIT $2) matches ON true
-JOIN issues i ON i.id = matches.id WHERE `
 		args = append(args, limit)
+		query += fmt.Sprintf(` ORDER BY candidate.uid USING ~<~ LIMIT $%d) i ON true WHERE `, len(args))
 		query += authorizedProjectPredicate(ctx, "p.uid", &args)
-	} else if include == db.IncludeDeletedNo {
-		query += ` AND i.deleted_at IS NULL`
+	} else {
+		query = issueSelect + ` WHERE ` + prefixPredicate("i.uid")
+		if include == db.IncludeDeletedNo {
+			query += ` AND i.deleted_at IS NULL`
+		}
 	}
 	args = append(args, limit)
 	query += fmt.Sprintf(` ORDER BY i.uid USING ~<~ LIMIT $%d`, len(args))

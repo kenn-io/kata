@@ -3,9 +3,12 @@ package pgstore
 import (
 	"context"
 	"database/sql/driver"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv/sqlcount"
 )
@@ -81,4 +84,94 @@ func CountStatementsForTest() func() {
 		return sqlcount.WrapConnector(previous(connector))
 	}
 	return func() { wrapPostgresConnector = previous }
+}
+
+// CapturedQueryForTest holds one SQL statement and its bound arguments observed
+// on a test Store.
+type CapturedQueryForTest struct {
+	SQL  string
+	Args []any
+}
+
+type queryRecorderKey struct{}
+
+// QueryRecorderForTest collects SQL statements executed under contexts returned
+// by Context, keeping concurrent setup or background queries separate.
+type QueryRecorderForTest struct {
+	mu      sync.Mutex
+	queries []CapturedQueryForTest
+}
+
+// Context marks ctx so traced connections record its statements into r.
+func (r *QueryRecorderForTest) Context(ctx context.Context) context.Context {
+	return context.WithValue(ctx, queryRecorderKey{}, r)
+}
+
+// Reset clears previously recorded statements.
+func (r *QueryRecorderForTest) Reset() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.queries = nil
+}
+
+// Queries returns a snapshot of recorded statements.
+func (r *QueryRecorderForTest) Queries() []CapturedQueryForTest {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]CapturedQueryForTest, len(r.queries))
+	copy(out, r.queries)
+	return out
+}
+
+func (r *QueryRecorderForTest) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if target, _ := ctx.Value(queryRecorderKey{}).(*QueryRecorderForTest); target == r {
+		args := make([]any, 0, len(data.Args))
+		for _, arg := range data.Args {
+			switch arg.(type) {
+			case pgx.QueryExecMode, pgx.QueryResultFormats, pgx.QueryResultFormatsByOID, pgx.QueryRewriter:
+				continue
+			default:
+				args = append(args, arg)
+			}
+		}
+		r.mu.Lock()
+		r.queries = append(r.queries, CapturedQueryForTest{SQL: data.SQL, Args: args})
+		r.mu.Unlock()
+	}
+	return ctx
+}
+
+func (r *QueryRecorderForTest) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// AttachQueryRecorderForTest replaces store's primary and event-clock pools
+// with pgx-traced pools scoped to this store so parallel plan tests can inspect
+// the exact SQL executed by production Store methods.
+func AttachQueryRecorderForTest(t testing.TB, store *Store, dsn string, pgConfig Config) *QueryRecorderForTest {
+	t.Helper()
+	connConfig, err := pgx.ParseConfig(dsn)
+	require.NoError(t, err)
+	if connConfig.RuntimeParams == nil {
+		connConfig.RuntimeParams = map[string]string{}
+	}
+	connConfig.RuntimeParams["application_name"] = "kata"
+	connConfig.RuntimeParams["statement_timeout"] = statementTimeout
+	connConfig.RuntimeParams["idle_in_transaction_session_timeout"] = "60s"
+	connConfig.RuntimeParams["search_path"] = quoteIdentifier(pgConfig.Schema)
+	recorder := &QueryRecorderForTest{}
+	connConfig.Tracer = recorder
+
+	pools := pgConfig.resolvePoolSizes()
+	primary := newPostgresPool(*connConfig, pools.maxOpen, pools.maxIdle)
+	clock := newPostgresPool(*connConfig, eventClockMaxOpenConns, eventClockMaxIdleConns)
+	require.NoError(t, primary.PingContext(t.Context()))
+
+	oldPrimary := store.DB
+	oldClock := store.eventClockDB
+	store.DB = primary
+	store.eventClockDB = clock
+	require.NoError(t, oldPrimary.Close())
+	if oldClock != nil {
+		require.NoError(t, oldClock.Close())
+	}
+	return recorder
 }

@@ -118,22 +118,29 @@ func explainPreparedPlan(t *testing.T, conn *sql.Conn, name, mode string, q capt
 	defer func() {
 		_, _ = conn.ExecContext(context.WithoutCancel(ctx), "DEALLOCATE "+name)
 	}()
-	literals := make([]string, len(q.args))
-	for i, arg := range q.args {
-		switch v := arg.(type) {
-		case int64:
-			literals[i] = fmt.Sprintf("%d", v)
-		case int:
-			literals[i] = fmt.Sprintf("%d", v)
-		case string:
-			literals[i] = "'" + strings.ReplaceAll(v, "'", "''") + "'"
-		default:
-			t.Fatalf("unsupported EXPLAIN EXECUTE arg %T", arg)
+	execClause := "EXECUTE " + name
+	if len(q.args) > 0 {
+		literals := make([]string, len(q.args))
+		for i, arg := range q.args {
+			switch v := arg.(type) {
+			case int64:
+				literals[i] = fmt.Sprintf("%d", v)
+			case int:
+				literals[i] = fmt.Sprintf("%d", v)
+			case int32:
+				literals[i] = fmt.Sprintf("%d", v)
+			case bool:
+				literals[i] = fmt.Sprintf("%t", v)
+			case string:
+				literals[i] = "'" + strings.ReplaceAll(v, "'", "''") + "'"
+			default:
+				t.Fatalf("unsupported EXPLAIN EXECUTE arg %T", arg)
+			}
 		}
+		execClause = fmt.Sprintf("EXECUTE %s(%s)", name, strings.Join(literals, ", "))
 	}
 	var raw []byte
-	execSQL := fmt.Sprintf("EXPLAIN (ANALYZE, FORMAT JSON) EXECUTE %s(%s)", name, strings.Join(literals, ", "))
-	require.NoError(t, conn.QueryRowContext(ctx, execSQL).Scan(&raw))
+	require.NoError(t, conn.QueryRowContext(ctx, "EXPLAIN (ANALYZE, FORMAT JSON) "+execClause).Scan(&raw))
 	var plans []struct{ Plan federationPagePlan }
 	require.NoError(t, json.Unmarshal(raw, &plans))
 	require.Len(t, plans, 1)
