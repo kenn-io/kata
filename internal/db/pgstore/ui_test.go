@@ -85,8 +85,8 @@ func newScopedUIFixture(t *testing.T) scopedUIFixture {
 }
 
 // TestUISnapshotScopedIssueIDsExcludeIssue runs snapshot assembly with a
-// scoped ID set and checks the excluded issue, its link, and its comment stay
-// out of every result.
+// scoped ID set and checks the excluded issue's comment stays out of every
+// result. Issue, graph, and link filtering sit in the shared scoped contract.
 func TestUISnapshotScopedIssueIDsExcludeIssue(t *testing.T) {
 	ParallelTestSlot(t)
 	ctx := t.Context()
@@ -98,15 +98,6 @@ func TestUISnapshotScopedIssueIDsExcludeIssue(t *testing.T) {
 		AllowedIssueIDs: ids,
 	})
 	require.NoError(t, err)
-	require.Len(t, snapshot.Issues, 2)
-	require.Len(t, snapshot.GraphIssues, 2)
-	for _, links := range [][]db.UILink{
-		snapshot.CollectionLinks, snapshot.GraphLinks, snapshot.SelectedLinks,
-	} {
-		require.Len(t, links, 1)
-		assert.Equal(t, f.first.UID, links[0].FromIssueUID)
-		assert.Equal(t, f.last.UID, links[0].ToIssueUID)
-	}
 	require.Len(t, snapshot.Comments, 1)
 	assert.Equal(t, "Visible comment", snapshot.Comments[0].Body)
 	require.Len(t, snapshot.CommentGraph.Comments, 1)
@@ -127,10 +118,9 @@ func TestUISnapshotScopedIssueIDsExcludeIssue(t *testing.T) {
 // the driver actually sees that no query binds more than a few parameters. A
 // reader that bound one parameter per ID would carry 200.
 func TestUILinkReadersBindIssueSetAsOneArray(t *testing.T) {
-	ParallelTestSlot(t)
-	restore := CountStatementsForTest()
+	// Not parallel: the test swaps a package-wide connector hook.
+	t.Cleanup(CountStatementsForTest())
 	f := newScopedUIFixture(t)
-	restore()
 	var counter sqlcount.Counter
 	ctx := counter.Context(t.Context())
 
