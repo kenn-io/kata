@@ -189,6 +189,87 @@ describe('IssueStateDialog', () => {
     })
   })
 
+  it('names missing evidence beside a disabled Complete', async () => {
+    render(IssueStateDialog, {
+      props: { issue: makeIssue(), onCloseIssue: vi.fn(), onReopenIssue: vi.fn() },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Complete…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Complete task' })
+    const evidence = within(dialog).getByLabelText('Evidence value')
+    expect(evidence.hasAttribute('required')).toBe(true)
+    expect(evidence.closest('label')?.textContent).toContain('(required)')
+
+    await fireEvent.input(within(dialog).getByLabelText(/Completion note/), {
+      target: { value: 'Wrote the README covering install, usage, and configuration.' },
+    })
+    const submit = within(dialog).getByRole('button', { name: 'Complete' })
+    expect(submit.hasAttribute('disabled')).toBe(true)
+    expect(
+      within(dialog).getByText('Add evidence, like a test command, commit, or link.'),
+    ).toBeTruthy()
+
+    await fireEvent.input(evidence, { target: { value: 'README.md' } })
+    expect(submit.hasAttribute('disabled')).toBe(false)
+    expect(within(dialog).queryByText(/Add evidence/)).toBeNull()
+  })
+
+  it.each([
+    {
+      reason: /Duplicate/,
+      note: 'Tracked by the example issue.',
+      missing: 'Add the task this one duplicates.',
+    },
+    {
+      reason: /Superseded/,
+      note: 'Replaced by the example issue.',
+      missing: 'Add the task that replaces this one.',
+    },
+    {
+      reason: /Won't do/,
+      note: 'Not needed',
+      missing: 'Write at least 60 characters, or leave the note empty.',
+    },
+  ])('names what $reason still needs', async ({ reason, note, missing }) => {
+    render(IssueStateDialog, {
+      props: { issue: makeIssue(), onCloseIssue: vi.fn(), onReopenIssue: vi.fn() },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Complete…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Complete task' })
+    await fireEvent.click(within(dialog).getByRole('radio', { name: reason }))
+    await fireEvent.input(within(dialog).getByLabelText(/Completion note/), {
+      target: { value: note },
+    })
+    expect(within(dialog).getByText(missing)).toBeTruthy()
+    expect(within(dialog).getByRole('button', { name: 'Complete' }).hasAttribute('disabled')).toBe(
+      true,
+    )
+  })
+
+  it('names a short note once evidence is in', async () => {
+    render(IssueStateDialog, {
+      props: { issue: makeIssue(), onCloseIssue: vi.fn(), onReopenIssue: vi.fn() },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Complete…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Complete task' })
+    await fireEvent.input(within(dialog).getByLabelText('Evidence value'), {
+      target: { value: 'go test ./internal/example' },
+    })
+    await fireEvent.input(within(dialog).getByLabelText(/Completion note/), {
+      target: { value: 'Too short.' },
+    })
+    expect(within(dialog).getByText('Write at least 40 characters in the note.')).toBeTruthy()
+  })
+
+  it("shows nothing missing for Won't do with an empty note", async () => {
+    render(IssueStateDialog, {
+      props: { issue: makeIssue(), onCloseIssue: vi.fn(), onReopenIssue: vi.fn() },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Complete…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Complete task' })
+    await fireEvent.click(within(dialog).getByRole('radio', { name: /Won't do/ }))
+    expect(dialog.querySelector('.complete-missing')).toBeNull()
+  })
+
   it('submits an external account for work completed outside a repository', async () => {
     const onCloseIssue = vi.fn(async () => true)
 

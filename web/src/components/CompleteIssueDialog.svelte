@@ -119,15 +119,31 @@
     return completeReason === 'wontfix' ? `optional; ${minimum} if written` : minimum
   }
 
-  function canComplete(): boolean {
+  // What still blocks Complete, evidence or target before the note.
+  function missingReason(): string | undefined {
     const length = completeMessage.trim().length
-    if (completeReason === 'wontfix') return length === 0 || length >= messageMinimum()
-    if (length < messageMinimum()) return false
-    if (completeReason === 'done') return evidenceValue.trim().length > 0
-    if (completeReason === 'duplicate' || completeReason === 'superseded') {
-      return targetIssue.trim().length > 0
+    if (completeReason === 'done' && evidenceValue.trim().length === 0) {
+      return 'Add evidence, like a test command, commit, or link.'
     }
-    return true
+    if (completeReason === 'duplicate' && targetIssue.trim().length === 0) {
+      return 'Add the task this one duplicates.'
+    }
+    if (completeReason === 'superseded' && targetIssue.trim().length === 0) {
+      return 'Add the task that replaces this one.'
+    }
+    if (completeReason === 'wontfix') {
+      return length > 0 && length < messageMinimum()
+        ? `Write at least ${messageMinimum()} characters, or leave the note empty.`
+        : undefined
+    }
+    if (length < messageMinimum()) {
+      return `Write at least ${messageMinimum()} characters in the note.`
+    }
+    return undefined
+  }
+
+  function canComplete(): boolean {
+    return missingReason() === undefined
   }
 
   function closeRequest(): KataTaskCloseRequest {
@@ -204,9 +220,10 @@
           </select>
         </label>
         <label>
-          <span>Evidence value</span>
+          <span>Evidence value <small>(required)</small></span>
           <input
             aria-label="Evidence value"
+            required
             bind:value={evidenceValue}
             placeholder={evidenceType === 'reviewed-paths'
               ? 'path/one, path/two'
@@ -219,9 +236,10 @@
       </div>
     {:else if completeReason === 'duplicate' || completeReason === 'superseded'}
       <label class="complete-field">
-        <span>Target issue</span>
+        <span>Target issue <small>(required)</small></span>
         <input
           aria-label="Target issue"
+          required
           bind:value={targetIssue}
           placeholder="example-project#d4ex"
           disabled={pending}
@@ -252,6 +270,10 @@
   </div>
 
   {#snippet footer()}
+    {@const missing = pending || disabled ? undefined : missingReason()}
+    {#if missing}
+      <p class="complete-missing">{missing}</p>
+    {/if}
     <Button size="sm" label="Cancel" onclick={closeCompleteDialog} disabled={pending} />
     <Button
       size="sm"
@@ -267,11 +289,16 @@
 </Modal>
 
 <style>
-  .complete-error {
+  .complete-error,
+  .complete-missing {
     margin: 0;
     color: var(--accent-red);
     font-size: var(--font-size-xs);
     overflow-wrap: anywhere;
+  }
+  .complete-missing {
+    flex: 1 1 16rem;
+    margin-right: auto;
   }
   .complete-dialog {
     display: grid;
@@ -307,7 +334,9 @@
     font-weight: var(--font-weight-medium);
   }
 
-  .complete-message small {
+  .complete-message small,
+  .complete-field small,
+  .complete-evidence small {
     color: var(--text-muted);
     font-size: var(--font-size-xs);
     font-weight: 500;
