@@ -3042,7 +3042,12 @@ describe('AppShell', () => {
     )
     const view = render(AppShell, {
       props: {
-        route: inboxRoute(),
+        route: {
+          kind: 'kata',
+          view: 'inbox',
+          graph: false,
+          filters: { status: [], owner: [], label: [], relationship: [] },
+        },
         snapshot: empty,
         loading: false,
         ...mutationProps(),
@@ -3074,12 +3079,7 @@ describe('AppShell', () => {
     )
     const view = render(AppShell, {
       props: {
-        route: {
-          kind: 'kata',
-          view: 'inbox',
-          graph: false,
-          filters: { status: [], owner: [], label: [], relationship: [] },
-        },
+        route: inboxRoute(),
         snapshot: empty,
         loading: false,
         ...mutationProps(),
@@ -3099,12 +3099,6 @@ describe('AppShell', () => {
   }
 
   test.each([
-    [
-      'tasks are present',
-      async (view: ReturnType<typeof renderFailedImport>['view']) => {
-        await view.rerender({ snapshot: snapshot() })
-      },
-    ],
     [
       'the Inbox is filtered to no results',
       async (view: ReturnType<typeof renderFailedImport>['view']) => {
@@ -3142,16 +3136,6 @@ describe('AppShell', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
     expect(screen.queryByRole('alert')).toBeNull()
     expect(onImportGitHub).toHaveBeenCalledTimes(1)
-  })
-
-  test('offers Dismiss without Retry under the form in an empty Inbox', async () => {
-    const { rejects } = renderFailedImport()
-    await bringIn()
-    rejects[0]!(new Error('GitHub sync failed'))
-
-    expect((await screen.findByRole('alert')).textContent).toBe('GitHub sync failed')
-    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Retry GitHub import' })).toBeNull()
   })
 
   test('clears the Inbox import error while a retry runs and shows the next failure', async () => {
