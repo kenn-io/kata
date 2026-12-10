@@ -1897,8 +1897,8 @@
   }
   .github-import-alert {
     display: flex;
-    align-items: center;
-    flex-wrap: wrap;
+    flex-direction: column;
+    align-items: flex-start;
     gap: 8px;
     margin-top: 8px;
   }
