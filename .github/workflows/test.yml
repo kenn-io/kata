@@ -852,9 +852,10 @@ jobs:
         name: Date the mise cache
         run: echo "MISE_CACHE_MONTH=$(date -u +%Y-%m)" >> "$GITHUB_ENV"
 
-      - &cache-mise-tools
-        name: Cache mise tools
-        uses: actions/cache@v6.1.0
+      - &restore-mise-tools
+        name: Restore mise tools
+        id: restore-mise-cache
+        uses: actions/cache/restore@v6.1.0
         with:
           path: ~/.local/share/mise
           key: mise-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.MISE_CACHE_MONTH }}-${{ hashFiles('mise.toml') }}
@@ -876,6 +877,15 @@ jobs:
         env:
           MISE_GITHUB_TOKEN: ${{ github.token }}
         run: kit-retry 3 5 mise install
+
+      # Save now so a later lint failure keeps the downloaded tools.
+      - &save-mise-tools
+        name: Save mise tools
+        if: steps.restore-mise-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ~/.local/share/mise
+          key: ${{ steps.restore-mise-cache.outputs.cache-primary-key }}
 
       - name: Locate Go caches
         run: |
@@ -980,13 +990,15 @@ jobs:
 
       - *mise-cache-month
 
-      - *cache-mise-tools
+      - *restore-mise-tools
 
       - *set-up-mise
 
       - *kit-retry
 
       - *install-mise-tools
+
+      - *save-mise-tools
 
       - name: Locate Go caches
         run: |
