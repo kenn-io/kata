@@ -7,6 +7,7 @@ import (
 
 	"go.kenn.io/kata/internal/authorname"
 	"go.kenn.io/kata/internal/commentref"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/metadata"
 
 	"github.com/charmbracelet/x/ansi"
@@ -66,8 +67,8 @@ func commentChunks(cs []CommentEntry, width, cursor int, ts tabState) []entryChu
 			line := "  ↳ " + commentOutgoingLabel(r.Kind) + " " + label
 			if r.Author != "" {
 				line += " by " + authorname.Display(r.Author)
-				if r.Teammate != "" {
-					line += " / " + r.Teammate
+				if contribution := db.CommentDisplayContribution(r.AttributedTeammate, r.Teammate); contribution != "" {
+					line += " / " + contribution
 				}
 			}
 			if r.Status != "" && r.Handle != "" {
@@ -239,7 +240,7 @@ func commentAuthorWidth(cs []CommentEntry, availableWidth int) int {
 	width := 0
 	for _, c := range cs {
 		w := runewidth.StringWidth(sanitizeForDisplay(commentAttribution(c)))
-		if c.Teammate == "" {
+		if db.CommentDisplayContribution(c.AttributedTeammate, c.Teammate) == "" {
 			w = min(w, 16)
 		}
 		width = max(width, w)
@@ -247,11 +248,11 @@ func commentAuthorWidth(cs []CommentEntry, availableWidth int) int {
 	return min(width, max(1, availableWidth-16))
 }
 func commentAttribution(c CommentEntry) string {
-	author := authorname.Display(c.Author)
-	if c.Teammate == "" {
-		return author
+	contribution := db.CommentDisplayContribution(c.AttributedTeammate, c.Teammate)
+	if contribution == "" {
+		return authorname.Display(c.Author)
 	}
-	return author + " / " + c.Teammate
+	return authorname.Display(c.Author) + " / " + contribution
 }
 
 // applyActivityCursor prefixes activity rows with a text cursor marker
@@ -470,8 +471,8 @@ func indentLines(lines []string, depth int) []string {
 
 func commentEvidenceHeader(link commentref.Link) string {
 	actor := authorname.Display(link.Author)
-	if link.Teammate != "" {
-		actor += " / " + link.Teammate
+	if contribution := db.CommentDisplayContribution(link.AttributedTeammate, link.Teammate); contribution != "" {
+		actor += " / " + contribution
 	}
 	header := link.Handle + "  " + actor + "  " + formatDocumentTime(link.CreatedAt)
 	if link.EditedAt != nil {

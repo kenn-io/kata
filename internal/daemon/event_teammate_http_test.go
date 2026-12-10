@@ -21,12 +21,16 @@ func TestRequestDisplayContribution(t *testing.T) {
 	requireOK(t, first)
 	var initial api.CommentResponse
 	require.NoError(t, json.Unmarshal(first.body, &initial.Body))
+	require.NotNil(t, initial.Body.Comment.AttributedTeammate)
+	require.Equal(t, "worker-1", *initial.Body.Comment.AttributedTeammate)
 	require.Contains(t, initial.Body.Event.Payload, `"attributed_teammate":"worker-1"`)
 	require.NotContains(t, string(first.body), `"teammate":"worker-1"`, "display must not become comment identity")
 	replay := postWithHeader(t, ts, path, map[string]string{"X-Kata-Teammate": "worker-2", "Idempotency-Key": "display-request"}, body)
 	requireOK(t, replay)
 	var retried api.CommentResponse
 	require.NoError(t, json.Unmarshal(replay.body, &retried.Body))
+	require.NotNil(t, retried.Body.Comment.AttributedTeammate)
+	require.Equal(t, "worker-1", *retried.Body.Comment.AttributedTeammate)
 	require.Nil(t, retried.Body.Event, "replay remains a no-op response")
 	retained, err := h.DB().EventsByUIDs(t.Context(), pid, []string{initial.Body.Event.UID})
 	require.NoError(t, err)

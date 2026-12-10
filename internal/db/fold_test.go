@@ -24,6 +24,14 @@ func testEvent(eventType string, n int64, payload string) FoldEvent {
 	}
 }
 
+func TestFoldMoveRetainsContributorForSnapshotBaseline(t *testing.T) {
+	events := []FoldEvent{
+		testEvent("issue.snapshot", 1, `{"comments":[{"comment_uid":"comment-1","author":"actor","teammate":"route","body":"note"}]}`),
+		testEvent("issue.moved", 2, `{"to_project_uid":"destination","comment_display_contributions":{"comment-1":"writer"}}`),
+	}
+	assert.Equal(t, "writer", FoldEvents(events).Comments["comment-1"].AttributedTeammate)
+}
+
 func TestFold_OrderIndependentForDifferentIssueFields(t *testing.T) {
 	events := []FoldEvent{
 		testEvent("issue.updated", 3, `{"body":"new body"}`),

@@ -33,7 +33,7 @@ func TestStampEventTeammateSkipsCronOwnedMetadata(t *testing.T) {
 	require.Equal(t, `{"diff":{}}`, got)
 }
 
-func TestStampEventTeammateOmitsUnselectedRoutingTeammate(t *testing.T) {
+func TestStampEventTeammateSuppressesUnselectedRoutingTeammate(t *testing.T) {
 	for _, tc := range []struct{ kind, payload string }{
 		{"issue.created", `{"metadata":{"teammate":"route"}}`},
 		{"issue.commented", `{"teammate":"route"}`},
@@ -50,7 +50,7 @@ func TestStampEventTeammateOmitsUnselectedRoutingTeammate(t *testing.T) {
 				}
 				got, err := StampEventTeammate(ctx, tc.kind, tc.payload)
 				require.NoError(t, err)
-				require.NotContains(t, got, `"attributed_teammate"`)
+				require.Contains(t, got, `"attributed_teammate":""`)
 				require.Contains(t, got, `"teammate":"route"`)
 			})
 		}

@@ -2770,6 +2770,11 @@ upgrade later. You do not need to stop or upgrade every spoke at the same time.
 A hub database migration changes the hub's local database, and each spoke keeps
 its own database.
 
+Comment contributors survive snapshots and moves once participating peers
+understand `comment_display_v1`. A transfer that needs this capability waits
+until the older peer upgrades, so a regenerated snapshot cannot silently replace
+the contributor with the routing teammate.
+
 Before writing dates with saved zones, upgrade the hub and every participating
 spoke, including relays. Older hubs refuse uploads with zoned dates, and a
 newer hub refuses to send an event page containing a zoned date to a spoke that

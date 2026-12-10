@@ -10,6 +10,19 @@ type Reference = UIIssueReference
 describe('Comments', () => {
   afterEach(cleanup)
 
+  it('shows retained contributors and suppresses empty routing fallback', () => {
+    const model = issue()
+    Object.assign(model.comments[0]!, { teammate: 'route', attributed_teammate: 'writer' })
+    model.comments = [
+      model.comments[0]!,
+      { ...model.comments[0]!, id: 999, uid: 'comment-999', attributed_teammate: '' },
+    ]
+    renderComments({ issue: model })
+    expect(screen.getByText('user-a / writer')).toBeTruthy()
+    expect(screen.getByText('user-a')).toBeTruthy()
+    expect(screen.queryByText('user-a / route')).toBeNull()
+  })
+
   it('explains the evidence limit for a confirmation reply', async () => {
     renderComments({ initialReply: { replyTo: 'target-one', kind: 'confirm', force: false } })
     await fireEvent.input(screen.getByLabelText('Reply evidence'), {
