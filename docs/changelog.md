@@ -9,6 +9,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- See native recurring job delivery progress and child evidence together in
+  `kata cron job show`, `kata cron job list`, and the `kata_cron_job` /
+  `kata_cron_jobs` MCP tools (API `0.119.0`). Delivery status honors project
+  pause and delivery cutoffs the way dispatch does. Older daemons continue to
+  work via a plain job read without `delivery`.
 - Explain native recurring dispatch with `kata cron job show --why`, `GET /api/v1/projects/{project_id}/cron/jobs/{cron_uid}/dispatch`, and MCP `kata_cron_job_dispatch`. Requires daemon API `0.118.0` or newer.
 - Get a price for each session of a run with many recorded sessions in
   `kata cron run usage`. The daemon now looks up all of a run's sessions in

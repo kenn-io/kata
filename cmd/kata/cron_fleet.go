@@ -85,13 +85,13 @@ func (o *cronCLIOptions) runList(cmd *cobra.Command) (db.CronRunList, error) {
 	return normalized, nil
 }
 
-func (o cronCLIOptions) callJobList(ctx context.Context, c *kataclient.Client, projectID int64) ([]byte, error) {
+func (o cronCLIOptions) callJobList(ctx context.Context, c *kataclient.Client, projectID int64, include *string) ([]byte, error) {
 	if !o.allProjects {
 		statuses, err := cronread.JobStatuses[generated.ListCronJobsQueryStatus](o.jobStatuses)
 		if err != nil {
 			return nil, cronCLIValidation(err.Error())
 		}
-		response, err := c.ListCronJobsWithResponse(ctx, &generated.ListCronJobsRequestOptions{PathParams: &generated.ListCronJobsPath{ProjectID: projectID}, Query: &generated.ListCronJobsQuery{IncludeDeleted: &o.includeDeleted, Status: statuses}})
+		response, err := c.ListCronJobsWithResponse(ctx, &generated.ListCronJobsRequestOptions{PathParams: &generated.ListCronJobsPath{ProjectID: projectID}, Query: &generated.ListCronJobsQuery{IncludeDeleted: &o.includeDeleted, Status: statuses, Include: include}})
 		if response == nil {
 			return nil, externalCLITransportError(response, err)
 		}

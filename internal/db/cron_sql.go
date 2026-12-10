@@ -21,6 +21,7 @@ import (
 type CronSQL struct {
 	PruneGate            func(context.Context, *sql.Tx, Project) error
 	ReserveResetCursor   func(context.Context, *sql.Tx) (int64, error)
+	RecurringChild       func(context.Context, int64, string) (*RecurringChild, error)
 	CreateIssueTx        func(context.Context, *sql.Tx, CreateIssueParams) (Issue, Event, error)
 	PatchIssueMetadataTx func(context.Context, *sql.Tx, PatchIssueMetadataIn) (PatchIssueMetadataOut, error)
 	InstanceUID          string

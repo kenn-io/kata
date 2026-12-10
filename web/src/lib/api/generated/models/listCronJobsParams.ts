@@ -10,4 +10,5 @@ export type ListCronJobsParams = {
    * @maxItems 7
    */
   status?: ListCronJobsStatusItem[]
+  include?: string
 }

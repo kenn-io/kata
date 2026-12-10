@@ -3016,6 +3016,9 @@ kata show <issue-ref> --planning-dates --json
 See [export definitions](cron.md#export-definitions) and [copy jobs and
 workflows](cron.md#copy-jobs-and-workflows) for portable bundles.
 
+Job list and show include [delivery status](cron.md#delivery-status) for native
+recurring jobs on daemon API `0.119.0` or newer, and fall back to a plain job
+read against older daemons.
 Recurring job create and update commands also accept `--parent <issue-ref>`.
 See [recurring child issues](cron.md#recurring-child-issues) for the request
 format. Workflow commands use the same definition actions and revision flags.

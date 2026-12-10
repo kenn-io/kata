@@ -134,8 +134,50 @@ func (d *Store) CronJobControlRead(ctx context.Context, pid int64, id string) (d
 func (d *Store) ListCronJobControlReads(ctx context.Context, pid int64, includeDeleted bool) ([]db.CronJobControlRead, error) {
 	return d.cronSQL().JobControlReads(ctx, pid, includeDeleted)
 }
-
 // ListAllCronJobs lists jobs across active authorized projects.
 func (d *Store) ListAllCronJobs(ctx context.Context, in db.CronAllList) ([]db.CronFleetJob, error) {
 	return d.cronSQL().AllJobs(ctx, in)
+}
+
+// RecurringCronDelivery reads status without changing delivery evidence.
+func (d *Store) RecurringCronDelivery(ctx context.Context, query db.CronDeliveryQuery, now time.Time) ([]db.CronDeliveryJob, error) {
+	tx, err := d.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	a := d.cronSQL()
+	a.Query = tx
+	a.RecurringChild = func(ctx context.Context, parentID int64, jobUID string) (*db.RecurringChild, error) {
+		if d.uiReadStage != nil {
+			if err := d.uiReadStage(ctx); err != nil {
+				return nil, err
+			}
+		}
+		return d.recurringChildTx(ctx, tx, parentID, jobUID)
+	}
+	out, err := a.RecurringDelivery(ctx, query, now)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (d *Store) recurringChildTx(ctx context.Context, tx *sql.Tx, parentID int64, jobUID string) (*db.RecurringChild, error) {
+	query, args := recurringChildQuery(ctx, parentID, jobUID)
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	return db.LastRecurringChild(ctx, rows)
+}
+
+func recurringChildQuery(ctx context.Context, parentID int64, jobUID string) (string, []any) {
+	args := []any{parentID, jobUID}
+	//nolint:gosec // The authorization predicate is generated from fixed SQL and bound parameters.
+	query := `SELECT i.id, i.uid, json_extract(i.metadata,'$."cron.occurrence"') FROM links l JOIN issues i ON i.id=l.from_issue_id JOIN projects p ON p.id=i.project_id WHERE l.to_issue_id=? AND l.type='parent' AND i.deleted_at IS NULL AND p.deleted_at IS NULL AND json_extract(i.metadata,'$."cron.occurrence".job_uid')=? AND ` + authorizedLinkPredicate(ctx, "l.", &args) + ` ORDER BY i.id DESC`
+	return query, args
 }

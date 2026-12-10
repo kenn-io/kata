@@ -674,3 +674,24 @@ func TestCronJobsOlderDaemonOmitsLastRuns(t *testing.T) {
 	fleetListed := cronOK(t, fleet, "cron_jobs", map[string]any{})
 	assert.NotContains(t, fleetListed, "last_runs")
 }
+
+func TestCronJobDeliveryExposed(t *testing.T) {
+	f := newCronFixture(t)
+	parent, _, err := f.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: f.project.ID, Title: "Recurring parent", Author: "example-agent"})
+	require.NoError(t, err)
+	id := cronNewUID(t, f.session)
+	def := map[string]any{
+		"version": 1, "kind": "job", "enabled": true,
+		"trigger": map[string]any{"kind": "interval", "interval_seconds": 7200},
+		"action":  map[string]any{"kind": "notify", "recipient": "current-owner-or-author"},
+		"issue":   map[string]any{"kind": "per-run", "parent_uid": parent.UID, "title": "Recurring check"},
+		"overlap": "allow", "catchup": "latest",
+	}
+	cronRecord(t, f.session, "cron_job_create", map[string]any{"uid": id, "name": "Recurring check", "definition": def}, "job")
+	shown := cronRecord(t, f.session, "cron_job", map[string]any{"uid": id}, "job")
+	require.NotNil(t, shown["delivery"])
+	listed := cronOK(t, f.session, "cron_jobs", map[string]any{})
+	jobs := listed["jobs"].([]any)
+	require.Len(t, jobs, 1)
+	require.NotNil(t, jobs[0].(map[string]any)["delivery"])
+}

@@ -236,7 +236,8 @@ type ListCronJobsQuery struct {
 	IncludeDeleted *bool `json:"include_deleted,omitempty"`
 
 	// Status List only jobs whose latest run has any of these statuses, or never_ran for jobs without runs; repeat the parameter for several
-	Status []ListCronJobsQueryStatus `json:"status,omitempty"`
+	Status  []ListCronJobsQueryStatus `json:"status,omitempty"`
+	Include *string                   `json:"include,omitempty"`
 }
 
 func (l ListCronJobsQuery) Validate() error {
@@ -267,6 +268,10 @@ type ValidateCronJobQuery struct {
 
 func (v ValidateCronJobQuery) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(v))
+}
+
+type ShowCronJobQuery struct {
+	Include *string `json:"include,omitempty"`
 }
 
 type ListCronJobVersionsQuery struct {

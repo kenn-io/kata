@@ -84,6 +84,7 @@ type CronJob struct {
 	db.CronDefinition
 	Definition CronJobDefinition `json:"definition"`
 	UpdatedBy  *string           `json:"updated_by" doc:"Actor of the winning definition event, or null when that event is not held locally."`
+	Delivery   *CronJobDelivery  `json:"delivery,omitempty"`
 }
 
 // CronWorkflow combines workflow identity and revision with its portable definition.
@@ -100,7 +101,7 @@ func CronJobFrom(value db.CronJob) CronJob {
 	// storage copy is not part of the wire contract, so clear it to keep the
 	// value equal to its own JSON round trip.
 	identity.UpdatedBy = nil
-	return CronJob{identity, CronJobDefinitionFrom(value.Definition), value.UpdatedBy}
+	return CronJob{CronDefinition: identity, Definition: CronJobDefinitionFrom(value.Definition), UpdatedBy: value.UpdatedBy}
 }
 
 // CronWorkflowFrom converts a storage value to its API representation.
@@ -123,10 +124,12 @@ type ListCronDefinitionsRequest struct {
 	IncludeDeleted bool  `query:"include_deleted"`
 }
 
-// ListCronJobsRequest selects project jobs by the status of their latest run.
+// ListCronJobsRequest selects project jobs by the status of their latest run
+// and optional projections.
 type ListCronJobsRequest struct {
 	ListCronDefinitionsRequest
 	CronJobStatusFilter
+	Include string `query:"include"`
 }
 
 // Resolve preserves repeated status parameters and rejects empty or malformed values.
@@ -298,7 +301,6 @@ type ListCronWorkflowsResponse struct {
 		HeldWorkflowUIDs []string `json:"held_workflow_uids,omitempty"`
 	}
 }
-
 // CronDispatchDecision is a sanitized observation of a dispatch attempt.
 type CronDispatchDecision struct {
 	At                 time.Time           `json:"at"`
@@ -339,4 +341,13 @@ func PublicCronDispatchDecision(value *CronDispatchDecision) *CronDispatchDecisi
 	out := *value
 	out.Detail = out.Reason.PublicDetail()
 	return &out
+}
+
+// CronJobDelivery is an opt-in, locally evaluated native delivery view.
+type CronJobDelivery db.RecurringDelivery
+
+// ShowCronJobRequest includes optional projections only on job reads.
+type ShowCronJobRequest struct {
+	CronDefinitionRequest
+	Include string `query:"include"`
 }
