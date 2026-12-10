@@ -99,13 +99,11 @@ func ReadCommentGraphTx(
 		where = " WHERE i.project_id=" + bind(1) + " AND p.deleted_at IS NULL AND (i.deleted_at IS NULL OR i.id=" + bind(2) + ")"
 	}
 	if query.AllowedIssueIDs != nil {
-		predicate, ok := allowedIssueIDs(query.AllowedIssueIDs, func(value any) string {
+		predicate, _ := allowedIssueIDs(query.AllowedIssueIDs, func(value any) string {
 			args = append(args, value)
 			return bind(len(args))
 		})
-		if ok {
-			where += " AND " + predicate
-		}
+		where += " AND " + predicate
 	}
 	where += " AND " + projectPredicate(&args)
 	if query.Reference != nil {
