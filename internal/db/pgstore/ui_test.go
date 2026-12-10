@@ -44,34 +44,44 @@ func TestReadUISnapshotPastPostgresParameterLimit(t *testing.T) {
 		FromIssueID: source.ID, ToIssueID: neighbor.ID, Type: "blocks", Author: "user-a",
 	})
 	require.NoError(t, err)
-	//nolint:kennlint // benchtest: exceeds PostgreSQL's 65535 wire-protocol parameter cap (32768 issues x 2 allowlist bindings).
-	_, err = store.ExecContext(ctx, `
-		INSERT INTO issues (uid, project_id, short_id, title, author)
-		SELECT lpad(n::text, 26, '0'), $1, lpad(n::text, 8, '0'), 'Filler issue', 'user-a'
-		FROM generate_series(1, 32768) AS filler(n)`, project.ID)
-	require.NoError(t, err)
-	// Connect every filler issue to the source through a binary tree.
-	_, err = store.ExecContext(ctx, `
-		INSERT INTO links (from_issue_id, to_issue_id, from_issue_uid, to_issue_uid, type, author)
-		SELECT parent.id, child.id, parent.uid, child.uid, 'blocks', 'user-a'
-		FROM issues child JOIN issues parent ON parent.id = child.id / 2
-		WHERE child.project_id = $1 AND child.id > $2`, project.ID, neighbor.ID)
-	require.NoError(t, err)
-	_, err = store.ExecContext(ctx, "ANALYZE issues, links")
-	require.NoError(t, err)
 
 	snapshot, err := store.ReadUISnapshot(ctx, db.UISnapshotQuery{
 		View: "all-open", IncludeGraph: true, SelectedIssueUID: source.UID,
 	})
 	require.NoError(t, err)
-	require.Len(t, snapshot.Issues, 32770)
-	require.Len(t, snapshot.GraphIssues, 32770)
+	require.Len(t, snapshot.Issues, 2)
+	require.Len(t, snapshot.GraphIssues, 2)
 	for _, links := range [][]db.UILink{snapshot.CollectionLinks, snapshot.GraphLinks} {
-		require.Len(t, links, 32769)
+		require.Len(t, links, 1)
 		require.Equal(t, source.UID, links[0].FromIssueUID)
 		require.Equal(t, neighbor.UID, links[0].ToIssueUID)
 		require.Equal(t, "blocks", links[0].Type)
 	}
+
+	// More issue IDs than PostgreSQL's 65535-parameter cap: a reader that binds
+	// one parameter per ID fails here without needing that many rows.
+	issues := make([]db.UIIssue, 65536)
+	issues[0].ID = source.ID
+	issues[len(issues)-1].ID = neighbor.ID
+	for idx := 1; idx < len(issues)-1; idx++ {
+		issues[idx].ID = neighbor.ID + int64(idx)
+	}
+	tx, err := store.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback() })
+
+	collection, err := readUICollectionLinks(ctx, tx, issues, nil, nil)
+	require.NoError(t, err)
+	require.Len(t, collection, 1)
+	graph, err := readUIGraphLinks(ctx, tx, issues)
+	require.NoError(t, err)
+	require.Len(t, graph, 1)
+	edges, refs, err := readUIGraphUnresolved(ctx, tx, issues)
+	require.NoError(t, err)
+	require.Empty(t, edges)
+	require.Empty(t, refs)
+	require.NoError(t, readUILabelsForIssues(ctx, tx, issues))
+	require.NoError(t, readUICommentCounts(ctx, tx, issues))
 }
 
 func TestUISnapshotCompletenessContract(t *testing.T) {
