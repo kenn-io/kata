@@ -45,6 +45,7 @@ func (s *Store) ReadCommentGraph(ctx context.Context, query db.CommentGraphQuery
 		}
 	}
 
+	query.BindAllowedIssueIDsAsArray = true
 	data, err := db.ReadCommentGraphTx(ctx, tx, query, func(n int) string { return "$" + strconv.Itoa(n) },
 		parseStoredTime, commentReplyTargetUIDExpr, strings.ReplaceAll(commentAttributionColumn, "comments.", "c."))
 	if err != nil {

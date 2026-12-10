@@ -98,7 +98,10 @@ func (s *Store) ReadUISnapshot(ctx context.Context, query db.UISnapshotQuery) (d
 			data.SelectedState = "available"
 			data.SelectedIssue = &selected
 			data.CommentGraph, err = db.ReadCommentGraphTx(ctx, tx,
-				db.CommentGraphQuery{ProjectID: selected.ProjectID, AllowedIssueIDs: query.AllowedIssueIDs, SelectedIssueID: selected.ID},
+				db.CommentGraphQuery{
+					ProjectID: selected.ProjectID, AllowedIssueIDs: query.AllowedIssueIDs,
+					BindAllowedIssueIDsAsArray: true, SelectedIssueID: selected.ID,
+				},
 				func(n int) string { return fmt.Sprintf("$%d", n) },
 				parseStoredTime,
 				commentReplyTargetUIDExpr,

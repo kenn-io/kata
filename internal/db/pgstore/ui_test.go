@@ -27,45 +27,51 @@ func TestUISnapshotMutationCursorContract(t *testing.T) {
 	})
 }
 
-func TestReadUISnapshotPastPostgresParameterLimit(t *testing.T) {
+// TestUIReadersBindIssueIDsAsOneParameter passes more issue IDs than
+// PostgreSQL's 65535-parameter cap to every reader that filters by an ID set,
+// including ReadUISnapshot and ReadUIReferences. The sparse sets hold a few real
+// issues in the middle so a reader that drops or truncates IDs fails too.
+func TestUIReadersBindIssueIDsAsOneParameter(t *testing.T) {
 	ParallelTestSlot(t)
 	ctx := t.Context()
 	store := openUIStore(t)
 	project := createUIProject(t, store, "example-project")
-	source, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
-		ProjectID: project.ID, Title: "Source issue", Author: "user-a",
+	var real []db.Issue
+	for _, title := range []string{"First issue", "Middle source", "Middle target", "Last issue"} {
+		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+			ProjectID: project.ID, Title: title, Author: "user-a",
+		})
+		require.NoError(t, err)
+		real = append(real, issue)
+	}
+	first, source, target, last := real[0], real[1], real[2], real[3]
+	_, err := store.CreateLink(ctx, db.CreateLinkParams{
+		FromIssueID: source.ID, ToIssueID: target.ID, Type: "blocks", Author: "user-a",
 	})
 	require.NoError(t, err)
-	neighbor, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
-		ProjectID: project.ID, Title: "Neighbor issue", Author: "user-a",
-	})
+	_, err = store.AddLabel(ctx, source.ID, "ready", "user-a")
 	require.NoError(t, err)
-	_, err = store.CreateLink(ctx, db.CreateLinkParams{
-		FromIssueID: source.ID, ToIssueID: neighbor.ID, Type: "blocks", Author: "user-a",
+	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{
+		IssueID: source.ID, Author: "user-a", Body: "Example comment",
 	})
 	require.NoError(t, err)
 
-	snapshot, err := store.ReadUISnapshot(ctx, db.UISnapshotQuery{
-		View: "all-open", IncludeGraph: true, SelectedIssueUID: source.UID,
-	})
-	require.NoError(t, err)
-	require.Len(t, snapshot.Issues, 2)
-	require.Len(t, snapshot.GraphIssues, 2)
-	for _, links := range [][]db.UILink{snapshot.CollectionLinks, snapshot.GraphLinks} {
-		require.Len(t, links, 1)
-		require.Equal(t, source.UID, links[0].FromIssueUID)
-		require.Equal(t, neighbor.UID, links[0].ToIssueUID)
-		require.Equal(t, "blocks", links[0].Type)
+	// Filler IDs need no rows; the real issues sit in the middle of the set.
+	const size = 65536
+	ids := make([]int64, size)
+	for idx := range ids {
+		ids[idx] = last.ID + int64(idx) + 1
 	}
+	ids[0] = first.ID
+	ids[size/2] = source.ID
+	ids[size/2+1] = target.ID
+	ids[size-1] = last.ID
+	issues := make([]db.UIIssue, size)
+	for idx, id := range ids {
+		issues[idx].ID = id
+	}
+	sourceIdx := size / 2
 
-	// More issue IDs than PostgreSQL's 65535-parameter cap: a reader that binds
-	// one parameter per ID fails here without needing that many rows.
-	issues := make([]db.UIIssue, 65536)
-	issues[0].ID = source.ID
-	issues[len(issues)-1].ID = neighbor.ID
-	for idx := 1; idx < len(issues)-1; idx++ {
-		issues[idx].ID = neighbor.ID + int64(idx)
-	}
 	tx, err := store.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = tx.Rollback() })
@@ -73,15 +79,43 @@ func TestReadUISnapshotPastPostgresParameterLimit(t *testing.T) {
 	collection, err := readUICollectionLinks(ctx, tx, issues, nil, nil)
 	require.NoError(t, err)
 	require.Len(t, collection, 1)
+	assert.Equal(t, source.UID, collection[0].FromIssueUID)
+	assert.Equal(t, target.UID, collection[0].ToIssueUID)
+	scoped, err := readUICollectionLinks(ctx, tx, issues[sourceIdx:sourceIdx+2], ids, nil)
+	require.NoError(t, err)
+	require.Len(t, scoped, 1)
 	graph, err := readUIGraphLinks(ctx, tx, issues)
 	require.NoError(t, err)
 	require.Len(t, graph, 1)
-	edges, refs, err := readUIGraphUnresolved(ctx, tx, issues)
+	assert.Equal(t, source.UID, graph[0].FromIssueUID)
+	// An unresolved edge needs a link to a deleted row, which the schema's
+	// foreign keys prevent; this call only has to stay under the cap.
+	_, _, err = readUIGraphUnresolved(ctx, tx, issues)
 	require.NoError(t, err)
-	require.Empty(t, edges)
-	require.Empty(t, refs)
 	require.NoError(t, readUILabelsForIssues(ctx, tx, issues))
+	assert.Equal(t, []string{"ready"}, issues[sourceIdx].Labels)
 	require.NoError(t, readUICommentCounts(ctx, tx, issues))
+	assert.Equal(t, int64(1), issues[sourceIdx].CommentCount)
+
+	snapshot, err := store.ReadUISnapshot(ctx, db.UISnapshotQuery{
+		View: "all-open", IncludeGraph: true, SelectedIssueUID: source.UID,
+		AllowedIssueIDs: ids,
+	})
+	require.NoError(t, err)
+	require.Len(t, snapshot.Issues, 4)
+	require.Len(t, snapshot.GraphIssues, 2)
+	for _, links := range [][]db.UILink{snapshot.CollectionLinks, snapshot.GraphLinks} {
+		require.Len(t, links, 1)
+		assert.Equal(t, source.UID, links[0].FromIssueUID)
+		assert.Equal(t, target.UID, links[0].ToIssueUID)
+		assert.Equal(t, "blocks", links[0].Type)
+	}
+
+	references, err := store.ReadUIReferences(ctx, db.UIReferencesQuery{
+		Limit: 20, AllowedIssueIDs: ids,
+	})
+	require.NoError(t, err)
+	assert.Len(t, references.Issues, 4)
 }
 
 func TestUISnapshotCompletenessContract(t *testing.T) {

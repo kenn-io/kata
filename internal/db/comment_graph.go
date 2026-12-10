@@ -15,8 +15,11 @@ const SQLiteCommentReplyTargetUIDExpr = `json_extract(e.payload,'$.reply_to_uid'
 
 // CommentGraphQuery scopes a coherent comment read to one active project.
 type CommentGraphQuery struct {
-	ProjectID                   int64
-	AllowedIssueIDs             []int64
+	ProjectID       int64
+	AllowedIssueIDs []int64
+	// BindAllowedIssueIDsAsArray sends AllowedIssueIDs as one `bigint[]`
+	// parameter (PostgreSQL) instead of one placeholder per ID.
+	BindAllowedIssueIDsAsArray  bool
 	IssueScope                  *APITokenScope
 	IncludeDeletedSourceIssueID int64
 	// SelectedIssueID limits bodies and endpoint evidence to one issue and its
@@ -97,7 +100,10 @@ func ReadCommentGraphTx(
 		args = append(args, query.IncludeDeletedSourceIssueID)
 		where = " WHERE i.project_id=" + bind(1) + " AND p.deleted_at IS NULL AND (i.deleted_at IS NULL OR i.id=" + bind(2) + ")"
 	}
-	if query.AllowedIssueIDs != nil {
+	if query.AllowedIssueIDs != nil && query.BindAllowedIssueIDsAsArray {
+		args = append(args, query.AllowedIssueIDs)
+		where += " AND i.id = ANY(" + bind(len(args)) + "::bigint[])"
+	} else if query.AllowedIssueIDs != nil {
 		marks := make([]string, len(query.AllowedIssueIDs))
 		for index, id := range query.AllowedIssueIDs {
 			args = append(args, id)
