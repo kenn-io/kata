@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/testenv/sqlcount"
 )
 
 func TestUISnapshotGraphReachContract(t *testing.T) {
@@ -121,18 +122,21 @@ func TestUISnapshotScopedIssueIDsExcludeIssue(t *testing.T) {
 	assert.Empty(t, hidden.CommentGraph.Comments)
 }
 
-// TestUILinkReadersWithIssueSetPastParameterCap calls each link reader with a
-// sparse set of 70,000 issue IDs, past PostgreSQL's 65,535-parameter wire
-// limit, from a three-issue fixture. A reader that bound one parameter per ID
-// would fail the query.
-func TestUILinkReadersWithIssueSetPastParameterCap(t *testing.T) {
+// TestUILinkReadersBindIssueSetAsOneArray runs each link reader with a set of
+// 200 issue IDs, from a three-issue fixture, and checks from the statements
+// the driver actually sees that no query binds more than a few parameters. A
+// reader that bound one parameter per ID would carry 200.
+func TestUILinkReadersBindIssueSetAsOneArray(t *testing.T) {
 	ParallelTestSlot(t)
-	ctx := t.Context()
+	restore := CountStatementsForTest()
 	f := newScopedUIFixture(t)
-	const total = 70000
+	restore()
+	var counter sqlcount.Counter
+	ctx := counter.Context(t.Context())
+
 	// Real issues sit at both ends of the set. The excluded issue is absent.
-	ids := make([]int64, 0, total)
-	ids = append(ids, f.first.ID)
+	const total = 200
+	ids := []int64{f.first.ID}
 	for id := f.excluded.ID + 1; len(ids) < total-1; id++ {
 		ids = append(ids, id)
 	}
@@ -160,6 +164,9 @@ func TestUILinkReadersWithIssueSetPastParameterCap(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, edges)
 	assert.Empty(t, refs)
+
+	require.Positive(t, counter.Count())
+	assert.LessOrEqual(t, counter.MaxArgs(), int64(10))
 }
 
 func TestUISnapshotCompletenessContract(t *testing.T) {
