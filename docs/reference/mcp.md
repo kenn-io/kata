@@ -443,7 +443,9 @@ into a generic command tool.
 
 Every tool uses structured input and output. Each reply also carries its
 structured result as JSON text for clients that read only text, except
-`kata_skills`, whose text is its Markdown guide. List-like results, including
+`kata_skills`, whose text is its Markdown guide. That copy roughly doubles a
+reply's size, so a result over about 4 MiB, such as `kata_show` on an imported
+issue with a huge body, fails at the 8 MiB message limit. List-like results, including
 `kata_audit_closes` rows, default to 20 and cap at 100. `kata_audit_closes`
 pages with an opaque `cursor` (returning `truncated` and `next_cursor`)
 validated against the close history below it, so shared timestamps cannot skip
