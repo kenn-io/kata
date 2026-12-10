@@ -2941,6 +2941,8 @@ Default output is unchanged; preview failures do not fail a saved mutation, and
 
 ```sh
 kata cron export --all --output cron-bundle.json
+kata cron import --file cron-bundle.json --project <target-project>
+kata cron copy --job <job-uid> --to-project <target-project>
 kata cron job create --uid <job-uid> --file job.json --json
 kata cron job validate --file job.json [--uid <job-uid>] [--expected-event-uid <event-uid>] [--parent <issue-ref>] [--count 5] [--from <RFC3339>]
 kata cron workflow validate --file workflow.json [--uid <workflow-uid>] [--expected-event-uid <event-uid>]
@@ -2978,7 +2980,8 @@ kata cron run prune --older-than 90d --force --confirm "PRUNE example-project cr
 kata show <issue-ref> --planning-dates --json
 ```
 
-See [export definitions](cron.md#export-definitions) for portable bundles.
+See [export definitions](cron.md#export-definitions) and [copy jobs and
+workflows](cron.md#copy-jobs-and-workflows) for portable bundles.
 
 Recurring job create and update commands also accept `--parent <issue-ref>`.
 See [recurring child issues](cron.md#recurring-child-issues) for the request

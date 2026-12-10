@@ -51,6 +51,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `events/subscribe` and refresh refuse a private callback without a trusted
   grant with `Forbidden` (`-32024`) and `destination_not_allowed`. See
   [MCP Events webhook delivery](operations/mcp-events.md#deduplicate-by-webhook-id).
+- Import cron bundles with `kata cron import`, preview them with `--dry-run`,
+  and copy jobs and workflows between projects or daemons with `kata cron copy`.
+  See [copy jobs and workflows](reference/cron.md#copy-jobs-and-workflows).
+- Export and copy cron jobs and workflows through MCP with `kata_cron_export`
+  and `kata_cron_import`. See the [MCP reference](reference/mcp.md#native-cron-through-mcp).
 
 **Bug fixes**
 

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
-	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -60,6 +59,8 @@ func registerCronTools(server *sdkmcp.Server, h toolHandlers) {
 	registerCronRunTools(server, h)
 	registerCronRequestTools(server, h)
 	read := toolHints(true, false, false)
+	addCronTool(server, "kata.cron_export", "Export cron bundle", "Export selected job and workflow definitions, including workflow dependencies, as a portable bundle.", read, h.cronExport)
+	addCronTool(server, "kata.cron_import", "Import cron bundle", "Copy a bundle with deterministic UIDs, disabled jobs by default, optional issue mappings, dry_run and replace. Errors retain partial results.", toolHints(false, true, false), h.cronImport)
 	addCronTool(server, "kata.cron_new_uid", "Generate cron UID", "Generate and retain a UID before the first create or observe call. Creates and reserves nothing; the UID is unbound until creation. Reuse it after a lost response.", nonIdempotent(toolHints(true, false, false)), h.cronNewUID)
 	addCronTool(server, "kata.cron_capabilities", "Read cron capabilities", "Read the selected project's live cron capabilities under the configured daemon authority.", read, h.cronCapabilities)
 	addCronTool(server, "kata.cron_runtimes", "List cron runtimes", "Read the selected daemon's local runtime observations and version warnings. These observations do not establish eligibility.", read, h.cronRuntimes)
@@ -148,8 +149,8 @@ func displayCronEvents(events []generated.Event) {
 	}
 }
 func cronUID(value string) (string, error) {
-	value = strings.ToUpper(strings.TrimSpace(value))
-	if !uid.Valid(value) {
+	value, ok := uid.Normalize(value)
+	if !ok {
 		return "", errors.New("cron UID must be a full ULID")
 	}
 	return value, nil
