@@ -249,6 +249,8 @@ object as the parsed event stream.
 | `KATA_AUTOSTART_IDLE_TIMEOUT` | Overrides `autostart_idle_timeout`. Empty or `0` disables idle shutdown; positive values must be at least `10s`. |
 | `KATA_LINEAR_TOKEN` | Default daemon-owned Linear credential; `[linear_sync].token_env` selects another variable. |
 | `KATA_TWENTY_TOKEN` | Default daemon-side Twenty API key; `[twenty_sync].token_env` can select another environment variable. |
+| `KATA_GITLAB_TOKEN` | Default daemon-side GitLab token, sent only to `[gitlab_sync].token_host` (default `gitlab.com`); `[gitlab_sync].token_env` can select another environment variable. Other hosts use `glab` credentials for that exact host. |
+| `KATA_GITLAB_SYNC_ALLOWED_HOSTS` | Comma-separated self-managed GitLab hosts, with optional port, that GitLab sync may contact. `gitlab.com` is always trusted. |
 | `KATA_TICKTICK_TOKEN` | Default daemon-side TickTick access token; `[ticktick_sync].token_env` can select another environment variable. |
 | `KATA_PLANE_TOKEN` | Default daemon-side Plane API key; `[plane_sync].token_env` can select another environment variable. |
 | `KATA_TODOIST_TOKEN` | Todoist daemon API token; `[todoist_sync].token_env` selects another variable. |
@@ -611,6 +613,10 @@ api_origin = "https://api.twenty.com"
 web_origin = "https://app.twenty.com"
 token_env = "KATA_TWENTY_TOKEN"
 
+[gitlab_sync]
+token_env = "KATA_GITLAB_TOKEN"
+token_host = "gitlab.com"
+
 [ticktick_sync]
 token_env = "KATA_TICKTICK_TOKEN"
 
@@ -740,8 +746,8 @@ configured interval. Ordinary health probes do not renew the timeout. A running
 sends marked `GET /api/v1/ping` keepalives after applicable listener policy
 checks in both stdio and streamable-HTTP modes, so the bridge remains usable
 for its full lifetime. Scheduled backups keep an auto-started daemon running
-until backups are disabled. If GitHub, Notion, Plane, Linear, Twenty, or TickTick
-sync, federation, or timed-claim maintenance must stay continuously scheduled
+until backups are disabled. If GitHub, GitLab, Notion, Plane, Linear, Twenty, or
+TickTick sync, federation, or timed-claim maintenance must stay continuously scheduled
 without a client present, run an explicit daemon service.
 
 The optional top-level `timezone` supplies the default for date-only and local
@@ -1605,6 +1611,14 @@ Kata captures tokens once per run, rejects redirects, and does not let binding
 requests select credentials or origins. Configure the selected project and
 history floor with `kata sync todoist enable`. See
 [Todoist sync](../operations/todoist-sync.md).
+
+`[gitlab_sync]` selects the daemon-owned token environment variable through
+`token_env`, which defaults to `KATA_GITLAB_TOKEN`, and the one host that token
+may reach through `token_host`, which defaults to `gitlab.com`. Every other host
+uses the `glab` credential stored for that exact host. Self-managed hosts must
+also appear in `KATA_GITLAB_SYNC_ALLOWED_HOSTS`. Select the project, cutoff,
+and status direction with `kata sync gitlab enable`. See
+[GitLab sync](../operations/gitlab-sync.md).
 
 `[ticktick_sync]` selects the daemon-owned token environment variable through
 `token_env`, which defaults to `KATA_TICKTICK_TOKEN`. The API origin is fixed

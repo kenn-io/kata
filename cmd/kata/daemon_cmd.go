@@ -1852,6 +1852,12 @@ func runDaemonProcess(
 	tickTickSyncWake := startTickTickSyncRunner(
 		ctx, workers, waitableDrainAdmission, store, tickTickSyncFetcher, publisher, daemonLog, tickTickSyncProgress,
 	)
+	gitLabSyncFetcher := newConfiguredGitLabSyncFetcher(dcfg.GitLabSync)
+	gitLabSyncProgress := issuesync.NewProgressTracker()
+	gitLabSyncProgress.OnResult = syncOutcome
+	gitLabSyncWake := startGitLabSyncRunner(
+		ctx, workers, waitableDrainAdmission, store, gitLabSyncFetcher, publisher, daemonLog, gitLabSyncProgress,
+	)
 
 	externalRootReconciler := rootbridge.NewReconciler(store, externalRootRegistry, rootbridge.ReconcilerConfig{
 		RetryAt:         rootbridge.ExternalRootRetryAt(nil),
@@ -1986,6 +1992,10 @@ func runDaemonProcess(
 		TickTickSyncConfig:     dcfg.TickTickSync,
 		TickTickSyncWake:       tickTickSyncWake,
 		TickTickSyncProgress:   tickTickSyncProgress,
+		GitLabSyncFetcher:      gitLabSyncFetcher,
+		GitLabSyncConfig:       dcfg.GitLabSync,
+		GitLabSyncWake:         gitLabSyncWake,
+		GitLabSyncProgress:     gitLabSyncProgress,
 		PlaneSyncFetcher:       planeSyncFetcher,
 		PlaneSyncConfig:        dcfg.PlaneSync,
 		PlaneSyncWake:          planeSyncWake,

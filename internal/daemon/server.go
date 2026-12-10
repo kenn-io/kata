@@ -27,6 +27,7 @@ import (
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/githubsync"
+	"go.kenn.io/kata/internal/gitlabsync"
 	"go.kenn.io/kata/internal/hooks"
 	"go.kenn.io/kata/internal/issuesync"
 	"go.kenn.io/kata/internal/linearsync"
@@ -125,6 +126,10 @@ type ServerConfig struct {
 	TickTickSyncFetcher      tickticksync.Fetcher
 	TickTickSyncProgress     *issuesync.ProgressTracker
 	TickTickSyncWake         func()
+	GitLabSyncConfig         config.GitLabSyncConfig
+	GitLabSyncFetcher        gitlabsync.Fetcher
+	GitLabSyncProgress       *issuesync.ProgressTracker
+	GitLabSyncWake           func()
 	PlaneSyncConfig          config.PlaneSyncConfig
 	PlaneSyncFetcher         planesync.Fetcher
 	PlaneSyncProgress        *issuesync.ProgressTracker
@@ -366,6 +371,12 @@ func NewServer(cfg ServerConfig) *Server {
 	}
 	if cfg.TickTickSyncFetcher == nil {
 		cfg.TickTickSyncFetcher = tickTickSyncFetcher(cfg)
+	}
+	if cfg.GitLabSyncProgress == nil {
+		cfg.GitLabSyncProgress = issuesync.NewProgressTracker()
+	}
+	if cfg.GitLabSyncFetcher == nil {
+		cfg.GitLabSyncFetcher = gitlabSyncFetcher(cfg)
 	}
 	if cfg.PlaneSyncProgress == nil {
 		cfg.PlaneSyncProgress = issuesync.NewProgressTracker()

@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-08
+last_edited: 2026-12-09
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -9,6 +9,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Mirror a GitLab project's issues, user notes, and same-project parent links
+  into Kata with `kata sync gitlab enable`, including nested groups and
+  self-managed hosts. Status is one-way by default; `--status-sync=two-way`
+  sends explicit close and reopen back. Credentials stay host-scoped: an
+  environment token reaches one host, and `glab` supplies the rest. See
+  [GitLab sync](operations/gitlab-sync.md).
 - Add opt-in `--receipt` on `kata cron job create`, `update`, and `restore` to
   return a versioned JSON envelope holding the saved response and an advisory
   schedule preview. See [mutation receipts](reference/cron.md#mutation-receipts).
