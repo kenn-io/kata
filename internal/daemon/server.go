@@ -51,6 +51,8 @@ type ServerConfig struct {
 	CronExecution             config.CronConfig
 	EmbeddingProjectAllowed   func(context.Context, string) (bool, error)
 	AgentsView                *agentsview.Service
+	// CronRuntimes owns ephemeral advertisements for this server lifetime.
+	CronRuntimes              *CronRuntimeRegistry
 	FederationSigning         *federationsigning.Verifier
 	FederationSigningRequired bool
 	DB                        db.Storage
@@ -344,6 +346,9 @@ type ListenerBinding struct {
 // NewServer wires routes onto a fresh http.ServeMux. The returned handler is
 // safe to mount in tests via httptest.NewServer.
 func NewServer(cfg ServerConfig) *Server {
+	if cfg.CronRuntimes == nil {
+		cfg.CronRuntimes = NewCronRuntimeRegistry(cfg.StartedAt, nil)
+	}
 	if cfg.TwentySyncProgress == nil {
 		cfg.TwentySyncProgress = issuesync.NewProgressTracker()
 	}
@@ -883,6 +888,7 @@ func registerRecurrences(humaAPI huma.API, cfg ServerConfig) {
 	registerRecurrencesHandlers(humaAPI, cfg)
 	registerCronDefinitionHandlers(humaAPI, cfg)
 	registerCronRunHandlers(humaAPI, cfg)
+	registerCronRuntimeHandlers(humaAPI, cfg)
 }
 
 // registerMetadata registers metadata patch routes.

@@ -353,6 +353,14 @@ type GetCronRunUsageResponse = RunUsage
 
 type GetCronRunUsageErrorResponse = ErrorEnvelope
 
+type ListCronRuntimesResponse = RuntimeInventory
+
+type ListCronRuntimesErrorResponse = ErrorEnvelope
+
+type BeatCronRuntimeResponse = BeatCronRuntimeResponseBody
+
+type BeatCronRuntimeErrorResponse = ErrorEnvelope
+
 type ListCronWorkflowsResponse = ListCronWorkflowsResponseBody
 
 type ListCronWorkflowsErrorResponse = ErrorEnvelope
@@ -1446,6 +1454,22 @@ type GetCronRunUsageResp struct {
 	StatusCode   int
 	JSON200      *GetCronRunUsageResponse
 	JSONDefault  *GetCronRunUsageErrorResponse
+}
+
+type ListCronRuntimesResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ListCronRuntimesResponse
+	JSONDefault  *ListCronRuntimesErrorResponse
+}
+
+type BeatCronRuntimeResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *BeatCronRuntimeResponse
+	JSONDefault  *BeatCronRuntimeErrorResponse
 }
 
 type ListCronWorkflowsResp struct {

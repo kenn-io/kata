@@ -94,7 +94,9 @@ kata_skills {"name":"cron"}.`,
 			return err
 		},
 	}
-	command.AddCommand(runs, capabilities, newCronProjectPauseCmd(true), newCronProjectPauseCmd(false), newCronNewUIDCmd(), guide, newCronExportCmd())
+	runtimes := &cobra.Command{Use: "runtime", Short: "report and check adapter status"}
+	runtimes.AddCommand(newCronOperationCmd("runtime", "list"), newCronOperationCmd("runtime", "beat"))
+	command.AddCommand(runs, runtimes, capabilities, newCronProjectPauseCmd(true), newCronProjectPauseCmd(false), newCronNewUIDCmd(), guide, newCronExportCmd())
 	return command
 }
 
@@ -125,7 +127,7 @@ func (o cronCLIOptions) mutation() bool {
 func (o cronCLIOptions) definition() bool { return o.resource == "job" || o.resource == "workflow" }
 func newCronOperationCmd(resource, action string) *cobra.Command {
 	options := cronCLIOptions{resource: resource, action: action, limit: 100}
-	takesUID := (resource == "job" || resource == "workflow" || resource == "run") && action != "list" && action != "create" && action != "stats" && action != "validate"
+	takesUID := (resource == "job" || resource == "workflow" || resource == "run" || resource == "runtime") && action != "list" && action != "create" && action != "stats" && action != "validate"
 	command := &cobra.Command{Use: action, Short: action + " " + resource, Args: cobra.NoArgs}
 	command.Long, command.Example = cronOperationHelp(resource, action)
 	if resource == "job" {
@@ -145,8 +147,8 @@ func newCronOperationCmd(resource, action string) *cobra.Command {
 		return options.execute(cmd)
 	}
 	if options.mutation() {
-		if resource == "run" {
-			command.Flags().StringVar(&options.file, "json-input", "", "observation JSON file, or - for stdin")
+		if resource == "run" || resource == "runtime" {
+			command.Flags().StringVar(&options.file, "json-input", "", "JSON request file, or - for stdin")
 		} else {
 			command.Flags().StringVar(&options.file, "file", "", "JSON request body file, or - for stdin")
 		}
@@ -216,6 +218,9 @@ func newCronOperationCmd(resource, action string) *cobra.Command {
 // cronOperationHelp returns Long and Example text for one generated command.
 func cronOperationHelp(resource, action string) (string, string) {
 	cmd := "kata cron " + resource + " " + action
+	if resource == "runtime" {
+		return cronRuntimeHelp(action)
+	}
 	switch resource + " " + action {
 	case "job next":
 		return `Preview future times from a saved job and its delivery progress.
@@ -643,7 +648,7 @@ func (o *cronCLIOptions) readRequest(cmd *cobra.Command) ([]byte, error) {
 		if o.definition() && o.action != "create" && o.action != "update" && o.action != "validate" {
 			return []byte(`{}`), nil
 		}
-		if o.resource == "run" {
+		if o.resource == "run" || o.resource == "runtime" {
 			return nil, cronCLIValidation("--json-input is required; use --json-input - for stdin")
 		}
 		return nil, cronCLIValidation("--file is required; use --file - for stdin")
@@ -660,6 +665,9 @@ func (o *cronCLIOptions) readRequest(cmd *cobra.Command) ([]byte, error) {
 	limit := int64(cronDefinitionRequestLimit)
 	if o.resource == "run" {
 		limit = db.CronObservationLimit
+	}
+	if o.resource == "runtime" {
+		limit = cron.RuntimeBeatLimit
 	}
 	raw, err := io.ReadAll(io.LimitReader(reader, limit+1))
 	if err != nil {
@@ -705,6 +713,8 @@ func (o *cronCLIOptions) requestShape() (any, error) {
 		return &api.CronJobResumeBody{}, nil
 	case o.resource == "job" && o.action == "pause":
 		return &api.CronJobEnabledActionBody{}, nil
+	case o.resource == "runtime" && o.action == "beat":
+		return &api.BeatCronRuntimeBody{}, nil
 	case o.definition():
 		return &api.CronDefinitionActionBody{}, nil
 	default:
@@ -875,6 +885,13 @@ func (o cronCLIOptions) call(a daemonAPI, c *kataclient.Client, projectID int64,
 }
 
 func (o cronCLIOptions) callRead(a daemonAPI, c *kataclient.Client, projectID int64) ([]byte, error) {
+	if o.resource == "runtime" {
+		response, err := c.ListCronRuntimesWithResponse(a.ctx, &generated.ListCronRuntimesRequestOptions{PathParams: &generated.ListCronRuntimesPath{ProjectID: projectID}})
+		if response == nil {
+			return nil, externalCLITransportError(response, err)
+		}
+		return cronCLIResponse(response.StatusCode, response.Body, err)
+	}
 	switch {
 	case o.resource == "run" && o.action == "stats":
 		if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, api.CronRunStatsAPIVersion, "cron run stats"); err != nil {
@@ -957,6 +974,17 @@ func (o cronCLIOptions) callCapabilities(a daemonAPI, c *kataclient.Client, proj
 }
 
 func (o cronCLIOptions) callWrite(a daemonAPI, c *kataclient.Client, projectID int64, raw []byte) ([]byte, error) {
+	if o.resource == "runtime" {
+		var body generated.BeatCronRuntimeBody
+		if err := decodeCronCLIRequest(raw, &body); err != nil {
+			return nil, err
+		}
+		response, err := c.BeatCronRuntimeWithResponse(a.ctx, &generated.BeatCronRuntimeRequestOptions{PathParams: &generated.BeatCronRuntimePath{ProjectID: projectID, RuntimeUID: o.identity}, Body: &body})
+		if response == nil {
+			return nil, externalCLITransportError(response, err)
+		}
+		return cronCLIResponse(response.StatusCode, response.Body, err)
+	}
 	if o.resource == "run" && o.action == "observe" {
 		var fields map[string]jsontext.Value
 		if err := json.Unmarshal(raw, &fields); err != nil {

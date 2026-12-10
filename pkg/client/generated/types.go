@@ -368,6 +368,58 @@ func (a AuthInfoOut) Validate() error {
 	return errors
 }
 
+type BeatCronRuntimeBody struct {
+	Actor           *string                   `json:"actor,omitempty"`
+	Adapter         string                    `json:"adapter" validate:"required"`
+	AdapterVersion  *string                   `json:"adapter_version,omitempty"`
+	IntervalSeconds *int64                    `json:"interval_seconds,omitempty" validate:"omitempty,gte=10,lte=3600"`
+	Label           string                    `json:"label" validate:"required"`
+	State           *BeatCronRuntimeBodyState `json:"state,omitempty"`
+}
+
+func (b BeatCronRuntimeBody) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(b.Adapter, "required"); err != nil {
+		errors = errors.Append("Adapter", err)
+	}
+	if b.IntervalSeconds != nil {
+		if err := typesValidator.Var(b.IntervalSeconds, "omitempty,gte=10,lte=3600"); err != nil {
+			errors = errors.Append("IntervalSeconds", err)
+		}
+	}
+	if err := typesValidator.Var(b.Label, "required"); err != nil {
+		errors = errors.Append("Label", err)
+	}
+	if b.State != nil {
+		if v, ok := any(b.State).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("State", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type BeatCronRuntimeResponseBody struct {
+	Runtime Runtime `json:"runtime"`
+}
+
+func (b BeatCronRuntimeResponseBody) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(b.Runtime).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Runtime", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type BindExternalRootRequestBody struct {
 	Actor           *string `json:"actor,omitempty"`
 	Connector       string  `json:"connector" validate:"required"`
@@ -8151,6 +8203,113 @@ func (r RunUsage) Validate() error {
 		return nil
 	}
 	return errors
+}
+
+type Runtime struct {
+	Actor           string        `json:"actor" validate:"required"`
+	Adapter         string        `json:"adapter" validate:"required"`
+	AdapterVersion  *string       `json:"adapter_version,omitempty"`
+	ExpiresAt       time.Time     `json:"expires_at" validate:"required"`
+	FirstSeenAt     time.Time     `json:"first_seen_at" validate:"required"`
+	IntervalSeconds *int64        `json:"interval_seconds,omitempty" validate:"omitempty,gte=10,lte=3600"`
+	Label           string        `json:"label" validate:"required"`
+	LastSeenAt      time.Time     `json:"last_seen_at" validate:"required"`
+	RuntimeUID      string        `json:"runtime_uid" validate:"required"`
+	State           *RuntimeState `json:"state,omitempty"`
+	Status          RuntimeStatus `json:"status" validate:"required"`
+}
+
+func (r Runtime) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(r.Actor, "required"); err != nil {
+		errors = errors.Append("Actor", err)
+	}
+	if err := typesValidator.Var(r.Adapter, "required"); err != nil {
+		errors = errors.Append("Adapter", err)
+	}
+	if err := typesValidator.Var(r.ExpiresAt, "required"); err != nil {
+		errors = errors.Append("ExpiresAt", err)
+	}
+	if err := typesValidator.Var(r.FirstSeenAt, "required"); err != nil {
+		errors = errors.Append("FirstSeenAt", err)
+	}
+	if r.IntervalSeconds != nil {
+		if err := typesValidator.Var(r.IntervalSeconds, "omitempty,gte=10,lte=3600"); err != nil {
+			errors = errors.Append("IntervalSeconds", err)
+		}
+	}
+	if err := typesValidator.Var(r.Label, "required"); err != nil {
+		errors = errors.Append("Label", err)
+	}
+	if err := typesValidator.Var(r.LastSeenAt, "required"); err != nil {
+		errors = errors.Append("LastSeenAt", err)
+	}
+	if err := typesValidator.Var(r.RuntimeUID, "required"); err != nil {
+		errors = errors.Append("RuntimeUID", err)
+	}
+	if r.State != nil {
+		if v, ok := any(r.State).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("State", err)
+			}
+		}
+	}
+	if v, ok := any(r.Status).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Status", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type RuntimeInventory struct {
+	DaemonStartedAt time.Time        `json:"daemon_started_at" validate:"required"`
+	Runtimes        []Runtime        `json:"runtimes" validate:"required"`
+	Warnings        []RuntimeWarning `json:"warnings" validate:"required"`
+}
+
+func (r RuntimeInventory) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(r.DaemonStartedAt, "required"); err != nil {
+		errors = errors.Append("DaemonStartedAt", err)
+	}
+	if err := typesValidator.Var(r.Runtimes, "required"); err != nil {
+		errors = errors.Append("Runtimes", err)
+	}
+	for i, item := range r.Runtimes {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Runtimes[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(r.Warnings, "required"); err != nil {
+		errors = errors.Append("Warnings", err)
+	}
+	for i, item := range r.Warnings {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Warnings[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type RuntimeWarning struct {
+	Adapter *string `json:"adapter,omitempty"`
+	Code    string  `json:"code" validate:"required"`
+	Message string  `json:"message" validate:"required"`
+}
+
+func (r RuntimeWarning) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(r))
 }
 
 type ScheduleFire struct {

@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -391,6 +393,9 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 				d.fields(label, times)
 			}
 			d.field("Action", cronAction(p, *j))
+			if text := observedRuntimesLine(m.cron, *j); text != "" {
+				d.field("Observed runtimes", text)
+			}
 			if uid := deref(j.Definition.Action.WorkflowUID); uid != "" {
 				cronDefinitionLink(&d, p, uid, "", "", true)
 			}
@@ -873,4 +878,60 @@ func cronProjectBanner(m Model) string {
 		}
 	}
 	return errorStyle.Render(truncate(sanitizeForLine(text), m.width))
+}
+
+// runtimeAdapter is the exact options.adapter selector; blank means none.
+func runtimeAdapter(job generated.CronJob) string {
+	adapter, _ := job.Definition.Options["adapter"].(string)
+	if strings.TrimSpace(adapter) == "" {
+		return ""
+	}
+	return adapter
+}
+
+func observedRuntimeCount(runtimes []generated.Runtime, job generated.CronJob) int {
+	adapter := runtimeAdapter(job)
+	count := 0
+	for _, runtime := range runtimes {
+		if runtime.Status == generated.CronRuntimeLive && (adapter == "" || runtime.Adapter == adapter) {
+			count++
+		}
+	}
+	return count
+}
+
+func isHTTPNotFound(err error) bool {
+	apiErr, ok := errors.AsType[*APIError](err)
+	return ok && apiErr.Status == http.StatusNotFound
+}
+
+// observedRuntimesLine adds the last read outcome to an execute job's inventory
+// text. It is empty until a read was attempted. Transport errors stay out of it.
+func observedRuntimesLine(state cronState, job generated.CronJob) string {
+	switch {
+	case job.Definition.Action.Kind != "execute" || (state.runtimes == nil && state.runtimesErr == nil):
+		return ""
+	case isHTTPNotFound(state.runtimesErr):
+		return "unsupported (daemon does not report runtimes)"
+	case state.runtimes == nil:
+		return "unavailable (inventory read failed)"
+	case state.runtimesErr != nil:
+		return observedRuntimesText(state.runtimes, job) + " · last refresh failed"
+	}
+	return observedRuntimesText(state.runtimes, job)
+}
+
+// observedRuntimesText describes the retained inventory for an execute job.
+func observedRuntimesText(inventory *generated.RuntimeInventory, job generated.CronJob) string {
+	if len(inventory.Runtimes) == 0 {
+		return "unknown (no retained observation history) as of last successful inventory read"
+	}
+	count, noun, qualifier := observedRuntimeCount(inventory.Runtimes, job), "runtimes", "live"
+	if count == 1 {
+		noun = "runtime"
+	}
+	if runtimeAdapter(job) != "" {
+		qualifier = "matching live"
+	}
+	return fmt.Sprintf("%d %s %s here as of last successful inventory read", count, qualifier, noun)
 }

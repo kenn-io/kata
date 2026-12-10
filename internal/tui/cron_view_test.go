@@ -142,7 +142,7 @@ func deliverCronReads(m Model, msgs []tea.Msg) (Model, tea.Cmd) {
 	var next tea.Cmd
 	for _, msg := range msgs {
 		switch msg.(type) {
-		case cronLoadedMsg, cronHistoryMsg, cronStatsMsg:
+		case cronLoadedMsg, cronHistoryMsg, cronStatsMsg, cronRuntimesMsg:
 			var cmd tea.Cmd
 			m, cmd = updateModel(m, msg)
 			next = combineCmds(next, cmd)
