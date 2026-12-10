@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
+	"go.kenn.io/kata/internal/remotehttp"
 	"go.kenn.io/kata/internal/shellquote"
 	kitdaemon "go.kenn.io/kit/daemon"
 )
@@ -528,7 +529,7 @@ func newHTTPClientWithAuth(ctx context.Context, baseURL string, auth config.Auth
 
 func newHTTPClientWithoutAuth(ctx context.Context, baseURL string, opts Opts) (*http.Client, error) {
 	if !strings.HasPrefix(baseURL, UnixBase) {
-		return tcpClient(opts)
+		return tcpClient(baseURL, opts)
 	}
 	ns, err := daemonruntime.NewNamespace()
 	if err != nil {
@@ -549,19 +550,19 @@ func newHTTPClientWithoutAuth(ctx context.Context, baseURL string, opts Opts) (*
 	return nil, errors.New("no unix-socket daemon found")
 }
 
-func tcpClient(opts Opts) (*http.Client, error) {
-	c := &http.Client{Timeout: opts.Timeout}
+func tcpClient(baseURL string, opts Opts) (*http.Client, error) {
+	c := &http.Client{Transport: remotehttp.TransportFor(baseURL), Timeout: remotehttp.TimeoutFor(baseURL, opts.Timeout)}
 	if opts.ResponseHeaderTimeout == 0 {
 		return c, nil
 	}
-	// Clone http.DefaultTransport instead of building a bare *http.Transport
+	// Clone the selected transport instead of building a bare *http.Transport
 	// so we keep ProxyFromEnvironment, dial timeouts, TLS handshake timeout,
 	// and HTTP/2 negotiation. Streaming clients have no overall Client.Timeout,
 	// so a missing default could let DNS/TCP/TLS phases hang indefinitely
 	// before ResponseHeaderTimeout could fire.
-	t, ok := http.DefaultTransport.(*http.Transport)
+	t, ok := c.Transport.(*http.Transport)
 	if !ok {
-		return nil, errors.New("http.DefaultTransport is not *http.Transport")
+		return nil, errors.New("HTTP transport is not *http.Transport")
 	}
 	clone := t.Clone()
 	clone.ResponseHeaderTimeout = opts.ResponseHeaderTimeout

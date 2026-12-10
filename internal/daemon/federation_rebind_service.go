@@ -15,6 +15,7 @@ import (
 
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 	"go.kenn.io/kata/internal/httpurl"
+	"go.kenn.io/kata/internal/remotehttp"
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
@@ -36,12 +37,8 @@ var (
 	newFederationRebindHTTPClient = func(
 		_ context.Context, baseURL, token string,
 	) (*http.Client, error) {
-		transport, ok := http.DefaultTransport.(*http.Transport)
-		if !ok {
-			return nil, errors.New("default HTTP transport is unavailable")
-		}
 		httpClient := &http.Client{
-			Transport: transport.Clone(),
+			Transport: remotehttp.TransportFor(baseURL),
 			Timeout:   federationRebindRequestTimeout,
 		}
 		if err := (config.BearerPolicy{}).ConfigureClient(httpClient, baseURL, token); err != nil {

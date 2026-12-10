@@ -22,6 +22,7 @@ import (
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/httpurl"
+	"go.kenn.io/kata/internal/remotehttp"
 	"go.kenn.io/kata/pkg/client/generated"
 
 	"go.kenn.io/kata/internal/api"
@@ -822,7 +823,7 @@ func webDaemonBearerTransport(d resolvedWebDaemon, trustPrivateNetwork bool) (ht
 	policy := config.BearerPolicy{
 		TrustPrivateNetwork: trustPrivateNetwork, AllowInsecurePlaintext: d.allowInsecure,
 	}
-	client := &http.Client{Transport: http.DefaultTransport}
+	client := &http.Client{Transport: remotehttp.TransportFor(d.baseURL)}
 	if err := policy.ConfigureClient(client, d.baseURL, d.token); err != nil {
 		return nil, err
 	}

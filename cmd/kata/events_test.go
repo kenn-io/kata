@@ -633,3 +633,52 @@ func TestEvents_TailLastEventIDAheadOfHeadResetsAndDeliversNewEvents(t *testing.
 		assert.Contains(t, out, `"issue_short_id":"`+probe+`"`)
 	})
 }
+
+// A stream that goes silent, without even heartbeats, must end so the tail
+// reconnects and delivers events from a healthy stream.
+func TestEventsTailReconnectsAfterSilentStream(t *testing.T) {
+	previous := sseIdleTimeout
+	sseIdleTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { sseIdleTimeout = previous })
+	var calls atomic.Int32
+	delivered := make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(200)
+		switch calls.Add(1) {
+		case 1: // silent: headers only, then nothing
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		case 2: // healthy: one event, then a clean end
+			_, _ = w.Write([]byte("id: 7\nevent: issue.created\ndata: {\"event_id\":7,\"marker\":\"after-silence\"}\n\n"))
+		default: // the tail reconnects only after it has handled the event
+			select {
+			case delivered <- struct{}{}:
+			default:
+			}
+			<-r.Context().Done()
+		}
+	}))
+	t.Cleanup(server.Close)
+	resetFlags(t)
+	ctx, cancel := context.WithTimeout(contextWithBaseURL(t.Context(), server.URL), 10*time.Second)
+	defer cancel()
+	type result struct {
+		stdout string
+		err    error
+	}
+	done := make(chan result, 1)
+	go func() {
+		stdout, _, err := executeRootCapture(t, ctx, "events", "--tail", "--project-id", "1")
+		done <- result{stdout, err}
+	}()
+	select {
+	case <-delivered:
+		cancel()
+	case <-ctx.Done():
+		t.Error("tail did not reconnect after the silent stream")
+	}
+	res := <-done
+	require.NoError(t, res.err)
+	assert.Contains(t, res.stdout, "after-silence")
+}

@@ -491,7 +491,33 @@ func (f *frameState) flushAgentEvent(out io.Writer) (streamResult, error) {
 	return streamResult{Progress: streamProgress{lastID: progressID}}, nil
 }
 
+// sseIdleTimeout ends a tail stream that has sent nothing, not even a
+// heartbeat comment, for this long. The daemon sends a heartbeat every 25 s,
+// so two must go missing before the reconnect loop opens a new stream. Without
+// it, a stream through a peer that went offline waits for TCP to give up.
+var sseIdleTimeout = 60 * time.Second
+
+var errStreamIdle = errors.New("event stream sent no data or heartbeat")
+
+// idleReader pushes the idle deadline back whenever the stream delivers data.
+type idleReader struct {
+	r     io.Reader
+	timer *time.Timer
+}
+
+func (r idleReader) Read(p []byte) (int, error) {
+	n, err := r.r.Read(p)
+	if n > 0 {
+		r.timer.Reset(sseIdleTimeout)
+	}
+	return n, err
+}
+
 func streamOnce(ctx context.Context, client *kataclient.Client, query *generated.StreamEventsQuery, cursor int64, out io.Writer, mode outputMode) (streamResult, error) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	idle := time.AfterFunc(sseIdleTimeout, func() { cancel(errStreamIdle) })
+	defer idle.Stop()
 	options := &generated.StreamEventsRequestOptions{Query: query}
 	resp, err := client.StreamEventsRaw(ctx, options, func(_ context.Context, req *http.Request) error {
 		if cursor > 0 {
@@ -507,7 +533,11 @@ func streamOnce(ctx context.Context, client *kataclient.Client, query *generated
 		return streamResult{Progress: streamProgress{lastID: cursor}}, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	return parseSSEStream(bufio.NewReader(resp.Body), cursor, out, mode)
+	res, err := parseSSEStream(bufio.NewReader(idleReader{r: resp.Body, timer: idle}), cursor, out, mode)
+	if err != nil && errors.Is(context.Cause(ctx), errStreamIdle) {
+		err = errStreamIdle
+	}
+	return res, err
 }
 
 // parseSSEStream pulls SSE frames off rd until EOF or a reset frame and
