@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/authorname"
 	"go.kenn.io/kata/internal/jsonutil"
 	"go.kenn.io/kata/internal/uid"
@@ -67,6 +68,7 @@ func registerCronTools(server *sdkmcp.Server, h toolHandlers) {
 	addCronTool(server, "kata.cron_jobs", "List cron jobs", "List native notification and adapter execution definitions; omit project to list across the startup scope and pass status to filter by each job's latest run. Execution jobs need an external adapter; listing launches no work.", read, h.cronJobs)
 	addCronTool(server, "kata.cron_job_history", "Read cron job history", "Read locally retained job versions and optional exact field diffs.", read, h.cronJobHistory)
 	addCronTool(server, "kata.cron_job", "Read cron job", "Read one retained job UID, including its current definition_event_uid and reversible tombstone.", read, h.cronJob)
+	addCronTool(server, "kata.cron_job_dispatch", "Explain cron dispatch", "Read one job's live dispatch gate and local observations. Requires daemon API "+api.CronDispatchAPIMinVersion+". Observations reset on restart; observing_since marks when recording began, and a null last means no retained observation since then. Does not dispatch work.", read, h.cronJobDispatch)
 	addCronTool(server, "kata.cron_job_inputs", "Resolve cron job inputs", "Read resolved declarations, fixed values, and launch errors for one job.", read, h.cronJobInputs)
 	addCronTool(server, "kata.cron_job_create", "Create cron job", "Create a typed job with a caller-retained UID from kata_cron_new_uid. Native notification jobs use daemon delivery; execution jobs require an external adapter. Retry retains UID and daemon conflicts. Read kata_skills {\"name\":\"cron\"} first.", toolHints(false, false, false), h.cronJobCreate)
 	addCronTool(server, "kata.cron_job_update", "Replace cron job", "Replace a complete definition using its current expected_event_uid. Native parent bindings cannot change. Never launches an execution adapter.", toolHints(false, true, false), h.cronJobUpdate)

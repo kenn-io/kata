@@ -9,6 +9,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Explain native recurring dispatch with `kata cron job show --why`, `GET /api/v1/projects/{project_id}/cron/jobs/{cron_uid}/dispatch`, and MCP `kata_cron_job_dispatch`. Requires daemon API `0.118.0` or newer.
 - Get a price for each session of a run with many recorded sessions in
   `kata cron run usage`. The daemon now looks up all of a run's sessions in
   AgentsView at once. It used to send four lookups at a time across every usage

@@ -1801,8 +1801,9 @@ func runDaemonProcess(
 	federationRetries := federation.NewSyncRetries()
 	federationWakes := federation.NewWakeQueue()
 	federationWake := federationWakes.WakeAll
+	cronRecorder := daemon.NewCronDispatchRecorder()
 	startDueNotificationSweeper(
-		ctx, workers, waitableDrainAdmission, store, publisher, settings.Timezone, daemonLog,
+		ctx, workers, waitableDrainAdmission, store, publisher, settings.Timezone, daemonLog, cronRecorder,
 	)
 	startAssignmentSweeper(ctx, workers, waitableDrainAdmission, store, publisher, daemonLog)
 	federationConfigHealth, federationConfigProjectStatus, notifyProviderRefused := startFederationConfigReconciler(
@@ -2036,6 +2037,7 @@ func runDaemonProcess(
 		DocbankFolder:                 dcfg.Docbank.Folder,
 		VectorIndex:                   vectorIndex,
 		ReconcilerHealth:              reconcilerHealth,
+		CronRecorder:                  cronRecorder,
 		FederationConfigHealth:        federationConfigHealth,
 		FederationConfigProjectStatus: federationConfigProjectStatus,
 		FederationSyncRetry:           federationRetries.FederationSyncRetry,
@@ -2162,9 +2164,11 @@ func startDueNotificationSweeper(
 	publisher daemon.EventPublisher,
 	defaultTimezone func() string,
 	daemonLog *log.Logger,
+	cronRecorder *daemon.CronDispatchRecorder,
 ) {
 	sweeper := daemon.NewDueNotificationSweeper(store, publisher, "")
 	sweeper.LiveDefaultTimezone = defaultTimezone
+	sweeper.CronRecorder = cronRecorder
 	sweeper.IdleAdmission = drainAdmission
 	sweeper.OnError = func(err error) {
 		daemonLog.Printf("due notification sweeper: %v", err)

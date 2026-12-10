@@ -1620,6 +1620,74 @@ func (c CronDefinitionVersion) Validate() error {
 	return errors
 }
 
+type CronDispatchExplanation struct {
+	EvaluatedAt    time.Time                            `json:"evaluated_at" validate:"required"`
+	Gate           RecurringExplanation                 `json:"gate"`
+	JobUID         string                               `json:"job_uid" validate:"required"`
+	Last           *CronDispatchExplanation_Last        `json:"last"`
+	LastNonIdle    *CronDispatchExplanation_LastNonIdle `json:"last_non_idle"`
+	ObservingSince *time.Time                           `json:"observing_since,omitempty"`
+}
+
+func (c CronDispatchExplanation) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(c.EvaluatedAt, "required"); err != nil {
+		errors = errors.Append("EvaluatedAt", err)
+	}
+	if v, ok := any(c.Gate).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Gate", err)
+		}
+	}
+	if err := typesValidator.Var(c.JobUID, "required"); err != nil {
+		errors = errors.Append("JobUID", err)
+	}
+	if c.Last != nil {
+		if v, ok := any(c.Last).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Last", err)
+			}
+		}
+	}
+	if c.LastNonIdle != nil {
+		if v, ok := any(c.LastNonIdle).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("LastNonIdle", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type CronDispatchExplanation_Last struct {
+	At                 time.Time `json:"at" validate:"required"`
+	DefinitionEventUID string    `json:"definition_event_uid" validate:"required"`
+	Delivered          int64     `json:"delivered"`
+	Detail             *string   `json:"detail,omitempty"`
+	More               bool      `json:"more"`
+	Reason             string    `json:"reason" validate:"required"`
+}
+
+func (c CronDispatchExplanation_Last) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(c))
+}
+
+type CronDispatchExplanation_LastNonIdle struct {
+	At                 time.Time `json:"at" validate:"required"`
+	DefinitionEventUID string    `json:"definition_event_uid" validate:"required"`
+	Delivered          int64     `json:"delivered"`
+	Detail             *string   `json:"detail,omitempty"`
+	More               bool      `json:"more"`
+	Reason             string    `json:"reason" validate:"required"`
+}
+
+func (c CronDispatchExplanation_LastNonIdle) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(c))
+}
+
 type CronExecutionPolicy struct {
 	MemberActor *string                   `json:"member_actor,omitempty"`
 	Mode        CronExecutionPolicyMode   `json:"mode" validate:"required"`
@@ -7459,6 +7527,15 @@ type RecurrenceTemplateUpdateInput struct {
 	Owner         *string         `json:"owner,omitempty"`
 	Priority      *int64          `json:"priority,omitempty"`
 	Title         *string         `json:"title,omitempty"`
+}
+
+type RecurringExplanation struct {
+	Detail *string `json:"detail,omitempty"`
+	Reason string  `json:"reason" validate:"required"`
+}
+
+func (r RecurringExplanation) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(r))
 }
 
 type RelayAcceptance struct {

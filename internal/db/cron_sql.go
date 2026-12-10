@@ -535,6 +535,17 @@ func (a CronSQL) openCronProject(ctx context.Context, tx *sql.Tx, projectID int6
 	if err := LockCronProject(ctx, tx, projectID); err != nil {
 		return Project{}, err
 	}
+	project, err := readCronProject(ctx, tx, projectID)
+	if err != nil {
+		return Project{}, err
+	}
+	if err := a.WriteGate(ctx, tx, projectID); err != nil {
+		return Project{}, err
+	}
+	return project, nil
+}
+
+func readCronProject(ctx context.Context, tx *sql.Tx, projectID int64) (Project, error) {
 	project := Project{ID: projectID}
 	var created string
 	err := tx.QueryRowContext(ctx, `SELECT uid,name,metadata,revision,created_at FROM projects WHERE id=$1 AND deleted_at IS NULL AND name<>$2`, projectID, SystemProjectName).Scan(&project.UID, &project.Name, &project.Metadata, &project.Revision, &created)
@@ -548,19 +559,7 @@ func (a CronSQL) openCronProject(ctx context.Context, tx *sql.Tx, projectID int6
 	if err != nil {
 		return Project{}, err
 	}
-	if err := a.WriteGate(ctx, tx, projectID); err != nil {
-		return Project{}, err
-	}
 	return project, nil
-}
-
-func readCronProject(ctx context.Context, tx *sql.Tx, projectID int64) (Project, error) {
-	project := Project{ID: projectID}
-	err := tx.QueryRowContext(ctx, `SELECT uid,name FROM projects WHERE id=$1 AND deleted_at IS NULL AND name<>$2`, projectID, SystemProjectName).Scan(&project.UID, &project.Name)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Project{}, ErrNotFound
-	}
-	return project, err
 }
 
 // checkCronPutState enforces whole-document compare-and-swap: a create names

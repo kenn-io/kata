@@ -627,6 +627,37 @@ Native jobs accept only `cron` and `interval` triggers and require `overlap: "al
 
 The existing daemon sweep runs at startup and every 30 seconds by default. Keep the authoritative hub running for unattended delivery. Local projects deliver locally, while federated projects deliver only on their enabled owning hub. Spokes never deliver.
 
+### Dispatch decisions and skipped occurrences
+
+Explain one job's live eligibility and this daemon's last in-memory decision:
+
+```sh
+kata cron job show <job-uid> --why
+```
+
+`--why` requires daemon API `0.118.0` and adds a top-level `dispatch` object to the normal show response (also available at `GET /api/v1/projects/{project_id}/cron/jobs/{cron_uid}/dispatch` and MCP `kata_cron_job_dispatch`). If a stored definition cannot be decoded, `show` keeps its ordinary decode error, while the HTTP endpoint and MCP tool return the explanation directly.
+
+- `gate` evaluates the current binding, project pause, definition, parent, delivery cutoff, progress, schedule, and recipient in one read-only snapshot without write locks or mutation authority. `due` means a child is eligible; `skipped` means progress would advance only by discarding overdue occurrences. Internal evaluation errors return HTTP 500 and log details locally.
+- `last` and `last_non_idle` are required nullable fields holding this daemon's latest batch observation and latest non-idle observation in memory (reset on restart). `observing_since` marks when recording began; when absent, the server does not record observations.
+- Adapter jobs report `external_adapter`; spokes and relays report `replica` locally without forwarding (pass `--daemon <hub-name>` to query the hub). Public details use fixed messages; raw errors stay in daemon logs.
+
+| Reason | Meaning |
+| --- | --- |
+| `due` | Live explanation only: the read-only plan has a due child. |
+| `delivered` | A recorded batch committed child issues. |
+| `idle` | The gate was open and no occurrence was due. |
+| `skipped` | Progress advanced without delivering children. |
+| `scanning` | A bounded `latest` calendar scan is unfinished. |
+| `external_adapter` | An external adapter owns scheduling. |
+| `disabled`, `deleted`, `job_missing` | The definition was disabled, deleted, or absent. |
+| `replica`, `binding_disabled` | Delivery belongs to the hub, or its binding was disabled. |
+| `project_unavailable` | The project was absent, archived, or reserved for the system. |
+| `project_paused` | The project's cron delivery is paused. |
+| `definition_changed` | The definition changed after enumeration; the next sweep retries. |
+| `parent_missing`, `parent_deleted`, `parent_closed` | The bound parent could not accept delivery. |
+| `progress_invalid`, `passover_invalid`, `schedule_invalid`, `recipient_invalid` | Delivery failed closed on invalid stored state, cutoff, or recipient. |
+| `error` | A recorded dispatch batch failed; inspect daemon logs for detail. |
+
 Direct spokes with push enabled can create, update, delete, and restore native recurring jobs through their existing enrollment. For each request, the spoke checks hub support, pushes pending local events including a newly created parent, and forwards the write synchronously. The hub validates the job, preserves its progress anchor, and attributes the write to the enrollment's bound actor. The complete preflight and write have a 15-second limit, and no offline write is queued. Relay, disabled, and push-disabled bindings retain the refusal. If forwarding is unavailable, run the same command against the project's owning hub, for example with `--daemon <hub-name>`. Upgrade an older hub to advertise native cron authoring; `cron_v1` alone does not advertise that capability.
 
 You can use the returned `definition_event_uid` right away to authorize the next update or lifecycle action, even before pull. One exception applies: when the hub converted an adapter job to native and the spoke has not pulled that change yet, the spoke still routes delete and restore for that job locally and reports a conflict. Wait for the next pull, or run the action against the hub. Local `show` and `list` catch up through normal replication. Forwarded jobs report the local project ID and zero job `id` and `revision` until a local projection exists, and response events are omitted. If a write response is lost, the outcome can be unknown. Inspect the job on the hub or retry creation with the same `--uid`; an already-created UID returns a conflict containing the hub's current job. HTTP callers should prefer stable-UID PUT creation because POST allocates a UID that can be lost with the response.

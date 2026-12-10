@@ -219,6 +219,9 @@ type ServerConfig struct {
 	LocalEmbeddings  LocalEmbeddings
 	DaemonSettings   DaemonSettings
 
+	// CronRecorder retains daemon-local recurring dispatch observations in memory.
+	CronRecorder *CronDispatchRecorder
+
 	// FederationConfigHealth snapshots declarative federation convergence for
 	// /health. Nil means no mappings are configured, so the block is omitted.
 	FederationConfigHealth func() api.FederationConfigHealth
