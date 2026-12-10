@@ -385,6 +385,91 @@ API representation; original stored JSON member presence is not preserved.
 The daemon's current serialization rules and the bundle limits apply. Export performs
 ordinary reads; concurrent edits can change which versions are collected.
 
+### Copy jobs and workflows
+
+Agents can also copy definitions through the [MCP bundle tools](mcp.md#native-cron-through-mcp).
+
+Import requires both catalog arrays; empty arrays are valid. It rejects unknown
+or duplicate JSON members, trailing input, noncanonical ULIDs, duplicate
+identities within one kind, and missing workflow dependencies.
+
+Import a bundle into a selected project, or copy definitions to another project
+on the same daemon:
+
+```sh
+kata cron import --file cron-bundle.json --project target-project --dry-run
+kata cron import --file cron-bundle.json --project target-project
+kata cron copy --job <job-uid> --to-project target-project
+```
+
+For another hub, select each daemon independently:
+
+```sh
+kata --daemon source-hub --project source-project cron export --all |
+  kata --daemon target-hub --project target-project cron import --file -
+```
+
+Each source definition gets one deterministic new UID per target project.
+Rerunning the same command resumes a partially completed copy and leaves
+completed, unchanged copies alone.
+Workflow references are remapped automatically. Runs and source delivery
+checkpoints are excluded. Import validates every planned definition against
+current write rules before the first write, including input declarations and
+fixed values against the bundled workflows and, after issue mapping, an
+`execute` job's existing issue against its issue-date trigger, so `--dry-run`
+reports the same rejection. Optional empty fields and explicit
+defaults follow current API serialization; opaque numeric tokens retain their
+exact values and spellings.
+
+Issue references stay unchanged within the source project. Across projects,
+map every referenced issue to an existing issue in the destination. Explicit
+mappings also override references within the same project:
+
+```sh
+kata cron import --file cron-bundle.json --project target-project \
+  --map-issue <source-issue-uid>=abc4
+```
+
+Mappings apply only to `trigger.issue_uid`, `issue.uid`, and
+`issue.parent_uid`. Qualified refs must resolve in the selected target project.
+Conflicting mappings for the same source UID and mappings that match no
+reference are rejected. Missing mappings are listed before any write for
+otherwise-valid definitions. Prompts, messages, and opaque options are never
+searched for UID text or rewritten.
+
+New jobs arrive disabled unless `--keep-enabled` uses their source state.
+Review the reported runtime-local recipients, checkout keys, secret-reference
+names, and options for the destination installation. Disabled native recurring
+jobs still initialize fresh progress on their mapped parent. Enabling later
+with `catchup: all` can deliver occurrences since copy creation. A same-project
+copy retains the native parent by default, so enabling both jobs can create
+recurring children under that same parent.
+
+Import writes workflows before jobs and reports `created`, `unchanged`,
+`replaced`, `conflict`, or `tombstoned` for each attempted item. It stops with a
+nonzero exit on the first unresolved conflict, tombstone, or other error;
+earlier writes remain committed. No dependent job is written after its workflow
+fails. An uncertain transport or server outcome is reported as `uncertain`;
+reuse the same bundle and flags to recover. Recovery uses the authoritative
+current definition returned by a conflict, including forwarded writes through
+spokes. It never accepts a stale local projection as proof of an unchanged copy.
+
+Retries preserve existing job enablement, so an enablement-only edit does not
+block later copies. Other edits conflict without `--replace`. Use `--replace`
+to update a different live copy with its current revision while preserving its
+enablement. Combine `--replace --keep-enabled` to reapply the source state,
+even if enablement is the only difference. `--keep-enabled` alone never changes
+an existing job. A second concurrent change fails instead of repeatedly
+overwriting it. Import never restores deleted definitions. Native parent
+bindings remain immutable. Replacing a shared workflow may immediately affect
+existing enabled jobs, even when the newly copied jobs are disabled. Replacing
+an already enabled job can also make its new definition effective immediately.
+
+`--dry-run` uses the same mappings, enabled policy, and comparison rules but
+writes nothing. Its outcomes are predictions from current reads; a spoke's
+projection may lag its hub. A later write still checks permissions, live
+dependencies, native lifecycle restrictions, and the current revision.
+
 ### Request files
 
 For `create` and `update`, the `--file` body requires both `name` and `definition`. Updates replace the complete definition rather than patching it. Kata trims `name`, which must then be 1 to 256 bytes. When both are given, optional `actor` must match `--as`. Optional `expected_event_uid` applies to `update` only. The `create` and `update` help commands include copyable request bodies:

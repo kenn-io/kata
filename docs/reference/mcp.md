@@ -398,7 +398,7 @@ require startup flags and fall outside these default catalogs.
 | `kata_load_issue_discovery` | `kata_search`, `kata_list`, `kata_show`, `kata_ready`, `kata_next`, `kata_labels`, `kata_graph` |
 | `kata_load_issue_mutation` | `kata_create`, `kata_edit`, `kata_comment`, `kata_edit_comment`, `kata_claim`, `kata_set_label`, `kata_set_metadata`, `kata_set_schedule`, `kata_set_deadline`, `kata_move` |
 | `kata_load_coordination` | `kata_assign`, `kata_unassign`, `kata_notify`, `kata_inbox`, `kata_status`, and `kata_event_subscriptions` when the server offers Events |
-| `kata_load_cron` | `kata_cron_capabilities`, `kata_cron_runtimes`, `kata_cron_new_uid`, `kata_cron_jobs`, `kata_cron_job`, `kata_cron_job_history`, `kata_cron_job_inputs`, `kata_cron_job_create`, `kata_cron_job_update`, `kata_cron_job_delete`, `kata_cron_job_restore`, `kata_cron_job_validate`, `kata_cron_job_pause`, `kata_cron_job_resume`, `kata_cron_project_pause`, `kata_cron_project_resume`, `kata_cron_job_request_run`, `kata_cron_run_request_cancel`, `kata_cron_request_list`, `kata_cron_workflows`, `kata_cron_workflow`, `kata_cron_workflow_create`, `kata_cron_workflow_update`, `kata_cron_workflow_delete`, `kata_cron_workflow_restore`, `kata_cron_workflow_validate`, `kata_cron_runs`, `kata_cron_run_stats`, `kata_cron_run`, `kata_cron_run_observe` |
+| `kata_load_cron` | `kata_cron_export`, `kata_cron_import`, `kata_cron_capabilities`, `kata_cron_runtimes`, `kata_cron_new_uid`, `kata_cron_jobs`, `kata_cron_job`, `kata_cron_job_history`, `kata_cron_job_inputs`, `kata_cron_job_create`, `kata_cron_job_update`, `kata_cron_job_delete`, `kata_cron_job_restore`, `kata_cron_job_validate`, `kata_cron_job_pause`, `kata_cron_job_resume`, `kata_cron_project_pause`, `kata_cron_project_resume`, `kata_cron_job_request_run`, `kata_cron_run_request_cancel`, `kata_cron_request_list`, `kata_cron_workflows`, `kata_cron_workflow`, `kata_cron_workflow_create`, `kata_cron_workflow_update`, `kata_cron_workflow_delete`, `kata_cron_workflow_restore`, `kata_cron_workflow_validate`, `kata_cron_runs`, `kata_cron_run_stats`, `kata_cron_run`, `kata_cron_run_observe` |
 | `kata_load_issue_lifecycle` | `kata_close`, `kata_reopen`, `kata_delete`, `kata_restore`, `kata_purge`, `kata_wait`, `kata_audit_closes` |
 | `kata_load_leases` | `kata_lease_status`, `kata_lease`, `kata_lease_force_release`, `kata_lease_steal` |
 | `kata_load_projects` | `kata_projects`, `kata_project_show`, `kata_project_create`, `kata_project_update`, `kata_project_merge`, `kata_project_remove`, `kata_project_restore`, `kata_project_purge` |
@@ -531,6 +531,7 @@ See [runtime observations](cron.md#runtime-observations).
 | Workflows | `kata_cron_workflows`, `kata_cron_workflow`, `kata_cron_workflow_create`, `kata_cron_workflow_update`, `kata_cron_workflow_delete`, `kata_cron_workflow_restore`, `kata_cron_workflow_validate` |
 | Pause and discard | `kata_cron_job_pause`, `kata_cron_job_resume`, `kata_cron_project_pause`, `kata_cron_project_resume` |
 | Runtime requests | `kata_cron_job_request_run`, `kata_cron_run_request_cancel`, `kata_cron_request_list` |
+| Copy definitions | `kata_cron_export`, `kata_cron_import` |
 | Run evidence | `kata_cron_runs`, `kata_cron_run_stats`, `kata_cron_run`, `kata_cron_run_observe` |
 
 Every cron call uses the MCP server's configured daemon credentials, project
@@ -547,11 +548,35 @@ with `kata_cron_job` or `kata_cron_workflow`; repeating the create preserves
 the daemon's conflict instead of turning into an update.
 
 Update, delete, and restore calls require the current `expected_event_uid`.
-After a conflict, read the current definition and decide whether to retry; MCP
-never fetches a new compare-and-set value on your behalf. Delete performs the
-existing reversible cron tombstone operation. Workflow-in-use checks and native
-parent bindings are preserved, and typed definitions and opaque option objects
-keep exact JSON numbers.
+After a conflict, read the current definition and decide whether to retry; these
+individual mutation tools never fetch a new compare-and-set value on your behalf.
+Delete performs the existing reversible cron tombstone operation. Workflow-in-use
+checks and native parent bindings are preserved, and typed definitions and opaque
+option objects keep exact JSON numbers.
+
+Export selected `job_uids`, `workflow_uids`, or `all: true` with
+`kata_cron_export`, then pass its bundle object to `kata_cron_import` with the
+target `project`. Both use the same bundle code as `kata cron export` and
+`kata cron import`. The target must be in the server's startup scope; use
+`--projects source-project,target-project` or `--all` for copies between
+projects. Across hubs, export through the source daemon's MCP server and import
+through the target daemon's MCP server. Jobs include their workflows. `all`
+requires daemon API `0.112.0` or newer and fails while the project has held
+legacy workflows that the export would omit.
+
+Copies receive deterministic UIDs and new jobs start disabled unless
+`keep_enabled` is true. Cross-project issue references require
+`issue_mappings` from source issue UIDs to destination issue references. Use
+`dry_run` to predict outcomes without writes. With `replace`, import reads the
+authoritative conflict revision and attempts one guarded replacement; existing
+jobs keep their enablement unless `keep_enabled` is also true. A stopped import
+returns an error with its partial per-item report intact. Retry an interrupted
+import with the same bundle and options; `replace` can overwrite later edits to
+completed copies. The bundle archive limit is 16 MiB, while MCP messages are
+limited to 8 MiB. An export response includes both the structured bundle and its
+JSON text, plus the envelope, and all of them count toward that limit. Use
+[CLI export and import](cron.md#copy-jobs-and-workflows) for bundles too large
+for MCP.
 
 `kata_cron_job_validate` and `kata_cron_workflow_validate` accept an unsaved
 `name` and raw `definition`, plus optional `uid` and `expected_event_uid` for

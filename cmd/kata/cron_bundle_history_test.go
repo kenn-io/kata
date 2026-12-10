@@ -82,8 +82,10 @@ func TestCronBundleRejectsOversizedDaemonResponse(t *testing.T) {
 		_, _ = w.Write([]byte(strings.Repeat("x", 65)))
 	}))
 	t.Cleanup(server.Close)
-	_, _, err := cronBundleHTTP(t.Context(), daemonAPI{baseURL: server.URL, client: server.Client()}, http.MethodGet, "/", nil)
-	require.ErrorContains(t, err, "exceeds size limit")
+	daemon, err := newCronBundleDaemon(daemonAPI{baseURL: server.URL, client: server.Client()})
+	require.NoError(t, err)
+	_, _, err = daemon.Read(t.Context(), 7, "job", "")
+	require.ErrorContains(t, cronBundleCLIError(err), "exceeds size limit")
 }
 
 func TestCronBundleRejectsRedirectWithoutFollowing(t *testing.T) {
@@ -97,9 +99,10 @@ func TestCronBundleRejectsRedirectWithoutFollowing(t *testing.T) {
 		http.Redirect(w, r, "/elsewhere", http.StatusFound)
 	}))
 	t.Cleanup(server.Close)
-	status, _, err := cronBundleHTTP(t.Context(), daemonAPI{baseURL: server.URL, client: server.Client()}, http.MethodGet, "/start", nil)
-	require.Equal(t, http.StatusFound, status)
-	require.ErrorContains(t, err, "do not accept redirects")
+	daemon, err := newCronBundleDaemon(daemonAPI{baseURL: server.URL, client: server.Client()})
+	require.NoError(t, err)
+	_, _, err = daemon.Read(t.Context(), 7, "job", "")
+	require.ErrorContains(t, cronBundleCLIError(err), "do not accept redirects")
 	require.False(t, followed)
 }
 

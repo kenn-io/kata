@@ -96,7 +96,7 @@ kata_skills {"name":"cron"}.`,
 	}
 	runtimes := &cobra.Command{Use: "runtime", Short: "report and check adapter status"}
 	runtimes.AddCommand(newCronOperationCmd("runtime", "list"), newCronOperationCmd("runtime", "beat"))
-	command.AddCommand(runs, runtimes, capabilities, newCronProjectPauseCmd(true), newCronProjectPauseCmd(false), newCronNewUIDCmd(), guide, newCronExportCmd())
+	command.AddCommand(runs, runtimes, capabilities, newCronProjectPauseCmd(true), newCronProjectPauseCmd(false), newCronNewUIDCmd(), guide, newCronExportCmd(), newCronImportCmd(), newCronCopyCmd())
 	return command
 }
 
@@ -346,8 +346,8 @@ func cronCLIValidation(message string) error {
 	return &cliError{Message: message, Kind: kindValidation, ExitCode: ExitValidation}
 }
 func normalizedCronCLIUID(value string) (string, error) {
-	value = strings.ToUpper(strings.TrimSpace(value))
-	if !uid.Valid(value) {
+	value, ok := uid.Normalize(value)
+	if !ok {
 		return "", cronCLIValidation("cron identity must be a 26-character ULID")
 	}
 	return value, nil

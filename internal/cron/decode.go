@@ -37,8 +37,18 @@ func DecodeJob(input []byte) (JobDefinition, error) {
 // DecodeWorkflow reads historical documents but refuses unsupported versions
 // and step kinds, including in stored rows.
 func DecodeWorkflow(input []byte) (WorkflowDefinition, error) {
-	workflow, err := DecodeHistoricalWorkflow(input)
-	if err != nil {
+	return decodeWorkflow(input, DefinitionLimit)
+}
+
+// DecodeWorkflow reads the API document in a bundle entry. The API can expand
+// a historical definition, so the bundle limit applies instead of the stored limit.
+func (entry BundleDefinition) DecodeWorkflow() (WorkflowDefinition, error) {
+	return decodeWorkflow(entry.Definition, BundleLimit)
+}
+
+func decodeWorkflow(input []byte, limit int) (WorkflowDefinition, error) {
+	var workflow WorkflowDefinition
+	if err := decode(input, &workflow, limit); err != nil {
 		return workflow, err
 	}
 	if err := CheckWorkflowNullShapes(input); err != nil {

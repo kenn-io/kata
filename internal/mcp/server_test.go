@@ -305,6 +305,8 @@ func TestServerPublishesCurrentToolsOnly(t *testing.T) {
 		"kata_connectors",
 		"kata_create",
 		"kata_cron_capabilities",
+		"kata_cron_export",
+		"kata_cron_import",
 		"kata_cron_runtimes",
 		"kata_cron_job",
 		"kata_cron_job_create",
@@ -407,6 +409,7 @@ func TestServerPublishesCurrentToolsOnly(t *testing.T) {
 	sort.Strings(wantNames)
 	gotNames := make([]string, 0, len(result.Tools))
 	projectSelectors := map[string]bool{
+		"kata_cron_export": true, "kata_cron_import": true,
 		"kata_cron_workflows": true, "kata_cron_workflow": true, "kata_cron_workflow_create": true, "kata_cron_workflow_update": true, "kata_cron_workflow_delete": true, "kata_cron_workflow_restore": true, "kata_cron_workflow_validate": true, "kata_cron_runs": true, "kata_cron_run_stats": true, "kata_cron_run": true, "kata_cron_run_observe": true,
 		"kata_cron_job_request_run": true, "kata_cron_run_request_cancel": true, "kata_cron_request_list": true,
 		"kata_cron_project_pause": true, "kata_cron_project_resume": true,
@@ -479,6 +482,7 @@ func TestServerToolAnnotationsMatchMutationRisk(t *testing.T) {
 	require.NoError(t, err)
 
 	readOnly := map[string]bool{
+		"kata_cron_export":    true,
 		"kata_cron_workflows": true, "kata_cron_workflow": true, "kata_cron_workflow_validate": true, "kata_cron_runs": true, "kata_cron_run_stats": true, "kata_cron_run": true,
 		"kata_cron_capabilities": true, "kata_cron_runtimes": true, "kata_cron_jobs": true, "kata_cron_job": true, "kata_cron_job_history": true, "kata_cron_job_inputs": true, "kata_cron_job_validate": true, "kata_cron_new_uid": true,
 		"kata_cron_request_list":        true,
