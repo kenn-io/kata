@@ -961,6 +961,61 @@ func TestAutostartDaemonPublishesRuntimeThenExitsAfterIdleTimeout(t *testing.T) 
 	require.ErrorIs(t, err, os.ErrNotExist, "idle exit left a discoverable runtime record")
 }
 
+func TestDaemonRestrictsUnixSocketToOwner(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows daemons listen on TCP")
+	}
+	resetFlags(t)
+	setupKataEnv(t)
+	t.Setenv("KATA_DSN", "")
+	t.Setenv("PORT", "")
+
+	originalTelemetry := newTelemetryReporter
+	newTelemetryReporter = func(telemetry.Options) telemetry.Client { return &fakeTelemetryReporter{} }
+	t.Cleanup(func() { newTelemetryReporter = originalTelemetry })
+
+	// Leave the socket as umask 022 would, without changing the process umask.
+	var socketPath string
+	originalListen := listenPrimaryDaemon
+	listenPrimaryDaemon = func(ctx context.Context, endpoint kitdaemon.Endpoint, opts ...kitdaemon.ListenOption) (net.Listener, error) {
+		ln, err := kitdaemon.Listen(ctx, endpoint, opts...)
+		if err != nil {
+			return nil, err
+		}
+		socketPath = endpoint.Address
+		return ln, os.Chmod(socketPath, 0o755) //nolint:gosec // the permissive mode under test
+	}
+	t.Cleanup(func() { listenPrimaryDaemon = originalListen })
+
+	ctx, cancel := context.WithCancel(t.Context())
+	exited := make(chan struct{})
+	go func() {
+		defer close(exited)
+		assert.NoError(t, runDaemonWithListen(ctx, "", false, false))
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-exited:
+		case <-time.After(3 * time.Second):
+			t.Error("daemon did not stop during test cleanup")
+		}
+	})
+
+	ns, err := daemonruntime.NewNamespace()
+	require.NoError(t, err)
+	runtimePath, err := (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Path(os.Getpid())
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { //nolint:kennlint // sleeptest: real daemon readiness is published through its runtime record
+		_, statErr := os.Stat(runtimePath)
+		return statErr == nil
+	}, 3*time.Second, 10*time.Millisecond, "daemon did not publish its runtime record")
+
+	info, err := os.Stat(socketPath)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+}
+
 func TestDaemonDoesNotPublishRuntimeBeforeEmbeddingInitializationCompletes(t *testing.T) {
 	resetFlags(t)
 	home := setupKataEnv(t)
