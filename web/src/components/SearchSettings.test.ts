@@ -370,6 +370,11 @@ describe('SearchSettings', () => {
     await settle()
     await fireEvent.click(screen.getByRole('button', { name: 'Restart Kata…' }))
     await vi.advanceTimersByTimeAsync(2000)
+    expect(
+      within(screen.getByRole('alert')).getByText("Couldn't restart Kata. Try again.", {
+        exact: true,
+      }),
+    ).not.toBeNull()
     const details = screen.getByText('Details').closest('details')
     expect(details?.open).toBe(false)
     await fireEvent.click(screen.getByText('Details'))
