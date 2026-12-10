@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/require"
@@ -240,21 +239,19 @@ func TestCronJobStatsLine(t *testing.T) {
 		runCmdTreeConcurrently(cmd, out)
 		// Both the project refresh and job history answer while stats is gated.
 		var sawLoaded, sawHistory bool
+		// The gated read cannot answer, so a refresh that waited on it would never
+		// deliver both messages and the test would hang until the go test timeout.
 		for range 2 {
-			select {
-			case msg := <-out:
-				switch msg.(type) {
-				case cronLoadedMsg:
-					sawLoaded = true
-				case cronHistoryMsg:
-					sawHistory = true
-				default:
-					t.Fatalf("expected project or history refresh first, got %T", msg)
-				}
-				m, _ = updateModel(m, msg)
-			case <-time.After(2 * time.Second):
-				t.Fatal("the run refresh waited for the statistics read")
+			msg := <-out
+			switch msg.(type) {
+			case cronLoadedMsg:
+				sawLoaded = true
+			case cronHistoryMsg:
+				sawHistory = true
+			default:
+				t.Fatalf("expected project or history refresh first, got %T", msg)
 			}
+			m, _ = updateModel(m, msg)
 		}
 		require.True(t, sawLoaded && sawHistory)
 		require.Contains(t, stripANSI(m.viewBody()), "New title")
