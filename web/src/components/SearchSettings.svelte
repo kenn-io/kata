@@ -286,7 +286,7 @@
 <div class="search-settings">
   <SettingsSection title="Search by meaning">
     {#if row}
-      <div class="search-row" class:turning-on={turning} class:restarting>
+      <div class="search-row" class:turning-on={turning}>
         <!-- Disables Turn on while its request is in flight. -->
         <fieldset class="row-actions" disabled={posting}>
           <SearchByMeaningRow
@@ -371,20 +371,6 @@
   .turning-on :global(.kit-chip--tone-muted) {
     background: color-mix(in srgb, var(--accent-blue) 15%, transparent);
     color: color-mix(in srgb, var(--accent-blue) 65%, var(--text-primary));
-  }
-
-  /* The restart step reads as Status's own next line, and a long remote
-     host wraps instead of overflowing a phone. */
-  .restarting :global(.kit-search-by-meaning__line) {
-    margin-top: calc(-1 * (var(--space-4) + var(--space-2)));
-    overflow-wrap: anywhere;
-  }
-
-  /* Phone sets Status larger, so its line box runs deeper below the text. */
-  @media (max-width: 640px) {
-    .restarting :global(.kit-search-by-meaning__line) {
-      margin-top: calc(-2 * var(--space-4));
-    }
   }
 
   @media (min-width: 641px) {
