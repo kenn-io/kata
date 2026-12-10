@@ -3138,35 +3138,22 @@ describe('AppShell', () => {
     expect(onImportGitHub).toHaveBeenCalledTimes(1)
   })
 
-  test('clears the Inbox import error while a retry runs and shows the next failure', async () => {
-    const { view, rejects, onImportGitHub } = renderFailedImport()
-    await bringIn()
-    await view.rerender({ snapshot: snapshot() })
-    rejects[0]!(new Error('GitHub sync failed'))
-
-    await fireEvent.click(await screen.findByRole('button', { name: 'Retry GitHub import' }))
-    expect(onImportGitHub).toHaveBeenCalledTimes(2)
-    expect(screen.queryByRole('alert')).toBeNull()
-
-    rejects[1]!(new Error('GitHub rate limit'))
-    await waitFor(() =>
-      expect(screen.getByRole('alert').textContent).toContain('GitHub rate limit'),
-    )
-    await fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
-    expect(screen.queryByRole('alert')).toBeNull()
-    expect(onImportGitHub).toHaveBeenCalledTimes(2)
-  })
-
   test('offers GitHub import in an unfiltered empty Inbox and keeps errors retryable', async () => {
     const empty = snapshot()
     empty.catalog = []
     empty.collection = []
+    const rejects: ((error: Error) => void)[] = []
     const onImportGitHub = vi
       .fn()
       .mockRejectedValueOnce(
         new Error('no GitHub credentials: run `gh auth login --hostname github.com`'),
       )
-      .mockResolvedValue(undefined)
+      .mockImplementation(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            rejects.push(reject)
+          }),
+      )
     const route = {
       kind: 'kata' as const,
       view: 'inbox' as const,
@@ -3206,7 +3193,22 @@ describe('AppShell', () => {
     )
     await fireEvent.click(screen.getByRole('button', { name: 'Bring in' }))
     await waitFor(() => expect(onImportGitHub).toHaveBeenCalledTimes(2))
-    await view.rerender({ route: { ...route, filters: { ...route.filters, text: 'not found' } } })
+    await view.rerender({ snapshot: snapshot() })
+    rejects[0]!(new Error('GitHub sync failed'))
+    await fireEvent.click(await screen.findByRole('button', { name: 'Retry GitHub import' }))
+    expect(onImportGitHub).toHaveBeenCalledTimes(3)
+    expect(screen.queryByRole('alert')).toBeNull()
+    rejects[1]!(new Error('GitHub rate limit'))
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toContain('GitHub rate limit'),
+    )
+    await fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(onImportGitHub).toHaveBeenCalledTimes(3)
+    await view.rerender({
+      snapshot: empty,
+      route: { ...route, filters: { ...route.filters, text: 'not found' } },
+    })
     expect(screen.queryByRole('textbox', { name: 'GitHub repository' })).toBeNull()
   })
 
