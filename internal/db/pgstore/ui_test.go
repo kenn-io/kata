@@ -49,6 +49,11 @@ func TestUIReadersBindIssueIDsAsOneParameter(t *testing.T) {
 		FromIssueID: source.ID, ToIssueID: target.ID, Type: "blocks", Author: "user-a",
 	})
 	require.NoError(t, err)
+	// A link to the last ID in the set fails if a reader truncates the set.
+	_, err = store.CreateLink(ctx, db.CreateLinkParams{
+		FromIssueID: target.ID, ToIssueID: last.ID, Type: "blocks", Author: "user-a",
+	})
+	require.NoError(t, err)
 	_, err = store.AddLabel(ctx, source.ID, "ready", "user-a")
 	require.NoError(t, err)
 	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{
@@ -78,16 +83,18 @@ func TestUIReadersBindIssueIDsAsOneParameter(t *testing.T) {
 
 	collection, err := readUICollectionLinks(ctx, tx, issues, nil, nil)
 	require.NoError(t, err)
-	require.Len(t, collection, 1)
+	require.Len(t, collection, 2)
 	assert.Equal(t, source.UID, collection[0].FromIssueUID)
 	assert.Equal(t, target.UID, collection[0].ToIssueUID)
+	assert.Equal(t, last.UID, collection[1].ToIssueUID)
 	scoped, err := readUICollectionLinks(ctx, tx, issues[sourceIdx:sourceIdx+2], ids, nil)
 	require.NoError(t, err)
-	require.Len(t, scoped, 1)
+	require.Len(t, scoped, 2)
 	graph, err := readUIGraphLinks(ctx, tx, issues)
 	require.NoError(t, err)
-	require.Len(t, graph, 1)
+	require.Len(t, graph, 2)
 	assert.Equal(t, source.UID, graph[0].FromIssueUID)
+	assert.Equal(t, last.UID, graph[1].ToIssueUID)
 	// An unresolved edge needs a link to a deleted row, which the schema's
 	// foreign keys prevent; this call only has to stay under the cap.
 	_, _, err = readUIGraphUnresolved(ctx, tx, issues)
@@ -103,16 +110,17 @@ func TestUIReadersBindIssueIDsAsOneParameter(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Len(t, snapshot.Issues, 4)
-	require.Len(t, snapshot.GraphIssues, 2)
+	require.Len(t, snapshot.GraphIssues, 3)
 	require.Len(t, snapshot.Comments, 1)
 	assert.Equal(t, "Example comment", snapshot.Comments[0].Body)
 	require.Len(t, snapshot.CommentGraph.Comments, 1)
 	assert.Equal(t, "Example comment", snapshot.CommentGraph.Comments[0].Comment.Body)
 	for _, links := range [][]db.UILink{snapshot.CollectionLinks, snapshot.GraphLinks} {
-		require.Len(t, links, 1)
+		require.Len(t, links, 2)
 		assert.Equal(t, source.UID, links[0].FromIssueUID)
 		assert.Equal(t, target.UID, links[0].ToIssueUID)
 		assert.Equal(t, "blocks", links[0].Type)
+		assert.Equal(t, last.UID, links[1].ToIssueUID)
 	}
 
 	commentGraph, err := store.ReadCommentGraph(ctx, db.CommentGraphQuery{
