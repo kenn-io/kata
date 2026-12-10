@@ -99,11 +99,9 @@ describe('SearchSettings', () => {
       expect(postFetch).not.toHaveBeenCalled()
       await fireEvent.click(screen.getByRole('button', { name: 'Restart Kata…' }))
       expect(postFetch).toHaveBeenCalledOnce()
-      const [message] = confirm.mock.calls[0] as [string]
-      expect(message).toContain('Restart Kata? It reconnects in a moment.')
-      expect(message).toContain('If anyone else is connected, they disconnect briefly.')
-      expect(message).toContain("If you sign in with a token, you'll need to enter it again.")
-      expect(message).not.toContain('service manager')
+      expect(confirm.mock.calls[0]).toEqual([
+        "Restart Kata? It reconnects in a moment. If anyone else is connected, they disconnect briefly. If you sign in with a token, you'll need to enter it again.",
+      ])
       expect(container.textContent).not.toContain(finish)
       expect(screen.getByText('Restarting…')).not.toBeNull()
       await vi.advanceTimersByTimeAsync(4000)
@@ -572,46 +570,59 @@ describe('SearchSettings', () => {
     },
   )
 
-  test.each([undefined, 'daemon.example'])(
-    'shows the manual restart step for host=%s after download',
-    async (remoteHost) => {
+  test.each([
+    { canRestart: true, admin: true, remoteHost: undefined, text: 'Restart Kata to finish.' },
+    {
+      canRestart: true,
+      admin: true,
+      remoteHost: 'daemon.example',
+      text: 'Restart Kata on daemon.example to finish.',
+    },
+    {
+      canRestart: true,
+      admin: false,
+      remoteHost: undefined,
+      text: 'Restart the server to finish.',
+    },
+    {
+      canRestart: true,
+      admin: false,
+      remoteHost: 'daemon.example',
+      text: 'Restart the server on daemon.example to finish.',
+    },
+    {
+      canRestart: false,
+      admin: true,
+      remoteHost: undefined,
+      text: 'Restart the server to finish.',
+    },
+    {
+      canRestart: false,
+      admin: true,
+      remoteHost: 'daemon.example',
+      text: 'Restart the server on daemon.example to finish.',
+    },
+  ])(
+    'says "$text" for can_restart=$canRestart admin=$admin host=$remoteHost',
+    async ({ canRestart, admin, remoteHost, text }) => {
       vi.useFakeTimers()
-      const read = vi
-        .fn<typeof fetch>()
-        .mockResolvedValueOnce(Response.json(status()))
-        .mockResolvedValue(
+      setGeneratedFetch(
+        vi.fn<typeof fetch>(async () =>
           Response.json(
             status({
               can_change: false,
+              can_restart: canRestart,
               job: { state: 'restart', downloaded: 290_000_000, total: 290_000_000 },
             }),
           ),
-        )
-      setGeneratedFetch(read)
-      const postFetch = vi.fn<typeof fetch>(async () =>
-        Response.json(
-          status({
-            can_change: false,
-            job: { state: 'downloading', downloaded: 0, total: 290_000_000 },
-          }),
-          { status: 202 },
         ),
       )
-      render(SearchSettings, {
-        props: { canAdministerDaemon: true, postFetch, remoteHost },
-      })
+      renderSettings({ canAdministerDaemon: admin, remoteHost })
       await settle()
-      await fireEvent.click(screen.getByRole('button', { name: 'Turn on' }))
-      await settle()
-      await vi.advanceTimersByTimeAsync(2000)
-      expect(
-        screen.getByText(
-          remoteHost
-            ? `Restart the server on ${remoteHost} to finish.`
-            : 'Restart the server to finish.',
-        ),
-      ).not.toBeNull()
-      expect(screen.queryByRole('button', { name: 'Restart Kata…' })).toBeNull()
+      expect(screen.getByText(text)).not.toBeNull()
+      expect(screen.queryByRole('button', { name: 'Restart Kata…' }) === null).toBe(
+        !(canRestart && admin),
+      )
     },
   )
 
