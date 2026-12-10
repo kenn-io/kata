@@ -63,20 +63,6 @@ type CommentGraphData struct {
 	Targets              map[string]CommentGraphTarget
 }
 
-// IssueAllowlistFunc renders a non-empty issue ID set as a predicate on column,
-// appending its arguments to args.
-type IssueAllowlistFunc func(args *[]any, column string, issueIDs []int64) string
-
-// SQLiteIssueAllowlist binds one placeholder per issue ID.
-func SQLiteIssueAllowlist(args *[]any, column string, issueIDs []int64) string {
-	marks := make([]string, len(issueIDs))
-	for index, id := range issueIDs {
-		*args = append(*args, id)
-		marks[index] = "?"
-	}
-	return column + " IN (" + strings.Join(marks, ",") + ")"
-}
-
 // ReadCommentGraphTx reads graph inputs using the backend's placeholder and
 // timestamp conventions. The caller resolves issue scope in the same
 // transaction before calling this helper.
@@ -85,7 +71,6 @@ func ReadCommentGraphTx(
 	tx *sql.Tx,
 	query CommentGraphQuery,
 	bind func(int) string,
-	allowlist IssueAllowlistFunc,
 	parseTime func(string) (time.Time, error),
 	replyTargetUIDExpr string,
 	attributionExpr string,
@@ -113,7 +98,12 @@ func ReadCommentGraphTx(
 		where = " WHERE i.project_id=" + bind(1) + " AND p.deleted_at IS NULL AND (i.deleted_at IS NULL OR i.id=" + bind(2) + ")"
 	}
 	if query.AllowedIssueIDs != nil {
-		where += " AND " + allowlist(&args, "i.id", query.AllowedIssueIDs)
+		marks := make([]string, len(query.AllowedIssueIDs))
+		for index, id := range query.AllowedIssueIDs {
+			args = append(args, id)
+			marks[index] = bind(len(args))
+		}
+		where += " AND i.id IN (" + strings.Join(marks, ",") + ")"
 	}
 	where += " AND " + projectPredicate(&args)
 	if query.Reference != nil {

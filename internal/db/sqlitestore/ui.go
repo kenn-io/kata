@@ -105,7 +105,6 @@ func (d *Store) ReadUISnapshot(ctx context.Context, query db.UISnapshotQuery) (d
 			data.CommentGraph, err = db.ReadCommentGraphTx(ctx, tx,
 				db.CommentGraphQuery{ProjectID: selected.ProjectID, AllowedIssueIDs: query.AllowedIssueIDs, SelectedIssueID: selected.ID},
 				func(int) string { return "?" },
-				db.SQLiteIssueAllowlist,
 				func(value string) (time.Time, error) { return time.Parse(time.RFC3339Nano, value) },
 				db.SQLiteCommentReplyTargetUIDExpr,
 				strings.ReplaceAll(commentAttributionColumn, "comments.", "c."),
