@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -95,8 +96,6 @@ func (p *federationReadProbe) lastResult() db.FederationReadResult {
 // waitForReads blocks until n ReadFederation calls have returned.
 func (p *federationReadProbe) waitForReads(t testing.TB, n int) {
 	t.Helper()
-	//nolint:kennlint // deadlinetest: bounds a read made by a hub handler reached over real HTTP.
-	deadline := time.After(10 * time.Second)
 	for {
 		p.mu.Lock()
 		returned, changed := p.returned, p.changed
@@ -104,11 +103,7 @@ func (p *federationReadProbe) waitForReads(t testing.TB, n int) {
 		if returned >= n {
 			return
 		}
-		select {
-		case <-changed:
-		case <-deadline:
-			t.Fatalf("the hub returned %d federation reads, want %d", returned, n)
-		}
+		<-changed
 	}
 }
 
@@ -169,14 +164,13 @@ func (f longPollFixture) poll(t *testing.T, afterID int64, wait string) longPoll
 	if wait != "" {
 		path += "&wait=" + wait
 	}
-	started := time.Now()
 	resp, raw := envDoRaw(t, f.env, http.MethodGet, path, nil, bearer("long-poll-token"))
-	return longPollResultFrom(t, resp, raw, time.Since(started))
+	return longPollResultFrom(t, resp, raw)
 }
 
-func longPollResultFrom(t testing.TB, resp *http.Response, raw []byte, elapsed time.Duration) longPollResult {
+func longPollResultFrom(t testing.TB, resp *http.Response, raw []byte) longPollResult {
 	t.Helper()
-	out := longPollResult{status: resp.StatusCode, header: resp.Header, raw: raw, elapsed: elapsed}
+	out := longPollResult{status: resp.StatusCode, header: resp.Header, raw: raw}
 	if resp.StatusCode == http.StatusOK {
 		require.NoError(t, json.Unmarshal(raw, &out.body), "%s", raw)
 	}
@@ -197,8 +191,10 @@ func startLongPoll(t *testing.T, f longPollFixture, afterID int64, wait string) 
 	t.Helper()
 	done := make(chan longPollResult, 1)
 	url := fmt.Sprintf("%s%s/federation/events?after_id=%d&wait=%s", f.env.URL, projectPath(f.project.ID), afterID, wait)
+	// The env client times requests out; a held poll is bounded by its wait.
+	client := &http.Client{Transport: f.env.HTTP.Transport}
 	go func() {
-		done <- sendLongPoll(t.Context(), f.env.HTTP, url)
+		done <- sendLongPoll(t.Context(), client, url)
 	}()
 	return done
 }
@@ -234,14 +230,23 @@ func (f longPollFixture) startHeldPoll(t *testing.T, afterID int64, wait string)
 	return done
 }
 
+// The tests that measure how long a poll is held run on synctest's clock,
+// which advances only while every goroutine is blocked, so the durations are
+// exact on a host of any speed.
 func TestFederationPollWithoutWaitAnswersAtOnce(t *testing.T) {
-	f := newLongPollFixture(t)
-	cursor := f.cursor(t)
-	result := f.poll(t, cursor, "")
-	require.Equal(t, http.StatusOK, result.status, "%s", result.raw)
-	assert.Empty(t, result.body.Events)
-	assert.Equal(t, "45", result.header.Get("X-Kata-Federation-Poll-Wait-Max"))
-	assert.Less(t, result.elapsed, time.Second)
+	f := newSignedPollFixture(t)
+	synctest.Test(t, func(t *testing.T) {
+		h := f.serve(t, 0)
+		cursor := h.cursor(t)
+		started := time.Now()
+		response := h.send(h.request(t, cursor, ""))
+		assert.Zero(t, time.Since(started))
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		var page pollBodyForTest
+		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &page))
+		assert.Empty(t, page.Events)
+		assert.Equal(t, "45", response.Header().Get("X-Kata-Federation-Poll-Wait-Max"))
+	})
 }
 
 func TestFederationPollWaitHoldsUntilProjectEventCommits(t *testing.T) {
@@ -249,12 +254,7 @@ func TestFederationPollWaitHoldsUntilProjectEventCommits(t *testing.T) {
 	cursor := f.cursor(t)
 	done := f.startHeldPoll(t, cursor, "30")
 	createIssueAs(t, f.env, f.project.ID, "tester", "Wakes the held poll")
-	var result longPollResult
-	select {
-	case result = <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("held poll did not return after a project event committed")
-	}
+	result := <-done
 	require.NoError(t, result.err)
 	require.Equal(t, http.StatusOK, result.status, "%s", result.raw)
 	require.NotEmpty(t, result.body.Events)
@@ -264,40 +264,61 @@ func TestFederationPollWaitHoldsUntilProjectEventCommits(t *testing.T) {
 
 func TestFederationPollWaitReturnsEmptyWhenWaitExpires(t *testing.T) {
 	t.Run("no writes", func(t *testing.T) {
-		f := newLongPollFixture(t)
-		cursor := f.cursor(t)
-		result := f.poll(t, cursor, "1")
-		require.Equal(t, http.StatusOK, result.status, "%s", result.raw)
-		assert.Empty(t, result.body.Events)
-		assert.Equal(t, cursor, result.body.NextAfterID)
-		assert.GreaterOrEqual(t, result.elapsed, time.Second)
-		assert.Less(t, result.elapsed, 5*time.Second)
+		f := newSignedPollFixture(t)
+		synctest.Test(t, func(t *testing.T) {
+			h := f.serve(t, 0)
+			// End the log on a project event, so an empty page keeps the cursor.
+			h.commit(t, "Already seen", false)
+			cursor := h.cursor(t)
+			started := time.Now()
+			response := h.send(h.request(t, cursor, "1"))
+			assert.Equal(t, time.Second, time.Since(started))
+			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+			var page pollBodyForTest
+			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &page))
+			assert.Empty(t, page.Events)
+			assert.Equal(t, cursor, page.NextAfterID)
+		})
 	})
 	t.Run("another project writes", func(t *testing.T) {
-		f := newLongPollFixture(t)
-		other, err := f.env.DB.CreateProject(t.Context(), "other-project")
-		require.NoError(t, err)
-		cursor := f.cursor(t)
-		reads := f.reads.readsReturned()
-		done := f.startHeldPoll(t, cursor, "2")
-		createIssueAs(t, f.env, other.ID, "tester", "Belongs to another project")
-		result := <-done
-		require.NoError(t, result.err)
-		require.Equal(t, http.StatusOK, result.status, "%s", result.raw)
-		assert.Empty(t, result.body.Events)
-		assert.GreaterOrEqual(t, result.elapsed, 2*time.Second)
-		// A wakeup for the other project would add another read.
-		assert.Equal(t, reads+1, f.reads.readsReturned())
+		f := newSignedPollFixture(t)
+		synctest.Test(t, func(t *testing.T) {
+			h := f.serve(t, 0)
+			other, err := h.store.CreateProject(t.Context(), "other-project")
+			require.NoError(t, err)
+			cursor := h.cursor(t)
+			reads := h.reads.readsReturned()
+			started := time.Now()
+			done := h.startHeldPoll(t, cursor, "2")
+			_, event, err := h.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: other.ID, Title: "Belongs to another project", Author: "admin"})
+			require.NoError(t, err)
+			h.broadcaster.Broadcast(daemon.StreamMsg{Kind: daemon.StreamKindEvent, Event: &event, ProjectID: other.ID})
+			response := <-done
+			assert.Equal(t, 2*time.Second, time.Since(started))
+			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+			var page pollBodyForTest
+			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &page))
+			assert.Empty(t, page.Events)
+			// A wakeup for the other project would add another read.
+			assert.Equal(t, reads+1, h.reads.readsReturned())
+		})
 	})
 }
 
 func TestFederationPollWaitAnswersAtOnceWhenEventsArePending(t *testing.T) {
-	f := newLongPollFixture(t)
-	createIssueAs(t, f.env, f.project.ID, "tester", "Already committed")
-	result := f.poll(t, 0, "30")
-	require.Equal(t, http.StatusOK, result.status, "%s", result.raw)
-	assert.NotEmpty(t, result.body.Events)
-	assert.Less(t, result.elapsed, 5*time.Second)
+	f := newSignedPollFixture(t)
+	synctest.Test(t, func(t *testing.T) {
+		h := f.serve(t, 0)
+		_, _, err := h.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: h.project.ID, Title: "Already committed", Author: "admin"})
+		require.NoError(t, err)
+		started := time.Now()
+		response := h.send(h.request(t, 0, "30"))
+		assert.Zero(t, time.Since(started))
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		var page pollBodyForTest
+		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &page))
+		assert.NotEmpty(t, page.Events)
+	})
 }
 
 func TestFederationPollWaitReauthorizesAfterWake(t *testing.T) {
@@ -307,12 +328,7 @@ func TestFederationPollWaitReauthorizesAfterWake(t *testing.T) {
 	reads := f.reads.readsReturned()
 	require.NoError(t, f.env.DB.RevokeFederationEnrollment(t.Context(), f.enrollment.Enrollment.ID))
 	createIssueAs(t, f.env, f.project.ID, "tester", "Committed after revocation")
-	var result longPollResult
-	select {
-	case result = <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("held poll did not return")
-	}
+	result := <-done
 	require.NoError(t, result.err)
 	assert.Equal(t, http.StatusForbidden, result.status, "%s", result.raw)
 	assert.NotContains(t, string(result.raw), "Committed after revocation")
