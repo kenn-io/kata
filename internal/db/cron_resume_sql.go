@@ -17,6 +17,8 @@ type ResumeCronJobIn struct {
 	ProjectID                    int64
 	UID, ExpectedEventUID, Actor string
 	DiscardMissed                bool
+	// Access carries the caller's cron grants into the write transaction.
+	Access CronAccessCheck
 }
 
 // ResumeCronJobOut retains the job and exact committed events.
@@ -65,6 +67,15 @@ func (a CronSQL) ResumeJob(ctx context.Context, in ResumeCronJobIn) (ResumeCronJ
 		}
 		if current.DeletedAt != nil || (in.ExpectedEventUID != "" && in.ExpectedEventUID != current.DefinitionEventUID) {
 			return ErrCronConflict
+		}
+		// Resuming or moving the cutoff of an execute job needs the define grant
+		// before any write; writers may still pause it.
+		enabled := current.Definition
+		enabled.Enabled = true
+		if requiresCronJobDefineGrant(current.Name, current.Name, &current.Definition, &enabled, false) {
+			if err := a.checkCronGrant(ctx, tx, project.UID, in.Access, "define"); err != nil {
+				return err
+			}
 		}
 		actor, err := a.effectiveMutationActor(ctx, tx, in.ProjectID, in.Actor)
 		if err != nil {

@@ -524,6 +524,7 @@ func (s *Store) validateSchema(ctx context.Context) error {
 
 var canonicalTableNames = map[string]struct{}{
 	"teams": {}, "team_memberships": {}, "project_access_policies": {}, "project_access_teams": {},
+	"cron_access_policies": {}, "cron_access_teams": {},
 	"api_tokens": {}, "comments": {}, "events": {}, "external_field_mappings": {},
 	"external_field_states": {}, "external_root_bindings": {}, "federation_bindings": {},
 	"federation_embedding_artifacts": {}, "federation_enrollments": {}, "federation_event_provenance": {},

@@ -937,9 +937,77 @@ Project merge carries each moved job's cutoff to the target. If a source cutoff 
 
 Each request has a ULID and a TTL of 60 to 86400 seconds (default 600). The CLI and MCP generate the ULID just before sending when you omit `--request-uid` (`request_uid` in MCP). The hub accepts a ULID only within 30 seconds of its timestamp. If the outcome is unknown, such as no response or a server error, the error names the request UID; retry with the same UID and TTL, and the hub returns the original request with `replayed: true`. `kata cron request list [--state pending|answered|expired]` reads retained requests; the hub collects expired ones.
 
+## Permissions
+
+The daemon owner can choose separate teams for changing execution definitions
+and reporting run evidence. Existing projects allow both operations until the
+owner sets a policy. Grants apply to callers with a user identity (such as
+identity tokens, trusted-proxy users and enrolled federation peers), and
+team-restricted grants also deny tokenless private-network writers, which need
+identity credentials to qualify through team membership. Owner-local socket and
+local Web UI callers, a static-token daemon and the bootstrap token are not
+limited.
+
+| Grant | Required for |
+| --- | --- |
+| `define` | Creating, editing, deleting or restoring an `execute` job, including a disabled job; every workflow mutation. |
+| `observe` | Every run observation, including starting, continuing, replaying and reaping a run. |
+
+A job change that only sets `enabled` from `true` to `false` remains available
+to ordinary project writers. Changing its name, lifecycle or any other field
+requires `define`, and so does resuming an `execute` job, with or without
+`discard_missed`. Notification jobs, project pause/resume, and immediate run or
+cancel requests (`request-run`, `request-cancel`) use ordinary project write
+authority because they neither edit definitions nor report run evidence.
+
+Each grant uses `any`, which permits ordinary project writers, or `teams`,
+which permits members of any listed team. `teams` with no teams denies that
+operation. Grants do not bypass project visibility, token validity, enrollment
+scope, host policy or existing route restrictions. The credential's actor is
+checked; request attribution and historical event authors do not grant access.
+Owner-local authority bypasses the use grants. Identity-mode bootstrap can
+administer policy but cannot perform attributed cron writes.
+
+```sh
+kata cron access show example-project --agent
+kata cron access set example-project --define teams --define-team authors --agent
+kata cron access set example-project --observe teams --observe-team runtimes --agent
+kata cron access set example-project --define any --agent
+```
+
+Team flags accept names or UIDs and may be repeated. A team flag without a
+mode selects `teams`. A grant omitted from `set` keeps its current value.
+Use `--define teams` or `--observe teams` without team flags to clear that
+grant's team list. `--json` returns the policy and the write's audit event;
+`--agent` returns an `OK cron-access` line. The commands require daemon API
+`0.126.0` or newer and refuse older daemons before sending a request.
+
+Owner-only `GET` and `PUT /api/v1/projects/{project_id}/cron/access` read or
+replace both grants. A PUT requires `define`, `observe` and the current
+`revision`, including revision zero for a missing policy. Each grant has
+`mode: "any"|"teams"` and `team_uids`, a list of at most 64 distinct canonical
+team UIDs. Concurrent edits return `409 revision_conflict`; reload the policy
+before retrying. Successful writes publish the exact daemon-local
+`project.cron_access_changed` audit event.
+
+Deleting a team removes it from every grant that lists it, so a grant can lose
+its last team and deny that operation. The same transaction records the change
+through the existing `team.deleted` audit event, not a separate
+`project.cron_access_changed` event. Read each policy's new revision with
+`kata cron access show`.
+
+Ordinary cron API refusals return `403 cron_permission_denied` and name the
+missing grant in the hint. Fresh downstream federation events use the receiving
+hub's policy and the authenticated hop enrollment's actor. A refusal is a
+validation-class `400 cron_permission_denied` so legacy spokes quarantine it.
+Grant the intended team access, then use the normal
+[federation quarantine recovery](../operations/federation.md#quarantine).
+Trusted upstream history, approved adoption baselines and retained transport
+duplicates keep their replication semantics.
+
 ## Capabilities
 
-Run `kata cron capabilities --json` to read the project's UID and advertised `event_features` without changing state. The corresponding GET endpoint is `/api/v1/projects/{project_id}/cron/capabilities`. The `event_features` list advertises `cron_v1`, covering portable definitions, run observations, and native recurring child delivery, `cron_run_summary_v2`, covering structured run summaries, `cron_run_skipped_v1`, covering runs recorded with status `skipped`, `cron_run_sessions_v1`, covering session-bearing run summaries, and `cron_workflow_argv_v1`, covering literal `argv` workflow steps. The CLI command also adds `cli_features` (currently `["cron_run_summary_v2","cron_run_sessions_v1"]`) so an adapter can check both its local CLI and its daemon before sending structured summaries or sessions. This route reports what the local daemon supports, not its hub. Adapters check for `cron_run_skipped_v1` in it before sending a `skipped` run (API 0.92.0 and later), `cron_run_sessions_v1` before sending session evidence (API 0.97.0 and later), `cron_run_summary_v2` before sending structured summaries (API 0.102.0 and later), and `cron_workflow_argv_v1` before authoring or executing `argv` workflows (API 0.107.0 and later). On a federated spoke, upgrade the hub first: a skipped run recorded on a spoke whose hub lacks `cron_run_skipped_v1` holds that project's pushes until the hub upgrades, and a spoke refuses fresh session-bearing writes, structured v2 summaries, or `argv` workflow writes when its hub lacks the matching feature. Missing, unknown, or failed advertisements remain distinct outcomes. This is an ordinary project read that creates no permissions, and ordinary authentication, project isolation, and issue-scoped route restrictions apply.
+Run `kata cron capabilities --json` to read the project's UID and advertised `event_features` without changing state. The corresponding GET endpoint is `/api/v1/projects/{project_id}/cron/capabilities`. The `event_features` list advertises `cron_v1`, covering portable definitions, run observations, and native recurring child delivery, `cron_run_summary_v2`, covering structured run summaries, `cron_run_skipped_v1`, covering runs recorded with status `skipped`, `cron_run_sessions_v1`, covering session-bearing run summaries, and `cron_workflow_argv_v1`, covering literal `argv` workflow steps. The CLI command also adds `cli_features` (currently `["cron_run_summary_v2","cron_run_sessions_v1"]`) so an adapter can check both its local CLI and its daemon before sending structured summaries or sessions. This route reports what the local daemon supports, not its hub. Adapters check for `cron_run_skipped_v1` in it before sending a `skipped` run (API 0.92.0 and later), `cron_run_sessions_v1` before sending session evidence (API 0.97.0 and later), `cron_run_summary_v2` before sending structured summaries (API 0.102.0 and later), and `cron_workflow_argv_v1` before authoring or executing `argv` workflows (API 0.107.0 and later). On a federated spoke, upgrade the hub first: a skipped run recorded on a spoke whose hub lacks `cron_run_skipped_v1` holds that project's pushes until the hub upgrades, and a spoke refuses fresh session-bearing writes, structured v2 summaries, or `argv` workflow writes when its hub lacks the matching feature. Missing, unknown, or failed advertisements remain distinct outcomes. This is an ordinary project read and creates no permissions. Its `access` object reports effective `define` and `observe` booleans within the caller's current write authority; anonymous read-only, identity-bootstrap, and pull-only spoke callers receive `false` for both. For hosted service callers the values show the cron grants only: the daemon evaluates the caller's team membership against the stored cron access policy, without invoking host mutation authorization. The host controller authorizes each write independently of these values and can still deny a write when a grant shows `true`. The `access` values reflect only the local daemon's policy and authority: a push-enabled spoke's local grants are separate from the hub's policy, which the hub enforces at ingest, where a refusal is quarantined with `cron_permission_denied`. Ordinary authentication, project isolation, and issue-scoped route restrictions apply.
 
 The response also includes daemon-local `execution` policy:
 
@@ -1365,7 +1433,7 @@ kata cron run reap <run-uid> --apply --json
 
 Without `--apply`, reap writes nothing and returns `dry_run: true` with an `action` of `would_reap`, `not_running`, `not_stale`, or `unevaluated`. `--force` permits a running run before its deadline or when its job definition cannot be decoded by this daemon; it does not bypass revision checks or authorization. Reap records `unknown` using the current read revision. It preserves the starter, summary and start/end evidence; it does not stop a process. The ordinary `cron.run.observed` event names the operator. Refresh and retry after a conflict. Prefer the project's hub, where observations converge. A late adapter can report the true outcome after refreshing the revision.
 
-The HTTP route `POST /api/v1/projects/{project_id}/cron/runs/{run_uid}/reap` accepts `expected_revision`, optional `actor`, and `force` (API `0.108.0` or newer). It requires ordinary project write authorization. A stale revision returns `409 cron_conflict`, a terminal run returns `409 cron_run_not_running`, an undecodable job definition without `force` returns `409 cron_run_unevaluated`, and a fresh run returns `409 cron_run_not_stale` with `stale_at`.
+The HTTP route `POST /api/v1/projects/{project_id}/cron/runs/{run_uid}/reap` accepts `expected_revision`, optional `actor`, and `force` (API `0.108.0` or newer). It requires ordinary project write authorization and the `observe` grant. A stale revision returns `409 cron_conflict`, a terminal run returns `409 cron_run_not_running`, an undecodable job definition without `force` returns `409 cron_run_unevaluated`, and a fresh run returns `409 cron_run_not_stale` with `stale_at`.
 
 ### Advisory run state machine
 
@@ -1564,6 +1632,27 @@ Shared definitions and run evidence inherit ordinary authentication, project- an
 ## Storage and backup
 
 SQLite and PostgreSQL schema 31 store cron data in `cron_jobs`, `cron_workflows`, and `cron_runs`. JSONL export and import retain shared definitions, including tombstones, along with bounded run evidence. Native recurring delivery reuses ordinary issue metadata and parent links and adds no tables or schema version. Keep parent checkpoints and child provenance in the same backup. Runs with `running` or `unknown` status do not prevent an explicitly requested restore, federation reset, adoption, or project merge; those operations keep their ordinary identity, revision, and credential guards. For owner-only migration, backup, runtime grants, and rollback requirements, see [PostgreSQL migrations](../development/postgres-migrations.md).
+
+Cron policies remain local to each daemon in reserved
+`cron_access_policy.<project_uid>` metadata. Only a missing key means
+unrestricted access; malformed or unreadable policy fails closed. Returning to
+`any` retains the policy revision. Archival, upstream resets and adoption retain
+local policy. Deleting a team removes its UID and advances affected revisions
+without changing `teams` to `any`. Hard project removal retires its policy;
+a merge is refused if the target would broaden either source grant
+(`project_merge_access_policy`, 409, naming the `define` or `observe` grant to
+narrow to teams the source's grant already names), and an
+ordinary caller needs the target's `define` grant to merge a source holding live
+`execute` jobs or any live workflow, and its `observe` grant to merge a source
+holding run observations (`cron_permission_denied`, 403).
+
+Complete owner backups preserve policies as typed
+`project_cron_access_policy` records with their revisions and team references.
+Raw metadata and project-only exports exclude them; raw reserved-key imports
+are rejected. Federation baselines and checkpoints never transfer this policy.
+Older binaries cannot enforce these grants, so there is no safe downgrade while
+relying on restricted policies. Keep a supporting daemon and complete owner
+backup for recovery.
 
 ## Routes, events, and records
 

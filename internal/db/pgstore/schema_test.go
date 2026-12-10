@@ -72,7 +72,7 @@ var expectedTables = []string{
 	"federation_embedding_artifacts",
 	"federation_relay_outbox", "federation_relay_inbox", "federation_relay_cursors",
 	"federation_root_keys", "federation_event_provenance", "federation_entity_provenance",
-	"teams", "team_memberships", "project_access_policies", "project_access_teams",
+	"teams", "team_memberships", "project_access_policies", "project_access_teams", "cron_access_policies", "cron_access_teams",
 	"api_tokens",
 	"comments",
 	"events",
@@ -117,7 +117,7 @@ var expectedTriggers = []string{
 // suite should compare names too; this subset checks arity so a missing FK is
 // caught without forcing name parity.
 var expectedFKCounts = map[string]int{
-	"teams": 0, "team_memberships": 1, "project_access_policies": 1, "project_access_teams": 2,
+	"teams": 0, "team_memberships": 1, "project_access_policies": 1, "project_access_teams": 2, "cron_access_policies": 1, "cron_access_teams": 2,
 	"project_aliases":          1, // -> projects
 	"recurrences":              1, // -> projects (CASCADE)
 	"issues":                   2, // -> projects, -> recurrences

@@ -45,6 +45,7 @@ type CronCapabilitiesResponse struct {
 		ProjectPause    *CronProjectPause    `json:"project_pause"`
 		Controls        []string             `json:"controls,omitempty"`
 		Usage           *CronUsageSource     `json:"usage,omitempty"`
+		Access          db.CronAccess        `json:"access"`
 	}
 }
 
@@ -122,6 +123,7 @@ type CronRunsResponse struct {
 		NextBeforeUID string             `json:"next_before_uid,omitempty"`
 	}
 }
+
 // CronRunStatsRequest selects an execution-time window and optional filter.
 type CronRunStatsRequest struct {
 	CronProjectRequest

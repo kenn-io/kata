@@ -206,6 +206,9 @@ func (d *Store) DeleteTeam(ctx context.Context, teamUID, adminActor string) (db.
 		if _, err := scanTeam(tx.QueryRowContext(ctx, `SELECT uid,name,revision FROM teams WHERE uid=?`, teamUID)); err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(ctx, `UPDATE cron_access_policies SET revision=revision+1 WHERE project_uid IN (SELECT project_uid FROM cron_access_teams WHERE team_uid=?)`, teamUID); err != nil {
+			return err
+		}
 		// Deleting the last team must retain the teams visibility, and invalidate
 		// readers that admitted the previous policy revision.
 		if _, err := tx.ExecContext(ctx, `UPDATE project_access_policies SET revision=revision+1 WHERE project_uid IN (SELECT project_uid FROM project_access_teams WHERE team_uid=?)`, teamUID); err != nil {
@@ -540,6 +543,22 @@ func (d *Store) ExportProjectAccess(ctx context.Context) iter.Seq2[db.ImportReco
 				return
 			}
 			if policy != nil && !yield(policy, nil) {
+				return
+			}
+		}
+		// Cron access policy tables were introduced at schema 61; pre-61
+		// read-only exports and cutover upgrades still export schema 33+
+		// project access tables above while skipping cron policy reads.
+		version, err := d.SchemaVersion(ctx)
+		if err != nil {
+			yield(nil, err)
+			return
+		}
+		if version < 61 {
+			return
+		}
+		for record, err := range db.ExportCronAccessPolicies(ctx, d.readQ) {
+			if !yield(record, err) || err != nil {
 				return
 			}
 		}

@@ -50,6 +50,9 @@ func registerCronRunHandlers(h huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 		out.Body.Execution = &execution
+		if out.Body.Access, err = effectiveCronAccess(ctx, cfg, project); err != nil {
+			return nil, internalAPIError(err)
+		}
 		out.Body.ProjectPause = api.CronProjectPauseFromMetadata(project.Metadata)
 		if out.Body.Controls, err = cronControls(ctx, cfg, in.ProjectID); err != nil {
 			return nil, err
@@ -95,6 +98,7 @@ func registerCronRunHandlers(h huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 		observation := in.Body.Native(in.ProjectID, in.RunUID, actor)
+		observation.Access = cronRequestAccess(ctx)
 		if in.Body.Summary.HasSessions() {
 			replayCheck := observation
 			replayCheck.ReplayOnly = true

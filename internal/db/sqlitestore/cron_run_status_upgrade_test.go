@@ -81,7 +81,7 @@ func TestUpgradeInPlaceRebuildsCronRunsWithoutStatusCheck(t *testing.T) {
 			require.NoError(t, err)
 		}
 	}
-	_, err = d.ExecContext(ctx, `DROP INDEX idx_events_cron_summary_v2`)
+	_, err = d.ExecContext(ctx, `DROP INDEX idx_events_cron_summary_v2; DROP TABLE cron_access_teams; DROP TABLE cron_access_policies`)
 	require.NoError(t, err)
 	for i, status := range []string{"running", "failed"} {
 		_, err = d.ExecContext(ctx, `INSERT INTO cron_runs(uid,project_id,job_uid,definition_event_uid,occurrence_key,actor,teammate,executor_label,status,summary_json,revision,created_at,started_at,ended_at,updated_at)
@@ -135,6 +135,8 @@ func stage58(t *testing.T, prepare func(ctx context.Context, d *sqlitestore.Stor
 		_, err = d.ExecContext(ctx, `DROP INDEX `+name)
 		require.NoError(t, err)
 	}
+	_, err = d.ExecContext(ctx, `DROP TABLE cron_access_teams; DROP TABLE cron_access_policies`)
+	require.NoError(t, err)
 	prepare(ctx, d)
 	_, err = d.ExecContext(ctx, `UPDATE meta SET value='58' WHERE key='schema_version'`)
 	require.NoError(t, err)

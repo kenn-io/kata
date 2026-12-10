@@ -35,6 +35,9 @@ func rewindSchema55(ctx context.Context, t *testing.T, admin *sql.DB, schema str
 // cron_runs step is skipped when the table is gone.
 func stampSchemaVersion(ctx context.Context, t *testing.T, admin *sql.DB, schema, version string) {
 	t.Helper()
+	if n, err := strconv.Atoi(version); err != nil || n < 61 {
+		dropSchema61CronAccessTables(ctx, t, admin, schema)
+	}
 	if n, err := strconv.Atoi(version); err != nil || n < 60 {
 		dropSchema60CronSummaryIndexes(ctx, t, admin, schema)
 	}

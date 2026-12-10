@@ -4033,6 +4033,10 @@ func replaceProjectUIDTx(ctx context.Context, tx *sql.Tx, projectID int64, uid s
 	if err != nil {
 		return err
 	}
+	cronPolicy, err := db.TakeCronAccessPolicyForUIDRewriteTx(ctx, tx, oldUID)
+	if err != nil {
+		return err
+	}
 	if err := retireProjectFederationUIDStateTx(ctx, tx, oldUID); err != nil {
 		return err
 	}
@@ -4052,6 +4056,9 @@ func replaceProjectUIDTx(ctx context.Context, tx *sql.Tx, projectID int64, uid s
 		return fmt.Errorf("restore project uid immutability trigger after adoption: %w", err)
 	}
 	if err := restoreProjectAccessPolicyAfterUIDRewriteTx(ctx, tx, accessPolicy, uid); err != nil {
+		return err
+	}
+	if err := db.RestoreCronAccessPolicyAfterUIDRewriteTx(ctx, tx, cronPolicy, uid); err != nil {
 		return err
 	}
 	return restoreArtifactAdoptionTx(ctx, tx, uid)

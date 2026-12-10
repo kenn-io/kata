@@ -357,7 +357,11 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			TargetProjectID: in.ProjectID,
 			TargetName:      namePtr,
 			Actor:           actor,
+			Access:          cronRequestAccess(ctx),
 		})
+		if errors.Is(err, db.ErrCronPermissionDenied) {
+			return nil, cronPermissionAPIError(err, 403)
+		}
 		if errors.Is(err, db.ErrProjectMergeSameProject) {
 			return nil, api.NewError(400, "validation", "cannot merge a project into itself", "", nil)
 		}
@@ -387,6 +391,15 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if errors.Is(err, db.ErrProjectMergeIssueSyncBinding) {
 			return nil, api.NewError(409, "project_merge_issue_sync_binding",
 				"cannot merge projects with issue sync bindings", "", nil)
+		}
+		if cronErr, ok := errors.AsType[*db.CronMergeAccessPolicyError](err); ok {
+			grants := "cron " + strings.Join(cronErr.Grants, " and ") + " grant"
+			if len(cronErr.Grants) > 1 {
+				grants += "s"
+			}
+			return nil, api.NewError(409, "project_merge_access_policy",
+				"merge would widen the source project's "+grants,
+				"narrow the target's "+grants+" to teams the source's grant names, then merge", nil)
 		}
 		if errors.Is(err, db.ErrProjectMergeAccessPolicy) {
 			return nil, api.NewError(409, "project_merge_access_policy",

@@ -575,6 +575,10 @@ type MergeProjectsParams struct {
 	TargetProjectID int64
 	TargetName      *string
 	Actor           string
+	// Access is the caller's cron authority. When it enforces, the merge
+	// requires the target's grants for the source's executable definitions
+	// and run reports. The zero value checks nothing, as for other cron writes.
+	Access CronAccessCheck
 }
 
 // ShortIDExtension records a single source-side issue whose short_id was
