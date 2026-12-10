@@ -33,6 +33,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kata/internal/testenv"
 	katauid "go.kenn.io/kata/internal/uid"
 	"go.kenn.io/kata/internal/version"
@@ -3439,8 +3440,8 @@ func TestFederationEnrollCLICatalogPlaintextOptInCarriesIntoJoin(t *testing.T) {
 			hubURL := hub.URL
 			if hostname {
 				hubURL = "http://hub.example"
-				original := http.DefaultTransport
-				http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				original := httpurl.RemoteTransport
+				httpurl.RemoteTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
 					clone := r.Clone(r.Context())
 					target, err := http.NewRequestWithContext(t.Context(), r.Method, hub.URL+r.URL.RequestURI(), nil) //nolint:gosec // G704: hub.URL is a local httptest endpoint; the forwarded path cannot change its host.
 					if err != nil {
@@ -3449,7 +3450,7 @@ func TestFederationEnrollCLICatalogPlaintextOptInCarriesIntoJoin(t *testing.T) {
 					clone.URL = target.URL
 					return original.RoundTrip(clone)
 				})
-				t.Cleanup(func() { http.DefaultTransport = original })
+				t.Cleanup(func() { httpurl.RemoteTransport = original })
 			}
 			require.NoError(t, os.WriteFile(filepath.Join(hub.Home, "config.toml"), []byte(fmt.Sprintf("[[daemon]]\nname=\"hub-admin\"\nurl=%q\ntoken=\"synthetic-admin-token\"\nallow_insecure=true\n", hubURL)), 0600))
 			out := requireCmdOutput(t, hub, "--daemon", "hub-admin", "--project", "hub-project", "federation", "enroll", "--spoke-instance", hub.DB.InstanceUID(), "--hub-url", hubURL, "--actor", "external-agent", "--capabilities", "pull")

@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/storeopen"
+	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kata/internal/storageinspect"
 	"go.kenn.io/kata/internal/version"
 	kataapi "go.kenn.io/kata/pkg/client"
@@ -217,7 +218,7 @@ func diagnoseDaemonSelection(
 	ctx context.Context, expectedProject string, selection client.DaemonSelection,
 ) (daemonDiagnosis, client.DaemonSelection, error) {
 	caller := ctx
-	budget := envHTTPTimeout(defaultHTTPTimeout)
+	budget := httpurl.TimeoutFor(selection.Resolved.BaseURL, envHTTPTimeout(defaultHTTPTimeout))
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	var err error

@@ -20,6 +20,7 @@ import (
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
 
 	internalclient "go.kenn.io/kata/internal/client"
+	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -111,8 +112,9 @@ func WithTrustedActor(header, actor string) Option {
 	})
 }
 
-// New creates a client using http.DefaultClient and no bearer-token
-// configuration. Use NewWithGlobalAuth, NewWithBearer, or NewForTarget when
+// New creates a client with no request timeout and no bearer-token
+// configuration. A daemon on another host uses the transport shared by remote
+// clients, which moves past a resolved address that never answers. Use NewWithGlobalAuth, NewWithBearer, or NewForTarget when
 // the daemon endpoint requires kata auth.
 func New(baseURL string, opts ...Option) (*Client, error) {
 	merged := collectOptions(opts...)
@@ -219,7 +221,7 @@ func collectOptions(opts ...Option) options {
 
 func newGeneratedClient(baseURL string, opts options) (*Client, error) {
 	if opts.httpClient == nil {
-		opts.httpClient = http.DefaultClient
+		opts.httpClient = &http.Client{Transport: httpurl.TransportFor(baseURL)}
 	}
 	normalizedBaseURL := strings.TrimRight(baseURL, "/")
 	// Own the contribution transport without mutating the caller's client or

@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-09
+last_edited: 2026-12-10
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -15,6 +15,18 @@ All notable changes to kata, grouped by release. Versioned releases start with
   sends explicit close and reopen back. Credentials stay host-scoped: an
   environment token reaches one host, and `glab` supplies the rest. See
   [GitLab sync](operations/gitlab-sync.md).
+- Fail over quickly when a remote hub or daemon name resolves to several
+  addresses and one stops answering. A connection to another host now gets 6
+  seconds split across the resolved addresses (3 seconds each for two). Remote
+  request budgets in the CLI, `kata tui`, the Web UI daemon switcher, and the
+  daemon's hub claim, connect, and rebind calls are at least 11 seconds so a
+  request can reach the next address, and HTTP/2 connections whose peer goes
+  silent are closed after a missed ping. Timed claims, which a spoke forwards
+  to its hub, wait 15 seconds in `kata claim` and 20 seconds in `kata tui`;
+  `kata federation bridge connect`, `bridge disconnect`, and `rebind` wait 25
+  seconds.
+  `kata events --tail` reconnects when its stream sends nothing, not even a
+  heartbeat, for 60 seconds.
 - Add opt-in `--receipt` on `kata cron job create`, `update`, and `restore` to
   return a versioned JSON envelope holding the saved response and an advisory
   schedule preview. See [mutation receipts](reference/cron.md#mutation-receipts).

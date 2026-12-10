@@ -280,7 +280,7 @@ func (m Model) routeCronEnabledKey() (Model, tea.Cmd) {
 			return cronActionMsg{action: a}
 		}
 		// Bubble Tea commands own their request lifetime; the framework supplies no context.
-		ctx, cancel := context.WithTimeout(context.Background(), defaultHTTPTimeout)
+		ctx, cancel := requestContext(api)
 		defer cancel()
 		var err error
 		a.count, err = cronResumeBacklog(ctx, api, pid, a)
@@ -419,7 +419,7 @@ func (m Model) confirmCronAction(discard bool) (Model, tea.Cmd) {
 
 func (m Model) sendCronAction(a cronPending) tea.Cmd {
 	api, pid := m.api, m.scope.projectID
-	timeout := defaultHTTPTimeout
+	timeout := requestTimeoutFor(api)
 	if !a.request() {
 		timeout = cronEnabledTimeout
 	}

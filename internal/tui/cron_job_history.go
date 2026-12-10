@@ -102,7 +102,7 @@ func (m Model) cronReadHistory(cursor string) (Model, tea.Cmd) {
 			h.statsSeq = m.cron.historySeq
 			statsMsg := cronStatsMsg{conn: m.connGen, scope: m.scopeGen, seq: h.statsSeq}
 			statsCmd = func() tea.Msg {
-				statsMsg.body, statsMsg.err = cronRead(func(ctx context.Context, id int64) (*generated.CronRunStatsResponseBody, error) {
+				statsMsg.body, statsMsg.err = cronRead(reader, func(ctx context.Context, id int64) (*generated.CronRunStatsResponseBody, error) {
 					return reader.CronRunStats(ctx, id, job)
 				}, id)
 				return statsMsg
@@ -113,7 +113,7 @@ func (m Model) cronReadHistory(cursor string) (Model, tea.Cmd) {
 	m.cron.stack[len(m.cron.stack)-1].hist = &h
 	msg := cronHistoryMsg{conn: m.connGen, scope: m.scopeGen, seq: h.seq, cursor: cursor}
 	histCmd := func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), defaultHTTPTimeout)
+		ctx, cancel := requestContext(reader)
 		defer cancel()
 		msg.runs, msg.next, msg.err = reader.ListCronJobRuns(ctx, id, job, cursor, cronJobPageSize)
 		return msg

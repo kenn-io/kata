@@ -44,7 +44,7 @@ func federationRebindCmd() *cobra.Command {
 				return federationRebindSelectorError("--all and a single project selector are mutually exclusive")
 			}
 			ctx := cmd.Context()
-			a, err := dialDaemon(ctx)
+			a, err := dialDaemonForHub(ctx)
 			if err != nil {
 				return err
 			}

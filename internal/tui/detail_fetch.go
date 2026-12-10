@@ -3,7 +3,6 @@ package tui
 import (
 	"context"
 	"sync/atomic"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
@@ -23,7 +22,7 @@ var nextDetailFetchRequestSeq atomic.Uint64
 func fetchIssue(api detailAPI, projectID int64, ref string, gen int64, parents ...context.Context) tea.Cmd {
 	requestSeq := nextDetailFetchRequestSeq.Add(1)
 	return func() tea.Msg {
-		ctx, cancel := detailReadContext(parents)
+		ctx, cancel := detailReadContext(api, parents)
 		defer cancel()
 		if err := ctx.Err(); err != nil {
 			return detailFetchedMsg{gen: gen, requestSeq: requestSeq, err: err}
@@ -54,7 +53,7 @@ func fetchIssue(api detailAPI, projectID int64, ref string, gen int64, parents .
 func fetchComments(api detailAPI, projectID int64, ref string, gen int64, parents ...context.Context) tea.Cmd {
 	requestSeq := nextDetailFetchRequestSeq.Add(1)
 	return func() tea.Msg {
-		ctx, cancel := detailReadContext(parents)
+		ctx, cancel := detailReadContext(api, parents)
 		defer cancel()
 		if err := ctx.Err(); err != nil {
 			return commentsFetchedMsg{gen: gen, requestSeq: requestSeq, err: err}
@@ -69,7 +68,7 @@ func fetchComments(api detailAPI, projectID int64, ref string, gen int64, parent
 func fetchEvents(api detailAPI, projectID int64, ref string, gen int64, parents ...context.Context) tea.Cmd {
 	requestSeq := nextDetailFetchRequestSeq.Add(1)
 	return func() tea.Msg {
-		ctx, cancel := detailReadContext(parents)
+		ctx, cancel := detailReadContext(api, parents)
 		defer cancel()
 		if err := ctx.Err(); err != nil {
 			return eventsFetchedMsg{gen: gen, requestSeq: requestSeq, err: err}
@@ -83,7 +82,7 @@ func fetchEvents(api detailAPI, projectID int64, ref string, gen int64, parents 
 func fetchLinks(api detailAPI, projectID int64, ref string, gen int64, parents ...context.Context) tea.Cmd {
 	requestSeq := nextDetailFetchRequestSeq.Add(1)
 	return func() tea.Msg {
-		ctx, cancel := detailReadContext(parents)
+		ctx, cancel := detailReadContext(api, parents)
 		defer cancel()
 		if err := ctx.Err(); err != nil {
 			return linksFetchedMsg{gen: gen, requestSeq: requestSeq, err: err}
@@ -93,10 +92,10 @@ func fetchLinks(api detailAPI, projectID int64, ref string, gen int64, parents .
 	}
 }
 
-func detailReadContext(parents []context.Context) (context.Context, context.CancelFunc) {
+func detailReadContext(api any, parents []context.Context) (context.Context, context.CancelFunc) {
 	parent := context.Background()
 	if len(parents) > 0 {
 		parent = parents[0]
 	}
-	return context.WithTimeout(parent, 5*time.Second)
+	return context.WithTimeout(parent, requestTimeoutFor(api))
 }

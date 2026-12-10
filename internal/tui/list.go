@@ -326,7 +326,7 @@ func setPriorityListCmd(api listAPI, pid int64, ref string, priority *int64, act
 		kind = "priority.clear"
 	}
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(api)
 		defer cancel()
 		resp, err := api.SetPriority(ctx, pid, ref, priority, actor)
 		return mutationDoneMsg{origin: "list", kind: kind, resp: resp, err: err}
@@ -1039,7 +1039,7 @@ func (lm listModel) dispatchCreateIssue(
 	actor := lm.actor
 	pid := sc.projectID
 	return lm, func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(api)
 		defer cancel()
 		resp, err := api.CreateIssue(ctx, pid, CreateIssueBody{
 			Title: title, Body: body, Labels: labels, Owner: owner, Actor: actor,
@@ -1069,7 +1069,7 @@ func (lm listModel) refetchCmd(api listAPI, sc scope) tea.Cmd {
 		allProjects: sc.allProjects, scopeGen: sc.scopeGen, projectID: sc.projectID, limit: filter.Limit,
 	}
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(api)
 		defer cancel()
 		var (
 			issues []Issue

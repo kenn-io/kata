@@ -1,10 +1,8 @@
 package tui
 
 import (
-	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
@@ -42,7 +40,7 @@ func (m Model) loadFederationSpokes() (Model, tea.Cmd) {
 	api := m.api
 	connGen, gen := m.connGen, m.federation.spokes.gen
 	return m, func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(api)
 		defer cancel()
 		rows, err := api.ListFederationEnrollments(ctx)
 		return federationSpokesLoadedMsg{connGen: connGen, gen: gen, enrollments: rows, err: err}
@@ -145,7 +143,7 @@ func (m Model) routeFederationSpokeNameKey(msg tea.KeyPressMsg) (Model, tea.Cmd)
 		api := m.api
 		connGen, gen := m.connGen, m.federation.spokes.gen
 		return m, func() tea.Msg {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := requestContext(api)
 			defer cancel()
 			name, err := api.NameFederationSpoke(ctx, uid, name)
 			return federationSpokeNamedMsg{connGen: connGen, gen: gen, instanceUID: uid, name: name, err: err}

@@ -11,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	clientpkg "go.kenn.io/kata/internal/client"
 	hubfederation "go.kenn.io/kata/internal/federation"
+	"go.kenn.io/kata/internal/httpurl"
 )
 
 type federationMode int
@@ -261,7 +262,7 @@ func (m Model) fetchFederationStatus() tea.Cmd {
 		if api == nil {
 			return federationLoadedMsg{connGen: connGen, gen: gen, err: errors.New("daemon client unavailable")}
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(api)
 		defer cancel()
 		instance, err := api.GetInstance(ctx)
 		if err != nil {
@@ -1254,7 +1255,7 @@ func (m Model) fetchFederationHubProjects(target daemonTarget) tea.Cmd {
 	connGen := m.connGen
 	gen := m.federation.enrollGen
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), httpurl.TimeoutFor(target.URL, defaultHTTPTimeout))
 		defer cancel()
 		client, resolved, err := newFederationHubAdminClient(ctx, target)
 		if err != nil {

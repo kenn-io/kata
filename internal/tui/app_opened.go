@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"context"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -16,7 +15,7 @@ func (m Model) reportAppOpened() tea.Cmd {
 		return nil
 	}
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), defaultHTTPTimeout)
+		ctx, cancel := requestContext(reporter)
 		defer cancel()
 		_ = reporter.ReportAppOpened(ctx)
 		return nil
@@ -60,7 +59,7 @@ func (m Model) reportScreenViewed(screen string) tea.Cmd {
 		return nil
 	}
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), defaultHTTPTimeout)
+		ctx, cancel := requestContext(reporter)
 		defer cancel()
 		_ = reporter.ReportScreenViewed(ctx, screen)
 		return nil
@@ -103,7 +102,7 @@ func (m Model) reportOutcome(event, kind string) tea.Cmd {
 
 func sendOutcome(reporter outcomeAPI, event, kind string) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), defaultHTTPTimeout)
+		ctx, cancel := requestContext(reporter)
 		defer cancel()
 		_ = reporter.ReportOutcome(ctx, event, kind)
 		return nil

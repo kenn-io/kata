@@ -164,7 +164,7 @@ func (m Model) cronSyncRuntimes() (Model, tea.Cmd) {
 	id := m.scope.projectID
 	msg := cronRuntimesMsg{conn: m.connGen, scope: m.scopeGen}
 	return m, func() tea.Msg {
-		msg.inventory, msg.err = cronRead(reader.ListCronRuntimes, id)
+		msg.inventory, msg.err = cronRead(reader, reader.ListCronRuntimes, id)
 		return msg
 	}
 }
@@ -204,19 +204,19 @@ func (m Model) fetchCron() tea.Cmd {
 		}
 	}
 	return func() tea.Msg {
-		data.project, data.projectErr = cronRead(reader.readCronProjectState, id)
+		data.project, data.projectErr = cronRead(reader, reader.readCronProjectState, id)
 		if slices.Contains(data.project.controls, "run_request") || slices.Contains(data.project.controls, "cancel_request") {
-			data.requests, data.requestsErr = cronRead(reader.ListCronRequests, id)
+			data.requests, data.requestsErr = cronRead(reader, reader.ListCronRequests, id)
 		}
-		jobs, err := cronRead(func(ctx context.Context, id int64) (CronJobsRead, error) {
+		jobs, err := cronRead(reader, func(ctx context.Context, id int64) (CronJobsRead, error) {
 			return reader.ListCronJobs(ctx, id, archived)
 		}, id)
 		data.jobs, data.passovers, data.jobsErr = jobs.Jobs, jobs.Passovers, err
-		data.workflows, data.workflowsErr = cronRead(func(ctx context.Context, id int64) ([]generated.CronWorkflow, error) {
+		data.workflows, data.workflowsErr = cronRead(reader, func(ctx context.Context, id int64) ([]generated.CronWorkflow, error) {
 			return reader.ListCronWorkflows(ctx, id, archived)
 		}, id)
 		if readRuns {
-			list, err := cronRead(reader.ListCronRuns, id)
+			list, err := cronRead(reader, reader.ListCronRuns, id)
 			data.runs, data.skippedLeftOut, data.runsErr = list.runs, list.filtered, err
 		}
 		switch {
@@ -239,8 +239,8 @@ func (m *Model) invalidateCronParentCache() {
 	m.cron.parentEvents++
 }
 
-func cronRead[T any](read func(context.Context, int64) (T, error), id int64) (T, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), defaultHTTPTimeout)
+func cronRead[T any](api any, read func(context.Context, int64) (T, error), id int64) (T, error) {
+	ctx, cancel := requestContext(api)
 	defer cancel()
 	return read(ctx, id)
 }
@@ -262,7 +262,7 @@ func cronReadParents(reader cronAPI, id int64, jobs []generated.CronJob) (map[st
 			continue
 		}
 		seen[parent] = true
-		ctx, cancel := context.WithTimeout(context.Background(), defaultHTTPTimeout)
+		ctx, cancel := requestContext(reader)
 		read, err := reader.readCronParent(ctx, id, parent)
 		cancel()
 		if err != nil {

@@ -2,7 +2,6 @@ package tui
 
 import (
 	"cmp"
-	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -132,7 +131,7 @@ func dispatchFormSaveRecurrence(apiClient recurrenceAPI, target formTarget, in R
 		kind = "recurrence.stop"
 	}
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(apiClient)
 		defer cancel()
 		resp, err := apiClient.SaveRecurrence(ctx, target.projectID, target.issueUID, in)
 		return mutationDoneMsg{
