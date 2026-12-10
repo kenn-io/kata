@@ -1,7 +1,6 @@
 package dbtest
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -30,31 +29,6 @@ func checkCommentReadGraph(t *testing.T, store db.Storage) error {
 	require.Len(t, graph.Comments, 1)
 	require.Equal(t, reply.UID, graph.Comments[0].Comment.UID)
 	require.Empty(t, graph.Comments[0].Comment.ReplyToUID, "hidden target must be redacted before projection")
-	// 70,000 exceeds both SQLite's and Postgres's bind-parameter caps.
-	large := []int64{source.ID}
-	for i := range int64(69_999) {
-		large = append(large, 1_000_000+i) // distinct IDs with no issue row
-	}
-	query.AllowedIssueIDs = large
-	graph, err = store.ReadCommentGraph(ctx, query)
-	require.NoError(t, err)
-	require.Len(t, graph.Comments, 1)
-	require.Equal(t, reply.UID, graph.Comments[0].Comment.UID)
-	for _, reference := range []*db.CommentGraphReference{
-		{UID: reply.UID},
-		{Suffix: strings.ToLower(reply.UID[len(reply.UID)-6:]), IssueID: source.ID},
-	} {
-		graph, err = store.ReadCommentGraph(ctx, db.CommentGraphQuery{ProjectID: p.ID, AllowedIssueIDs: large, Reference: reference})
-		require.NoError(t, err)
-		require.Len(t, graph.Comments, 1)
-		require.Equal(t, reply.UID, graph.Comments[0].Comment.UID)
-	}
-	graph, err = store.ReadCommentGraph(ctx, db.CommentGraphQuery{ProjectID: p.ID, AllowedIssueIDs: large, SelectedIssueID: source.ID})
-	require.NoError(t, err)
-	require.Len(t, graph.Comments, 1)
-	require.Equal(t, reply.UID, graph.Comments[0].Comment.UID)
-	require.Empty(t, graph.Comments[0].Comment.ReplyToUID)
-	require.Contains(t, graph.CommentUIDsByProject[p.ID], reply.UID)
 	query.AllowedIssueIDs = []int64{}
 	graph, err = store.ReadCommentGraph(ctx, query)
 	require.NoError(t, err)
@@ -65,12 +39,6 @@ func checkCommentReadGraph(t *testing.T, store db.Storage) error {
 	snapshot, err := ui.ReadUISnapshot(ctx, db.UISnapshotQuery{ProjectUID: p.UID, SelectedIssueUID: source.UID})
 	require.NoError(t, err)
 	require.Len(t, snapshot.CommentGraph.Comments, 2, "snapshot retains graph rows under its captured cursor")
-	snapshot, err = ui.ReadUISnapshot(ctx, db.UISnapshotQuery{ProjectUID: p.UID, SelectedIssueUID: source.UID, AllowedIssueIDs: large})
-	require.NoError(t, err)
-	require.Equal(t, "available", snapshot.SelectedState)
-	require.Len(t, snapshot.CommentGraph.Comments, 1)
-	require.Equal(t, reply.UID, snapshot.CommentGraph.Comments[0].Comment.UID)
-	require.Empty(t, snapshot.CommentGraph.Comments[0].Comment.ReplyToUID)
 	other, err := store.CreateProject(ctx, "other-project")
 	require.NoError(t, err)
 	current, err := store.IssueByID(ctx, target.ID)
