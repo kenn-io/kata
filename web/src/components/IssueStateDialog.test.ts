@@ -156,7 +156,7 @@ describe('IssueStateDialog', () => {
     })
     const submit = within(dialog).getByRole('button', { name: 'Complete' })
     expect(submit.getAttribute('aria-disabled')).toBe(enabled ? null : 'true')
-    if (enabled) expect(within(dialog).queryByText(/Write at least/)).toBeNull()
+    if (enabled) expect(dialog.querySelector('.complete-missing')).toBeNull()
     else expect(submit.getAttribute('aria-describedby')).toBe(within(dialog).getByText(guidance).id)
     await fireEvent.click(submit)
     if (enabled)
@@ -190,6 +190,8 @@ describe('IssueStateDialog', () => {
     await fireEvent.input(evidence, { target: { value: 'go test ./internal/example' } })
     expect(within(dialog).queryByText(/Add the evidence value/)).toBeNull()
     expect(submit.hasAttribute('aria-describedby')).toBe(false)
+    expect(submit.hasAttribute('disabled')).toBe(false)
+    expect(submit.hasAttribute('aria-disabled')).toBe(false)
     await fireEvent.click(submit)
 
     expect(onCloseIssue).toHaveBeenCalledWith({
