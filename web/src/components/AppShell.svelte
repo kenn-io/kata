@@ -1471,7 +1471,7 @@
           {/key}
         {/if}
       {/snippet}
-      {#if githubError && viewName === 'inbox' && !firstRun && currentView.groups.some((group) => group.issues.length > 0)}
+      {#if githubError && viewName === 'inbox' && !firstRun}
         <div class="github-import-error" role="alert">
           <span>{githubError}</span>
           <Button

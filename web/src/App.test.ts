@@ -4371,7 +4371,7 @@ describe('App', () => {
   it.each([
     [
       missingGitHubCredentials,
-      'Install GitHub CLI and run `gh auth login` on the computer that runs Kata, then try again. If you just installed GitHub CLI, restart Kata first.',
+      'Install GitHub CLI and run gh auth login on the computer that runs Kata, then try again. If you just installed GitHub CLI, restart Kata first.',
     ],
     ['repository not found: dana/site', 'validation: repository not found: dana/site'],
   ])('shows a failed GitHub import once, under the form (%s)', async (detail, shown) => {

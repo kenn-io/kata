@@ -3127,6 +3127,26 @@ describe('AppShell', () => {
     expect(onImportGitHub).toHaveBeenCalledTimes(2)
   })
 
+  test('shows a pending import failure after the Inbox is filtered to no results', async () => {
+    const { view, rejects } = renderFailedImport()
+    await bringIn()
+    const filtered = snapshot()
+    filtered.collection = []
+    await view.rerender({
+      snapshot: filtered,
+      route: {
+        kind: 'kata',
+        view: 'inbox',
+        graph: false,
+        filters: { status: [], owner: [], label: ['no-such-label'], relationship: [] },
+      },
+    })
+    rejects[0]!(new Error('GitHub sync failed'))
+
+    expect((await screen.findByRole('alert')).textContent).toContain('GitHub sync failed')
+    expect(screen.getByRole('button', { name: 'Retry GitHub import' })).toBeTruthy()
+  })
+
   test('shows an import error once while a first-task draft keeps the form open', async () => {
     const { view, rejects } = renderFailedImport()
     await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
