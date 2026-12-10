@@ -373,6 +373,9 @@ func (s *Store) importIssue(
 		if err != nil {
 			return nil, nil, err
 		}
+		if err := updateMapping(updated.ID); err != nil {
+			return nil, nil, err
+		}
 		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &event, nil
 	}
 	if !sourceBehind && item.UpdatedAt.After(existing.UpdatedAt) {

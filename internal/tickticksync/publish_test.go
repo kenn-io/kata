@@ -368,6 +368,48 @@ func TestPublishTickTickRecoversCompletionBeforeFirstImport(t *testing.T) {
 	require.Equal(t, "open", reopened.Status, "TickTick's reopen must follow the recorded completion")
 }
 
+func TestPublishTickTickCompletionKeepsLaterLocalBody(t *testing.T) {
+	ctx := t.Context()
+	store, binding := adapterDB(t)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: binding.ProjectID, Title: "Native", Body: "Published body", Author: "worker"})
+	require.NoError(t, err)
+	task := Task{ID: "task-1", ProjectID: "project-1", Title: issue.Title, Content: issue.Body, Status: new(0), Kind: "TEXT"}
+	client, _ := testClient(t, func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/open/v1/project/project-1" {
+			return reply(200, `{"id":"project-1","kind":"TASK","permission":"write"}`), nil
+		}
+		require.Equal(t, "/open/v1/task", r.URL.Path)
+		raw, err := json.Marshal(task)
+		require.NoError(t, err)
+		return reply(200, string(raw)), nil
+	})
+	publisher := issuesync.NewPublisher(issuesync.PublisherConfig{Store: store, Adapter: NewAdapter(store, client)})
+	_, err = publisher.Publish(ctx, issuesync.PublishRequest{ProjectID: binding.ProjectID, IssueID: issue.ID, Provider: "ticktick", Actor: "worker"})
+	require.NoError(t, err)
+
+	source := sourceData()
+	source.data.Tasks = nil
+	now := issue.UpdatedAt.Add(time.Minute)
+	task.Status = new(2)
+	task.CompletedTime = now.Format("2006-01-02T15:04:05.000-0700")
+	source.missing[task.ID] = task
+	runner := NewRunner(RunnerConfig{Store: store, Fetcher: source, Clock: func() time.Time { return now }})
+	_, err = runner.RunOnce(ctx, binding.ID)
+	require.NoError(t, err)
+	require.Equal(t, "closed", mappedIssue(t, store, binding, task.ID).Status)
+
+	_, _, _, err = store.EditIssue(ctx, db.EditIssueParams{IssueID: issue.ID, Body: new("Local edit after completion"), Actor: "worker"})
+	require.NoError(t, err)
+	// The first replay can prune the completed task from the checkpoint.
+	// The next replay must not treat the same remote body as fresh content.
+	for range 2 {
+		now = now.Add(time.Minute)
+		_, err := runner.RunOnce(ctx, binding.ID)
+		require.NoError(t, err)
+	}
+	require.Equal(t, "Local edit after completion", mappedIssue(t, store, binding, task.ID).Body)
+}
+
 type failPublicationAttachStore struct {
 	db.Storage
 	db.IssuePublicationStore
