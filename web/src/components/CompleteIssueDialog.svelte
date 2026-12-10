@@ -121,31 +121,42 @@
     return completeReason === 'wontfix' ? `optional; ${minimum} if written` : minimum
   }
 
+  type Missing = { field: 'evidence' | 'target' | 'note'; text: string }
+
   // What still blocks Complete, evidence or target before the note.
-  function missingReason(): string | undefined {
+  function missingReason(): Missing | undefined {
     const length = completeMessage.trim().length
     if (completeReason === 'done' && evidenceValue.trim().length === 0) {
-      return 'Add the evidence value for the selected type.'
+      return { field: 'evidence', text: 'Add the evidence value for the selected type.' }
     }
     if (completeReason === 'duplicate' && targetIssue.trim().length === 0) {
-      return 'Add the task this one duplicates.'
+      return { field: 'target', text: 'Add the task this one duplicates.' }
     }
     if (completeReason === 'superseded' && targetIssue.trim().length === 0) {
-      return 'Add the task that replaces this one.'
+      return { field: 'target', text: 'Add the task that replaces this one.' }
     }
     if (completeReason === 'wontfix') {
       return length > 0 && length < messageMinimum()
-        ? `Write at least ${messageMinimum()} characters, or leave the note empty.`
+        ? {
+            field: 'note',
+            text: `Write at least ${messageMinimum()} characters, or leave the note empty.`,
+          }
         : undefined
     }
     if (length < messageMinimum()) {
-      return `Write at least ${messageMinimum()} characters in the note.`
+      return { field: 'note', text: `Write at least ${messageMinimum()} characters in the note.` }
     }
     return undefined
   }
 
   function canComplete(): boolean {
     return missingReason() === undefined
+  }
+
+  const missing = $derived(pending || disabled ? undefined : missingReason())
+
+  function describedBy(field: Missing['field']): string | undefined {
+    return missing?.field === field ? missingID : undefined
   }
 
   function closeRequest(): KataTaskCloseRequest {
@@ -225,6 +236,7 @@
           <span>Evidence value <small>(required)</small></span>
           <input
             aria-label="Evidence value"
+            aria-describedby={describedBy('evidence')}
             required
             bind:value={evidenceValue}
             placeholder={evidenceType === 'reviewed-paths'
@@ -241,6 +253,7 @@
         <span>Target issue <small>(required)</small></span>
         <input
           aria-label="Target issue"
+          aria-describedby={describedBy('target')}
           required
           bind:value={targetIssue}
           placeholder="example-project#d4ex"
@@ -254,6 +267,7 @@
       <textarea
         bind:this={completeMessageInput}
         rows="4"
+        aria-describedby={describedBy('note')}
         placeholder="What was done? Any follow-ups? Cmd/Ctrl+Enter to confirm."
         bind:value={completeMessage}
         disabled={pending}
@@ -272,9 +286,8 @@
   </div>
 
   {#snippet footer()}
-    {@const missing = pending || disabled ? undefined : missingReason()}
     {#if missing}
-      <p class="complete-missing" id={missingID} role="status">{missing}</p>
+      <p class="complete-missing" id={missingID}>{missing.text}</p>
     {/if}
     <Button size="sm" label="Cancel" onclick={closeCompleteDialog} disabled={pending} />
     <Button

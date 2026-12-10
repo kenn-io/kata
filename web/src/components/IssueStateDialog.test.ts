@@ -204,14 +204,15 @@ describe('IssueStateDialog', () => {
     })
     const submit = within(dialog).getByRole('button', { name: 'Complete' })
     expect(submit.hasAttribute('disabled')).toBe(true)
-    const missing = within(dialog).getByRole('status')
-    expect(missing.textContent).toBe('Add the evidence value for the selected type.')
+    const missing = within(dialog).getByText('Add the evidence value for the selected type.')
+    expect(evidence.getAttribute('aria-describedby')).toBe(missing.id)
     expect(submit.getAttribute('aria-describedby')).toBe(missing.id)
 
     await fireEvent.input(evidence, { target: { value: 'README.md' } })
     expect(submit.hasAttribute('disabled')).toBe(false)
     expect(within(dialog).queryByText(/Add the evidence value/)).toBeNull()
     expect(submit.hasAttribute('aria-describedby')).toBe(false)
+    expect(evidence.hasAttribute('aria-describedby')).toBe(false)
   })
 
   it.each([
@@ -240,7 +241,12 @@ describe('IssueStateDialog', () => {
     await fireEvent.input(within(dialog).getByLabelText(/Completion note/), {
       target: { value: note },
     })
-    expect(within(dialog).getByText(missing)).toBeTruthy()
+    const guidance = within(dialog).getByText(missing)
+    const field =
+      reason.source === "Won't do"
+        ? within(dialog).getByLabelText(/Completion note/)
+        : within(dialog).getByLabelText('Target issue')
+    expect(field.getAttribute('aria-describedby')).toBe(guidance.id)
     expect(within(dialog).getByRole('button', { name: 'Complete' }).hasAttribute('disabled')).toBe(
       true,
     )
@@ -258,7 +264,15 @@ describe('IssueStateDialog', () => {
     await fireEvent.input(within(dialog).getByLabelText(/Completion note/), {
       target: { value: 'Too short.' },
     })
-    expect(within(dialog).getByText('Write at least 40 characters in the note.')).toBeTruthy()
+    const guidance = within(dialog).getByText('Write at least 40 characters in the note.')
+    expect(
+      within(dialog)
+        .getByLabelText(/Completion note/)
+        .getAttribute('aria-describedby'),
+    ).toBe(guidance.id)
+    expect(within(dialog).getByLabelText('Evidence value').hasAttribute('aria-describedby')).toBe(
+      false,
+    )
   })
 
   it("shows nothing missing for Won't do with an empty note", async () => {
