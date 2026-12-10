@@ -62,9 +62,6 @@ func (d *Store) ReadCommentGraph(ctx context.Context, query db.CommentGraphQuery
 // size cannot exceed SQLite's variable limit.
 func commentGraphAllowedIssueIDs(ids []int64, bind func(any) string) (string, bool) {
 	predicate, args := uiSQLiteIssueAllowlist("i.id", ids)
-	if predicate == "" {
-		return "", false
-	}
 	for _, arg := range args {
 		bind(arg)
 	}

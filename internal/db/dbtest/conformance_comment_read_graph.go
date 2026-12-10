@@ -1,7 +1,6 @@
 package dbtest
 
 import (
-	"slices"
 	"strings"
 	"testing"
 
@@ -32,7 +31,10 @@ func checkCommentReadGraph(t *testing.T, store db.Storage) error {
 	require.Equal(t, reply.UID, graph.Comments[0].Comment.UID)
 	require.Empty(t, graph.Comments[0].Comment.ReplyToUID, "hidden target must be redacted before projection")
 	// 70,000 exceeds both SQLite's and Postgres's bind-parameter caps.
-	large := slices.Repeat([]int64{source.ID}, 70_000)
+	large := []int64{source.ID}
+	for i := range int64(69_999) {
+		large = append(large, 1_000_000+i) // distinct IDs with no issue row
+	}
 	query.AllowedIssueIDs = large
 	graph, err = store.ReadCommentGraph(ctx, query)
 	require.NoError(t, err)
