@@ -1470,8 +1470,8 @@ to local and single-user daemons. When the GitHub host exposes the queried
 parent fields, the daemon imports GitHub-sourced parent links; unsupported
 schemas are nonfatal and keep existing source-managed parent links intact.
 
-The endpoint layout is provider-neutral so future providers such as GitLab or
-Linear can share the same lifecycle routes. Provider-specific identity belongs
+The endpoint layout is provider-neutral, so other providers share the same
+lifecycle routes. Provider-specific identity belongs
 in `config`, which must not contain raw credentials; providers that need
 credentials should use a credential reference or a daemon-local auth mechanism.
 
@@ -1631,6 +1631,16 @@ re-enable. The daemon resolves `account_id`. Account, origin, project, and
 history floor are immutable, and requests cannot supply tokens or origins.
 Two-way delivery calls completion and reopen endpoints after fresh safety
 checks. See [Todoist sync](../operations/todoist-sync.md).
+
+GitLab uses the same issue-sync routes with provider `gitlab`. Initial enable
+`config` requires string `project_path`, a namespace path that may include
+nested groups. Optional `host` defaults to `gitlab.com`, and any other host must
+be in the daemon's `KATA_GITLAB_SYNC_ALLOWED_HOSTS`. Optional `since` and
+boolean `title_prefix` keep their saved values when omitted on re-enable, and
+`since: null` clears the cutoff. Enable resolves the path to the numeric project
+ID, which forms the immutable source key `gitlab:<host>:<id>`. Top-level
+`status_sync` accepts `one-way` or `two-way`. Tokens are daemon-owned and
+rejected in request config. See [GitLab sync](../operations/gitlab-sync.md).
 
 TickTick uses the same issue-sync routes with provider `ticktick`. Initial
 enable `config` requires string `project_id`, which is immutable, and optional

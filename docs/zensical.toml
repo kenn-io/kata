@@ -65,6 +65,7 @@ nav = [
     ]},
     {"External sync" = [
       {"GitHub sync" = "operations/github-sync.md"},
+      {"GitLab sync" = "operations/gitlab-sync.md"},
       {"Linear sync" = "operations/linear-sync.md"},
       {"Notion sync" = "operations/notion-sync.md"},
       {"Plane sync" = "operations/plane-sync.md"},

@@ -1853,6 +1853,25 @@ reads prove the operation is safe. Recurring completion and cascade operations
 are blocked, and other fields remain incoming-only. For ownership, setup, and
 recovery, see [Todoist sync](../operations/todoist-sync.md).
 
+### GitLab
+
+```sh
+kata sync gitlab enable [--repo group/sub-group/project] [--host gitlab.example]
+kata sync gitlab enable [--interval 5m] [--since 2026-01-01] [--title-prefix=false] [--status-sync=one-way|two-way]
+kata sync gitlab status
+kata sync gitlab once
+kata sync gitlab disable
+```
+
+Without `--repo`, re-enable keeps the saved project; first enable infers it
+from the workspace's single GitLab git alias. The daemon resolves the path to
+its numeric project ID and binds to that ID. Re-enabling keeps any options you
+omit, and `--since=` clears the cutoff. Credentials stay on the daemon host:
+`[gitlab_sync]` selects an environment token for one host, and `glab` supplies
+host-scoped credentials otherwise. Two-way mode sends explicit close and reopen
+actions. For hierarchy, host trust, and recovery, see
+[GitLab sync](../operations/gitlab-sync.md).
+
 ### TickTick
 
 ```sh

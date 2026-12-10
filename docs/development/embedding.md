@@ -885,6 +885,13 @@ without reading secrets. `Run` starts the Twenty worker, and manual routes and
 polling share its client, live progress, and committed-event publication.
 See [Twenty sync](../operations/twenty-sync.md).
 
+GitLab polling uses `Config.GitLabSync` with `TokenEnv` and `TokenHost`, which
+default to `KATA_GITLAB_TOKEN` and `gitlab.com` like `[gitlab_sync]`. Without
+the environment token, credentials come from `glab` for the exact binding host.
+`Run` starts the GitLab worker, and manual routes and polling share its client,
+live progress, and committed-event publication. See
+[GitLab sync](../operations/gitlab-sync.md).
+
 TickTick polling uses `Config.TickTickSync` with `TokenEnv`, which defaults to
 `KATA_TICKTICK_TOKEN` like `[ticktick_sync]`. The API origin is fixed. `Run`
 starts the TickTick worker, and manual routes and polling share its client,

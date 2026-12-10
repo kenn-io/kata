@@ -581,6 +581,16 @@
       "permanent": true
     },
     {
+      "source": "/operations/gitlab-sync/",
+      "destination": "/docs/operations/gitlab-sync/",
+      "permanent": true
+    },
+    {
+      "source": "/operations/gitlab-sync.md",
+      "destination": "/docs/operations/gitlab-sync.md",
+      "permanent": true
+    },
+    {
       "source": "/operations/ticktick-sync/",
       "destination": "/docs/operations/ticktick-sync/",
       "permanent": true
