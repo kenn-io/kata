@@ -94,7 +94,7 @@ func runCLIPanicFixture() {
 	case "finalize":
 		cobra.OnFinalize(crash)
 	case "daemon":
-		runDaemonForeground = func(context.Context, string, bool, bool) error {
+		runDaemonForeground = func(context.Context, string, bool, bool, bool) error {
 			crash()
 			return nil
 		}

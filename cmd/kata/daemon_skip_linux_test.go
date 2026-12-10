@@ -102,7 +102,7 @@ func TestStartRefusesStoreOwnedFromAnotherPIDNamespace(t *testing.T) {
 			if entry == "foreground" {
 				err = runDaemon(t.Context())
 			} else {
-				_, err = defaultLaunchDetachedDaemon(t.Context(), ns.DataDir, "", false, true)
+				_, err = defaultLaunchDetachedDaemon(t.Context(), ns.DataDir, "", false, true, false)
 			}
 
 			require.ErrorContains(t, err, "a kata daemon in another PID namespace owns this store")

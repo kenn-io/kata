@@ -132,6 +132,7 @@ func TestStoreOwnerLockHelperProcess(t *testing.T) {
 func TestStoreStaysOwnedAfterCutoverThroughSymlink(t *testing.T) {
 	resetFlags(t)
 	home := setupKataEnv(t)
+	t.Setenv("KATA_ALLOW_DEV_MIGRATION", "1")
 	t.Setenv("KATA_DSN", "")
 	t.Setenv("PORT", "")
 	t.Setenv("KATA_AUTH_TOKEN", "")

@@ -28,7 +28,7 @@ func TestSocketActivationStoppedLifecycleGuards(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("socket_activation = \""+mode+"\"\n"), 0600))
 			old := startDetachedDaemon
 			called := false
-			startDetachedDaemon = func(context.Context, string, bool, bool) (daemonStartOutput, error) {
+			startDetachedDaemon = func(context.Context, string, bool, bool, bool) (daemonStartOutput, error) {
 				called = true
 				return daemonStartOutput{}, nil
 			}

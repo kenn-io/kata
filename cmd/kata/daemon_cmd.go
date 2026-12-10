@@ -256,17 +256,18 @@ func locateDaemon(ctx context.Context) (daemonLocateOutput, error) {
 
 var (
 	startDetachedDaemon  = defaultStartDetachedDaemon
-	runDaemonForeground  = runDaemonWithListen
+	runDaemonForeground  = runDaemonWithConsent
 	launchDetachedDaemon = defaultLaunchDetachedDaemon
 )
 
 func daemonStartCmd() *cobra.Command {
 	var (
-		listen           string
-		insecureReadonly bool
-		foreground       bool
-		checkStartup     bool
-		noAutoToken      bool
+		listen            string
+		insecureReadonly  bool
+		foreground        bool
+		checkStartup      bool
+		allowDevMigration bool
+		noAutoToken       bool
 	)
 	cmd := &cobra.Command{
 		Use:   "start",
@@ -282,20 +283,17 @@ func daemonStartCmd() *cobra.Command {
 					ExitCode: ExitUsage,
 				}
 			}
+			allowMigration := allowDevMigrationFromEnv(allowDevMigration)
 			if checkStartup {
-				startup, err := preflightDaemonStartup(cmd.Context(), listen, insecureReadonly, noAutoToken)
-				if startup.Listener != nil {
-					_ = startup.Listener.Close()
-				}
-				return err
+				return checkDaemonStartupAndMigration(cmd.Context(), listen, insecureReadonly, noAutoToken, allowMigration)
 			}
 			if foreground {
 				ctx, cancel := context.WithCancel(cmd.Context())
 				defer cancel()
 				daemonProcessEntered = true
-				return runDaemonForeground(ctx, listen, insecureReadonly, noAutoToken)
+				return runDaemonForeground(ctx, listen, insecureReadonly, noAutoToken, allowMigration)
 			}
-			out, err := startDetachedDaemonLocked(cmd.Context(), listen, insecureReadonly, noAutoToken)
+			out, err := startDetachedDaemonLocked(cmd.Context(), listen, insecureReadonly, noAutoToken, allowMigration)
 			if err != nil {
 				return err
 			}
@@ -320,6 +318,8 @@ func daemonStartCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&checkStartup, "check-startup", false, "check startup settings")
 	_ = cmd.Flags().MarkHidden("check-startup")
+	cmd.Flags().BoolVar(&allowDevMigration, "allow-dev-migration", false,
+		"allow this development build to upgrade an existing SQLite database (also KATA_ALLOW_DEV_MIGRATION=1)")
 	cmd.Flags().BoolVar(&foreground, "foreground", false,
 		"run the daemon in the current process instead of starting it in the background")
 	cmd.Flags().BoolVar(&noAutoToken, "no-auto-token", false, "disable creating a persisted daemon token; eligible existing tokens are still reused")
@@ -336,7 +336,7 @@ func daemonStartCmd() *cobra.Command {
 // startDetachedDaemonLocked holds the start lock an in-place restart holds
 // until its replacement is ready, so an explicit start adopts that replacement
 // instead of launching into the handoff. Restart's own startup already holds it.
-func startDetachedDaemonLocked(ctx context.Context, listen string, insecureReadonly, noAutoToken bool) (daemonStartOutput, error) {
+func startDetachedDaemonLocked(ctx context.Context, listen string, insecureReadonly, noAutoToken, allowDevMigration bool) (daemonStartOutput, error) {
 	if err := requireUnmanagedCurrentDaemon(ctx); err != nil {
 		return daemonStartOutput{}, err
 	}
@@ -349,10 +349,10 @@ func startDetachedDaemonLocked(ctx context.Context, listen string, insecureReado
 		return daemonStartOutput{}, err
 	}
 	defer release()
-	return startDetachedDaemon(ctx, listen, insecureReadonly, noAutoToken)
+	return startDetachedDaemon(ctx, listen, insecureReadonly, noAutoToken, allowDevMigration)
 }
 
-func defaultStartDetachedDaemon(ctx context.Context, listen string, insecureReadonly, noAutoToken bool) (daemonStartOutput, error) {
+func defaultStartDetachedDaemon(ctx context.Context, listen string, insecureReadonly, noAutoToken, allowDevMigration bool) (daemonStartOutput, error) {
 	if err := requireUnmanagedCurrentDaemon(ctx); err != nil {
 		return daemonStartOutput{}, err
 	}
@@ -386,6 +386,9 @@ func defaultStartDetachedDaemon(ctx context.Context, listen string, insecureRead
 		if !daemonRecordAdvertisesIdleShutdown(ctx, rec) {
 			return daemonStartOutputFromRecord("already_running", rec), nil
 		}
+		if err := checkDaemonStartupAndMigration(ctx, listen, insecureReadonly, noAutoToken, allowDevMigration); err != nil {
+			return daemonStartOutput{}, err
+		}
 		if err := stopIdleShutdownDaemon(ctx, ns, rec); err != nil {
 			return daemonStartOutput{}, err
 		}
@@ -393,7 +396,7 @@ func defaultStartDetachedDaemon(ctx context.Context, listen string, insecureRead
 	}
 	var out daemonStartOutput
 	for attempts := 0; ; attempts++ {
-		out, err = launchDetachedDaemon(ctx, ns.DataDir, listen, insecureReadonly, noAutoToken)
+		out, err = launchDetachedDaemon(ctx, ns.DataDir, listen, insecureReadonly, noAutoToken, allowDevMigration)
 		if err != nil {
 			return daemonStartOutput{}, err
 		}
@@ -413,6 +416,9 @@ func defaultStartDetachedDaemon(ctx context.Context, listen string, insecureRead
 		}
 		if attempts >= 1 {
 			return daemonStartOutput{}, errors.New("auto-started daemon kept reappearing during explicit start; retry kata daemon start")
+		}
+		if err := checkDaemonStartupAndMigration(ctx, listen, insecureReadonly, noAutoToken, allowDevMigration); err != nil {
+			return daemonStartOutput{}, err
 		}
 		if err := stopIdleShutdownDaemon(ctx, ns, rec); err != nil {
 			return daemonStartOutput{}, err
@@ -471,8 +477,25 @@ func daemonRecordAdvertisesIdleShutdown(ctx context.Context, rec kitdaemon.Runti
 	return health.IdleShutdown != nil
 }
 
+func detachedDaemonArgs(listen string, insecureReadonly, noAutoToken, allowDevMigration bool) []string {
+	args := []string{"daemon", "start", "--foreground"}
+	if allowDevMigration {
+		args = append(args, "--allow-dev-migration")
+	}
+	if listen != "" {
+		args = append(args, "--listen", listen)
+	}
+	if insecureReadonly {
+		args = append(args, "--insecure-readonly")
+	}
+	if noAutoToken {
+		args = append(args, "--no-auto-token")
+	}
+	return args
+}
+
 func defaultLaunchDetachedDaemon(
-	ctx context.Context, dataDir, listen string, insecureReadonly, noAutoToken bool,
+	ctx context.Context, dataDir, listen string, insecureReadonly, noAutoToken, allowDevMigration bool,
 ) (daemonStartOutput, error) {
 	ns, err := daemonruntime.NewNamespace()
 	if err != nil {
@@ -489,16 +512,7 @@ func defaultLaunchDetachedDaemon(
 	if err != nil {
 		return daemonStartOutput{}, err
 	}
-	args := []string{"daemon", "start", "--foreground"}
-	if listen != "" {
-		args = append(args, "--listen", listen)
-	}
-	if insecureReadonly {
-		args = append(args, "--insecure-readonly")
-	}
-	if noAutoToken {
-		args = append(args, "--no-auto-token")
-	}
+	args := detachedDaemonArgs(listen, insecureReadonly, noAutoToken, allowDevMigration)
 	opts := kitdaemon.StartDetachedOptions{
 		Args:            args,
 		Env:             os.Environ(),
@@ -990,11 +1004,12 @@ func daemonRestartCmd() *cobra.Command {
 			}
 			pids := make([]int, 0, len(running))
 			var out daemonStartOutput
+			allowDevMigration := allowDevMigrationFromEnv(false)
 			if len(running) == 0 {
-				if _, err := preflightDaemonStartup(cmd.Context(), listen, insecureReadonly, noAutoToken); err != nil {
+				if err := checkDaemonStartupAndMigration(cmd.Context(), listen, insecureReadonly, noAutoToken, allowDevMigration); err != nil {
 					return fmt.Errorf("restart: validate replacement: %w", err)
 				}
-				out, err = startDetachedDaemon(cmd.Context(), listen, insecureReadonly, noAutoToken)
+				out, err = startDetachedDaemon(cmd.Context(), listen, insecureReadonly, noAutoToken, allowDevMigration)
 				if err != nil {
 					return err
 				}
@@ -1004,6 +1019,9 @@ func daemonRestartCmd() *cobra.Command {
 					if f := cmd.Flags().Lookup(name); f.Changed {
 						flags = append(flags, "--"+name+"="+f.Value.String())
 					}
+				}
+				if allowDevMigration {
+					flags = append(flags, "--allow-dev-migration")
 				}
 				pids, out, err = restartRunningDaemons(cmd.Context(), ns, running, flags)
 				if err != nil {
@@ -1372,6 +1390,31 @@ func announceIdleShutdown(w io.Writer, timeout time.Duration) {
 	_, _ = fmt.Fprintf(w, "kata daemon: idle shutdown after %s without client activity\n", timeout)
 }
 
+func allowDevMigrationFromEnv(flag bool) bool {
+	return flag || os.Getenv("KATA_ALLOW_DEV_MIGRATION") == "1"
+}
+
+func checkDaemonStartupAndMigration(ctx context.Context, listen string, insecureReadonly, noAutoToken, allowDevMigration bool) error {
+	startup, err := preflightDaemonStartup(ctx, listen, insecureReadonly, noAutoToken)
+	if startup.Listener != nil {
+		_ = startup.Listener.Close()
+	}
+	if err != nil {
+		return err
+	}
+	if !version.IsDevelopment() || allowDevMigration {
+		return nil
+	}
+	return daemonMigrationError(startup.KataHome, storeopen.CheckMigrationConsent(ctx, startup.DBPath))
+}
+
+func daemonMigrationError(home string, err error) error {
+	if errors.Is(err, storeopen.ErrMigrationConsentRequired) {
+		return fmt.Errorf("development build %s refuses to migrate in KATA_HOME %s: %w; use a temporary KATA_HOME and KATA_DB, or explicitly opt in with --allow-dev-migration or KATA_ALLOW_DEV_MIGRATION=1", version.Version, home, err)
+	}
+	return err
+}
+
 // runDaemonWithListen is the variant used by `kata daemon start --foreground --listen`.
 // An empty listen string uses the platform default unless
 // <KATA_HOME>/config.toml has a `listen = "..."` entry, in which case the
@@ -1382,11 +1425,15 @@ func announceIdleShutdown(w io.Writer, timeout time.Duration) {
 // re-executes itself only after every listener and the runtime record have
 // been released.
 func runDaemonWithListen(ctx context.Context, listen string, insecureReadonly, noAutoToken bool) error {
+	return runDaemonWithConsent(ctx, listen, insecureReadonly, noAutoToken, allowDevMigrationFromEnv(false))
+}
+
+func runDaemonWithConsent(ctx context.Context, listen string, insecureReadonly, noAutoToken, allowDevMigration bool) error {
 	reapRestartHelper()
 	diagnostics, errorFile, closeLog := startDaemonLogging(ctx)
 	// Keep crash output alive during panic unwinding; close only on normal return.
 	restart := newDaemonRestart(diagnostics)
-	err := runDaemonProcess(ctx, listen, insecureReadonly, noAutoToken, restart, diagnostics)
+	err := runDaemonProcess(ctx, listen, insecureReadonly, noAutoToken, allowDevMigration, restart, diagnostics)
 	if err != nil {
 		restart.reportShutdownFailure(err)
 		err = reportRestartFailure(startedForRestartReply, err)
@@ -1401,7 +1448,7 @@ func runDaemonWithListen(ctx context.Context, listen string, insecureReadonly, n
 }
 
 func runDaemonProcess(
-	ctx context.Context, listen string, insecureReadonly, noAutoToken bool, restart *daemonRestart, diagnostics io.Writer,
+	ctx context.Context, listen string, insecureReadonly, noAutoToken, allowDevMigration bool, restart *daemonRestart, diagnostics io.Writer,
 ) (returnErr error) {
 	// A daemon lifetime is not the request that launched it.
 	ctx = selection.WithRequest(ctx, "")
@@ -1499,9 +1546,10 @@ func runDaemonProcess(
 	}()
 
 	dbPath := startup.DBPath
+	startup.StoreConfig.RequireMigrationConsent = version.IsDevelopment() && !allowDevMigration
 	store, err := storeopen.OpenWithConfig(ctx, dbPath, startup.StoreConfig, db.Serving())
 	if err != nil {
-		return err
+		return daemonMigrationError(startup.KataHome, err)
 	}
 	defer func() {
 		if closeDependencies {

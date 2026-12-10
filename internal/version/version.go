@@ -6,9 +6,12 @@
 package version
 
 import (
+	"regexp"
 	"runtime/debug"
+	"strings"
 
 	"golang.org/x/mod/module"
+	"golang.org/x/mod/semver"
 )
 
 const (
@@ -85,7 +88,10 @@ func versionFromBuildInfo(info *debug.BuildInfo) string {
 		}
 	}
 	if rev == "" {
-		if info.Main.Version != "" && info.Main.Version != "(devel)" && !module.IsPseudoVersion(info.Main.Version) {
+		if semver.IsValid(info.Main.Version) && !module.IsPseudoVersion(info.Main.Version) {
+			if dirty {
+				return info.Main.Version + dirtySuffix
+			}
 			return info.Main.Version
 		}
 		return defaultVersion
@@ -135,4 +141,25 @@ func buildDateFromBuildInfo(info *debug.BuildInfo) string {
 		}
 	}
 	return unknown
+}
+
+var (
+	describeVersion = regexp.MustCompile(`-[0-9]+-g[0-9a-f]+$`)
+	fullVersion     = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(?:[-+]|$)`)
+)
+
+// IsDevelopment reports builds without a clean release version, including
+// bare VCS revisions and git-describe builds ahead of a release tag.
+func IsDevelopment() bool {
+	return IsDevelopmentVersion(Version)
+}
+
+// IsDevelopmentVersion reports whether v identifies a development build rather
+// than a clean release version.
+func IsDevelopmentVersion(v string) bool {
+	if !strings.HasPrefix(v, "v") {
+		v = "v" + v
+	}
+	return !fullVersion.MatchString(v) || !semver.IsValid(v) || module.IsPseudoVersion(v) ||
+		strings.Contains(v, "dirty") || strings.Contains(strings.ToLower(v), "snapshot") || describeVersion.MatchString(v)
 }
