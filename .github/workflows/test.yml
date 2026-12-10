@@ -847,12 +847,17 @@ jobs:
         with:
           persist-credentials: false
 
+      # A new key each month picks up newer mise releases.
+      - &mise-cache-month
+        name: Date the mise cache
+        run: echo "MISE_CACHE_MONTH=$(date -u +%Y-%m)" >> "$GITHUB_ENV"
+
       - &cache-mise-tools
         name: Cache mise tools
         uses: actions/cache@v6.1.0
         with:
           path: ~/.local/share/mise
-          key: mise-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml') }}
+          key: mise-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.MISE_CACHE_MONTH }}-${{ hashFiles('mise.toml') }}
 
       # mise-action does not retry a failed tool download, so install in a separate step.
       - &set-up-mise
@@ -972,6 +977,8 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+
+      - *mise-cache-month
 
       - *cache-mise-tools
 
