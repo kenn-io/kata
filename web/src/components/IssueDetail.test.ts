@@ -94,6 +94,7 @@ function renderDetail(props: Partial<IssueDetailProps> = {}) {
       onMoveIssue: vi.fn(async () => true),
       onPatchMetadata: vi.fn(async () => true),
       onEditIssue: vi.fn(async () => true),
+      drafts: new TaskDrafts(),
       onAssignOwner: vi.fn(async () => true),
       onUnassignOwner: vi.fn(async () => true),
       onSetPriority: vi.fn(async () => true),
@@ -675,6 +676,36 @@ describe('IssueDetail drafts kept while away', () => {
       await settle()
       if (ok) expect(editor()).toBeNull()
       else expect(editor()?.value).toBe('Sending')
+      cleanup()
+    }
+  })
+
+  it('does not bring back failed text the user has since replaced and saved', async () => {
+    for (const stillEditing of [false, true]) {
+      const drafts = new TaskDrafts()
+      const first = deferred<boolean>()
+      const second = deferred<boolean>()
+      const onEditIssue = vi
+        .fn()
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise)
+      const view = renderDetail({ issue: taskA(), drafts, onEditIssue })
+      await typeBody('Old failed text')
+      await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      await view.rerender({ issue: taskB() })
+      await view.rerender({ issue: taskA() })
+      await typeBody('Newer text')
+      if (!stillEditing) {
+        await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+        second.resolve(true)
+        await settle()
+      }
+      first.resolve(false)
+      await settle()
+      if (stillEditing) await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      await view.rerender({ issue: taskB() })
+      await view.rerender({ issue: taskA() })
+      expect(editor()).toBeNull()
       cleanup()
     }
   })

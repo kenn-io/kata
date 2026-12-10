@@ -50,7 +50,7 @@ export interface IssueEditorProps {
   draftResetGeneration?: number | undefined
   draftFenceGeneration?: number | undefined
   // Unsaved description and comment text, kept while the user is on another task.
-  drafts?: TaskDrafts | undefined
+  drafts: TaskDrafts
   movePending?: boolean | undefined
   onMoveIssue: (toProjectUID: string) => boolean | Promise<boolean>
   onPatchMetadata: (uid: string, patch: Record<string, unknown>) => boolean | Promise<boolean>

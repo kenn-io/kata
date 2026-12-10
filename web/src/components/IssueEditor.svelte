@@ -17,7 +17,7 @@
   import { describeResolution } from '../lib/history/format'
   import { closingAttachments } from '../lib/history/attachments'
   import { createKataLinkFilters } from '../lib/kata/linkFilters'
-  import { TaskDrafts, type BodyDraft } from '../lib/kata/taskDrafts'
+  import type { BodyDraft } from '../lib/kata/taskDrafts'
   import type { KataTaskEvent } from '../lib/kata/types'
   import Checklist from './Checklist.svelte'
   import Comments from './Comments.svelte'
@@ -54,7 +54,7 @@
     administrativeActionsAllowed = true,
     draftResetGeneration = 0,
     draftFenceGeneration = 0,
-    drafts = new TaskDrafts(),
+    drafts,
     movePending = false,
     onMoveIssue,
     onPatchMetadata,
@@ -430,6 +430,7 @@
 
   function startEditingBody(): void {
     if (actionsDisabled) return
+    drafts.bodies.discard(issue.issue.uid)
     bodyDraft = issue.issue.body
     bodyStart = issue.issue.body
     bodyTitleStart = issue.issue.title

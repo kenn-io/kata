@@ -47,7 +47,7 @@
     actionsDisabled?: boolean | undefined
     draftResetGeneration?: number | undefined
     draftFenceGeneration?: number | undefined
-    drafts?: TaskDrafts | undefined
+    drafts: TaskDrafts
     onAddComment: (
       uid: string,
       body: string,
@@ -59,7 +59,6 @@
     uid: string
     generation: number
     value: string
-    revision: number
   }
 
   let {
@@ -77,7 +76,7 @@
     actionsDisabled = false,
     draftResetGeneration = 0,
     draftFenceGeneration = 0,
-    drafts = new TaskDrafts(),
+    drafts,
     onAddComment,
   }: Props = $props()
 
@@ -120,18 +119,18 @@
     if (!alive || commentDraft !== '' || replyDraft) return false
     commentDraft = draft.text
     replyDraft = draft.reply ? { ...draft.reply, force: false } : undefined
+    failedReplyKey = draft.failedKey
     return true
   }
   const restored = untrack(() => drafts.comments.take(taskUID, fillComposer))
   let commentDraft = $state(restored?.text ?? '')
   let addingComment = $state(false)
+  let failedReplyKey = $state<string | undefined>(restored?.failedKey)
   let composerElement = $state<HTMLFormElement>()
   let replyDraft = $state<KataCommentReplyIntent | undefined>(
     restored?.reply ? { ...restored.reply, force: false } : undefined,
   )
-  let lastInitialReply: KataCommentReplyIntent | undefined = untrack(() =>
-    restored ? initialReply : undefined,
-  )
+  let lastInitialReply: KataCommentReplyIntent | undefined
   $effect(() => {
     if (initialReply !== lastInitialReply) {
       lastInitialReply = initialReply
@@ -142,7 +141,6 @@
     (replyDraft?.kind === 'confirm' || replyDraft?.kind === 'refute') &&
       commentEvidenceLength(commentDraft) < 40,
   )
-  let failedReplyKey = $state<string | undefined>()
   const currentReplyKey = $derived(
     replyDraft
       ? JSON.stringify([
@@ -191,7 +189,6 @@
   function linkLabel(link: KataCommentLink): string {
     return `${({ reply: 'Replies to', confirm: 'Confirms', refute: 'Refutes', supersede: 'Supersedes' } as Record<string, string>)[link.kind] ?? link.kind} ${link.handle ?? `(${link.status ?? 'unresolved'})`}${link.status && link.handle ? ` (${link.status})` : ''}`
   }
-  let commentDraftRevision = 0
   let lastDraftResetGeneration = $state<number | null>(null)
   let pendingCommentReset = $state<PendingDraftReset | null>(null)
 
@@ -205,19 +202,24 @@
     })
   })
 
+  // Text typed after a post keeps only the part the post did not send.
+  function withoutPosted(text: string, posted: string | undefined): string {
+    return posted && text.startsWith(posted) ? text.slice(posted.length) : text
+  }
+
   $effect(
     () => () =>
       untrack(() => {
         alive = false
-        const pending = pendingCommentReset
-        const posted =
-          pending !== null &&
-          pending.value === commentDraft &&
-          pending.revision === commentDraftRevision
-        if (posted || (commentDraft === '' && !replyDraft)) return
+        const text = withoutPosted(commentDraft, pendingCommentReset?.value)
+        if (text.trim() === '' && !replyDraft) return
         drafts.comments.park(
           taskUID,
-          { text: commentDraft, reply: replyDraft ? { ...replyDraft } : undefined },
+          {
+            text,
+            reply: replyDraft ? { ...replyDraft } : undefined,
+            failedKey: failedReplyKey,
+          },
           inflight,
         )
       }),
@@ -245,12 +247,7 @@
     lastDraftResetGeneration = nextGeneration
     const uid = issue.issue.uid
     if (pendingCommentReset?.uid === uid && pendingCommentReset.generation !== nextGeneration) {
-      if (
-        commentDraftRevision === pendingCommentReset.revision &&
-        commentDraft === pendingCommentReset.value
-      ) {
-        commentDraft = ''
-      }
+      commentDraft = withoutPosted(commentDraft, pendingCommentReset.value)
     }
     pendingCommentReset = null
   })
@@ -258,7 +255,6 @@
   function updateCommentDraft(value: string): void {
     if (value !== commentDraft && replyDraft?.force) replyDraft = { ...replyDraft, force: false }
     commentDraft = value
-    commentDraftRevision += 1
   }
 
   async function submitComment(): Promise<void> {
@@ -268,7 +264,6 @@
     if (!body) return
     const mutationUID = issue.issue.uid
     const resetGeneration = draftResetGeneration
-    const draftRevision = commentDraftRevision
     const intent = replyDraft ? { ...replyDraft } : undefined
     const submittedReplyKey = currentReplyKey
     const token = {}
@@ -282,7 +277,7 @@
       if (inflight === token) inflight = undefined
     }
     if (!alive) {
-      drafts.comments.settle(mutationUID, token, ok)
+      drafts.comments.settle(mutationUID, token, ok, { failedKey: submittedReplyKey })
       return
     }
     if (!ok) {
@@ -295,13 +290,12 @@
       onCancelReply?.()
     }
     if (draftResetGeneration !== resetGeneration) {
-      if (commentDraftRevision === draftRevision && commentDraft === draft) commentDraft = ''
+      commentDraft = withoutPosted(commentDraft, draft)
     } else {
       pendingCommentReset = {
         uid: mutationUID,
         generation: resetGeneration,
         value: draft,
-        revision: draftRevision,
       }
     }
   }

@@ -17,6 +17,8 @@ export interface BodyDraft {
 export interface CommentDraft {
   text: string
   reply?: KataCommentReplyIntent | undefined
+  // The refused duplicate reply this text belongs to, so its retry offer survives a return.
+  failedKey?: string | undefined
 }
 
 interface Entry<T> {
@@ -49,7 +51,7 @@ class DraftMap<T> {
 
   // A success deletes the entry; a failure releases it, and deletes it only
   // when onFailed put the text back in front of the user.
-  settle(uid: string, write: WriteToken, ok: boolean): void {
+  settle(uid: string, write: WriteToken, ok: boolean, failure?: Partial<T>): void {
     const entry = this.entries.get(uid)
     if (!entry || entry.write !== write) return
     if (ok) {
@@ -57,7 +59,13 @@ class DraftMap<T> {
       return
     }
     entry.write = undefined
+    if (failure) Object.assign(entry.value as object, failure)
     if (entry.onFailed?.(entry.value)) this.entries.delete(uid)
+  }
+
+  // Starting a new edit supersedes a draft a failed write left behind.
+  discard(uid: string): void {
+    this.entries.delete(uid)
   }
 
   clear(): void {
