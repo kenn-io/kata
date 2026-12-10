@@ -849,15 +849,45 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install mise tools
+      # A new key each month picks up newer mise releases.
+      - &mise-cache-month
+        name: Date the mise cache
+        run: echo "MISE_CACHE_MONTH=$(date -u +%Y-%m)" >> "$GITHUB_ENV"
+
+      - &restore-mise-tools
+        name: Restore mise tools
+        id: restore-mise-cache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: ~/.local/share/mise
+          key: mise-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.MISE_CACHE_MONTH }}-${{ hashFiles('mise.toml') }}
+
+      # mise-action does not retry a failed tool download, so install in a separate step.
+      - &set-up-mise
+        name: Set up mise
         uses: jdx/mise-action@v5.2.4
         with:
-          # Rebuild older caches so they include mise's signed checksums.
-          cache_key_prefix: mise-v2
-          cache: true
-          install: true
+          cache: false
+          install: false
+          env: false
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.66.0
+      - &kit-retry
+        uses: kenn-io/kit/.github/actions/kit-retry@v0.66.0
+
+      - &install-mise-tools
+        name: Install mise tools
+        env:
+          MISE_GITHUB_TOKEN: ${{ github.token }}
+        run: kit-retry 3 5 mise install
+
+      # Save now so a later lint failure keeps the downloaded tools.
+      - &save-mise-tools
+        name: Save mise tools
+        if: steps.restore-mise-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ~/.local/share/mise
+          key: ${{ steps.restore-mise-cache.outputs.cache-primary-key }}
 
       - name: Locate Go caches
         run: |
@@ -960,14 +990,17 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install mise tools
-        uses: jdx/mise-action@v5.2.4
-        with:
-          cache_key_prefix: mise-v2
-          cache: true
-          install: true
+      - *mise-cache-month
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.66.0
+      - *restore-mise-tools
+
+      - *set-up-mise
+
+      - *kit-retry
+
+      - *install-mise-tools
+
+      - *save-mise-tools
 
       - name: Locate Go caches
         run: |
