@@ -449,7 +449,7 @@ func TestFederationIngressServesMemberPastSixteenConnections(t *testing.T) {
 			}
 			polls <- err
 		}()
-		waitForReads(t, reads, i+1, polls)
+		reads.waitForReads(t, i+1)
 		select {
 		case err := <-polls:
 			t.Fatalf("poll %d answered before the next event: %v", i+1, err)

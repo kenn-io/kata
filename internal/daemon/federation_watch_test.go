@@ -81,7 +81,7 @@ func (f watchFixture) startWatch(t *testing.T, afterID int64, entries []watchEnt
 	url := fmt.Sprintf("%s%s/federation/events:watch?wait=%s", f.env.URL, projectPath(f.project.ID), wait)
 	body := map[string]any{"after_id": afterID, "projects": entries}
 	go func() { done <- sendWatch(t.Context(), f.env.HTTP, url, body) }()
-	waitForReads(t, f.reads, before+reads, done)
+	f.reads.waitForReads(t, before+reads)
 	return done
 }
 

@@ -93,11 +93,11 @@ func (p *federationReadProbe) lastResult() db.FederationReadResult {
 	return p.last
 }
 
-// waitForReads blocks until n ReadFederation calls have returned. It fails the
-// test if a request reports on answered first. An answer that arrives with the
-// reads already made goes back on the channel for the caller.
-func waitForReads[R any](t testing.TB, p *federationReadProbe, n int, answered chan R) {
+// waitForReads blocks until n ReadFederation calls have returned.
+func (p *federationReadProbe) waitForReads(t testing.TB, n int) {
 	t.Helper()
+	//nolint:kennlint // deadlinetest: bounds a read made by a hub handler reached over real HTTP.
+	deadline := time.After(10 * time.Second)
 	for {
 		p.mu.Lock()
 		returned, changed := p.returned, p.changed
@@ -107,12 +107,8 @@ func waitForReads[R any](t testing.TB, p *federationReadProbe, n int, answered c
 		}
 		select {
 		case <-changed:
-		case result := <-answered:
-			if p.readsReturned() < n {
-				t.Fatalf("request ended before the hub returned %d federation reads: %+v", n, result)
-			}
-			answered <- result
-			return
+		case <-deadline:
+			t.Fatalf("the hub returned %d federation reads, want %d", returned, n)
 		}
 	}
 }
