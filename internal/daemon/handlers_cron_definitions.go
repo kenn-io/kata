@@ -80,11 +80,15 @@ func cronJobControlResponse(ctx context.Context, cfg ServerConfig, projectID int
 	if err != nil {
 		return nil, cronAPIError(ctx, cfg, err, projectID, id, true)
 	}
+	return cronJobReadResponse(read, daemonObservationTime(cfg)), nil
+}
+
+func cronJobReadResponse(read db.CronJobControlRead, now time.Time) *api.ShowCronJobResponse {
 	out := &api.ShowCronJobResponse{}
 	out.Body.Job = api.CronJobFrom(read.Job)
 	out.Body.Passover = api.CronPassoverFrom(read.Passover)
-	out.Body.LastRun = (*api.CronLastRun)(cronLastRun(read.Job, read.LastRun, daemonObservationTime(cfg)))
-	return out, nil
+	out.Body.LastRun = (*api.CronLastRun)(cronLastRun(read.Job, read.LastRun, now))
+	return out
 }
 
 // cronLastRun returns a read job's latest run with the staleness a run listing
@@ -302,9 +306,23 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 		}
 		return put(ctx, in.ProjectID, in.UID, in.Body, false, enrollment, true)
 	})
-	huma.Register(h, huma.Operation{OperationID: "showCronJob", Method: http.MethodGet, Path: path + "/{cron_uid}"}, func(ctx context.Context, in *api.CronDefinitionRequest) (*api.ShowCronJobResponse, error) {
+	huma.Register(h, huma.Operation{OperationID: "showCronJob", Method: http.MethodGet, Path: path + "/{cron_uid}"}, func(ctx context.Context, in *api.ShowCronJobRequest) (*api.ShowCronJobResponse, error) {
 		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
+		}
+		if includeContains(in.Include, "delivery") {
+			ctx, err := authorizeHostProjectScope(ctx, nil, nil, true)
+			if err != nil {
+				return nil, err
+			}
+			now := daemonObservationTime(cfg)
+			rows, err := cfg.DB.RecurringCronDelivery(ctx, db.CronDeliveryQuery{ProjectID: in.ProjectID, JobUID: in.UID}, now)
+			if err != nil {
+				return nil, cronAPIError(ctx, cfg, err, in.ProjectID, in.UID, true)
+			}
+			out := cronJobReadResponse(rows[0].CronJobControlRead, now)
+			out.Body.Job.Delivery = (*api.CronJobDelivery)(rows[0].Delivery)
+			return out, nil
 		}
 		return cronJobControlResponse(ctx, cfg, in.ProjectID, in.UID)
 	})
@@ -373,7 +391,20 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
-		values, err := cfg.DB.ListCronJobControlReads(ctx, in.ProjectID, in.IncludeDeleted)
+		now := daemonObservationTime(cfg)
+		var rows []db.CronDeliveryJob
+		if includeContains(in.Include, "delivery") {
+			if ctx, err = authorizeHostProjectScope(ctx, nil, nil, true); err != nil {
+				return nil, err
+			}
+			rows, err = cfg.DB.RecurringCronDelivery(ctx, db.CronDeliveryQuery{ProjectID: in.ProjectID, IncludeDeleted: in.IncludeDeleted}, now)
+		} else {
+			var values []db.CronJobControlRead
+			values, err = cfg.DB.ListCronJobControlReads(ctx, in.ProjectID, in.IncludeDeleted)
+			for _, value := range values {
+				rows = append(rows, db.CronDeliveryJob{CronJobControlRead: value})
+			}
+		}
 		if err != nil {
 			return nil, cronAPIError(ctx, cfg, err, in.ProjectID, "", true)
 		}
@@ -385,17 +416,18 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 		out.Body.Jobs = []api.CronJob{}
 		out.Body.Passovers = map[string]*api.CronPassover{}
 		out.Body.LastRuns = map[string]api.CronRun{}
-		now := daemonObservationTime(cfg)
-		for _, value := range values {
-			if !matchesCronJobStatus(in.Statuses, value.LastRun) {
+		for _, row := range rows {
+			if !matchesCronJobStatus(in.Statuses, row.LastRun) {
 				continue
 			}
-			out.Body.Jobs = append(out.Body.Jobs, api.CronJobFrom(value.Job))
-			if value.Passover != nil {
-				out.Body.Passovers[value.Job.UID] = api.CronPassoverFrom(value.Passover)
+			job := api.CronJobFrom(row.Job)
+			job.Delivery = (*api.CronJobDelivery)(row.Delivery)
+			out.Body.Jobs = append(out.Body.Jobs, job)
+			if row.Passover != nil {
+				out.Body.Passovers[row.Job.UID] = api.CronPassoverFrom(row.Passover)
 			}
-			if last := cronLastRun(value.Job, value.LastRun, now); last != nil {
-				out.Body.LastRuns[value.Job.UID] = *last
+			if last := cronLastRun(row.Job, row.LastRun, now); last != nil {
+				out.Body.LastRuns[row.Job.UID] = *last
 			}
 		}
 		return out, nil

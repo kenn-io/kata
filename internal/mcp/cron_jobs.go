@@ -164,7 +164,7 @@ func (h toolHandlers) cronJob(ctx context.Context, _ *sdkmcp.CallToolRequest, in
 	if err != nil {
 		return nil, cronJobOutput{}, err
 	}
-	result, response, err := cronResult(h.options.Client.ShowCronJob(ctx, &generated.ShowCronJobRequestOptions{PathParams: &generated.ShowCronJobPath{ProjectID: p.ID, CronUID: id}}))
+	result, response, err := cronResult(h.options.Client.ShowCronJob(ctx, &generated.ShowCronJobRequestOptions{PathParams: &generated.ShowCronJobPath{ProjectID: p.ID, CronUID: id}, Query: &generated.ShowCronJobQuery{Include: new("delivery")}}))
 	out := cronJobOutput{ShowCronJobResponse: response}
 	if supported {
 		out.LastRun = &response.LastRun

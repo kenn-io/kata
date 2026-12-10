@@ -615,7 +615,7 @@ When no project is otherwise selected, the job uses the parent's project. An exp
 
 Each due occurrence creates one ordinary child with a parent link and an inbox request, and earlier children can remain unfinished. At delivery, the child copies the parent's current owner; an unowned child remains unowned. Routing follows that owner, or the parent author when unowned. To keep routing fixed, set an exact recipient such as `worker/consumer`. If you omit the message, Kata uses its default recurring notification message. Read requests with `kata inbox --for worker/consumer`, then clear the request with `kata notify <child-ref> --to worker/consumer --clear` after handling it. Reading does not acknowledge it.
 
-Kata appends a UTC occurrence timestamp to the child title. The configured title can be at most 991 characters, so the child title stays within 1024 characters. Children carry `cron.occurrence` provenance and no `scheduled_on`, so the ordinary date sweeper does not request the same occurrence again. Clearing a request, closing a child, or restarting the daemon never rewinds delivery. Native delivery creates no run observation, and a consumer can record its own execution evidence separately.
+Kata appends a UTC occurrence timestamp to the child title. The configured title can be at most 991 characters, so the child title stays within 1024 characters. Children carry `cron.occurrence` provenance and no `scheduled_on`, so the ordinary date sweeper does not request the same occurrence again. Clearing a request, closing a child, or restarting the daemon never rewinds delivery. Native delivery creates no run observation; use [delivery status](#delivery-status) to check its progress. A consumer can record its own execution evidence separately.
 
 Native jobs accept only `cron` and `interval` triggers and require `overlap: "allow"`. Calendar expressions use the trigger's IANA timezone, with UTC as the default, and follow that timezone's daylight-saving transitions as described in [Cron expressions](#cron-expressions). An embedded `TZ=` or `CRON_TZ=` must agree with `timezone`. For an elapsed two-hour cadence, use `{"kind":"interval","interval_seconds":7200}`. Intervals must be at least 60 seconds, and native delivery does not support `@every`. Intervals start at the first binding time plus one interval, while calendar schedules start strictly after that binding time without historical backfill.
 
@@ -671,6 +671,61 @@ To pause delivery, pause the job (`kata cron job pause`), pause the whole projec
 Keep the parent in the job's project. Kata rejects moving the parent alone while its native job exists, including when the job is disabled or deleted. Restoring the job can resume its binding. To move the job and parent together, merge projects.
 
 Child creation, its initial notification, and the parent's `cron.progress.<job-uid>` checkpoint commit together. Each delivery therefore changes the parent's revision and update time; re-read the parent before a conditional edit. Backup, restore, federation, and project merge preserve this metadata. Delivery fails closed if progress is missing or malformed, and ordinary issue writes and spoke ingest cannot change or delete progress or occurrence provenance. Recurrence templates also reject these system keys, including when older templates are materialized. Inspect that state before recovery; there is no implicit reset that could recreate already delivered children. Native jobs reject execution timeouts, secrets, adapter options, checkout keys, and issue date offsets.
+
+### Delivery status
+
+`kata cron job show`, `kata cron job list`, and the `kata_cron_job` /
+`kata_cron_jobs` MCP tools include a `delivery` object for native recurring
+jobs on daemon API `0.119.0` or newer. Native delivery records no run
+observation; this view shows how far delivery has reached and whether it has
+caught up. API clients opt in with `?include=delivery` on job show/list.
+Adapter jobs omit the object and keep using their run evidence. When talking
+to an older daemon, the CLI falls back to a plain job read without `delivery`.
+Reads change no progress, revisions, or events. Job definitions, progress,
+discard cutoffs, and children come from one consistent database read.
+
+| State | Meaning |
+| --- | --- |
+| `active` | The next undelivered occurrence is less than two minutes overdue, or is still in the future. |
+| `behind` | The next undelivered occurrence is at least two minutes overdue. Delivery has not caught up. |
+| `paused` | Delivery is paused for the first applicable reason below. |
+| `error` | Progress, schedule evaluation, or the resolved notification recipient is invalid; `error` gives the evaluation failure. |
+
+Paused reasons, in precedence order: `not_owning_hub` (a disabled hub binding),
+`project_paused`, `job_deleted`, `disabled`, `parent_missing`, `parent_deleted`,
+`parent_not_open`. A malformed discard cutoff is an `error`, because it blocks
+delivery until another discard repairs it. An evaluation error is included even while paused, so a
+problem that would prevent resuming remains visible.
+
+`evaluated_at` is the serving daemon's UTC clock. `anchor` is the original
+binding time; `through` is the durable checkpoint. Idle sweeps do not rewrite it.
+`next_due_at` is the first occurrence strictly after `through`, or after a
+later discard cutoff, using the same schedule stepping as delivery. A past time means work remains undelivered.
+`pending.count` is the next bounded planner batch (at most 50 children),
+`pending.more` says another step is needed, and `pending.oldest` is its first
+retained occurrence. Catch-up policy applies: `latest` retains only the newest
+occurrence and `skip` retains only those within its grace window.
+
+`behind` means **not caught up**, not that the hub is dead. A busy `latest`
+calendar scan can show `pending.count: 0`, `pending.more: true` and a durable
+`scan` with `until` and `cursor`. Compare two reads to see whether `scan.cursor`
+or `through` is advancing. `scan` is the stored checkpoint, while `pending`
+comes from a dry run of the current definition. A definition change can cause
+the next sweep to reset the stored scan instead of resuming its cursor.
+On a paused job, pending work is hypothetical: what
+resuming would create if the resume succeeds. Re-enabling is a write and may
+first require fixing a definition rejected by current write rules.
+
+`last_child` gives the UID and occurrence time of the latest live child still
+linked to this parent with this job's provenance. It considers only readable,
+non-archived child projects. It orders by occurrence time, then UID for ties,
+so moved children, restore, and replication do not change the ordering.
+
+`authority` is `local`, `hub`, `hub_disabled`, or `spoke`; `delivers_here` is true
+only for local projects and enabled hubs. On a spoke, status is evaluated locally
+from replicated delivery evidence. It trails the hub by replication lag; the
+spoke's version or clock may differ, and it cannot see the hub's pause state.
+An active spoke view does not confirm that the hub is running or enabled.
 
 ### Workflow definitions
 

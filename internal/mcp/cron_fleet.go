@@ -173,7 +173,7 @@ func (h toolHandlers) cronJobs(ctx context.Context, _ *sdkmcp.CallToolRequest, i
 		if err != nil {
 			return nil, out, err
 		}
-		response, err := h.options.Client.ListCronJobs(ctx, &generated.ListCronJobsRequestOptions{PathParams: &generated.ListCronJobsPath{ProjectID: project.ID}, Query: &generated.ListCronJobsQuery{IncludeDeleted: &in.IncludeDeleted, Status: projectStatuses}})
+		response, err := h.options.Client.ListCronJobs(ctx, &generated.ListCronJobsRequestOptions{PathParams: &generated.ListCronJobsPath{ProjectID: project.ID}, Query: &generated.ListCronJobsQuery{IncludeDeleted: &in.IncludeDeleted, Status: projectStatuses, Include: new("delivery")}})
 		if err != nil {
 			return nil, out, err
 		}

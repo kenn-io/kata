@@ -1103,3 +1103,44 @@ func TestCronCLIArgvWorkflowRoundTripAndValidation(t *testing.T) {
 		require.Error(t, err)
 	}
 }
+
+func TestCronJobDeliveryDaemonVersion(t *testing.T) {
+	for _, action := range []string{"show", "list"} {
+		for _, version := range []string{"0.118.0", apiVersionCronDelivery} {
+			t.Run(action+"/"+version, func(t *testing.T) {
+				var reads atomic.Int32
+				var include atomic.Value
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					switch {
+					case r.URL.Path == "/api/v1/projects":
+						_, _ = io.WriteString(w, `{"projects":[{"id":7,"name":"spoke-project"}]}`)
+					case r.URL.Path == "/api/v1/projects/7":
+						_, _ = io.WriteString(w, `{"project":{"id":7,"name":"spoke-project"}}`)
+					case r.URL.Path == "/api/v1/health":
+						_, _ = io.WriteString(w, `{"api_schema_version":"`+version+`"}`)
+					case strings.Contains(r.URL.Path, "/cron/jobs"):
+						reads.Add(1)
+						include.Store(r.URL.Query().Get("include"))
+						_, _ = io.WriteString(w, `{"job":{"delivery":{"state":"behind"}},"jobs":[{"delivery":{"state":"behind"}}]}`)
+					default:
+						t.Errorf("unexpected request: %s", r.URL.Path)
+					}
+				}))
+				t.Cleanup(server.Close)
+				args := []string{"job", action}
+				if action == "show" {
+					args = append(args, cronCLIUID(t))
+				}
+				_, _, err := executeCronCLI(t, server.URL, nil, args...)
+				require.NoError(t, err)
+				require.EqualValues(t, 1, reads.Load())
+				if version == "0.118.0" {
+					require.Equal(t, "", include.Load(), "older daemons fall back to a plain read")
+				} else {
+					require.Equal(t, "delivery", include.Load())
+				}
+			})
+		}
+	}
+}

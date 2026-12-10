@@ -54,3 +54,47 @@ func TestCronJobInputsScalarOutputSchema(t *testing.T) {
 	}
 	require.Error(t, resolved.Validate(map[string]any{"job_uid": "x", "definition_event_uid": "y", "declared_by": "job", "inputs": []any{map[string]any{"name": "x", "type": "int", "source": "job", "value": map[string]any{}}}, "errors": []any{}}))
 }
+
+// MCP job reads request include=delivery, so their output schemas expose the
+// optional delivery projection on job objects.
+func TestCronJobOutputSchemasExposeDelivery(t *testing.T) {
+	session := connectRawTestServerWithOptions(t, Options{
+		Client: inertTestClient(t), ProjectID: 42, ProjectName: "spoke-project",
+		Actor: "example-agent", Version: "test", StartupSections: []string{"cron"},
+	})
+	result, err := session.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	var walk func(tool string, node any) int
+	walk = func(tool string, node any) int {
+		jobs := 0
+		switch value := node.(type) {
+		case map[string]any:
+			if properties, ok := value["properties"].(map[string]any); ok && properties["definition"] != nil && properties["definition_event_uid"] != nil {
+				require.Contains(t, properties, "delivery", tool)
+				jobs++
+			}
+			for _, child := range value {
+				jobs += walk(tool, child)
+			}
+		case []any:
+			for _, child := range value {
+				jobs += walk(tool, child)
+			}
+		}
+		return jobs
+	}
+	checked := map[string]bool{}
+	for _, tool := range result.Tools {
+		if tool.Name != "kata_cron_job" && tool.Name != "kata_cron_jobs" {
+			continue
+		}
+		require.NotNil(t, tool.OutputSchema, tool.Name)
+		data, err := json.Marshal(tool.OutputSchema)
+		require.NoError(t, err)
+		var schema any
+		require.NoError(t, json.Unmarshal(data, &schema))
+		checked[tool.Name] = walk(tool.Name, schema) > 0
+	}
+	require.True(t, checked["kata_cron_job"], "job read schema exposes delivery")
+	require.True(t, checked["kata_cron_jobs"], "job list schema exposes delivery")
+}
