@@ -234,13 +234,12 @@ func TestCronJobStatsLine(t *testing.T) {
 			a.stats[cronStatsJobUID] = cronStatsFixture(43)
 			gate := make(chan struct{})
 			release := sync.OnceFunc(func() { close(gate) })
-			defer release()
+			t.Cleanup(release)
 			a.statsGate = gate
 			m, cmd = updateModel(m, keyRune('r'))
 			out := make(chan tea.Msg, 8)
 			runCmdTreeConcurrently(cmd, out)
-			// Wait until every goroutine is blocked: the stats read on the gate,
-			// the others done. No timer is involved.
+			// Wait until the stats read blocks on the gate and the others finish.
 			synctest.Wait()
 			// Both the project refresh and job history answer while stats is gated.
 			var sawLoaded, sawHistory bool
@@ -264,13 +263,7 @@ func TestCronJobStatsLine(t *testing.T) {
 			require.Contains(t, stripANSI(m.viewBody()), "New title")
 			require.True(t, strings.HasPrefix(cronStatsLine(t, m), "30d:      42 runs"), cronStatsLine(t, m))
 			release()
-			synctest.Wait()
-			select {
-			case msg := <-out:
-				m, _ = updateModel(m, msg)
-			default:
-				t.Fatal("statistics read did not finish after the gate opened")
-			}
+			m, _ = updateModel(m, <-out)
 			require.True(t, strings.HasPrefix(cronStatsLine(t, m), "30d:      43 runs"), cronStatsLine(t, m))
 		})
 	})
