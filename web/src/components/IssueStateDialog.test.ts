@@ -204,13 +204,14 @@ describe('IssueStateDialog', () => {
     })
     const submit = within(dialog).getByRole('button', { name: 'Complete' })
     expect(submit.hasAttribute('disabled')).toBe(true)
-    expect(
-      within(dialog).getByText('Add evidence, like a test command, commit, or link.'),
-    ).toBeTruthy()
+    const missing = within(dialog).getByRole('status')
+    expect(missing.textContent).toBe('Add the evidence value for the selected type.')
+    expect(submit.getAttribute('aria-describedby')).toBe(missing.id)
 
     await fireEvent.input(evidence, { target: { value: 'README.md' } })
     expect(submit.hasAttribute('disabled')).toBe(false)
-    expect(within(dialog).queryByText(/Add evidence/)).toBeNull()
+    expect(within(dialog).queryByText(/Add the evidence value/)).toBeNull()
+    expect(submit.hasAttribute('aria-describedby')).toBe(false)
   })
 
   it.each([

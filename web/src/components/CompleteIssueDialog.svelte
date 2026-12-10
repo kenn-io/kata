@@ -31,6 +31,8 @@
     onCancel,
   }: Props = $props()
 
+  const missingID = $props.id()
+
   type CloseReason = 'done' | 'wontfix' | 'duplicate' | 'superseded'
   type DoneEvidence = 'test' | 'commit' | 'pr' | 'reviewed-paths' | 'external'
 
@@ -123,7 +125,7 @@
   function missingReason(): string | undefined {
     const length = completeMessage.trim().length
     if (completeReason === 'done' && evidenceValue.trim().length === 0) {
-      return 'Add evidence, like a test command, commit, or link.'
+      return 'Add the evidence value for the selected type.'
     }
     if (completeReason === 'duplicate' && targetIssue.trim().length === 0) {
       return 'Add the task this one duplicates.'
@@ -272,7 +274,7 @@
   {#snippet footer()}
     {@const missing = pending || disabled ? undefined : missingReason()}
     {#if missing}
-      <p class="complete-missing">{missing}</p>
+      <p class="complete-missing" id={missingID} role="status">{missing}</p>
     {/if}
     <Button size="sm" label="Cancel" onclick={closeCompleteDialog} disabled={pending} />
     <Button
@@ -283,6 +285,7 @@
       onclick={() => {
         void completeIssue()
       }}
+      ariaDescribedby={missing ? missingID : undefined}
       disabled={pending || disabled || !canComplete()}
     />
   {/snippet}
