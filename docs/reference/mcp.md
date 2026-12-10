@@ -536,7 +536,14 @@ See [runtime observations](cron.md#runtime-observations).
 
 Every cron call uses the MCP server's configured daemon credentials, project
 scope, and accountable actor. In multi-project modes, pass `project`
-explicitly. Run observations accept the usual per-call `teammate` override,
+explicitly, except that `kata_cron_jobs` and `kata_cron_runs` read across the
+whole startup scope when `project` is omitted (daemon API `0.109.0` or later)
+and then add `projects` labels. A blank `project` is an error outside a bound
+scope; a bound scope reads its project. On daemon API `0.117.0` or later,
+`kata_cron_job` includes `last_run`, and `kata_cron_jobs` includes `last_runs`
+and accepts a `status` array (`running`, `succeeded`, `failed`, `cancelled`,
+`unknown`, `skipped`, or `never_ran`) to filter jobs by their latest run. Run
+observations accept the usual per-call `teammate` override,
 and an empty value suppresses the startup default without changing the actor.
 Issue-scoped tokens do not gain project-level cron authority.
 
@@ -607,7 +614,14 @@ MCP history covers jobs; use the CLI or HTTP API for workflow history.
 
 `kata_cron_runs` defaults to 20 records, accepts `limit` from 1 through 100,
 and returns `next_before_uid` to pass back as `before_uid` for the next page.
-Use `job_uid` to filter history and `status` (an array of statuses; a run matches any of them) to keep only runs with those statuses, such as `["succeeded", "failed"]` to leave out `skipped`, and see
+Filter with `job_uid`, `reason`, and the `status`, `issue_uid`,
+`executor_label`, and `teammate` arrays, whose values are alternatives, such as
+`"status": ["succeeded", "failed"]` to leave out `skipped`, and a `since`
+RFC 3339 instant; different filters all apply before paging. `teammate` never
+inherits the startup default. In every scope, a supplied filter that is null,
+an empty array, or blank is an error rather than an omitted filter. Responses
+include the applied `filters`; `issue_uid`, `executor_label`, `teammate`, and
+`since` require daemon API `0.109.0` or newer. See
 [Run list page size](cron.md#run-list-page-size) for the HTTP, CLI, and TUI
 defaults. The optional `reason` input filters by structured reason, or an exact
 legacy `reason: <code>` first line, before pagination; structured reasons take

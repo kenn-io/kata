@@ -89,19 +89,44 @@ func (in *AllCronRunsRequest) Resolve(ctx huma.Context) []error {
 	return append(in.CronProjectSelection.resolve(q), in.CronRunQuery.resolve(q)...)
 }
 
+// CronJobStatusFilter selects jobs by the status of their latest run.
+type CronJobStatusFilter struct {
+	Statuses []string `query:"status,explode" maxItems:"7" enum:"running,succeeded,failed,cancelled,unknown,skipped,never_ran" doc:"List only jobs whose latest run has any of these statuses, or never_ran for jobs without runs; repeat the parameter for several"`
+}
+
+func (in *CronJobStatusFilter) resolve(q url.Values) []error {
+	values := q["status"]
+	if slices.Contains(values, "") {
+		return []error{NewError(400, "validation", "status must not be empty", "", nil)}
+	}
+	if len(values) > 7 {
+		return []error{NewError(400, "validation", "status must have at most 7 items", "", nil)}
+	}
+	for _, value := range values {
+		switch value {
+		case "running", "succeeded", "failed", "cancelled", "unknown", "skipped", "never_ran":
+		default:
+			return []error{NewError(400, "validation", "status must be one of running, succeeded, failed, cancelled, unknown, skipped, never_ran", "", nil)}
+		}
+	}
+	in.Statuses = slices.Clone(values)
+	return nil
+}
+
 // AllCronJobsRequest selects job definitions across active authorized projects.
 type AllCronJobsRequest struct {
 	CronProjectSelection
+	CronJobStatusFilter
 	IncludeDeleted bool `query:"include_deleted"`
 }
 
-// Resolve preserves all repeated project selectors.
+// Resolve preserves all repeated project selectors and status filters.
 func (in *AllCronJobsRequest) Resolve(ctx huma.Context) []error {
 	q, err := cronQueryValues(ctx)
 	if err != nil {
 		return []error{err}
 	}
-	return in.resolve(q)
+	return append(in.CronProjectSelection.resolve(q), in.CronJobStatusFilter.resolve(q)...)
 }
 
 // CronFleetProject labels a project referenced by a fleet result.
@@ -121,10 +146,11 @@ type AllCronRunsResponse struct {
 	}
 }
 
-// AllCronJobsResponse returns job definitions and their project labels.
+// AllCronJobsResponse returns job definitions, their latest runs, and their project labels.
 type AllCronJobsResponse struct {
 	Body struct {
 		Jobs     []CronJob          `json:"jobs"`
+		LastRuns map[string]CronRun `json:"last_runs" doc:"Each listed job's latest run by creation time, then UID, keyed by job UID; a job that never ran has no entry"`
 		Projects []CronFleetProject `json:"projects"`
 	}
 }

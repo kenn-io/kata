@@ -365,6 +365,7 @@ import type {
   SetProjectAccessPathParameters,
   SetProjectAccessRequestBody,
   ShowCronJobPathParameters,
+  ShowCronJobResponseBody,
   ShowCronRunPathParameters,
   ShowCronWorkflowPathParameters,
   ShowIssueByUIDParams,
@@ -758,7 +759,7 @@ export const getListAllCronJobsUrl = (params?: ListAllCronJobsParams) => {
   const normalizedParams = new URLSearchParams()
 
   Object.entries(params || {}).forEach(([key, value]) => {
-    const explodeParameters = ['project_ids']
+    const explodeParameters = ['project_ids', 'status']
 
     if (Array.isArray(value) && explodeParameters.includes(key)) {
       value.forEach((v) => {
@@ -2944,6 +2945,15 @@ export const getListCronJobsUrl = (
   const normalizedParams = new URLSearchParams()
 
   Object.entries(params || {}).forEach(([key, value]) => {
+    const explodeParameters = ['status']
+
+    if (Array.isArray(value) && explodeParameters.includes(key)) {
+      value.forEach((v) => {
+        normalizedParams.append(key, v === null ? 'null' : String(v))
+      })
+      return
+    }
+
     if (value !== undefined) {
       normalizedParams.append(key, value === null ? 'null' : String(value))
     }
@@ -3142,7 +3152,7 @@ export const archiveCronJob = async (
 }
 
 export type showCronJobResponse200 = {
-  data: CronJobResponseBody
+  data: ShowCronJobResponseBody
   status: 200
 }
 

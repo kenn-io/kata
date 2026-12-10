@@ -144,23 +144,31 @@ func cronHistoryPage(in *generated.ListCronVersionsResponseBody) (db.CronVersion
 	return out, nil
 }
 
-func (h toolHandlers) cronJobs(ctx context.Context, _ *sdkmcp.CallToolRequest, in CronListInput) (*sdkmcp.CallToolResult, generated.ListCronJobsResponse, error) {
-	p, err := h.createTarget(ctx, in.Project)
-	if err != nil {
-		return nil, generated.ListCronJobsResponse{}, err
-	}
-	return cronResult(h.options.Client.ListCronJobs(ctx, &generated.ListCronJobsRequestOptions{PathParams: &generated.ListCronJobsPath{ProjectID: p.ID}, Query: &generated.ListCronJobsQuery{IncludeDeleted: &in.IncludeDeleted}}))
+// Optional fields are absent when the daemon predates job last-run reads.
+type cronJobOutput struct {
+	generated.ShowCronJobResponse
+	LastRun **generated.ShowCronJobResponseBody_LastRun `json:"last_run,omitzero"`
 }
-func (h toolHandlers) cronJob(ctx context.Context, _ *sdkmcp.CallToolRequest, in CronIdentityInput) (*sdkmcp.CallToolResult, generated.ShowCronJobResponse, error) {
+
+func (h toolHandlers) cronJob(ctx context.Context, _ *sdkmcp.CallToolRequest, in CronIdentityInput) (*sdkmcp.CallToolResult, cronJobOutput, error) {
 	id, err := cronUID(in.UID)
 	if err != nil {
-		return nil, generated.ShowCronJobResponse{}, err
+		return nil, cronJobOutput{}, err
 	}
 	p, err := h.createTarget(ctx, in.Project)
 	if err != nil {
-		return nil, generated.ShowCronJobResponse{}, err
+		return nil, cronJobOutput{}, err
 	}
-	return cronResult(h.options.Client.ShowCronJob(ctx, &generated.ShowCronJobRequestOptions{PathParams: &generated.ShowCronJobPath{ProjectID: p.ID, CronUID: id}}))
+	supported, err := h.daemonSupportsAPIVersion(ctx, cron.APIVersionJobLastRun)
+	if err != nil {
+		return nil, cronJobOutput{}, err
+	}
+	result, response, err := cronResult(h.options.Client.ShowCronJob(ctx, &generated.ShowCronJobRequestOptions{PathParams: &generated.ShowCronJobPath{ProjectID: p.ID, CronUID: id}}))
+	out := cronJobOutput{ShowCronJobResponse: response}
+	if supported {
+		out.LastRun = &response.LastRun
+	}
+	return result, out, err
 }
 func (h toolHandlers) cronJobCreate(ctx context.Context, _ *sdkmcp.CallToolRequest, in CronJobCreateInput) (*sdkmcp.CallToolResult, generated.ReplaceCronJobResponse, error) {
 	return h.cronPutJob(ctx, in, nil)

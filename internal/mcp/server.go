@@ -565,6 +565,8 @@ func inputSchemaFor[T any](toolName string) *jsonschema.Schema {
 		setNumberBounds("limit", 1, maximumResultLimit)
 	case "kata.read_doc":
 		setStringBounds("id", 1, 512)
+	case "kata.cron_jobs", "kata.cron_runs":
+		restrictCronFleetSchema(schema)
 	}
 	switch len(forbidden) {
 	case 0:

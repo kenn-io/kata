@@ -452,6 +452,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.117.0` | `GET /projects/{project_id}/cron/jobs/{cron_uid}` includes `last_run`, the job's latest run or `null`. Both `GET /projects/{project_id}/cron/jobs` and `GET /api/v1/cron/jobs` return `last_runs` and accept a repeatable `status` filter, including `never_ran`. Older daemons omit both fields and ignore the filter. |
 | `0.116.0` | Comment, reply-link, event, and UI history responses include retained display contributors separately from routing teammates. |
 | `0.115.0` | Adds `GET /projects/{project_id}/cron/runtimes` and `PUT /projects/{project_id}/cron/runtimes/{runtime_uid}` for local adapter heartbeats. |
 | `0.114.0` | Adds `POST /api/v1/projects/{project_id}/cron/runs/actions/prune` to preview and prune old terminal cron runs in bounded batches, returning pruned and retained counts and resetting replicas on committed deletions. |

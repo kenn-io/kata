@@ -277,7 +277,7 @@ type ArchiveCronJobResponse = CronJobResponseBody
 
 type ArchiveCronJobErrorResponse = ErrorEnvelope
 
-type ShowCronJobResponse = CronJobResponseBody
+type ShowCronJobResponse = ShowCronJobResponseBody
 
 type ShowCronJobErrorResponse = ErrorEnvelope
 

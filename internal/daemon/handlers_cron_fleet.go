@@ -81,10 +81,18 @@ func registerCronFleetHandlers(h huma.API, cfg ServerConfig) {
 		}
 		out := &api.AllCronJobsResponse{}
 		out.Body.Jobs = []api.CronJob{}
+		out.Body.LastRuns = map[string]api.CronRun{}
 		projectIDs := []int64{}
-		for _, job := range jobs {
-			out.Body.Jobs = append(out.Body.Jobs, api.CronJobFrom(job))
-			projectIDs = append(projectIDs, job.ProjectID)
+		now := daemonObservationTime(cfg)
+		for _, value := range jobs {
+			if !matchesCronJobStatus(in.Statuses, value.LastRun) {
+				continue
+			}
+			out.Body.Jobs = append(out.Body.Jobs, api.CronJobFrom(value.Job))
+			if last := cronLastRun(value.Job, value.LastRun, now); last != nil {
+				out.Body.LastRuns[value.Job.UID] = *last
+			}
+			projectIDs = append(projectIDs, value.Job.ProjectID)
 		}
 		out.Body.Projects, err = cronFleetProjects(ctx, cfg.DB, projectIDs)
 		if err != nil {

@@ -83,6 +83,7 @@ var storageScenarios = []scenario{
 	{name: "cron request sweep", methods: []string{"ListCronRequestProjects", "SweepCronRequests"}, run: checkCronRequestSweep},
 	{name: "cron requests", methods: []string{"RequestCron"}, runWithBackend: checkCronRequests},
 	{name: "cron control reads", methods: []string{"CronJobControlRead", "ListCronJobControlReads", "ResumeCronJob", "PutCronJob", "CreateProject", "CreateIssue"}, runWithBackend: checkCronControlReads},
+	{name: "cron job last run", methods: []string{"CronJobControlRead", "ListCronJobControlReads", "ListAllCronJobs", "ObserveCronRun", "PutCronJob", "CreateProject"}, run: checkCronJobLastRun},
 	{name: "cron enabled deleted parent", run: checkCronEnabledDeletedParent},
 	{name: "cron enabled adapter target", methods: []string{"CreateIssue", "CreateProject", "CronJob", "MoveIssueProject", "PutCronJob"}, run: checkCronEnabledAdapterTarget},
 	{name: "cron project pause", methods: []string{"SetCronProjectPause", "PatchProjectMetadata", "DispatchRecurringCron", "ObserveCronRun", "AdoptProjectIntoFederation", "FederationBindingByProject", "MaxEventID", "ProjectByID"}, runWithBackend: checkCronProjectPause},

@@ -43,7 +43,7 @@ type Storage interface {
 	ListCronJobs(context.Context, CronList) ([]CronJob, error)
 	ListCronJobVersions(context.Context, CronVersionList) (CronVersionPage, error)
 	ListCronWorkflowVersions(context.Context, CronVersionList) (CronVersionPage, error)
-	ListAllCronJobs(context.Context, CronAllList) ([]CronJob, error)
+	ListAllCronJobs(context.Context, CronAllList) ([]CronFleetJob, error)
 	ListRecurringCronJobs(context.Context, string, int) ([]RecurringCronCandidate, error)
 	DispatchRecurringCron(context.Context, DispatchRecurringCronIn) (DispatchRecurringCronOut, error)
 	ListCronWorkflows(context.Context, CronList) ([]CronWorkflow, error)

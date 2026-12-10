@@ -999,7 +999,25 @@ UID, project, definition references, occurrence key, issue UID, attributed actor
 
 A new observation uses expected revision 0, while a changed observation requires its current revision. An identical retry of the same UID and canonical evidence returns `replayed: true`, emits no event, and changes no revision even when its expected revision is stale. A different immutable identity always conflicts. Authenticated actor attribution overrides an untrusted request actor, and Kata rechecks revocation in the write transaction. Logging does not change an issue's owner, dates, lease, status, or readiness.
 
-Responses contain `run`, the exact committed `events`, and `replayed`. Run listing is project-scoped, accepts `--job-uid` to list one job's runs, and orders results by creation time and UID descending. Each run row also carries `job_name`, `workflow_name`, and `issue_short_id`, resolved when the row is read from the current job, workflow, and issue rows. A deleted job, workflow, or issue still names its runs, and a name is omitted when the run has no such reference. Kata does not store, export, or federate these names. Pass `next_before_uid` with `--before-uid` for another page. Ordinary federation publishes observations from spokes, folds evidence by original event provenance per run UID, and preserves independent runs in baselines and backup. Run identity conflicts fail rather than replacing a run.
+Responses contain `run`, the exact committed `events`, and `replayed`. Run listing reads one project, or every readable project with `--all`, accepts `--job-uid` and the [run filters](#read-cron-across-projects), and orders results by creation time and UID descending. Each run row also carries `job_name`, `workflow_name`, and `issue_short_id`, resolved when the row is read from the current job, workflow, and issue rows. A deleted job, workflow, or issue still names its runs, and a name is omitted when the run has no such reference. Kata does not store, export, or federate these names. Pass `next_before_uid` with `--before-uid` for another page. Ordinary federation publishes observations from spokes, folds evidence by original event provenance per run UID, and preserves independent runs in baselines and backup. Run identity conflicts fail rather than replacing a run.
+
+### Latest run per job
+
+Job show, project job list, and fleet job list carry each job's latest run,
+picked by creation time, then UID, from the project's whole run history.
+Mutation responses omit it. A run that started earlier but finished later does
+not replace a newer one. Show returns it as `last_run`, or `null` when the job
+never ran. Project and fleet job lists return `last_runs`, keyed by job UID,
+with no entry for a job that never ran. A running latest run carries the same
+advisory `staleness` as in run listings.
+
+Both `GET /api/v1/projects/{project_id}/cron/jobs` and `GET /api/v1/cron/jobs`
+accept a repeatable `status` filter matched against each job's latest run:
+`running`, `succeeded`, `failed`, `cancelled`, `unknown`, `skipped`, or
+`never_ran` for jobs without runs, as in `?status=failed&status=never_ran`.
+Invalid or empty values return `400 validation`. `last_run`, `last_runs`, and
+job `status` filtering require daemon API `0.117.0` or newer; older daemons
+omit the fields and ignore the filter.
 
 ### Filter runs by reason
 
@@ -1316,7 +1334,7 @@ HTTP API `0.109.0` lets one request read cron jobs or runs across projects on th
 
 | Route | Scope and parameters |
 | --- | --- |
-| `GET /api/v1/cron/jobs` | Active authorized projects; repeated `project_ids` narrows the set. `include_deleted=true` includes job tombstones. The list is not paginated and returns job definitions and project identities without per-project pause, passover, or control metadata (read `GET /api/v1/projects/{project_id}/cron/jobs` for control state). |
+| `GET /api/v1/cron/jobs` | Active authorized projects; repeated `project_ids` narrows the set, and repeated `status` filters by each job's latest run (`never_ran` selects jobs without runs; API `0.117.0`+). `include_deleted=true` includes job tombstones. The list is not paginated and returns job definitions, `last_runs` (API `0.117.0`+), and project identities without per-project pause, passover, or control metadata (read `GET /api/v1/projects/{project_id}/cron/jobs` for control state). |
 | `GET /api/v1/cron/runs` | Active authorized projects; repeated `project_ids`, the run filters below, `limit`, and `before_uid`. |
 | `GET /api/v1/projects/{project_id}/cron/runs` | One active authorized project; the same run filters and paging. |
 
@@ -1338,7 +1356,9 @@ A blank value, such as `teammate=`, returns `400 validation` rather than droppin
 
 Runs are ordered by `created_at` and then `uid`, newest first. `limit` accepts 0 through 100, and both 0 and omission mean 100. Pass the returned `next_before_uid` as `before_uid` for the next page. The cursor run must belong to the selected projects but need not match the filters. A cursor that is missing or outside the selection returns `404 not_found` on both run routes. Unchanged data pages without gaps or duplicates; paging does not freeze concurrent updates.
 
-Run responses include `filters`, the applied predicates: `status`, `issue_uid`, `executor_label`, and `teammate` as sorted, distinct arrays, `job_uid`, `reason`, and the effective `since`. UIDs are uppercase, the instant is UTC, and an empty predicate is omitted. An empty page still carries its filters. An older daemon ignores query parameters it does not know, so a client that sends filters must check this echo and refuse a response whose filters are missing or different. Clients can ignore echo fields they do not recognize.
+Run responses include `filters`, the applied predicates: `status`, `issue_uid`, `executor_label`, and `teammate` as sorted, distinct arrays, `job_uid`, `reason`, and the effective `since`. UIDs are uppercase, the instant is UTC, and an empty predicate is omitted. An empty page still carries its filters. Clients can ignore echo fields they do not recognize.
+
+From the CLI, `kata cron job list --all` and `kata cron run list --all` use these routes, `kata cron job list` accepts `--status` (API `0.117.0`+), and `kata cron run list` accepts `--status`, `--issue-uid`, `--executor-label`, and `--by-teammate` (each repeatable), and `--since`; the root `--teammate` attribution flag never filters a run list. In MCP, `kata_cron_jobs` and `kata_cron_runs` read across the startup scope when `project` is omitted, and `kata_cron_jobs` accepts `status` (API `0.117.0`+). Both clients require daemon API `0.109.0` for fleet reads and the `issue_uid`, `executor_label`, `teammate`, and `since` run filters, and daemon API `0.117.0` for job `status` filtering. See the [CLI reference](cli.md) and [MCP reference](mcp.md).
 
 Fleet reads use local data as replicated. A personal hub shows its replicas as of their last sync, and selecting a company hub reads that hub's view. These reads do not forward requests or launch execution.
 
