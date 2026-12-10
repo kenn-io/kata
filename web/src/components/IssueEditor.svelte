@@ -181,6 +181,15 @@
     bodyTitleStart = draft.titleStart
     bodyRevision = draft.revision
     bodyConflict = draft.conflict
+    if (draft.revision === undefined) {
+      // The save that preceded this text succeeded; its revision is unknown.
+      // Compare the task as it is now with the saved text, and warn when it differs.
+      const issueNow = issue.issue
+      if (issueNow.body !== draft.start || issueNow.title !== draft.titleStart) {
+        bodyConflict = true
+      }
+      bodyRevision = issueNow.content_revision
+    }
     editingBody = true
     if (draft.fromWrite) void tick().then(() => checkBodyConflict(uid))
   }

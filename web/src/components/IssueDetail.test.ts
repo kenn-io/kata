@@ -746,6 +746,46 @@ describe('IssueDetail drafts kept while away', () => {
     expect(editor()).toBeNull()
   })
 
+  it('sends a revision and warns after a competing edit when text typed after a save returns', async () => {
+    const drafts = new TaskDrafts()
+    const onEditIssue = vi.fn(async () => true)
+    const view = renderDetail({ issue: taskA(), drafts, onEditIssue })
+    await typeBody('Saved text')
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await settle()
+    await fireEvent.input(screen.getByLabelText('Edit description'), {
+      target: { value: 'Saved text and more' },
+    })
+    await view.rerender({ issue: taskB() })
+    await view.rerender({ issue: taskA({ body: 'Theirs', content_revision: 3 }) })
+    expect(screen.getByText(/Someone changed this task/)).toBeTruthy()
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(onEditIssue).toHaveBeenLastCalledWith('issue-1', {
+      body: 'Saved text and more',
+      expected_content_revision: 3,
+    })
+  })
+
+  it('sends a revision without a warning when the refresh matches the saved text', async () => {
+    const drafts = new TaskDrafts()
+    const onEditIssue = vi.fn(async () => true)
+    const view = renderDetail({ issue: taskA(), drafts, onEditIssue })
+    await typeBody('Saved text')
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await settle()
+    await fireEvent.input(screen.getByLabelText('Edit description'), {
+      target: { value: 'Saved text and more' },
+    })
+    await view.rerender({ issue: taskB() })
+    await view.rerender({ issue: taskA({ body: 'Saved text', content_revision: 2 }) })
+    expect(screen.queryByText(/Someone changed this task/)).toBeNull()
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(onEditIssue).toHaveBeenLastCalledWith('issue-1', {
+      body: 'Saved text and more',
+      expected_content_revision: 2,
+    })
+  })
+
   it('does not return the saved text when the refresh has not advanced', async () => {
     const drafts = new TaskDrafts()
     const view = renderDetail({ issue: taskA(), drafts })
