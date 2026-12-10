@@ -40,6 +40,7 @@ import (
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/githubsync"
 	"go.kenn.io/kata/internal/hooks"
+	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kata/internal/issuesync"
 	"go.kenn.io/kata/internal/linearsync"
 	"go.kenn.io/kata/internal/notionsync"
@@ -221,13 +222,16 @@ func locateDaemon(ctx context.Context) (daemonLocateOutput, error) {
 	if injected, ok := ctx.Value(client.BaseURLKey{}).(string); ok && injected != "" && flags.Daemon == "" {
 		target = client.RunningDaemon{BaseURL: injected, Address: injected, Network: "tcp", Scheme: "http"}
 	} else {
-		ctx, cancel := context.WithTimeout(ctx, envHTTPTimeout(defaultHTTPTimeout))
-		defer cancel()
-		selection, err := client.InspectSelection(ctx, workspaceStartForRemote(), flags.Daemon)
+		budget := envHTTPTimeout(defaultHTTPTimeout)
+		inspectCtx, cancelInspect := context.WithTimeout(ctx, budget)
+		defer cancelInspect()
+		selection, err := client.InspectSelection(inspectCtx, workspaceStartForRemote(), flags.Daemon)
 		if err != nil {
 			return daemonLocateOutput{}, cliDaemonTargetError(err)
 		}
-		diagnosis, selection, err := probeDaemonSelection(ctx, selectedDaemonDiagnosis(selection, ""), selection)
+		probeCtx, cancelProbe := context.WithTimeout(ctx, httpurl.TimeoutFor(selection.Resolved.BaseURL, budget))
+		defer cancelProbe()
+		diagnosis, selection, err := probeDaemonSelection(probeCtx, selectedDaemonDiagnosis(selection, ""), selection)
 		if err != nil {
 			return daemonLocateOutput{}, err
 		}

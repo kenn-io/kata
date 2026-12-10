@@ -1612,3 +1612,16 @@ func TestRecurrenceHistoricalRefUsesCurrentProject(t *testing.T) {
 	assert.True(t, changed.Changed)
 	assert.Equal(t, "FREQ=DAILY", h.rows()[0].RRule, "saves through a historical reference use the current project")
 }
+
+// A TUI request to a daemon on another host gets enough time for a dial to move
+// past an address that never answers, including through the undo wrapper the
+// model holds; the local daemon keeps the 5 s budget.
+func TestRequestTimeoutForFollowsTarget(t *testing.T) {
+	remote := NewClient("https://daemon.example", nil)
+	local := NewClient("http://kata.invalid", nil)
+	assert.Equal(t, 11*time.Second, requestTimeoutFor(remote))
+	assert.Equal(t, 11*time.Second, requestTimeoutFor(newUndoClient(remote)))
+	assert.Equal(t, 5*time.Second, requestTimeoutFor(local))
+	assert.Equal(t, 5*time.Second, requestTimeoutFor(newUndoClient(local)))
+	assert.Equal(t, 5*time.Second, requestTimeoutFor(struct{}{}))
+}

@@ -1,10 +1,8 @@
 package tui
 
 import (
-	"context"
 	"slices"
 	"strings"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -118,7 +116,7 @@ func (m Model) runUndo(opts undoOptions, wantEntryID uint64) (Model, tea.Cmd) {
 	m.undoInFlight = true
 	connGen := m.connGen
 	return m, func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(client)
 		defer cancel()
 		return undoDoneMsg{connGen: connGen, entryID: entry.id, outcome: client.undo(ctx, entry, opts)}
 	}
@@ -307,7 +305,7 @@ func (m Model) dispatchUndoEvidenceClose(in CloseInput) (Model, tea.Cmd) {
 	m.undoInFlight = true
 	connGen, formGen := m.connGen, m.input.formGen
 	return m, func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(client)
 		defer cancel()
 		return undoDoneMsg{connGen: connGen, entryID: entry.id, formGen: formGen,
 			outcome: client.undo(ctx, entry, undoOptions{evidenceRequired: true, evidence: &in})}

@@ -19,7 +19,6 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 	"go.kenn.io/kata/internal/httpurl"
-	"go.kenn.io/kata/internal/remotehttp"
 	"go.kenn.io/kata/internal/uid"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -63,7 +62,7 @@ func registerFederationBridgeConnect(humaAPI huma.API, cfg ServerConfig) {
 		}
 		// Pin both the authorization header and secret-bearing enrollment body.
 		// No redirect is needed for the canonical root API paths.
-		httpClient := &http.Client{Transport: remotehttp.TransportFor(hubURL), Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		httpClient := &http.Client{Transport: httpurl.TransportFor(hubURL), Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 		policy := config.BearerPolicy{AllowInsecurePlaintext: catalog.AllowInsecure}
 		if err := policy.ConfigureClient(httpClient, hubURL, token); err != nil {
 			return nil, api.NewError(400, "validation", "hub credential target violates transport policy", "", nil)

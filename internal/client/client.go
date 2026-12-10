@@ -24,7 +24,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
-	"go.kenn.io/kata/internal/remotehttp"
+	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kata/internal/shellquote"
 	kitdaemon "go.kenn.io/kit/daemon"
 )
@@ -551,7 +551,7 @@ func newHTTPClientWithoutAuth(ctx context.Context, baseURL string, opts Opts) (*
 }
 
 func tcpClient(baseURL string, opts Opts) (*http.Client, error) {
-	c := &http.Client{Transport: remotehttp.TransportFor(baseURL), Timeout: remotehttp.TimeoutFor(baseURL, opts.Timeout)}
+	c := &http.Client{Transport: httpurl.TransportFor(baseURL), Timeout: httpurl.TimeoutFor(baseURL, opts.Timeout)}
 	if opts.ResponseHeaderTimeout == 0 {
 		return c, nil
 	}

@@ -34,12 +34,13 @@ func silentAddress(t *testing.T) string {
 	return addr
 }
 
-// A remote client must give up on an address that never answers while its
-// request budget still has room for the next resolved address.
+// A remote client given the default CLI budget must give up on an address
+// that never answers while its request budget still has room for the next
+// resolved address.
 func TestRemoteClientDialGivesUpOnSilentAddressWithinRequestBudget(t *testing.T) {
 	t.Parallel()
 	addr := silentAddress(t)
-	c, err := NewHTTPClientForTarget(t.Context(), "https://hub.example", TargetAuth{}, Opts{Timeout: 20 * time.Second})
+	c, err := NewHTTPClientForTarget(t.Context(), "https://hub.example", TargetAuth{}, Opts{Timeout: DefaultHTTPTimeout})
 	require.NoError(t, err)
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr+"/api/v1/ping", nil)
 	require.NoError(t, err)

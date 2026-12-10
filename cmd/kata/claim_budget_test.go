@@ -212,3 +212,32 @@ func TestClaim_StalledHubClaimReturnsPendingAndRetryRecovers(t *testing.T) {
 	assert.Equal(t, "tester", *decoded.Issue.Owner)
 	require.NotNil(t, decoded.Issue.AssignmentExpiresOn)
 }
+
+// kata claim sends its daemon a budget that leaves a spoke's hub forward one
+// full remote dial plus time to finish, after the daemon's 1 s headroom.
+func TestClaimSendsBudgetThatOutlivesHubForward(t *testing.T) {
+	t.Setenv("KATA_HTTP_TIMEOUT", "")
+	env, dir := setupCLIEnv(t)
+	issue := createIssueViaHTTPFull(t, env, dir, "claim budget")
+	target, err := url.Parse(env.URL)
+	require.NoError(t, err)
+	proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(target) }}
+	var claimBudget atomic.Value
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/actions/claim") {
+			claimBudget.Store(r.Header.Get(api.RequestTimeoutHeader))
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(front.Close)
+	proxied := *env
+	proxied.URL = front.URL
+
+	runCLIAs(t, &proxied, dir, "agent1", "claim", issue.ShortID, "--ttl", "1h")
+
+	raw, _ := claimBudget.Load().(string)
+	ms, err := strconv.ParseInt(raw, 10, 64)
+	require.NoError(t, err, "header %q", raw)
+	assert.Greater(t, ms, int64(12_000))
+	assert.LessOrEqual(t, ms, int64(15_000))
+}

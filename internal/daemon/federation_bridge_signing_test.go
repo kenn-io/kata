@@ -18,7 +18,7 @@ import (
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
-	"go.kenn.io/kata/internal/remotehttp"
+	"go.kenn.io/kata/internal/httpurl"
 )
 
 const bridgeSigningHubBase = "https://hub.example"
@@ -62,9 +62,9 @@ func newSigningBridgeFixture(t *testing.T) signingBridgeFixture {
 	hubServer := daemon.NewServer(daemon.ServerConfig{DB: hubStore, RootSigning: daemon.NewRootSigning(rootSigner), FederationSigning: verifier, FederationSigningRequired: true, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
 	t.Cleanup(func() { require.NoError(t, hubServer.Close()) })
 	hubHTTP := httptest.NewTestServer(t, hubServer.Handler())
-	previous := remotehttp.Transport
-	remotehttp.Transport = hubHTTP.Client().Transport
-	t.Cleanup(func() { remotehttp.Transport = previous })
+	previous := httpurl.RemoteTransport
+	httpurl.RemoteTransport = hubHTTP.Client().Transport
+	t.Cleanup(func() { httpurl.RemoteTransport = previous })
 	catalog := []config.CatalogDaemonConfig{{Name: "selected-hub", URL: bridgeSigningHubBase, InstanceUID: hubStore.InstanceUID(), Token: "member-test-token"}}
 	localStore := openReplicaServiceStore(t)
 	localServer := daemon.NewServer(daemon.ServerConfig{DB: localStore, Auth: config.AuthConfig{Token: "local-owner-test-token"}, FederationCredentials: config.DefaultFederationCredentialStore(), FederationCatalog: catalog})

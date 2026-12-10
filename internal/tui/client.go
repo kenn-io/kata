@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
 	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/internal/telemetry"
@@ -67,6 +68,26 @@ func NewClient(base string, hc *http.Client) *Client {
 		refreshLocalHTTPClient: refreshLocalHTTPClientForTUI,
 		tuiClientLogPath:       defaultTUIClientLogPath,
 	}
+}
+
+func (c *Client) requestTimeout() time.Duration {
+	return httpurl.TimeoutFor(c.base, defaultHTTPTimeout)
+}
+
+// requestTimeoutFor is the budget for one request through api. A daemon on
+// another host gets the remote minimum so a dial can move past an address that
+// never answers; the local daemon keeps defaultHTTPTimeout.
+func requestTimeoutFor(api any) time.Duration {
+	if c, ok := api.(interface{ requestTimeout() time.Duration }); ok {
+		return c.requestTimeout()
+	}
+	return defaultHTTPTimeout
+}
+
+// requestContext bounds one request through api. Bubble Tea commands own their
+// request lifetime; the framework supplies no context.
+func requestContext(api any) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), requestTimeoutFor(api))
 }
 
 func (c *Client) generatedClient() (*generated.Client, error) {

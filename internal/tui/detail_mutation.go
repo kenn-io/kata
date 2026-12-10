@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -233,7 +232,7 @@ func (dm detailModel) dispatchClose(api detailAPI) tea.Cmd {
 	}
 	pid, ref, actor, gen := dm.scopePID, dm.issue.ShortID, dm.actor, dm.gen
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(api)
 		defer cancel()
 		resp, err := api.Close(ctx, pid, ref, actor)
 		return mutationDoneMsg{
@@ -251,7 +250,7 @@ func (dm detailModel) dispatchLabel(
 	}
 	pid, ref, actor, gen := dm.scopePID, dm.issue.ShortID, dm.actor, dm.gen
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(api)
 		defer cancel()
 		var (
 			resp *MutationResp
@@ -283,7 +282,7 @@ func (dm detailModel) dispatchAssign(api detailAPI, owner string) tea.Cmd {
 		kind = "owner.clear"
 	}
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(api)
 		defer cancel()
 		resp, err := api.Assign(ctx, pid, ref, owner, actor)
 		return mutationDoneMsg{
@@ -307,7 +306,7 @@ func (dm detailModel) dispatchTimedAssignment(api detailAPI, value string) tea.C
 	}
 	pid, ref, actor, gen := dm.scopePID, dm.issue.ShortID, dm.actor, dm.gen
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(api)
 		defer cancel()
 		resp, err := api.ClaimTimedAssignment(ctx, pid, ref, actor, timeout)
 		return mutationDoneMsg{
@@ -339,7 +338,7 @@ func (dm detailModel) dispatchLink(
 	}
 	body := LinkBody{Type: linkType, ToRef: toRef}
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(api)
 		defer cancel()
 		resp, err := api.AddLink(ctx, pid, ref, body, actor)
 		return mutationDoneMsg{
@@ -374,7 +373,7 @@ func (dm detailModel) dispatchSetPriority(
 	}
 	pid, ref, actor, gen := dm.scopePID, dm.issue.ShortID, dm.actor, dm.gen
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(api)
 		defer cancel()
 		resp, err := api.SetPriority(ctx, pid, ref, priority, actor)
 		return mutationDoneMsg{

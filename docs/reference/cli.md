@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-09
+last_edited: 2026-12-10
 ---
 
 # CLI reference
@@ -1367,7 +1367,9 @@ unassigned issue; it conflicts even if the current actor already holds the
 assignment. `--force` may replace another actor's assignment.
 
 On a push-enabled spoke, `kata claim --ttl` bounds its pending push, hub claim,
-and move recovery under one deadline inside `KATA_HTTP_TIMEOUT` (default 5 s).
+and move recovery under one deadline inside `KATA_HTTP_TIMEOUT` (default 15 s
+for `kata claim`, which leaves the hub request time to move past a hub address
+that does not answer).
 If the hub stalls before the claim is sent, Kata exits with code 7 and
 `federation_offline`, naming the project and hub leg. If the request was already
 written to the hub, Kata exits with code 7 and `claim_pending`; retrying the

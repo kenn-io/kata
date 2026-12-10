@@ -14,7 +14,6 @@ import (
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/httpurl"
-	"go.kenn.io/kata/internal/remotehttp"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -48,7 +47,7 @@ func registerFederationBridgeDisconnect(humaAPI huma.API, cfg ServerConfig) {
 			return disconnectFederationBridgeLocally(ctx, cfg, in.ProjectName, in.Body.Preflight, target)
 		}
 		project, projectUID, credential, hubURL := target.project, target.projectUID, target.credential, target.hubURL
-		client := &http.Client{Transport: remotehttp.TransportFor(hubURL), Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		client := &http.Client{Transport: httpurl.TransportFor(hubURL), Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 		if err := (config.BearerPolicy{AllowInsecurePlaintext: credential.AllowInsecure}).ConfigureClient(client, hubURL, credential.Token); err != nil {
 			return nil, api.NewError(400, "validation", "bridge credential target violates transport policy", "", nil)
 		}

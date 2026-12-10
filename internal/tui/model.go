@@ -356,7 +356,7 @@ func (m Model) fetchProjects() tea.Cmd {
 	api := m.api
 	connGen := m.connGen
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(api)
 		defer cancel()
 		summaries, err := api.ListProjects(ctx)
 		if err != nil {
@@ -400,7 +400,7 @@ func (m Model) fetchInitial() tea.Cmd {
 		allProjects: sc.allProjects, scopeGen: sc.scopeGen, projectID: sc.projectID, limit: filter.Limit,
 	}
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(api)
 		defer cancel()
 		var (
 			issues []Issue
@@ -2244,7 +2244,7 @@ func (m *Model) checkDateFilter() tea.Cmd {
 
 func dateFilterCheckCommand(api dateFilterAPI, result dateFilterCheckedMsg) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(api)
 		defer cancel()
 		result.err = api.CheckDateFilter(ctx)
 		return result
@@ -2445,7 +2445,7 @@ func dispatchFormCreateIssue(
 	api listAPI, pid int64, body CreateIssueBody, formGen int64,
 ) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(api)
 		defer cancel()
 		resp, err := api.CreateIssue(ctx, pid, body)
 		return mutationDoneMsg{
@@ -2463,7 +2463,7 @@ func dispatchFormAddComment(
 ) tea.Cmd {
 	pid, ref := target.projectID, target.issueShortID
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(api)
 		defer cancel()
 		var resp *MutationResp
 		var err error
@@ -2503,7 +2503,7 @@ func dispatchFormEditBody(
 ) tea.Cmd {
 	pid, ref, expected := target.projectID, target.issueShortID, target.contentRevision
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(api)
 		defer cancel()
 		resp, err := api.EditBody(ctx, pid, ref, body, actor, &expected)
 		return mutationDoneMsg{

@@ -27,8 +27,8 @@ import (
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
+	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kata/internal/projectscope"
-	"go.kenn.io/kata/internal/remotehttp"
 	"go.kenn.io/kata/internal/teammate/selection"
 )
 
@@ -1063,7 +1063,7 @@ func newClaimHubHTTPClient(ctx context.Context, baseURL string, timeout time.Dur
 				return &http.Client{Transport: tr, Timeout: timeout}, nil
 			}
 		}
-		return &http.Client{Transport: remotehttp.TransportFor(baseURL), Timeout: remotehttp.TimeoutFor(baseURL, timeout)}, nil
+		return &http.Client{Transport: httpurl.TransportFor(baseURL), Timeout: httpurl.TimeoutFor(baseURL, timeout)}, nil
 	}
 	ns, err := daemonruntime.NewNamespace()
 	if err != nil {

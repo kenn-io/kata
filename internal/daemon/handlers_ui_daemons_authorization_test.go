@@ -19,7 +19,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/remotehttp"
+	"go.kenn.io/kata/internal/httpurl"
 )
 
 type observedDoneContext struct {
@@ -842,7 +842,7 @@ func TestWebDaemonBearerTransportValidatesEmptyTokenTarget(t *testing.T) {
 			}
 			require.NoError(t, err)
 			if tt.wantBaseTransport {
-				assert.Same(t, remotehttp.TransportFor(tt.daemon.baseURL), transport,
+				assert.Same(t, httpurl.TransportFor(tt.daemon.baseURL), transport,
 					"an empty token must preserve the base transport")
 			}
 		})

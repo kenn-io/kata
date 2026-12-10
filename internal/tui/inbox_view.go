@@ -1,9 +1,7 @@
 package tui
 
 import (
-	"context"
 	"encoding/json/v2"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"go.kenn.io/kit/tui/splitlayout"
@@ -43,7 +41,7 @@ func (m Model) lookupInboxProject() (Model, tea.Cmd) {
 	m.inboxPending = true
 	api, connGen, attempt := m.api, m.connGen, m.inboxAttempt
 	return m, func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(api)
 		defer cancel()
 		projects, err := api.ListProjects(ctx)
 		project, found := designatedInboxProject(projects)

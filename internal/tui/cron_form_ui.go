@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -116,7 +115,7 @@ type cronSavedMsg struct {
 func (m Model) cronOpenEdit(uid string, seq uint64) tea.Cmd {
 	api, pid, conn, scope := m.api, m.scope.projectID, m.connGen, m.scopeGen
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), defaultHTTPTimeout)
+		ctx, cancel := requestContext(api)
 		defer cancel()
 		read, err := api.ShowCronJob(ctx, pid, uid)
 		return cronEditOpenedMsg{conn: conn, scope: scope, seq: seq, uid: uid, record: read.Job, err: err}
@@ -165,7 +164,7 @@ func (m Model) cronSaveCmd(f cronForm) tea.Cmd {
 	api, pid, actor := m.api, m.scope.projectID, m.list.actor
 	conn, scope := m.connGen, m.scopeGen
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), defaultHTTPTimeout)
+		ctx, cancel := requestContext(api)
 		defer cancel()
 		fail := func(err error) tea.Msg { return cronSavedMsg{conn: conn, scope: scope, err: err} }
 		resolved := map[string]string{}

@@ -60,6 +60,12 @@ func assignmentTTLSeconds(cmd *cobra.Command, ttl time.Duration) (*int64, error)
 	return &seconds, nil
 }
 
+// claimHTTPTimeout is the default budget for kata claim. On a spoke, the local
+// daemon forwards a timed claim to the hub inside this budget, and that forward
+// needs one full remote dial plus time to finish. The daemon keeps about a
+// second of headroom, which leaves the forward about 14 s.
+const claimHTTPTimeout = 15 * time.Second
+
 func runClaim(cmd *cobra.Command, raw string, force, ifUnowned bool, ttlSeconds *int64) error {
 	comment, handle, err := prepareFollowupComment(cmd)
 	if err != nil {
@@ -70,7 +76,7 @@ func runClaim(cmd *cobra.Command, raw string, force, ifUnowned bool, ttlSeconds 
 		return err
 	}
 	actor, _ := resolveActor(ctx, flags.As, nil)
-	client, err := httpClientFor(ctx, baseURL)
+	client, err := httpClientWithTimeout(ctx, baseURL, envHTTPTimeout(claimHTTPTimeout))
 	if err != nil {
 		return err
 	}

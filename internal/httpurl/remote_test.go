@@ -1,4 +1,4 @@
-package remotehttp
+package httpurl
 
 import (
 	"testing"
@@ -20,6 +20,8 @@ func TestTimeoutForRaisesOnlyRemoteBudgets(t *testing.T) {
 		{"http://127.0.0.1:7777", 5 * time.Second, 5 * time.Second},
 		{"http://localhost:7777", 5 * time.Second, 5 * time.Second},
 		{"http://[::1]:7777", 5 * time.Second, 5 * time.Second},
+		{"http://kata.invalid", 5 * time.Second, 5 * time.Second},
+		{"", 5 * time.Second, 5 * time.Second},
 	} {
 		assert.Equal(t, tc.want, TimeoutFor(tc.baseURL, tc.in), "%s %s", tc.baseURL, tc.in)
 	}
