@@ -41,62 +41,125 @@ func TestUIIssueAllowlistBindsOneParameter(t *testing.T) {
 	assert.Equal(t, []any{ids}, args)
 }
 
-// TestUISnapshotWithScopedIssueIDs runs snapshot assembly with a sparse scoped
-// ID set and checks every stored issue, link, and comment reaches the result.
-func TestUISnapshotWithScopedIssueIDs(t *testing.T) {
-	ParallelTestSlot(t)
+// scopedUIFixture holds two visible issues linked to each other and an
+// excluded issue that links to one of them and carries a comment.
+type scopedUIFixture struct {
+	store               *Store
+	first, last         db.Issue
+	excluded            db.Issue
+	excludedCommentBody string
+}
+
+func newScopedUIFixture(t *testing.T) scopedUIFixture {
+	t.Helper()
 	ctx := t.Context()
 	store := openUIStore(t)
 	project := createUIProject(t, store, "example-project")
-	var real []db.Issue
-	for _, title := range []string{"First issue", "Middle source", "Middle target", "Last issue"} {
+	create := func(title string) db.Issue {
 		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
 			ProjectID: project.ID, Title: title, Author: "user-a",
 		})
 		require.NoError(t, err)
-		real = append(real, issue)
+		return issue
 	}
-	first, source, target, last := real[0], real[1], real[2], real[3]
-	for _, link := range [][2]int64{{source.ID, target.ID}, {target.ID, last.ID}} {
+	f := scopedUIFixture{
+		store: store, first: create("First issue"), last: create("Last issue"),
+		excluded: create("Excluded issue"), excludedCommentBody: "Excluded comment",
+	}
+	for _, link := range [][2]int64{{f.first.ID, f.last.ID}, {f.last.ID, f.excluded.ID}} {
 		_, err := store.CreateLink(ctx, db.CreateLinkParams{
 			FromIssueID: link[0], ToIssueID: link[1], Type: "blocks", Author: "user-a",
 		})
 		require.NoError(t, err)
 	}
 	_, _, err := store.CreateComment(ctx, db.CreateCommentParams{
-		IssueID: source.ID, Author: "user-a", Body: "Example comment",
+		IssueID: f.excluded.ID, Author: "user-a", Body: f.excludedCommentBody,
 	})
 	require.NoError(t, err)
+	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{
+		IssueID: f.first.ID, Author: "user-a", Body: "Visible comment",
+	})
+	require.NoError(t, err)
+	return f
+}
 
-	// IDs without rows sit between and after the real ones.
-	ids := []int64{first.ID, source.ID, target.ID, last.ID, last.ID + 10, last.ID + 11}
-	snapshot, err := store.ReadUISnapshot(ctx, db.UISnapshotQuery{
-		View: "all-open", IncludeGraph: true, SelectedIssueUID: source.UID,
+// TestUISnapshotScopedIssueIDsExcludeIssue runs snapshot assembly with a
+// scoped ID set and checks the excluded issue, its link, and its comment stay
+// out of every result.
+func TestUISnapshotScopedIssueIDsExcludeIssue(t *testing.T) {
+	ParallelTestSlot(t)
+	ctx := t.Context()
+	f := newScopedUIFixture(t)
+	// IDs without rows sit around the real ones.
+	ids := []int64{f.first.ID, f.last.ID, f.excluded.ID + 10, f.excluded.ID + 11}
+	snapshot, err := f.store.ReadUISnapshot(ctx, db.UISnapshotQuery{
+		View: "all-open", IncludeGraph: true, SelectedIssueUID: f.first.UID,
 		AllowedIssueIDs: ids,
 	})
 	require.NoError(t, err)
-	require.Len(t, snapshot.Issues, 4)
-	require.Len(t, snapshot.GraphIssues, 3)
-	require.Len(t, snapshot.Comments, 1)
-	require.Len(t, snapshot.CommentGraph.Comments, 1)
-	assert.Equal(t, "Example comment", snapshot.CommentGraph.Comments[0].Comment.Body)
-	for _, links := range [][]db.UILink{snapshot.CollectionLinks, snapshot.GraphLinks} {
-		require.Len(t, links, 2)
-		assert.Equal(t, source.UID, links[0].FromIssueUID)
-		assert.Equal(t, target.UID, links[0].ToIssueUID)
-		assert.Equal(t, last.UID, links[1].ToIssueUID)
+	require.Len(t, snapshot.Issues, 2)
+	require.Len(t, snapshot.GraphIssues, 2)
+	for _, links := range [][]db.UILink{
+		snapshot.CollectionLinks, snapshot.GraphLinks, snapshot.SelectedLinks,
+	} {
+		require.Len(t, links, 1)
+		assert.Equal(t, f.first.UID, links[0].FromIssueUID)
+		assert.Equal(t, f.last.UID, links[0].ToIssueUID)
 	}
+	require.Len(t, snapshot.Comments, 1)
+	assert.Equal(t, "Visible comment", snapshot.Comments[0].Body)
+	require.Len(t, snapshot.CommentGraph.Comments, 1)
+	assert.Equal(t, "Visible comment", snapshot.CommentGraph.Comments[0].Comment.Body)
 
-	commentGraph, err := store.ReadCommentGraph(ctx, db.CommentGraphQuery{
-		ProjectID: project.ID, AllowedIssueIDs: ids, SelectedIssueID: source.ID,
-	})
-	require.NoError(t, err)
-	require.Len(t, commentGraph.Comments, 1)
-	hidden, err := store.ReadCommentGraph(ctx, db.CommentGraphQuery{
-		ProjectID: project.ID, AllowedIssueIDs: []int64{}, SelectedIssueID: source.ID,
+	// The excluded issue's own comment is hidden even when it is selected.
+	hidden, err := f.store.ReadUISnapshot(ctx, db.UISnapshotQuery{
+		View: "all-open", IncludeGraph: true, SelectedIssueUID: f.excluded.UID,
+		AllowedIssueIDs: ids,
 	})
 	require.NoError(t, err)
 	assert.Empty(t, hidden.Comments)
+	assert.Empty(t, hidden.CommentGraph.Comments)
+}
+
+// TestUILinkReadersWithIssueSetPastParameterCap calls each link reader with a
+// sparse set of 70,000 issue IDs, past PostgreSQL's 65,535-parameter wire
+// limit, from a three-issue fixture. A reader that bound one parameter per ID
+// would fail the query.
+func TestUILinkReadersWithIssueSetPastParameterCap(t *testing.T) {
+	ParallelTestSlot(t)
+	ctx := t.Context()
+	f := newScopedUIFixture(t)
+	const total = 70000
+	// Real issues sit at both ends of the set. The excluded issue is absent.
+	ids := make([]int64, 0, total)
+	ids = append(ids, f.first.ID)
+	for id := f.excluded.ID + 1; len(ids) < total-1; id++ {
+		ids = append(ids, id)
+	}
+	ids = append(ids, f.last.ID)
+	issues := make([]db.UIIssue, len(ids))
+	for i, id := range ids {
+		issues[i] = db.UIIssue{ID: id}
+	}
+
+	tx, err := f.store.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback() })
+
+	collection, err := readUICollectionLinks(ctx, tx, issues, ids, nil)
+	require.NoError(t, err)
+	graph, err := readUIGraphLinks(ctx, tx, issues)
+	require.NoError(t, err)
+	for _, links := range [][]db.UILink{collection, graph} {
+		require.Len(t, links, 1)
+		assert.Equal(t, f.first.UID, links[0].FromIssueUID)
+		assert.Equal(t, f.last.UID, links[0].ToIssueUID)
+	}
+	// The excluded issue still has a row, so its link is not unresolved.
+	edges, refs, err := readUIGraphUnresolved(ctx, tx, issues)
+	require.NoError(t, err)
+	assert.Empty(t, edges)
+	assert.Empty(t, refs)
 }
 
 func TestUISnapshotCompletenessContract(t *testing.T) {
