@@ -34,8 +34,6 @@ func TestCommentGraphScopeExceedsVariableLimit(t *testing.T) {
 	limited, err := sql.Open("sqlite", "file:"+sqliteURIPath(d.Path())+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
 	require.NoError(t, err)
 	limited.SetMaxOpenConns(1)
-	limited.SetMaxIdleConns(1)
-	limited.SetConnMaxLifetime(0)
 	conn, err := limited.Conn(ctx)
 	require.NoError(t, err)
 	_, err = sqlite.Limit(conn, sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, limit)
