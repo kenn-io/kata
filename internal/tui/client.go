@@ -71,6 +71,9 @@ func NewClient(base string, hc *http.Client) *Client {
 }
 
 func (c *Client) requestTimeout() time.Duration {
+	if c == nil {
+		return defaultHTTPTimeout
+	}
 	return httpurl.TimeoutFor(c.base, defaultHTTPTimeout)
 }
 
