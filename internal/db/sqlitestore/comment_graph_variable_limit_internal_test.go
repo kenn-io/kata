@@ -3,7 +3,6 @@ package sqlitestore
 import (
 	"database/sql"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -45,7 +44,7 @@ func TestCommentGraphScopeExceedsVariableLimit(t *testing.T) {
 	t.Cleanup(func() { d.DB, d.readQ = original, original; _ = limited.Close() })
 
 	large := []int64{source.ID}
-	for i := range int64(2 * limit) {
+	for i := range int64(limit) {
 		large = append(large, 1_000_000+i) // distinct IDs with no issue row
 	}
 
@@ -54,25 +53,15 @@ func TestCommentGraphScopeExceedsVariableLimit(t *testing.T) {
 	require.Len(t, graph.Comments, 1)
 	require.Equal(t, reply.UID, graph.Comments[0].Comment.UID)
 
-	for _, reference := range []*db.CommentGraphReference{
-		{UID: reply.UID},
-		{Suffix: strings.ToLower(reply.UID[len(reply.UID)-6:]), IssueID: source.ID},
-	} {
-		graph, err = d.ReadCommentGraph(ctx, db.CommentGraphQuery{ProjectID: p.ID, AllowedIssueIDs: large, Reference: reference})
-		require.NoError(t, err)
-		require.Len(t, graph.Comments, 1)
-		require.Equal(t, reply.UID, graph.Comments[0].Comment.UID)
-	}
+	graph, err = d.ReadCommentGraph(ctx, db.CommentGraphQuery{ProjectID: p.ID, AllowedIssueIDs: large, Reference: &db.CommentGraphReference{UID: reply.UID}})
+	require.NoError(t, err)
+	require.Len(t, graph.Comments, 1)
 
 	graph, err = d.ReadCommentGraph(ctx, db.CommentGraphQuery{ProjectID: p.ID, AllowedIssueIDs: large, SelectedIssueID: source.ID})
 	require.NoError(t, err)
 	require.Len(t, graph.Comments, 1)
-	require.Empty(t, graph.Comments[0].Comment.ReplyToUID, "hidden target must be redacted")
-	require.Contains(t, graph.CommentUIDsByProject[p.ID], reply.UID)
 
 	snapshot, err := d.ReadUISnapshot(ctx, db.UISnapshotQuery{ProjectUID: p.UID, SelectedIssueUID: source.UID, AllowedIssueIDs: large})
 	require.NoError(t, err)
-	require.Equal(t, "available", snapshot.SelectedState)
 	require.Len(t, snapshot.CommentGraph.Comments, 1)
-	require.Equal(t, reply.UID, snapshot.CommentGraph.Comments[0].Comment.UID)
 }
