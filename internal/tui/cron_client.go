@@ -38,6 +38,13 @@ type cronAPI interface {
 	readCronParent(ctx context.Context, projectID int64, parentUID string) (cronParent, error)
 }
 
+type cronRuntimeAPI interface {
+	ListCronRuntimes(context.Context, int64) (*generated.RuntimeInventory, error)
+}
+
+var _ cronRuntimeAPI = (*Client)(nil)
+var _ cronRuntimeAPI = (*undoClient)(nil)
+
 // CronJobsRead is a project's job list with the missed-run cutoffs that apply.
 type CronJobsRead struct {
 	Jobs      []generated.CronJob              `json:"jobs"`
@@ -591,4 +598,23 @@ func (c *Client) ShowCronWorkflow(ctx context.Context, projectID int64, uid stri
 		return db.CronWorkflow{}, err
 	}
 	return decodeCronWorkflow(envelope.Workflow)
+}
+
+// ListCronRuntimes reads the selected daemon's local observations.
+func (c *Client) ListCronRuntimes(ctx context.Context, projectID int64) (*generated.RuntimeInventory, error) {
+	client, err := c.generatedClient()
+	if err != nil {
+		return nil, err
+	}
+	wire, callErr := client.ListCronRuntimesWithResponse(ctx, &generated.ListCronRuntimesRequestOptions{PathParams: &generated.ListCronRuntimesPath{ProjectID: projectID}})
+	if wire == nil {
+		return nil, callErr
+	}
+	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, nil); err != nil {
+		return nil, err
+	}
+	if wire.JSON200 == nil {
+		return nil, fmt.Errorf("cron runtime inventory missing from successful response")
+	}
+	return wire.JSON200, nil
 }

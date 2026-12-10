@@ -452,6 +452,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.115.0` | Adds `GET /projects/{project_id}/cron/runtimes` and `PUT /projects/{project_id}/cron/runtimes/{runtime_uid}` for local adapter heartbeats. |
 | `0.114.0` | Adds `POST /api/v1/projects/{project_id}/cron/runs/actions/prune` to preview and prune old terminal cron runs in bounded batches, returning pruned and retained counts and resetting replicas on committed deletions. |
 | `0.113.0` | Native issue and claim mutations accept `X-Kata-Teammate` (returning `400 invalid_teammate` after auth on bad handles) and record `attributed_teammate` in event payloads. Older daemons ignore the header. |
 | `0.112.0` | `GET /projects/{project_id}/cron/workflows` names omitted [held legacy workflows](cron.md#held-legacy-workflows) in `held_workflow_uids`. `kata cron export --all` requires this version. |

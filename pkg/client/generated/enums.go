@@ -46,6 +46,23 @@ func (a ActionRequestBodySource) Validate() error {
 	}
 }
 
+type BeatCronRuntimeBodyState string
+
+const (
+	CronRuntimeBeatActive   BeatCronRuntimeBodyState = "active"
+	CronRuntimeBeatStopping BeatCronRuntimeBodyState = "stopping"
+)
+
+// Validate checks if the BeatCronRuntimeBodyState value is valid
+func (b BeatCronRuntimeBodyState) Validate() error {
+	switch b {
+	case CronRuntimeBeatActive, CronRuntimeBeatStopping:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid BeatCronRuntimeBodyState value, got: %v", b))
+	}
+}
+
 type CaptureTelemetryEventResponseBodyStatus string
 
 const (
@@ -851,6 +868,40 @@ func (r RunUsageState) Validate() error {
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid RunUsageState value, got: %v", r))
+	}
+}
+
+type RuntimeState string
+
+const (
+	CronRuntimeActive   RuntimeState = "active"
+	CronRuntimeStopping RuntimeState = "stopping"
+)
+
+// Validate checks if the RuntimeState value is valid
+func (r RuntimeState) Validate() error {
+	switch r {
+	case CronRuntimeActive, CronRuntimeStopping:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid RuntimeState value, got: %v", r))
+	}
+}
+
+type RuntimeStatus string
+
+const (
+	CronRuntimeExpired RuntimeStatus = "expired"
+	CronRuntimeLive    RuntimeStatus = "live"
+)
+
+// Validate checks if the RuntimeStatus value is valid
+func (r RuntimeStatus) Validate() error {
+	switch r {
+	case CronRuntimeExpired, CronRuntimeLive:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid RuntimeStatus value, got: %v", r))
 	}
 }
 

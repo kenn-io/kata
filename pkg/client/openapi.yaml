@@ -295,6 +295,40 @@ components:
       required:
         - kind
       type: object
+    BeatCronRuntimeBody:
+      additionalProperties: false
+      properties:
+        actor:
+          type: string
+        adapter:
+          type: string
+        adapter_version:
+          type: string
+        interval_seconds:
+          default: 60
+          format: int64
+          maximum: 3600
+          minimum: 10
+          type: integer
+        label:
+          type: string
+        state:
+          default: active
+          enum:
+            - active
+            - stopping
+          type: string
+      required:
+        - label
+        - adapter
+      type: object
+    BeatCronRuntimeResponseBody:
+      properties:
+        runtime:
+          $ref: "#/components/schemas/Runtime"
+      required:
+        - runtime
+      type: object
     BindExternalRootRequestBody:
       additionalProperties: false
       properties:
@@ -7685,6 +7719,84 @@ components:
         - state
         - estimated
       type: object
+    Runtime:
+      properties:
+        actor:
+          type: string
+        adapter:
+          type: string
+        adapter_version:
+          type: string
+        expires_at:
+          format: date-time
+          type: string
+        first_seen_at:
+          format: date-time
+          type: string
+        interval_seconds:
+          default: 60
+          format: int64
+          maximum: 3600
+          minimum: 10
+          type: integer
+        label:
+          type: string
+        last_seen_at:
+          format: date-time
+          type: string
+        runtime_uid:
+          type: string
+        state:
+          default: active
+          enum:
+            - active
+            - stopping
+          type: string
+        status:
+          enum:
+            - live
+            - expired
+          type: string
+      required:
+        - runtime_uid
+        - actor
+        - first_seen_at
+        - last_seen_at
+        - expires_at
+        - status
+        - label
+        - adapter
+      type: object
+    RuntimeInventory:
+      properties:
+        daemon_started_at:
+          format: date-time
+          type: string
+        runtimes:
+          items:
+            $ref: "#/components/schemas/Runtime"
+          type: array
+        warnings:
+          items:
+            $ref: "#/components/schemas/RuntimeWarning"
+          type: array
+      required:
+        - daemon_started_at
+        - runtimes
+        - warnings
+      type: object
+    RuntimeWarning:
+      properties:
+        adapter:
+          type: string
+        code:
+          type: string
+        message:
+          type: string
+      required:
+        - code
+        - message
+      type: object
     ScheduleFire:
       properties:
         at:
@@ -8878,7 +8990,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.114.0
+  version: 0.115.0
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:
@@ -11451,6 +11563,63 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/RunUsage"
+          description: OK
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Error
+  /api/v1/projects/{project_id}/cron/runtimes:
+    get:
+      operationId: listCronRuntimes
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema:
+            format: int64
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RuntimeInventory"
+          description: OK
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Error
+  /api/v1/projects/{project_id}/cron/runtimes/{runtime_uid}:
+    put:
+      operationId: beatCronRuntime
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema:
+            format: int64
+            type: integer
+        - in: path
+          name: runtime_uid
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BeatCronRuntimeBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BeatCronRuntimeResponseBody"
           description: OK
         default:
           content:

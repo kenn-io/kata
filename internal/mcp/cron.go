@@ -62,6 +62,7 @@ func registerCronTools(server *sdkmcp.Server, h toolHandlers) {
 	read := toolHints(true, false, false)
 	addCronTool(server, "kata.cron_new_uid", "Generate cron UID", "Generate and retain a UID before the first create or observe call. Creates and reserves nothing; the UID is unbound until creation. Reuse it after a lost response.", nonIdempotent(toolHints(true, false, false)), h.cronNewUID)
 	addCronTool(server, "kata.cron_capabilities", "Read cron capabilities", "Read the selected project's live cron capabilities under the configured daemon authority.", read, h.cronCapabilities)
+	addCronTool(server, "kata.cron_runtimes", "List cron runtimes", "Read the selected daemon's local runtime observations and version warnings. These observations do not establish eligibility.", read, h.cronRuntimes)
 	addCronTool(server, "kata.cron_jobs", "List cron jobs", "List native notification and adapter execution definitions. Execution jobs need an external adapter; listing launches no work.", read, h.cronJobs)
 	addCronTool(server, "kata.cron_job_history", "Read cron job history", "Read locally retained job versions and optional exact field diffs.", read, h.cronJobHistory)
 	addCronTool(server, "kata.cron_job", "Read cron job", "Read one retained job UID, including its current definition_event_uid and reversible tombstone.", read, h.cronJob)
@@ -84,12 +85,23 @@ func (h toolHandlers) cronCapabilities(ctx context.Context, _ *sdkmcp.CallToolRe
 	}
 	return cronResult(h.options.Client.GetCronCapabilities(ctx, &generated.GetCronCapabilitiesRequestOptions{PathParams: &generated.GetCronCapabilitiesPath{ProjectID: project.ID}}))
 }
+func (h toolHandlers) cronRuntimes(ctx context.Context, _ *sdkmcp.CallToolRequest, in CronProjectInput) (*sdkmcp.CallToolResult, generated.ListCronRuntimesResponse, error) {
+	project, err := h.createTarget(ctx, in.Project)
+	if err != nil {
+		return nil, generated.ListCronRuntimesResponse{}, err
+	}
+	return cronResult(h.options.Client.ListCronRuntimes(ctx, &generated.ListCronRuntimesRequestOptions{PathParams: &generated.ListCronRuntimesPath{ProjectID: project.ID}}))
+}
 func cronResult[T any](value *T, err error) (*sdkmcp.CallToolResult, T, error) {
 	if err != nil {
 		var zero T
 		return nil, zero, err
 	}
 	switch response := any(value).(type) {
+	case *generated.RuntimeInventory:
+		for i := range response.Runtimes {
+			response.Runtimes[i].Actor = authorname.Display(response.Runtimes[i].Actor)
+		}
 	case *generated.CronJobResponseBody:
 		response.Job.Author = authorname.Display(response.Job.Author)
 		response.Job.UpdatedBy = displayOptional(response.Job.UpdatedBy)

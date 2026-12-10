@@ -56,6 +56,12 @@ type cronData struct {
 }
 type cronLoadedMsg cronData
 
+type cronRuntimesMsg struct {
+	conn, scope uint64
+	inventory   *generated.RuntimeInventory
+	err         error
+}
+
 func (p cronData) readError(kind int) error {
 	switch kind {
 	case cronJobs:
@@ -84,6 +90,13 @@ type cronState struct {
 	showArchived         bool
 	runEvents            uint64
 	historySeq           uint64
+	runtimesEvents       uint64
+	runtimesOut          bool
+	runtimesLoaded       bool
+	runtimesViewing      bool
+	runtimesDirty        bool
+	runtimes             *generated.RuntimeInventory
+	runtimesErr          error
 }
 
 // Synchronize after every update and retain visible records during refresh.
@@ -95,15 +108,83 @@ func (m Model) cronSync() (Model, tea.Cmd) {
 		m.cron = cronState{tab: m.cron.tab, conn: m.connGen, scope: m.scopeGen}
 	}
 	if m.view != viewCron || m.scope.allProjects || m.scope.projectID == 0 {
+		m.cron.runtimesViewing = false
 		return m, nil
 	}
 	m, history := m.cronSyncHistory()
+	m, runtimes := m.cronSyncRuntimes()
 	if m.cron.out || (m.cron.data != nil && m.cron.data.events == m.cron.events) {
-		return m, history
+		return m, combineCmds(history, runtimes)
 	}
 	m.cron.out = true
-	return m, combineCmds(history, m.fetchCron())
+	return m, combineCmds(combineCmds(history, runtimes), m.fetchCron())
 }
+
+func cronRuntimeReader(api KataAPI) (cronRuntimeAPI, bool) {
+	if u, ok := api.(*undoClient); ok {
+		api = u.KataAPI
+	}
+	reader, ok := api.(cronRuntimeAPI)
+	return reader, ok
+}
+
+// cronSyncRuntimes reads the daemon's local runtime inventory on demand when
+// an execute job detail opens, is returned to from a child view, or refreshes
+// after cron events. Cached observations stay intact while viewing child views.
+func (m Model) cronSyncRuntimes() (Model, tea.Cmd) {
+	uid := m.cronOpenJob()
+	if uid == "" || m.cron.data == nil {
+		m.cron.runtimesViewing = false
+		return m, nil
+	}
+	job := m.cron.data.job(uid)
+	if job == nil || job.Definition.Action.Kind != "execute" {
+		m.cron.runtimesViewing = false
+		return m, nil
+	}
+	reader, ok := cronRuntimeReader(m.api)
+	if !ok {
+		m.cron.runtimesViewing = false
+		return m, nil
+	}
+	if m.cron.runtimesOut {
+		if !m.cron.runtimesViewing {
+			m.cron.runtimesViewing = true
+			m.cron.runtimesDirty = true
+		}
+		return m, nil
+	}
+	if m.cron.runtimesViewing && !m.cron.runtimesDirty && m.cron.runtimesLoaded && m.cron.runtimesEvents == m.cron.events {
+		return m, nil
+	}
+	m.cron.runtimesViewing = true
+	m.cron.runtimesDirty = false
+	m.cron.runtimesOut = true
+	m.cron.runtimesEvents = m.cron.events
+	id := m.scope.projectID
+	msg := cronRuntimesMsg{conn: m.connGen, scope: m.scopeGen}
+	return m, func() tea.Msg {
+		msg.inventory, msg.err = cronRead(reader.ListCronRuntimes, id)
+		return msg
+	}
+}
+
+func (m Model) cronRuntimesLoaded(msg cronRuntimesMsg) Model {
+	if msg.conn != m.connGen || msg.scope != m.scopeGen {
+		return m
+	}
+	m.cron.runtimesOut = false
+	m.cron.runtimesLoaded = true
+	m.cron.runtimesErr = msg.err
+	switch {
+	case msg.err == nil:
+		m.cron.runtimes = msg.inventory
+	case isHTTPNotFound(msg.err):
+		m.cron.runtimes = nil
+	}
+	return m
+}
+
 func (m Model) fetchCron() tea.Cmd {
 	reader, id, archived := m.api, m.scope.projectID, m.cron.showArchived
 	// Capture the cached parent maps here: the command runs on another
@@ -375,7 +456,8 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		} else if len(lines) > 0 && lines[*cursor].target.kind == cronReloadNewest {
 			m, cmd = m.cronReadHistory("")
 		} else if len(lines) > 0 && lines[*cursor].target.uid != "" {
-			frame := cronFrame{ref: lines[*cursor].target}
+			ref := lines[*cursor].target
+			frame := cronFrame{ref: ref}
 			if h := m.cronTopHistory(); h != nil && frame.ref.kind == cronRuns {
 				if i := slices.IndexFunc(h.runs, func(r generated.CronRun) bool { return r.UID == frame.ref.uid }); i >= 0 {
 					frame.run = &h.runs[i]
