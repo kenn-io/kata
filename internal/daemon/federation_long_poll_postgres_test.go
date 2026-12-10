@@ -64,7 +64,7 @@ func TestFederationPollWaitWakesAcrossPostgresHubProcesses(t *testing.T) {
 	}()
 	// The poll subscribes to wakeups before its first read, so the commit
 	// below reaches it only through the wake bridge.
-	poller.reads.waitForReads(t, reads+1)
+	waitForReads(t, poller.reads, reads+1, done)
 	createIssueOnPostgresHub(t, writer.server.URL, project.ID, "Committed by another hub process")
 	select {
 	case result := <-done:

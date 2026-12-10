@@ -93,8 +93,10 @@ func (p *federationReadProbe) lastResult() db.FederationReadResult {
 	return p.last
 }
 
-// waitForReads blocks until n ReadFederation calls have returned.
-func (p *federationReadProbe) waitForReads(t testing.TB, n int) {
+// waitForReads blocks until n ReadFederation calls have returned. It fails the
+// test if a request reports on answered first. An answer that arrives with the
+// reads already made goes back on the channel for the caller.
+func waitForReads[R any](t testing.TB, p *federationReadProbe, n int, answered chan R) {
 	t.Helper()
 	for {
 		p.mu.Lock()
@@ -103,7 +105,15 @@ func (p *federationReadProbe) waitForReads(t testing.TB, n int) {
 		if returned >= n {
 			return
 		}
-		<-changed
+		select {
+		case <-changed:
+		case result := <-answered:
+			if p.readsReturned() < n {
+				t.Fatalf("request ended before the hub returned %d federation reads: %+v", n, result)
+			}
+			answered <- result
+			return
+		}
 	}
 }
 
@@ -187,7 +197,7 @@ func (f longPollFixture) cursor(t *testing.T) int64 {
 // startLongPoll sends a poll from its own goroutine. It reports a failed
 // request through the result, because require must stay on the test
 // goroutine.
-func startLongPoll(t *testing.T, f longPollFixture, afterID int64, wait string) <-chan longPollResult {
+func startLongPoll(t *testing.T, f longPollFixture, afterID int64, wait string) chan longPollResult {
 	t.Helper()
 	done := make(chan longPollResult, 1)
 	url := fmt.Sprintf("%s%s/federation/events?after_id=%d&wait=%s", f.env.URL, projectPath(f.project.ID), afterID, wait)
@@ -226,7 +236,7 @@ func (f longPollFixture) startHeldPoll(t *testing.T, afterID int64, wait string)
 	t.Helper()
 	reads := f.reads.readsReturned()
 	done := startLongPoll(t, f, afterID, wait)
-	f.reads.waitForReads(t, reads+1)
+	waitForReads(t, f.reads, reads+1, done)
 	return done
 }
 
@@ -241,11 +251,10 @@ func TestFederationPollWithoutWaitAnswersAtOnce(t *testing.T) {
 		started := time.Now()
 		response := h.send(h.request(t, cursor, ""))
 		assert.Zero(t, time.Since(started))
-		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-		var page pollBodyForTest
-		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &page))
-		assert.Empty(t, page.Events)
-		assert.Equal(t, "45", response.Header().Get("X-Kata-Federation-Poll-Wait-Max"))
+		result := longPollResultFrom(t, response.Result(), response.Body.Bytes())
+		require.Equal(t, http.StatusOK, result.status, "%s", result.raw)
+		assert.Empty(t, result.body.Events)
+		assert.Equal(t, "45", result.header.Get("X-Kata-Federation-Poll-Wait-Max"))
 	})
 }
 
@@ -273,11 +282,10 @@ func TestFederationPollWaitReturnsEmptyWhenWaitExpires(t *testing.T) {
 			started := time.Now()
 			response := h.send(h.request(t, cursor, "1"))
 			assert.Equal(t, time.Second, time.Since(started))
-			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-			var page pollBodyForTest
-			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &page))
-			assert.Empty(t, page.Events)
-			assert.Equal(t, cursor, page.NextAfterID)
+			result := longPollResultFrom(t, response.Result(), response.Body.Bytes())
+			require.Equal(t, http.StatusOK, result.status, "%s", result.raw)
+			assert.Empty(t, result.body.Events)
+			assert.Equal(t, cursor, result.body.NextAfterID)
 		})
 	})
 	t.Run("another project writes", func(t *testing.T) {
@@ -295,10 +303,9 @@ func TestFederationPollWaitReturnsEmptyWhenWaitExpires(t *testing.T) {
 			h.broadcaster.Broadcast(daemon.StreamMsg{Kind: daemon.StreamKindEvent, Event: &event, ProjectID: other.ID})
 			response := <-done
 			assert.Equal(t, 2*time.Second, time.Since(started))
-			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-			var page pollBodyForTest
-			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &page))
-			assert.Empty(t, page.Events)
+			result := longPollResultFrom(t, response.Result(), response.Body.Bytes())
+			require.Equal(t, http.StatusOK, result.status, "%s", result.raw)
+			assert.Empty(t, result.body.Events)
 			// A wakeup for the other project would add another read.
 			assert.Equal(t, reads+1, h.reads.readsReturned())
 		})
@@ -314,10 +321,9 @@ func TestFederationPollWaitAnswersAtOnceWhenEventsArePending(t *testing.T) {
 		started := time.Now()
 		response := h.send(h.request(t, 0, "30"))
 		assert.Zero(t, time.Since(started))
-		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-		var page pollBodyForTest
-		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &page))
-		assert.NotEmpty(t, page.Events)
+		result := longPollResultFrom(t, response.Result(), response.Body.Bytes())
+		require.Equal(t, http.StatusOK, result.status, "%s", result.raw)
+		assert.NotEmpty(t, result.body.Events)
 	})
 }
 
