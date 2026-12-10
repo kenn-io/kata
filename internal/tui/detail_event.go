@@ -8,6 +8,7 @@ import (
 
 	"github.com/mattn/go-runewidth"
 	"go.kenn.io/kata/internal/authorname"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/metadata"
 )
 
@@ -241,9 +242,13 @@ func eventDescription(e EventLogEntry) string {
 func eventChunkLines(e EventLogEntry, width int, isCursor bool, current map[string]metadata.Attachment) []string {
 	// Type is daemon-authored; Actor and description interpolate
 	// agent-authored payload fields — sanitize both.
+	actor := authorname.Display(e.Actor)
+	if contribution := db.LegacyDisplayContribution(e.AttributedTeammate); contribution != "" {
+		actor += " / " + contribution
+	}
 	head := fmt.Sprintf("[%s] %s %s — %s",
 		e.Type, fmtTime(e.CreatedAt),
-		sanitizeForDisplay(authorname.Display(e.Actor)),
+		sanitizeForDisplay(actor),
 		sanitizeForDisplay(eventDescription(e)))
 	lines := []string{applyActivityCursor(head, isCursor)}
 	switch e.Type {

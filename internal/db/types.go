@@ -439,6 +439,8 @@ type IssueContent struct {
 
 // Comment mirrors a row in comments.
 type Comment struct {
+	// AttributedTeammate is the display-only creation contributor.
+	AttributedTeammate *string `json:"attributed_teammate,omitzero"`
 	AttributionView
 	ReplyToUID string     `json:"reply_to_uid,omitempty"`
 	ReplyKind  string     `json:"reply_kind,omitempty"`

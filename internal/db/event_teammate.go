@@ -24,7 +24,7 @@ func StampEventTeammate(ctx context.Context, kind, payload string) (string, erro
 		!contributorEvent(kind) {
 		return payload, nil
 	}
-	if handle == "" {
+	if handle == "" && DisplayContribution(kind, []byte(payload)) == "" {
 		return payload, nil
 	}
 	if err := teammate.Validate(handle); err != nil {

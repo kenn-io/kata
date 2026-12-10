@@ -1001,6 +1001,9 @@ type LabelsOutput struct {
 
 // CommentSummary is a bounded comment representation.
 type CommentSummary struct {
+	// AttributedTeammate is the retained display contributor. An empty value
+	// deliberately suppresses the label; an absent one comes from an older daemon.
+	AttributedTeammate *string           `json:"attributed_teammate,omitzero"`
 	AccountableActor   *string           `json:"accountable_actor,omitempty"`
 	SourceActor        *string           `json:"source_actor,omitempty"`
 	AuthorityUID       *string           `json:"authority_uid,omitempty"`

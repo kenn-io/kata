@@ -563,6 +563,11 @@ and new issues store `metadata.teammate` in the creation transaction. Passing
 suppresses it. Commenting on an existing issue does not change that issue's
 creating teammate.
 
+Comment and history views show the accountable actor alongside the retained
+contributor, such as `coordinator / teammate-1`. A comment keeps its creation
+contributor when a different teammate edits it; the edit's history line shows
+the contributor who made that edit. Routing and inbox addresses remain separate.
+
 Before you rely on federation to preserve teammate attribution, upgrade every
 participating daemon. A teammate handle records who contributed, without
 limiting access. To restrict a worker to one issue and its descendants, use
