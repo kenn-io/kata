@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-09
+last_edited: 2026-12-10
 ---
 
 # HTTP API schema
@@ -452,6 +452,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.121.0` | Show, list and search responses carry `successor` for issues closed as duplicate or superseded. |
 | `0.120.0` | Notification requests accept `scheduled_on`, which sets the issue's shared schedule in the same transaction as the request; the returned issue carries the resulting date in its metadata. Older daemons reject the field. |
 | `0.119.0` | Cron job show and list accept `include=delivery` for a consistent native recurring delivery view. |
 | `0.118.0` | Adds `GET /api/v1/projects/{project_id}/cron/jobs/{cron_uid}/dispatch` for native recurring dispatch explanations. |
@@ -924,6 +925,26 @@ local browser sessions. When a host access controller is installed, named
 resolution requires all-project authority before resolution or attachment,
 matching the standalone project-resolve endpoint. Project-scoped clients can
 continue using numeric IDs.
+
+## Closed issue successor
+
+Issue rows in show, list and search responses carry `closed_reason`. For an
+issue closed as `duplicate` or `superseded`, the show issue and each list row
+also carry `successor`; a search hit carries it on the result beside `issue`. It
+is an issue reference (`uid`, `short_id`, `qualified_id`, `title`, `status`) for
+the issue its effective close names. The daemon computes it on read from that
+close event. It is omitted when the close names no issue, when the issue no
+longer exists, when its project is archived, and for every issue-scoped token.
+Otherwise it is shown when the close is visible in the caller's history of the
+issue and the caller can read the successor, so a caller whose history hides the
+close (for example after the issue moved out of a project the caller cannot
+read) gets none. Closes recorded before the successor was stored as a UID show
+the reason without a successor. Embedded host principals are the exception: they
+get a successor only when it is in the closed issue's own project and the issue
+is still in the project it was closed in. A search hit whose row the shared
+server served carries none. When the shared server answers semantically, the
+local row wins for an issue both sides return and keeps its successor; when it
+answers lexically, the higher-ranked copy wins. Requires API 0.121.0.
 
 ## Listing issues
 

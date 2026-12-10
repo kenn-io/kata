@@ -138,3 +138,18 @@ func TestResolveMode(t *testing.T) {
 func contains(xs []string, s string) bool {
 	return slices.Contains(xs, s)
 }
+
+func TestMergeRRFKeepsSurvivingRowSource(t *testing.T) {
+	local := cand(1, 5, "title")
+	remote := cand(1, 0.9, "semantic")
+	remote.Remote = true
+	onlyRemote := cand(2, 0.8, "semantic")
+	onlyRemote.Remote = true
+	merged, err := mergeRRF([]db.SearchCandidate{local}, []db.SearchCandidate{remote, onlyRemote}, 10)
+	require.NoError(t, err)
+	got := map[int64]bool{}
+	for _, m := range merged {
+		got[m.Issue.ID] = m.Remote
+	}
+	require.Equal(t, map[int64]bool{1: false, 2: true}, got, "the lexical leg's local row wins a shared UID")
+}
