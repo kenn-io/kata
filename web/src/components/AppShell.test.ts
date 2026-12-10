@@ -4308,7 +4308,7 @@ describe('AppShell task selection', () => {
     expect(description()?.value).toBe('Half typed')
 
     await openSecond()
-    await rerender({ ...props, draftFenceGeneration: 1, route: props.route })
+    await rerender({ draftFenceGeneration: 1 })
     await rerender({ ...props, draftFenceGeneration: 1 })
     expect(description()).toBeNull()
   })

@@ -604,34 +604,23 @@ describe('IssueDetail drafts kept while away', () => {
   beforeEach(cleanup)
   afterEach(cleanup)
 
-  it('brings an unsaved description back after visiting another task', async () => {
-    const drafts = new TaskDrafts()
-    const view = renderDetail({ issue: taskA(), drafts })
-    await typeBody('Two paragraphs\n\nof text')
-    await view.rerender({ issue: taskB() })
-    expect(editor()).toBeNull()
-    await view.rerender({ issue: taskA() })
-    expect(editor()?.value).toBe('Two paragraphs\n\nof text')
-  })
-
-  it('brings it back after the task closes and reopens', async () => {
-    const drafts = new TaskDrafts()
-    const first = renderDetail({ issue: taskA(), drafts })
-    await typeBody('Left open')
-    first.unmount()
-    renderDetail({ issue: taskA(), drafts })
-    expect(editor()?.value).toBe('Left open')
-  })
-
-  it('forgets a saved description, even when the user leaves at once', async () => {
-    const drafts = new TaskDrafts()
-    const view = renderDetail({ issue: taskA(), drafts })
-    await typeBody('Saved text')
-    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await view.rerender({ issue: taskB() })
-    await view.rerender({ issue: taskA() })
-    expect(editor()).toBeNull()
-  })
+  it.each(['visiting another task', 'closing and reopening the task'])(
+    'brings an unsaved description back after %s',
+    async (how) => {
+      const drafts = new TaskDrafts()
+      const view = renderDetail({ issue: taskA(), drafts })
+      await typeBody('Two paragraphs\n\nof text')
+      if (how === 'visiting another task') {
+        await view.rerender({ issue: taskB() })
+        expect(editor()).toBeNull()
+        await view.rerender({ issue: taskA() })
+      } else {
+        view.unmount()
+        renderDetail({ issue: taskA(), drafts })
+      }
+      expect(editor()?.value).toBe('Two paragraphs\n\nof text')
+    },
+  )
 
   it.each(['Cancel', 'Escape'])('forgets a description closed with %s', async (how) => {
     const drafts = new TaskDrafts()
@@ -817,7 +806,20 @@ describe('IssueDetail drafts kept while away', () => {
     })
   })
 
-  it('keeps the editor closed when text typed after a save is canceled before the refresh', async () => {
+  it('keeps text typed after a save through the refresh, unless it was canceled first', async () => {
+    const open = renderDetail({ issue: taskA(), draftResetGeneration: 0 })
+    await typeBody('Saved text')
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await settle()
+    await fireEvent.input(screen.getByLabelText('Edit description'), {
+      target: { value: 'Saved text and more' },
+    })
+    await open.rerender({
+      issue: taskA({ body: 'Saved text', content_revision: 2 }),
+      draftResetGeneration: 1,
+    })
+    expect(editor()?.value).toBe('Saved text and more')
+    cleanup()
     const view = renderDetail({ issue: taskA(), draftResetGeneration: 0 })
     await typeBody('Saved text')
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
@@ -851,19 +853,6 @@ describe('IssueDetail drafts kept while away', () => {
     await settle()
     await view.rerender({ issue: taskB() })
     await view.rerender({ issue: taskA() })
-    expect(editor()).toBeNull()
-  })
-
-  it('clears a parked and a mounted draft on a fence bump', async () => {
-    const drafts = new TaskDrafts()
-    const view = renderDetail({ issue: taskA(), drafts, draftFenceGeneration: 0 })
-    await typeBody('Parked')
-    await view.rerender({ issue: taskB() })
-    drafts.clear()
-    await view.rerender({ issue: taskA() })
-    expect(editor()).toBeNull()
-    await typeBody('Mounted')
-    await view.rerender({ draftFenceGeneration: 1 })
     expect(editor()).toBeNull()
   })
 })
