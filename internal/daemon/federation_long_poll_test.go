@@ -194,21 +194,6 @@ func (f longPollFixture) cursor(t *testing.T) int64 {
 	return result.body.NextAfterID
 }
 
-// startLongPoll sends a poll from its own goroutine. It reports a failed
-// request through the result, because require must stay on the test
-// goroutine.
-func startLongPoll(t *testing.T, f longPollFixture, afterID int64, wait string) chan longPollResult {
-	t.Helper()
-	done := make(chan longPollResult, 1)
-	url := fmt.Sprintf("%s%s/federation/events?after_id=%d&wait=%s", f.env.URL, projectPath(f.project.ID), afterID, wait)
-	// The env client times requests out; a held poll is bounded by its wait.
-	client := &http.Client{Transport: f.env.HTTP.Transport}
-	go func() {
-		done <- sendLongPoll(t.Context(), client, url)
-	}()
-	return done
-}
-
 func sendLongPoll(ctx context.Context, client *http.Client, url string) longPollResult {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -229,20 +214,9 @@ func sendLongPoll(ctx context.Context, client *http.Client, url string) longPoll
 	return out
 }
 
-// startHeldPoll sends a held poll and returns once the hub has finished the
-// poll's first read. The poll subscribes to wakeups before that read, so a
-// commit the test makes afterwards reaches the poll only by waking it.
-func (f longPollFixture) startHeldPoll(t *testing.T, afterID int64, wait string) <-chan longPollResult {
-	t.Helper()
-	reads := f.reads.readsReturned()
-	done := startLongPoll(t, f, afterID, wait)
-	waitForReads(t, f.reads, reads+1, done)
-	return done
-}
-
-// The tests that measure how long a poll is held run on synctest's clock,
+// The tests that depend on how long a poll is held run on synctest's clock,
 // which advances only while every goroutine is blocked, so the durations are
-// exact on a host of any speed.
+// exact on a host of any speed and a lost wake fails without waiting.
 func TestFederationPollWithoutWaitAnswersAtOnce(t *testing.T) {
 	f := newSignedPollFixture(t)
 	synctest.Test(t, func(t *testing.T) {
@@ -259,16 +233,21 @@ func TestFederationPollWithoutWaitAnswersAtOnce(t *testing.T) {
 }
 
 func TestFederationPollWaitHoldsUntilProjectEventCommits(t *testing.T) {
-	f := newLongPollFixture(t)
-	cursor := f.cursor(t)
-	done := f.startHeldPoll(t, cursor, "30")
-	createIssueAs(t, f.env, f.project.ID, "tester", "Wakes the held poll")
-	result := <-done
-	require.NoError(t, result.err)
-	require.Equal(t, http.StatusOK, result.status, "%s", result.raw)
-	require.NotEmpty(t, result.body.Events)
-	assert.Equal(t, "issue.created", result.body.Events[0].Type)
-	assert.Greater(t, result.body.NextAfterID, cursor)
+	f := newSignedPollFixture(t)
+	synctest.Test(t, func(t *testing.T) {
+		h := f.serve(t, 0)
+		cursor := h.cursor(t)
+		started := time.Now()
+		done := h.startHeldPoll(t, cursor, "30")
+		h.commit(t, "Wakes the held poll", true)
+		response := <-done
+		assert.Zero(t, time.Since(started), "the commit did not wake the poll")
+		result := longPollResultFrom(t, response.Result(), response.Body.Bytes())
+		require.Equal(t, http.StatusOK, result.status, "%s", result.raw)
+		require.NotEmpty(t, result.body.Events)
+		assert.Equal(t, "issue.created", result.body.Events[0].Type)
+		assert.Greater(t, result.body.NextAfterID, cursor)
+	})
 }
 
 func TestFederationPollWaitReturnsEmptyWhenWaitExpires(t *testing.T) {
@@ -328,15 +307,19 @@ func TestFederationPollWaitAnswersAtOnceWhenEventsArePending(t *testing.T) {
 }
 
 func TestFederationPollWaitReauthorizesAfterWake(t *testing.T) {
-	f := newLongPollFixture(t)
-	cursor := f.cursor(t)
-	done := f.startHeldPoll(t, cursor, "30")
-	reads := f.reads.readsReturned()
-	require.NoError(t, f.env.DB.RevokeFederationEnrollment(t.Context(), f.enrollment.Enrollment.ID))
-	createIssueAs(t, f.env, f.project.ID, "tester", "Committed after revocation")
-	result := <-done
-	require.NoError(t, result.err)
-	assert.Equal(t, http.StatusForbidden, result.status, "%s", result.raw)
-	assert.NotContains(t, string(result.raw), "Committed after revocation")
-	assert.Equal(t, reads, f.reads.readsReturned())
+	f := newSignedPollFixture(t)
+	synctest.Test(t, func(t *testing.T) {
+		h := f.serve(t, 0)
+		cursor := h.cursor(t)
+		started := time.Now()
+		done := h.startHeldPoll(t, cursor, "30")
+		reads := h.reads.readsReturned()
+		require.NoError(t, h.revokeEnrollment(t))
+		h.commit(t, "Committed after revocation", true)
+		response := <-done
+		assert.Zero(t, time.Since(started), "the commit did not wake the poll")
+		assert.Equal(t, http.StatusForbidden, response.Code, response.Body.String())
+		assert.NotContains(t, response.Body.String(), "Committed after revocation")
+		assert.Equal(t, reads, h.reads.readsReturned())
+	})
 }
