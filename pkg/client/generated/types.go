@@ -168,7 +168,10 @@ func (a AliasInput) Validate() error {
 }
 
 type AllCronJobsResponseBody struct {
-	Jobs     []CronJob          `json:"jobs" validate:"required"`
+	Jobs []CronJob `json:"jobs" validate:"required"`
+
+	// LastRuns Each listed job's latest run by creation time, then UID, keyed by job UID; a job that never ran has no entry
+	LastRuns map[string]CronRun `json:"last_runs"`
 	Projects []CronFleetProject `json:"projects" validate:"required"`
 }
 
@@ -181,6 +184,13 @@ func (a AllCronJobsResponseBody) Validate() error {
 		if v, ok := any(item).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append(fmt.Sprintf("Jobs[%d]", i), err)
+			}
+		}
+	}
+	for k, v := range a.LastRuns {
+		if validator, ok := any(v).(runtime.Validator); ok {
+			if err := validator.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("LastRuns[%s]", k), err)
 			}
 		}
 	}
@@ -5436,8 +5446,11 @@ func (l ListAllIssuesResponseBody) Validate() error {
 }
 
 type ListCronJobsResponseBody struct {
-	Controls     []string                                                            `json:"controls,omitempty"`
-	Jobs         []CronJob                                                           `json:"jobs" validate:"required"`
+	Controls []string  `json:"controls,omitempty"`
+	Jobs     []CronJob `json:"jobs" validate:"required"`
+
+	// LastRuns Each listed job's latest run by creation time, then UID, keyed by job UID; a job that never ran has no entry
+	LastRuns     map[string]CronRun                                                  `json:"last_runs"`
 	Passovers    map[string]*ListCronJobsResponseBody_Passovers_AdditionalProperties `json:"passovers"`
 	ProjectPause *ListCronJobsResponseBody_ProjectPause                              `json:"project_pause"`
 }
@@ -5451,6 +5464,13 @@ func (l ListCronJobsResponseBody) Validate() error {
 		if v, ok := any(item).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append(fmt.Sprintf("Jobs[%d]", i), err)
+			}
+		}
+	}
+	for k, v := range l.LastRuns {
+		if validator, ok := any(v).(runtime.Validator); ok {
+			if err := validator.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("LastRuns[%s]", k), err)
 			}
 		}
 	}
@@ -8509,6 +8529,109 @@ func (s SetProjectAccessRequestBody) Validate() error {
 		return nil
 	}
 	return errors
+}
+
+type ShowCronJobResponseBody struct {
+	Job CronJob `json:"job"`
+
+	// LastRun The job's latest run by creation time, then UID; null when it never ran
+	LastRun  *ShowCronJobResponseBody_LastRun  `json:"last_run"`
+	Passover *ShowCronJobResponseBody_Passover `json:"passover"`
+}
+
+func (s ShowCronJobResponseBody) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(s.Job).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Job", err)
+		}
+	}
+	if s.LastRun != nil {
+		if v, ok := any(s.LastRun).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("LastRun", err)
+			}
+		}
+	}
+	if s.Passover != nil {
+		if v, ok := any(s.Passover).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Passover", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+// ShowCronJobResponseBody_LastRun The job's latest run by creation time, then UID; null when it never ran
+type ShowCronJobResponseBody_LastRun struct {
+	Actor                      string          `json:"actor" validate:"required"`
+	CreatedAt                  time.Time       `json:"created_at" validate:"required"`
+	DefinitionEventUID         *string         `json:"definition_event_uid,omitempty"`
+	EndedAt                    *time.Time      `json:"ended_at,omitempty"`
+	ExecutorLabel              *string         `json:"executor_label,omitempty"`
+	ID                         int64           `json:"id"`
+	IssueShortID               *string         `json:"issue_short_id,omitempty"`
+	IssueUID                   *string         `json:"issue_uid,omitempty"`
+	JobName                    *string         `json:"job_name,omitempty"`
+	JobUID                     *string         `json:"job_uid,omitempty"`
+	OccurrenceKey              *string         `json:"occurrence_key,omitempty"`
+	ProjectID                  int64           `json:"project_id"`
+	Revision                   int64           `json:"revision"`
+	Staleness                  *RunStaleness   `json:"staleness,omitempty"`
+	StartedAt                  *time.Time      `json:"started_at,omitempty"`
+	Status                     string          `json:"status" validate:"required"`
+	Summary                    SummaryResponse `json:"summary"`
+	Teammate                   *string         `json:"teammate,omitempty"`
+	UID                        string          `json:"uid" validate:"required"`
+	UpdatedAt                  time.Time       `json:"updated_at" validate:"required"`
+	WorkflowDefinitionEventUID *string         `json:"workflow_definition_event_uid,omitempty"`
+	WorkflowName               *string         `json:"workflow_name,omitempty"`
+	WorkflowUID                *string         `json:"workflow_uid,omitempty"`
+}
+
+func (s ShowCronJobResponseBody_LastRun) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(s.Actor, "required"); err != nil {
+		errors = errors.Append("Actor", err)
+	}
+	if err := typesValidator.Var(s.CreatedAt, "required"); err != nil {
+		errors = errors.Append("CreatedAt", err)
+	}
+	if s.Staleness != nil {
+		if v, ok := any(s.Staleness).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Staleness", err)
+			}
+		}
+	}
+	if err := typesValidator.Var(s.Status, "required"); err != nil {
+		errors = errors.Append("Status", err)
+	}
+	if v, ok := any(s.Summary).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Summary", err)
+		}
+	}
+	if err := typesValidator.Var(s.UID, "required"); err != nil {
+		errors = errors.Append("UID", err)
+	}
+	if err := typesValidator.Var(s.UpdatedAt, "required"); err != nil {
+		errors = errors.Append("UpdatedAt", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type ShowCronJobResponseBody_Passover struct {
+	Invalid *bool      `json:"invalid,omitempty"`
+	Scope   *string    `json:"scope,omitempty"`
+	Through *time.Time `json:"through,omitempty"`
 }
 
 type ShowIssueOut struct {

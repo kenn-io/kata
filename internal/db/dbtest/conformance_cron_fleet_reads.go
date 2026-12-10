@@ -247,8 +247,8 @@ func checkCronFleetReads(t *testing.T, store db.Storage) error {
 			count = 2
 		}
 		require.Len(t, got, count)
-		for _, job := range got {
-			require.NotEqual(t, projects[2].ID, job.ProjectID)
+		for _, row := range got {
+			require.NotEqual(t, projects[2].ID, row.Job.ProjectID)
 		}
 	}
 	// Retained run evidence can still be selected by a removed issue's UID.

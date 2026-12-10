@@ -115,6 +115,6 @@ func (s *Store) ListCronJobControlReads(ctx context.Context, pid int64, includeD
 }
 
 // ListAllCronJobs lists jobs across active authorized projects.
-func (s *Store) ListAllCronJobs(ctx context.Context, in db.CronAllList) ([]db.CronJob, error) {
+func (s *Store) ListAllCronJobs(ctx context.Context, in db.CronAllList) ([]db.CronFleetJob, error) {
 	return s.cronSQL().AllJobs(ctx, in)
 }

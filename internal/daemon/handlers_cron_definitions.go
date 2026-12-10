@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/kata/internal/api"
@@ -70,17 +72,40 @@ func cronJobResponse(ctx context.Context, cfg ServerConfig, projectID int64, job
 	return out, nil
 }
 
-// cronJobControlResponse reads the current definition and cutoff together.
-func cronJobControlResponse(ctx context.Context, cfg ServerConfig, projectID int64, id string, events []db.Event) (*api.CronJobResponse, error) {
+// cronJobControlResponse reads the current definition, cutoff, and latest run
+// together.
+func cronJobControlResponse(ctx context.Context, cfg ServerConfig, projectID int64, id string) (*api.ShowCronJobResponse, error) {
 	read, err := cfg.DB.CronJobControlRead(ctx, projectID, id)
 	if err != nil {
 		return nil, cronAPIError(ctx, cfg, err, projectID, id, true)
 	}
-	out := &api.CronJobResponse{}
+	out := &api.ShowCronJobResponse{}
 	out.Body.Job = api.CronJobFrom(read.Job)
 	out.Body.Passover = api.CronPassoverFrom(read.Passover)
-	out.Body.Events = events
+	out.Body.LastRun = (*api.CronLastRun)(cronLastRun(read.Job, read.LastRun, daemonObservationTime(cfg)))
 	return out, nil
+}
+
+// cronLastRun returns a read job's latest run with the staleness a run listing
+// reports for it, or nil when the job never ran.
+func cronLastRun(job db.CronJob, last *db.CronRunView, now time.Time) *api.CronRun {
+	if last == nil {
+		return nil
+	}
+	value := api.CronRunFrom(*last)
+	value.Staleness = cron.Staleness(last.Status, last.UpdatedAt, job.Definition.TimeoutSeconds, now)
+	return &value
+}
+
+func matchesCronJobStatus(statuses []string, last *db.CronRunView) bool {
+	if len(statuses) == 0 {
+		return true
+	}
+	status := "never_ran"
+	if last != nil {
+		status = last.Status
+	}
+	return slices.Contains(statuses, status)
 }
 
 // checkCronLifecycleState refuses deleting a deleted definition or restoring
@@ -264,11 +289,11 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 		}
 		return put(ctx, in.ProjectID, in.UID, in.Body, false, enrollment, true)
 	})
-	huma.Register(h, huma.Operation{OperationID: "showCronJob", Method: http.MethodGet, Path: path + "/{cron_uid}"}, func(ctx context.Context, in *api.CronDefinitionRequest) (*api.CronJobResponse, error) {
+	huma.Register(h, huma.Operation{OperationID: "showCronJob", Method: http.MethodGet, Path: path + "/{cron_uid}"}, func(ctx context.Context, in *api.CronDefinitionRequest) (*api.ShowCronJobResponse, error) {
 		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
-		return cronJobControlResponse(ctx, cfg, in.ProjectID, in.UID, nil)
+		return cronJobControlResponse(ctx, cfg, in.ProjectID, in.UID)
 	})
 	huma.Register(h, huma.Operation{OperationID: "getCronJobInputs", Method: http.MethodGet, Path: path + "/{cron_uid}/inputs"}, func(ctx context.Context, in *api.CronDefinitionRequest) (*api.CronJobInputsResponse, error) {
 		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
@@ -302,7 +327,7 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 		out.Body.Errors = result.Errors
 		return out, nil
 	})
-	huma.Register(h, huma.Operation{OperationID: "listCronJobs", Method: http.MethodGet, Path: path}, func(ctx context.Context, in *api.ListCronDefinitionsRequest) (*api.ListCronJobsResponse, error) {
+	huma.Register(h, huma.Operation{OperationID: "listCronJobs", Method: http.MethodGet, Path: path}, func(ctx context.Context, in *api.ListCronJobsRequest) (*api.ListCronJobsResponse, error) {
 		project, err := activeProjectByID(ctx, cfg.DB, in.ProjectID)
 		if err != nil {
 			return nil, err
@@ -318,10 +343,18 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 		}
 		out.Body.Jobs = []api.CronJob{}
 		out.Body.Passovers = map[string]*api.CronPassover{}
+		out.Body.LastRuns = map[string]api.CronRun{}
+		now := daemonObservationTime(cfg)
 		for _, value := range values {
+			if !matchesCronJobStatus(in.Statuses, value.LastRun) {
+				continue
+			}
 			out.Body.Jobs = append(out.Body.Jobs, api.CronJobFrom(value.Job))
 			if value.Passover != nil {
 				out.Body.Passovers[value.Job.UID] = api.CronPassoverFrom(value.Passover)
+			}
+			if last := cronLastRun(value.Job, value.LastRun, now); last != nil {
+				out.Body.LastRuns[value.Job.UID] = *last
 			}
 		}
 		return out, nil

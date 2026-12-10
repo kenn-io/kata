@@ -19,6 +19,7 @@ func TestCronFleetMalformedQueryRejected(t *testing.T) {
 	}{
 		{"project_ids=1&project_ids=%ZZ", &AllCronJobsRequest{}},
 		{"project_ids=1&project_ids=%ZZ", &AllCronRunsRequest{}},
+		{"status=failed%ZZ", &ListCronJobsRequest{}},
 		{"status=failed%ZZ", &CronRunsRequest{}},
 		// Hegel shrank a silently dropped restriction to a lone semicolon.
 		{"project_ids=1&status=;", &AllCronRunsRequest{}},

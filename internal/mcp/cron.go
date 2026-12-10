@@ -63,7 +63,7 @@ func registerCronTools(server *sdkmcp.Server, h toolHandlers) {
 	addCronTool(server, "kata.cron_new_uid", "Generate cron UID", "Generate and retain a UID before the first create or observe call. Creates and reserves nothing; the UID is unbound until creation. Reuse it after a lost response.", nonIdempotent(toolHints(true, false, false)), h.cronNewUID)
 	addCronTool(server, "kata.cron_capabilities", "Read cron capabilities", "Read the selected project's live cron capabilities under the configured daemon authority.", read, h.cronCapabilities)
 	addCronTool(server, "kata.cron_runtimes", "List cron runtimes", "Read the selected daemon's local runtime observations and version warnings. These observations do not establish eligibility.", read, h.cronRuntimes)
-	addCronTool(server, "kata.cron_jobs", "List cron jobs", "List native notification and adapter execution definitions. Execution jobs need an external adapter; listing launches no work.", read, h.cronJobs)
+	addCronTool(server, "kata.cron_jobs", "List cron jobs", "List native notification and adapter execution definitions; omit project to list across the startup scope and pass status to filter by each job's latest run. Execution jobs need an external adapter; listing launches no work.", read, h.cronJobs)
 	addCronTool(server, "kata.cron_job_history", "Read cron job history", "Read locally retained job versions and optional exact field diffs.", read, h.cronJobHistory)
 	addCronTool(server, "kata.cron_job", "Read cron job", "Read one retained job UID, including its current definition_event_uid and reversible tombstone.", read, h.cronJob)
 	addCronTool(server, "kata.cron_job_inputs", "Resolve cron job inputs", "Read resolved declarations, fixed values, and launch errors for one job.", read, h.cronJobInputs)
@@ -106,10 +106,11 @@ func cronResult[T any](value *T, err error) (*sdkmcp.CallToolResult, T, error) {
 		response.Job.Author = authorname.Display(response.Job.Author)
 		response.Job.UpdatedBy = displayOptional(response.Job.UpdatedBy)
 		displayCronEvents(response.Events)
-	case *generated.ListCronJobsResponseBody:
-		for i := range response.Jobs {
-			response.Jobs[i].Author = authorname.Display(response.Jobs[i].Author)
-			response.Jobs[i].UpdatedBy = displayOptional(response.Jobs[i].UpdatedBy)
+	case *generated.ShowCronJobResponseBody:
+		response.Job.Author = authorname.Display(response.Job.Author)
+		response.Job.UpdatedBy = displayOptional(response.Job.UpdatedBy)
+		if response.LastRun != nil {
+			response.LastRun.Actor = authorname.Display(response.LastRun.Actor)
 		}
 	case *generated.CronWorkflowResponseBody:
 		response.Workflow.Author = authorname.Display(response.Workflow.Author)
@@ -122,15 +123,25 @@ func cronResult[T any](value *T, err error) (*sdkmcp.CallToolResult, T, error) {
 		}
 	case *generated.CronRunResponseBody:
 		response.Run.Actor = authorname.Display(response.Run.Actor)
-	case *generated.CronRunsResponseBody:
-		for i := range response.Runs {
-			response.Runs[i].Actor = authorname.Display(response.Runs[i].Actor)
-		}
 	case *generated.ObserveCronRunResponseBody:
 		response.Run.Actor = authorname.Display(response.Run.Actor)
 		displayCronEvents(response.Events)
 	}
 	return successResult(), *value, nil
+}
+
+func displayCronJobs(jobs []generated.CronJob) {
+	for i := range jobs {
+		jobs[i].Author = authorname.Display(jobs[i].Author)
+		jobs[i].UpdatedBy = displayOptional(jobs[i].UpdatedBy)
+	}
+}
+
+func displayCronLastRuns(runs map[string]generated.CronRun) {
+	for id, run := range runs {
+		run.Actor = authorname.Display(run.Actor)
+		runs[id] = run
+	}
 }
 
 // displayOptional formats a nullable actor and keeps null as null.

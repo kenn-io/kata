@@ -119,6 +119,21 @@ type ListCronDefinitionsRequest struct {
 	IncludeDeleted bool  `query:"include_deleted"`
 }
 
+// ListCronJobsRequest selects project jobs by the status of their latest run.
+type ListCronJobsRequest struct {
+	ListCronDefinitionsRequest
+	CronJobStatusFilter
+}
+
+// Resolve preserves repeated status parameters and rejects empty or malformed values.
+func (in *ListCronJobsRequest) Resolve(ctx huma.Context) []error {
+	q, err := cronQueryValues(ctx)
+	if err != nil {
+		return []error{err}
+	}
+	return in.resolve(q)
+}
+
 // CronDefinitionActionBody attributes a lifecycle change and supplies its expected revision.
 type CronDefinitionActionBody struct {
 	Actor            string `json:"actor,omitempty"`
@@ -215,6 +230,16 @@ type CronJobResponse struct {
 	}
 }
 
+// ShowCronJobResponse is a job read with its latest run. Mutation responses
+// omit the run so they never report a stale or missing one.
+type ShowCronJobResponse struct {
+	Body struct {
+		Job      CronJob       `json:"job"`
+		Passover *CronPassover `json:"passover"`
+		LastRun  *CronLastRun  `json:"last_run" doc:"The job's latest run by creation time, then UID; null when it never ran"`
+	}
+}
+
 // CronResolvedInput describes a resolved scalar input on the wire.
 type CronResolvedInput cron.ResolvedInput
 
@@ -250,6 +275,7 @@ type ListCronJobsResponse struct {
 	Body struct {
 		Jobs         []CronJob                `json:"jobs"`
 		Passovers    map[string]*CronPassover `json:"passovers"`
+		LastRuns     map[string]CronRun       `json:"last_runs" doc:"Each listed job's latest run by creation time, then UID, keyed by job UID; a job that never ran has no entry"`
 		ProjectPause *CronProjectPause        `json:"project_pause"`
 		Controls     []string                 `json:"controls,omitempty"`
 	}

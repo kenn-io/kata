@@ -2973,7 +2973,7 @@ kata cron export --all --output cron-bundle.json
 kata cron job create --uid <job-uid> --file job.json --json
 kata cron job validate --file job.json [--uid <job-uid>] [--expected-event-uid <event-uid>] [--parent <issue-ref>] [--count 5] [--from <RFC3339>]
 kata cron workflow validate --file workflow.json [--uid <workflow-uid>] [--expected-event-uid <event-uid>]
-kata cron job list [--include-deleted] --json
+kata cron job list [--all] [--include-deleted] [--status <status>[,<status>...]] --json
 kata cron job show <job-uid> --json
 kata cron job inputs <job-uid> --json
 kata cron job next <job-uid> --count 5 --json
@@ -2997,7 +2997,9 @@ kata cron guide
 kata cron runtime list --json
 kata cron runtime beat <runtime-uid> --json-input beat.json --json
 kata cron run observe <run-uid> --json-input observation.json --json
-kata cron run list [--limit 100] [--before-uid <uid>] [--job-uid <job-uid>] [--status <status>[,<status>...]] [--reason <code>] --json
+kata cron run list [--all] [--limit 100] [--before-uid <uid>] [--job-uid <job-uid>] \
+  [--status <status>[,<status>...]] [--reason <code>] [--issue-uid <uid>]... \
+  [--executor-label <label>]... [--by-teammate <name>]... [--since <rfc3339>] --json
 kata cron run show <run-uid> --json
 kata cron run stats [--job-uid <uid> | --workflow-uid <uid>] [--since <RFC3339|Nd|Nh>] [--until <RFC3339>] [--bucket day] [--timezone <IANA>] --json
 kata cron run usage <run-uid> [--json|--agent]
@@ -3029,6 +3031,20 @@ The planning-date read returns native resolved dates without changing readiness.
 and writes nothing. `--apply` records an `unknown` outcome, and `--force`
 permits a run before its stale deadline. See
 [Reap abandoned evidence](cron.md#reap-abandoned-evidence).
+
+`--all` lists jobs or runs across every non-archived project you can read and
+ignores the workspace project; it cannot be combined with `--project` and
+needs daemon API `0.109.0` or later. `kata cron job list --status` filters jobs
+by their latest run status (`running`, `succeeded`, `failed`, `cancelled`,
+`unknown`, `skipped`, or `never_ran`) on one project or with `--all`, and needs
+daemon API `0.117.0` or later. Run filters apply to one project or to `--all`.
+Repeat `--status`, `--issue-uid`, `--executor-label`, or `--by-teammate` to
+match any of the values; different filters all apply before paging. Only
+`--by-teammate` filters by teammate: the root `--teammate` attribution flag and
+`KATA_TEAMMATE` never filter a run list. `--since` takes an RFC 3339 instant.
+An empty filter value is an error. `--issue-uid`, `--executor-label`,
+`--by-teammate`, and `--since` require daemon API `0.109.0` or later. See
+[Read cron across projects](cron.md#read-cron-across-projects).
 
 ## Federation
 

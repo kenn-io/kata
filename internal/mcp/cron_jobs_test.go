@@ -3,6 +3,8 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -11,6 +13,7 @@ import (
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
@@ -499,4 +502,56 @@ func TestCronProjectPauseTools(t *testing.T) {
 	resumed := cronOK(t, f.session, "cron_project_resume", map[string]any{})
 	require.Equal(t, true, resumed["changed"])
 	require.Nil(t, resumed["project_pause"])
+}
+
+func TestCronJobsOlderDaemonOmitsLastRuns(t *testing.T) {
+	f := newCronFixture(t)
+	id := cronNewUID(t, f.session)
+	cronRecord(t, f.session, "cron_job_create", map[string]any{"uid": id, "name": "Fixture", "definition": cronDefinition()}, "job")
+	current := cronOK(t, f.session, "cron_job", map[string]any{"uid": id})
+	require.Contains(t, current, "last_run")
+	require.Nil(t, current["last_run"])
+	require.Contains(t, cronOK(t, f.session, "cron_jobs", map[string]any{}), "last_runs")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		recorder := httptest.NewRecorder()
+		f.handler.ServeHTTP(recorder, r)
+		maps.Copy(w.Header(), recorder.Header())
+		path := r.URL.Path
+		jobs := fmt.Sprintf("/api/v1/projects/%d/cron/jobs", f.project.ID)
+		if path != "/api/v1/health" && path != jobs && path != jobs+"/"+id && path != "/api/v1/cron/jobs" {
+			w.WriteHeader(recorder.Code)
+			_, _ = w.Write(recorder.Body.Bytes())
+			return
+		}
+		var body map[string]any
+		if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if path == "/api/v1/health" {
+			body["api_schema_version"] = "0.116.0"
+		} else {
+			delete(body, "last_run")
+			delete(body, "last_runs")
+		}
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Del("Content-Length")
+		w.WriteHeader(recorder.Code)
+		_, _ = w.Write(encoded)
+	}))
+	t.Cleanup(server.Close)
+	client, err := kataclient.NewWithHTTPClient(server.URL, server.Client())
+	require.NoError(t, err)
+	bound := connectTestServerWithOptions(t, Options{Client: client, ProjectID: f.project.ID, ProjectName: f.project.Name, Actor: "worker", Version: "test"})
+	shown := cronOK(t, bound, "cron_job", map[string]any{"uid": id})
+	assert.NotContains(t, shown, "last_run")
+	listed := cronOK(t, bound, "cron_jobs", map[string]any{})
+	assert.NotContains(t, listed, "last_runs")
+	fleet := connectTestServerWithOptions(t, Options{Client: client, Scope: NewAllScope(), Actor: "worker", Version: "test"})
+	fleetListed := cronOK(t, fleet, "cron_jobs", map[string]any{})
+	assert.NotContains(t, fleetListed, "last_runs")
 }
