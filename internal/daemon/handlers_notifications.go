@@ -14,6 +14,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/notification"
 	"go.kenn.io/kata/internal/teammate"
 )
@@ -59,6 +60,8 @@ func registerNotificationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		switch {
 		case noReplace && in.Body.Broadcast:
 			return nil, api.NewError(400, "validation", "replace=false cannot be combined with broadcast", "", nil)
+		case in.Body.ScheduledOn != nil && in.Body.Broadcast:
+			return nil, api.NewError(400, "validation", "scheduled_on cannot be combined with broadcast", "", nil)
 		case strings.TrimSpace(in.Body.Message) == "" || !utf8.ValidString(in.Body.Message) || len(in.Body.Message) > notification.MessageMaxBytes:
 			return nil, api.NewError(400, "validation", "message must be nonblank valid UTF-8 and at most 1024 bytes", "", nil)
 		}
@@ -154,7 +157,12 @@ func registerNotificationHandlers(humaAPI huma.API, cfg ServerConfig) {
 			} else {
 				recipients = []string{to}
 			}
-			value, err := json.Marshal(notification.Value{From: notificationSender(mutationActor, actor, in.Body.Broadcast, re != "", noReplace), Teammate: tm, Message: in.Body.Message, Re: re, Broadcast: in.Body.Broadcast})
+			// Both replace=false and follow-up requests route through
+			// POST /notifications instead of direct metadata patches; preserve
+			// the requesting actor on targeted non-reply sends so callers see
+			// the actor they submitted (for if_from clears and push-spoke writes).
+			useRequestedActor := noReplace || in.Body.ScheduledOn != nil
+			value, err := json.Marshal(notification.Value{From: notificationSender(mutationActor, actor, in.Body.Broadcast, re != "", useRequestedActor), Teammate: tm, Message: in.Body.Message, Re: re, Broadcast: in.Body.Broadcast})
 			if err != nil {
 				return nil, err
 			}
@@ -162,14 +170,27 @@ func registerNotificationHandlers(humaAPI huma.API, cfg ServerConfig) {
 			for _, recipient := range recipients {
 				patch[notification.MetadataKey(recipient)] = value
 			}
+			if in.Body.ScheduledOn != nil {
+				encoded, err := json.Marshal(*in.Body.ScheduledOn)
+				if err != nil {
+					return nil, err
+				}
+				patch["scheduled_on"] = encoded
+			}
 			return patch, nil
 		})
-		result, err := cfg.DB.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: actor})
+		result, err := cfg.DB.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{
+			IssueID: issue.ID,
+			Actor:   actor,
+		})
 		err = finishPeerFenceRejection(ctx, err)
 		if errors.Is(err, db.ErrTransactionFinalizationFailed) {
 			// A failed rollback or host cleanup is retryable; it must not read
 			// as the denial or missing comment that it may also carry.
 			return nil, internalAPIError(err)
+		}
+		if errors.Is(err, metadata.ErrInvalidValue) {
+			return nil, api.NewError(400, "invalid_metadata_value", err.Error(), "", nil)
 		}
 		if errors.Is(err, db.ErrNotFound) {
 			return nil, api.NewError(404, "comment_not_found", "comment not found", "", nil)
@@ -204,11 +225,11 @@ func registerNotificationHandlers(humaAPI huma.API, cfg ServerConfig) {
 }
 
 // notificationSender picks the stored from actor. Broadcasts and replies keep
-// the mutation actor (the push-enabled spoke's bound actor). A guarded
-// targeted send (replace=false without re) stores the requesting actor, so a
-// later clear with if_from can name the sender the caller used.
-func notificationSender(mutationActor, requestedActor string, broadcast, reply, noReplace bool) string {
-	if noReplace && !broadcast && !reply {
+// the mutation actor (the push-enabled spoke's bound actor). Targeted sends
+// that opt into useRequestedActor (replace=false or scheduled_on) store the
+// requesting actor so callers see the actor they passed.
+func notificationSender(mutationActor, requestedActor string, broadcast, reply, useRequestedActor bool) string {
+	if useRequestedActor && !broadcast && !reply {
 		return requestedActor
 	}
 	return mutationActor

@@ -1,0 +1,1 @@
+notifyIssue accepts scheduled_on to set an issue's follow-up date atomically

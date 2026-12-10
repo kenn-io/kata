@@ -726,6 +726,8 @@ Messages must be nonblank and at most 1024 UTF-8 bytes. Optional `re` links a
 comment handle or UID that needs an answer. The daemon resolves that reference
 and fixes the sender's actor; `teammate` overrides the startup teammate, with
 an empty string suppressing it. Targeted identical retries make no change.
+`kata_notify` does not take a follow-up date; set one with a separate
+`kata_set_schedule` call.
 
 After handling a request, call `{ref, to, clear: true}` to remove only that
 recipient's slot. Clear cannot include `message`, `re`, `broadcast`, or
