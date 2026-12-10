@@ -91,7 +91,10 @@ describe('SearchSettings', () => {
       vi.stubGlobal('confirm', confirm)
       const { container } = renderSettings({ postFetch, remoteHost })
       await settle()
-      expect(screen.getByText('Restart Kata to finish.')).not.toBeNull()
+      const finish = remoteHost
+        ? `Restart Kata on ${remoteHost} to finish.`
+        : 'Restart Kata to finish.'
+      expect(screen.getByText(finish)).not.toBeNull()
       await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
       expect(postFetch).not.toHaveBeenCalled()
       await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
@@ -101,7 +104,7 @@ describe('SearchSettings', () => {
       expect(message).toContain('If anyone else is connected, they disconnect briefly.')
       expect(message).toContain("If you sign in with a token, you'll need to enter it again.")
       expect(message).not.toContain('service manager')
-      expect(container.textContent).not.toContain('Restart Kata to finish.')
+      expect(container.textContent).not.toContain(finish)
       expect(screen.getByText('Restarting…')).not.toBeNull()
       await vi.advanceTimersByTimeAsync(4000)
       expect(screen.getByText('On', { exact: true })).not.toBeNull()

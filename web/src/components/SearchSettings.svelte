@@ -93,7 +93,9 @@
       status?.restart_in_progress || restartPending
         ? ''
         : status?.can_restart && canAdministerDaemon
-          ? 'Restart Kata to finish.'
+          ? remoteHost
+            ? `Restart Kata on ${remoteHost} to finish.`
+            : 'Restart Kata to finish.'
           : remoteHost
             ? `Restart the server on ${remoteHost} to finish.`
             : 'Restart the server to finish.',
