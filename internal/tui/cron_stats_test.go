@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/require"
@@ -224,41 +225,54 @@ func TestCronJobStatsLine(t *testing.T) {
 		require.Len(t, a.statsUIDs, reads, "no read for a job absent from the loaded data")
 	})
 	t.Run("a stalled read does not hold the run refresh", func(t *testing.T) {
-		m, a := cronStatsModel(t)
-		m, cmd := updateModel(m, tea.KeyPressMsg{Code: tea.KeyEnter})
-		m = deliverCron(m, cmd)
-		a.data.jobs = slices.Clone(a.data.jobs)
-		a.data.jobs[0].Name = "New title"
-		a.stats[cronStatsJobUID] = cronStatsFixture(43)
-		gate := make(chan struct{})
-		release := sync.OnceFunc(func() { close(gate) })
-		t.Cleanup(release)
-		a.statsGate = gate
-		m, cmd = updateModel(m, keyRune('r'))
-		out := make(chan tea.Msg, 8)
-		runCmdTreeConcurrently(cmd, out)
-		// Both the project refresh and job history answer while stats is gated.
-		var sawLoaded, sawHistory bool
-		// The gated read cannot answer, so a refresh that waited on it would never
-		// deliver both messages and the test would hang until the go test timeout.
-		for range 2 {
-			msg := <-out
-			switch msg.(type) {
-			case cronLoadedMsg:
-				sawLoaded = true
-			case cronHistoryMsg:
-				sawHistory = true
-			default:
-				t.Fatalf("expected project or history refresh first, got %T", msg)
+		synctest.Test(t, func(t *testing.T) {
+			m, a := cronStatsModel(t)
+			m, cmd := updateModel(m, tea.KeyPressMsg{Code: tea.KeyEnter})
+			m = deliverCron(m, cmd)
+			a.data.jobs = slices.Clone(a.data.jobs)
+			a.data.jobs[0].Name = "New title"
+			a.stats[cronStatsJobUID] = cronStatsFixture(43)
+			gate := make(chan struct{})
+			release := sync.OnceFunc(func() { close(gate) })
+			defer release()
+			a.statsGate = gate
+			m, cmd = updateModel(m, keyRune('r'))
+			out := make(chan tea.Msg, 8)
+			runCmdTreeConcurrently(cmd, out)
+			// Wait until every goroutine is blocked: the stats read on the gate,
+			// the others done. No timer is involved.
+			synctest.Wait()
+			// Both the project refresh and job history answer while stats is gated.
+			var sawLoaded, sawHistory bool
+			for range 2 {
+				select {
+				case msg := <-out:
+					switch msg.(type) {
+					case cronLoadedMsg:
+						sawLoaded = true
+					case cronHistoryMsg:
+						sawHistory = true
+					default:
+						t.Fatalf("expected project or history refresh first, got %T", msg)
+					}
+					m, _ = updateModel(m, msg)
+				default:
+					t.Fatal("refresh stalled behind statistics")
+				}
 			}
-			m, _ = updateModel(m, msg)
-		}
-		require.True(t, sawLoaded && sawHistory)
-		require.Contains(t, stripANSI(m.viewBody()), "New title")
-		require.True(t, strings.HasPrefix(cronStatsLine(t, m), "30d:      42 runs"), cronStatsLine(t, m))
-		release()
-		m, _ = updateModel(m, <-out)
-		require.True(t, strings.HasPrefix(cronStatsLine(t, m), "30d:      43 runs"), cronStatsLine(t, m))
+			require.True(t, sawLoaded && sawHistory)
+			require.Contains(t, stripANSI(m.viewBody()), "New title")
+			require.True(t, strings.HasPrefix(cronStatsLine(t, m), "30d:      42 runs"), cronStatsLine(t, m))
+			release()
+			synctest.Wait()
+			select {
+			case msg := <-out:
+				m, _ = updateModel(m, msg)
+			default:
+				t.Fatal("statistics read did not finish after the gate opened")
+			}
+			require.True(t, strings.HasPrefix(cronStatsLine(t, m), "30d:      43 runs"), cronStatsLine(t, m))
+		})
 	})
 	t.Run("wrapping statistics keeps the selected run", func(t *testing.T) {
 		m, _ := cronStatsModel(t)
