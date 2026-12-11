@@ -45,7 +45,8 @@ func TestDocbankConfigTrustedPrivateNetwork(t *testing.T) {
 		require.Equal(t, u, cfg.Docbank.URL)
 
 		_, err = readDocbank(t, fmt.Sprintf("[docbank]\nurl=%q\napi_key=\"test-key\"\n", u))
-		require.ErrorContains(t, err, "trust_private_network", "plain HTTP off loopback stays refused without the opt-in: %s", u)
+		require.ErrorContains(t, err, "pass --trust-private-network to kata docbank setup", "refusal names the setup flag: %s", u)
+		require.ErrorContains(t, err, "docbank.trust_private_network = true", "plain HTTP off loopback stays refused without the opt-in: %s", u)
 	}
 	_, err := readDocbank(t, "[docbank]\nurl=\"http://8.8.8.8:8485\"\napi_key=\"test-key\"\ntrust_private_network=true\n")
 	require.Error(t, err, "the opt-in never admits a public address")
