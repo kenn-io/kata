@@ -190,13 +190,13 @@ describe('CredentialAudit', () => {
       expect(requests).toHaveLength(2)
     })
 
-    it('asks for a manual restart when Kata does not come back in two minutes', async () => {
+    it('says the switch may already be saved when Kata does not come back in two minutes', async () => {
       await confirmSwitch(async () => {
         throw new TypeError('Failed to fetch')
       })
       await vi.advanceTimersByTimeAsync(120_000)
       expect(screen.getByRole('alert').textContent).toContain(
-        "Kata hasn't restarted. Restart the server, then switch again if Access still offers it.",
+        "Kata hasn't come back after two minutes. Check the server log: the switch may already be saved, so the next start uses per-person tokens unless you set require_token_identity = false in config.toml.",
       )
       expect(screen.getByRole('button', { name: 'Switch to per-person tokens' })).not.toBeNull()
     })

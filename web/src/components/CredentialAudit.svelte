@@ -93,7 +93,7 @@
     // A restarted server refuses this session, and postFetch then opens sign-in.
     const timer = setTimeout(() => {
       switchError =
-        "Kata hasn't restarted. Restart the server, then switch again if Access still offers it."
+        "Kata hasn't come back after two minutes. Check the server log: the switch may already be saved, so the next start uses per-person tokens unless you set require_token_identity = false in config.toml."
       switchStep = 'idle'
     }, restartWaitMs)
     signal.addEventListener('abort', () => clearTimeout(timer))
