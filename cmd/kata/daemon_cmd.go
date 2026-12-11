@@ -1946,7 +1946,10 @@ func runDaemonProcess(
 			if err := validateDaemonReplacement(requestCtx, restart.executable, nil); err != nil {
 				return err
 			}
-			return startRestart(func(err error) { slog.Warn("restart for per-person tokens failed", "err", err) })
+			return startRestart(func(err error) {
+				slog.Warn("restart for per-person tokens failed", "err", err)
+				settings.revertTokenIdentity()
+			})
 		}
 	}
 	if pg, ok := store.(*pgstore.Store); ok {

@@ -373,3 +373,45 @@ func TestDaemonSettingsRewrite(t *testing.T) {
 		})
 	}
 }
+
+// Contract: when the restart helper fails after Save returned, the switch
+// is turned back off so a later restart can't apply it, and a settings edit
+// made in between stays.
+func TestDaemonSettingsRevertsTokenIdentityAfterHelperFails(t *testing.T) {
+	_, path := settingsHome(t, "# keep\ntimezone = 'UTC'\n[auth]\ntoken = 'shared'\n")
+	t.Setenv("KATA_AUTOSTART", "")
+	initial, err := config.ReadDaemonConfig()
+	require.NoError(t, err)
+	settings := newDaemonSettings(*initial, "0123456789ab", nil)
+	var helperFailed func()
+	settings.restart = func(context.Context) error { helperFailed = settings.revertTokenIdentity; return nil }
+
+	_, err = settings.Save(t.Context(), api.DaemonSettingsInput{RequireTokenIdentity: true})
+	require.NoError(t, err)
+	saved, _, err := readDaemonConfig(path)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, append(saved, []byte("[web]\nlisten = '127.0.0.1:0'\n")...), 0o600))
+
+	helperFailed()
+
+	data, _, err := readDaemonConfig(path)
+	require.NoError(t, err)
+	after, err := config.ReadDaemonConfig()
+	require.NoError(t, err)
+	require.False(t, after.Auth.RequireTokenIdentity, string(data))
+	require.Equal(t, "shared", after.Auth.Token)
+	require.Equal(t, "127.0.0.1:0", after.Web.Listen)
+	require.Contains(t, string(data), "# keep")
+}
+
+func TestDaemonSettingsRevertLeavesAnAdminsOwnSetting(t *testing.T) {
+	const original = "[auth]\ntoken = 'shared'\n"
+	_, path := settingsHome(t, original)
+	settings := newDaemonSettings(config.DaemonConfig{}, "0123456789ab", nil)
+
+	settings.revertTokenIdentity()
+
+	data, _, err := readDaemonConfig(path)
+	require.NoError(t, err)
+	require.Equal(t, original, string(data))
+}

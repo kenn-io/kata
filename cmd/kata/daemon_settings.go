@@ -195,13 +195,47 @@ func (s *daemonSettings) validateTokenIdentity(input api.DaemonSettingsInput) er
 	return nil
 }
 
-// rewriteTokenIdentityTOML sets auth.require_token_identity, keeping the rest
-// of the text and its comments.
-func rewriteTokenIdentityTOML(data []byte) ([]byte, error) {
+// revertTokenIdentity turns a saved per-person-token switch back off after
+// the restart helper failed once Save had returned, so a later manual restart
+// can't apply a switch the admin was told failed. It changes only that key and
+// leaves any other edit made since.
+func (s *daemonSettings) revertTokenIdentity() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	path, err := config.DaemonConfigPath()
+	if err == nil {
+		var data []byte
+		var existed bool
+		data, existed, err = readDaemonConfig(path)
+		var current struct {
+			Auth struct {
+				RequireTokenIdentity bool `toml:"require_token_identity"`
+			} `toml:"auth"`
+		}
+		if err == nil && existed {
+			if decodeErr := toml.Unmarshal(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), &current); decodeErr != nil || !current.Auth.RequireTokenIdentity {
+				return
+			}
+			var reverted []byte
+			if reverted, err = setTokenIdentityTOML(data, false); err == nil {
+				err = writeConfigSnapshot(path, data, existed, reverted)
+			}
+		}
+	}
+	if err != nil {
+		slog.Warn("turn per-person tokens back off after a failed restart", "err", err)
+	}
+}
+
+// rewriteTokenIdentityTOML sets auth.require_token_identity to true, keeping
+// the rest of the text and its comments.
+func rewriteTokenIdentityTOML(data []byte) ([]byte, error) { return setTokenIdentityTOML(data, true) }
+
+func setTokenIdentityTOML(data []byte, value bool) ([]byte, error) {
 	bom := []byte{0xef, 0xbb, 0xbf}
 	hasBOM := bytes.HasPrefix(data, bom)
 	data = bytes.TrimPrefix(data, bom)
-	const setting = "require_token_identity = true\n"
+	setting := fmt.Sprintf("require_token_identity = %t\n", value)
 	inline := false
 	rewritten, inserted, err := rewriteTOMLKeys(data, []string{"auth"}, []byte(setting), func(path []string, node *unstable.Node) bool {
 		if slices.Equal(path, []string{"auth"}) && node.Value().Kind == unstable.InlineTable {
@@ -231,7 +265,7 @@ func rewriteTokenIdentityTOML(data []byte) ([]byte, error) {
 			return nil, err
 		}
 		auth, _ := document["auth"].(map[string]any)
-		auth["require_token_identity"] = true
+		auth["require_token_identity"] = value
 		encoded, err := toml.Marshal(map[string]any{"auth": auth})
 		if err != nil {
 			return nil, err
