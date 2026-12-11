@@ -188,3 +188,39 @@ func TestFederationStatusShowsSavedSyncRetry(t *testing.T) {
 		require.Nil(t, got[paused.ID].SyncRetry, name)
 	}
 }
+
+type countingRetryStore struct {
+	db.Storage
+	reads *int
+}
+
+func (s countingRetryStore) FederationSyncRetries(context.Context) ([]byte, error) {
+	*s.reads++
+	return nil, nil
+}
+
+// A status response with no spoke binding has nothing to attach a saved hold
+// to, so it skips the database read.
+func TestFederationStatusWithoutSpokeSkipsSavedSyncRetryRead(t *testing.T) {
+	ctx := t.Context()
+	t.Setenv("KATA_HOME", t.TempDir())
+	store, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "kata.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	reads := 0
+	server := daemon.NewServer(daemon.ServerConfig{
+		DB:   countingRetryStore{Storage: store, reads: &reads},
+		Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true},
+	})
+	t.Cleanup(func() { require.NoError(t, server.Close()) })
+	httpServer := httptest.NewServer(server.Handler())
+	t.Cleanup(httpServer.Close)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, httpServer.URL+"/api/v1/federation/status", nil)
+	require.NoError(t, err)
+	request.Header.Set("Authorization", "Bearer bootstrap-test-token")
+	response, err := httpServer.Client().Do(request)
+	require.NoError(t, err)
+	defer func() { _ = response.Body.Close() }()
+	require.Equal(t, http.StatusOK, response.StatusCode)
+	require.Zero(t, reads)
+}

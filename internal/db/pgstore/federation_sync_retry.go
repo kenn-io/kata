@@ -10,8 +10,15 @@ import (
 
 const federationSyncRetriesKey = "federation_sync_retries"
 
+// federationSyncRetryStamp is the part of a saved value that names its writer.
+type federationSyncRetryStamp struct {
+	PID   int64  `json:"pid"`
+	Token string `json:"token"`
+}
+
 // SaveFederationSyncRetries writes the runner leader's holds, stamping the lease
-// session's pid so the pid names the lock holder. Empty data removes the holds.
+// session's pid and the lease's token so a reader can tell this lease's row from
+// an earlier leader's. Empty data removes the holds.
 // It runs on the pool, so it never waits behind a lease check, and writes only
 // while the lease's token row still holds this lease's token: a former leader's
 // late save finds the successor's token and writes nothing. The pool's
@@ -38,7 +45,7 @@ func (s *Store) saveFederationSyncRetries(ctx context.Context, lease *federation
 	} else {
 		_, err = s.ExecContext(ctx, `WITH lease AS (`+federationLeaseGuard+`)
 			INSERT INTO meta(key,value)
-			SELECT $3, pg_catalog.jsonb_set($4::jsonb, '{pid}', pg_catalog.to_jsonb($5::int))::text FROM lease
+			SELECT $3, ($4::jsonb || pg_catalog.jsonb_build_object('pid', $5::int, 'token', $2::text))::text FROM lease
 			ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
 			federationLeaseTokenKey, lease.token, federationSyncRetriesKey, string(data), lease.pid)
 	}
@@ -51,9 +58,8 @@ func (s *Store) saveFederationSyncRetries(ctx context.Context, lease *federation
 // FederationSyncRetries returns the saved holds while the session that wrote
 // them still holds the runner lock, and nil otherwise: no row, no runner, a
 // different runner, or a value this reader cannot parse. A dead writer's row
-// stays in meta until the next leader saves a change; if that leader's session
-// gets the dead writer's exact pid (also possible after a PostgreSQL restart),
-// the old holds show until it stops. That is accepted.
+// stays in meta until the next leader saves a change, and its token no longer
+// matches the token row, even when the new leader's session reuses its pid.
 //
 // The daemon that holds the lease reads its holds in memory, so it gets nothing
 // here, which keeps a failing save from leaving its own old row on screen.
@@ -63,12 +69,13 @@ func (s *Store) FederationSyncRetries(ctx context.Context) ([]byte, error) {
 	if s.federationLease.held.Load() != nil {
 		return nil, nil
 	}
-	var value string
+	var value, token string
 	var pid sql.NullInt64
-	err := s.QueryRowContext(ctx, `SELECT m.value, l.pid
+	err := s.QueryRowContext(ctx, `SELECT m.value, t.value, l.pid
 		FROM meta m
+		JOIN meta t ON t.key=$3
 		LEFT JOIN pg_catalog.pg_locks l ON `+federationRunnerLockMatch+`
-		WHERE m.key=$2`, "kata:federation:runner:"+s.schema, federationSyncRetriesKey).Scan(&value, &pid)
+		WHERE m.key=$2`, "kata:federation:runner:"+s.schema, federationSyncRetriesKey, federationLeaseTokenKey).Scan(&value, &token, &pid)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -80,10 +87,8 @@ func (s *Store) FederationSyncRetries(ctx context.Context) ([]byte, error) {
 	if s.federationLease.held.Load() != nil || !pid.Valid {
 		return nil, nil
 	}
-	var stamp struct {
-		PID int64 `json:"pid"`
-	}
-	if json.Unmarshal([]byte(value), &stamp) != nil || stamp.PID != pid.Int64 {
+	var stamp federationSyncRetryStamp
+	if json.Unmarshal([]byte(value), &stamp) != nil || stamp.PID != pid.Int64 || stamp.Token != token {
 		return nil, nil
 	}
 	return []byte(value), nil
