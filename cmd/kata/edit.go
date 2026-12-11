@@ -131,18 +131,6 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 		// Relationship checks need canonical identity before submission.
 		// Ordinary edits resolve the project inside the mutation instead.
 		withLinks := len(parentRefSlice)+len(removeParentRefSlice)+len(blocks)+len(blockedBy)+len(related)+len(removeBlocks)+len(removeBlockedBy)+len(removeRelated) > 0
-		// At least one mutation must be present, mirroring the daemon's check
-		// but surfaced client-side so an empty edit doesn't waste a roundtrip
-		// or ask to run kata init. `actor` is added below and doesn't count.
-		if len(payload) == 0 && !withLinks {
-			return &cliError{
-				Message: "pass at least one of --title, --body, --body-file, --body-stdin, --owner, --priority, " +
-					"--parent, --blocks, --blocked-by, --related, " +
-					"--remove-parent, --remove-blocks, --remove-blocked-by, --remove-related",
-				Kind:     kindValidation,
-				ExitCode: ExitValidation,
-			}
-		}
 		project, issue, err := prepareIssueMutation(cmd, args[0], withLinks)
 		if err != nil {
 			return err
@@ -179,6 +167,18 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 			payload["links_delta"] = linksDelta
 		}
 
+		// At least one mutation must be present, mirroring the daemon's check
+		// but surfaced client-side so an empty edit doesn't waste a roundtrip.
+		// `actor` is added below and doesn't count toward "real" mutations.
+		if len(payload) == 0 {
+			return &cliError{
+				Message: "pass at least one of --title, --body, --body-file, --body-stdin, --owner, --priority, " +
+					"--parent, --blocks, --blocked-by, --related, " +
+					"--remove-parent, --remove-blocks, --remove-blocked-by, --remove-related",
+				Kind:     kindValidation,
+				ExitCode: ExitValidation,
+			}
+		}
 		actor, _ := resolveActor(ctx, flags.As, nil)
 		payload["actor"] = actor
 		encoded, err := json.Marshal(payload)

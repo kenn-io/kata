@@ -569,3 +569,22 @@ func TestInitOfferRepoNamedArchivedStillOffers(t *testing.T) {
 	assert.Equal(t, "archived-documents", boundName(t, dir))
 	issueByTitle(t, env, "archived-documents", "fix login")
 }
+
+// An empty noninteractive edit in an unlinked folder keeps main's error: the
+// missing workspace project, rather than a complaint about missing edit options.
+func TestInitOfferEmptyEditKeepsMissingWorkspaceError(t *testing.T) {
+	env, dir := offerEnv(t)
+	stubIsTTY(t, false)
+
+	_, _, wantErr := runTyped(t, env, dir, "", "edit", "abc4", "--title", "x", "--json")
+	require.Error(t, wantErr)
+	var want *cliError
+	require.ErrorAs(t, wantErr, &want)
+	require.NotContains(t, want.Message, "pass at least one of")
+
+	_, _, err := runTyped(t, env, dir, "", "edit", "abc4", "--json")
+
+	got := requireCLIError(t, err, want.ExitCode)
+	assert.Equal(t, want.Message, got.Message)
+	assert.NotContains(t, got.Message, "pass at least one of")
+}
