@@ -1,3 +1,4 @@
+import type { Locator } from '@playwright/test'
 import { isRecord } from '../src/test/fetch'
 import { commandWidthExcess } from './copy-command'
 import { expect, test } from './fixtures'
@@ -529,7 +530,7 @@ test('a new Inbox scrolls its setup panel to the docs links', async ({ page, kat
 })
 
 test('the empty Inbox keeps its text and option icons aligned', async ({ page, kata }) => {
-  await kata.launch(page, '/kata?view=inbox')
+  const credentials = await kata.launch(page, '/kata?view=inbox')
   const heading = page.getByText('Your Inbox is empty')
   const description = page.getByText('Kata tracks tasks and handoffs')
   const options = page.locator('.first-run-option')
@@ -556,17 +557,44 @@ test('the empty Inbox keeps its text and option icons aligned', async ({ page, k
     })
     for (const left of lineLefts) expect(Math.abs(left - headingLeft)).toBeLessThan(1)
 
-    const iconOffsets = await options.evaluateAll((rows) =>
-      rows.map((row) => {
-        const icon = row.querySelector(':scope > svg')!
-        const title = row.querySelector('.first-run-option-copy > div')!
-        const range = document.createRange()
-        range.selectNodeContents(title)
-        const firstLine = range.getClientRects()[0]!
-        const iconBox = icon.getBoundingClientRect()
-        return iconBox.top + iconBox.height / 2 - (firstLine.top + firstLine.height / 2)
-      }),
-    )
-    for (const offset of iconOffsets) expect(Math.abs(offset)).toBeLessThan(1)
+    for (const offset of await iconOffsets(options)) expect(Math.abs(offset)).toBeLessThan(1)
   }
+
+  // Once the workspace has a task, the empty Inbox keeps only the GitHub option.
+  const issue = await kata.seedIssue(page, credentials, { title: 'Closed before the Inbox' })
+  const closed = await kata.request(
+    page,
+    credentials,
+    'POST',
+    `/api/v1/projects/${issue.project_id}/issues/${issue.uid}/actions/close`,
+    {
+      actor: 'user-a',
+      reason: 'done',
+      message: 'Closed so the workspace has a task outside the Inbox.',
+      evidence: [{ type: 'test', command: 'make test' }],
+    },
+  )
+  expect(closed.ok()).toBe(true)
+  await page.setViewportSize({ width: 360, height: 800 })
+  await page.reload()
+  await expect(heading).toBeHidden()
+  await expect(options).toHaveCount(1)
+  const github = options.locator('.first-run-option-copy')
+  await expect(github).toHaveCSS('text-align', 'left')
+  for (const offset of await iconOffsets(options)) expect(Math.abs(offset)).toBeLessThan(1)
 })
+
+// How far each option icon's center sits from the center of its title's first line.
+function iconOffsets(options: Locator) {
+  return options.evaluateAll((rows) =>
+    rows.map((row) => {
+      const icon = row.querySelector(':scope > svg')!
+      const title = row.querySelector('.first-run-option-copy > div')!
+      const range = document.createRange()
+      range.selectNodeContents(title)
+      const firstLine = range.getClientRects()[0]!
+      const iconBox = icon.getBoundingClientRect()
+      return iconBox.top + iconBox.height / 2 - (firstLine.top + firstLine.height / 2)
+    }),
+  )
+}
