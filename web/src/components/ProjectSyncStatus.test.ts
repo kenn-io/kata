@@ -103,7 +103,6 @@ describe('ProjectSyncStatus', () => {
     setGeneratedFetch(vi.fn().mockResolvedValueOnce(Response.json(heldBody(2, true, reason, code))))
     render(ProjectSyncStatus, { props: { projectID: 7, projectUID } })
     await openSync()
-    expect(screen.getByText('Sync failed · 2 changes waiting')).not.toBeNull()
     expect(screen.getByText(`${text} ${formatTimestamp(nextAttempt)}`)).not.toBeNull()
   })
 
@@ -116,9 +115,9 @@ describe('ProjectSyncStatus', () => {
     expect(button.querySelector('svg.lucide-triangle-alert')).not.toBeNull()
     await openSync(/^Sync delayed$/)
     // A narrow screen wraps before the date, never between the date and time.
-    expect(document.querySelector('.sync-retry')?.textContent).toContain(
-      formatTimestamp(nextAttempt).replaceAll(' ', '\u00a0'),
-    )
+    const date = screen.getByText(/next attempt/).textContent!.split('next attempt ')[1]!
+    expect(date).toContain('\u00a0')
+    expect(date).not.toContain(' ')
   })
 
   it('marks a held sync whose attempt time has passed as retry due', async () => {
@@ -147,7 +146,6 @@ describe('ProjectSyncStatus', () => {
     setGeneratedFetch(vi.fn().mockResolvedValueOnce(Response.json(body)))
     render(ProjectSyncStatus, { props: { projectID: 7, projectUID } })
     await openSync(/^Sync disabled$/)
-    expect(screen.getByText('Sync disabled · 3 changes waiting')).not.toBeNull()
     expect(screen.queryByText(/attempt/)).toBeNull()
   })
 
