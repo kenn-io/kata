@@ -527,3 +527,41 @@ test('a new Inbox scrolls its setup panel to the docs links', async ({ page, kat
     await expect(docs.getByRole('link', { name: 'Quickstart' })).toBeInViewport({ ratio: 1 })
   }
 })
+
+test('the empty Inbox keeps its text and option icons aligned', async ({ page, kata }) => {
+  await page.setViewportSize({ width: 1440, height: 800 })
+  await kata.launch(page, '/kata?view=inbox')
+  const heading = page.getByText('Your Inbox is empty')
+  const description = page.getByText('Kata tracks tasks and handoffs')
+  const options = page.locator('.first-run-option')
+  await expect(options).toHaveCount(2)
+
+  for (const size of [
+    { width: 1440, height: 800 },
+    { width: 360, height: 800 },
+  ]) {
+    await page.setViewportSize(size)
+    const headingLeft = await heading.evaluate((element) => {
+      const range = document.createRange()
+      range.selectNodeContents(element)
+      return range.getBoundingClientRect().left
+    })
+    const lineLefts = await description.evaluate((element) => {
+      const range = document.createRange()
+      range.selectNodeContents(element)
+      return [...range.getClientRects()].filter((rect) => rect.width > 0).map((rect) => rect.left)
+    })
+    expect(lineLefts.length).toBeGreaterThan(0)
+    for (const left of lineLefts) expect(Math.abs(left - headingLeft)).toBeLessThan(1)
+
+    const iconOffsets = await options.evaluateAll((rows) =>
+      rows.map((row) => {
+        const icon = row.querySelector(':scope > svg')
+        const copy = row.querySelector('.first-run-option-copy')
+        if (!icon || !copy) throw new Error('option row is missing its icon or copy')
+        return icon.getBoundingClientRect().top - copy.getBoundingClientRect().top
+      }),
+    )
+    expect(Math.max(...iconOffsets) - Math.min(...iconOffsets)).toBeLessThan(1)
+  }
+})

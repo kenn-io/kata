@@ -1806,6 +1806,7 @@
   }
   .first-run-description {
     margin: 0 0 10px;
+    text-align: left;
     color: var(--text-secondary);
     font-size: var(--font-size-sm);
   }
@@ -1838,14 +1839,12 @@
     width: 100%;
   }
 
-  .github-import {
-    align-items: flex-start;
-  }
   .first-run-option + .github-import {
     border-top: 1px solid var(--border-default);
   }
-  .github-import svg {
+  .first-run-option > :global(svg) {
     flex: none;
+    align-self: flex-start;
     margin-top: 4px;
   }
   .github-import-title {
