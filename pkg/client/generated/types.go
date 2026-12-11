@@ -4320,7 +4320,7 @@ type FederationSyncRetry struct {
 	// Failures Consecutive attempts by this binding that ended for this reason. 0 when only a hub-wide pause holds it.
 	Failures int64 `json:"failures"`
 
-	// HTTPStatus Hub response status of the last attempt, or 0 when no answer arrived. When failures is 0, the status that started the hub-wide pause.
+	// HTTPStatus Hub response status of the last attempt, or 0 when no answer arrived. When failures is 0, the status of the refusal that set the current hub-wide pause deadline.
 	HTTPStatus int64 `json:"http_status"`
 
 	// NextAttemptAt Earliest time of the next attempt. The attempt happens on the runner's first pass at or after this time. When failures is 0, a hub-wide pause holds only downloads, and uploads may continue before it.

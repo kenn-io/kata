@@ -6,7 +6,7 @@ import type { FederationSyncRetryReason } from './federationSyncRetryReason.ts'
 export interface FederationSyncRetry {
   /** Consecutive attempts by this binding that ended for this reason. 0 when only a hub-wide pause holds it. */
   failures: number
-  /** Hub response status of the last attempt, or 0 when no answer arrived. When failures is 0, the status that started the hub-wide pause. */
+  /** Hub response status of the last attempt, or 0 when no answer arrived. When failures is 0, the status of the refusal that set the current hub-wide pause deadline. */
   http_status: number
   /** Earliest time of the next attempt. The attempt happens on the runner's first pass at or after this time. When failures is 0, a hub-wide pause holds only downloads, and uploads may continue before it. */
   next_attempt_at: string

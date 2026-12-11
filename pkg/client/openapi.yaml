@@ -3903,7 +3903,7 @@ components:
           format: int64
           type: integer
         http_status:
-          description: Hub response status of the last attempt, or 0 when no answer arrived. When failures is 0, the status that started the hub-wide pause.
+          description: Hub response status of the last attempt, or 0 when no answer arrived. When failures is 0, the status of the refusal that set the current hub-wide pause deadline.
           format: int64
           type: integer
         next_attempt_at:
