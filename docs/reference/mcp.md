@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-12-09
+last_edited: 2026-12-10
 ---
 
 # Model Context Protocol server
@@ -164,8 +164,9 @@ enabled = true
 projects = ["example-project"] # or all_projects = true
 ```
 
-In identity mode, remove `[mcp] token_file` and `token_env`; startup rejects
-either setting. `[mcp] actor` and `KATA_MCP_ACTOR` also have no effect here.
+In identity mode, `[mcp] token_file`, `token_env`, `actor`, `KATA_MCP_TOKEN_FILE`,
+and `KATA_MCP_ACTOR` have no effect. Releases before API `0.123.0` refuse to
+start when a token setting is present.
 Missing, invalid, expired, revoked, and bootstrap tokens receive HTTP 401.
 Each session stays bound to the exact token that initialized it. To switch
 tokens, initialize a new session, even when both tokens name the same actor. Token administration remains available only through the explicitly

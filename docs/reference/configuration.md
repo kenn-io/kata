@@ -12,10 +12,13 @@ bindings, local per-machine overrides, and daemon settings.
 ## Validation by command
 
 Several commands read only the configuration sections they use: TUI preferences
-and connection, federation spoke authentication,
-`kata federation embedding-recipe`, and `kata doctor`'s daemon lookup. Those
+and connection, federation spoke authentication, `kata search`'s
+`[search].default_status`, `kata federation embedding-recipe`, and
+`kata doctor`'s daemon lookup. Those
 commands still reject bad values and unknown keys in the sections they read,
-including `[tui]`, `[search]`, and the daemon catalog. Only `kata doctor`'s
+including `[tui]`, `[search]`, and the daemon catalog. `kata search` validates
+only `default_status`, and only when `--status` is omitted; it leaves
+`[search.embeddings]` to the daemon. Only `kata doctor`'s
 configuration check and `kata daemon start` validate the full configuration.
 
 ## Closing-session transcripts
@@ -533,6 +536,27 @@ Because retries compare the effective priority, a retry whose effective
 priority changed, for example because the default changed between attempts,
 gets `idempotency_mismatch`; see [the CLI reference](cli.md).
 
+## Default status for search
+
+To make `kata search` skip closed issues by default, add `[search]` to the
+invoking CLI client's `<KATA_HOME>/config.toml`:
+
+```toml
+[search]
+default_status = "open"
+```
+
+Valid values are `open`, `closed` and `all`. An explicit `--status` overrides
+the default, so `--status closed` searches closed issues and `--status all`
+searches both again. Without this setting, `kata search` finds open and closed
+issues.
+
+The CLI reads this setting for each search, so you do not need to restart the
+daemon. It uses the invoking client's config even when connecting to a remote
+or named daemon, and it applies only to `kata search`. When `--status` is
+omitted, an invalid value makes `kata search` fail before it contacts the
+daemon. The daemon ignores `default_status`, and `kata doctor` checks it.
+
 ## Agent hook preferences
 
 When another plugin or tool already delivers the Kata contract for an agent and
@@ -672,9 +696,10 @@ fix the setting and restart. See [Startup sections](mcp.md#startup-sections)
 for IDs and availability rules.
 
 In Kata 0.23.0 and later, identity mode (`[auth] require_token_identity = true`)
-uses each caller's identity bearer at `/mcp`. Remove `[mcp] token_file` and
-`token_env` in this mode; either setting stops startup. Because the token
-determines the actor, Kata ignores `[mcp] actor`. See
+uses each caller's identity bearer at `/mcp`. Kata ignores `[mcp] token_file`
+and `token_env` in this mode; releases before API `0.123.0` refuse to start
+with either one. Because the token determines the actor, Kata also ignores
+`[mcp] actor`. See
 [Daemon mount with identity tokens](mcp.md#daemon-mount-with-identity-tokens)
 for authentication and session behavior. Kata 0.21.0 and 0.22.0 require
 `kata mcp serve --http` with a user token in this mode.
@@ -1091,8 +1116,9 @@ trust_private_network = true
 require_token_identity = true
 ```
 
-Restart the daemon with this configuration, then create per-user tokens with
-the bootstrap token:
+Restart the daemon with this configuration, or
+[switch from **Settings** > **Access**](../guide/web-ui.md#switch-to-per-person-tokens)
+in the web UI. Then create per-user tokens with the bootstrap token:
 
 ```sh
 export KATA_AUTH_TOKEN=bootstrap-admin-token

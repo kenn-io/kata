@@ -1927,7 +1927,7 @@ func runDaemonProcess(
 		start: func(work func(context.Context)) bool { return workers.Go(func() { work(ctx) }) },
 	}
 	if restart != nil {
-		localSetup.restart = func() error {
+		startRestart := func(exited func(error)) error {
 			var output bytes.Buffer
 			// The helper acquires the start lock before replacing this daemon.
 			return kitdaemon.StartDetached(context.WithoutCancel(ctx), kitdaemon.StartDetachedOptions{
@@ -1940,8 +1940,18 @@ func runDaemonProcess(
 					if err == nil {
 						return
 					}
-					localSetup.restartExited(fmt.Errorf("restart failed: %w: %s", err, strings.TrimSpace(output.String())))
+					exited(fmt.Errorf("restart failed: %w: %s", err, strings.TrimSpace(output.String())))
 				},
+			})
+		}
+		localSetup.restart = func() error { return startRestart(localSetup.restartExited) }
+		settings.restart = func(requestCtx context.Context) error {
+			if err := validateDaemonReplacement(requestCtx, restart.executable, nil); err != nil {
+				return err
+			}
+			return startRestart(func(err error) {
+				slog.Warn("restart for per-person tokens failed", "err", err)
+				settings.revertTokenIdentity()
 			})
 		}
 	}
