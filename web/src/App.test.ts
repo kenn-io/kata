@@ -2081,6 +2081,40 @@ describe('App', () => {
     expect(screen.queryByRole('status', { name: 'Active connection' })).toBeNull()
   })
 
+  it('trusts a loaded workspace over a cached down server status', async () => {
+    vi.useFakeTimers()
+    history.replaceState(null, '', '/kata?view=all-open')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const target = new URL(requestURL(input), window.location.origin)
+        if (target.pathname === '/api/v1/ui/daemons') {
+          return Response.json({
+            daemons: [
+              { id: 'example-local', url: '', default: true, auth: 'none', health: 'down' },
+            ],
+          })
+        }
+        if (target.pathname.endsWith('/api/v1/ui/references')) {
+          return Response.json({ issues: [], labels: [], owners: [], projects: [] })
+        }
+        if (target.pathname.endsWith('/api/v1/ui/snapshot')) {
+          return Response.json(snapshot(), { headers: { ETag: '"snapshot-1"' } })
+        }
+        return Response.json({})
+      }),
+    )
+    render(App)
+    await vi.advanceTimersByTimeAsync(0)
+    await tick()
+    expect(screen.getByRole('button', { name: /Example issue/ })).not.toBeNull()
+    expect(screen.queryByRole('status', { name: 'Active connection' })).toBeNull()
+  })
+
   it('fences browser authority when project creation rejects the session', async () => {
     history.replaceState(null, '', '/kata#direct=1')
     sessionStorage.setItem(
