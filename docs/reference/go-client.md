@@ -157,8 +157,9 @@ global `--daemon` flag:
 api, err := client.Discover(ctx, client.DiscoverOptions{Daemon: "example-workspace"})
 ```
 
-The named entry replaces every other selection source and ignores `Workspace`.
-`Discover` resolves it with the same catalog rules as `--daemon`:
+The named entry replaces every other selection source and ignores `Workspace`;
+a blank name counts as no name. `Discover` resolves a named entry with the
+same catalog rules as `--daemon`:
 
 - A remote entry resolves `token` > `token_file` > `token_env`.
   `KATA_AUTH_TOKEN` overrides the catalog credential without reading its source.
