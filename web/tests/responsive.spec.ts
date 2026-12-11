@@ -169,7 +169,10 @@ test.describe('on a phone', () => {
     const first = page.getByRole('tab', { name: 'General' })
     const last = page.getByRole('tab', { name: 'Access' })
     await page.goto(`${kata.origin}/kata?view=settings&section=attachments`)
-    await expect(page.getByRole('tab', { name: 'Attachments' })).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByRole('tab', { name: 'Attachments' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
     const general = (await tabs.locator('.kit-tabs__label').first().boundingBox())!
     let rowY = general.y
     for (const tab of await tabs.getByRole('tab').all()) {

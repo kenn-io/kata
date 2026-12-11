@@ -119,21 +119,18 @@ describe('DocbankSettings', () => {
     ['settings', notFound, false],
     ['task', found, true],
     ['task', notFound, false],
-  ] as const)(
-    'shows why setup failed in %s',
-    async (part, after, offeredAgain) => {
-      vi.useFakeTimers()
-      vi.stubGlobal('confirm', () => true)
-      const { fetcher } = daemon(found, { ...after, error: 'docbank vault is locked' })
-      render(DocbankSettings, { part, postFetch: fetcher })
-      await settle()
-      await fireEvent.click(connect()!)
-      await until(() => expect(screen.getByText("Couldn't connect Docbank.")).toBeTruthy())
-      expect(screen.getByText('docbank vault is locked')).toBeTruthy()
-      if (offeredAgain) expect(connect()).toHaveProperty('disabled', false)
-      else expect(connect()).toBeNull()
-    },
-  )
+  ] as const)('shows why setup failed in %s', async (part, after, offeredAgain) => {
+    vi.useFakeTimers()
+    vi.stubGlobal('confirm', () => true)
+    const { fetcher } = daemon(found, { ...after, error: 'docbank vault is locked' })
+    render(DocbankSettings, { part, postFetch: fetcher })
+    await settle()
+    await fireEvent.click(connect()!)
+    await until(() => expect(screen.getByText("Couldn't connect Docbank.")).toBeTruthy())
+    expect(screen.getByText('docbank vault is locked')).toBeTruthy()
+    if (offeredAgain) expect(connect()).toHaveProperty('disabled', false)
+    else expect(connect()).toBeNull()
+  })
 
   const manual =
     "Docbank is on the machine running Kata, but Kata can't restart itself to connect it, so kata docbank setup won't work here. Add this to Kata's config.toml, then stop and start Kata the way you first started it, such as with its service manager:"
