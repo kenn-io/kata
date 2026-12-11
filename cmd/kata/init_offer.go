@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -29,9 +30,15 @@ func restoreHint(err error) bool {
 }
 
 // personAtTerminal reports whether a person can answer a question: human
-// output, not --quiet, and stdin and stdout are terminals.
+// output, not --quiet, and stdin, stdout, and stderr are terminals.
 func personAtTerminal(cmd *cobra.Command) bool {
-	return currentOutputMode() == outputHuman && !flags.Quiet && cronEditTerminal(cmd)
+	return currentOutputMode() == outputHuman && !flags.Quiet && cronEditTerminal(cmd) && stderrIsTerminal(cmd)
+}
+
+// stderrIsTerminal reports whether the prompt's stream reaches a person.
+func stderrIsTerminal(cmd *cobra.Command) bool {
+	f, ok := cmd.ErrOrStderr().(*os.File)
+	return ok && isTTY(f)
 }
 
 // canOfferInit reports whether kata init could link start for a person at a

@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/creack/pty"
 	"github.com/spf13/cobra"
@@ -21,6 +22,8 @@ import (
 )
 
 const offerOrigin = "https://github.com/example-org/spoke-project.git"
+
+const closeReason = "superseded by the rewritten login flow tracked in another task now"
 
 // offerEnv is a daemon plus an unlinked git checkout of offerOrigin.
 func offerEnv(t *testing.T, opts ...testenv.Option) (*testenv.Env, string) {
@@ -96,17 +99,22 @@ func runWithStdin(t *testing.T, env *testenv.Env, dir string, stdin *os.File, ar
 	out, err := os.Create(stdoutPath) //nolint:gosec // test-controlled path
 	require.NoError(t, err)
 	defer func() { _ = out.Close() }()
-	var errBuf bytes.Buffer
+	stderrPath := filepath.Join(t.TempDir(), "stderr")
+	errFile, err := os.Create(stderrPath) //nolint:gosec // test-controlled path
+	require.NoError(t, err)
+	defer func() { _ = errFile.Close() }()
 	cmd := newRootCmd()
 	cmd.SetIn(stdin)
 	cmd.SetOut(out)
-	cmd.SetErr(&errBuf)
+	cmd.SetErr(errFile)
 	cmd.SetArgs(append([]string{"--workspace", dir}, args...))
 	cmd.SetContext(contextWithBaseURL(t.Context(), env.URL))
 	runErr := cmd.Execute()
 	bs, readErr := os.ReadFile(stdoutPath) //nolint:gosec // test-controlled path
 	require.NoError(t, readErr)
-	return string(bs), errBuf.String(), runErr
+	es, readErr := os.ReadFile(stderrPath) //nolint:gosec // test-controlled path
+	require.NoError(t, readErr)
+	return string(bs), string(es), runErr
 }
 
 // runAtPTY runs kata with a pseudo-terminal stdin that receives typed, as a
@@ -441,8 +449,8 @@ func TestInitOfferDoesNotAsk(t *testing.T) {
 		"agent":             {setup: unlinked("create", "fix login", "--agent"), terminal: true, fails: true},
 		"quiet":             {setup: unlinked("create", "fix login", "--quiet"), terminal: true, fails: true},
 		"piped stdin":       {setup: unlinked("create", "fix login"), fails: true},
-		"close --dry":       {setup: withIssue(func(s string) []string { return []string{"close", s, "--dry"} }), terminal: true},
-		"move --dry":        {setup: withIssue(func(s string) []string { return []string{"move", s, "other-project", "--dry"} }), terminal: true},
+		"close --dry":       {setup: unlinked("close", "abc4", "--wontfix", "-m", closeReason, "--dry"), terminal: true, fails: true, noProject: true},
+		"move --dry":        {setup: unlinked("move", "abc4", "other-project", "--dry"), terminal: true, fails: true, noProject: true},
 		"invalid priority":  {setup: unlinked("create", "fix login", "--priority", "42"), terminal: true},
 		"other project":     {setup: unlinked("comment", "other-project#abc4", "-m", "hi"), terminal: true, fails: true},
 		"--project":         {setup: unlinked("create", "fix login", "--project", "missing-project"), terminal: true},
@@ -484,8 +492,55 @@ func TestInitOfferDoesNotAsk(t *testing.T) {
 	}
 }
 
+// TestInitOfferSkipsWhenStderrRedirected: stdin and stdout are terminals but
+// stderr is a file, so the prompt would be invisible and Kata must return its
+// original error without prompting or reading stdin.
+func TestInitOfferSkipsWhenStderrRedirected(t *testing.T) {
+	env, dir := offerEnv(t)
+	stubIsTTY(t, false)
+	_, _, want := runTyped(t, env, dir, "y\n", "create", "fix login")
+	wantErr := requireCLIError(t, want, ExitNotFound)
+
+	errFile, err := os.Create(filepath.Join(t.TempDir(), "stderr")) //nolint:gosec // test-controlled path
+	require.NoError(t, err)
+	defer func() { _ = errFile.Close() }()
+	saved := isTTY
+	isTTY = func(f *os.File) bool { return f.Fd() != errFile.Fd() }
+	t.Cleanup(func() { isTTY = saved })
+	// An unwritten pipe blocks a read, so a prompt that waits fails the test.
+	pr, pw, err := os.Pipe()
+	require.NoError(t, err)
+	defer func() { _ = pr.Close(); _ = pw.Close() }()
+	resetFlags(t)
+	out, err := os.Create(filepath.Join(t.TempDir(), "stdout")) //nolint:gosec // test-controlled path
+	require.NoError(t, err)
+	defer func() { _ = out.Close() }()
+	cmd := newRootCmd()
+	cmd.SetIn(pr)
+	cmd.SetOut(out)
+	cmd.SetErr(errFile)
+	cmd.SetArgs([]string{"--workspace", dir, "create", "fix login"})
+	cmd.SetContext(contextWithBaseURL(t.Context(), env.URL))
+	done := make(chan error, 1)
+	go func() { done <- cmd.Execute() }()
+
+	var runErr error
+	select {
+	case runErr = <-done:
+	case <-time.After(10 * time.Second):
+		_ = pw.Close()
+		t.Fatal("kata waited for input on an invisible prompt")
+	}
+
+	got, readErr := os.ReadFile(errFile.Name())
+	require.NoError(t, readErr)
+	assert.NotContains(t, string(got), initOfferPrompt)
+	assert.Equal(t, wantErr.Message, requireCLIError(t, runErr, wantErr.ExitCode).Message)
+	assert.NoFileExists(t, filepath.Join(dir, config.ProjectConfigFilename))
+}
+
 func TestInitOfferBindingNamesUnknownProject(t *testing.T) {
-	const reason = "superseded by the rewritten login flow tracked in another task now"
+	const reason = closeReason
 	bind := func(t *testing.T, dir, name string) []byte {
 		t.Helper()
 		require.NoError(t, config.WriteProjectConfig(dir, name))
