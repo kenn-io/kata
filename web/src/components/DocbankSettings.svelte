@@ -12,7 +12,7 @@
   } from '../lib/api/generated'
 
   interface Props {
-    /** Task renders only Connect, for a failed attachment; Settings renders its own section. */
+    /** Task renders only the next step for a failed attachment; Settings renders its own section. */
     part: 'task' | 'settings'
     /**
      * Reads and saves on the daemon serving this page, bypassing the daemon
@@ -153,6 +153,15 @@
 
 {#snippet errorIcon()}<CircleAlertIcon />{/snippet}
 
+{#snippet manual()}
+  <p class="settings-note">
+    Docbank is on the machine running Kata, but Kata can't restart itself to connect it. Add this to
+    Kata's config.toml, then stop and start Kata the way you first started it, such as with its
+    service manager:
+  </p>
+  <CopyCommand label="config" command={config} wrap={false} />
+{/snippet}
+
 {#snippet status()}
   {#if lost}
     <Notice
@@ -189,6 +198,8 @@
         onclick={() => void connect()}
       />
       {#if connecting}<span class="note" role="status">Restarting Kata…</span>{/if}
+    {:else if found}
+      {@render manual()}
     {/if}
   {/if}
 {:else}
@@ -214,12 +225,7 @@
               {#if connecting}<span class="settings-note" role="status">Restarting Kata…</span>{/if}
             </div>
           {:else if found}
-            <p class="settings-note">
-              Docbank is on the machine running Kata, but Kata can't restart itself to connect it.
-              Add this to Kata's config.toml, then stop and start Kata the way you first started it,
-              such as with its service manager:
-            </p>
-            <CopyCommand label="config" command={config} wrap={false} />
+            {@render manual()}
           {:else}
             <p class="settings-note">
               Docbank isn't on the machine running Kata. Install it, or set it up with:

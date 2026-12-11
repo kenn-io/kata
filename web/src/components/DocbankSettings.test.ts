@@ -145,20 +145,19 @@ describe('DocbankSettings', () => {
     },
   )
 
+  const manual =
+    "Docbank is on the machine running Kata, but Kata can't restart itself to connect it. Add this to Kata's config.toml, then stop and start Kata the way you first started it, such as with its service manager:"
+
   test.each([
     [
       'settings',
       notFound,
       "Docbank isn't on the machine running Kata. Install it, or set it up with:",
     ],
-    [
-      'settings',
-      stuck,
-      "Docbank is on the machine running Kata, but Kata can't restart itself to connect it. Add this to Kata's config.toml, then stop and start Kata the way you first started it, such as with its service manager:",
-    ],
+    ['settings', stuck, manual],
     ['settings', found, undefined],
     ['task', notFound, undefined],
-    ['task', stuck, undefined],
+    ['task', stuck, manual],
     ['task', found, undefined],
   ] as const)(
     'offers Connect in %s only when it can work (%#)',
@@ -171,7 +170,7 @@ describe('DocbankSettings', () => {
         return
       }
       expect(connect()).toBeNull()
-      if (part === 'task') expect(container.textContent?.trim()).toBe('')
+      if (part === 'task' && docbank === notFound) expect(container.textContent?.trim()).toBe('')
       else {
         expect(screen.getByText(explanation!)).toBeTruthy()
         const config = screen.queryByRole('button', {
