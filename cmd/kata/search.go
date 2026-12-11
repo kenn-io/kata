@@ -172,13 +172,21 @@ per match.`,
 			}
 			bs := response.Body
 			if r := response.JSON200; r != nil {
-				for _, hint := range searchhint.EmptyLexical(r.Query, r.Mode, len(r.Results), cursor == "") {
-					if bs, err = reportHint(cmd, bs, cliHint{Code: hint.Code, Message: hint.Message}); err != nil {
-						return err
+				hints, err := defaultStatusHint(ctx, cmd, apiClient, pid, *params, defaulted, len(r.Results) == 0 && cursor == "")
+				if err != nil {
+					return err
+				}
+				// A hidden match proves some issue contains every word, so the
+				// every-word advice would be wrong beside it.
+				if hints == nil {
+					for _, hint := range searchhint.EmptyLexical(r.Query, r.Mode, len(r.Results), cursor == "") {
+						hints = append(hints, cliHint{Code: hint.Code, Message: hint.Message})
 					}
 				}
-				if bs, err = reportDefaultStatusHint(ctx, cmd, bs, apiClient, pid, *params, defaulted, len(r.Results) == 0 && cursor == ""); err != nil {
-					return err
+				for _, hint := range hints {
+					if bs, err = reportHint(cmd, bs, hint); err != nil {
+						return err
+					}
 				}
 			}
 			if err := printSearchResults(cmd, bs, projectName); err != nil {
@@ -209,21 +217,21 @@ per match.`,
 	return cmd
 }
 
-// reportDefaultStatusHint adds an excluded_<status> hint when an empty first
-// page was narrowed by [search].default_status and an issue with the other
-// status contains every query word. The probe is lexical because a semantic
-// leg returns the nearest issue for any query. A failed probe adds nothing.
-func reportDefaultStatusHint(ctx context.Context, cmd *cobra.Command, body []byte, apiClient *kataclient.Client, pid int64, params generated.SearchIssuesQuery, defaulted string, emptyFirstPage bool) ([]byte, error) {
+// defaultStatusHint returns an excluded_<status> hint when an empty first page
+// was narrowed by [search].default_status and an issue with the other status
+// contains every query word. The probe is lexical because a semantic leg
+// returns the nearest issue for any query. A failed probe returns no hint.
+func defaultStatusHint(ctx context.Context, cmd *cobra.Command, apiClient *kataclient.Client, pid int64, params generated.SearchIssuesQuery, defaulted string, emptyFirstPage bool) ([]cliHint, error) {
 	hidden := map[string]string{"open": "closed", "closed": "open"}[defaulted]
 	if hidden == "" || !emptyFirstPage || (flags.Quiet && currentOutputMode() != outputJSON) {
-		return body, nil
+		return nil, nil
 	}
 	params.Status, params.Limit, params.Mode = new(generated.SearchIssuesQueryStatus(hidden)), new(int64(1)), new(generated.Lexical)
 	probe, err := apiClient.SearchIssuesWithResponse(ctx, &generated.SearchIssuesRequestOptions{
 		PathParams: &generated.SearchIssuesPath{ProjectID: pid}, Query: &params,
 	})
 	if err != nil || probe.JSON200 == nil || len(probe.JSON200.Results) == 0 {
-		return body, nil
+		return nil, nil
 	}
 	commands, err := retryCommand(cmd, "search", []string{"--status", "all"}, []string{"limit", "include-deleted", "lexical", "hybrid", "semantic", "label", "no-label"})
 	if err != nil {
@@ -234,7 +242,7 @@ func reportDefaultStatusHint(ctx context.Context, cmd *cobra.Command, body []byt
 		next = commands.PowerShell
 	}
 	message := fmt.Sprintf("no %s issues match; [search].default_status hides %s matches; see %s", defaulted, hidden, next)
-	return reportHint(cmd, body, cliHint{Code: "excluded_" + hidden, Message: message, Next: next})
+	return []cliHint{{Code: "excluded_" + hidden, Message: message, Next: next}}, nil
 }
 
 // searchByMeaningOffHint names the searched profile's home, since Settings and

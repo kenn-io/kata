@@ -971,10 +971,11 @@ first page is empty, Kata runs one lexical search with the same filters for the
 other status. When an issue with that status contains every query word, it
 prints a hint to stderr, for example
 `Hint: no open issues match; [search].default_status hides closed matches; see kata search --status all -- login`.
-An explicit `--status` prints no such hint. `--quiet` suppresses the hint. JSON
-output includes a `hints` entry with code `excluded_closed` or `excluded_open`,
-the message, and `next`, a retry command that keeps your scope, output, mode,
-limit and label flags.
+This hint replaces the every-word hint above. An explicit `--status` prints no
+such hint. `--quiet` suppresses it on stderr. JSON output, with or without
+`--quiet`, includes a `hints` entry with code `excluded_closed` or
+`excluded_open`, the message, and `next`, a retry command that keeps your
+scope, output, mode, limit and label flags.
 
 When a local daemon has search by meaning turned off, the first page of
 `kata search` prints a setup hint to stderr, including with `--lexical`, naming
