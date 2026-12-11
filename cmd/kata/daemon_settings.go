@@ -166,32 +166,20 @@ func (s *daemonSettings) save(input api.DaemonSettingsInput) (api.DaemonSettings
 	if err := s.validate(input); err != nil {
 		return api.DaemonSettings{}, err
 	}
-	if input.Timezone != nil || input.Backup != nil {
-		if err := s.writeLocked(input); err != nil {
-			return api.DaemonSettings{}, err
-		}
-	}
-	if input.ConnectDocbank {
-		s.connectDocbankLocked()
-	}
-	return s.statusLocked(), nil
-}
-
-func (s *daemonSettings) writeLocked(input api.DaemonSettingsInput) error {
 	path, err := config.DaemonConfigPath()
 	if err != nil {
-		return err
+		return api.DaemonSettings{}, err
 	}
 	original, existed, err := readDaemonConfig(path)
 	if err != nil {
-		return err
+		return api.DaemonSettings{}, err
 	}
 	proposed, err := rewriteSettingsTOML(original, input)
 	if err != nil {
-		return err
+		return api.DaemonSettings{}, err
 	}
 	if err := writeConfigSnapshot(path, original, existed, proposed); err != nil {
-		return err
+		return api.DaemonSettings{}, err
 	}
 	next, err := config.ReadDaemonConfig()
 	if err == nil {
@@ -199,9 +187,12 @@ func (s *daemonSettings) writeLocked(input api.DaemonSettingsInput) error {
 	}
 	if err != nil {
 		_, restoreErr := restoreConfigSnapshot(path, original, existed, proposed)
-		return errors.Join(err, restoreErr)
+		return api.DaemonSettings{}, errors.Join(err, restoreErr)
 	}
-	return nil
+	if input.ConnectDocbank {
+		s.connectDocbankLocked()
+	}
+	return s.statusLocked(), nil
 }
 
 func (s *daemonSettings) validate(input api.DaemonSettingsInput) error {
