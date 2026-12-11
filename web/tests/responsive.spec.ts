@@ -557,11 +557,15 @@ test('the empty Inbox keeps its text and option icons aligned', async ({ page, k
     const iconOffsets = await options.evaluateAll((rows) =>
       rows.map((row) => {
         const icon = row.querySelector(':scope > svg')
-        const copy = row.querySelector('.first-run-option-copy')
-        if (!icon || !copy) throw new Error('option row is missing its icon or copy')
-        return icon.getBoundingClientRect().top - copy.getBoundingClientRect().top
+        const title = row.querySelector('.first-run-option-copy > div')
+        if (!icon || !title) throw new Error('option row is missing its icon or title')
+        const range = document.createRange()
+        range.selectNodeContents(title)
+        const firstLine = range.getClientRects()[0]
+        const iconBox = icon.getBoundingClientRect()
+        return iconBox.top + iconBox.height / 2 - (firstLine.top + firstLine.height / 2)
       }),
     )
-    expect(Math.max(...iconOffsets) - Math.min(...iconOffsets)).toBeLessThan(1)
+    for (const offset of iconOffsets) expect(Math.abs(offset)).toBeLessThan(1)
   }
 })

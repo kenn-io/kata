@@ -1845,7 +1845,7 @@
   .first-run-option > :global(svg) {
     flex: none;
     align-self: flex-start;
-    margin-top: 4px;
+    margin-top: 1px;
   }
   .github-import-title {
     font-weight: var(--font-weight-semibold, 600);
