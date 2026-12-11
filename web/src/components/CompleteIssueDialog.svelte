@@ -31,6 +31,8 @@
     onCancel,
   }: Props = $props()
 
+  const missingID = $props.id()
+
   type CloseReason = 'done' | 'wontfix' | 'duplicate' | 'superseded'
   type DoneEvidence = 'test' | 'commit' | 'pr' | 'reviewed-paths' | 'external'
 
@@ -119,16 +121,33 @@
     return completeReason === 'wontfix' ? `optional; ${minimum} if written` : minimum
   }
 
-  function canComplete(): boolean {
+  function missingReason(): string | undefined {
     const length = completeMessage.trim().length
-    if (completeReason === 'wontfix') return length === 0 || length >= messageMinimum()
-    if (length < messageMinimum()) return false
-    if (completeReason === 'done') return evidenceValue.trim().length > 0
-    if (completeReason === 'duplicate' || completeReason === 'superseded') {
-      return targetIssue.trim().length > 0
+    if (completeReason === 'done' && evidenceValue.trim().length === 0) {
+      return 'Add the evidence value for the selected type.'
     }
-    return true
+    if (
+      (completeReason === 'duplicate' || completeReason === 'superseded') &&
+      targetIssue.trim().length === 0
+    ) {
+      return 'Add the target issue.'
+    }
+    if (completeReason === 'wontfix') {
+      return length > 0 && length < messageMinimum()
+        ? `Write at least ${messageMinimum()} characters, or leave the note empty.`
+        : undefined
+    }
+    if (length < messageMinimum()) {
+      return `Write at least ${messageMinimum()} characters in the note.`
+    }
+    return undefined
   }
+
+  function canComplete(): boolean {
+    return missingReason() === undefined
+  }
+
+  const missing = $derived(pending || disabled ? undefined : missingReason())
 
   function closeRequest(): KataTaskCloseRequest {
     const message = completeMessage.trim()
@@ -204,9 +223,10 @@
           </select>
         </label>
         <label>
-          <span>Evidence value</span>
+          <span>Evidence value <small>(required)</small></span>
           <input
             aria-label="Evidence value"
+            required
             bind:value={evidenceValue}
             placeholder={evidenceType === 'reviewed-paths'
               ? 'path/one, path/two'
@@ -252,6 +272,9 @@
   </div>
 
   {#snippet footer()}
+    {#if missing}
+      <p class="complete-missing" id={missingID}>{missing}</p>
+    {/if}
     <Button size="sm" label="Cancel" onclick={closeCompleteDialog} disabled={pending} />
     <Button
       size="sm"
@@ -261,17 +284,24 @@
       onclick={() => {
         void completeIssue()
       }}
+      focusableWhenDisabled={missing !== undefined}
+      ariaDescribedby={missing ? missingID : undefined}
       disabled={pending || disabled || !canComplete()}
     />
   {/snippet}
 </Modal>
 
 <style>
-  .complete-error {
+  .complete-error,
+  .complete-missing {
     margin: 0;
     color: var(--accent-red);
     font-size: var(--font-size-xs);
     overflow-wrap: anywhere;
+  }
+  .complete-missing {
+    flex: 1 1 16rem;
+    margin-right: auto;
   }
   .complete-dialog {
     display: grid;
@@ -307,7 +337,8 @@
     font-weight: var(--font-weight-medium);
   }
 
-  .complete-message small {
+  .complete-message small,
+  .complete-evidence small {
     color: var(--text-muted);
     font-size: var(--font-size-xs);
     font-weight: 500;
