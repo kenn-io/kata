@@ -1664,7 +1664,7 @@ type federationSyncRetryReader interface {
 // spoke binding it is holding back. This daemon's runner answers first;
 // otherwise the leader's saved holds do.
 func addFederationSyncRetryStatus(ctx context.Context, cfg ServerConfig, body *api.FederationStatusBody) {
-	var saved map[int64]api.SavedSyncRetry
+	var saved map[int64]api.FederationSyncRetry
 	if reader, ok := cfg.DB.(federationSyncRetryReader); ok {
 		if data, err := reader.FederationSyncRetries(ctx); err == nil && len(data) > 0 {
 			saved, _ = api.DecodeSyncRetries(data)
@@ -1681,9 +1681,8 @@ func addFederationSyncRetryStatus(ctx context.Context, cfg ServerConfig, body *a
 				continue
 			}
 		}
-		if hold, ok := saved[status.ProjectID]; ok && !savedRetryOutdated(hold, *status) {
-			retry := hold.FederationSyncRetry
-			status.SyncRetry = &retry
+		if hold, ok := saved[status.ProjectID]; ok {
+			status.SyncRetry = &hold
 		}
 	}
 }
@@ -1696,21 +1695,6 @@ func federationPauseHubURL(ctx context.Context, store db.Storage, projectID int6
 		return ""
 	}
 	return binding.HubURL
-}
-
-// savedRetryOutdated reports whether the project's sync results, which the
-// leader writes before it changes a hold, show a hold the leader has since
-// cleared or replaced: a later error, or a pull that started and succeeded after
-// the hold. A pull that started before the hold cannot have seen it, so its
-// success leaves the hold. Times compare at the millisecond the database keeps.
-// A push success does not count, since uploads continue during a hold.
-func savedRetryOutdated(hold api.SavedSyncRetry, status api.FederationProjectStatus) bool {
-	after := func(at *time.Time) bool {
-		return at != nil && at.Truncate(time.Millisecond).After(hold.RecordedAt.Truncate(time.Millisecond))
-	}
-	pulledSince := after(status.LastPullSuccessAt) && after(status.LastPullStartedAt) &&
-		!status.LastPullSuccessAt.Before(*status.LastPullStartedAt)
-	return pulledSince || after(status.LastErrorAt)
 }
 
 // omitFederationStatusErrors clears every error text in statuses and flags a

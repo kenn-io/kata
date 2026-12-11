@@ -9,11 +9,8 @@ import (
 )
 
 func TestSyncRetriesCodec(t *testing.T) {
-	want := map[int64]api.SavedSyncRetry{
-		7: {
-			FederationSyncRetry: api.FederationSyncRetry{Reason: "refused", HTTPStatus: 403, Failures: 2, NextAttemptAt: time.Date(2026, 1, 1, 0, 15, 0, 0, time.UTC)},
-			RecordedAt:          time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
-		},
+	want := map[int64]api.FederationSyncRetry{
+		7: {Reason: "refused", HTTPStatus: 403, Failures: 2, NextAttemptAt: time.Date(2026, 1, 1, 0, 15, 0, 0, time.UTC)},
 	}
 	data, err := api.EncodeSyncRetries(want)
 	require.NoError(t, err)

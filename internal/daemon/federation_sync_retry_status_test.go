@@ -133,15 +133,12 @@ func TestFederationStatusShowsSavedSyncRetry(t *testing.T) {
 		return project
 	}
 	held, paused := spoke("held-project", 42), spoke("paused-project", 43)
-	// The saved holds are long past: they stay until the runner retries.
+	// The saved holds are long past: they stay until the runner retries, and a
+	// failed save can leave an old one until the next successful save.
 	past := time.Date(2020, 1, 1, 0, 15, 0, 0, time.UTC)
 	refused := api.FederationSyncRetry{Reason: "refused", HTTPStatus: http.StatusForbidden, Failures: 5, NextAttemptAt: past}
 	pause := api.FederationSyncRetry{Reason: "unavailable", HTTPStatus: http.StatusTooManyRequests, NextAttemptAt: past}
-	recorded := past.Add(-time.Hour)
-	save := func(retry api.FederationSyncRetry) api.SavedSyncRetry {
-		return api.SavedSyncRetry{FederationSyncRetry: retry, RecordedAt: recorded}
-	}
-	saved, err := api.EncodeSyncRetries(map[int64]api.SavedSyncRetry{held.ID: save(refused), paused.ID: save(pause)})
+	saved, err := api.EncodeSyncRetries(map[int64]api.FederationSyncRetry{held.ID: refused, paused.ID: pause})
 	require.NoError(t, err)
 	live := api.FederationSyncRetry{Reason: "unavailable", HTTPStatus: http.StatusServiceUnavailable, Failures: 1, NextAttemptAt: past.Add(time.Hour)}
 
@@ -191,72 +188,4 @@ func TestFederationStatusShowsSavedSyncRetry(t *testing.T) {
 		require.Nil(t, got[held.ID].SyncRetry, name)
 		require.Nil(t, got[paused.ID].SyncRetry, name)
 	}
-}
-
-// A saved hold the leader recorded before a later pull success or error is a
-// copy the leader failed to refresh: the status leaves it out.
-func TestFederationStatusHidesOutdatedSavedSyncRetry(t *testing.T) {
-	ctx := t.Context()
-	t.Setenv("KATA_HOME", t.TempDir())
-	store, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "kata.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	recorded := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
-	spoke := func(name string, hubProjectID int64) db.Project {
-		project, err := store.CreateProject(ctx, name)
-		require.NoError(t, err)
-		_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
-			ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
-			HubProjectID: hubProjectID, HubProjectUID: project.UID, ReplayHorizonEventID: 1, Enabled: true,
-		})
-		require.NoError(t, err)
-		return project
-	}
-	pulled, failed, pushed, earlier := spoke("pulled-project", 41), spoke("failed-project", 42), spoke("pushed-project", 43), spoke("earlier-project", 44)
-	later := recorded.Add(time.Minute)
-	require.NoError(t, store.RecordFederationSyncPullStarted(ctx, pulled.ID, later))
-	require.NoError(t, store.RecordFederationSyncPullSuccess(ctx, pulled.ID, later))
-	require.NoError(t, store.RecordFederationSyncError(ctx, failed.ID, errors.New("hub refused"), later))
-	require.NoError(t, store.RecordFederationSyncPushSuccess(ctx, pushed.ID, later))
-	require.NoError(t, store.RecordFederationSyncPullSuccess(ctx, earlier.ID, recorded.Add(-time.Minute)))
-	// A pull that started before the hold and finished after it, as when another
-	// project's refusal lands mid-pull.
-	straddling := spoke("straddling-project", 45)
-	require.NoError(t, store.RecordFederationSyncPullStarted(ctx, straddling.ID, recorded.Add(-time.Minute)))
-	require.NoError(t, store.RecordFederationSyncPullSuccess(ctx, straddling.ID, later))
-
-	hold := api.SavedSyncRetry{
-		Reason:        "refused",
-		HTTPStatus:    http.StatusForbidden,
-		Failures:      1,
-		NextAttemptAt: recorded.Add(time.Hour),
-		RecordedAt:    recorded,
-	}
-	saved, err := api.EncodeSyncRetries(map[int64]api.SavedSyncRetry{pulled.ID: hold, failed.ID: hold, pushed.ID: hold, earlier.ID: hold, straddling.ID: hold})
-	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{
-		DB:   savedRetryStore{Storage: store, data: saved},
-		Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true},
-	})
-	t.Cleanup(func() { require.NoError(t, server.Close()) })
-	httpServer := httptest.NewServer(server.Handler())
-	t.Cleanup(httpServer.Close)
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, httpServer.URL+"/api/v1/federation/status", nil)
-	require.NoError(t, err)
-	request.Header.Set("Authorization", "Bearer bootstrap-test-token")
-	response, err := httpServer.Client().Do(request)
-	require.NoError(t, err)
-	defer func() { _ = response.Body.Close() }()
-	require.Equal(t, http.StatusOK, response.StatusCode)
-	var body api.FederationStatusBody
-	require.NoError(t, json.UnmarshalRead(response.Body, &body))
-	statuses := map[int64]api.FederationProjectStatus{}
-	for _, status := range body.Statuses {
-		statuses[status.ProjectID] = status
-	}
-	require.Nil(t, statuses[pulled.ID].SyncRetry, "a later pull success cleared the hold")
-	require.Nil(t, statuses[failed.ID].SyncRetry, "a later error replaced the hold")
-	require.Equal(t, &hold.FederationSyncRetry, statuses[pushed.ID].SyncRetry, "a push alone does not clear a hold")
-	require.Equal(t, &hold.FederationSyncRetry, statuses[earlier.ID].SyncRetry, "a pull before the hold is the hold's own turn")
-	require.Equal(t, &hold.FederationSyncRetry, statuses[straddling.ID].SyncRetry, "a pull that started before the hold does not clear it")
 }

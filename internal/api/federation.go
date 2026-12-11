@@ -228,28 +228,20 @@ type FederationSyncRetry struct {
 // keeps for the runner leader's sync retries.
 const syncRetriesValueVersion = 1
 
-// SavedSyncRetry is a hold as the runner leader saved it, with the time the
-// leader last changed it. A daemon reading the copy compares that time with the
-// project's later sync results to tell a hold the leader has since cleared.
-type SavedSyncRetry struct {
-	FederationSyncRetry
-	RecordedAt time.Time `json:"recorded_at"`
-}
-
 type syncRetriesValue struct {
-	Version int                      `json:"version"`
-	Retries map[int64]SavedSyncRetry `json:"retries"`
+	Version int                           `json:"version"`
+	Retries map[int64]FederationSyncRetry `json:"retries"`
 }
 
 // EncodeSyncRetries encodes the runner leader's holds, keyed by project ID, for
 // the database copy other daemons read.
-func EncodeSyncRetries(retries map[int64]SavedSyncRetry) ([]byte, error) {
+func EncodeSyncRetries(retries map[int64]FederationSyncRetry) ([]byte, error) {
 	return json.Marshal(syncRetriesValue{Version: syncRetriesValueVersion, Retries: retries})
 }
 
 // DecodeSyncRetries decodes a saved copy. A value of a newer version, or one
 // that does not decode, returns an error and no holds.
-func DecodeSyncRetries(data []byte) (map[int64]SavedSyncRetry, error) {
+func DecodeSyncRetries(data []byte) (map[int64]FederationSyncRetry, error) {
 	var value syncRetriesValue
 	if err := json.Unmarshal(data, &value); err != nil {
 		return nil, fmt.Errorf("decode federation sync retries: %w", err)

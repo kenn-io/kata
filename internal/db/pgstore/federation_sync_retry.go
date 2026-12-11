@@ -44,6 +44,8 @@ func (s *Store) SaveFederationSyncRetries(ctx context.Context, data []byte) erro
 //
 // The daemon that holds the lease reads its holds in memory, so it gets nothing
 // here, which keeps a failing save from leaving its own old row on screen.
+// On another daemon, a save that keeps failing can leave an old hint until the
+// next successful save.
 func (s *Store) FederationSyncRetries(ctx context.Context) ([]byte, error) {
 	if s.federationLease.conn.Load() != nil {
 		return nil, nil

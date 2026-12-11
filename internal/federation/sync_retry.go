@@ -88,10 +88,8 @@ type hubRetry struct {
 	status        int
 	delay         time.Duration
 	nextAttemptAt time.Time
-	// recordedAt is when the pause last changed.
-	recordedAt time.Time
-	probeID    uint64
-	probeUntil time.Time
+	probeID       uint64
+	probeUntil    time.Time
 }
 
 type syncRetry struct {
@@ -109,8 +107,6 @@ type syncRetry struct {
 	// recorded cannot erase it. blockedFor compares it that way.
 	held      bool
 	updatedAt time.Time
-	// recordedAt is when the schedule was last recorded.
-	recordedAt time.Time
 }
 
 // NewSyncRetries returns an empty schedule set with random jitter.
@@ -161,16 +157,12 @@ func (s *SyncRetries) retryLocked(projectID int64) (api.FederationSyncRetry, boo
 
 // snapshot copies what FederationSyncRetry reports for every project that has
 // a schedule or sits under a hub pause, keyed by project ID.
-func (s *SyncRetries) snapshot() map[int64]api.SavedSyncRetry {
+func (s *SyncRetries) snapshot() map[int64]api.FederationSyncRetry {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := map[int64]api.SavedSyncRetry{}
+	out := map[int64]api.FederationSyncRetry{}
 	save := func(projectID int64, retry api.FederationSyncRetry) {
-		recorded := s.states[projectID].recordedAt
-		if pause := s.hubs[s.projectHubs[projectID]]; pause.recordedAt.After(recorded) && pause.nextAttemptAt.After(time.Now()) {
-			recorded = pause.recordedAt
-		}
-		out[projectID] = api.SavedSyncRetry{FederationSyncRetry: retry, RecordedAt: recorded}
+		out[projectID] = retry
 	}
 	for projectID := range s.states {
 		if retry, ok := s.retryLocked(projectID); ok {
@@ -294,7 +286,7 @@ func (s *SyncRetries) recordSchedule(projectID int64, identity, target [32]byte,
 		ok = false
 	}
 	s.next++
-	next := syncRetry{identity: identity, target: target, held: held, version: s.next, updatedAt: updatedAt, recordedAt: completed.UTC().Round(0)}
+	next := syncRetry{identity: identity, target: target, held: held, version: s.next, updatedAt: updatedAt}
 	if hadPrevious && started != nil && previous.version != *started && previous.target == target {
 		next.identity, next.held = target, true
 		if previous.held {
@@ -419,12 +411,8 @@ func (s *SyncRetries) recordHubUnavailable(hubURL string, started uint64, status
 		version = previous.version
 		status = previous.status
 	}
-	recordedAt := previous.recordedAt
-	if version != previous.version || !ok {
-		recordedAt = completed.UTC().Round(0)
-	}
 	s.hubs[key] = hubRetry{
-		version: version, status: status, delay: delay, nextAttemptAt: nextAt, recordedAt: recordedAt,
+		version: version, status: status, delay: delay, nextAttemptAt: nextAt,
 		probeID: probeID, probeUntil: probeUntil,
 	}
 	return max(nextAt.Sub(completed), 0)
@@ -710,7 +698,7 @@ type syncRetryStore interface {
 // row. The first call always saves, even an empty set, so it replaces the
 // previous leader's row.
 func newSyncRetryCopier(store syncRetryStore, retries *SyncRetries, onError func(error)) func(context.Context) {
-	var written map[int64]api.SavedSyncRetry
+	var written map[int64]api.FederationSyncRetry
 	failing, wrote := false, false
 	return func(ctx context.Context) {
 		holds := retries.snapshot()
