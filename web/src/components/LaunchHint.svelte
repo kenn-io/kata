@@ -43,4 +43,10 @@
   :global(.launch-sign-in) {
     margin-bottom: var(--space-6);
   }
+
+  @media (max-width: 640px), (pointer: coarse) {
+    :global(.kit-button.launch-sign-in) {
+      min-height: 44px;
+    }
+  }
 </style>
