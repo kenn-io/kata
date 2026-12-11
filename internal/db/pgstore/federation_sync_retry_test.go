@@ -53,12 +53,10 @@ func TestFederationSyncRetriesFollowTheRunnerLock(t *testing.T) {
 		assert.NotContains(t, meta.Key, "federation_sync_retries.")
 	}
 
-	oldPID := pgstore.FederationLeasePIDForTest(leader)
 	require.NoError(t, release())
 	assert.Nil(t, read(follower), "no runner, no hint, though the row is stored")
-	var rows int
-	require.NoError(t, follower.QueryRowContext(ctx, `SELECT count(*) FROM meta WHERE starts_with(key, 'federation_sync_retries.')`).Scan(&rows))
-	assert.Equal(t, 1, rows)
+	var oldKey string
+	require.NoError(t, follower.QueryRowContext(ctx, `SELECT key FROM meta WHERE starts_with(key, 'federation_sync_retries.')`).Scan(&oldKey))
 
 	// A successor that never writes hides the old leader's row.
 	successor, _, err := follower.AcquireFederationRunnerLease(ctx)
@@ -69,7 +67,9 @@ func TestFederationSyncRetriesFollowTheRunnerLock(t *testing.T) {
 	require.NoError(t, follower.SaveFederationSyncRetries(ctx, syncRetriesData(t, 3)))
 	holds = read(other)
 	assert.Equal(t, 3, holds[1].Failures)
-	require.NoError(t, pgstore.SaveFederationSyncRetriesAsForTest(ctx, leader, oldPID, syncRetriesData(t, 9)))
+	// The old leader's save in flight at release lands under its own key.
+	_, err = leader.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,$2)`, oldKey, string(syncRetriesData(t, 9)))
+	require.NoError(t, err)
 	holds = read(other)
 	assert.Equal(t, 3, holds[1].Failures)
 	require.Error(t, leader.SaveFederationSyncRetries(ctx, syncRetriesData(t, 9)), "the old leader no longer holds the lock")

@@ -3289,7 +3289,7 @@ func monitorFederationRunnerLease(
 	afterCheck func(context.Context),
 ) error {
 	defer startSyncRetryCopier(ctx, afterCheck)()
-	ticker := time.NewTicker(federationLeaseMonitorInterval)
+	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		select {
@@ -3303,9 +3303,6 @@ func monitorFederationRunnerLease(
 		}
 	}
 }
-
-// federationLeaseMonitorInterval paces the lease check.
-const federationLeaseMonitorInterval = 100 * time.Millisecond
 
 const syncRetryCopyInterval = time.Second
 

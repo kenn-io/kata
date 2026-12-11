@@ -18,10 +18,6 @@ func (s *Store) SaveFederationSyncRetries(ctx context.Context, data []byte) erro
 	if pid == 0 {
 		return errors.New("postgres federation runner lease is not held")
 	}
-	return s.saveFederationSyncRetries(ctx, pid, data)
-}
-
-func (s *Store) saveFederationSyncRetries(ctx context.Context, pid int64, data []byte) error {
 	key := federationSyncRetriesKey + strconv.FormatInt(pid, 10)
 	var err error
 	if len(data) == 0 {

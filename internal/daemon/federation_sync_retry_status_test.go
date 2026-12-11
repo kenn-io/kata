@@ -108,11 +108,15 @@ func TestFederationStatusShowsSyncRetry(t *testing.T) {
 // leader: its runner holds nothing, and the database holds the leader's copy.
 type savedRetryStore struct {
 	db.Storage
-	data map[int64]api.FederationSyncRetry
-	err  error
+	data  map[int64]api.FederationSyncRetry
+	err   error
+	reads *int
 }
 
 func (s savedRetryStore) FederationSyncRetries(context.Context) (map[int64]api.FederationSyncRetry, error) {
+	if s.reads != nil {
+		*s.reads++
+	}
 	return s.data, s.err
 }
 
@@ -122,25 +126,6 @@ func TestFederationStatusShowsSavedSyncRetry(t *testing.T) {
 	store, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "kata.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	spoke := func(name string, hubProjectID int64) db.Project {
-		project, err := store.CreateProject(ctx, name)
-		require.NoError(t, err)
-		_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
-			ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
-			HubProjectID: hubProjectID, HubProjectUID: project.UID, ReplayHorizonEventID: 1, Enabled: true,
-		})
-		require.NoError(t, err)
-		return project
-	}
-	held, paused := spoke("held-project", 42), spoke("paused-project", 43)
-	// The saved holds are long past: they stay until the runner retries, and a
-	// failed save can leave an old one until the next successful save.
-	past := time.Date(2020, 1, 1, 0, 15, 0, 0, time.UTC)
-	refused := api.FederationSyncRetry{Reason: "refused", HTTPStatus: http.StatusForbidden, Failures: 5, NextAttemptAt: past}
-	pause := api.FederationSyncRetry{Reason: "unavailable", HTTPStatus: http.StatusTooManyRequests, NextAttemptAt: past}
-	saved := map[int64]api.FederationSyncRetry{held.ID: refused, paused.ID: pause}
-	live := api.FederationSyncRetry{Reason: "unavailable", HTTPStatus: http.StatusServiceUnavailable, Failures: 1, NextAttemptAt: past.Add(time.Hour)}
-
 	read := func(t *testing.T, store savedRetryStore, liveRetry func(int64, string) (api.FederationSyncRetry, bool)) map[int64]api.FederationProjectStatus {
 		t.Helper()
 		server := daemon.NewServer(daemon.ServerConfig{
@@ -167,6 +152,30 @@ func TestFederationStatusShowsSavedSyncRetry(t *testing.T) {
 		return statuses
 	}
 
+	// With no spoke listed, nothing can show a saved hold, so status skips the read.
+	reads := 0
+	read(t, savedRetryStore{Storage: store, reads: &reads}, nil)
+	require.Zero(t, reads)
+
+	spoke := func(name string, hubProjectID int64) db.Project {
+		project, err := store.CreateProject(ctx, name)
+		require.NoError(t, err)
+		_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+			ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+			HubProjectID: hubProjectID, HubProjectUID: project.UID, ReplayHorizonEventID: 1, Enabled: true,
+		})
+		require.NoError(t, err)
+		return project
+	}
+	held, paused := spoke("held-project", 42), spoke("paused-project", 43)
+	// The saved holds are long past: they stay until the runner retries, and a
+	// failed save can leave an old one until the next successful save.
+	past := time.Date(2020, 1, 1, 0, 15, 0, 0, time.UTC)
+	refused := api.FederationSyncRetry{Reason: "refused", HTTPStatus: http.StatusForbidden, Failures: 5, NextAttemptAt: past}
+	pause := api.FederationSyncRetry{Reason: "unavailable", HTTPStatus: http.StatusTooManyRequests, NextAttemptAt: past}
+	saved := map[int64]api.FederationSyncRetry{held.ID: refused, paused.ID: pause}
+	live := api.FederationSyncRetry{Reason: "unavailable", HTTPStatus: http.StatusServiceUnavailable, Failures: 1, NextAttemptAt: past.Add(time.Hour)}
+
 	got := read(t, savedRetryStore{Storage: store, data: saved}, nil)
 	require.Equal(t, &refused, got[held.ID].SyncRetry, "a hold past its time still shows")
 	require.Equal(t, &pause, got[paused.ID].SyncRetry, "a hub pause shows with no attempts of its own")
@@ -177,49 +186,8 @@ func TestFederationStatusShowsSavedSyncRetry(t *testing.T) {
 	require.Equal(t, &live, got[held.ID].SyncRetry, "the live hold wins")
 	require.Equal(t, &pause, got[paused.ID].SyncRetry)
 
-	for name, unreadable := range map[string]savedRetryStore{
-		"empty":       {Storage: store},
-		"failed read": {Storage: store, err: errors.New("read failed")},
-	} {
-		got = read(t, unreadable, nil)
-		require.Len(t, got, 2, name)
-		require.Nil(t, got[held.ID].SyncRetry, name)
-		require.Nil(t, got[paused.ID].SyncRetry, name)
-	}
-}
-
-type countingRetryStore struct {
-	db.Storage
-	reads *int
-}
-
-func (s countingRetryStore) FederationSyncRetries(context.Context) (map[int64]api.FederationSyncRetry, error) {
-	*s.reads++
-	return nil, nil
-}
-
-// A status response with no spoke binding has nothing to attach a saved hold
-// to, so it skips the database read.
-func TestFederationStatusWithoutSpokeSkipsSavedSyncRetryRead(t *testing.T) {
-	ctx := t.Context()
-	t.Setenv("KATA_HOME", t.TempDir())
-	store, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "kata.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	reads := 0
-	server := daemon.NewServer(daemon.ServerConfig{
-		DB:   countingRetryStore{Storage: store, reads: &reads},
-		Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true},
-	})
-	t.Cleanup(func() { require.NoError(t, server.Close()) })
-	httpServer := httptest.NewServer(server.Handler())
-	t.Cleanup(httpServer.Close)
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, httpServer.URL+"/api/v1/federation/status", nil)
-	require.NoError(t, err)
-	request.Header.Set("Authorization", "Bearer bootstrap-test-token")
-	response, err := httpServer.Client().Do(request)
-	require.NoError(t, err)
-	defer func() { _ = response.Body.Close() }()
-	require.Equal(t, http.StatusOK, response.StatusCode)
-	require.Zero(t, reads)
+	got = read(t, savedRetryStore{Storage: store, err: errors.New("read failed")}, nil)
+	require.Len(t, got, 2, "a failed read still serves status")
+	require.Nil(t, got[held.ID].SyncRetry)
+	require.Nil(t, got[paused.ID].SyncRetry)
 }

@@ -1660,20 +1660,6 @@ type federationSyncRetryReader interface {
 	FederationSyncRetries(ctx context.Context) (map[int64]api.FederationSyncRetry, error)
 }
 
-// savedFederationSyncRetries returns the holds the runner leader saved, or nil
-// when none can be read or decoded.
-func savedFederationSyncRetries(ctx context.Context, cfg ServerConfig) map[int64]api.FederationSyncRetry {
-	reader, ok := cfg.DB.(federationSyncRetryReader)
-	if !ok {
-		return nil
-	}
-	saved, err := reader.FederationSyncRetries(ctx)
-	if err != nil || len(saved) == 0 {
-		return nil
-	}
-	return saved
-}
-
 // addFederationSyncRetryStatus attaches the runner's retry schedule to each
 // spoke binding it is holding back. This daemon's runner answers first;
 // otherwise the leader's saved holds do, read only when a spoke is listed.
@@ -1681,7 +1667,12 @@ func addFederationSyncRetryStatus(ctx context.Context, cfg ServerConfig, statuse
 	if !slices.ContainsFunc(statuses, func(s api.FederationProjectStatus) bool { return s.Role == string(db.FederationRoleSpoke) }) {
 		return
 	}
-	saved := savedFederationSyncRetries(ctx, cfg)
+	var saved map[int64]api.FederationSyncRetry
+	if reader, ok := cfg.DB.(federationSyncRetryReader); ok {
+		if holds, err := reader.FederationSyncRetries(ctx); err == nil {
+			saved = holds
+		}
+	}
 	for i := range statuses {
 		status := &statuses[i]
 		if status.Role != string(db.FederationRoleSpoke) {

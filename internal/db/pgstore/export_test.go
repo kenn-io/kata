@@ -175,11 +175,3 @@ func AttachQueryRecorderForTest(t testing.TB, store *Store, dsn string, pgConfig
 	}
 	return recorder
 }
-
-func FederationLeasePIDForTest(store *Store) int64 {
-	return store.federationLease.pid.Load()
-}
-
-func SaveFederationSyncRetriesAsForTest(ctx context.Context, store *Store, pid int64, data []byte) error {
-	return store.saveFederationSyncRetries(ctx, pid, data)
-}
