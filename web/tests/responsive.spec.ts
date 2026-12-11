@@ -536,11 +536,15 @@ test('the empty Inbox keeps its text and option icons aligned', async ({ page, k
   const options = page.locator('.first-run-option')
   await expect(options).toHaveCount(2)
 
-  for (const size of [
-    { width: 1440, height: 800 },
-    { width: 360, height: 800 },
+  for (const { touch, ...size } of [
+    { width: 1440, height: 800, touch: false },
+    { width: 360, height: 800, touch: false },
+    { width: 360, height: 800, touch: true },
   ]) {
     await page.setViewportSize(size)
+    await page
+      .locator(':root')
+      .evaluate((root, on) => root.classList.toggle('kit-type-touch', on), touch)
     const headingLeft = await heading.evaluate((element) => {
       const range = document.createRange()
       range.selectNodeContents(element)
