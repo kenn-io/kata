@@ -969,6 +969,11 @@ func TestDaemonRestrictsUnixSocketToOwner(t *testing.T) {
 	setupKataEnv(t)
 	t.Setenv("KATA_DSN", "")
 	t.Setenv("PORT", "")
+	// Short, to stay within the Unix socket path limit.
+	runtimeDir, err := os.MkdirTemp("", "kata-rt-")
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(runtimeDir)) })
+	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
 
 	originalTelemetry := newTelemetryReporter
 	newTelemetryReporter = func(telemetry.Options) telemetry.Client { return &fakeTelemetryReporter{} }
