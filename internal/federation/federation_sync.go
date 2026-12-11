@@ -3304,11 +3304,12 @@ func monitorFederationRunnerLease(
 	}
 }
 
-// federationLeaseMonitorInterval paces the lease check and the saved-status
-// copy.
+// federationLeaseMonitorInterval paces the lease check.
 const federationLeaseMonitorInterval = 100 * time.Millisecond
 
-// startSyncRetryCopier runs save on every monitor interval until ctx ends, off
+const syncRetryCopyInterval = time.Second
+
+// startSyncRetryCopier runs save every second until ctx ends, off
 // the lease checks, so a slow save never delays one. The returned function
 // waits for the last copy to return. Each project's latest hold is saved
 // eventually; a snapshot that changes again before its save may never be saved.
@@ -3319,7 +3320,7 @@ func startSyncRetryCopier(ctx context.Context, save func(context.Context)) (wait
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(federationLeaseMonitorInterval)
+		ticker := time.NewTicker(syncRetryCopyInterval)
 		defer ticker.Stop()
 		for {
 			select {
