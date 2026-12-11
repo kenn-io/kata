@@ -170,7 +170,8 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 		// At least one mutation must be present, mirroring the daemon's check
 		// but surfaced client-side so an empty edit doesn't waste a roundtrip.
 		// `actor` is added below and doesn't count toward "real" mutations.
-		if len(payload) == 0 {
+		hasMutation := len(payload) > 0
+		if !hasMutation {
 			return &cliError{
 				Message: "pass at least one of --title, --body, --body-file, --body-stdin, --owner, --priority, " +
 					"--parent, --blocks, --blocked-by, --related, " +

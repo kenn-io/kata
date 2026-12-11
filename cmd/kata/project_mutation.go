@@ -71,7 +71,7 @@ func prepareIssueMutation(cmd *cobra.Command, ref string, resolveNow bool) (*pro
 		return nil, resolvedIssueRef{}, err
 	}
 	p, issue, err := prepareIssueMutationWith(cmd, a, start, ref, resolveNow)
-	if !errors.Is(err, errNoWorkspaceProject) || !unlinkedRef(err, ref) {
+	if !errors.Is(err, errNoWorkspaceProject) {
 		return p, issue, err
 	}
 	if err := checkUnlinkedFolder(cmd, a, start, err); err != nil {
