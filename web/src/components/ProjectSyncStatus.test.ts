@@ -39,11 +39,17 @@ function response(projectID = 7, uid = projectUID, pending = 2, failed = true): 
   return Response.json(statusBody(projectID, uid, pending, failed))
 }
 
-const nextAttempt = '2026-10-01T16:10:00Z'
-function heldBody(pending: number, failed: boolean, reason = 'refused', httpStatus = 401) {
+const nextAttempt = new Date(Date.now() + 10 * 60_000).toISOString()
+function heldBody(
+  pending: number,
+  failed: boolean,
+  reason = 'refused',
+  httpStatus = 401,
+  at = nextAttempt,
+) {
   const body = statusBody(7, projectUID, pending, failed)
   Object.assign(body.statuses[0]!, {
-    sync_retry: { reason, http_status: httpStatus, failures: 2, next_attempt_at: nextAttempt },
+    sync_retry: { reason, http_status: httpStatus, failures: 2, next_attempt_at: at },
   })
   return body
 }
@@ -119,6 +125,17 @@ describe('ProjectSyncStatus', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
     await screen.findByRole('button', { name: 'No changes to send' })
     expect(screen.queryByText(/Sync delayed/)).toBeNull()
+    expect(screen.queryByText(/next attempt/)).toBeNull()
+  })
+
+  it('says a held sync whose attempt time has passed is retrying now', async () => {
+    const past = new Date(Date.now() - 60_000).toISOString()
+    setGeneratedFetch(
+      vi.fn().mockResolvedValueOnce(Response.json(heldBody(2, true, 'unavailable', 429, past))),
+    )
+    render(ProjectSyncStatus, { props: { projectID: 7, projectUID } })
+    await openSync()
+    expect(screen.getByText('Hub busy or unavailable, retrying now')).not.toBeNull()
     expect(screen.queryByText(/next attempt/)).toBeNull()
   })
 

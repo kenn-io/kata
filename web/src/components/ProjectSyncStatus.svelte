@@ -93,8 +93,13 @@
       unavailable: held.http_status === 0 ? 'No answer from hub' : 'Hub busy or unavailable',
       relay_cross_project_links: 'Relay hub refused cross-project links',
     }
-    return `${reasons[held.reason]}, next attempt ${formatTimestamp(held.next_attempt_at)}`
+    return `${reasons[held.reason]}, ${attemptText(held.next_attempt_at)}`
   })
+
+  // A recorded time stays until that attempt finishes, so it can already be past.
+  function attemptText(at: string) {
+    return Date.parse(at) > Date.now() ? `next attempt ${formatTimestamp(at)}` : 'retrying now'
+  }
 
   // Who this project syncs with, by the hub's host rather than a role.
   let hubLine = $derived.by(() => {
