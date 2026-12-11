@@ -115,7 +115,7 @@ describe('ProjectSyncStatus', () => {
     expect(button.querySelector('svg.lucide-triangle-alert')).not.toBeNull()
     await openSync(/^Sync delayed$/)
     // A narrow screen wraps before the date, never between the date and time.
-    const date = screen.getByText(/next attempt/).textContent!.split('next attempt ')[1]!
+    const date = screen.getByText(/next attempt/).textContent.split('next attempt ')[1]!
     expect(date).toContain('\u00a0')
     expect(date).not.toContain(' ')
   })
