@@ -215,7 +215,7 @@ func TestDaemonSettingsRequireTokenIdentityAlreadyOn(t *testing.T) {
 func TestDaemonSettingsRequireTokenIdentityRefuses(t *testing.T) {
 	const original = "# keep\ntimezone = 'UTC'\nauth = { token = 'shared' }\n"
 	const noRestart = "This server can't restart itself, so nothing changed."
-	const changedToken = "The saved config would start Kata with a different shared token, so nothing changed."
+	const changedSharedAuth = "The saved config would start Kata with a different shared token, so nothing changed."
 	paris := "Europe/Paris"
 	for _, tc := range []struct {
 		name          string
@@ -230,9 +230,9 @@ func TestDaemonSettingsRequireTokenIdentityRefuses(t *testing.T) {
 		{name: "cannot restart itself", cannotRestart: true, message: noRestart},
 		{name: "with a time zone", input: api.DaemonSettingsInput{Timezone: &paris}, message: "switch to per-person tokens on its own"},
 		{name: "with a backup", input: api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{}}, message: "switch to per-person tokens on its own"},
-		{name: "config token edited", config: "[auth]\ntoken = 'edited'\n", message: changedToken},
-		{name: "config token removed", config: "timezone = 'UTC'\n", message: changedToken},
-		{name: "token env saved after start", config: "[auth]\ntoken_env = 'KATA_TEST_ROTATED_TOKEN'\n", source: "persisted_file", message: changedToken},
+		{name: "config token edited", config: "[auth]\ntoken = 'edited'\n", message: changedSharedAuth},
+		{name: "config token removed", config: "timezone = 'UTC'\n", message: changedSharedAuth},
+		{name: "token env saved after start", config: "[auth]\ntoken_env = 'KATA_TEST_ROTATED_TOKEN'\n", source: "persisted_file", message: changedSharedAuth},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			text := cmp.Or(tc.config, original)
@@ -261,7 +261,7 @@ func TestDaemonSettingsRequireTokenIdentityRefuses(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, text, string(data))
 			require.Equal(t, "UTC", settings.Timezone())
-			if tc.message == changedToken {
+			if tc.message == changedSharedAuth {
 				require.Zero(t, restarts, "restarted with a token that differs from the running one")
 			}
 		})
