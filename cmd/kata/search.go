@@ -176,8 +176,10 @@ per match.`,
 				if err != nil {
 					return err
 				}
-				// A hidden match proves some issue contains every word, so the
-				// every-word advice would be wrong beside it.
+				// A lexical hidden match proves some issue contains every word,
+				// so the every-word advice would be wrong beside it. EmptyLexical
+				// never fires for a semantic search, the one mode probed
+				// semantically.
 				if hints == nil {
 					for _, hint := range searchhint.EmptyLexical(r.Query, r.Mode, len(r.Results), cursor == "") {
 						hints = append(hints, cliHint{Code: hint.Code, Message: hint.Message})
@@ -218,8 +220,8 @@ per match.`,
 // defaultStatusHint returns an excluded_<status> hint when an empty first page
 // was narrowed by [search].default_status and the probe finds an issue with the
 // other status. The probe is lexical because a semantic leg can return near
-// neighbours that contain none of the words; hybrid and auto retries still show
-// its hit through their lexical leg. An explicit --semantic search probes
+// neighbours that contain none of the words; a hybrid or auto retry still shows
+// a closed match through its lexical leg. An explicit --semantic search probes
 // semantically, since its retry shows only semantic hits. A failed probe
 // returns no hint.
 func defaultStatusHint(ctx context.Context, cmd *cobra.Command, apiClient *kataclient.Client, pid int64, params generated.SearchIssuesQuery, defaulted string, emptyFirstPage bool) ([]cliHint, error) {
