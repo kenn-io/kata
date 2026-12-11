@@ -311,6 +311,24 @@ func TestSyncRetryReportsHubCooldown(t *testing.T) {
 	}
 }
 
+func TestSyncRetryReportsHubPauseDuringRecoveryProbe(t *testing.T) {
+	const hubURL = "https://hub.example"
+	now := time.Now().UTC()
+	retries := newSyncRetries(noJitter)
+	retries.retain(map[int64]string{1: retryHubKey(hubURL)})
+	retries.recordHubUnavailable(hubURL, 0, http.StatusTooManyRequests, 10*time.Minute, 30*time.Second, now.Add(-time.Hour))
+	release, allowed, _, _ := retries.acquireHubProbe(hubURL, now, time.Minute)
+	require.True(t, allowed)
+
+	got, ok := retries.FederationSyncRetry(1)
+	require.True(t, ok)
+	require.Equal(t, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: http.StatusTooManyRequests, NextAttemptAt: now.Add(-50 * time.Minute)}, got)
+
+	release()
+	_, ok = retries.FederationSyncRetry(1)
+	require.False(t, ok)
+}
+
 func TestSyncRetryNilIsInert(t *testing.T) {
 	var retries *SyncRetries
 	retries.record(1, [32]byte{}, refusedSyncError(http.StatusForbidden), 30*time.Second, time.Now())
