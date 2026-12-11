@@ -14,8 +14,8 @@ import (
 
 func syncRetriesData(t *testing.T, failures int) []byte {
 	t.Helper()
-	data, err := api.EncodeSyncRetries(map[int64]api.FederationSyncRetry{
-		1: {Reason: "refused", HTTPStatus: 403, Failures: failures, NextAttemptAt: time.Date(2026, 1, 1, 0, 15, 0, 0, time.UTC)},
+	data, err := api.EncodeSyncRetries(map[int64]api.SavedSyncRetry{
+		1: {FederationSyncRetry: api.FederationSyncRetry{Reason: "refused", HTTPStatus: 403, Failures: failures, NextAttemptAt: time.Date(2026, 1, 1, 0, 15, 0, 0, time.UTC)}},
 	})
 	require.NoError(t, err)
 	return data

@@ -36,9 +36,22 @@ func TestSyncRetrySnapshotCoversHubPauses(t *testing.T) {
 
 	got := retries.snapshot()
 	require.Len(t, got, 2, "a pause that ended and a project with no hold drop out")
-	require.Equal(t, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: 429, NextAttemptAt: later}, got[1])
+	require.Equal(t, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: 429, NextAttemptAt: later}, got[1].FederationSyncRetry)
 	require.Equal(t, later, got[2].NextAttemptAt, "an earlier schedule moves to the pause's end")
 	require.Equal(t, 2, got[2].Failures)
+}
+
+func TestSyncRetrySnapshotCarriesRecordTime(t *testing.T) {
+	retries := newSyncRetries(func(time.Duration) time.Duration { return 0 })
+	at := time.Now()
+	retries.record(1, [32]byte{}, &HubStatusError{StatusCode: 403}, time.Second, at)
+	got := retries.snapshot()
+	require.True(t, got[1].RecordedAt.Equal(at), "a hold keeps the time it was recorded")
+
+	pauseAt := at.Add(time.Second)
+	retries.recordHubUnavailable("https://hub.example", 0, 429, 0, time.Second, pauseAt)
+	retries.projectHubs = map[int64]string{2: retryHubKey("https://hub.example")}
+	require.True(t, retries.snapshot()[2].RecordedAt.Equal(pauseAt), "a pause keeps the time it last changed")
 }
 
 func TestSyncRetryCopierWritesOnlyChanges(t *testing.T) {
@@ -60,7 +73,7 @@ func TestSyncRetryCopierWritesOnlyChanges(t *testing.T) {
 	require.Len(t, store.saves, 2, "an unchanged set writes once")
 	decoded, err := api.DecodeSyncRetries(store.saves[1])
 	require.NoError(t, err)
-	require.Equal(t, retries.states[1].FederationSyncRetry, decoded[1])
+	require.Equal(t, retries.states[1].FederationSyncRetry, decoded[1].FederationSyncRetry)
 
 	state := retries.states[1]
 	state.Failures = 2
