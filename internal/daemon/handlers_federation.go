@@ -1700,14 +1700,17 @@ func federationPauseHubURL(ctx context.Context, store db.Storage, projectID int6
 
 // savedRetryOutdated reports whether the project's sync results, which the
 // leader writes before it changes a hold, show a hold the leader has since
-// cleared or replaced: a later pull success or a later error. Times compare at
-// the millisecond the database keeps. A push success does not count, since
-// uploads continue during a hold.
+// cleared or replaced: a later error, or a pull that started and succeeded after
+// the hold. A pull that started before the hold cannot have seen it, so its
+// success leaves the hold. Times compare at the millisecond the database keeps.
+// A push success does not count, since uploads continue during a hold.
 func savedRetryOutdated(hold api.SavedSyncRetry, status api.FederationProjectStatus) bool {
 	after := func(at *time.Time) bool {
 		return at != nil && at.Truncate(time.Millisecond).After(hold.RecordedAt.Truncate(time.Millisecond))
 	}
-	return after(status.LastPullSuccessAt) || after(status.LastErrorAt)
+	pulledSince := after(status.LastPullSuccessAt) && after(status.LastPullStartedAt) &&
+		!status.LastPullSuccessAt.Before(*status.LastPullStartedAt)
+	return pulledSince || after(status.LastErrorAt)
 }
 
 // omitFederationStatusErrors clears every error text in statuses and flags a

@@ -214,16 +214,25 @@ func TestFederationStatusHidesOutdatedSavedSyncRetry(t *testing.T) {
 	}
 	pulled, failed, pushed, earlier := spoke("pulled-project", 41), spoke("failed-project", 42), spoke("pushed-project", 43), spoke("earlier-project", 44)
 	later := recorded.Add(time.Minute)
+	require.NoError(t, store.RecordFederationSyncPullStarted(ctx, pulled.ID, later))
 	require.NoError(t, store.RecordFederationSyncPullSuccess(ctx, pulled.ID, later))
 	require.NoError(t, store.RecordFederationSyncError(ctx, failed.ID, errors.New("hub refused"), later))
 	require.NoError(t, store.RecordFederationSyncPushSuccess(ctx, pushed.ID, later))
 	require.NoError(t, store.RecordFederationSyncPullSuccess(ctx, earlier.ID, recorded.Add(-time.Minute)))
+	// A pull that started before the hold and finished after it, as when another
+	// project's refusal lands mid-pull.
+	straddling := spoke("straddling-project", 45)
+	require.NoError(t, store.RecordFederationSyncPullStarted(ctx, straddling.ID, recorded.Add(-time.Minute)))
+	require.NoError(t, store.RecordFederationSyncPullSuccess(ctx, straddling.ID, later))
 
 	hold := api.SavedSyncRetry{
-		FederationSyncRetry: api.FederationSyncRetry{Reason: "refused", HTTPStatus: http.StatusForbidden, Failures: 1, NextAttemptAt: recorded.Add(time.Hour)},
-		RecordedAt:          recorded,
+		Reason:        "refused",
+		HTTPStatus:    http.StatusForbidden,
+		Failures:      1,
+		NextAttemptAt: recorded.Add(time.Hour),
+		RecordedAt:    recorded,
 	}
-	saved, err := api.EncodeSyncRetries(map[int64]api.SavedSyncRetry{pulled.ID: hold, failed.ID: hold, pushed.ID: hold, earlier.ID: hold})
+	saved, err := api.EncodeSyncRetries(map[int64]api.SavedSyncRetry{pulled.ID: hold, failed.ID: hold, pushed.ID: hold, earlier.ID: hold, straddling.ID: hold})
 	require.NoError(t, err)
 	server := daemon.NewServer(daemon.ServerConfig{
 		DB:   savedRetryStore{Storage: store, data: saved},
@@ -249,4 +258,5 @@ func TestFederationStatusHidesOutdatedSavedSyncRetry(t *testing.T) {
 	require.Nil(t, statuses[failed.ID].SyncRetry, "a later error replaced the hold")
 	require.Equal(t, &hold.FederationSyncRetry, statuses[pushed.ID].SyncRetry, "a push alone does not clear a hold")
 	require.Equal(t, &hold.FederationSyncRetry, statuses[earlier.ID].SyncRetry, "a pull before the hold is the hold's own turn")
+	require.Equal(t, &hold.FederationSyncRetry, statuses[straddling.ID].SyncRetry, "a pull that started before the hold does not clear it")
 }
