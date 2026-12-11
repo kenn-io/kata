@@ -198,7 +198,7 @@ describe('CredentialAudit', () => {
       expect(screen.getByRole('alert').textContent).toContain(
         "Kata hasn't come back after two minutes. The switch may already be saved. Once the server is back, reload this page to check whether it took effect.",
       )
-      expect(screen.getByRole('button', { name: 'Switch to per-person tokens' })).not.toBeNull()
+      expect(screen.queryByRole('button', { name: 'Switch to per-person tokens' })).toBeNull()
     })
 
     it('leaves the restart status as the only report while Kata is away', async () => {
@@ -211,6 +211,16 @@ describe('CredentialAudit', () => {
       await vi.advanceTimersByTimeAsync(120_000)
       expect(screen.getAllByRole('alert')).toHaveLength(1)
       expect(screen.queryByText("Couldn't load credentials.")).toBeNull()
+    })
+
+    it('reports a failed refresh after the switch times out', async () => {
+      const { view } = await confirmSwitch(async () => {
+        throw new TypeError('Failed to fetch')
+      })
+      await vi.advanceTimersByTimeAsync(120_000)
+      await fireEvent.click(screen.getByRole('button', { name: 'Refresh credentials' }))
+      await view.rerender({ error: "Couldn't load credentials." })
+      expect(screen.getByRole('alert').textContent).toContain("Couldn't load credentials.")
     })
   })
 

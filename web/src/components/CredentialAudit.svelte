@@ -75,11 +75,11 @@
   let creating = $state(false)
 
   const restartWaitMs = 120_000
-  let switchStep = $state<'idle' | 'confirming' | 'restarting'>('idle')
+  // Stalled means Kata didn't come back in time; Refresh or a page reload leaves it.
+  let switchStep = $state<'idle' | 'confirming' | 'restarting' | 'stalled'>('idle')
   let switchError = $state<string>()
-  let switchTimedOut = $state(false)
   // A failed credential load while Kata restarts repeats what the switch status says.
-  let serverAway = $derived(switchStep === 'restarting' || switchTimedOut)
+  let serverAway = $derived(switchStep === 'restarting' || switchStep === 'stalled')
   let page: AbortController | undefined
 
   $effect(() => {
@@ -93,14 +93,8 @@
     const signal = page.signal
     switchStep = 'restarting'
     switchError = undefined
-    switchTimedOut = false
     // A restarted server refuses this session, and postFetch then opens sign-in.
-    const timer = setTimeout(() => {
-      switchError =
-        "Kata hasn't come back after two minutes. The switch may already be saved. Once the server is back, reload this page to check whether it took effect."
-      switchTimedOut = true
-      switchStep = 'idle'
-    }, restartWaitMs)
+    const timer = setTimeout(() => (switchStep = 'stalled'), restartWaitMs)
     signal.addEventListener('abort', () => clearTimeout(timer))
     let response: saveDaemonSettingsResponse | undefined
     try {
@@ -201,7 +195,10 @@
         size="sm"
         ariaLabel="Refresh credentials"
         disabled={loading}
-        onclick={() => void onRefresh()}
+        onclick={() => {
+          if (switchStep === 'stalled') switchStep = 'idle'
+          void onRefresh()
+        }}
       >
         <RefreshCwIcon size={14} aria-hidden="true" />
         <span>Refresh</span>
@@ -244,6 +241,14 @@
         variant="inline"
         icon={spinnerIcon}
         message="Restarting Kata with per-person tokens. Kata asks you to sign in when it's back."
+      />
+    {:else if switchStep === 'stalled'}
+      <Notice
+        variant="inline"
+        live
+        tone="error"
+        icon={errorIcon}
+        message="Kata hasn't come back after two minutes. The switch may already be saved. Once the server is back, reload this page to check whether it took effect."
       />
     {:else if onMutation}
       {#if bootstrap && !issuedToken}
