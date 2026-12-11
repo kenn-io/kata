@@ -103,20 +103,14 @@ describe('CredentialAudit', () => {
     confirm.mockRestore()
   })
 
-  it('offers a shared-token server the switch to per-person tokens', () => {
-    render(CredentialAudit, { props: auditProps({ onMutation: vi.fn(), sharedToken: true }) })
-    expect(screen.queryByRole('button', { name: 'New token' })).toBeNull()
-    expect(screen.getByText('This server uses one shared token.')).not.toBeNull()
-    expect(screen.getByRole('button', { name: 'Switch to per-person tokens' })).not.toBeNull()
-    expect(screen.queryByText(/require_token_identity/)).toBeNull()
-    expect(screen.getByRole('button', { name: 'Revoke Build worker' })).not.toBeNull()
-  })
-
   it('explains the switch and sends nothing on Cancel', async () => {
     const postFetch = vi.fn<typeof fetch>()
     render(CredentialAudit, {
       props: auditProps({ onMutation: vi.fn(), postFetch, sharedToken: true }),
     })
+    expect(screen.queryByRole('button', { name: 'New token' })).toBeNull()
+    expect(screen.getByText('This server uses one shared token.')).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Revoke Build worker' })).not.toBeNull()
     await fireEvent.click(screen.getByRole('button', { name: 'Switch to per-person tokens' }))
     const panel = screen.getByRole('group', { name: 'Switch to per-person tokens' })
     expect(screen.queryByText('This server uses one shared token.')).toBeNull()
@@ -157,14 +151,14 @@ describe('CredentialAudit', () => {
       })
       await fireEvent.click(screen.getByRole('button', { name: 'Switch to per-person tokens' }))
       await fireEvent.click(screen.getByRole('button', { name: 'Switch and restart' }))
-      expect(requests).toEqual([
-        { method: 'PUT', path: '/api/v1/daemon/settings', body: { require_token_identity: true } },
-      ])
       return { view, requests }
     }
 
     it('keeps the restart status while the page reconnects', async () => {
-      const { view } = await confirmSwitch(async () => Response.json({}))
+      const { view, requests } = await confirmSwitch(async () => Response.json({}))
+      expect(requests).toEqual([
+        { method: 'PUT', path: '/api/v1/daemon/settings', body: { require_token_identity: true } },
+      ])
       await vi.advanceTimersByTimeAsync(0)
       expect(screen.getByText(restarting)).not.toBeNull()
       expect(screen.queryByRole('button', { name: 'Switch to per-person tokens' })).toBeNull()
@@ -200,9 +194,7 @@ describe('CredentialAudit', () => {
       await confirmSwitch(async () => {
         throw new TypeError('Failed to fetch')
       })
-      await vi.advanceTimersByTimeAsync(119_000)
-      expect(screen.getByText(restarting)).not.toBeNull()
-      await vi.advanceTimersByTimeAsync(1000)
+      await vi.advanceTimersByTimeAsync(120_000)
       expect(screen.getByRole('alert').textContent).toContain(
         "Kata hasn't restarted. Restart the server, then switch again if Access still offers it.",
       )

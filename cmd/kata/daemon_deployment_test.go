@@ -455,8 +455,8 @@ trusted_proxy_listeners = ["[fd00::5]:7777"]
 	require.True(t, (daemon.WebEndpoint{Endpoint: startup.Endpoint}).AllowsTrustedProxySession(startup.Config.Auth))
 }
 
-// Contract: per-person mode without a configured bootstrap token refuses to
-// start rather than reviving a retired shared token from the old auth-token file.
+// Contract: per-person mode without a configured bootstrap token starts with
+// none; it doesn't load a retired shared token from the old auth-token file.
 func TestDeploymentTokenIdentityIgnoresUnreferencedSavedToken(t *testing.T) {
 	home := deploymentHome(t)
 	writePrivateCredentialFixture(t, filepath.Join(home, "auth-token"), "retired-shared-secret\n")

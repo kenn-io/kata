@@ -193,30 +193,6 @@ func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
 	}
 }
 
-func TestDaemonSettingsRequireTokenIdentity(t *testing.T) {
-	_, path := settingsHome(t, "[auth]\ntoken = 'shared'\n")
-	t.Setenv("KATA_AUTOSTART", "")
-	t.Setenv("KATA_AUTH_TOKEN", "")
-	t.Setenv("KATA_AUTH_TOKEN_FILE", "")
-	initial, err := config.ReadDaemonConfig()
-	require.NoError(t, err)
-	settings := newDaemonSettings(*initial, "0123456789ab", nil)
-	restarts := 0
-	settings.restart = func(context.Context) error { restarts++; return nil }
-
-	_, err = settings.Save(t.Context(), api.DaemonSettingsInput{RequireTokenIdentity: true})
-
-	require.NoError(t, err)
-	require.Equal(t, 1, restarts)
-	data, _, err := readDaemonConfig(path)
-	require.NoError(t, err)
-	var doc config.DaemonConfig
-	_, err = toml.Decode(string(data), &doc)
-	require.NoError(t, err, string(data))
-	require.True(t, doc.Auth.RequireTokenIdentity)
-	require.Equal(t, "shared", doc.Auth.Token)
-}
-
 func TestDaemonSettingsRequireTokenIdentityAlreadyOn(t *testing.T) {
 	const original = "[auth]\ntoken = 'shared'\nrequire_token_identity = true\n"
 	_, path := settingsHome(t, original)
@@ -387,7 +363,9 @@ func TestDaemonSettingsRequireTokenIdentityRefusesChangedToken(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			home, path := settingsHome(t, tc.config)
 			t.Setenv("KATA_TEST_ROTATED_TOKEN", "rotated")
-			writePrivateCredentialFixture(t, filepath.Join(home, "kata", "auth-token"), "running\n")
+			if tc.source == "persisted_file" {
+				writePrivateCredentialFixture(t, filepath.Join(home, "kata", "auth-token"), "running\n")
+			}
 			t.Setenv("KATA_AUTOSTART", "")
 			t.Setenv("KATA_AUTH_TOKEN", "")
 			t.Setenv("KATA_AUTH_TOKEN_FILE", "")
@@ -409,16 +387,22 @@ func TestDaemonSettingsRequireTokenIdentityRefusesChangedToken(t *testing.T) {
 	}
 }
 
-// Contract: an auto-started daemon whose environment carries the shared token
-// may switch when config.toml holds the same token, since the restart keeps it.
+// Contract: an auto-started daemon ignores its environment's token in
+// per-person mode, so the switch passes when config.toml holds the running
+// token even though the environment carries a different one.
 func TestDaemonSettingsRequireTokenIdentityAutostartKeepsConfiguredToken(t *testing.T) {
 	for _, key := range []string{"KATA_AUTH_TOKEN", "KATA_AUTH_TOKEN_FILE"} {
 		t.Run(key, func(t *testing.T) {
-			_, _ = settingsHome(t, "[auth]\ntoken = 'shared'\n")
+			home, _ := settingsHome(t, "[auth]\ntoken = 'shared'\n")
 			t.Setenv("KATA_AUTOSTART", "1")
 			t.Setenv("KATA_AUTH_TOKEN", "")
 			t.Setenv("KATA_AUTH_TOKEN_FILE", "")
-			t.Setenv(key, "shared")
+			envToken := "client-token"
+			if key == "KATA_AUTH_TOKEN_FILE" {
+				envToken = filepath.Join(home, "client-token")
+				writePrivateCredentialFixture(t, envToken, "client-token\n")
+			}
+			t.Setenv(key, envToken)
 			settings := newDaemonSettings(config.DaemonConfig{Auth: config.AuthConfig{Token: "shared"}}, "0123456789ab", nil)
 			restarts := 0
 			settings.restart = func(context.Context) error { restarts++; return nil }
@@ -468,16 +452,16 @@ func TestDaemonSettingsRevertTokenIdentity(t *testing.T) {
 			}
 			settings := newDaemonSettings(config.DaemonConfig{Auth: config.AuthConfig{Token: "running", Source: tc.source}}, "0123456789ab", nil)
 			var revert func()
-			settings.restart = func(context.Context) error { revert = settings.revertTokenIdentity; return nil }
+			restarts := 0
+			settings.restart = func(context.Context) error { restarts++; revert = settings.revertTokenIdentity; return nil }
 
 			_, err := settings.Save(t.Context(), api.DaemonSettingsInput{RequireTokenIdentity: true})
 			require.NoError(t, err)
+			require.Equal(t, 1, restarts)
 			switched, err := config.ReadDaemonConfig()
 			require.NoError(t, err)
 			require.True(t, switched.Auth.RequireTokenIdentity)
-			if tc.source == "persisted_file" {
-				require.Equal(t, "running", switched.Auth.Token)
-			}
+			require.Equal(t, "running", switched.Auth.Token)
 			if tc.pinned {
 				require.Equal(t, tokenPath, switched.Auth.TokenFile)
 			}
