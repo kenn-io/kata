@@ -279,38 +279,49 @@ func TestSyncRetryResets(t *testing.T) {
 func TestSyncRetryReportsHubCooldown(t *testing.T) {
 	const hubURL = "https://hub.example"
 	identity := [32]byte{1}
-	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	now := time.Now().UTC()
 	own := api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: http.StatusServiceUnavailable, Failures: 1, NextAttemptAt: now.Add(30 * time.Second)}
+	refused := api.FederationSyncRetry{Reason: syncRetryRefused, HTTPStatus: http.StatusForbidden, Failures: 1, NextAttemptAt: now.Add(time.Minute)}
 	for _, tc := range []struct {
 		name     string
 		pausedAt time.Time
 		failed   error
-		failedAt time.Time
 		want     api.FederationSyncRetry
 		waiting  bool
 		later    int           // status of a second refusal recorded after the first; 0 for none
 		laterFor time.Duration // that refusal's own wait
 	}{
-		{"earlier unavailable schedule keeps its own time", now, &HubStatusError{StatusCode: http.StatusServiceUnavailable}, now, own, true, 0, 0},
-		{"expired project failure reports hub cooldown", now, &HubStatusError{StatusCode: http.StatusServiceUnavailable}, now.Add(-time.Minute), api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: http.StatusTooManyRequests, NextAttemptAt: now.Add(10 * time.Minute)}, true, 0, 0},
-		{"ended cooldown adds nothing", now.Add(-time.Hour), nil, now, api.FederationSyncRetry{}, false, 0, 0},
-		{"a concurrent refusal that does not extend the pause keeps the status that set it", now, nil, now, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: http.StatusTooManyRequests, NextAttemptAt: now.Add(10 * time.Minute)}, true, http.StatusServiceUnavailable, 0},
-		{"a later refusal that extends the pause takes over its status", now, nil, now, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: http.StatusServiceUnavailable, NextAttemptAt: now.Add(20 * time.Minute)}, true, http.StatusServiceUnavailable, 20 * time.Minute},
+		{"earlier unavailable schedule keeps its own time", now, &HubStatusError{StatusCode: http.StatusServiceUnavailable}, own, true, 0, 0},
+		{"refused schedule keeps its own time", now, refusedSyncError(http.StatusForbidden), refused, true, 0, 0},
+		{"ended cooldown adds nothing", now.Add(-time.Hour), nil, api.FederationSyncRetry{}, false, 0, 0},
+		{"no schedule of its own gets the cooldown's status and end", now, nil, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: http.StatusTooManyRequests, NextAttemptAt: now.Add(10 * time.Minute)}, true, 0, 0},
+		{"a concurrent refusal that does not extend the pause keeps the status that set it", now, nil, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: http.StatusTooManyRequests, NextAttemptAt: now.Add(10 * time.Minute)}, true, http.StatusServiceUnavailable, 0},
+		{"a later refusal that extends the pause takes over its status", now, nil, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: http.StatusServiceUnavailable, NextAttemptAt: now.Add(20 * time.Minute)}, true, http.StatusServiceUnavailable, 20 * time.Minute},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			retries := newSyncRetries(noJitter)
 			if tc.failed != nil {
-				retries.record(1, identity, tc.failed, 30*time.Second, tc.failedAt)
+				retries.record(1, identity, tc.failed, 30*time.Second, now)
 			}
 			retries.recordHubUnavailable(hubURL, 0, http.StatusTooManyRequests, 10*time.Minute, 30*time.Second, tc.pausedAt)
 			if tc.later != 0 {
 				retries.recordHubUnavailable(hubURL, 0, tc.later, tc.laterFor, 30*time.Second, tc.pausedAt)
 			}
-			got, ok := retries.syncRetryAt(1, hubURL, now)
+			got, ok := retries.FederationSyncRetry(1, hubURL)
 			require.Equal(t, tc.waiting, ok)
 			require.Equal(t, tc.want, got)
 		})
 	}
+}
+
+func TestSyncRetryExpiredProjectFailureReportsHubCooldown(t *testing.T) {
+	now := time.Now().UTC()
+	retries := newSyncRetries(noJitter)
+	retries.record(1, [32]byte{1}, &HubStatusError{StatusCode: http.StatusServiceUnavailable}, 30*time.Second, now.Add(-time.Minute))
+	retries.recordHubUnavailable("https://hub.example", 0, http.StatusTooManyRequests, 10*time.Minute, 30*time.Second, now)
+	got, ok := retries.FederationSyncRetry(1, "https://hub.example")
+	require.True(t, ok)
+	require.Equal(t, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: http.StatusTooManyRequests, NextAttemptAt: now.Add(10 * time.Minute)}, got)
 }
 
 func TestSyncRetryNilIsInert(t *testing.T) {

@@ -131,16 +131,12 @@ func newSyncRetries(jitter func(time.Duration) time.Duration) *SyncRetries {
 // waiting on it. A hub cooldown on hubURL is reported when no project retry is
 // pending; hubURL is "" for a binding no hub cooldown holds.
 func (s *SyncRetries) FederationSyncRetry(projectID int64, hubURL string) (api.FederationSyncRetry, bool) {
-	return s.syncRetryAt(projectID, hubURL, time.Now())
-}
-
-func (s *SyncRetries) syncRetryAt(projectID int64, hubURL string, now time.Time) (api.FederationSyncRetry, bool) {
 	if s == nil {
 		return api.FederationSyncRetry{}, false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.retryLocked(projectID, hubURL, now)
+	return s.retryLocked(projectID, hubURL, time.Now())
 }
 
 // retryLocked is FederationSyncRetry for a caller holding s.mu.
