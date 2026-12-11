@@ -1802,6 +1802,7 @@
     align-items: flex-start;
     gap: 8px;
     width: min(720px, 100%);
+    text-align: left;
   }
   .first-run-paths {
     display: grid;
@@ -1815,7 +1816,6 @@
     gap: 8px;
     min-width: 0;
     font-size: var(--font-size-sm);
-    text-align: left;
   }
   .first-run-paths.setup .first-run-path {
     border: 1px solid var(--border-default);
@@ -1854,7 +1854,6 @@
     flex: 1;
     color: var(--text-primary);
     font-size: var(--font-size-sm);
-    text-align: left;
   }
   .first-run-option-copy span {
     color: var(--text-secondary);
@@ -1866,15 +1865,14 @@
     width: 100%;
   }
 
-  .github-import {
-    align-items: flex-start;
-  }
   .first-run-option + .github-import {
     border-top: 1px solid var(--border-default);
   }
-  .github-import svg {
+  .first-run-option > :global(svg) {
     flex: none;
-    margin-top: 4px;
+    align-self: flex-start;
+    font-size: var(--font-size-sm);
+    margin-top: calc((1lh - 16px) / 2);
   }
   .github-import-title {
     font-weight: var(--font-weight-semibold, 600);
