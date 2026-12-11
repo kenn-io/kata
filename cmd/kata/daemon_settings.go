@@ -229,7 +229,7 @@ func (s *daemonSettings) revertTokenIdentity() {
 		data, existed, err = readDaemonConfig(path)
 		if err == nil && existed {
 			var reverted []byte
-			if reverted, err = unswitchTokenIdentityTOML(data); err == nil {
+			if reverted, err = s.revertTokenIdentityTOML(data); err == nil {
 				err = writeConfigSnapshot(path, data, existed, reverted)
 			}
 		}
@@ -250,7 +250,7 @@ func setTokenIdentityTOML(data []byte, value bool) ([]byte, error) {
 // restart keeps the same bootstrap token without a startup fallback.
 func (s *daemonSettings) switchTokenIdentityTOML(data []byte) ([]byte, error) {
 	switched, err := setTokenIdentityTOML(data, true)
-	if err != nil || s.config.Auth.Source != "persisted_file" {
+	if err != nil || !s.pinsSavedToken(data) {
 		return switched, err
 	}
 	path, err := persistedTokenPath()
@@ -258,6 +258,36 @@ func (s *daemonSettings) switchTokenIdentityTOML(data []byte) ([]byte, error) {
 		return nil, err
 	}
 	return setAuthKeyTOML(switched, "token_file", path, "")
+}
+
+// runsOnSavedToken reports whether the daemon started on the saved auth-token
+// file, whether it found or generated it. Only then does the switch name that
+// file as auth.token_file, and only then does a revert remove it.
+func (s *daemonSettings) runsOnSavedToken() bool {
+	return s.config.Auth.Source == "persisted_file" || s.config.Auth.Source == "generated_file"
+}
+
+// pinsSavedToken reports whether the switch should name the saved auth-token
+// file in data. A token source the administrator saved there stays theirs, so
+// the comparison in switchTokenIdentity checks it.
+func (s *daemonSettings) pinsSavedToken(data []byte) bool {
+	var saved struct {
+		Auth struct {
+			TokenFile string `toml:"token_file"`
+			TokenEnv  string `toml:"token_env"`
+		} `toml:"auth"`
+	}
+	err := toml.Unmarshal(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}), &saved)
+	return err == nil && s.runsOnSavedToken() && saved.Auth.TokenFile == "" && saved.Auth.TokenEnv == ""
+}
+
+// revertTokenIdentityTOML undoes switchTokenIdentityTOML, removing
+// auth.token_file only when the switch could have added it.
+func (s *daemonSettings) revertTokenIdentityTOML(data []byte) ([]byte, error) {
+	if !s.runsOnSavedToken() {
+		return setTokenIdentityTOML(data, false)
+	}
+	return unswitchTokenIdentityTOML(data)
 }
 
 // unswitchTokenIdentityTOML undoes switchTokenIdentityTOML, leaving an
