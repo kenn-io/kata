@@ -46,7 +46,7 @@ func TestSyncRetryRefusedBackoffDoublesToCap(t *testing.T) {
 		retries.record(1, identity, refusedSyncError(http.StatusForbidden), 30*time.Second, completed)
 		require.True(t, retries.blocked(1, identity, completed.Add(delay-time.Nanosecond)), "attempt %d", i)
 		require.False(t, retries.blocked(1, identity, completed.Add(delay)), "attempt %d", i)
-		status, ok := retries.FederationSyncRetry(1)
+		status, ok := retries.FederationSyncRetry(1, "")
 		require.True(t, ok)
 		require.Equal(t, api.FederationSyncRetry{
 			Reason: syncRetryRefused, HTTPStatus: http.StatusForbidden,
@@ -84,7 +84,7 @@ func TestSyncRetryRefusalKeepsTheTurnsRetryAfter(t *testing.T) {
 	completed := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	err := errors.Join(refusedSyncError(http.StatusUnauthorized), &HubStatusError{StatusCode: http.StatusServiceUnavailable, RetryAfter: 10 * time.Minute})
 	retries.record(1, [32]byte{}, err, 30*time.Second, completed)
-	retry, ok := retries.FederationSyncRetry(1)
+	retry, ok := retries.FederationSyncRetry(1, "")
 	require.True(t, ok)
 	require.Equal(t, api.FederationSyncRetry{Reason: syncRetryRefused, HTTPStatus: http.StatusUnauthorized, Failures: 1, NextAttemptAt: completed.Add(10 * time.Minute)}, retry)
 }
@@ -111,7 +111,7 @@ func TestSyncRetryJitterOnlyShortensTheDelay(t *testing.T) {
 	completed := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	for range 6 {
 		retries.record(1, [32]byte{}, refusedSyncError(http.StatusForbidden), 30*time.Second, completed)
-		status, _ := retries.FederationSyncRetry(1)
+		status, _ := retries.FederationSyncRetry(1, "")
 		completed = status.NextAttemptAt
 	}
 	// Jitter takes up to a quarter off each delay; the doubling continues
@@ -131,7 +131,7 @@ func TestSyncRetryUnavailableUsesShorterBackoff(t *testing.T) {
 				30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute, 5 * time.Minute, 5 * time.Minute,
 			} {
 				retries.record(1, [32]byte{}, &HubStatusError{StatusCode: code}, 30*time.Second, completed)
-				status, ok := retries.FederationSyncRetry(1)
+				status, ok := retries.FederationSyncRetry(1, "")
 				require.True(t, ok)
 				require.Equal(t, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: code, Failures: i + 1, NextAttemptAt: completed.Add(delay)}, status)
 				completed = completed.Add(delay)
@@ -144,19 +144,19 @@ func TestSyncRetryHonorsRetryAfter(t *testing.T) {
 	retries := newSyncRetries(noJitter)
 	completed := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	retries.record(1, [32]byte{}, &HubStatusError{StatusCode: http.StatusServiceUnavailable, RetryAfter: 10 * time.Minute}, 30*time.Second, completed)
-	status, _ := retries.FederationSyncRetry(1)
+	status, _ := retries.FederationSyncRetry(1, "")
 	require.Equal(t, completed.Add(10*time.Minute), status.NextAttemptAt)
 
 	// A shorter hint than the backoff does not shorten it.
 	completed = status.NextAttemptAt
 	retries.record(1, [32]byte{}, &HubStatusError{StatusCode: http.StatusServiceUnavailable, RetryAfter: time.Second}, 30*time.Second, completed)
-	status, _ = retries.FederationSyncRetry(1)
+	status, _ = retries.FederationSyncRetry(1, "")
 	require.Equal(t, completed.Add(time.Minute), status.NextAttemptAt)
 
 	// A hint beyond the bound waits only for the bound.
 	completed = status.NextAttemptAt
 	retries.record(1, [32]byte{}, &HubStatusError{StatusCode: http.StatusTooManyRequests, RetryAfter: 48 * time.Hour}, 30*time.Second, completed)
-	status, _ = retries.FederationSyncRetry(1)
+	status, _ = retries.FederationSyncRetry(1, "")
 	require.Equal(t, completed.Add(maxHonoredRetryAfter), status.NextAttemptAt)
 }
 
@@ -249,7 +249,7 @@ func TestSyncRetryResets(t *testing.T) {
 			retries.record(1, identity, refusedSyncError(http.StatusForbidden), 30*time.Second, completed)
 			require.True(t, retries.blocked(1, identity, completed))
 			require.False(t, retries.blocked(1, mustSyncRetryIdentity(t, tc.changed, tc.cred), completed))
-			_, ok := retries.FederationSyncRetry(1)
+			_, ok := retries.FederationSyncRetry(1, "")
 			require.False(t, ok, "the changed binding starts a fresh schedule")
 		})
 	}
@@ -257,10 +257,10 @@ func TestSyncRetryResets(t *testing.T) {
 		retries := newSyncRetries(noJitter)
 		retries.record(1, identity, refusedSyncError(http.StatusForbidden), 30*time.Second, completed)
 		retries.record(1, identity, nil, 30*time.Second, completed.Add(time.Minute))
-		_, ok := retries.FederationSyncRetry(1)
+		_, ok := retries.FederationSyncRetry(1, "")
 		require.False(t, ok)
 		retries.record(1, identity, refusedSyncError(http.StatusForbidden), 30*time.Second, completed.Add(time.Minute))
-		status, _ := retries.FederationSyncRetry(1)
+		status, _ := retries.FederationSyncRetry(1, "")
 		require.Equal(t, 1, status.Failures)
 		require.Equal(t, completed.Add(2*time.Minute), status.NextAttemptAt)
 	})
@@ -268,10 +268,10 @@ func TestSyncRetryResets(t *testing.T) {
 		retries := newSyncRetries(noJitter)
 		retries.record(1, identity, refusedSyncError(http.StatusForbidden), 30*time.Second, completed)
 		retries.record(2, identity, refusedSyncError(http.StatusForbidden), 30*time.Second, completed)
-		retries.retain(map[int64]string{2: ""})
-		_, ok := retries.FederationSyncRetry(1)
+		retries.retain(map[int64]bool{2: true})
+		_, ok := retries.FederationSyncRetry(1, "")
 		require.False(t, ok)
-		_, ok = retries.FederationSyncRetry(2)
+		_, ok = retries.FederationSyncRetry(2, "")
 		require.True(t, ok)
 	})
 }
@@ -300,7 +300,6 @@ func TestSyncRetryReportsHubCooldown(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			retries := newSyncRetries(noJitter)
-			retries.retain(map[int64]string{1: retryHubKey(hubURL)})
 			if tc.failed != nil {
 				retries.record(1, identity, tc.failed, 30*time.Second, now)
 			}
@@ -308,7 +307,7 @@ func TestSyncRetryReportsHubCooldown(t *testing.T) {
 			if tc.later != 0 {
 				retries.recordHubUnavailable(hubURL, 0, tc.later, tc.laterFor, 30*time.Second, tc.pausedAt)
 			}
-			got, ok := retries.FederationSyncRetry(1)
+			got, ok := retries.FederationSyncRetry(1, hubURL)
 			require.Equal(t, tc.waiting, ok)
 			require.Equal(t, tc.want, got)
 		})
@@ -318,10 +317,9 @@ func TestSyncRetryReportsHubCooldown(t *testing.T) {
 func TestSyncRetryExpiredProjectFailureReportsHubCooldown(t *testing.T) {
 	now := time.Now().UTC()
 	retries := newSyncRetries(noJitter)
-	retries.retain(map[int64]string{1: retryHubKey("https://hub.example")})
 	retries.record(1, [32]byte{1}, &HubStatusError{StatusCode: http.StatusServiceUnavailable}, 30*time.Second, now.Add(-time.Minute))
 	retries.recordHubUnavailable("https://hub.example", 0, http.StatusTooManyRequests, 10*time.Minute, 30*time.Second, now)
-	got, ok := retries.FederationSyncRetry(1)
+	got, ok := retries.FederationSyncRetry(1, "https://hub.example")
 	require.True(t, ok)
 	require.Equal(t, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: http.StatusTooManyRequests, NextAttemptAt: now.Add(10 * time.Minute)}, got)
 }
@@ -330,7 +328,7 @@ func TestSyncRetryNilIsInert(t *testing.T) {
 	var retries *SyncRetries
 	retries.record(1, [32]byte{}, refusedSyncError(http.StatusForbidden), 30*time.Second, time.Now())
 	require.False(t, retries.blocked(1, [32]byte{}, time.Now()))
-	_, ok := retries.FederationSyncRetry(1)
+	_, ok := retries.FederationSyncRetry(1, "")
 	require.False(t, ok)
 }
 

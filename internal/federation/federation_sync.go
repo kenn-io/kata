@@ -2348,13 +2348,9 @@ func (r *Runner) runOnce(
 	if err != nil {
 		return nil, false, nil, &spokeListingError{err: err, woken: woken}
 	}
-	active := make(map[int64]string, len(spokes))
+	active := make(map[int64]bool, len(spokes))
 	for _, spoke := range spokes {
-		var hubKey string
-		if spoke.binding.RelayConfig == nil {
-			hubKey = retryHubKey(spoke.binding.HubURL)
-		}
-		active[spoke.binding.ProjectID] = hubKey
+		active[spoke.binding.ProjectID] = true
 	}
 	retries.retain(active)
 	r.longPolls.reconcile(spokes)

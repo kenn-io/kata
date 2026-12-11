@@ -60,10 +60,7 @@ type SyncRetries struct {
 	mu     sync.Mutex
 	states map[int64]syncRetry
 	hubs   map[string]hubRetry
-	// projectHubs maps each active spoke to the hub whose cooldown holds its
-	// pulls, or "" when none can.
-	projectHubs map[int64]string
-	next        uint64
+	next   uint64
 	// jitter returns how much to adjust a delay, in [0, limit).
 	jitter func(limit time.Duration) time.Duration
 }
@@ -129,15 +126,16 @@ func newSyncRetries(jitter func(time.Duration) time.Duration) *SyncRetries {
 }
 
 // FederationSyncRetry returns the binding's retry schedule while the runner is
-// waiting on it. A hub cooldown is reported when no project retry is pending.
-func (s *SyncRetries) FederationSyncRetry(projectID int64) (api.FederationSyncRetry, bool) {
+// waiting on it. A hub cooldown on hubURL is reported when no project retry is
+// pending; hubURL is "" for a binding no hub cooldown holds.
+func (s *SyncRetries) FederationSyncRetry(projectID int64, hubURL string) (api.FederationSyncRetry, bool) {
 	if s == nil {
 		return api.FederationSyncRetry{}, false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	state, ok := s.states[projectID]
-	pause, paused := s.hubs[s.projectHubs[projectID]]
+	pause, paused := s.hubs[retryHubKey(hubURL)]
 	now := time.Now()
 	if paused && pause.nextAttemptAt.After(now) {
 		if !ok || !state.NextAttemptAt.After(now) {
@@ -297,20 +295,18 @@ func nextRetryDelay(previous time.Duration, continuing bool, initial, limit time
 }
 
 // retain drops schedules for bindings that are no longer active spokes, so a
-// binding that is disabled and enabled again starts over. active maps each
-// spoke's project to its hub key, "" when a hub cooldown does not hold it.
-func (s *SyncRetries) retain(active map[int64]string) {
+// binding that is disabled and enabled again starts over.
+func (s *SyncRetries) retain(active map[int64]bool) {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for projectID := range s.states {
-		if _, ok := active[projectID]; !ok {
+		if !active[projectID] {
 			delete(s.states, projectID)
 		}
 	}
-	s.projectHubs = active
 }
 
 func (s *SyncRetries) reset() {
