@@ -506,3 +506,18 @@ func TestHubCapacityUnavailableExcludesSigningKeyFault(t *testing.T) {
 	require.True(t, hubCapacityUnavailable(&HubStatusError{StatusCode: http.StatusTooManyRequests}))
 	require.True(t, hubCapacityUnavailable(&HubStatusError{StatusCode: http.StatusServiceUnavailable}))
 }
+
+func TestSyncRetryHubPauseKeepsStatusOfRefusalThatSetDeadline(t *testing.T) {
+	retries := newSyncRetries(noJitter)
+	hubURL := "https://hub.example"
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	retries.recordHubUnavailable(hubURL, 0, http.StatusTooManyRequests, time.Minute, 30*time.Second, at)
+	// A concurrent pre-cooldown refusal that does not extend the deadline.
+	retries.recordHubUnavailable(hubURL, 0, http.StatusServiceUnavailable, 0, 30*time.Second, at)
+	require.Equal(t, http.StatusTooManyRequests, retries.hubs[retryHubKey(hubURL)].status)
+
+	// A later refusal that moves the deadline takes over the status.
+	retries.recordHubUnavailable(hubURL, 0, http.StatusServiceUnavailable, 5*time.Minute, 30*time.Second, at)
+	require.Equal(t, http.StatusServiceUnavailable, retries.hubs[retryHubKey(hubURL)].status)
+}

@@ -85,7 +85,7 @@ type hubProbe struct {
 // passes, independently of the cooldown version.
 type hubRetry struct {
 	version uint64
-	// status is the latest refusal's HTTP status.
+	// status is the HTTP status of the refusal that set the deadline.
 	status        int
 	delay         time.Duration
 	nextAttemptAt time.Time
@@ -381,6 +381,7 @@ func (s *SyncRetries) recordHubUnavailable(hubURL string, started uint64, status
 		version = s.next
 	} else {
 		version = previous.version
+		status = previous.status
 	}
 	s.hubs[key] = hubRetry{
 		version: version, status: status, delay: delay, nextAttemptAt: nextAt,
