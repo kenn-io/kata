@@ -54,8 +54,7 @@ kata docbank setup --url https://docbank.example --key-file /path/to/docbank-key
 
 Setup reads the key from `--key-file` (allowed only with `--url`), checks it
 with an authenticated read of the Docbank's root folder, and adds `[docbank]`
-with `url`, `api_key_file`, and `folder`. Setup writes the key file path, not
-the key, so keep that file private to the daemon user.
+with `url`, `api_key_file`, and `folder`.
 
 To use a Docbank over plain HTTP on a trusted private network, add
 `--trust-private-network` (allowed only with `--url`). Setup then also writes
@@ -66,7 +65,8 @@ kata docbank setup --url http://192.168.1.5:8080 --key-file /path/to/docbank-key
 ```
 
 Plain HTTP sends the API key and file contents unencrypted across that network.
-Public IP addresses stay refused.
+Public IP addresses stay refused, but host names are not resolved, so the flag
+trusts any host name; use it only for a Docbank on a network you trust.
 
 Setup changes nothing while `KATA_DOCBANK_URL`, `KATA_DOCBANK_API_KEY_FILE`, `KATA_DOCBANK_FOLDER`, or `KATA_DOCBANK_TRUST_PRIVATE_NETWORK` is set, when `config.toml` already has a different `[docbank]` section, or when the Docbank check fails.
 

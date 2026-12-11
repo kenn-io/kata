@@ -102,7 +102,8 @@ func TestDocbankSetupPrivateNetworkWithoutFlagNamesIt(t *testing.T) {
 
 	_, _, err := executeRootCapture(t, t.Context(), "docbank", "setup", "--url", "http://192.168.1.5:8080", "--key-file", writeDocbankKey(t, "test-key"), "--yes")
 
-	require.ErrorContains(t, err, "--trust-private-network")
+	require.ErrorContains(t, err, "--url uses plain HTTP: pass --trust-private-network")
+	require.NotContains(t, err.Error(), "trust_private_network", "a hand-written section is refused, so only the flag is named")
 	require.Empty(t, fake.Requests())
 	_, statErr := os.Stat(path)
 	require.True(t, os.IsNotExist(statErr), "nothing is written")
@@ -111,13 +112,15 @@ func TestDocbankSetupPrivateNetworkWithoutFlagNamesIt(t *testing.T) {
 func TestDocbankSetupRefusesBeforeWriting(t *testing.T) {
 	for _, tc := range []struct {
 		name, key, config, env, wantErr string
-		extraArgs                       []string
+		extraArgs, args                 []string
 		wantRequest                     bool
 	}{
 		{name: "rejected key", key: "wrong-key", wantRequest: true, wantErr: "rejected the API key (HTTP 401)"},
 		{name: "empty section", key: "test-key", config: "[docbank]\n", wantRequest: true, wantErr: "already sets docbank keys"},
 		{name: "different section", key: "test-key", config: "[docbank]\nurl = \"https://docbank.example\"\napi_key_env = \"EXAMPLE_KEY\"\n", wantErr: "already has a different [docbank] section"},
-		{name: "trust flag against untrusted section", key: "test-key", config: "[docbank]\nurl = \"http://127.0.0.1:1\"\napi_key_env = \"EXAMPLE_KEY\"\n", extraArgs: []string{"--trust-private-network"}, wantErr: "already has a different [docbank] section"},
+		{name: "trust flag against untrusted section", key: "test-key", config: "[docbank]\nurl = {{URL}}\napi_key_file = {{KEY}}\nfolder = \"/kata\"\n", extraArgs: []string{"--trust-private-network"}, wantErr: "already has a different [docbank] section"},
+		{name: "trust-only section", key: "test-key", config: "[docbank]\ntrust_private_network = true\n", extraArgs: []string{"--trust-private-network"}, wantErr: "already has a different [docbank] section"},
+		{name: "public address with trust", key: "test-key", args: []string{"--url", "http://8.8.8.8:8485", "--trust-private-network"}, wantErr: "plain HTTP is refused for a public IP address"},
 		{name: "environment override", key: "test-key", env: "KATA_DOCBANK_FOLDER", wantErr: "unset KATA_DOCBANK_FOLDER"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -127,10 +130,15 @@ func TestDocbankSetupRefusesBeforeWriting(t *testing.T) {
 				t.Setenv(tc.env, "/elsewhere")
 			}
 			path := filepath.Join(home, "config.toml")
-			original := "# operator notes stay\n" + tc.config
+			keyFile := writeDocbankKey(t, tc.key)
+			config := strings.NewReplacer("{{URL}}", strconv.Quote(fake.Server.URL), "{{KEY}}", strconv.Quote(keyFile)).Replace(tc.config)
+			original := "# operator notes stay\n" + config
 			require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
 
-			args := append([]string{"docbank", "setup", "--url", fake.Server.URL, "--key-file", writeDocbankKey(t, tc.key), "--yes"}, tc.extraArgs...)
+			args := append([]string{"docbank", "setup", "--url", fake.Server.URL, "--key-file", keyFile, "--yes"}, tc.extraArgs...)
+			if tc.args != nil {
+				args = append(append([]string{"docbank", "setup", "--key-file", keyFile, "--yes"}, tc.args...), tc.extraArgs...)
+			}
 			_, _, err := executeRootCapture(t, t.Context(), args...)
 
 			require.ErrorContains(t, err, tc.wantErr)
