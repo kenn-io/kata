@@ -3342,14 +3342,12 @@ describe('App', () => {
         expect(recoveryReads).toBe(1)
         if (outcome !== 'conflict') await fireEvent.keyDown(input, { key: 'Enter' })
       }
-      const designated = () =>
+      const posted = (path: string) =>
         requests.findLast(
-          (request) =>
-            request.method === 'POST' &&
-            new URL(request.url).pathname === '/api/v1/projects/7/metadata',
+          (request) => request.method === 'POST' && new URL(request.url).pathname === path,
         )
-      await waitFor(() => expect(designated()).toBeDefined())
-      const designation = designated()!
+      await waitFor(() => expect(posted('/api/v1/projects/7/metadata')).toBeDefined())
+      const designation = posted('/api/v1/projects/7/metadata')!
       expect(await designation.json()).toEqual({ actor: 'kata-web', patch: { role: 'inbox' } })
       expect(designation.headers.get('If-Match')).toBe('"rev-1"')
       if (outcome === 'conflict') return
@@ -3357,21 +3355,10 @@ describe('App', () => {
         await waitFor(() => expect(release).toBeDefined())
         release!()
       }
-      await waitFor(() => {
-        const issue = requests.findLast(
-          (request) =>
-            request.method === 'POST' &&
-            new URL(request.url).pathname === '/api/v1/projects/7/issues',
-        )
-        expect(issue).toBeDefined()
-      })
-      const issue = requests.findLast(
-        (request) =>
-          request.method === 'POST' &&
-          new URL(request.url).pathname === '/api/v1/projects/7/issues',
-      )!
-      expect(await issue.json()).toMatchObject({ title: 'Book flights' })
       expect(await screen.findByRole('button', { name: /Book flights/ })).not.toBeNull()
+      expect(await posted('/api/v1/projects/7/issues')!.json()).toMatchObject({
+        title: 'Book flights',
+      })
     },
   )
 

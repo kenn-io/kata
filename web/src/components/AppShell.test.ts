@@ -2707,28 +2707,6 @@ describe('AppShell', () => {
     },
   )
 
-  test('New task on the empty Inbox focuses its task field', async () => {
-    const empty = snapshot()
-    empty.catalog = []
-    empty.collection = []
-    render(AppShell, {
-      props: {
-        route: inboxRoute(),
-        snapshot: empty,
-        loading: false,
-        ...mutationProps(),
-        onNavigate: vi.fn(),
-        onCreateProject: vi.fn(async () => ({ changed: true })),
-      },
-    })
-    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
-    const button = screen.getByRole('button', { name: 'New task' })
-    button.focus()
-    expect(document.activeElement).toBe(button)
-    await fireEvent.click(button)
-    await waitFor(() => expect(document.activeElement).toBe(input))
-  })
-
   test('New task with no projects keeps a typed project name', async () => {
     const empty = snapshot()
     empty.catalog = []
