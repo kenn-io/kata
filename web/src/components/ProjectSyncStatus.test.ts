@@ -94,17 +94,18 @@ describe('ProjectSyncStatus', () => {
     expect(screen.getByText('example-model, 2 dimensions')).not.toBeNull()
   })
 
+  // An unavailable hub pauses only downloads; uploads may still go out.
   it.each([
-    ['refused', 401, 'Hub refused the credential'],
-    ['unavailable', 429, 'Hub busy or unavailable'],
-    ['unavailable', 0, 'No answer from hub'],
-    ['relay_cross_project_links', 409, 'Relay hub refused cross-project links'],
+    ['refused', 401, 'Hub refused the credential, next attempt'],
+    ['unavailable', 429, 'Hub busy or unavailable, next download attempt'],
+    ['unavailable', 0, 'No answer from hub, next download attempt'],
+    ['relay_cross_project_links', 409, 'Relay hub refused cross-project links, next attempt'],
   ])('says why a %s sync (HTTP %i) is held and when it tries again', async (reason, code, text) => {
     setGeneratedFetch(vi.fn().mockResolvedValueOnce(Response.json(heldBody(2, true, reason, code))))
     render(ProjectSyncStatus, { props: { projectID: 7, projectUID } })
     await openSync()
     expect(screen.getByText('Sync failed · 2 changes waiting')).not.toBeNull()
-    expect(screen.getByText(`${text}, next attempt ${formatTimestamp(nextAttempt)}`)).not.toBeNull()
+    expect(screen.getByText(`${text} ${formatTimestamp(nextAttempt)}`)).not.toBeNull()
   })
 
   it('flags a held sync with nothing waiting as delayed until the hold ends', async () => {
@@ -119,13 +120,17 @@ describe('ProjectSyncStatus', () => {
     expect(button.querySelector('svg.lucide-triangle-alert')).not.toBeNull()
     await openSync(/^Sync delayed$/)
     expect(
-      screen.getByText(`No answer from hub, next attempt ${formatTimestamp(nextAttempt)}`),
+      screen.getByText(`No answer from hub, next download attempt ${formatTimestamp(nextAttempt)}`),
     ).not.toBeNull()
+    // A narrow screen wraps before the date, never between the date and time.
+    expect(document.querySelector('.sync-retry')?.textContent).toContain(
+      formatTimestamp(nextAttempt).replaceAll(' ', '\u00a0'),
+    )
     expect(screen.queryByText(/Connect the Kata CLI/)).toBeNull()
     await fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
     await screen.findByRole('button', { name: 'No changes to send' })
     expect(screen.queryByText(/Sync delayed/)).toBeNull()
-    expect(screen.queryByText(/next attempt/)).toBeNull()
+    expect(screen.queryByText(/attempt/)).toBeNull()
   })
 
   it('marks a held sync whose attempt time has passed as retry due', async () => {
@@ -136,7 +141,7 @@ describe('ProjectSyncStatus', () => {
     render(ProjectSyncStatus, { props: { projectID: 7, projectUID } })
     await openSync()
     expect(screen.getByText('Hub busy or unavailable, retry due')).not.toBeNull()
-    expect(screen.queryByText(/next attempt/)).toBeNull()
+    expect(screen.queryByText(/attempt/)).toBeNull()
   })
 
   it('says a held sync with changes waiting is delayed', async () => {
@@ -153,7 +158,7 @@ describe('ProjectSyncStatus', () => {
     render(ProjectSyncStatus, { props: { projectID: 7, projectUID } })
     await openSync(/^Sync disabled$/)
     expect(screen.getByText('Sync disabled · 3 changes waiting')).not.toBeNull()
-    expect(screen.queryByText(/next attempt/)).toBeNull()
+    expect(screen.queryByText(/attempt/)).toBeNull()
   })
 
   it('says there are no changes to send when nothing is waiting', async () => {
