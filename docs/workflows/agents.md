@@ -318,10 +318,11 @@ removal can recover safely, while edited or ambiguous artifacts stay untouched.
 A session OpenCode starts with a parent, such as a task-tool subagent, gets
 neither the contract nor the inbox; its lead keeps both. With v1 plugins,
 children still receive them when OpenCode's system-transform hook passes no
-session id or the session lookup fails or times out (10 seconds); a v2 plugin
-adds neither when the lookup fails. A v1 plugin looks a session's parent up
-once and reuses the answer. Rerun `kata agent-hook install opencode` with the flags you
-installed it with and restart OpenCode to pick up this behavior.
+session id or the session lookup fails or takes longer than 10 seconds; a v2
+plugin adds neither when the lookup fails. A v1 plugin reuses a session's
+resolved parent, while a lookup that fails or times out keeps the contract and
+is tried again on the next call. Rerun `kata agent-hook install opencode` with
+the flags you installed it with and restart OpenCode to pick up this behavior.
 
 OpenClaw installs a native package along with its discovery and permission
 registration. Prompt and workspace capture must be authorized even for

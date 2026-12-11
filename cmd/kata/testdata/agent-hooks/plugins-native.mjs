@@ -27,6 +27,7 @@ async function sessionInfo(id){
  if(id==='lookup-failure')throw new Error('native lookup failed');
  if(id==='lookup-missing')return undefined;
  if(id==='lookup-stall')return new Promise(()=>{});
+ if(id==='lookup-late-reject')return new Promise((_,reject)=>realSetTimeout(()=>reject(new Error('late lookup failure')),80));
  return {id,parentID:id==='child-session'||id==='both-child'?'native-session':undefined,location:{directory:id==='other-session'?otherWorkspace:workspace}};
 }
 const lookups=new Map();
@@ -91,7 +92,7 @@ if(api!=='amp'){
   for(const id of ['lookup-failure','lookup-missing'])assert.match(await prompt(id),/contract:source/,'an unresolved v1 lookup keeps the contract');
   // A session's parent never changes: resolved sessions are looked up once
   // across every loaded plugin; failed, missing and stalled lookups are retried.
-  for(let i=0;i<3;i++)await contextMessages('cache-root');
+  for(let i=0;i<3;i++)assert.match(await prompt('cache-root'),/contract:source/,'a cached root session keeps the contract');
   assert.equal(lookups.get('cache-root'),1,'a resolved root session is looked up once');
   const childBefore=lookups.get('child-session');
   for(let i=0;i<3;i++)assert.deepEqual(await contextMessages('child-session'),[]);
@@ -105,6 +106,14 @@ if(api!=='amp'){
    assert.match(await prompt('lookup-stall'),/contract:source/,'a stalled lookup keeps the contract after the timeout');
    assert.ok(lookups.get('lookup-stall')>last,'a stalled lookup is not cached');last=lookups.get('lookup-stall');
   }
+  const attentionBefore=await attentionCalls();
+  const stallBefore=lookups.get('lookup-stall');await start('lookup-stall');
+  assert.equal(lookups.get('lookup-stall'),stallBefore+1,'one prompt costs one stalled lookup, however many plugins are loaded');
+  assert.deepEqual(await attentionCalls(),attentionBefore,'a stalled lookup claims no attention');
+  const rejections=[];const onRejection=e=>rejections.push(e);process.on('unhandledRejection',onRejection);
+  assert.match(await prompt('lookup-late-reject'),/contract:source/,'a lookup that fails after the timeout keeps the contract');
+  await new Promise(resolve=>realSetTimeout(resolve,150));process.off('unhandledRejection',onRejection);
+  assert.deepEqual(rejections,[],'a lookup that loses the timeout race leaves no unhandled rejection');
   if(mode==='both'){
    await contextMessages('both-child');await start('both-child');
    assert.equal(lookups.get('both-child'),1,'user and project plugins share one lookup');

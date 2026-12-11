@@ -1015,14 +1015,16 @@ export const KataPlugin = async ({ directory, client }) => {
     try {
       const result = await Promise.race([client.session.get({ path: { id }, query: { directory: cwd } }), timeout]);
       if (result.data?.id !== id) return undefined;
-      registry.sessions.set(id, result.data);
-      return result.data;
+      const resolved = { parentID: result.data.parentID };
+      registry.sessions.set(id, resolved);
+      return resolved;
     } finally { clearTimeout(timer); }
   }
   if (options.attention) hooks["chat.message"] = async input => {
     // TaskTool prompts also reach chat.message. Only a verified root session
     // may claim the launcher-owned attention ref; failed lookups skip writes.
     try {
+      if (!selected(adapter, cwd, "attention")) return;
       const session = await sessionInfo(input.sessionID);
       if (!session || session.parentID) return;
       await start(adapter, input.sessionID, cwd);

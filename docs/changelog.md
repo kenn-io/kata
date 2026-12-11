@@ -84,9 +84,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
   task-tool subagent, no longer gets the Kata contract or the lead's inbox in
   either generated plugin; the lead keeps both. With v1 plugins, children still
   get them when OpenCode passes no session id, or when the parent lookup
-  fails or takes longer than 10 seconds. The parent is looked up once per
-  session. Rerun `kata agent-hook install opencode` with your original flags
-  and restart OpenCode. See
+  fails or takes longer than 10 seconds; that lookup is tried again on the
+  next call, while a resolved session's parent is reused. Rerun
+  `kata agent-hook install opencode` with your original flags and restart
+  OpenCode. See
   [Native extension setup](workflows/agents.md#native-extension-setup).
 - Archive and restore cron jobs and workflows in `kata tui`: press `x` on the
   Jobs or Workflows tab to archive the selected definition, or restore it when
