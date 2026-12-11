@@ -866,3 +866,43 @@ func BenchmarkRunnerPass(b *testing.B) {
 		})
 	}
 }
+
+func TestReviewHubPauseAfterMidPassRebind(t *testing.T) {
+	ctx := t.Context()
+	fleet := newSpokeFleet(t, 3)
+	fleet.now = time.Now().UTC()
+	for _, p := range fleet.projects {
+		fleet.refuse.Delete(p.UID)
+	}
+	var hits atomic.Int64
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Retry-After", "60")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	t.Cleanup(hub.Close)
+	rebound := false
+	fleet.runner.OnSpokeResult = func(id int64, _ error) {
+		if rebound || id != fleet.projects[0].ID {
+			return
+		}
+		rebound = true
+		for _, p := range fleet.projects[1:] {
+			b, err := fleet.store.FederationBindingByProject(ctx, p.ID)
+			require.NoError(t, err)
+			b.HubURL = hub.URL
+			b.PushEnabled = false
+			_, err = fleet.store.UpsertFederationBinding(ctx, b)
+			require.NoError(t, err)
+			c := fleet.credentials.credentials[p.UID]
+			c.HubURL = hub.URL
+			require.NoError(t, fleet.credentials.StoreFederationCredential(ctx, p.UID, c))
+		}
+	}
+	retries := newSyncRetries(noJitter)
+	fleet.pass(ctx, retries)
+	require.Equal(t, int64(1), hits.Load())
+	status, ok := retries.FederationSyncRetry(fleet.projects[2].ID)
+	require.True(t, ok, "second rebound project's downloads are paused")
+	require.Equal(t, http.StatusTooManyRequests, status.HTTPStatus)
+}
