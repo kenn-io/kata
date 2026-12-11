@@ -37,11 +37,21 @@ has no Docbank. Tasks show those controls without a local Docbank only when the
 daemon has an enabled spoke. On a daemon with neither, tasks hide attachment
 controls, so use Settings.
 
-Kata shows the command instead of **Connect Docbank** when Docbank isn't on the
-machine, or when the daemon can't restart itself, such as under socket
-activation. Run it there to see why. A task in a shared project stores its
-files on the project's hub, so its error names `kata docbank setup` for the hub
-and offers no button.
+When Docbank isn't on the machine, Kata shows the setup command instead of
+**Connect Docbank**. When Docbank is there but the daemon can't restart itself,
+such as under socket activation, Kata shows this section to add to the daemon's
+`config.toml`:
+
+```toml
+[docbank]
+local = true
+```
+
+Then stop and start Kata the way you first started it, such as through its
+service manager.
+
+A task in a shared project stores its files on the project's hub, so its error
+names `kata docbank setup` for the hub and offers no button.
 
 ### Connect from the terminal
 
