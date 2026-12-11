@@ -244,7 +244,7 @@
       {#if sharedToken}
         {#if switchStep === 'confirming'}
           <div role="group" aria-label="Switch to per-person tokens">
-            <Notice variant="inline" live={false} icon={infoIcon}>
+            <Notice variant="inline" live={false} icon={infoIcon} class="switch-confirm-notice">
               <div class="switch-confirm">
                 <p>
                   Agents, command lines, and this browser using the shared token can still read and
@@ -437,10 +437,13 @@
     gap: var(--space-2);
   }
 
+  .credential-audit :global(.kit-notice.switch-confirm-notice) {
+    padding-block: var(--space-4);
+  }
+
   .switch-confirm {
     display: grid;
     gap: var(--space-3);
-    padding-block: var(--space-2);
   }
 
   .switch-confirm p {
