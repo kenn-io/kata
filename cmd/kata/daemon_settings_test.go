@@ -440,6 +440,37 @@ func TestDaemonSettingsSwitchPinsPersistedToken(t *testing.T) {
 	require.Contains(t, string(data), "# keep")
 }
 
+// Contract: a failed restart keeps an auth.token_file the administrator chose
+// after the switch added its own, since rollback must preserve later edits.
+func TestDaemonSettingsRevertKeepsTokenFileEditedAfterSwitch(t *testing.T) {
+	home, path := settingsHome(t, "timezone = 'UTC'\n")
+	t.Setenv("KATA_AUTOSTART", "")
+	t.Setenv("KATA_AUTH_TOKEN", "")
+	t.Setenv("KATA_AUTH_TOKEN_FILE", "")
+	writePrivateCredentialFixture(t, filepath.Join(home, "kata", "auth-token"), "running\n")
+	chosen := filepath.Join(home, "chosen-token")
+	writePrivateCredentialFixture(t, chosen, "chosen\n")
+	settings := newDaemonSettings(config.DaemonConfig{Auth: config.AuthConfig{Token: "running", Source: "persisted_file"}}, "0123456789ab", nil)
+	var helperFailed func()
+	settings.restart = func(context.Context) error { helperFailed = settings.revertTokenIdentity; return nil }
+	_, err := settings.Save(t.Context(), api.DaemonSettingsInput{RequireTokenIdentity: true})
+	require.NoError(t, err)
+	saved, _, err := readDaemonConfig(path)
+	require.NoError(t, err)
+	edited, err := setAuthKeyTOML(saved, "token_file", chosen)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, edited, 0o600))
+
+	helperFailed()
+
+	data, _, err := readDaemonConfig(path)
+	require.NoError(t, err)
+	after, err := config.ReadDaemonConfig()
+	require.NoError(t, err)
+	require.False(t, after.Auth.RequireTokenIdentity, string(data))
+	require.Equal(t, chosen, after.Auth.TokenFile, string(data))
+}
+
 // Contract: the switch keeps the shared token the administrator knows working,
 // so it is refused when the replacement would start with a different one.
 func TestDaemonSettingsRequireTokenIdentityRefusesChangedToken(t *testing.T) {
