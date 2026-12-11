@@ -460,7 +460,7 @@ func TestDaemonSettingsRevertTokenIdentity(t *testing.T) {
 			require.NoError(t, err)
 			require.False(t, after.Auth.RequireTokenIdentity, string(data))
 			want := map[string]string{"": "", "saved": tokenPath, "chosen": chosen}[tc.wantFile]
-			require.Equal(t, want, after.Auth.TokenFile, string(data))
+			require.Equal(t, filepath.ToSlash(want), filepath.ToSlash(after.Auth.TokenFile), string(data))
 			if tc.editMade {
 				require.Equal(t, "running", after.Auth.Token)
 				require.Equal(t, "127.0.0.1:0", after.Web.Listen)
