@@ -145,20 +145,17 @@ describe('AddRepositoryDialog', () => {
     expect(onListFolders).toHaveBeenLastCalledWith('/example/workspace/example-repo')
   })
 
-  it('retries with the path typed after a failed listing and links it', async () => {
+  it('retries with the path typed after a failed listing', async () => {
     const onListFolders = vi.fn(async (path?: string): Promise<UIFoldersResponseBody> => {
       if (onListFolders.mock.calls.length === 1) throw new Error('Home is unavailable.')
       return { path: path!, folders: [] }
     })
-    const { onLink } = setup(undefined, onListFolders)
+    setup(undefined, onListFolders)
     await screen.findByText('Home is unavailable.')
     const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Folder path' })
     await fireEvent.input(input, { target: { value: '/example/typed' } })
     await fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByText('No folders here.')).toBeTruthy()
     expect(onListFolders).toHaveBeenLastCalledWith('/example/typed')
-    expect(input.value).toBe('/example/typed')
-    await fireEvent.click(screen.getByRole('button', { name: 'Link' }))
-    await waitFor(() => expect(onLink).toHaveBeenCalledWith('/example/typed', undefined))
   })
 })

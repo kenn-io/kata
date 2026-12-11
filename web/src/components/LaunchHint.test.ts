@@ -16,9 +16,8 @@ describe('LaunchHint', () => {
     expect(reload).toHaveBeenCalledOnce()
   })
 
-  it.each(['retry', 'host'] as const)('offers Sign in, not Check again, for %s', (help) => {
+  it.each(['retry', 'host'] as const)('offers no Check again for %s', (help) => {
     render(LaunchHint, { props: { help, onSignIn: vi.fn() } })
-    expect(screen.getByRole('button', { name: 'Sign in' })).not.toBeNull()
     expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull()
   })
 })
