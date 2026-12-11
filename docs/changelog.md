@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-10
+last_edited: 2026-12-11
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -132,6 +132,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `http://` URL, as a configuration error that names the field and its https
   rule instead of `invalid federation request signature`, and do the same for
   `kata federation join --hub-url` with signing flags.
+- `kata docbank setup --url` can now configure a plain-HTTP Docbank on a
+  trusted private network: pass `--trust-private-network` and setup writes
+  `trust_private_network = true` with the rest of `[docbank]`. The refusal for
+  other plain-HTTP URLs now names this flag.
 
 ## 0.26.0
 <small>2026-12-08</small>
