@@ -1774,6 +1774,7 @@
     align-items: flex-start;
     gap: 8px;
     width: min(720px, 100%);
+    text-align: left;
   }
   .first-run-paths {
     display: grid;
@@ -1787,7 +1788,6 @@
     gap: 8px;
     min-width: 0;
     font-size: var(--font-size-sm);
-    text-align: left;
   }
   .first-run-paths.setup .first-run-path {
     border: 1px solid var(--border-default);
@@ -1806,7 +1806,6 @@
   }
   .first-run-description {
     margin: 0 0 10px;
-    text-align: left;
     color: var(--text-secondary);
     font-size: var(--font-size-sm);
   }
@@ -1827,7 +1826,6 @@
     flex: 1;
     color: var(--text-primary);
     font-size: var(--font-size-sm);
-    text-align: left;
   }
   .first-run-option-copy span {
     color: var(--text-secondary);
