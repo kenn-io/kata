@@ -554,3 +554,18 @@ func TestInitOfferBindingNamesUnknownProject(t *testing.T) {
 		})
 	}
 }
+
+// A repository whose own name contains "archived" is still just unregistered,
+// so create must offer init.
+func TestInitOfferRepoNamedArchivedStillOffers(t *testing.T) {
+	env, dir := offerEnv(t)
+	runGit(t, dir, "remote", "set-url", "origin", "https://github.com/example-org/archived-documents.git")
+
+	stdout, stderr, err := runAtTerminal(t, env, dir, "y\n", "create", "fix login")
+
+	require.NoError(t, err, stderr)
+	assert.Contains(t, stderr, initOfferPrompt)
+	assert.NotContains(t, stdout, initOfferPrompt)
+	assert.Equal(t, "archived-documents", boundName(t, dir))
+	issueByTitle(t, env, "archived-documents", "fix login")
+}

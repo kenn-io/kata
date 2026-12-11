@@ -21,7 +21,7 @@ const initOfferPrompt = "No Kata project here. Run kata init now? [y/N] "
 func initFixes(err error) bool {
 	ce, ok := errors.AsType[*cliError](err)
 	return ok && ce.Code == "project_not_initialized" && strings.Contains(ce.Hint, "kata init") &&
-		!restoreHint(ce) && !strings.Contains(ce.Message, "archived")
+		!restoreHint(ce) && !strings.HasSuffix(ce.Message, " points at an archived project")
 }
 
 func restoreHint(err error) bool {
