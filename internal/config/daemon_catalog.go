@@ -49,8 +49,8 @@ const (
 )
 
 // TokenKind names the credential selector with the precedence ClientToken
-// uses (token > token_file > token_env), ignoring blank selectors as
-// ResolveSecret does, without reading any file or variable.
+// uses (token > token_file > token_env), without reading any file or
+// variable. Blank selectors are empty because the catalog reader trims them.
 func (d CatalogDaemonConfig) TokenKind() string {
 	switch {
 	case d.Token != "":

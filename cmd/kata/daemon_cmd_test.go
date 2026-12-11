@@ -259,6 +259,23 @@ local = true
 	assert.Equal(t, "http://"+addr, got.RequestBaseURL)
 }
 
+func TestDaemonLocate_JSONReportsBlankDaemonFlagAsDaemonFlag(t *testing.T) {
+	resetFlags(t)
+	home := setupKataEnv(t)
+	t.Setenv("KATA_SERVER", "")
+	addr, cleanup := pipeServer(t)
+	t.Cleanup(cleanup)
+	require.NoError(t, writeRuntimeFor(home, addr))
+
+	out := executeRoot(t, newRootCmd(),
+		"--daemon", "  ", "daemon", "locate", "--json")
+
+	var got daemonLocateOutput
+	require.NoError(t, json.Unmarshal(out, &got))
+	assert.Equal(t, "daemon_flag", got.Source)
+	assert.Equal(t, "http://"+addr, got.RequestBaseURL)
+}
+
 func TestDaemonLocate_JSONReportsActiveRemoteWithoutResolvingCatalogToken(t *testing.T) {
 	resetFlags(t)
 	home := setupKataEnv(t)
