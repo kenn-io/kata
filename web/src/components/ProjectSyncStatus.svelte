@@ -85,8 +85,7 @@
     return 'No changes to send'
   })
 
-  // Why the runner holds off and when it contacts the hub again, worded as
-  // `kata federation status` words it.
+  // Why the runner holds off and when it contacts the hub again.
   let retryLine = $derived.by(() => {
     if (!held) return ''
     const reasons: Record<FederationSyncRetryReason, string> = {
