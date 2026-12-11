@@ -585,3 +585,31 @@ func TestDaemonSettingsRevertKeepsConfiguredTokenFile(t *testing.T) {
 	require.False(t, after.Auth.RequireTokenIdentity, string(data))
 	require.Equal(t, tokenPath, after.Auth.TokenFile, string(data))
 }
+
+// Contract: a daemon started on the saved token keeps an auth.token_file the
+// administrator saved for that same file before switching, even after a failed
+// restart.
+func TestDaemonSettingsRevertKeepsTokenFileSavedAfterStartOnSavedToken(t *testing.T) {
+	home, path := settingsHome(t, "")
+	t.Setenv("KATA_AUTOSTART", "")
+	t.Setenv("KATA_AUTH_TOKEN", "")
+	t.Setenv("KATA_AUTH_TOKEN_FILE", "")
+	tokenPath := filepath.Join(home, "kata", "auth-token")
+	writePrivateCredentialFixture(t, tokenPath, "running\n")
+	require.NoError(t, os.WriteFile(path, []byte("[auth]\ntoken_file = '"+filepath.ToSlash(tokenPath)+"'\n"), 0o600))
+	settings := newDaemonSettings(config.DaemonConfig{Auth: config.AuthConfig{Token: "running", Source: "persisted_file"}}, "0123456789ab", nil)
+	var helperFailed func()
+	settings.restart = func(context.Context) error { helperFailed = settings.revertTokenIdentity; return nil }
+
+	_, err := settings.Save(t.Context(), api.DaemonSettingsInput{RequireTokenIdentity: true})
+	require.NoError(t, err)
+
+	helperFailed()
+
+	data, _, err := readDaemonConfig(path)
+	require.NoError(t, err)
+	after, err := config.ReadDaemonConfig()
+	require.NoError(t, err)
+	require.False(t, after.Auth.RequireTokenIdentity, string(data))
+	require.Equal(t, tokenPath, after.Auth.TokenFile, string(data))
+}
