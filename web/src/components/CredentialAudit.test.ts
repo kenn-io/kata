@@ -124,6 +124,11 @@ describe('CredentialAudit', () => {
         "Agents, command lines, and this browser using the shared token can still read and manage tokens, but can't change tasks until they sign in with their own. Kata restarts.",
       ),
     ).not.toBeNull()
+    expect(
+      within(panel).getByText(
+        'MCP clients using the shared token stop working. Give each one its own token.',
+      ),
+    ).not.toBeNull()
     await fireEvent.click(within(panel).getByRole('button', { name: 'Cancel' }))
     expect(postFetch).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: 'Switch to per-person tokens' })).not.toBeNull()

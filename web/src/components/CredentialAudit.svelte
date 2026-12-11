@@ -250,6 +250,9 @@
               manage tokens, but can't change tasks until they sign in with their own. Kata
               restarts.
             </p>
+            <p class="audit-message switch-warning">
+              MCP clients using the shared token stop working. Give each one its own token.
+            </p>
             <div class="switch-actions">
               <Button
                 size="sm"
@@ -428,7 +431,15 @@
 
   .switch-confirm {
     display: grid;
-    gap: var(--space-2);
+    gap: var(--space-3);
+    padding: var(--space-4);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    background: var(--bg-inset);
+  }
+
+  .switch-confirm .switch-actions {
+    margin-top: var(--space-1);
   }
 
   .switch-warning {
