@@ -54,7 +54,11 @@ func TestFederationSyncRetriesFollowTheRunnerLock(t *testing.T) {
 	}
 
 	require.NoError(t, release())
-	require.Eventually(t, func() bool { return read(follower) == nil }, 5*time.Second, 10*time.Millisecond, "the closed runner session releases its lock")
+	//nolint:kennlint // sleeptest: PostgreSQL releases session locks after processing the disconnect.
+	require.Eventually(t, func() bool {
+		data, err := follower.FederationSyncRetries(ctx)
+		return err == nil && data == nil
+	}, 5*time.Second, 10*time.Millisecond, "the closed runner session releases its lock")
 	var oldKey string
 	require.NoError(t, follower.QueryRowContext(ctx, `SELECT key FROM meta WHERE starts_with(key, 'federation_sync_retries.')`).Scan(&oldKey))
 
