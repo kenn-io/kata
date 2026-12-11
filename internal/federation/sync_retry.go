@@ -140,11 +140,11 @@ func (s *SyncRetries) syncRetryAt(projectID int64, hubURL string, now time.Time)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.retryLocked(projectID)
+	return s.retryLocked(projectID, hubURL, now)
 }
 
 // retryLocked is FederationSyncRetry for a caller holding s.mu.
-func (s *SyncRetries) retryLocked(projectID int64) (api.FederationSyncRetry, bool) {
+func (s *SyncRetries) retryLocked(projectID int64, hubURL string, now time.Time) (api.FederationSyncRetry, bool) {
 	state, ok := s.states[projectID]
 	pause, paused := s.hubs[retryHubKey(hubURL)]
 	if paused && pause.nextAttemptAt.After(now) {
@@ -157,21 +157,21 @@ func (s *SyncRetries) retryLocked(projectID int64) (api.FederationSyncRetry, boo
 
 // snapshot copies what FederationSyncRetry reports for every project that has
 // a schedule or sits under a hub pause, keyed by project ID.
-func (s *SyncRetries) snapshot() map[int64]api.FederationSyncRetry {
+func (s *SyncRetries) snapshot(bindings []db.FederationBinding) map[int64]api.FederationSyncRetry {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := map[int64]api.FederationSyncRetry{}
-	for projectID := range s.states {
-		if retry, ok := s.retryLocked(projectID); ok {
-			out[projectID] = retry
-		}
-	}
-	for projectID := range s.projectHubs {
-		if _, done := out[projectID]; done {
+	now := time.Now()
+	for _, binding := range bindings {
+		if binding.Role != db.FederationRoleSpoke {
 			continue
 		}
-		if retry, ok := s.retryLocked(projectID); ok {
-			out[projectID] = retry
+		hubURL := binding.HubURL
+		if binding.RelayConfig != nil {
+			hubURL = ""
+		}
+		if retry, ok := s.retryLocked(binding.ProjectID, hubURL, now); ok {
+			out[binding.ProjectID] = retry
 		}
 	}
 	return out
@@ -687,6 +687,7 @@ func (r *Runner) effectiveInterval() time.Duration {
 // its database read them.
 type syncRetryStore interface {
 	SaveFederationSyncRetries(ctx context.Context, data []byte) error
+	ListFederationBindings(ctx context.Context) ([]db.FederationBinding, error)
 }
 
 // newSyncRetryCopier returns a function that saves retries' holds to store when
@@ -698,13 +699,17 @@ func newSyncRetryCopier(store syncRetryStore, retries *SyncRetries, onError func
 	written := map[int64]api.FederationSyncRetry{}
 	failing := false
 	return func(ctx context.Context) {
-		holds := retries.snapshot()
-		if maps.Equal(holds, written) {
+		bindings, err := store.ListFederationBindings(ctx)
+		var holds map[int64]api.FederationSyncRetry
+		if err == nil {
+			holds = retries.snapshot(bindings)
+		}
+		if err == nil && maps.Equal(holds, written) {
+			failing = false
 			return
 		}
 		var data []byte
-		var err error
-		if len(holds) > 0 {
+		if err == nil && len(holds) > 0 {
 			data, err = api.EncodeSyncRetries(holds)
 		}
 		if err == nil {

@@ -8,11 +8,14 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/db"
 )
 
 type fakeSyncRetryStore struct {
-	saves [][]byte
-	err   error
+	saves    [][]byte
+	err      error
+	bindings []db.FederationBinding
+	listErr  error
 }
 
 func (f *fakeSyncRetryStore) SaveFederationSyncRetries(_ context.Context, data []byte) error {
@@ -23,28 +26,40 @@ func (f *fakeSyncRetryStore) SaveFederationSyncRetries(_ context.Context, data [
 	return nil
 }
 
+func (f *fakeSyncRetryStore) ListFederationBindings(context.Context) ([]db.FederationBinding, error) {
+	return f.bindings, f.listErr
+}
+
 func TestSyncRetrySnapshotCoversHubPauses(t *testing.T) {
 	retries := newSyncRetries(func(time.Duration) time.Duration { return 0 })
 	now := time.Now()
 	later := now.Add(time.Hour)
 	retries.hubs["hub"] = hubRetry{status: 429, nextAttemptAt: later}
 	retries.hubs["gone"] = hubRetry{status: 503, nextAttemptAt: now.Add(-time.Minute)}
-	retries.projectHubs = map[int64]string{1: "hub", 2: "hub", 3: "gone", 4: ""}
+	bindings := []db.FederationBinding{
+		{ProjectID: 1, Role: db.FederationRoleSpoke, HubURL: "hub"},
+		{ProjectID: 2, Role: db.FederationRoleSpoke, HubURL: "hub"},
+		{ProjectID: 3, Role: db.FederationRoleSpoke, HubURL: "gone"},
+		{ProjectID: 4, Role: db.FederationRoleSpoke},
+		{ProjectID: 5, Role: db.FederationRoleSpoke, HubURL: "hub", RelayConfig: &db.RelayBindingConfig{}},
+	}
 	retries.states[2] = syncRetry{
 		Reason: syncRetryUnavailable, HTTPStatus: 500, Failures: 2, NextAttemptAt: now.Add(time.Minute),
 	}
 
-	got := retries.snapshot()
+	got := retries.snapshot(bindings)
 	require.Len(t, got, 2, "a pause that ended and a project with no hold drop out")
 	require.Equal(t, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: 429, NextAttemptAt: later}, got[1])
-	require.Equal(t, later, got[2].NextAttemptAt, "an earlier schedule moves to the pause's end")
+	require.Equal(t, now.Add(time.Minute), got[2].NextAttemptAt, "a pending project schedule keeps its own time")
 	require.Equal(t, 2, got[2].Failures)
+	bindings[0].HubURL = "gone"
+	require.NotContains(t, retries.snapshot(bindings), int64(1), "a rebind uses the current hub")
 }
 
 func TestSyncRetryCopierWritesOnlyChanges(t *testing.T) {
 	ctx := t.Context()
 	retries := newSyncRetries(func(time.Duration) time.Duration { return 0 })
-	store := &fakeSyncRetryStore{}
+	store := &fakeSyncRetryStore{bindings: []db.FederationBinding{{ProjectID: 1, Role: db.FederationRoleSpoke}, {ProjectID: 2, Role: db.FederationRoleSpoke}}}
 	var reported []error
 	copyRetries := newSyncRetryCopier(store, retries, func(err error) { reported = append(reported, err) })
 
@@ -71,6 +86,13 @@ func TestSyncRetryCopierWritesOnlyChanges(t *testing.T) {
 	require.Empty(t, store.saves[2], "an emptied set removes the copy")
 	copyRetries(ctx)
 	require.Len(t, store.saves, 3)
+
+	store.listErr = errors.New("listing failed")
+	copyRetries(ctx)
+	require.Len(t, store.saves, 3, "a failed listing does not clear the saved copy")
+	store.listErr = nil
+	reported = nil
+	copyRetries(ctx)
 
 	store.err = errors.New("write failed")
 	retries.states[2] = syncRetry{Reason: syncRetryRefused, Failures: 1}
@@ -99,6 +121,10 @@ func (b *blockingSyncRetryStore) SaveFederationSyncRetries(ctx context.Context, 
 	case <-ctx.Done():
 	}
 	return nil
+}
+
+func (b *blockingSyncRetryStore) ListFederationBindings(context.Context) ([]db.FederationBinding, error) {
+	return []db.FederationBinding{{ProjectID: 1, Role: db.FederationRoleSpoke}}, nil
 }
 
 // A saved-status write that hangs must not stop the monitor from checking the
