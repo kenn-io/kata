@@ -257,8 +257,9 @@
   })
 
   function updateCommentDraft(value: string): void {
-    if (value !== commentDraft && replyDraft?.force) replyDraft = { ...replyDraft, force: false }
-    commentDraft = value
+    if (value === commentDraft) return
+    if (replyDraft?.force) replyDraft = { ...replyDraft, force: false }
+    ;[commentDraft, pendingCommentReset] = [value, null]
   }
 
   async function submitComment(): Promise<void> {
