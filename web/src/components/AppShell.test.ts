@@ -3407,6 +3407,50 @@ describe('AppShell', () => {
     expect(screen.queryByText('No projects yet')).toBeNull()
   })
 
+  test('opens the folder picker from the empty page on an owner-local session', async () => {
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    Object.assign(empty.capabilities, { auth_kind: 'web_local' })
+    const props = {
+      route: inboxRoute(),
+      snapshot: empty,
+      loading: false,
+      ...mutationProps(),
+      daemons: [
+        {
+          id: 'local',
+          url: '',
+          local: true,
+          default: true,
+          auth: 'none' as const,
+          health: 'connected' as const,
+        },
+      ],
+      activeDaemonID: 'local',
+      repositoryLinkingAllowed: true,
+      onNavigate: vi.fn(),
+      onCreateProject: vi.fn(async () => ({ changed: true })),
+      onListFolders: vi.fn(async () => ({ path: '/example', folders: [] })),
+      onLinkRepository: vi.fn(async () => ({ projectUID: 'project-linked' })),
+    }
+    const view = render(AppShell, { props })
+    const card = screen.getByRole('region', { name: 'Link a Git repository' })
+    expect(within(card).queryByRole('button', { name: 'Copy kata init' })).toBeNull()
+    await fireEvent.click(within(card).getByRole('button', { name: 'Add repository' }))
+    expect(screen.getByRole('dialog', { name: 'Add repository' })).not.toBeNull()
+    await waitFor(() => expect(props.onListFolders).toHaveBeenCalled())
+
+    await view.rerender({ mutationPending: true })
+    const blocked = within(screen.getByRole('region', { name: 'Link a Git repository' })).getByRole(
+      'button',
+      { name: 'Add repository' },
+    )
+    expect(blocked.getAttribute('aria-disabled')).toBe('true')
+    const reason = document.getElementById(blocked.getAttribute('aria-describedby')!)
+    expect(reason?.textContent).toBe('Wait for the current change to finish.')
+  })
+
   test.each([
     ['a token session', 'static_token', undefined, 'local', true, true],
     ['a remote daemon', 'web_local', 'team', 'local', true, true],

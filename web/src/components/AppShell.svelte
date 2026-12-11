@@ -1039,13 +1039,25 @@
           />
           {#if workspaceEmpty}<p>Press Enter to save. You can sort it into a project later.</p>{/if}
         </section>
-        {#if workspaceEmpty && localDaemon}
+        {#if workspaceEmpty && (repositoryLinkAvailable || localDaemon)}
           <section class="first-run-path" aria-labelledby="first-run-repository-title">
             <h3 id="first-run-repository-title">Link a Git repository</h3>
-            <CopyCommand command="kata init" label="kata init" ariaLabel="Copy kata init" />
-            <p>
-              Run it in the repository's folder. Coding agents working there share its task list.
-            </p>
+            {#if repositoryLinkAvailable}
+              <div>
+                {@render addRepositoryAction()}
+                {#if projectCreationBlockedReason}
+                  <span id={createProjectReasonID} class="kit-sr-only"
+                    >{projectCreationBlockedReason}</span
+                  >
+                {/if}
+              </div>
+              <p>Pick the repository's folder. Coding agents working there share its task list.</p>
+            {:else}
+              <CopyCommand command="kata init" label="kata init" ariaLabel="Copy kata init" />
+              <p>
+                Run it in the repository's folder. Coding agents working there share its task list.
+              </p>
+            {/if}
           </section>
         {/if}
       </div>
@@ -1119,6 +1131,15 @@
     Add repository
   </button>
 {/snippet}
+{#snippet addRepositoryAction()}
+  {#if projectCreationBlockedReason}
+    <Tooltip text={projectCreationBlockedReason}>
+      {@render addRepositoryButton()}
+    </Tooltip>
+  {:else}
+    {@render addRepositoryButton()}
+  {/if}
+{/snippet}
 {#snippet noProjects()}
   <EmptyState title="No projects yet" class="no-projects">
     {#if projectCreationBlockedReason}
@@ -1129,13 +1150,7 @@
     {:else}
       {@render createProjectButton()}
     {/if}
-    {#if repositoryLinkAvailable && projectCreationBlockedReason}
-      <Tooltip text={projectCreationBlockedReason}>
-        {@render addRepositoryButton()}
-      </Tooltip>
-    {:else if repositoryLinkAvailable}
-      {@render addRepositoryButton()}
-    {/if}
+    {#if repositoryLinkAvailable}{@render addRepositoryAction()}{/if}
   </EmptyState>
 {/snippet}
 

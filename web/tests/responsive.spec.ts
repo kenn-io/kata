@@ -1,5 +1,8 @@
+import { execFileSync } from 'node:child_process'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { isRecord } from '../src/test/fetch'
-import { commandWidthExcess } from './copy-command'
 import { expect, test } from './fixtures'
 
 test.use({ trace: 'off' })
@@ -502,15 +505,33 @@ test('the navigation and detail handles are one pixel with no extra border besid
   await expectSeam('y')
 })
 
+test('a new Inbox links a Git repository from its first page', async ({ page, kata }) => {
+  const repository = await mkdtemp(join(tmpdir(), 'example-repo-'))
+  try {
+    execFileSync('git', ['init', '--quiet', repository])
+    await kata.launch(page, '/kata?view=inbox')
+    const card = page.getByRole('region', { name: 'Link a Git repository' })
+    await card.getByRole('button', { name: 'Add repository' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Add repository' })
+    const folder = dialog.getByRole('textbox', { name: 'Folder path' })
+    await expect(folder).not.toHaveValue('')
+    await folder.fill(repository)
+    await folder.press('Enter')
+    await expect(dialog.getByRole('button', { name: '.git' })).toBeVisible()
+    await dialog.getByRole('combobox', { name: 'Project' }).fill('example-linked')
+    await dialog.getByRole('button', { name: 'Link' }).click()
+    await expect(dialog).toBeHidden()
+    await expect(page.getByRole('heading', { name: 'example-linked' })).toBeVisible()
+  } finally {
+    await rm(repository, { recursive: true, force: true })
+  }
+})
+
 test('a new Inbox scrolls its setup panel to the docs links', async ({ page, kata }) => {
   await page.setViewportSize({ width: 1440, height: 520 })
   await kata.launch(page, '/kata?view=inbox')
-  const command = page.getByRole('button', { name: 'Copy kata init' })
-  await expect(command).toBeVisible()
-  expect(Math.abs(await commandWidthExcess(command))).toBeLessThan(2)
-  const leadIn = page.getByText("Run it in the repository's folder.")
-  const fontSize = (element: Element) => getComputedStyle(element).fontSize
-  expect(await command.evaluate(fontSize)).toBe(await leadIn.evaluate(fontSize))
+  const card = page.getByRole('region', { name: 'Link a Git repository' })
+  await expect(card.getByRole('button', { name: 'Add repository' })).toBeVisible()
   const docs = page.getByRole('navigation', { name: 'Kata documentation' })
   await expect(docs).toBeAttached()
 
