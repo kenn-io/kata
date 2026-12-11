@@ -157,13 +157,13 @@
 
 {#snippet manual()}
   <div class="docbank-manual">
-    <p class="settings-note">{access(docbank?.vault ?? '')}</p>
     <p class="settings-note">
       Docbank is on the machine running Kata, but Kata can't restart itself to connect it, so
       <code>{command}</code> won't work here. Add this to Kata's config.toml, then stop and start Kata
       the way you first started it, such as with its service manager:
     </p>
     <CopyCommand label="config" command={config} wrap={false} />
+    <p class="settings-note">{access(docbank?.vault ?? '')}</p>
   </div>
 {/snippet}
 

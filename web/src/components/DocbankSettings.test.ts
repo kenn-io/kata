@@ -179,16 +179,20 @@ describe('DocbankSettings', () => {
   )
 
   test.each(['settings', 'task'] as const)(
-    'warns about vault access before the manual config in %s',
+    'puts the vault access warning after the manual config in %s',
     async (part) => {
       vi.useFakeTimers()
       render(DocbankSettings, { part, postFetch: daemon(stuck).fetcher })
       await settle()
-      expect(
-        screen.getByText(
-          `Every issue reader and metadata writer served by this daemon can read any file in the Docbank vault at ${vault}.`,
-        ),
-      ).toBeTruthy()
+      const warning = screen.getByText(
+        `Every issue reader and metadata writer served by this daemon can read any file in the Docbank vault at ${vault}.`,
+      )
+      const explanation = screen.getByText(/Docbank is on the machine running Kata/)
+      const config = screen.getByRole('button', { name: 'Copy config: [docbank]\nlocal = true' })
+      const follows = (a: Node, b: Node) =>
+        Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+      expect(follows(explanation, config)).toBe(true)
+      expect(follows(config, warning)).toBe(true)
     },
   )
 
