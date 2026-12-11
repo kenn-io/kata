@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"path"
@@ -11,6 +12,9 @@ import (
 
 	"go.kenn.io/kata/internal/httpurl"
 )
+
+// ErrDocbankPlainHTTP is returned for a plain-HTTP docbank.url that is not on loopback and not trusted.
+var ErrDocbankPlainHTTP = errors.New("docbank.url requires HTTPS except on loopback, or on a trusted private network with docbank.trust_private_network = true")
 
 // DocbankConfig selects a vault shared by every issue reader and metadata writer
 // served by this daemon. Folder placement is organization, not authorization.
@@ -82,7 +86,10 @@ func normalizeDocbank(c *DocbankConfig) error {
 	// kit's embedconfig.CanonicalEndpoint states the plaintext rule every kenn-io integration shares.
 	if u.Scheme == "http" {
 		if _, err := embedconfig.CanonicalEndpoint(base, c.TrustPrivateNetwork); err != nil {
-			return fmt.Errorf("docbank.url requires HTTPS except on loopback, or on a trusted private network: set docbank.trust_private_network = true, or pass --trust-private-network to kata docbank setup")
+			if c.TrustPrivateNetwork {
+				return fmt.Errorf("docbank.url: plain HTTP is refused for a public IP address, even with docbank.trust_private_network = true")
+			}
+			return ErrDocbankPlainHTTP
 		}
 	}
 	c.URL = base

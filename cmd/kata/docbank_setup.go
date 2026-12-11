@@ -77,6 +77,9 @@ func newDocbankSetupCmd() *cobra.Command {
 				return fmt.Errorf("read %s: %w", path, err)
 			}
 			want, err := config.NormalizeDocbankConfig(config.DocbankConfig{Local: local, URL: docbankURL, APIKeyFile: keyFile, Folder: folder, TrustPrivateNetwork: have.TrustPrivateNetwork || trustPrivateNetwork})
+			if errors.Is(err, config.ErrDocbankPlainHTTP) {
+				return &cliError{Message: "--url uses plain HTTP: pass --trust-private-network for a Docbank on a trusted private network, or use HTTPS", Kind: kindValidation, ExitCode: ExitValidation}
+			}
 			if err != nil {
 				return &cliError{Message: err.Error(), Kind: kindValidation, ExitCode: ExitValidation}
 			}
