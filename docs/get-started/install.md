@@ -6,7 +6,7 @@ runtime service dependency beyond the daemon it starts itself.
 ## Requirements
 
 The release installers below do not require Go. If you use `go install` or
-build from a clone, install Go 1.27.4 or later from <https://go.dev/dl/>.
+build from a clone, install Go 1.27.5 or later from <https://go.dev/dl/>.
 
 GitHub release binaries are available starting with `v0.5.0`. Since v0.14.0,
 kata publishes stable releases that preserve backward compatibility across
