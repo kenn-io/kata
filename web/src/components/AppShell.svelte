@@ -1043,14 +1043,7 @@
           <section class="first-run-path" aria-labelledby="first-run-repository-title">
             <h3 id="first-run-repository-title">Link a Git repository</h3>
             {#if repositoryLinkAvailable}
-              <div>
-                {@render addRepositoryAction()}
-                {#if projectCreationBlockedReason}
-                  <span id={createProjectReasonID} class="kit-sr-only"
-                    >{projectCreationBlockedReason}</span
-                  >
-                {/if}
-              </div>
+              <div>{@render addRepositoryAction()}</div>
               <p>Pick the repository's folder. Coding agents working there share its task list.</p>
             {:else}
               <CopyCommand command="kata init" label="kata init" ariaLabel="Copy kata init" />
@@ -1146,7 +1139,6 @@
       <Tooltip text={projectCreationBlockedReason}>
         {@render createProjectButton()}
       </Tooltip>
-      <span id={createProjectReasonID} class="kit-sr-only">{projectCreationBlockedReason}</span>
     {:else}
       {@render createProjectButton()}
     {/if}
@@ -1211,6 +1203,9 @@
 <section class="kata-feature" aria-label="Kata workspace">
   {#if newTaskBlockedReason}
     <span id={newTaskReasonID} class="kit-sr-only">{newTaskBlockedReason}</span>
+  {/if}
+  {#if projectCreationBlockedReason}
+    <span id={createProjectReasonID} class="kit-sr-only">{projectCreationBlockedReason}</span>
   {/if}
   {#if connectionStatus !== 'Connected'}
     <div class="active-connection" role="status" aria-label="Active connection">

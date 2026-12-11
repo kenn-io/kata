@@ -3447,8 +3447,11 @@ describe('AppShell', () => {
       { name: 'Add repository' },
     )
     expect(blocked.getAttribute('aria-disabled')).toBe('true')
-    const reason = document.getElementById(blocked.getAttribute('aria-describedby')!)
-    expect(reason?.textContent).toBe('Wait for the current change to finish.')
+    const reasonID = blocked.getAttribute('aria-describedby')!
+    expect(document.querySelectorAll(`[id="${reasonID}"]`)).toHaveLength(1)
+    expect(document.getElementById(reasonID)?.textContent).toBe(
+      'Wait for the current change to finish.',
+    )
   })
 
   test.each([
