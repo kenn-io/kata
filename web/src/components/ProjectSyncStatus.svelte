@@ -103,8 +103,13 @@
   }
 
   // A recorded time stays until that attempt finishes, so it can already be past.
-  function attemptText({ next_attempt_at: at }: FederationSyncRetry) {
-    return Date.parse(at) > Date.now() ? `next attempt ${attemptTime(at)}` : 'retry due'
+  // A project held only by its hub's cooldown has made no attempt of its own, and
+  // that cooldown holds only its downloads.
+  function attemptText({ next_attempt_at: at, failures, reason }: FederationSyncRetry) {
+    if (Date.parse(at) <= Date.now()) return 'retry due'
+    const next =
+      failures === 0 && reason === 'unavailable' ? 'next download attempt' : 'next attempt'
+    return `${next} ${attemptTime(at)}`
   }
 
   // Who this project syncs with, by the hub's host rather than a role.
