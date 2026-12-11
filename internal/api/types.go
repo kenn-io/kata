@@ -1933,11 +1933,23 @@ type LocalEmbeddingsIndexing struct {
 // LocalEmbeddingsResponse carries the daemon-wide setup status.
 type LocalEmbeddingsResponse struct{ Body LocalEmbeddingsStatus }
 
-// DaemonSettings reports the effective daemon defaults and backup schedule.
+// DaemonSettings reports the effective daemon defaults, backup schedule, and
+// Docbank connection.
 type DaemonSettings struct {
-	Timezone     string               `json:"timezone"`
-	Backup       DaemonBackupSettings `json:"backup"`
-	BackupLocked bool                 `json:"backup_locked"`
+	Timezone     string                `json:"timezone"`
+	Backup       DaemonBackupSettings  `json:"backup"`
+	BackupLocked bool                  `json:"backup_locked"`
+	Docbank      DaemonDocbankSettings `json:"docbank"`
+}
+
+// DaemonDocbankSettings reports whether the daemon stores attachments in a
+// Docbank and whether it can connect the one on its machine.
+type DaemonDocbankSettings struct {
+	Connected  bool   `json:"connected"`
+	Vault      string `json:"vault,omitempty" doc:"Vault of the Docbank found on the daemon's machine; absent when connected or none is found."`
+	CanConnect bool   `json:"can_connect" doc:"Whether the daemon can restart itself to connect a Docbank."`
+	Connecting bool   `json:"connecting"`
+	Error      string `json:"error,omitempty" doc:"Why the last connection attempt failed."`
 }
 
 // DaemonBackupSettings reports the effective backup schedule.
@@ -1950,8 +1962,9 @@ type DaemonBackupSettings struct {
 
 // DaemonSettingsInput carries the settings to save and apply.
 type DaemonSettingsInput struct {
-	Timezone *string            `json:"timezone,omitempty"`
-	Backup   *DaemonBackupInput `json:"backup,omitempty"`
+	Timezone       *string            `json:"timezone,omitempty"`
+	Backup         *DaemonBackupInput `json:"backup,omitempty"`
+	ConnectDocbank bool               `json:"connect_docbank,omitempty" doc:"Connect the Docbank on the daemon's machine, as kata docbank setup --yes does, and restart the daemon."`
 }
 
 // DaemonBackupInput carries the backup schedule to save.

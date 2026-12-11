@@ -48,7 +48,11 @@ func isAttachmentUpload(r *http.Request) bool {
 type attachmentUploadContextKey struct{}
 
 func attachmentError(status int, code string) error {
-	return api.NewError(status, code, strings.ReplaceAll(code, "_", " "), "", nil)
+	hint := ""
+	if code == "docbank_not_configured" {
+		hint = "run `kata docbank setup` on the Kata server"
+	}
+	return api.NewError(status, code, strings.ReplaceAll(code, "_", " "), hint, nil)
 }
 
 // Only a content read treats 404 as missing content; on upload it is a bad request.

@@ -2823,10 +2823,24 @@ func (d DaemonBackupSettings) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(d))
 }
 
+type DaemonDocbankSettings struct {
+	// CanConnect Whether the daemon can restart itself to connect a Docbank.
+	CanConnect bool `json:"can_connect"`
+	Connected  bool `json:"connected"`
+	Connecting bool `json:"connecting"`
+
+	// ErrorData Why the last connection attempt failed.
+	ErrorData *string `json:"error,omitempty"`
+
+	// Vault Vault of the Docbank found on the daemon's machine; absent when connected or none is found.
+	Vault *string `json:"vault,omitempty"`
+}
+
 type DaemonSettings struct {
-	Backup       DaemonBackupSettings `json:"backup"`
-	BackupLocked bool                 `json:"backup_locked"`
-	Timezone     string               `json:"timezone" validate:"required"`
+	Backup       DaemonBackupSettings  `json:"backup"`
+	BackupLocked bool                  `json:"backup_locked"`
+	Docbank      DaemonDocbankSettings `json:"docbank"`
+	Timezone     string                `json:"timezone" validate:"required"`
 }
 
 func (d DaemonSettings) Validate() error {
@@ -2834,6 +2848,11 @@ func (d DaemonSettings) Validate() error {
 	if v, ok := any(d.Backup).(runtime.Validator); ok {
 		if err := v.Validate(); err != nil {
 			errors = errors.Append("Backup", err)
+		}
+	}
+	if v, ok := any(d.Docbank).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Docbank", err)
 		}
 	}
 	if err := typesValidator.Var(d.Timezone, "required"); err != nil {
@@ -2846,8 +2865,11 @@ func (d DaemonSettings) Validate() error {
 }
 
 type DaemonSettingsInput struct {
-	Backup   *DaemonBackupInput `json:"backup,omitempty"`
-	Timezone *string            `json:"timezone,omitempty"`
+	Backup *DaemonBackupInput `json:"backup,omitempty"`
+
+	// ConnectDocbank Connect the Docbank on the daemon's machine, as kata docbank setup --yes does, and restart the daemon.
+	ConnectDocbank *bool   `json:"connect_docbank,omitempty"`
+	Timezone       *string `json:"timezone,omitempty"`
 }
 
 func (d DaemonSettingsInput) Validate() error {

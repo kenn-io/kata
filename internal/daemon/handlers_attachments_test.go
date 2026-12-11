@@ -210,6 +210,9 @@ func TestAttachmentAdmissionBeforeBody(t *testing.T) {
 			daemon.NewServer(cfg).Handler().ServeHTTP(res, req)
 			require.Equal(t, tc.want, res.Code, res.Body.String())
 			require.Contains(t, res.Body.String(), tc.code)
+			if tc.code == "docbank_not_configured" {
+				require.Contains(t, res.Body.String(), "run `kata docbank setup` on the Kata server")
+			}
 			require.Zero(t, body.Reads)
 			require.Empty(t, f.Requests())
 		})
@@ -306,6 +309,40 @@ func TestAttachmentMalformedReferenceAndReadErrors(t *testing.T) {
 		require.Equal(t, tc.want, code, string(raw))
 		require.Contains(t, string(raw), tc.code)
 	}
+}
+
+func TestAttachmentReadWithoutDocbankNamesSetup(t *testing.T) {
+	// Upload where Docbank exists, then carry the reference to a daemon without one.
+	source, _ := attachmentEnv(t)
+	sp, si := seedProjectAndIssue(t, source)
+	code, raw := attachmentUpload(t, source, fmt.Sprintf("/api/v1/projects/%d/issues/%s/attachments", sp.ID, si.ShortID), "shot.png", strings.NewReader("image"))
+	require.Equal(t, 200, code, string(raw))
+	var out struct {
+		ID string `json:"attachment_id"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &out))
+	stored, err := source.DB.IssueByID(t.Context(), si.ID)
+	require.NoError(t, err)
+	var metadata map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal([]byte(stored.Metadata), &metadata))
+	patch, err := json.Marshal(map[string]any{"actor": "operator", "patch": map[string]json.RawMessage{"attachment." + out.ID: metadata["attachment."+out.ID]}})
+	require.NoError(t, err)
+
+	env := testenv.New(t)
+	p, iss := seedProjectAndIssue(t, env)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, env.URL+fmt.Sprintf("/api/v1/projects/%d/issues/%s/metadata", p.ID, iss.ShortID), strings.NewReader(string(patch)))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := env.HTTP.Do(req)
+	require.NoError(t, err)
+	body, _ := io.ReadAll(res.Body)
+	require.NoError(t, res.Body.Close())
+	require.Equal(t, 200, res.StatusCode, string(body))
+
+	code, raw = env.Get(t, fmt.Sprintf("/api/v1/projects/%d/issues/%s/attachments/%s/content", p.ID, iss.ShortID, out.ID))
+
+	assertAPIError(t, code, raw, http.StatusServiceUnavailable, "docbank_not_configured")
+	require.Contains(t, string(raw), "run `kata docbank setup` on the Kata server")
 }
 
 func TestAttachmentReportsUnresolvableKeyWithoutContactingDocbank(t *testing.T) {

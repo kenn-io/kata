@@ -1,7 +1,7 @@
 ---
 title: Issue attachments
 description: Attach files through Docbank and view images and videos in Kata.
-last_edited: 2026-12-04
+last_edited: 2026-12-10
 ---
 
 # Issue attachments
@@ -21,6 +21,24 @@ organize files; use separate vaults for different audiences.
 `kata docbank setup` turns attachments on for the current `KATA_HOME` and
 restarts its running daemons. Run it on each daemon that uploads or serves
 files.
+
+### Connect from the web UI
+
+When Docbank is installed on the daemon's machine, a daemon administrator can
+connect it without a terminal. Open a task's **Attachments** section and choose
+**Connect Docbank**, or go to **Settings › Attachments**. Kata shows the same
+shared-vault warning as setup, then runs `kata docbank setup --yes`, which
+starts Docbank if it isn't running, and restarts the daemon. Everyone using the
+daemon disconnects briefly, and anyone who signs in with a token enters it
+again.
+
+Kata shows the command instead of **Connect Docbank** when Docbank isn't on the
+machine, or when the daemon can't restart itself, such as under socket
+activation. Run it there to see why. A task in a shared project stores its
+files on the project's hub, so its error names `kata docbank setup` for the hub
+and offers no button.
+
+### Connect from the terminal
 
 For a Docbank on the same machine, run:
 
@@ -100,7 +118,7 @@ If the daemon cannot read its key, upload, content, and link requests return
 Docbank. Run `kata doctor` on the daemon host, or with a daemon-owner token, to
 see which key source failed and why.
 
-Without Docbank configured, references still appear in lists, and the web UI shows their names and details. Local upload and content requests return `docbank_not_configured`. A relayed project uses its origin's configuration instead. If a referenced version is absent from the selected Docbank, reads return `attachment_content_missing`.
+Without Docbank configured, references still appear in lists, and the web UI shows their names and details. Local upload and content requests return `docbank_not_configured`. A relayed project uses its origin's configuration instead, and returns `docbank_hub_not_configured` when the hub has none. If a referenced version is absent from the selected Docbank, reads return `attachment_content_missing`.
 
 ## Use attachments through project relays
 

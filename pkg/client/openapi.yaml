@@ -2236,24 +2236,50 @@ components:
         - interval
         - retain
       type: object
+    DaemonDocbankSettings:
+      properties:
+        can_connect:
+          description: Whether the daemon can restart itself to connect a Docbank.
+          type: boolean
+        connected:
+          type: boolean
+        connecting:
+          type: boolean
+        error:
+          description: Why the last connection attempt failed.
+          type: string
+        vault:
+          description: Vault of the Docbank found on the daemon's machine; absent when connected or none is found.
+          type: string
+      required:
+        - connected
+        - can_connect
+        - connecting
+      type: object
     DaemonSettings:
       properties:
         backup:
           $ref: "#/components/schemas/DaemonBackupSettings"
         backup_locked:
           type: boolean
+        docbank:
+          $ref: "#/components/schemas/DaemonDocbankSettings"
         timezone:
           type: string
       required:
         - timezone
         - backup
         - backup_locked
+        - docbank
       type: object
     DaemonSettingsInput:
       additionalProperties: false
       properties:
         backup:
           $ref: "#/components/schemas/DaemonBackupInput"
+        connect_docbank:
+          description: Connect the Docbank on the daemon's machine, as kata docbank setup --yes does, and restart the daemon.
+          type: boolean
         timezone:
           type: string
       type: object
@@ -9337,7 +9363,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.121.0
+  version: 0.122.0
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:

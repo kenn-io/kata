@@ -452,6 +452,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.122.0` | Daemon settings report the Docbank connection in `docbank`, and `connect_docbank` connects the Docbank on the daemon's machine and restarts the daemon. A relayed attachment request whose hub has no Docbank returns `docbank_hub_not_configured` in place of `docbank_not_configured`, so clients can tell which daemon to set up. |
 | `0.121.0` | Show, list and search responses carry `successor` for issues closed as duplicate or superseded. |
 | `0.120.0` | Notification requests accept `scheduled_on`, which sets the issue's shared schedule in the same transaction as the request; the returned issue carries the resulting date in its metadata. Older daemons reject the field. |
 | `0.119.0` | Cron job show and list accept `include=delivery` for a consistent native recurring delivery view. |
@@ -1415,7 +1416,7 @@ set the query parameter `reuse_existing=true` to return the smallest existing
 attachment ID for the resolved Docbank version, or create a reference if none
 exists. On uploads and links, reuse returns `attachment_invalid` if the daemon cannot read an existing reference. Omitting it or setting it to `false` creates a new reference. `GET
 /api/v1/projects/{project_id}/issues/{ref}/attachments/{attachment_id}/content`
-streams the file back. `POST /api/v1/projects/{project_id}/issues/{ref}/attachments/links` saves a reference to an existing Docbank file version. Its JSON body takes exactly one of `node_id` or `path`, an optional `version_id`, and `actor`. Set `reuse_existing` to `true` to return the smallest existing attachment ID for that version without adding another reference; if no reference exists, the route creates one. Omitting this field creates a new reference. Local routes return `docbank_not_configured` when the daemon has no Docbank, and `503 docbank_key_unavailable` when the daemon cannot resolve its Docbank key. See [Issue attachments](../guide/attachments.md).
+streams the file back. `POST /api/v1/projects/{project_id}/issues/{ref}/attachments/links` saves a reference to an existing Docbank file version. Its JSON body takes exactly one of `node_id` or `path`, an optional `version_id`, and `actor`. Set `reuse_existing` to `true` to return the smallest existing attachment ID for that version without adding another reference; if no reference exists, the route creates one. Omitting this field creates a new reference. Local routes return `docbank_not_configured` when the daemon has no Docbank (the hint names `kata docbank setup`), relayed routes return `docbank_hub_not_configured` when the project's hub has none, and `503 docbank_key_unavailable` when the daemon cannot resolve its Docbank key. See [Issue attachments](../guide/attachments.md).
 
 Federation transport uses these routes under `/api/v1/projects/{project_id}/federation/docbank`:
 
