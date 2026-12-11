@@ -38,6 +38,51 @@ func (d CatalogDaemonConfig) HasClientToken() bool {
 	return d.Token != "" || d.TokenFile != "" || d.TokenEnv != ""
 }
 
+// Token source kinds reported by TokenKind.
+const (
+	TokenKindToken     = "token"
+	TokenKindTokenFile = "token_file"
+	TokenKindTokenEnv  = "token_env"
+	TokenKindNone      = "none"
+)
+
+// TokenKind names the credential selector with the precedence ClientToken
+// uses (token > token_file > token_env) without reading any file or variable.
+func (d CatalogDaemonConfig) TokenKind() string {
+	switch {
+	case d.Token != "":
+		return TokenKindToken
+	case d.TokenFile != "":
+		return TokenKindTokenFile
+	case d.TokenEnv != "":
+		return TokenKindTokenEnv
+	default:
+		return TokenKindNone
+	}
+}
+
+// CredentialFreeURL returns the entry's endpoint without secrets: an HTTP(S)
+// scheme, host and port, or an absolute unix:// socket path. Userinfo, path,
+// query and fragment are dropped. Local entries, relative unix paths and
+// unparsable URLs return "".
+func (d CatalogDaemonConfig) CredentialFreeURL() string {
+	if socket, unix := strings.CutPrefix(d.URL, "unix://"); unix {
+		if filepath.IsAbs(socket) {
+			return d.URL
+		}
+		return ""
+	}
+	u, err := url.Parse(d.URL)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return ""
+	}
+	return scheme + "://" + strings.ToLower(u.Host)
+}
+
 // DisplayEndpoint names where the entry points: "local", a Unix socket endpoint,
 // or an HTTP(S) host and port. It never includes HTTP URL userinfo.
 func (d CatalogDaemonConfig) DisplayEndpoint() string {

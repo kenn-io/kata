@@ -1,7 +1,7 @@
 ---
 title: Go client
 description: Connect Go programs to a Kata daemon with the typed client, CLI-compatible daemon discovery, and an in-process test server.
-last_edited: 2026-12-07
+last_edited: 2026-12-11
 ---
 
 # Go client
@@ -98,7 +98,16 @@ if target, ok := api.Discovered(); ok && target.Remote {
 }
 ```
 
-`Discovered` returns a `client.DiscoveredDaemon` whose `Remote` field is true
+`Discovered` returns a `client.DiscoveredDaemon` with three fields. `Name` is
+the catalog entry that selected the daemon, empty for `KATA_SERVER`, a
+workspace `[server].url`, and the default local daemon. `Source` is a
+`client.DiscoverySource` holding the same labels `kata daemon locate` reports
+as `source`: `daemon_flag` (`client.SourceDaemonFlag`, from
+`DiscoverOptions.Daemon`), `configured` (`client.SourceConfigured`, from
+`KATA_SERVER`, `.kata.local.toml`, or an `active_daemon` remote or pinned
+profile) and `local_default` (`client.SourceLocalDefault`, the default local
+daemon, including a legacy local `active_daemon` entry). See the
+[selection order](daemon-discovery.md#selection-order). `Remote` is true
 for a configured endpoint, including an explicit Unix socket. Kata clients do
 not assume such a target can read the caller's files or belongs to the current
 Kata home, even at a loopback address; it does not necessarily mean another
@@ -128,6 +137,11 @@ for _, d := range daemons {
 | `Name` | The entry's `name`. |
 | `Local` | True for a `local = true` entry, including a pinned local profile. |
 | `Endpoint` | `local` for a local entry. For a remote entry, the URL's host and port, such as `daemon.example:7443`. |
+| `URL` | The remote entry's scheme and host and port, such as `https://daemon.example:7443`, or an absolute `unix:///` socket path. Userinfo, path, query and fragment are dropped. Empty for a local entry and for a relative or unparsable URL. |
+| `Home` | A pinned local profile's `home`. Empty for other entries. |
+| `InstanceUID` | A pinned local profile's `instance_uid`. Empty for other entries. |
+| `AllowInsecure` | The entry's `allow_insecure` setting. |
+| `TokenSource` | Which selector the entry sets, in precedence order: `token`, `token_file`, `token_env`, or `none` (`client.TokenSourceToken` and so on). |
 | `HasToken` | True when the entry sets `token`, `token_file` or `token_env`. Kata reads no credential files or variables here, so the selected source may still be unavailable. |
 | `Active` | True for the entry `active_daemon` names. |
 

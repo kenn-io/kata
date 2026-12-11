@@ -2,6 +2,17 @@ package client
 
 import "go.kenn.io/kata/internal/config"
 
+// TokenSource names which credential selector a catalog entry sets.
+type TokenSource string
+
+// TokenSource values, in the precedence a connection resolves them.
+const (
+	TokenSourceToken     TokenSource = config.TokenKindToken
+	TokenSourceTokenFile TokenSource = config.TokenKindTokenFile
+	TokenSourceTokenEnv  TokenSource = config.TokenKindTokenEnv
+	TokenSourceNone      TokenSource = config.TokenKindNone
+)
+
 // CatalogDaemon is one [[daemon]] entry in <KATA_HOME>/config.toml. It carries
 // no credentials.
 type CatalogDaemon struct {
@@ -11,6 +22,20 @@ type CatalogDaemon struct {
 	// Endpoint is "local" for a local entry and the URL's host[:port] for a
 	// remote one. It is for display; DiscoverOptions.Daemon connects by Name.
 	Endpoint string
+	// URL is the remote entry's scheme and host[:port], or an absolute unix://
+	// socket path. Userinfo, path, query and fragment are dropped. It is empty
+	// for a local entry and for a relative or unparsable URL.
+	URL string
+	// Home is the pinned local profile's KATA_HOME. Empty for any other entry.
+	Home string
+	// InstanceUID is the pinned local profile's expected database instance
+	// UID. Empty for any other entry.
+	InstanceUID string
+	// AllowInsecure reports the entry's allow_insecure setting.
+	AllowInsecure bool
+	// TokenSource names which of token, token_file or token_env the entry
+	// sets, or none. Secrets and the files and variables they name are not read.
+	TokenSource TokenSource
 	// HasToken reports that the entry sets token, token_file or token_env.
 	// Credential files and environment variables are not read.
 	HasToken bool
@@ -29,11 +54,16 @@ func DaemonCatalog() ([]CatalogDaemon, error) {
 	daemons := make([]CatalogDaemon, 0, len(cfg.Daemons))
 	for _, d := range cfg.Daemons {
 		daemons = append(daemons, CatalogDaemon{
-			Name:     d.Name,
-			Local:    d.Local,
-			Endpoint: d.DisplayEndpoint(),
-			HasToken: d.HasClientToken(),
-			Active:   d.Name == cfg.ActiveDaemon,
+			Name:          d.Name,
+			Local:         d.Local,
+			Endpoint:      d.DisplayEndpoint(),
+			URL:           d.CredentialFreeURL(),
+			Home:          d.Home,
+			InstanceUID:   d.InstanceUID,
+			AllowInsecure: d.AllowInsecure,
+			TokenSource:   TokenSource(d.TokenKind()),
+			HasToken:      d.HasClientToken(),
+			Active:        d.Name == cfg.ActiveDaemon,
 		})
 	}
 	return daemons, nil

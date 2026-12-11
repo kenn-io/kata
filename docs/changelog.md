@@ -9,6 +9,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Go client: `DiscoveredDaemon` now reports the selecting catalog `Name` and a
+  `Source` matching `kata daemon locate`, and `CatalogDaemon` adds `URL`,
+  `Home`, `InstanceUID`, `AllowInsecure` and `TokenSource`, none of which carry
+  credentials (kenn-io/kata#1614). See
+  [Go client](reference/go-client.md#check-which-daemon-discover-selected).
 - Publish an open native issue to GitHub, Notion, Linear, Plane, TickTick,
   Todoist, or Twenty with `kata sync <provider> publish <issue-ref>` (API
   `0.123.0`). The title and body become an upstream object linked to the same

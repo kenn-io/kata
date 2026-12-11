@@ -1,6 +1,7 @@
 package client_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -26,6 +27,7 @@ func TestDaemonCatalogIsEmptyWithoutConfig(t *testing.T) {
 
 func TestDaemonCatalogListsEntriesInFileOrderWithoutCredentials(t *testing.T) {
 	home := isolateKataHome(t)
+	workHome := t.TempDir()
 	writeDaemonCatalog(t, home, `active_daemon = "hub"
 
 [[daemon]]
@@ -51,17 +53,60 @@ token_file = "/missing/catalog-token"
 [[daemon]]
 name = "work"
 local = true
-home = "`+filepath.ToSlash(t.TempDir())+`"
+home = "`+filepath.ToSlash(workHome)+`"
 instance_uid = "01HZZZZZZZZZZZZZZZZZZZZZ01"
 `)
 
 	daemons, err := client.DaemonCatalog()
 	require.NoError(t, err)
 	assert.Equal(t, []client.CatalogDaemon{
-		{Name: "personal", Local: true, Endpoint: "local"},
-		{Name: "hub", Endpoint: "daemon.example:7443", HasToken: true, Active: true},
-		{Name: "staging", Endpoint: "100.64.0.5:7777", HasToken: true},
-		{Name: "file-hub", Endpoint: "file.example", HasToken: true},
-		{Name: "work", Local: true, Endpoint: "local"},
+		{Name: "personal", Local: true, Endpoint: "local", TokenSource: client.TokenSourceNone},
+		{Name: "hub", Endpoint: "daemon.example:7443", URL: "https://daemon.example:7443", TokenSource: client.TokenSourceToken, HasToken: true, Active: true},
+		{Name: "staging", Endpoint: "100.64.0.5:7777", URL: "http://100.64.0.5:7777", AllowInsecure: true, TokenSource: client.TokenSourceTokenEnv, HasToken: true},
+		{Name: "file-hub", Endpoint: "file.example", URL: "https://file.example", TokenSource: client.TokenSourceTokenFile, HasToken: true},
+		{Name: "work", Local: true, Endpoint: "local", Home: workHome, InstanceUID: "01HZZZZZZZZZZZZZZZZZZZZZ01", TokenSource: client.TokenSourceNone},
 	}, daemons)
+}
+
+func TestDaemonCatalogURLNeverCarriesCredentials(t *testing.T) {
+	home := isolateKataHome(t)
+	writeDaemonCatalog(t, home, `[[daemon]]
+name = "creds"
+url = "HTTPS://operator:password@Daemon.Example:7443/path?token=query-secret#frag"
+allow_insecure = true
+
+[[daemon]]
+name = "sock"
+url = "unix:///run/example/kata.sock"
+
+[[daemon]]
+name = "relative"
+url = "unix://relative/kata.sock"
+
+[[daemon]]
+name = "precedence"
+url = "https://daemon.example"
+token_file = "/missing/file"
+token_env = "EXAMPLE_TOKEN"
+
+[[daemon]]
+name = "inline"
+url = "https://daemon.example"
+token = "inline-secret"
+token_file = "/missing/file"
+`)
+
+	daemons, err := client.DaemonCatalog()
+	require.NoError(t, err)
+	require.Len(t, daemons, 5)
+	assert.Equal(t, "https://daemon.example:7443", daemons[0].URL)
+	assert.True(t, daemons[0].AllowInsecure)
+	assert.Equal(t, "unix:///run/example/kata.sock", daemons[1].URL)
+	assert.Empty(t, daemons[2].URL)
+	assert.Equal(t, client.TokenSourceTokenFile, daemons[3].TokenSource, "token_file wins over token_env")
+	assert.Equal(t, client.TokenSourceToken, daemons[4].TokenSource, "token wins over token_file")
+	assert.NotContains(t, fmt.Sprintf("%+v", daemons), "inline-secret")
+	assert.NotContains(t, fmt.Sprintf("%+v", daemons), "operator")
+	assert.NotContains(t, fmt.Sprintf("%+v", daemons), "password")
+	assert.NotContains(t, fmt.Sprintf("%+v", daemons), "query-secret")
 }
