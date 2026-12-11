@@ -97,19 +97,14 @@
     return `${reasons[held.reason]}, ${attemptText(held)}`
   })
 
-  // An unavailable hub pauses only downloads; uploads may still go out.
-  function attemptLabel(reason: FederationSyncRetryReason) {
-    return reason === 'unavailable' ? 'next download attempt' : 'next attempt'
-  }
-
   // A narrow screen wraps before the date, not inside it.
   function attemptTime(at: string) {
     return formatTimestamp(at).replaceAll(' ', '\u00a0')
   }
 
   // A recorded time stays until that attempt finishes, so it can already be past.
-  function attemptText({ reason, next_attempt_at: at }: FederationSyncRetry) {
-    return Date.parse(at) > Date.now() ? `${attemptLabel(reason)} ${attemptTime(at)}` : 'retry due'
+  function attemptText({ next_attempt_at: at }: FederationSyncRetry) {
+    return Date.parse(at) > Date.now() ? `next attempt ${attemptTime(at)}` : 'retry due'
   }
 
   // Who this project syncs with, by the hub's host rather than a role.

@@ -94,11 +94,10 @@ describe('ProjectSyncStatus', () => {
     expect(screen.getByText('example-model, 2 dimensions')).not.toBeNull()
   })
 
-  // An unavailable hub pauses only downloads; uploads may still go out.
   it.each([
     ['refused', 401, 'Hub refused the credential, next attempt'],
-    ['unavailable', 429, 'Hub busy or unavailable, next download attempt'],
-    ['unavailable', 0, 'No answer from hub, next download attempt'],
+    ['unavailable', 429, 'Hub busy or unavailable, next attempt'],
+    ['unavailable', 0, 'No answer from hub, next attempt'],
     ['relay_cross_project_links', 409, 'Relay hub refused cross-project links, next attempt'],
   ])('says why a %s sync (HTTP %i) is held and when it tries again', async (reason, code, text) => {
     setGeneratedFetch(vi.fn().mockResolvedValueOnce(Response.json(heldBody(2, true, reason, code))))
@@ -120,7 +119,7 @@ describe('ProjectSyncStatus', () => {
     expect(button.querySelector('svg.lucide-triangle-alert')).not.toBeNull()
     await openSync(/^Sync delayed$/)
     expect(
-      screen.getByText(`No answer from hub, next download attempt ${formatTimestamp(nextAttempt)}`),
+      screen.getByText(`No answer from hub, next attempt ${formatTimestamp(nextAttempt)}`),
     ).not.toBeNull()
     // A narrow screen wraps before the date, never between the date and time.
     expect(document.querySelector('.sync-retry')?.textContent).toContain(
