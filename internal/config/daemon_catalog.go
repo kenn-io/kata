@@ -53,11 +53,11 @@ const (
 // ResolveSecret does, without reading any file or variable.
 func (d CatalogDaemonConfig) TokenKind() string {
 	switch {
-	case strings.TrimSpace(d.Token) != "":
+	case d.Token != "":
 		return TokenKindToken
-	case strings.TrimSpace(d.TokenFile) != "":
+	case d.TokenFile != "":
 		return TokenKindTokenFile
-	case strings.TrimSpace(d.TokenEnv) != "":
+	case d.TokenEnv != "":
 		return TokenKindTokenEnv
 	default:
 		return TokenKindNone
