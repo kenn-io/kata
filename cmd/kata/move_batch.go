@@ -153,7 +153,6 @@ func runMoveBatch(cmd *cobra.Command, args []string, refsFrom string) error {
 			}
 		}
 	}
-	// Loaded after the bare-ID lookup so a project kata init just created is listed.
 	projects, err := loadProjectRefs(a)
 	if err != nil {
 		return errors.Join(err, printMoveBatch(cmd, results))

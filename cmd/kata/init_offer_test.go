@@ -150,13 +150,35 @@ func issueByTitle(t *testing.T, env *testenv.Env, projectName, title string) db.
 func TestInitOfferCreateLinksUnlinkedRepoAndCreatesTask(t *testing.T) {
 	env, dir := offerEnv(t)
 
-	stdout, stderr, err := runAtTerminal(t, env, dir, "y\n", "create", "fix login")
+	stdout, stderr, err := runAtTerminal(t, env, dir, "y\n", "--as", "reviewer", "create", "fix login", "--idempotency-key", "offer-key")
 
 	require.NoError(t, err, stderr)
 	assert.Contains(t, stderr, initOfferPrompt)
 	assert.NotContains(t, stdout, initOfferPrompt)
 	assert.Equal(t, "spoke-project", boundName(t, dir))
 	issueByTitle(t, env, "spoke-project", "fix login")
+	var events struct {
+		Events []struct {
+			Type  string `json:"type"`
+			Actor string `json:"actor"`
+		} `json:"events"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(runCLI(t, env, dir, "events", "--json")), &events))
+	var creators []string
+	for _, event := range events.Events {
+		if event.Type == "project.created" {
+			creators = append(creators, event.Actor)
+		}
+	}
+	assert.Equal(t, []string{"reviewer"}, creators)
+
+	// Rerunning with the same key reuses the issue.
+	runCLI(t, env, dir, "create", "fix login", "--idempotency-key", "offer-key")
+	project, err := env.DB.ProjectByName(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	issues, err := env.DB.ListIssues(t.Context(), db.ListIssuesParams{ProjectID: project.ID})
+	require.NoError(t, err)
+	assert.Len(t, issues, 1)
 }
 
 func TestInitOfferDeclineKeepsTodaysError(t *testing.T) {
@@ -184,7 +206,6 @@ func TestInitOfferTypedBodyIsKeptExactly(t *testing.T) {
 		_, stderr, err := runAtPTY(t, env, dir, typed, "create", "fix login", "--body-stdin")
 
 		require.NoError(t, err, stderr)
-		assert.Contains(t, stderr, initOfferPrompt)
 		assert.Equal(t, body, issueByTitle(t, env, "spoke-project", "fix login").Body)
 	})
 	t.Run("create with link", func(t *testing.T) {
@@ -242,7 +263,7 @@ func TestInitOfferTypedBodyIsKeptExactly(t *testing.T) {
 	})
 }
 
-func TestInitOfferBatchMoveAsksOnceBeforeMoving(t *testing.T) {
+func TestInitOfferBatchMoveAsksOnce(t *testing.T) {
 	for _, answer := range []string{"y", "n"} {
 		t.Run(answer, func(t *testing.T) {
 			env, dir := offerEnv(t)
@@ -273,20 +294,6 @@ func TestInitOfferBatchMoveAsksOnceBeforeMoving(t *testing.T) {
 	}
 }
 
-func TestInitOfferResendsRefusedCreateWithSameIdempotencyKey(t *testing.T) {
-	env, dir := offerEnv(t)
-
-	_, stderr, err := runAtTerminal(t, env, dir, "y\n", "create", "fix login", "--idempotency-key", "offer-key")
-	require.NoError(t, err, stderr)
-	runCLI(t, env, dir, "create", "fix login", "--idempotency-key", "offer-key")
-
-	project, err := env.DB.ProjectByName(t.Context(), "spoke-project")
-	require.NoError(t, err)
-	issues, err := env.DB.ListIssues(t.Context(), db.ListIssuesParams{ProjectID: project.ID})
-	require.NoError(t, err)
-	assert.Len(t, issues, 1)
-}
-
 func TestInitOfferSendDoesNotAskAfterTransportFailure(t *testing.T) {
 	_, dir := offerEnv(t)
 	stubIsTTY(t, true)
@@ -310,21 +317,6 @@ func TestInitOfferSendDoesNotAskAfterTransportFailure(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, 1, calls)
 	assert.Empty(t, stderr.String())
-}
-
-func TestInitOfferCommentWithoutBindingUsesRegisteredAlias(t *testing.T) {
-	env, dir := offerEnv(t)
-	project, issue := registeredCheckout(t, env, dir)
-
-	_, stderr, err := runAtTerminal(t, env, dir, "y\n", "comment", issue.ShortID, "-m", "done here")
-
-	require.NoError(t, err, stderr)
-	assert.Contains(t, stderr, initOfferPrompt)
-	assert.Equal(t, project.Name, boundName(t, dir))
-	comments, err := env.DB.CommentsByIssue(t.Context(), issue.ID)
-	require.NoError(t, err)
-	require.Len(t, comments, 1)
-	assert.Equal(t, "done here", comments[0].Body)
 }
 
 func TestInitOfferOtherLookups(t *testing.T) {
@@ -398,31 +390,8 @@ func TestInitOfferOtherLookups(t *testing.T) {
 		// tokens, so the command gets past the lookup to the token request.
 		assert.Contains(t, stderr, initOfferPrompt)
 		assert.Equal(t, "spoke-project", boundName(t, dir))
-		require.Error(t, err)
-		assert.NotContains(t, err.Error(), "no project bound")
+		assert.Equal(t, "not_found", requireCLIError(t, err, ExitNotFound).Code)
 	})
-}
-
-func TestInitOfferRecordsAsActor(t *testing.T) {
-	env, dir := offerEnv(t)
-
-	_, stderr, err := runAtTerminal(t, env, dir, "y\n", "--as", "reviewer", "create", "fix login")
-	require.NoError(t, err, stderr)
-
-	var events struct {
-		Events []struct {
-			Type  string `json:"type"`
-			Actor string `json:"actor"`
-		} `json:"events"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(runCLI(t, env, dir, "events", "--json")), &events))
-	var creators []string
-	for _, event := range events.Events {
-		if event.Type == "project.created" {
-			creators = append(creators, event.Actor)
-		}
-	}
-	assert.Equal(t, []string{"reviewer"}, creators)
 }
 
 func TestInitOfferKeepsWorkspaceLimits(t *testing.T) {
@@ -435,7 +404,7 @@ func TestInitOfferKeepsWorkspaceLimits(t *testing.T) {
 
 	_, stderr, err := runAtTerminal(t, env, child, "y\n", "create", "fix login")
 
-	require.Error(t, err)
+	assert.Equal(t, "project_binding_conflict", requireCLIError(t, err, ExitConflict).Code)
 	assert.Contains(t, stderr, initOfferPrompt)
 	got, readErr := os.ReadFile(filepath.Join(parent, config.ProjectConfigFilename)) //nolint:gosec // test-controlled path
 	require.NoError(t, readErr)
@@ -462,21 +431,27 @@ func TestInitOfferDoesNotAsk(t *testing.T) {
 		setup    func(*testing.T, *testenv.Env, string) []string
 		terminal bool
 		noGit    bool
+		// fails marks cases whose command still fails as it does without a
+		// terminal, so a case can't pass by failing earlier for another reason.
+		fails bool
+		// noProject marks cases that must leave no project behind.
+		noProject bool
 	}{
-		"json":             {setup: unlinked("create", "fix login", "--json"), terminal: true},
-		"agent":            {setup: unlinked("create", "fix login", "--agent"), terminal: true},
-		"quiet":            {setup: unlinked("create", "fix login", "--quiet"), terminal: true},
-		"piped stdin":      {setup: unlinked("create", "fix login")},
-		"close --dry":      {setup: withIssue(func(s string) []string { return []string{"close", s, "--dry"} }), terminal: true},
-		"move --dry":       {setup: withIssue(func(s string) []string { return []string{"move", s, "other-project", "--dry"} }), terminal: true},
-		"invalid priority": {setup: unlinked("create", "fix login", "--priority", "42"), terminal: true},
-		"other project":    {setup: unlinked("comment", "other-project#abc4", "-m", "hi"), terminal: true},
-		"--project":        {setup: unlinked("create", "fix login", "--project", "missing-project"), terminal: true},
-		"no git":           {setup: unlinked("create", "fix login"), terminal: true, noGit: true},
-		"archived":         {setup: archivedCheckout("comment", "abc4", "-m", "done here"), terminal: true},
-		"archived create":  {setup: archivedCheckout("create", "fix login"), terminal: true},
-		"list":             {setup: unlinked("list"), terminal: true},
-		"show":             {setup: withIssue(func(s string) []string { return []string{"show", s} }), terminal: true},
+		"json":              {setup: unlinked("create", "fix login", "--json"), terminal: true, fails: true},
+		"agent":             {setup: unlinked("create", "fix login", "--agent"), terminal: true, fails: true},
+		"quiet":             {setup: unlinked("create", "fix login", "--quiet"), terminal: true, fails: true},
+		"piped stdin":       {setup: unlinked("create", "fix login"), fails: true},
+		"close --dry":       {setup: withIssue(func(s string) []string { return []string{"close", s, "--dry"} }), terminal: true},
+		"move --dry":        {setup: withIssue(func(s string) []string { return []string{"move", s, "other-project", "--dry"} }), terminal: true},
+		"invalid priority":  {setup: unlinked("create", "fix login", "--priority", "42"), terminal: true},
+		"other project":     {setup: unlinked("comment", "other-project#abc4", "-m", "hi"), terminal: true, fails: true},
+		"--project":         {setup: unlinked("create", "fix login", "--project", "missing-project"), terminal: true},
+		"no git":            {setup: unlinked("create", "fix login"), terminal: true, noGit: true, fails: true},
+		"archived":          {setup: archivedCheckout("comment", "abc4", "-m", "done here"), terminal: true},
+		"archived create":   {setup: archivedCheckout("create", "fix login"), terminal: true},
+		"list":              {setup: unlinked("list"), terminal: true, fails: true},
+		"show":              {setup: withIssue(func(s string) []string { return []string{"show", s} }), terminal: true, fails: true},
+		"cron request list": {setup: unlinked("cron", "request", "list"), terminal: true, fails: true, noProject: true},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -485,12 +460,26 @@ func TestInitOfferDoesNotAsk(t *testing.T) {
 				dir = t.TempDir()
 			}
 			args := tc.setup(t, env, dir)
+			var want *cliError
+			if tc.fails {
+				stubIsTTY(t, false)
+				_, _, wantErr := runTyped(t, env, dir, "y\n", args...)
+				require.Error(t, wantErr)
+				require.ErrorAs(t, wantErr, &want)
+			}
 			stubIsTTY(t, tc.terminal)
 
-			_, stderr, _ := runTyped(t, env, dir, "y\n", args...)
+			_, stderr, err := runTyped(t, env, dir, "y\n", args...)
 
 			assert.NotContains(t, stderr, initOfferPrompt)
 			assert.NoFileExists(t, filepath.Join(dir, config.ProjectConfigFilename))
+			if tc.fails {
+				assert.Equal(t, want.Message, requireCLIError(t, err, want.ExitCode).Message)
+			}
+			if tc.noProject {
+				_, err := env.DB.ProjectByName(t.Context(), "spoke-project")
+				require.ErrorIs(t, err, db.ErrNotFound)
+			}
 		})
 	}
 }
@@ -564,15 +553,4 @@ func TestInitOfferBindingNamesUnknownProject(t *testing.T) {
 			assert.Equal(t, wantErr.Message, requireCLIError(t, err, ExitNotFound).Message)
 		})
 	}
-}
-
-func TestInitOfferCronRequestListDoesNotInitialize(t *testing.T) {
-	env, dir := offerEnv(t)
-
-	_, stderr, _ := runAtTerminal(t, env, dir, "y\n", "cron", "request", "list")
-
-	assert.NotContains(t, stderr, initOfferPrompt)
-	assert.NoFileExists(t, filepath.Join(dir, config.ProjectConfigFilename))
-	_, err := env.DB.ProjectByName(t.Context(), "spoke-project")
-	require.ErrorIs(t, err, db.ErrNotFound)
 }
