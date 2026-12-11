@@ -125,6 +125,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
   caller's history shows the close and the caller can read it (API `0.121.0`;
   older daemons omit it and the CLI prints the reason alone). See
   [Closed issue successor](reference/http-api.md#closed-issue-successor).
+- Search only open issues by default: set `[search] default_status = "open"`
+  (or `closed`, or `all`) in the user config, and `kata search` uses it when
+  `--status` is omitted. `--status all` searches open and closed issues again,
+  and `kata doctor` reports an invalid value. See
+  [Default status for search](reference/configuration.md#default-status-for-search).
 
 **Bug fixes**
 
