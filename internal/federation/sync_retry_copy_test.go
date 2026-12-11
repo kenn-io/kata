@@ -17,6 +17,7 @@ type fakeSyncRetryStore struct {
 	err      error
 	bindings []db.FederationBinding
 	listErr  error
+	lists    int
 }
 
 func (f *fakeSyncRetryStore) SaveFederationSyncRetries(_ context.Context, data []byte) error {
@@ -28,6 +29,7 @@ func (f *fakeSyncRetryStore) SaveFederationSyncRetries(_ context.Context, data [
 }
 
 func (f *fakeSyncRetryStore) ListFederationBindings(context.Context) ([]db.FederationBinding, error) {
+	f.lists++
 	return f.bindings, f.listErr
 }
 
@@ -66,6 +68,7 @@ func TestSyncRetryCopierWritesOnlyChanges(t *testing.T) {
 
 	copyRetries(ctx)
 	require.Empty(t, store.saves, "an empty set writes nothing")
+	require.Zero(t, store.lists, "an idle copier does not list bindings")
 
 	retries.states[1] = syncRetry{Reason: syncRetryRefused, HTTPStatus: 403, Failures: 1, NextAttemptAt: time.Now().Add(time.Hour).UTC()}
 	copyRetries(ctx)
@@ -86,13 +89,18 @@ func TestSyncRetryCopierWritesOnlyChanges(t *testing.T) {
 	copyRetries(ctx)
 	require.Len(t, store.saves, 3)
 	require.Empty(t, store.saves[2], "an emptied set removes the copy")
+	lists := store.lists
 	copyRetries(ctx)
 	require.Len(t, store.saves, 3)
+	require.Equal(t, lists, store.lists, "the copier becomes idle after clearing the copy")
 
 	store.listErr = errors.New("listing failed")
+	retries.hubs["hub"] = hubRetry{nextAttemptAt: time.Now().Add(time.Hour)}
 	copyRetries(ctx)
 	require.Len(t, store.saves, 3, "a failed listing does not clear the saved copy")
+	require.Len(t, reported, 1)
 	store.listErr = nil
+	delete(retries.hubs, "hub")
 	reported = nil
 	copyRetries(ctx)
 

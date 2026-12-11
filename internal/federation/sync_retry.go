@@ -699,6 +699,13 @@ func newSyncRetryCopier(store syncRetryStore, retries *SyncRetries, onError func
 	written := map[int64]api.FederationSyncRetry{}
 	failing := false
 	return func(ctx context.Context) {
+		retries.mu.Lock()
+		idle := len(retries.states) == 0 && len(retries.hubs) == 0
+		retries.mu.Unlock()
+		if idle && len(written) == 0 {
+			failing = false
+			return
+		}
 		bindings, err := store.ListFederationBindings(ctx)
 		var holds map[int64]api.FederationSyncRetry
 		if err == nil {
