@@ -2480,20 +2480,19 @@ func formatFederationSyncRetry(retry api.FederationSyncRetry, providerManaged bo
 	case "relay_cross_project_links":
 		reason = "relay hub refused cross-project links"
 	}
+	attempts := "attempts"
+	if retry.Failures == 1 {
+		attempts = "attempt"
+	}
 	if retry.HTTPStatus != 0 {
 		reason = fmt.Sprintf("%s (%d)", reason, retry.HTTPStatus)
 	}
-	// A project held by its hub's cooldown has made no attempt of its own.
-	switch retry.Failures {
-	case 0:
-	case 1:
-		reason += " on 1 attempt"
-	default:
-		reason = fmt.Sprintf("%s on %d attempts", reason, retry.Failures)
-	}
-	// A hub's cooldown alone holds only downloads, so uploads may go sooner.
+	// A project held only by its hub's cooldown has made no attempt of its
+	// own, and that cooldown holds only its downloads.
 	next := "next attempt"
-	if retry.Reason == "unavailable" && retry.Failures == 0 {
+	if retry.Failures > 0 {
+		reason = fmt.Sprintf("%s on %d %s", reason, retry.Failures, attempts)
+	} else if retry.Reason == "unavailable" {
 		next = "next download attempt"
 	}
 	line := fmt.Sprintf("%s; %s %s", reason, next, retry.NextAttemptAt.UTC().Format(time.RFC3339))
