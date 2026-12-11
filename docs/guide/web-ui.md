@@ -432,7 +432,7 @@ If Kata can't start with the new setting, nothing changes and the server log has
 
 If other servers share the same `config.toml`, only the one you're on restarts. The others switch the next time they restart.
 
-Kata refuses the switch when the server can't restart itself, or when it was auto-started with `KATA_AUTH_TOKEN` or `KATA_AUTH_TOKEN_FILE`, because it would lose that token in the restart.
+Kata refuses the switch when the server can't restart itself, or when `config.toml` would restart it with a different shared token.
 
 The token list includes live, expired, and revoked tokens. Filter it by state, scope, and account or name. Each row shows its name, ID, account, scope, and dates. Last use is best-effort, not a request-by-request access log. The list does not include token values, hashes, or token-file paths.
 
