@@ -1801,6 +1801,16 @@ func (d *Store) closeIssueGuarded(
 	if err != nil {
 		return db.Issue{}, nil, false, err
 	}
+	if err := db.ValidateFileEvidence(evidence); err != nil {
+		return db.Issue{}, nil, false, err
+	}
+	if err := db.CheckCloseVerificationTx(
+		ctx, tx, issue, p.Reason, evidence, p.VerificationFenceEventID,
+		`json_extract(payload, '$.from_project_uid')`,
+		func(int) string { return "?" },
+	); err != nil {
+		return db.Issue{}, nil, false, err
+	}
 	closedAt := time.Now().UTC().Format(sqliteTimeFormat)
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE issues

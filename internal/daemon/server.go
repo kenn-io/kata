@@ -154,6 +154,8 @@ type ServerConfig struct {
 	// CloseThrottle controls whether the opt-in sibling-burst and repeated-
 	// message guards run on close. Zero-value means "guards off".
 	CloseThrottle CloseThrottlePolicy
+	// FileEvidence configures local roots allowed for file close evidence.
+	FileEvidence config.FileEvidenceConfig
 
 	// Auth carries the bearer-token policy resolved at daemon start.
 	// Token == "" disables bearer auth (appropriate for Unix-socket and
@@ -822,6 +824,7 @@ func registerRoutes(humaAPI huma.API, mux *http.ServeMux, cfg ServerConfig) {
 	registerRecurrences(humaAPI, cfg)
 	registerMetadata(humaAPI, cfg)
 	registerAttachmentHandlers(humaAPI, cfg)
+	registerFileEvidenceHandlers(humaAPI, cfg)
 	registerMove(humaAPI, cfg)
 	registerEventsHandlers(humaAPI, mux, cfg)
 	registerMCPEventsHandlers(humaAPI, cfg)

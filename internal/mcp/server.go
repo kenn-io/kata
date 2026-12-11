@@ -15,12 +15,14 @@ import (
 	"golang.org/x/time/rate"
 
 	"go.kenn.io/kata/internal/commentref"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/mcpicon"
 	"go.kenn.io/kata/internal/notification"
 	"go.kenn.io/kata/internal/searchhint"
 	"go.kenn.io/kata/internal/storageadmin"
 	"go.kenn.io/kata/internal/teammate"
 	kataclient "go.kenn.io/kata/pkg/client"
+	"go.kenn.io/kata/pkg/client/generated"
 )
 
 const catalogTTL = 5 * time.Minute
@@ -256,6 +258,7 @@ func registerIssueLifecycleTools(server *sdkmcp.Server, handlers toolHandlers) {
 	read := toolHints(true, false, false)
 	additive := toolHints(false, false, false)
 	mutating := toolHints(false, true, false)
+	addTool(server, "kata.file_evidence", "Read file evidence", "Retrieve or verify bytes referenced by a visible close event. Select a zero-based file-only index.", read, handlers.fileEvidence)
 	addTool(server, "kata.audit_closes", "Audit closes", "List close records with bounded project and time filters.", read, handlers.auditCloses)
 	registerCloseTool(server, handlers)
 	addContributionTool(server, handlers, "kata.delete", "Delete issue", "Soft-delete an issue after exact confirmation.", mutating, handlers.deleteIssue)
@@ -300,7 +303,7 @@ func addContributionTool[In contributionInput, Out any](
 }
 
 func registerCloseTool(server *sdkmcp.Server, handlers toolHandlers) {
-	addContributionTool(server, handlers, "kata.close", "Close issue", "Close a completed issue with a reason, substantive message, and typed evidence. Work whose PR is open and not merged is not complete.", toolHints(false, true, false), handlers.close)
+	addContributionTool(server, handlers, "kata.close", "Close issue", "Close a completed issue with a reason, substantive message, and typed evidence. Work whose PR is open and not merged is not complete. Cite an independently confirmed claim with confirmed on done, or an independently refuted claim with refuted on wontfix, duplicate, or superseded; verify.required=true requires confirmed on done.", toolHints(false, true, false), handlers.close)
 }
 
 func addTool[In, Out any](
@@ -643,6 +646,18 @@ func evidenceVariant(kind string) *jsonschema.Schema {
 		MinItems: &pathMinimum,
 	}
 	switch kind {
+	case "file":
+		return variant(kind, "file", &jsonschema.Schema{
+			Type: "object",
+			Properties: map[string]*jsonschema.Schema{
+				"source": stringValue(1, 64),
+				"path":   stringValue(1, 4096),
+			},
+			Required:             []string{"source", "path"},
+			AdditionalProperties: &jsonschema.Schema{Not: &jsonschema.Schema{}},
+		})
+	case "confirmed", "refuted":
+		return variant(kind, "comment", stringValue(1, 256))
 	case "attachment":
 		return variant(kind, "attachment_id", stringValue(1, 256))
 	case "commit":
@@ -675,7 +690,7 @@ func evidenceSchemaFor(kinds ...string) *jsonschema.Schema {
 }
 
 func evidenceSchema() *jsonschema.Schema {
-	return evidenceSchemaFor("attachment", "commit", "pr", "test", "reviewed-paths", "external", "no-change-audit", "duplicate-of", "superseded-by")
+	return evidenceSchemaFor("file", "attachment", "commit", "pr", "test", "reviewed-paths", "external", "no-change-audit", "duplicate-of", "superseded-by", "confirmed", "refuted")
 }
 
 func closeReasonSchemas() []*jsonschema.Schema {
@@ -700,12 +715,24 @@ func closeReasonSchemas() []*jsonschema.Schema {
 			Required: []string{"reason", "message", "evidence"},
 		}
 	}
-	done := variant("done", 40, 1, -1, "attachment", "commit", "pr", "test", "reviewed-paths", "external")
-	wontfix := variant("wontfix", 60, 0, 0, "commit")
-	duplicate := variant("duplicate", 20, 1, 1, "duplicate-of")
-	superseded := variant("superseded", 20, 1, 1, "superseded-by")
-	audit := variant("audit-no-change", 40, 1, -1, "no-change-audit", "reviewed-paths")
+	done := variant("done", 40, 1, -1, "file", "attachment", "commit", "pr", "test", "reviewed-paths", "external", "confirmed")
+	wontfix := variant("wontfix", 60, 0, -1, "refuted")
+	duplicate := variant("duplicate", 20, 1, -1, "duplicate-of", "refuted")
+	superseded := variant("superseded", 20, 1, -1, "superseded-by", "refuted")
+	audit := variant("audit-no-change", 40, 1, -1, "no-change-audit", "reviewed-paths", "file")
 	one := 1
+	for _, item := range []struct {
+		schema *jsonschema.Schema
+		kind   string
+	}{{duplicate, "duplicate-of"}, {superseded, "superseded-by"}} {
+		evidence, ok := item.schema.Properties["evidence"]
+		if !ok || evidence == nil {
+			panic("retirement close schema has no evidence property")
+		}
+		evidence.Contains = evidenceVariant(item.kind)
+		evidence.MinContains = &one
+		evidence.MaxContains = &one
+	}
 	auditEvidence, ok := audit.Properties["evidence"]
 	if !ok || auditEvidence == nil {
 		panic("audit close schema has no evidence property")
@@ -897,8 +924,10 @@ type SetMetadataInput struct {
 
 // Evidence is a typed completion proof accepted by Kata close.
 type Evidence struct {
-	AttachmentID string   `json:"attachment_id,omitempty" jsonschema:"Existing attachment ID for attachment evidence"`
-	Type         string   `json:"type" jsonschema:"Evidence type: attachment, commit, pr, test, reviewed-paths, external, no-change-audit, duplicate-of, or superseded-by"`
+	File         *db.FileEvidenceRef `json:"file,omitempty" jsonschema:"Configured file source and relative path"`
+	Comment      string              `json:"comment,omitempty" jsonschema:"Claim comment handle or UID for confirmed/refuted; cite the claim, not its verdict reply"`
+	AttachmentID string              `json:"attachment_id,omitempty" jsonschema:"Existing attachment ID for attachment evidence"`
+	Type         string              `json:"type" jsonschema:"Evidence type: file, attachment, commit, pr, test, reviewed-paths, external, no-change-audit, duplicate-of, superseded-by, confirmed, or refuted"`
 	SHA          string   `json:"sha,omitempty" jsonschema:"Commit SHA for commit evidence"`
 	URL          string   `json:"url,omitempty" jsonschema:"Pull request URL for pr evidence"`
 	Command      string   `json:"command,omitempty" jsonschema:"Executed command for test evidence"`
@@ -1058,9 +1087,12 @@ type IssueDetail struct {
 
 // ShowOutput wraps one issue with its project identity.
 type ShowOutput struct {
-	Project           ProjectIdentity `json:"project"`
-	Issue             IssueDetail     `json:"issue"`
-	CommentsTruncated bool            `json:"comments_truncated"`
+	FileEvidence      []generated.RetainedEvidence `json:"file_evidence,omitempty"`
+	CloseEventUID     *string                      `json:"close_event_uid,omitempty"`
+	Verification      *generated.Verification      `json:"verification,omitempty"`
+	Project           ProjectIdentity              `json:"project"`
+	Issue             IssueDetail                  `json:"issue"`
+	CommentsTruncated bool                         `json:"comments_truncated"`
 }
 
 // EventSummary records the actual attributed event produced by a mutation.

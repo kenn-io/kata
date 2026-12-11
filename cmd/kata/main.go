@@ -140,6 +140,7 @@ func newRootCmd() *cobra.Command {
 		newMoveCmd(),
 		newCommentCmd(),
 		newCloseCmd(),
+		newEvidenceCmd(),
 		newReopenCmd(),
 		newDeleteCmd(),
 		newRestoreCmd(),

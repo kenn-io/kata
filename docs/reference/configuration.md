@@ -1164,6 +1164,21 @@ lookback and defaults to `"60s"`; use Go duration syntax such as `"30s"`,
 `"2m"`, or `"1h"`. When Kata refuses a sibling-burst close, the error message
 reports the resolved window.
 
+Configure allowed local roots for file close evidence under
+`[file_evidence.sources.<alias>]` in `<KATA_HOME>/config.toml`:
+
+```toml
+[file_evidence.sources.docs]
+root = "/var/lib/example-workspace/docs"
+sha256 = true
+```
+
+Each alias must match `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$` and point to an
+absolute directory path. Setting `sha256 = true` captures a SHA-256 digest when
+closing with `file:<alias>:<relative-path>`. Kata reads files through the
+configured root, rejects symlinks and non-regular files, caps reads at 16 MiB,
+and fails capture if the file changes during the read.
+
 Normal CLI and API close paths still run the parent-completeness refusal,
 message-substance checks, and evidence checks. The TUI close path skips the
 message-substance and evidence checks only when the daemon accepts the request

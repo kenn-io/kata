@@ -52,6 +52,7 @@ type Store struct {
 	exportQ                      exportQueryer
 	rotationStage                func(context.Context) error
 	uiReadStage                  func(context.Context) error
+	closeAfterLockStage          func(context.Context) error
 	uiProjectStatsRead           func()
 	uiLinkDetailRead             func()
 	externalRootNow              func() time.Time

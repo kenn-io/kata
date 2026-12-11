@@ -82,7 +82,22 @@ func RecordProjectStreamResets(ctx context.Context, tx Transaction, projectUIDs 
 func ProjectStreamResetAfter(ctx context.Context, query interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, afterID, projectID int64) (int64, error) {
-	args := []any{ProjectStreamResetMetadataPrefix, afterID}
+	return projectMetaResetAfter(ctx, query, ProjectStreamResetMetadataPrefix, afterID, projectID)
+}
+
+// AttributionUIResetAfter returns the newest local attribution/materialization
+// reset cursor beyond afterID for projectID (or across all authorized projects
+// when projectID == 0).
+func AttributionUIResetAfter(ctx context.Context, query interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, afterID, projectID int64) (int64, error) {
+	return projectMetaResetAfter(ctx, query, AttributionUIResetMetadataPrefix, afterID, projectID)
+}
+
+func projectMetaResetAfter(ctx context.Context, query interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, prefix string, afterID, projectID int64) (int64, error) {
+	args := []any{prefix, afterID}
 	// Guard the cast itself because PostgreSQL can evaluate WHERE expressions
 	// before eliminating unrelated meta rows whose values contain JSON.
 	value := `CASE WHEN m.key=$1||p.uid THEN CAST(m.value AS BIGINT) END`

@@ -848,6 +848,17 @@ components:
       required:
         - key_id
       type: object
+    ConfirmedClaim:
+      properties:
+        comment:
+          type: string
+        confirmations:
+          format: int64
+          type: integer
+      required:
+        - comment
+        - confirmations
+      type: object
     ConnectFederationBridgeRequestBody:
       additionalProperties: false
       properties:
@@ -2962,6 +2973,10 @@ components:
           type: string
         command:
           type: string
+        comment:
+          type: string
+        file:
+          $ref: "#/components/schemas/FileEvidenceRef"
         issue_ref:
           type: string
         paths:
@@ -4024,6 +4039,61 @@ components:
         - nullable
         - writable
         - schema_revision
+      type: object
+    FileEvidenceBody:
+      properties:
+        content:
+          format: base64
+          type: string
+        event_uid:
+          type: string
+        index:
+          format: int64
+          type: integer
+        reference:
+          $ref: "#/components/schemas/FileEvidenceRefResponse"
+        status:
+          type: string
+      required:
+        - event_uid
+        - index
+        - status
+        - reference
+      type: object
+    FileEvidenceRef:
+      additionalProperties: false
+      properties:
+        origin:
+          type: string
+        path:
+          type: string
+        sha256:
+          type: string
+        size:
+          format: int64
+          type: integer
+        source:
+          type: string
+      required:
+        - source
+        - path
+      type: object
+    FileEvidenceRefResponse:
+      properties:
+        origin:
+          type: string
+        path:
+          type: string
+        sha256:
+          type: string
+        size:
+          format: int64
+          type: integer
+        source:
+          type: string
+      required:
+        - source
+        - path
       type: object
     GetIssueMetadataResponseBody:
       properties:
@@ -5993,6 +6063,23 @@ components:
         - events
         - replayed
       type: object
+    OpenRefutation:
+      properties:
+        author:
+          type: string
+        refutation:
+          type: string
+        summary:
+          type: string
+        target:
+          type: string
+        teammate:
+          type: string
+      required:
+        - refutation
+        - target
+        - author
+      type: object
     PatchIssueMetadataRequestBody:
       additionalProperties: false
       properties:
@@ -7631,6 +7718,37 @@ components:
       required:
         - actor
       type: object
+    RetainedEvidence:
+      properties:
+        account:
+          type: string
+        attachment:
+          $ref: "#/components/schemas/Attachment"
+        attachment_id:
+          type: string
+        command:
+          type: string
+        comment:
+          type: string
+        file:
+          $ref: "#/components/schemas/FileEvidenceRefResponse"
+        issue_ref:
+          type: string
+        paths:
+          items:
+            type: string
+          type: array
+        rationale:
+          type: string
+        sha:
+          type: string
+        type:
+          type: string
+        url:
+          type: string
+      required:
+        - type
+      type: object
     RetryFederationQuarantineRequestBody:
       additionalProperties: false
       properties:
@@ -8405,6 +8523,12 @@ components:
           items:
             $ref: "#/components/schemas/ClaimViolationOut"
           type: array
+        close_event_uid:
+          type: string
+        close_evidence:
+          items:
+            $ref: "#/components/schemas/RetainedEvidence"
+          type: array
         comments:
           items:
             $ref: "#/components/schemas/CommentOut"
@@ -8443,6 +8567,8 @@ components:
           items:
             $ref: "#/components/schemas/PendingClaimOut"
           type: array
+        verification:
+          $ref: "#/components/schemas/Verification"
         web_url:
           description: Browser URL for this issue in the owning daemon.
           type: string
@@ -9400,9 +9526,40 @@ components:
         - skipped
         - truncated
       type: object
+    VerdictEvidence:
+      properties:
+        comment:
+          type: string
+        type:
+          type: string
+      required:
+        - type
+        - comment
+      type: object
+    Verification:
+      properties:
+        confirmed:
+          items:
+            $ref: "#/components/schemas/ConfirmedClaim"
+          type: array
+        evidence:
+          items:
+            $ref: "#/components/schemas/VerdictEvidence"
+          type: array
+        open_refutations:
+          items:
+            $ref: "#/components/schemas/OpenRefutation"
+          type: array
+        required:
+          type: boolean
+      required:
+        - required
+        - confirmed
+        - open_refutations
+      type: object
 info:
   title: kata
-  version: 0.123.0
+  version: 0.124.0
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:
@@ -14782,6 +14939,51 @@ paths:
               schema:
                 description: Canonical project name
                 type: string
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Error
+  /api/v1/projects/{project_id}/issues/{ref}/file-evidence:
+    get:
+      operationId: readFileEvidence
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema:
+            format: int64
+            type: integer
+        - in: path
+          name: ref
+          required: true
+          schema:
+            type: string
+        - explode: false
+          in: query
+          name: event_uid
+          schema:
+            type: string
+        - explode: false
+          in: query
+          name: index
+          schema:
+            format: int64
+            minimum: 0
+            type: integer
+        - explode: false
+          in: query
+          name: content
+          schema:
+            type: boolean
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileEvidenceBody"
+          description: OK
         default:
           content:
             application/json:

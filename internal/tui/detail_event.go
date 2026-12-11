@@ -360,6 +360,15 @@ func formatEvidenceItem(m map[string]any, current map[string]metadata.Attachment
 		return evidenceLabel(t, stringField(m, "issue_ref"))
 	case "reviewed-paths":
 		return evidenceLabel(t, joinStringArray(m, "paths"))
+	case "confirmed", "refuted":
+		return evidenceLabel(t, stringField(m, "comment"))
+	case "file":
+		file, _ := m["file"].(map[string]any)
+		label := stringField(file, "source") + ":" + stringField(file, "path")
+		if digest := stringField(file, "sha256"); digest != "" {
+			label += " (sha256: " + digest + ")"
+		}
+		return evidenceLabel(t, label)
 	}
 	if t == "" {
 		return "?"

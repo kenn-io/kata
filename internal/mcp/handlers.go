@@ -464,8 +464,17 @@ func (h toolHandlers) show(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 	if metadata == nil {
 		metadata = map[string]any{}
 	}
+	files := []generated.RetainedEvidence{}
+	for _, e := range response.CloseEvidence {
+		if e.Type == "file" {
+			files = append(files, e)
+		}
+	}
 	return successResult(), ShowOutput{
-		Project: project,
+		FileEvidence:  files,
+		CloseEventUID: response.CloseEventUID,
+		Verification:  response.Verification,
+		Project:       project,
 		Issue: IssueDetail{
 			IssueSummary: summary,
 			Labels:       labels,
@@ -1595,17 +1604,21 @@ func linkPeerSummary(peer *generated.LinkPeer) *LinkPeerSummary {
 func (h toolHandlers) convertEvidence(ctx context.Context, project ProjectIdentity, input Evidence) (generated.Evidence, error) {
 	typeName := strings.TrimSpace(input.Type)
 	allowed := map[string]bool{
-		"attachment": true, "commit": true, "pr": true, "test": true, "reviewed-paths": true,
-		"external": true, "no-change-audit": true, "duplicate-of": true, "superseded-by": true,
+		"file": true, "attachment": true, "commit": true, "pr": true, "test": true, "reviewed-paths": true,
+		"external": true, "no-change-audit": true, "duplicate-of": true, "superseded-by": true, "confirmed": true, "refuted": true,
 	}
 	if !allowed[typeName] {
 		return generated.Evidence{}, fmt.Errorf("unknown type %q", typeName)
+	}
+	if typeName != "file" && input.File != nil {
+		return generated.Evidence{}, errors.New("file payload requires file type")
 	}
 	paths := compactStrings(input.Paths)
 	result := generated.Evidence{Type: typeName, Paths: paths}
 	if strings.TrimSpace(input.AttachmentID) != "" {
 		result.AttachmentID = new(input.AttachmentID)
 	}
+	result.Comment = optionalString(input.Comment)
 	result.Sha = optionalString(input.SHA)
 	result.URL = optionalString(input.URL)
 	result.Command = optionalString(input.Command)
@@ -1619,6 +1632,21 @@ func (h toolHandlers) convertEvidence(ctx context.Context, project ProjectIdenti
 		result.IssueRef = &target.IssueUID
 	}
 	switch typeName {
+	case "file":
+		if input.File == nil {
+			return generated.Evidence{}, errors.New("file evidence requires file reference")
+		}
+		if err := input.File.ValidateRequest(); err != nil {
+			return generated.Evidence{}, err
+		}
+		result.File = &generated.FileEvidenceRef{
+			Source: input.File.Source,
+			Path:   input.File.Path,
+		}
+	case "confirmed", "refuted":
+		if result.Comment == nil {
+			return generated.Evidence{}, fmt.Errorf("%s evidence requires comment", typeName)
+		}
 	case "attachment":
 		if result.AttachmentID == nil {
 			return generated.Evidence{}, errors.New("attachment evidence requires attachment_id")
