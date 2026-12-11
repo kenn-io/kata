@@ -240,11 +240,7 @@ func (s *daemonSettings) switchTokenIdentityTOML(data []byte) ([]byte, error) {
 	if err != nil || !s.pinsSavedToken(data) {
 		return switched, err
 	}
-	home, err := config.KataHome()
-	if err != nil {
-		return nil, err
-	}
-	path, err := filepath.Abs(filepath.Join(home, "auth-token"))
+	path, err := persistedTokenPath()
 	if err != nil {
 		return nil, err
 	}
@@ -276,7 +272,33 @@ func (s *daemonSettings) revertTokenIdentityTOML(data []byte) ([]byte, error) {
 	if err != nil || !s.pinnedTokenFile {
 		return reverted, err
 	}
-	return setAuthKeyTOML(reverted, "token_file", nil)
+	return dropSavedTokenFileTOML(reverted)
+}
+
+func persistedTokenPath() (string, error) {
+	home, err := config.KataHome()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Abs(filepath.Join(home, "auth-token"))
+}
+
+// dropSavedTokenFileTOML removes auth.token_file only while it still names the
+// saved auth-token file, leaving a path the administrator edited in since.
+func dropSavedTokenFileTOML(data []byte) ([]byte, error) {
+	path, err := persistedTokenPath()
+	if err != nil {
+		return nil, err
+	}
+	var saved struct {
+		Auth struct {
+			TokenFile string `toml:"token_file"`
+		} `toml:"auth"`
+	}
+	if err := toml.Unmarshal(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}), &saved); err != nil || saved.Auth.TokenFile != path {
+		return data, err
+	}
+	return setAuthKeyTOML(data, "token_file", nil)
 }
 
 // setAuthKeyTOML sets an auth key, or removes it when value is nil, keeping
