@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-10
+last_edited: 2026-12-11
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -102,6 +102,16 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `events/subscribe` and refresh refuse a private callback without a trusted
   grant with `Forbidden` (`-32024`) and `destination_not_allowed`. See
   [MCP Events webhook delivery](operations/mcp-events.md#deduplicate-by-webhook-id).
+- Wake an agent when its work is unblocked: set `notify_on_unblock` to `true`
+  on an issue, and once no open issue blocks it, its owner (or author) gets an
+  inbox request saying that no open blockers remain. It names no blocker, and
+  reads leave it out for every restricted token or host when a blocker is in
+  another project, and for an issue-scoped token unless every blocker is a
+  live issue in its subtree.
+  Closing or deleting a blocker, or archiving its project, counts, including a
+  close from another instance; a new or reopened blocker withdraws an unread
+  request. The daemon that runs the sweep needs this release, so a federated
+  project's hub must be upgraded. See [issue metadata](reference/metadata.md).
 - Import cron bundles with `kata cron import`, preview them with `--dry-run`,
   and copy jobs and workflows between projects or daemons with `kata cron copy`.
   See [copy jobs and workflows](reference/cron.md#copy-jobs-and-workflows).

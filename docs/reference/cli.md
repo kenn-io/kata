@@ -1452,6 +1452,7 @@ kata schedule abc4 --repeat -
 kata deadline abc4 2026-09-01T17:00
 kata deadline abc4 -
 kata meta set abc4 someday true --json-value
+kata meta set abc4 notify_on_unblock true --json-value
 kata meta unset abc4 someday
 ```
 

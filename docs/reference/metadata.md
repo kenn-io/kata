@@ -1,7 +1,7 @@
 ---
 title: Metadata
 description: Reference Kata's issue and project metadata model, reserved keys, scheduling fields, and update rules.
-last_edited: 2026-11-23
+last_edited: 2026-12-09
 ---
 
 # Metadata
@@ -56,6 +56,7 @@ values of the wrong shape. Everything else is stored verbatim.
 | `someday` | Issue | Boolean |
 | `checklist` | Issue | Checklist structure |
 | `timezone` | Issue | IANA timezone name |
+| `notify_on_unblock` | Issue | Boolean |
 | `work.attention` | Issue | `ok`, `needs-human`, or `stuck` |
 | `area` | Project | String |
 
@@ -120,6 +121,31 @@ and recipient, while a changed date or assignment can surface again. Kata
 stores no separate reminder record. A reached `scheduled_on` also records an
 `issue.scheduled_reached` event for adapters; see
 [Reached schedules](cron.md#reached-schedules).
+
+Set `notify_on_unblock` to `true` on an issue to have the daemon send its owner
+(or its author when it is unowned) an inbox request once no open issue blocks it
+any more. The request says "No open blockers remain." and names no blocker; use
+`kata show` on the issue to see which blockers closed. It lists the UIDs of the
+blockers in the issue's own project under `blockers`, and `*` for any blocker
+in another project. Reads drop it from the issue's metadata and events for
+every restricted token or host when a blocker is in another project, and for an
+issue-scoped token unless every blocker is a live issue in its subtree.
+A new blocker, or a reopened one, clears an unread request, and the issue is
+notified again when its last blocker closes.
+Existing manual inbox content wins until cleared. Closing, deleting or
+archiving a blocker counts, including a close that arrives from another
+instance. Opting in when every blocker is already closed notifies at once. An
+unread request stays until a person or agent clears it.
+Removing a `blocks` link leaves the issue blocked by the links that remain: if
+only closed blockers are left, the issue is unblocked and gets a request, and
+removing the last link withdraws an unread request. An issue with no `blocks`
+link gets no request. A request Kata withdrew (a new blocker, a removed link, or
+`notify_on_unblock` set to `false`) is sent again once the issue is unblocked.
+A request a person or agent cleared is not sent again until a blocker closes
+again after it; a close of an already closed blocker that arrives late from
+another instance counts as such a close. A blocker closed by a connector sync,
+a re-run import or a federation snapshot still unblocks the issue, but does not
+bring back a request a person already cleared.
 
 `attachment.*` keys hold
 [Docbank file references](../guide/attachments.md#read-references-as-metadata).
