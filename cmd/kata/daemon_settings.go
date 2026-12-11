@@ -145,7 +145,7 @@ func (s *daemonSettings) Save(ctx context.Context, input api.DaemonSettingsInput
 	}
 	var proposed []byte
 	if input.RequireTokenIdentity {
-		proposed, err = setTokenIdentityTOML(original, true)
+		proposed, err = s.switchTokenIdentityTOML(original)
 	} else {
 		proposed, err = rewriteSettingsTOML(original, input)
 	}
@@ -229,7 +229,7 @@ func (s *daemonSettings) revertTokenIdentity() {
 		data, existed, err = readDaemonConfig(path)
 		if err == nil && existed {
 			var reverted []byte
-			if reverted, err = setTokenIdentityTOML(data, false); err == nil {
+			if reverted, err = unswitchTokenIdentityTOML(data); err == nil {
 				err = writeConfigSnapshot(path, data, existed, reverted)
 			}
 		}
@@ -242,17 +242,69 @@ func (s *daemonSettings) revertTokenIdentity() {
 // setTokenIdentityTOML sets auth.require_token_identity, keeping the rest of
 // the text and its comments.
 func setTokenIdentityTOML(data []byte, value bool) ([]byte, error) {
+	return setAuthKeyTOML(data, "require_token_identity", value, "")
+}
+
+// switchTokenIdentityTOML turns per-person tokens on. When the daemon runs on
+// the saved auth-token file, it also names that file as auth.token_file so the
+// restart keeps the same bootstrap token without a startup fallback.
+func (s *daemonSettings) switchTokenIdentityTOML(data []byte) ([]byte, error) {
+	switched, err := setTokenIdentityTOML(data, true)
+	if err != nil || s.config.Auth.Source != "persisted_file" {
+		return switched, err
+	}
+	path, err := persistedTokenPath()
+	if err != nil {
+		return nil, err
+	}
+	return setAuthKeyTOML(switched, "token_file", path, "")
+}
+
+// unswitchTokenIdentityTOML undoes switchTokenIdentityTOML, leaving an
+// auth.token_file that names anything else.
+func unswitchTokenIdentityTOML(data []byte) ([]byte, error) {
+	reverted, err := setTokenIdentityTOML(data, false)
+	if err != nil {
+		return nil, err
+	}
+	path, err := persistedTokenPath()
+	if err != nil {
+		return nil, err
+	}
+	return setAuthKeyTOML(reverted, "token_file", nil, path)
+}
+
+func persistedTokenPath() (string, error) {
+	home, err := config.KataHome()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Abs(filepath.Join(home, "auth-token"))
+}
+
+// setAuthKeyTOML sets an auth key, or removes it when value is nil, keeping
+// the rest of the text and its comments. A non-empty onlyIf limits the change
+// to a key whose string value is onlyIf.
+func setAuthKeyTOML(data []byte, key string, value any, onlyIf string) ([]byte, error) {
 	bom := []byte{0xef, 0xbb, 0xbf}
 	hasBOM := bytes.HasPrefix(data, bom)
 	data = bytes.TrimPrefix(data, bom)
-	setting := fmt.Sprintf("require_token_identity = %t\n", value)
+	var setting []byte
+	if value != nil {
+		encoded, err := toml.Marshal(map[string]any{key: value})
+		if err != nil {
+			return nil, err
+		}
+		setting = encoded
+	}
 	inline := false
-	rewritten, inserted, err := rewriteTOMLKeys(data, []string{"auth"}, []byte(setting), func(path []string, node *unstable.Node) bool {
+	rewritten, inserted, err := rewriteTOMLKeys(data, []string{"auth"}, setting, func(path []string, node *unstable.Node) bool {
 		if slices.Equal(path, []string{"auth"}) && node.Value().Kind == unstable.InlineTable {
 			inline = true
 			return true
 		}
-		return slices.Equal(path, []string{"auth", "require_token_identity"})
+		return slices.Equal(path, []string{"auth", key}) &&
+			(onlyIf == "" || string(node.Value().Data) == onlyIf)
 	})
 	if err != nil {
 		return nil, err
@@ -261,10 +313,10 @@ func setTokenIdentityTOML(data []byte, value bool) ([]byte, error) {
 	if hasBOM {
 		out.Write(bom)
 	}
-	if !inserted && !inline {
+	if !inserted && !inline && value != nil {
 		// A dotted key also works beside other dotted auth keys or an
 		// [auth.*] subtable.
-		out.WriteString("auth." + setting)
+		out.WriteString("auth." + string(setting))
 	}
 	out.Write(rewritten)
 	if inline {
@@ -275,7 +327,12 @@ func setTokenIdentityTOML(data []byte, value bool) ([]byte, error) {
 			return nil, err
 		}
 		auth, _ := document["auth"].(map[string]any)
-		auth["require_token_identity"] = value
+		switch {
+		case value != nil:
+			auth[key] = value
+		case onlyIf == "" || auth[key] == onlyIf:
+			delete(auth, key)
+		}
 		encoded, err := toml.Marshal(map[string]any{"auth": auth})
 		if err != nil {
 			return nil, err

@@ -107,28 +107,6 @@ func TestDeploymentPreflightMintsAndReusesToken(t *testing.T) {
 	require.Equal(t, "legacy-secret", third.Config.Auth.Token)
 }
 
-// Contract: switching a server with a saved token to per-person tokens keeps
-// that token as the bootstrap token and never creates one.
-func TestDeploymentTokenIdentityLoadsSavedToken(t *testing.T) {
-	for _, saved := range []string{"owner-secret", ""} {
-		t.Run("saved="+saved, func(t *testing.T) {
-			home := deploymentHome(t)
-			if saved != "" {
-				writePrivateCredentialFixture(t, filepath.Join(home, "auth-token"), saved+"\n")
-			}
-			cfg := &config.DaemonConfig{Auth: config.AuthConfig{RequireTokenIdentity: true, TrustPrivateNetwork: true}}
-
-			require.NoError(t, prepareDaemonAuth(cfg, kitdaemon.Endpoint{Network: kitdaemon.NetworkTCP, Address: "100.64.0.5:7777"}, false, false, home))
-
-			require.Equal(t, saved, cfg.Auth.Token)
-			if saved == "" {
-				_, err := os.Stat(filepath.Join(home, "auth-token"))
-				require.ErrorIs(t, err, os.ErrNotExist)
-			}
-		})
-	}
-}
-
 func TestDeploymentPersistedTokenModeMatrix(t *testing.T) {
 	for _, mode := range []string{"loopback", "readonly", "tokenless", "autostart", "proxy", "opt-out-reuse"} {
 		t.Run(mode, func(t *testing.T) {

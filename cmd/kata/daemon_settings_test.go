@@ -404,6 +404,42 @@ func TestDaemonSettingsRevertsTokenIdentityAfterHelperFails(t *testing.T) {
 	require.Contains(t, string(data), "# keep")
 }
 
+// Contract: a server running on its saved auth-token file keeps that token as
+// the per-person bootstrap token by naming the file in config.toml, and a
+// failed restart removes only that line, leaving a settings edit made since.
+func TestDaemonSettingsSwitchPinsPersistedToken(t *testing.T) {
+	home, path := settingsHome(t, "# keep\ntimezone = 'UTC'\n")
+	t.Setenv("KATA_AUTOSTART", "")
+	t.Setenv("KATA_AUTH_TOKEN", "")
+	t.Setenv("KATA_AUTH_TOKEN_FILE", "")
+	tokenPath := filepath.Join(home, "kata", "auth-token")
+	require.NoError(t, os.WriteFile(tokenPath, []byte("running\n"), 0o600))
+	settings := newDaemonSettings(config.DaemonConfig{Auth: config.AuthConfig{Token: "running", Source: "persisted_file"}}, "0123456789ab", nil)
+	var helperFailed func()
+	settings.restart = func(context.Context) error { helperFailed = settings.revertTokenIdentity; return nil }
+
+	_, err := settings.Save(t.Context(), api.DaemonSettingsInput{RequireTokenIdentity: true})
+	require.NoError(t, err)
+	switched, err := config.ReadDaemonConfig()
+	require.NoError(t, err)
+	require.True(t, switched.Auth.RequireTokenIdentity)
+	require.Equal(t, "running", switched.Auth.Token)
+	saved, _, err := readDaemonConfig(path)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, append(saved, []byte("[web]\nlisten = '127.0.0.1:0'\n")...), 0o600))
+
+	helperFailed()
+
+	data, _, err := readDaemonConfig(path)
+	require.NoError(t, err)
+	after, err := config.ReadDaemonConfig()
+	require.NoError(t, err)
+	require.False(t, after.Auth.RequireTokenIdentity, string(data))
+	require.Empty(t, after.Auth.TokenFile, string(data))
+	require.Equal(t, "127.0.0.1:0", after.Web.Listen)
+	require.Contains(t, string(data), "# keep")
+}
+
 // Contract: the switch keeps the shared token the administrator knows working,
 // so it is refused when the replacement would start with a different one.
 func TestDaemonSettingsRequireTokenIdentityRefusesChangedToken(t *testing.T) {

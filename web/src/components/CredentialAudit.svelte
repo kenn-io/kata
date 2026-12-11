@@ -248,8 +248,9 @@
               <div class="switch-confirm">
                 <p>
                   Agents, command lines, and this browser using the shared token can still read and
-                  manage tokens, but can't change tasks until they sign in with their own. Kata
-                  restarts.
+                  manage tokens, but can't change tasks until they sign in with their own. Joined
+                  servers keep syncing, but joining a new one needs an account with its own token.
+                  Kata restarts.
                 </p>
                 <p class="switch-emphasis">
                   MCP clients using the shared token stop working. Give each one its own token.

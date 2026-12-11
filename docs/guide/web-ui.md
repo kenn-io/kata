@@ -1,7 +1,7 @@
 ---
 title: Web UI
 description: Browse and manage Kata projects and issues in the daemon-served browser application.
-last_edited: 2026-12-10
+last_edited: 2026-12-11
 ---
 
 # Web UI
@@ -426,7 +426,7 @@ A shared-token server signs everyone in with one token and can't create per-pers
 3. Sign in with the shared token again and create a token for yourself.
 4. Open Kata in a new tab and sign in with your token to change tasks.
 
-After the switch, agents, command lines, and browsers using the shared token can still read and manage tokens, but can't change tasks. MCP clients need their own token too. A per-person token can't create or revoke tokens, so sign in with the shared token to do either.
+After the switch, agents, command lines, and browsers using the shared token can still read and manage tokens, but can't change tasks. MCP clients need their own token too. Servers already joined through [federation](../operations/federation.md) keep syncing. To join a new one with the shared token, name a hub account that has its own token with `kata federation enroll --actor`, or use a [project relay](project-relays.md). A per-person token can't create or revoke tokens, so sign in with the shared token to do either.
 
 If Kata can't start with the new setting, nothing changes and the server log has the reason. If it saves the setting but hasn't restarted after two minutes, restart the server yourself.
 

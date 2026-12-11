@@ -122,7 +122,7 @@ describe('CredentialAudit', () => {
     expect(screen.queryByText('This server uses one shared token.')).toBeNull()
     expect(
       within(panel).getByText(
-        "Agents, command lines, and this browser using the shared token can still read and manage tokens, but can't change tasks until they sign in with their own. Kata restarts.",
+        "Agents, command lines, and this browser using the shared token can still read and manage tokens, but can't change tasks until they sign in with their own. Joined servers keep syncing, but joining a new one needs an account with its own token. Kata restarts.",
       ),
     ).not.toBeNull()
     expect(
