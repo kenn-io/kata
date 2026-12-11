@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { formatTimestamp } from '@kenn-io/kit-ui/utils/time'
 import { setGeneratedFetch } from '../lib/api/client'
 import ProjectSyncStatus from './ProjectSyncStatus.svelte'
 import { requestURL } from '../test/fetch'
@@ -36,6 +37,15 @@ function statusBody(projectID = 7, uid = projectUID, pending = 2, failed = true)
 
 function response(projectID = 7, uid = projectUID, pending = 2, failed = true): Response {
   return Response.json(statusBody(projectID, uid, pending, failed))
+}
+
+const nextAttempt = '2026-10-01T16:10:00Z'
+function heldBody(pending: number, failed: boolean, reason = 'refused', httpStatus = 401) {
+  const body = statusBody(7, projectUID, pending, failed)
+  Object.assign(body.statuses[0]!, {
+    sync_retry: { reason, http_status: httpStatus, failures: 2, next_attempt_at: nextAttempt },
+  })
+  return body
 }
 
 async function openSync(name: RegExp = /Sync failed/) {
@@ -76,6 +86,57 @@ describe('ProjectSyncStatus', () => {
     expect(screen.getByText('1 generated · 1 reused · 1 without index')).not.toBeNull()
     expect(screen.getByText('3 of 32 embeddings, limited')).not.toBeNull()
     expect(screen.getByText('example-model, 2 dimensions')).not.toBeNull()
+  })
+
+  it.each([
+    ['refused', 401, 'Hub refused the credential'],
+    ['unavailable', 429, 'Hub busy or unavailable'],
+    ['unavailable', 0, 'No answer from hub'],
+    ['relay_cross_project_links', 409, 'Relay hub refused cross-project links'],
+  ])('says why a %s sync (HTTP %i) is held and when it tries again', async (reason, code, text) => {
+    setGeneratedFetch(vi.fn().mockResolvedValueOnce(Response.json(heldBody(2, true, reason, code))))
+    render(ProjectSyncStatus, { props: { projectID: 7, projectUID } })
+    await openSync()
+    expect(screen.getByText('Sync failed · 2 changes waiting')).not.toBeNull()
+    expect(screen.getByText(`${text}, next attempt ${formatTimestamp(nextAttempt)}`)).not.toBeNull()
+  })
+
+  it('flags a held sync with nothing waiting as delayed until the hold ends', async () => {
+    setGeneratedFetch(
+      vi
+        .fn()
+        .mockResolvedValueOnce(Response.json(heldBody(0, false, 'unavailable', 0)))
+        .mockResolvedValueOnce(response(7, projectUID, 0, false)),
+    )
+    render(ProjectSyncStatus, { props: { projectID: 7, projectUID } })
+    const button = await screen.findByRole('button', { name: 'Sync delayed' })
+    expect(button.querySelector('svg.lucide-triangle-alert')).not.toBeNull()
+    await openSync(/^Sync delayed$/)
+    expect(
+      screen.getByText(`No answer from hub, next attempt ${formatTimestamp(nextAttempt)}`),
+    ).not.toBeNull()
+    expect(screen.queryByText(/Connect the Kata CLI/)).toBeNull()
+    await fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await screen.findByRole('button', { name: 'No changes to send' })
+    expect(screen.queryByText(/Sync delayed/)).toBeNull()
+    expect(screen.queryByText(/next attempt/)).toBeNull()
+  })
+
+  it('says a held sync with changes waiting is delayed', async () => {
+    setGeneratedFetch(vi.fn().mockResolvedValueOnce(Response.json(heldBody(2, false))))
+    render(ProjectSyncStatus, { props: { projectID: 7, projectUID } })
+    await openSync(/^2 to sync$/)
+    expect(screen.getByText('Sync delayed · 2 changes waiting')).not.toBeNull()
+  })
+
+  it('promises no next attempt while sync is disabled', async () => {
+    const body = heldBody(3, false)
+    body.statuses[0]!.enabled = false
+    setGeneratedFetch(vi.fn().mockResolvedValueOnce(Response.json(body)))
+    render(ProjectSyncStatus, { props: { projectID: 7, projectUID } })
+    await openSync(/^Sync disabled$/)
+    expect(screen.getByText('Sync disabled · 3 changes waiting')).not.toBeNull()
+    expect(screen.queryByText(/next attempt/)).toBeNull()
   })
 
   it('says there are no changes to send when nothing is waiting', async () => {
