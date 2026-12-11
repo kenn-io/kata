@@ -60,7 +60,7 @@ export interface FederationProjectStatus {
   reset_blocker?: string
   role: string
   root_signing_key?: FederationProjectStatusRootSigningKey
-  /** Present while this daemon's federation runner waits to retry this spoke binding, or while a hub-wide pause after a 429 or 503 holds its downloads. Uploads may continue during a hub-wide pause when the project has no failures of its own. */
+  /** Present while the federation runner for this database waits to retry this spoke binding, or while a hub-wide pause after a 429 or 503 holds its downloads. Uploads may continue during a hub-wide pause when the project has no failures of its own. */
   sync_retry?: FederationSyncRetry
   unresolved_violation_count: number
   [key: string]: unknown

@@ -129,7 +129,7 @@ func TestFederationRunnerLeaseReleaseAfterQueryCancellation(t *testing.T) {
 	release, _, err := store.AcquireFederationRunnerLease(ctx)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = release() })
-	conn := store.federationLease.conn
+	conn := store.federationLease.conn.Load()
 	var pid int
 	require.NoError(t, conn.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&pid))
 

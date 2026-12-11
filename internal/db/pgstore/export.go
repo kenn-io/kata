@@ -167,7 +167,7 @@ FROM project_purge_log`, "project_id", filter)
 
 // ExportMeta streams installation metadata ordered by key.
 func (s *Store) ExportMeta(ctx context.Context) iter.Seq2[db.MetaKV, error] {
-	return streamExportRows(ctx, s, "meta", `SELECT key, value FROM meta WHERE key <> $1 AND substr(key,1,length($2))<>$2 ORDER BY key ASC`, []any{pollWakeSecretKey, db.IssuePublicationMetaPrefix},
+	return streamExportRows(ctx, s, "meta", `SELECT key, value FROM meta WHERE key NOT IN ($1, $2) AND substr(key,1,length($3))<>$3 ORDER BY key ASC`, []any{pollWakeSecretKey, federationSyncRetriesKey, db.IssuePublicationMetaPrefix},
 		func(rows *sql.Rows) (db.MetaKV, error) {
 			var record db.MetaKV
 			if err := rows.Scan(&record.Key, &record.Value); err != nil {

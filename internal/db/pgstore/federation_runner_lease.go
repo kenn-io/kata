@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -19,9 +20,18 @@ type federationRunnerLeaseState struct {
 	// A lease connection is a single PostgreSQL session. Serialize every query
 	// and release operation so the runner and its monitor never drive pgx on
 	// that session concurrently.
-	mu   sync.Mutex
-	conn *sql.Conn
+	mu sync.Mutex
+	// conn is stored under mu. FederationSyncRetries reads it without mu, so a
+	// status request never waits behind a stuck save.
+	conn atomic.Pointer[sql.Conn]
 }
+
+// federationRunnerLockMatch selects the pg_locks row of the runner lock named
+// by $1 on the current database. The query adds its own pid filter, if any.
+const federationRunnerLockMatch = `locktype = 'advisory'
+			   AND granted
+			   AND classid = (pg_catalog.hashtext(pg_catalog.current_database())::bigint & 4294967295)
+			   AND objid = (pg_catalog.hashtext($1)::bigint & 4294967295)`
 
 // AcquireFederationRunnerLease elects one federation runner for this
 // PostgreSQL database/schema pair. The advisory lock is session-scoped and is
@@ -73,12 +83,11 @@ func (s *Store) AcquireFederationRunnerLease(ctx context.Context) (func() error,
 		}
 
 		s.federationLease.mu.Lock()
-		if s.federationLease.conn != nil {
+		if !s.federationLease.conn.CompareAndSwap(nil, conn) {
 			s.federationLease.mu.Unlock()
 			_ = conn.Close()
 			return nil, standby, errors.New("postgres federation runner lease already held by this store")
 		}
-		s.federationLease.conn = conn
 		s.federationLease.mu.Unlock()
 
 		var once sync.Once
@@ -87,9 +96,7 @@ func (s *Store) AcquireFederationRunnerLease(ctx context.Context) (func() error,
 			once.Do(func() {
 				s.federationLease.mu.Lock()
 				defer s.federationLease.mu.Unlock()
-				if s.federationLease.conn == conn {
-					s.federationLease.conn = nil
-				}
+				s.federationLease.conn.CompareAndSwap(conn, nil)
 				// Discard the dedicated session to release its advisory lock. A
 				// canceled lock check can break the connection, so sending an
 				// unlock query here can fail during normal shutdown.
@@ -125,7 +132,7 @@ func isFederationRunnerLeaseRetryable(err error) bool {
 func (s *Store) ValidateFederationRunnerLease(ctx context.Context) error {
 	s.federationLease.mu.Lock()
 	defer s.federationLease.mu.Unlock()
-	conn := s.federationLease.conn
+	conn := s.federationLease.conn.Load()
 	if conn == nil {
 		return errors.New("postgres federation runner lease is not held")
 	}
@@ -136,10 +143,7 @@ func (s *Store) ValidateFederationRunnerLease(ctx context.Context) error {
 			SELECT 1
 			  FROM pg_catalog.pg_locks
 			 WHERE pid = pg_catalog.pg_backend_pid()
-			   AND locktype = 'advisory'
-			   AND granted
-			   AND classid = (pg_catalog.hashtext(pg_catalog.current_database())::bigint & 4294967295)
-			   AND objid = (pg_catalog.hashtext($1)::bigint & 4294967295)
+			   AND `+federationRunnerLockMatch+`
 		)`, lockName).Scan(&held)
 	if err != nil {
 		return fmt.Errorf("validate postgres federation runner lease: %w", err)

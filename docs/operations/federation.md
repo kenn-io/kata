@@ -813,8 +813,9 @@ without an attempt count, for example `sync retry: hub unavailable (429); next
 download attempt 2026-01-01T00:01:00Z`. That time applies to downloads; uploads
 may continue before it. The JSON output carries these fields in `sync_retry`.
 The schedule lives in the daemon running the federation runner, so restarting
-that daemon makes a fresh attempt for every project, and with PostgreSQL only
-the runner leader reports it.
+that daemon makes a fresh attempt for every project. With PostgreSQL, every
+daemon shows the leader's holds, hub-wide pauses included, until the runner
+retries the project or that leader stops holding the lock.
 
 ### Relay checkpoint capacity
 

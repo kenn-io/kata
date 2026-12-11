@@ -1,8 +1,10 @@
 package daemon_test
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -100,4 +102,89 @@ func TestFederationStatusShowsSyncRetry(t *testing.T) {
 	require.Empty(t, hub(relay.ID), "a relay binding is never held by a hub pause")
 	one := read(fmt.Sprintf("/api/v1/projects/%d/federation/status?omit_errors=true", refused.ID))
 	require.Equal(t, &retry, one[refused.ID].SyncRetry, "the schedule is not error text")
+}
+
+// savedRetryStore stands in for a PostgreSQL daemon that is not the runner
+// leader: its runner holds nothing, and the database holds the leader's copy.
+type savedRetryStore struct {
+	db.Storage
+	data []byte
+	err  error
+}
+
+func (s savedRetryStore) FederationSyncRetries(context.Context) ([]byte, error) {
+	return s.data, s.err
+}
+
+func TestFederationStatusShowsSavedSyncRetry(t *testing.T) {
+	ctx := t.Context()
+	t.Setenv("KATA_HOME", t.TempDir())
+	store, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "kata.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	spoke := func(name string, hubProjectID int64) db.Project {
+		project, err := store.CreateProject(ctx, name)
+		require.NoError(t, err)
+		_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+			ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+			HubProjectID: hubProjectID, HubProjectUID: project.UID, ReplayHorizonEventID: 1, Enabled: true,
+		})
+		require.NoError(t, err)
+		return project
+	}
+	held, paused := spoke("held-project", 42), spoke("paused-project", 43)
+	// The saved holds are long past: they stay until the runner retries.
+	past := time.Date(2020, 1, 1, 0, 15, 0, 0, time.UTC)
+	refused := api.FederationSyncRetry{Reason: "refused", HTTPStatus: http.StatusForbidden, Failures: 5, NextAttemptAt: past}
+	pause := api.FederationSyncRetry{Reason: "unavailable", HTTPStatus: http.StatusTooManyRequests, NextAttemptAt: past}
+	saved, err := api.EncodeSyncRetries(map[int64]api.FederationSyncRetry{held.ID: refused, paused.ID: pause})
+	require.NoError(t, err)
+	live := api.FederationSyncRetry{Reason: "unavailable", HTTPStatus: http.StatusServiceUnavailable, Failures: 1, NextAttemptAt: past.Add(time.Hour)}
+
+	read := func(t *testing.T, store savedRetryStore, liveRetry func(int64) (api.FederationSyncRetry, bool)) map[int64]api.FederationProjectStatus {
+		t.Helper()
+		server := daemon.NewServer(daemon.ServerConfig{
+			DB:                  store,
+			Auth:                config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true},
+			FederationSyncRetry: liveRetry,
+		})
+		t.Cleanup(func() { require.NoError(t, server.Close()) })
+		httpServer := httptest.NewServer(server.Handler())
+		t.Cleanup(httpServer.Close)
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, httpServer.URL+"/api/v1/federation/status", nil)
+		require.NoError(t, err)
+		request.Header.Set("Authorization", "Bearer bootstrap-test-token")
+		response, err := httpServer.Client().Do(request)
+		require.NoError(t, err)
+		defer func() { _ = response.Body.Close() }()
+		require.Equal(t, http.StatusOK, response.StatusCode)
+		var body api.FederationStatusBody
+		require.NoError(t, json.UnmarshalRead(response.Body, &body))
+		statuses := map[int64]api.FederationProjectStatus{}
+		for _, status := range body.Statuses {
+			statuses[status.ProjectID] = status
+		}
+		return statuses
+	}
+
+	got := read(t, savedRetryStore{Storage: store, data: saved}, nil)
+	require.Equal(t, &refused, got[held.ID].SyncRetry, "a hold past its time still shows")
+	require.Equal(t, &pause, got[paused.ID].SyncRetry, "a hub pause shows with no attempts of its own")
+
+	got = read(t, savedRetryStore{Storage: store, data: saved}, func(projectID int64) (api.FederationSyncRetry, bool) {
+		return live, projectID == held.ID
+	})
+	require.Equal(t, &live, got[held.ID].SyncRetry, "the live hold wins")
+	require.Equal(t, &pause, got[paused.ID].SyncRetry)
+
+	for name, unreadable := range map[string]savedRetryStore{
+		"garbage":       {Storage: store, data: []byte("not json")},
+		"newer version": {Storage: store, data: []byte(`{"version":2,"retries":{}}`)},
+		"failed read":   {Storage: store, err: errors.New("read failed")},
+	} {
+		got = read(t, unreadable, nil)
+		require.Len(t, got, 2, name)
+		require.Nil(t, got[held.ID].SyncRetry, name)
+		require.Nil(t, got[paused.ID].SyncRetry, name)
+	}
 }

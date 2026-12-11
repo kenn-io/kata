@@ -3266,9 +3266,15 @@ func (r *Runner) Run(ctx context.Context) (runErr error) {
 
 func (r *Runner) runAsFederationLeader(ctx context.Context, validateLease func(context.Context) error) error {
 	leaderCtx, cancelLeader := context.WithCancelCause(ctx)
+	// The monitor copies the holds for the other daemons because a pass can
+	// wait on a slow hub long after it recorded one.
+	var afterCheck func(context.Context)
+	if store, ok := r.DB.(syncRetryStore); ok && r.Retries != nil {
+		afterCheck = newSyncRetryCopier(store, r.Retries, r.OnError)
+	}
 	monitorDone := make(chan error, 1)
 	go func() {
-		monitorDone <- monitorFederationRunnerLease(leaderCtx, cancelLeader, validateLease)
+		monitorDone <- monitorFederationRunnerLease(leaderCtx, cancelLeader, validateLease, afterCheck)
 	}()
 	runErr := r.run(leaderCtx, validateLease)
 	cancelLeader(context.Canceled)
@@ -3279,6 +3285,7 @@ func monitorFederationRunnerLease(
 	ctx context.Context,
 	cancel context.CancelCauseFunc,
 	validateLease func(context.Context) error,
+	afterCheck func(context.Context),
 ) error {
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
@@ -3290,6 +3297,9 @@ func monitorFederationRunnerLease(
 			if err := validateLease(ctx); err != nil {
 				cancel(err)
 				return err
+			}
+			if afterCheck != nil {
+				afterCheck(ctx)
 			}
 		}
 	}

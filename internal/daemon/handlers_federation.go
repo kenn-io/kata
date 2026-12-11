@@ -1654,19 +1654,34 @@ func finishFederationProjectStatus(ctx context.Context, cfg ServerConfig, body *
 	return nil
 }
 
+// federationSyncRetryReader reads the holds the runner leader saved for the
+// other daemons on a shared database.
+type federationSyncRetryReader interface {
+	FederationSyncRetries(ctx context.Context) ([]byte, error)
+}
+
 // addFederationSyncRetryStatus attaches the runner's retry schedule to each
-// spoke binding it is holding back. A relay binding is never held by a hub
-// pause, so its pause hub is "".
+// spoke binding it is holding back. This daemon's runner answers first;
+// otherwise the leader's saved holds do.
 func addFederationSyncRetryStatus(ctx context.Context, cfg ServerConfig, body *api.FederationStatusBody) {
-	if cfg.FederationSyncRetry == nil {
-		return
+	var saved map[int64]api.FederationSyncRetry
+	if reader, ok := cfg.DB.(federationSyncRetryReader); ok {
+		if data, err := reader.FederationSyncRetries(ctx); err == nil && len(data) > 0 {
+			saved, _ = api.DecodeSyncRetries(data)
+		}
 	}
 	for i := range body.Statuses {
 		status := &body.Statuses[i]
 		if status.Role != string(db.FederationRoleSpoke) {
 			continue
 		}
-		if retry, ok := cfg.FederationSyncRetry(status.ProjectID, federationPauseHubURL(ctx, cfg.DB, status.ProjectID)); ok {
+		if cfg.FederationSyncRetry != nil {
+			if retry, ok := cfg.FederationSyncRetry(status.ProjectID, federationPauseHubURL(ctx, cfg.DB, status.ProjectID)); ok {
+				status.SyncRetry = &retry
+				continue
+			}
+		}
+		if retry, ok := saved[status.ProjectID]; ok {
 			status.SyncRetry = &retry
 		}
 	}
