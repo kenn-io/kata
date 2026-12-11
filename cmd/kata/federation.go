@@ -2491,7 +2491,12 @@ func formatFederationSyncRetry(retry api.FederationSyncRetry, providerManaged bo
 	default:
 		reason = fmt.Sprintf("%s on %d attempts", reason, retry.Failures)
 	}
-	line := fmt.Sprintf("%s; next attempt %s", reason, retry.NextAttemptAt.UTC().Format(time.RFC3339))
+	// A hub's cooldown holds only downloads, so uploads may go sooner.
+	next := "next attempt"
+	if retry.Reason == "unavailable" {
+		next = "next download attempt"
+	}
+	line := fmt.Sprintf("%s; %s %s", reason, next, retry.NextAttemptAt.UTC().Format(time.RFC3339))
 	if retry.Reason == "refused" && !providerManaged {
 		// A new credential resets the schedule; a hub-side grant waits for
 		// the next attempt.

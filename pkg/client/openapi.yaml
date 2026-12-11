@@ -3735,7 +3735,7 @@ components:
           type: string
         sync_retry:
           $ref: "#/components/schemas/FederationSyncRetry"
-          description: Present while this daemon's federation runner waits before it contacts the hub for this spoke binding again.
+          description: Present while this daemon's federation runner waits to retry this spoke binding, or while a hub-wide pause after a 429 or 503 holds its downloads. Uploads may continue during a hub-wide pause.
         unresolved_violation_count:
           format: int64
           type: integer
@@ -3899,15 +3899,15 @@ components:
     FederationSyncRetry:
       properties:
         failures:
-          description: Consecutive attempts that ended for this reason.
+          description: Consecutive attempts by this binding that ended for this reason. 0 when only a hub-wide pause holds it.
           format: int64
           type: integer
         http_status:
-          description: Hub response status of the last attempt, or 0 when no answer arrived.
+          description: Hub response status of the last attempt, or 0 when no answer arrived. When failures is 0, the status that started the hub-wide pause.
           format: int64
           type: integer
         next_attempt_at:
-          description: Earliest time the runner contacts the hub again. The attempt happens on the runner's first pass at or after this time.
+          description: Earliest time of the next download attempt. The attempt happens on the runner's first pass at or after this time. Uploads may continue before it.
           format: date-time
           type: string
         reason:
