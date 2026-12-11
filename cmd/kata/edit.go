@@ -173,9 +173,6 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 			payload["links_delta"] = linksDelta
 		}
 
-		if len(payload) == 0 {
-			return errEmptyEdit
-		}
 		actor, _ := resolveActor(ctx, flags.As, nil)
 		payload["actor"] = actor
 		encoded, err := json.Marshal(payload)

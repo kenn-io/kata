@@ -565,3 +565,14 @@ func TestInitOfferBindingNamesUnknownProject(t *testing.T) {
 		})
 	}
 }
+
+func TestInitOfferCronRequestListDoesNotInitialize(t *testing.T) {
+	env, dir := offerEnv(t)
+
+	_, stderr, _ := runAtTerminal(t, env, dir, "y\n", "cron", "request", "list")
+
+	assert.NotContains(t, stderr, initOfferPrompt)
+	assert.NoFileExists(t, filepath.Join(dir, config.ProjectConfigFilename))
+	_, err := env.DB.ProjectByName(t.Context(), "spoke-project")
+	require.ErrorIs(t, err, db.ErrNotFound)
+}

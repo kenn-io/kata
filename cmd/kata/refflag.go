@@ -8,13 +8,13 @@ import (
 	"go.kenn.io/kata/internal/shortid"
 )
 
-// ResolvedRef is what a CLI command passes to the API: the project
-// identifier (always a name string; the daemon resolves it to a project_id)
-// and the issue ref string suitable for use as the {ref} path component.
 // errNoWorkspaceProject is ResolveRef's error for a bare ref in a folder
 // with no .kata.toml.
 var errNoWorkspaceProject = errors.New("no project bound to this workspace; use a qualified ref (e.g. kata#abc4)")
 
+// ResolvedRef is what a CLI command passes to the API: the project
+// identifier (always a name string; the daemon resolves it to a project_id)
+// and the issue ref string suitable for use as the {ref} path component.
 type ResolvedRef struct {
 	ProjectName string
 	RefForAPI   string
