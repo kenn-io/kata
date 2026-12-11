@@ -144,6 +144,25 @@ describe('Comments', () => {
       },
     )
 
+    it.each(['a remount', 'the refresh'])(
+      'keeps a comment retyped to match the posted one through %s',
+      async (how) => {
+        const drafts = new TaskDrafts()
+        const view = renderComments({ drafts, draftResetGeneration: 0 })
+        await fireEvent.input(composer(), { target: { value: 'Same text' } })
+        await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
+        await fireEvent.input(composer(), { target: { value: '' } })
+        await fireEvent.input(composer(), { target: { value: 'Same text' } })
+        if (how === 'a remount') {
+          view.unmount()
+          renderComments({ drafts })
+        } else {
+          await view.rerender({ draftResetGeneration: 1 })
+        }
+        expect(composer().value).toBe('Same text')
+      },
+    )
+
     describe('a refused duplicate reply', () => {
       const evidence = 'Evidence that is long enough to post for this refutation'
       const duplicate = 'duplicate_reply'
