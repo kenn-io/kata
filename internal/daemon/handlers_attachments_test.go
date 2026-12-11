@@ -211,7 +211,7 @@ func TestAttachmentAdmissionBeforeBody(t *testing.T) {
 			require.Equal(t, tc.want, res.Code, res.Body.String())
 			require.Contains(t, res.Body.String(), tc.code)
 			if tc.code == "docbank_not_configured" {
-				require.Contains(t, res.Body.String(), "run `kata docbank setup` on the Kata server")
+				require.Contains(t, res.Body.String(), "once Docbank is installed, run `kata docbank setup` on the Kata server if Kata can restart itself")
 			}
 			require.Zero(t, body.Reads)
 			require.Empty(t, f.Requests())

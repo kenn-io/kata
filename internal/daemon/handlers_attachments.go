@@ -59,7 +59,7 @@ type attachmentUploadContextKey struct{}
 func attachmentError(status int, code string) error {
 	hint := ""
 	if code == "docbank_not_configured" {
-		hint = "run `kata docbank setup` on the Kata server"
+		hint = "once Docbank is installed, run `kata docbank setup` on the Kata server if Kata can restart itself"
 	}
 	return api.NewError(status, code, strings.ReplaceAll(code, "_", " "), hint, nil)
 }
