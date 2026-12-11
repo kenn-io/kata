@@ -103,6 +103,7 @@ func (s *Store) ReadUISnapshot(ctx context.Context, query db.UISnapshotQuery) (d
 				parseStoredTime,
 				commentReplyTargetUIDExpr, db.PostgresCommentUIDExpr,
 				strings.ReplaceAll(commentAttributionColumn, "comments.", "c."),
+				allowedIssueIDsPredicate,
 			)
 			if err != nil {
 				return db.UISnapshotData{}, err
