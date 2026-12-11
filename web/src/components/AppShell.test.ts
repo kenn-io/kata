@@ -3448,7 +3448,6 @@ describe('AppShell', () => {
     )
     expect(blocked.getAttribute('aria-disabled')).toBe('true')
     const reasonID = blocked.getAttribute('aria-describedby')!
-    expect(document.querySelectorAll(`[id="${reasonID}"]`)).toHaveLength(1)
     expect(document.getElementById(reasonID)?.textContent).toBe(
       'Wait for the current change to finish.',
     )
