@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { isRecord } from '../src/test/fetch'
+import { commandWidthExcess } from './copy-command'
 import { expect, test } from './fixtures'
 
 test.use({ trace: 'off' })
@@ -525,6 +526,23 @@ test('a new Inbox links a Git repository from its first page', async ({ page, ka
   } finally {
     await rm(repository, { recursive: true, force: true })
   }
+})
+
+test('a token session on a new Inbox keeps the kata init command laid out', async ({
+  page,
+  kata,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 520 })
+  await kata.launch(page, '/kata?view=inbox')
+  await kata.loginOwner(page, '/kata?view=inbox')
+  const card = page.getByRole('region', { name: 'Link a Git repository' })
+  await expect(card.getByRole('button', { name: 'Add repository' })).toHaveCount(0)
+  const command = card.getByRole('button', { name: 'Copy kata init' })
+  await expect(command).toBeVisible()
+  expect(Math.abs(await commandWidthExcess(command))).toBeLessThan(2)
+  const leadIn = card.getByText("Run it in the repository's folder.")
+  const fontSize = (element: Element) => getComputedStyle(element).fontSize
+  expect(await command.evaluate(fontSize)).toBe(await leadIn.evaluate(fontSize))
 })
 
 test('a new Inbox scrolls its setup panel to the docs links', async ({ page, kata }) => {
