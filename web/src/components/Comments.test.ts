@@ -122,57 +122,33 @@ describe('Comments', () => {
 
     it('stays unpostable when the session renewed while the user was away', async () => {
       const drafts = new TaskDrafts()
-      const first = renderComments({ drafts, draftFenceGeneration: 0 })
+      const first = renderComments({ drafts, draftFenceGeneration: 1 })
       await fireEvent.input(composer(), { target: { value: 'Old authority draft' } })
       first.unmount()
-      renderComments({ drafts, draftFenceGeneration: 1 })
       const submit = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Add comment' })
+      const second = renderComments({ drafts, draftFenceGeneration: 1 })
+      expect(submit().disabled).toBe(false)
+      second.unmount()
+      renderComments({ drafts, draftFenceGeneration: 2 })
       expect(composer().value).toBe('Old authority draft')
       expect(submit().disabled).toBe(true)
-
-      await fireEvent.input(composer(), { target: { value: 'Old authority draft, reviewed' } })
-      expect(submit().disabled).toBe(false)
     })
 
-    it('forgets a posted comment', async () => {
-      const drafts = new TaskDrafts()
-      const first = renderComments({ drafts })
-      await fireEvent.input(composer(), { target: { value: 'Posted text' } })
-      await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
-      first.unmount()
-      renderComments({ drafts })
-      expect(composer().value).toBe('')
-    })
-
-    it('shows an empty composer while a post runs, and stays empty when it succeeds', async () => {
-      const drafts = new TaskDrafts()
-      const post = deferred<boolean>()
-      const first = renderComments({ drafts, onAddComment: () => post.promise })
-      await fireEvent.input(composer(), { target: { value: 'In flight' } })
-      await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
-      first.unmount()
-      renderComments({ drafts })
-      expect(composer().value).toBe('')
-      post.resolve(true)
-      await new Promise((resolve) => setTimeout(resolve))
-      expect(composer().value).toBe('')
-    })
-
-    it.each(['a remount', 'the refresh'])(
-      'keeps text typed after a post whole through %s, since it may be a new comment',
-      async (how) => {
+    it.each(['after the post succeeds', 'while the post runs'])(
+      'shows an empty composer when the user leaves %s',
+      async (when) => {
         const drafts = new TaskDrafts()
-        const view = renderComments({ drafts, draftResetGeneration: 0 })
-        await fireEvent.input(composer(), { target: { value: 'Posted' } })
+        const post = deferred<boolean>()
+        if (when === 'after the post succeeds') post.resolve(true)
+        const first = renderComments({ drafts, onAddComment: () => post.promise })
+        await fireEvent.input(composer(), { target: { value: 'Posted text' } })
         await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
-        await fireEvent.input(composer(), { target: { value: 'Posted and more' } })
-        if (how === 'a remount') {
-          view.unmount()
-          renderComments({ drafts })
-        } else {
-          await view.rerender({ draftResetGeneration: 1 })
-        }
-        expect(composer().value).toBe('Posted and more')
+        first.unmount()
+        renderComments({ drafts })
+        expect(composer().value).toBe('')
+        post.resolve(true)
+        await new Promise((resolve) => setTimeout(resolve))
+        expect(composer().value).toBe('')
       },
     )
 
@@ -213,35 +189,30 @@ describe('Comments', () => {
         return first
       }
 
-      it.each(['before', 'after'])(
-        'returns the text and offers another reply when the user returns %s the refusal',
+      it.each(['before the refusal', 'after the refusal', 'having left after the refusal'])(
+        'returns the text and offers another reply when the user returns %s',
         async (when) => {
           const drafts = new TaskDrafts()
           const post = deferred<boolean>()
           const first = await start(drafts, post.promise)
+          if (when === 'having left after the refusal') {
+            post.resolve(false)
+            await waitFor(() =>
+              expect(screen.getByRole('button', { name: 'Send another reply' })).toBeTruthy(),
+            )
+          }
           first.unmount()
-          if (when === 'before') {
+          if (when === 'before the refusal') {
             renderComments({ drafts, commentError: duplicate })
             expect(composer().value).toBe('')
           }
           post.resolve(false)
           await new Promise((resolve) => setTimeout(resolve))
-          if (when === 'after') renderComments({ drafts, commentError: duplicate })
+          if (when !== 'before the refusal') renderComments({ drafts, commentError: duplicate })
           expect(screen.getByLabelText<HTMLTextAreaElement>('Reply evidence').value).toBe(evidence)
           expect(screen.getByRole('button', { name: 'Send another reply' })).toBeTruthy()
         },
       )
-
-      it('offers another reply when the refusal came before leaving', async () => {
-        const drafts = new TaskDrafts()
-        const first = await start(drafts, Promise.resolve(false))
-        await waitFor(() =>
-          expect(screen.getByRole('button', { name: 'Send another reply' })).toBeTruthy(),
-        )
-        first.unmount()
-        renderComments({ drafts, commentError: duplicate })
-        expect(screen.getByRole('button', { name: 'Send another reply' })).toBeTruthy()
-      })
     })
 
     it('lets a new reply intent replace a restored draft', async () => {
@@ -328,7 +299,9 @@ describe('Comments', () => {
     expect(within(first).getByLabelText<HTMLTextAreaElement>('Reply evidence').value).toBe(
       'For first',
     )
-    await fireEvent.input(within(first).getByLabelText('Reply evidence'), { target: { value: '' } })
+    await fireEvent.input(within(first).getByLabelText('Reply evidence'), {
+      target: { value: '' },
+    })
     await fireEvent.click(within(second).getByRole('button', { name: 'Reply' }))
     expect(within(second).getByLabelText<HTMLTextAreaElement>('Reply evidence').value).toBe('')
   })

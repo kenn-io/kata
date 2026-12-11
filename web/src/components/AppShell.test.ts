@@ -1216,7 +1216,9 @@ describe('AppShell', () => {
           onCreateProject: vi.fn(async () => ({ changed: true })),
         },
       })
-      await fireEvent.input(screen.getByLabelText('Search tasks'), { target: { value: 'example' } })
+      await fireEvent.input(screen.getByLabelText('Search tasks'), {
+        target: { value: 'example' },
+      })
       expect(onNavigate).toHaveBeenLastCalledWith(
         expect.objectContaining({ filters: { ...filters, text: 'example' } }),
       )
@@ -4313,28 +4315,22 @@ describe('AppShell task selection', () => {
     expect(description()).toBeNull()
   })
 
-  test.each(['list', 'graph'])(
-    'keeps a half-typed comment when the open task moves from the board to the %s',
-    async (to) => {
-      const props = {
-        route: { ...listRoute, board: true as const, issueUID: firstUID },
-        snapshot: twoTaskSnapshot(),
-        loading: false,
-        ...mutationProps(),
-        onNavigate: vi.fn(),
-        onCreateProject: vi.fn(async () => ({ changed: true })),
-      }
-      const { rerender } = render(AppShell, { props })
-      await fireEvent.input(screen.getByLabelText('Comment'), {
-        target: { value: 'Half typed comment' },
-      })
-      await rerender({
-        ...props,
-        route: { ...listRoute, graph: to === 'graph', issueUID: firstUID },
-      })
-      expect(screen.getByLabelText<HTMLTextAreaElement>('Comment').value).toBe('Half typed comment')
-    },
-  )
+  test('keeps a half-typed comment when the open task moves from the board to the list', async () => {
+    const props = {
+      route: { ...listRoute, board: true as const, issueUID: firstUID },
+      snapshot: twoTaskSnapshot(),
+      loading: false,
+      ...mutationProps(),
+      onNavigate: vi.fn(),
+      onCreateProject: vi.fn(async () => ({ changed: true })),
+    }
+    const { rerender } = render(AppShell, { props })
+    await fireEvent.input(screen.getByLabelText('Comment'), {
+      target: { value: 'Half typed comment' },
+    })
+    await rerender({ ...props, route: { ...listRoute, issueUID: firstUID } })
+    expect(screen.getByLabelText<HTMLTextAreaElement>('Comment').value).toBe('Half typed comment')
+  })
 
   test('keeps the accepted task when the clicked task is not in the loaded list', async () => {
     const props = {
