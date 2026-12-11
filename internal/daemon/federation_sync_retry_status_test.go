@@ -108,11 +108,11 @@ func TestFederationStatusShowsSyncRetry(t *testing.T) {
 // leader: its runner holds nothing, and the database holds the leader's copy.
 type savedRetryStore struct {
 	db.Storage
-	data []byte
+	data map[int64]api.FederationSyncRetry
 	err  error
 }
 
-func (s savedRetryStore) FederationSyncRetries(context.Context) ([]byte, error) {
+func (s savedRetryStore) FederationSyncRetries(context.Context) (map[int64]api.FederationSyncRetry, error) {
 	return s.data, s.err
 }
 
@@ -138,8 +138,7 @@ func TestFederationStatusShowsSavedSyncRetry(t *testing.T) {
 	past := time.Date(2020, 1, 1, 0, 15, 0, 0, time.UTC)
 	refused := api.FederationSyncRetry{Reason: "refused", HTTPStatus: http.StatusForbidden, Failures: 5, NextAttemptAt: past}
 	pause := api.FederationSyncRetry{Reason: "unavailable", HTTPStatus: http.StatusTooManyRequests, NextAttemptAt: past}
-	saved, err := json.Marshal(map[int64]api.FederationSyncRetry{held.ID: refused, paused.ID: pause})
-	require.NoError(t, err)
+	saved := map[int64]api.FederationSyncRetry{held.ID: refused, paused.ID: pause}
 	live := api.FederationSyncRetry{Reason: "unavailable", HTTPStatus: http.StatusServiceUnavailable, Failures: 1, NextAttemptAt: past.Add(time.Hour)}
 
 	read := func(t *testing.T, store savedRetryStore, liveRetry func(int64, string) (api.FederationSyncRetry, bool)) map[int64]api.FederationProjectStatus {
@@ -179,7 +178,7 @@ func TestFederationStatusShowsSavedSyncRetry(t *testing.T) {
 	require.Equal(t, &pause, got[paused.ID].SyncRetry)
 
 	for name, unreadable := range map[string]savedRetryStore{
-		"garbage":     {Storage: store, data: []byte("not json")},
+		"empty":       {Storage: store},
 		"failed read": {Storage: store, err: errors.New("read failed")},
 	} {
 		got = read(t, unreadable, nil)
@@ -194,7 +193,7 @@ type countingRetryStore struct {
 	reads *int
 }
 
-func (s countingRetryStore) FederationSyncRetries(context.Context) ([]byte, error) {
+func (s countingRetryStore) FederationSyncRetries(context.Context) (map[int64]api.FederationSyncRetry, error) {
 	*s.reads++
 	return nil, nil
 }

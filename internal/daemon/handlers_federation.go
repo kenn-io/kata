@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/http"
@@ -1658,7 +1657,7 @@ func finishFederationProjectStatus(ctx context.Context, cfg ServerConfig, body *
 // federationSyncRetryReader reads the holds the runner leader saved for the
 // other daemons on a shared database.
 type federationSyncRetryReader interface {
-	FederationSyncRetries(ctx context.Context) ([]byte, error)
+	FederationSyncRetries(ctx context.Context) (map[int64]api.FederationSyncRetry, error)
 }
 
 // savedFederationSyncRetries returns the holds the runner leader saved, or nil
@@ -1668,12 +1667,10 @@ func savedFederationSyncRetries(ctx context.Context, cfg ServerConfig) map[int64
 	if !ok {
 		return nil
 	}
-	data, err := reader.FederationSyncRetries(ctx)
-	if err != nil || len(data) == 0 {
+	saved, err := reader.FederationSyncRetries(ctx)
+	if err != nil || len(saved) == 0 {
 		return nil
 	}
-	var saved map[int64]api.FederationSyncRetry
-	_ = json.Unmarshal(data, &saved)
 	return saved
 }
 

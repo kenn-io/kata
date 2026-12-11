@@ -33,7 +33,7 @@ func TestFederationSyncRetriesFollowTheRunnerLock(t *testing.T) {
 	t.Cleanup(cleanup)
 	leader := openPollWakeStore(t, ctx, dsn, pgstore.DefaultSchema)
 	follower := openPollWakeStore(t, ctx, dsn, pgstore.DefaultSchema)
-	read := func(store *pgstore.Store) []byte {
+	read := func(store *pgstore.Store) map[int64]api.FederationSyncRetry {
 		data, err := store.FederationSyncRetries(ctx)
 		require.NoError(t, err)
 		return data
@@ -45,10 +45,7 @@ func TestFederationSyncRetriesFollowTheRunnerLock(t *testing.T) {
 	t.Cleanup(func() { _ = release() })
 	require.NoError(t, leader.SaveFederationSyncRetries(ctx, syncRetriesData(t, 1)))
 	require.NoError(t, leader.SaveFederationSyncRetries(ctx, syncRetriesData(t, 2)))
-	data := read(follower)
-	var holds map[int64]api.FederationSyncRetry
-	err = json.Unmarshal(data, &holds)
-	require.NoError(t, err)
+	holds := read(follower)
 	assert.Equal(t, 2, holds[1].Failures)
 	assert.Nil(t, read(leader), "the leader reports its own holds in memory")
 	for meta, err := range leader.ExportMeta(ctx) {
@@ -70,14 +67,16 @@ func TestFederationSyncRetriesFollowTheRunnerLock(t *testing.T) {
 	other := openPollWakeStore(t, ctx, dsn, pgstore.DefaultSchema)
 	assert.Nil(t, read(other))
 	require.NoError(t, follower.SaveFederationSyncRetries(ctx, syncRetriesData(t, 3)))
-	err = json.Unmarshal(read(other), &holds)
-	require.NoError(t, err)
+	holds = read(other)
 	assert.Equal(t, 3, holds[1].Failures)
 	require.NoError(t, pgstore.SaveFederationSyncRetriesAsForTest(ctx, leader, oldPID, syncRetriesData(t, 9)))
-	err = json.Unmarshal(read(other), &holds)
-	require.NoError(t, err)
+	holds = read(other)
 	assert.Equal(t, 3, holds[1].Failures)
 	require.Error(t, leader.SaveFederationSyncRetries(ctx, syncRetriesData(t, 9)), "the old leader no longer holds the lock")
+
+	// Older readers retain known fields when a newer leader adds a field.
+	require.NoError(t, follower.SaveFederationSyncRetries(ctx, []byte(`{"1":{"reason":"refused","failures":4,"future_field":"value"}}`)))
+	assert.Equal(t, 4, read(other)[1].Failures)
 
 	// A row this reader cannot parse is ignored even under a live lock holder.
 	_, err = follower.ExecContext(ctx, `UPDATE meta SET value='not json' WHERE starts_with(key, 'federation_sync_retries.')`)
@@ -120,7 +119,7 @@ func TestFederationSyncRetriesWaitForCleanup(t *testing.T) {
 	require.NoError(t, err)
 	data, err = reader.FederationSyncRetries(ctx)
 	require.NoError(t, err)
-	assert.JSONEq(t, string(syncRetriesData(t, 2)), string(data))
+	assert.Equal(t, 2, data[1].Failures)
 }
 
 func TestFederationSyncRetriesCleanupOnEveryAcquire(t *testing.T) {

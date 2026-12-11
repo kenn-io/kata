@@ -35,7 +35,7 @@ func (s *Store) saveFederationSyncRetries(ctx context.Context, pid int64, data [
 	return nil
 }
 
-func (s *Store) FederationSyncRetries(ctx context.Context) ([]byte, error) {
+func (s *Store) FederationSyncRetries(ctx context.Context) (map[int64]api.FederationSyncRetry, error) {
 	if s.federationLease.pid.Load() != 0 {
 		return nil, nil
 	}
@@ -51,5 +51,5 @@ func (s *Store) FederationSyncRetries(ctx context.Context) ([]byte, error) {
 	if s.federationLease.pid.Load() != 0 || json.Unmarshal([]byte(value), &holds) != nil {
 		return nil, nil
 	}
-	return []byte(value), nil
+	return holds, nil
 }
