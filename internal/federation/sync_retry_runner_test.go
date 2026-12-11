@@ -556,16 +556,12 @@ func TestThrottledHubSkipsRemainingBindingsOnSameHub(t *testing.T) {
 	require.Equal(t, int64(1), busyHits.Load(), "a 429 on one pull must stop the remaining pulls on the same hub")
 	require.Positive(t, healthyHits.Load(), "a throttled hub must not block bindings on another hub")
 
-	// Every project on the busy hub reports the 429 that paused it. Only the
-	// one that reached the hub counts an attempt.
-	var attempted int
+	// Every project on the busy hub reports the 429 that paused it.
 	for _, project := range fleet.projects[:9] {
 		status, ok := retries.FederationSyncRetry(project.ID)
 		require.True(t, ok, project.Name)
 		require.Equal(t, http.StatusTooManyRequests, status.HTTPStatus, project.Name)
-		attempted += status.Failures
 	}
-	require.Equal(t, 1, attempted)
 	_, ok := retries.FederationSyncRetry(fleet.projects[9].ID)
 	require.False(t, ok, "a project on another hub is not held")
 

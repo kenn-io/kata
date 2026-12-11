@@ -290,11 +290,15 @@ func TestSyncRetryReportsHubCooldown(t *testing.T) {
 		failed   error
 		want     api.FederationSyncRetry
 		waiting  bool
+		later    int           // status of a second refusal recorded after the first; 0 for none
+		laterFor time.Duration // that refusal's own wait
 	}{
-		{"earlier unavailable schedule gets the cooldown's end", now, &HubStatusError{StatusCode: http.StatusServiceUnavailable}, extended, true},
-		{"refused schedule keeps its own time", now, refusedSyncError(http.StatusForbidden), refused, true},
-		{"ended cooldown adds nothing", now.Add(-time.Hour), nil, api.FederationSyncRetry{}, false},
-		{"no schedule of its own gets the cooldown's status and end", now, nil, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: http.StatusTooManyRequests, NextAttemptAt: now.Add(10 * time.Minute)}, true},
+		{"earlier unavailable schedule gets the cooldown's end", now, &HubStatusError{StatusCode: http.StatusServiceUnavailable}, extended, true, 0, 0},
+		{"refused schedule keeps its own time", now, refusedSyncError(http.StatusForbidden), refused, true, 0, 0},
+		{"ended cooldown adds nothing", now.Add(-time.Hour), nil, api.FederationSyncRetry{}, false, 0, 0},
+		{"no schedule of its own gets the cooldown's status and end", now, nil, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: http.StatusTooManyRequests, NextAttemptAt: now.Add(10 * time.Minute)}, true, 0, 0},
+		{"a concurrent refusal that does not extend the pause keeps the status that set it", now, nil, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: http.StatusTooManyRequests, NextAttemptAt: now.Add(10 * time.Minute)}, true, http.StatusServiceUnavailable, 0},
+		{"a later refusal that extends the pause takes over its status", now, nil, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: http.StatusServiceUnavailable, NextAttemptAt: now.Add(20 * time.Minute)}, true, http.StatusServiceUnavailable, 20 * time.Minute},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			retries := newSyncRetries(noJitter)
@@ -303,6 +307,9 @@ func TestSyncRetryReportsHubCooldown(t *testing.T) {
 				retries.record(1, identity, tc.failed, 30*time.Second, now)
 			}
 			retries.recordHubUnavailable(hubURL, 0, http.StatusTooManyRequests, 10*time.Minute, 30*time.Second, tc.pausedAt)
+			if tc.later != 0 {
+				retries.recordHubUnavailable(hubURL, 0, tc.later, tc.laterFor, 30*time.Second, tc.pausedAt)
+			}
 			got, ok := retries.FederationSyncRetry(1)
 			require.Equal(t, tc.waiting, ok)
 			require.Equal(t, tc.want, got)
@@ -504,19 +511,4 @@ func TestHubCapacityUnavailableExcludesSigningKeyFault(t *testing.T) {
 	require.True(t, hubCapacityUnavailable(warming))
 	require.True(t, hubCapacityUnavailable(&HubStatusError{StatusCode: http.StatusTooManyRequests}))
 	require.True(t, hubCapacityUnavailable(&HubStatusError{StatusCode: http.StatusServiceUnavailable}))
-}
-
-func TestSyncRetryHubPauseKeepsStatusOfRefusalThatSetDeadline(t *testing.T) {
-	retries := newSyncRetries(noJitter)
-	hubURL := "https://hub.example"
-	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-
-	retries.recordHubUnavailable(hubURL, 0, http.StatusTooManyRequests, time.Minute, 30*time.Second, at)
-	// A concurrent pre-cooldown refusal that does not extend the deadline.
-	retries.recordHubUnavailable(hubURL, 0, http.StatusServiceUnavailable, 0, 30*time.Second, at)
-	require.Equal(t, http.StatusTooManyRequests, retries.hubs[retryHubKey(hubURL)].status)
-
-	// A later refusal that moves the deadline takes over the status.
-	retries.recordHubUnavailable(hubURL, 0, http.StatusServiceUnavailable, 5*time.Minute, 30*time.Second, at)
-	require.Equal(t, http.StatusServiceUnavailable, retries.hubs[retryHubKey(hubURL)].status)
 }
