@@ -55,7 +55,11 @@ func fillNonZero(t *testing.T, value reflect.Value) {
 			case reflect.Int64:
 				elem.Elem().SetInt(int64(100 + i))
 			case reflect.Struct:
-				elem.Elem().Set(reflect.ValueOf(time.Unix(int64(1000+i), 0).UTC()))
+				if elem.Elem().Type() == reflect.TypeFor[time.Time]() {
+					elem.Elem().Set(reflect.ValueOf(time.Unix(int64(1000+i), 0).UTC()))
+				} else {
+					fillNonZero(t, elem.Elem())
+				}
 			default:
 				t.Fatalf("unsupported pointer field %s", value.Type().Field(i).Name)
 			}

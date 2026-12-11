@@ -94,6 +94,14 @@ All notable changes to kata, grouped by release. Versioned releases start with
   See [copy jobs and workflows](reference/cron.md#copy-jobs-and-workflows).
 - Export and copy cron jobs and workflows through MCP with `kata_cron_export`
   and `kata_cron_import`. See the [MCP reference](reference/mcp.md#native-cron-through-mcp).
+- See why a closed issue closed: `kata show` prints `[closed · done]`, or
+  `[closed · superseded by abcd]` and `[closed · duplicate of abcd]` when the
+  close named a successor, and `kata search` and `kata list` show the same
+  reason and successor on closed rows. `--agent` output adds the reason and
+  successor, and show, list and search responses carry `successor` when the
+  caller's history shows the close and the caller can read it (API `0.121.0`;
+  older daemons omit it and the CLI prints the reason alone). See
+  [Closed issue successor](reference/http-api.md#closed-issue-successor).
 
 **Bug fixes**
 

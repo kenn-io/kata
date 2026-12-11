@@ -173,10 +173,14 @@ func printShowHuman(
 	subjectProject string,
 	rendered *renderedShowFields,
 ) error {
+	status := b.Issue.Status
+	if status == "closed" {
+		status = closedStatusLabel(b.Issue.ClosedReason, successorDisplay(b.Issue.Successor, subjectProject))
+	}
 	if _, err := fmt.Fprintf(out, "%s  %s  [%s]  by %s\n",
 		b.Issue.ShortID,
 		textsafe.Line(b.Issue.Title),
-		b.Issue.Status,
+		status,
 		textsafe.Line(authorname.Display(b.Issue.Author))); err != nil {
 		return err
 	}
@@ -341,13 +345,15 @@ func compactJSON(raw jsontext.Value) string {
 type showResponseForCLI struct {
 	CloseEvidence []db.Evidence `json:"-"`
 	Issue         struct {
-		ProjectID int64  `json:"project_id"`
-		ShortID   string `json:"short_id"`
-		UID       string `json:"uid"`
-		Title     string `json:"title"`
-		Body      string `json:"body"`
-		Status    string `json:"status"`
-		Author    string `json:"author"`
+		ProjectID    int64            `json:"project_id"`
+		ShortID      string           `json:"short_id"`
+		UID          string           `json:"uid"`
+		Title        string           `json:"title"`
+		Body         string           `json:"body"`
+		Status       string           `json:"status"`
+		Author       string           `json:"author"`
+		ClosedReason *string          `json:"closed_reason"`
+		Successor    *successorForCLI `json:"successor"`
 		db.AttributionView
 		Owner               *string                   `json:"owner"`
 		AssignmentExpiresOn *time.Time                `json:"assignment_expires_on"`
@@ -533,6 +539,16 @@ func printShowAgent(w io.Writer, b showResponseForCLI, subjectProject, operation
 	}
 	if b.Issue.Status != "" {
 		if err := writeAgentField(w, "Status", agentValue(b.Issue.Status)); err != nil {
+			return err
+		}
+	}
+	if b.Issue.ClosedReason != nil && *b.Issue.ClosedReason != "" {
+		if err := writeAgentField(w, "Reason", agentValue(*b.Issue.ClosedReason)); err != nil {
+			return err
+		}
+	}
+	if successor := successorDisplay(b.Issue.Successor, subjectProject); successor != "" {
+		if err := writeAgentField(w, "Successor", agentValue(successor)); err != nil {
 			return err
 		}
 	}

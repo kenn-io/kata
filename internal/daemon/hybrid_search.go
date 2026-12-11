@@ -264,7 +264,7 @@ func runVectorLeg(ctx context.Context, store db.Storage, idx *vector.Index, emb 
 			if matched == nil {
 				matched = []string{"semantic"}
 			}
-			candidates = append(candidates, db.SearchCandidate{Issue: issue, Score: hit.Score, MatchedIn: matched})
+			candidates = append(candidates, db.SearchCandidate{Issue: issue, Score: hit.Score, MatchedIn: matched, Remote: true})
 			if len(candidates) == fetch {
 				break
 			}

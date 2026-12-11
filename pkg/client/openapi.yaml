@@ -4680,6 +4680,9 @@ components:
           type: string
         status:
           type: string
+        successor:
+          $ref: "#/components/schemas/IssueRef"
+          description: "For an issue closed as duplicate or superseded: the issue its close names, when the caller may see it."
         teammate:
           type: string
         title:
@@ -5361,6 +5364,9 @@ components:
           type: string
         status:
           type: string
+        successor:
+          $ref: "#/components/schemas/IssueRef"
+          description: "For an issue closed as duplicate or superseded: the issue its close names, when the caller may see it."
         teammate:
           type: string
         title:
@@ -6846,6 +6852,9 @@ components:
           type: string
         status:
           type: string
+        successor:
+          $ref: "#/components/schemas/IssueRef"
+          description: "For an issue closed as duplicate or superseded: the issue its close names, when the caller may see it."
         teammate:
           type: string
         title:
@@ -8023,6 +8032,9 @@ components:
         score:
           format: double
           type: number
+        successor:
+          $ref: "#/components/schemas/IssueRef"
+          description: "For an issue closed as duplicate or superseded: the issue its close names, when the caller may see it."
         web_url:
           description: Browser URL for this issue in the owning daemon.
           type: string
@@ -8276,6 +8288,9 @@ components:
           type: string
         status:
           type: string
+        successor:
+          $ref: "#/components/schemas/IssueRef"
+          description: "For an issue closed as duplicate or superseded: the issue its close names, when the caller may see it."
         teammate:
           type: string
         title:
@@ -9322,7 +9337,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.120.0
+  version: 0.121.0
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:

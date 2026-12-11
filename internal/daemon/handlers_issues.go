@@ -1102,6 +1102,11 @@ func hydrateShowIssueResponse(ctx context.Context, cfg ServerConfig, issue db.Is
 		Issue: issue, Labels: labelNames,
 		ScheduledOnDate: scheduledOnDate, DeadlineOnDate: deadlineOnDate,
 	}
+	successor, err := closeSuccessor(ctx, cfg.DB, &projectNames{store: cfg.DB, byID: map[int64]string{}}, issue)
+	if err != nil {
+		return nil, internalAPIError(err)
+	}
+	out.Body.Issue.Successor = successor
 	var includeDeletedSourceIssueID int64
 	if includeDeleted && issue.DeletedAt != nil {
 		includeDeletedSourceIssueID = issue.ID
@@ -1275,6 +1280,25 @@ func hydrateIssueOutsCrossProject(ctx context.Context, store db.Storage, default
 type projectNames struct {
 	store db.Storage
 	byID  map[int64]string
+	// active caches whether each project is unarchived. It is separate from
+	// byID because other callers pre-fill names without checking archive state.
+	active map[int64]bool
+}
+
+// live reports whether the project is not archived, loading it once per id.
+func (c *projectNames) live(ctx context.Context, id int64) (bool, error) {
+	if ok, cached := c.active[id]; cached {
+		return ok, nil
+	}
+	p, err := c.store.ProjectByID(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	if c.active == nil {
+		c.active = map[int64]bool{}
+	}
+	c.active[id] = p.DeletedAt == nil
+	return p.DeletedAt == nil, nil
 }
 
 func (c *projectNames) name(ctx context.Context, id int64) (string, error) {
@@ -1439,6 +1463,9 @@ func hydrateIssueOuts(ctx context.Context, store db.Storage, defaultTimezone str
 			Blocked:         rel.ActivelyBlocked,
 			ScheduledOnDate: scheduledOnDate,
 			DeadlineOnDate:  deadlineOnDate,
+		}
+		if row.Successor, err = closeSuccessor(ctx, store, names, iss); err != nil {
+			return nil, err
 		}
 		if rel.ParentIssueID != nil {
 			if peer, ok := peerCache[*rel.ParentIssueID]; ok {

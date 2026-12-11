@@ -590,6 +590,9 @@ type SearchCandidate struct {
 	Issue     Issue    `json:"issue"`
 	Score     float64  `json:"score"` // Backend-native lexical relevance; higher is better.
 	MatchedIn []string `json:"matched_in"`
+	// Remote marks a row whose Issue came from a shared server rather than the
+	// local database; its status can differ from local history.
+	Remote bool `json:"-"`
 }
 
 // IdempotencyMatch is a previously committed issue mutation matched through

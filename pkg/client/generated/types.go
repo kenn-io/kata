@@ -5020,6 +5020,7 @@ type IssueOut struct {
 	ShortID         string                `json:"short_id" validate:"required"`
 	SourceActor     *string               `json:"source_actor,omitempty"`
 	Status          string                `json:"status" validate:"required"`
+	Successor       *IssueRef             `json:"successor,omitempty"`
 	Teammate        *string               `json:"teammate,omitempty"`
 	Title           string                `json:"title" validate:"required"`
 	UID             string                `json:"uid" validate:"required"`
@@ -5084,6 +5085,13 @@ func (i IssueOut) Validate() error {
 	}
 	if err := typesValidator.Var(i.Status, "required"); err != nil {
 		errors = errors.Append("Status", err)
+	}
+	if i.Successor != nil {
+		if v, ok := any(i.Successor).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Successor", err)
+			}
+		}
 	}
 	if err := typesValidator.Var(i.Title, "required"); err != nil {
 		errors = errors.Append("Title", err)
@@ -5744,6 +5752,7 @@ type ListGlobalIssueOut struct {
 	ShortID         string                          `json:"short_id" validate:"required"`
 	SourceActor     *string                         `json:"source_actor,omitempty"`
 	Status          string                          `json:"status" validate:"required"`
+	Successor       *IssueRef                       `json:"successor,omitempty"`
 	Teammate        *string                         `json:"teammate,omitempty"`
 	Title           string                          `json:"title" validate:"required"`
 	UID             string                          `json:"uid" validate:"required"`
@@ -5811,6 +5820,13 @@ func (l ListGlobalIssueOut) Validate() error {
 	}
 	if err := typesValidator.Var(l.Status, "required"); err != nil {
 		errors = errors.Append("Status", err)
+	}
+	if l.Successor != nil {
+		if v, ok := any(l.Successor).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Successor", err)
+			}
+		}
 	}
 	if err := typesValidator.Var(l.Title, "required"); err != nil {
 		errors = errors.Append("Title", err)
@@ -7326,6 +7342,7 @@ type ReadyGlobalIssueOut struct {
 	ShortID         string                           `json:"short_id" validate:"required"`
 	SourceActor     *string                          `json:"source_actor,omitempty"`
 	Status          string                           `json:"status" validate:"required"`
+	Successor       *IssueRef                        `json:"successor,omitempty"`
 	Teammate        *string                          `json:"teammate,omitempty"`
 	Title           string                           `json:"title" validate:"required"`
 	UID             string                           `json:"uid" validate:"required"`
@@ -7393,6 +7410,13 @@ func (r ReadyGlobalIssueOut) Validate() error {
 	}
 	if err := typesValidator.Var(r.Status, "required"); err != nil {
 		errors = errors.Append("Status", err)
+	}
+	if r.Successor != nil {
+		if v, ok := any(r.Successor).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Successor", err)
+			}
+		}
 	}
 	if err := typesValidator.Var(r.Title, "required"); err != nil {
 		errors = errors.Append("Title", err)
@@ -8577,9 +8601,10 @@ func (s SchedulePreview) Validate() error {
 }
 
 type SearchHit struct {
-	Issue     Issue    `json:"issue"`
-	MatchedIn []string `json:"matched_in" validate:"required"`
-	Score     float64  `json:"score"`
+	Issue     Issue     `json:"issue"`
+	MatchedIn []string  `json:"matched_in" validate:"required"`
+	Score     float64   `json:"score"`
+	Successor *IssueRef `json:"successor,omitempty"`
 
 	// WebURL Browser URL for this issue in the owning daemon.
 	WebURL *string `json:"web_url,omitempty"`
@@ -8594,6 +8619,13 @@ func (s SearchHit) Validate() error {
 	}
 	if err := typesValidator.Var(s.MatchedIn, "required"); err != nil {
 		errors = errors.Append("MatchedIn", err)
+	}
+	if s.Successor != nil {
+		if v, ok := any(s.Successor).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Successor", err)
+			}
+		}
 	}
 	if len(errors) == 0 {
 		return nil
@@ -8829,6 +8861,7 @@ type ShowIssueOut struct {
 	ShortID         string                    `json:"short_id" validate:"required"`
 	SourceActor     *string                   `json:"source_actor,omitempty"`
 	Status          string                    `json:"status" validate:"required"`
+	Successor       *IssueRef                 `json:"successor,omitempty"`
 	Teammate        *string                   `json:"teammate,omitempty"`
 	Title           string                    `json:"title" validate:"required"`
 	UID             string                    `json:"uid" validate:"required"`
@@ -8855,6 +8888,13 @@ func (s ShowIssueOut) Validate() error {
 	}
 	if err := typesValidator.Var(s.Status, "required"); err != nil {
 		errors = errors.Append("Status", err)
+	}
+	if s.Successor != nil {
+		if v, ok := any(s.Successor).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Successor", err)
+			}
+		}
 	}
 	if err := typesValidator.Var(s.Title, "required"); err != nil {
 		errors = errors.Append("Title", err)
