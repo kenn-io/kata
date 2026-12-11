@@ -88,14 +88,17 @@
   let restartLabels = $derived({
     name: 'Status',
     off: restartPending || status?.restart_in_progress ? 'Restarting…' : 'Turning on',
-    turnOn: 'Restart server…',
-    downloaded: status?.restart_in_progress
-      ? ''
-      : (status?.can_restart && canAdministerDaemon) || restartPending
+    turnOn: 'Restart Kata…',
+    downloaded:
+      status?.restart_in_progress || restartPending
         ? ''
-        : remoteHost
-          ? `Restart the server on ${remoteHost} to finish.`
-          : 'Restart the server to finish.',
+        : status?.can_restart && canAdministerDaemon
+          ? remoteHost
+            ? `Restart Kata on ${remoteHost} to finish.`
+            : 'Restart Kata to finish.'
+          : remoteHost
+            ? `Restart the server on ${remoteHost} to finish.`
+            : 'Restart the server to finish.',
   })
   let failure = $derived(
     requestError ??
@@ -216,7 +219,7 @@
     if (posting || restartPending || !page) return
     if (
       !confirm(
-        `Restart this server? Everyone using it disconnects briefly. If you sign in with a token, you'll need to enter it again after restart.\n\nIf a service manager runs this server, restart it there instead.`,
+        "Restart Kata? It reconnects in a moment. If anyone else is connected, they disconnect briefly. If you sign in with a token, you'll need to enter it again.",
       )
     )
       return
@@ -233,7 +236,7 @@
       })
       if (post === posts && !response.ok) {
         restartDeadline = 0
-        requestError = "Couldn't restart the server. Try again."
+        requestError = "Couldn't restart Kata. Try again."
       }
     } catch {
       // A lost response can mean the daemon is restarting.
@@ -306,7 +309,7 @@
             icon={errorIcon}
             message={setupDetails
               ? restarting
-                ? "Couldn't restart the server. Try again."
+                ? "Couldn't restart Kata. Try again."
                 : "Couldn't turn on search by meaning."
               : failure}
           />

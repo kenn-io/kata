@@ -1095,7 +1095,17 @@
                     disabled={mutationPending || !githubRepository.trim()}
                   />
                 </form>
-                {#if githubError}<p role="alert">{githubError}</p>{/if}
+                {#if githubError}
+                  <div class="github-import-alert">
+                    <p role="alert">{githubError}</p>
+                    <Button
+                      size="sm"
+                      label="Dismiss"
+                      disabled={mutationPending}
+                      onclick={() => (githubError = '')}
+                    />
+                  </div>
+                {/if}
               </div>
             </div>
           {/if}
@@ -1473,7 +1483,7 @@
           {/key}
         {/if}
       {/snippet}
-      {#if githubError && viewName === 'inbox' && currentView.groups.some((group) => group.issues.length > 0)}
+      {#if githubError && viewName === 'inbox' && !firstRun}
         <div class="github-import-error" role="alert">
           <span>{githubError}</span>
           <Button
@@ -1481,6 +1491,12 @@
             label="Retry GitHub import"
             disabled={mutationPending}
             onclick={() => void importGitHub()}
+          />
+          <Button
+            size="sm"
+            label="Dismiss"
+            disabled={mutationPending}
+            onclick={() => (githubError = '')}
           />
         </div>
       {/if}
@@ -1880,6 +1896,16 @@
     margin: 8px 0 0;
     color: var(--text-secondary);
     font-size: var(--font-size-sm);
+  }
+  .github-import-alert {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .github-import-alert p {
+    margin: 0;
   }
   .github-import-error {
     display: flex;

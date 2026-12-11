@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -188,6 +189,86 @@ func IssueStatusMode(config jsontext.Value) (string, error) {
 // IssueSyncProviderCheckpointKey holds an adapter's private checkpoint inside
 // binding config. Exports and operator edits never supply or expose it.
 const IssueSyncProviderCheckpointKey = "_provider_checkpoint"
+
+// IssueSyncPublishedRevisionsKey names the map, inside the private provider
+// checkpoint, from an external ID to the native content revision its
+// publication sent. An observation-only provider's first import consumes the
+// entry to tell whether the native title or body changed after publication.
+const IssueSyncPublishedRevisionsKey = "published_content_revisions"
+
+var errPublishedRevisions = fmt.Errorf("%w: invalid issue sync publication checkpoint", ErrImportValidation)
+
+// publishedRevisions decodes the config, its provider checkpoint, and the
+// published revisions the checkpoint holds. Absent levels decode as empty.
+func publishedRevisions(config jsontext.Value) (fields, checkpoint map[string]jsontext.Value, revisions map[string]int64, err error) {
+	checkpoint, revisions = map[string]jsontext.Value{}, map[string]int64{}
+	if json.Unmarshal(config, &fields) != nil || fields == nil {
+		return nil, nil, nil, errPublishedRevisions
+	}
+	if raw, ok := fields[IssueSyncProviderCheckpointKey]; ok {
+		if len(raw) > 2<<20 || json.Unmarshal(raw, &checkpoint) != nil || checkpoint == nil {
+			return nil, nil, nil, errPublishedRevisions
+		}
+	}
+	if raw, ok := checkpoint[IssueSyncPublishedRevisionsKey]; ok {
+		if json.Unmarshal(raw, &revisions) != nil || revisions == nil {
+			return nil, nil, nil, errPublishedRevisions
+		}
+	}
+	return fields, checkpoint, revisions, nil
+}
+
+// HasIssueSyncPublishedRevision reports whether externalID was published and
+// has not completed its first import under this binding.
+func HasIssueSyncPublishedRevision(config jsontext.Value, externalID string) (bool, error) {
+	_, _, revisions, err := publishedRevisions(config)
+	_, ok := revisions[externalID]
+	return ok, err
+}
+
+// WithIssueSyncPublishedRevision records the content revision published as
+// externalID, leaving the rest of the provider checkpoint unchanged.
+func WithIssueSyncPublishedRevision(config jsontext.Value, externalID string, revision int64) (jsontext.Value, error) {
+	fields, checkpoint, revisions, err := publishedRevisions(config)
+	if err != nil || externalID == "" || revision < 0 {
+		return nil, errPublishedRevisions
+	}
+	revisions[externalID] = revision
+	return withPublishedRevisions(fields, checkpoint, revisions)
+}
+
+func withPublishedRevisions(fields, checkpoint map[string]jsontext.Value, revisions map[string]int64) (jsontext.Value, error) {
+	var err error
+	if checkpoint[IssueSyncPublishedRevisionsKey], err = json.Marshal(revisions, json.Deterministic(true)); err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(checkpoint, json.Deterministic(true))
+	if err != nil || len(raw) > 2<<20 {
+		return nil, errors.Join(err, errPublishedRevisions)
+	}
+	fields[IssueSyncProviderCheckpointKey] = raw
+	return json.Marshal(fields, json.Deterministic(true))
+}
+
+// IssueSyncConfigForRestore strips live daemon progress like
+// PublicIssueSyncConfig, but keeps published content revisions: a restored
+// issue that was published and edited before its first import still needs
+// them to keep the native text.
+func IssueSyncConfigForRestore(config jsontext.Value) (jsontext.Value, error) {
+	public, err := PublicIssueSyncConfig(config)
+	if err != nil {
+		return nil, err
+	}
+	_, _, revisions, err := publishedRevisions(config)
+	if err != nil || len(revisions) == 0 {
+		return public, err
+	}
+	fields, _, _, err := publishedRevisions(public)
+	if err != nil {
+		return nil, err
+	}
+	return withPublishedRevisions(fields, map[string]jsontext.Value{}, revisions)
+}
 
 // RefreshIssueSyncConfig stages a provider checkpoint only under a worker claim.
 // Normal metadata refresh and enable preserve private state rather than accept it.

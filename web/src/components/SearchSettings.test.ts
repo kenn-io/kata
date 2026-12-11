@@ -89,15 +89,20 @@ describe('SearchSettings', () => {
       const postFetch = vi.fn<typeof fetch>(async () => new Response(null, { status: 202 }))
       const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
       vi.stubGlobal('confirm', confirm)
-      renderSettings({ postFetch, remoteHost })
+      const { container } = renderSettings({ postFetch, remoteHost })
       await settle()
-      await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
+      const finish = remoteHost
+        ? `Restart Kata on ${remoteHost} to finish.`
+        : 'Restart Kata to finish.'
+      expect(screen.getByText(finish)).not.toBeNull()
+      await fireEvent.click(screen.getByRole('button', { name: 'Restart Kata…' }))
       expect(postFetch).not.toHaveBeenCalled()
-      await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
+      await fireEvent.click(screen.getByRole('button', { name: 'Restart Kata…' }))
       expect(postFetch).toHaveBeenCalledOnce()
-      expect(confirm).toHaveBeenCalledWith(
-        expect.stringContaining('If a service manager runs this server, restart it there instead.'),
-      )
+      expect(confirm.mock.calls[0]).toEqual([
+        "Restart Kata? It reconnects in a moment. If anyone else is connected, they disconnect briefly. If you sign in with a token, you'll need to enter it again.",
+      ])
+      expect(container.textContent).not.toContain(finish)
       expect(screen.getByText('Restarting…')).not.toBeNull()
       await vi.advanceTimersByTimeAsync(4000)
       expect(screen.getByText('On', { exact: true })).not.toBeNull()
@@ -128,10 +133,10 @@ describe('SearchSettings', () => {
       )
       renderSettings({ postFetch })
       await settle()
-      await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
+      await fireEvent.click(screen.getByRole('button', { name: 'Restart Kata…' }))
       await vi.advanceTimersByTimeAsync(4000)
       expect(screen.queryByRole('alert')).toBeNull()
-      expect(screen.queryByRole('button', { name: 'Restart server…' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Restart Kata…' })).toBeNull()
       expect(postFetch).toHaveBeenCalledOnce()
       current = status({ provider: 'built_in', can_change: false })
       await vi.advanceTimersByTimeAsync(2000)
@@ -176,30 +181,30 @@ describe('SearchSettings', () => {
       )
       renderSettings({ postFetch })
       await settle()
-      await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
+      await fireEvent.click(screen.getByRole('button', { name: 'Restart Kata…' }))
       if (mode === 'in progress')
         current = { ...waiting, can_restart: false, restart_in_progress: true }
       if (mode === 'disconnected') {
         await vi.advanceTimersByTimeAsync(2000)
       } else {
         await vi.advanceTimersByTimeAsync(9999)
-        expect(screen.queryByRole('button', { name: 'Restart server…' })).toBeNull()
+        expect(screen.queryByRole('button', { name: 'Restart Kata…' })).toBeNull()
         await vi.advanceTimersByTimeAsync(2001)
       }
       if (mode === 'in progress') {
         await vi.advanceTimersByTimeAsync(120_000)
         expect(screen.queryByRole('alert')).toBeNull()
-        expect(screen.queryByRole('button', { name: 'Restart server…' })).toBeNull()
+        expect(screen.queryByRole('button', { name: 'Restart Kata…' })).toBeNull()
         const count = read.mock.calls.length
         current = status({ provider: 'built_in', can_change: false })
         await vi.advanceTimersByTimeAsync(2000)
         expect(read.mock.calls.length).toBeGreaterThan(count)
         expect(screen.getByText('On', { exact: true })).not.toBeNull()
       } else {
-        expect(screen.getByRole('button', { name: 'Restart server…' })).not.toBeNull()
+        expect(screen.getByRole('button', { name: 'Restart Kata…' })).not.toBeNull()
         expect(screen.getByRole('alert').textContent).toContain("Couldn't confirm restart")
         if (mode === 'disconnected') {
-          await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
+          await fireEvent.click(screen.getByRole('button', { name: 'Restart Kata…' }))
           expect(postFetch).toHaveBeenCalledTimes(2)
         }
       }
@@ -238,14 +243,14 @@ describe('SearchSettings', () => {
     )
     renderSettings({ postFetch })
     await settle()
-    await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Restart Kata…' }))
     await vi.advanceTimersByTimeAsync(2000)
     resolvePost(new Response(null, { status: 202 }))
     await settle()
     resolveRead(Response.json(waiting))
     await settle()
     expect(screen.queryByRole('alert')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Restart server…' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Restart Kata…' })).toBeNull()
   })
 
   test.each([
@@ -326,13 +331,13 @@ describe('SearchSettings', () => {
     )
     renderSettings({ postFetch: vi.fn(async () => new Response(null, { status: 403 })) })
     await settle()
-    await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Restart Kata…' }))
     expect(
-      within(screen.getByRole('alert')).getByText("Couldn't restart the server. Try again.", {
+      within(screen.getByRole('alert')).getByText("Couldn't restart Kata. Try again.", {
         exact: true,
       }),
     ).not.toBeNull()
-    expect(screen.getByRole('button', { name: 'Restart server…' })).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Restart Kata…' })).not.toBeNull()
   })
 
   test('shows helper failure details and permits retry', async () => {
@@ -363,8 +368,13 @@ describe('SearchSettings', () => {
     const postFetch = vi.fn<typeof fetch>(async () => new Response(null, { status: 202 }))
     renderSettings({ postFetch })
     await settle()
-    await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Restart Kata…' }))
     await vi.advanceTimersByTimeAsync(2000)
+    expect(
+      within(screen.getByRole('alert')).getByText("Couldn't restart Kata. Try again.", {
+        exact: true,
+      }),
+    ).not.toBeNull()
     const details = screen.getByText('Details').closest('details')
     expect(details?.open).toBe(false)
     await fireEvent.click(screen.getByText('Details'))
@@ -372,7 +382,7 @@ describe('SearchSettings', () => {
     expect(
       screen.getByText('The restart helper failed. Check the server logs for details.'),
     ).not.toBeNull()
-    await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Restart Kata…' }))
     expect(postFetch).toHaveBeenCalledTimes(2)
   })
 
@@ -604,9 +614,27 @@ describe('SearchSettings', () => {
             : 'Restart the server to finish.',
         ),
       ).not.toBeNull()
-      expect(screen.queryByRole('button', { name: 'Restart server…' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Restart Kata…' })).toBeNull()
     },
   )
+
+  test('tells a viewer who cannot administer the daemon to restart the server', async () => {
+    vi.useFakeTimers()
+    setGeneratedFetch(
+      vi.fn<typeof fetch>(async () =>
+        Response.json(
+          status({
+            can_change: false,
+            can_restart: true,
+            job: { state: 'restart', downloaded: 290_000_000, total: 290_000_000 },
+          }),
+        ),
+      ),
+    )
+    renderSettings({ canAdministerDaemon: false })
+    await settle()
+    expect(screen.getByText('Restart the server to finish.')).not.toBeNull()
+  })
 
   test('sends one unproxied request per click and shows the download it starts', async () => {
     vi.useFakeTimers()

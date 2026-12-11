@@ -1760,6 +1760,80 @@ uses the same successful empty output as compact mode.
 
 ## External sync
 
+### Publish a native issue
+
+Publishing requires a daemon advertising `issue_publish: true`. Upgrade
+the selected daemon if the CLI reports `issue_publish_unsupported`.
+
+```sh
+kata sync <provider> publish abc4
+kata sync <provider> publish example-project#abc4 --json
+kata sync <provider> status
+kata sync <provider> publish abc4 --adopt <remote-id>
+kata sync <provider> publish abc4 --resolve-not-created --attempt <attempt-uid> --message "Inspected the source and confirmed no object was created."
+```
+
+`<provider>` is `github`, `notion`, `linear`, `plane`, `ticktick`, `todoist`,
+or `twenty`. Publish sends only the initial title and body of an open native
+issue through that project's existing enabled binding. Archived projects,
+federation spokes, conflicting external ownership, and a mismatched provider
+are rejected. The daemon keeps credentials; browser local-web authority cannot
+administer integrations or publish issues.
+
+The command attaches the remote identity to the original Kata UID and records
+an `issue.published` event naming the actor, provider, and remote identity.
+Repeating a completed adoption records nothing. Ordinary imports then manage
+its content using that provider's existing formatting and source-newer rules.
+Publishing does not change the status-sync mode, add a binding, or enable later
+outbound title/body edits. Assignees, labels, comments,
+parents, dates, and custom fields are not copied.
+
+If a create response was lost and you edited the native issue while publication
+was in flight, an upstream edit made before adoption is not imported. The local
+title and body stay until the provider next changes the object.
+
+A completed mapping returns `already_published` without another remote create,
+including when the issue is now closed or the binding is disabled. JSON output
+contains `provider`, `issue_uid`, `issue_ref`, `source_key`, `external_id`,
+optional `url`, and `result` (`created`, `already_published`, or `recovered`).
+Resolution returns `resolved_not_created` without a remote identity. Human
+and `--agent` output report the outcome and remote identity when present.
+
+During setup and preflight, locally validated publication failures return a
+specific error code and remedy for content limits, invalid bindings, unavailable destinations,
+missing write permission, and incompatible fields or workflow targets. These
+checks cover all seven providers. Correct the reported setting or content and
+publish again. Provider response diagnostics remain private; an unclassified
+setup or preflight failure reports a generic binding/access hint.
+
+#### Recover an uncertain result
+
+Kata records an attempt before sending a create. Once dispatch begins, it never
+automatically repeats the create, even after a timeout, restart, malformed
+response, or server error. An unresolved attempt blocks ordinary import and
+identity-changing operations until recovery. `status` exposes only the attempt
+UID, issue UID, provider, and phase. `dispatching` means the create may or may
+not have reached the provider; `created` means Kata holds a confirmed remote
+identity. Neither exposes issue content.
+
+1. Inspect the provider for the object. Allow an in-flight request to finish;
+   a retained claim can require waiting up to 30 minutes before recovery.
+2. If Kata retained a confirmed remote identity, rerun the plain publish command
+   to read it and finish attachment. If the identity is unknown, use `--adopt`
+   with the confirmed remote identity. GitHub takes an issue number; Notion,
+   Linear, Plane, and Twenty take UUIDs; TickTick and Todoist take task IDs.
+   Kata verifies the object belongs to the same bound source and never creates
+   an object during adoption.
+3. Only after confirming no remote object exists, use `--resolve-not-created`
+   with the exact pending `--attempt` and a nonempty inspection `--message`.
+   This records an audit event and clears the attempt. It does not publish;
+   a later plain publish command authorizes a fresh create.
+
+`--adopt` and `--resolve-not-created` are mutually exclusive. Recovery can run
+while the binding is disabled. Adoption without a pending attempt is allowed
+only on a disabled matching binding, for [restore reconciliation](../operations/backup-restore.md#restore-with-published-issues).
+There is no force-create or dry-run flag.
+
 ### Notion
 
 ```sh
@@ -2001,9 +2075,9 @@ outcome; see [Run and inspect](../operations/github-sync.md#run-and-inspect).
 binding.
 
 Two-way mode writes only explicit close and reopen status changes to existing
-GitHub issues. Kata does not create GitHub issues, import timeline events or
-pull requests, propagate deleted or transferred issues, or propagate edited or
-deleted GitHub comments.
+GitHub issues. Kata creates a GitHub issue only through `kata sync github
+publish`. It does not import timeline events or pull requests, propagate
+deleted or transferred issues, or propagate edited or deleted GitHub comments.
 
 ## External root bridges
 

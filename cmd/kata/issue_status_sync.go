@@ -17,6 +17,12 @@ func issueStatusSyncMode(value string) (*generated.EnableIssueSyncRequestBodySta
 }
 
 func requireIssueStatusSync(a daemonAPI) error {
+	return requireDaemonCapability(a, "issue_status_sync", "issue status sync")
+}
+
+// requireDaemonCapability rejects a daemon that does not advertise the named
+// instance capability, reporting <capability>_unsupported.
+func requireDaemonCapability(a daemonAPI, capability, feature string) error {
 	client, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
 	if err != nil {
 		return err
@@ -31,14 +37,12 @@ func requireIssueStatusSync(a daemonAPI) error {
 	if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 		return err
 	}
-	var capability struct {
-		Supported bool `json:"issue_status_sync"`
-	}
-	if err := json.Unmarshal(response.Body, &capability); err != nil {
+	var capabilities map[string]any
+	if err := json.Unmarshal(response.Body, &capabilities); err != nil {
 		return err
 	}
-	if !capability.Supported {
-		return &cliError{Message: "the selected daemon does not support issue status sync; upgrade the daemon", Kind: kindValidation, Code: "issue_status_sync_unsupported", ExitCode: ExitValidation}
+	if supported, _ := capabilities[capability].(bool); !supported {
+		return &cliError{Message: "the selected daemon does not support " + feature + "; upgrade the daemon", Kind: kindValidation, Code: capability + "_unsupported", ExitCode: ExitValidation}
 	}
 	return nil
 }
