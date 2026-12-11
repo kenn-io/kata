@@ -2,8 +2,6 @@ package api //nolint:revive // package name "api" is fixed by Plan 1 §4 wire-ty
 
 import (
 	"encoding/json/jsontext"
-	"encoding/json/v2"
-	"errors"
 	"fmt"
 	"time"
 
@@ -222,34 +220,6 @@ type FederationSyncRetry struct {
 	HTTPStatus    int       `json:"http_status" doc:"Hub response status of the last attempt, or 0 when no answer arrived. When failures is 0, the status of the refusal that set the current hub-wide pause deadline."`
 	Failures      int       `json:"failures" doc:"Consecutive attempts by this binding that ended for this reason. 0 when only a hub-wide pause holds it."`
 	NextAttemptAt time.Time `json:"next_attempt_at" doc:"Earliest time of the next attempt. The attempt happens on the runner's first pass at or after this time. When failures is 0, a hub-wide pause holds only downloads, and uploads may continue before it."`
-}
-
-// syncRetriesValueVersion is the version of the saved holds a shared database
-// keeps for the runner leader's sync retries.
-const syncRetriesValueVersion = 1
-
-type syncRetriesValue struct {
-	Version int                           `json:"version"`
-	Retries map[int64]FederationSyncRetry `json:"retries"`
-}
-
-// EncodeSyncRetries encodes the runner leader's holds, keyed by project ID, for
-// the database copy other daemons read.
-func EncodeSyncRetries(retries map[int64]FederationSyncRetry) ([]byte, error) {
-	return json.Marshal(syncRetriesValue{Version: syncRetriesValueVersion, Retries: retries})
-}
-
-// DecodeSyncRetries decodes a saved copy. A value of a newer version, or one
-// that does not decode, returns an error and no holds.
-func DecodeSyncRetries(data []byte) (map[int64]FederationSyncRetry, error) {
-	var value syncRetriesValue
-	if err := json.Unmarshal(data, &value); err != nil {
-		return nil, fmt.Errorf("decode federation sync retries: %w", err)
-	}
-	if value.Version != syncRetriesValueVersion {
-		return nil, errors.New("decode federation sync retries: unsupported version")
-	}
-	return value.Retries, nil
 }
 
 // FederationQuarantineSummary is an unresolved poisoned federation batch shown

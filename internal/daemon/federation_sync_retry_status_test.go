@@ -138,7 +138,7 @@ func TestFederationStatusShowsSavedSyncRetry(t *testing.T) {
 	past := time.Date(2020, 1, 1, 0, 15, 0, 0, time.UTC)
 	refused := api.FederationSyncRetry{Reason: "refused", HTTPStatus: http.StatusForbidden, Failures: 5, NextAttemptAt: past}
 	pause := api.FederationSyncRetry{Reason: "unavailable", HTTPStatus: http.StatusTooManyRequests, NextAttemptAt: past}
-	saved, err := api.EncodeSyncRetries(map[int64]api.FederationSyncRetry{held.ID: refused, paused.ID: pause})
+	saved, err := json.Marshal(map[int64]api.FederationSyncRetry{held.ID: refused, paused.ID: pause})
 	require.NoError(t, err)
 	live := api.FederationSyncRetry{Reason: "unavailable", HTTPStatus: http.StatusServiceUnavailable, Failures: 1, NextAttemptAt: past.Add(time.Hour)}
 

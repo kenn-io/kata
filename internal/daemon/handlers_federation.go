@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/http"
@@ -1671,7 +1672,8 @@ func savedFederationSyncRetries(ctx context.Context, cfg ServerConfig) map[int64
 	if err != nil || len(data) == 0 {
 		return nil
 	}
-	saved, _ := api.DecodeSyncRetries(data)
+	var saved map[int64]api.FederationSyncRetry
+	_ = json.Unmarshal(data, &saved)
 	return saved
 }
 

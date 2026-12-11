@@ -2,6 +2,7 @@ package federation
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"testing"
 	"time"
@@ -70,7 +71,8 @@ func TestSyncRetryCopierWritesOnlyChanges(t *testing.T) {
 	copyRetries(ctx)
 	copyRetries(ctx)
 	require.Len(t, store.saves, 1, "an unchanged set writes once")
-	decoded, err := api.DecodeSyncRetries(store.saves[0])
+	var decoded map[int64]api.FederationSyncRetry
+	err := json.Unmarshal(store.saves[0], &decoded)
 	require.NoError(t, err)
 	require.Equal(t, retries.states[1].FederationSyncRetry, decoded[1])
 

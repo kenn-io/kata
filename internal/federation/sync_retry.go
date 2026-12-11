@@ -710,7 +710,7 @@ func newSyncRetryCopier(store syncRetryStore, retries *SyncRetries, onError func
 		}
 		var data []byte
 		if err == nil && len(holds) > 0 {
-			data, err = api.EncodeSyncRetries(holds)
+			data, err = json.Marshal(holds)
 		}
 		if err == nil {
 			err = store.SaveFederationSyncRetries(ctx, data)
