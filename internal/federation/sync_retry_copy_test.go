@@ -112,7 +112,7 @@ func TestSyncRetryCopierWritesOnlyChanges(t *testing.T) {
 	require.Equal(t, lists, store.lists, "the copier becomes idle after clearing the copy")
 
 	store.listErr = errors.New("listing failed")
-	retries.hubs["hub"] = hubRetry{nextAttemptAt: time.Now().Add(time.Hour)}
+	retries.hubs["hub"] = hubRetry{status: 429, nextAttemptAt: time.Now().Add(time.Hour)}
 	copyRetries(ctx)
 	require.Len(t, store.saves, 3, "a failed listing does not clear the saved copy")
 	require.Len(t, reported, 1)
@@ -121,7 +121,7 @@ func TestSyncRetryCopierWritesOnlyChanges(t *testing.T) {
 	reported = nil
 
 	store.err = errors.New("write failed")
-	retries.states[2] = syncRetry{Reason: syncRetryRefused, Failures: 1}
+	retries.states[2] = syncRetry{Reason: syncRetryRefused, Failures: 1, NextAttemptAt: time.Now().Add(time.Hour)}
 	copyRetries(ctx)
 	copyRetries(ctx)
 	require.Len(t, reported, 2, "each failed save is reported")
@@ -160,7 +160,7 @@ func TestSyncRetryCopierBlockedSaveDoesNotDelayLeaseChecks(t *testing.T) {
 		store := &blockingSyncRetryStore{saving: make(chan struct{}, 1), release: make(chan struct{})}
 		t.Cleanup(func() { close(store.release) })
 		retries := newSyncRetries(func(time.Duration) time.Duration { return 0 })
-		retries.states[1] = syncRetry{Reason: syncRetryRefused, Failures: 1}
+		retries.states[1] = syncRetry{Reason: syncRetryRefused, Failures: 1, NextAttemptAt: time.Now().Add(time.Hour)}
 		afterCheck := newSyncRetryCopier(store, retries, nil)
 
 		ctx, cancel := context.WithCancelCause(t.Context())

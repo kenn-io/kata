@@ -66,6 +66,9 @@ func TestFederationSyncRetriesFollowTheRunnerLock(t *testing.T) {
 	successor, _, err := follower.AcquireFederationRunnerLease(ctx)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = successor() })
+	var rows int
+	require.NoError(t, follower.QueryRowContext(ctx, `SELECT count(*) FROM meta WHERE starts_with(key, 'federation_sync_retries.')`).Scan(&rows))
+	assert.Zero(t, rows)
 	other := openPollWakeStore(t, ctx, dsn, pgstore.DefaultSchema)
 	require.NoError(t, follower.SaveFederationSyncRetries(ctx, syncRetriesData(t, 3)))
 	holds = read(other)
@@ -110,25 +113,4 @@ func TestFederationSyncRetriesWaitForCleanup(t *testing.T) {
 	data, err = reader.FederationSyncRetries(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, 1, data[1].Failures)
-}
-
-func TestFederationSyncRetriesCleanupOnEveryAcquire(t *testing.T) {
-	if testing.Short() {
-		t.Skip("requires postgres testcontainer")
-	}
-	pgstore.ParallelTestSlot(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
-	defer cancel()
-	dsn, cleanup := pgstoretest.NewDatabase(t, ctx)
-	t.Cleanup(cleanup)
-	store := openPollWakeStore(t, ctx, dsn, pgstore.DefaultSchema)
-	store.SetMaxOpenConns(1)
-	_, err := store.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES ('federation_sync_retries.' || pg_backend_pid()::text, $1), ('federation_sync_retries.1', $1) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, string(syncRetriesData(t, 1)))
-	require.NoError(t, err)
-	release, _, err := store.AcquireFederationRunnerLease(ctx)
-	require.NoError(t, err)
-	require.NoError(t, release())
-	var rows int
-	require.NoError(t, store.QueryRowContext(ctx, `SELECT count(*) FROM meta WHERE starts_with(key, 'federation_sync_retries.')`).Scan(&rows))
-	assert.Zero(t, rows)
 }

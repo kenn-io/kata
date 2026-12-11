@@ -62,12 +62,9 @@ func TestFederationStatusShowsSyncRetry(t *testing.T) {
 	store, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "kata.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	newSpoke := func(name string, hubProjectID int64) db.Project {
-		return newRetrySpoke(t, store, name, hubProjectID)
-	}
-	refused := newSpoke("refused-project", 42)
-	healthy := newSpoke("healthy-project", 43)
-	relay := newSpoke("relay-project", 44)
+	refused := newRetrySpoke(t, store, "refused-project", 42)
+	healthy := newRetrySpoke(t, store, "healthy-project", 43)
+	relay := newRetrySpoke(t, store, "relay-project", 44)
 	rootUID, err := uid.New()
 	require.NoError(t, err)
 	bindingUID, err := uid.New()
@@ -97,11 +94,8 @@ func TestFederationStatusShowsSyncRetry(t *testing.T) {
 		},
 	})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
-	read := func(path string) map[int64]api.FederationProjectStatus {
-		return readFederationRetryStatus(t, server, path)
-	}
 
-	all := read("/api/v1/federation/status")
+	all := readFederationRetryStatus(t, server, "/api/v1/federation/status")
 	require.Equal(t, &retry, all[refused.ID].SyncRetry)
 	require.Nil(t, all[healthy.ID].SyncRetry)
 	hub := func(projectID int64) any {
@@ -110,7 +104,7 @@ func TestFederationStatusShowsSyncRetry(t *testing.T) {
 	}
 	require.Equal(t, "https://hub.example", hub(healthy.ID), "a spoke's own hub is asked about its pause")
 	require.Empty(t, hub(relay.ID), "a relay binding is never held by a hub pause")
-	one := read(fmt.Sprintf("/api/v1/projects/%d/federation/status?omit_errors=true", refused.ID))
+	one := readFederationRetryStatus(t, server, fmt.Sprintf("/api/v1/projects/%d/federation/status?omit_errors=true", refused.ID))
 	require.Equal(t, &retry, one[refused.ID].SyncRetry, "the schedule is not error text")
 }
 

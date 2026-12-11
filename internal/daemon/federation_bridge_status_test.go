@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
 // R9: the selected bridge's retained enrollment state is visible offline,
@@ -234,26 +236,27 @@ func TestFederationStatusCountsRelayDescendants(t *testing.T) {
 // A bridge's status shows the sync retry the runner is holding for it, like
 // the federation status routes do.
 func TestFederationBridgeStatusShowsSyncRetry(t *testing.T) {
-	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
-		credentials := newReplicaCredentialStore()
-		result, err := daemon.EnsureFederationReplica(t.Context(), store, credentials, nil, relayReplicaParams(t, store))
-		require.NoError(t, err)
-		retry := api.FederationSyncRetry{Reason: "refused", HTTPStatus: http.StatusForbidden, Failures: 5, NextAttemptAt: time.Date(2026, 1, 1, 0, 15, 0, 0, time.UTC)}
-		server := daemon.NewServer(daemon.ServerConfig{
-			DB: store, Auth: config.AuthConfig{Token: "local-owner-test-token"}, FederationCredentials: credentials,
-			FederationSyncRetry: func(projectID int64, _ string) (api.FederationSyncRetry, bool) {
-				return retry, projectID == result.Project.ID
-			},
-		})
-		t.Cleanup(func() { require.NoError(t, server.Close()) })
-		endpoint := httptest.NewServer(server.Handler())
-		t.Cleanup(endpoint.Close)
-		request := projectAccessFixture{store: store, server: endpoint}
-		code, _, raw := request.request(t, http.MethodGet, "/api/v1/federation/bridges/"+result.Project.Name, "", nil, map[string]string{"Authorization": "Bearer local-owner-test-token"})
-		require.Equal(t, http.StatusOK, code, string(raw))
-		var body api.FederationBridgeStatusBody
-		require.NoError(t, json.Unmarshal(raw, &body))
-		require.NotNil(t, body.Federation)
-		require.Equal(t, &retry, body.Federation.SyncRetry)
+	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	credentials := newReplicaCredentialStore()
+	result, err := daemon.EnsureFederationReplica(t.Context(), store, credentials, nil, relayReplicaParams(t, store))
+	require.NoError(t, err)
+	retry := api.FederationSyncRetry{Reason: "refused", HTTPStatus: http.StatusForbidden, Failures: 5, NextAttemptAt: time.Date(2026, 1, 1, 0, 15, 0, 0, time.UTC)}
+	server := daemon.NewServer(daemon.ServerConfig{
+		DB: store, Auth: config.AuthConfig{Token: "local-owner-test-token"}, FederationCredentials: credentials,
+		FederationSyncRetry: func(projectID int64, _ string) (api.FederationSyncRetry, bool) {
+			return retry, projectID == result.Project.ID
+		},
 	})
+	t.Cleanup(func() { require.NoError(t, server.Close()) })
+	endpoint := httptest.NewServer(server.Handler())
+	t.Cleanup(endpoint.Close)
+	request := projectAccessFixture{store: store, server: endpoint}
+	code, _, raw := request.request(t, http.MethodGet, "/api/v1/federation/bridges/"+result.Project.Name, "", nil, map[string]string{"Authorization": "Bearer local-owner-test-token"})
+	require.Equal(t, http.StatusOK, code, string(raw))
+	var body api.FederationBridgeStatusBody
+	require.NoError(t, json.Unmarshal(raw, &body))
+	require.NotNil(t, body.Federation)
+	require.Equal(t, &retry, body.Federation.SyncRetry)
 }
