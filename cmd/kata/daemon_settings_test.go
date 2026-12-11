@@ -196,6 +196,8 @@ func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
 func TestDaemonSettingsRequireTokenIdentity(t *testing.T) {
 	_, path := settingsHome(t, "[auth]\ntoken = 'shared'\n")
 	t.Setenv("KATA_AUTOSTART", "")
+	t.Setenv("KATA_AUTH_TOKEN", "")
+	t.Setenv("KATA_AUTH_TOKEN_FILE", "")
 	initial, err := config.ReadDaemonConfig()
 	require.NoError(t, err)
 	settings := newDaemonSettings(*initial, "0123456789ab", nil)
@@ -279,14 +281,21 @@ func TestDaemonSettingsRequireTokenIdentityRefuses(t *testing.T) {
 }
 
 func TestRewriteTokenIdentity(t *testing.T) {
-	for _, tc := range []struct{ name, original string }{
-		{"no auth", "# header\n[web]\nlisten = '127.0.0.1:0'"},
-		{"table with comments", "# header\n[auth] # who can sign in\ntoken = 'shared' # keep\n[web]\nlisten = '127.0.0.1:0'\n"},
-		{"only auth.proxy", "# header\n[auth.proxy]\ntrusted_actor_header = 'X-Actor'\n[web]\nlisten = '127.0.0.1:0'\n"},
-		{"set to false", "# header\n[auth]\ntoken = 'shared'\nrequire_token_identity = false\n[web]\nlisten = '127.0.0.1:0'\n"},
-		{"dotted", "# header\nauth.token = 'shared'\nauth.require_token_identity = false\n[web]\nlisten = '127.0.0.1:0'\n"},
-		{"inline", "# header\nauth = { token = 'shared', trust_private_network = true, require_token_identity = false, proxy = { trusted_actor_header = 'X-Actor' } }\n[web]\nlisten = '127.0.0.1:0'"},
-		{"byte order mark", "\ufeff# header\n[web]\nlisten = '127.0.0.1:0'\n"},
+	const web = "[web]\nlisten = '127.0.0.1:0'\n"
+	for _, tc := range []struct {
+		name, original string
+		token          string
+		trustPrivate   bool
+		proxyHeader    string
+		comments       []string
+	}{
+		{name: "no auth", original: "# header\n[web]\nlisten = '127.0.0.1:0'"},
+		{name: "table with comments", original: "# header\n[auth] # who can sign in\ntoken = 'shared' # keep\n" + web, token: "shared", comments: []string{"# who can sign in", "# keep"}},
+		{name: "only auth.proxy", original: "# header\n[auth.proxy]\ntrusted_actor_header = 'X-Actor'\n" + web, proxyHeader: "X-Actor"},
+		{name: "set to false", original: "# header\n[auth]\ntoken = 'shared'\nrequire_token_identity = false\n" + web, token: "shared"},
+		{name: "dotted", original: "# header\nauth.token = 'shared'\nauth.require_token_identity = false\n" + web, token: "shared"},
+		{name: "inline", original: "# header\nauth = { token = 'shared', trust_private_network = true, require_token_identity = false, proxy = { trusted_actor_header = 'X-Actor' } }\n[web]\nlisten = '127.0.0.1:0'", token: "shared", trustPrivate: true, proxyHeader: "X-Actor"},
+		{name: "byte order mark", original: "\ufeff# header\n" + web},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data, err := setTokenIdentityTOML([]byte(tc.original), true)
@@ -299,19 +308,11 @@ func TestRewriteTokenIdentity(t *testing.T) {
 			require.True(t, doc.Auth.RequireTokenIdentity)
 			require.Equal(t, "127.0.0.1:0", doc.Web.Listen)
 			require.Contains(t, string(data), "# header")
-			if strings.Contains(tc.original, "'shared'") {
-				require.Equal(t, "shared", doc.Auth.Token)
-			}
-			if strings.Contains(tc.original, "'X-Actor'") {
-				require.Equal(t, "X-Actor", doc.Auth.Proxy.TrustedActorHeader)
-			}
-			if strings.Contains(tc.original, "trust_private_network") {
-				require.True(t, doc.Auth.TrustPrivateNetwork)
-			}
-			for _, comment := range []string{"# who can sign in", "# keep"} {
-				if strings.Contains(tc.original, comment) {
-					require.Contains(t, string(data), comment)
-				}
+			require.Equal(t, tc.token, doc.Auth.Token)
+			require.Equal(t, tc.trustPrivate, doc.Auth.TrustPrivateNetwork)
+			require.Equal(t, tc.proxyHeader, doc.Auth.Proxy.TrustedActorHeader)
+			for _, comment := range tc.comments {
+				require.Contains(t, string(data), comment)
 			}
 		})
 	}
@@ -380,6 +381,8 @@ func TestDaemonSettingsRewrite(t *testing.T) {
 func TestDaemonSettingsRevertsTokenIdentityAfterHelperFails(t *testing.T) {
 	_, path := settingsHome(t, "# keep\ntimezone = 'UTC'\n[auth]\ntoken = 'shared'\n")
 	t.Setenv("KATA_AUTOSTART", "")
+	t.Setenv("KATA_AUTH_TOKEN", "")
+	t.Setenv("KATA_AUTH_TOKEN_FILE", "")
 	initial, err := config.ReadDaemonConfig()
 	require.NoError(t, err)
 	settings := newDaemonSettings(*initial, "0123456789ab", nil)
@@ -412,10 +415,12 @@ func TestDaemonSettingsRequireTokenIdentityRefusesChangedToken(t *testing.T) {
 		name      string
 		config    string
 		persisted string
+		allowed   bool
 	}{
 		{name: "config token edited", config: "[auth]\ntoken = 'edited'\n"},
 		{name: "config token removed", config: "timezone = 'UTC'\n"},
 		{name: "persisted token replaced", config: "timezone = 'UTC'\n", persisted: "rotated\n"},
+		{name: "persisted token kept", config: "timezone = 'UTC'\n", persisted: "running\n", allowed: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home, path := settingsHome(t, tc.config)
@@ -426,13 +431,17 @@ func TestDaemonSettingsRequireTokenIdentityRefusesChangedToken(t *testing.T) {
 				require.NoError(t, os.WriteFile(filepath.Join(home, "kata", "auth-token"), []byte(tc.persisted), 0o600))
 			}
 			settings := newDaemonSettings(config.DaemonConfig{Auth: config.AuthConfig{Token: "running"}}, "0123456789ab", nil)
-			settings.restart = func(context.Context) error {
-				t.Error("restarted with a token that differs from the running one")
-				return nil
-			}
+			restarts := 0
+			settings.restart = func(context.Context) error { restarts++; return nil }
 
 			_, err := settings.Save(t.Context(), api.DaemonSettingsInput{RequireTokenIdentity: true})
 
+			if tc.allowed {
+				require.NoError(t, err)
+				require.Equal(t, 1, restarts)
+				return
+			}
+			require.Zero(t, restarts, "restarted with a token that differs from the running one")
 			var refusal *api.APIError
 			require.ErrorAs(t, err, &refusal)
 			require.Equal(t, 422, refusal.Status)
