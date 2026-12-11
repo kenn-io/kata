@@ -647,10 +647,11 @@ func TestSearch_DefaultStatusHint(t *testing.T) {
 	assert.Contains(t, stderr, "Hint: "+strings.NewReplacer(" --json", "", " '--json'", "").Replace(got.Hints[0].Message)+"\n")
 }
 
-// The lexical probe for the hidden status runs once, with the search's filters,
-// only for an empty first page whose status came from the config default and
-// whose output can show the hint. A failed probe keeps the empty result. A
-// hidden match replaces the every-word hint, whose advice it disproves.
+// The probe for the hidden status runs once, lexical unless the search is
+// --semantic, with the search's filters, only for an empty first page whose
+// status came from the config default and whose output can show the hint. A
+// failed probe keeps the empty result. A hidden match replaces the every-word
+// hint, whose advice it disproves.
 func TestSearch_DefaultStatusHintRequests(t *testing.T) {
 	const hit = `{"issue":{"id":1,"project_id":1,"uid":"01ARZ3NDEKTSV4RRFFQ69G5FAV","short_id":"abcd","qualified_id":"spoke-project#abcd","title":"a match","body":"matching issue body","status":"open","author":"tester","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z","revision":1,"metadata":{}},"score":1,"matched_in":["title"]}`
 	base := []string{"--json", "search", "--project", "spoke-project"}
@@ -667,8 +668,10 @@ func TestSearch_DefaultStatusHintRequests(t *testing.T) {
 		{name: "closed default", config: "closed", args: base, calls: 2,
 			probe: url.Values{"status": {"open"}, "limit": {"1"}, "mode": {"lexical"}}, next: []string{"--project", "spoke-project", "--json"}},
 		{name: "keeps filters", config: "open", args: append(slices.Clone(base), "--semantic", "--limit", "5", "--include-deleted", "--label", "bug", "--no-label", "wont"), calls: 2,
-			probe: url.Values{"status": {"closed"}, "limit": {"1"}, "mode": {"lexical"}, "include_deleted": {"true"}, "label": {"bug"}, "exclude_label": {"wont"}},
+			probe: url.Values{"status": {"closed"}, "limit": {"1"}, "mode": {"semantic"}, "include_deleted": {"true"}, "label": {"bug"}, "exclude_label": {"wont"}},
 			next:  []string{"--project", "spoke-project", "--json", "--limit", "5", "--include-deleted", "--semantic", "--label", "bug", "--no-label", "wont"}},
+		{name: "hybrid probes lexically", config: "open", args: append(slices.Clone(base), "--hybrid"), calls: 2,
+			probe: url.Values{"status": {"closed"}, "limit": {"1"}, "mode": {"lexical"}}, next: []string{"--project", "spoke-project", "--json", "--hybrid"}},
 		{name: "quiet json", config: "open", args: append(slices.Clone(base), "--quiet"), calls: 2,
 			probe: url.Values{"status": {"closed"}, "limit": {"1"}, "mode": {"lexical"}}, next: []string{"--project", "spoke-project", "--json", "--quiet"}},
 		{name: "no hidden match", config: "open", args: base, calls: 2, probe: url.Values{"status": {"closed"}, "limit": {"1"}, "mode": {"lexical"}}},

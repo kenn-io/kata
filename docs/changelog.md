@@ -11,7 +11,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 - `kata search` now says when `[search].default_status` hid every match: if
   the default leaves the first page empty and an issue with the other status
-  contains every query word, a hint gives a `--status all` retry. JSON output
+  matches the query, a hint gives a `--status all` retry. JSON output
   carries it as an `excluded_closed` or `excluded_open` entry in `hints`. An
   explicit `--status` or a `--cursor` page gets no hint, and `--quiet` hides it
   outside JSON output. See

@@ -967,9 +967,9 @@ see [Default status for search](configuration.md#default-status-for-search). A
 continuation command keeps the status that applied.
 
 If `[search].default_status` narrowed the search to `open` or `closed` and the
-first page is empty, Kata runs one lexical search with the same filters for the
-other status. When an issue with that status contains every query word, it
-prints a hint to stderr, for example
+first page is empty, Kata runs one search with the same filters for the other
+status: lexical, or semantic with `--semantic`. When it finds an issue with that
+status, it prints a hint to stderr, for example
 `Hint: no open issues match; [search].default_status hides closed matches; see kata search --status all -- login`.
 This hint replaces the every-word hint above. An explicit `--status` prints no
 such hint. `--quiet` suppresses it on stderr. JSON output, with or without

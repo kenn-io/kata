@@ -216,16 +216,21 @@ per match.`,
 }
 
 // defaultStatusHint returns an excluded_<status> hint when an empty first page
-// was narrowed by [search].default_status and an issue with the other status
-// contains every query word. The probe is lexical because a semantic leg can
-// return near neighbours that contain none of the words. A failed probe
+// was narrowed by [search].default_status and the probe finds an issue with the
+// other status. The probe is lexical because a semantic leg can return near
+// neighbours that contain none of the words; hybrid and auto retries still show
+// its hit through their lexical leg. An explicit --semantic search probes
+// semantically, since its retry shows only semantic hits. A failed probe
 // returns no hint.
 func defaultStatusHint(ctx context.Context, cmd *cobra.Command, apiClient *kataclient.Client, pid int64, params generated.SearchIssuesQuery, defaulted string, emptyFirstPage bool) ([]cliHint, error) {
 	hidden := map[string]string{"open": "closed", "closed": "open"}[defaulted]
 	if hidden == "" || !emptyFirstPage || (flags.Quiet && currentOutputMode() != outputJSON) {
 		return nil, nil
 	}
-	params.Status, params.Limit, params.Mode = new(generated.SearchIssuesQueryStatus(hidden)), new(int64(1)), new(generated.Lexical)
+	if params.Mode == nil || *params.Mode != generated.Semantic {
+		params.Mode = new(generated.Lexical)
+	}
+	params.Status, params.Limit = new(generated.SearchIssuesQueryStatus(hidden)), new(int64(1))
 	probe, err := apiClient.SearchIssuesWithResponse(ctx, &generated.SearchIssuesRequestOptions{
 		PathParams: &generated.SearchIssuesPath{ProjectID: pid}, Query: &params,
 	})
