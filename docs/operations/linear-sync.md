@@ -1,7 +1,7 @@
 ---
 title: Linear sync
 description: "Mirror one Linear team or project into Kata and optionally synchronize completion and reopen."
-last_edited: 2026-11-20
+last_edited: 2026-12-10
 ---
 
 # Linear sync
@@ -10,6 +10,34 @@ Linear sync mirrors issues from one Linear team into one Kata project, and you
 can narrow that team to a single Linear project. If you want to close or reopen
 those Linear issues from Kata, enable two-way status sync. The Kata daemon makes
 all API calls to Linear.
+
+## Publish a native issue
+
+The CLI and selected daemon must support issue publishing.
+
+Use the existing Linear binding to publish one open, native Kata issue:
+
+```sh
+kata sync linear publish abc4
+kata sync linear status
+```
+
+The binding must be enabled for a new publication. Only the initial title and
+body are sent. Linear then owns the imported content: the next ordinary sync
+updates the same Kata issue UID, with the existing source formatting and
+source-newer rules. Upstream changes normally replace local edits; see the [recovery exception](../reference/cli.md#publish-a-native-issue). Publishing preserves
+the binding's one-way or two-way status setting and adds no second binding.
+
+The daemon API key needs issue-create access to the bound team and optional project. The team must expose an active open workflow state.
+
+If the result is uncertain, inspect the pending attempt in `status` and inspect
+Linear before acting. To attach a confirmed object without creating another,
+use `kata sync linear publish abc4 --adopt <remote-id>`, where
+`<remote-id>` is the issue UUID. Recovery can run with the binding disabled.
+See [publication recovery](../reference/cli.md#publish-a-native-issue) for
+attempt resolution and the in-flight request wait. After restoring a backup,
+keep the binding disabled and [reconcile remote creations](backup-restore.md#restore-with-published-issues)
+before resuming sync or publishing.
 
 ## Configure the daemon
 
@@ -126,8 +154,8 @@ independently while leaving the recurrence schedule in Linear.
 | Native comments, evidence, metadata, other labels | Kata |
 | Due dates, cycles, provider labels, project assignment, recurrence | Remain in Linear; never written back |
 
-Kata never creates native issues in Linear when they have no Linear mapping, and
-it never uploads native comments or evidence. When you close or reopen an issue
+Kata creates a Linear issue for a native issue only when you run
+`kata sync linear publish`, and it never uploads native comments or evidence. When you close or reopen an issue
 in Kata, the newest pending local change wins delivery. When there is no pending
 local change, verified Linear status applies locally. Status updates read from
 Linear do not trigger outbound echoes back to Linear. Local edits to imported

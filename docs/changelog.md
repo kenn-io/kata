@@ -9,6 +9,15 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Publish an open native issue to GitHub, Notion, Linear, Plane, TickTick,
+  Todoist, or Twenty with `kata sync <provider> publish <issue-ref>` (API
+  `0.123.0`). The title and body become an upstream object linked to the same
+  Kata issue, so the next import updates that issue instead of adding a second
+  one. Kata sends each create once. If the result is uncertain, sync status
+  shows a `pending_publication` until you adopt the remote object or record
+  that none was created. See
+  [publishing and recovery](reference/cli.md#publish-a-native-issue) and
+  [restore reconciliation](operations/backup-restore.md#restore-with-published-issues).
 - `kata notify --follow-up <date-or-time>` saves an attention request and the
   issue's shared follow-up date in one transaction, using the same dates as
   `kata schedule`. A future date parks the issue until that date, when its owner,

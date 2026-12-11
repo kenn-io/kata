@@ -2,6 +2,7 @@ package dbtest
 
 import (
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -48,5 +49,46 @@ func checkSnapshotReplayRejectsMalformedRetainedStatusScan(t *testing.T, store d
 	require.NoError(t, err)
 	require.True(t, binding.Enabled)
 	require.JSONEq(t, string(valid), string(binding.Config))
+	return nil
+}
+
+func checkSnapshotReplayPreservesPublishedRevision(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	const projectID, bindingID, mappingID = int64(5), int64(7), int64(8)
+	issueID := int64(6)
+	const importedAt = "2026-09-29T00:00:00.000Z"
+	config := jsontext.Value(`{"project_id":"project-1","status_sync":"one-way","_status_sync":{"pending":{"after":0,"through":0},"sweep":{"after":0,"through":0}},"_provider_checkpoint":{"versions":{"task-1":{"hash":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","first_seen":"2026-09-29T00:00:00Z","version":"2026-09-29T00:00:00Z"}},"missing_after":"task-1","published_content_revisions":{"task:task-1":1}}}`)
+	issue := &db.IssueExport{
+		ID: issueID, UID: replayIssueUID, ProjectID: projectID, ShortID: "zz12",
+		Title: "Locally edited title", Body: "Locally edited body", Status: "open",
+		Author: "fixture-author", CreatedAt: importedAt, UpdatedAt: importedAt,
+		Metadata: jsontext.Value(`{}`), Revision: 2, ContentRevision: 2,
+	}
+	records := []db.ImportRecord{
+		&db.ProjectExport{ID: projectID, UID: replayProjectUID, Name: "replay-project", CreatedAt: importedAt, Metadata: jsontext.Value(`{}`), Revision: 1},
+		issue,
+		&db.IssueSyncBindingExport{
+			ID: bindingID, ProjectID: projectID, Provider: "ticktick", SourceKey: "ticktick:project-1", RemoteID: "project-1",
+			DisplayName: "Example tasks", Config: config, Enabled: true, IntervalSeconds: 300, CreatedAt: importedAt, UpdatedAt: importedAt,
+		},
+		&db.ImportMappingExport{ID: mappingID, Source: "ticktick:project-1", ExternalID: "task:task-1", ObjectType: "issue", ProjectID: projectID, IssueID: &issueID, ImportedAt: importedAt},
+	}
+	if err := store.ImportReplay(ctx, records, db.ImportOptions{}); err != nil {
+		return err
+	}
+	binding, err := store.IssueSyncBindingByProject(ctx, projectID)
+	require.NoError(t, err)
+	var restored struct {
+		Checkpoint map[string]jsontext.Value `json:"_provider_checkpoint"`
+	}
+	require.NoError(t, json.Unmarshal(binding.Config, &restored))
+	require.Equal(t, map[string]jsontext.Value{"published_content_revisions": jsontext.Value(`{"task:task-1":1}`)}, restored.Checkpoint, "restore keeps the published revision and drops live sync progress")
+	mapping, err := store.ImportMappingBySource(ctx, projectID, "ticktick:project-1", "issue", "task:task-1")
+	require.NoError(t, err)
+	require.Nil(t, mapping.SourceUpdatedAt, "the first content import must remain pending after restore")
+	gotIssue, err := store.IssueByID(ctx, issueID)
+	require.NoError(t, err)
+	require.Equal(t, issue.Title, gotIssue.Title)
+	require.Equal(t, issue.Body, gotIssue.Body)
 	return nil
 }

@@ -853,6 +853,13 @@ func (s *Store) materializeFederatedProjectScopedTx(
 			if err := rejectIssueMoveExternalRootIssueSyncTx(ctx, tx, id, source, target); err != nil {
 				return err
 			}
+			// A pulled move obeys the same publication recovery limits as a local move.
+			if err := publications.EnsureNoPending(ctx, tx, source, id); err != nil {
+				return err
+			}
+			if err := publications.EnsureMoveAllowed(ctx, tx, id, source, target); err != nil {
+				return err
+			}
 			collisions, err := issueMoveImportMappingCollisionsTx(ctx, tx, id, source, target)
 			if err != nil {
 				return err
@@ -946,6 +953,9 @@ func (s *Store) materializeFederatedProjectScopedTx(
 		return err
 	}
 	db.RestrictFoldProject(&projection, projectUID)
+	if err := publications.EnsureProjection(ctx, tx, projectID, projection, opts.issueScope); err != nil {
+		return err
+	}
 
 	runCron := opts.reconcileCron
 	if len(opts.issueScope) == 0 {

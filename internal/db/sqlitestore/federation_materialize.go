@@ -271,6 +271,11 @@ func foldFederationMaterialization(ctx context.Context, tx *sql.Tx, projectID in
 			return federationMaterialization{}, err
 		}
 	}
+	// Check the full projection before prepareRows removes unchanged rows.
+	// The same snapshot is fenced by the writer upgrade (BUSY_SNAPSHOT retries).
+	if err := publications.EnsureProjection(ctx, tx, projectID, m.projection, issueScope); err != nil {
+		return federationMaterialization{}, err
+	}
 	if err := m.prepareRows(ctx, tx, projectID, issueScope); err != nil {
 		return federationMaterialization{}, err
 	}

@@ -532,6 +532,9 @@ func (d *Store) upsertFederationBinding(ctx context.Context, b db.FederationBind
 	defer func() { _ = tx.Rollback() }()
 
 	if b.Role == db.FederationRoleSpoke {
+		if err := publications.EnsureNoPending(ctx, tx, b.ProjectID, 0); err != nil {
+			return db.FederationBinding{}, err
+		}
 		if err := rejectIssueSyncedFederationProject(ctx, tx, b.ProjectID); err != nil {
 			return db.FederationBinding{}, err
 		}
@@ -1485,6 +1488,9 @@ func (d *Store) materializeFederatedProjectScopedTx(
 		return err
 	}
 	db.RestrictFoldProject(&projection, projectUID)
+	if err := publications.EnsureProjection(ctx, tx, projectID, projection, opts.issueScope); err != nil {
+		return err
+	}
 
 	runCron := opts.reconcileCron
 	if len(opts.issueScope) == 0 {
@@ -1624,6 +1630,13 @@ func (d *Store) rehomeFederatedMovedIssues(ctx context.Context, tx *sql.Tx, move
 			return err
 		}
 		if err := rejectIssueMoveExternalRootIssueSyncTx(ctx, tx, id, source, target); err != nil {
+			return err
+		}
+		// A pulled move obeys the same publication recovery limits as a local move.
+		if err := publications.EnsureNoPending(ctx, tx, source, id); err != nil {
+			return err
+		}
+		if err := publications.EnsureMoveAllowed(ctx, tx, id, source, target); err != nil {
 			return err
 		}
 		collisions, err := issueMoveImportMappingCollisions(ctx, tx, id, source, target)
@@ -2464,6 +2477,9 @@ func projectUIDTx(ctx context.Context, tx *sql.Tx, projectID int64) (string, err
 // Reset removes replica evidence with its event provenance after ordinary
 // pending-publication and integration guards succeed.
 func clearFederatedProjection(ctx context.Context, tx *sql.Tx, projectID int64) error {
+	if err := publications.EnsureNoPending(ctx, tx, projectID, 0); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM cron_runs WHERE project_id=$1`, projectID); err != nil {
 		return err
 	}
@@ -3698,6 +3714,9 @@ func (d *Store) adoptProjectIntoFederation(
 		return db.AdoptProjectIntoFederationResult{}, fmt.Errorf("project %d already has %q federation binding", p.ProjectID, existing.Role)
 	}
 	if !errors.Is(err, db.ErrNotFound) {
+		return db.AdoptProjectIntoFederationResult{}, err
+	}
+	if err := publications.EnsureNoPending(ctx, tx, p.ProjectID, 0); err != nil {
 		return db.AdoptProjectIntoFederationResult{}, err
 	}
 	if err := rejectIssueSyncedFederationProject(ctx, tx, p.ProjectID); err != nil {

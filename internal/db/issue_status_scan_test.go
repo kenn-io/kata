@@ -2,6 +2,7 @@ package db_test
 
 import (
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"testing"
 	"time"
 
@@ -36,6 +37,22 @@ func TestIssueStatusScanRejectsInvalidProgressAndConfigInjection(t *testing.T) {
 	public, err := db.PublicIssueSyncConfig(merged)
 	require.NoError(t, err)
 	require.JSONEq(t, `{"status_sync":"one-way"}`, string(public))
+}
+
+func TestPublishedRevisionSurvivesRestoreWithoutSyncProgress(t *testing.T) {
+	config := jsontext.Value(`{"project_id":"project-1","_status_sync":{"pending":{"after":0,"through":0},"sweep":{"after":0,"through":0}},"_provider_checkpoint":{"versions":{"task-1":{}},"missing_after":"task-1","published_content_revisions":{"task:old":2}}}`)
+	config, err := db.WithIssueSyncPublishedRevision(config, "task:new", 5)
+	require.NoError(t, err)
+	var live struct {
+		Checkpoint map[string]jsontext.Value `json:"_provider_checkpoint"`
+	}
+	require.NoError(t, json.Unmarshal(config, &live))
+	require.Contains(t, live.Checkpoint, "versions", "recording a publication keeps the provider's own checkpoint")
+	require.JSONEq(t, `{"task:new":5,"task:old":2}`, string(live.Checkpoint["published_content_revisions"]))
+
+	restored, err := db.IssueSyncConfigForRestore(config)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"project_id":"project-1","_provider_checkpoint":{"published_content_revisions":{"task:new":5,"task:old":2}}}`, string(restored))
 }
 
 func TestIssueSyncConfigComparisonIgnoresPrivateProgress(t *testing.T) {
