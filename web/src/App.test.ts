@@ -3360,6 +3360,64 @@ describe('App', () => {
     },
   )
 
+  it('moves from Today to the Inbox field on New task with no projects and saves the first task', async () => {
+    history.replaceState(null, '', '/kata?view=today#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const created = snapshot()
+    const task = { ...created.collection[0]!, title: 'Book flights' }
+    created.collection = []
+    const empty = { ...created, catalog: [] }
+    let accepted: typeof created = empty
+    let release: (() => void) | undefined
+    let delayed = false
+    const requests: Request[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        requests.push(request)
+        const url = new URL(request.url)
+        const path = url.pathname
+        if (
+          path === '/api/v1/ui/snapshot' &&
+          !delayed &&
+          url.searchParams.get('view') !== 'today'
+        ) {
+          delayed = true
+          return new Promise<Response>((resolve) => {
+            release = () => resolve(Response.json(accepted, { headers: { ETag: '"inbox"' } }))
+          })
+        }
+        if (request.method === 'POST' && path === '/api/v1/projects') {
+          accepted = created
+          return Response.json({ created: true, project: created.catalog[0]!.project })
+        }
+        if (request.method === 'POST' && path === '/api/v1/projects/7/metadata') {
+          created.catalog[0]!.project.metadata.role = 'inbox'
+          created.catalog[0]!.project.revision = 3
+          return Response.json({ changed: true, project: created.catalog[0]!.project })
+        }
+        if (request.method === 'POST' && path === '/api/v1/projects/7/issues') {
+          created.collection = [task]
+          return Response.json({ issue: task, changed: true })
+        }
+        return Response.json(accepted, { headers: { ETag: `"snapshot-${requests.length}"` } })
+      }),
+    )
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'New task' }))
+    await waitFor(() => expect(release).toBeDefined())
+    release!()
+    const input = await screen.findByRole('textbox', { name: 'Quick capture' })
+    await waitFor(() => expect(document.activeElement).toBe(input))
+    await fireEvent.input(input, { target: { value: 'Book flights' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    expect(await screen.findByRole('button', { name: /Book flights/ })).not.toBeNull()
+  })
+
   it("shows another client's first repeating task after a remote poll", async () => {
     vi.useFakeTimers()
     vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
