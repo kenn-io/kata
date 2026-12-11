@@ -168,23 +168,6 @@ test.describe('on a phone', () => {
     expect(tab.x + tab.width).toBeLessThanOrEqual(strip.x + strip.width - 15)
     const first = page.getByRole('tab', { name: 'General' })
     const last = page.getByRole('tab', { name: 'Access' })
-    await page.goto(`${kata.origin}/kata?view=settings&section=attachments`)
-    await expect(page.getByRole('tab', { name: 'Attachments' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    )
-    const general = (await tabs.locator('.kit-tabs__label').first().boundingBox())!
-    let rowY = general.y
-    for (const tab of await tabs.getByRole('tab').all()) {
-      const label = (await tab.locator('.kit-tabs__label').boundingBox())!
-      expect(label.x).toBeGreaterThanOrEqual(strip.x + 15)
-      expect(label.x + label.width).toBeLessThanOrEqual(strip.x + strip.width - 15)
-      // A tab that wraps to a later row starts at the same edge as General.
-      if (label.y > rowY + general.height) {
-        expect(label.x).toBeCloseTo(general.x, 0)
-        rowY = label.y
-      }
-    }
     await first.click()
     await expect(page).toHaveURL(/view=settings&section=appearance/)
     await first.focus()
@@ -199,6 +182,29 @@ test.describe('on a phone', () => {
     await page.keyboard.press('Enter')
     await expect(page).toHaveURL(/view=settings&section=access/)
     await expect(last).toHaveAttribute('aria-selected', 'true')
+  })
+
+  test('Settings tabs wrap within the mobile view', async ({ page, kata }) => {
+    await kata.launch(page)
+    await kata.loginOwner(page, '/kata?view=settings&section=attachments')
+    const tabs = page.getByRole('tablist', { name: 'Settings' })
+    await expect(page.getByRole('tab', { name: 'Attachments' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    const strip = (await tabs.boundingBox())!
+    const general = (await tabs.locator('.kit-tabs__label').first().boundingBox())!
+    let rowY = general.y
+    for (const tab of await tabs.getByRole('tab').all()) {
+      const label = (await tab.locator('.kit-tabs__label').boundingBox())!
+      expect(label.x).toBeGreaterThanOrEqual(strip.x + 15)
+      expect(label.x + label.width).toBeLessThanOrEqual(strip.x + strip.width - 15)
+      // A tab that wraps to a later row starts at the same edge as General.
+      if (label.y > rowY + general.height) {
+        expect(label.x).toBeCloseTo(general.x, 0)
+        rowY = label.y
+      }
+    }
   })
 })
 

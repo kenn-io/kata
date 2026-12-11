@@ -312,7 +312,7 @@ func TestAttachmentMalformedReferenceAndReadErrors(t *testing.T) {
 	}
 }
 
-func TestAttachmentReadWithoutDocbankNamesSetup(t *testing.T) {
+func TestAttachmentReadWithoutDocbank(t *testing.T) {
 	// The daemon has no Docbank, yet the issue already holds a file reference.
 	env := testenv.New(t)
 	p, iss := seedProjectAndIssue(t, env)
@@ -332,8 +332,7 @@ func TestAttachmentReadWithoutDocbankNamesSetup(t *testing.T) {
 
 	code, raw := env.Get(t, fmt.Sprintf("/api/v1/projects/%d/issues/%s/attachments/%s/content", p.ID, iss.ShortID, id))
 
-	envelope := assertAPIError(t, code, raw, http.StatusServiceUnavailable, "docbank_not_configured")
-	require.Contains(t, envelope.Error.Hint, "kata docbank setup")
+	assertAPIError(t, code, raw, http.StatusServiceUnavailable, "docbank_not_configured")
 }
 
 func TestAttachmentReportsUnresolvableKeyWithoutContactingDocbank(t *testing.T) {

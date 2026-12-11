@@ -319,7 +319,7 @@ it('keeps Connect for a failed batch until that file is chosen again', async () 
   await waitFor(() => expect(screen.queryByText('Connect here')).toBeNull())
 })
 
-it('places Connect beside the failed upload while another file uploads', async () => {
+it('shows Docbank setup guidance and places Connect beside the failed upload', async () => {
   let finish = () => {}
   const uploadAttachment = vi
     .fn()
@@ -343,35 +343,6 @@ it('places Connect beside the failed upload while another file uploads', async (
   })
   await fireEvent.click(screen.getByRole('button', { name: 'Preview screen.png' }))
   await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(2))
-  expect(screen.getAllByRole('status').map((node) => node.textContent?.trim())).toContain(
-    'c.txt uploading',
-  )
-  finish()
-  await view.rerender({ docbankMissing })
-  const alerts = screen.getAllByRole('alert')
-  expect(screen.getByText('Connect here')).toBeTruthy()
-  expect(alerts[1]!.parentElement?.textContent).not.toContain('Connect here')
-})
-
-it('shows Docbank setup guidance with its command as code', async () => {
-  const view = render(IssueAttachments, {
-    attachmentsEnabled: true,
-    attachments: { [id]: entry },
-    baseURL: '/attachments',
-    uploadAttachment: async () => {
-      throw new Error('docbank_not_configured: run `kata docbank setup` on the Kata server')
-    },
-    fetchAttachment: async () => {
-      throw new Error(
-        "docbank_hub_not_configured: run `kata docbank setup` on the project's root hub",
-      )
-    },
-  })
-  await fireEvent.change(view.container.querySelector('input[type="file"]')!, {
-    target: { files: [new File(['a'], 'a.txt')] },
-  })
-  await fireEvent.click(screen.getByRole('button', { name: 'Preview screen.png' }))
-  await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(2))
   const [local, hub] = screen
     .getAllByRole('alert')
     .map((node) => node.querySelector('.kit-notice__message')!)
@@ -384,6 +355,14 @@ it('shows Docbank setup guidance with its command as code', async () => {
   )
   expect(hub!.querySelector('code')?.textContent).toBe('kata docbank setup')
   expect(view.container.textContent).not.toMatch(/docbank_|`/)
+  expect(screen.getAllByRole('status').map((node) => node.textContent?.trim())).toContain(
+    'c.txt uploading',
+  )
+  finish()
+  await view.rerender({ docbankMissing })
+  const alerts = screen.getAllByRole('alert')
+  expect(screen.getByText('Connect here')).toBeTruthy()
+  expect(alerts[1]!.parentElement?.textContent).not.toContain('Connect here')
 })
 
 it('offers Connect under the file whose preview found no Docbank', async () => {

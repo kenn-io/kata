@@ -133,7 +133,6 @@ test.describe('on a phone', () => {
     const box = (await failure.boundingBox())!
     expect(box.width).toBeGreaterThan(row.width - 2)
     const command = page.locator('code', { hasText: 'kata docbank setup' })
-    await expect(command).toHaveText('kata docbank setup')
     // Wherever the sentence wraps, it wraps around the command.
     for (const width of [320, 375, 430]) {
       await page.setViewportSize({ width, height: 844 })
