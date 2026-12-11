@@ -108,7 +108,7 @@ as `source`: `daemon_flag` (`client.SourceDaemonFlag`, from
 `KATA_SERVER`, `.kata.local.toml`, or an `active_daemon` remote or pinned
 profile) and `local_default` (`client.SourceLocalDefault`, the default local
 daemon, including a legacy local `active_daemon` entry). See the
-[selection order](daemon-discovery.md#selection-order). A blank (whitespace-only) `Daemon` name is ignored by Discover, which then reports the source that actually selected the daemon, while `locate --daemon " "` reports `daemon_flag`. `Remote` is true
+[selection order](daemon-discovery.md#selection-order). `Remote` is true
 for a configured endpoint, including an explicit Unix socket. Kata clients do
 not assume such a target can read the caller's files or belongs to the current
 Kata home, even at a loopback address; it does not necessarily mean another

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	internalclient "go.kenn.io/kata/internal/client"
 )
@@ -22,8 +23,9 @@ type DiscoverOptions struct {
 	// starts. Empty uses the process working directory.
 	Workspace string
 	// Daemon names a daemon catalog entry, as the CLI's global --daemon flag
-	// does. It replaces every other selection source, so Workspace is ignored.
-	// DaemonCatalog lists the names.
+	// does. A non-blank name replaces every other selection source, so
+	// Workspace is ignored. A blank name counts as no name. DaemonCatalog lists
+	// the names.
 	Daemon string
 	// StartWith is the path of a kata executable. When it is set and the
 	// selected local daemon has no runtime, Discover runs `kata daemon start`,
@@ -59,9 +61,7 @@ type DiscoveredDaemon struct {
 	// legacy local active_daemon entry.
 	Name string
 	// Source is the kind of input that selected the daemon, matching
-	// `kata daemon locate`'s source. A blank (whitespace-only) Daemon name is
-	// ignored by Discover, which then reports the source that actually selected
-	// the daemon, while `locate --daemon " "` reports daemon_flag.
+	// `kata daemon locate`'s source.
 	Source DiscoverySource
 	// Remote reports a configured endpoint, matching `kata daemon locate`'s
 	// kind=remote. This includes an explicit Unix socket: clients must not
@@ -93,6 +93,7 @@ type DiscoveredDaemon struct {
 // probed; the first request establishes reachability. Use Client.Discovered to
 // check whether the selected daemon is remote.
 func Discover(ctx context.Context, discover DiscoverOptions, opts ...Option) (*Client, error) {
+	discover.Daemon = strings.TrimSpace(discover.Daemon)
 	resolved, ok, err := internalclient.DiscoverSelected(ctx, internalclient.DiscoverRequest{
 		WorkspaceStart: discover.Workspace,
 		Name:           discover.Daemon,
