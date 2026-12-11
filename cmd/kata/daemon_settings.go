@@ -66,9 +66,8 @@ func (s *daemonSettings) statusLocked() api.DaemonSettings {
 
 func (s *daemonSettings) applyLocked(ctx context.Context, cfg config.DaemonConfig, input api.DaemonSettingsInput) error {
 	if input.RequireTokenIdentity {
-		if err := s.restart(ctx); err != nil {
-			slog.Warn("switch to per-person tokens failed", "err", err)
-			return settingsValidationError("require_token_identity", "Kata can't restart with per-person tokens, so nothing changed. The server log has the reason.")
+		if err := s.switchTokenIdentity(ctx, cfg); err != nil {
+			return err
 		}
 	}
 	if input.Backup != nil {
@@ -80,6 +79,31 @@ func (s *daemonSettings) applyLocked(ctx context.Context, cfg config.DaemonConfi
 	if input.Timezone != nil {
 		s.config.Timezone = cfg.Timezone
 		s.zone.Store(&cfg.Timezone)
+	}
+	return nil
+}
+
+// switchTokenIdentity restarts into per-person tokens once the saved config
+// resolves to the shared token the daemon is running with, so the restart
+// can't lock out the clients using it.
+func (s *daemonSettings) switchTokenIdentity(ctx context.Context, next config.DaemonConfig) error {
+	token := next.Auth.Token
+	if token == "" {
+		home, err := config.KataHome()
+		if err == nil {
+			token, err = config.ReadPersistedAuthToken(home)
+		}
+		if err != nil {
+			slog.Warn("read persisted token for per-person switch", "err", err)
+			return settingsValidationError("require_token_identity", "Kata can't read the saved shared token, so nothing changed. The server log has the reason.")
+		}
+	}
+	if token != s.config.Auth.Token {
+		return settingsValidationError("require_token_identity", "The saved config would start Kata with a different shared token, so nothing changed.")
+	}
+	if err := s.restart(ctx); err != nil {
+		slog.Warn("switch to per-person tokens failed", "err", err)
+		return settingsValidationError("require_token_identity", "Kata can't restart with per-person tokens, so nothing changed. The server log has the reason.")
 	}
 	return nil
 }

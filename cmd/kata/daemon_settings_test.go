@@ -258,7 +258,7 @@ func TestDaemonSettingsRequireTokenIdentityRefuses(t *testing.T) {
 			for _, key := range []string{"KATA_AUTOSTART", "KATA_AUTH_TOKEN", "KATA_AUTH_TOKEN_FILE"} {
 				t.Setenv(key, tc.env[key])
 			}
-			settings := newDaemonSettings(config.DaemonConfig{Timezone: "UTC"}, "0123456789ab", func(config.BackupConfig) error { return nil })
+			settings := newDaemonSettings(config.DaemonConfig{Timezone: "UTC", Auth: config.AuthConfig{Token: "shared"}}, "0123456789ab", func(config.BackupConfig) error { return nil })
 			if !tc.cannotRestart {
 				settings.restart = func(context.Context) error { return tc.restartErr }
 			}
