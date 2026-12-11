@@ -122,13 +122,17 @@
     failedReplyKey = draft.failedKey
     return true
   }
-  const restored = untrack(() => drafts.comments.take(taskUID, fillComposer))
-  let commentDraft = $state(restored?.text ?? '')
+  let commentDraft = $state('')
   let addingComment = $state(false)
-  let failedReplyKey = $state<string | undefined>(restored?.failedKey)
+  let failedReplyKey = $state<string | undefined>()
   let composerElement = $state<HTMLFormElement>()
-  let replyDraft = $state<KataCommentReplyIntent | undefined>(
-    restored?.reply ? { ...restored.reply, force: false } : undefined,
+  let replyDraft = $state<KataCommentReplyIntent | undefined>()
+  // After mount, so a view of this task that is closing has parked its draft.
+  $effect(() =>
+    untrack(() => {
+      const draft = drafts.comments.take(taskUID, fillComposer)
+      if (draft) fillComposer(draft)
+    }),
   )
   let lastInitialReply: KataCommentReplyIntent | undefined
   $effect(() => {
