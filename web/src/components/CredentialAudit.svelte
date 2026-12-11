@@ -243,26 +243,29 @@
     {:else if onMutation}
       {#if sharedToken}
         {#if switchStep === 'confirming'}
-          <div class="switch-confirm" role="group" aria-label="Switch to per-person tokens">
-            <p class="audit-message">This server uses one shared token.</p>
-            <p class="audit-message switch-warning">
-              Agents, command lines, and this browser using the shared token can still read and
-              manage tokens, but can't change tasks until they sign in with their own. Kata
-              restarts.
-            </p>
-            <p class="audit-message switch-warning">
-              MCP clients using the shared token stop working. Give each one its own token.
-            </p>
-            <div class="switch-actions">
-              <Button
-                size="sm"
-                tone="info"
-                surface="solid"
-                disabled={pending}
-                onclick={() => void switchToPersonalTokens()}>Switch and restart</Button
-              >
-              <Button size="sm" onclick={() => (switchStep = 'idle')}>Cancel</Button>
-            </div>
+          <div role="group" aria-label="Switch to per-person tokens">
+            <Notice variant="inline" live={false} icon={infoIcon}>
+              <div class="switch-confirm">
+                <p>
+                  Agents, command lines, and this browser using the shared token can still read and
+                  manage tokens, but can't change tasks until they sign in with their own. Kata
+                  restarts.
+                </p>
+                <p class="switch-emphasis">
+                  MCP clients using the shared token stop working. Give each one its own token.
+                </p>
+                <div class="switch-actions">
+                  <Button
+                    size="sm"
+                    tone="info"
+                    surface="solid"
+                    disabled={pending}
+                    onclick={() => void switchToPersonalTokens()}>Switch and restart</Button
+                  >
+                  <Button size="sm" onclick={() => (switchStep = 'idle')}>Cancel</Button>
+                </div>
+              </div>
+            </Notice>
           </div>
         {:else}
           <div class="switch-offer">
@@ -277,42 +280,44 @@
             >
           </div>
         {/if}
-      {:else if creating}
-        <form
-          class="inline-field token-form"
-          onsubmit={(event) => {
-            event.preventDefault()
-            void create()
-          }}
-        >
-          <!-- svelte-ignore a11y_autofocus -->
-          <input
-            aria-label="Account"
-            placeholder="Account"
-            bind:value={actor}
-            autofocus
-            required
-            pattern=".*\S.*"
-            disabled={pending}
-          />
-          <input aria-label="Name" placeholder="Name" bind:value={name} disabled={pending} />
-          <Button type="submit" size="sm" disabled={pending}>Create</Button>
-        </form>
       {:else}
-        {#if bootstrap}
+        {#if bootstrap && !issuedToken}
           <Notice
             variant="inline"
             icon={infoIcon}
             message="Create your own token, then open Kata in a new tab and sign in with it to change tasks."
           />
         {/if}
-        <button
-          type="button"
-          class="add-row"
-          disabled={pending || !!issuedToken}
-          onclick={() => (creating = true)}
-          ><PlusIcon size={14} aria-hidden="true" />New token</button
-        >
+        {#if creating}
+          <form
+            class="inline-field token-form"
+            onsubmit={(event) => {
+              event.preventDefault()
+              void create()
+            }}
+          >
+            <!-- svelte-ignore a11y_autofocus -->
+            <input
+              aria-label="Account"
+              placeholder="Account"
+              bind:value={actor}
+              autofocus
+              required
+              pattern=".*\S.*"
+              disabled={pending}
+            />
+            <input aria-label="Name" placeholder="Name" bind:value={name} disabled={pending} />
+            <Button type="submit" size="sm" disabled={pending}>Create</Button>
+          </form>
+        {:else}
+          <button
+            type="button"
+            class="add-row"
+            disabled={pending || !!issuedToken}
+            onclick={() => (creating = true)}
+            ><PlusIcon size={14} aria-hidden="true" />New token</button
+          >
+        {/if}
       {/if}
     {/if}
     {#if switchError}
@@ -321,6 +326,9 @@
     {#if issuedToken}
       <Notice variant="inline" icon={infoIcon}>
         <div>Copy this token now. Kata won't show it again.</div>
+        {#if bootstrap}
+          <div>Then open Kata in a new tab and sign in with it to change tasks.</div>
+        {/if}
         <div class="token-secret">
           <CopyCommand command={issuedToken} ariaLabel="Copy token" />
           <Button size="sm" onclick={onDismissIssued}>Done</Button>
@@ -432,18 +440,20 @@
   .switch-confirm {
     display: grid;
     gap: var(--space-3);
-    padding: var(--space-4);
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-md);
-    background: var(--bg-inset);
+    padding-block: var(--space-2);
+  }
+
+  .switch-confirm p {
+    max-width: 70ch;
+    margin: 0;
+  }
+
+  .switch-emphasis {
+    font-weight: var(--font-weight-semibold);
   }
 
   .switch-confirm .switch-actions {
     margin-top: var(--space-1);
-  }
-
-  .switch-warning {
-    max-width: 70ch;
   }
 
   .token-secret {
@@ -540,6 +550,12 @@
     font-family: var(--font-mono);
     font-size: var(--font-size-xs);
     overflow-wrap: anywhere;
+  }
+
+  @media (max-width: 640px) {
+    .switch-confirm .switch-actions {
+      margin-top: var(--space-4);
+    }
   }
 
   @media (max-width: 760px) {

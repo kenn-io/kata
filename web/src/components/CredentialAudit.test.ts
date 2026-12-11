@@ -119,6 +119,7 @@ describe('CredentialAudit', () => {
     })
     await fireEvent.click(screen.getByRole('button', { name: 'Switch to per-person tokens' }))
     const panel = screen.getByRole('group', { name: 'Switch to per-person tokens' })
+    expect(screen.queryByText('This server uses one shared token.')).toBeNull()
     expect(
       within(panel).getByText(
         "Agents, command lines, and this browser using the shared token can still read and manage tokens, but can't change tasks until they sign in with their own. Kata restarts.",
@@ -211,15 +212,22 @@ describe('CredentialAudit', () => {
     })
   })
 
-  it('asks a shared-token sign-in after the switch to create its own token', () => {
-    render(CredentialAudit, { props: auditProps({ onMutation: vi.fn(), bootstrap: true }) })
-    expect(
-      screen.getByText(
-        'Create your own token, then open Kata in a new tab and sign in with it to change tasks.',
-      ),
-    ).not.toBeNull()
-    expect(screen.getByRole('button', { name: 'New token' })).not.toBeNull()
+  it('asks a shared-token sign-in after the switch to create its own token', async () => {
+    const hint =
+      'Create your own token, then open Kata in a new tab and sign in with it to change tasks.'
+    const view = render(CredentialAudit, {
+      props: auditProps({ onMutation: vi.fn(), bootstrap: true }),
+    })
+    expect(screen.getByText(hint)).not.toBeNull()
     expect(screen.queryByRole('button', { name: 'Switch to per-person tokens' })).toBeNull()
+    await fireEvent.click(screen.getByRole('button', { name: 'New token' }))
+    expect(screen.getByLabelText('Account')).not.toBeNull()
+    expect(screen.getByText(hint)).not.toBeNull()
+    await view.rerender({ issuedToken: 'example-secret' })
+    expect(screen.queryByText(hint)).toBeNull()
+    expect(
+      screen.getByText('Then open Kata in a new tab and sign in with it to change tasks.'),
+    ).not.toBeNull()
   })
 
   it('reads each credential as one compact row', () => {
