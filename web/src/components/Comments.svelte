@@ -1,6 +1,6 @@
 <script lang="ts">
   import DetailSection from './DetailSection.svelte'
-  import { tick } from 'svelte'
+  import { tick, untrack } from 'svelte'
   /* eslint-disable svelte/prefer-svelte-reactivity -- reference counts are a transient search-result lookup. */
   import { commentEvidenceLength, trimCommentEvidence } from '../lib/kata/commentEvidence'
   import { CommentRelations, CreationAttribution, authorName, creationFor } from '@kenn-io/kata-ui'
@@ -18,6 +18,7 @@
   } from '@kenn-io/kit-ui/utils/time'
 
   import type { UIIssueReference } from '../lib/api/generated'
+  import { TaskDrafts, type CommentDraft } from '../lib/kata/taskDrafts'
   import type { KataTaskDetail, KataCommentReplyIntent } from '../lib/kata/types'
 
   import type { KataCommentLink, KataReplyKind } from '@kenn-io/kata-ui'
@@ -46,6 +47,7 @@
     actionsDisabled?: boolean | undefined
     draftResetGeneration?: number | undefined
     draftFenceGeneration?: number | undefined
+    drafts: TaskDrafts
     onAddComment: (
       uid: string,
       body: string,
@@ -57,7 +59,6 @@
     uid: string
     generation: number
     value: string
-    revision: number
   }
 
   let {
@@ -75,6 +76,7 @@
     actionsDisabled = false,
     draftResetGeneration = 0,
     draftFenceGeneration = 0,
+    drafts,
     onAddComment,
   }: Props = $props()
 
@@ -108,10 +110,34 @@
     })
   })
 
+  // One instance per task (the parent keys it by uid): the draft arrives on
+  // mount and parks again on teardown.
+  const taskUID = untrack(() => issue.issue.uid)
+  let alive = true
+  let inflight: object | undefined
+  function fillComposer(draft: CommentDraft): boolean {
+    if (!alive || commentDraft !== '' || replyDraft) return false
+    ;[commentDraft, commentFence] = [draft.text, draft.fence]
+    replyDraft = draft.reply ? { ...draft.reply, force: false } : undefined
+    failedReplyKey = draft.failedKey
+    return true
+  }
+  function composerDraft(text: string): CommentDraft {
+    const reply = replyDraft ? { ...replyDraft } : undefined
+    return { text, reply, failedKey: failedReplyKey, fence: commentFence }
+  }
   let commentDraft = $state('')
   let addingComment = $state(false)
+  let failedReplyKey = $state<string | undefined>()
   let composerElement = $state<HTMLFormElement>()
   let replyDraft = $state<KataCommentReplyIntent | undefined>()
+  // After mount, so a view of this task that is closing has parked its draft.
+  $effect(() =>
+    untrack(() => {
+      const draft = drafts.comments.take(taskUID, fillComposer)
+      if (draft) fillComposer(draft)
+    }),
+  )
   let lastInitialReply: KataCommentReplyIntent | undefined
   $effect(() => {
     if (initialReply !== lastInitialReply) {
@@ -123,7 +149,6 @@
     (replyDraft?.kind === 'confirm' || replyDraft?.kind === 'refute') &&
       commentEvidenceLength(commentDraft) < 40,
   )
-  let failedReplyKey = $state<string | undefined>()
   const currentReplyKey = $derived(
     replyDraft
       ? JSON.stringify([
@@ -172,8 +197,9 @@
   function linkLabel(link: KataCommentLink): string {
     return `${({ reply: 'Replies to', confirm: 'Confirms', refute: 'Refutes', supersede: 'Supersedes' } as Record<string, string>)[link.kind] ?? link.kind} ${link.handle ?? `(${link.status ?? 'unresolved'})`}${link.status && link.handle ? ` (${link.status})` : ''}`
   }
-  let commentDraftGeneration = $state(0)
-  let commentDraftRevision = 0
+  // The authority the text was last edited under; renewal blocks posting it
+  // until the user edits it again.
+  let commentFence = $state(0)
   let lastDraftResetGeneration = $state<number | null>(null)
   let pendingCommentReset = $state<PendingDraftReset | null>(null)
 
@@ -186,8 +212,27 @@
       return tb - ta
     })
   })
-  const commentDraftFenced = $derived(
-    commentDraft.trim() !== '' && commentDraftGeneration !== draftFenceGeneration,
+  const postBlocked = $derived(
+    actionsDisabled || (commentDraft.trim() !== '' && commentFence !== draftFenceGeneration),
+  )
+  // Typing while actions are disabled doesn't count as an edit under the new authority.
+  function editedFence(): number {
+    return actionsDisabled ? commentFence : draftFenceGeneration
+  }
+
+  // Only the text a post sent clears; anything typed since stays whole.
+  function withoutPosted(text: string, posted: string | undefined): string {
+    return text === posted ? '' : text
+  }
+
+  $effect(
+    () => () =>
+      untrack(() => {
+        alive = false
+        const text = withoutPosted(commentDraft, pendingCommentReset?.value)
+        if (text.trim() === '' && !replyDraft) return
+        drafts.comments.park(taskUID, composerDraft(text), inflight)
+      }),
   )
 
   $effect(() => {
@@ -200,60 +245,56 @@
     lastDraftResetGeneration = nextGeneration
     const uid = issue.issue.uid
     if (pendingCommentReset?.uid === uid && pendingCommentReset.generation !== nextGeneration) {
-      if (
-        commentDraftRevision === pendingCommentReset.revision &&
-        commentDraft === pendingCommentReset.value
-      ) {
-        commentDraft = ''
-      }
+      commentDraft = withoutPosted(commentDraft, pendingCommentReset.value)
     }
     pendingCommentReset = null
   })
 
   function updateCommentDraft(value: string): void {
-    if (value !== commentDraft && replyDraft?.force) replyDraft = { ...replyDraft, force: false }
-    commentDraft = value
-    if (!actionsDisabled) commentDraftGeneration = draftFenceGeneration
-    commentDraftRevision += 1
+    if (value === commentDraft) return
+    if (replyDraft?.force) replyDraft = { ...replyDraft, force: false }
+    ;[commentDraft, pendingCommentReset, commentFence] = [value, null, editedFence()]
   }
 
   async function submitComment(): Promise<void> {
-    if (
-      actionsDisabled ||
-      commentDraftFenced ||
-      evidenceTooShort ||
-      (replyDraft && issue.issue.status !== 'open')
-    )
-      return
+    if (postBlocked || evidenceTooShort || (replyDraft && issue.issue.status !== 'open')) return
     const draft = commentDraft
     const body = replyDraft ? trimCommentEvidence(draft) : draft.trim()
     if (!body) return
     const mutationUID = issue.issue.uid
     const resetGeneration = draftResetGeneration
-    const draftRevision = commentDraftRevision
     const intent = replyDraft ? { ...replyDraft } : undefined
     const submittedReplyKey = currentReplyKey
-    const ok = intent
-      ? await onAddComment(mutationUID, body, intent)
-      : await onAddComment(mutationUID, body)
+    const token = {}
+    inflight = token
+    let ok = false
+    try {
+      ok = intent
+        ? await onAddComment(mutationUID, body, intent)
+        : await onAddComment(mutationUID, body)
+    } finally {
+      if (inflight === token) inflight = undefined
+    }
+    if (!alive) {
+      drafts.comments.settle(mutationUID, token, ok, { failedKey: submittedReplyKey })
+      return
+    }
     if (!ok) {
       failedReplyKey = submittedReplyKey
       return
     }
-    if (issue.issue.uid !== mutationUID) return
     failedReplyKey = undefined
     if (intent && replyDraft?.replyTo === intent.replyTo && replyDraft?.kind === intent.kind) {
       replyDraft = undefined
       onCancelReply?.()
     }
     if (draftResetGeneration !== resetGeneration) {
-      if (commentDraftRevision === draftRevision && commentDraft === draft) commentDraft = ''
+      commentDraft = withoutPosted(commentDraft, draft)
     } else {
       pendingCommentReset = {
         uid: mutationUID,
         generation: resetGeneration,
         value: draft,
-        revision: draftRevision,
       }
     }
   }
@@ -319,8 +360,7 @@
       size="sm"
       class="comment-submit"
       label="Add comment"
-      disabled={actionsDisabled ||
-        commentDraftFenced ||
+      disabled={postBlocked ||
         evidenceTooShort ||
         (replyDraft ? trimCommentEvidence(commentDraft) : commentDraft.trim()) === '' ||
         Boolean(replyDraft && issue.issue.status !== 'open')}
@@ -328,7 +368,7 @@
     {#if duplicateReply}<Button
         size="sm"
         label="Send another reply"
-        disabled={actionsDisabled || commentDraftFenced || evidenceTooShort}
+        disabled={postBlocked || evidenceTooShort}
         onclick={() => {
           if (replyDraft) replyDraft = { ...replyDraft, force: true }
           void submitComment()

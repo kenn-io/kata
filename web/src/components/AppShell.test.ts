@@ -1216,7 +1216,9 @@ describe('AppShell', () => {
           onCreateProject: vi.fn(async () => ({ changed: true })),
         },
       })
-      await fireEvent.input(screen.getByLabelText('Search tasks'), { target: { value: 'example' } })
+      await fireEvent.input(screen.getByLabelText('Search tasks'), {
+        target: { value: 'example' },
+      })
       expect(onNavigate).toHaveBeenLastCalledWith(
         expect.objectContaining({ filters: { ...filters, text: 'example' } }),
       )
@@ -4366,6 +4368,60 @@ describe('AppShell task selection', () => {
     })
     expect(await screen.findAllByText('Second comment')).not.toHaveLength(0)
     expect(screen.queryByRole('status', { name: 'Loading comments' })).toBeNull()
+  })
+
+  test('keeps an unsaved description while another task is open, until authority renews', async () => {
+    const props = {
+      route: { ...listRoute, issueUID: firstUID },
+      snapshot: twoTaskSnapshot(),
+      loading: false,
+      draftFenceGeneration: 0,
+      ...mutationProps(),
+      onNavigate: vi.fn(),
+      onCreateProject: vi.fn(async () => ({ changed: true })),
+    }
+    const { rerender } = render(AppShell, { props })
+    const openSecond = async () => {
+      const arrived = twoTaskSnapshot()
+      arrived.selected = {
+        ...arrived.selected!,
+        issue: { ...arrived.collection[1]!, body: 'Second body' },
+      }
+      await rerender({ ...props, route: { ...listRoute, issueUID: secondUID }, snapshot: arrived })
+    }
+    const description = () =>
+      screen.queryByRole<HTMLTextAreaElement>('textbox', { name: 'Edit description' })
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit description' }))
+    await fireEvent.input(screen.getByLabelText('Edit description'), {
+      target: { value: 'Half typed' },
+    })
+    await openSecond()
+    expect(description()).toBeNull()
+    await rerender(props)
+    expect(description()?.value).toBe('Half typed')
+
+    await openSecond()
+    await rerender({ draftFenceGeneration: 1 })
+    await rerender({ ...props, draftFenceGeneration: 1 })
+    expect(description()).toBeNull()
+  })
+
+  test('keeps a half-typed comment when the open task moves from the board to the list', async () => {
+    const props = {
+      route: { ...listRoute, board: true as const, issueUID: firstUID },
+      snapshot: twoTaskSnapshot(),
+      loading: false,
+      ...mutationProps(),
+      onNavigate: vi.fn(),
+      onCreateProject: vi.fn(async () => ({ changed: true })),
+    }
+    const { rerender } = render(AppShell, { props })
+    await fireEvent.input(screen.getByLabelText('Comment'), {
+      target: { value: 'Half typed comment' },
+    })
+    await rerender({ ...props, route: { ...listRoute, issueUID: firstUID } })
+    expect(screen.getByLabelText<HTMLTextAreaElement>('Comment').value).toBe('Half typed comment')
   })
 
   test('keeps the accepted task when the clicked task is not in the loaded list', async () => {
