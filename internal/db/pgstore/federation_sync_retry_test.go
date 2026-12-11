@@ -54,7 +54,7 @@ func TestFederationSyncRetriesFollowTheRunnerLock(t *testing.T) {
 	}
 
 	require.NoError(t, release())
-	assert.Nil(t, read(follower), "no runner, no hint, though the row is stored")
+	require.Eventually(t, func() bool { return read(follower) == nil }, 5*time.Second, 10*time.Millisecond, "the closed runner session releases its lock")
 	var oldKey string
 	require.NoError(t, follower.QueryRowContext(ctx, `SELECT key FROM meta WHERE starts_with(key, 'federation_sync_retries.')`).Scan(&oldKey))
 

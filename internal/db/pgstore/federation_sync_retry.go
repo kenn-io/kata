@@ -13,6 +13,7 @@ import (
 
 const federationSyncRetriesKey = "federation_sync_retries."
 
+// SaveFederationSyncRetries stores the current runner's retry snapshot.
 func (s *Store) SaveFederationSyncRetries(ctx context.Context, data []byte) error {
 	pid := s.federationLease.pid.Load()
 	if pid == 0 {
@@ -31,6 +32,7 @@ func (s *Store) SaveFederationSyncRetries(ctx context.Context, data []byte) erro
 	return nil
 }
 
+// FederationSyncRetries reads the active runner's retry snapshot.
 func (s *Store) FederationSyncRetries(ctx context.Context) (map[int64]api.FederationSyncRetry, error) {
 	if s.federationLease.pid.Load() != 0 {
 		return nil, nil
