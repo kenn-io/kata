@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/testenv/sqlcount"
 )
 
 func TestUISnapshotGraphReachContract(t *testing.T) {
@@ -27,51 +28,74 @@ func TestUISnapshotMutationCursorContract(t *testing.T) {
 	})
 }
 
-func TestReadUISnapshotPastPostgresParameterLimit(t *testing.T) {
-	ParallelTestSlot(t)
-	ctx := t.Context()
+// TestUIIssueSetReadersBindIssueSetAsOneArray runs every reader that takes the
+// snapshot's whole issue set over 12 real issues and checks from the statements
+// the driver actually sees that no query binds more than a few parameters. A
+// reader that bound one parameter per ID would carry 12 here and, past 65535
+// IDs, fail PostgreSQL's parameter cap.
+func TestUIIssueSetReadersBindIssueSetAsOneArray(t *testing.T) {
+	// Not parallel: the test swaps a package-wide connector hook.
+	t.Cleanup(CountStatementsForTest())
 	store := openUIStore(t)
 	project := createUIProject(t, store, "example-project")
-	source, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
-		ProjectID: project.ID, Title: "Source issue", Author: "user-a",
+	create := func(title string) db.Issue {
+		issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{
+			ProjectID: project.ID, Title: title, Author: "user-a",
+		})
+		require.NoError(t, err)
+		return issue
+	}
+	var selected []db.Issue
+	for i := range 12 {
+		selected = append(selected, create(fmt.Sprintf("Issue %d", i)))
+	}
+	first, last := selected[0], selected[len(selected)-1]
+	excluded := create("Excluded issue")
+	for _, link := range [][2]int64{{first.ID, last.ID}, {last.ID, excluded.ID}} {
+		_, err := store.CreateLink(t.Context(), db.CreateLinkParams{
+			FromIssueID: link[0], ToIssueID: link[1], Type: "blocks", Author: "user-a",
+		})
+		require.NoError(t, err)
+	}
+	_, err := store.AddLabel(t.Context(), first.ID, "ready", "user-a")
+	require.NoError(t, err)
+	_, _, err = store.CreateComment(t.Context(), db.CreateCommentParams{
+		IssueID: last.ID, Author: "user-a", Body: "A comment",
 	})
-	require.NoError(t, err)
-	neighbor, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
-		ProjectID: project.ID, Title: "Neighbor issue", Author: "user-a",
-	})
-	require.NoError(t, err)
-	_, err = store.CreateLink(ctx, db.CreateLinkParams{
-		FromIssueID: source.ID, ToIssueID: neighbor.ID, Type: "blocks", Author: "user-a",
-	})
-	require.NoError(t, err)
-	//nolint:kennlint // benchtest: exceeds PostgreSQL's 65535 wire-protocol parameter cap (32768 issues x 2 allowlist bindings).
-	_, err = store.ExecContext(ctx, `
-		INSERT INTO issues (uid, project_id, short_id, title, author)
-		SELECT lpad(n::text, 26, '0'), $1, lpad(n::text, 8, '0'), 'Filler issue', 'user-a'
-		FROM generate_series(1, 32768) AS filler(n)`, project.ID)
-	require.NoError(t, err)
-	// Connect every filler issue to the source through a binary tree.
-	_, err = store.ExecContext(ctx, `
-		INSERT INTO links (from_issue_id, to_issue_id, from_issue_uid, to_issue_uid, type, author)
-		SELECT parent.id, child.id, parent.uid, child.uid, 'blocks', 'user-a'
-		FROM issues child JOIN issues parent ON parent.id = child.id / 2
-		WHERE child.project_id = $1 AND child.id > $2`, project.ID, neighbor.ID)
-	require.NoError(t, err)
-	_, err = store.ExecContext(ctx, "ANALYZE issues, links")
 	require.NoError(t, err)
 
-	snapshot, err := store.ReadUISnapshot(ctx, db.UISnapshotQuery{
-		View: "all-open", IncludeGraph: true, SelectedIssueUID: source.UID,
-	})
-	require.NoError(t, err)
-	require.Len(t, snapshot.Issues, 32770)
-	require.Len(t, snapshot.GraphIssues, 32770)
-	for _, links := range [][]db.UILink{snapshot.CollectionLinks, snapshot.GraphLinks} {
-		require.Len(t, links, 32769)
-		require.Equal(t, source.UID, links[0].FromIssueUID)
-		require.Equal(t, neighbor.UID, links[0].ToIssueUID)
-		require.Equal(t, "blocks", links[0].Type)
+	var counter sqlcount.Counter
+	ctx := counter.Context(t.Context())
+	ids := make([]int64, len(selected))
+	issues := make([]db.UIIssue, len(selected))
+	for i, issue := range selected {
+		ids[i] = issue.ID
+		issues[i] = db.UIIssue{ID: issue.ID}
 	}
+
+	tx, err := store.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback() })
+
+	collection, err := readUICollectionLinks(ctx, tx, issues, ids, nil)
+	require.NoError(t, err)
+	graph, err := readUIGraphLinks(ctx, tx, issues)
+	require.NoError(t, err)
+	// The excluded issue is outside the set, so its link is not returned.
+	for _, links := range [][]db.UILink{collection, graph} {
+		require.Len(t, links, 1)
+		assert.Equal(t, first.UID, links[0].FromIssueUID)
+		assert.Equal(t, last.UID, links[0].ToIssueUID)
+	}
+	_, _, err = readUIGraphUnresolved(ctx, tx, issues)
+	require.NoError(t, err)
+	require.NoError(t, readUILabelsForIssues(ctx, tx, issues))
+	require.NoError(t, readUICommentCounts(ctx, tx, issues))
+	assert.Equal(t, []string{"ready"}, issues[0].Labels)
+	assert.Equal(t, int64(1), issues[len(issues)-1].CommentCount)
+
+	require.Positive(t, counter.Count())
+	assert.LessOrEqual(t, counter.MaxArgs(), int64(10))
 }
 
 func TestUISnapshotCompletenessContract(t *testing.T) {

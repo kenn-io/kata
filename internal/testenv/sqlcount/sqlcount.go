@@ -14,7 +14,7 @@ import (
 // Counter records the statements, including BEGIN, COMMIT and ROLLBACK, run
 // under contexts returned by Context.
 type Counter struct {
-	n, begins atomic.Int64
+	n, begins, maxArgs atomic.Int64
 }
 
 type counterKey struct{}
@@ -28,15 +28,25 @@ func (c *Counter) Context(ctx context.Context) context.Context {
 func (c *Counter) Count() int64 { return c.n.Load() }
 
 // Reset clears the count.
-func (c *Counter) Reset() { c.n.Store(0); c.begins.Store(0) }
+func (c *Counter) Reset() { c.n.Store(0); c.begins.Store(0); c.maxArgs.Store(0) }
+
+// MaxArgs returns the most bound arguments any one statement carried since
+// the last Reset.
+func (c *Counter) MaxArgs() int64 { return c.maxArgs.Load() }
 
 // Begins returns the transaction starts recorded since the last Reset.
 func (c *Counter) Begins() int64 { return c.begins.Load() }
 
-func record(ctx context.Context) *Counter {
+func record(ctx context.Context, argCount int) *Counter {
 	c, _ := ctx.Value(counterKey{}).(*Counter)
 	if c != nil {
 		c.n.Add(1)
+		n := int64(argCount)
+		for cur := c.maxArgs.Load(); n > cur; cur = c.maxArgs.Load() {
+			if c.maxArgs.CompareAndSwap(cur, n) {
+				break
+			}
+		}
 	}
 	return c
 }
@@ -109,7 +119,7 @@ func (c *conn0) Begin() (driver.Tx, error) {
 }
 
 func (c *conn0) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
-	counter := record(ctx)
+	counter := record(ctx, 0)
 	if counter != nil {
 		counter.begins.Add(1)
 	}
@@ -129,12 +139,12 @@ func (c *conn0) PrepareContext(ctx context.Context, query string) (driver.Stmt, 
 }
 
 func (c *conn0) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
-	record(ctx)
+	record(ctx, len(args))
 	return c.inner.ExecContext(ctx, query, args)
 }
 
 func (c *conn0) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
-	record(ctx)
+	record(ctx, len(args))
 	return c.inner.QueryContext(ctx, query, args)
 }
 
@@ -170,7 +180,7 @@ func (t countingTx) Rollback() error {
 type countingStmt struct{ driver.Stmt }
 
 func (s countingStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
-	record(ctx)
+	record(ctx, len(args))
 	exec, ok := s.Stmt.(driver.StmtExecContext)
 	if !ok {
 		return nil, errors.New("sqlcount: prepared statement lacks context support")
@@ -179,7 +189,7 @@ func (s countingStmt) ExecContext(ctx context.Context, args []driver.NamedValue)
 }
 
 func (s countingStmt) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
-	record(ctx)
+	record(ctx, len(args))
 	query, ok := s.Stmt.(driver.StmtQueryContext)
 	if !ok {
 		return nil, errors.New("sqlcount: prepared statement lacks context support")
