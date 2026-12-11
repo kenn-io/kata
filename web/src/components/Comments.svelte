@@ -120,6 +120,7 @@
     commentDraft = draft.text
     replyDraft = draft.reply ? { ...draft.reply, force: false } : undefined
     failedReplyKey = draft.failedKey
+    commentDraftGeneration = draft.fence
     return true
   }
   let commentDraft = $state('')
@@ -193,6 +194,9 @@
   function linkLabel(link: KataCommentLink): string {
     return `${({ reply: 'Replies to', confirm: 'Confirms', refute: 'Refutes', supersede: 'Supersedes' } as Record<string, string>)[link.kind] ?? link.kind} ${link.handle ?? `(${link.status ?? 'unresolved'})`}${link.status && link.handle ? ` (${link.status})` : ''}`
   }
+  // The authority the text was last edited under; renewal blocks posting it
+  // until the user edits it again.
+  let commentDraftGeneration = $state(0)
   let lastDraftResetGeneration = $state<number | null>(null)
   let pendingCommentReset = $state<PendingDraftReset | null>(null)
 
@@ -205,6 +209,9 @@
       return tb - ta
     })
   })
+  const commentDraftFenced = $derived(
+    commentDraft.trim() !== '' && commentDraftGeneration !== draftFenceGeneration,
+  )
 
   // Only the text a post sent clears; anything typed since stays whole.
   function withoutPosted(text: string, posted: string | undefined): string {
@@ -223,23 +230,12 @@
             text,
             reply: replyDraft ? { ...replyDraft } : undefined,
             failedKey: failedReplyKey,
+            fence: commentDraftGeneration,
           },
           inflight,
         )
       }),
   )
-
-  let lastDraftFenceGeneration: number | null = null
-  $effect(() => {
-    const generation = draftFenceGeneration
-    if (lastDraftFenceGeneration !== null && generation !== lastDraftFenceGeneration) {
-      commentDraft = ''
-      replyDraft = undefined
-      failedReplyKey = undefined
-      pendingCommentReset = null
-    }
-    lastDraftFenceGeneration = generation
-  })
 
   $effect(() => {
     const nextGeneration = draftResetGeneration
@@ -260,10 +256,17 @@
     if (value === commentDraft) return
     if (replyDraft?.force) replyDraft = { ...replyDraft, force: false }
     ;[commentDraft, pendingCommentReset] = [value, null]
+    if (!actionsDisabled) commentDraftGeneration = draftFenceGeneration
   }
 
   async function submitComment(): Promise<void> {
-    if (actionsDisabled || evidenceTooShort || (replyDraft && issue.issue.status !== 'open')) return
+    if (
+      actionsDisabled ||
+      commentDraftFenced ||
+      evidenceTooShort ||
+      (replyDraft && issue.issue.status !== 'open')
+    )
+      return
     const draft = commentDraft
     const body = replyDraft ? trimCommentEvidence(draft) : draft.trim()
     if (!body) return
@@ -367,6 +370,7 @@
       class="comment-submit"
       label="Add comment"
       disabled={actionsDisabled ||
+        commentDraftFenced ||
         evidenceTooShort ||
         (replyDraft ? trimCommentEvidence(commentDraft) : commentDraft.trim()) === '' ||
         Boolean(replyDraft && issue.issue.status !== 'open')}
@@ -374,7 +378,7 @@
     {#if duplicateReply}<Button
         size="sm"
         label="Send another reply"
-        disabled={actionsDisabled || evidenceTooShort}
+        disabled={actionsDisabled || commentDraftFenced || evidenceTooShort}
         onclick={() => {
           if (replyDraft) replyDraft = { ...replyDraft, force: true }
           void submitComment()

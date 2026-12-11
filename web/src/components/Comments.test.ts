@@ -66,18 +66,36 @@ describe('Comments', () => {
     expect(screen.getByLabelText<HTMLTextAreaElement>('Comment').value).toBe('')
   })
 
-  it('empties the composer and reply when authority renews', async () => {
-    const view = renderComments({
-      initialReply: { replyTo: 'target-one', kind: 'confirm', force: false },
-      draftFenceGeneration: 0,
-    })
-    await fireEvent.input(screen.getByLabelText('Reply evidence'), {
-      target: { value: 'Old authority draft' },
-    })
+  it('fences an old-authority draft until the user edits it under current authority', async () => {
+    const onAddComment = vi.fn(async () => true)
+    const view = renderComments({ onAddComment, draftFenceGeneration: 0 })
+
+    const composer = screen.getByLabelText<HTMLTextAreaElement>('Comment')
+    await fireEvent.input(composer, { target: { value: 'Old authority draft' } })
     await view.rerender({ draftFenceGeneration: 1 })
 
-    expect(screen.getByLabelText<HTMLTextAreaElement>('Comment').value).toBe('')
-    expect(screen.queryByLabelText('Reply kind')).toBeNull()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add comment' }).disabled).toBe(
+      true,
+    )
+
+    await fireEvent.input(composer, { target: { value: 'Old authority draft, reviewed' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
+
+    expect(onAddComment).toHaveBeenCalledWith('issue-1', 'Old authority draft, reviewed')
+  })
+
+  it('does not accept draft edits made while replacement authority is pending', async () => {
+    const view = renderComments({ draftFenceGeneration: 0 })
+    const composer = screen.getByLabelText<HTMLTextAreaElement>('Comment')
+
+    await fireEvent.input(composer, { target: { value: 'Old authority draft' } })
+    await view.rerender({ actionsDisabled: true, draftFenceGeneration: 1 })
+    await fireEvent.input(composer, { target: { value: 'Edited during renewal' } })
+    await view.rerender({ actionsDisabled: false })
+
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add comment' }).disabled).toBe(
+      true,
+    )
   })
 
   describe('drafts kept while away', () => {
@@ -100,6 +118,20 @@ describe('Comments', () => {
       expect(
         screen.getByRole('radio', { name: 'Confirm, with evidence' }).getAttribute('aria-checked'),
       ).toBe('true')
+    })
+
+    it('stays unpostable when the session renewed while the user was away', async () => {
+      const drafts = new TaskDrafts()
+      const first = renderComments({ drafts, draftFenceGeneration: 0 })
+      await fireEvent.input(composer(), { target: { value: 'Old authority draft' } })
+      first.unmount()
+      renderComments({ drafts, draftFenceGeneration: 1 })
+      const submit = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Add comment' })
+      expect(composer().value).toBe('Old authority draft')
+      expect(submit().disabled).toBe(true)
+
+      await fireEvent.input(composer(), { target: { value: 'Old authority draft, reviewed' } })
+      expect(submit().disabled).toBe(false)
     })
 
     it('forgets a posted comment', async () => {

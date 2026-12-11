@@ -5000,7 +5000,7 @@ describe('App', () => {
     })
   })
 
-  it('empties a comment draft after transparent session renewal', async () => {
+  it('preserves a comment draft during transparent session renewal', async () => {
     history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
     sessionStorage.setItem(
       'kata.web.session.v1',
@@ -5065,6 +5065,11 @@ describe('App', () => {
 
     await waitFor(() => expect(commentRejected).toBe(true))
     await waitFor(() =>
+      expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Comment' }).value).toBe(
+        'Keep this draft',
+      ),
+    )
+    await waitFor(() =>
       expect(sessionStorage.getItem('kata.web.session.v1')).toContain('renewed-session'),
     )
     await waitFor(() => expect(renewedSnapshotAccepted).toBe(true))
@@ -5075,7 +5080,9 @@ describe('App', () => {
       ).toBeNull(),
     )
     await waitFor(() =>
-      expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Comment' }).value).toBe(''),
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add comment' }).disabled).toBe(
+        true,
+      ),
     )
   })
 

@@ -754,12 +754,13 @@
     githubError = ''
   })
   // Unsaved description and comment text outlives a task view; a session end or
-  // server switch destroys the shell, and a renewal clears it here.
+  // server switch destroys the shell. A renewal clears descriptions here, while
+  // comments stay and the composer blocks posting them until edited.
   const taskDrafts = new TaskDrafts()
   let lastTaskDraftFence: number | null = null
   $effect(() => {
     const generation = draftFenceGeneration
-    if (lastTaskDraftFence !== null && generation !== lastTaskDraftFence) taskDrafts.clear()
+    if (lastTaskDraftFence !== null && generation !== lastTaskDraftFence) taskDrafts.bodies.clear()
     lastTaskDraftFence = generation
   })
   let firstDraft = $state('')

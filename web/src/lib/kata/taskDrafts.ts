@@ -19,6 +19,8 @@ export interface CommentDraft {
   reply?: KataCommentReplyIntent | undefined
   // The refused duplicate reply this text belongs to, so its retry offer survives a return.
   failedKey?: string | undefined
+  // The authority generation the text was last edited under.
+  fence: number
 }
 
 interface Entry<T> {
@@ -76,9 +78,4 @@ class DraftMap<T> {
 export class TaskDrafts {
   readonly bodies = new DraftMap<BodyDraft>()
   readonly comments = new DraftMap<CommentDraft>()
-
-  clear(): void {
-    this.bodies.clear()
-    this.comments.clear()
-  }
 }
