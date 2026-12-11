@@ -86,6 +86,14 @@ func decodeCheckpointWithLimit(raw jsontext.Value, taskLimit int) (Checkpoint, e
 			return cp, err
 		}
 	}
+	if len(cp.Published) > maxTasks {
+		return cp, fmt.Errorf("TickTick checkpoint exceeds %d published tasks", maxTasks)
+	}
+	for externalID, revision := range cp.Published {
+		if id, ok := strings.CutPrefix(externalID, "task:"); !ok || ValidateID(id) != nil || revision < 0 {
+			return cp, fmt.Errorf("invalid TickTick published task revision")
+		}
+	}
 	for id, v := range cp.Versions {
 		if ValidateID(id) != nil || len(v.Hash) != 64 || !validTime(v.FirstSeen) || !validTime(v.Version) || v.Version.Before(v.FirstSeen) ||
 			(v.Status != 0 && v.Status != 2 && v.Status != -1) || !utf8.ValidString(v.CompletedTime) || strings.ContainsRune(v.CompletedTime, 0) {

@@ -46,9 +46,9 @@ You can turn on search by meaning from the web UI or from the CLI.
 To enable it in the web UI, open `kata ui`, open **Settings** at the bottom of the sidebar,
 and choose **Turn on** under **Search by meaning**. **Settings** applies to
 every project on the daemon. **Turn on** downloads any missing files and saves
-the setting. When prompted, choose **Restart server…** and confirm.
+the setting. When prompted, choose **Restart Kata…** and confirm.
 
-Every project and client on the daemon disconnects briefly during the restart.
+Anyone else connected to the daemon disconnects briefly during the restart.
 At a stable browser address, a direct local session reconnects automatically,
 while token-login users log in again. If the address changes, run `kata ui` to
 reopen it; if the daemon uses a custom home, set `KATA_HOME` first. Only a
@@ -56,7 +56,7 @@ local owner session or a daemon access administrator can use this action. Other
 viewers, including viewers connected through the daemon switcher, see the
 status.
 
-If **Settings** cannot restart the daemon, run `kata daemon restart` on its
+If **Settings** shows no **Restart Kata…** button, run `kata daemon restart` on the daemon's
 host or restart it through its service manager. Reopen `kata ui` to watch
 indexing progress and any retry errors.
 
