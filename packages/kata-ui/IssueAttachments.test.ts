@@ -312,6 +312,9 @@ it('offers Connect after an upload finds no Docbank, until that file is chosen a
     target: { files: [new File(['a'], 'a.txt')] },
   })
   await waitFor(() => expect(screen.getByText('Connect here')).toBeTruthy())
+  expect(screen.getByRole('alert').querySelector('.kit-notice__message')?.textContent).toBe(
+    "a.txt: Kata isn't connected to Docbank.",
+  )
 
   await fireEvent.change(input, {
     target: { files: [new File(['a'], 'a.txt')] },

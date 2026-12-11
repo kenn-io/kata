@@ -60,7 +60,7 @@
     const split = state.indexOf(':')
     const message = docbankMessages[split < 0 ? state : state.slice(0, split)]
     if (!message) return undefined
-    const hint = split < 0 ? '' : state.slice(split + 1).trim()
+    const hint = split < 0 || (docbankMissing && docbankMissed(state)) ? '' : state.slice(split + 1).trim()
     const sentence = hint && `${hint[0]!.toUpperCase()}${hint.slice(1)}${/[.!?]$/.test(hint) ? '' : '.'}`
     return { message, hint: sentence ? sentence.split('`') : [] }
   }
