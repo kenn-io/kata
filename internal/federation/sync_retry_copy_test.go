@@ -125,7 +125,7 @@ func TestSyncRetryCopierWritesOnlyChanges(t *testing.T) {
 	retries.states[2] = syncRetry{Reason: syncRetryRefused, Failures: 1}
 	copyRetries(ctx)
 	copyRetries(ctx)
-	require.Len(t, reported, 1, "only the first failure in a row is reported")
+	require.Len(t, reported, 2, "each failed save is reported")
 	store.err = nil
 	copyRetries(ctx)
 	require.Len(t, store.saves, 4, "the next tick retries a failed save")

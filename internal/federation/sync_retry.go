@@ -692,18 +692,15 @@ type syncRetryStore interface {
 
 // newSyncRetryCopier returns a function that saves retries' holds to store when
 // they differ from the last set written. A failed save leaves that set alone,
-// so the next call tries again, and onError hears of the first failure in a
-// row. A new copier starts with nothing written: a former leader's row is
+// so the next call tries again. A new copier starts with nothing written: a former leader's row is
 // hidden from readers once its session no longer holds the runner lock.
 func newSyncRetryCopier(store syncRetryStore, retries *SyncRetries, onError func(error)) func(context.Context) {
 	written := map[int64]api.FederationSyncRetry{}
-	failing := false
 	return func(ctx context.Context) {
 		retries.mu.Lock()
 		idle := len(retries.states) == 0 && len(retries.hubs) == 0
 		retries.mu.Unlock()
 		if idle && len(written) == 0 {
-			failing = false
 			return
 		}
 		bindings, err := store.ListFederationBindings(ctx)
@@ -712,7 +709,6 @@ func newSyncRetryCopier(store syncRetryStore, retries *SyncRetries, onError func
 			holds = retries.snapshot(bindings)
 		}
 		if err == nil && maps.Equal(holds, written) {
-			failing = false
 			return
 		}
 		var data []byte
@@ -723,12 +719,11 @@ func newSyncRetryCopier(store syncRetryStore, retries *SyncRetries, onError func
 			err = store.SaveFederationSyncRetries(ctx, data)
 		}
 		if err != nil {
-			if !failing && ctx.Err() == nil && onError != nil {
+			if ctx.Err() == nil && onError != nil {
 				onError(fmt.Errorf("save federation sync retries: %w", err))
 			}
-			failing = true
 			return
 		}
-		written, failing = holds, false
+		written = holds
 	}
 }
