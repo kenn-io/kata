@@ -35,7 +35,10 @@ type daemonSettings struct {
 	backupError func() string
 	// startHelper runs a kata command that outlives this daemon's restart; nil
 	// when the daemon can't restart itself.
-	startHelper       func(exited func(err error, output string), args ...string) error
+	startHelper func(exited func(err error, output string), args ...string) error
+	// generation names the daemon process that asked to connect, so a restart
+	// leaves other daemons in the home alone.
+	generation        string
 	docbankConnecting bool
 	docbankError      string
 }
@@ -98,7 +101,7 @@ func (s *daemonSettings) docbankSetupExited(err error, output string) {
 	if err == nil {
 		// Setup restarts this daemon whenever it writes the section. Still being
 		// here means the section was already there, so restart to load it.
-		s.startDocbankHelperLocked(s.docbankRestartExited, "daemon", "restart")
+		s.startDocbankHelperLocked(s.docbankRestartExited, "daemon", "restart", "--generation", s.generation)
 		return
 	}
 	s.docbankConnecting, s.docbankError = false, helperError(err, output)

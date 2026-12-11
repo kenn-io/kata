@@ -1941,7 +1941,7 @@ func runDaemonProcess(
 				},
 			})
 		}
-		// Settings runs `kata docbank setup`, which restarts this daemon itself.
+		settings.generation = restartGeneration(rec)
 		settings.startHelper = func(exited func(err error, output string), args ...string) error {
 			var output bytes.Buffer
 			return kitdaemon.StartDetached(context.WithoutCancel(ctx), kitdaemon.StartDetachedOptions{

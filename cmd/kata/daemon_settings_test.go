@@ -354,12 +354,13 @@ func TestDaemonSettingsConnectDocbankWhenConnectedRunsNothing(t *testing.T) {
 	require.Empty(t, runs)
 }
 
-// Setup exits cleanly without restarting when config.toml already has the section, so Settings restarts Kata itself.
+// Setup exits cleanly without restarting when config.toml already has the section, so Settings restarts the daemon that asked, and only that one.
 func TestDaemonSettingsConnectDocbankRestartsWhenSetupLeavesDaemonRunning(t *testing.T) {
 	settingsHome(t, "")
 	cfg, err := config.ReadDaemonConfig()
 	require.NoError(t, err)
 	settings := newDaemonSettings(*cfg, "0123456789ab", nil)
+	settings.generation = "4242.1700000000000000000"
 	var runs [][]string
 	var exits []func(error, string)
 	settings.startHelper = func(exited func(error, string), args ...string) error {
@@ -375,7 +376,7 @@ func TestDaemonSettingsConnectDocbankRestartsWhenSetupLeavesDaemonRunning(t *tes
 	require.NoError(t, err)
 	require.True(t, status.Docbank.Connecting)
 	require.Empty(t, status.Docbank.Error)
-	require.Equal(t, [][]string{{"docbank", "setup", "--yes"}, {"daemon", "restart"}}, runs)
+	require.Equal(t, [][]string{{"docbank", "setup", "--yes"}, {"daemon", "restart", "--generation", "4242.1700000000000000000"}}, runs)
 
 	exits[1](errors.New("exit status 1"), "restarting\nkata: another restart is running\n")
 
