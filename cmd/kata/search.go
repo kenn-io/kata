@@ -183,10 +183,8 @@ per match.`,
 						hints = append(hints, cliHint{Code: hint.Code, Message: hint.Message})
 					}
 				}
-				for _, hint := range hints {
-					if bs, err = reportHint(cmd, bs, hint); err != nil {
-						return err
-					}
+				if bs, err = reportHint(cmd, bs, hints...); err != nil {
+					return err
 				}
 			}
 			if err := printSearchResults(cmd, bs, projectName); err != nil {
@@ -219,8 +217,9 @@ per match.`,
 
 // defaultStatusHint returns an excluded_<status> hint when an empty first page
 // was narrowed by [search].default_status and an issue with the other status
-// contains every query word. The probe is lexical because a semantic leg
-// returns the nearest issue for any query. A failed probe returns no hint.
+// contains every query word. The probe is lexical because a semantic leg can
+// return near neighbours that contain none of the words. A failed probe
+// returns no hint.
 func defaultStatusHint(ctx context.Context, cmd *cobra.Command, apiClient *kataclient.Client, pid int64, params generated.SearchIssuesQuery, defaulted string, emptyFirstPage bool) ([]cliHint, error) {
 	hidden := map[string]string{"open": "closed", "closed": "open"}[defaulted]
 	if hidden == "" || !emptyFirstPage || (flags.Quiet && currentOutputMode() != outputJSON) {

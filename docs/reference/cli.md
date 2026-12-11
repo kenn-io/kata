@@ -975,7 +975,7 @@ This hint replaces the every-word hint above. An explicit `--status` prints no
 such hint. `--quiet` suppresses it on stderr. JSON output, with or without
 `--quiet`, includes a `hints` entry with code `excluded_closed` or
 `excluded_open`, the message, and `next`, a retry command that keeps your
-scope, output, mode, limit and label flags.
+scope, output, mode, limit, `--include-deleted` and label flags.
 
 When a local daemon has search by meaning turned off, the first page of
 `kata search` prints a setup hint to stderr, including with `--lexical`, naming

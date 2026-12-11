@@ -640,6 +640,11 @@ func TestSearch_DefaultStatusHint(t *testing.T) {
 	_, stderr, err = runCLIWithErr(t, env, dir, "--agent", "search", "needle")
 	require.NoError(t, err)
 	assert.Equal(t, "Hint: "+strings.Replace(got.Hints[0].Message, "--json", "--agent", 1)+"\n", stderr)
+
+	// Human output may also carry the search-by-meaning setup hint.
+	_, stderr, err = runCLIWithErr(t, env, dir, "search", "needle")
+	require.NoError(t, err)
+	assert.Contains(t, stderr, "Hint: "+strings.NewReplacer(" --json", "", " '--json'", "").Replace(got.Hints[0].Message)+"\n")
 }
 
 // The lexical probe for the hidden status runs once, with the search's filters,

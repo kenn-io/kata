@@ -559,7 +559,8 @@ daemon. The daemon ignores `default_status`, and `kata doctor` checks it.
 
 When the default leaves the first page of a search empty but an issue with the
 other status contains every query word, `kata search` prints a hint with a
-`--status all` retry. An explicit `--status` never prints it.
+`--status all` retry. An explicit `--status` never prints it, and `--quiet`
+hides it outside JSON output.
 
 ## Agent hook preferences
 
