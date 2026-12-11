@@ -1,8 +1,11 @@
- Project: example-project                                       kata カタ · dev
-kata カタ jobs runs [workflows]
+ kata カタ jobs runs [workflows]                 Project: example-project · dev
  workflows / Summary flow
 
-▶
+▶ Author:  worker (creator)
+  Actor:   unknown
+  Runtime: unknown
+  Updated: 05-01 12:00
+
   About
   A daily report
 
@@ -16,9 +19,6 @@ kata カタ jobs runs [workflows]
   Retries: 2
   echo first
   echo second
-  {
-    "shell": "sh"
-  }
 
  j/k move▕ ↵/l follow▕ h/esc back▕ n/e new/edit▕ x archive▕ r refresh▕ 1-4 tabs
  ? help  ▕ q quit

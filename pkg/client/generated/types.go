@@ -168,7 +168,10 @@ func (a AliasInput) Validate() error {
 }
 
 type AllCronJobsResponseBody struct {
-	Jobs     []CronJob          `json:"jobs" validate:"required"`
+	Jobs []CronJob `json:"jobs" validate:"required"`
+
+	// LastRuns Each listed job's latest run by creation time, then UID, keyed by job UID; a job that never ran has no entry
+	LastRuns map[string]CronRun `json:"last_runs"`
 	Projects []CronFleetProject `json:"projects" validate:"required"`
 }
 
@@ -181,6 +184,13 @@ func (a AllCronJobsResponseBody) Validate() error {
 		if v, ok := any(item).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append(fmt.Sprintf("Jobs[%d]", i), err)
+			}
+		}
+	}
+	for k, v := range a.LastRuns {
+		if validator, ok := any(v).(runtime.Validator); ok {
+			if err := validator.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("LastRuns[%s]", k), err)
 			}
 		}
 	}
@@ -360,6 +370,58 @@ func (a AuthInfoOut) Validate() error {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("Scope", err)
 			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type BeatCronRuntimeBody struct {
+	Actor           *string                   `json:"actor,omitempty"`
+	Adapter         string                    `json:"adapter" validate:"required"`
+	AdapterVersion  *string                   `json:"adapter_version,omitempty"`
+	IntervalSeconds *int64                    `json:"interval_seconds,omitempty" validate:"omitempty,gte=10,lte=3600"`
+	Label           string                    `json:"label" validate:"required"`
+	State           *BeatCronRuntimeBodyState `json:"state,omitempty"`
+}
+
+func (b BeatCronRuntimeBody) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(b.Adapter, "required"); err != nil {
+		errors = errors.Append("Adapter", err)
+	}
+	if b.IntervalSeconds != nil {
+		if err := typesValidator.Var(b.IntervalSeconds, "omitempty,gte=10,lte=3600"); err != nil {
+			errors = errors.Append("IntervalSeconds", err)
+		}
+	}
+	if err := typesValidator.Var(b.Label, "required"); err != nil {
+		errors = errors.Append("Label", err)
+	}
+	if b.State != nil {
+		if v, ok := any(b.State).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("State", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type BeatCronRuntimeResponseBody struct {
+	Runtime Runtime `json:"runtime"`
+}
+
+func (b BeatCronRuntimeResponseBody) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(b.Runtime).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Runtime", err)
 		}
 	}
 	if len(errors) == 0 {
@@ -866,20 +928,21 @@ func (c CollisionPeer) Validate() error {
 }
 
 type Comment struct {
-	AccountableActor *string              `json:"accountable_actor,omitempty"`
-	Author           string               `json:"author" validate:"required"`
-	AuthorityUID     *string              `json:"authority_uid,omitempty"`
-	Body             string               `json:"body" validate:"required"`
-	CreatedAt        time.Time            `json:"created_at" validate:"required"`
-	EditedAt         *time.Time           `json:"edited_at,omitempty"`
-	ID               int64                `json:"id"`
-	IssueID          int64                `json:"issue_id"`
-	ReplyKind        *string              `json:"reply_kind,omitempty"`
-	ReplyToUID       *string              `json:"reply_to_uid,omitempty"`
-	SourceActor      *string              `json:"source_actor,omitempty"`
-	Teammate         *string              `json:"teammate,omitempty"`
-	UID              string               `json:"uid" validate:"required"`
-	Verification     *CommentVerification `json:"verification,omitempty"`
+	AccountableActor   *string              `json:"accountable_actor,omitempty"`
+	AttributedTeammate *string              `json:"attributed_teammate,omitempty"`
+	Author             string               `json:"author" validate:"required"`
+	AuthorityUID       *string              `json:"authority_uid,omitempty"`
+	Body               string               `json:"body" validate:"required"`
+	CreatedAt          time.Time            `json:"created_at" validate:"required"`
+	EditedAt           *time.Time           `json:"edited_at,omitempty"`
+	ID                 int64                `json:"id"`
+	IssueID            int64                `json:"issue_id"`
+	ReplyKind          *string              `json:"reply_kind,omitempty"`
+	ReplyToUID         *string              `json:"reply_to_uid,omitempty"`
+	SourceActor        *string              `json:"source_actor,omitempty"`
+	Teammate           *string              `json:"teammate,omitempty"`
+	UID                string               `json:"uid" validate:"required"`
+	Verification       *CommentVerification `json:"verification,omitempty"`
 }
 
 func (c Comment) Validate() error {
@@ -910,20 +973,21 @@ func (c Comment) Validate() error {
 }
 
 type CommentLink struct {
-	Author       *string    `json:"author,omitempty"`
-	Body         *string    `json:"body,omitempty"`
-	CreatedAt    *time.Time `json:"created_at,omitempty"`
-	EditedAt     *time.Time `json:"edited_at,omitempty"`
-	Handle       *string    `json:"handle,omitempty"`
-	IssueShortID *string    `json:"issue_short_id,omitempty"`
-	IssueUID     *string    `json:"issue_uid,omitempty"`
-	Kind         string     `json:"kind" validate:"required"`
-	ProjectID    *int64     `json:"project_id,omitempty"`
-	ProjectUID   *string    `json:"project_uid,omitempty"`
-	Status       *string    `json:"status,omitempty"`
-	TargetEdited *bool      `json:"target_edited,omitempty"`
-	Teammate     *string    `json:"teammate,omitempty"`
-	UID          *string    `json:"uid,omitempty"`
+	AttributedTeammate *string    `json:"attributed_teammate,omitempty"`
+	Author             *string    `json:"author,omitempty"`
+	Body               *string    `json:"body,omitempty"`
+	CreatedAt          *time.Time `json:"created_at,omitempty"`
+	EditedAt           *time.Time `json:"edited_at,omitempty"`
+	Handle             *string    `json:"handle,omitempty"`
+	IssueShortID       *string    `json:"issue_short_id,omitempty"`
+	IssueUID           *string    `json:"issue_uid,omitempty"`
+	Kind               string     `json:"kind" validate:"required"`
+	ProjectID          *int64     `json:"project_id,omitempty"`
+	ProjectUID         *string    `json:"project_uid,omitempty"`
+	Status             *string    `json:"status,omitempty"`
+	TargetEdited       *bool      `json:"target_edited,omitempty"`
+	Teammate           *string    `json:"teammate,omitempty"`
+	UID                *string    `json:"uid,omitempty"`
 }
 
 func (c CommentLink) Validate() error {
@@ -932,6 +996,7 @@ func (c CommentLink) Validate() error {
 
 type CommentOut struct {
 	AccountableActor   *string                 `json:"accountable_actor,omitempty"`
+	AttributedTeammate *string                 `json:"attributed_teammate,omitempty"`
 	Author             string                  `json:"author" validate:"required"`
 	AuthorityUID       *string                 `json:"authority_uid,omitempty"`
 	Backlinks          []CommentLink           `json:"backlinks,omitempty"`
@@ -1555,6 +1620,74 @@ func (c CronDefinitionVersion) Validate() error {
 	return errors
 }
 
+type CronDispatchExplanation struct {
+	EvaluatedAt    time.Time                            `json:"evaluated_at" validate:"required"`
+	Gate           RecurringExplanation                 `json:"gate"`
+	JobUID         string                               `json:"job_uid" validate:"required"`
+	Last           *CronDispatchExplanation_Last        `json:"last"`
+	LastNonIdle    *CronDispatchExplanation_LastNonIdle `json:"last_non_idle"`
+	ObservingSince *time.Time                           `json:"observing_since,omitempty"`
+}
+
+func (c CronDispatchExplanation) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(c.EvaluatedAt, "required"); err != nil {
+		errors = errors.Append("EvaluatedAt", err)
+	}
+	if v, ok := any(c.Gate).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Gate", err)
+		}
+	}
+	if err := typesValidator.Var(c.JobUID, "required"); err != nil {
+		errors = errors.Append("JobUID", err)
+	}
+	if c.Last != nil {
+		if v, ok := any(c.Last).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Last", err)
+			}
+		}
+	}
+	if c.LastNonIdle != nil {
+		if v, ok := any(c.LastNonIdle).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("LastNonIdle", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type CronDispatchExplanation_Last struct {
+	At                 time.Time `json:"at" validate:"required"`
+	DefinitionEventUID string    `json:"definition_event_uid" validate:"required"`
+	Delivered          int64     `json:"delivered"`
+	Detail             *string   `json:"detail,omitempty"`
+	More               bool      `json:"more"`
+	Reason             string    `json:"reason" validate:"required"`
+}
+
+func (c CronDispatchExplanation_Last) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(c))
+}
+
+type CronDispatchExplanation_LastNonIdle struct {
+	At                 time.Time `json:"at" validate:"required"`
+	DefinitionEventUID string    `json:"definition_event_uid" validate:"required"`
+	Delivered          int64     `json:"delivered"`
+	Detail             *string   `json:"detail,omitempty"`
+	More               bool      `json:"more"`
+	Reason             string    `json:"reason" validate:"required"`
+}
+
+func (c CronDispatchExplanation_LastNonIdle) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(c))
+}
+
 type CronExecutionPolicy struct {
 	MemberActor *string                   `json:"member_actor,omitempty"`
 	Mode        CronExecutionPolicyMode   `json:"mode" validate:"required"`
@@ -1597,6 +1730,7 @@ type CronJob struct {
 	DefinitionEventUID string                    `json:"definition_event_uid" validate:"required"`
 	DefinitionHlc      HLC                       `json:"definition_hlc"`
 	DeletedAt          *time.Time                `json:"deleted_at,omitempty"`
+	Delivery           *CronJobDelivery          `json:"delivery,omitempty"`
 	ID                 int64                     `json:"id"`
 	Name               string                    `json:"name" validate:"required"`
 	ProjectID          int64                     `json:"project_id"`
@@ -1627,6 +1761,13 @@ func (c CronJob) Validate() error {
 	if v, ok := any(c.DefinitionHlc).(runtime.Validator); ok {
 		if err := v.Validate(); err != nil {
 			errors = errors.Append("DefinitionHlc", err)
+		}
+	}
+	if c.Delivery != nil {
+		if v, ok := any(c.Delivery).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Delivery", err)
+			}
 		}
 	}
 	if err := typesValidator.Var(c.Name, "required"); err != nil {
@@ -1756,6 +1897,59 @@ func (c CronJobDefinitionResponse) Validate() error {
 		if err := v.Validate(); err != nil {
 			errors = errors.Append("Trigger", err)
 		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type CronJobDelivery struct {
+	Anchor       *time.Time                `json:"anchor,omitempty"`
+	Authority    string                    `json:"authority" validate:"required"`
+	DeliversHere bool                      `json:"delivers_here"`
+	ErrorData    *string                   `json:"error,omitempty"`
+	EvaluatedAt  time.Time                 `json:"evaluated_at" validate:"required"`
+	LastChild    *RecurringChild           `json:"last_child,omitempty"`
+	NextDueAt    *time.Time                `json:"next_due_at,omitempty"`
+	Pending      *RecurringDeliveryPending `json:"pending,omitempty"`
+	Reason       *string                   `json:"reason,omitempty"`
+	Scan         *RecurringDeliveryScan    `json:"scan,omitempty"`
+	State        string                    `json:"state" validate:"required"`
+	Through      *time.Time                `json:"through,omitempty"`
+}
+
+func (c CronJobDelivery) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(c.Authority, "required"); err != nil {
+		errors = errors.Append("Authority", err)
+	}
+	if err := typesValidator.Var(c.EvaluatedAt, "required"); err != nil {
+		errors = errors.Append("EvaluatedAt", err)
+	}
+	if c.LastChild != nil {
+		if v, ok := any(c.LastChild).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("LastChild", err)
+			}
+		}
+	}
+	if c.Pending != nil {
+		if v, ok := any(c.Pending).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Pending", err)
+			}
+		}
+	}
+	if c.Scan != nil {
+		if v, ok := any(c.Scan).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Scan", err)
+			}
+		}
+	}
+	if err := typesValidator.Var(c.State, "required"); err != nil {
+		errors = errors.Append("State", err)
 	}
 	if len(errors) == 0 {
 		return nil
@@ -2131,6 +2325,49 @@ type CronRunFilters struct {
 	Since         *time.Time `json:"since,omitempty"`
 	Status        []string   `json:"status,omitempty"`
 	Teammate      []string   `json:"teammate,omitempty"`
+}
+
+type CronRunPruneGroup struct {
+	Counts          map[string]int64 `json:"counts"`
+	JobUID          *string          `json:"job_uid,omitempty"`
+	Name            *string          `json:"name,omitempty"`
+	NewestCreatedAt time.Time        `json:"newest_created_at" validate:"required"`
+	OldestCreatedAt time.Time        `json:"oldest_created_at" validate:"required"`
+	Pruned          int64            `json:"pruned"`
+	Retained        int64            `json:"retained"`
+	WorkflowUID     *string          `json:"workflow_uid,omitempty"`
+}
+
+func (c CronRunPruneGroup) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(c))
+}
+
+type CronRunPruneResult struct {
+	DryRun              bool                `json:"dry_run"`
+	EventsDeleted       int64               `json:"events_deleted"`
+	Groups              []CronRunPruneGroup `json:"groups" validate:"required"`
+	More                bool                `json:"more"`
+	Pruned              int64               `json:"pruned"`
+	ReplicasWillRebuild *bool               `json:"replicas_will_rebuild,omitempty"`
+	Retained            int64               `json:"retained"`
+}
+
+func (c CronRunPruneResult) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(c.Groups, "required"); err != nil {
+		errors = errors.Append("Groups", err)
+	}
+	for i, item := range c.Groups {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Groups[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type CronRunResponseBody struct {
@@ -3231,6 +3468,7 @@ func (e Event) Validate() error {
 
 type EventEnvelope struct {
 	Actor               string          `json:"actor" validate:"required"`
+	AttributedTeammate  *string         `json:"attributed_teammate,omitempty"`
 	ContentHash         string          `json:"content_hash" validate:"required"`
 	CreatedAt           time.Time       `json:"created_at" validate:"required"`
 	EventID             int64           `json:"event_id"`
@@ -4782,6 +5020,7 @@ type IssueOut struct {
 	ShortID         string                `json:"short_id" validate:"required"`
 	SourceActor     *string               `json:"source_actor,omitempty"`
 	Status          string                `json:"status" validate:"required"`
+	Successor       *IssueRef             `json:"successor,omitempty"`
 	Teammate        *string               `json:"teammate,omitempty"`
 	Title           string                `json:"title" validate:"required"`
 	UID             string                `json:"uid" validate:"required"`
@@ -4846,6 +5085,13 @@ func (i IssueOut) Validate() error {
 	}
 	if err := typesValidator.Var(i.Status, "required"); err != nil {
 		errors = errors.Append("Status", err)
+	}
+	if i.Successor != nil {
+		if v, ok := any(i.Successor).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Successor", err)
+			}
+		}
 	}
 	if err := typesValidator.Var(i.Title, "required"); err != nil {
 		errors = errors.Append("Title", err)
@@ -5337,8 +5583,11 @@ func (l ListAllIssuesResponseBody) Validate() error {
 }
 
 type ListCronJobsResponseBody struct {
-	Controls     []string                                                            `json:"controls,omitempty"`
-	Jobs         []CronJob                                                           `json:"jobs" validate:"required"`
+	Controls []string  `json:"controls,omitempty"`
+	Jobs     []CronJob `json:"jobs" validate:"required"`
+
+	// LastRuns Each listed job's latest run by creation time, then UID, keyed by job UID; a job that never ran has no entry
+	LastRuns     map[string]CronRun                                                  `json:"last_runs"`
 	Passovers    map[string]*ListCronJobsResponseBody_Passovers_AdditionalProperties `json:"passovers"`
 	ProjectPause *ListCronJobsResponseBody_ProjectPause                              `json:"project_pause"`
 }
@@ -5352,6 +5601,13 @@ func (l ListCronJobsResponseBody) Validate() error {
 		if v, ok := any(item).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append(fmt.Sprintf("Jobs[%d]", i), err)
+			}
+		}
+	}
+	for k, v := range l.LastRuns {
+		if validator, ok := any(v).(runtime.Validator); ok {
+			if err := validator.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("LastRuns[%s]", k), err)
 			}
 		}
 	}
@@ -5411,7 +5667,8 @@ func (l ListCronVersionsResponseBody) Validate() error {
 }
 
 type ListCronWorkflowsResponseBody struct {
-	Workflows []CronWorkflow `json:"workflows" validate:"required"`
+	HeldWorkflowUids []string       `json:"held_workflow_uids,omitempty"`
+	Workflows        []CronWorkflow `json:"workflows" validate:"required"`
 }
 
 func (l ListCronWorkflowsResponseBody) Validate() error {
@@ -5495,6 +5752,7 @@ type ListGlobalIssueOut struct {
 	ShortID         string                          `json:"short_id" validate:"required"`
 	SourceActor     *string                         `json:"source_actor,omitempty"`
 	Status          string                          `json:"status" validate:"required"`
+	Successor       *IssueRef                       `json:"successor,omitempty"`
 	Teammate        *string                         `json:"teammate,omitempty"`
 	Title           string                          `json:"title" validate:"required"`
 	UID             string                          `json:"uid" validate:"required"`
@@ -5562,6 +5820,13 @@ func (l ListGlobalIssueOut) Validate() error {
 	}
 	if err := typesValidator.Var(l.Status, "required"); err != nil {
 		errors = errors.Append("Status", err)
+	}
+	if l.Successor != nil {
+		if v, ok := any(l.Successor).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Successor", err)
+			}
+		}
 	}
 	if err := typesValidator.Var(l.Title, "required"); err != nil {
 		errors = errors.Append("Title", err)
@@ -6174,10 +6439,13 @@ type NotifyIssueRequestBody struct {
 	Re        *string `json:"re,omitempty"`
 
 	// Replace false answers 409 notification_held instead of replacing the recipient's held request; absent means true
-	Replace   *bool   `json:"replace,omitempty"`
-	Teammate  *string `json:"teammate,omitempty"`
-	Teammates *bool   `json:"teammates,omitempty"`
-	To        *string `json:"to,omitempty"`
+	Replace *bool `json:"replace,omitempty"`
+
+	// ScheduledOn Set the issue schedule atomically with the request; accepts the same dates as kata schedule.
+	ScheduledOn *string `json:"scheduled_on,omitempty"`
+	Teammate    *string `json:"teammate,omitempty"`
+	Teammates   *bool   `json:"teammates,omitempty"`
+	To          *string `json:"to,omitempty"`
 }
 
 func (n NotifyIssueRequestBody) Validate() error {
@@ -6745,6 +7013,20 @@ func (p ProjectStatsOut) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(p))
 }
 
+type PruneCronRunsBody struct {
+	Actor       *string   `json:"actor,omitempty"`
+	Before      time.Time `json:"before" validate:"required"`
+	DryRun      *bool     `json:"dry_run,omitempty"`
+	JobUID      *string   `json:"job_uid,omitempty" validate:"omitempty,max=26,min=26"`
+	Keep        *int64    `json:"keep,omitempty" validate:"omitempty,gte=1,lte=1000"`
+	Limit       *int64    `json:"limit,omitempty" validate:"omitempty,gte=1,lte=20000"`
+	WorkflowUID *string   `json:"workflow_uid,omitempty" validate:"omitempty,max=26,min=26"`
+}
+
+func (p PruneCronRunsBody) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(p))
+}
+
 type PurgeLog struct {
 	Actor                  string    `json:"actor" validate:"required"`
 	CommentCount           int64     `json:"comment_count"`
@@ -7060,6 +7342,7 @@ type ReadyGlobalIssueOut struct {
 	ShortID         string                           `json:"short_id" validate:"required"`
 	SourceActor     *string                          `json:"source_actor,omitempty"`
 	Status          string                           `json:"status" validate:"required"`
+	Successor       *IssueRef                        `json:"successor,omitempty"`
 	Teammate        *string                          `json:"teammate,omitempty"`
 	Title           string                           `json:"title" validate:"required"`
 	UID             string                           `json:"uid" validate:"required"`
@@ -7127,6 +7410,13 @@ func (r ReadyGlobalIssueOut) Validate() error {
 	}
 	if err := typesValidator.Var(r.Status, "required"); err != nil {
 		errors = errors.Append("Status", err)
+	}
+	if r.Successor != nil {
+		if v, ok := any(r.Successor).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Successor", err)
+			}
+		}
 	}
 	if err := typesValidator.Var(r.Title, "required"); err != nil {
 		errors = errors.Append("Title", err)
@@ -7325,6 +7615,39 @@ type RecurrenceTemplateUpdateInput struct {
 	Owner         *string         `json:"owner,omitempty"`
 	Priority      *int64          `json:"priority,omitempty"`
 	Title         *string         `json:"title,omitempty"`
+}
+
+type RecurringChild struct {
+	ScheduledAt time.Time `json:"scheduled_at" validate:"required"`
+	UID         string    `json:"uid" validate:"required"`
+}
+
+func (r RecurringChild) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(r))
+}
+
+type RecurringDeliveryPending struct {
+	Count  int64      `json:"count"`
+	More   bool       `json:"more"`
+	Oldest *time.Time `json:"oldest,omitempty"`
+}
+
+type RecurringDeliveryScan struct {
+	Cursor time.Time `json:"cursor" validate:"required"`
+	Until  time.Time `json:"until" validate:"required"`
+}
+
+func (r RecurringDeliveryScan) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(r))
+}
+
+type RecurringExplanation struct {
+	Detail *string `json:"detail,omitempty"`
+	Reason string  `json:"reason" validate:"required"`
+}
+
+func (r RecurringExplanation) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(r))
 }
 
 type RelayAcceptance struct {
@@ -8095,6 +8418,113 @@ func (r RunUsage) Validate() error {
 	return errors
 }
 
+type Runtime struct {
+	Actor           string        `json:"actor" validate:"required"`
+	Adapter         string        `json:"adapter" validate:"required"`
+	AdapterVersion  *string       `json:"adapter_version,omitempty"`
+	ExpiresAt       time.Time     `json:"expires_at" validate:"required"`
+	FirstSeenAt     time.Time     `json:"first_seen_at" validate:"required"`
+	IntervalSeconds *int64        `json:"interval_seconds,omitempty" validate:"omitempty,gte=10,lte=3600"`
+	Label           string        `json:"label" validate:"required"`
+	LastSeenAt      time.Time     `json:"last_seen_at" validate:"required"`
+	RuntimeUID      string        `json:"runtime_uid" validate:"required"`
+	State           *RuntimeState `json:"state,omitempty"`
+	Status          RuntimeStatus `json:"status" validate:"required"`
+}
+
+func (r Runtime) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(r.Actor, "required"); err != nil {
+		errors = errors.Append("Actor", err)
+	}
+	if err := typesValidator.Var(r.Adapter, "required"); err != nil {
+		errors = errors.Append("Adapter", err)
+	}
+	if err := typesValidator.Var(r.ExpiresAt, "required"); err != nil {
+		errors = errors.Append("ExpiresAt", err)
+	}
+	if err := typesValidator.Var(r.FirstSeenAt, "required"); err != nil {
+		errors = errors.Append("FirstSeenAt", err)
+	}
+	if r.IntervalSeconds != nil {
+		if err := typesValidator.Var(r.IntervalSeconds, "omitempty,gte=10,lte=3600"); err != nil {
+			errors = errors.Append("IntervalSeconds", err)
+		}
+	}
+	if err := typesValidator.Var(r.Label, "required"); err != nil {
+		errors = errors.Append("Label", err)
+	}
+	if err := typesValidator.Var(r.LastSeenAt, "required"); err != nil {
+		errors = errors.Append("LastSeenAt", err)
+	}
+	if err := typesValidator.Var(r.RuntimeUID, "required"); err != nil {
+		errors = errors.Append("RuntimeUID", err)
+	}
+	if r.State != nil {
+		if v, ok := any(r.State).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("State", err)
+			}
+		}
+	}
+	if v, ok := any(r.Status).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Status", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type RuntimeInventory struct {
+	DaemonStartedAt time.Time        `json:"daemon_started_at" validate:"required"`
+	Runtimes        []Runtime        `json:"runtimes" validate:"required"`
+	Warnings        []RuntimeWarning `json:"warnings" validate:"required"`
+}
+
+func (r RuntimeInventory) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(r.DaemonStartedAt, "required"); err != nil {
+		errors = errors.Append("DaemonStartedAt", err)
+	}
+	if err := typesValidator.Var(r.Runtimes, "required"); err != nil {
+		errors = errors.Append("Runtimes", err)
+	}
+	for i, item := range r.Runtimes {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Runtimes[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(r.Warnings, "required"); err != nil {
+		errors = errors.Append("Warnings", err)
+	}
+	for i, item := range r.Warnings {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Warnings[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type RuntimeWarning struct {
+	Adapter *string `json:"adapter,omitempty"`
+	Code    string  `json:"code" validate:"required"`
+	Message string  `json:"message" validate:"required"`
+}
+
+func (r RuntimeWarning) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(r))
+}
+
 type ScheduleFire struct {
 	At    *time.Time `json:"at" validate:"required"`
 	Local string     `json:"local" validate:"required"`
@@ -8171,9 +8601,10 @@ func (s SchedulePreview) Validate() error {
 }
 
 type SearchHit struct {
-	Issue     Issue    `json:"issue"`
-	MatchedIn []string `json:"matched_in" validate:"required"`
-	Score     float64  `json:"score"`
+	Issue     Issue     `json:"issue"`
+	MatchedIn []string  `json:"matched_in" validate:"required"`
+	Score     float64   `json:"score"`
+	Successor *IssueRef `json:"successor,omitempty"`
 
 	// WebURL Browser URL for this issue in the owning daemon.
 	WebURL *string `json:"web_url,omitempty"`
@@ -8188,6 +8619,13 @@ func (s SearchHit) Validate() error {
 	}
 	if err := typesValidator.Var(s.MatchedIn, "required"); err != nil {
 		errors = errors.Append("MatchedIn", err)
+	}
+	if s.Successor != nil {
+		if v, ok := any(s.Successor).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Successor", err)
+			}
+		}
 	}
 	if len(errors) == 0 {
 		return nil
@@ -8290,6 +8728,109 @@ func (s SetProjectAccessRequestBody) Validate() error {
 	return errors
 }
 
+type ShowCronJobResponseBody struct {
+	Job CronJob `json:"job"`
+
+	// LastRun The job's latest run by creation time, then UID; null when it never ran
+	LastRun  *ShowCronJobResponseBody_LastRun  `json:"last_run"`
+	Passover *ShowCronJobResponseBody_Passover `json:"passover"`
+}
+
+func (s ShowCronJobResponseBody) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(s.Job).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Job", err)
+		}
+	}
+	if s.LastRun != nil {
+		if v, ok := any(s.LastRun).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("LastRun", err)
+			}
+		}
+	}
+	if s.Passover != nil {
+		if v, ok := any(s.Passover).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Passover", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+// ShowCronJobResponseBody_LastRun The job's latest run by creation time, then UID; null when it never ran
+type ShowCronJobResponseBody_LastRun struct {
+	Actor                      string          `json:"actor" validate:"required"`
+	CreatedAt                  time.Time       `json:"created_at" validate:"required"`
+	DefinitionEventUID         *string         `json:"definition_event_uid,omitempty"`
+	EndedAt                    *time.Time      `json:"ended_at,omitempty"`
+	ExecutorLabel              *string         `json:"executor_label,omitempty"`
+	ID                         int64           `json:"id"`
+	IssueShortID               *string         `json:"issue_short_id,omitempty"`
+	IssueUID                   *string         `json:"issue_uid,omitempty"`
+	JobName                    *string         `json:"job_name,omitempty"`
+	JobUID                     *string         `json:"job_uid,omitempty"`
+	OccurrenceKey              *string         `json:"occurrence_key,omitempty"`
+	ProjectID                  int64           `json:"project_id"`
+	Revision                   int64           `json:"revision"`
+	Staleness                  *RunStaleness   `json:"staleness,omitempty"`
+	StartedAt                  *time.Time      `json:"started_at,omitempty"`
+	Status                     string          `json:"status" validate:"required"`
+	Summary                    SummaryResponse `json:"summary"`
+	Teammate                   *string         `json:"teammate,omitempty"`
+	UID                        string          `json:"uid" validate:"required"`
+	UpdatedAt                  time.Time       `json:"updated_at" validate:"required"`
+	WorkflowDefinitionEventUID *string         `json:"workflow_definition_event_uid,omitempty"`
+	WorkflowName               *string         `json:"workflow_name,omitempty"`
+	WorkflowUID                *string         `json:"workflow_uid,omitempty"`
+}
+
+func (s ShowCronJobResponseBody_LastRun) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(s.Actor, "required"); err != nil {
+		errors = errors.Append("Actor", err)
+	}
+	if err := typesValidator.Var(s.CreatedAt, "required"); err != nil {
+		errors = errors.Append("CreatedAt", err)
+	}
+	if s.Staleness != nil {
+		if v, ok := any(s.Staleness).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Staleness", err)
+			}
+		}
+	}
+	if err := typesValidator.Var(s.Status, "required"); err != nil {
+		errors = errors.Append("Status", err)
+	}
+	if v, ok := any(s.Summary).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Summary", err)
+		}
+	}
+	if err := typesValidator.Var(s.UID, "required"); err != nil {
+		errors = errors.Append("UID", err)
+	}
+	if err := typesValidator.Var(s.UpdatedAt, "required"); err != nil {
+		errors = errors.Append("UpdatedAt", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type ShowCronJobResponseBody_Passover struct {
+	Invalid *bool      `json:"invalid,omitempty"`
+	Scope   *string    `json:"scope,omitempty"`
+	Through *time.Time `json:"through,omitempty"`
+}
+
 type ShowIssueOut struct {
 	AccountableActor    *string    `json:"accountable_actor,omitempty"`
 	AssignmentExpiresOn *time.Time `json:"assignment_expires_on,omitempty"`
@@ -8320,6 +8861,7 @@ type ShowIssueOut struct {
 	ShortID         string                    `json:"short_id" validate:"required"`
 	SourceActor     *string                   `json:"source_actor,omitempty"`
 	Status          string                    `json:"status" validate:"required"`
+	Successor       *IssueRef                 `json:"successor,omitempty"`
 	Teammate        *string                   `json:"teammate,omitempty"`
 	Title           string                    `json:"title" validate:"required"`
 	UID             string                    `json:"uid" validate:"required"`
@@ -8346,6 +8888,13 @@ func (s ShowIssueOut) Validate() error {
 	}
 	if err := typesValidator.Var(s.Status, "required"); err != nil {
 		errors = errors.Append("Status", err)
+	}
+	if s.Successor != nil {
+		if v, ok := any(s.Successor).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Successor", err)
+			}
+		}
 	}
 	if err := typesValidator.Var(s.Title, "required"); err != nil {
 		errors = errors.Append("Title", err)
@@ -9072,6 +9621,33 @@ func (u UIGraphUnresolvedRef) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(u))
 }
 
+type UIHistoryEvent struct {
+	Actor               string    `json:"actor" validate:"required"`
+	AttributedTeammate  *string   `json:"attributed_teammate,omitempty"`
+	ContentHash         string    `json:"content_hash" validate:"required"`
+	CreatedAt           time.Time `json:"created_at" validate:"required"`
+	HlcCounter          int64     `json:"hlc_counter"`
+	HlcPhysicalMs       int64     `json:"hlc_physical_ms"`
+	ID                  int64     `json:"id"`
+	IssueID             *int64    `json:"issue_id,omitempty"`
+	IssueShortID        *string   `json:"issue_short_id,omitempty"`
+	IssueUID            *string   `json:"issue_uid,omitempty"`
+	OriginInstanceUID   string    `json:"origin_instance_uid" validate:"required"`
+	Payload             string    `json:"payload" validate:"required"`
+	ProjectID           int64     `json:"project_id"`
+	ProjectName         string    `json:"project_name" validate:"required"`
+	ProjectUID          string    `json:"project_uid" validate:"required"`
+	RelatedIssueID      *int64    `json:"related_issue_id,omitempty"`
+	RelatedIssueShortID *string   `json:"related_issue_short_id,omitempty"`
+	RelatedIssueUID     *string   `json:"related_issue_uid,omitempty"`
+	Type                string    `json:"type" validate:"required"`
+	UID                 string    `json:"uid" validate:"required"`
+}
+
+func (u UIHistoryEvent) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(u))
+}
+
 type UIIssue struct {
 	AccountableActor    *string              `json:"accountable_actor,omitempty"`
 	AssignmentExpiresOn *time.Time           `json:"assignment_expires_on,omitempty"`
@@ -9315,14 +9891,14 @@ func (u UIReferencesResponseBody) Validate() error {
 }
 
 type UISelectedAuthority struct {
-	Comments            []CommentOut `json:"comments" validate:"required"`
-	EffectiveCloseEvent *Event       `json:"effective_close_event,omitempty"`
-	History             []Event      `json:"history" validate:"required"`
-	Issue               *UIIssue     `json:"issue,omitempty"`
-	Labels              []IssueLabel `json:"labels" validate:"required"`
-	Links               []UILink     `json:"links" validate:"required"`
-	Recurrences         []Recurrence `json:"recurrences" validate:"required"`
-	State               string       `json:"state" validate:"required"`
+	Comments            []CommentOut     `json:"comments" validate:"required"`
+	EffectiveCloseEvent *Event           `json:"effective_close_event,omitempty"`
+	History             []UIHistoryEvent `json:"history" validate:"required"`
+	Issue               *UIIssue         `json:"issue,omitempty"`
+	Labels              []IssueLabel     `json:"labels" validate:"required"`
+	Links               []UILink         `json:"links" validate:"required"`
+	Recurrences         []Recurrence     `json:"recurrences" validate:"required"`
+	State               string           `json:"state" validate:"required"`
 }
 
 func (u UISelectedAuthority) Validate() error {

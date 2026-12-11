@@ -60,7 +60,8 @@
   })
   const kinds: KataReplyKind[] = ['reply', 'confirm', 'refute', 'supersede']
   function linkLabel(link: KataCommentLink): string {
-    return `${({ reply: 'Replies to', confirm: 'Confirms', refute: 'Refutes', supersede: 'Supersedes' } as Record<string, string>)[link.kind] ?? link.kind} ${link.handle ?? `(${link.status ?? 'unresolved'})`}${link.author ? ` (${authorName(link.author)}${link.teammate ? ` / ${link.teammate}` : ''})` : ''}${link.status && link.handle ? ` (${link.status})` : ''}`
+    const contribution = link.attributed_teammate ?? link.teammate
+    return `${({ reply: 'Replies to', confirm: 'Confirms', refute: 'Refutes', supersede: 'Supersedes' } as Record<string, string>)[link.kind] ?? link.kind} ${link.handle ?? `(${link.status ?? 'unresolved'})`}${link.author ? ` (${authorName(link.author)}${contribution ? ` / ${contribution}` : ''})` : ''}${link.status && link.handle ? ` (${link.status})` : ''}`
   }
   function open(link: KataCommentLink, sourceUID?: string): void {
     if (link.issue_uid && link.uid)
@@ -83,6 +84,7 @@
   {:else}
     <ol bind:this={listElement}>
       {#each comments as comment (comment.id)}
+        {@const contribution = comment.attributedTeammate ?? comment.teammate}
         {@const author = authorName(comment.author)}
         <li
           id={comment.uid ? `comment-${comment.uid}` : undefined}
@@ -94,11 +96,7 @@
             {#if comment.editedAt}<span title={localDateTimeLabel(comment.editedAt)}>(edited)</span
               >{/if}
             <Avatar name={author} initials={author.slice(0, 1).toUpperCase()} tone="neutral" decorative size={20} />
-            <strong
-              >{comment.teammate
-                ? `${author} / ${comment.teammate}`
-                : author}</strong
-            >
+            <strong>{contribution ? `${author} / ${contribution}` : author}</strong>
             <time datetime={comment.createdAt} title={localDateTimeLabel(comment.createdAt)}
               >{timeAgo(comment.createdAt)}</time
             >

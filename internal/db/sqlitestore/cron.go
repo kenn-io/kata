@@ -9,7 +9,12 @@ import (
 )
 
 func (d *Store) cronSQL() db.CronSQL {
-	return db.CronSQL{CreateIssueTx: func(ctx context.Context, tx *sql.Tx, p db.CreateIssueParams) (db.Issue, db.Event, error) {
+	return db.CronSQL{PruneGate: func(ctx context.Context, tx *sql.Tx, project db.Project) error {
+		return rejectPendingRelayResetTx(ctx, tx, project)
+	}, ReserveResetCursor: func(ctx context.Context, tx *sql.Tx) (int64, error) {
+		cursor, err := reserveEventSequence(ctx, tx, true)
+		return cursor.Int64, err
+	}, CreateIssueTx: func(ctx context.Context, tx *sql.Tx, p db.CreateIssueParams) (db.Issue, db.Event, error) {
 		id, event, err := d.createIssueTx(ctx, tx, p)
 		if err != nil {
 			return db.Issue{}, db.Event{}, err
@@ -70,6 +75,11 @@ func (d *Store) ListCronWorkflows(ctx context.Context, in db.CronList) ([]db.Cro
 	return d.cronSQL().Workflows(ctx, in)
 }
 
+// ListCronWorkflowCatalog lists workflow definitions with the held UIDs that list omits.
+func (d *Store) ListCronWorkflowCatalog(ctx context.Context, in db.CronList) (db.CronWorkflowCatalog, error) {
+	return d.cronSQL().WorkflowCatalog(ctx, in)
+}
+
 // ListRecurringCronJobs returns lightweight native scheduling candidates.
 func (d *Store) ListRecurringCronJobs(ctx context.Context, after string, limit int) ([]db.RecurringCronCandidate, error) {
 	return d.cronSQL().RecurringJobs(ctx, after, limit)
@@ -78,6 +88,11 @@ func (d *Store) ListRecurringCronJobs(ctx context.Context, after string, limit i
 // DispatchRecurringCron commits a bounded set of children and its progress together.
 func (d *Store) DispatchRecurringCron(ctx context.Context, in db.DispatchRecurringCronIn) (db.DispatchRecurringCronOut, error) {
 	return d.cronSQL().DispatchRecurring(ctx, in)
+}
+
+// ExplainRecurringCron evaluates one consistent read without mutation fences.
+func (d *Store) ExplainRecurringCron(ctx context.Context, projectID int64, jobUID string, now time.Time) (db.RecurringExplanation, error) {
+	return d.cronSQL().ExplainRecurring(ctx, projectID, jobUID, now)
 }
 
 // SetCronProjectPause changes root-owned policy in the cron project transaction.
@@ -119,8 +134,50 @@ func (d *Store) CronJobControlRead(ctx context.Context, pid int64, id string) (d
 func (d *Store) ListCronJobControlReads(ctx context.Context, pid int64, includeDeleted bool) ([]db.CronJobControlRead, error) {
 	return d.cronSQL().JobControlReads(ctx, pid, includeDeleted)
 }
-
 // ListAllCronJobs lists jobs across active authorized projects.
-func (d *Store) ListAllCronJobs(ctx context.Context, in db.CronAllList) ([]db.CronJob, error) {
+func (d *Store) ListAllCronJobs(ctx context.Context, in db.CronAllList) ([]db.CronFleetJob, error) {
 	return d.cronSQL().AllJobs(ctx, in)
+}
+
+// RecurringCronDelivery reads status without changing delivery evidence.
+func (d *Store) RecurringCronDelivery(ctx context.Context, query db.CronDeliveryQuery, now time.Time) ([]db.CronDeliveryJob, error) {
+	tx, err := d.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	a := d.cronSQL()
+	a.Query = tx
+	a.RecurringChild = func(ctx context.Context, parentID int64, jobUID string) (*db.RecurringChild, error) {
+		if d.uiReadStage != nil {
+			if err := d.uiReadStage(ctx); err != nil {
+				return nil, err
+			}
+		}
+		return d.recurringChildTx(ctx, tx, parentID, jobUID)
+	}
+	out, err := a.RecurringDelivery(ctx, query, now)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (d *Store) recurringChildTx(ctx context.Context, tx *sql.Tx, parentID int64, jobUID string) (*db.RecurringChild, error) {
+	query, args := recurringChildQuery(ctx, parentID, jobUID)
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	return db.LastRecurringChild(ctx, rows)
+}
+
+func recurringChildQuery(ctx context.Context, parentID int64, jobUID string) (string, []any) {
+	args := []any{parentID, jobUID}
+	//nolint:gosec // The authorization predicate is generated from fixed SQL and bound parameters.
+	query := `SELECT i.id, i.uid, json_extract(i.metadata,'$."cron.occurrence"') FROM links l JOIN issues i ON i.id=l.from_issue_id JOIN projects p ON p.id=i.project_id WHERE l.to_issue_id=? AND l.type='parent' AND i.deleted_at IS NULL AND p.deleted_at IS NULL AND json_extract(i.metadata,'$."cron.occurrence".job_uid')=? AND ` + authorizedLinkPredicate(ctx, "l.", &args) + ` ORDER BY i.id DESC`
+	return query, args
 }

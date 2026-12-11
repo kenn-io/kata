@@ -657,7 +657,8 @@ type IssueOut struct {
 	// predicate: at least one open blocker in a non-archived project. It is
 	// server-computed display state, distinct from BlockedBy which carries
 	// the full (policy-free) set of blocker relationship edges.
-	Blocked bool `json:"blocked,omitempty,omitzero"`
+	Blocked   bool      `json:"blocked,omitempty,omitzero"`
+	Successor *IssueRef `json:"successor,omitempty" doc:"For an issue closed as duplicate or superseded: the issue its close names, when the caller may see it."`
 	// ScheduledOnDate and DeadlineOnDate are the issue's planning dates as
 	// calendar dates, resolved by the same rule as the browser snapshot.
 	ScheduledOnDate string `json:"scheduled_on_date,omitempty" doc:"scheduled_on as a YYYY-MM-DD calendar date; date-only values keep their written date; other values use their saved zone, then the issue timezone, then (for a recurring occurrence without one) the recurrence timezone, then the daemon timezone, then UTC; omitted when scheduled_on is absent or unreadable."`
@@ -837,9 +838,10 @@ type ReachableGraphResponse struct {
 // author and timestamp detail.
 type ShowIssueOut struct {
 	db.Issue
-	Labels          []string `json:"labels"`
-	ScheduledOnDate string   `json:"scheduled_on_date,omitempty" doc:"scheduled_on as a YYYY-MM-DD calendar date; date-only values keep their written date; other values use their saved zone, then the issue timezone, then (for a recurring occurrence without one) the recurrence timezone, then the daemon timezone, then UTC; omitted when scheduled_on is absent or unreadable."`
-	DeadlineOnDate  string   `json:"deadline_on_date,omitempty" doc:"deadline_on as a YYYY-MM-DD calendar date; date-only values keep their written date; other values use their saved zone, then the issue timezone, then the daemon timezone, then UTC; omitted when deadline_on is absent or unreadable."`
+	Labels          []string  `json:"labels"`
+	Successor       *IssueRef `json:"successor,omitempty" doc:"For an issue closed as duplicate or superseded: the issue its close names, when the caller may see it."`
+	ScheduledOnDate string    `json:"scheduled_on_date,omitempty" doc:"scheduled_on as a YYYY-MM-DD calendar date; date-only values keep their written date; other values use their saved zone, then the issue timezone, then (for a recurring occurrence without one) the recurrence timezone, then the daemon timezone, then UTC; omitted when scheduled_on is absent or unreadable."`
+	DeadlineOnDate  string    `json:"deadline_on_date,omitempty" doc:"deadline_on as a YYYY-MM-DD calendar date; date-only values keep their written date; other values use their saved zone, then the issue timezone, then the daemon timezone, then UTC; omitted when deadline_on is absent or unreadable."`
 }
 
 // ShowIssueResponse is the per-issue read payload (Plan 2: + links, + labels).
@@ -1535,10 +1537,11 @@ type SearchRequest struct {
 // cosine similarity (semantic). MatchedIn lists the contributing sources: FTS
 // column names for the lexical leg plus "semantic" when the vector leg matched.
 type SearchHit struct {
-	WebURL    string   `json:"web_url,omitempty" doc:"Browser URL for this issue in the owning daemon."`
-	Issue     db.Issue `json:"issue"`
-	Score     float64  `json:"score"`
-	MatchedIn []string `json:"matched_in"`
+	WebURL    string    `json:"web_url,omitempty" doc:"Browser URL for this issue in the owning daemon."`
+	Issue     db.Issue  `json:"issue"`
+	Successor *IssueRef `json:"successor,omitempty" doc:"For an issue closed as duplicate or superseded: the issue its close names, when the caller may see it."`
+	Score     float64   `json:"score"`
+	MatchedIn []string  `json:"matched_in"`
 }
 
 // SearchResponse mirrors spec §4.10. Mode is the effective mode actually run

@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"context"
 	"errors"
 	"os"
 	"strings"
@@ -251,7 +250,7 @@ func (m Model) prepareAttentionListNavigation() (Model, tea.Cmd) {
 func (m Model) routeAttentionViewKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	if m.keymap.PageUp.matches(msg) || m.keymap.PageDown.matches(msg) {
 		if len(m.attention.rows) > 0 {
-			lines, height := attentionMessageViewport(m.attention, max(m.width, 1), attentionBodyBudget(m))
+			lines, height := attentionMessageViewport(m.attention, max(m.width, 1), attentionBodyBudget(m.withContentHeight()))
 			step := max(height, 1)
 			if m.keymap.PageUp.matches(msg) {
 				step = -step
@@ -303,7 +302,7 @@ func (m Model) fetchAttentionRequests(gen uint64) tea.Cmd {
 		if !ok || api == nil {
 			return attentionLoadedMsg{connGen: connGen, gen: gen, err: errors.New("attention client unavailable")}
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(api)
 		defer cancel()
 		rows, skipped, err := api.ListAttentionRequests(ctx, pid, recipient)
 		return attentionLoadedMsg{connGen: connGen, gen: gen, rows: rows, skipped: skipped, err: err}
@@ -397,7 +396,7 @@ func (m Model) clearAttentionRequest() (Model, tea.Cmd) {
 		if !ok || api == nil {
 			return attentionClearedMsg{connGen: connGen, clearGen: clearGen, uid: row.issue.UID, err: &mutationPreflightError{errors.New("attention client unavailable")}}
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(api)
 		defer cancel()
 		err := api.ClearAttentionRequest(ctx, row.issue.ProjectID, row.issue.UID, row.key, row.raw, actor)
 		return attentionClearedMsg{connGen: connGen, clearGen: clearGen, uid: row.issue.UID, err: err}

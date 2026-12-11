@@ -72,8 +72,9 @@ func ReadCommentGraphTx(
 	query CommentGraphQuery,
 	bind func(int) string,
 	parseTime func(string) (time.Time, error),
-	replyTargetUIDExpr string,
+	replyTargetUIDExpr, commentUIDExpr string,
 	attributionExpr string,
+	allowedIssueIDs func(ids []int64, bind func(any) string) (string, bool),
 ) (CommentGraphData, error) {
 	data := CommentGraphData{
 		Comments:             []CommentGraphRecord{},
@@ -98,12 +99,11 @@ func ReadCommentGraphTx(
 		where = " WHERE i.project_id=" + bind(1) + " AND p.deleted_at IS NULL AND (i.deleted_at IS NULL OR i.id=" + bind(2) + ")"
 	}
 	if query.AllowedIssueIDs != nil {
-		marks := make([]string, len(query.AllowedIssueIDs))
-		for index, id := range query.AllowedIssueIDs {
-			args = append(args, id)
-			marks[index] = bind(len(args))
-		}
-		where += " AND i.id IN (" + strings.Join(marks, ",") + ")"
+		predicate, _ := allowedIssueIDs(query.AllowedIssueIDs, func(value any) string {
+			args = append(args, value)
+			return bind(len(args))
+		})
+		where += " AND " + predicate
 	}
 	where += " AND " + projectPredicate(&args)
 	if query.Reference != nil {
@@ -248,6 +248,18 @@ selected AS (SELECT uid,reply_to_uid FROM visible WHERE issue_id=` + bind(len(st
 			state.ProjectID = projectID
 		}
 		data.Targets[targetUID] = state
+	}
+	pointers := make([]*Comment, 0, len(data.Comments)+len(data.Targets))
+	for i := range data.Comments {
+		pointers = append(pointers, &data.Comments[i].Comment)
+	}
+	for _, target := range data.Targets {
+		if target.Record != nil {
+			pointers = append(pointers, &target.Record.Comment)
+		}
+	}
+	if err := HydrateCommentDisplays(ctx, tx.QueryContext, pointers, bind, commentUIDExpr); err != nil {
+		return data, err
 	}
 	return data, nil
 }

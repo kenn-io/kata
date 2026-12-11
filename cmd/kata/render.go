@@ -20,11 +20,14 @@ import (
 type issueRow struct {
 	ID       string // short_id or qualified id
 	Title    string
-	Owner    string   // already fallback-resolved ("unowned" / "-")
-	Priority *int64   // nil = no chip
-	Status   string   // "open" | "closed"
-	Blocked  bool     // wins over Status for the glyph when Status=="open"
-	Labels   []string // renderer picks out epic/bug chips
+	Owner    string // already fallback-resolved ("unowned" / "-")
+	Priority *int64 // nil = no chip
+	Status   string // "open" | "closed"
+	// ClosedLabel is the close reason suffix for closed rows, such as
+	// "· superseded by abcd". Empty for open rows and closes without a reason.
+	ClosedLabel string
+	Blocked     bool     // wins over Status for the glyph when Status=="open"
+	Labels      []string // renderer picks out epic/bug chips
 	// TreePrefix is the box-drawing connector rendered before the glyph
 	// ("├─ ", "└─ ", with rail continuation). Set by treeRows for `kata
 	// list`; empty for flat output.
@@ -134,7 +137,57 @@ func (r *rowRenderer) renderRow(row issueRow, id string, idWidth int) string {
 	chips := r.chipsField(row.Labels)
 	title := textsafe.Line(row.Title)
 	owner := r.ownerStyle.Render("(" + textsafe.Line(row.Owner) + ")")
-	return row.TreePrefix + glyph + " " + idCell + "  " + prio + "  " + chips + title + " " + owner
+	line := row.TreePrefix + glyph + " " + idCell + "  " + prio + "  " + chips + title + " " + owner
+	if row.ClosedLabel != "" {
+		line += " " + r.closedGlyphStyle.Render(row.ClosedLabel)
+	}
+	return line
+}
+
+// successorForCLI is the issue a duplicate or superseded close points at.
+type successorForCLI struct {
+	ShortID     string `json:"short_id"`
+	QualifiedID string `json:"qualified_id"`
+}
+
+// successorDisplay renders the successor bare when it lives in the subject's
+// project and qualified otherwise. It returns "" when there is none.
+func successorDisplay(ref *successorForCLI, subjectProject string) string {
+	if ref == nil {
+		return ""
+	}
+	if ref.QualifiedID == subjectProject+"#"+ref.ShortID {
+		return ref.ShortID
+	}
+	return ref.QualifiedID
+}
+
+// closedStatusLabel is the human status text of a closed issue: the close
+// reason, and the successor for a duplicate or superseded close.
+func closedStatusLabel(reason *string, successor string) string {
+	if reason == nil || *reason == "" {
+		return "closed"
+	}
+	r := textsafe.Line(*reason)
+	if successor != "" {
+		switch r {
+		case "superseded":
+			return "closed · superseded by " + textsafe.Line(successor)
+		case "duplicate":
+			return "closed · duplicate of " + textsafe.Line(successor)
+		}
+	}
+	return "closed · " + r
+}
+
+// closedRowLabel is closedStatusLabel without its leading "closed", for list
+// rows whose glyph already says closed. It is empty for a close without a
+// reason.
+func closedRowLabel(reason *string, successor string) string {
+	if reason == nil || *reason == "" {
+		return ""
+	}
+	return strings.TrimPrefix(closedStatusLabel(reason, successor), "closed ")
 }
 
 // glyph picks the status glyph. Closed wins outright; otherwise

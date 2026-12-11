@@ -1,12 +1,10 @@
 package tui
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
@@ -113,7 +111,7 @@ func dispatchFormDelete(apiClient any, target formTarget, qualifiedID, actor str
 				err: errors.New("TUI client does not support deleting issues"),
 			}
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(writer)
 		defer cancel()
 		resp, err := writer.DeleteIssue(ctx, target.projectID, target.issueShortID, qualifiedID, actor)
 		return mutationDoneMsg{

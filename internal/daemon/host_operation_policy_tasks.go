@@ -1,9 +1,9 @@
 package daemon
 
 func registerTaskOperationPolicies(policies map[string]HostOperationPolicy) {
-	registerHostOperations(policies, HostOperationPolicy{Kind: hostOperationTaskRead, Capability: hostCapabilityRead}, "listCronRequests", "getCronCapabilities", "showCronRun", "listCronRuns", "listAllCronJobs", "listAllCronRuns", "getCronRunStats", "getCronRunUsage")
-	registerHostOperations(policies, HostOperationPolicy{Kind: hostOperationTaskMutation, Capability: hostCapabilityWrite, Mutation: true}, "requestCronJobRun", "requestCronRunCancel", "observeCronRun", "reapCronRun", "pauseCronProject", "resumeCronProject")
-	registerHostOperations(policies, HostOperationPolicy{Kind: hostOperationTaskRead, Capability: hostCapabilityRead}, "showCronJob", "getCronJobInputs", "listCronJobs", "showCronWorkflow", "listCronWorkflows", "listCronJobVersions", "listCronWorkflowVersions", "validateCronJob", "validateCronWorkflow")
+	registerHostOperations(policies, HostOperationPolicy{Kind: hostOperationTaskRead, Capability: hostCapabilityRead}, "listCronRequests", "getCronCapabilities", "showCronRun", "listCronRuns", "listAllCronJobs", "listAllCronRuns", "getCronRunStats", "getCronRunUsage", "listCronRuntimes")
+	registerHostOperations(policies, HostOperationPolicy{Kind: hostOperationTaskMutation, Capability: hostCapabilityWrite, Mutation: true}, "requestCronJobRun", "requestCronRunCancel", "observeCronRun", "reapCronRun", "pauseCronProject", "resumeCronProject", "beatCronRuntime")
+	registerHostOperations(policies, HostOperationPolicy{Kind: hostOperationTaskRead, Capability: hostCapabilityRead}, "showCronJob", "explainCronJobDispatch", "getCronJobInputs", "listCronJobs", "showCronWorkflow", "listCronWorkflows", "listCronJobVersions", "listCronWorkflowVersions", "validateCronJob", "validateCronWorkflow")
 	registerHostOperations(policies, HostOperationPolicy{Kind: hostOperationTaskMutation, Capability: hostCapabilityWrite, Mutation: true}, "createCronJob", "replaceCronJob", "archiveCronJob", "restoreCronJob", "pauseCronJob", "resumeCronJob", "createCronWorkflow", "replaceCronWorkflow", "archiveCronWorkflow", "restoreCronWorkflow")
 
 	registerHostOperations(policies, HostOperationPolicy{
@@ -34,5 +34,5 @@ func registerTaskOperationPolicies(policies map[string]HostOperationPolicy) {
 
 	registerHostOperations(policies, HostOperationPolicy{
 		Kind: hostOperationTaskAdministration, Capability: hostCapabilityManage, Mutation: true,
-	}, "purgeIssue", "forceReleaseIssueLease", "rewriteAuthorIdentity")
+	}, "purgeIssue", "pruneCronRuns", "forceReleaseIssueLease", "rewriteAuthorIdentity")
 }

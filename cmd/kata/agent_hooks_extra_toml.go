@@ -28,16 +28,25 @@ func planExtraTOMLHooks(opts nativeAgentHookOptions, remove bool, path string) (
 		return nativeAgentHookPlan{}, err
 	}
 	var current [3]bool
+	var ownedContract, ownedAttention bool
 	contract, start, end := extraHookCapabilities(opts.Agent)
 	capabilities := [3]bool{contract, start, end}
 	for _, block := range blocks {
 		kind := extraHookKind(opts.Agent, block.fields)
+		switch kind {
+		case contractHook:
+			ownedContract = true
+		case attentionStartHook, attentionEndHook:
+			ownedAttention = true
+		}
 		if index := extraKindIndex(kind); index >= 0 && capabilities[index] && block.fields["event"] == extraHookEvent(opts.Agent, kind) && extraTOMLUnconditional(block.fields) {
 			current[index] = true
 		}
 	}
 	desired := extraHookDesired(opts, remove, current)
 	plan := extraHookPlan(path, current, desired, opts.Agent)
+	plan.CurrentOwnedContract = ownedContract
+	plan.CurrentOwnedAttention = ownedAttention
 	keep := make([]bool, len(blocks))
 	for i := range keep {
 		keep[i] = true

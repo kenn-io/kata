@@ -551,28 +551,13 @@ func newAgentHooksStatusCmd() *cobra.Command {
 		}
 		for _, target := range targets {
 			scope := target.options.Scope
-			plan, err := planNativeAgentHooks(target.options, true)
+			plan, user, err := inspectNativeAgentHookTarget(target, dir)
 			if err != nil {
-				path := plan.Path
-				if path == "" {
-					path = target.path
-				}
-				err = fmt.Errorf("inspect %s (%s) config %q: %w", target.capability.Name, scope, path, err)
+				err = fmt.Errorf("inspect %s (%s) config %q: %w", target.capability.Name, scope, user.ConfigPath, err)
 				inspectionErrors = append(inspectionErrors, err)
-				appendStatus(agentHookHarnessStatus{Harness: target.capability.Name, Scope: scope, Capabilities: target.capability, InspectionError: err.Error(), User: agentHookUserStatus{ConfigPath: path, Entries: []agentHookStatusEntry{}}})
+				appendStatus(agentHookHarnessStatus{Harness: target.capability.Name, Scope: scope, Capabilities: target.capability, InspectionError: err.Error(), User: user})
 				report.Warnings = append(report.Warnings, err.Error())
 				continue
-			}
-			user := agentHookUserStatus{ConfigPath: plan.Path, Present: plan.CurrentContract, Entries: []agentHookStatusEntry{}}
-			if agentHookUsesKit(target.capability.Name) {
-				user, err = readAgentHookStatus(agenthook.Agent(target.capability.Name), plan.Path, dir)
-				if err != nil {
-					err = fmt.Errorf("inspect %s (%s) config %q: %w", target.capability.Name, scope, plan.Path, err)
-					inspectionErrors = append(inspectionErrors, err)
-					appendStatus(agentHookHarnessStatus{Harness: target.capability.Name, Scope: scope, Capabilities: target.capability, InspectionError: err.Error(), User: user})
-					report.Warnings = append(report.Warnings, err.Error())
-					continue
-				}
 			}
 			row := agentHookHarnessStatus{Harness: target.capability.Name, Scope: scope, Capabilities: target.capability, Configured: agentHookConfigured{Contract: plan.CurrentContract, AttentionStart: plan.CurrentAttentionStart, AttentionEnd: plan.CurrentAttentionEnd}, User: user, Overlap: scope == "user" && user.Present && len(report.Workspace.CommittedGuidance) > 0}
 			if scope == "user" {
@@ -607,4 +592,23 @@ func newAgentHooksStatusCmd() *cobra.Command {
 	cmd.Flags().StringVar(&scope, "scope", "user", "configured scope: user or project (bare status shows both)")
 	cmd.Flags().StringVar(&config, "config", "", "explicit native config file; requires exactly one supported command target")
 	return cmd
+}
+
+func inspectNativeAgentHookTarget(target nativeAgentHookTarget, workspace string) (nativeAgentHookPlan, agentHookUserStatus, error) {
+	plan, err := planNativeAgentHooks(target.options, true)
+	if err != nil {
+		path := plan.Path
+		if path == "" {
+			path = target.path
+		}
+		return plan, agentHookUserStatus{ConfigPath: path, Entries: []agentHookStatusEntry{}}, err
+	}
+	user := agentHookUserStatus{ConfigPath: plan.Path, Present: plan.CurrentContract, Entries: []agentHookStatusEntry{}}
+	if agentHookUsesKit(target.capability.Name) {
+		user, err = readAgentHookStatus(agenthook.Agent(target.capability.Name), plan.Path, workspace)
+		if err != nil {
+			return plan, user, err
+		}
+	}
+	return plan, user, nil
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/teammate/selection"
 )
 
 func checkExternalRootBindings(t *testing.T, store db.Storage, backend Backend) error {
@@ -354,7 +355,10 @@ func checkExternalRootBindings(t *testing.T, store db.Storage, backend Backend) 
 	assert.False(t, deadlineState.Conflicted)
 
 	conflictAt := stateAt.Add(time.Minute)
-	conflicted, event, err := store.UpsertExternalFieldState(ctx, db.ExternalFieldStateParams{
+	// A teammate-tagged sync records the provider's conflict; the teammate
+	// did not author it, while an explicit resolution is their own write.
+	syncCtx := selection.WithRequest(ctx, "worker-1")
+	conflicted, event, err := store.UpsertExternalFieldState(syncCtx, db.ExternalFieldStateParams{
 		BindingID: binding.ID, MappingID: mappingTwo.ID, ClaimToken: fieldClaimToken,
 		Baseline:         jsontext.Value(`"2026-08-20"`),
 		ConflictKata:     jsontext.Value(`"2026-08-21"`),
@@ -364,6 +368,7 @@ func checkExternalRootBindings(t *testing.T, store db.Storage, backend Backend) 
 	require.NoError(t, err)
 	require.NotNil(t, event)
 	assert.Equal(t, "issue.external_field_conflicted", event.Type)
+	assert.NotContains(t, event.Payload, "attributed_teammate", "provider conflicts are not teammate contributions")
 	assert.True(t, conflicted.Conflicted)
 	assert.Equal(t, &conflictAt, conflicted.ConflictAt)
 	states, err := store.ExternalFieldStates(ctx, binding.ID)
@@ -376,7 +381,7 @@ func checkExternalRootBindings(t *testing.T, store db.Storage, backend Backend) 
 	assert.True(t, stateByMapping[mappingTwo.ID].Conflicted)
 	assert.False(t, stateByMapping[deadlineMapping.ID].Conflicted)
 
-	resolvedState, fieldResolved, err := store.ResolveExternalFieldConflict(ctx, db.ResolveExternalFieldConflictParams{
+	resolvedState, fieldResolved, err := store.ResolveExternalFieldConflict(syncCtx, db.ResolveExternalFieldConflictParams{
 		BindingID: binding.ID, MappingID: mappingTwo.ID, ClaimToken: fieldClaimToken,
 		Baseline: jsontext.Value(`"2026-08-21"`), Actor: "tester", At: conflictAt.Add(time.Minute),
 	})
@@ -384,6 +389,7 @@ func checkExternalRootBindings(t *testing.T, store db.Storage, backend Backend) 
 	assert.False(t, resolvedState.Conflicted)
 	assert.Nil(t, resolvedState.ConflictAt)
 	assert.Equal(t, "issue.external_field_resolved", fieldResolved.Type)
+	assert.Contains(t, fieldResolved.Payload, `"attributed_teammate":"worker-1"`, "explicit resolution keeps request attribution")
 	unmapped, err := store.UnmapExternalField(ctx, "notes", "scheduled_on")
 	require.NoError(t, err)
 	assert.False(t, unmapped.Active)

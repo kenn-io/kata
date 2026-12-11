@@ -145,6 +145,8 @@ type RunOptions struct {
 // Manual bypasses only the durable due time. ClaimToken enters with a claim
 // already committed by the caller, as required by the bind path.
 func (r *Reconciler) Run(ctx context.Context, bindingID int64, options RunOptions) (RunResult, error) {
+	// Reconciliation events describe connector actions, even when a request starts the run.
+	ctx = db.WithoutEventTeammate(ctx)
 	if strings.TrimSpace(options.ClaimToken) != "" {
 		return r.runClaimedByID(ctx, bindingID, options.ClaimToken, options.EventSink)
 	}

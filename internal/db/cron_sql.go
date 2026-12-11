@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,6 +19,9 @@ import (
 // Each backend supplies its own retry/isolation, authorization fence, and event
 // writer. SQL uses numbered placeholders supported by SQLite and PostgreSQL.
 type CronSQL struct {
+	PruneGate            func(context.Context, *sql.Tx, Project) error
+	ReserveResetCursor   func(context.Context, *sql.Tx) (int64, error)
+	RecurringChild       func(context.Context, int64, string) (*RecurringChild, error)
 	CreateIssueTx        func(context.Context, *sql.Tx, CreateIssueParams) (Issue, Event, error)
 	PatchIssueMetadataTx func(context.Context, *sql.Tx, PatchIssueMetadataIn) (PatchIssueMetadataOut, error)
 	InstanceUID          string
@@ -217,46 +221,170 @@ func (a CronSQL) Jobs(ctx context.Context, in CronList) ([]CronJob, error) {
 
 // Workflows lists project-scoped workflow documents under the requested tombstone policy.
 func (a CronSQL) Workflows(ctx context.Context, in CronList) ([]CronWorkflow, error) {
-	return a.workflows(ctx, in, false)
+	catalog, err := a.workflows(ctx, in, false)
+	return catalog.Workflows, err
+}
+
+// WorkflowCatalog lists the same workflows as Workflows plus the UIDs of the
+// rows that list omits, inside one read snapshot when ReadTransact is set. It
+// also holds workflows whose winning retained revision no row can represent,
+// such as an owner-restored `null` document; only this path reads those events.
+func (a CronSQL) WorkflowCatalog(ctx context.Context, in CronList) (CronWorkflowCatalog, error) {
+	run := func(scoped CronSQL) (CronWorkflowCatalog, error) {
+		catalog, err := scoped.workflows(ctx, in, false)
+		if err != nil {
+			return CronWorkflowCatalog{}, err
+		}
+		restored, err := scoped.restoredHeldWorkflows(ctx, in)
+		if err != nil {
+			return CronWorkflowCatalog{}, err
+		}
+		for _, workflowUID := range restored {
+			if !slices.Contains(catalog.HeldUIDs, workflowUID) {
+				catalog.HeldUIDs = append(catalog.HeldUIDs, workflowUID)
+			}
+		}
+		slices.Sort(catalog.HeldUIDs)
+		return catalog, nil
+	}
+	if a.ReadTransact == nil {
+		return run(a)
+	}
+	var catalog CronWorkflowCatalog
+	err := a.ReadTransact(ctx, func(tx *sql.Tx) error {
+		scoped := a
+		scoped.Query = tx
+		var err error
+		catalog, err = run(scoped)
+		return err
+	})
+	return catalog, err
+}
+
+// restoredWorkflowEventsSQL returns only cron workflow events that could
+// outrank their workflow's row, or belong to workflows without one, so
+// superseded history and each live workflow's own event are never returned.
+// The leading type LIKE 'cron.%' plus type IN (...) uses idx_events_cron_run_uid
+// to skip cron.run.* events. A snapshot carries its definition clock in its
+// payload, so snapshots are always inspected; other events' definition clock
+// is their own.
+func restoredWorkflowEventsSQL(postgres bool) string {
+	uid, physical, counter := `json_extract(e.payload,'$.uid')`, `json_extract(w.definition_hlc_json,'$.physical_ms')`, `json_extract(w.definition_hlc_json,'$.counter')`
+	if postgres {
+		uid, physical, counter = `(e.payload::jsonb ->> 'uid')`, `(w.definition_hlc_json::jsonb ->> 'physical_ms')::bigint`, `(w.definition_hlc_json::jsonb ->> 'counter')::bigint`
+	}
+	return `SELECT e.uid,e.type,e.origin_instance_uid,e.hlc_physical_ms,e.hlc_counter,e.payload,COALESCE(w.definition_event_uid,''),COALESCE(w.definition_hlc_json,'') FROM events e LEFT JOIN cron_workflows w ON w.project_id=e.project_id AND w.uid=` + uid + ` WHERE e.project_id=$1 AND e.type LIKE 'cron.%' AND e.type IN (` + cronWorkflowEventTypesSQL() + `) AND (w.uid IS NULL OR (e.uid<>w.definition_event_uid AND (e.type='cron.workflow.snapshot' OR e.hlc_physical_ms>` + physical + ` OR (e.hlc_physical_ms=` + physical + ` AND e.hlc_counter>=` + counter + `))))`
+}
+
+// restoredHeldWorkflows names workflows whose winning retained revision is
+// unsupported and that no row as new as that revision represents. Winners
+// follow ReconcileOwnerCronWorkflowReplay, so superseded unsupported history
+// holds nothing, and tombstoned winners follow the list's tombstone policy.
+func (a CronSQL) restoredHeldWorkflows(ctx context.Context, in CronList) ([]string, error) {
+	rows, err := a.Query.QueryContext(ctx, restoredWorkflowEventsSQL(a.Postgres), in.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	type winner struct {
+		value    CronDefinition
+		document []byte
+	}
+	type rowState struct {
+		revision string
+		clock    string
+	}
+	winners := map[string]winner{}
+	rowStates := map[string]rowState{}
+	for rows.Next() {
+		var e FoldEvent
+		var payload, rowRevision, rowClock string
+		if err := rows.Scan(&e.UID, &e.Type, &e.OriginInstanceUID, &e.HLCPhysicalMS, &e.HLCCounter, &payload, &rowRevision, &rowClock); err != nil {
+			return nil, err
+		}
+		if !workflowDefinitionEvent(e.Type) {
+			continue
+		}
+		e.Payload = []byte(payload)
+		body, value, err := parseCronDefinitionEvent(e)
+		if err != nil {
+			continue // Restore and ingest validated it; without a clock it cannot win.
+		}
+		if rowRevision != "" {
+			rowStates[body.UID] = rowState{revision: rowRevision, clock: rowClock}
+		}
+		current, exists := winners[body.UID]
+		if !exists || retainedWorkflowRevisionWins(value, body.Definition, current.value, current.document) {
+			winners[body.UID] = winner{value: value, document: body.Definition}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var held []string
+	for workflowUID, latest := range winners {
+		if !workflowDocumentHeld(string(latest.document)) || (latest.value.DeletedAt != nil && !in.IncludeDeleted) {
+			continue
+		}
+		// A row as new as the winner is already judged by its own decoding
+		// and exact revision support.
+		if rs, ok := rowStates[workflowUID]; ok {
+			row := CronDefinition{DefinitionEventUID: rs.revision}
+			if err := json.Unmarshal([]byte(rs.clock), &row.DefinitionHLC); err != nil {
+				return nil, err
+			}
+			if compareClock(cronDefinitionClock(row), cronDefinitionClock(latest.value)) >= 0 {
+				continue
+			}
+		}
+		held = append(held, workflowUID)
+	}
+	return held, nil
 }
 
 // workflows keeps federation snapshots strict while ordinary lists omit only
 // documents accepted by the historical decoder and fenced by the strict one.
-func (a CronSQL) workflows(ctx context.Context, in CronList, strict bool) ([]CronWorkflow, error) {
+// Omitted rows are reported as held UIDs.
+func (a CronSQL) workflows(ctx context.Context, in CronList, strict bool) (CronWorkflowCatalog, error) {
 	rows, err := a.list(ctx, in, false)
 	if err != nil {
-		return nil, err
+		return CronWorkflowCatalog{}, err
 	}
-	result := []CronWorkflow{}
+	catalog := CronWorkflowCatalog{Workflows: []CronWorkflow{}}
 	revisions := map[string]string{}
 	for _, row := range rows {
 		value, err := workflowFromRow(row)
 		if err != nil {
 			if !strict {
 				if _, historicalErr := cron.DecodeHistoricalWorkflow(row.document); historicalErr == nil {
+					catalog.HeldUIDs = append(catalog.HeldUIDs, row.UID)
 					continue
 				}
 			}
-			return nil, err
+			return CronWorkflowCatalog{}, err
 		}
-		result = append(result, value)
+		catalog.Workflows = append(catalog.Workflows, value)
 		revisions[row.DefinitionEventUID] = row.UID
 	}
 	// CronDefinitionSnapshots has already checked retained events for strict callers.
 	if strict {
-		return result, nil
+		return catalog, nil
 	}
 	support, err := workflowRevisionSupport(ctx, a.Query, a.Postgres, in.ProjectID, revisions)
 	if err != nil {
-		return nil, err
+		return CronWorkflowCatalog{}, err
 	}
-	filtered := result[:0]
-	for _, value := range result {
+	filtered := catalog.Workflows[:0]
+	for _, value := range catalog.Workflows {
 		if support[value.DefinitionEventUID] == nil {
 			filtered = append(filtered, value)
+		} else {
+			catalog.HeldUIDs = append(catalog.HeldUIDs, value.UID)
 		}
 	}
-	return filtered, nil
+	catalog.Workflows = filtered
+	slices.Sort(catalog.HeldUIDs)
+	return catalog, nil
 }
 
 // validateLiveDefinition applies the current rules to a definition that will
@@ -408,6 +536,17 @@ func (a CronSQL) openCronProject(ctx context.Context, tx *sql.Tx, projectID int6
 	if err := LockCronProject(ctx, tx, projectID); err != nil {
 		return Project{}, err
 	}
+	project, err := readCronProject(ctx, tx, projectID)
+	if err != nil {
+		return Project{}, err
+	}
+	if err := a.WriteGate(ctx, tx, projectID); err != nil {
+		return Project{}, err
+	}
+	return project, nil
+}
+
+func readCronProject(ctx context.Context, tx *sql.Tx, projectID int64) (Project, error) {
 	project := Project{ID: projectID}
 	var created string
 	err := tx.QueryRowContext(ctx, `SELECT uid,name,metadata,revision,created_at FROM projects WHERE id=$1 AND deleted_at IS NULL AND name<>$2`, projectID, SystemProjectName).Scan(&project.UID, &project.Name, &project.Metadata, &project.Revision, &created)
@@ -421,19 +560,7 @@ func (a CronSQL) openCronProject(ctx context.Context, tx *sql.Tx, projectID int6
 	if err != nil {
 		return Project{}, err
 	}
-	if err := a.WriteGate(ctx, tx, projectID); err != nil {
-		return Project{}, err
-	}
 	return project, nil
-}
-
-func readCronProject(ctx context.Context, tx *sql.Tx, projectID int64) (Project, error) {
-	project := Project{ID: projectID}
-	err := tx.QueryRowContext(ctx, `SELECT uid,name FROM projects WHERE id=$1 AND deleted_at IS NULL AND name<>$2`, projectID, SystemProjectName).Scan(&project.UID, &project.Name)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Project{}, ErrNotFound
-	}
-	return project, err
 }
 
 // checkCronPutState enforces whole-document compare-and-swap: a create names

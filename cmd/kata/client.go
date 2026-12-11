@@ -22,6 +22,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/client"
+	"go.kenn.io/kata/internal/teammate/selection"
 )
 
 // defaultHTTPTimeout is the per-request budget for non-streaming CLI calls.
@@ -222,12 +223,18 @@ func httpClientFor(ctx context.Context, baseURL string) (*http.Client, error) {
 		copied := *cached.client
 		return &copied, nil
 	}
+	return httpClientWithTimeout(ctx, baseURL, envHTTPTimeout(defaultHTTPTimeout))
+}
+
+// httpClientWithTimeout builds an uncached daemon client with its own request
+// budget, for a command whose daemon request may outlast the default.
+func httpClientWithTimeout(ctx context.Context, baseURL string, timeout time.Duration) (*http.Client, error) {
 	if resolved, ok := ctx.Value(resolvedDaemonContextKey{}).(client.ResolvedDaemon); ok && resolved.BaseURL == baseURL {
-		return httpClientForResolved(ctx, resolved)
+		return resolvedHTTPClientWithTimeout(ctx, resolved, timeout)
 	}
 	workspaceStart := workspaceStartForRemote()
 	hc, err := client.NewHTTPClient(ctx, baseURL, client.Opts{
-		Timeout:        envHTTPTimeout(defaultHTTPTimeout),
+		Timeout:        timeout,
 		AllowInsecure:  client.RemoteAllowInsecureForBaseURL(ctx, baseURL, workspaceStart), //nolint:staticcheck // URL-only compatibility caller awaits resolved-target migration.
 		WorkspaceStart: workspaceStart,
 		DaemonName:     flags.Daemon,
@@ -239,8 +246,12 @@ func httpClientFor(ctx context.Context, baseURL string) (*http.Client, error) {
 }
 
 func httpClientForResolved(ctx context.Context, resolved client.ResolvedDaemon) (*http.Client, error) {
+	return resolvedHTTPClientWithTimeout(ctx, resolved, envHTTPTimeout(defaultHTTPTimeout))
+}
+
+func resolvedHTTPClientWithTimeout(ctx context.Context, resolved client.ResolvedDaemon, timeout time.Duration) (*http.Client, error) {
 	hc, err := client.NewHTTPClientForResolved(ctx, resolved, client.Opts{
-		Timeout: envHTTPTimeout(defaultHTTPTimeout),
+		Timeout: timeout,
 	})
 	if err != nil {
 		return nil, err
@@ -443,20 +454,21 @@ func daemonBudgetFromContext(ctx context.Context) *daemonRequestBudget {
 }
 
 func markResolvedDaemonHTTPClient(resolved client.ResolvedDaemon, hc *http.Client) (*http.Client, error) {
-	hc, err := markDaemonHTTPClient(resolved.BaseURL, hc)
-	if err != nil {
-		return nil, err
-	}
-	transport := hc.Transport.(daemonErrorTransport)
-	transport.endpoint = safeResolvedDaemonEndpoint(resolved)
-	transport.unixSocket = resolved.UnixSocket != ""
-	hc.Transport = transport
-	return hc, nil
+	return markDaemonHTTPClientWith(resolved.BaseURL, hc, func(transport *daemonErrorTransport) {
+		transport.endpoint = safeResolvedDaemonEndpoint(resolved)
+		transport.unixSocket = resolved.UnixSocket != ""
+	})
 }
 
 // Only clients built for the selected daemon mark its dial failures. Hub
 // clients and requests redirected to other origins retain their own errors.
 func markDaemonHTTPClient(baseURL string, hc *http.Client) (*http.Client, error) {
+	return markDaemonHTTPClientWith(baseURL, hc, nil)
+}
+
+// markDaemonHTTPClientWith lets the caller describe the dial endpoint before
+// the contribution layer wraps the marked transport.
+func markDaemonHTTPClientWith(baseURL string, hc *http.Client, describe func(*daemonErrorTransport)) (*http.Client, error) {
 	origin, err := url.Parse(baseURL)
 	if err != nil {
 		return nil, err
@@ -467,7 +479,11 @@ func markDaemonHTTPClient(baseURL string, hc *http.Client) (*http.Client, error)
 	}
 	timeout := hc.Timeout
 	hc.Timeout = 0
-	hc.Transport = daemonErrorTransport{RoundTripper: transport, origin: origin, timeout: timeout}
+	marked := daemonErrorTransport{RoundTripper: transport, origin: origin, timeout: timeout}
+	if describe != nil {
+		describe(&marked)
+	}
+	hc.Transport = selection.WrapTransport(baseURL, marked)
 	checkRedirect := hc.CheckRedirect
 	hc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		var err error
@@ -632,6 +648,21 @@ func dialDaemon(ctx context.Context) (daemonAPI, error) {
 		client:  api.client,
 	})
 	return api, nil
+}
+
+// hubForwardHTTPTimeout is the default budget for commands whose daemon
+// request waits on a hub: bridge connect and disconnect, and replica rebind.
+// The daemon's hub client allows up to 20 s per request, enough to move past a
+// silent hub address; this adds response overhead.
+const hubForwardHTTPTimeout = 25 * time.Second
+
+// dialDaemonForHub is dialDaemon for a command whose request the daemon
+// forwards to a hub.
+func dialDaemonForHub(ctx context.Context) (daemonAPI, error) {
+	timeout := envHTTPTimeout(hubForwardHTTPTimeout)
+	return dialResolved(ctx, func(ctx context.Context, resolved client.ResolvedDaemon) (*http.Client, error) {
+		return resolvedHTTPClientWithTimeout(ctx, resolved, timeout)
+	})
 }
 
 func dialResolved(

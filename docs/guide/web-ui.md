@@ -73,9 +73,10 @@ The sidebar lists **Inbox**, **Needs attention**, **Today**, **Scheduled**, **De
   `scheduled_on` stays out of Inbox until that day; a deadline never hides it.
   Narrow Inbox to one project with the **Project** filter, and sort it
   from the column headers. Choose a project in the **New task** dialog; each
-  task uses the choice you make there. The designated
+  task uses the choice you make there. On a project page, that project is the
+  initial choice. Elsewhere, the designated
   [Inbox project](../reference/metadata.md#project-inbox-designation) is the
-  initial choice; if you have one project and no designated Inbox, **New task**
+  initial choice. If you have one project and no designated Inbox, **New task**
   picks that project automatically. With no projects, **New task** asks you to
   create one, makes it Inbox, and opens task capture. On an empty Inbox, type a
   task and press Enter to save it in an Inbox project, or choose **Show me
@@ -380,10 +381,11 @@ authentication, and proxy setup.
 
 The yellow summary at the top shows the active hub, account, and credential
 status. It stays visible while you navigate and wraps on narrow screens. A
-healthy TUI connection keeps its normal title bar. The TUI shows the summary
-only when credentials expire, authentication is required, or the connection is
+healthy TUI connection shows only its tab header, with project and daemon names
+on the right. The TUI shows a separate summary below that header only when
+credentials expire, authentication is required, or the connection is
 read-only, unavailable, connecting, reconnecting, or disconnected. The summary
-keeps the header row's existing label and adds the status and hub. The account
+keeps project context and adds the status and hub. The account
 appears only for read-only connections; every other attention state shows a
 dash, including Reconnecting and Disconnected.
 

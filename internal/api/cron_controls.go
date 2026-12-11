@@ -57,3 +57,13 @@ func (CronPassover) Schema(r huma.Registry) *huma.Schema {
 
 // CronPassoverFrom preserves absent derived state as JSON null.
 func CronPassoverFrom(value *db.CronPassoverState) *CronPassover { return (*CronPassover)(value) }
+
+// CronLastRun supplies a nullable schema for a job's latest run.
+type CronLastRun CronRun
+
+// Schema implements huma.SchemaProvider so a job that never ran reads as null.
+func (CronLastRun) Schema(r huma.Registry) *huma.Schema {
+	schema := huma.SchemaFromType(r, reflect.TypeFor[CronRun]())
+	schema.Nullable = true
+	return schema
+}

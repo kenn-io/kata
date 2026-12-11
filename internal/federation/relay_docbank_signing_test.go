@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
+	"go.kenn.io/kata/internal/httpurl"
 )
 
 // Every fixture origin has an explicit in-memory transport. Unknown origins
@@ -59,9 +60,9 @@ func (r *docbankFixtureRoutes) replace(t *testing.T, old *httptest.Server, host 
 func TestRelayDocbankSignedUploadThroughBothHops(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		routes := new(docbankFixtureRoutes)
-		previous := http.DefaultTransport
-		http.DefaultTransport = routes
-		t.Cleanup(func() { http.DefaultTransport = previous })
+		previous, previousRemote := http.DefaultTransport, httpurl.RemoteTransport
+		http.DefaultTransport, httpurl.RemoteTransport = routes, routes
+		t.Cleanup(func() { http.DefaultTransport, httpurl.RemoteTransport = previous, previousRemote })
 		var next int
 		root, relay, leaf, issue := newRelayClaimChainWithSetup(t, func(node *relayMatrixNode) {
 			next++

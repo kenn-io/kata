@@ -72,8 +72,11 @@ func takeEnv(key string) string {
 	return value
 }
 
-// resolveDaemonExecutable is swapped in tests that exercise unsupported hosts.
-var resolveDaemonExecutable = os.Executable
+// resolveDaemonExecutable and sendDaemonRestart are swapped in tests.
+var (
+	resolveDaemonExecutable = os.Executable
+	sendDaemonRestart       = requestDaemonRestart
+)
 
 func init() {
 	client.RestartLocalDaemon = func(ctx context.Context, ns *daemonruntime.Namespace, previous kitdaemon.RuntimeRecord) (kitdaemon.RuntimeRecord, error) {
@@ -81,7 +84,11 @@ func init() {
 		if restart == nil {
 			return kitdaemon.RuntimeRecord{}, errors.New("cannot resolve installed executable for daemon replacement")
 		}
-		return requestDaemonRestart(ctx, ns, previous, restart.executable, nil)
+		var flags []string
+		if allowDevMigrationFromEnv(false) {
+			flags = []string{"--allow-dev-migration"}
+		}
+		return sendDaemonRestart(ctx, ns, previous, restart.executable, flags)
 	}
 }
 

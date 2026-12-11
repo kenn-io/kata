@@ -826,3 +826,34 @@ func TestLocalProfileCompatibilityClientsKeepResolvedCredential(t *testing.T) {
 		require.NoError(t, resp.Body.Close())
 	}
 }
+
+// Raw CLI requests over the CLI HTTP client carry the contribution to the
+// selected origin only, and keep the caller's redirect policy.
+func TestTeammateCLIClientComposition(t *testing.T) {
+	var seen []string
+	selected := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Header.Get("X-Kata-Teammate"))
+		if !strings.HasSuffix(r.URL.Path, "/final") {
+			http.Redirect(w, r, "/api/v1/projects/1/issues/abc1/actions/reopen/final", http.StatusTemporaryRedirect)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer selected.Close()
+	redirects := 0
+	caller := &http.Client{CheckRedirect: func(r *http.Request, _ []*http.Request) error {
+		redirects++
+		r.Header.Set("X-Kata-Teammate", "inherited")
+		return nil
+	}}
+	hc, err := markDaemonHTTPClient(selected.URL, caller)
+	require.NoError(t, err)
+	ctx := kataclient.WithTeammate(t.Context(), "worker-1")
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, selected.URL+"/api/v1/projects/1/issues/abc1/actions/reopen", strings.NewReader(`{}`))
+	require.NoError(t, err)
+	resp, err := hc.Do(req)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, []string{"worker-1", "worker-1"}, seen)
+	require.Equal(t, 1, redirects)
+}

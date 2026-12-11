@@ -69,6 +69,7 @@ func (d *Store) ListDueNotificationIssueIDs(ctx context.Context, now time.Time) 
 // metadata event as a manual patch. A newly reached scheduled_on value is also
 // recorded as issue.scheduled_reached, whether or not the inbox slot is free.
 func (d *Store) ReconcileDueNotification(ctx context.Context, in db.ReconcileDueNotificationIn) (db.ReconcileDueNotificationOut, error) {
+	ctx = db.WithoutEventTeammate(ctx)
 	attempt := 0
 	return retryWrite1(ctx, d, func() (db.ReconcileDueNotificationOut, error) {
 		attempt++

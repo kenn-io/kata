@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
 	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/internal/telemetry"
@@ -67,6 +68,29 @@ func NewClient(base string, hc *http.Client) *Client {
 		refreshLocalHTTPClient: refreshLocalHTTPClientForTUI,
 		tuiClientLogPath:       defaultTUIClientLogPath,
 	}
+}
+
+func (c *Client) requestTimeout() time.Duration {
+	if c == nil {
+		return defaultHTTPTimeout
+	}
+	return httpurl.TimeoutFor(c.base, defaultHTTPTimeout)
+}
+
+// requestTimeoutFor is the budget for one request through api. A daemon on
+// another host gets the remote minimum so a dial can move past an address that
+// never answers; the local daemon keeps defaultHTTPTimeout.
+func requestTimeoutFor(api any) time.Duration {
+	if c, ok := api.(interface{ requestTimeout() time.Duration }); ok {
+		return c.requestTimeout()
+	}
+	return defaultHTTPTimeout
+}
+
+// requestContext bounds one request through api. Bubble Tea commands own their
+// request lifetime; the framework supplies no context.
+func requestContext(api any) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), requestTimeoutFor(api))
 }
 
 func (c *Client) generatedClient() (*generated.Client, error) {
@@ -540,12 +564,17 @@ func (c *Client) Assign(ctx context.Context, projectID int64, ref, owner, actor 
 	return &resp, nil
 }
 
+// claimTimedAssignmentTimeout bounds a timed claim. On a spoke the daemon
+// forwards it to the hub for up to 15 s, since the TUI sends no request budget;
+// this allows that forward plus response overhead.
+const claimTimedAssignmentTimeout = 20 * time.Second
+
 // ClaimTimedAssignment assigns the issue to actor for a bounded duration or
 // renews actor's current timed assignment.
 func (c *Client) ClaimTimedAssignment(
 	ctx context.Context, projectID int64, ref, actor string, ttl time.Duration,
 ) (*MutationResp, error) {
-	apiClient, err := c.generatedClient()
+	apiClient, err := generated.NewDefaultClient(c.base, runtime.WithHTTPClient(tuiRequestDoer{client: c, timeout: claimTimedAssignmentTimeout}))
 	if err != nil {
 		return nil, err
 	}
@@ -1496,10 +1525,16 @@ func requireAPIVersion(ctx context.Context, apiClient *generated.Client, minimum
 		return err
 	}
 	if semver.Compare(reported, "v"+minimum) < 0 {
-		return fmt.Errorf("%s; upgrade the daemon", requirement)
+		return apiVersionError{requirement}
 	}
 	return nil
 }
+
+// apiVersionError reports a daemon older than an operation requires, as
+// distinct from a failed version check.
+type apiVersionError struct{ requirement string }
+
+func (e apiVersionError) Error() string { return e.requirement + "; upgrade the daemon" }
 
 // daemonAPIVersion returns the daemon's API schema version as a semver
 // string with the "v" prefix. It errors, naming requirement, when the health
@@ -1514,7 +1549,7 @@ func daemonAPIVersion(ctx context.Context, apiClient *generated.Client, requirem
 		reported = *health.APISchemaVersion
 	}
 	if !semver.IsValid("v" + reported) {
-		return "", fmt.Errorf("%s; upgrade the daemon", requirement)
+		return "", apiVersionError{requirement}
 	}
 	return "v" + reported, nil
 }

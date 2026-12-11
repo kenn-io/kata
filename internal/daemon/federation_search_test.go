@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -18,11 +19,13 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/embedding"
+	"go.kenn.io/kata/internal/httpurl"
 	mcpserver "go.kenn.io/kata/internal/mcp"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/testfix"
@@ -141,6 +144,12 @@ func TestDirectSpokeSearchPostgresWithoutPgvector(t *testing.T) {
 
 func newDirectSpokeSearchFixture(t *testing.T) (*testenv.Env, db.Project, db.Issue, db.Issue) {
 	t.Helper()
+	_, spoke, replica, issue, unpulled := newDirectSpokeSearchFixtureWithHub(t)
+	return spoke, replica, issue, unpulled
+}
+
+func newDirectSpokeSearchFixtureWithHub(t *testing.T) (*testenv.Env, *testenv.Env, db.Project, db.Issue, db.Issue) {
+	t.Helper()
 	ctx := t.Context()
 	hub, idx, project, issue, key := newFederationSearchHub(t)
 	unpulled, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "unpulled issue", Author: "tester"})
@@ -168,7 +177,7 @@ func newDirectSpokeSearchFixture(t *testing.T) (*testenv.Env, db.Project, db.Iss
 	require.NoError(t, spoke.DB.MaterializeFederatedProject(ctx, replica.ID))
 	grant := createClaimEnrollment(t, hub, project.ID, spoke.DB.InstanceUID(), "pull")
 	require.NoError(t, config.WriteFederationCredential(replica.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: project.ID, Token: grant.Token}))
-	return spoke, replica, issue, unpulled
+	return hub, spoke, replica, issue, unpulled
 }
 
 func TestDirectSpokeSearchUsesHubResults(t *testing.T) {
@@ -549,4 +558,104 @@ func TestDirectSpokeSearchProjectAccessPrecedesHub(t *testing.T) {
 	status, _, body = f.request(t, http.MethodGet, path, "member", nil, nil)
 	require.Equal(t, http.StatusServiceUnavailable, status, string(body))
 	require.EqualValues(t, 1, calls.Load())
+}
+
+// A local caller with the default 5 s budget still gets the lexical fallback
+// when the spoke's remote hub accepts the search and never answers.
+func TestDirectSpokeSearchFallsBackBeforeLocalCallerTimesOutOnSilentRemoteHub(t *testing.T) {
+	hub, spoke, hubProject, replica, _, token := createClaimForwardingPair(t, "pull")
+	require.NoError(t, config.WriteFederationCredential(replica.UID, config.FederationCredential{
+		HubURL: hub.URL, HubProjectID: hubProject.ID, Token: token, Actor: "tester", Capabilities: "pull",
+	}))
+	var reached atomic.Bool
+	silent := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		reached.Store(true)
+		<-r.Context().Done()
+	}))
+	t.Cleanup(silent.Close)
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, silent.Listener.Addr().String())
+	}
+	t.Cleanup(transport.CloseIdleConnections)
+	previous := httpurl.RemoteTransport
+	httpurl.RemoteTransport = transport
+	t.Cleanup(func() { httpurl.RemoteTransport = previous })
+	binding, err := spoke.DB.FederationBindingByProject(t.Context(), replica.ID)
+	require.NoError(t, err)
+	binding.HubURL = "http://hub.example"
+	binding.AllowInsecure = true
+	_, err = spoke.DB.UpsertFederationBinding(t.Context(), binding)
+	require.NoError(t, err)
+	client, err := clientpkg.NewHTTPClientForTarget(t.Context(), spoke.URL, clientpkg.TargetAuth{}, clientpkg.Opts{Timeout: clientpkg.DefaultHTTPTimeout})
+	require.NoError(t, err)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("%s/api/v1/projects/%d/search?q=claim", spoke.URL, replica.ID), nil)
+	require.NoError(t, err)
+
+	response, err := client.Do(req)
+
+	require.True(t, reached.Load(), "remote hub received the search")
+	require.NoError(t, err, "local search should return the daemon's lexical fallback")
+	t.Cleanup(func() { _ = response.Body.Close() })
+	body, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, response.StatusCode, string(body))
+	require.Contains(t, string(body), `"degraded":true`)
+	require.Contains(t, string(body), "claim target")
+}
+
+func TestDirectSpokeSearchSuccessorOnlyForLocalRows(t *testing.T) {
+	ctx := t.Context()
+	hub, spoke, replica, hubIssue, _ := newDirectSpokeSearchFixtureWithHub(t)
+	_, _, changed, err := hub.DB.CloseIssueWithEvents(ctx, hubIssue.ID, "superseded", "tester", "Replaced on the hub.", nil)
+	require.NoError(t, err)
+	require.True(t, changed)
+	replacement, _, err := spoke.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: replica.ID, Title: "replacement plan", Author: "tester"})
+	require.NoError(t, err)
+	local, _, err := spoke.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: replica.ID, Title: "pending zebra", Author: "tester"})
+	require.NoError(t, err)
+	copyOfHub, err := spoke.DB.IssueByUID(ctx, hubIssue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	evidence := []db.Evidence{{Type: "superseded-by", IssueRef: replacement.UID}}
+	for _, id := range []int64{copyOfHub.ID, local.ID} {
+		_, _, changed, err := spoke.DB.CloseIssueWithEvents(ctx, id, "superseded", "tester", "Replaced by a newer plan.", evidence)
+		require.NoError(t, err)
+		require.True(t, changed)
+	}
+
+	search := func(query string) map[string]*struct{ ShortID string } {
+		t.Helper()
+		resp, raw := envGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?%s", replica.ID, query))
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+		var body struct {
+			Results []struct {
+				Issue     db.Issue `json:"issue"`
+				Successor *struct {
+					ShortID string `json:"short_id"`
+				} `json:"successor"`
+			} `json:"results"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &body))
+		got := map[string]*struct{ ShortID string }{}
+		for _, hit := range body.Results {
+			if hit.Successor == nil {
+				got[hit.Issue.UID] = nil
+			} else {
+				got[hit.Issue.UID] = &struct{ ShortID string }{hit.Successor.ShortID}
+			}
+		}
+		return got
+	}
+
+	hubHits := search("q=concept&mode=semantic")
+	succ, ok := hubHits[hubIssue.UID]
+	require.True(t, ok, "the hub row must be in the semantic results")
+	require.Nil(t, succ, "a hit served by the hub must not carry a local successor")
+
+	localHits := search("q=zebra&mode=lexical")
+	succ, ok = localHits[local.UID]
+	require.True(t, ok, "the local row must be in the lexical results")
+	require.NotNil(t, succ)
+	require.Equal(t, replacement.ShortID, succ.ShortID)
 }

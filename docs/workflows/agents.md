@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-08
+last_edited: 2026-12-09
 ---
 
 # Agent workflows
@@ -163,8 +163,9 @@ kata agent setup
 Open Codex and run `/hooks` to trust its hooks. You can check readiness with
 `kata agent setup --check`.
 
-To set up other agents, name them with `kata agent setup gemini pi`, or run
-`kata agent-hook install` to set up every configured agent. The
+To install hooks for other agents, run `kata agent-hook install` (to set up every
+configured agent) or name specific harnesses such as `kata agent-hook install gemini pi`;
+then check their user-scope readiness with `kata agent setup --check gemini pi`. The
 `agent-hook install` command and `--contract-only` require Kata 0.19.0 or later.
 User scope is the default. Running bare installation discovers configured agents
 and installs their contract along with every available attention direction.
@@ -439,9 +440,10 @@ export KATA_TEAMMATE=teammate-1
 export KATA_INBOX_USER=coordinator/teammate-1
 ```
 
-`KATA_TEAMMATE` attributes comments and newly created issues. `KATA_INBOX_USER`
-only selects which exact inbox to read; it does not change the actor or set
-attribution.
+`KATA_TEAMMATE` selects request contribution for CLI issue mutations; see
+[request contribution](../reference/http-api.md#request-contribution).
+`KATA_INBOX_USER` only selects the exact inbox to read. It does not change the
+actor or set attribution.
 
 Default to `--agent` for ordinary reads and mutations in agent logs, and use
 `--json` only when a script needs full structured data.
@@ -498,6 +500,55 @@ the issue is unowned. The recipient clears it with
 `notify_on_unblock` set to `true` gets the same kind of request when its last
 open blocker closes.
 
+### Waiting on a person
+
+Keep the issue assigned to the person waiting for an answer. Label it `waiting`,
+address the ask to the other person, and set when to follow up in one command:
+
+```sh
+kata label add abc4 waiting
+kata notify abc4 --to alex --message "Please decide on the proposed host names" --follow-up 2026-11-10
+
+# All waiting work, all asks addressed to alex, and an agent queue without waits.
+kata list --all --label waiting
+kata inbox --for alex --all
+kata ready --no-label waiting
+
+# Nudge and replace the issue's follow-up date.
+kata notify abc4 --to alex --message "Following up" --follow-up 2026-11-24
+
+# Delivered: clear the ask, label, and date. If another ask on the issue is
+# still outstanding, clear only this ask; to move the shared date to the next
+# wait, rerun its notify with --follow-up instead of removing label and date.
+kata notify abc4 --to alex --clear
+kata label rm abc4 waiting
+kata schedule abc4 -
+```
+
+`alex` may be an outside person's handle; it need not name a Kata actor.
+This creates a request in that exact Kata inbox. It does not contact the person
+through email or another service.
+
+`--follow-up` uses the same dates and timezone rules as `kata schedule`, including
+past dates. A future date parks the issue. On that date, the schedule gate opens
+and the daemon reminds the current owner, or the author when unowned. Other
+gates such as `someday` or an open blocker still apply; `--no-label waiting`
+continues excluding the issue while it has that label.
+
+The reminder uses the owner's ordinary inbox slot and waits if another request
+occupies it. Clear a handled reminder with `kata notify abc4 --to <owner> --clear`;
+clearing alex's request is separate. A reminder already delivered and cleared
+for the same recipient and date is not sent again. On federated projects, the
+hub generates reminders and replication delivers them; a disconnected spoke does
+not generate its own reminders.
+
+Every follow-up replaces the issue's single shared schedule, while requests to
+other people remain. Clearing or answering an ask leaves the date in place, so
+clear it explicitly when the wait ends. Keep a separate promise issue only for a
+real deliverable: assigning it to the other person sends its due reminder to
+them. A permanent umbrella blocker keeps work blocked after its date arrives;
+use a schedule on the waiting issue instead.
+
 Guidance files encourage good habits, not enforcement: an agent can still end a
 session without updating its issue. For Claude Code workspaces,
 `kata init --with-hooks` also installs the
@@ -539,9 +590,8 @@ semantics.
 ## Teammate heads-up
 
 A teammate is a temporary participant working under an existing actor's
-identity. Several teammates can comment on the same issue while keeping track
-of who contributed each comment, and a teammate can also create a tracked child
-issue:
+identity. Several teammates can work on the same issue while recording
+who contributed each requested CLI action. A teammate can also create a tracked child issue:
 
 ```sh
 export KATA_TEAMMATE=teammate-1
@@ -563,6 +613,11 @@ and new issues store `metadata.teammate` in the creation transaction. Passing
 `--teammate` overrides the environment default, and an explicit empty value
 suppresses it. Commenting on an existing issue does not change that issue's
 creating teammate.
+
+Comment and history views show the accountable actor alongside the retained
+contributor, such as `coordinator / teammate-1`. A comment keeps its creation
+contributor when a different teammate edits it; the edit's history line shows
+the contributor who made that edit. Routing and inbox addresses remain separate.
 
 Before you rely on federation to preserve teammate attribution, upgrade every
 participating daemon. A teammate handle records who contributed, without
@@ -895,7 +950,8 @@ kata mcp serve \
   --http-token-env KATA_MCP_HTTP_TOKEN
 ```
 
-The server starts with issue discovery and mutation tools. Section loaders add
+The server starts with issue discovery and mutation tools, `kata_close`, and
+`kata_projects`. Section loaders add
 other detailed tools as needed. Pass `--workspace` or `--project` for an
 explicit project, `--projects` for a fixed allowlist, or `--all` to use every
 project visible to the selected daemon. The actor stays fixed at startup. See the

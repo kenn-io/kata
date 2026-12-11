@@ -17,7 +17,7 @@ workflows:
         - 'actions/upload-artifact@v7.0.2'
         - 'astral-sh/setup-uv@v10.3.2'
         - 'jdx/mise-action@v5.2.4'
-        - 'kenn-io/actions@8a1a276d9c6f2402be1164a3fbad3e32aa4a37ab'
+        - 'kenn-io/actions@3bcc045128002c686ee7daa10213445b45277113'
         - 'kenn-io/actions@main'
         - 'kenn-io/kit@v0.66.0'
         - 'step-security/setup-bun@v2.1.3'
@@ -74,9 +74,9 @@ dependencies:
         commit: 'sha1-6be3c7ed4c21d4f76b208d351d95aac273ebb76d'
         owner_id: 216188
         repo_id: 738284564
-    'kenn-io/actions@8a1a276d9c6f2402be1164a3fbad3e32aa4a37ab':
+    'kenn-io/actions@3bcc045128002c686ee7daa10213445b45277113':
         ref: 'main'
-        commit: 'sha1-8a1a276d9c6f2402be1164a3fbad3e32aa4a37ab'
+        commit: 'sha1-3bcc045128002c686ee7daa10213445b45277113'
         owner_id: 259885253
         repo_id: 1427332808
         uses:

@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/notification"
+	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -21,7 +22,7 @@ const notificationMessageMaxBytes = notification.MessageMaxBytes
 type notificationValue = notification.Value
 
 func newNotifyCmd() *cobra.Command {
-	var recipient, message, re, ifFrom string
+	var recipient, message, re, ifFrom, followUp string
 	var broadcast, teammates, noReplace bool
 	var clearRequest bool
 	cmd := &cobra.Command{
@@ -40,16 +41,35 @@ suffix, shown in a conflict or in the issue metadata.
 comment --reply, --confirm, --refute, or --supersede clears the request and
 tells you on this issue, so wait --until reply here wakes.
 --broadcast replaces --to: it asks this issue's participants and those of
-its open children (at most 50); --teammates adds their teammate inboxes.`,
+its open children (at most 50); --teammates adds their teammate inboxes.
+--follow-up saves the request and shared follow-up date together.
+It accepts the same dates as kata schedule, including past dates: YYYY-MM-DD,
+local YYYY-MM-DDTHH:MM[:SS], or RFC 3339 UTC ending in Z. Relative words are
+rejected. A future date hides the issue from ready/next until its gate opens.
+The current owner (author if unowned) gets the due reminder. --clear removes
+only the request; clear the date separately with kata schedule <ref> -.
+Recipients may be outside handles; requests go to Kata inboxes, not email.`,
 		Example: `  kata notify abc4 --to coordinator --message "Need a decision on the schema" --agent
   kata notify abc4 --to coordinator/teammate-1 --message "Please re-run the tests" --agent
   kata notify abc4 --to reviewer/teammate-2 --re c:abc123 --message "Please confirm or refute this finding" --agent
   kata notify abc4 --broadcast --message "Schema changed; re-check your branches" --agent
   kata notify abc4 --to coordinator/teammate-1 --clear --agent
   kata notify abc4 --to coordinator --message "Second ask" --no-replace --agent
-  kata notify abc4 --to coordinator --clear --if-from worker --agent`,
+  kata notify abc4 --to coordinator --clear --if-from worker --agent
+  kata notify abc4 --to alex --message "Please decide" --follow-up 2026-11-10 --agent`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			hasFollowUp := cmd.Flags().Changed("follow-up")
+			if hasFollowUp && (clearRequest || broadcast) {
+				return notificationValidationError("--follow-up cannot be combined with --clear or --broadcast")
+			}
+			if hasFollowUp && (followUp == "" || followUp == "-") {
+				return notificationValidationError("--follow-up requires a date or time; use kata schedule <ref> - to clear the date")
+			}
+			var scheduledOn *string
+			if hasFollowUp {
+				scheduledOn = &followUp
+			}
 			to := ""
 			if broadcast {
 				if recipient != "" {
@@ -87,18 +107,17 @@ its open children (at most 50); --teammates adds their teammate inboxes.`,
 			if len(message) > notificationMessageMaxBytes {
 				return notificationValidationError("--message must be at most 1024 bytes")
 			}
-			var senderTeammate string
-			if !clearRequest {
-				var err error
-				senderTeammate, err = resolveTeammate(cmd)
-				if err != nil {
-					return err
-				}
+			senderTeammate, teammateErr := resolveTeammate(cmd)
+			if teammateErr != nil && !clearRequest {
+				return teammateErr
 			}
 
 			ctx, baseURL, pid, ref, err := resolveIssueRefForCommand(cmd, args[0])
 			if err != nil {
 				return err
+			}
+			if teammateErr != nil {
+				ctx = selection.WithRequest(ctx, "")
 			}
 			client, err := httpClientFor(ctx, baseURL)
 			if err != nil {
@@ -110,11 +129,16 @@ its open children (at most 50); --teammates adds their teammate inboxes.`,
 					return err
 				}
 			}
+			if hasFollowUp {
+				if err := requireDaemonAPIVersion(ctx, client, baseURL, apiVersionNotifyFollowUp, "notify --follow-up"); err != nil {
+					return err
+				}
+			}
 			if ifFrom != "" {
 				return clearNotificationIfFromCLI(ctx, cmd, client, baseURL, pid, ref, actor, to, ifFrom)
 			}
-			if broadcast || re != "" || noReplace {
-				body := &generated.NotifyIssueBody{Actor: &actor, Teammate: &senderTeammate, To: &to, Re: &re, Message: message, Broadcast: &broadcast, Teammates: &teammates}
+			if broadcast || re != "" || noReplace || hasFollowUp {
+				body := &generated.NotifyIssueBody{Actor: &actor, Teammate: &senderTeammate, To: &to, Re: &re, Message: message, Broadcast: &broadcast, Teammates: &teammates, ScheduledOn: scheduledOn}
 				if noReplace {
 					replace := false
 					body.Replace = &replace
@@ -195,6 +219,7 @@ its open children (at most 50); --teammates adds their teammate inboxes.`,
 			return printNotificationMutation(cmd, response.Body, verb, to, ref.ProjectName)
 		},
 	}
+	cmd.Flags().StringVar(&followUp, "follow-up", "", "set the issue schedule with the request (same date formats as schedule; incompatible with --clear)")
 	cmd.Flags().StringVar(&re, "re", "", "comment reference to open and reply to")
 	cmd.Flags().BoolVar(&broadcast, "broadcast", false, "request attention from issue and open-child participants")
 	cmd.Flags().BoolVar(&teammates, "teammates", false, "include exact teammate inboxes in a broadcast")
@@ -333,6 +358,16 @@ func printNotificationMutation(cmd *cobra.Command, response []byte, verb, recipi
 	if err := json.Unmarshal(response, &decoded); err != nil {
 		return err
 	}
+	var scheduledOn *string
+	if cmd.Flags().Changed("follow-up") {
+		if value, ok := decoded.Issue.Metadata["scheduled_on"]; ok {
+			var date string
+			if err := json.Unmarshal(value, &date); err != nil {
+				return err
+			}
+			scheduledOn = &date
+		}
+	}
 	displayRef, err := mutationIssueRefForOutput(cmd, response, requestedProject)
 	if err != nil {
 		return err
@@ -342,14 +377,22 @@ func printNotificationMutation(cmd *cobra.Command, response []byte, verb, recipi
 		if flags.Quiet {
 			return nil
 		}
-		_, err := fmt.Fprintf(cmd.OutOrStdout(), "OK notify %s to=%s changed=%t\n",
-			agentValue(decoded.Issue.ShortID), agentValue(recipient), decoded.Changed)
+		scheduled := ""
+		if scheduledOn != nil {
+			scheduled = " scheduled_on=" + agentValue(*scheduledOn)
+		}
+		_, err := fmt.Fprintf(cmd.OutOrStdout(), "OK notify %s to=%s changed=%t%s\n",
+			agentValue(decoded.Issue.ShortID), agentValue(recipient), decoded.Changed, scheduled)
 		return err
 	}
 	if flags.Quiet {
 		return nil
 	}
-	_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s %s for %s\n",
-		textsafe.Line(verb), textsafe.Line(decoded.Issue.ShortID), textsafe.Line(recipient))
+	scheduled := ""
+	if scheduledOn != nil {
+		scheduled = " scheduled_on=" + textsafe.Line(*scheduledOn)
+	}
+	_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s %s for %s%s\n",
+		textsafe.Line(verb), textsafe.Line(decoded.Issue.ShortID), textsafe.Line(recipient), scheduled)
 	return err
 }

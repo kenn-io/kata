@@ -3,15 +3,21 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
@@ -294,8 +300,12 @@ func TestCronAuthorityAndCapabilities(t *testing.T) {
 		{http.StatusServiceUnavailable, "unavailable", "cron backend offline"},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == "/api/v1/health" {
+					writeJSON(w, map[string]any{"ok": true, "api_schema_version": api.CronDispatchAPIMinVersion})
+					return
+				}
 				w.WriteHeader(tc.status)
 				writeJSON(w, map[string]any{"status": tc.status, "error": map[string]any{"code": tc.code, "message": tc.message}})
 			}))
@@ -308,6 +318,8 @@ func TestCronAuthorityAndCapabilities(t *testing.T) {
 				args map[string]any
 			}{
 				{"cron_capabilities", map[string]any{}},
+				{"cron_runtimes", map[string]any{}},
+				{"cron_job_dispatch", map[string]any{"uid": "01ARZ3NDEKTSV4RRFFQ69G5FAV"}},
 				{"cron_job_create", map[string]any{"uid": cronNewUID(t, s), "name": "Denied", "definition": cronDefinition()}},
 			} {
 				result := cronCall(t, s, call.name, call.args)
@@ -452,6 +464,131 @@ func TestCronFederatedAuthors(t *testing.T) {
 			require.Equal(t, actor, stored.Workflow.Author)
 		}
 	}
+	runtimeID := cronNewUID(t, s)
+	runtimeActor := actor
+	_, err := f.client.BeatCronRuntime(t.Context(), &generated.BeatCronRuntimeRequestOptions{
+		PathParams: &generated.BeatCronRuntimePath{ProjectID: f.project.ID, RuntimeUID: runtimeID},
+		Body:       &generated.BeatCronRuntimeBody{Actor: &runtimeActor, Label: "example-worker", Adapter: "example"},
+	})
+	require.NoError(t, err)
+	runtimes := cronOK(t, s, "cron_runtimes", map[string]any{})["runtimes"].([]any)
+	require.Len(t, runtimes, 1)
+	require.Equal(t, "Ana", runtimes[0].(map[string]any)["actor"])
+	stored, err := f.client.ListCronRuntimes(t.Context(), &generated.ListCronRuntimesRequestOptions{PathParams: &generated.ListCronRuntimesPath{ProjectID: f.project.ID}})
+	require.NoError(t, err)
+	require.Len(t, stored.Runtimes, 1)
+	require.Equal(t, actor, stored.Runtimes[0].Actor)
+}
+
+func TestCronJobDispatchRoute(t *testing.T) {
+	const id = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	for _, tc := range []struct {
+		name     string
+		observed bool
+	}{
+		{name: "unobserved"},
+		{name: "observed", observed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payload := map[string]any{
+				"observing_since": "2026-11-10T10:00:00Z", "job_uid": id, "evaluated_at": "2026-11-10T12:00:00Z",
+				"gate": map[string]any{"reason": "schedule_invalid", "detail": "The recurring definition or schedule is invalid."},
+				"last": nil, "last_non_idle": nil,
+			}
+			if tc.observed {
+				payload["last"] = map[string]any{
+					"at": "2026-11-10T11:00:00Z", "definition_event_uid": "01ARZ3NDEKTSV4RRFFQ69G5FAW",
+					"reason": "skipped", "delivered": 0, "more": false,
+				}
+				payload["last_non_idle"] = payload["last"]
+			}
+			var calls, healthCalls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == "/api/v1/health" {
+					healthCalls.Add(1)
+					writeJSON(w, map[string]any{"ok": true, "api_schema_version": api.CronDispatchAPIMinVersion})
+					return
+				}
+				calls.Add(1)
+				assert.Equal(t, http.MethodGet, r.Method)
+				assert.Equal(t, "/api/v1/projects/42/cron/jobs/"+id+"/dispatch", r.URL.Path)
+				writeJSON(w, payload)
+			}))
+			t.Cleanup(server.Close)
+			client, err := kataclient.NewWithHTTPClient(server.URL, server.Client())
+			require.NoError(t, err)
+			s := connectTestServerWithOptions(t, Options{Client: client, ProjectID: 42, ProjectName: "spoke-project", Actor: "example-agent", Version: "test"})
+			result := cronCall(t, s, "cron_job_dispatch", map[string]any{"uid": "  " + strings.ToLower(id) + "  "})
+			require.False(t, result.IsError, "%s", mustJSON(t, result))
+			want, err := json.Marshal(payload)
+			require.NoError(t, err)
+			require.JSONEq(t, string(want), result.Content[0].(*sdkmcp.TextContent).Text)
+			require.JSONEq(t, string(want), string(mustJSON(t, result.StructuredContent)))
+			require.EqualValues(t, 1, calls.Load())
+			require.EqualValues(t, 1, healthCalls.Load())
+			if tc.observed {
+				tools, err := s.ListTools(t.Context(), nil)
+				require.NoError(t, err)
+				var dispatchTool *sdkmcp.Tool
+				for _, tool := range tools.Tools {
+					if tool.Name == "kata_cron_job_dispatch" {
+						dispatchTool = tool
+						break
+					}
+				}
+				require.NotNil(t, dispatchTool)
+				var schema jsonschema.Schema
+				require.NoError(t, json.Unmarshal(mustJSON(t, dispatchTool.OutputSchema), &schema))
+				require.Equal(t, "object", schema.Type)
+				require.Contains(t, schema.Required, "last")
+				require.Contains(t, schema.Required, "last_non_idle")
+				resolved, err := schema.Resolve(nil)
+				require.NoError(t, err)
+				require.NoError(t, resolved.Validate(result.StructuredContent))
+			}
+		})
+	}
+
+	t.Run("old-daemon", func(t *testing.T) {
+		var calls, healthCalls atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/v1/health" {
+				healthCalls.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				writeJSON(w, map[string]any{"ok": true, "api_schema_version": "0.117.0"})
+				return
+			}
+			calls.Add(1)
+			http.NotFound(w, r)
+		}))
+		t.Cleanup(server.Close)
+		client, err := kataclient.NewWithHTTPClient(server.URL, server.Client())
+		require.NoError(t, err)
+		s := connectTestServerWithOptions(t, Options{Client: client, ProjectID: 42, ProjectName: "spoke-project", Actor: "example-agent", Version: "test"})
+		result := cronCall(t, s, "cron_job_dispatch", map[string]any{"uid": "  " + strings.ToLower(id) + "  "})
+		require.True(t, result.IsError)
+		require.Contains(t, result.Content[0].(*sdkmcp.TextContent).Text, "requires daemon API "+api.CronDispatchAPIMinVersion+" or newer")
+		require.Zero(t, calls.Load(), "older daemons must not receive the unsupported route")
+		require.EqualValues(t, 1, healthCalls.Load())
+	})
+
+	t.Run("invalid identity and scope", func(t *testing.T) {
+		var calls atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			calls.Add(1)
+			http.Error(w, "unexpected request", http.StatusInternalServerError)
+		}))
+		t.Cleanup(server.Close)
+		client, err := kataclient.NewWithHTTPClient(server.URL, server.Client())
+		require.NoError(t, err)
+		s := connectTestServerWithOptions(t, Options{Client: client, ProjectID: 42, ProjectName: "spoke-project", Actor: "example-agent", Version: "test"})
+		invalid := cronCall(t, s, "cron_job_dispatch", map[string]any{"uid": "short"})
+		require.True(t, invalid.IsError)
+		require.Contains(t, invalid.Content[0].(*sdkmcp.TextContent).Text, "cron UID must be a full ULID")
+		require.True(t, cronCall(t, s, "cron_job_dispatch", map[string]any{"uid": id, "project": "outside-project"}).IsError)
+		require.Zero(t, calls.Load(), "validate identity and scope before any health or dispatch request")
+	})
 }
 
 func TestCronJobEnabledTools(t *testing.T) {
@@ -484,4 +621,77 @@ func TestCronProjectPauseTools(t *testing.T) {
 	resumed := cronOK(t, f.session, "cron_project_resume", map[string]any{})
 	require.Equal(t, true, resumed["changed"])
 	require.Nil(t, resumed["project_pause"])
+}
+
+func TestCronJobsOlderDaemonOmitsLastRuns(t *testing.T) {
+	f := newCronFixture(t)
+	id := cronNewUID(t, f.session)
+	cronRecord(t, f.session, "cron_job_create", map[string]any{"uid": id, "name": "Fixture", "definition": cronDefinition()}, "job")
+	current := cronOK(t, f.session, "cron_job", map[string]any{"uid": id})
+	require.Contains(t, current, "last_run")
+	require.Nil(t, current["last_run"])
+	require.Contains(t, cronOK(t, f.session, "cron_jobs", map[string]any{}), "last_runs")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		recorder := httptest.NewRecorder()
+		f.handler.ServeHTTP(recorder, r)
+		maps.Copy(w.Header(), recorder.Header())
+		path := r.URL.Path
+		jobs := fmt.Sprintf("/api/v1/projects/%d/cron/jobs", f.project.ID)
+		if path != "/api/v1/health" && path != jobs && path != jobs+"/"+id && path != "/api/v1/cron/jobs" {
+			w.WriteHeader(recorder.Code)
+			_, _ = w.Write(recorder.Body.Bytes())
+			return
+		}
+		var body map[string]any
+		if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if path == "/api/v1/health" {
+			body["api_schema_version"] = "0.116.0"
+		} else {
+			delete(body, "last_run")
+			delete(body, "last_runs")
+		}
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Del("Content-Length")
+		w.WriteHeader(recorder.Code)
+		_, _ = w.Write(encoded)
+	}))
+	t.Cleanup(server.Close)
+	client, err := kataclient.NewWithHTTPClient(server.URL, server.Client())
+	require.NoError(t, err)
+	bound := connectTestServerWithOptions(t, Options{Client: client, ProjectID: f.project.ID, ProjectName: f.project.Name, Actor: "worker", Version: "test"})
+	shown := cronOK(t, bound, "cron_job", map[string]any{"uid": id})
+	assert.NotContains(t, shown, "last_run")
+	listed := cronOK(t, bound, "cron_jobs", map[string]any{})
+	assert.NotContains(t, listed, "last_runs")
+	fleet := connectTestServerWithOptions(t, Options{Client: client, Scope: NewAllScope(), Actor: "worker", Version: "test"})
+	fleetListed := cronOK(t, fleet, "cron_jobs", map[string]any{})
+	assert.NotContains(t, fleetListed, "last_runs")
+}
+
+func TestCronJobDeliveryExposed(t *testing.T) {
+	f := newCronFixture(t)
+	parent, _, err := f.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: f.project.ID, Title: "Recurring parent", Author: "example-agent"})
+	require.NoError(t, err)
+	id := cronNewUID(t, f.session)
+	def := map[string]any{
+		"version": 1, "kind": "job", "enabled": true,
+		"trigger": map[string]any{"kind": "interval", "interval_seconds": 7200},
+		"action":  map[string]any{"kind": "notify", "recipient": "current-owner-or-author"},
+		"issue":   map[string]any{"kind": "per-run", "parent_uid": parent.UID, "title": "Recurring check"},
+		"overlap": "allow", "catchup": "latest",
+	}
+	cronRecord(t, f.session, "cron_job_create", map[string]any{"uid": id, "name": "Recurring check", "definition": def}, "job")
+	shown := cronRecord(t, f.session, "cron_job", map[string]any{"uid": id}, "job")
+	require.NotNil(t, shown["delivery"])
+	listed := cronOK(t, f.session, "cron_jobs", map[string]any{})
+	jobs := listed["jobs"].([]any)
+	require.Len(t, jobs, 1)
+	require.NotNil(t, jobs[0].(map[string]any)["delivery"])
 }

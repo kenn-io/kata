@@ -279,7 +279,7 @@ func (m Model) confirmUnlinkAttachment() (Model, tea.Cmd) {
 		if !ok {
 			return done(nil, errors.New("connected client cannot unlink attachments"))
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(writer)
 		defer cancel()
 		resp, err := writer.UnlinkAttachment(ctx, prompt.target.projectID, prompt.target.issueShortID, prompt.id, actor, prompt.revision)
 		return done(resp, err)

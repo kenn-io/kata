@@ -1,7 +1,7 @@
 ---
 title: Cron
 description: Recurring child issues, shared job definitions, and attributed run evidence.
-last_edited: 2026-12-08
+last_edited: 2026-12-09
 ---
 
 Kata creates recurring child issues and inbox requests from enabled native notification jobs, and stores portable job definitions, workflow definitions, and independent run observations.
@@ -9,6 +9,42 @@ Kata creates recurring child issues and inbox requests from enabled native notif
 For native notification jobs, the owning hub daemon handles delivery, and consumers read the ordinary inbox and decide what to do. For other jobs, external adapters schedule the work, resolve checkout and provider configuration, create or update ordinary issues, deliver notifications, and launch processes. Run observations record evidence only; an observation's status does not control whether anything runs.
 
 You can browse jobs, runs, and workflows for the current project in `kata tui` using the `2`, `3`, and `4` tabs. From the **Jobs** and **Workflows** tabs, you can also create and edit jobs and workflows. For shortcuts, see the [`kata tui` keys](cli.md#daemon-and-diagnostics).
+
+### Actor and runtime visibility
+
+The Jobs and Workflows lists add an **Author** column: the definition's
+creator, preserved when someone edits it. On narrow terminals the lists drop
+Author first, then other columns, so each list keeps its name and Jobs keeps
+**State**. Filtering still matches every column.
+
+Open a definition to see who is responsible for running it:
+
+- **Actor** and **Runtime** read `unknown` for adapter jobs and workflows,
+  because Kata has no runtime registration that says who runs the next
+  occurrence.
+- Native recurring issue jobs show **Runtime** `owning daemon (health unknown)`.
+  This names the delivery mechanism, not a particular host.
+- A definition version this Kata build does not support shows
+  `not classified`, with no runtime or preferences inferred.
+
+The detail also shows any **Adapter preference** or **Executor preference** from
+string-valued `options.adapter` and `options.executor`. These are adapter
+configuration, not proof of an active runtime installation. Workflow
+preferences describe that workflow's document; they do not override or inherit
+a job's preferences.
+
+The Runs list adds **Actor** and **Executor** columns. On narrow terminals it
+drops Occurrence, Started, Ended, and Summary before them. Run details and
+definition run history also show the reported actor and executor. The executor
+is the run's `executor_label`; missing or blank labels read `unreported`. Labels
+are self-reported evidence. Past runs do not assign future work. The teammate is
+separately available in run details.
+
+Kata has no registry of active adapter installations. `unknown` means no runtime
+assignment is known, not that no runtime exists. Federation enrollment proves
+replication/access, not execution eligibility. Detecting a known empty set of
+eligible runtimes requires a future registration mechanism; see
+[the runtime eligibility design note](https://github.com/kenn-io/kata/issues/824).
 
 For a run organized as dependent issues with human approval, see [Gated workflows](../workflows/gated-workflows.md).
 
@@ -207,6 +243,30 @@ warns `hub_owned` for native jobs; the owning hub remains the write authority.
 Workflows return no schedule. Enrollment bearer credentials cannot call these
 routes.
 
+### Mutation receipts
+
+Add `--receipt` to job `create`, `update`, or `restore` to wrap the saved
+response with an advisory schedule preview in one JSON envelope:
+
+```sh
+kata cron job create --uid 01J00000000000000000000001 --file job.json --receipt --json
+kata cron job update 01J00000000000000000000001 --expected-event-uid <event-uid> --file replacement.json --receipt --json
+```
+
+Without `--receipt`, output stays unchanged and no extra read runs. With
+`--receipt`, the envelope carries `receipt_version: 1`, `action`, `persisted`
+(the verbatim saved response, including unknown members and exact JSON numbers),
+`diagnostics` (`as_of` and `preview`), and `warnings`.
+
+The preview calls `POST /api/v1/projects/{project_id}/cron/jobs/validate` with
+a three-second timeout and reports status `available`, `skipped` (quiet mode,
+paused/deleted job, or closed parent), or `unavailable` (older daemon, timeout,
+or unrecognized schedule basis). Native jobs report times only from
+`stored_progress`; adapter jobs report trigger candidates from
+`adapter_trigger`. A failed mutation keeps its existing error with no receipt;
+once saved, a failed preview never fails the command. `--quiet --json --receipt`
+keeps the receipt without reading the preview; quiet text mode emits nothing.
+
 ### Edit in place
 
 Open an existing definition in your editor with `kata cron job edit <job-uid>` or `kata cron workflow edit <workflow-uid>`. Both stdin and stdout must be terminals. Kata checks `$VISUAL`, then `$EDITOR`, and falls back to `vi`, splitting editor arguments on whitespace without shell expansion.
@@ -276,6 +336,139 @@ read fails. Events with unreadable envelopes are omitted and reported in
 `skipped_event_uids` (the first 20 envelope UIDs in lexical order). A skipped
 winner does not make another version current. No readable envelopes returns
 `versions: []`.
+
+### Export definitions
+
+Use `kata cron export` to inspect or archive a project's live job and workflow
+definitions. A selected job includes its referenced workflow. Repeat selectors
+to include several definitions; `--all` exports every live definition in the
+selected project. `--all` cannot be combined with selectors. It needs a daemon
+that reports held workflows (API 0.112.0 or newer) and fails without writing
+when the project has [held legacy workflows](#held-legacy-workflows), because
+the archive would otherwise leave them out. Replace each held workflow, or
+export the definitions you can with `--job` and `--workflow`.
+
+```sh
+kata cron export --job <job-uid> --workflow <workflow-uid>
+kata cron export --all --output cron-bundle.json
+kata --daemon source-hub --project source-project cron export --all
+```
+
+Output defaults to JSON on stdout (`--output -`). File output replaces the file
+atomically after collecting and validating the whole bundle. Repeated selectors
+and shared workflow dependencies appear once. Explicitly selecting a deleted
+definition, or a job with a missing or deleted workflow, fails the export.
+
+The `kata.cron.bundle` version 1 format contains:
+
+| Field | Content |
+| --- | --- |
+| `format`, `version` | `"kata.cron.bundle"`, `1` |
+| `source` | `project_uid`, `project_name`, RFC 3339 `exported_at` |
+| `workflows`, `jobs` | Arrays of `uid`, `name`, `definition` |
+
+UIDs identify the source definitions. The bundle contains no runs,
+authors, revisions, deleted definitions or delivery checkpoints. Definition
+options retain exact numeric tokens. Secret references remain names; inspect
+prompts, workflow `command` and `argv` entries, issue `title` and `body` text,
+notify `message` fields, and opaque options before sharing a file, since these
+are operator provided content.
+
+Bundles are limited to 16 MiB of encoded JSON and 1000 jobs and workflows
+combined. Both catalog arrays are present, including when empty.
+Names must trim to 1–256 bytes. A job and workflow may share a UID.
+
+Definitions are sorted by source UID within their kind. Output is deterministic
+apart from `exported_at`. Export accepts structurally readable historical
+definitions even when today's create rules would reject them. It archives the
+API representation; original stored JSON member presence is not preserved.
+The daemon's current serialization rules and the bundle limits apply. Export performs
+ordinary reads; concurrent edits can change which versions are collected.
+
+### Copy jobs and workflows
+
+Agents can also copy definitions through the [MCP bundle tools](mcp.md#native-cron-through-mcp).
+
+Import requires both catalog arrays; empty arrays are valid. It rejects unknown
+or duplicate JSON members, trailing input, noncanonical ULIDs, duplicate
+identities within one kind, and missing workflow dependencies.
+
+Import a bundle into a selected project, or copy definitions to another project
+on the same daemon:
+
+```sh
+kata cron import --file cron-bundle.json --project target-project --dry-run
+kata cron import --file cron-bundle.json --project target-project
+kata cron copy --job <job-uid> --to-project target-project
+```
+
+For another hub, select each daemon independently:
+
+```sh
+kata --daemon source-hub --project source-project cron export --all |
+  kata --daemon target-hub --project target-project cron import --file -
+```
+
+Each source definition gets one deterministic new UID per target project.
+Rerunning the same command resumes a partially completed copy and leaves
+completed, unchanged copies alone.
+Workflow references are remapped automatically. Runs and source delivery
+checkpoints are excluded. Import validates every planned definition against
+current write rules before the first write, including input declarations and
+fixed values against the bundled workflows and, after issue mapping, an
+`execute` job's existing issue against its issue-date trigger, so `--dry-run`
+reports the same rejection. Optional empty fields and explicit
+defaults follow current API serialization; opaque numeric tokens retain their
+exact values and spellings.
+
+Issue references stay unchanged within the source project. Across projects,
+map every referenced issue to an existing issue in the destination. Explicit
+mappings also override references within the same project:
+
+```sh
+kata cron import --file cron-bundle.json --project target-project \
+  --map-issue <source-issue-uid>=abc4
+```
+
+Mappings apply only to `trigger.issue_uid`, `issue.uid`, and
+`issue.parent_uid`. Qualified refs must resolve in the selected target project.
+Conflicting mappings for the same source UID and mappings that match no
+reference are rejected. Missing mappings are listed before any write for
+otherwise-valid definitions. Prompts, messages, and opaque options are never
+searched for UID text or rewritten.
+
+New jobs arrive disabled unless `--keep-enabled` uses their source state.
+Review the reported runtime-local recipients, checkout keys, secret-reference
+names, and options for the destination installation. Disabled native recurring
+jobs still initialize fresh progress on their mapped parent. Enabling later
+with `catchup: all` can deliver occurrences since copy creation. A same-project
+copy retains the native parent by default, so enabling both jobs can create
+recurring children under that same parent.
+
+Import writes workflows before jobs and reports `created`, `unchanged`,
+`replaced`, `conflict`, or `tombstoned` for each attempted item. It stops with a
+nonzero exit on the first unresolved conflict, tombstone, or other error;
+earlier writes remain committed. No dependent job is written after its workflow
+fails. An uncertain transport or server outcome is reported as `uncertain`;
+reuse the same bundle and flags to recover. Recovery uses the authoritative
+current definition returned by a conflict, including forwarded writes through
+spokes. It never accepts a stale local projection as proof of an unchanged copy.
+
+Retries preserve existing job enablement, so an enablement-only edit does not
+block later copies. Other edits conflict without `--replace`. Use `--replace`
+to update a different live copy with its current revision while preserving its
+enablement. Combine `--replace --keep-enabled` to reapply the source state,
+even if enablement is the only difference. `--keep-enabled` alone never changes
+an existing job. A second concurrent change fails instead of repeatedly
+overwriting it. Import never restores deleted definitions. Native parent
+bindings remain immutable. Replacing a shared workflow may immediately affect
+existing enabled jobs, even when the newly copied jobs are disabled. Replacing
+an already enabled job can also make its new definition effective immediately.
+
+`--dry-run` uses the same mappings, enabled policy, and comparison rules but
+writes nothing. Its outcomes are predictions from current reads; a spoke's
+projection may lag its hub. A later write still checks permissions, live
+dependencies, native lifecycle restrictions, and the current revision.
 
 ### Request files
 
@@ -422,7 +615,7 @@ When no project is otherwise selected, the job uses the parent's project. An exp
 
 Each due occurrence creates one ordinary child with a parent link and an inbox request, and earlier children can remain unfinished. At delivery, the child copies the parent's current owner; an unowned child remains unowned. Routing follows that owner, or the parent author when unowned. To keep routing fixed, set an exact recipient such as `worker/consumer`. If you omit the message, Kata uses its default recurring notification message. Read requests with `kata inbox --for worker/consumer`, then clear the request with `kata notify <child-ref> --to worker/consumer --clear` after handling it. Reading does not acknowledge it.
 
-Kata appends a UTC occurrence timestamp to the child title. The configured title can be at most 991 characters, so the child title stays within 1024 characters. Children carry `cron.occurrence` provenance and no `scheduled_on`, so the ordinary date sweeper does not request the same occurrence again. Clearing a request, closing a child, or restarting the daemon never rewinds delivery. Native delivery creates no run observation, and a consumer can record its own execution evidence separately.
+Kata appends a UTC occurrence timestamp to the child title. The configured title can be at most 991 characters, so the child title stays within 1024 characters. Children carry `cron.occurrence` provenance and no `scheduled_on`, so the ordinary date sweeper does not request the same occurrence again. Clearing a request, closing a child, or restarting the daemon never rewinds delivery. Native delivery creates no run observation; use [delivery status](#delivery-status) to check its progress. A consumer can record its own execution evidence separately.
 
 Native jobs accept only `cron` and `interval` triggers and require `overlap: "allow"`. Calendar expressions use the trigger's IANA timezone, with UTC as the default, and follow that timezone's daylight-saving transitions as described in [Cron expressions](#cron-expressions). An embedded `TZ=` or `CRON_TZ=` must agree with `timezone`. For an elapsed two-hour cadence, use `{"kind":"interval","interval_seconds":7200}`. Intervals must be at least 60 seconds, and native delivery does not support `@every`. Intervals start at the first binding time plus one interval, while calendar schedules start strictly after that binding time without historical backfill.
 
@@ -433,6 +626,37 @@ Native jobs accept only `cron` and `interval` triggers and require `overlap: "al
 | `skip` | Require positive `grace_seconds`; discard older occurrences and deliver those within the grace window, with the same bounded sweep limits. |
 
 The existing daemon sweep runs at startup and every 30 seconds by default. Keep the authoritative hub running for unattended delivery. Local projects deliver locally, while federated projects deliver only on their enabled owning hub. Spokes never deliver.
+
+### Dispatch decisions and skipped occurrences
+
+Explain one job's live eligibility and this daemon's last in-memory decision:
+
+```sh
+kata cron job show <job-uid> --why
+```
+
+`--why` requires daemon API `0.118.0` and adds a top-level `dispatch` object to the normal show response (also available at `GET /api/v1/projects/{project_id}/cron/jobs/{cron_uid}/dispatch` and MCP `kata_cron_job_dispatch`). If a stored definition cannot be decoded, `show` keeps its ordinary decode error, while the HTTP endpoint and MCP tool return the explanation directly.
+
+- `gate` evaluates the current binding, project pause, definition, parent, delivery cutoff, progress, schedule, and recipient in one read-only snapshot without write locks or mutation authority. `due` means a child is eligible; `skipped` means progress would advance only by discarding overdue occurrences. Internal evaluation errors return HTTP 500 and log details locally.
+- `last` and `last_non_idle` are required nullable fields holding this daemon's latest batch observation and latest non-idle observation in memory (reset on restart). `observing_since` marks when recording began; when absent, the server does not record observations.
+- Adapter jobs report `external_adapter`; spokes and relays report `replica` locally without forwarding (pass `--daemon <hub-name>` to query the hub). Public details use fixed messages; raw errors stay in daemon logs.
+
+| Reason | Meaning |
+| --- | --- |
+| `due` | Live explanation only: the read-only plan has a due child. |
+| `delivered` | A recorded batch committed child issues. |
+| `idle` | The gate was open and no occurrence was due. |
+| `skipped` | Progress advanced without delivering children. |
+| `scanning` | A bounded `latest` calendar scan is unfinished. |
+| `external_adapter` | An external adapter owns scheduling. |
+| `disabled`, `deleted`, `job_missing` | The definition was disabled, deleted, or absent. |
+| `replica`, `binding_disabled` | Delivery belongs to the hub, or its binding was disabled. |
+| `project_unavailable` | The project was absent, archived, or reserved for the system. |
+| `project_paused` | The project's cron delivery is paused. |
+| `definition_changed` | The definition changed after enumeration; the next sweep retries. |
+| `parent_missing`, `parent_deleted`, `parent_closed` | The bound parent could not accept delivery. |
+| `progress_invalid`, `passover_invalid`, `schedule_invalid`, `recipient_invalid` | Delivery failed closed on invalid stored state, cutoff, or recipient. |
+| `error` | A recorded dispatch batch failed; inspect daemon logs for detail. |
 
 Direct spokes with push enabled can create, update, delete, and restore native recurring jobs through their existing enrollment. For each request, the spoke checks hub support, pushes pending local events including a newly created parent, and forwards the write synchronously. The hub validates the job, preserves its progress anchor, and attributes the write to the enrollment's bound actor. The complete preflight and write have a 15-second limit, and no offline write is queued. Relay, disabled, and push-disabled bindings retain the refusal. If forwarding is unavailable, run the same command against the project's owning hub, for example with `--daemon <hub-name>`. Upgrade an older hub to advertise native cron authoring; `cron_v1` alone does not advertise that capability.
 
@@ -447,6 +671,61 @@ To pause delivery, pause the job (`kata cron job pause`), pause the whole projec
 Keep the parent in the job's project. Kata rejects moving the parent alone while its native job exists, including when the job is disabled or deleted. Restoring the job can resume its binding. To move the job and parent together, merge projects.
 
 Child creation, its initial notification, and the parent's `cron.progress.<job-uid>` checkpoint commit together. Each delivery therefore changes the parent's revision and update time; re-read the parent before a conditional edit. Backup, restore, federation, and project merge preserve this metadata. Delivery fails closed if progress is missing or malformed, and ordinary issue writes and spoke ingest cannot change or delete progress or occurrence provenance. Recurrence templates also reject these system keys, including when older templates are materialized. Inspect that state before recovery; there is no implicit reset that could recreate already delivered children. Native jobs reject execution timeouts, secrets, adapter options, checkout keys, and issue date offsets.
+
+### Delivery status
+
+`kata cron job show`, `kata cron job list`, and the `kata_cron_job` /
+`kata_cron_jobs` MCP tools include a `delivery` object for native recurring
+jobs on daemon API `0.119.0` or newer. Native delivery records no run
+observation; this view shows how far delivery has reached and whether it has
+caught up. API clients opt in with `?include=delivery` on job show/list.
+Adapter jobs omit the object and keep using their run evidence. When talking
+to an older daemon, the CLI falls back to a plain job read without `delivery`.
+Reads change no progress, revisions, or events. Job definitions, progress,
+discard cutoffs, and children come from one consistent database read.
+
+| State | Meaning |
+| --- | --- |
+| `active` | The next undelivered occurrence is less than two minutes overdue, or is still in the future. |
+| `behind` | The next undelivered occurrence is at least two minutes overdue. Delivery has not caught up. |
+| `paused` | Delivery is paused for the first applicable reason below. |
+| `error` | Progress, schedule evaluation, or the resolved notification recipient is invalid; `error` gives the evaluation failure. |
+
+Paused reasons, in precedence order: `not_owning_hub` (a disabled hub binding),
+`project_paused`, `job_deleted`, `disabled`, `parent_missing`, `parent_deleted`,
+`parent_not_open`. A malformed discard cutoff is an `error`, because it blocks
+delivery until another discard repairs it. An evaluation error is included even while paused, so a
+problem that would prevent resuming remains visible.
+
+`evaluated_at` is the serving daemon's UTC clock. `anchor` is the original
+binding time; `through` is the durable checkpoint. Idle sweeps do not rewrite it.
+`next_due_at` is the first occurrence strictly after `through`, or after a
+later discard cutoff, using the same schedule stepping as delivery. A past time means work remains undelivered.
+`pending.count` is the next bounded planner batch (at most 50 children),
+`pending.more` says another step is needed, and `pending.oldest` is its first
+retained occurrence. Catch-up policy applies: `latest` retains only the newest
+occurrence and `skip` retains only those within its grace window.
+
+`behind` means **not caught up**, not that the hub is dead. A busy `latest`
+calendar scan can show `pending.count: 0`, `pending.more: true` and a durable
+`scan` with `until` and `cursor`. Compare two reads to see whether `scan.cursor`
+or `through` is advancing. `scan` is the stored checkpoint, while `pending`
+comes from a dry run of the current definition. A definition change can cause
+the next sweep to reset the stored scan instead of resuming its cursor.
+On a paused job, pending work is hypothetical: what
+resuming would create if the resume succeeds. Re-enabling is a write and may
+first require fixing a definition rejected by current write rules.
+
+`last_child` gives the UID and occurrence time of the latest live child still
+linked to this parent with this job's provenance. It considers only readable,
+non-archived child projects. It orders by occurrence time, then UID for ties,
+so moved children, restore, and replication do not change the ordering.
+
+`authority` is `local`, `hub`, `hub_disabled`, or `spoke`; `delivers_here` is true
+only for local projects and enabled hubs. On a spoke, status is evaluated locally
+from replicated delivery evidence. It trails the hub by replication lag; the
+spoke's version or clock may differ, and it cannot see the hub's pause state.
+An active spoke view does not confirm that the hub is running or enabled.
 
 ### Workflow definitions
 
@@ -691,7 +970,12 @@ historically decodable documents and their event evidence; JSON formatting may
 change. Held workflows remain unavailable to adapters and cannot be shown or
 used in new jobs or fresh running observations. Terminal run evidence can still
 reference an exact held revision. Ordinary workflow lists omit held workflows and
-show supported siblings. Federation snapshots, resets, adoption, and project merge
+show supported siblings; the list response names the omitted UIDs in
+`held_workflow_uids`, which is absent when none are held. That list also names
+a workflow whose latest retained revision storage cannot represent, such as a
+`null` definition kept by an owner restore without a workflow row, until a
+newer supported revision or a tombstone replaces it; creating a supported
+workflow with that UID replaces it. Federation snapshots, resets, adoption, and project merge
 refuse to discard or republish a held workflow row or retained unsupported workflow
 event. `kata cron workflow show` reports a validation failure for a held definition.
 Pushing a legacy kind-only `argv` event to a hub that supports `cron_workflow_argv_v1`
@@ -763,6 +1047,8 @@ Windows filter by start instant, or creation when no start was recorded. The rea
 
 `workflow_uid` matches the `workflow_uid` recorded on each observation. It scans the project index, so sparse matches can examine more than 10,000 index entries. Unknown well-formed job or workflow UIDs return empty statistics, as with the run list.
 
+In `kata tui`, a job's detail on the Jobs tab shows this read for the default window on one line, for example `30d: 42 runs · 92% ok · median 3m12s · p95 8m40s · failing ×3`. The success rate rounds down to a whole percent; the median and p95 are omitted when no run has a duration, and `failing ×N` appears only during a failure streak. When the read is truncated, the label changes to `Since:` followed by the oldest scanned run time in UTC, and `N+ runs` gives the count. The line loads each time the detail opens and refreshes with `r` and with the run list; a slow read does not hold the lists. A failed read, or a daemon older than API 0.89.0, shows a notice on that line and leaves the rest of the detail unchanged.
+
 ## Independent run evidence
 
 To notify an inbox recipient when an observation reports a failure, see [Alert on cron run failures](../guide/cron-failure-alerts.md).
@@ -799,7 +1085,25 @@ UID, project, definition references, occurrence key, issue UID, attributed actor
 
 A new observation uses expected revision 0, while a changed observation requires its current revision. An identical retry of the same UID and canonical evidence returns `replayed: true`, emits no event, and changes no revision even when its expected revision is stale. A different immutable identity always conflicts. Authenticated actor attribution overrides an untrusted request actor, and Kata rechecks revocation in the write transaction. Logging does not change an issue's owner, dates, lease, status, or readiness.
 
-Responses contain `run`, the exact committed `events`, and `replayed`. Run listing is project-scoped, accepts `--job-uid` to list one job's runs, and orders results by creation time and UID descending. Each run row also carries `job_name`, `workflow_name`, and `issue_short_id`, resolved when the row is read from the current job, workflow, and issue rows. A deleted job, workflow, or issue still names its runs, and a name is omitted when the run has no such reference. Kata does not store, export, or federate these names. Pass `next_before_uid` with `--before-uid` for another page. Ordinary federation publishes observations from spokes, folds evidence by original event provenance per run UID, and preserves independent runs in baselines and backup. Run identity conflicts fail rather than replacing a run.
+Responses contain `run`, the exact committed `events`, and `replayed`. Run listing reads one project, or every readable project with `--all`, accepts `--job-uid` and the [run filters](#read-cron-across-projects), and orders results by creation time and UID descending. Each run row also carries `job_name`, `workflow_name`, and `issue_short_id`, resolved when the row is read from the current job, workflow, and issue rows. A deleted job, workflow, or issue still names its runs, and a name is omitted when the run has no such reference. Kata does not store, export, or federate these names. Pass `next_before_uid` with `--before-uid` for another page. Ordinary federation publishes observations from spokes, folds evidence by original event provenance per run UID, and preserves independent runs in baselines and backup. Run identity conflicts fail rather than replacing a run.
+
+### Latest run per job
+
+Job show, project job list, and fleet job list carry each job's latest run,
+picked by creation time, then UID, from the project's whole run history.
+Mutation responses omit it. A run that started earlier but finished later does
+not replace a newer one. Show returns it as `last_run`, or `null` when the job
+never ran. Project and fleet job lists return `last_runs`, keyed by job UID,
+with no entry for a job that never ran. A running latest run carries the same
+advisory `staleness` as in run listings.
+
+Both `GET /api/v1/projects/{project_id}/cron/jobs` and `GET /api/v1/cron/jobs`
+accept a repeatable `status` filter matched against each job's latest run:
+`running`, `succeeded`, `failed`, `cancelled`, `unknown`, `skipped`, or
+`never_ran` for jobs without runs, as in `?status=failed&status=never_ran`.
+Invalid or empty values return `400 validation`. `last_run`, `last_runs`, and
+job `status` filtering require daemon API `0.117.0` or newer; older daemons
+omit the fields and ignore the filter.
 
 ### Filter runs by reason
 
@@ -1102,13 +1406,21 @@ are counted once.
 Every open fetches current usage from AgentsView. If a session has not been
 indexed yet, it reads “not in AgentsView yet”; run the command again.
 
+## Runtime observations
+
+Adapters can report their local liveness with `kata cron runtime beat` and operators can inspect the selected daemon's inventory with `kata cron runtime list` or the `kata_cron_runtimes` MCP tool. Each heartbeat uses a stable runtime ULID, a label, an adapter name, and an optional interval from 10 to 3600 seconds (default 60). Use `kata cron runtime beat --help` for the request body. A stopping report expires immediately; otherwise a report expires after three intervals. Expired reports remain for up to 24 hours, subject to the daemon's retained inventory limit.
+
+The inventory is project-scoped and held in daemon memory. A restart clears it. The reporter is the attributed actor on the latest accepted heartbeat for that runtime. The inventory warns when observed live runtimes for the same adapter report different adapter versions. Reports do not establish eligibility or authorize execution. For execute jobs, TUI detail fetches the inventory on demand and shows matching live reports on this daemon as of the last successful read. Only `options.adapter` filters reports: a string value must exactly match the runtime adapter name, with case-sensitive comparison. A missing, non-string, or whitespace-only adapter option is absent; other values are compared without trimming. `options.executor` is owned by the adapter and does not filter reports. When no observation history is retained, the detail shows the count as unknown. The count does not say which runtime will run the job.
+
+The API routes are `PUT /api/v1/projects/{project_id}/cron/runtimes/{runtime_uid}` and `GET /api/v1/projects/{project_id}/cron/runtimes`. Reports are local to the receiving daemon and are not forwarded.
+
 ## Read cron across projects
 
 HTTP API `0.109.0` lets one request read cron jobs or runs across projects on the selected daemon, and lets both run lists filter before paging:
 
 | Route | Scope and parameters |
 | --- | --- |
-| `GET /api/v1/cron/jobs` | Active authorized projects; repeated `project_ids` narrows the set. `include_deleted=true` includes job tombstones. The list is not paginated and returns job definitions and project identities without per-project pause, passover, or control metadata (read `GET /api/v1/projects/{project_id}/cron/jobs` for control state). |
+| `GET /api/v1/cron/jobs` | Active authorized projects; repeated `project_ids` narrows the set, and repeated `status` filters by each job's latest run (`never_ran` selects jobs without runs; API `0.117.0`+). `include_deleted=true` includes job tombstones. The list is not paginated and returns job definitions, `last_runs` (API `0.117.0`+), and project identities without per-project pause, passover, or control metadata (read `GET /api/v1/projects/{project_id}/cron/jobs` for control state). |
 | `GET /api/v1/cron/runs` | Active authorized projects; repeated `project_ids`, the run filters below, `limit`, and `before_uid`. |
 | `GET /api/v1/projects/{project_id}/cron/runs` | One active authorized project; the same run filters and paging. |
 
@@ -1130,7 +1442,9 @@ A blank value, such as `teammate=`, returns `400 validation` rather than droppin
 
 Runs are ordered by `created_at` and then `uid`, newest first. `limit` accepts 0 through 100, and both 0 and omission mean 100. Pass the returned `next_before_uid` as `before_uid` for the next page. The cursor run must belong to the selected projects but need not match the filters. A cursor that is missing or outside the selection returns `404 not_found` on both run routes. Unchanged data pages without gaps or duplicates; paging does not freeze concurrent updates.
 
-Run responses include `filters`, the applied predicates: `status`, `issue_uid`, `executor_label`, and `teammate` as sorted, distinct arrays, `job_uid`, `reason`, and the effective `since`. UIDs are uppercase, the instant is UTC, and an empty predicate is omitted. An empty page still carries its filters. An older daemon ignores query parameters it does not know, so a client that sends filters must check this echo and refuse a response whose filters are missing or different. Clients can ignore echo fields they do not recognize.
+Run responses include `filters`, the applied predicates: `status`, `issue_uid`, `executor_label`, and `teammate` as sorted, distinct arrays, `job_uid`, `reason`, and the effective `since`. UIDs are uppercase, the instant is UTC, and an empty predicate is omitted. An empty page still carries its filters. Clients can ignore echo fields they do not recognize.
+
+From the CLI, `kata cron job list --all` and `kata cron run list --all` use these routes, `kata cron job list` accepts `--status` (API `0.117.0`+), and `kata cron run list` accepts `--status`, `--issue-uid`, `--executor-label`, and `--by-teammate` (each repeatable), and `--since`; the root `--teammate` attribution flag never filters a run list. In MCP, `kata_cron_jobs` and `kata_cron_runs` read across the startup scope when `project` is omitted, and `kata_cron_jobs` accepts `status` (API `0.117.0`+). Both clients require daemon API `0.109.0` for fleet reads and the `issue_uid`, `executor_label`, `teammate`, and `since` run filters, and daemon API `0.117.0` for job `status` filtering. See the [CLI reference](cli.md) and [MCP reference](mcp.md).
 
 Fleet reads use local data as replicated. A personal hub shows its replicas as of their last sync, and selecting a company hub reads that hub's view. These reads do not forward requests or launch execution.
 
@@ -1258,6 +1572,8 @@ All paths below are project-scoped. Prefix CLI entries with `kata cron` and MCP 
 | Method | Path | Operation ID | CLI | MCP tool |
 | --- | --- | --- | --- | --- |
 | `GET` | `/api/v1/projects/{project_id}/cron/capabilities` | `getCronCapabilities` | `capabilities` | `cron_capabilities` |
+| `GET` | `/api/v1/projects/{project_id}/cron/runtimes` | `listCronRuntimes` | `runtime list` | `cron_runtimes` |
+| `PUT` | `/api/v1/projects/{project_id}/cron/runtimes/{runtime_uid}` | `beatCronRuntime` | `runtime beat` | — |
 | `GET` | `/api/v1/projects/{project_id}/cron/jobs` | `listCronJobs` | `job list` | `cron_jobs` |
 | `POST` | `/api/v1/projects/{project_id}/cron/jobs` | `createCronJob` | HTTP only | — |
 | `POST` | `/api/v1/projects/{project_id}/cron/jobs/validate` | `validateCronJob` | `job validate` | `cron_job_validate` |
@@ -1278,6 +1594,7 @@ All paths below are project-scoped. Prefix CLI entries with `kata cron` and MCP 
 | `GET` | `/api/v1/projects/{project_id}/cron/runs` | `listCronRuns` | `run list` | `cron_runs` |
 | `GET` | `/api/v1/projects/{project_id}/cron/runs/stats` | `getCronRunStats` | `run stats` | `cron_run_stats` |
 | `POST` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}/reap` | `reapCronRun` | `run reap` | — |
+| `POST` | `/api/v1/projects/{project_id}/cron/runs/actions/prune` | `pruneCronRuns` | `run prune` | — |
 | `GET` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}` | `showCronRun` | `run show` | `cron_run` |
 | `GET` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}/usage` | `getCronRunUsage` | `run usage` | — |
 | `PUT` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}` | `observeCronRun` | `run observe` | `cron_run_observe` |
@@ -1299,6 +1616,44 @@ unknown members, wrong envelope types, invalid UIDs, and bad queries return
 document-stage results. Unknown or archived projects return 404. These routes
 need read capability and never forward.
 
+### Run retention
+
+The owning hub operator can preview and prune old terminal run evidence.
+Retention is manual; Kata does not prune automatically. Export history first if
+you need an archive:
+
+```sh
+kata export --project example-project --output history.jsonl --allow-running-daemon
+kata cron run prune --older-than 90d --keep 10 --limit 5000
+kata cron run prune --older-than 90d --keep 10 --limit 5000 \
+  --force --confirm "PRUNE example-project cron runs" --json
+```
+
+Without `--force`, the command previews one batch (HTTP requests also default
+`dry_run` to `true` when omitted). `--older-than` accepts Go durations such as
+`2160h` and whole days such as `90d`. The daemon requires an absolute cutoff at
+least 24 hours old, and both `created_at` and `updated_at` must be strictly
+before it. Only terminal runs (`succeeded`, `failed`, `cancelled`, `unknown`,
+and `skipped`) are eligible; `running` runs stay.
+
+Each job keeps its newest `--keep` runs and each workflow keeps its newest
+`--keep` runs across all statuses, ordered by creation time and then UID
+(default 10, range 1–1000). A run that carries both a job and a workflow counts
+toward both protected sets. `--job <uid>` or `--workflow <uid>` narrows
+selection after that ranking. `--limit` caps the oldest eligible batch (default
+5000, range 1–20000). The response reports `pruned`, `retained`,
+`events_deleted`, `more`, `replicas_will_rebuild`, and per-group status counts,
+retained counts, and creation windows.
+
+Deletion removes selected `cron_runs` rows and their `cron.run.observed` and
+`cron.run.snapshot` events within a 30-second transaction deadline, leaving
+definitions, issues, and kept runs intact. Each nonempty deletion appends an
+immutable `project.cron_runs_pruned` audit event with the effective actor,
+cutoff, settings, and counts, then records a project stream reset so browser
+streams, direct spokes, and relay descendants rebuild without the pruned runs.
+Replicas (including disabled ones) and projects with pending relay deliveries
+or prepared resets refuse pruning.
+
 ### Run list page size
 
 | Surface | Default page size | Maximum page size |
@@ -1306,11 +1661,12 @@ need read capability and never forward.
 | HTTP `listCronRuns` (omitted `limit`) | 100 | 100 |
 | CLI `kata cron run list` | 100 | 100 |
 | TUI Runs tab | Newest 100 (fixed): runs other than `skipped` on 0.92.0+ daemons, runs of any status on older ones | 100 |
+| TUI job detail | 20 (fixed) | 20 |
 | MCP `kata_cron_runs` | 20 | 100 |
 
 The TUI Runs tab does not show skipped runs on 0.92.0+ daemons; list them with `kata cron run list --status skipped` for the same project and daemon.
 
-CLI `--limit` and MCP `limit` accept values from 1 to 100, and MCP uses the shared default for paginated results. HTTP, CLI, and MCP return `next_before_uid`; pass it as `before_uid`, or `--before-uid` in the CLI, for the next page. The TUI loads only the newest page.
+CLI `--limit` and MCP `limit` accept values from 1 to 100, and MCP uses the shared default for paginated results. HTTP, CLI, and MCP return `next_before_uid`; pass it as `before_uid`, or `--before-uid` in the CLI, for the next page. The TUI Runs tab loads only the newest page. A job's TUI detail reads that job's runs 20 at a time and follows `next_before_uid` when you load older runs. Relevant events refresh the newest page until an older page is loaded. Then the pages remain as read, with a possible-change notice after an event; press `r` to reload them. Failed reads retain the loaded pages and offer a retry.
 
 ### Events and records
 

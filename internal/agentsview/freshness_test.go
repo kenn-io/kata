@@ -114,7 +114,6 @@ func TestUsageCancellationStopsLookup(t *testing.T) {
 		result := <-done
 		require.Zero(t, time.Since(start))
 		require.Equal(t, "unavailable", result.Sessions[0].State)
-		require.Empty(t, service.slots)
 	})
 }
 

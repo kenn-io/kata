@@ -126,7 +126,7 @@ key_file = %q
 	}
 	t.Cleanup(func() { runExternalRootRunner = originalRun })
 	var diagnostics bytes.Buffer
-	err := runDaemonProcess(t.Context(), "", false, false, nil, &diagnostics)
+	err := runDaemonProcess(t.Context(), "", false, false, false, nil, &diagnostics)
 	require.ErrorIs(t, err, signingpolicy.ErrSharedSecret)
 	require.ErrorContains(t, err, "key-a")
 	require.ErrorContains(t, err, "key-b")

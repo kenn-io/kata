@@ -1314,14 +1314,16 @@ func TestClaim_TimedAssignmentGateway502AfterHubCommitRecoversOnRetry(t *testing
 	require.NoError(t, err)
 	require.NoError(t, federation.DirectSpokePushPending(f.spokeDB, nil)(t.Context(), f.binding, f.credential))
 
-	status, _ := f.postClaim(t.Context(), issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
+	status, _ := f.postClaimWithHeaders(t.Context(), issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, map[string]string{"X-Kata-Teammate": "worker-1"})
 	require.Equal(t, http.StatusBadGateway, status)
 
 	// Retrying --if-unowned --ttl recovers the committed claim cleanly.
-	status, raw := f.postClaim(t.Context(), issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
+	status, raw := f.postClaimWithHeaders(t.Context(), issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, map[string]string{"X-Kata-Teammate": "worker-2"})
 	require.Equal(t, http.StatusOK, status, string(raw))
 	var out api.ClaimResponseBody
 	require.NoError(t, json.Unmarshal(raw, &out))
+	require.NotNil(t, out.Event)
+	assert.Contains(t, out.Event.Payload, `"attributed_teammate":"worker-1"`)
 	require.NotNil(t, out.Issue.Owner)
 	assert.Equal(t, "tester", *out.Issue.Owner)
 }

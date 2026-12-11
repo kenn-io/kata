@@ -38,11 +38,11 @@ func TestCronHistoryObservationCounts(t *testing.T) {
 		counts := map[string]int{}
 		for i, status := range statuses {
 			p.runs = append(p.runs, generated.CronRun{
-				UID: fmt.Sprint(i), JobUID: new("job"), Status: status, OccurrenceKey: new("same-occurrence"),
+				UID: fmt.Sprint(i), WorkflowUID: new("workflow"), Status: status, OccurrenceKey: new("same-occurrence"),
 			})
 			counts[status]++
 		}
-		text, _ := historyDocument(p, cronRef{cronJobs, "job"}, 1000)
+		text, _ := historyDocument(p, cronRef{cronWorkflows, "workflow"}, 1000)
 		if len(statuses) == 0 {
 			if strings.Contains(text, "Sample:") || !strings.Contains(text, "no matching runs in the latest project runs") {
 				ht.Fatalf("wrong empty sample in %q", text)
@@ -61,88 +61,62 @@ func TestCronHistoryObservationCounts(t *testing.T) {
 }
 
 func TestCronHistoryRecordedIdentityAndCreationOrder(t *testing.T) {
-	for _, kind := range []int{cronJobs, cronWorkflows} {
-		t.Run(cronTabNames[kind], func(t *testing.T) {
-			at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-			p := cronData{runs: []generated.CronRun{
-				{UID: "z", Status: "unknown", CreatedAt: at.Add(time.Hour)},
-				{UID: "c", Status: "cancelled", CreatedAt: at},
-				{UID: "b", Status: "failed", CreatedAt: at},
-				{UID: "a", Status: "succeeded", CreatedAt: at.Add(-time.Hour)},
-				{UID: "d", Status: "running", CreatedAt: at},
-			}}
-			for i := range p.runs {
-				p.runs[i].JobUID, p.runs[i].WorkflowUID = new("job"), new("old-workflow")
-				p.runs[i].OccurrenceKey = new("same-occurrence")
-			}
-			// Valid evidence can predate recording; strip order uses creation time.
-			p.runs[0].StartedAt, p.runs[0].EndedAt = new(at.Add(-2*time.Hour)), new(at.Add(-time.Hour))
-			// A terminal record can have no recorded start.
-			p.runs[1].EndedAt = new(at)
-			// A running record can have no recorded end.
-			p.runs[4].StartedAt = new(at)
-			// Current association must never rewrite the recorded workflow identity.
-			p.jobs = []generated.CronJob{{UID: "job", Definition: generated.CronJobDefinitionResponse{
-				Action: generated.ActionResponse{WorkflowUID: new("new-workflow")},
-			}}}
-			oppositeKind := generated.CronRun{UID: "other-kind-only", Status: "succeeded", CreatedAt: at}
-			if kind == cronJobs {
-				oppositeKind.WorkflowUID = new("old-workflow")
-			} else {
-				oppositeKind.JobUID = new("job")
-			}
-			p.runs = append(p.runs, oppositeKind,
-				generated.CronRun{UID: "other", JobUID: new("other"), WorkflowUID: new("other"), Status: "succeeded"})
-			ref := cronRef{kind, "job"}
-			if kind == cronWorkflows {
-				ref.uid = "old-workflow"
-			}
-			before := slices.Clone(p.runs)
-			text, links := historyDocument(p, ref, 200)
-			require.Contains(t, text, "Run history from the latest 100 project runs")
-			require.Contains(t, text, "Sample: 5 observations")
-			require.Contains(t, text, "Loaded run links · newest 100")
-			require.NotContains(t, text, "Loaded runs (", "the observation sample already states its size")
-			require.Contains(t, text, "succeeded 1 · failed 1 · cancelled 1 · running 1 · skipped 0 · unknown 1")
-			require.Contains(t, text, "Order: SFCR?")
-			require.Contains(t, text, "Oldest left, newest right")
-			require.Equal(t, []cronRef{{cronRuns, "z"}, {cronRuns, "c"}, {cronRuns, "b"}, {cronRuns, "a"}, {cronRuns, "d"}}, links)
-			require.Equal(t, before, p.runs, "summary must not reorder the loaded links")
-			for _, absent := range []string{"rate", "30-day", "Duration", "Lag"} {
-				require.NotContains(t, text, absent)
-			}
-			if kind == cronWorkflows {
-				text, _ = historyDocument(p, cronRef{kind, "new-workflow"}, 200)
-				require.Contains(t, text, "no matching runs in the latest project runs")
-			}
-		})
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	p := cronData{runs: []generated.CronRun{
+		{UID: "z", Status: "unknown", CreatedAt: at.Add(time.Hour)},
+		{UID: "c", Status: "cancelled", CreatedAt: at},
+		{UID: "b", Status: "failed", CreatedAt: at},
+		{UID: "a", Status: "succeeded", CreatedAt: at.Add(-time.Hour)},
+		{UID: "d", Status: "running", CreatedAt: at},
+	}}
+	for i := range p.runs {
+		p.runs[i].JobUID, p.runs[i].WorkflowUID = new("job"), new("old-workflow")
+		p.runs[i].OccurrenceKey = new("same-occurrence")
 	}
+	// Valid evidence can predate recording; strip order uses creation time.
+	p.runs[0].StartedAt, p.runs[0].EndedAt = new(at.Add(-2*time.Hour)), new(at.Add(-time.Hour))
+	// A terminal record can have no recorded start.
+	p.runs[1].EndedAt = new(at)
+	// A running record can have no recorded end.
+	p.runs[4].StartedAt = new(at)
+	// Current association must never rewrite the recorded workflow identity.
+	p.jobs = []generated.CronJob{{UID: "job", Definition: generated.CronJobDefinitionResponse{
+		Action: generated.ActionResponse{WorkflowUID: new("new-workflow")},
+	}}}
+	oppositeKind := generated.CronRun{UID: "other-kind-only", Status: "succeeded", CreatedAt: at}
+	oppositeKind.JobUID = new("job")
+	p.runs = append(p.runs, oppositeKind,
+		generated.CronRun{UID: "other", JobUID: new("other"), WorkflowUID: new("other"), Status: "succeeded"})
+	ref := cronRef{cronWorkflows, "old-workflow"}
+	before := slices.Clone(p.runs)
+	text, links := historyDocument(p, ref, 200)
+	require.Contains(t, text, "Run history from the latest 100 project runs")
+	require.Contains(t, text, "Sample: 5 observations")
+	require.Contains(t, text, "Loaded run links · newest 100")
+	require.NotContains(t, text, "Loaded runs (", "the observation sample already states its size")
+	require.Contains(t, text, "succeeded 1 · failed 1 · cancelled 1 · running 1 · skipped 0 · unknown 1")
+	require.Contains(t, text, "Order: SFCR?")
+	require.Contains(t, text, "Oldest left, newest right")
+	require.Equal(t, []cronRef{{cronRuns, "z"}, {cronRuns, "c"}, {cronRuns, "b"}, {cronRuns, "a"}, {cronRuns, "d"}}, links)
+	require.Equal(t, before, p.runs, "summary must not reorder the loaded links")
+	for _, absent := range []string{"rate", "30-day", "Duration", "Lag"} {
+		require.NotContains(t, text, absent)
+	}
+	text, _ = historyDocument(p, cronRef{cronWorkflows, "new-workflow"}, 200)
+	require.Contains(t, text, "no matching runs in the latest project runs")
 }
 
 func TestCronHistoryUnavailableAndEmpty(t *testing.T) {
-	p := cronData{runs: []generated.CronRun{{UID: "retained", JobUID: new("job"), Status: "succeeded"}}, runsErr: errors.New("read failed")}
-	text, links := historyDocument(p, cronRef{cronJobs, "job"}, 200)
+	p := cronData{runs: []generated.CronRun{{UID: "retained", WorkflowUID: new("workflow"), Status: "succeeded"}}, runsErr: errors.New("read failed")}
+	text, links := historyDocument(p, cronRef{cronWorkflows, "workflow"}, 200)
 	require.Contains(t, text, "Loaded runs · unavailable")
 	require.Contains(t, text, "Run history from the latest 100 project runs")
 	require.NotContains(t, text, "Sample:")
 	require.NotContains(t, text, "no matching")
 	require.Empty(t, links)
-	text, _ = historyDocument(cronData{}, cronRef{cronJobs, "job"}, 200)
+	text, _ = historyDocument(cronData{}, cronRef{cronWorkflows, "workflow"}, 200)
 	require.NotContains(t, text, "Sample:")
 	require.Contains(t, text, "no matching runs in the latest project runs")
-}
-
-func TestCronHistoryNativeJobHasNoInferredObservations(t *testing.T) {
-	m := cronFixture(t)
-	m.width = 200
-	m.cron.data.runs = nil
-	nativeNotify(generated.TriggerResponse{Kind: "interval", IntervalSeconds: new(int64(3600))})(&m.cron.data.jobs[0].Definition)
-	m = sendKey(m, tea.KeyEnter)
-	_, _, lines := cronScreen(m)
-	text := cronHistoryLinesText(lines)
-	require.NotContains(t, text, "Sample:")
-	require.Contains(t, text, "no matching runs in the latest project runs")
-	require.NotContains(t, text, "succeeded 1")
 }
 
 func TestCronRunsTitleSaysSkippedRunsAreNotLoaded(t *testing.T) {
@@ -184,7 +158,7 @@ func TestFetchCronRecordsWhetherSkippedRunsWereLeftOut(t *testing.T) {
 func TestCronHistoryNarrowLayout(t *testing.T) {
 	m := cronFixture(t)
 	for _, width := range []int{12, 24, 40, 80, 120} {
-		text, links := historyDocument(*m.cron.data, cronRef{cronJobs, m.cron.data.jobs[0].UID}, width)
+		text, links := historyDocument(*m.cron.data, cronRef{cronWorkflows, m.cron.data.workflows[0].UID}, width)
 		for line := range strings.SplitSeq(text, "\n") {
 			require.LessOrEqual(t, ansi.StringWidth(line), width)
 		}
@@ -209,17 +183,15 @@ func TestCronHistoryFullLoadedWindowNarrowLayout(t *testing.T) {
 		wantLinks = append(wantLinks, cronRef{cronRuns, uid})
 	}
 	before := slices.Clone(p.runs)
-	for _, ref := range []cronRef{{cronJobs, "job"}, {cronWorkflows, "workflow"}} {
-		for _, width := range []int{12, 40, 80} {
-			text, links := historyDocument(p, ref, width)
-			// Strip wrapping to check provenance and exact sample text at any width.
-			compact := strings.Join(strings.Fields(text), "")
-			require.Contains(t, compact, "Runhistoryfromthelatest100projectruns")
-			require.Contains(t, compact, "Sample:100observations")
-			require.Equal(t, wantLinks, links)
-			for line := range strings.SplitSeq(text, "\n") {
-				require.LessOrEqual(t, ansi.StringWidth(line), width)
-			}
+	for _, width := range []int{12, 40, 80} {
+		text, links := historyDocument(p, cronRef{cronWorkflows, "workflow"}, width)
+		// Strip wrapping to check provenance and exact sample text at any width.
+		compact := strings.Join(strings.Fields(text), "")
+		require.Contains(t, compact, "Runhistoryfromthelatest100projectruns")
+		require.Contains(t, compact, "Sample:100observations")
+		require.Equal(t, wantLinks, links)
+		for line := range strings.SplitSeq(text, "\n") {
+			require.LessOrEqual(t, ansi.StringWidth(line), width)
 		}
 	}
 	summary := strings.Split(cronObservationSummary(p.runs, false), "\n")
@@ -230,44 +202,42 @@ func TestCronHistoryFullLoadedWindowNarrowLayout(t *testing.T) {
 }
 
 func TestCronHistoryRefreshAndSelection(t *testing.T) {
-	for _, tab := range []rune{'2', '4'} {
-		t.Run(string(tab), func(t *testing.T) {
-			m := sendRune(cronFixture(t), tab)
-			m.width = 200
-			m = sendKey(m, tea.KeyEnter)
-			a := &cronReadTestAPI{data: *m.cron.data}
-			m.api = a
-			m, cmd := updateModel(m, keyRune('r'))
-			require.NotNil(t, cmd)
-			require.Contains(t, stripANSI(renderCron(m)), "loading…")
-			_, _, lines := cronScreen(m)
-			require.Contains(t, cronHistoryLinesText(lines), "Sample: 1 observation")
-			// Failed refresh keeps rows internally but cannot advertise counts.
-			a.data.runsErr = errors.New("offline")
-			a.data.runs = nil
-			m, _ = updateModel(m, cmd())
-			_, _, lines = cronScreen(m)
-			text := cronHistoryLinesText(lines)
-			require.Contains(t, text, "Loaded runs · unavailable")
-			require.NotContains(t, text, "Sample:")
-			// Successful retry replaces the sample and keeps the detail open.
-			a.data.runsErr = nil
-			a.data.runs = []generated.CronRun{{UID: "new", JobUID: new(m.cron.data.jobs[0].UID),
-				WorkflowUID: new(m.cron.data.workflows[0].UID), Status: "failed"}}
-			m, cmd = updateModel(m, keyRune('r'))
-			m, _ = updateModel(m, cmd())
-			_, _, lines = cronScreen(m)
-			text = cronHistoryLinesText(lines)
-			require.Contains(t, text, "failed 1")
-			require.Contains(t, text, "succeeded 0")
-			require.Len(t, m.cron.stack, 1)
-			// A different selected definition sees only its own observations.
-			ref := m.cron.stack[0].ref
-			ref.uid = "different"
-			text, links := historyDocument(*m.cron.data, ref, 200)
-			require.Contains(t, text, "no matching runs in the latest project runs")
-			require.Empty(t, links)
-		})
+	{
+		m := sendRune(cronFixture(t), '4')
+		m.width = 200
+		m = sendKey(m, tea.KeyEnter)
+		a := &cronReadTestAPI{data: *m.cron.data}
+		m.api = a
+		m, cmd := updateModel(m, keyRune('r'))
+		require.NotNil(t, cmd)
+		require.Contains(t, stripANSI(renderCron(m)), "loading…")
+		_, _, lines := cronScreen(m)
+		require.Contains(t, cronHistoryLinesText(lines), "Sample: 1 observation")
+		// Failed refresh keeps rows internally but cannot advertise counts.
+		a.data.runsErr = errors.New("offline")
+		a.data.runs = nil
+		m, _ = updateModel(m, cmd())
+		_, _, lines = cronScreen(m)
+		text := cronHistoryLinesText(lines)
+		require.Contains(t, text, "Loaded runs · unavailable")
+		require.NotContains(t, text, "Sample:")
+		// Successful retry replaces the sample and keeps the detail open.
+		a.data.runsErr = nil
+		a.data.runs = []generated.CronRun{{UID: "new", JobUID: new(m.cron.data.jobs[0].UID),
+			WorkflowUID: new(m.cron.data.workflows[0].UID), Status: "failed"}}
+		m, cmd = updateModel(m, keyRune('r'))
+		m, _ = updateModel(m, cmd())
+		_, _, lines = cronScreen(m)
+		text = cronHistoryLinesText(lines)
+		require.Contains(t, text, "failed 1")
+		require.Contains(t, text, "succeeded 0")
+		require.Len(t, m.cron.stack, 1)
+		// A different selected definition sees only its own observations.
+		ref := m.cron.stack[0].ref
+		ref.uid = "different"
+		text, links := historyDocument(*m.cron.data, ref, 200)
+		require.Contains(t, text, "no matching runs in the latest project runs")
+		require.Empty(t, links)
 	}
 	m := cronFixture(t)
 	m.cron.data = nil

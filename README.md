@@ -92,7 +92,7 @@ kata version
 Release-archive builds update themselves with `kata update`. Homebrew installs
 use `brew upgrade kata`; Linux `.deb` and `.rpm` packages are published for
 `amd64` and `arm64` and remain owned by the system package manager. Prefer to
-build from source? kata needs **Go 1.27.4 or later**:
+build from source? kata needs **Go 1.27.5 or later**:
 
 ```sh
 go install go.kenn.io/kata/cmd/kata@latest
@@ -231,6 +231,7 @@ The [docs site](docs/) is the definitive reference:
   [Gated workflows](docs/workflows/gated-workflows.md) ·
   [Sharing models](docs/workflows/sharing.md)
 - Operations: [GitHub sync](docs/operations/github-sync.md) ·
+  [GitLab sync](docs/operations/gitlab-sync.md) ·
   [Notion sync](docs/operations/notion-sync.md) ·
   [Plane sync](docs/operations/plane-sync.md) ·
   [Linear sync](docs/operations/linear-sync.md) ·

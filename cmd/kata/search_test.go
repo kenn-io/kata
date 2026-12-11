@@ -68,7 +68,7 @@ func TestSearch_ContinuationRendering(t *testing.T) {
 			var out, stderr bytes.Buffer
 			cmd.SetOut(&out)
 			cmd.SetErr(&stderr)
-			require.NoError(t, printSearchResults(cmd, []byte(tc.body)))
+			require.NoError(t, printSearchResults(cmd, []byte(tc.body), ""))
 			assert.Equal(t, tc.wantErr, stderr.String())
 			if tc.quiet {
 				assert.Empty(t, out.String())
@@ -86,12 +86,19 @@ func TestSearch_ContinuationRendering(t *testing.T) {
 // other cmd/kata tests.
 func renderSearch(t *testing.T, mode outputMode, body string) string {
 	t.Helper()
+	return renderSearchIn(t, mode, body, "")
+}
+
+// renderSearchIn is renderSearch for a search run inside the named project,
+// which decides whether a closed row's successor prints bare or qualified.
+func renderSearchIn(t *testing.T, mode outputMode, body, project string) string {
+	t.Helper()
 	resetFlags(t)
 	flags.Mode = mode
 	cmd := &cobra.Command{}
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
-	require.NoError(t, printSearchResults(cmd, []byte(body)))
+	require.NoError(t, printSearchResults(cmd, []byte(body), project))
 	return buf.String()
 }
 
@@ -421,7 +428,7 @@ func TestSearchCredentialFallbackIsSilentButLabeled(t *testing.T) {
 			cmd.SetOut(&out)
 			cmd.SetErr(&stderr)
 			body := `{"query":"credential","mode":"lexical","degraded":true,"degraded_reason":"semantic search unavailable: no embedding API key (env EXAMPLE_KEY is unset)","results":[]}`
-			require.NoError(t, printSearchResults(cmd, []byte(body)))
+			require.NoError(t, printSearchResults(cmd, []byte(body), ""))
 			assert.Empty(t, stderr.String())
 			assert.Contains(t, out.String(), "EXAMPLE_KEY")
 			if mode == outputHuman {
@@ -440,7 +447,7 @@ func TestSearchPlainLexicalHasNoFallbackWarning(t *testing.T) {
 	var out, stderr bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&stderr)
-	require.NoError(t, printSearchResults(cmd, []byte(`{"query":"credential","mode":"lexical","results":[]}`)))
+	require.NoError(t, printSearchResults(cmd, []byte(`{"query":"credential","mode":"lexical","results":[]}`), ""))
 	assert.Empty(t, stderr.String())
 }
 

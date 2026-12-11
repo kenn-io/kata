@@ -48,19 +48,21 @@ const (
 // toastNow is a clock injection point: production uses time.Now, tests
 // replace it to drive deterministic toast expiry.
 type Model struct {
-	telemetry           *telemetryGate
-	searchQuery         string
-	searchCounted       string
-	telemetryScreen     string
-	telemetryConnGen    uint64
-	telemetryDay        string
-	opts                Options
-	api                 KataAPI
-	scope               scope
-	view                viewID
-	prevView            viewID
-	width               int
-	height              int
+	telemetry        *telemetryGate
+	searchQuery      string
+	searchCounted    string
+	telemetryScreen  string
+	telemetryConnGen uint64
+	telemetryDay     string
+	opts             Options
+	api              KataAPI
+	scope            scope
+	view             viewID
+	prevView         viewID
+	width            int
+	height           int
+	// Track the rendered alert height across time-driven credential expiry.
+	connectionRows      int
 	keymap              keymap
 	cron                cronState
 	list                listModel
@@ -354,7 +356,7 @@ func (m Model) fetchProjects() tea.Cmd {
 	api := m.api
 	connGen := m.connGen
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(api)
 		defer cancel()
 		summaries, err := api.ListProjects(ctx)
 		if err != nil {
@@ -398,7 +400,7 @@ func (m Model) fetchInitial() tea.Cmd {
 		allProjects: sc.allProjects, scopeGen: sc.scopeGen, projectID: sc.projectID, limit: filter.Limit,
 	}
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(api)
 		defer cancel()
 		var (
 			issues []Issue
@@ -434,7 +436,9 @@ func initialFilter(_ Options) ListFilter {
 // comments tab — but the list sub-model is untouched on pop, preserving
 // the user's cursor and filter state across the round trip.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	previousCron := m
 	previousReads := m.detail.reads
+	previousDetailNavDepth := len(m.detail.navStack)
 	previousConn, previousScope := m.connGen, m.scopeGen
 	next, cmd := m.update(msg)
 	m = next.(Model).syncDaemonSearch()
@@ -443,6 +447,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Detail models are created and restored in many places; this applies
 		// the capability only when one of them disagrees with it.
 		m.detail = m.detail.withAttachmentsEnabled(m.attachmentsEnabled)
+	}
+	if rows := m.connectionHeaderRows(); rows != m.connectionRows {
+		m.connectionRows = rows
+		m.detail = m.applyDetailViewportCache(m.detail)
+		m = m.applyListViewportCache()
+	} else if len(m.detail.navStack) < previousDetailNavDepth {
+		// Back restores a saved detail model whose viewport cache may
+		// predate connection or terminal changes made while its child was open.
+		m.detail = m.applyDetailViewportCache(m.detail)
 	}
 	query := strings.TrimSpace(m.list.filter.Search)
 	if query != m.searchQuery {
@@ -468,6 +481,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	cmd = combineCmds(cmd, m.finishDetailRefresh())
 	var cronCmd tea.Cmd
 	m, cronCmd = m.cronSync()
+	m = m.cronKeepJobRunSelection(previousCron)
 	cmd = combineCmds(cmd, cronCmd)
 	screenCmd := m.screenViewCommand(visit)
 	return m, tea.Batch(cmd, screenCmd)
@@ -907,6 +921,12 @@ func (m Model) routeTopLevel(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		return next, cmd, true
 	case cronLoadedMsg:
 		return m.cronLoaded(msg), nil, true
+	case cronHistoryMsg:
+		return m.cronHistoryLoaded(msg), nil, true
+	case cronStatsMsg:
+		return m.cronStatsLoaded(msg), nil, true
+	case cronRuntimesMsg:
+		return m.cronRuntimesLoaded(msg), nil, true
 	case workflowOpenedMsg:
 		next, cmd := m.workflowOpened(msg)
 		return next, cmd, true
@@ -1188,7 +1208,7 @@ func (m Model) mutationForKey(msg tea.KeyPressMsg) (withinSubtree, mutation bool
 // returns ok=false and pageStep degrades to detailFallbackPageStep.
 func (m Model) applyDetailViewportCache(dm detailModel) detailModel {
 	dm.lastTermWidth = m.width
-	dm.lastTermHeight = m.height
+	dm.lastTermHeight = m.contentHeight()
 	return m.cacheDetailViewport(dm)
 }
 
@@ -1210,18 +1230,19 @@ func (m Model) applyListViewportCache() Model {
 }
 
 func (m Model) listRenderedDataRows() int {
-	if m.width <= 0 || m.height <= 0 {
+	height := m.contentHeight()
+	if m.width <= 0 || height <= 0 {
 		return 0
 	}
 	if m.layout == splitlayout.Split {
 		innerH := max(m.splitGeometry().ListInnerH, 2)
 		return max(1, innerH-2)
 	}
-	if m.height < listMinHeight {
-		return max(0, m.height-3)
+	if height < listMinHeight {
+		return max(0, height-3)
 	}
 	footerLines := helpLines(listHelpRows(m.list, m.chrome()), m.width)
-	bodyRows := max(m.height-2-1-footerLines, listBodyFloor)
+	bodyRows := max(height-2-1-footerLines, listBodyFloor)
 	return max(1, bodyRows-1)
 }
 
@@ -2223,7 +2244,7 @@ func (m *Model) checkDateFilter() tea.Cmd {
 
 func dateFilterCheckCommand(api dateFilterAPI, result dateFilterCheckedMsg) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(api)
 		defer cancel()
 		result.err = api.CheckDateFilter(ctx)
 		return result
@@ -2424,7 +2445,7 @@ func dispatchFormCreateIssue(
 	api listAPI, pid int64, body CreateIssueBody, formGen int64,
 ) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(api)
 		defer cancel()
 		resp, err := api.CreateIssue(ctx, pid, body)
 		return mutationDoneMsg{
@@ -2442,7 +2463,7 @@ func dispatchFormAddComment(
 ) tea.Cmd {
 	pid, ref := target.projectID, target.issueShortID
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(api)
 		defer cancel()
 		var resp *MutationResp
 		var err error
@@ -2482,7 +2503,7 @@ func dispatchFormEditBody(
 ) tea.Cmd {
 	pid, ref, expected := target.projectID, target.issueShortID, target.contentRevision
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(api)
 		defer cancel()
 		resp, err := api.EditBody(ctx, pid, ref, body, actor, &expected)
 		return mutationDoneMsg{
@@ -2571,6 +2592,20 @@ func (m Model) requestInputCancel() (Model, tea.Cmd) {
 func (m Model) routeGlobalKey(msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	if !m.canQuit() {
 		return m, nil, false
+	}
+	if !m.list.pendingPriority && m.canCycleTopLevelTabs() {
+		if key := msg.String(); key == "tab" || key == "shift+tab" {
+			tab := cronKata
+			if m.view == viewCron {
+				tab = m.cron.tab
+			}
+			delta := 1
+			if key == "shift+tab" {
+				delta = -1
+			}
+			tab = (tab + delta + len(cronTabNames)) % len(cronTabNames)
+			return m.switchCronTabIndex(tab), nil, true
+		}
 	}
 	if m.keymap.Tabs.matches(msg) && !m.list.pendingPriority && (m.view == viewList || m.view == viewDetail || m.view == viewCron && !m.cron.help) {
 		return m.switchCronTab(msg.String()), nil, true
@@ -2931,7 +2966,11 @@ func (m Model) handleEventReceived(msg eventReceivedMsg) (tea.Model, tea.Cmd) {
 		// Count cron events even before the first load lands, so a change
 		// during that fetch still triggers a refresh. Pause, cutoffs, and
 		// requests live in project metadata.
-		parentEvent := strings.HasPrefix(msg.eventType, "cron.") || msg.eventType == "project.merged" || msg.eventType == "project.removed" || msg.eventType == "project.restored" || m.cronParentEvent(msg)
+		runEvent := strings.HasPrefix(msg.eventType, "cron.") || msg.eventType == "project.merged" || msg.eventType == "project.removed" || msg.eventType == "project.restored"
+		if runEvent {
+			m.cron.runEvents++
+		}
+		parentEvent := runEvent || m.cronParentEvent(msg)
 		if parentEvent || msg.eventType == "project.metadata_updated" {
 			m.cron.events++
 		}
@@ -3243,6 +3282,7 @@ func (m Model) handleRefetchTick() (tea.Model, tea.Cmd) {
 // cursor, so resetRequiredMsg deliberately carries no payload.
 func (m Model) handleResetRequired(_ resetRequiredMsg) (tea.Model, tea.Cmd) {
 	m = m.invalidateCronAction(eventReceivedMsg{eventType: "sync.reset_required"})
+	m.cron.runEvents++
 	m.cron.events++
 	m.invalidateCronParentCache()
 	m.cache.drop()
@@ -3869,24 +3909,24 @@ func (m Model) viewContent() string {
 		var body string
 		switch m.view {
 		case viewProjects:
-			body = renderProjects(m)
+			body = renderProjects(m.withContentHeight())
 		case viewFederation:
-			body = renderFederation(m)
+			body = renderFederation(m.withContentHeight())
 		case viewCredentials:
-			body = renderCredentials(m)
+			body = renderCredentials(m.withContentHeight())
 		default:
-			body = renderTooNarrow(m.width, m.height)
+			body = renderTooNarrow(m.width, m.contentHeight())
 		}
 		if m.modal == modalCronAction {
 			footer := renderFooterHelpTable(m.activeModalHelpRows(), m.width)
-			bodyHeight := max(0, m.height-lipgloss.Height(footer))
+			bodyHeight := max(0, m.contentHeight()-lipgloss.Height(footer))
 			body = renderTooNarrow(m.width, bodyHeight)
-			body = m.withActiveConnectionHeader(m.appendNonListDetailExtras(body))
+			body = m.withActiveConnectionHeader(m.withTabHeader(m.appendNonListDetailExtras(body)))
 			body = overlayModal(body, m.renderActiveConfirmModal(), m.width, bodyHeight)
 			lines := strings.Split(body, "\n")
 			return joinNonEmpty([]string{strings.Join(lines[:min(bodyHeight, len(lines))], "\n"), footer})
 		}
-		body = m.withActiveConnectionHeader(m.appendNonListDetailExtras(body))
+		body = m.withActiveConnectionHeader(m.withTabHeader(m.appendNonListDetailExtras(body)))
 		return m.overlayInputAndModal(body)
 	}
 	body := m.viewBody()
@@ -4018,38 +4058,63 @@ func (m Model) cacheEntryForPrompt(s inputState) labelCacheEntry {
 // of the split path so the help overlay / onboarding hint always
 // take the full screen regardless of layout.
 func (m Model) viewBody() string {
+	return m.withTabHeader(m.renderViewBody())
+}
+
+// withTabHeader reuses auxiliary screens' heading row as well as the normal
+// issue title row. Navigation remains visible even in the narrow fallback.
+func (m Model) withTabHeader(body string) string {
+	tab := cronKata
+	if m.view == viewCron {
+		tab = m.cron.tab
+	}
+	header := renderTabHeader(m.width, tab, m.scope, kataVersion, m.chrome().daemon)
+	_, rest, more := strings.Cut(body, "\n")
+	if more {
+		return header + "\n" + rest
+	}
+	return header
+}
+
+func (m Model) withContentHeight() Model {
+	m.height = m.contentHeight()
+	return m
+}
+
+func (m Model) renderViewBody() string {
+	content := m.withContentHeight()
 	switch m.view {
 	case viewCron:
 		if m.cron.help {
-			return cronHelp(m)
+			return cronHelp(content)
 		}
 		if m.cron.form != nil {
-			return renderCronForm(m)
+			return renderCronForm(content)
 		}
-		return renderCron(m)
+		return renderCron(content)
 	case viewHelp:
 		return renderHelp(m.helpKeymap(), m.width, m.list.filter)
 	case viewEmpty:
-		return renderEmpty(m.width, m.height)
+		return renderEmpty(m.width, content.height)
 	case viewProjects:
-		return renderProjects(m)
+		return renderProjects(content)
 	case viewDaemons:
-		return renderDaemons(m)
+		return renderDaemons(content)
 	case viewFederation:
-		return renderFederation(m)
+		return renderFederation(content)
 	case viewAttention:
-		return renderAttention(m)
+		return renderAttention(content)
 	case viewCredentials:
-		return renderCredentials(m)
+		return renderCredentials(content)
 	}
 	if m.layout == splitlayout.Split {
 		return renderSplit(m)
 	}
 	switch m.view {
 	case viewList:
-		return m.list.View(m.width, m.height, m.chrome())
+		return m.list.View(m.width, content.height, m.chrome())
 	case viewDetail:
-		return m.detail.View(m.width, m.height, m.chrome())
+		return m.detail.View(m.width, content.height, m.chrome())
 	}
 	return ""
 }

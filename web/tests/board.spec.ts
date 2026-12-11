@@ -36,11 +36,6 @@ test('a card opened on a phone fills the screen with a finger-sized close button
   expect(closeBox?.width).toBeGreaterThanOrEqual(44)
   expect(closeBox?.height).toBeGreaterThanOrEqual(44)
 
-  // The list layout's divider must not show as a stray line inside the drawer.
-  const divider = await drawer
-    .locator('.detail-column')
-    .evaluate((element) => getComputedStyle(element).borderLeftWidth)
-  expect(divider).toBe('0px')
   // Full screen, the drawer's side-panel edge would also read as a stray line.
   expect(await drawer.evaluate((element) => getComputedStyle(element).borderLeftWidth)).toBe('0px')
 

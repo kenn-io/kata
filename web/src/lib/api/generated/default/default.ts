@@ -23,6 +23,9 @@ import type {
   AttachmentContentPathParameters,
   AuditClosesParams,
   AuditClosesResponseBody,
+  BeatCronRuntimeBody,
+  BeatCronRuntimePathParameters,
+  BeatCronRuntimeResponseBody,
   BindExternalRootPathParameters,
   BindExternalRootRequestBody,
   CaptureTelemetryEventRequestBody,
@@ -63,6 +66,7 @@ import type {
   CreateTokenResponseBody,
   CronCapabilitiesResponseBody,
   CronDefinitionActionBody,
+  CronDispatchExplanation,
   CronJobEnabledActionBody,
   CronJobInputsResponseBody,
   CronJobResponseBody,
@@ -72,6 +76,7 @@ import type {
   CronRequestBody,
   CronRequestListResponseBody,
   CronRequestResponseBody,
+  CronRunPruneResult,
   CronRunResponseBody,
   CronRunStatsResponseBody,
   CronRunsResponseBody,
@@ -115,6 +120,7 @@ import type {
   EnableProjectFederationPathParameters,
   EnableProjectFederationRequestBody,
   ErrorEnvelope,
+  ExplainCronJobDispatchPathParameters,
   ExternalFieldMappingOut,
   ExternalRootActionRequestBody,
   ExternalRootBridgeOut,
@@ -197,6 +203,7 @@ import type {
   ListCronRequestsPathParameters,
   ListCronRunsParams,
   ListCronRunsPathParameters,
+  ListCronRuntimesPathParameters,
   ListCronVersionsResponseBody,
   ListCronWorkflowVersionsParams,
   ListCronWorkflowVersionsPathParameters,
@@ -266,6 +273,8 @@ import type {
   ProjectPurgeRequestBody,
   ProjectPurgeResponseBody,
   ProjectResolveBody,
+  PruneCronRunsBody,
+  PruneCronRunsPathParameters,
   PurgeIssuePathParameters,
   PurgeProjectPathParameters,
   PurgeResponseBody,
@@ -346,6 +355,7 @@ import type {
   RunIssueSyncOnceRequestBody,
   RunIssueSyncOnceResponseBody,
   RunUsage,
+  RuntimeInventory,
   SearchFederationProjectParams,
   SearchFederationProjectPathParameters,
   SearchIssuesParams,
@@ -356,7 +366,9 @@ import type {
   SetIssuePriorityPathParameters,
   SetProjectAccessPathParameters,
   SetProjectAccessRequestBody,
+  ShowCronJobParams,
   ShowCronJobPathParameters,
+  ShowCronJobResponseBody,
   ShowCronRunPathParameters,
   ShowCronWorkflowPathParameters,
   ShowIssueByUIDParams,
@@ -750,7 +762,7 @@ export const getListAllCronJobsUrl = (params?: ListAllCronJobsParams) => {
   const normalizedParams = new URLSearchParams()
 
   Object.entries(params || {}).forEach(([key, value]) => {
-    const explodeParameters = ['project_ids']
+    const explodeParameters = ['project_ids', 'status']
 
     if (Array.isArray(value) && explodeParameters.includes(key)) {
       value.forEach((v) => {
@@ -2936,6 +2948,15 @@ export const getListCronJobsUrl = (
   const normalizedParams = new URLSearchParams()
 
   Object.entries(params || {}).forEach(([key, value]) => {
+    const explodeParameters = ['status']
+
+    if (Array.isArray(value) && explodeParameters.includes(key)) {
+      value.forEach((v) => {
+        normalizedParams.append(key, v === null ? 'null' : String(v))
+      })
+      return
+    }
+
     if (value !== undefined) {
       normalizedParams.append(key, value === null ? 'null' : String(value))
     }
@@ -3134,7 +3155,7 @@ export const archiveCronJob = async (
 }
 
 export type showCronJobResponse200 = {
-  data: CronJobResponseBody
+  data: ShowCronJobResponseBody
   status: 200
 }
 
@@ -3152,15 +3173,31 @@ export type showCronJobResponseError = showCronJobResponseDefault & {
 
 export type showCronJobResponse = showCronJobResponseSuccess | showCronJobResponseError
 
-export const getShowCronJobUrl = ({ projectId, cronUid }: ShowCronJobPathParameters) => {
-  return `/api/v1/projects/${encodeURIComponent(String(projectId))}/cron/jobs/${encodeURIComponent(String(cronUid))}`
+export const getShowCronJobUrl = (
+  { projectId, cronUid }: ShowCronJobPathParameters,
+  params?: ShowCronJobParams,
+) => {
+  const normalizedParams = new URLSearchParams()
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  })
+
+  const stringifiedParams = normalizedParams.toString()
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/projects/${encodeURIComponent(String(projectId))}/cron/jobs/${encodeURIComponent(String(cronUid))}?${stringifiedParams}`
+    : `/api/v1/projects/${encodeURIComponent(String(projectId))}/cron/jobs/${encodeURIComponent(String(cronUid))}`
 }
 
 export const showCronJob = async (
   { projectId, cronUid }: ShowCronJobPathParameters,
+  params?: ShowCronJobParams,
   options?: Parameters<typeof orvalFetch>[1],
 ): Promise<showCronJobResponse> => {
-  return orvalFetch<showCronJobResponse>(getShowCronJobUrl({ projectId, cronUid }), {
+  return orvalFetch<showCronJobResponse>(getShowCronJobUrl({ projectId, cronUid }, params), {
     ...options,
     method: 'GET',
   })
@@ -3208,6 +3245,47 @@ export const replaceCronJob = async (
     headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(putCronJobBody),
   })
+}
+
+export type explainCronJobDispatchResponse200 = {
+  data: CronDispatchExplanation
+  status: 200
+}
+
+export type explainCronJobDispatchResponseDefault = {
+  data: ErrorEnvelope
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type explainCronJobDispatchResponseSuccess = explainCronJobDispatchResponse200 & {
+  headers: Headers
+}
+export type explainCronJobDispatchResponseError = explainCronJobDispatchResponseDefault & {
+  headers: Headers
+}
+
+export type explainCronJobDispatchResponse =
+  | explainCronJobDispatchResponseSuccess
+  | explainCronJobDispatchResponseError
+
+export const getExplainCronJobDispatchUrl = ({
+  projectId,
+  cronUid,
+}: ExplainCronJobDispatchPathParameters) => {
+  return `/api/v1/projects/${encodeURIComponent(String(projectId))}/cron/jobs/${encodeURIComponent(String(cronUid))}/dispatch`
+}
+
+export const explainCronJobDispatch = async (
+  { projectId, cronUid }: ExplainCronJobDispatchPathParameters,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<explainCronJobDispatchResponse> => {
+  return orvalFetch<explainCronJobDispatchResponse>(
+    getExplainCronJobDispatchUrl({ projectId, cronUid }),
+    {
+      ...options,
+      method: 'GET',
+    },
+  )
 }
 
 export type getCronJobInputsResponse200 = {
@@ -3713,6 +3791,50 @@ export const listCronRuns = async (
   })
 }
 
+export type pruneCronRunsResponse200 = {
+  data: CronRunPruneResult
+  status: 200
+}
+
+export type pruneCronRunsResponseDefault = {
+  data: ErrorEnvelope
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type pruneCronRunsResponseSuccess = pruneCronRunsResponse200 & {
+  headers: Headers
+}
+export type pruneCronRunsResponseError = pruneCronRunsResponseDefault & {
+  headers: Headers
+}
+
+export type pruneCronRunsResponse = pruneCronRunsResponseSuccess | pruneCronRunsResponseError
+
+export const getPruneCronRunsUrl = ({ projectId }: PruneCronRunsPathParameters) => {
+  return `/api/v1/projects/${encodeURIComponent(String(projectId))}/cron/runs/actions/prune`
+}
+
+export const pruneCronRuns = async (
+  { projectId }: PruneCronRunsPathParameters,
+  pruneCronRunsBody: PruneCronRunsBody,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<pruneCronRunsResponse> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit['headers']>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {}
+    if (h instanceof Headers) return Object.fromEntries(h.entries())
+    if (Array.isArray(h)) return Object.fromEntries(h)
+    return h
+  }
+  return orvalFetch<pruneCronRunsResponse>(getPruneCronRunsUrl({ projectId }), {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(pruneCronRunsBody),
+  })
+}
+
 export type getCronRunStatsResponse200 = {
   data: CronRunStatsResponseBody
   status: 200
@@ -3965,6 +4087,85 @@ export const getCronRunUsage = async (
   return orvalFetch<getCronRunUsageResponse>(getGetCronRunUsageUrl({ projectId, runUid }), {
     ...options,
     method: 'GET',
+  })
+}
+
+export type listCronRuntimesResponse200 = {
+  data: RuntimeInventory
+  status: 200
+}
+
+export type listCronRuntimesResponseDefault = {
+  data: ErrorEnvelope
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type listCronRuntimesResponseSuccess = listCronRuntimesResponse200 & {
+  headers: Headers
+}
+export type listCronRuntimesResponseError = listCronRuntimesResponseDefault & {
+  headers: Headers
+}
+
+export type listCronRuntimesResponse =
+  | listCronRuntimesResponseSuccess
+  | listCronRuntimesResponseError
+
+export const getListCronRuntimesUrl = ({ projectId }: ListCronRuntimesPathParameters) => {
+  return `/api/v1/projects/${encodeURIComponent(String(projectId))}/cron/runtimes`
+}
+
+export const listCronRuntimes = async (
+  { projectId }: ListCronRuntimesPathParameters,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<listCronRuntimesResponse> => {
+  return orvalFetch<listCronRuntimesResponse>(getListCronRuntimesUrl({ projectId }), {
+    ...options,
+    method: 'GET',
+  })
+}
+
+export type beatCronRuntimeResponse200 = {
+  data: BeatCronRuntimeResponseBody
+  status: 200
+}
+
+export type beatCronRuntimeResponseDefault = {
+  data: ErrorEnvelope
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type beatCronRuntimeResponseSuccess = beatCronRuntimeResponse200 & {
+  headers: Headers
+}
+export type beatCronRuntimeResponseError = beatCronRuntimeResponseDefault & {
+  headers: Headers
+}
+
+export type beatCronRuntimeResponse = beatCronRuntimeResponseSuccess | beatCronRuntimeResponseError
+
+export const getBeatCronRuntimeUrl = ({ projectId, runtimeUid }: BeatCronRuntimePathParameters) => {
+  return `/api/v1/projects/${encodeURIComponent(String(projectId))}/cron/runtimes/${encodeURIComponent(String(runtimeUid))}`
+}
+
+export const beatCronRuntime = async (
+  { projectId, runtimeUid }: BeatCronRuntimePathParameters,
+  beatCronRuntimeBody: BeatCronRuntimeBody,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<beatCronRuntimeResponse> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit['headers']>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {}
+    if (h instanceof Headers) return Object.fromEntries(h.entries())
+    if (Array.isArray(h)) return Object.fromEntries(h)
+    return h
+  }
+  return orvalFetch<beatCronRuntimeResponse>(getBeatCronRuntimeUrl({ projectId, runtimeUid }), {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(beatCronRuntimeBody),
   })
 }
 

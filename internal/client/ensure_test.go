@@ -120,13 +120,54 @@ func TestEnsureRunningReplacesDaemonWhenStorageSchemaIsSupported(t *testing.T) {
 			tmp := setupKataEnv(t)
 			stageStorageSchema(t, filepath.Join(tmp, "kata.db"), schema)
 			_, addr := startMockDaemonPing(t, map[string]any{
-				"ok": true, "service": "kata", "version": "old-build", "pid": os.Getpid(),
+				"ok": true, "service": "kata", "version": "v0.18.0", "pid": os.Getpid(),
 			})
 			require.NoError(t, writeRuntimeRecord(t, tmp, addr))
-			state := patchEnsureHooks(t, "new-build", "http://replacement-daemon")
+			state := patchEnsureHooks(t, "v0.19.0", "http://replacement-daemon")
 
 			url, err := EnsureRunning(t.Context())
 
+			require.NoError(t, err)
+			assert.Equal(t, "http://replacement-daemon", url)
+			assert.Equal(t, 1, state.stopCalls)
+			assert.Equal(t, 1, state.startCalls)
+		})
+	}
+}
+
+func TestEnsureRunningDevMigrationConsentBeforeStop(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		build   string
+		env     string
+		schema  int
+		replace bool
+	}{
+		{"dev_older_refused", "dev", "", db.CurrentSchemaVersion() - 1, false},
+		{"dev_older_consented", "dev", "1", db.CurrentSchemaVersion() - 1, true},
+		{"dev_current_allowed", "dev", "", db.CurrentSchemaVersion(), true},
+		{"release_older_allowed", "v0.19.0", "", db.CurrentSchemaVersion() - 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("KATA_SKIP_DAEMON_VERSION_CHECK", "")
+			t.Setenv("KATA_ALLOW_DEV_MIGRATION", tc.env)
+			tmp := setupKataEnv(t)
+			stageStorageSchema(t, filepath.Join(tmp, "kata.db"), tc.schema)
+			_, addr := startMockDaemonPing(t, map[string]any{
+				"ok": true, "service": "kata", "version": "v0.18.0", "pid": os.Getpid(),
+			})
+			require.NoError(t, writeRuntimeRecord(t, tmp, addr))
+			state := patchEnsureHooks(t, tc.build, "http://replacement-daemon")
+
+			url, err := EnsureRunning(t.Context())
+			if !tc.replace {
+				require.ErrorIs(t, err, ErrDaemonNotReplaceable)
+				assert.Contains(t, err.Error(), "--allow-dev-migration")
+				assert.Contains(t, err.Error(), "KATA_ALLOW_DEV_MIGRATION=1")
+				assert.Zero(t, state.stopCalls, "refused upgrade must leave serving daemon running")
+				assert.Zero(t, state.startCalls)
+				return
+			}
 			require.NoError(t, err)
 			assert.Equal(t, "http://replacement-daemon", url)
 			assert.Equal(t, 1, state.stopCalls)

@@ -439,6 +439,8 @@ type IssueContent struct {
 
 // Comment mirrors a row in comments.
 type Comment struct {
+	// AttributedTeammate is the display-only creation contributor.
+	AttributedTeammate *string `json:"attributed_teammate,omitzero"`
 	AttributionView
 	ReplyToUID string     `json:"reply_to_uid,omitempty"`
 	ReplyKind  string     `json:"reply_kind,omitempty"`
@@ -588,6 +590,9 @@ type SearchCandidate struct {
 	Issue     Issue    `json:"issue"`
 	Score     float64  `json:"score"` // Backend-native lexical relevance; higher is better.
 	MatchedIn []string `json:"matched_in"`
+	// Remote marks a row whose Issue came from a shared server rather than the
+	// local database; its status can differ from local history.
+	Remote bool `json:"-"`
 }
 
 // IdempotencyMatch is a previously committed issue mutation matched through

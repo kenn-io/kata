@@ -2302,6 +2302,7 @@ func (o *ArchiveCronJobRequestOptions) GetHeader() (map[string]string, error) {
 // ShowCronJobRequestOptions is the options needed to make a request to ShowCronJob.
 type ShowCronJobRequestOptions struct {
 	PathParams *ShowCronJobPath
+	Query      *ShowCronJobQuery
 }
 
 // Validate validates all the fields in the options.
@@ -2313,6 +2314,14 @@ func (o *ShowCronJobRequestOptions) Validate() error {
 		if v, ok := any(o.PathParams).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("PathParams", err)
+			}
+		}
+	}
+
+	if o.Query != nil {
+		if v, ok := any(o.Query).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Query", err)
 			}
 		}
 	}
@@ -2330,7 +2339,7 @@ func (o *ShowCronJobRequestOptions) GetPathParams() (map[string]any, error) {
 
 // GetQuery returns the query params as a map.
 func (o *ShowCronJobRequestOptions) GetQuery() (map[string]any, error) {
-	return nil, nil
+	return runtime.AsMap[any](o.Query)
 }
 
 // GetBody returns the payload in any type that can be marshalled to JSON by the client.
@@ -2403,6 +2412,50 @@ func (o *ReplaceCronJobRequestOptions) GetBody() any {
 // GetHeader returns the headers as a map.
 func (o *ReplaceCronJobRequestOptions) GetHeader() (map[string]string, error) {
 	return runtime.AsMap[string](o.Header)
+}
+
+// ExplainCronJobDispatchRequestOptions is the options needed to make a request to ExplainCronJobDispatch.
+type ExplainCronJobDispatchRequestOptions struct {
+	PathParams *ExplainCronJobDispatchPath
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *ExplainCronJobDispatchRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.PathParams != nil {
+		if v, ok := any(o.PathParams).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("PathParams", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *ExplainCronJobDispatchRequestOptions) GetPathParams() (map[string]any, error) {
+	return runtime.AsMap[any](o.PathParams)
+}
+
+// GetQuery returns the query params as a map.
+func (o *ExplainCronJobDispatchRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *ExplainCronJobDispatchRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *ExplainCronJobDispatchRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
 }
 
 // GetCronJobInputsRequestOptions is the options needed to make a request to GetCronJobInputs.
@@ -2989,6 +3042,68 @@ func (o *ListCronRunsRequestOptions) GetHeader() (map[string]string, error) {
 	return nil, nil
 }
 
+// PruneCronRunsRequestOptions is the options needed to make a request to PruneCronRuns.
+type PruneCronRunsRequestOptions struct {
+	PathParams *PruneCronRunsPath
+	Body       *PruneCronRunsBody
+	Header     *PruneCronRunsHeaders
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *PruneCronRunsRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.PathParams != nil {
+		if v, ok := any(o.PathParams).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("PathParams", err)
+			}
+		}
+	}
+
+	if o.Body != nil {
+		if v, ok := any(o.Body).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Body", err)
+			}
+		}
+	}
+
+	if o.Header != nil {
+		if v, ok := any(o.Header).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Header", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *PruneCronRunsRequestOptions) GetPathParams() (map[string]any, error) {
+	return runtime.AsMap[any](o.PathParams)
+}
+
+// GetQuery returns the query params as a map.
+func (o *PruneCronRunsRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *PruneCronRunsRequestOptions) GetBody() any {
+	return o.Body
+}
+
+// GetHeader returns the headers as a map.
+func (o *PruneCronRunsRequestOptions) GetHeader() (map[string]string, error) {
+	return runtime.AsMap[string](o.Header)
+}
+
 // GetCronRunStatsRequestOptions is the options needed to make a request to GetCronRunStats.
 type GetCronRunStatsRequestOptions struct {
 	PathParams *GetCronRunStatsPath
@@ -3286,6 +3401,103 @@ func (o *GetCronRunUsageRequestOptions) GetBody() any {
 
 // GetHeader returns the headers as a map.
 func (o *GetCronRunUsageRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
+// ListCronRuntimesRequestOptions is the options needed to make a request to ListCronRuntimes.
+type ListCronRuntimesRequestOptions struct {
+	PathParams *ListCronRuntimesPath
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *ListCronRuntimesRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.PathParams != nil {
+		if v, ok := any(o.PathParams).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("PathParams", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *ListCronRuntimesRequestOptions) GetPathParams() (map[string]any, error) {
+	return runtime.AsMap[any](o.PathParams)
+}
+
+// GetQuery returns the query params as a map.
+func (o *ListCronRuntimesRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *ListCronRuntimesRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *ListCronRuntimesRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
+// BeatCronRuntimeRequestOptions is the options needed to make a request to BeatCronRuntime.
+type BeatCronRuntimeRequestOptions struct {
+	PathParams *BeatCronRuntimePath
+	Body       *BeatCronRuntimeBody
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *BeatCronRuntimeRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.PathParams != nil {
+		if v, ok := any(o.PathParams).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("PathParams", err)
+			}
+		}
+	}
+
+	if o.Body != nil {
+		if v, ok := any(o.Body).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Body", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *BeatCronRuntimeRequestOptions) GetPathParams() (map[string]any, error) {
+	return runtime.AsMap[any](o.PathParams)
+}
+
+// GetQuery returns the query params as a map.
+func (o *BeatCronRuntimeRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *BeatCronRuntimeRequestOptions) GetBody() any {
+	return o.Body
+}
+
+// GetHeader returns the headers as a map.
+func (o *BeatCronRuntimeRequestOptions) GetHeader() (map[string]string, error) {
 	return nil, nil
 }
 

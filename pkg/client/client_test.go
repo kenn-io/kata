@@ -423,6 +423,7 @@ func TestGeneratedPollEventsPreservesPayload(t *testing.T) {
 	raw := []byte(`{
 		"events": [{
 			"actor": "tester",
+			"attributed_teammate": "writer",
 			"content_hash": "hash",
 			"created_at": "2026-01-01T00:00:00Z",
 			"event_id": 7,
@@ -442,6 +443,8 @@ func TestGeneratedPollEventsPreservesPayload(t *testing.T) {
 	require.Len(t, body.Events, 1)
 
 	assert.JSONEq(t, `{"labels":["bug"],"nested":{"ok":true}}`, string(body.Events[0].Payload))
+	require.NotNil(t, body.Events[0].AttributedTeammate)
+	assert.Equal(t, "writer", *body.Events[0].AttributedTeammate)
 }
 
 func TestGeneratedFederationIngestEventPreservesPayload(t *testing.T) {

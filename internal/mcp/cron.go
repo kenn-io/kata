@@ -8,10 +8,10 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
-	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/authorname"
 	"go.kenn.io/kata/internal/jsonutil"
 	"go.kenn.io/kata/internal/uid"
@@ -60,11 +60,15 @@ func registerCronTools(server *sdkmcp.Server, h toolHandlers) {
 	registerCronRunTools(server, h)
 	registerCronRequestTools(server, h)
 	read := toolHints(true, false, false)
+	addCronTool(server, "kata.cron_export", "Export cron bundle", "Export selected job and workflow definitions, including workflow dependencies, as a portable bundle.", read, h.cronExport)
+	addCronTool(server, "kata.cron_import", "Import cron bundle", "Copy a bundle with deterministic UIDs, disabled jobs by default, optional issue mappings, dry_run and replace. Errors retain partial results.", toolHints(false, true, false), h.cronImport)
 	addCronTool(server, "kata.cron_new_uid", "Generate cron UID", "Generate and retain a UID before the first create or observe call. Creates and reserves nothing; the UID is unbound until creation. Reuse it after a lost response.", nonIdempotent(toolHints(true, false, false)), h.cronNewUID)
 	addCronTool(server, "kata.cron_capabilities", "Read cron capabilities", "Read the selected project's live cron capabilities under the configured daemon authority.", read, h.cronCapabilities)
-	addCronTool(server, "kata.cron_jobs", "List cron jobs", "List native notification and adapter execution definitions. Execution jobs need an external adapter; listing launches no work.", read, h.cronJobs)
+	addCronTool(server, "kata.cron_runtimes", "List cron runtimes", "Read the selected daemon's local runtime observations and version warnings. These observations do not establish eligibility.", read, h.cronRuntimes)
+	addCronTool(server, "kata.cron_jobs", "List cron jobs", "List native notification and adapter execution definitions; omit project to list across the startup scope and pass status to filter by each job's latest run. Execution jobs need an external adapter; listing launches no work.", read, h.cronJobs)
 	addCronTool(server, "kata.cron_job_history", "Read cron job history", "Read locally retained job versions and optional exact field diffs.", read, h.cronJobHistory)
 	addCronTool(server, "kata.cron_job", "Read cron job", "Read one retained job UID, including its current definition_event_uid and reversible tombstone.", read, h.cronJob)
+	addCronTool(server, "kata.cron_job_dispatch", "Explain cron dispatch", "Read one job's live dispatch gate and local observations. Requires daemon API "+api.CronDispatchAPIMinVersion+". Observations reset on restart; observing_since marks when recording began, and a null last means no retained observation since then. Does not dispatch work.", read, h.cronJobDispatch)
 	addCronTool(server, "kata.cron_job_inputs", "Resolve cron job inputs", "Read resolved declarations, fixed values, and launch errors for one job.", read, h.cronJobInputs)
 	addCronTool(server, "kata.cron_job_create", "Create cron job", "Create a typed job with a caller-retained UID from kata_cron_new_uid. Native notification jobs use daemon delivery; execution jobs require an external adapter. Retry retains UID and daemon conflicts. Read kata_skills {\"name\":\"cron\"} first.", toolHints(false, false, false), h.cronJobCreate)
 	addCronTool(server, "kata.cron_job_update", "Replace cron job", "Replace a complete definition using its current expected_event_uid. Native parent bindings cannot change. Never launches an execution adapter.", toolHints(false, true, false), h.cronJobUpdate)
@@ -84,20 +88,32 @@ func (h toolHandlers) cronCapabilities(ctx context.Context, _ *sdkmcp.CallToolRe
 	}
 	return cronResult(h.options.Client.GetCronCapabilities(ctx, &generated.GetCronCapabilitiesRequestOptions{PathParams: &generated.GetCronCapabilitiesPath{ProjectID: project.ID}}))
 }
+func (h toolHandlers) cronRuntimes(ctx context.Context, _ *sdkmcp.CallToolRequest, in CronProjectInput) (*sdkmcp.CallToolResult, generated.ListCronRuntimesResponse, error) {
+	project, err := h.createTarget(ctx, in.Project)
+	if err != nil {
+		return nil, generated.ListCronRuntimesResponse{}, err
+	}
+	return cronResult(h.options.Client.ListCronRuntimes(ctx, &generated.ListCronRuntimesRequestOptions{PathParams: &generated.ListCronRuntimesPath{ProjectID: project.ID}}))
+}
 func cronResult[T any](value *T, err error) (*sdkmcp.CallToolResult, T, error) {
 	if err != nil {
 		var zero T
 		return nil, zero, err
 	}
 	switch response := any(value).(type) {
+	case *generated.RuntimeInventory:
+		for i := range response.Runtimes {
+			response.Runtimes[i].Actor = authorname.Display(response.Runtimes[i].Actor)
+		}
 	case *generated.CronJobResponseBody:
 		response.Job.Author = authorname.Display(response.Job.Author)
 		response.Job.UpdatedBy = displayOptional(response.Job.UpdatedBy)
 		displayCronEvents(response.Events)
-	case *generated.ListCronJobsResponseBody:
-		for i := range response.Jobs {
-			response.Jobs[i].Author = authorname.Display(response.Jobs[i].Author)
-			response.Jobs[i].UpdatedBy = displayOptional(response.Jobs[i].UpdatedBy)
+	case *generated.ShowCronJobResponseBody:
+		response.Job.Author = authorname.Display(response.Job.Author)
+		response.Job.UpdatedBy = displayOptional(response.Job.UpdatedBy)
+		if response.LastRun != nil {
+			response.LastRun.Actor = authorname.Display(response.LastRun.Actor)
 		}
 	case *generated.CronWorkflowResponseBody:
 		response.Workflow.Author = authorname.Display(response.Workflow.Author)
@@ -110,15 +126,25 @@ func cronResult[T any](value *T, err error) (*sdkmcp.CallToolResult, T, error) {
 		}
 	case *generated.CronRunResponseBody:
 		response.Run.Actor = authorname.Display(response.Run.Actor)
-	case *generated.CronRunsResponseBody:
-		for i := range response.Runs {
-			response.Runs[i].Actor = authorname.Display(response.Runs[i].Actor)
-		}
 	case *generated.ObserveCronRunResponseBody:
 		response.Run.Actor = authorname.Display(response.Run.Actor)
 		displayCronEvents(response.Events)
 	}
 	return successResult(), *value, nil
+}
+
+func displayCronJobs(jobs []generated.CronJob) {
+	for i := range jobs {
+		jobs[i].Author = authorname.Display(jobs[i].Author)
+		jobs[i].UpdatedBy = displayOptional(jobs[i].UpdatedBy)
+	}
+}
+
+func displayCronLastRuns(runs map[string]generated.CronRun) {
+	for id, run := range runs {
+		run.Actor = authorname.Display(run.Actor)
+		runs[id] = run
+	}
 }
 
 // displayOptional formats a nullable actor and keeps null as null.
@@ -136,8 +162,8 @@ func displayCronEvents(events []generated.Event) {
 	}
 }
 func cronUID(value string) (string, error) {
-	value = strings.ToUpper(strings.TrimSpace(value))
-	if !uid.Valid(value) {
+	value, ok := uid.Normalize(value)
+	if !ok {
 		return "", errors.New("cron UID must be a full ULID")
 	}
 	return value, nil
@@ -169,6 +195,13 @@ func cronOutputSchema[Out any](name string) *jsonschema.Schema {
 		return schema
 	}
 	schema := schemaFor[Out]()
+	if reflect.TypeFor[Out]() == reflect.TypeFor[generated.CronJobResponseBody]() {
+		// Job mutation endpoints never accept include=delivery, so omit the
+		// read-only delivery projection from their output schemas.
+		if job := schema.Properties["job"]; job != nil {
+			delete(job.Properties, "delivery")
+		}
+	}
 	if name == "kata.cron_job_history" {
 		versions := schema.Properties["versions"]
 		if versions == nil || versions.Items == nil {

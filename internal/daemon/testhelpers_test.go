@@ -282,7 +282,11 @@ func resolveProjectID(t *testing.T, ts *httptest.Server, dir string) int64 {
 
 // postJSON issues a POST with a JSON body and returns the response plus the
 // fully-drained body. The shared default for POST tests in this package.
-func postJSON(t *testing.T, ts *httptest.Server, path string, body any) (*http.Response, []byte) {
+func postJSON(t interface {
+	require.TestingT
+	Helper()
+	Context() context.Context
+}, ts *httptest.Server, path string, body any) (*http.Response, []byte) {
 	t.Helper()
 	js, err := json.Marshal(body)
 	require.NoError(t, err)

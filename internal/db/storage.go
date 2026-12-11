@@ -32,6 +32,7 @@ type Storage interface {
 	CronRun(context.Context, int64, string) (CronRunView, error)
 	ListCronRuns(context.Context, CronRunList) ([]CronRunView, error)
 	CronRunStats(context.Context, CronRunStatsQuery) ([]cron.RunStatRow, bool, error)
+	PruneCronRuns(context.Context, PruneCronRuns) (CronRunPruneResult, error)
 	ValidateCronJob(context.Context, CronValidationInput) (CronValidation, error)
 	ValidateCronWorkflow(context.Context, CronValidationInput) (CronValidation, error)
 	PutCronJob(context.Context, PutCronJob) (CronJob, []Event, error)
@@ -42,10 +43,13 @@ type Storage interface {
 	ListCronJobs(context.Context, CronList) ([]CronJob, error)
 	ListCronJobVersions(context.Context, CronVersionList) (CronVersionPage, error)
 	ListCronWorkflowVersions(context.Context, CronVersionList) (CronVersionPage, error)
-	ListAllCronJobs(context.Context, CronAllList) ([]CronJob, error)
+	ListAllCronJobs(context.Context, CronAllList) ([]CronFleetJob, error)
+	RecurringCronDelivery(context.Context, CronDeliveryQuery, time.Time) ([]CronDeliveryJob, error)
 	ListRecurringCronJobs(context.Context, string, int) ([]RecurringCronCandidate, error)
 	DispatchRecurringCron(context.Context, DispatchRecurringCronIn) (DispatchRecurringCronOut, error)
+	ExplainRecurringCron(context.Context, int64, string, time.Time) (RecurringExplanation, error)
 	ListCronWorkflows(context.Context, CronList) ([]CronWorkflow, error)
+	ListCronWorkflowCatalog(context.Context, CronList) (CronWorkflowCatalog, error)
 	ExportCronJobs(context.Context, ExportFilter) iter.Seq2[CronJobExport, error]
 	ExportCronWorkflows(context.Context, ExportFilter) iter.Seq2[CronWorkflowExport, error]
 	ExportCronRuns(context.Context, ExportFilter) iter.Seq2[CronRunExport, error]

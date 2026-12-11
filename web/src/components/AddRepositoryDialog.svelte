@@ -50,8 +50,10 @@
       linkGeneration++
     }
   })
+  const unquote = (value: string) => value.match(/^\s*"([^"]+)"\s*$/)?.[1] ?? value
   async function load(nextPath?: string): Promise<void> {
     if (nextPath !== undefined) {
+      nextPath = unquote(nextPath)
       path = nextPath
       chosen = true
     }
@@ -76,6 +78,7 @@
   }
   async function link(): Promise<void> {
     if (!chosen || !path.trim() || linking) return
+    path = unquote(path)
     linking = true
     const generation = ++linkGeneration
     linkError = undefined

@@ -39,6 +39,7 @@ type NextOutput struct {
 
 // EditCommentInput identifies a comment and its replacement body.
 type EditCommentInput struct {
+	ContributionInput
 	Ref        string `json:"ref"`
 	CommentRef string `json:"comment_ref"`
 	Body       string `json:"body"`
@@ -73,6 +74,7 @@ type GraphOutput struct {
 
 // MoveInput selects an issue and destination project.
 type MoveInput struct {
+	ContributionInput
 	Ref       string `json:"ref"`
 	ToProject string `json:"to_project"`
 	Revision  *int64 `json:"revision,omitempty"`
@@ -95,6 +97,7 @@ type MoveOutput struct {
 
 // DeleteInput carries a soft-delete confirmation.
 type DeleteInput struct {
+	ContributionInput
 	Ref     string `json:"ref"`
 	Confirm string `json:"confirm"`
 	Reason  string `json:"reason,omitempty"`
@@ -102,6 +105,7 @@ type DeleteInput struct {
 
 // RestoreInput identifies a soft-deleted issue to restore.
 type RestoreInput struct {
+	ContributionInput
 	Ref string `json:"ref"`
 }
 

@@ -1,0 +1,14 @@
+overlay: 1.0.0
+info:
+  title: Keep runtime enum additions source compatible
+  version: 1.0.0
+actions:
+  - target: $.components.schemas.BeatCronRuntimeBody.properties.state
+    update:
+      x-enum-names: [CronRuntimeBeatActive, CronRuntimeBeatStopping]
+  - target: $.components.schemas.Runtime.properties.state
+    update:
+      x-enum-names: [CronRuntimeActive, CronRuntimeStopping]
+  - target: $.components.schemas.Runtime.properties.status
+    update:
+      x-enum-names: [CronRuntimeLive, CronRuntimeExpired]

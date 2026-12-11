@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/notification"
+	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -151,7 +152,7 @@ func checkDueNotifications(t *testing.T, store db.Storage) error {
 		return fmt.Errorf("list due notification candidates: %w", err)
 	}
 
-	out, err := store.ReconcileDueNotification(ctx, db.ReconcileDueNotificationIn{
+	out, err := store.ReconcileDueNotification(selection.WithRequest(ctx, "worker-1"), db.ReconcileDueNotificationIn{
 		IssueID: issue.ID, Now: now, DefaultTimezone: "UTC",
 	})
 	if err != nil {
@@ -161,6 +162,7 @@ func checkDueNotifications(t *testing.T, store db.Storage) error {
 	require.NotNil(t, out.Event)
 	assert.Equal(t, "issue.metadata_updated", out.Event.Type)
 	assert.Equal(t, "system", out.Event.Actor)
+	assert.NotContains(t, out.Event.Payload, "attributed_teammate")
 
 	got, err := store.IssueByID(ctx, issue.ID)
 	if err != nil {

@@ -105,7 +105,7 @@ func TestDaemonRestartPrimaryBindUsesCurrentSettings(t *testing.T) {
 				addresses = append(addresses, endpoint.Address)
 				return nil, wantErr
 			}
-			err := runDaemonProcess(t.Context(), tc.listen, false, true, nil, io.Discard)
+			err := runDaemonProcess(t.Context(), tc.listen, false, true, false, nil, io.Discard)
 			require.ErrorIs(t, err, wantErr)
 			require.Equal(t, tc.want, addresses)
 		})

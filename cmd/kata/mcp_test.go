@@ -185,7 +185,9 @@ func TestMCPServePublishesTaskToolsInFirstCatalog(t *testing.T) {
 	for _, name := range []string{"kata_list", "kata_search", "kata_show", "kata_create", "kata_edit", "kata_load_issue_lifecycle"} {
 		require.Contains(t, names, name)
 	}
-	require.NotContains(t, names, "kata_close")
+	for _, name := range []string{"kata_close", "kata_projects"} {
+		require.Contains(t, names, name)
+	}
 
 	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_load_issue_discovery"})
 	require.NoError(t, err)

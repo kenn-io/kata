@@ -446,7 +446,7 @@ func delegatedWebDaemonSourcePolicy(policy webDaemonSourcePolicy) webDaemonSourc
 func (g *webDaemonGateway) targetAllowsWebDaemonMutation(
 	ctx context.Context, daemon resolvedWebDaemon, source webDaemonSourcePolicy,
 ) (bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, webDaemonProbeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, httpurl.TimeoutFor(daemon.baseURL, webDaemonProbeTimeout))
 	defer cancel()
 	transport, err := webDaemonBearerTransport(daemon, g.trustPrivateNetwork)
 	if err != nil {
@@ -684,7 +684,7 @@ func (g *webDaemonGateway) daemonHealth(ctx context.Context, d resolvedWebDaemon
 }
 
 func probeWebDaemon(parent context.Context, d resolvedWebDaemon, trustPrivateNetwork bool) string {
-	ctx, cancel := context.WithTimeout(parent, webDaemonProbeTimeout)
+	ctx, cancel := context.WithTimeout(parent, httpurl.TimeoutFor(d.baseURL, webDaemonProbeTimeout))
 	defer cancel()
 	transport, err := webDaemonBearerTransport(d, trustPrivateNetwork)
 	if err != nil {
@@ -822,7 +822,7 @@ func webDaemonBearerTransport(d resolvedWebDaemon, trustPrivateNetwork bool) (ht
 	policy := config.BearerPolicy{
 		TrustPrivateNetwork: trustPrivateNetwork, AllowInsecurePlaintext: d.allowInsecure,
 	}
-	client := &http.Client{Transport: http.DefaultTransport}
+	client := &http.Client{Transport: httpurl.TransportFor(d.baseURL)}
 	if err := policy.ConfigureClient(client, d.baseURL, d.token); err != nil {
 		return nil, err
 	}
