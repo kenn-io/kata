@@ -161,12 +161,9 @@ func (s *SyncRetries) snapshot() map[int64]api.FederationSyncRetry {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := map[int64]api.FederationSyncRetry{}
-	save := func(projectID int64, retry api.FederationSyncRetry) {
-		out[projectID] = retry
-	}
 	for projectID := range s.states {
 		if retry, ok := s.retryLocked(projectID); ok {
-			save(projectID, retry)
+			out[projectID] = retry
 		}
 	}
 	for projectID := range s.projectHubs {
@@ -174,7 +171,7 @@ func (s *SyncRetries) snapshot() map[int64]api.FederationSyncRetry {
 			continue
 		}
 		if retry, ok := s.retryLocked(projectID); ok {
-			save(projectID, retry)
+			out[projectID] = retry
 		}
 	}
 	return out

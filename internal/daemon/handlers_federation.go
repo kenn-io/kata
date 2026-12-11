@@ -245,7 +245,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err := addFederationRelayCapacityStatus(ctx, cfg, &body); err != nil {
 			return nil, err
 		}
-		addFederationSyncRetryStatus(ctx, cfg, &body)
+		addFederationSyncRetryStatus(ctx, cfg, body.Statuses)
 		return &api.FederationStatusResponse{Body: body}, nil
 	})
 
@@ -1642,7 +1642,7 @@ func federationStatusBindings(ctx context.Context, store db.Storage, projectID *
 // relay checkpoint measurement; omitErrors then removes error text, which the
 // browser must not receive.
 func finishFederationProjectStatus(ctx context.Context, cfg ServerConfig, body *api.FederationStatusBody, compact, omitErrors bool) error {
-	addFederationSyncRetryStatus(ctx, cfg, body)
+	addFederationSyncRetryStatus(ctx, cfg, body.Statuses)
 	if !compact {
 		if err := addFederationRelayCapacityStatus(ctx, cfg, body); err != nil {
 			return err
@@ -1663,15 +1663,15 @@ type federationSyncRetryReader interface {
 // addFederationSyncRetryStatus attaches the runner's retry schedule to each
 // spoke binding it is holding back. This daemon's runner answers first;
 // otherwise the leader's saved holds do.
-func addFederationSyncRetryStatus(ctx context.Context, cfg ServerConfig, body *api.FederationStatusBody) {
+func addFederationSyncRetryStatus(ctx context.Context, cfg ServerConfig, statuses []api.FederationProjectStatus) {
 	var saved map[int64]api.FederationSyncRetry
 	if reader, ok := cfg.DB.(federationSyncRetryReader); ok {
 		if data, err := reader.FederationSyncRetries(ctx); err == nil && len(data) > 0 {
 			saved, _ = api.DecodeSyncRetries(data)
 		}
 	}
-	for i := range body.Statuses {
-		status := &body.Statuses[i]
+	for i := range statuses {
+		status := &statuses[i]
 		if status.Role != string(db.FederationRoleSpoke) {
 			continue
 		}
