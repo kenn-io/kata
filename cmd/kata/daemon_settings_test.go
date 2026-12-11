@@ -354,28 +354,57 @@ func TestDaemonSettingsConnectDocbankWhenConnectedRunsNothing(t *testing.T) {
 	require.Empty(t, runs)
 }
 
-func TestDaemonSettingsConnectDocbankAsksForRestartWhenSetupLeavesDaemonRunning(t *testing.T) {
+// Setup exits cleanly without restarting when config.toml already has the section, so Settings restarts Kata itself.
+func TestDaemonSettingsConnectDocbankRestartsWhenSetupLeavesDaemonRunning(t *testing.T) {
 	settingsHome(t, "")
 	cfg, err := config.ReadDaemonConfig()
 	require.NoError(t, err)
 	settings := newDaemonSettings(*cfg, "0123456789ab", nil)
 	var runs [][]string
-	var exit func(error, string)
+	var exits []func(error, string)
 	settings.startHelper = func(exited func(error, string), args ...string) error {
-		runs, exit = append(runs, args), exited
+		runs, exits = append(runs, args), append(exits, exited)
 		return nil
 	}
 	_, err = settings.Save(t.Context(), api.DaemonSettingsInput{ConnectDocbank: true})
 	require.NoError(t, err)
 
-	// Setup exits cleanly while this daemon is still running, e.g. a restart that did not take effect.
-	exit(nil, "Docbank attachments are already set up\n")
+	exits[0](nil, "Docbank attachments are already set up\n")
+
+	status, err := settings.Status(t.Context())
+	require.NoError(t, err)
+	require.True(t, status.Docbank.Connecting)
+	require.Empty(t, status.Docbank.Error)
+	require.Equal(t, [][]string{{"docbank", "setup", "--yes"}, {"daemon", "restart"}}, runs)
+
+	exits[1](errors.New("exit status 1"), "restarting\nkata: another restart is running\n")
+
+	status, err = settings.Status(t.Context())
+	require.NoError(t, err)
+	require.False(t, status.Docbank.Connecting)
+	require.Equal(t, "another restart is running", status.Docbank.Error)
+}
+
+func TestDaemonSettingsConnectDocbankReportsRestartThatCannotStart(t *testing.T) {
+	settingsHome(t, "")
+	settings := newDaemonSettings(config.DaemonConfig{}, "0123456789ab", nil)
+	var setupExited func(error, string)
+	settings.startHelper = func(exited func(error, string), args ...string) error {
+		if args[0] == "daemon" {
+			return errors.New("no such file")
+		}
+		setupExited = exited
+		return nil
+	}
+	_, err := settings.Save(t.Context(), api.DaemonSettingsInput{ConnectDocbank: true})
+	require.NoError(t, err)
+
+	setupExited(nil, "")
 
 	status, err := settings.Status(t.Context())
 	require.NoError(t, err)
 	require.False(t, status.Docbank.Connecting)
-	require.Equal(t, "Docbank is set up. Restart Kata to connect it.", status.Docbank.Error)
-	require.Equal(t, [][]string{{"docbank", "setup", "--yes"}}, runs)
+	require.Equal(t, "no such file", status.Docbank.Error)
 }
 
 func TestDaemonSettingsConnectDocbankReportsHelperThatCannotStart(t *testing.T) {

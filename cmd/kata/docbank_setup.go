@@ -93,20 +93,18 @@ func newDocbankSetupCmd() *cobra.Command {
 				return err
 			}
 			changed := !hasSection
-			prompt := "Restart running daemons to apply the [docbank] section already in config.toml? [y/N] "
 			if changed {
 				warning := "Every issue reader and metadata writer served by this daemon can read any file in the Docbank vault at " + vault
 				if _, err := fmt.Fprintln(cmd.ErrOrStderr(), warning); err != nil {
 					return err
 				}
-				prompt = "Configure Docbank attachments and restart running daemons? [y/N] "
-			}
-			if !yes {
-				if err := resolveYesNo(cmd, prompt); err != nil {
-					if cli, ok := errors.AsType[*cliError](err); ok && cli.Code == "confirm_mismatch" {
-						cli.Message = "docbank setup cancelled"
+				if !yes {
+					if err := resolveYesNo(cmd, "Configure Docbank attachments and restart running daemons? [y/N] "); err != nil {
+						if cli, ok := errors.AsType[*cliError](err); ok && cli.Code == "confirm_mismatch" {
+							cli.Message = "docbank setup cancelled"
+						}
+						return err
 					}
-					return err
 				}
 			}
 			// Starting Docbank and contacting a remote one wait for approval, but still precede any write.
@@ -122,18 +120,17 @@ func newDocbankSetupCmd() *cobra.Command {
 			if err := checkDocbankKey(ctx, client, label); err != nil {
 				return err
 			}
-			// A section already in config.toml may predate the running daemon, so setup restarts it either way.
-			proposed := original
 			if changed {
-				if proposed, err = appendTOMLTable(original, "docbank", docbankSection{Local: want.Local, URL: want.URL, APIKeyFile: want.APIKeyFile, Folder: want.Folder}); err != nil {
+				proposed, err := appendTOMLTable(original, "docbank", docbankSection{Local: want.Local, URL: want.URL, APIKeyFile: want.APIKeyFile, Folder: want.Folder})
+				if err != nil {
 					return fmt.Errorf("cannot add [docbank] to %s: %w", path, err)
 				}
 				if written, err := config.ParseDocbankFile(proposed); err != nil || written != want {
 					return fmt.Errorf("cannot add [docbank] to %s: the file already sets docbank keys", path)
 				}
-			}
-			if err := writeDaemonConfigAndRestart(ctx, cmd.ErrOrStderr(), path, original, originalExists, proposed); err != nil {
-				return err
+				if err := writeDaemonConfigAndRestart(ctx, cmd.ErrOrStderr(), path, original, originalExists, proposed); err != nil {
+					return err
+				}
 			}
 			return printDocbankSetup(cmd.OutOrStdout(), want, label, changed)
 		},

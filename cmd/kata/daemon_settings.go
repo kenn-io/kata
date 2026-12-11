@@ -79,10 +79,15 @@ func (s *daemonSettings) connectDocbankLocked() {
 	if s.docbankConnecting || s.config.Docbank.Enabled() {
 		return
 	}
+	s.startDocbankHelperLocked(s.docbankSetupExited, "docbank", "setup", "--yes")
+}
+
+// startDocbankHelperLocked marks the connection as running and shows a helper
+// that can't start as the error.
+func (s *daemonSettings) startDocbankHelperLocked(exited func(error, string), args ...string) {
 	s.docbankConnecting, s.docbankError = true, ""
-	err := s.startHelper(s.docbankSetupExited, "docbank", "setup", "--yes")
-	if err != nil {
-		slog.Warn("docbank setup helper failed", "err", err)
+	if err := s.startHelper(exited, args...); err != nil {
+		slog.Warn("docbank helper failed", "args", args, "err", err)
 		s.docbankConnecting, s.docbankError = false, err.Error()
 	}
 }
@@ -90,20 +95,32 @@ func (s *daemonSettings) connectDocbankLocked() {
 func (s *daemonSettings) docbankSetupExited(err error, output string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.docbankConnecting = false
 	if err == nil {
-		// Setup restarts this daemon whenever it succeeds. Still
-		// being here means the restart did not take effect.
-		s.docbankError = "Docbank is set up. Restart Kata to connect it."
+		// Setup restarts this daemon whenever it writes the section. Still being
+		// here means the section was already there, so restart to load it.
+		s.startDocbankHelperLocked(s.docbankRestartExited, "daemon", "restart")
 		return
 	}
-	slog.Warn("docbank setup failed", "err", err, "output", output)
-	// The command's last line is its error.
-	lines := strings.Split(strings.TrimSpace(output), "\n")
-	s.docbankError = strings.TrimPrefix(strings.TrimSpace(lines[len(lines)-1]), "kata: ")
-	if s.docbankError == "" {
-		s.docbankError = err.Error()
+	s.docbankConnecting, s.docbankError = false, helperError(err, output)
+}
+
+func (s *daemonSettings) docbankRestartExited(err error, output string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.docbankConnecting = false
+	if err != nil {
+		s.docbankError = helperError(err, output)
 	}
+}
+
+// helperError is the command's last output line, which is its error.
+func helperError(err error, output string) string {
+	slog.Warn("docbank helper failed", "err", err, "output", output)
+	lines := strings.Split(strings.TrimSpace(output), "\n")
+	if line := strings.TrimPrefix(strings.TrimSpace(lines[len(lines)-1]), "kata: "); line != "" {
+		return line
+	}
+	return err.Error()
 }
 
 func (s *daemonSettings) statusLocked() api.DaemonSettings {
