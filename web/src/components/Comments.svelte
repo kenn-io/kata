@@ -117,11 +117,14 @@
   let inflight: object | undefined
   function fillComposer(draft: CommentDraft): boolean {
     if (!alive || commentDraft !== '' || replyDraft) return false
-    commentDraft = draft.text
+    ;[commentDraft, commentFence] = [draft.text, draft.fence]
     replyDraft = draft.reply ? { ...draft.reply, force: false } : undefined
     failedReplyKey = draft.failedKey
-    commentDraftGeneration = draft.fence
     return true
+  }
+  function composerDraft(text: string): CommentDraft {
+    const reply = replyDraft ? { ...replyDraft } : undefined
+    return { text, reply, failedKey: failedReplyKey, fence: commentFence }
   }
   let commentDraft = $state('')
   let addingComment = $state(false)
@@ -196,7 +199,7 @@
   }
   // The authority the text was last edited under; renewal blocks posting it
   // until the user edits it again.
-  let commentDraftGeneration = $state(0)
+  let commentFence = $state(0)
   let lastDraftResetGeneration = $state<number | null>(null)
   let pendingCommentReset = $state<PendingDraftReset | null>(null)
 
@@ -209,9 +212,13 @@
       return tb - ta
     })
   })
-  const commentDraftFenced = $derived(
-    commentDraft.trim() !== '' && commentDraftGeneration !== draftFenceGeneration,
+  const postBlocked = $derived(
+    actionsDisabled || (commentDraft.trim() !== '' && commentFence !== draftFenceGeneration),
   )
+  // Typing while actions are disabled doesn't count as an edit under the new authority.
+  function editedFence(): number {
+    return actionsDisabled ? commentFence : draftFenceGeneration
+  }
 
   // Only the text a post sent clears; anything typed since stays whole.
   function withoutPosted(text: string, posted: string | undefined): string {
@@ -224,16 +231,7 @@
         alive = false
         const text = withoutPosted(commentDraft, pendingCommentReset?.value)
         if (text.trim() === '' && !replyDraft) return
-        drafts.comments.park(
-          taskUID,
-          {
-            text,
-            reply: replyDraft ? { ...replyDraft } : undefined,
-            failedKey: failedReplyKey,
-            fence: commentDraftGeneration,
-          },
-          inflight,
-        )
+        drafts.comments.park(taskUID, composerDraft(text), inflight)
       }),
   )
 
@@ -255,18 +253,11 @@
   function updateCommentDraft(value: string): void {
     if (value === commentDraft) return
     if (replyDraft?.force) replyDraft = { ...replyDraft, force: false }
-    ;[commentDraft, pendingCommentReset] = [value, null]
-    if (!actionsDisabled) commentDraftGeneration = draftFenceGeneration
+    ;[commentDraft, pendingCommentReset, commentFence] = [value, null, editedFence()]
   }
 
   async function submitComment(): Promise<void> {
-    if (
-      actionsDisabled ||
-      commentDraftFenced ||
-      evidenceTooShort ||
-      (replyDraft && issue.issue.status !== 'open')
-    )
-      return
+    if (postBlocked || evidenceTooShort || (replyDraft && issue.issue.status !== 'open')) return
     const draft = commentDraft
     const body = replyDraft ? trimCommentEvidence(draft) : draft.trim()
     if (!body) return
@@ -369,8 +360,7 @@
       size="sm"
       class="comment-submit"
       label="Add comment"
-      disabled={actionsDisabled ||
-        commentDraftFenced ||
+      disabled={postBlocked ||
         evidenceTooShort ||
         (replyDraft ? trimCommentEvidence(commentDraft) : commentDraft.trim()) === '' ||
         Boolean(replyDraft && issue.issue.status !== 'open')}
@@ -378,7 +368,7 @@
     {#if duplicateReply}<Button
         size="sm"
         label="Send another reply"
-        disabled={actionsDisabled || commentDraftFenced || evidenceTooShort}
+        disabled={postBlocked || evidenceTooShort}
         onclick={() => {
           if (replyDraft) replyDraft = { ...replyDraft, force: true }
           void submitComment()
