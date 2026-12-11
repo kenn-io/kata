@@ -70,14 +70,15 @@ instance_uid = "01HZZZZZZZZZZZZZZZZZZZZZ01"
 
 func TestDaemonCatalogURLNeverCarriesCredentials(t *testing.T) {
 	home := isolateKataHome(t)
-	writeDaemonCatalog(t, home, `[[daemon]]
+	socketPath := filepath.Join(t.TempDir(), "kata.sock")
+	writeDaemonCatalog(t, home, fmt.Sprintf(`[[daemon]]
 name = "creds"
 url = "HTTPS://operator:password@Daemon.Example:7443/path?token=query-secret#frag"
 allow_insecure = true
 
 [[daemon]]
 name = "sock"
-url = "unix:///run/example/kata.sock"
+url = %q
 
 [[daemon]]
 name = "relative"
@@ -94,17 +95,35 @@ name = "inline"
 url = "https://daemon.example"
 token = "inline-secret"
 token_file = "/missing/file"
-`)
+
+[[daemon]]
+name = "default-port"
+url = "https://daemon.example:443/base"
+
+[[daemon]]
+name = "zone"
+url = "http://[fe80::1%%25en0]:7777"
+allow_insecure = true
+
+[[daemon]]
+name = "blank-token"
+url = "https://daemon.example"
+token = " "
+token_file = "/missing/file"
+`, "unix://"+socketPath))
 
 	daemons, err := client.DaemonCatalog()
 	require.NoError(t, err)
-	require.Len(t, daemons, 5)
+	require.Len(t, daemons, 8)
 	assert.Equal(t, "https://daemon.example:7443", daemons[0].URL)
 	assert.True(t, daemons[0].AllowInsecure)
-	assert.Equal(t, "unix:///run/example/kata.sock", daemons[1].URL)
+	assert.Equal(t, "unix://"+socketPath, daemons[1].URL)
 	assert.Empty(t, daemons[2].URL)
 	assert.Equal(t, client.TokenSourceTokenFile, daemons[3].TokenSource, "token_file wins over token_env")
 	assert.Equal(t, client.TokenSourceToken, daemons[4].TokenSource, "token wins over token_file")
+	assert.Equal(t, "https://daemon.example", daemons[5].URL, "the default port is dropped like kata daemon locate's address")
+	assert.Equal(t, "http://[fe80::1%25en0]:7777", daemons[6].URL)
+	assert.Equal(t, client.TokenSourceTokenFile, daemons[7].TokenSource, "a blank token is not a selector, as when connecting")
 	assert.NotContains(t, fmt.Sprintf("%+v", daemons), "inline-secret")
 	assert.NotContains(t, fmt.Sprintf("%+v", daemons), "operator")
 	assert.NotContains(t, fmt.Sprintf("%+v", daemons), "password")

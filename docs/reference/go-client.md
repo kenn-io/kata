@@ -100,7 +100,8 @@ if target, ok := api.Discovered(); ok && target.Remote {
 
 `Discovered` returns a `client.DiscoveredDaemon` with three fields. `Name` is
 the catalog entry that selected the daemon, empty for `KATA_SERVER`, a
-workspace `[server].url`, and the default local daemon. `Source` is a
+workspace `[server].url`, the default local daemon, and a legacy local
+`active_daemon` entry. `Source` is a
 `client.DiscoverySource` holding the same labels `kata daemon locate` reports
 as `source`: `daemon_flag` (`client.SourceDaemonFlag`, from
 `DiscoverOptions.Daemon`), `configured` (`client.SourceConfigured`, from
@@ -137,7 +138,7 @@ for _, d := range daemons {
 | `Name` | The entry's `name`. |
 | `Local` | True for a `local = true` entry, including a pinned local profile. |
 | `Endpoint` | `local` for a local entry. For a remote entry, the URL's host and port, such as `daemon.example:7443`. |
-| `URL` | The remote entry's scheme and host and port, such as `https://daemon.example:7443`, or an absolute `unix:///` socket path. Userinfo, path, query and fragment are dropped. Empty for a local entry and for a relative or unparsable URL. |
+| `URL` | For an HTTP(S) entry, the scheme and host and port as `kata daemon locate` prints them, such as `https://daemon.example:7443`; userinfo, path, query and fragment are dropped. For a Unix socket entry, the absolute `unix://` URL as configured. Empty for a local entry and for a relative socket path or unparsable URL. |
 | `Home` | A pinned local profile's `home`. Empty for other entries. |
 | `InstanceUID` | A pinned local profile's `instance_uid`. Empty for other entries. |
 | `AllowInsecure` | The entry's `allow_insecure` setting. |

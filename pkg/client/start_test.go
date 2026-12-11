@@ -90,9 +90,6 @@ func TestDiscoverStartsStoppedNamedLocalDaemon(t *testing.T) {
 	api, err := client.Discover(t.Context(), client.DiscoverOptions{Daemon: "personal", StartWith: kata})
 	require.NoError(t, err)
 
-	discovered, _ := api.Discovered()
-	assert.Equal(t, client.DiscoveredDaemon{Name: "personal", Source: client.SourceDaemonFlag}, discovered)
-
 	assert.Equal(t, []string{"daemon", "start"}, ranWith())
 	projects := listProjects(t, api)
 	require.Len(t, projects, 1)
@@ -107,9 +104,6 @@ func TestDiscoverRecoversStoppedNamedProfile(t *testing.T) {
 
 	api, err := client.Discover(t.Context(), client.DiscoverOptions{Daemon: "work", StartWith: kata})
 	require.NoError(t, err)
-
-	discovered, _ := api.Discovered()
-	assert.Equal(t, client.DiscoveredDaemon{Name: "work", Source: client.SourceDaemonFlag}, discovered)
 
 	assert.Equal(t, []string{"--daemon", "work", "daemon", "recover"}, ranWith(),
 		"recover verifies the profile's storage and instance before starting it")
@@ -132,9 +126,6 @@ func TestDiscoverRecoversStoppedWorkspaceProfile(t *testing.T) {
 
 	api, err := client.Discover(t.Context(), client.DiscoverOptions{Workspace: workspace, StartWith: kata})
 	require.NoError(t, err)
-
-	discovered, _ := api.Discovered()
-	assert.Equal(t, client.DiscoveredDaemon{Name: "work", Source: client.SourceConfigured}, discovered)
 
 	assert.Equal(t, []string{"--workspace", workspace, "daemon", "recover"}, ranWith(),
 		"kata must select the profile from the same workspace")

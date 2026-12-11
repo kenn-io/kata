@@ -6,7 +6,7 @@ last_edited: 2026-12-07
 
 # Daemon discovery
 
-Run `kata daemon locate` from an external client to select the same daemon as the Kata CLI without reimplementing configuration precedence or local runtime discovery. If you are writing a Go program, you can call `client.Discover` from the [Go client](go-client.md) instead of running the command. Its `DiscoverOptions.Daemon` field matches `--daemon <name>`, and `Client.Discovered` reports whether `kind` is `remote`. Unlike the command, Discover does not check whether a remote is reachable. Instead, the first request reports it.
+Run `kata daemon locate` from an external client to select the same daemon as the Kata CLI without reimplementing configuration precedence or local runtime discovery. If you are writing a Go program, you can call `client.Discover` from the [Go client](go-client.md) instead of running the command. Its `DiscoverOptions.Daemon` field matches `--daemon <name>`, and `Client.Discovered` reports the selecting catalog `Name`, a `Source` matching `source`, and whether `kind` is `remote`. Unlike the command, Discover does not check whether a remote is reachable. Instead, the first request reports it.
 
 For integrations, request JSON output:
 
@@ -44,8 +44,8 @@ In JSON output, the `source` field groups the selected source as follows:
 | `source` | Selection |
 | --- | --- |
 | `daemon_flag` | An explicit `--daemon <name>` entry. |
-| `configured` | `KATA_SERVER`, `.kata.local.toml`, or `active_daemon`. |
-| `local_default` | The default local daemon. |
+| `configured` | `KATA_SERVER`, `.kata.local.toml`, or `active_daemon` naming a remote or a pinned local profile. |
+| `local_default` | The default local daemon, including a legacy local `active_daemon` entry. |
 
 ## Output contract
 

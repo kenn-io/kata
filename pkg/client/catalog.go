@@ -22,9 +22,10 @@ type CatalogDaemon struct {
 	// Endpoint is "local" for a local entry and the URL's host[:port] for a
 	// remote one. It is for display; DiscoverOptions.Daemon connects by Name.
 	Endpoint string
-	// URL is the remote entry's scheme and host[:port], or an absolute unix://
-	// socket path. Userinfo, path, query and fragment are dropped. It is empty
-	// for a local entry and for a relative or unparsable URL.
+	// URL is, for an HTTP(S) entry, the scheme and host[:port] as `kata daemon
+	// locate` prints them, without userinfo, path, query or fragment. For a
+	// Unix socket entry it is the absolute unix:// URL as configured. It is
+	// empty for a local entry and for a relative socket path or unparsable URL.
 	URL string
 	// Home is the pinned local profile's KATA_HOME. Empty for any other entry.
 	Home string

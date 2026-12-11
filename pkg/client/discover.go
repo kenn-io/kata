@@ -55,7 +55,8 @@ const (
 // credentials or endpoint details.
 type DiscoveredDaemon struct {
 	// Name is the catalog entry that selected the daemon. It is empty for
-	// KATA_SERVER, a workspace [server].url, and the default local daemon.
+	// KATA_SERVER, a workspace [server].url, the default local daemon, and a
+	// legacy local active_daemon entry.
 	Name string
 	// Source is the kind of input that selected the daemon, matching
 	// `kata daemon locate`'s source.

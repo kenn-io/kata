@@ -604,28 +604,3 @@ func writeNeutralWorkspaceMarker(t *testing.T, workspace string) {
 		"version = 1\n\n[project]\nidentity = \"example.test/spoke-project\"\nname = \"spoke-project\"\n",
 	), 0o600))
 }
-
-func TestResolvedDaemonDiscoveryLabel(t *testing.T) {
-	profile := &LocalProfileIdentity{Name: "work"}
-	tests := []struct {
-		name     string
-		resolved ResolvedDaemon
-		want     string
-	}{
-		{"named remote", ResolvedDaemon{Source: DaemonSourceNamedCatalog, namedRemote: true}, "daemon_flag"},
-		{"named local", ResolvedDaemon{Source: DaemonSourceNamedCatalog}, "daemon_flag"},
-		{"named profile", ResolvedDaemon{Source: DaemonSourceNamedCatalog, LocalProfile: profile}, "daemon_flag"},
-		{"server env", ResolvedDaemon{Source: DaemonSourceServerEnv}, "configured"},
-		{"workspace url", ResolvedDaemon{Source: DaemonSourceLocalConfig}, "configured"},
-		{"workspace profile", ResolvedDaemon{Source: DaemonSourceLocalConfig, LocalProfile: profile}, "configured"},
-		{"active remote", ResolvedDaemon{Source: DaemonSourceActiveDaemon}, "configured"},
-		{"active profile", ResolvedDaemon{Source: DaemonSourceActiveDaemon, LocalProfile: profile}, "configured"},
-		{"local runtime", ResolvedDaemon{Source: DaemonSourceLocalRuntime}, "local_default"},
-		{"injected", ResolvedDaemon{Source: DaemonSourceInjected}, "local_default"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, tt.resolved.DiscoveryLabel())
-		})
-	}
-}

@@ -46,6 +46,7 @@ func TestDiscoverExplicitUnixSelection(t *testing.T) {
 			require.True(t, ok)
 			assert.True(t, discovered.Remote, "an explicit socket does not grant current-home filesystem assumptions")
 			assert.Equal(t, client.SourceConfigured, discovered.Source)
+			assert.Empty(t, discovered.Name)
 			initProject(t, api, "selected-project")
 			projects := listProjects(t, selected.Client(t))
 			require.Len(t, projects, 1)

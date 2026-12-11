@@ -240,6 +240,9 @@ func locateDaemon(ctx context.Context) (daemonLocateOutput, error) {
 		}
 		target = selection.Resolved.Running()
 		source = selection.Resolved.DiscoveryLabel()
+		if flags.Daemon != "" {
+			source = client.DiscoveryLabelDaemonFlag
+		}
 		if target.ConfiguredRemote {
 			kind = "remote"
 		}
