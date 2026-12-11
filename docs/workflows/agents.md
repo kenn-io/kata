@@ -899,7 +899,8 @@ kata mcp serve \
   --http-token-env KATA_MCP_HTTP_TOKEN
 ```
 
-The server starts with issue discovery and mutation tools. Section loaders add
+The server starts with issue discovery and mutation tools, `kata_close`, and
+`kata_projects`. Section loaders add
 other detailed tools as needed. Pass `--workspace` or `--project` for an
 explicit project, `--projects` for a fixed allowlist, or `--all` to use every
 project visible to the selected daemon. The actor stays fixed at startup. See the

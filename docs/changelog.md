@@ -38,6 +38,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
   seconds.
   `kata events --tail` reconnects when its stream sends nothing, not even a
   heartbeat, for 60 seconds.
+- `kata mcp serve` lists `kata_close` and `kata_projects` at startup, so clients
+  that keep the first tool list, such as Codex, can close tasks and list
+  projects.
 - Add opt-in `--receipt` on `kata cron job create`, `update`, and `restore` to
   return a versioned JSON envelope holding the saved response and an advisory
   schedule preview. See [mutation receipts](reference/cron.md#mutation-receipts).

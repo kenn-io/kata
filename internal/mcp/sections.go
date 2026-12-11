@@ -134,6 +134,10 @@ func registerSectionLoaders(server *sdkmcp.Server, options Options) error {
 			load(definition)
 		}
 	}
+	if options.ServeStartup {
+		registerCloseTool(server, handlers)
+		registerProjectsTool(server, handlers)
+	}
 	return nil
 }
 

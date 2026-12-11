@@ -25,6 +25,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/storageadmin"
+	"go.kenn.io/kata/internal/testenv"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -90,6 +91,29 @@ func TestServerPublishesStartupSectionsInitially(t *testing.T) {
 			require.Equal(t, want.Tools, got.Tools)
 		})
 	}
+	t.Run("serve startup tools", func(t *testing.T) {
+		toolNames := func(serve bool) []string {
+			session := connectRawTestServerWithOptions(t, Options{
+				Client: inertTestClient(t), Scope: NewAllScope(), Actor: "example-agent", Version: "test-version",
+				StartupSections: ServeStartupSections(), ServeStartup: serve,
+			})
+			result, err := session.ListTools(t.Context(), nil)
+			require.NoError(t, err)
+			names := make([]string, 0, len(result.Tools))
+			for _, tool := range result.Tools {
+				names = append(names, tool.Name)
+			}
+			return names
+		}
+		served := toolNames(true)
+		require.Contains(t, served, "kata_close")
+		require.Contains(t, served, "kata_projects")
+		require.NotContains(t, served, "kata_reopen")
+		require.NotContains(t, served, "kata_project_show")
+		plain := toolNames(false)
+		require.NotContains(t, plain, "kata_close")
+		require.NotContains(t, plain, "kata_projects")
+	})
 	t.Run("combined sections", func(t *testing.T) {
 		session := connectRawTestServerWithOptions(t, Options{
 			Client: inertTestClient(t), ProjectID: 42, ProjectName: "spoke-project",
@@ -139,6 +163,30 @@ func TestServerRejectsInvalidStartupSections(t *testing.T) {
 			require.Nil(t, server)
 		})
 	}
+}
+
+func TestServeStartupCloseTaskAndListProjectsWithoutRefresh(t *testing.T) {
+	env := testenv.New(t)
+	_, err := env.DB.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	client, err := kataclient.NewWithHTTPClient(env.URL, env.HTTP)
+	require.NoError(t, err)
+	session := connectRawTestServerWithOptions(t, Options{
+		Client: client, Scope: NewAllScope(), Actor: "example-agent", Version: "test",
+		StartupSections: ServeStartupSections(), ServeStartup: true,
+	})
+	created := callWorkflowTool(t, session, "kata_create", map[string]any{
+		"project": "example-project", "title": "Fix the README", "idempotency_key": "fix-readme",
+	})
+	ref := created["issue"].(map[string]any)["qualified_ref"].(string)
+	callWorkflowTool(t, session, "kata_claim", map[string]any{"ref": ref})
+	closed := callWorkflowTool(t, session, "kata_close", map[string]any{
+		"ref": ref, "reason": "done", "message": "Fixed the README and checked the rendered result.",
+		"evidence": []any{map[string]any{"type": "test", "command": "go test ./internal/mcp"}},
+	})
+	require.Equal(t, "closed", closed["issue"].(map[string]any)["status"])
+	projects := callWorkflowTool(t, session, "kata_projects", map[string]any{})
+	require.Contains(t, string(mustJSON(t, projects)), "example-project")
 }
 
 func TestSectionLoaderActivatesOnlyItsTypedToolsAndIsIdempotent(t *testing.T) {
