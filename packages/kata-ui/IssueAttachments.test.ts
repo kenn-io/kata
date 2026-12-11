@@ -226,7 +226,7 @@ it("uploads the selected batch through a refresh and shows per-file progress and
   expect(uploadAttachment).toHaveBeenNthCalledWith(1, files[0]);
   expect(uploadAttachment).toHaveBeenNthCalledWith(2, files[1]);
   await waitFor(() =>
-    expect(screen.getByRole("status").textContent).toBe(
+    expect(screen.getByRole("alert").textContent).toContain(
       "clip.mp4 attachment_too_large",
     ),
   );
@@ -478,24 +478,18 @@ it("names a missing Docbank in a sentence with its command as code", async () =>
   await fireEvent.click(
     screen.getByRole("button", { name: "Preview screen.png" }),
   );
-  const local = await screen.findByText(
-    (_, node) =>
-      node?.tagName === "SPAN" &&
-      node.textContent?.startsWith("a.txt:") === true,
-  );
-  expect(local.textContent).toBe(
+  await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
+  const [local, hub] = screen
+    .getAllByRole("alert")
+    .map((node) => node.querySelector(".kit-notice__message")!);
+  expect(local!.textContent).toBe(
     "a.txt: Kata isn't connected to Docbank. Run kata docbank setup on the Kata server.",
   );
-  expect(local.querySelector("code")?.textContent).toBe("kata docbank setup");
-  const hub = await screen.findByText(
-    (_, node) =>
-      node?.tagName === "SPAN" &&
-      node.textContent?.startsWith("The project's hub") === true,
-  );
-  expect(hub.textContent).toBe(
+  expect(local!.querySelector("code")?.textContent).toBe("kata docbank setup");
+  expect(hub!.textContent).toBe(
     "The project's hub isn't connected to Docbank. Run kata docbank setup on the project's root hub.",
   );
-  expect(hub.querySelector("code")?.textContent).toBe("kata docbank setup");
+  expect(hub!.querySelector("code")?.textContent).toBe("kata docbank setup");
   expect(view.container.textContent).not.toMatch(/docbank_|`/);
 });
 
@@ -563,8 +557,45 @@ it("replaces Docbank failures once Connect reports Docbank connected", async () 
     expect(screen.queryByText(/isn't connected to Docbank/)).toBeNull(),
   );
   expect(
-    screen.getByText("a.txt: Docbank is connected. Try again."),
+    screen.getByText("a.txt: Docbank is connected. Choose the file again."),
   ).toBeTruthy();
   expect(screen.getByText("Docbank is connected. Try again.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Connect here" })).toBeNull();
+});
+
+it("shows a failed upload or preview as an error, and progress as status", async () => {
+  let finish = () => {};
+  const uploadAttachment = vi
+    .fn()
+    .mockRejectedValueOnce(
+      new Error("invalid_attachment_name: name has a control character"),
+    )
+    .mockImplementationOnce(
+      () => new Promise<void>((resolve) => (finish = resolve)),
+    );
+  const view = render(IssueAttachments, {
+    attachmentsEnabled: true,
+    attachments: { [id]: entry },
+    baseURL: "/attachments",
+    uploadAttachment,
+    fetchAttachment: async () => {
+      throw new Error(
+        "docbank_not_configured: run `kata docbank setup` on the Kata server",
+      );
+    },
+  });
+  await fireEvent.change(view.container.querySelector('input[type="file"]')!, {
+    target: { files: [new File(["a"], "a\tb.txt"), new File(["c"], "c.txt")] },
+  });
+  await fireEvent.click(
+    screen.getByRole("button", { name: "Preview screen.png" }),
+  );
+  await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
+  const [upload, preview] = screen.getAllByRole("alert");
+  expect(upload!.textContent).toMatch(/invalid_attachment_name/);
+  expect(preview!.textContent).toMatch(/isn't connected to Docbank/);
+  expect(
+    screen.getAllByRole("status").map((node) => node.textContent?.trim()),
+  ).toContain("c.txt uploading");
+  finish();
 });
