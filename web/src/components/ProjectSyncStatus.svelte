@@ -12,8 +12,13 @@
     floatingPopoverStyle,
     overlayScrollbars,
   } from '@kenn-io/kit-ui'
-  import { formatRelativeTime } from '@kenn-io/kit-ui/utils/time'
-  import { getProjectFederationStatus, type FederationProjectStatus } from '../lib/api/generated'
+  import { formatRelativeTime, formatTimestamp } from '@kenn-io/kit-ui/utils/time'
+  import {
+    getProjectFederationStatus,
+    type FederationProjectStatus,
+    type FederationSyncRetry,
+    type FederationSyncRetryReason,
+  } from '../lib/api/generated'
   import { markColor } from '../lib/marks'
 
   interface Props {
@@ -43,10 +48,13 @@
   let trigger = $state<HTMLDivElement>()
   let panel = $state<HTMLDivElement>()
   let panelStyle = $state('')
+  // The runner holds off contacting the hub; a disabled project has no runner.
+  let held = $derived(status?.enabled ? status.sync_retry : undefined)
   let tone = $derived.by<'danger' | 'warning' | 'neutral'>(() => {
     if (error) return 'warning'
     if (status?.has_sync_error) return 'danger'
     if (status && status.pending_push_count > 0) return 'warning'
+    if (held) return 'warning'
     return 'neutral'
   })
   let visible = $derived(error || status !== undefined)
@@ -54,9 +62,8 @@
     if (error || !status) return 'Sync status unavailable'
     if (status.has_sync_error) return 'Sync failed'
     if (!status.enabled) return 'Sync disabled'
-    return status.pending_push_count > 0
-      ? `${status.pending_push_count} to sync`
-      : 'No changes to send'
+    if (status.pending_push_count > 0) return `${status.pending_push_count} to sync`
+    return held ? 'Sync delayed' : 'No changes to send'
   })
 
   // The panel opens on the state the chip names: a failure, with any changes
@@ -64,17 +71,41 @@
   let stateLine = $derived.by(() => {
     if (!status) return ''
     const pending = status.pending_push_count
-    if (status.has_sync_error)
+    const state = status.has_sync_error
+      ? 'Sync failed'
+      : !status.enabled
+        ? 'Sync disabled'
+        : held
+          ? 'Sync delayed'
+          : ''
+    if (state)
       return pending > 0
-        ? `Sync failed · ${pending} ${pending === 1 ? 'change' : 'changes'} waiting`
-        : 'Sync failed'
-    if (!status.enabled)
-      return pending > 0
-        ? `Sync disabled · ${pending} ${pending === 1 ? 'change' : 'changes'} waiting`
-        : 'Sync disabled'
+        ? `${state} · ${pending} ${pending === 1 ? 'change' : 'changes'} waiting`
+        : state
     if (pending > 0) return `${pending} ${pending === 1 ? 'change' : 'changes'} waiting to sync`
     return 'No changes to send'
   })
+
+  // Why the runner holds off and when it contacts the hub again.
+  let retryLine = $derived.by(() => {
+    if (!held) return ''
+    const reasons: Record<FederationSyncRetryReason, string> = {
+      refused: 'Hub refused the credential',
+      unavailable: held.http_status === 0 ? 'No answer from hub' : 'Hub busy or unavailable',
+      relay_cross_project_links: 'Relay hub refused cross-project links',
+    }
+    return `${reasons[held.reason]}, ${attemptText(held)}`
+  })
+
+  // A narrow screen wraps before the date, not inside it.
+  function attemptTime(at: string) {
+    return formatTimestamp(at).replaceAll(' ', '\u00a0')
+  }
+
+  // A recorded time stays until that attempt finishes, so it can already be past.
+  function attemptText({ next_attempt_at: at }: FederationSyncRetry) {
+    return Date.parse(at) > Date.now() ? `next attempt ${attemptTime(at)}` : 'retry due'
+  }
 
   // Who this project syncs with, by the hub's host rather than a role.
   let hubLine = $derived.by(() => {
@@ -278,6 +309,7 @@
         {:else if status}
           <div class="sync-state">
             <strong role="status">{stateLine}</strong>
+            {#if retryLine}<span class="sync-retry">{retryLine}</span>{/if}
             {#if status.enabled}
               <span>{hubLine}</span>
             {/if}
@@ -442,6 +474,10 @@
   }
   .sync-state strong {
     font-weight: var(--font-weight-medium);
+  }
+  .sync-retry {
+    margin-bottom: var(--space-2);
+    color: var(--text-secondary);
   }
   .sync-attention {
     display: flex;

@@ -3,9 +3,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { UIIssueReference } from '../lib/api/generated'
 import type { KataTaskDetail } from '../lib/kata/types'
+import { TaskDrafts } from '../lib/kata/taskDrafts'
 import Comments from './Comments.svelte'
 
 type Reference = UIIssueReference
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((r) => (resolve = r))
+  return { promise, resolve }
+}
 
 describe('Comments', () => {
   afterEach(cleanup)
@@ -91,6 +98,146 @@ describe('Comments', () => {
     )
   })
 
+  describe('drafts kept while away', () => {
+    const composer = () => screen.getByLabelText<HTMLTextAreaElement>('Comment')
+
+    it('keeps the reply target and kind', async () => {
+      const drafts = new TaskDrafts()
+      const first = renderComments({
+        drafts,
+        initialReply: { replyTo: 'target-one', kind: 'confirm', force: false },
+      })
+      await fireEvent.input(screen.getByLabelText('Reply evidence'), {
+        target: { value: 'Evidence typed for the confirmation' },
+      })
+      first.unmount()
+      renderComments({ drafts })
+      expect(screen.getByLabelText<HTMLTextAreaElement>('Reply evidence').value).toBe(
+        'Evidence typed for the confirmation',
+      )
+      expect(
+        screen.getByRole('radio', { name: 'Confirm, with evidence' }).getAttribute('aria-checked'),
+      ).toBe('true')
+    })
+
+    it('stays unpostable when the session renewed while the user was away', async () => {
+      const drafts = new TaskDrafts()
+      const first = renderComments({ drafts, draftFenceGeneration: 1 })
+      await fireEvent.input(composer(), { target: { value: 'Old authority draft' } })
+      first.unmount()
+      const submit = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Add comment' })
+      const second = renderComments({ drafts, draftFenceGeneration: 1 })
+      expect(submit().disabled).toBe(false)
+      second.unmount()
+      renderComments({ drafts, draftFenceGeneration: 2 })
+      expect(composer().value).toBe('Old authority draft')
+      expect(submit().disabled).toBe(true)
+    })
+
+    it.each(['after the post succeeds', 'while the post runs'])(
+      'shows an empty composer when the user leaves %s',
+      async (when) => {
+        const drafts = new TaskDrafts()
+        const post = deferred<boolean>()
+        if (when === 'after the post succeeds') post.resolve(true)
+        const first = renderComments({ drafts, onAddComment: () => post.promise })
+        await fireEvent.input(composer(), { target: { value: 'Posted text' } })
+        await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
+        first.unmount()
+        renderComments({ drafts })
+        expect(composer().value).toBe('')
+        post.resolve(true)
+        await new Promise((resolve) => setTimeout(resolve))
+        expect(composer().value).toBe('')
+      },
+    )
+
+    it.each(['a remount', 'the refresh'])(
+      'keeps a comment retyped to match the posted one through %s',
+      async (how) => {
+        const drafts = new TaskDrafts()
+        const view = renderComments({ drafts, draftResetGeneration: 0 })
+        await fireEvent.input(composer(), { target: { value: 'Same text' } })
+        await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
+        await fireEvent.input(composer(), { target: { value: '' } })
+        await fireEvent.input(composer(), { target: { value: 'Same text' } })
+        if (how === 'a remount') {
+          view.unmount()
+          renderComments({ drafts })
+        } else {
+          await view.rerender({ draftResetGeneration: 1 })
+        }
+        expect(composer().value).toBe('Same text')
+      },
+    )
+
+    describe('a refused duplicate reply', () => {
+      const evidence = 'Evidence that is long enough to post for this refutation'
+      const duplicate = 'duplicate_reply'
+      const reply = { replyTo: 'target-one', kind: 'refute', force: false }
+      const start = async (drafts: TaskDrafts, post: Promise<boolean>) => {
+        const first = renderComments({
+          drafts,
+          onAddComment: () => post,
+          initialReply: reply,
+          commentError: duplicate,
+        })
+        await fireEvent.input(screen.getByLabelText('Reply evidence'), {
+          target: { value: evidence },
+        })
+        await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
+        return first
+      }
+
+      it.each(['before the refusal', 'after the refusal', 'having left after the refusal'])(
+        'returns the text and offers another reply when the user returns %s',
+        async (when) => {
+          const drafts = new TaskDrafts()
+          const post = deferred<boolean>()
+          const first = await start(drafts, post.promise)
+          if (when === 'having left after the refusal') {
+            post.resolve(false)
+            await waitFor(() =>
+              expect(screen.getByRole('button', { name: 'Send another reply' })).toBeTruthy(),
+            )
+          }
+          first.unmount()
+          if (when === 'before the refusal') {
+            renderComments({ drafts, commentError: duplicate })
+            expect(composer().value).toBe('')
+          }
+          post.resolve(false)
+          await new Promise((resolve) => setTimeout(resolve))
+          if (when !== 'before the refusal') renderComments({ drafts, commentError: duplicate })
+          expect(screen.getByLabelText<HTMLTextAreaElement>('Reply evidence').value).toBe(evidence)
+          expect(screen.getByRole('button', { name: 'Send another reply' })).toBeTruthy()
+        },
+      )
+    })
+
+    it('lets a new reply intent replace a restored draft', async () => {
+      const drafts = new TaskDrafts()
+      const first = renderComments({
+        drafts,
+        initialReply: { replyTo: 'target-one', kind: 'refute', force: false },
+      })
+      await fireEvent.input(screen.getByLabelText('Reply evidence'), {
+        target: { value: 'Unsent evidence' },
+      })
+      first.unmount()
+      renderComments({
+        drafts,
+        initialReply: { replyTo: 'target-two', kind: 'confirm', force: false },
+      })
+      expect(screen.getByLabelText<HTMLTextAreaElement>('Reply evidence').value).toBe(
+        'Unsent evidence',
+      )
+      expect(
+        screen.getByRole('radio', { name: 'Confirm, with evidence' }).getAttribute('aria-checked'),
+      ).toBe('true')
+    })
+  })
+
   it('inserts short references and qualifies duplicate names', async () => {
     const searchReferences = vi.fn(
       async (): Promise<Reference[]> => [
@@ -152,7 +299,9 @@ describe('Comments', () => {
     expect(within(first).getByLabelText<HTMLTextAreaElement>('Reply evidence').value).toBe(
       'For first',
     )
-    await fireEvent.input(within(first).getByLabelText('Reply evidence'), { target: { value: '' } })
+    await fireEvent.input(within(first).getByLabelText('Reply evidence'), {
+      target: { value: '' },
+    })
     await fireEvent.click(within(second).getByRole('button', { name: 'Reply' }))
     expect(within(second).getByLabelText<HTMLTextAreaElement>('Reply evidence').value).toBe('')
   })
@@ -227,6 +376,7 @@ function renderComments(overrides: Record<string, unknown> = {}) {
       searchReferences: vi.fn(async () => []),
       actionsDisabled: false,
       draftResetGeneration: 0,
+      drafts: new TaskDrafts(),
       onAddComment: vi.fn(async () => true),
       ...overrides,
     },

@@ -143,6 +143,7 @@ describe('IssueStateDialog', () => {
     },
     { name: 'short note', note: 'Not needed', message: '', enabled: false },
   ])("handles Won't do with a $name", async ({ note, message, enabled }) => {
+    const guidance = 'Write at least 60 characters, or leave the note empty.'
     const onCloseIssue = vi.fn(async () => true)
     render(IssueStateDialog, {
       props: { issue: makeIssue(), onCloseIssue, onReopenIssue: vi.fn() },
@@ -154,7 +155,9 @@ describe('IssueStateDialog', () => {
       target: { value: note },
     })
     const submit = within(dialog).getByRole('button', { name: 'Complete' })
-    expect(submit.hasAttribute('disabled')).toBe(!enabled)
+    expect(submit.getAttribute('aria-disabled')).toBe(enabled ? null : 'true')
+    if (enabled) expect(dialog.querySelector('.complete-missing')).toBeNull()
+    else expect(submit.getAttribute('aria-describedby')).toBe(within(dialog).getByText(guidance).id)
     await fireEvent.click(submit)
     if (enabled)
       expect(onCloseIssue).toHaveBeenCalledWith({ reason: 'wontfix', message, evidence: [] })
@@ -170,16 +173,25 @@ describe('IssueStateDialog', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Complete…' }))
     const dialog = screen.getByRole('dialog', { name: 'Complete task' })
     const submit = within(dialog).getByRole('button', { name: 'Complete' })
-    expect(submit.hasAttribute('disabled')).toBe(true)
+    const evidence = within(dialog).getByLabelText('Evidence value')
+    expect(submit.getAttribute('aria-disabled')).toBe('true')
+    expect(evidence.hasAttribute('required')).toBe(true)
+    expect(evidence.closest('label')?.textContent).toContain('(required)')
 
     await fireEvent.input(within(dialog).getByLabelText(/Completion note/), {
       target: {
         value: 'Completed the example behavior and confirmed the requested interaction works.',
       },
     })
-    await fireEvent.input(within(dialog).getByLabelText('Evidence value'), {
-      target: { value: 'go test ./internal/example' },
-    })
+    expect(submit.getAttribute('aria-disabled')).toBe('true')
+    const missing = within(dialog).getByText('Add the evidence value for the selected type.')
+    expect(submit.getAttribute('aria-describedby')).toBe(missing.id)
+
+    await fireEvent.input(evidence, { target: { value: 'go test ./internal/example' } })
+    expect(within(dialog).queryByText(/Add the evidence value/)).toBeNull()
+    expect(submit.hasAttribute('aria-describedby')).toBe(false)
+    expect(submit.hasAttribute('disabled')).toBe(false)
+    expect(submit.hasAttribute('aria-disabled')).toBe(false)
     await fireEvent.click(submit)
 
     expect(onCloseIssue).toHaveBeenCalledWith({
@@ -187,6 +199,49 @@ describe('IssueStateDialog', () => {
       message: 'Completed the example behavior and confirmed the requested interaction works.',
       evidence: [{ type: 'test', command: 'go test ./internal/example' }],
     })
+  })
+
+  it.each([
+    {
+      name: 'a duplicate without a target',
+      reason: /Duplicate/,
+      evidence: '',
+      note: 'Tracked by the example issue.',
+      missing: 'Add the target issue.',
+    },
+    {
+      name: 'a superseded task without a target',
+      reason: /Superseded/,
+      evidence: '',
+      note: 'Replaced by the example issue.',
+      missing: 'Add the target issue.',
+    },
+    {
+      name: 'a short Done note with evidence in',
+      reason: /Done/,
+      evidence: 'go test ./internal/example',
+      note: 'Too short.',
+      missing: 'Write at least 40 characters in the note.',
+    },
+  ])('names what is missing for $name', async ({ reason, evidence, note, missing }) => {
+    render(IssueStateDialog, {
+      props: { issue: makeIssue(), onCloseIssue: vi.fn(), onReopenIssue: vi.fn() },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Complete…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Complete task' })
+    await fireEvent.click(within(dialog).getByRole('radio', { name: reason }))
+    if (evidence) {
+      await fireEvent.input(within(dialog).getByLabelText('Evidence value'), {
+        target: { value: evidence },
+      })
+    }
+    await fireEvent.input(within(dialog).getByLabelText(/Completion note/), {
+      target: { value: note },
+    })
+    const guidance = within(dialog).getByText(missing)
+    const submit = within(dialog).getByRole('button', { name: 'Complete' })
+    expect(submit.getAttribute('aria-disabled')).toBe('true')
+    expect(submit.getAttribute('aria-describedby')).toBe(guidance.id)
   })
 
   it('submits an external account for work completed outside a repository', async () => {
