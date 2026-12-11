@@ -856,6 +856,9 @@ type ShowIssueResponse struct {
 // this component as "ShowIssueResponseBody", so renaming the Go type renames
 // the published component and breaks every generated client.
 type ShowIssueResponseBody struct {
+	CloseEvidence       []RetainedEvidence  `json:"close_evidence,omitzero"`
+	CloseEventUID       string              `json:"close_event_uid,omitempty"`
+	Verification        *db.Verification    `json:"verification,omitempty"`
 	WebURL              string              `json:"web_url,omitempty" doc:"Browser URL for this issue in the owning daemon."`
 	Issue               ShowIssueOut        `json:"issue"`
 	Comments            []CommentOut        `json:"comments"`

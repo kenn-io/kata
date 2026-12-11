@@ -134,7 +134,12 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 	if err := json.Unmarshal(bs, &b); err != nil {
 		return err
 	}
-	if b.Issue.Status == "closed" {
+	var responseFields map[string]jsontext.Value
+	if err := json.Unmarshal(bs, &responseFields); err != nil {
+		return err
+	}
+	_, hasCloseEvidence := responseFields["close_evidence"]
+	if b.Issue.Status == "closed" && !hasCloseEvidence {
 		b.CloseEvidence, err = optionalCloseEvidenceForShow(ctx, client, baseURL, pid, b.Issue.UID)
 		if err != nil {
 			return err
@@ -203,6 +208,11 @@ func printShowHuman(
 	}
 	if b.Recurrence != nil {
 		if _, err := fmt.Fprintln(out, recurrenceLine(b.Recurrence)); err != nil {
+			return err
+		}
+	}
+	if b.Verification != nil {
+		if _, err := fmt.Fprintln(out, "Verification: "+verificationSummary(*b.Verification)); err != nil {
 			return err
 		}
 	}
@@ -343,7 +353,8 @@ func compactJSON(raw jsontext.Value) string {
 // response. It is shared by both the human and agent renderers; the
 // federation lease fields are zero when the issue is not federated.
 type showResponseForCLI struct {
-	CloseEvidence []db.Evidence `json:"-"`
+	Verification  *db.Verification `json:"verification"`
+	CloseEvidence []db.Evidence    `json:"close_evidence"`
 	Issue         struct {
 		ProjectID    int64            `json:"project_id"`
 		ShortID      string           `json:"short_id"`
@@ -589,6 +600,11 @@ func printShowAgent(w io.Writer, b showResponseForCLI, subjectProject, operation
 	}
 	if err := writeAgentField(w, "Revision", fmt.Sprint(b.Issue.Revision)); err != nil {
 		return err
+	}
+	if b.Verification != nil {
+		if _, err := fmt.Fprintln(w, "Verification: "+verificationSummary(*b.Verification)); err != nil {
+			return err
+		}
 	}
 	if len(b.Issue.Metadata) > 0 {
 		if _, err := fmt.Fprintln(w, "Metadata:"); err != nil {
@@ -893,4 +909,49 @@ func linkLabelFromPOV(linkType, viewerUID, subjectProject string, from, to linkP
 	default:
 		return linkType, peerRefForDisplay(from, subjectProject)
 	}
+}
+
+func verificationSummary(v db.Verification) string {
+	parts := []string{}
+	if v.Required {
+		parts = append(parts, "required")
+	}
+	recordedConfirmation := false
+	if len(v.Evidence) > 0 {
+		recorded := make([]string, 0, len(v.Evidence))
+		for _, e := range v.Evidence {
+			recorded = append(recorded, e.Type+" "+textsafe.Line(e.Comment))
+			recordedConfirmation = recordedConfirmation || e.Type == "confirmed"
+		}
+		parts = append(parts, "recorded at close: "+strings.Join(recorded, ", "))
+	}
+	if len(v.Confirmed) > 0 {
+		handles := make([]string, 0, len(v.Confirmed))
+		for _, c := range v.Confirmed {
+			handles = append(handles, c.Comment)
+		}
+		noun := "confirmed claim"
+		if len(handles) != 1 {
+			noun += "s"
+		}
+		parts = append(parts, fmt.Sprintf("%d %s (%s)", len(handles), noun, textsafe.Line(strings.Join(handles, ", "))))
+	}
+	if recordedConfirmation && len(v.Confirmed) == 0 {
+		parts = append(parts, "no current confirmed claims")
+	}
+	if len(v.OpenRefutations) > 0 {
+		handles := make([]string, 0, len(v.OpenRefutations))
+		for _, r := range v.OpenRefutations {
+			handles = append(handles, r.Refutation+" -> "+r.Target)
+		}
+		noun := "open refutation"
+		if len(handles) != 1 {
+			noun += "s"
+		}
+		parts = append(parts, fmt.Sprintf("%d %s (%s)", len(handles), noun, textsafe.Line(strings.Join(handles, ", "))))
+	}
+	if len(parts) == 0 {
+		return "no confirmed claims or open refutations"
+	}
+	return strings.Join(parts, "; ")
 }

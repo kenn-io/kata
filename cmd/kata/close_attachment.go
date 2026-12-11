@@ -18,11 +18,26 @@ const apiVersionDocbankLinkReuse = "0.39.0"
 // Full IDs bypass current metadata lookup so saved close receipts can replay.
 func prepareCloseAttachments(cmd *cobra.Command, raw, reason, message string, evidence []api.Evidence, files []string, dry bool) ([]api.Evidence, error) {
 	hasAttachment := false
+	hasFile := false
+	hasVerdict := false
 	for _, e := range evidence {
 		hasAttachment = hasAttachment || e.Type == api.EvidenceAttachment
+		hasFile = hasFile || e.Type == api.EvidenceFile
+		hasVerdict = hasVerdict || e.Type == api.EvidenceConfirmed || e.Type == api.EvidenceRefuted
 	}
-	if !hasAttachment && len(files) == 0 {
+	if !hasAttachment && !hasFile && !hasVerdict && len(files) == 0 {
 		return evidence, nil
+	}
+	if !hasAttachment && !hasFile && len(files) == 0 {
+		ctx, base, _, _, err := resolveIssueRefForCommand(cmd, raw)
+		if err != nil {
+			return nil, err
+		}
+		hc, err := httpClientFor(ctx, base)
+		if err != nil {
+			return nil, err
+		}
+		return evidence, requireDaemonAPIVersion(ctx, hc, base, apiVersionFileEvidence, "close verification")
 	}
 	if len(files) > 0 && (reason != "done" || dry || cmd.Flags().Changed("if-match") || cmd.Flags().Changed("idempotency-key")) {
 		return nil, externalCLIValidation("--docbank requires done and cannot combine with --dry, --if-match or --idempotency-key; link first, then close with attachment:<full-id>")
@@ -55,7 +70,14 @@ func prepareCloseAttachments(cmd *cobra.Command, raw, reason, message string, ev
 	if err != nil {
 		return nil, err
 	}
-	if err := requireDaemonAPIVersion(ctx, hc, base, apiVersionDocbankLinkReuse, "attachment close evidence"); err != nil {
+	minimum, feature := apiVersionDocbankLinkReuse, "attachment close evidence"
+	if hasVerdict {
+		minimum, feature = apiVersionFileEvidence, "close verification"
+	}
+	if hasFile {
+		minimum, feature = apiVersionFileEvidence, "file evidence"
+	}
+	if err := requireDaemonAPIVersion(ctx, hc, base, minimum, feature); err != nil {
 		return nil, err
 	}
 	out := append([]api.Evidence(nil), evidence...)

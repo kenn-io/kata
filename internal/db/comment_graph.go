@@ -22,6 +22,8 @@ type CommentGraphQuery struct {
 	// SelectedIssueID limits bodies and endpoint evidence to one issue and its
 	// direct neighbors. Zero retains the project graph used by selectors.
 	SelectedIssueID int64
+	// VerdictClosure follows transitive confirm/refute/supersede chains from SelectedIssueID.
+	VerdictClosure bool
 	// Reference reads at most two matching identities, without graph hydration.
 	Reference *CommentGraphReference
 }
@@ -36,12 +38,13 @@ type CommentGraphReference struct {
 
 // CommentGraphRecord retains the comment's current owning issue and project.
 type CommentGraphRecord struct {
-	Comment      Comment
-	IssueUID     string
-	IssueShortID string
-	ProjectID    int64
-	ProjectUID   string
-	ProjectName  string
+	Comment           Comment
+	OriginalReplyKind string `json:"-"`
+	IssueUID          string
+	IssueShortID      string
+	ProjectID         int64
+	ProjectUID        string
+	ProjectName       string
 }
 
 // CommentGraphTarget retains lookup and lineage evidence for unavailable endpoints.
@@ -145,14 +148,7 @@ func ReadCommentGraphTx(
 	statementArgs := args
 	if query.SelectedIssueID > 0 {
 		statementArgs = append(slices.Clone(args), query.SelectedIssueID)
-		// #nosec G202 -- Only backend placeholders and static predicates are concatenated.
-		statement = `WITH visible AS (SELECT c.uid,c.issue_id,c.reply_to_uid` + commentGraphFrom + where + `),
-selected AS (SELECT uid,reply_to_uid FROM visible WHERE issue_id=` + bind(len(statementArgs)) + `)
-` + commentGraphSelect + ` WHERE c.uid IN (
- SELECT uid FROM selected
- UNION SELECT v.uid FROM selected s CROSS JOIN visible v WHERE v.reply_to_uid=s.uid
- UNION SELECT v.uid FROM visible v JOIN selected s ON v.uid=s.reply_to_uid
-)`
+		statement = selectedCommentGraphSQL(commentGraphSelect, where, bind(len(statementArgs)), query.VerdictClosure)
 	}
 	rows, err := tx.QueryContext(ctx, statement, statementArgs...)
 	if err != nil {
@@ -173,7 +169,7 @@ selected AS (SELECT uid,reply_to_uid FROM visible WHERE issue_id=` + bind(len(st
 		return data, err
 	}
 	if query.SelectedIssueID > 0 && len(data.Comments) > 0 {
-		uids, err := readCommentGraphUIDs(ctx, tx, where, args, query.SelectedIssueID, bind)
+		uids, err := readCommentGraphUIDs(ctx, tx, where, args, query.SelectedIssueID, query.VerdictClosure, bind)
 		if err != nil {
 			return data, err
 		}
@@ -190,6 +186,9 @@ selected AS (SELECT uid,reply_to_uid FROM visible WHERE issue_id=` + bind(len(st
 			continue
 		}
 		if query.AllowedIssueIDs != nil {
+			// Retain the original reply classification for internal verification checks
+			// while redacting the hidden target identity and wire-visible reply edge.
+			data.Comments[index].OriginalReplyKind = data.Comments[index].Comment.ReplyKind
 			data.Comments[index].Comment.ReplyToUID = ""
 			data.Comments[index].Comment.ReplyKind = ""
 			continue
@@ -209,7 +208,7 @@ selected AS (SELECT uid,reply_to_uid FROM visible WHERE issue_id=` + bind(len(st
 			targetWhere := " WHERE i.project_id=" + bind(1) + " AND i.deleted_at IS NULL AND p.deleted_at IS NULL"
 			targetArgs := []any{target.ProjectID}
 			if _, loaded := data.CommentUIDsByProject[target.ProjectID]; !loaded {
-				uids, err := readCommentGraphUIDs(ctx, tx, targetWhere, targetArgs, query.SelectedIssueID, bind)
+				uids, err := readCommentGraphUIDs(ctx, tx, targetWhere, targetArgs, query.SelectedIssueID, query.VerdictClosure, bind)
 				if err != nil {
 					return data, err
 				}
@@ -264,17 +263,49 @@ selected AS (SELECT uid,reply_to_uid FROM visible WHERE issue_id=` + bind(len(st
 	return data, nil
 }
 
-func readCommentGraphUIDs(ctx context.Context, tx *sql.Tx, where string, args []any, selectedIssueID int64, bind func(int) string) ([]string, error) {
+const commentGraphVerdictKinds = `('confirm','refute','supersede')`
+
+func selectedCommentGraphSQL(commentSelect, where, issueParam string, closure bool) string {
+	with, step := `WITH `, ``
+	if closure {
+		with = `WITH RECURSIVE `
+		step = ` UNION SELECT v.uid,v.reply_to_uid FROM visible v JOIN selected s ON v.reply_to_uid=s.uid WHERE v.reply_kind IN ` + commentGraphVerdictKinds
+	}
+	// #nosec G202 -- Only backend placeholders and static predicates are concatenated.
+	return with + `visible AS (SELECT c.uid,c.issue_id,c.reply_to_uid,c.reply_kind` + commentGraphFrom + where + `),
+selected(uid,reply_to_uid) AS (SELECT uid,reply_to_uid FROM visible WHERE issue_id=` + issueParam + step + `)
+` + commentSelect + ` WHERE c.uid IN (
+ SELECT uid FROM selected
+ UNION SELECT v.uid FROM selected s CROSS JOIN visible v WHERE v.reply_to_uid=s.uid
+ UNION SELECT v.uid FROM visible v JOIN selected s ON v.uid=s.reply_to_uid
+)`
+}
+
+func commentGraphSuffixScope(where string, args []any, issueID int64, closure bool, bind func(int) string) (string, []any) {
+	next := func() string {
+		args = append(args, issueID)
+		return bind(len(args))
+	}
+	var own string
+	if !closure {
+		own = `SELECT lower(substr(uid,21)) FROM comments WHERE issue_id=` + next()
+	} else {
+		own = `WITH RECURSIVE chain(uid) AS (SELECT uid FROM comments WHERE issue_id=` + next() + `
+ UNION SELECT r.uid FROM comments r JOIN chain ch ON r.reply_to_uid=ch.uid WHERE r.reply_kind IN ` + commentGraphVerdictKinds + `)
+ SELECT lower(substr(uid,21)) FROM chain`
+	}
+	// CROSS JOIN keeps SQLite on the suffix index without planner statistics.
+	return where + ` AND i.id=c.issue_id AND p.id=i.project_id AND lower(substr(c.uid,21)) IN (
+ ` + own + `
+ UNION SELECT lower(substr(reply_to_uid,21)) FROM comments WHERE issue_id=` + next() + ` AND reply_to_uid IS NOT NULL
+ UNION SELECT lower(substr(r.uid,21)) FROM comments s JOIN comments r ON r.reply_to_uid=s.uid WHERE s.issue_id=` + next() + `)`, args
+}
+
+func readCommentGraphUIDs(ctx context.Context, tx *sql.Tx, where string, args []any, selectedIssueID int64, closure bool, bind func(int) string) ([]string, error) {
 	from := commentGraphFrom
 	if selectedIssueID > 0 {
-		args = append(slices.Clone(args), selectedIssueID, selectedIssueID, selectedIssueID)
-		n := len(args)
-		// CROSS JOIN keeps SQLite on the suffix index without planner statistics.
 		from = ` FROM comments c CROSS JOIN issues i CROSS JOIN projects p`
-		where += ` AND i.id=c.issue_id AND p.id=i.project_id AND lower(substr(c.uid,21)) IN (
- SELECT lower(substr(uid,21)) FROM comments WHERE issue_id=` + bind(n-2) + `
- UNION SELECT lower(substr(reply_to_uid,21)) FROM comments WHERE issue_id=` + bind(n-1) + ` AND reply_to_uid IS NOT NULL
- UNION SELECT lower(substr(r.uid,21)) FROM comments s JOIN comments r ON r.reply_to_uid=s.uid WHERE s.issue_id=` + bind(n) + `)`
+		where, args = commentGraphSuffixScope(where, slices.Clone(args), selectedIssueID, closure, bind)
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT c.uid`+from+where, args...) // #nosec G202 -- Callers supply static predicates and bind every value.
 	if err != nil {

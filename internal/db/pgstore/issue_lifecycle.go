@@ -390,6 +390,11 @@ func (s *Store) closeIssueWithEvents(
 		if err != nil {
 			return err
 		}
+		if s.closeAfterLockStage != nil {
+			if err := s.closeAfterLockStage(ctx); err != nil {
+				return err
+			}
+		}
 		if p.ExpectedProjectID != 0 && current.ProjectID != p.ExpectedProjectID {
 			return db.ErrIssueProjectChanged
 		}
@@ -420,6 +425,15 @@ func (s *Store) closeIssueWithEvents(
 		evidence, err := db.ResolveAttachmentEvidence(current, p.Evidence)
 		if err != nil {
 			return err
+		}
+		if err := db.ValidateFileEvidence(evidence); err != nil {
+			return err
+		}
+		if err := s.checkCloseVerificationTx(ctx, tx, current, p.Reason, evidence, p.VerificationFenceEventID); err != nil {
+			if errors.Is(err, db.ErrConfirmationRequired) || errors.Is(err, db.ErrVerificationStale) {
+				return err
+			}
+			return mapSQLError(err, nil)
 		}
 		closedAt := mutationTimestamp()
 		if _, err := tx.ExecContext(ctx, `UPDATE issues SET status = 'closed', revision = revision + 1, closed_reason = $1,
@@ -513,6 +527,43 @@ func (s *Store) closeIssueWithEvents(
 		return err
 	})
 	return issue, events, changed, err
+}
+
+func (s *Store) checkCloseVerificationTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	current db.Issue,
+	reason string,
+	evidence []db.Evidence,
+	fenceEventID *int64,
+) error {
+	bind := func(n int) string { return fmt.Sprintf("$%d", n) }
+	if fenceEventID == nil {
+		return db.CheckCloseVerificationTx(ctx, tx, current, reason, evidence, nil, `(payload::jsonb->>'from_project_uid')`, bind)
+	}
+	// Acquire the event sequence lock before checking the fence and keep it
+	// through close commit. Every concurrent event writer and purge holds this
+	// lock before committing, so reading the fence on a fresh READ COMMITTED
+	// connection sees all mutations committed after this transaction's
+	// serializable snapshot began and prevents new ones until close commits.
+	if err := lockEventSequenceTx(ctx, tx); err != nil {
+		return err
+	}
+	if s.eventClockDB == nil {
+		return errors.New("postgres event clock reader is unavailable")
+	}
+	reader, err := s.eventClockDB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted, ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = reader.Rollback() }()
+	if _, err := reader.ExecContext(ctx, `LOCK TABLE events IN ACCESS SHARE MODE NOWAIT`); err != nil {
+		return err
+	}
+	if err := db.CheckCloseVerificationTx(ctx, reader, current, reason, evidence, fenceEventID, `(payload::jsonb->>'from_project_uid')`, bind); err != nil {
+		return err
+	}
+	return reader.Commit()
 }
 
 // ReopenIssue clears close state; an already-open issue is a no-op.

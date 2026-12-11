@@ -20,7 +20,15 @@ func commentReferenceError(err error) error {
 	return api.NewError(400, "validation", err.Error(), "", nil)
 }
 func graphRecord(r db.CommentGraphRecord) commentref.Record {
-	return commentref.Record{Comment: r.Comment, IssueUID: r.IssueUID, IssueShortID: r.IssueShortID, ProjectUID: r.ProjectUID, ProjectID: r.ProjectID, ProjectName: r.ProjectName}
+	return commentref.Record{
+		Comment:           r.Comment,
+		OriginalReplyKind: r.OriginalReplyKind,
+		IssueUID:          r.IssueUID,
+		IssueShortID:      r.IssueShortID,
+		ProjectUID:        r.ProjectUID,
+		ProjectID:         r.ProjectID,
+		ProjectName:       r.ProjectName,
+	}
 }
 
 // Endpoint authorization uses an isolated host decision so an invisible moved
@@ -146,4 +154,38 @@ func recordCommentResponseScope(ctx context.Context, records, selected []comment
 			}
 		}
 	}
+}
+
+// recordVerificationResponseScope fences source issues for open refutation excerpts.
+// If a refutation handle cannot be re-resolved against records, omit that excerpt
+// rather than failing the whole show response.
+func recordVerificationResponseScope(ctx context.Context, records []commentref.Record, issueUID string, verification *db.Verification) {
+	if verification == nil || len(verification.OpenRefutations) == 0 {
+		return
+	}
+	project := projectNameForRecords(records, issueUID)
+	kept := make([]db.OpenRefutation, 0, len(verification.OpenRefutations))
+	for _, refutation := range verification.OpenRefutations {
+		resolved := make([]int64, 0, 2)
+		ok := true
+		for _, handle := range []string{refutation.Refutation, refutation.Target} {
+			if handle == "" {
+				continue
+			}
+			record, err := commentref.Resolve(records, issueUID, handle, project)
+			if err != nil {
+				ok = false
+				break
+			}
+			resolved = append(resolved, record.IssueID)
+		}
+		if !ok {
+			continue
+		}
+		for _, issueID := range resolved {
+			db.RecordIssueScopeTarget(ctx, issueID)
+		}
+		kept = append(kept, refutation)
+	}
+	verification.OpenRefutations = kept
 }

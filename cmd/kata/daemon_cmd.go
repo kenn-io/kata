@@ -2034,6 +2034,7 @@ func runDaemonProcess(
 			SiblingBurstEnabled: dcfg.Close.Throttle.ThrottleEnabled(),
 			SiblingBurstWindow:  closeThrottleWindow,
 		},
+		FileEvidence:                  dcfg.FileEvidence,
 		Auth:                          dcfg.Auth,
 		WebSessions:                   webSessions,
 		Telemetry:                     telemetryReporter,

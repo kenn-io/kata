@@ -1133,6 +1133,15 @@ func (c ConfigureFederationSigningRequestBody) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(c))
 }
 
+type ConfirmedClaim struct {
+	Comment       string `json:"comment" validate:"required"`
+	Confirmations int64  `json:"confirmations"`
+}
+
+func (c ConfirmedClaim) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(c))
+}
+
 type ConnectFederationBridgeRequestBody struct {
 	Actor           *string `json:"actor,omitempty"`
 	HubCatalog      string  `json:"hub_catalog" validate:"required,min=1"`
@@ -3496,19 +3505,35 @@ func (e EventEnvelope) Validate() error {
 }
 
 type Evidence struct {
-	Account      *string  `json:"account,omitempty"`
-	AttachmentID *string  `json:"attachment_id,omitempty"`
-	Command      *string  `json:"command,omitempty"`
-	IssueRef     *string  `json:"issue_ref,omitempty"`
-	Paths        []string `json:"paths,omitempty"`
-	Rationale    *string  `json:"rationale,omitempty"`
-	Sha          *string  `json:"sha,omitempty"`
-	Type         string   `json:"type" validate:"required"`
-	URL          *string  `json:"url,omitempty"`
+	Account      *string          `json:"account,omitempty"`
+	AttachmentID *string          `json:"attachment_id,omitempty"`
+	Command      *string          `json:"command,omitempty"`
+	Comment      *string          `json:"comment,omitempty"`
+	File         *FileEvidenceRef `json:"file,omitempty"`
+	IssueRef     *string          `json:"issue_ref,omitempty"`
+	Paths        []string         `json:"paths,omitempty"`
+	Rationale    *string          `json:"rationale,omitempty"`
+	Sha          *string          `json:"sha,omitempty"`
+	Type         string           `json:"type" validate:"required"`
+	URL          *string          `json:"url,omitempty"`
 }
 
 func (e Evidence) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(e))
+	var errors runtime.ValidationErrors
+	if e.File != nil {
+		if v, ok := any(e.File).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("File", err)
+			}
+		}
+	}
+	if err := typesValidator.Var(e.Type, "required"); err != nil {
+		errors = errors.Append("Type", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type ExternalFieldCandidateOut struct {
@@ -4419,6 +4444,57 @@ type FieldDescriptor struct {
 }
 
 func (f FieldDescriptor) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(f))
+}
+
+type FileEvidenceBody struct {
+	Content   *string                 `json:"content,omitempty"`
+	EventUID  string                  `json:"event_uid" validate:"required"`
+	Index     int64                   `json:"index"`
+	Reference FileEvidenceRefResponse `json:"reference"`
+	Status    string                  `json:"status" validate:"required"`
+}
+
+func (f FileEvidenceBody) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(f.EventUID, "required"); err != nil {
+		errors = errors.Append("EventUID", err)
+	}
+	if v, ok := any(f.Reference).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Reference", err)
+		}
+	}
+	if err := typesValidator.Var(f.Status, "required"); err != nil {
+		errors = errors.Append("Status", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type FileEvidenceRef struct {
+	Origin *string `json:"origin,omitempty"`
+	Path   string  `json:"path" validate:"required"`
+	Sha256 *string `json:"sha256,omitempty"`
+	Size   *int64  `json:"size,omitempty"`
+	Source string  `json:"source" validate:"required"`
+}
+
+func (f FileEvidenceRef) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(f))
+}
+
+type FileEvidenceRefResponse struct {
+	Origin *string `json:"origin,omitempty"`
+	Path   string  `json:"path" validate:"required"`
+	Sha256 *string `json:"sha256,omitempty"`
+	Size   *int64  `json:"size,omitempty"`
+	Source string  `json:"source" validate:"required"`
+}
+
+func (f FileEvidenceRefResponse) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(f))
 }
 
@@ -6559,6 +6635,18 @@ func (o ObserveCronRunResponseBody) Validate() error {
 	return errors
 }
 
+type OpenRefutation struct {
+	Author     string  `json:"author" validate:"required"`
+	Refutation string  `json:"refutation" validate:"required"`
+	Summary    *string `json:"summary,omitempty"`
+	Target     string  `json:"target" validate:"required"`
+	Teammate   *string `json:"teammate,omitempty"`
+}
+
+func (o OpenRefutation) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(o))
+}
+
 type PatchIssueMetadataRequestBody struct {
 	Actor *string             `json:"actor,omitempty"`
 	Guard *MetadataPatchGuard `json:"guard,omitempty"`
@@ -8134,6 +8222,46 @@ func (r RestoreRequestBody) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(r))
 }
 
+type RetainedEvidence struct {
+	Account      *string                  `json:"account,omitempty"`
+	Attachment   *Attachment              `json:"attachment,omitempty"`
+	AttachmentID *string                  `json:"attachment_id,omitempty"`
+	Command      *string                  `json:"command,omitempty"`
+	Comment      *string                  `json:"comment,omitempty"`
+	File         *FileEvidenceRefResponse `json:"file,omitempty"`
+	IssueRef     *string                  `json:"issue_ref,omitempty"`
+	Paths        []string                 `json:"paths,omitempty"`
+	Rationale    *string                  `json:"rationale,omitempty"`
+	Sha          *string                  `json:"sha,omitempty"`
+	Type         string                   `json:"type" validate:"required"`
+	URL          *string                  `json:"url,omitempty"`
+}
+
+func (r RetainedEvidence) Validate() error {
+	var errors runtime.ValidationErrors
+	if r.Attachment != nil {
+		if v, ok := any(r.Attachment).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Attachment", err)
+			}
+		}
+	}
+	if r.File != nil {
+		if v, ok := any(r.File).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("File", err)
+			}
+		}
+	}
+	if err := typesValidator.Var(r.Type, "required"); err != nil {
+		errors = errors.Append("Type", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type RetryFederationQuarantineRequestBody struct {
 	Actor  string  `json:"actor" validate:"required"`
 	Reason *string `json:"reason,omitempty"`
@@ -8972,6 +9100,8 @@ type ShowIssueResponseBody struct {
 	ClaimHubNow         *time.Time          `json:"claim_hub_now,omitempty"`
 	ClaimViolationCount *int64              `json:"claim_violation_count,omitempty"`
 	ClaimViolations     []ClaimViolationOut `json:"claim_violations,omitempty"`
+	CloseEventUID       *string             `json:"close_event_uid,omitempty"`
+	CloseEvidence       []RetainedEvidence  `json:"close_evidence,omitempty"`
 	Comments            []CommentOut        `json:"comments" validate:"required"`
 	CommentsTruncated   *bool               `json:"comments_truncated,omitempty"`
 	Issue               ShowIssueOut        `json:"issue"`
@@ -8984,6 +9114,7 @@ type ShowIssueResponseBody struct {
 	Parent              *IssueRef           `json:"parent,omitempty"`
 	PendingClaims       []PendingClaimOut   `json:"pending_claims,omitempty"`
 	PendingLeases       []PendingClaimOut   `json:"pending_leases,omitempty"`
+	Verification        *Verification       `json:"verification,omitempty"`
 
 	// WebURL Browser URL for this issue in the owning daemon.
 	WebURL *string `json:"web_url,omitempty"`
@@ -9009,6 +9140,13 @@ func (s ShowIssueResponseBody) Validate() error {
 		if v, ok := any(item).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append(fmt.Sprintf("ClaimViolations[%d]", i), err)
+			}
+		}
+	}
+	for i, item := range s.CloseEvidence {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("CloseEvidence[%d]", i), err)
 			}
 		}
 	}
@@ -9079,6 +9217,13 @@ func (s ShowIssueResponseBody) Validate() error {
 		if v, ok := any(item).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append(fmt.Sprintf("PendingLeases[%d]", i), err)
+			}
+		}
+	}
+	if s.Verification != nil {
+		if v, ok := any(s.Verification).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Verification", err)
 			}
 		}
 	}
@@ -10182,6 +10327,57 @@ func (v ValidationCollisions) Validate() error {
 	if v, ok := any(v.Until).(runtime.Validator); ok {
 		if err := v.Validate(); err != nil {
 			errors = errors.Append("Until", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type VerdictEvidence struct {
+	Comment string `json:"comment" validate:"required"`
+	Type    string `json:"type" validate:"required"`
+}
+
+func (v VerdictEvidence) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(v))
+}
+
+type Verification struct {
+	Confirmed       []ConfirmedClaim  `json:"confirmed" validate:"required"`
+	Evidence        []VerdictEvidence `json:"evidence,omitempty"`
+	OpenRefutations []OpenRefutation  `json:"open_refutations" validate:"required"`
+	Required        bool              `json:"required"`
+}
+
+func (v Verification) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(v.Confirmed, "required"); err != nil {
+		errors = errors.Append("Confirmed", err)
+	}
+	for i, item := range v.Confirmed {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Confirmed[%d]", i), err)
+			}
+		}
+	}
+	for i, item := range v.Evidence {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Evidence[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(v.OpenRefutations, "required"); err != nil {
+		errors = errors.Append("OpenRefutations", err)
+	}
+	for i, item := range v.OpenRefutations {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("OpenRefutations[%d]", i), err)
+			}
 		}
 	}
 	if len(errors) == 0 {

@@ -1280,11 +1280,11 @@ Kata validates evidence against the close reason:
 
 | Reason | Evidence rule |
 | --- | --- |
-| `done` | One or more of `commit`, `pr`, `test`, `reviewed-paths`, `external`, or `attachment` |
-| `wontfix` | No evidence; any evidence item is rejected |
-| `duplicate` | Exactly one `duplicate-of` item |
-| `superseded` | Exactly one `superseded-by` item |
-| `audit-no-change` | Exactly one `no-change-audit` item; `reviewed-paths` is optional |
+| `done` | One or more of `commit`, `pr`, `test`, `reviewed-paths`, `external`, `attachment`, `confirmed`, or `file` |
+| `wontfix` | None, or one or more `refuted` items |
+| `duplicate` | Exactly one `duplicate-of` item; `refuted` is optional |
+| `superseded` | Exactly one `superseded-by` item; `refuted` is optional |
+| `audit-no-change` | Exactly one `no-change-audit` item; `reviewed-paths` and `file` are optional |
 
 For completed work that has no repository artifact or command to cite, use
 `external:<account>`. The value is a non-empty, free-text account of where and
@@ -1305,16 +1305,28 @@ JSON output includes a `parent_ready` entry in `hints`; `--quiet` hides the
 stderr hint. Kata leaves the parent open. The web UI, TUI, and MCP do not
 display this hint.
 
-Other close reasons:
+Other close reasons and verification flags:
 
 ```sh
-kata close <ref> --wontfix --message <rationale>
-kata close <ref> --duplicate-of <ref> --message <pointer>
-kata close <ref> --superseded-by <ref> --message <pointer>
+kata close <ref> --done --confirmed c:<claim> --message <text>
+kata close <ref> --done --evidence file:<source>:<path> --message <text>
+kata close <ref> --wontfix [--refuted c:<claim>] --message <rationale>
+kata close <ref> --duplicate-of <ref> [--refuted c:<claim>] --message <pointer>
+kata close <ref> --superseded-by <ref> [--refuted c:<claim>] --message <pointer>
 kata close <ref> --audit-no-change \
   --message <scope-and-verification> \
   --evidence "no-change-audit:<rationale>" \
   --reviewed <path>
+```
+
+Setting `verify.required` to JSON `true` (`kata meta set <ref> verify.required true --json-value`)
+requires at least one `--confirmed` citation on `--done`. Cite the claim
+comment itself, not the `confirm` or `refute` reply.
+
+Retrieve or check a retained file evidence reference against current bytes:
+
+```sh
+kata evidence <ref> [--event <uid>] [--index N] [--content]
 ```
 
 Reopen:

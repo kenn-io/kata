@@ -452,6 +452,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.124.0` | Adds close-time claim verification (`confirmed`, `refuted`, `verify.required`), local file evidence (`file:<source>:<path>`), `GET /api/v1/projects/{project_id}/issues/{ref}/file-evidence`, and `verification`, `close_evidence`, and `close_event_uid` on issue `show`. |
 | `0.123.0` | Adds `POST /projects/{project_id}/issue-sync/{provider}/publish`, which creates an upstream object for an open native issue and attaches its mapping. `adopt` attaches a confirmed remote object instead, and `attempt` with `resolve_not_created` settles an inspected uncertain attempt. Issue sync status reports a retained attempt in `pending_publication`. |
 | `0.122.0` | Attachment references include optional `sha256` (lowercase 64-hex content digest), and federated Docbank content reads accept optional `sha256` so every hop verifies origin content size and checksum while streaming. |
 | `0.121.0` | Show, list and search responses carry `successor` for issues closed as duplicate or superseded. |
@@ -1427,6 +1428,17 @@ Federation transport uses these routes under `/api/v1/projects/{project_id}/fede
 - `GET /versions/{version_id}/content` streams content from the origin.
 
 An attachment upload or link checks the route's capabilities before forwarding; a read requests content directly. References without an origin resolve in the local vault, including when a standalone project later becomes a hub. The UI attachment capability is enabled when the daemon has a local vault or any enabled spoke. A project without an available route can still show attachment controls; individual requests report route errors.
+
+## File Evidence Endpoint
+
+`GET /api/v1/projects/{project_id}/issues/{ref}/file-evidence` verifies or
+reads a file evidence reference recorded on a visible close event (API 0.124.0).
+Query parameters select `event_uid` (defaults to the issue's effective close
+event), `index` (zero-based index among file evidence items), and `content`
+(`true` includes complete base64-encoded bytes). Responses report `status`
+(`unchanged`, `changed`, `unverified`, `missing`, `invalid-file`, `too-large`,
+`changed-during-read`, `unreachable`, `foreign-origin`, or `invalid`) alongside
+the frozen `reference`.
 
 ## Project Hygiene Endpoints
 

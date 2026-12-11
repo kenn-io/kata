@@ -105,6 +105,9 @@ type CloseIssueParams struct {
 	IfMatchRev             *int64
 	IdempotencyKey         string
 	IdempotencyFingerprint string
+	// VerificationFenceEventID, when set, rejects closure if project comment or
+	// lifecycle events landed after close verification read the comment graph.
+	VerificationFenceEventID *int64
 	// DisallowRecurrenceEffects rejects a done-close whose transaction would
 	// advance a recurrence or materialize another issue.
 	DisallowRecurrenceEffects bool
