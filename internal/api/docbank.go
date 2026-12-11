@@ -55,4 +55,5 @@ type DocbankContentRequest struct {
 	DocbankServiceRequest
 	VersionID uuid.UUID `path:"version_id"`
 	Origin    string    `query:"origin" required:"true"`
+	SHA256    string    `query:"sha256"`
 }

@@ -133,7 +133,7 @@ func docbankForwardRequest(ctx context.Context, cfg ServerConfig, binding db.Fed
 	if err != nil {
 		return nil, err
 	}
-	if strings.HasSuffix(suffix, "/uploads") || strings.HasSuffix(suffix, "/content") {
+	if strings.HasSuffix(suffix, "/uploads") || strings.HasSuffix(suffix, "/content") || strings.HasSuffix(suffix, "/links") {
 		remote.client.Timeout = attachmentProxyTimeout
 	}
 	endpoint := remote.baseURL + "/api/v1/projects/" + strconv.FormatInt(credential.HubProjectID, 10) + "/federation/docbank/" + suffix

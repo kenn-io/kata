@@ -267,7 +267,7 @@ func TestAttachmentContentTypesAndReportedLength(t *testing.T) {
 			require.Equal(t, tc.typ, resp.Header.Get("Content-Type"))
 			require.Equal(t, "nosniff", resp.Header.Get("X-Content-Type-Options"))
 			require.Empty(t, resp.Header.Get("Set-Cookie"))
-			require.Len(t, f.Requests(), calls+1, "a read only fetches the immutable version")
+			require.Len(t, f.Requests(), calls+2, "a read only fetches the immutable version record and content")
 			if tc.typ == "application/octet-stream" {
 				require.Contains(t, resp.Header.Get("Content-Disposition"), "attachment")
 			}

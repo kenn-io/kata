@@ -452,7 +452,8 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
-| `0.122.0` | Daemon settings report the Docbank connection in `docbank`, and `connect_docbank` connects the Docbank on the daemon's machine and restarts the daemon. A relayed attachment request whose hub has no Docbank returns `docbank_hub_not_configured` in place of `docbank_not_configured`, so clients can tell which daemon to set up. |
+| `0.123.0` | Daemon settings report the Docbank connection in `docbank`, and `connect_docbank` connects the Docbank on the daemon's machine and restarts the daemon. A relayed attachment request whose hub has no Docbank returns `docbank_hub_not_configured` in place of `docbank_not_configured`, so clients can tell which daemon to set up. |
+| `0.122.0` | Attachment references include optional `sha256` (lowercase 64-hex content digest), and federated Docbank content reads accept optional `sha256` so every hop verifies origin content size and checksum while streaming. |
 | `0.121.0` | Show, list and search responses carry `successor` for issues closed as duplicate or superseded. |
 | `0.120.0` | Notification requests accept `scheduled_on`, which sets the issue's shared schedule in the same transaction as the request; the returned issue carries the resulting date in its metadata. Older daemons reject the field. |
 | `0.119.0` | Cron job show and list accept `include=delivery` for a consistent native recurring delivery view. |

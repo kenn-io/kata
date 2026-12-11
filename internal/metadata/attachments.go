@@ -23,6 +23,9 @@ type Attachment struct {
 	MediaType      string    `json:"media_type"`
 	Size           int64     `json:"size"`
 	DocbankVersion uuid.UUID `json:"docbank_version"`
+	// SHA256 is the lowercase hex SHA-256 digest of the immutable content.
+	// Empty means a legacy reference saved before checksum pinning.
+	SHA256 string `json:"sha256,omitempty"`
 }
 
 // rejectNull refuses a null size, which would otherwise decode as zero bytes.
@@ -45,7 +48,24 @@ func Valid(raw jsontext.Value) (Attachment, bool) {
 	if origin, exists := fields["origin"]; exists && (len(origin) == 0 || origin[0] != '"' || !uid.Valid(e.Origin)) {
 		return e, false
 	}
+	if sha, exists := fields["sha256"]; exists && (len(sha) == 0 || sha[0] != '"' || !ValidAttachmentSHA256(e.SHA256)) {
+		return e, false
+	}
 	return e, ValidAttachmentName(e.Name) && e.MediaType != "" && e.Size >= 0 && e.DocbankVersion != uuid.Nil()
+}
+
+// ValidAttachmentSHA256 checks that s is a 64-character lowercase hex SHA-256 digest.
+func ValidAttachmentSHA256(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // ValidAttachmentName checks the basename shared by uploads and stored references.

@@ -6916,6 +6916,7 @@ func (c *Client) FederatedDocbankContent(ctx context.Context, options *Federated
 	queryEncoding := map[string]runtime.QueryEncoding{
 		"origin":      {Style: "form", Explode: &[]bool{false}[0]},
 		"project_uid": {Style: "form", Explode: &[]bool{false}[0]},
+		"sha256":      {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/api/v1/projects/{project_id}/federation/docbank/versions/{version_id}/content",
