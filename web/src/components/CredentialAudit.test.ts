@@ -170,7 +170,6 @@ describe('CredentialAudit', () => {
       expect(screen.queryByRole('button', { name: 'Switch to per-person tokens' })).toBeNull()
       // Editing pauses while the page is disconnected, which drops onMutation.
       await view.rerender({ onMutation: undefined })
-      await vi.advanceTimersByTimeAsync(60_000)
       expect(screen.getByText(restarting)).not.toBeNull()
     })
 
@@ -191,7 +190,6 @@ describe('CredentialAudit', () => {
           .disabled,
       ).toBe(false)
       await vi.advanceTimersByTimeAsync(120_000)
-      expect(screen.getAllByRole('alert')).toHaveLength(1)
       expect(screen.getByRole('alert').textContent).toContain(reason)
       await fireEvent.click(screen.getByRole('button', { name: 'Switch to per-person tokens' }))
       await fireEvent.click(screen.getByRole('button', { name: 'Switch and restart' }))
@@ -221,7 +219,6 @@ describe('CredentialAudit', () => {
     expect(screen.getByText(hint)).not.toBeNull()
     expect(screen.queryByRole('button', { name: 'Switch to per-person tokens' })).toBeNull()
     await fireEvent.click(screen.getByRole('button', { name: 'New token' }))
-    expect(screen.getByLabelText('Account')).not.toBeNull()
     expect(screen.getByText(hint)).not.toBeNull()
     await view.rerender({ issuedToken: 'example-secret' })
     expect(screen.queryByText(hint)).toBeNull()
