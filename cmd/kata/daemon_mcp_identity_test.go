@@ -42,10 +42,6 @@ func TestDaemonMCPIdentityStartup(t *testing.T) {
 				cfg.MCP.TokenEnv = "UNUSED_MCP_TOKEN"
 			}
 			token, err := resolveDaemonMCPStartup(t.Context(), &cfg, kitdaemon.Endpoint{Network: "tcp", Address: "127.0.0.1:7777"})
-			if source != "" {
-				require.ErrorContains(t, err, "identity mode uses caller tokens")
-				return
-			}
 			require.NoError(t, err)
 			require.Empty(t, token)
 		})

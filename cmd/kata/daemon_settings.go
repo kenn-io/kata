@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,7 +23,8 @@ import (
 )
 
 // daemonSettings saves the default time zone and backup schedule to
-// config.toml and applies them to the running daemon.
+// config.toml and applies them to the running daemon. It also switches the
+// daemon to per-person tokens, which takes a restart.
 type daemonSettings struct {
 	mu          sync.Mutex
 	config      config.DaemonConfig
@@ -30,6 +32,9 @@ type daemonSettings struct {
 	zone        atomic.Pointer[string]
 	backups     func(config.BackupConfig) error
 	backupError func() string
+	// restart checks that the saved config can start, then replaces the
+	// daemon. It is nil when the daemon can't restart itself.
+	restart func(context.Context) error
 }
 
 func newDaemonSettings(cfg config.DaemonConfig, storageID string, backups func(config.BackupConfig) error) *daemonSettings {
@@ -59,7 +64,13 @@ func (s *daemonSettings) statusLocked() api.DaemonSettings {
 	return status
 }
 
-func (s *daemonSettings) applyLocked(cfg config.DaemonConfig, input api.DaemonSettingsInput) error {
+func (s *daemonSettings) applyLocked(ctx context.Context, cfg config.DaemonConfig, input api.DaemonSettingsInput) error {
+	if input.RequireTokenIdentity {
+		if err := s.restart(ctx); err != nil {
+			slog.Warn("switch to per-person tokens failed", "err", err)
+			return settingsValidationError("require_token_identity", "Kata can't restart with per-person tokens, so nothing changed. The server log has the reason.")
+		}
+	}
 	if input.Backup != nil {
 		if err := s.backups(cfg.Backup); err != nil {
 			return settingsValidationError("backup.dir", err.Error())
@@ -88,9 +99,12 @@ func settingsValidationError(field, message string) error {
 
 // Save validates input, writes it to config.toml, and applies it. When the
 // daemon can't apply the result, it restores the file.
-func (s *daemonSettings) Save(_ context.Context, input api.DaemonSettingsInput) (api.DaemonSettings, error) {
+func (s *daemonSettings) Save(ctx context.Context, input api.DaemonSettingsInput) (api.DaemonSettings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.config.Auth.RequireTokenIdentity {
+		input.RequireTokenIdentity = false
+	}
 	if input.Backup != nil {
 		input.Backup.Dir = strings.TrimSpace(input.Backup.Dir)
 	}
@@ -105,7 +119,12 @@ func (s *daemonSettings) Save(_ context.Context, input api.DaemonSettingsInput) 
 	if err != nil {
 		return api.DaemonSettings{}, err
 	}
-	proposed, err := rewriteSettingsTOML(original, input)
+	var proposed []byte
+	if input.RequireTokenIdentity {
+		proposed, err = rewriteTokenIdentityTOML(original)
+	} else {
+		proposed, err = rewriteSettingsTOML(original, input)
+	}
 	if err != nil {
 		return api.DaemonSettings{}, err
 	}
@@ -114,7 +133,7 @@ func (s *daemonSettings) Save(_ context.Context, input api.DaemonSettingsInput) 
 	}
 	next, err := config.ReadDaemonConfig()
 	if err == nil {
-		err = s.applyLocked(*next, input)
+		err = s.applyLocked(ctx, *next, input)
 	}
 	if err != nil {
 		_, restoreErr := restoreConfigSnapshot(path, original, existed, proposed)
@@ -124,6 +143,9 @@ func (s *daemonSettings) Save(_ context.Context, input api.DaemonSettingsInput) 
 }
 
 func (s *daemonSettings) validate(input api.DaemonSettingsInput) error {
+	if input.RequireTokenIdentity {
+		return s.validateTokenIdentity(input)
+	}
 	if input.Timezone != nil && *input.Timezone != "" {
 		if *input.Timezone == "Local" {
 			return settingsValidationError("timezone", "choose an IANA time zone")
@@ -156,6 +178,70 @@ func (s *daemonSettings) validate(input api.DaemonSettingsInput) error {
 		return err
 	}
 	return nil
+}
+
+func (s *daemonSettings) validateTokenIdentity(input api.DaemonSettingsInput) error {
+	refuse := func(message string) error { return settingsValidationError("require_token_identity", message) }
+	switch {
+	case input.Timezone != nil || input.Backup != nil:
+		return refuse("switch to per-person tokens on its own")
+	case s.restart == nil:
+		return refuse("This server can't restart itself, so nothing changed.")
+	// An auto-started daemon in per-person mode ignores these variables.
+	case config.EnvTruthy("KATA_AUTOSTART") &&
+		(strings.TrimSpace(os.Getenv("KATA_AUTH_TOKEN")) != "" || strings.TrimSpace(os.Getenv("KATA_AUTH_TOKEN_FILE")) != ""):
+		return refuse("Kata can't keep your shared token through a restart, so nothing changed.")
+	}
+	return nil
+}
+
+// rewriteTokenIdentityTOML sets auth.require_token_identity, keeping the rest
+// of the text and its comments.
+func rewriteTokenIdentityTOML(data []byte) ([]byte, error) {
+	bom := []byte{0xef, 0xbb, 0xbf}
+	hasBOM := bytes.HasPrefix(data, bom)
+	data = bytes.TrimPrefix(data, bom)
+	const setting = "require_token_identity = true\n"
+	inline := false
+	rewritten, inserted, err := rewriteTOMLKeys(data, []string{"auth"}, []byte(setting), func(path []string, node *unstable.Node) bool {
+		if slices.Equal(path, []string{"auth"}) && node.Value().Kind == unstable.InlineTable {
+			inline = true
+			return true
+		}
+		return slices.Equal(path, []string{"auth", "require_token_identity"})
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out bytes.Buffer
+	if hasBOM {
+		out.Write(bom)
+	}
+	if !inserted && !inline {
+		// A dotted key also works beside other dotted auth keys or an
+		// [auth.*] subtable.
+		out.WriteString("auth." + setting)
+	}
+	out.Write(rewritten)
+	if inline {
+		// TOML doesn't let other lines extend an inline table, so it becomes
+		// an [auth] section.
+		var document map[string]any
+		if err := toml.Unmarshal(data, &document); err != nil {
+			return nil, err
+		}
+		auth, _ := document["auth"].(map[string]any)
+		auth["require_token_identity"] = true
+		encoded, err := toml.Marshal(map[string]any{"auth": auth})
+		if err != nil {
+			return nil, err
+		}
+		if len(rewritten) > 0 && rewritten[len(rewritten)-1] != '\n' {
+			out.WriteByte('\n')
+		}
+		out.Write(encoded)
+	}
+	return out.Bytes(), nil
 }
 
 // checkBackupFolder creates the folder when requested and checks that the

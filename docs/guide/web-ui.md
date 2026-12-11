@@ -1,7 +1,7 @@
 ---
 title: Web UI
 description: Browse and manage Kata projects and issues in the daemon-served browser application.
-last_edited: 2026-12-08
+last_edited: 2026-12-10
 ---
 
 # Web UI
@@ -415,7 +415,24 @@ load the administrator credential inventory.
 
 ## Manage access
 
-An administrator can open **Settings** > **Access** to manage tokens, teams, and project visibility. Under **Tokens**, select **New token**, enter an account and an optional name, and select **Create**. Copy the token before selecting **Done** or reloading: Kata shows it only once. Select **Revoke** beside a live token to cut off its access. A shared-token server cannot create per-person tokens.
+An administrator can open **Settings** > **Access** to manage tokens, teams, and project visibility. Under **Tokens**, select **New token**, enter an account and an optional name, and select **Create**. Copy the token before selecting **Done** or reloading: Kata shows it only once. Select **Revoke** beside a live token to cut off its access.
+
+### Switch to per-person tokens
+
+A shared-token server signs everyone in with one token and can't create per-person tokens. To switch:
+
+1. Sign in with the shared token and open **Settings** > **Access**.
+2. Under **Tokens**, select **Switch to per-person tokens**, then **Switch and restart**. Kata sets `require_token_identity = true` in `config.toml` and restarts.
+3. Sign in with the shared token again and create a token for yourself.
+4. Open Kata in a new tab and sign in with your token to change tasks.
+
+After the switch, agents, command lines, and browsers using the shared token can still read and manage tokens, but can't change tasks. MCP clients need their own token too. A per-person token can't create or revoke tokens, so sign in with the shared token to do either.
+
+If Kata can't start with the new setting, nothing changes and the server log has the reason. If it saves the setting but hasn't restarted after two minutes, restart the server yourself.
+
+If other servers share the same `config.toml`, only the one you're on restarts. The others switch the next time they restart.
+
+Kata refuses the switch when the server can't restart itself, or when it was auto-started with `KATA_AUTH_TOKEN` or `KATA_AUTH_TOKEN_FILE`, because it would lose that token in the restart.
 
 The token list includes live, expired, and revoked tokens. Filter it by state, scope, and account or name. Each row shows its name, ID, account, scope, and dates. Last use is best-effort, not a request-by-request access log. The list does not include token values, hashes, or token-file paths.
 

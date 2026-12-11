@@ -9,6 +9,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Switch a shared-token server to per-person tokens from **Settings** >
+  **Access** in the web UI. Kata saves the setting and restarts. Afterward,
+  people, agents, command lines, and MCP clients need their own token to change
+  tasks. Per-person mode now ignores the `[mcp]` token settings instead of
+  refusing to start. Requires daemon API `0.123.0` or newer. See
+  [Switch to per-person tokens](guide/web-ui.md#switch-to-per-person-tokens).
 - `kata notify --follow-up <date-or-time>` saves an attention request and the
   issue's shared follow-up date in one transaction, using the same dates as
   `kata schedule`. A future date parks the issue until that date, when its owner,

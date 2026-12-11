@@ -2344,6 +2344,8 @@ components:
       properties:
         backup:
           $ref: "#/components/schemas/DaemonBackupInput"
+        require_token_identity:
+          type: boolean
         timezone:
           type: string
       type: object
@@ -9654,7 +9656,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.122.0
+  version: 0.123.0
 openapi: 3.1.0
 paths:
   /api/v1/audit/closes:

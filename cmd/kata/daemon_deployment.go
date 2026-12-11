@@ -86,9 +86,18 @@ func prepareDaemonAuth(
 	// policy can replace the owner token for that backend.
 	trustedProxySessionCanAvoidBackendToken := trustedProxySession &&
 		(!nonLoopbackAPIListener || auth.AllowUnauthenticatedPrivateNetworkWrites)
-	if auth.Token != "" || readonly || auth.RequireTokenIdentity ||
+	if auth.Token != "" || readonly ||
 		trustedProxySessionCanAvoidBackendToken || !exposed {
 		return nil
+	}
+	if auth.RequireTokenIdentity {
+		// A saved shared token stays on as the bootstrap token, but per-person
+		// mode never creates one.
+		token, err := config.ReadPersistedAuthToken(home)
+		if token != "" {
+			auth.Token, auth.Source = token, "persisted_file"
+		}
+		return err
 	}
 	if auth.AllowUnauthenticatedPrivateNetworkWrites {
 		if webOriginExposed {

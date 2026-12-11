@@ -1952,6 +1952,9 @@ type DaemonBackupSettings struct {
 type DaemonSettingsInput struct {
 	Timezone *string            `json:"timezone,omitempty"`
 	Backup   *DaemonBackupInput `json:"backup,omitempty"`
+	// RequireTokenIdentity switches to per-person tokens and restarts the
+	// daemon. It can't be combined with other settings.
+	RequireTokenIdentity bool `json:"require_token_identity,omitempty"`
 }
 
 // DaemonBackupInput carries the backup schedule to save.

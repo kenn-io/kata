@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/BurntSushi/toml"
@@ -187,6 +189,130 @@ func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, configText, string(data))
 			require.Equal(t, "UTC", settings.Timezone())
+		})
+	}
+}
+
+func TestDaemonSettingsRequireTokenIdentity(t *testing.T) {
+	_, path := settingsHome(t, "[auth]\ntoken = 'shared'\n")
+	t.Setenv("KATA_AUTOSTART", "")
+	initial, err := config.ReadDaemonConfig()
+	require.NoError(t, err)
+	settings := newDaemonSettings(*initial, "0123456789ab", nil)
+	restarts := 0
+	settings.restart = func(context.Context) error { restarts++; return nil }
+
+	_, err = settings.Save(t.Context(), api.DaemonSettingsInput{RequireTokenIdentity: true})
+
+	require.NoError(t, err)
+	require.Equal(t, 1, restarts)
+	data, _, err := readDaemonConfig(path)
+	require.NoError(t, err)
+	var doc config.DaemonConfig
+	_, err = toml.Decode(string(data), &doc)
+	require.NoError(t, err, string(data))
+	require.True(t, doc.Auth.RequireTokenIdentity)
+	require.Equal(t, "shared", doc.Auth.Token)
+}
+
+func TestDaemonSettingsRequireTokenIdentityAlreadyOn(t *testing.T) {
+	const original = "[auth]\ntoken = 'shared'\nrequire_token_identity = true\n"
+	_, path := settingsHome(t, original)
+	settings := newDaemonSettings(config.DaemonConfig{Auth: config.AuthConfig{RequireTokenIdentity: true}}, "0123456789ab", nil)
+	settings.restart = func(context.Context) error {
+		t.Error("restarted a server that already uses per-person tokens")
+		return nil
+	}
+
+	_, err := settings.Save(t.Context(), api.DaemonSettingsInput{RequireTokenIdentity: true})
+
+	require.NoError(t, err)
+	data, _, err := readDaemonConfig(path)
+	require.NoError(t, err)
+	require.Equal(t, original, string(data))
+}
+
+// Contract: a refused switch leaves config.toml byte for byte.
+func TestDaemonSettingsRequireTokenIdentityRefuses(t *testing.T) {
+	const original = "# keep\ntimezone = 'UTC'\nauth = { token = 'shared' }\n"
+	const noRestart = "This server can't restart itself, so nothing changed."
+	const dropsToken = "Kata can't keep your shared token through a restart, so nothing changed."
+	paris := "Europe/Paris"
+	for _, tc := range []struct {
+		name          string
+		input         api.DaemonSettingsInput
+		cannotRestart bool
+		restartErr    error
+		env           map[string]string
+		message       string
+	}{
+		{name: "restart check fails", restartErr: errors.New("check replacement startup: exit status 1"), message: "Kata can't restart with per-person tokens, so nothing changed. The server log has the reason."},
+		{name: "cannot restart itself", cannotRestart: true, message: noRestart},
+		{name: "auto-started with a token", env: map[string]string{"KATA_AUTOSTART": "1", "KATA_AUTH_TOKEN": "shared"}, message: dropsToken},
+		{name: "auto-started with a token file", env: map[string]string{"KATA_AUTOSTART": "1", "KATA_AUTH_TOKEN_FILE": "/example/token"}, message: dropsToken},
+		{name: "with a time zone", input: api.DaemonSettingsInput{Timezone: &paris}, message: "switch to per-person tokens on its own"},
+		{name: "with a backup", input: api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{}}, message: "switch to per-person tokens on its own"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, path := settingsHome(t, original)
+			for _, key := range []string{"KATA_AUTOSTART", "KATA_AUTH_TOKEN", "KATA_AUTH_TOKEN_FILE"} {
+				t.Setenv(key, tc.env[key])
+			}
+			settings := newDaemonSettings(config.DaemonConfig{Timezone: "UTC"}, "0123456789ab", func(config.BackupConfig) error { return nil })
+			if !tc.cannotRestart {
+				settings.restart = func(context.Context) error { return tc.restartErr }
+			}
+			tc.input.RequireTokenIdentity = true
+
+			_, err := settings.Save(t.Context(), tc.input)
+
+			var refusal *api.APIError
+			require.ErrorAs(t, err, &refusal)
+			require.Equal(t, 422, refusal.Status)
+			require.Equal(t, tc.message, refusal.Message)
+			data, _, err := readDaemonConfig(path)
+			require.NoError(t, err)
+			require.Equal(t, original, string(data))
+			require.Equal(t, "UTC", settings.Timezone())
+		})
+	}
+}
+
+func TestRewriteTokenIdentity(t *testing.T) {
+	for _, tc := range []struct{ name, original string }{
+		{"no auth", "# header\n[web]\nlisten = '127.0.0.1:0'"},
+		{"table with comments", "# header\n[auth] # who can sign in\ntoken = 'shared' # keep\n[web]\nlisten = '127.0.0.1:0'\n"},
+		{"only auth.proxy", "# header\n[auth.proxy]\ntrusted_actor_header = 'X-Actor'\n[web]\nlisten = '127.0.0.1:0'\n"},
+		{"set to false", "# header\n[auth]\ntoken = 'shared'\nrequire_token_identity = false\n[web]\nlisten = '127.0.0.1:0'\n"},
+		{"dotted", "# header\nauth.token = 'shared'\nauth.require_token_identity = false\n[web]\nlisten = '127.0.0.1:0'\n"},
+		{"inline", "# header\nauth = { token = 'shared', trust_private_network = true, require_token_identity = false, proxy = { trusted_actor_header = 'X-Actor' } }\n[web]\nlisten = '127.0.0.1:0'"},
+		{"byte order mark", "\ufeff# header\n[web]\nlisten = '127.0.0.1:0'\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data, err := rewriteTokenIdentityTOML([]byte(tc.original))
+
+			require.NoError(t, err)
+			require.Equal(t, strings.HasPrefix(tc.original, "\ufeff"), strings.HasPrefix(string(data), "\ufeff"))
+			var doc config.DaemonConfig
+			_, err = toml.Decode(strings.TrimPrefix(string(data), "\ufeff"), &doc)
+			require.NoError(t, err, string(data))
+			require.True(t, doc.Auth.RequireTokenIdentity)
+			require.Equal(t, "127.0.0.1:0", doc.Web.Listen)
+			require.Contains(t, string(data), "# header")
+			if strings.Contains(tc.original, "'shared'") {
+				require.Equal(t, "shared", doc.Auth.Token)
+			}
+			if strings.Contains(tc.original, "'X-Actor'") {
+				require.Equal(t, "X-Actor", doc.Auth.Proxy.TrustedActorHeader)
+			}
+			if strings.Contains(tc.original, "trust_private_network") {
+				require.True(t, doc.Auth.TrustPrivateNetwork)
+			}
+			for _, comment := range []string{"# who can sign in", "# keep"} {
+				if strings.Contains(tc.original, comment) {
+					require.Contains(t, string(data), comment)
+				}
+			}
 		})
 	}
 }
