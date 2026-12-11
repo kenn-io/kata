@@ -35,6 +35,9 @@ type daemonSettings struct {
 	// restart checks that the saved config can start, then replaces the
 	// daemon. It is nil when the daemon can't restart itself.
 	restart func(context.Context) error
+	// pinnedTokenFile records that the last switch added auth.token_file, so
+	// a revert removes only a key the switch wrote.
+	pinnedTokenFile bool
 }
 
 func newDaemonSettings(cfg config.DaemonConfig, storageID string, backups func(config.BackupConfig) error) *daemonSettings {
@@ -249,6 +252,7 @@ func setTokenIdentityTOML(data []byte, value bool) ([]byte, error) {
 // the saved auth-token file, it also names that file as auth.token_file so the
 // restart keeps the same bootstrap token without a startup fallback.
 func (s *daemonSettings) switchTokenIdentityTOML(data []byte) ([]byte, error) {
+	s.pinnedTokenFile = false
 	switched, err := setTokenIdentityTOML(data, true)
 	if err != nil || !s.pinsSavedToken(data) {
 		return switched, err
@@ -257,12 +261,14 @@ func (s *daemonSettings) switchTokenIdentityTOML(data []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return setAuthKeyTOML(switched, "token_file", path, "")
+	pinned, err := setAuthKeyTOML(switched, "token_file", path, "")
+	s.pinnedTokenFile = err == nil
+	return pinned, err
 }
 
 // runsOnSavedToken reports whether the daemon started on the saved auth-token
 // file, whether it found or generated it. Only then does the switch name that
-// file as auth.token_file, and only then does a revert remove it.
+// file as auth.token_file.
 func (s *daemonSettings) runsOnSavedToken() bool {
 	return s.config.Auth.Source == "persisted_file" || s.config.Auth.Source == "generated_file"
 }
@@ -282,11 +288,12 @@ func (s *daemonSettings) pinsSavedToken(data []byte) bool {
 }
 
 // revertTokenIdentityTOML undoes switchTokenIdentityTOML, removing
-// auth.token_file only when the switch could have added it.
+// auth.token_file only when the switch added it.
 func (s *daemonSettings) revertTokenIdentityTOML(data []byte) ([]byte, error) {
-	if !s.runsOnSavedToken() {
+	if !s.pinnedTokenFile {
 		return setTokenIdentityTOML(data, false)
 	}
+	s.pinnedTokenFile = false
 	return unswitchTokenIdentityTOML(data)
 }
 
