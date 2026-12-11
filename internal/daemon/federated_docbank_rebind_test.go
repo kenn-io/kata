@@ -91,6 +91,7 @@ func TestDocbankForwardMapsHubCredentialRejection(t *testing.T) {
 		{"issues/a/links", http.MethodPost, http.StatusForbidden, "claim_denied", http.StatusForbidden, "claim_denied", "", "run kata federation lease acquire"},
 		{"issues/a/links", http.MethodPost, http.StatusForbidden, "docbank_outside_scope", http.StatusForbidden, "docbank_outside_scope", "", ""},
 		{"issues/a/uploads", http.MethodPost, http.StatusServiceUnavailable, "docbank_not_configured", http.StatusServiceUnavailable, "docbank_hub_not_configured", "docbank not configured on the project's hub", "run `kata docbank setup` on the project's root hub"},
+		{"issues/a/uploads", http.MethodPost, http.StatusServiceUnavailable, "docbank_hub_not_configured", http.StatusServiceUnavailable, "docbank_hub_not_configured", "docbank not configured on the project's hub", "run `kata docbank setup` on the project's root hub"},
 	} {
 		t.Run(tc.suffix+"/"+tc.code, func(t *testing.T) {
 			status, code = tc.status, tc.code

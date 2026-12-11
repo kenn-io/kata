@@ -4397,9 +4397,13 @@ describe('App', () => {
     render(App)
     await fireEvent.click(await screen.findByRole('button', { name: 'Preview screen.png' }))
     vi.stubGlobal('confirm', () => true)
-    await fireEvent.click(await screen.findByRole('button', { name: 'Connect Docbank' }))
+    const connect = await screen.findByRole('button', { name: 'Connect Docbank' })
+    expect(screen.getByText(/Run kata docbank setup/)).not.toBeNull()
+    await fireEvent.click(connect)
     await waitFor(() => expect(put).toBe(true))
-    await waitFor(() => expect(screen.queryByText(/isn't connected to Docbank/)).toBeNull(), { timeout: 5000 })
+    await waitFor(() => expect(screen.queryByText(/isn't connected to Docbank/)).toBeNull(), {
+      timeout: 5000,
+    })
   })
 
   // Connecting Docbank restarts Kata, which ends the page's session. The first

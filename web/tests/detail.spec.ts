@@ -124,7 +124,11 @@ test.describe('on a phone', () => {
         },
       },
     })
-    await failAttachments(page, 'docbank_hub_not_configured', "run `kata docbank setup` on the project's root hub")
+    await failAttachments(
+      page,
+      'docbank_hub_not_configured',
+      "run `kata docbank setup` on the project's root hub",
+    )
     await page.goto(`${kata.origin}/kata?issue=${issue.uid}`)
     await page.getByRole('button', { name: 'Preview diagram.png' }).click()
     const failure = page.getByRole('alert').filter({ hasText: "The project's hub" })

@@ -187,7 +187,7 @@ func docbankForwardRequest(ctx context.Context, cfg ServerConfig, binding db.Fed
 		code = "docbank_upstream_failed"
 	}
 	switch code {
-	case "docbank_not_configured":
+	case "docbank_not_configured", "docbank_hub_not_configured":
 		return nil, api.NewError(resp.StatusCode, "docbank_hub_not_configured", "docbank not configured on the project's hub", "run `kata docbank setup` on the project's root hub", nil)
 	case "docbank_outside_scope":
 		return nil, api.NewError(resp.StatusCode, code, "file is outside the configured Docbank folder", "move the file into the configured folder", nil)
