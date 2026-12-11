@@ -142,7 +142,7 @@ func TestFederationStatusShowsSavedSyncRetry(t *testing.T) {
 	require.NoError(t, err)
 	live := api.FederationSyncRetry{Reason: "unavailable", HTTPStatus: http.StatusServiceUnavailable, Failures: 1, NextAttemptAt: past.Add(time.Hour)}
 
-	read := func(t *testing.T, store savedRetryStore, liveRetry func(int64) (api.FederationSyncRetry, bool)) map[int64]api.FederationProjectStatus {
+	read := func(t *testing.T, store savedRetryStore, liveRetry func(int64, string) (api.FederationSyncRetry, bool)) map[int64]api.FederationProjectStatus {
 		t.Helper()
 		server := daemon.NewServer(daemon.ServerConfig{
 			DB:                  store,
@@ -172,7 +172,7 @@ func TestFederationStatusShowsSavedSyncRetry(t *testing.T) {
 	require.Equal(t, &refused, got[held.ID].SyncRetry, "a hold past its time still shows")
 	require.Equal(t, &pause, got[paused.ID].SyncRetry, "a hub pause shows with no attempts of its own")
 
-	got = read(t, savedRetryStore{Storage: store, data: saved}, func(projectID int64) (api.FederationSyncRetry, bool) {
+	got = read(t, savedRetryStore{Storage: store, data: saved}, func(projectID int64, _ string) (api.FederationSyncRetry, bool) {
 		return live, projectID == held.ID
 	})
 	require.Equal(t, &live, got[held.ID].SyncRetry, "the live hold wins")

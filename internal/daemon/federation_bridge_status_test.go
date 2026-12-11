@@ -241,7 +241,7 @@ func TestFederationBridgeStatusShowsSyncRetry(t *testing.T) {
 		retry := api.FederationSyncRetry{Reason: "refused", HTTPStatus: http.StatusForbidden, Failures: 5, NextAttemptAt: time.Date(2026, 1, 1, 0, 15, 0, 0, time.UTC)}
 		server := daemon.NewServer(daemon.ServerConfig{
 			DB: store, Auth: config.AuthConfig{Token: "local-owner-test-token"}, FederationCredentials: credentials,
-			FederationSyncRetry: func(projectID int64) (api.FederationSyncRetry, bool) {
+			FederationSyncRetry: func(projectID int64, _ string) (api.FederationSyncRetry, bool) {
 				return retry, projectID == result.Project.ID
 			},
 		})
