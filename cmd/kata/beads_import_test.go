@@ -199,7 +199,7 @@ func TestImportBeadsPromptsInitAndRetries(t *testing.T) {
 
 	out, err := runBeadsImportTTY(t, env, dir, "y\n", "--as", "importer")
 	require.NoError(t, err)
-	assert.Contains(t, out, "No kata project found. Run kata init now? [y/N]")
+	assert.Contains(t, out, "No Kata project here. Run kata init now? [y/N]")
 	assert.Contains(t, out, "created and bound project")
 	assert.Contains(t, out, "imported beads: created 1, updated 0, unchanged 0, comments 1, links 0")
 	assert.FileExists(t, filepath.Join(dir, ".kata.toml"))
@@ -257,7 +257,7 @@ func TestImportBeadsPromptNoReturnsInitValidation(t *testing.T) {
 	out, err := runBeadsImportTTY(t, env, dir, "n\n")
 	ce := requireCLIError(t, err, ExitValidation)
 	assert.Contains(t, ce.Message, "run kata init first")
-	assert.Contains(t, out, "No kata project found. Run kata init now? [y/N]")
+	assert.Contains(t, out, "No Kata project here. Run kata init now? [y/N]")
 }
 
 func runBeadsImportTTY(t *testing.T, env *testenv.Env, dir, input string, args ...string) (string, error) {

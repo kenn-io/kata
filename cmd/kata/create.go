@@ -137,16 +137,21 @@ stays unset.
 		if err != nil {
 			return err
 		}
-		withLinks := len(parentRefSlice)+len(blocks)+len(blockedBy)+len(related) > 0
-		project, err := prepareProjectMutation(a, start, withLinks)
-		if err != nil {
-			return err
-		}
-		projectName := project.name
+		// Read and check all input before the project lookup, which can
+		// ask to run kata init on the same stdin.
 		body, err := resolveBody(src, cmd.InOrStdin())
 		if err != nil {
 			return err
 		}
+		if err := checkCreateLinkSyntax(parentRefSlice, blocks, blockedBy, related); err != nil {
+			return err
+		}
+		withLinks := len(parentRefSlice)+len(blocks)+len(blockedBy)+len(related) > 0
+		project, err := prepareProjectMutation(cmd, a, start, withLinks)
+		if err != nil {
+			return err
+		}
+		projectName := project.name
 		actor, _ := resolveActor(ctx, flags.As, nil)
 
 		req := &generated.CreateIssueBody{Actor: &actor, Title: title, Body: &body, Priority: initialPriority}
@@ -214,11 +219,13 @@ stays unset.
 		if reportsCLIUse(cmd) {
 			options.Header.XKataSurface = new("cli")
 		}
-		response, callErr := apiClient.CreateIssueWithResponse(ctx, options)
-		if err := externalCLITransportError(response, callErr); err != nil {
-			return createRequestError(err, forceNew)
-		}
-		bs, err := project.finishMutation(response.HTTPResponse, response.Body, callErr)
+		bs, err := project.send(func() (*http.Response, []byte, error) {
+			response, callErr := apiClient.CreateIssueWithResponse(ctx, options)
+			if response == nil {
+				return nil, nil, callErr
+			}
+			return response.HTTPResponse, response.Body, callErr
+		})
 		if err != nil {
 			return createRequestError(err, forceNew)
 		}
@@ -233,6 +240,22 @@ stays unset.
 		return printMutationWithApplied(cmd, bs, applied, project.name)
 	}
 	return cmd
+}
+
+// checkCreateLinkSyntax checks link IDs before any project is known.
+func checkCreateLinkSyntax(parent, blocks, blockedBy, related []string) error {
+	if _, err := singletonRefToWire(parent, "--parent", ""); err != nil {
+		return err
+	}
+	for _, link := range []struct {
+		flag string
+		refs []string
+	}{{"--blocks", blocks}, {"--blocked-by", blockedBy}, {"--related", related}} {
+		if _, err := refsToWire(link.refs, link.flag, ""); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func createRequestError(err error, forceNew bool) error {

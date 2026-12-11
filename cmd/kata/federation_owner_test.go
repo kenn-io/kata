@@ -113,7 +113,7 @@ func TestFederationEnrollProjectFallbackRequiresNotFoundStatus(t *testing.T) {
 				_, _ = w.Write([]byte(`{"project":{"id":1,"name":"example-project"}}`))
 			}))
 			defer hub.Close()
-			_, err := resolveFederationProject(hubAPI(t.Context(), hub.URL, hub.Client()), nil, true, "member")
+			_, err := resolveFederationProject(nil, hubAPI(t.Context(), hub.URL, hub.Client()), nil, true, "member")
 			assert.False(t, initialized, "a non-missing resolve failure must not fall back to project init")
 			require.Error(t, err)
 		})

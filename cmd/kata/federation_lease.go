@@ -235,7 +235,7 @@ func runClaimForceRelease(cmd *cobra.Command, rawRef, actor, reason string) erro
 }
 
 func runClaimSteal(cmd *cobra.Command, rawRef, actor, reason string) error {
-	ctx, baseURL, pid, issue, err := resolveIssueRefForCommand(cmd, rawRef)
+	ctx, baseURL, pid, issue, err := resolveIssueRefForWrite(cmd, rawRef, false)
 	if err != nil {
 		return err
 	}
@@ -276,7 +276,7 @@ func runClaimSteal(cmd *cobra.Command, rawRef, actor, reason string) error {
 }
 
 func postClaimAction(cmd *cobra.Command, rawRef, action string, body map[string]any) ([]byte, string, error) {
-	ctx, baseURL, pid, issue, err := resolveIssueRefForCommand(cmd, rawRef)
+	ctx, baseURL, pid, issue, err := resolveIssueRefForWrite(cmd, rawRef, false)
 	if err != nil {
 		return nil, "", err
 	}

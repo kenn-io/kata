@@ -20,7 +20,7 @@ func runCronProjectCommand(cmd *cobra.Command, honorQuiet bool, call func(contex
 	if err != nil {
 		return err
 	}
-	project, err := resolveCronProject(daemon)
+	project, err := resolveCronProject(cmd, daemon, true)
 	if err != nil {
 		return err
 	}
@@ -42,11 +42,11 @@ func runCronProjectCommand(cmd *cobra.Command, honorQuiet bool, call func(contex
 	return emitJSON(cmd.OutOrStdout(), jsontext.Value(raw))
 }
 
-func resolveCronProject(daemon daemonAPI) (projectRef, error) {
+func resolveCronProject(cmd *cobra.Command, daemon daemonAPI, write bool) (projectRef, error) {
 	if strings.TrimSpace(flags.Project) != "" {
 		return resolveProjectSelectorIncludingArchived(daemon, flags.Project)
 	}
-	return resolveProjectArgFlagOrWorkspace(daemon, nil)
+	return resolveProjectArgFlagOrWorkspace(cmd, daemon, nil, write)
 }
 
 func newCronProjectPauseCmd(paused bool) *cobra.Command {

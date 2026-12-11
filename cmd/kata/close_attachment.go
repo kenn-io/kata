@@ -47,7 +47,7 @@ func prepareCloseAttachments(cmd *cobra.Command, raw, reason, message string, ev
 	if _, _, err := prepareFollowupComment(cmd); err != nil {
 		return nil, err
 	}
-	ctx, base, pid, ref, err := resolveIssueRefForCommand(cmd, raw)
+	ctx, base, pid, ref, err := resolveIssueRefForWrite(cmd, raw, dry)
 	if err != nil {
 		return nil, err
 	}

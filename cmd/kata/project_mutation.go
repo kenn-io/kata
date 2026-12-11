@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -15,8 +16,11 @@ import (
 // projectMutation carries the locally known project selector to the daemon.
 // Only operations which need canonical identity before submitting their body
 // (relationship validation and path-only workspaces) resolve it separately.
+// cmd and start let send offer kata init when the daemon finds no project.
 type projectMutation struct {
 	api      daemonAPI
+	cmd      *cobra.Command
+	start    string
 	selector string
 	name     string
 	id       int64
@@ -24,8 +28,8 @@ type projectMutation struct {
 	repair   func(string) error
 }
 
-func prepareProjectMutation(a daemonAPI, start string, resolveNow bool) (*projectMutation, error) {
-	p := &projectMutation{api: a}
+func prepareProjectMutation(cmd *cobra.Command, a daemonAPI, start string, resolveNow bool) (*projectMutation, error) {
+	p := &projectMutation{api: a, cmd: cmd, start: start}
 	if !resolveNow {
 		body, repair, err := buildResolveRequest(a.ctx, start)
 		if err != nil {
@@ -46,11 +50,14 @@ func prepareProjectMutation(a daemonAPI, start string, resolveNow bool) (*projec
 			return p, nil
 		}
 	}
-	id, name, err := resolveProjectIDAndNameWithClient(a, start)
+	resolved, err := offerInit(cmd, a, start, true, func() (projectRef, error) {
+		id, name, err := resolveProjectIDAndNameWithClient(a, start)
+		return projectRef{ID: id, Name: name}, err
+	})
 	if err != nil {
 		return nil, err
 	}
-	p.id, p.name, p.selector = id, name, strconv.FormatInt(id, 10)
+	p.id, p.name, p.selector = resolved.ID, resolved.Name, strconv.FormatInt(resolved.ID, 10)
 	return p, nil
 }
 
@@ -63,6 +70,19 @@ func prepareIssueMutation(cmd *cobra.Command, ref string, resolveNow bool) (*pro
 	if err != nil {
 		return nil, resolvedIssueRef{}, err
 	}
+	p, issue, err := prepareIssueMutationWith(cmd, a, start, ref, resolveNow)
+	if !errors.Is(err, errNoWorkspaceProject) || !unlinkedRef(err, ref) {
+		return p, issue, err
+	}
+	// With no .kata.toml the folder check never continues with a project:
+	// it reports, or kata init ran and the binding now exists.
+	if _, err := checkUnlinkedFolder(cmd, a, start, err); err != nil {
+		return nil, resolvedIssueRef{}, err
+	}
+	return prepareIssueMutationWith(cmd, a, start, ref, resolveNow)
+}
+
+func prepareIssueMutationWith(cmd *cobra.Command, a daemonAPI, start, ref string, resolveNow bool) (*projectMutation, resolvedIssueRef, error) {
 	project := strings.TrimSpace(flags.Project)
 	// ResolveRef fills ProjectName for both explicit and inherited names.
 	// Preserve the source so workspace-bound refs retain alias resolution
@@ -73,15 +93,16 @@ func prepareIssueMutation(cmd *cobra.Command, ref string, resolveNow bool) (*pro
 	}
 	parsed, err := ResolveRef(ref, project)
 	if err != nil {
-		return nil, resolvedIssueRef{}, &cliError{Message: err.Error(), Kind: kindValidation, ExitCode: ExitValidation}
+		return nil, resolvedIssueRef{}, refError(err)
 	}
 	if workspaceBound {
-		p, err := prepareProjectMutation(a, start, resolveNow)
+		p, err := prepareProjectMutation(cmd, a, start, resolveNow)
 		if err != nil {
 			return nil, resolvedIssueRef{}, err
 		}
 		return p, resolvedIssueRef{RefForAPI: parsed.RefForAPI, ProjectName: p.name}, nil
 	}
+	// A qualified ref or --project names its project, which init can't create.
 	p := &projectMutation{api: a, name: parsed.ProjectName, selector: "name:" + parsed.ProjectName}
 	selected, numeric, err := resolveNumericRefProject(cmd, a, ref, false)
 	if err != nil {

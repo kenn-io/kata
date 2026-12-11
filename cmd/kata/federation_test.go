@@ -1544,7 +1544,7 @@ func TestResolveFederationProjectUsesProvidedClientForWorkspaceResolution(t *tes
 		}, nil
 	})}
 
-	project, err := resolveFederationProject(
+	project, err := resolveFederationProject(nil,
 		daemonAPI{ctx: t.Context(), baseURL: baseURL, client: client}, nil, false, "")
 
 	require.NoError(t, err)

@@ -131,6 +131,12 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 		// Relationship checks need canonical identity before submission.
 		// Ordinary edits resolve the project inside the mutation instead.
 		withLinks := len(parentRefSlice)+len(removeParentRefSlice)+len(blocks)+len(blockedBy)+len(related)+len(removeBlocks)+len(removeBlockedBy)+len(removeRelated) > 0
+		// At least one mutation must be present, mirroring the daemon's check
+		// but surfaced client-side so an empty edit doesn't waste a roundtrip
+		// or ask to run kata init. `actor` is added below and doesn't count.
+		if len(payload) == 0 && !withLinks {
+			return errEmptyEdit
+		}
 		project, issue, err := prepareIssueMutation(cmd, args[0], withLinks)
 		if err != nil {
 			return err
@@ -167,18 +173,8 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 			payload["links_delta"] = linksDelta
 		}
 
-		// At least one mutation must be present, mirroring the daemon's check
-		// but surfaced client-side so an empty edit doesn't waste a roundtrip.
-		// `actor` is added below and doesn't count toward "real" mutations.
-		hasMutation := len(payload) > 0
-		if !hasMutation {
-			return &cliError{
-				Message: "pass at least one of --title, --body, --body-file, --body-stdin, --owner, --priority, " +
-					"--parent, --blocks, --blocked-by, --related, " +
-					"--remove-parent, --remove-blocks, --remove-blocked-by, --remove-related",
-				Kind:     kindValidation,
-				ExitCode: ExitValidation,
-			}
+		if len(payload) == 0 {
+			return errEmptyEdit
 		}
 		actor, _ := resolveActor(ctx, flags.As, nil)
 		payload["actor"] = actor
@@ -194,13 +190,15 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 		if err != nil {
 			return err
 		}
-		response, callErr := apiClient.EditIssueWithResponse(ctx, &generated.EditIssueRequestOptions{
-			PathParams: &generated.EditIssuePath{ProjectID: project.selector, Ref: issue.RefForAPI}, Body: &request,
+		bs, err := project.send(func() (*http.Response, []byte, error) {
+			response, callErr := apiClient.EditIssueWithResponse(ctx, &generated.EditIssueRequestOptions{
+				PathParams: &generated.EditIssuePath{ProjectID: project.selector, Ref: issue.RefForAPI}, Body: &request,
+			})
+			if response == nil {
+				return nil, nil, callErr
+			}
+			return response.HTTPResponse, response.Body, callErr
 		})
-		if err := externalCLITransportError(response, callErr); err != nil {
-			return err
-		}
-		bs, err := project.finishMutation(response.HTTPResponse, response.Body, callErr)
 		if err != nil {
 			return err
 		}
@@ -210,6 +208,14 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 		return printMutationWithApplied(cmd, bs, nil, project.name)
 	}
 	return cmd
+}
+
+var errEmptyEdit = &cliError{
+	Message: "pass at least one of --title, --body, --body-file, --body-stdin, --owner, --priority, " +
+		"--parent, --blocks, --blocked-by, --related, " +
+		"--remove-parent, --remove-blocks, --remove-blocked-by, --remove-related",
+	Kind:     kindValidation,
+	ExitCode: ExitValidation,
 }
 
 // buildLinksDelta translates the edit command's link flags into a wire-format

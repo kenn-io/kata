@@ -11,6 +11,10 @@ import (
 // ResolvedRef is what a CLI command passes to the API: the project
 // identifier (always a name string; the daemon resolves it to a project_id)
 // and the issue ref string suitable for use as the {ref} path component.
+// errNoWorkspaceProject is ResolveRef's error for a bare ref in a folder
+// with no .kata.toml.
+var errNoWorkspaceProject = errors.New("no project bound to this workspace; use a qualified ref (e.g. kata#abc4)")
+
 type ResolvedRef struct {
 	ProjectName string
 	RefForAPI   string
@@ -43,7 +47,7 @@ func ResolveRef(arg, workspaceProject string) (ResolvedRef, error) {
 	case parsed.Project != "":
 		return ResolvedRef{ProjectName: parsed.Project, RefForAPI: parsed.ShortID}, nil
 	case workspaceProject == "":
-		return ResolvedRef{}, fmt.Errorf("no project bound to this workspace; use a qualified ref (e.g. kata#abc4)")
+		return ResolvedRef{}, errNoWorkspaceProject
 	case parsed.ULID != "":
 		return ResolvedRef{ProjectName: workspaceProject, RefForAPI: parsed.ULID}, nil
 	default:

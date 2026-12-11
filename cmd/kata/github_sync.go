@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -128,8 +127,7 @@ omitted --status-sync and --title-prefix, but an omitted --interval resets to
 			if err != nil {
 				return &cliError{Message: err.Error(), Kind: kindValidation, ExitCode: ExitValidation}
 			}
-			ctx := cmd.Context()
-			a, projectID, err := githubSyncProjectAPI(ctx)
+			a, projectID, err := githubSyncProjectAPI(cmd, true)
 			if err != nil {
 				return err
 			}
@@ -183,8 +181,8 @@ omitted --status-sync and --title-prefix, but an omitted --interval resets to
 // githubSyncProjectAPI is the connected daemon plus the workspace's project
 // ID — the pairing githubSyncProjectClient used to return as a four-value
 // tuple.
-func githubSyncProjectAPI(ctx context.Context) (daemonAPI, int64, error) {
-	a, err := dialDaemon(ctx)
+func githubSyncProjectAPI(cmd *cobra.Command, write bool) (daemonAPI, int64, error) {
+	a, err := dialDaemon(cmd.Context())
 	if err != nil {
 		return daemonAPI{}, 0, err
 	}
@@ -192,11 +190,14 @@ func githubSyncProjectAPI(ctx context.Context) (daemonAPI, int64, error) {
 	if err != nil {
 		return daemonAPI{}, 0, err
 	}
-	projectID, _, err := resolveProjectIDAndNameWithClient(a, start)
+	project, err := offerInit(cmd, a, start, write, func() (projectRef, error) {
+		id, _, err := resolveProjectIDAndNameWithClient(a, start)
+		return projectRef{ID: id}, err
+	})
 	if err != nil {
 		return daemonAPI{}, 0, err
 	}
-	return a, projectID, nil
+	return a, project.ID, nil
 }
 
 func githubSyncResolveBinding(

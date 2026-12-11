@@ -75,7 +75,7 @@ func newBridgeShowCmd() *cobra.Command {
 		Short: "show bridge policy and status",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			resolved, err := resolveBridgeTarget(cmd, args[0], false)
+			resolved, err := resolveBridgeTargetWithOptions(cmd, args[0], false, false, false)
 			if err != nil {
 				return err
 			}
@@ -244,7 +244,7 @@ func newBridgeResolveCommentCmd() *cobra.Command {
 			default:
 				externalCommentID = &adopt
 			}
-			resolved, err := resolveBridgeTargetWithOptions(cmd, args[0], true, true)
+			resolved, err := resolveBridgeTargetWithOptions(cmd, args[0], true, true, true)
 			if err != nil {
 				return err
 			}
@@ -275,7 +275,7 @@ func newBridgeUnbindCmd() *cobra.Command {
 		Short: "stop reconciliation while preserving history",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			resolved, err := resolveBridgeTargetWithOptions(cmd, args[0], false, true)
+			resolved, err := resolveBridgeTargetWithOptions(cmd, args[0], false, true, true)
 			if err != nil {
 				return err
 			}
@@ -303,16 +303,16 @@ type bridgeTarget struct {
 }
 
 func resolveBridgeTarget(cmd *cobra.Command, rawRef string, longRunning bool) (bridgeTarget, error) {
-	return resolveBridgeTargetWithOptions(cmd, rawRef, longRunning, false)
+	return resolveBridgeTargetWithOptions(cmd, rawRef, longRunning, false, true)
 }
 
 func resolveBridgeTargetWithOptions(
 	cmd *cobra.Command,
 	rawRef string,
-	longRunning, includeArchivedProject bool,
+	longRunning, includeArchivedProject, write bool,
 ) (bridgeTarget, error) {
 	ctx, baseURL, projectID, issue, err := resolveIssueRefForCommandWithOptions(
-		cmd, rawRef, includeArchivedProject,
+		cmd, rawRef, includeArchivedProject, write,
 	)
 	if err != nil {
 		return bridgeTarget{}, err

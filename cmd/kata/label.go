@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -50,14 +51,16 @@ func labelAddCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			response, callErr := apiClient.AddLabelWithResponse(project.api.ctx, &generated.AddLabelRequestOptions{
-				PathParams: &generated.AddLabelPath{ProjectID: project.selector, Ref: issue.RefForAPI},
-				Body:       &generated.AddLabelBody{Actor: &actor, Label: label},
+			bs, err := project.send(func() (*http.Response, []byte, error) {
+				response, callErr := apiClient.AddLabelWithResponse(project.api.ctx, &generated.AddLabelRequestOptions{
+					PathParams: &generated.AddLabelPath{ProjectID: project.selector, Ref: issue.RefForAPI},
+					Body:       &generated.AddLabelBody{Actor: &actor, Label: label},
+				})
+				if response == nil {
+					return nil, nil, callErr
+				}
+				return response.HTTPResponse, response.Body, callErr
 			})
-			if err := externalCLITransportError(response, callErr); err != nil {
-				return err
-			}
-			bs, err := project.finishMutation(response.HTTPResponse, response.Body, callErr)
 			if err != nil {
 				return err
 			}
@@ -92,7 +95,7 @@ func labelRmCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			ctx, baseURL, pid, issue, err := resolveIssueRefForCommand(cmd, args[0])
+			ctx, baseURL, pid, issue, err := resolveIssueRefForWrite(cmd, args[0], false)
 			if err != nil {
 				return err
 			}
