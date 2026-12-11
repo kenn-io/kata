@@ -268,12 +268,45 @@ func TestSyncRetryResets(t *testing.T) {
 		retries := newSyncRetries(noJitter)
 		retries.record(1, identity, refusedSyncError(http.StatusForbidden), 30*time.Second, completed)
 		retries.record(2, identity, refusedSyncError(http.StatusForbidden), 30*time.Second, completed)
-		retries.retain(map[int64]bool{2: true})
+		retries.retain(map[int64]string{2: ""})
 		_, ok := retries.FederationSyncRetry(1)
 		require.False(t, ok)
 		_, ok = retries.FederationSyncRetry(2)
 		require.True(t, ok)
 	})
+}
+
+func TestSyncRetryReportsHubCooldown(t *testing.T) {
+	const hubURL = "https://hub.example"
+	identity := [32]byte{1}
+	now := time.Now().UTC()
+	own := api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: http.StatusServiceUnavailable, Failures: 1, NextAttemptAt: now.Add(30 * time.Second)}
+	extended := own
+	extended.NextAttemptAt = now.Add(10 * time.Minute)
+	for _, tc := range []struct {
+		name     string
+		hubKey   string
+		pausedAt time.Time
+		failed   bool
+		want     api.FederationSyncRetry
+		waiting  bool
+	}{
+		{"earlier unavailable schedule gets the cooldown's end", retryHubKey(hubURL), now, true, extended, true},
+		{"ended cooldown adds nothing", retryHubKey(hubURL), now.Add(-time.Hour), false, api.FederationSyncRetry{}, false},
+		{"relay binding gets nothing", "", now, false, api.FederationSyncRetry{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			retries := newSyncRetries(noJitter)
+			retries.retain(map[int64]string{1: tc.hubKey})
+			if tc.failed {
+				retries.record(1, identity, &HubStatusError{StatusCode: http.StatusServiceUnavailable}, 30*time.Second, now)
+			}
+			retries.recordHubUnavailable(hubURL, 0, http.StatusTooManyRequests, 10*time.Minute, 30*time.Second, tc.pausedAt)
+			got, ok := retries.FederationSyncRetry(1)
+			require.Equal(t, tc.waiting, ok)
+			require.Equal(t, tc.want, got)
+		})
+	}
 }
 
 func TestSyncRetryNilIsInert(t *testing.T) {
@@ -344,7 +377,7 @@ func TestSyncRetryHubCooldownVersionFencesStaleClear(t *testing.T) {
 	release0()
 
 	// A 429 starts a cooldown at version > 0; clearing with stale version 0 must not erase it.
-	retries.recordHubUnavailable(hubURL, p0.version, time.Minute, 30*time.Second, at)
+	retries.recordHubUnavailable(hubURL, p0.version, http.StatusTooManyRequests, time.Minute, 30*time.Second, at)
 	retries.clearHubUnavailable(hubURL, p0)
 	require.True(t, retries.hubBlocked(hubURL, at.Add(30*time.Second)))
 
@@ -353,7 +386,7 @@ func TestSyncRetryHubCooldownVersionFencesStaleClear(t *testing.T) {
 	release1, allowed1, _, p1 := retries.acquireHubProbe(hubURL, at.Add(time.Minute), time.Minute)
 	require.True(t, allowed1)
 	require.NotZero(t, p1.version)
-	retries.recordHubUnavailable(hubURL, 0, 2*time.Minute, 30*time.Second, at.Add(time.Minute))
+	retries.recordHubUnavailable(hubURL, 0, http.StatusTooManyRequests, 2*time.Minute, 30*time.Second, at.Add(time.Minute))
 	retries.clearHubUnavailable(hubURL, p1)
 	release1()
 	require.True(t, retries.hubBlocked(hubURL, at.Add(2*time.Minute)), "in-flight probe must not clear an extended Retry-After")
@@ -381,7 +414,7 @@ func TestSyncRetryHubProbeAdmitsSingleRecoveryCaller(t *testing.T) {
 	r2()
 
 	// During cooldown, callers are denied with retryAt set.
-	retries.recordHubUnavailable(hubURL, 0, time.Minute, 30*time.Second, at)
+	retries.recordHubUnavailable(hubURL, 0, http.StatusTooManyRequests, time.Minute, 30*time.Second, at)
 	_, okDuring, retryAt, _ := retries.acquireHubProbe(hubURL, at.Add(10*time.Second), time.Minute)
 	require.False(t, okDuring)
 	require.Equal(t, at.Add(time.Minute), retryAt)
@@ -398,7 +431,7 @@ func TestSyncRetryHubProbeAdmitsSingleRecoveryCaller(t *testing.T) {
 	require.True(t, blockedWhileProbing)
 
 	// A late pre-cooldown 429 must not erase the active probe reservation.
-	retries.recordHubUnavailable(hubURL, 0, 0, 30*time.Second, after.Add(-time.Minute))
+	retries.recordHubUnavailable(hubURL, 0, http.StatusTooManyRequests, 0, 30*time.Second, after.Add(-time.Minute))
 	_, okAfterLateThrottle, _, _ := retries.acquireHubProbe(hubURL, after, time.Minute)
 	require.False(t, okAfterLateThrottle, "late pre-cooldown throttle must preserve active probe reservation")
 
@@ -439,18 +472,18 @@ func TestSyncRetryConcurrentFailuresDoNotCompoundHubDelay(t *testing.T) {
 	// Six concurrent pre-cooldown requests all return 503 with started version 0.
 	// Delay must remain at one interval (30s) rather than doubling to 5m.
 	for range 6 {
-		wait := retries.recordHubUnavailable(hubURL, 0, 0, 30*time.Second, at)
+		wait := retries.recordHubUnavailable(hubURL, 0, http.StatusTooManyRequests, 0, 30*time.Second, at)
 		require.Equal(t, 30*time.Second, wait)
 	}
 	// A longer Retry-After from a concurrent failure is still honored without doubling delay.
-	wait := retries.recordHubUnavailable(hubURL, 0, 45*time.Second, 30*time.Second, at)
+	wait := retries.recordHubUnavailable(hubURL, 0, http.StatusTooManyRequests, 45*time.Second, 30*time.Second, at)
 	require.Equal(t, 45*time.Second, wait)
 
 	// Once cooldown expires, a failing recovery probe (matching version) doubles delay to 60s.
 	after := at.Add(45 * time.Second)
 	release, ok, _, probe := retries.acquireHubProbe(hubURL, after, time.Minute)
 	require.True(t, ok)
-	probeWait := retries.recordHubUnavailable(hubURL, probe.version, 0, 30*time.Second, after)
+	probeWait := retries.recordHubUnavailable(hubURL, probe.version, http.StatusTooManyRequests, 0, 30*time.Second, after)
 	release()
 	require.Equal(t, time.Minute, probeWait)
 }

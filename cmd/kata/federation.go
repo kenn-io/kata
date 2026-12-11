@@ -2480,15 +2480,18 @@ func formatFederationSyncRetry(retry api.FederationSyncRetry, providerManaged bo
 	case "relay_cross_project_links":
 		reason = "relay hub refused cross-project links"
 	}
-	attempts := "attempts"
-	if retry.Failures == 1 {
-		attempts = "attempt"
-	}
 	if retry.HTTPStatus != 0 {
 		reason = fmt.Sprintf("%s (%d)", reason, retry.HTTPStatus)
 	}
-	line := fmt.Sprintf("%s on %d %s; next attempt %s",
-		reason, retry.Failures, attempts, retry.NextAttemptAt.UTC().Format(time.RFC3339))
+	// A project held by its hub's cooldown has made no attempt of its own.
+	switch retry.Failures {
+	case 0:
+	case 1:
+		reason += " on 1 attempt"
+	default:
+		reason = fmt.Sprintf("%s on %d attempts", reason, retry.Failures)
+	}
+	line := fmt.Sprintf("%s; next attempt %s", reason, retry.NextAttemptAt.UTC().Format(time.RFC3339))
 	if retry.Reason == "refused" && !providerManaged {
 		// A new credential resets the schedule; a hub-side grant waits for
 		// the next attempt.

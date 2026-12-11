@@ -504,6 +504,8 @@ func TestRunnerReportsSchedulesOnlyWhileRunning(t *testing.T) {
 func TestThrottledHubSkipsRemainingBindingsOnSameHub(t *testing.T) {
 	ctx := t.Context()
 	fleet := newSpokeFleet(t, 10)
+	// Status reads drop a pause that ended by the wall clock.
+	fleet.now = time.Now().UTC()
 	for _, project := range fleet.projects {
 		fleet.refuse.Delete(project.UID)
 	}
@@ -553,6 +555,22 @@ func TestThrottledHubSkipsRemainingBindingsOnSameHub(t *testing.T) {
 	fleet.pass(ctx, retries)
 	require.Equal(t, int64(1), busyHits.Load(), "a 429 on one pull must stop the remaining pulls on the same hub")
 	require.Positive(t, healthyHits.Load(), "a throttled hub must not block bindings on another hub")
+
+	// Every project on the busy hub says why it waits and until when. Only the
+	// one that reached the hub counts an attempt.
+	pausedUntil := fleet.now.Add(67500 * time.Millisecond)
+	var attempted int
+	for _, project := range fleet.projects[:9] {
+		status, ok := retries.FederationSyncRetry(project.ID)
+		require.True(t, ok, project.Name)
+		require.Equal(t, syncRetryUnavailable, status.Reason, project.Name)
+		require.Equal(t, http.StatusTooManyRequests, status.HTTPStatus, project.Name)
+		require.Equal(t, pausedUntil, status.NextAttemptAt, project.Name)
+		attempted += status.Failures
+	}
+	require.Equal(t, 1, attempted)
+	_, ok := retries.FederationSyncRetry(fleet.projects[9].ID)
+	require.False(t, ok, "a project on another hub is not held")
 
 	// Inside the Retry-After + jitter window, a second pass sends zero requests to the busy hub.
 	fleet.now = fleet.now.Add(65 * time.Second)
@@ -661,7 +679,7 @@ func TestThrottledHubSkippedPullAndMidPassRebind(t *testing.T) {
 		require.NoError(t, err)
 
 		retries := newSyncRetries(noJitter)
-		retries.recordHubUnavailable(binding1.HubURL, 0, time.Minute, 30*time.Second, fleet.now)
+		retries.recordHubUnavailable(binding1.HubURL, 0, http.StatusTooManyRequests, time.Minute, 30*time.Second, fleet.now)
 
 		// Attach a long-poll entry marking project 1 quiet well past the cooldown.
 		polls := &hubLongPolls{

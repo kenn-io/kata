@@ -60,7 +60,10 @@ type SyncRetries struct {
 	mu     sync.Mutex
 	states map[int64]syncRetry
 	hubs   map[string]hubRetry
-	next   uint64
+	// projectHubs maps each active spoke to the hub whose cooldown holds its
+	// pulls, or "" when none can.
+	projectHubs map[int64]string
+	next        uint64
 	// jitter returns how much to adjust a delay, in [0, limit).
 	jitter func(limit time.Duration) time.Duration
 }
@@ -81,7 +84,9 @@ type hubProbe struct {
 // it. probeID and probeUntil reserve a single recovery probe once nextAttemptAt
 // passes, independently of the cooldown version.
 type hubRetry struct {
-	version       uint64
+	version uint64
+	// status is the latest refusal's HTTP status.
+	status        int
 	delay         time.Duration
 	nextAttemptAt time.Time
 	probeID       uint64
@@ -124,7 +129,8 @@ func newSyncRetries(jitter func(time.Duration) time.Duration) *SyncRetries {
 }
 
 // FederationSyncRetry returns the binding's retry schedule while the runner is
-// waiting on it.
+// waiting on it. A cooldown on the binding's hub counts as waiting, and moves
+// an earlier unavailable schedule to the cooldown's end.
 func (s *SyncRetries) FederationSyncRetry(projectID int64) (api.FederationSyncRetry, bool) {
 	if s == nil {
 		return api.FederationSyncRetry{}, false
@@ -132,6 +138,15 @@ func (s *SyncRetries) FederationSyncRetry(projectID int64) (api.FederationSyncRe
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	state, ok := s.states[projectID]
+	pause, paused := s.hubs[s.projectHubs[projectID]]
+	if paused && pause.nextAttemptAt.After(time.Now()) {
+		if !ok {
+			return api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: pause.status, NextAttemptAt: pause.nextAttemptAt}, true
+		}
+		if state.Reason == syncRetryUnavailable && state.NextAttemptAt.Before(pause.nextAttemptAt) {
+			state.NextAttemptAt = pause.nextAttemptAt
+		}
+	}
 	return state.FederationSyncRetry, ok
 }
 
@@ -285,18 +300,20 @@ func nextRetryDelay(previous time.Duration, continuing bool, initial, limit time
 }
 
 // retain drops schedules for bindings that are no longer active spokes, so a
-// binding that is disabled and enabled again starts over.
-func (s *SyncRetries) retain(active map[int64]bool) {
+// binding that is disabled and enabled again starts over. active maps each
+// spoke's project to its hub key, "" when a hub cooldown does not hold it.
+func (s *SyncRetries) retain(active map[int64]string) {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for projectID := range s.states {
-		if !active[projectID] {
+		if _, ok := active[projectID]; !ok {
 			delete(s.states, projectID)
 		}
 	}
+	s.projectHubs = active
 }
 
 func (s *SyncRetries) reset() {
@@ -326,7 +343,7 @@ func retryHubKey(hubURL string) string {
 // previous.version) escalates delay; concurrent pre-cooldown failures that
 // arrive afterward preserve the active delay and probe reservation while still
 // honoring any longer Retry-After.
-func (s *SyncRetries) recordHubUnavailable(hubURL string, started uint64, retryAfter, interval time.Duration, completed time.Time) time.Duration {
+func (s *SyncRetries) recordHubUnavailable(hubURL string, started uint64, status int, retryAfter, interval time.Duration, completed time.Time) time.Duration {
 	if s == nil {
 		return 0
 	}
@@ -366,7 +383,7 @@ func (s *SyncRetries) recordHubUnavailable(hubURL string, started uint64, retryA
 		version = previous.version
 	}
 	s.hubs[key] = hubRetry{
-		version: version, delay: delay, nextAttemptAt: nextAt,
+		version: version, status: status, delay: delay, nextAttemptAt: nextAt,
 		probeID: probeID, probeUntil: probeUntil,
 	}
 	return max(nextAt.Sub(completed), 0)

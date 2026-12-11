@@ -808,8 +808,10 @@ credential (403) on 5 attempts; next attempt 2026-01-01T00:15:00Z; to retry
 now, enroll again on the hub and run the join command it prints`. A
 provider-managed spoke gets no join hint; its provider line says what to
 do. When the hub gives no answer, status shows `no answer from hub` without a
-status code. The JSON output carries these fields in `sync_retry`. The schedule lives in
-the daemon running the federation runner, so restarting that daemon makes a
+status code. A project held by another project's `429` or `503` shows the line
+without an attempt count, for example `sync retry: hub unavailable (429); next
+attempt 2026-01-01T00:01:00Z`. The JSON output carries these fields in
+`sync_retry`. The schedule lives in the daemon running the federation runner, so restarting that daemon makes a
 fresh attempt for every project, and with PostgreSQL only the runner leader
 reports it.
 
