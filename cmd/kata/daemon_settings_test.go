@@ -413,7 +413,7 @@ func TestDaemonSettingsSwitchPinsPersistedToken(t *testing.T) {
 	t.Setenv("KATA_AUTH_TOKEN", "")
 	t.Setenv("KATA_AUTH_TOKEN_FILE", "")
 	tokenPath := filepath.Join(home, "kata", "auth-token")
-	require.NoError(t, os.WriteFile(tokenPath, []byte("running\n"), 0o600))
+	writePrivateCredentialFixture(t, tokenPath, "running\n")
 	settings := newDaemonSettings(config.DaemonConfig{Auth: config.AuthConfig{Token: "running", Source: "persisted_file"}}, "0123456789ab", nil)
 	var helperFailed func()
 	settings.restart = func(context.Context) error { helperFailed = settings.revertTokenIdentity; return nil }
@@ -461,7 +461,7 @@ func TestDaemonSettingsRequireTokenIdentityRefusesChangedToken(t *testing.T) {
 			t.Setenv("KATA_AUTH_TOKEN", "")
 			t.Setenv("KATA_AUTH_TOKEN_FILE", "")
 			if tc.persisted != "" {
-				require.NoError(t, os.WriteFile(filepath.Join(home, "kata", "auth-token"), []byte(tc.persisted), 0o600))
+				writePrivateCredentialFixture(t, filepath.Join(home, "kata", "auth-token"), tc.persisted)
 			}
 			settings := newDaemonSettings(config.DaemonConfig{Auth: config.AuthConfig{Token: "running"}}, "0123456789ab", nil)
 			restarts := 0
