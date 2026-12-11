@@ -135,7 +135,13 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 		// but surfaced client-side so an empty edit doesn't waste a roundtrip
 		// or ask to run kata init. `actor` is added below and doesn't count.
 		if len(payload) == 0 && !withLinks {
-			return errEmptyEdit
+			return &cliError{
+				Message: "pass at least one of --title, --body, --body-file, --body-stdin, --owner, --priority, " +
+					"--parent, --blocks, --blocked-by, --related, " +
+					"--remove-parent, --remove-blocks, --remove-blocked-by, --remove-related",
+				Kind:     kindValidation,
+				ExitCode: ExitValidation,
+			}
 		}
 		project, issue, err := prepareIssueMutation(cmd, args[0], withLinks)
 		if err != nil {
@@ -205,14 +211,6 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 		return printMutationWithApplied(cmd, bs, nil, project.name)
 	}
 	return cmd
-}
-
-var errEmptyEdit = &cliError{
-	Message: "pass at least one of --title, --body, --body-file, --body-stdin, --owner, --priority, " +
-		"--parent, --blocks, --blocked-by, --related, " +
-		"--remove-parent, --remove-blocks, --remove-blocked-by, --remove-related",
-	Kind:     kindValidation,
-	ExitCode: ExitValidation,
 }
 
 // buildLinksDelta translates the edit command's link flags into a wire-format

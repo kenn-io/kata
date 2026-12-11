@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"io"
@@ -58,9 +59,12 @@ func askToInit(cmd *cobra.Command, a daemonAPI, start string) (bool, error) {
 	if _, err := fmt.Fprint(cmd.ErrOrStderr(), initOfferPrompt); err != nil {
 		return false, err
 	}
-	yes, err := readYesLine(cmd.InOrStdin())
-	if err != nil || !yes {
+	line, err := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
 		return false, err
+	}
+	if !isYes(line) {
+		return false, nil
 	}
 	var opts initOptions
 	if err := checkExplicitWorkspaceBinding(start, &opts); err != nil {
@@ -73,29 +77,6 @@ func askToInit(cmd *cobra.Command, a daemonAPI, start string) (bool, error) {
 	}
 	_, err = fmt.Fprint(cmd.ErrOrStderr(), out)
 	return err == nil, err
-}
-
-// readYesLine reads one answer line a byte at a time, so input after it, such
-// as a body for a later read, stays unread.
-func readYesLine(r io.Reader) (bool, error) {
-	var line []byte
-	buf := make([]byte, 1)
-	for {
-		n, err := r.Read(buf)
-		if n == 1 {
-			if buf[0] == '\n' {
-				break
-			}
-			line = append(line, buf[0])
-		}
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return false, err
-		}
-	}
-	return isYes(string(line)), nil
 }
 
 // isYes reports whether a typed answer is y or yes, in any case.
