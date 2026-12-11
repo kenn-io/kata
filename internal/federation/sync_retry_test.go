@@ -283,7 +283,7 @@ func TestSyncRetryReportsHubCooldown(t *testing.T) {
 	own := api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: http.StatusServiceUnavailable, Failures: 1, NextAttemptAt: now.Add(30 * time.Second)}
 	extended := own
 	extended.NextAttemptAt = now.Add(10 * time.Minute)
-	refused := api.FederationSyncRetry{Reason: syncRetryRefused, HTTPStatus: http.StatusForbidden, Failures: 1, NextAttemptAt: now.Add(10 * time.Minute)}
+	refused := api.FederationSyncRetry{Reason: syncRetryRefused, HTTPStatus: http.StatusForbidden, Failures: 1, NextAttemptAt: now.Add(time.Minute)}
 	for _, tc := range []struct {
 		name     string
 		hubKey   string
@@ -293,7 +293,7 @@ func TestSyncRetryReportsHubCooldown(t *testing.T) {
 		waiting  bool
 	}{
 		{"earlier unavailable schedule gets the cooldown's end", retryHubKey(hubURL), now, &HubStatusError{StatusCode: http.StatusServiceUnavailable}, extended, true},
-		{"earlier refused schedule gets the cooldown's end", retryHubKey(hubURL), now, refusedSyncError(http.StatusForbidden), refused, true},
+		{"refused schedule keeps its own time", retryHubKey(hubURL), now, refusedSyncError(http.StatusForbidden), refused, true},
 		{"ended cooldown adds nothing", retryHubKey(hubURL), now.Add(-time.Hour), nil, api.FederationSyncRetry{}, false},
 		{"relay binding gets nothing", "", now, nil, api.FederationSyncRetry{}, false},
 	} {

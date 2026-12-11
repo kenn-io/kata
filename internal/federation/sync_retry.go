@@ -130,7 +130,7 @@ func newSyncRetries(jitter func(time.Duration) time.Duration) *SyncRetries {
 
 // FederationSyncRetry returns the binding's retry schedule while the runner is
 // waiting on it. A cooldown on the binding's hub counts as waiting, and moves
-// an earlier schedule to the cooldown's end.
+// an earlier unavailable schedule to the cooldown's end.
 func (s *SyncRetries) FederationSyncRetry(projectID int64) (api.FederationSyncRetry, bool) {
 	if s == nil {
 		return api.FederationSyncRetry{}, false
@@ -143,7 +143,7 @@ func (s *SyncRetries) FederationSyncRetry(projectID int64) (api.FederationSyncRe
 		if !ok {
 			return api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: pause.status, NextAttemptAt: pause.nextAttemptAt}, true
 		}
-		if state.NextAttemptAt.Before(pause.nextAttemptAt) {
+		if state.Reason == syncRetryUnavailable && state.NextAttemptAt.Before(pause.nextAttemptAt) {
 			state.NextAttemptAt = pause.nextAttemptAt
 		}
 	}
