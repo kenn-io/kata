@@ -121,7 +121,7 @@ describe('CredentialAudit', () => {
     ).not.toBeNull()
     expect(
       within(panel).getByText(
-        'MCP clients using the shared token stop working. Give each one its own token.',
+        'MCP clients stop working with their current credentials, shared or separate. Give each one its own token.',
       ),
     ).not.toBeNull()
     await fireEvent.click(within(panel).getByRole('button', { name: 'Cancel' }))

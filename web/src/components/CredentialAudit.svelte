@@ -260,7 +260,8 @@
                   Kata restarts.
                 </p>
                 <p class="switch-emphasis">
-                  MCP clients using the shared token stop working. Give each one its own token.
+                  MCP clients stop working with their current credentials, shared or separate. Give
+                  each one its own token.
                 </p>
                 <div class="switch-actions">
                   <Button
