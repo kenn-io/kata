@@ -77,8 +77,8 @@ The sidebar lists **Inbox**, **Needs attention**, **Today**, **Scheduled**, **De
   initial choice. Elsewhere, the designated
   [Inbox project](../reference/metadata.md#project-inbox-designation) is the
   initial choice. If you have one project and no designated Inbox, **New task**
-  picks that project automatically. With no projects, **New task** asks you to
-  create one, makes it Inbox, and opens task capture. On an empty Inbox, type a
+  picks that project automatically. With no projects, **New task** opens the
+  Inbox with its task field focused. On an empty Inbox, type a
   task and press Enter to save it in an Inbox project, or choose **Show me
   around** to add a Getting started project. Until Kata has any tasks, an empty
   Inbox served by the daemon on this machine explains what Kata does and offers
