@@ -154,7 +154,7 @@ describe('DocbankSettings', () => {
     [
       'settings',
       stuck,
-      "Docbank is on the machine running Kata, but Kata can't restart itself to connect it. Add this to Kata's config.toml, then restart Kata with its service manager:",
+      "Docbank is on the machine running Kata, but Kata can't restart itself to connect it. Add this to Kata's config.toml, then stop and start Kata the way you first started it, such as with its service manager:",
     ],
     ['settings', found, undefined],
     ['task', notFound, undefined],
