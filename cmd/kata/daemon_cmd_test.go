@@ -980,15 +980,15 @@ func TestDaemonRestrictsUnixSocketToOwner(t *testing.T) {
 	t.Cleanup(func() { newTelemetryReporter = originalTelemetry })
 
 	// Leave the socket as umask 022 would, without changing the process umask.
-	var socketPath string
+	socketPaths := make(chan string, 1)
 	originalListen := listenPrimaryDaemon
 	listenPrimaryDaemon = func(ctx context.Context, endpoint kitdaemon.Endpoint, opts ...kitdaemon.ListenOption) (net.Listener, error) {
 		ln, err := kitdaemon.Listen(ctx, endpoint, opts...)
 		if err != nil {
 			return nil, err
 		}
-		socketPath = endpoint.Address
-		return ln, os.Chmod(socketPath, 0o755) //nolint:gosec // the permissive mode under test
+		socketPaths <- endpoint.Address
+		return ln, os.Chmod(endpoint.Address, 0o755) //nolint:gosec // the permissive mode under test
 	}
 	t.Cleanup(func() { listenPrimaryDaemon = originalListen })
 
@@ -1016,7 +1016,7 @@ func TestDaemonRestrictsUnixSocketToOwner(t *testing.T) {
 		return statErr == nil
 	}, 3*time.Second, 10*time.Millisecond, "daemon did not publish its runtime record")
 
-	info, err := os.Stat(socketPath)
+	info, err := os.Stat(<-socketPaths)
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 }
