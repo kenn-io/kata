@@ -86,9 +86,6 @@ func normalizeDocbank(c *DocbankConfig) error {
 	// kit's embedconfig.CanonicalEndpoint states the plaintext rule every kenn-io integration shares.
 	if u.Scheme == "http" {
 		if _, err := embedconfig.CanonicalEndpoint(base, c.TrustPrivateNetwork); err != nil {
-			if c.TrustPrivateNetwork {
-				return fmt.Errorf("docbank.url: plain HTTP is refused for a public IP address, even with docbank.trust_private_network = true")
-			}
 			return ErrDocbankPlainHTTP
 		}
 	}

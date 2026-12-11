@@ -109,6 +109,30 @@ func TestDocbankSetupPrivateNetworkWithoutFlagNamesIt(t *testing.T) {
 	require.True(t, os.IsNotExist(statErr), "nothing is written")
 }
 
+func TestDocbankSetupRefusalNamesWhatFailed(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{name: "public address without flag", args: []string{"--url", "http://8.8.8.8:8485"}},
+		{name: "public address with flag", args: []string{"--url", "http://8.8.8.8:8485", "--trust-private-network"}},
+		{name: "dot-dot path with flag", args: []string{"--url", "http://192.168.1.5:8080/a/..", "--trust-private-network"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setupDocbankEnv(t)
+			fake := routePlainHTTPToFake(t)
+			args := append([]string{"docbank", "setup", "--key-file", writeDocbankKey(t, "test-key"), "--yes"}, tc.args...)
+
+			_, _, err := executeRootCapture(t, t.Context(), args...)
+
+			require.Error(t, err)
+			require.NotContains(t, err.Error(), "pass --trust-private-network", "the flag cannot fix this")
+			require.NotContains(t, err.Error(), "public IP", "the refusal must not claim a reason it did not check")
+			require.Empty(t, fake.Requests())
+		})
+	}
+}
+
 func TestDocbankSetupRefusesBeforeWriting(t *testing.T) {
 	for _, tc := range []struct {
 		name, key, config, env, wantErr string
@@ -120,7 +144,8 @@ func TestDocbankSetupRefusesBeforeWriting(t *testing.T) {
 		{name: "different section", key: "test-key", config: "[docbank]\nurl = \"https://docbank.example\"\napi_key_env = \"EXAMPLE_KEY\"\n", wantErr: "already has a different [docbank] section"},
 		{name: "trust flag against untrusted section", key: "test-key", config: "[docbank]\nurl = {{URL}}\napi_key_file = {{KEY}}\nfolder = \"/kata\"\n", extraArgs: []string{"--trust-private-network"}, wantErr: "already has a different [docbank] section"},
 		{name: "trust-only section", key: "test-key", config: "[docbank]\ntrust_private_network = true\n", extraArgs: []string{"--trust-private-network"}, wantErr: "already has a different [docbank] section"},
-		{name: "public address with trust", key: "test-key", args: []string{"--url", "http://8.8.8.8:8485", "--trust-private-network"}, wantErr: "plain HTTP is refused for a public IP address"},
+		{name: "public address with trust", key: "test-key", args: []string{"--url", "http://8.8.8.8:8485", "--trust-private-network"}, wantErr: "even on a trusted private network"},
+		{name: "public address without trust", key: "test-key", args: []string{"--url", "http://8.8.8.8:8485"}, wantErr: "even on a trusted private network"},
 		{name: "environment override", key: "test-key", env: "KATA_DOCBANK_FOLDER", wantErr: "unset KATA_DOCBANK_FOLDER"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
