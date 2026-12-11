@@ -200,6 +200,18 @@ describe('CredentialAudit', () => {
       )
       expect(screen.getByRole('button', { name: 'Switch to per-person tokens' })).not.toBeNull()
     })
+
+    it('leaves the restart status as the only report while Kata is away', async () => {
+      const { view } = await confirmSwitch(async () => {
+        throw new TypeError('Failed to fetch')
+      })
+      await view.rerender({ error: "Couldn't load credentials." })
+      expect(screen.getByText(restarting)).not.toBeNull()
+      expect(screen.queryByText("Couldn't load credentials.")).toBeNull()
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(screen.getAllByRole('alert')).toHaveLength(1)
+      expect(screen.queryByText("Couldn't load credentials.")).toBeNull()
+    })
   })
 
   it('asks a shared-token sign-in after the switch to create its own token', async () => {

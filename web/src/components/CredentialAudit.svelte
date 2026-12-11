@@ -77,6 +77,9 @@
   const restartWaitMs = 120_000
   let switchStep = $state<'idle' | 'confirming' | 'restarting'>('idle')
   let switchError = $state<string>()
+  let switchTimedOut = $state(false)
+  // A failed credential load while Kata restarts repeats what the switch status says.
+  let serverAway = $derived(switchStep === 'restarting' || switchTimedOut)
   let page: AbortController | undefined
 
   $effect(() => {
@@ -90,10 +93,12 @@
     const signal = page.signal
     switchStep = 'restarting'
     switchError = undefined
+    switchTimedOut = false
     // A restarted server refuses this session, and postFetch then opens sign-in.
     const timer = setTimeout(() => {
       switchError =
         "Kata hasn't come back after two minutes. The switch may already be saved. Once the server is back, reload this page to check whether it took effect."
+      switchTimedOut = true
       switchStep = 'idle'
     }, restartWaitMs)
     signal.addEventListener('abort', () => clearTimeout(timer))
@@ -337,7 +342,9 @@
     {/if}
 
     {#if error}
-      <Notice variant="inline" live tone="error" icon={errorIcon} message={error} />
+      {#if !serverAway}
+        <Notice variant="inline" live tone="error" icon={errorIcon} message={error} />
+      {/if}
     {:else if loading && tokens.length === 0}
       <p class="audit-message" role="status">Loading credentials…</p>
     {:else if tokens.length === 0}
