@@ -10,7 +10,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
 ## Unreleased
 
 - Go client: `DiscoveredDaemon` now reports the selecting catalog `Name` and a
-  `Source` matching `kata daemon locate`, and `CatalogDaemon` adds `URL`,
+  `Source` matching `kata daemon locate` for a non-blank name (a blank
+  `DiscoverOptions.Daemon` counts as no name), and `CatalogDaemon` adds `URL`,
   `Home`, `InstanceUID`, `AllowInsecure` and `TokenSource`, none of which
   carry credentials. See
   [Go client](reference/go-client.md#check-which-daemon-discover-selected).

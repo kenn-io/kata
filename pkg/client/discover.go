@@ -61,7 +61,8 @@ type DiscoveredDaemon struct {
 	// legacy local active_daemon entry.
 	Name string
 	// Source is the kind of input that selected the daemon, matching
-	// `kata daemon locate`'s source.
+	// `kata daemon locate`'s source for a non-blank name (a blank
+	// DiscoverOptions.Daemon counts as no name).
 	Source DiscoverySource
 	// Remote reports a configured endpoint, matching `kata daemon locate`'s
 	// kind=remote. This includes an explicit Unix socket: clients must not
