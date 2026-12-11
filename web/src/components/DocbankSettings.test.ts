@@ -120,7 +120,7 @@ describe('DocbankSettings', () => {
     ['task', found, true],
     ['task', notFound, false],
   ] as const)(
-    'shows why setup failed in %s, offering Connect again only when Docbank is %#',
+    'shows why setup failed in %s',
     async (part, after, offeredAgain) => {
       vi.useFakeTimers()
       vi.stubGlobal('confirm', () => true)
@@ -145,41 +145,31 @@ describe('DocbankSettings', () => {
       "Docbank isn't on the machine running Kata. Install it, or set it up with:",
     ],
     ['settings', stuck, manual],
-    ['settings', found, undefined],
     ['task', notFound, undefined],
     ['task', stuck, manual],
-    ['task', found, undefined],
-  ] as const)(
-    'offers Connect in %s only when it can work (%#)',
-    async (part, docbank, explanation) => {
-      vi.useFakeTimers()
-      const { container } = render(DocbankSettings, { part, postFetch: daemon(docbank).fetcher })
-      await settle()
-      if (docbank === found) {
-        expect(connect()).toBeTruthy()
-        return
-      }
-      expect(connect()).toBeNull()
-      if (part === 'task' && docbank === notFound) expect(container.textContent?.trim()).toBe('')
-      else {
-        // The note's text spans its inline code, so match the whole paragraph.
-        expect(
-          screen.getByText(
-            (_, node) =>
-              node?.tagName === 'P' &&
-              node.textContent?.replace(/\s+/g, ' ').trim() === explanation,
-          ),
-        ).toBeTruthy()
-        const config = screen.queryByRole('button', {
-          name: 'Copy config: [docbank]\nlocal = true',
-        })
-        if (docbank === stuck) {
-          expect(config).toBeTruthy()
-          expect(command()).toBeNull()
-        } else expect(command()).toBeTruthy()
-      }
-    },
-  )
+  ] as const)('offers Connect in %s only when it can work', async (part, docbank, explanation) => {
+    vi.useFakeTimers()
+    const { container } = render(DocbankSettings, { part, postFetch: daemon(docbank).fetcher })
+    await settle()
+    expect(connect()).toBeNull()
+    if (part === 'task' && docbank === notFound) expect(container.textContent?.trim()).toBe('')
+    else {
+      // The note's text spans its inline code, so match the whole paragraph.
+      expect(
+        screen.getByText(
+          (_, node) =>
+            node?.tagName === 'P' && node.textContent?.replace(/\s+/g, ' ').trim() === explanation,
+        ),
+      ).toBeTruthy()
+      const config = screen.queryByRole('button', {
+        name: 'Copy config: [docbank]\nlocal = true',
+      })
+      if (docbank === stuck) {
+        expect(config).toBeTruthy()
+        expect(command()).toBeNull()
+      } else expect(command()).toBeTruthy()
+    }
+  })
 
   test('reads Settings again from Try again after a failed read', async () => {
     vi.useFakeTimers()

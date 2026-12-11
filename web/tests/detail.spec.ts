@@ -111,36 +111,10 @@ test('comments, links, checklist, and history update without API fan-out', async
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
 
-  test("gives a file's failure the row's full width", async ({ page, kata }) => {
-    const credentials = await kata.launch(page)
-    const issue = await kata.seedIssue(page, credentials, {
-      title: 'Example file',
-      metadata: {
-        'attachment.01JB3Z6V2K8M4Q9T1X5W7Y0RNA': {
-          name: 'diagram.png',
-          media_type: 'image/png',
-          size: 146,
-          docbank_version: '6f1c2e8a-2222-4222-8222-222222222222',
-        },
-      },
-    })
-    await failAttachments(
-      page,
-      'docbank_hub_not_configured',
-      "run `kata docbank setup` on the project's root hub",
-    )
-    await page.goto(`${kata.origin}/kata?issue=${issue.uid}`)
-    await page.getByRole('button', { name: 'Preview diagram.png' }).click()
-    const failure = page.getByRole('alert').filter({ hasText: "The project's hub" })
-    await expect(failure).toBeVisible()
-    const row = (await page
-      .locator('[id="kata-attachment-01JB3Z6V2K8M4Q9T1X5W7Y0RNA"]')
-      .boundingBox())!
-    const box = (await failure.boundingBox())!
-    expect(box.width).toBeGreaterThan(row.width - 2)
-  })
-
-  test('keeps the setup command on one line', async ({ page, kata }) => {
+  test("gives a file's failure the row's full width and keeps its command on one line", async ({
+    page,
+    kata,
+  }) => {
     const credentials = await kata.launch(page)
     const issue = await kata.seedIssue(page, credentials, {
       title: 'Example file',
@@ -153,6 +127,11 @@ test.describe('on a phone', () => {
     )
     await page.goto(`${kata.origin}/kata?issue=${issue.uid}`)
     await page.getByRole('button', { name: 'Preview diagram.png' }).click()
+    const failure = page.getByRole('alert').filter({ hasText: "The project's hub" })
+    await expect(failure).toBeVisible()
+    const row = (await page.locator(`[id="kata-attachment-${fileA}"]`).boundingBox())!
+    const box = (await failure.boundingBox())!
+    expect(box.width).toBeGreaterThan(row.width - 2)
     const command = page.locator('code', { hasText: 'kata docbank setup' })
     await expect(command).toHaveText('kata docbank setup')
     // Wherever the sentence wraps, it wraps around the command.

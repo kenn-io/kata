@@ -294,22 +294,32 @@ const docbankMissing = createRawSnippet(() => ({
 }))
 
 it('keeps Connect for a failed batch until that file is chosen again', async () => {
-  const uploadAttachment = vi.fn()
+  const uploadAttachment = vi
+    .fn()
     .mockRejectedValueOnce(new Error('docbank_not_configured: run kata docbank setup'))
-    .mockRejectedValueOnce(new Error('invalid_attachment_name: name has a control character'))
+    .mockRejectedValueOnce(new Error('attachment_invalid: name has a control character'))
     .mockResolvedValueOnce(undefined)
-  const view = render(IssueAttachments, { attachmentsEnabled: true, baseURL: '/attachments', uploadAttachment, docbankMissing })
+  const view = render(IssueAttachments, {
+    attachmentsEnabled: true,
+    baseURL: '/attachments',
+    uploadAttachment,
+    docbankMissing,
+  })
   const input = view.container.querySelector('input[type="file"]')!
   expect(screen.queryByText('Connect here')).toBeNull()
-  await fireEvent.change(input, { target: { files: [new File(['a'], 'a.txt'), new File(['b'], 'b\tc.txt')] } })
-  await waitFor(() => expect(screen.getByText(/invalid_attachment_name/)).toBeTruthy())
+  await fireEvent.change(input, {
+    target: { files: [new File(['a'], 'a.txt'), new File(['b'], 'b\tc.txt')] },
+  })
+  await waitFor(() => expect(screen.getByText(/attachment_invalid/)).toBeTruthy())
   expect(screen.getByText('Connect here')).toBeTruthy()
-  await fireEvent.change(input, { target: { files: [new File(['a'], 'a.txt')] } })
+  await fireEvent.change(input, {
+    target: { files: [new File(['a'], 'a.txt')] },
+  })
   await waitFor(() => expect(uploadAttachment).toHaveBeenCalledTimes(3))
   await waitFor(() => expect(screen.queryByText('Connect here')).toBeNull())
 })
 
-it('names a missing Docbank in a sentence with its command as code', async () => {
+it('places Connect beside the failed upload while another file uploads', async () => {
   let finish = () => {}
   const uploadAttachment = vi
     .fn()
@@ -333,8 +343,35 @@ it('names a missing Docbank in a sentence with its command as code', async () =>
   })
   await fireEvent.click(screen.getByRole('button', { name: 'Preview screen.png' }))
   await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(2))
-  expect(screen.getAllByRole('status').map((node) => node.textContent?.trim())).toContain('c.txt uploading')
+  expect(screen.getAllByRole('status').map((node) => node.textContent?.trim())).toContain(
+    'c.txt uploading',
+  )
   finish()
+  await view.rerender({ docbankMissing })
+  const alerts = screen.getAllByRole('alert')
+  expect(screen.getByText('Connect here')).toBeTruthy()
+  expect(alerts[1]!.parentElement?.textContent).not.toContain('Connect here')
+})
+
+it('shows Docbank setup guidance with its command as code', async () => {
+  const view = render(IssueAttachments, {
+    attachmentsEnabled: true,
+    attachments: { [id]: entry },
+    baseURL: '/attachments',
+    uploadAttachment: async () => {
+      throw new Error('docbank_not_configured: run `kata docbank setup` on the Kata server')
+    },
+    fetchAttachment: async () => {
+      throw new Error(
+        "docbank_hub_not_configured: run `kata docbank setup` on the project's root hub",
+      )
+    },
+  })
+  await fireEvent.change(view.container.querySelector('input[type="file"]')!, {
+    target: { files: [new File(['a'], 'a.txt')] },
+  })
+  await fireEvent.click(screen.getByRole('button', { name: 'Preview screen.png' }))
+  await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(2))
   const [local, hub] = screen
     .getAllByRole('alert')
     .map((node) => node.querySelector('.kit-notice__message')!)
@@ -346,9 +383,6 @@ it('names a missing Docbank in a sentence with its command as code', async () =>
     "The project's hub isn't connected to Docbank. Run kata docbank setup on the project's root hub.",
   )
   expect(hub!.querySelector('code')?.textContent).toBe('kata docbank setup')
-  await view.rerender({ docbankMissing })
-  expect(screen.getByText('Connect here')).toBeTruthy()
-  expect(hub!.closest('[role=alert]')?.parentElement?.textContent).not.toContain('Connect here')
   expect(view.container.textContent).not.toMatch(/docbank_|`/)
 })
 

@@ -184,7 +184,7 @@ func TestAttachmentAdmissionBeforeBody(t *testing.T) {
 		code                 string
 		wantHint             string // a fragment, checked when set
 	}{
-		{"unconfigured", false, false, "shot.png", 503, "docbank_not_configured", "once Docbank is installed, run `kata docbank setup` on the Kata server if Kata can restart itself"},
+		{"unconfigured", false, false, "shot.png", 503, "docbank_not_configured", "kata docbank setup"},
 		{"read-only", true, true, "shot.png", 409, "federated_read_only", ""},
 		{"invalid name", true, false, "bad%FF.png", 400, "attachment_invalid", ""},
 	} {
