@@ -2729,7 +2729,7 @@ describe('AppShell', () => {
     await waitFor(() => expect(document.activeElement).toBe(input))
   })
 
-  test('New task with no projects dismisses an open project prompt', async () => {
+  test('New task with no projects keeps a typed project name', async () => {
     const empty = snapshot()
     empty.catalog = []
     empty.collection = []
@@ -2744,13 +2744,15 @@ describe('AppShell', () => {
       },
     })
     await fireEvent.click(screen.getByRole('button', { name: 'New project' }))
-    expect(screen.getByRole('textbox', { name: 'New project name' })).not.toBeNull()
+    await fireEvent.input(screen.getByRole('textbox', { name: 'New project name' }), {
+      target: { value: 'example-project' },
+    })
     await fireEvent.click(screen.getByRole('button', { name: 'New task' }))
-    await waitFor(() =>
-      expect(screen.queryByRole('textbox', { name: 'New project name' })).toBeNull(),
-    )
     const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
     await waitFor(() => expect(document.activeElement).toBe(input))
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'New project name' }).value).toBe(
+      'example-project',
+    )
   })
 
   test('drawer New task with no projects closes the drawer and focuses the task field', async () => {

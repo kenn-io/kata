@@ -141,8 +141,8 @@ the Inbox, regardless of its name. The TUI Inbox shows its open tasks, and the
 web UI captures new tasks there, while the web Inbox view itself lists open
 tasks from every project. In the web UI, if no project is designated,
 **New task** asks you to choose one. When you have no projects yet, it opens the
-Inbox's task field, and saving the first task there creates the Inbox project. You can switch it later with **Change** in
-the **New task** dialog.
+Inbox's task field, and saving the first task there creates the Inbox project.
+You can switch it later with **Change** in the **New task** dialog.
 
 API clients can designate it with a project metadata patch:
 

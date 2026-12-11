@@ -824,7 +824,6 @@
     }
     if (projection.projects.length === 0) {
       // A task needs no project: the Inbox's first-task field saves it there.
-      creatingProject = false
       openView('inbox')
       await tick()
       firstTaskSection?.querySelector('input')?.focus()
