@@ -28,6 +28,8 @@
   let { part, postFetch, authorized = true, onSaved }: Props = $props()
 
   const command = 'kata docbank setup'
+  // The section docs/guide/attachments.md gives for a manual setup.
+  const config = '[docbank]\nlocal = true'
   const pollMs = 2000
   const requestTimeoutMs = 10_000
   const restartWaitMs = 120_000
@@ -214,9 +216,9 @@
           {:else if found}
             <p class="settings-note">
               Docbank is on the machine running Kata, but Kata can't restart itself to connect it.
-              To see why, run:
+              Add this to Kata's config.toml, then restart Kata with its service manager:
             </p>
-            <CopyCommand label="setup command" {command} />
+            <CopyCommand label="config" command={config} wrap={false} />
           {:else}
             <p class="settings-note">
               Docbank isn't on the machine running Kata. Install it, or set it up with:

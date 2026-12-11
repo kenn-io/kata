@@ -154,7 +154,7 @@ describe('DocbankSettings', () => {
     [
       'settings',
       stuck,
-      "Docbank is on the machine running Kata, but Kata can't restart itself to connect it. To see why, run:",
+      "Docbank is on the machine running Kata, but Kata can't restart itself to connect it. Add this to Kata's config.toml, then restart Kata with its service manager:",
     ],
     ['settings', found, undefined],
     ['task', notFound, undefined],
@@ -174,7 +174,13 @@ describe('DocbankSettings', () => {
       if (part === 'task') expect(container.textContent?.trim()).toBe('')
       else {
         expect(screen.getByText(explanation!)).toBeTruthy()
-        expect(command()).toBeTruthy()
+        const config = screen.queryByRole('button', {
+          name: 'Copy config: [docbank]\nlocal = true',
+        })
+        if (docbank === stuck) {
+          expect(config).toBeTruthy()
+          expect(command()).toBeNull()
+        } else expect(command()).toBeTruthy()
       }
     },
   )
