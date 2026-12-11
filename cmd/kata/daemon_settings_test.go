@@ -415,3 +415,43 @@ func TestDaemonSettingsRevertLeavesAnAdminsOwnSetting(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, original, string(data))
 }
+
+// Contract: the switch keeps the shared token the administrator knows working,
+// so it is refused when the replacement would start with a different one.
+func TestDaemonSettingsRequireTokenIdentityRefusesChangedToken(t *testing.T) {
+	const message = "The saved config would start Kata with a different shared token, so nothing changed."
+	for _, tc := range []struct {
+		name      string
+		config    string
+		persisted string
+	}{
+		{name: "config token edited", config: "[auth]\ntoken = 'edited'\n"},
+		{name: "config token removed", config: "timezone = 'UTC'\n"},
+		{name: "persisted token replaced", config: "timezone = 'UTC'\n", persisted: "rotated\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home, path := settingsHome(t, tc.config)
+			t.Setenv("KATA_AUTOSTART", "")
+			t.Setenv("KATA_AUTH_TOKEN", "")
+			t.Setenv("KATA_AUTH_TOKEN_FILE", "")
+			if tc.persisted != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(home, "kata", "auth-token"), []byte(tc.persisted), 0o600))
+			}
+			settings := newDaemonSettings(config.DaemonConfig{Auth: config.AuthConfig{Token: "running"}}, "0123456789ab", nil)
+			settings.restart = func(context.Context) error {
+				t.Error("restarted with a token that differs from the running one")
+				return nil
+			}
+
+			_, err := settings.Save(t.Context(), api.DaemonSettingsInput{RequireTokenIdentity: true})
+
+			var refusal *api.APIError
+			require.ErrorAs(t, err, &refusal)
+			require.Equal(t, 422, refusal.Status)
+			require.Equal(t, message, refusal.Message)
+			data, _, err := readDaemonConfig(path)
+			require.NoError(t, err)
+			require.Equal(t, tc.config, string(data))
+		})
+	}
+}
