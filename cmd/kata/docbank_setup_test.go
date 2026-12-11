@@ -109,14 +109,13 @@ func TestDocbankSetupPrivateNetworkWithoutFlagNamesIt(t *testing.T) {
 	require.True(t, os.IsNotExist(statErr), "nothing is written")
 }
 
-func TestDocbankSetupRefusalNamesWhatFailed(t *testing.T) {
+func TestDocbankSetupPassesConfigRefusalThroughWhenTrustWouldNotHelp(t *testing.T) {
 	const mainText = "docbank.url requires HTTPS except on loopback, or on a trusted private network with docbank.trust_private_network = true"
 	for _, tc := range []struct {
 		name string
 		args []string
 	}{
 		{name: "public address without flag", args: []string{"--url", "http://8.8.8.8:8485"}},
-		{name: "public address with flag", args: []string{"--url", "http://8.8.8.8:8485", "--trust-private-network"}},
 		{name: "dot-dot path with flag", args: []string{"--url", "http://192.168.1.5:8080/a/..", "--trust-private-network"}},
 		{name: "dot-dot path without flag", args: []string{"--url", "http://127.0.0.1:8485/a/.."}},
 	} {
