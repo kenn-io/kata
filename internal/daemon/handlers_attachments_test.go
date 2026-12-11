@@ -182,10 +182,11 @@ func TestAttachmentAdmissionBeforeBody(t *testing.T) {
 		filename             string
 		want                 int
 		code                 string
+		wantHint             string // a fragment, checked when set
 	}{
-		{"unconfigured", false, false, "shot.png", 503, "docbank_not_configured"},
-		{"read-only", true, true, "shot.png", 409, "federated_read_only"},
-		{"invalid name", true, false, "bad%FF.png", 400, "attachment_invalid"},
+		{"unconfigured", false, false, "shot.png", 503, "docbank_not_configured", "once Docbank is installed, run `kata docbank setup` on the Kata server if Kata can restart itself"},
+		{"read-only", true, true, "shot.png", 409, "federated_read_only", ""},
+		{"invalid name", true, false, "bad%FF.png", 400, "attachment_invalid", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env, f := attachmentEnv(t)
@@ -210,8 +211,8 @@ func TestAttachmentAdmissionBeforeBody(t *testing.T) {
 			daemon.NewServer(cfg).Handler().ServeHTTP(res, req)
 			require.Equal(t, tc.want, res.Code, res.Body.String())
 			require.Contains(t, res.Body.String(), tc.code)
-			if tc.code == "docbank_not_configured" {
-				require.Contains(t, res.Body.String(), "once Docbank is installed, run `kata docbank setup` on the Kata server if Kata can restart itself")
+			if tc.wantHint != "" {
+				require.Contains(t, res.Body.String(), tc.wantHint)
 			}
 			require.Zero(t, body.Reads)
 			require.Empty(t, f.Requests())
