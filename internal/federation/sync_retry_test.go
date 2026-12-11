@@ -295,7 +295,7 @@ func TestSyncRetryReportsHubCooldown(t *testing.T) {
 		{"earlier unavailable schedule gets the cooldown's end", retryHubKey(hubURL), now, &HubStatusError{StatusCode: http.StatusServiceUnavailable}, extended, true},
 		{"refused schedule keeps its own time", retryHubKey(hubURL), now, refusedSyncError(http.StatusForbidden), refused, true},
 		{"ended cooldown adds nothing", retryHubKey(hubURL), now.Add(-time.Hour), nil, api.FederationSyncRetry{}, false},
-		{"relay binding gets nothing", "", now, nil, api.FederationSyncRetry{}, false},
+		{"no schedule of its own gets the cooldown's status and end", retryHubKey(hubURL), now, nil, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: http.StatusTooManyRequests, NextAttemptAt: now.Add(10 * time.Minute)}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			retries := newSyncRetries(noJitter)
