@@ -50,7 +50,16 @@ func TestRelayDocbankContentFailureSemantics(t *testing.T) {
 				data = ""
 				original := origin.Server.Config.Handler
 				corrupted := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					if strings.HasSuffix(r.URL.Path, "/content") {
+					switch r.URL.Path {
+					case "/api/v1/versions/" + version.String():
+						if r.Method == http.MethodGet && r.Header.Get("X-Api-Key") == origin.Key {
+							// Omit catalog blob_hash so header validation succeeds
+							// and empty-stream verification must reject the body.
+							w.Header().Set("Content-Type", "application/json")
+							_ = json.MarshalWrite(w, docbank.Version{ID: version, NodeID: 42, Size: 0})
+							return
+						}
+					case "/api/v1/versions/" + version.String() + "/content":
 						w = wrongContentHashResponse{ResponseWriter: w}
 					}
 					original.ServeHTTP(w, r)
