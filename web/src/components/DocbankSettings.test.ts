@@ -146,7 +146,7 @@ describe('DocbankSettings', () => {
   )
 
   const manual =
-    "Docbank is on the machine running Kata, but Kata can't restart itself to connect it. Add this to Kata's config.toml, then stop and start Kata the way you first started it, such as with its service manager:"
+    "Docbank is on the machine running Kata, but Kata can't restart itself to connect it, so kata docbank setup won't work here. Add this to Kata's config.toml, then stop and start Kata the way you first started it, such as with its service manager:"
 
   test.each([
     [
@@ -172,7 +172,14 @@ describe('DocbankSettings', () => {
       expect(connect()).toBeNull()
       if (part === 'task' && docbank === notFound) expect(container.textContent?.trim()).toBe('')
       else {
-        expect(screen.getByText(explanation!)).toBeTruthy()
+        // The note's text spans its inline code, so match the whole paragraph.
+        expect(
+          screen.getByText(
+            (_, node) =>
+              node?.tagName === 'P' &&
+              node.textContent?.replace(/\s+/g, ' ').trim() === explanation,
+          ),
+        ).toBeTruthy()
         const config = screen.queryByRole('button', {
           name: 'Copy config: [docbank]\nlocal = true',
         })
