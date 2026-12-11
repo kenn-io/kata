@@ -70,12 +70,12 @@
   }
 
   async function load(): Promise<void> {
-    loadFailed = false
     const next = await read()
     if (page?.signal.aborted) return
-    if (next) docbank = next
-    else loadFailed = !docbank
+    docbank = next ?? docbank
+    loadFailed = !docbank
     if (next?.connecting) wait()
+    else if (part === 'task' && next?.connected) onSaved?.()
   }
 
   // Polls until Kata comes back connected, the setup fails, or the wait runs out.
@@ -232,7 +232,13 @@
           icon={errorIcon}
           message="Couldn't load Docbank."
         />
-        <Button label="Try again" onclick={() => void load()} />
+        <Button
+          label="Try again"
+          onclick={() => {
+            loadFailed = false
+            void load()
+          }}
+        />
       {:else}
         <p class="settings-note" role="status">Loading…</p>
       {/if}
