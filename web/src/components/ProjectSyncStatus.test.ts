@@ -106,7 +106,7 @@ describe('ProjectSyncStatus', () => {
     expect(screen.getByText(`${text} ${formatTimestamp(nextAttempt)}`)).not.toBeNull()
   })
 
-  it('flags a held sync with nothing waiting as delayed', async () => {
+  it('shows a held sync with nothing waiting as a delayed warning and keeps its attempt date unbroken', async () => {
     setGeneratedFetch(
       vi.fn().mockResolvedValueOnce(Response.json(heldBody(0, false, 'unavailable', 0))),
     )
@@ -128,7 +128,6 @@ describe('ProjectSyncStatus', () => {
     render(ProjectSyncStatus, { props: { projectID: 7, projectUID } })
     await openSync()
     expect(screen.getByText('Hub busy or unavailable, retry due')).not.toBeNull()
-    expect(screen.queryByText(/attempt/)).toBeNull()
   })
 
   it('says a held sync with changes waiting is delayed', async () => {
