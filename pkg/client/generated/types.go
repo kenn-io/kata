@@ -2847,8 +2847,9 @@ func (d DaemonSettings) Validate() error {
 }
 
 type DaemonSettingsInput struct {
-	Backup   *DaemonBackupInput `json:"backup,omitempty"`
-	Timezone *string            `json:"timezone,omitempty"`
+	Backup               *DaemonBackupInput `json:"backup,omitempty"`
+	RequireTokenIdentity *bool              `json:"require_token_identity,omitempty"`
+	Timezone             *string            `json:"timezone,omitempty"`
 }
 
 func (d DaemonSettingsInput) Validate() error {

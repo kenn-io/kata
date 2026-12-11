@@ -94,6 +94,11 @@ func RelayEventPeerProjects(event RemoteEvent, lookup *EventIssueLookup, visit f
 				return false, err
 			}
 		}
+		for _, uid := range notification.IssueReferences(slot) {
+			if _, err := issueUID(uid); err != nil {
+				return false, err
+			}
+		}
 		return true, nil
 	})
 	if err != nil {

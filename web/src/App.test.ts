@@ -3235,7 +3235,7 @@ describe('App', () => {
   })
 
   it.each(['success', 'creation refusal', 'designation retry', 'conflict', 'event overlap'])(
-    'creates the first project as Inbox before opening task capture: %s',
+    'creates the Inbox from the first task saved in the empty Inbox: %s',
     async (outcome) => {
       history.replaceState(null, '', '/kata#direct=1')
       sessionStorage.setItem(
@@ -3243,6 +3243,7 @@ describe('App', () => {
         JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
       )
       const created = snapshot()
+      const task = { ...created.collection[0]!, title: 'Book flights' }
       created.collection = []
       created.catalog[0]!.project.revision = 1
       if (outcome === 'event overlap') created.capabilities.updates = 'sse'
@@ -3319,6 +3320,10 @@ describe('App', () => {
             created.catalog[0]!.project.revision = 2
             return Response.json({ changed: true, project: created.catalog[0]!.project })
           }
+          if (request.method === 'POST' && path === '/api/v1/projects/7/issues') {
+            created.collection = [task]
+            return Response.json({ issue: task, changed: true })
+          }
           if (designationRefused && path === '/api/v1/ui/snapshot') recoveryReads += 1
           return new Response(JSON.stringify(accepted), {
             status: 200,
@@ -3327,9 +3332,8 @@ describe('App', () => {
         }),
       )
       render(App)
-      await fireEvent.click(await screen.findByRole('button', { name: 'New task' }))
-      const input = screen.getByRole('textbox', { name: 'New project name' })
-      await fireEvent.input(input, { target: { value: 'example-project' } })
+      const input = await screen.findByRole('textbox', { name: 'Quick capture' })
+      await fireEvent.input(input, { target: { value: 'Book flights' } })
       await fireEvent.keyDown(input, { key: 'Enter' })
       if (
         outcome === 'creation refusal' ||
@@ -3356,35 +3360,83 @@ describe('App', () => {
         expect(recoveryReads).toBe(1)
         if (outcome !== 'conflict') await fireEvent.keyDown(input, { key: 'Enter' })
       }
-      if (outcome !== 'conflict') {
-        const dialog = await screen.findByRole('dialog', { name: 'New task' })
-        expect(within(dialog).getByRole('textbox', { name: 'Quick capture' })).not.toBeNull()
-      }
-      const designation = requests.findLast(
-        (request) =>
-          request.method === 'POST' &&
-          new URL(request.url).pathname === '/api/v1/projects/7/metadata',
-      )!
+      const posted = (path: string) =>
+        requests.findLast(
+          (request) => request.method === 'POST' && new URL(request.url).pathname === path,
+        )
+      await waitFor(() => expect(posted('/api/v1/projects/7/metadata')).toBeDefined())
+      const designation = posted('/api/v1/projects/7/metadata')!
       expect(await designation.json()).toEqual({ actor: 'kata-web', patch: { role: 'inbox' } })
       expect(designation.headers.get('If-Match')).toBe('"rev-1"')
       if (outcome === 'conflict') return
-      expect(screen.getByRole('dialog', { name: 'New task' }).textContent).toContain(
-        'example-project',
-      )
       if (outcome === 'event overlap') {
-        expect(release).toBeDefined()
+        await waitFor(() => expect(release).toBeDefined())
         release!()
-        await waitFor(() =>
-          expect(
-            within(screen.getByRole('dialog', { name: 'New task' })).getByRole<HTMLInputElement>(
-              'textbox',
-              { name: 'Quick capture' },
-            ).disabled,
-          ).toBe(false),
-        )
       }
+      expect(await screen.findByRole('button', { name: /Book flights/ })).not.toBeNull()
+      expect(await posted('/api/v1/projects/7/issues')!.json()).toMatchObject({
+        title: 'Book flights',
+      })
     },
   )
+
+  it('moves from Today to the Inbox field on New task with no projects and saves the first task', async () => {
+    history.replaceState(null, '', '/kata?view=today#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const created = snapshot()
+    const task = { ...created.collection[0]!, title: 'Book flights' }
+    created.collection = []
+    const empty = { ...created, catalog: [] }
+    let accepted: typeof created = empty
+    let release: (() => void) | undefined
+    let delayed = false
+    const requests: Request[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        requests.push(request)
+        const url = new URL(request.url)
+        const path = url.pathname
+        if (
+          path === '/api/v1/ui/snapshot' &&
+          !delayed &&
+          url.searchParams.get('view') !== 'today'
+        ) {
+          delayed = true
+          return new Promise<Response>((resolve) => {
+            release = () => resolve(Response.json(accepted, { headers: { ETag: '"inbox"' } }))
+          })
+        }
+        if (request.method === 'POST' && path === '/api/v1/projects') {
+          accepted = created
+          return Response.json({ created: true, project: created.catalog[0]!.project })
+        }
+        if (request.method === 'POST' && path === '/api/v1/projects/7/metadata') {
+          created.catalog[0]!.project.metadata.role = 'inbox'
+          created.catalog[0]!.project.revision = 3
+          return Response.json({ changed: true, project: created.catalog[0]!.project })
+        }
+        if (request.method === 'POST' && path === '/api/v1/projects/7/issues') {
+          created.collection = [task]
+          return Response.json({ issue: task, changed: true })
+        }
+        return Response.json(accepted, { headers: { ETag: `"snapshot-${requests.length}"` } })
+      }),
+    )
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'New task' }))
+    await waitFor(() => expect(release).toBeDefined())
+    release!()
+    const input = await screen.findByRole('textbox', { name: 'Quick capture' })
+    await waitFor(() => expect(document.activeElement).toBe(input))
+    await fireEvent.input(input, { target: { value: 'Book flights' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    expect(await screen.findByRole('button', { name: /Book flights/ })).not.toBeNull()
+  })
 
   it("shows another client's first repeating task after a remote poll", async () => {
     vi.useFakeTimers()

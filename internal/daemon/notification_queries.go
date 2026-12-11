@@ -101,9 +101,19 @@ func notificationCommentTx(ctx context.Context, tx *sql.Tx, issue db.Issue, uid 
 // Historical pointers follow the comment's current project, even when it is
 // different from the notification's source project.
 func notificationHistoryVisibleTx(ctx context.Context, tx *sql.Tx, uid string, allowed map[int64]bool) (bool, error) {
+	return notificationTargetVisibleTx(ctx, tx, `SELECT c.issue_id, i.project_id, p.uid FROM comments c JOIN issues i ON i.id=c.issue_id JOIN projects p ON p.id=i.project_id WHERE c.uid=$1 AND i.deleted_at IS NULL AND p.deleted_at IS NULL`, uid, allowed)
+}
+
+// notificationIssueVisibleTx applies the same rule to a blocker an unblock
+// request lists. A deleted blocker still departed, so it is not filtered out.
+func notificationIssueVisibleTx(ctx context.Context, tx *sql.Tx, uid string, allowed map[int64]bool) (bool, error) {
+	return notificationTargetVisibleTx(ctx, tx, `SELECT i.id, i.project_id, p.uid FROM issues i JOIN projects p ON p.id=i.project_id WHERE i.uid=$1`, uid, allowed)
+}
+
+func notificationTargetVisibleTx(ctx context.Context, tx *sql.Tx, query, uid string, allowed map[int64]bool) (bool, error) {
 	var issueID, projectID int64
 	var projectUID string
-	err := tx.QueryRowContext(ctx, `SELECT c.issue_id, i.project_id, p.uid FROM comments c JOIN issues i ON i.id=c.issue_id JOIN projects p ON p.id=i.project_id WHERE c.uid=$1 AND i.deleted_at IS NULL AND p.deleted_at IS NULL`, uid).Scan(&issueID, &projectID, &projectUID)
+	err := tx.QueryRowContext(ctx, query, uid).Scan(&issueID, &projectID, &projectUID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}

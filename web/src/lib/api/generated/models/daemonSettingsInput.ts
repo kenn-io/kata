@@ -5,5 +5,6 @@ import type { DaemonBackupInput } from './daemonBackupInput.ts'
 
 export interface DaemonSettingsInput {
   backup?: DaemonBackupInput
+  require_token_identity?: boolean
   timezone?: string
 }
