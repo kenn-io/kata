@@ -137,13 +137,10 @@ stays unset.
 		if err != nil {
 			return err
 		}
-		// Read and check all input before the project lookup, which can
-		// ask to run kata init on the same stdin.
+		// Read the body before the project lookup, which can ask to run
+		// kata init on the same stdin.
 		body, err := resolveBody(src, cmd.InOrStdin())
 		if err != nil {
-			return err
-		}
-		if err := checkCreateLinkSyntax(parentRefSlice, blocks, blockedBy, related); err != nil {
 			return err
 		}
 		withLinks := len(parentRefSlice)+len(blocks)+len(blockedBy)+len(related) > 0
@@ -240,24 +237,6 @@ stays unset.
 		return printMutationWithApplied(cmd, bs, applied, project.name)
 	}
 	return cmd
-}
-
-// checkCreateLinkSyntax checks link IDs before any project is known. Parents
-// are compared against a name no project has, so alpha#abcd and beta#abcd stay
-// different issues.
-func checkCreateLinkSyntax(parent, blocks, blockedBy, related []string) error {
-	if _, err := singletonRefToWire(parent, "--parent", "\x00"); err != nil {
-		return err
-	}
-	for _, link := range []struct {
-		flag string
-		refs []string
-	}{{"--blocks", blocks}, {"--blocked-by", blockedBy}, {"--related", related}} {
-		if _, err := refsToWire(link.refs, link.flag, ""); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func createRequestError(err error, forceNew bool) error {

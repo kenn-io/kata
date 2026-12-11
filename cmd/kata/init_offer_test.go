@@ -242,18 +242,6 @@ func TestInitOfferTypedBodyIsKeptExactly(t *testing.T) {
 	})
 }
 
-func TestInitOfferConflictingParentsFailBeforeAsking(t *testing.T) {
-	env, dir := offerEnv(t)
-
-	_, stderr, err := runAtTerminal(t, env, dir, "y\n", "create", "fix login", "--parent", "alpha#abcd", "--parent", "beta#abcd")
-
-	assert.Contains(t, requireCLIError(t, err, ExitValidation).Message, "--parent only accepts one ref")
-	assert.NotContains(t, stderr, initOfferPrompt)
-	assert.NoFileExists(t, filepath.Join(dir, config.ProjectConfigFilename))
-	_, err = env.DB.ProjectByName(t.Context(), "spoke-project")
-	require.ErrorIs(t, err, db.ErrNotFound)
-}
-
 func TestInitOfferBatchMoveAsksOnceBeforeMoving(t *testing.T) {
 	for _, answer := range []string{"y", "n"} {
 		t.Run(answer, func(t *testing.T) {
