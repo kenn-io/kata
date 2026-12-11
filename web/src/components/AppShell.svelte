@@ -1213,6 +1213,8 @@
       {#if connectionStatus === 'Connection unavailable' || (stale && connectionStatus === 'Reconnecting')}
         <Button
           size="sm"
+          tone="info"
+          surface="solid"
           label="Retry"
           disabled={loading}
           onclick={() => void onRetryConnection()}
@@ -1745,6 +1747,14 @@
     color: var(--text-primary);
     font-size: var(--font-size-xs);
     overflow-wrap: anywhere;
+  }
+
+  /* Touch: a 44px Retry target, with as much banner below it as above the text. */
+  @media (max-width: 640px), (pointer: coarse) {
+    .active-connection :global(.kit-button) {
+      min-height: 44px;
+      margin-block-end: 0.25rem;
+    }
   }
 
   :global(.no-projects .kit-empty-state__title) {
