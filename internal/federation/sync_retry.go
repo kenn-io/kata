@@ -692,14 +692,14 @@ type syncRetryStore interface {
 // newSyncRetryCopier returns a function that saves retries' holds to store when
 // they differ from the last set written. A failed save leaves that set alone,
 // so the next call tries again, and onError hears of the first failure in a
-// row. The first call always saves, even an empty set, so it replaces the
-// previous leader's row.
+// row. A new copier starts with nothing written: a former leader's row is
+// hidden from readers once its session no longer holds the runner lock.
 func newSyncRetryCopier(store syncRetryStore, retries *SyncRetries, onError func(error)) func(context.Context) {
-	var written map[int64]api.FederationSyncRetry
-	failing, wrote := false, false
+	written := map[int64]api.FederationSyncRetry{}
+	failing := false
 	return func(ctx context.Context) {
 		holds := retries.snapshot()
-		if wrote && maps.Equal(holds, written) {
+		if maps.Equal(holds, written) {
 			return
 		}
 		var data []byte
@@ -717,6 +717,6 @@ func newSyncRetryCopier(store syncRetryStore, retries *SyncRetries, onError func
 			failing = true
 			return
 		}
-		written, failing, wrote = holds, false, true
+		written, failing = holds, false
 	}
 }

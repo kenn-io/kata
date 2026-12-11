@@ -49,16 +49,13 @@ func TestSyncRetryCopierWritesOnlyChanges(t *testing.T) {
 	copyRetries := newSyncRetryCopier(store, retries, func(err error) { reported = append(reported, err) })
 
 	copyRetries(ctx)
-	require.Len(t, store.saves, 1, "the first save replaces a former leader's row, even when empty")
-	require.Empty(t, store.saves[0])
-	copyRetries(ctx)
-	require.Len(t, store.saves, 1)
+	require.Empty(t, store.saves, "an empty set writes nothing")
 
 	retries.states[1] = syncRetry{Reason: syncRetryRefused, HTTPStatus: 403, Failures: 1, NextAttemptAt: time.Now().Add(time.Hour).UTC()}
 	copyRetries(ctx)
 	copyRetries(ctx)
-	require.Len(t, store.saves, 2, "an unchanged set writes once")
-	decoded, err := api.DecodeSyncRetries(store.saves[1])
+	require.Len(t, store.saves, 1, "an unchanged set writes once")
+	decoded, err := api.DecodeSyncRetries(store.saves[0])
 	require.NoError(t, err)
 	require.Equal(t, retries.states[1].FederationSyncRetry, decoded[1])
 
@@ -66,14 +63,14 @@ func TestSyncRetryCopierWritesOnlyChanges(t *testing.T) {
 	state.Failures = 2
 	retries.states[1] = state
 	copyRetries(ctx)
-	require.Len(t, store.saves, 3)
+	require.Len(t, store.saves, 2)
 
 	delete(retries.states, 1)
 	copyRetries(ctx)
-	require.Len(t, store.saves, 4)
-	require.Empty(t, store.saves[3], "an emptied set removes the copy")
+	require.Len(t, store.saves, 3)
+	require.Empty(t, store.saves[2], "an emptied set removes the copy")
 	copyRetries(ctx)
-	require.Len(t, store.saves, 4)
+	require.Len(t, store.saves, 3)
 
 	store.err = errors.New("write failed")
 	retries.states[2] = syncRetry{Reason: syncRetryRefused, Failures: 1}
@@ -82,9 +79,9 @@ func TestSyncRetryCopierWritesOnlyChanges(t *testing.T) {
 	require.Len(t, reported, 1, "only the first failure in a row is reported")
 	store.err = nil
 	copyRetries(ctx)
-	require.Len(t, store.saves, 5, "the next tick retries a failed save")
+	require.Len(t, store.saves, 4, "the next tick retries a failed save")
 	copyRetries(ctx)
-	require.Len(t, store.saves, 5)
+	require.Len(t, store.saves, 4)
 }
 
 func TestMonitorFederationRunnerLeaseRunsWithoutAfterCheck(t *testing.T) {
@@ -128,6 +125,7 @@ func TestSyncRetryCopierBlockedSaveDoesNotDelayLeaseChecks(t *testing.T) {
 	store := &blockingSyncRetryStore{saving: make(chan struct{}, 1), release: make(chan struct{})}
 	t.Cleanup(func() { close(store.release) })
 	retries := newSyncRetries(func(time.Duration) time.Duration { return 0 })
+	retries.states[1] = syncRetry{Reason: syncRetryRefused, Failures: 1}
 	afterCheck := newSyncRetryCopier(store, retries, nil)
 
 	ctx, cancel := context.WithCancelCause(t.Context())

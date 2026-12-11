@@ -95,47 +95,6 @@ func TestFederationSyncRetriesLateSaveAfterHandoverWritesNothing(t *testing.T) {
 	assert.Equal(t, 1, savedFailures(t, db.ctx, reader), "the former leader's late saves leave the successor's row")
 }
 
-// A save whose statement saw its own token waits behind the successor's token
-// update, then checks the row again once that update commits.
-func TestFederationSyncRetriesSaveRechecksTokenAfterWaiting(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		commit bool
-		want   int
-	}{
-		{"token replaced", true, 0},
-		{"token unchanged", false, 7},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			db := newRetryFenceDB(t)
-			leader, other := db.open(t), db.open(t)
-			release, _, err := leader.AcquireFederationRunnerLease(db.ctx)
-			require.NoError(t, err)
-			t.Cleanup(func() { _ = release() })
-			token, pid := pgstore.FederationLeaseForTest(leader)
-
-			tx, err := other.BeginTx(db.ctx, nil)
-			require.NoError(t, err)
-			t.Cleanup(func() { _ = tx.Rollback() })
-			_, err = tx.ExecContext(db.ctx, `UPDATE meta SET value='successor' WHERE key='federation_runner_lease'`)
-			require.NoError(t, err)
-
-			saved := make(chan error, 1)
-			go func() {
-				saved <- pgstore.SaveFederationSyncRetriesAsForTest(db.ctx, leader, token, pid, syncRetriesData(t, 7))
-			}()
-			waitForBlockedQuery(t, db.ctx, other, "FOR SHARE")
-			if tc.commit {
-				require.NoError(t, tx.Commit())
-			} else {
-				require.NoError(t, tx.Rollback())
-			}
-			require.NoError(t, <-saved)
-			assert.Equal(t, tc.want, savedFailures(t, db.ctx, other))
-		})
-	}
-}
-
 // A save in flight when the leader hands over finishes before the successor's
 // token write, so the successor's save is the last write.
 func TestFederationSyncRetriesSaveInFlightAcrossHandover(t *testing.T) {

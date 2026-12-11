@@ -139,11 +139,6 @@ const federationLeaseTokenKey = "federation_runner_lease"
 // failure discards that session rather than returning it to the pool with the
 // lock still held. A token write waits behind a former leader's save in flight.
 func (s *Store) publishFederationLease(ctx context.Context, conn *sql.Conn) (*federationLease, error) {
-	if s.federationLease.held.Load() != nil {
-		// Writing a token now would void the lease this store still holds.
-		_ = discardFederationLeaseConn(conn)
-		return nil, errFederationLeaseHeld
-	}
 	secret := make([]byte, 16)
 	if _, err := rand.Read(secret); err != nil {
 		_ = discardFederationLeaseConn(conn)
