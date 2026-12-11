@@ -1,7 +1,7 @@
 ---
 title: Issue attachments
 description: Attach files through Docbank and view images and videos in Kata.
-last_edited: 2026-12-10
+last_edited: 2026-12-11
 ---
 
 # Issue attachments
@@ -25,12 +25,17 @@ files.
 ### Connect from the web UI
 
 When Docbank is installed on the daemon's machine, a daemon administrator can
-connect it without a terminal. Open a task's **Attachments** section and choose
-**Connect Docbank**, or go to **Settings › Attachments**. Kata shows the same
-shared-vault warning as setup, then runs `kata docbank setup --yes`, which
+connect it without a terminal from **Settings › Attachments**. Kata shows the
+same shared-vault warning as setup, then runs `kata docbank setup --yes`, which
 starts Docbank if it isn't running, and restarts the daemon. Everyone using the
 daemon disconnects briefly, and anyone who signs in with a token enters it
 again.
+
+A task offers the same **Connect Docbank** button only after an upload,
+preview, or download in its **Attachments** section fails because this daemon
+has no Docbank. Tasks show those controls without a local Docbank only when the
+daemon has an enabled spoke. On a daemon with neither, tasks hide attachment
+controls, so use Settings.
 
 Kata shows the command instead of **Connect Docbank** when Docbank isn't on the
 machine, or when the daemon can't restart itself, such as under socket
