@@ -38,6 +38,7 @@
   } from '../lib/kata/authority'
   import { type BoardColumnID, type BoardMovePlan } from '../lib/kata/board'
   import { attentionViewer } from '../lib/kata/attention'
+  import { TaskDrafts } from '../lib/kata/taskDrafts'
   import { createKataLinkFilters, type KataLinkFilters } from '../lib/kata/linkFilters'
   import { normalizeKataUISnapshot, withPendingSelection } from '../lib/kata/projection'
   import { localDateString } from '../lib/kata/dates'
@@ -752,6 +753,16 @@
     void draftFenceGeneration
     githubRepository = ''
     githubError = ''
+  })
+  // Unsaved description and comment text outlives a task view; a session end or
+  // server switch destroys the shell. A renewal clears descriptions here, while
+  // comments stay and the composer blocks posting them until edited.
+  const taskDrafts = new TaskDrafts()
+  let lastTaskDraftFence: number | null = null
+  $effect(() => {
+    const generation = draftFenceGeneration
+    if (lastTaskDraftFence !== null && generation !== lastTaskDraftFence) taskDrafts.bodies.clear()
+    lastTaskDraftFence = generation
   })
   let firstDraft = $state('')
   let firstDraftKey: string | undefined
@@ -1705,6 +1716,7 @@
         administrativeActionsAllowed={!scopedAuthority}
         {draftResetGeneration}
         {draftFenceGeneration}
+        drafts={taskDrafts}
         movePending={mutationPending}
         {onMoveIssue}
         {onPatchMetadata}
@@ -1818,6 +1830,7 @@
     align-items: flex-start;
     gap: 8px;
     width: min(720px, 100%);
+    text-align: left;
   }
   .first-run-paths {
     display: grid;
@@ -1831,7 +1844,6 @@
     gap: 8px;
     min-width: 0;
     font-size: var(--font-size-sm);
-    text-align: left;
   }
   .first-run-paths.setup .first-run-path {
     border: 1px solid var(--border-default);
@@ -1870,7 +1882,6 @@
     flex: 1;
     color: var(--text-primary);
     font-size: var(--font-size-sm);
-    text-align: left;
   }
   .first-run-option-copy span {
     color: var(--text-secondary);
@@ -1882,15 +1893,14 @@
     width: 100%;
   }
 
-  .github-import {
-    align-items: flex-start;
-  }
   .first-run-option + .github-import {
     border-top: 1px solid var(--border-default);
   }
-  .github-import svg {
+  .first-run-option > :global(svg) {
     flex: none;
-    margin-top: 4px;
+    align-self: flex-start;
+    font-size: var(--font-size-sm);
+    margin-top: calc((1lh - 16px) / 2);
   }
   .github-import-title {
     font-weight: var(--font-weight-semibold, 600);
