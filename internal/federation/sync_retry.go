@@ -139,8 +139,7 @@ func (s *SyncRetries) FederationSyncRetry(projectID int64) (api.FederationSyncRe
 	defer s.mu.Unlock()
 	state, ok := s.states[projectID]
 	pause, paused := s.hubs[s.projectHubs[projectID]]
-	now := time.Now()
-	if paused && (pause.nextAttemptAt.After(now) || pause.probeUntil.After(now)) {
+	if paused && pause.nextAttemptAt.After(time.Now()) {
 		if !ok {
 			return api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: pause.status, NextAttemptAt: pause.nextAttemptAt}, true
 		}
