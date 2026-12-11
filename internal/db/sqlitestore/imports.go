@@ -62,6 +62,9 @@ func (d *Store) importBatch(ctx context.Context, p db.ImportBatchParams) (db.Imp
 	if err := ensureProjectWritableTx(ctx, tx, p.ProjectID); err != nil {
 		return db.ImportBatchResult{}, nil, err
 	}
+	if err := publications.EnsureImportAllowed(ctx, tx, projectUID, p.Source); err != nil {
+		return db.ImportBatchResult{}, nil, err
+	}
 	if err := validateIssueSyncImportGuardTx(ctx, tx, p); err != nil {
 		return db.ImportBatchResult{}, nil, err
 	}
@@ -369,10 +372,11 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		(db.SameImportTimestamp(*mapping.SourceUpdatedAt, item.UpdatedAt) || item.UpdatedAt.After(*mapping.SourceUpdatedAt))
 	// Keep older observations from gaining current-version label authority on
 	// their next replay. The source timestamp is independent of local edits.
+	sourceBehind := mapping.SourceUpdatedAt != nil && mapping.SourceUpdatedAt.After(item.UpdatedAt)
 	sourceUpdatedAt := item.UpdatedAt
 	_, observedPresentation := p.ReconcileLabelsForUnchanged[item.ExternalID]
-	if (p.ReconcileLabelsForUnchanged != nil || p.ReconcileStatusForUnchanged) && mapping.SourceUpdatedAt != nil &&
-		(mapping.SourceUpdatedAt.After(sourceUpdatedAt) || (p.ReconcileLabelsForUnchanged != nil && !observedPresentation)) {
+	if mapping.SourceUpdatedAt != nil && (sourceBehind || ((p.ReconcileLabelsForUnchanged != nil || p.ReconcileStatusForUnchanged) &&
+		(mapping.SourceUpdatedAt.After(sourceUpdatedAt) || (p.ReconcileLabelsForUnchanged != nil && !observedPresentation)))) {
 		sourceUpdatedAt = *mapping.SourceUpdatedAt
 	}
 	updateMapping := func(issueID int64) error {
@@ -389,9 +393,16 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		if err != nil {
 			return nil, nil, err
 		}
+		// Record the source version as every other outcome does. A mapping
+		// first imported here would otherwise have none, and a provider that
+		// later stops tracking the object could not tell its unchanged content
+		// from new content.
+		if err := updateMapping(updated.ID); err != nil {
+			return nil, nil, err
+		}
 		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &evt, nil
 	}
-	if item.UpdatedAt.After(existing.UpdatedAt) {
+	if !sourceBehind && item.UpdatedAt.After(existing.UpdatedAt) {
 		updated, evt, err := d.updateImportedIssue(ctx, tx, p, item, existing, projectName)
 		if err != nil {
 			return nil, nil, err

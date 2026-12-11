@@ -146,7 +146,7 @@ func TestGroupModeReenablePreservesIdentityAndAllowsExplicitLegacyOptIn(t *testi
 	require.Error(t, err)
 }
 
-func TestGroupModeAllowsInitialTodoSelectionAtTwoWayOptIn(t *testing.T) {
+func TestGroupModeAllowsInitialTodoSelectionAtReenable(t *testing.T) {
 	ds := groupSchema()
 	ds.Properties[1].Groups[2].Name = "Waiting"
 	previous, err := ResolveConfig(ds, Selectors{}, "")
@@ -154,6 +154,13 @@ func TestGroupModeAllowsInitialTodoSelectionAtTwoWayOptIn(t *testing.T) {
 	require.Empty(t, previous.TodoGroupID)
 	next, err := ResolveConfig(ds, Selectors{StatusSync: "two-way", TodoGroup: "g-todo"}, "")
 	require.NoError(t, err)
+	require.NoError(t, ValidateReenable(previous, next))
+	previous, err = ResolveConfig(ds, Selectors{StatusSync: "one-way"}, "")
+	require.NoError(t, err)
+	require.Empty(t, previous.TodoGroupID)
+	next, err = ResolveConfig(ds, Selectors{StatusSync: "one-way", TodoGroup: "g-todo"}, "")
+	require.NoError(t, err)
+	require.Equal(t, previous.CompleteGroupID, next.CompleteGroupID)
 	require.NoError(t, ValidateReenable(previous, next))
 }
 
