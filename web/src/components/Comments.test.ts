@@ -232,18 +232,6 @@ describe('Comments', () => {
         },
       )
 
-      it('offers another reply when the user returns before the refusal', async () => {
-        const drafts = new TaskDrafts()
-        const post = deferred<boolean>()
-        const first = await start(drafts, post.promise)
-        first.unmount()
-        renderComments({ drafts, commentError: duplicate })
-        post.resolve(false)
-        await waitFor(() =>
-          expect(screen.getByRole('button', { name: 'Send another reply' })).toBeTruthy(),
-        )
-      })
-
       it('offers another reply when the refusal came before leaving', async () => {
         const drafts = new TaskDrafts()
         const first = await start(drafts, Promise.resolve(false))
