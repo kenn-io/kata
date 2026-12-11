@@ -330,11 +330,25 @@
       display: none;
     }
 
+    /* Tabs wrap to a second row so no label is cut off at the strip's edge. */
     .settings-view :global(.kit-tabs__list) {
+      flex-wrap: wrap;
       width: 100%;
       box-sizing: border-box;
       padding-inline: var(--layout-inset);
       scroll-padding-inline: var(--layout-inset);
+    }
+
+    /* Every row starts its label at the inset, as the first tab does. */
+    .settings-view :global(.kit-tabs__tab) {
+      padding-left: 0;
+      padding-right: calc(2 * var(--space-4));
+    }
+
+    .settings-view :global(.kit-tabs__tab::after),
+    .settings-view :global(.kit-tabs__tab:first-child::after) {
+      left: 0;
+      right: calc(2 * var(--space-4));
     }
   }
 </style>

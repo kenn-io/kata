@@ -181,6 +181,29 @@ test('Settings tabs keep direct links and keyboard focus visible on mobile', asy
   await expect(last).toHaveAttribute('aria-selected', 'true')
 })
 
+test.describe('on a phone', () => {
+  // Phone text renders wider than desktop text at the same viewport width.
+  test.use({ viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true })
+
+  test('Settings tabs show every label whole', async ({ page, kata }) => {
+    await kata.launch(page, '/kata?view=settings&section=attachments')
+    const tabs = page.getByRole('tablist', { name: 'Settings' })
+    await expect(page.getByRole('tab', { name: 'Attachments' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    const strip = (await tabs.boundingBox())!
+    const general = (await tabs.locator('.kit-tabs__label').first().boundingBox())!
+    for (const tab of await tabs.getByRole('tab').all()) {
+      const label = (await tab.locator('.kit-tabs__label').boundingBox())!
+      expect(label.x).toBeGreaterThanOrEqual(strip.x + 15)
+      expect(label.x + label.width).toBeLessThanOrEqual(strip.x + strip.width - 15)
+      // A tab that wraps to a later row starts at the same edge as General.
+      if (label.y > general.y + general.height) expect(label.x).toBeCloseTo(general.x, 0)
+    }
+  })
+})
+
 test('Settings selection updates keep keyboard focus in view', async ({ page, kata }) => {
   await page.setViewportSize({ width: 390, height: 800 })
   await kata.launch(page)
