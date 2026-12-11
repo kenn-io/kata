@@ -281,8 +281,6 @@ func TestSyncRetryReportsHubCooldown(t *testing.T) {
 	identity := [32]byte{1}
 	now := time.Now().UTC()
 	own := api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: http.StatusServiceUnavailable, Failures: 1, NextAttemptAt: now.Add(30 * time.Second)}
-	extended := own
-	extended.NextAttemptAt = now.Add(10 * time.Minute)
 	refused := api.FederationSyncRetry{Reason: syncRetryRefused, HTTPStatus: http.StatusForbidden, Failures: 1, NextAttemptAt: now.Add(time.Minute)}
 	for _, tc := range []struct {
 		name     string
@@ -293,7 +291,7 @@ func TestSyncRetryReportsHubCooldown(t *testing.T) {
 		later    int           // status of a second refusal recorded after the first; 0 for none
 		laterFor time.Duration // that refusal's own wait
 	}{
-		{"earlier unavailable schedule gets the cooldown's end", now, &HubStatusError{StatusCode: http.StatusServiceUnavailable}, extended, true, 0, 0},
+		{"earlier unavailable schedule keeps its own time", now, &HubStatusError{StatusCode: http.StatusServiceUnavailable}, own, true, 0, 0},
 		{"refused schedule keeps its own time", now, refusedSyncError(http.StatusForbidden), refused, true, 0, 0},
 		{"ended cooldown adds nothing", now.Add(-time.Hour), nil, api.FederationSyncRetry{}, false, 0, 0},
 		{"no schedule of its own gets the cooldown's status and end", now, nil, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: http.StatusTooManyRequests, NextAttemptAt: now.Add(10 * time.Minute)}, true, 0, 0},
@@ -315,6 +313,17 @@ func TestSyncRetryReportsHubCooldown(t *testing.T) {
 			require.Equal(t, tc.want, got)
 		})
 	}
+}
+
+func TestSyncRetryExpiredProjectFailureReportsHubCooldown(t *testing.T) {
+	now := time.Now().UTC()
+	retries := newSyncRetries(noJitter)
+	retries.retain(map[int64]string{1: retryHubKey("https://hub.example")})
+	retries.record(1, [32]byte{1}, &HubStatusError{StatusCode: http.StatusServiceUnavailable}, 30*time.Second, now.Add(-time.Minute))
+	retries.recordHubUnavailable("https://hub.example", 0, http.StatusTooManyRequests, 10*time.Minute, 30*time.Second, now)
+	got, ok := retries.FederationSyncRetry(1)
+	require.True(t, ok)
+	require.Equal(t, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: http.StatusTooManyRequests, NextAttemptAt: now.Add(10 * time.Minute)}, got)
 }
 
 func TestSyncRetryNilIsInert(t *testing.T) {
