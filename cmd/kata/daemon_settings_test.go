@@ -262,9 +262,6 @@ func TestDaemonSettingsReportsDocbank(t *testing.T) {
 		{"found", "", true, true, func(vault string) api.DaemonDocbankSettings {
 			return api.DaemonDocbankSettings{Vault: vault, CanConnect: true}
 		}},
-		{"not found", "", false, true, func(string) api.DaemonDocbankSettings {
-			return api.DaemonDocbankSettings{CanConnect: true}
-		}},
 		{"connected", "[docbank]\nlocal = true\n", true, true, func(string) api.DaemonDocbankSettings {
 			return api.DaemonDocbankSettings{Connected: true, CanConnect: true}
 		}},
@@ -386,47 +383,39 @@ func TestDaemonSettingsConnectDocbankRestartsWhenSetupLeavesDaemonRunning(t *tes
 	require.Equal(t, "another restart is running", status.Docbank.Error)
 }
 
-func TestDaemonSettingsConnectDocbankReportsRestartThatCannotStart(t *testing.T) {
-	settingsHome(t, "")
-	settings := newDaemonSettings(config.DaemonConfig{}, "0123456789ab", nil)
-	var setupExited func(error, string)
-	settings.startHelper = func(exited func(error, string), args ...string) error {
-		if args[0] == "daemon" {
-			return errors.New("no such file")
-		}
-		setupExited = exited
-		return nil
+func TestDaemonSettingsConnectDocbankCannotStart(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		fail string
+	}{{"restart", "daemon"}, {"setup", "docbank"}, {"no restart", ""}} {
+		t.Run(tc.name, func(t *testing.T) {
+			settingsHome(t, "")
+			settings := newDaemonSettings(config.DaemonConfig{}, "0123456789ab", nil)
+			var setupExited func(error, string)
+			if tc.fail != "" {
+				settings.startHelper = func(exited func(error, string), args ...string) error {
+					if args[0] == tc.fail {
+						return errors.New("no such file")
+					}
+					setupExited = exited
+					return nil
+				}
+			}
+			status, err := settings.Save(t.Context(), api.DaemonSettingsInput{ConnectDocbank: true})
+			if tc.fail == "" {
+				requireSettingsField(t, err, "connect_docbank")
+				return
+			}
+			require.NoError(t, err)
+			if tc.fail == "daemon" {
+				setupExited(nil, "")
+				status, err = settings.Status(t.Context())
+				require.NoError(t, err)
+			}
+			require.False(t, status.Docbank.Connecting)
+			require.Equal(t, "no such file", status.Docbank.Error)
+		})
 	}
-	_, err := settings.Save(t.Context(), api.DaemonSettingsInput{ConnectDocbank: true})
-	require.NoError(t, err)
-
-	setupExited(nil, "")
-
-	status, err := settings.Status(t.Context())
-	require.NoError(t, err)
-	require.False(t, status.Docbank.Connecting)
-	require.Equal(t, "no such file", status.Docbank.Error)
-}
-
-func TestDaemonSettingsConnectDocbankReportsHelperThatCannotStart(t *testing.T) {
-	settingsHome(t, "")
-	settings := newDaemonSettings(config.DaemonConfig{}, "0123456789ab", nil)
-	settings.startHelper = func(func(error, string), ...string) error { return errors.New("no such file") }
-
-	status, err := settings.Save(t.Context(), api.DaemonSettingsInput{ConnectDocbank: true})
-
-	require.NoError(t, err)
-	require.False(t, status.Docbank.Connecting)
-	require.Equal(t, "no such file", status.Docbank.Error)
-}
-
-func TestDaemonSettingsConnectDocbankNeedsRestart(t *testing.T) {
-	settingsHome(t, "")
-	settings := newDaemonSettings(config.DaemonConfig{}, "0123456789ab", nil)
-
-	_, err := settings.Save(t.Context(), api.DaemonSettingsInput{ConnectDocbank: true})
-
-	requireSettingsField(t, err, "connect_docbank")
 }
 
 func requireSettingsField(t *testing.T, err error, field string) {

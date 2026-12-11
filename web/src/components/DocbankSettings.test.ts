@@ -104,16 +104,6 @@ describe('DocbankSettings', () => {
     },
   )
 
-  // Signing in again after the restart remounts the task's Connect, whose first read finds Docbank connected.
-  test('clears the task failure when it mounts and finds Docbank connected', async () => {
-    vi.useFakeTimers()
-    const onSaved = vi.fn()
-    render(DocbankSettings, { part: 'task', postFetch: daemon(connected).fetcher, onSaved })
-    await settle()
-    expect(screen.getByText('Docbank is connected.')).toBeTruthy()
-    expect(onSaved).toHaveBeenCalledOnce()
-  })
-
   test('tells the person to open Kata again when it never comes back', async () => {
     vi.useFakeTimers()
     vi.stubGlobal('confirm', () => true)

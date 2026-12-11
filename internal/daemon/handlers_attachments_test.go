@@ -332,7 +332,8 @@ func TestAttachmentReadWithoutDocbankNamesSetup(t *testing.T) {
 
 	code, raw := env.Get(t, fmt.Sprintf("/api/v1/projects/%d/issues/%s/attachments/%s/content", p.ID, iss.ShortID, id))
 
-	assertAPIError(t, code, raw, http.StatusServiceUnavailable, "docbank_not_configured")
+	envelope := assertAPIError(t, code, raw, http.StatusServiceUnavailable, "docbank_not_configured")
+	require.Contains(t, envelope.Error.Hint, "kata docbank setup")
 }
 
 func TestAttachmentReportsUnresolvableKeyWithoutContactingDocbank(t *testing.T) {

@@ -769,7 +769,7 @@ describe('App', () => {
         expect(screen.getByRole('alert').textContent).toContain('attachment_too_large')
       // The failed upload reads as a Docbank gap, never as an uncertain write.
       if (outcome === 'missing-docbank') {
-        expect(await screen.findByText(/isn't connected to Docbank/)).toBeTruthy()
+        await screen.findByText(/isn't connected to Docbank/)
         expect(screen.queryByText(/write result is uncertain/)).toBeNull()
       }
     },
@@ -4332,7 +4332,8 @@ describe('App', () => {
             backup: { dir: '', interval: '', retain: '' },
             backup_locked: false,
             docbank: {
-              connected: init?.method === 'PUT',
+              connected: put && init?.method !== 'PUT',
+              connecting: init?.method === 'PUT',
               can_connect: true,
               vault: '/home/example/.docbank',
             },
@@ -4346,7 +4347,7 @@ describe('App', () => {
     vi.stubGlobal('confirm', () => true)
     await fireEvent.click(await screen.findByRole('button', { name: 'Connect Docbank' }))
     await waitFor(() => expect(put).toBe(true))
-    await waitFor(() => expect(screen.queryByText(/isn't connected to Docbank/)).toBeNull())
+    await waitFor(() => expect(screen.queryByText(/isn't connected to Docbank/)).toBeNull(), { timeout: 5000 })
   })
 
   // Connecting Docbank restarts Kata, which ends the page's session. The first

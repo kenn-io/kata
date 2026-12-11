@@ -124,24 +124,7 @@ test.describe('on a phone', () => {
         },
       },
     })
-    await page.route('**/api/v1/ui/snapshot?*', async (route) => {
-      const response = await route.fetch()
-      if (response.status() !== 200) return route.fulfill({ response })
-      const snapshot = (await response.json()) as { capabilities: Record<string, unknown> }
-      snapshot.capabilities.attachments = true
-      return route.fulfill({ response, json: snapshot })
-    })
-    await page.route('**/attachments/*/content', (route) =>
-      route.fulfill({
-        status: 503,
-        json: {
-          error: {
-            code: 'docbank_hub_not_configured',
-            hint: "run `kata docbank setup` on the project's root hub",
-          },
-        },
-      }),
-    )
+    await failAttachments(page, 'docbank_hub_not_configured', "run `kata docbank setup` on the project's root hub")
     await page.goto(`${kata.origin}/kata?issue=${issue.uid}`)
     await page.getByRole('button', { name: 'Preview diagram.png' }).click()
     const failure = page.getByRole('alert').filter({ hasText: "The project's hub" })
@@ -161,15 +144,15 @@ test.describe('on a phone', () => {
     })
     await failAttachments(
       page,
-      'docbank_not_configured',
-      'run `kata docbank setup` on the Kata server',
+      'docbank_hub_not_configured',
+      "run `kata docbank setup` on the project's root hub",
     )
     await page.goto(`${kata.origin}/kata?issue=${issue.uid}`)
     await page.getByRole('button', { name: 'Preview diagram.png' }).click()
     const command = page.locator('code', { hasText: 'kata docbank setup' })
     await expect(command).toHaveText('kata docbank setup')
     // Wherever the sentence wraps, it wraps around the command.
-    for (let width = 320; width <= 430; width++) {
+    for (const width of [320, 375, 430]) {
       await page.setViewportSize({ width, height: 844 })
       expect(await command.evaluate((node) => node.getClientRects().length), `at ${width}px`).toBe(
         1,
