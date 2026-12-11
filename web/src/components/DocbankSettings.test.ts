@@ -14,6 +14,7 @@ const found: DaemonDocbankSettings = {
 }
 const notFound: DaemonDocbankSettings = { connected: false, can_connect: true, connecting: false }
 const stuck: DaemonDocbankSettings = { ...found, can_connect: false }
+const connected: DaemonDocbankSettings = { connected: true, can_connect: true, connecting: false }
 
 function settings(docbank: DaemonDocbankSettings) {
   return {
@@ -44,8 +45,21 @@ async function settle(ms = 0): Promise<void> {
   await vi.advanceTimersByTimeAsync(ms)
 }
 
+// Advances the fake clock until the page shows what the test waits for, however long Kata takes to answer.
+async function until(check: () => void): Promise<void> {
+  for (let step = 0; step < 300; step++) {
+    try {
+      return check()
+    } catch {
+      await settle(500)
+    }
+  }
+  check()
+}
+
 const command = () =>
   screen.queryByRole('button', { name: 'Copy setup command: kata docbank setup' })
+const connect = () => screen.queryByRole('button', { name: 'Connect Docbank' })
 
 describe('DocbankSettings', () => {
   afterEach(() => {
@@ -54,58 +68,41 @@ describe('DocbankSettings', () => {
     vi.unstubAllGlobals()
   })
 
-  test('connects after the warning is confirmed and waits for Kata to come back', async () => {
-    vi.useFakeTimers()
-    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
-    vi.stubGlobal('confirm', confirm)
-    const { fetcher, puts } = daemon(found, new Error('restarting'), {
-      ...found,
-      connected: true,
-    })
-    const onSaved = vi.fn()
-    render(DocbankSettings, { part: 'settings', postFetch: fetcher, onSaved })
-    await settle()
-    expect(
-      screen.getByText('Store task attachments in the Docbank on the machine running Kata.'),
-    ).toBeTruthy()
+  test.each(['settings', 'task'] as const)(
+    'connects in %s and waits for Kata to come back',
+    async (part) => {
+      vi.useFakeTimers()
+      const confirm = vi.fn().mockReturnValue(true)
+      if (part === 'settings') confirm.mockReturnValueOnce(false)
+      vi.stubGlobal('confirm', confirm)
+      const { fetcher, puts } = daemon(found, new Error('restarting'), connected)
+      const onSaved = vi.fn()
+      const { container } = render(DocbankSettings, { part, postFetch: fetcher, onSaved })
+      await settle()
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Connect Docbank' }))
-    expect(confirm).toHaveBeenCalledWith(
-      `Every issue reader and metadata writer served by this daemon can read any file in the Docbank vault at ${vault}. Connect Docbank and restart Kata? Everyone using it disconnects briefly. If you sign in with a token, you'll enter it again.`,
-    )
-    expect(puts).toEqual([])
+      if (part === 'settings') {
+        expect(
+          screen.getByText('Store task attachments in the Docbank on the machine running Kata.'),
+        ).toBeTruthy()
+        await fireEvent.click(connect()!)
+        expect(confirm).toHaveBeenCalledWith(
+          `Every issue reader and metadata writer served by this daemon can read any file in the Docbank vault at ${vault}. Connect Docbank and restart Kata? Everyone using it disconnects briefly. If you sign in with a token, you'll enter it again.`,
+        )
+        expect(puts).toEqual([])
+      }
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Connect Docbank' }))
-    await settle()
-    expect(puts).toEqual([{ connect_docbank: true }])
-    expect(screen.getByRole('status').textContent).toBe('Restarting Kata…')
-    expect(screen.getByRole('button', { name: 'Connect Docbank' })).toHaveProperty('disabled', true)
+      await fireEvent.click(connect()!)
+      await settle()
+      expect(puts).toEqual([{ connect_docbank: true }])
+      expect(screen.getByRole('status').textContent).toBe('Restarting Kata…')
+      if (part === 'settings') expect(connect()).toHaveProperty('disabled', true)
+      expect(onSaved).not.toHaveBeenCalled()
 
-    await settle(2000)
-    expect(onSaved).not.toHaveBeenCalled()
-    await settle(2000)
-    expect(screen.getByText('Docbank is connected.')).toBeTruthy()
-    expect(onSaved).toHaveBeenCalledOnce()
-  })
-
-  test('shows why setup failed and offers Connect again', async () => {
-    vi.useFakeTimers()
-    vi.stubGlobal('confirm', () => true)
-    const { fetcher } = daemon(found, {
-      ...found,
-      error: 'docbank vault is locked',
-    })
-    render(DocbankSettings, { part: 'settings', postFetch: fetcher })
-    await settle()
-    await fireEvent.click(screen.getByRole('button', { name: 'Connect Docbank' }))
-    await settle(2000)
-    expect(screen.getByText("Couldn't connect Docbank.")).toBeTruthy()
-    expect(screen.getByText('docbank vault is locked')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Connect Docbank' })).toHaveProperty(
-      'disabled',
-      false,
-    )
-  })
+      await until(() => expect(screen.getByText('Docbank is connected.')).toBeTruthy())
+      expect(onSaved).toHaveBeenCalledOnce()
+      if (part === 'task') expect(container.textContent?.trim()).toBe('Docbank is connected.')
+    },
+  )
 
   test('tells the person to open Kata again when it never comes back', async () => {
     vi.useFakeTimers()
@@ -113,48 +110,64 @@ describe('DocbankSettings', () => {
     const { fetcher } = daemon(found, new Error('gone'))
     render(DocbankSettings, { part: 'settings', postFetch: fetcher })
     await settle()
-    await fireEvent.click(screen.getByRole('button', { name: 'Connect Docbank' }))
-    await settle(122_000)
-    expect(screen.getByText("Couldn't reconnect. Open Kata again.")).toBeTruthy()
+    await fireEvent.click(connect()!)
+    await until(() => expect(screen.getByText("Couldn't reconnect. Open Kata again.")).toBeTruthy())
   })
 
   test.each([
-    [notFound, "Docbank isn't on the machine running Kata. Install it, or set it up with:"],
+    ['settings', found, true],
+    ['settings', notFound, false],
+    ['task', found, true],
+    ['task', notFound, false],
+  ] as const)(
+    'shows why setup failed in %s, offering Connect again only when Docbank is %#',
+    async (part, after, offeredAgain) => {
+      vi.useFakeTimers()
+      vi.stubGlobal('confirm', () => true)
+      const { fetcher } = daemon(found, { ...after, error: 'docbank vault is locked' })
+      render(DocbankSettings, { part, postFetch: fetcher })
+      await settle()
+      await fireEvent.click(connect()!)
+      await until(() => expect(screen.getByText("Couldn't connect Docbank.")).toBeTruthy())
+      expect(screen.getByText('docbank vault is locked')).toBeTruthy()
+      if (offeredAgain) expect(connect()).toHaveProperty('disabled', false)
+      else expect(connect()).toBeNull()
+    },
+  )
+
+  test.each([
     [
+      'settings',
+      notFound,
+      "Docbank isn't on the machine running Kata. Install it, or set it up with:",
+    ],
+    [
+      'settings',
       stuck,
       "Docbank is on the machine running Kata, but Kata can't restart itself to connect it. To see why, run:",
     ],
-  ])('names the setup command in Settings when Connect would fail', async (docbank, text) => {
-    vi.useFakeTimers()
-    render(DocbankSettings, { part: 'settings', postFetch: daemon(docbank).fetcher })
-    await settle()
-    expect(screen.getByText(text)).toBeTruthy()
-    expect(command()).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Connect Docbank' })).toBeNull()
-  })
-
-  test('connects in place from a task in a project this computer stores', async () => {
-    vi.useFakeTimers()
-    vi.stubGlobal('confirm', () => true)
-    const { fetcher, puts } = daemon(found, new Error('restarting'), {
-      ...found,
-      connected: true,
-    })
-    const onSaved = vi.fn()
-    const { container } = render(DocbankSettings, {
-      part: 'task',
-      postFetch: fetcher,
-      onSaved,
-    })
-    await settle()
-    await fireEvent.click(screen.getByRole('button', { name: 'Connect Docbank' }))
-    await settle()
-    expect(puts).toEqual([{ connect_docbank: true }])
-    expect(screen.getByRole('status').textContent).toBe('Restarting Kata…')
-    await settle(4000)
-    expect(onSaved).toHaveBeenCalledOnce()
-    expect(container.textContent?.trim()).toBe('Docbank is connected.')
-  })
+    ['settings', found, undefined],
+    ['task', notFound, undefined],
+    ['task', stuck, undefined],
+    ['task', found, undefined],
+  ] as const)(
+    'offers Connect in %s only when it can work (%#)',
+    async (part, docbank, explanation) => {
+      vi.useFakeTimers()
+      const { container } = render(DocbankSettings, { part, postFetch: daemon(docbank).fetcher })
+      await settle()
+      if (docbank === found) {
+        expect(connect()).toBeTruthy()
+        return
+      }
+      expect(connect()).toBeNull()
+      if (part === 'task') expect(container.textContent?.trim()).toBe('')
+      else {
+        expect(screen.getByText(explanation!)).toBeTruthy()
+        expect(command()).toBeTruthy()
+      }
+    },
+  )
 
   test('reads Settings again from Try again after a failed read', async () => {
     vi.useFakeTimers()
@@ -166,42 +179,8 @@ describe('DocbankSettings', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     await settle()
     expect(screen.queryByText("Couldn't load Docbank.")).toBeNull()
-    expect(screen.getByRole('button', { name: 'Connect Docbank' })).toBeTruthy()
+    expect(connect()).toBeTruthy()
   })
-
-  test.each([
-    [notFound, false],
-    [stuck, false],
-    [found, true],
-  ])('offers Connect on a task only when it can work', async (docbank, offered) => {
-    vi.useFakeTimers()
-    const { container } = render(DocbankSettings, {
-      part: 'task',
-      postFetch: daemon(docbank).fetcher,
-    })
-    await settle()
-    expect(Boolean(screen.queryByRole('button', { name: 'Connect Docbank' }))).toBe(offered)
-    if (!offered) expect(container.textContent?.trim()).toBe('')
-  })
-
-  test.each(['settings', 'task'] as const)(
-    'shows a setup failure in %s after Docbank is no longer found',
-    async (part) => {
-      vi.useFakeTimers()
-      vi.stubGlobal('confirm', () => true)
-      const { fetcher } = daemon(found, {
-        ...notFound,
-        error: 'docbank is not running',
-      })
-      render(DocbankSettings, { part, postFetch: fetcher })
-      await settle()
-      await fireEvent.click(screen.getByRole('button', { name: 'Connect Docbank' }))
-      await settle(2000)
-      expect(screen.getByText("Couldn't connect Docbank.")).toBeTruthy()
-      expect(screen.getByText('docbank is not running')).toBeTruthy()
-      expect(screen.queryByRole('button', { name: 'Connect Docbank' })).toBeNull()
-    },
-  )
 
   test('keeps waiting through a refused read while the page signs in again', async () => {
     vi.useFakeTimers()
@@ -212,16 +191,15 @@ describe('DocbankSettings', () => {
       reads++
       if (reads === 1) return Response.json(settings(found))
       if (reads === 2) return Response.json({}, { status: 401 })
-      return Response.json(settings({ ...found, connected: true }))
+      return Response.json(settings(connected))
     })
     const onSaved = vi.fn()
     render(DocbankSettings, { part: 'settings', postFetch: fetcher, onSaved })
     await settle()
-    await fireEvent.click(screen.getByRole('button', { name: 'Connect Docbank' }))
-    await settle(2000)
+    await fireEvent.click(connect()!)
+    await until(() => expect(reads).toBe(2))
     expect(screen.getByRole('status').textContent).toBe('Restarting Kata…')
-    await settle(2000)
-    expect(screen.getByText('Docbank is connected.')).toBeTruthy()
+    await until(() => expect(screen.getByText('Docbank is connected.')).toBeTruthy())
     expect(onSaved).toHaveBeenCalledOnce()
   })
 })

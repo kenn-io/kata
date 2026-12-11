@@ -83,12 +83,14 @@ func TestDocbankForwardMapsHubCredentialRejection(t *testing.T) {
 		code           string
 		wantStatus     int
 		wantCode       string
+		wantMessage    string // checked when set
+		wantHint       string // a fragment, checked when set
 	}{
-		{"issues/a/uploads", http.MethodPost, http.StatusUnauthorized, "signature_invalid", http.StatusBadGateway, "hub_credential_rejected"},
-		{"issues/a/links", http.MethodPost, http.StatusForbidden, "auth_invalid", http.StatusBadGateway, "hub_credential_rejected"},
-		{"issues/a/links", http.MethodPost, http.StatusForbidden, "claim_denied", http.StatusForbidden, "claim_denied"},
-		{"issues/a/links", http.MethodPost, http.StatusForbidden, "docbank_outside_scope", http.StatusForbidden, "docbank_outside_scope"},
-		{"issues/a/uploads", http.MethodPost, http.StatusServiceUnavailable, "docbank_not_configured", http.StatusServiceUnavailable, "docbank_hub_not_configured"},
+		{"issues/a/uploads", http.MethodPost, http.StatusUnauthorized, "signature_invalid", http.StatusBadGateway, "hub_credential_rejected", "", ""},
+		{"issues/a/links", http.MethodPost, http.StatusForbidden, "auth_invalid", http.StatusBadGateway, "hub_credential_rejected", "", ""},
+		{"issues/a/links", http.MethodPost, http.StatusForbidden, "claim_denied", http.StatusForbidden, "claim_denied", "", "run kata federation lease acquire"},
+		{"issues/a/links", http.MethodPost, http.StatusForbidden, "docbank_outside_scope", http.StatusForbidden, "docbank_outside_scope", "", ""},
+		{"issues/a/uploads", http.MethodPost, http.StatusServiceUnavailable, "docbank_not_configured", http.StatusServiceUnavailable, "docbank_hub_not_configured", "docbank not configured on the project's hub", "run `kata docbank setup` on the project's root hub"},
 	} {
 		t.Run(tc.suffix+"/"+tc.code, func(t *testing.T) {
 			status, code = tc.status, tc.code
@@ -98,12 +100,11 @@ func TestDocbankForwardMapsHubCredentialRejection(t *testing.T) {
 			require.Equal(t, tc.wantStatus, apiErr.Status)
 			require.Equal(t, tc.wantCode, apiErr.Code)
 			require.NotContains(t, apiErr.Error(), "private remote detail")
-			if tc.code == "claim_denied" {
-				require.Contains(t, apiErr.Hint, "run kata federation lease acquire")
+			if tc.wantMessage != "" {
+				require.Equal(t, tc.wantMessage, apiErr.Message)
 			}
-			if tc.code == "docbank_not_configured" { // forwarded from the hub
-				require.Equal(t, "docbank not configured on the project's hub", apiErr.Message)
-				require.Equal(t, "run `kata docbank setup` on the project's root hub", apiErr.Hint)
+			if tc.wantHint != "" {
+				require.Contains(t, apiErr.Hint, tc.wantHint)
 			}
 		})
 	}

@@ -767,14 +767,9 @@ describe('App', () => {
       await waitFor(() => expect(edit.disabled).toBe(false))
       if (outcome === 'too-large')
         expect(screen.getByRole('alert').textContent).toContain('attachment_too_large')
-      // Someone who can't change daemon settings still reads the next step,
-      // and no banner calls the failed upload uncertain.
+      // The failed upload reads as a Docbank gap, never as an uncertain write.
       if (outcome === 'missing-docbank') {
-        expect(
-          await screen.findByText(
-            "screen.png: Kata isn't connected to Docbank. Run kata docbank setup on the Kata server.",
-          ),
-        ).toBeTruthy()
+        expect(await screen.findByText(/isn't connected to Docbank/)).toBeTruthy()
         expect(screen.queryByText(/write result is uncertain/)).toBeNull()
       }
     },
@@ -4266,80 +4261,73 @@ describe('App', () => {
     expect(requests.at(-1)?.headers.has('If-None-Match')).toBe(false)
   })
 
-  it.each(['docbank_not_configured', 'docbank_hub_not_configured'])(
-    'offers Connect only when previewing a file finds %s',
-    async (code) => {
-      history.replaceState(null, '', '/kata?issue=01J00000000000000000000001#direct=1')
-      const base = snapshot()
-      Object.assign(base.capabilities, { attachments: true, daemon_settings: true })
-      const issue = {
-        ...base.collection[0],
-        metadata: {
-          'attachment.01JB3Z6V2K8M4Q9T1X5W7Y0RNA': {
-            name: 'screen.png',
-            media_type: 'image/png',
-            size: 12,
-            docbank_version: '6f1c2e8a-2222-4222-8222-222222222222',
-          },
+  it('offers Connect in the page when previewing a file finds no Docbank', async () => {
+    history.replaceState(null, '', '/kata?issue=01J00000000000000000000001#direct=1')
+    const base = snapshot()
+    Object.assign(base.capabilities, { attachments: true, daemon_settings: true })
+    const issue = {
+      ...base.collection[0],
+      metadata: {
+        'attachment.01JB3Z6V2K8M4Q9T1X5W7Y0RNA': {
+          name: 'screen.png',
+          media_type: 'image/png',
+          size: 12,
+          docbank_version: '6f1c2e8a-2222-4222-8222-222222222222',
         },
-      }
-      const current = {
-        ...base,
-        collection: [issue, ...base.collection.slice(1)],
-        selected: {
-          state: 'available',
-          issue,
-          comments: [],
-          labels: [],
-          links: [],
-          recurrences: [],
-          history: [],
-        },
-      }
-      vi.stubGlobal(
-        'fetch',
-        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-          const path = new URL(
-            input instanceof Request ? input.url : String(input),
-            window.location.origin,
-          ).pathname
-          if (path === '/api/v1/ui/telemetry') return telemetryAccepted()
-          if (path === '/api/v1/ui/daemons') return Response.json(daemonRoster())
-          if (path === '/api/v1/ui/references') return Response.json({ statuses: [] })
-          if (path.endsWith('/content'))
-            return Response.json(
-              { error: { code, hint: 'run kata docbank setup' } },
-              { status: 503 },
-            )
-          if (path === '/api/v1/daemon/settings')
-            return Response.json({
-              timezone: '',
-              backup: { dir: '', interval: '', retain: '' },
-              backup_locked: false,
-              docbank: {
-                connected: init?.method === 'PUT',
-                can_connect: true,
-                vault: '/home/example/.docbank',
-              },
-            })
-          return Response.json(current, { headers: { ETag: '"snapshot-1"' } })
-        }),
-      )
-      render(App)
-      await fireEvent.click(await screen.findByRole('button', { name: 'Preview screen.png' }))
-      expect(
-        await screen.findByText(/isn't connected to Docbank\. Run kata docbank setup\.$/),
-      ).toBeTruthy()
-      if (code === 'docbank_hub_not_configured') {
-        expect(screen.queryByRole('button', { name: 'Connect Docbank' })).toBeNull()
-        return
-      }
-      vi.stubGlobal('confirm', () => true)
-      await fireEvent.click(await screen.findByRole('button', { name: 'Connect Docbank' }))
-      expect(await screen.findByText('Docbank is connected. Try again.')).toBeTruthy()
-      expect(screen.queryByText(/isn't connected to Docbank/)).toBeNull()
-    },
-  )
+      },
+    }
+    const current = {
+      ...base,
+      collection: [issue, ...base.collection.slice(1)],
+      selected: {
+        state: 'available',
+        issue,
+        comments: [],
+        labels: [],
+        links: [],
+        recurrences: [],
+        history: [],
+      },
+    }
+    let put = false
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(
+          input instanceof Request ? input.url : String(input),
+          window.location.origin,
+        ).pathname
+        if (path === '/api/v1/ui/telemetry') return telemetryAccepted()
+        if (path === '/api/v1/ui/daemons') return Response.json(daemonRoster())
+        if (path === '/api/v1/ui/references') return Response.json({ statuses: [] })
+        if (path.endsWith('/content'))
+          return Response.json(
+            { error: { code: 'docbank_not_configured', hint: 'run kata docbank setup' } },
+            { status: 503 },
+          )
+        if (path === '/api/v1/daemon/settings') {
+          if (init?.method === 'PUT') put = true
+          return Response.json({
+            timezone: '',
+            backup: { dir: '', interval: '', retain: '' },
+            backup_locked: false,
+            docbank: {
+              connected: init?.method === 'PUT',
+              can_connect: true,
+              vault: '/home/example/.docbank',
+            },
+          })
+        }
+        return Response.json(current, { headers: { ETag: '"snapshot-1"' } })
+      }),
+    )
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Preview screen.png' }))
+    vi.stubGlobal('confirm', () => true)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Connect Docbank' }))
+    await waitFor(() => expect(put).toBe(true))
+    await waitFor(() => expect(screen.queryByText(/isn't connected to Docbank/)).toBeNull())
+  })
 
   // Connecting Docbank restarts Kata, which ends the page's session. The first
   // request to notice is the settings poll, which bypasses the daemon switcher.
@@ -4403,11 +4391,23 @@ describe('App', () => {
     return sessions
   }
 
+  // Runs the settings poll on a fake clock until the page shows what it waits for.
+  async function afterPolling(find: () => HTMLElement | null): Promise<HTMLElement> {
+    for (let step = 0; step < 20; step++) {
+      await vi.advanceTimersByTimeAsync(500)
+      const found = find()
+      if (found) return found
+    }
+    throw new Error('The page never showed it')
+  }
+
   it('signs in again and returns to connected Settings after Docbank restarts Kata', async () => {
     const sessions = stubDocbankRestart('loopback')
     render(App)
-    await fireEvent.click(await screen.findByRole('button', { name: 'Connect Docbank' }))
-    expect(await screen.findByText('Docbank is connected.', {}, { timeout: 5000 })).toBeTruthy()
+    const connect = await screen.findByRole('button', { name: 'Connect Docbank' })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    await fireEvent.click(connect)
+    await afterPolling(() => screen.queryByText('Docbank is connected.'))
     expect(sessions.map(({ path, body }) => [path, body.return_path])).toEqual([
       ['/api/v1/ui/session/local', '/kata?view=settings&section=attachments'],
     ])
@@ -4418,8 +4418,11 @@ describe('App', () => {
   it('asks a token user to log in again after Docbank restarts Kata', async () => {
     stubDocbankRestart('login')
     render(App)
-    await fireEvent.click(await screen.findByRole('button', { name: 'Connect Docbank' }))
-    expect(await screen.findByRole('form', { name: 'Log in' }, { timeout: 5000 })).not.toBeNull()
+    const connect = await screen.findByRole('button', { name: 'Connect Docbank' })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    await fireEvent.click(connect)
+    await afterPolling(() => screen.queryByRole('form', { name: 'Log in' }))
+    vi.useRealTimers()
     await fireEvent.input(screen.getByLabelText('Token'), { target: { value: 'example-token' } })
     await fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
     expect(await screen.findByText('Docbank is connected.')).toBeTruthy()

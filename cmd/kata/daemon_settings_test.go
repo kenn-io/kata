@@ -271,6 +271,10 @@ func TestDaemonSettingsReportsDocbank(t *testing.T) {
 		{"cannot restart", "", true, false, func(vault string) api.DaemonDocbankSettings {
 			return api.DaemonDocbankSettings{Vault: vault}
 		}},
+		// A service manager owns the daemon, so setup's restart would not take effect.
+		{"socket activation", "socket_activation = 'systemd'\n", true, true, func(vault string) api.DaemonDocbankSettings {
+			return api.DaemonDocbankSettings{Vault: vault}
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home, _ := settingsHome(t, tc.config)
@@ -372,19 +376,6 @@ func TestDaemonSettingsConnectDocbankAsksForRestartWhenSetupLeavesDaemonRunning(
 	require.False(t, status.Docbank.Connecting)
 	require.Equal(t, "Docbank is set up. Restart Kata to connect it.", status.Docbank.Error)
 	require.Equal(t, [][]string{{"docbank", "setup", "--yes"}}, runs)
-}
-
-func TestDaemonSettingsCannotConnectUnderSocketActivation(t *testing.T) {
-	settingsHome(t, "socket_activation = 'systemd'\n")
-	cfg, err := config.ReadDaemonConfig()
-	require.NoError(t, err)
-	settings := newDaemonSettings(*cfg, "0123456789ab", nil)
-	settings.startHelper = func(func(error, string), ...string) error { return nil }
-
-	status, err := settings.Status(t.Context())
-
-	require.NoError(t, err)
-	require.False(t, status.Docbank.CanConnect)
 }
 
 func TestDaemonSettingsConnectDocbankReportsHelperThatCannotStart(t *testing.T) {
