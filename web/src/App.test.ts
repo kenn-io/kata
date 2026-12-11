@@ -3223,6 +3223,7 @@ describe('App', () => {
         JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
       )
       const created = snapshot()
+      const task = { ...created.collection[0]!, title: 'Book flights' }
       created.collection = []
       created.catalog[0]!.project.revision = 1
       if (outcome === 'event overlap') created.capabilities.updates = 'sse'
@@ -3299,6 +3300,10 @@ describe('App', () => {
             created.catalog[0]!.project.revision = 2
             return Response.json({ changed: true, project: created.catalog[0]!.project })
           }
+          if (request.method === 'POST' && path === '/api/v1/projects/7/issues') {
+            created.collection = [task]
+            return Response.json({ issue: task, changed: true })
+          }
           if (designationRefused && path === '/api/v1/ui/snapshot') recoveryReads += 1
           return new Response(JSON.stringify(accepted), {
             status: 200,
@@ -3366,6 +3371,7 @@ describe('App', () => {
           new URL(request.url).pathname === '/api/v1/projects/7/issues',
       )!
       expect(await issue.json()).toMatchObject({ title: 'Book flights' })
+      expect(await screen.findByRole('button', { name: /Book flights/ })).not.toBeNull()
     },
   )
 
