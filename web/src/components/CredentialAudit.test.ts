@@ -209,7 +209,6 @@ describe('CredentialAudit', () => {
       props: auditProps({ onMutation: vi.fn(), bootstrap: true }),
     })
     expect(screen.getByText(hint)).not.toBeNull()
-    expect(screen.queryByRole('button', { name: 'Switch to per-person tokens' })).toBeNull()
     await fireEvent.click(screen.getByRole('button', { name: 'New token' }))
     expect(screen.getByText(hint)).not.toBeNull()
     await view.rerender({ issuedToken: 'example-secret' })

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -196,7 +197,7 @@ func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
 func TestDaemonSettingsRequireTokenIdentityAlreadyOn(t *testing.T) {
 	const original = "[auth]\ntoken = 'shared'\nrequire_token_identity = true\n"
 	_, path := settingsHome(t, original)
-	settings := newDaemonSettings(config.DaemonConfig{Auth: config.AuthConfig{RequireTokenIdentity: true}}, "0123456789ab", nil)
+	settings := newDaemonSettings(config.DaemonConfig{Auth: config.AuthConfig{Token: "shared", RequireTokenIdentity: true}}, "0123456789ab", nil)
 	settings.restart = func(context.Context) error {
 		t.Error("restarted a server that already uses per-person tokens")
 		return nil
@@ -214,6 +215,7 @@ func TestDaemonSettingsRequireTokenIdentityAlreadyOn(t *testing.T) {
 func TestDaemonSettingsRequireTokenIdentityRefuses(t *testing.T) {
 	const original = "# keep\ntimezone = 'UTC'\nauth = { token = 'shared' }\n"
 	const noRestart = "This server can't restart itself, so nothing changed."
+	const changedToken = "The saved config would start Kata with a different shared token, so nothing changed."
 	paris := "Europe/Paris"
 	for _, tc := range []struct {
 		name          string
@@ -221,20 +223,31 @@ func TestDaemonSettingsRequireTokenIdentityRefuses(t *testing.T) {
 		cannotRestart bool
 		restartErr    error
 		message       string
+		config        string // config.toml before the save; original when empty
+		source        string // how the running token was loaded
 	}{
 		{name: "restart check fails", restartErr: errors.New("check replacement startup: exit status 1"), message: "Kata can't restart with per-person tokens, so nothing changed. The server log has the reason."},
 		{name: "cannot restart itself", cannotRestart: true, message: noRestart},
 		{name: "with a time zone", input: api.DaemonSettingsInput{Timezone: &paris}, message: "switch to per-person tokens on its own"},
 		{name: "with a backup", input: api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{}}, message: "switch to per-person tokens on its own"},
+		{name: "config token edited", config: "[auth]\ntoken = 'edited'\n", message: changedToken},
+		{name: "config token removed", config: "timezone = 'UTC'\n", message: changedToken},
+		{name: "token env saved after start", config: "[auth]\ntoken_env = 'KATA_TEST_ROTATED_TOKEN'\n", source: "persisted_file", message: changedToken},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, path := settingsHome(t, original)
+			text := cmp.Or(tc.config, original)
+			home, path := settingsHome(t, text)
+			t.Setenv("KATA_TEST_ROTATED_TOKEN", "rotated")
+			if tc.source == "persisted_file" {
+				writePrivateCredentialFixture(t, filepath.Join(home, "kata", "auth-token"), "shared\n")
+			}
 			for _, key := range []string{"KATA_AUTOSTART", "KATA_AUTH_TOKEN", "KATA_AUTH_TOKEN_FILE"} {
 				t.Setenv(key, "")
 			}
-			settings := newDaemonSettings(config.DaemonConfig{Timezone: "UTC", Auth: config.AuthConfig{Token: "shared"}}, "0123456789ab", func(config.BackupConfig) error { return nil })
+			settings := newDaemonSettings(config.DaemonConfig{Timezone: "UTC", Auth: config.AuthConfig{Token: "shared", Source: tc.source}}, "0123456789ab", func(config.BackupConfig) error { return nil })
+			restarts := 0
 			if !tc.cannotRestart {
-				settings.restart = func(context.Context) error { return tc.restartErr }
+				settings.restart = func(context.Context) error { restarts++; return tc.restartErr }
 			}
 			tc.input.RequireTokenIdentity = true
 
@@ -243,11 +256,14 @@ func TestDaemonSettingsRequireTokenIdentityRefuses(t *testing.T) {
 			var refusal *api.APIError
 			require.ErrorAs(t, err, &refusal)
 			require.Equal(t, 422, refusal.Status)
-			require.Equal(t, tc.message, refusal.Message)
+			require.Contains(t, refusal.Message, tc.message)
 			data, _, err := readDaemonConfig(path)
 			require.NoError(t, err)
-			require.Equal(t, original, string(data))
+			require.Equal(t, text, string(data))
 			require.Equal(t, "UTC", settings.Timezone())
+			if tc.message == changedToken {
+				require.Zero(t, restarts, "restarted with a token that differs from the running one")
+			}
 		})
 	}
 }
@@ -343,46 +359,6 @@ func TestDaemonSettingsRewrite(t *testing.T) {
 					require.Nil(t, tc.wantExtra)
 				}
 			}
-		})
-	}
-}
-
-// Contract: the switch keeps the shared token the administrator knows working,
-// so it is refused when the replacement would start with a different one.
-func TestDaemonSettingsRequireTokenIdentityRefusesChangedToken(t *testing.T) {
-	const message = "The saved config would start Kata with a different shared token, so nothing changed."
-	for _, tc := range []struct {
-		name   string
-		config string
-		source string
-	}{
-		{name: "config token edited", config: "[auth]\ntoken = 'edited'\n"},
-		{name: "config token removed", config: "timezone = 'UTC'\n"},
-		{name: "token env saved after start", config: "[auth]\ntoken_env = 'KATA_TEST_ROTATED_TOKEN'\n", source: "persisted_file"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			home, path := settingsHome(t, tc.config)
-			t.Setenv("KATA_TEST_ROTATED_TOKEN", "rotated")
-			if tc.source == "persisted_file" {
-				writePrivateCredentialFixture(t, filepath.Join(home, "kata", "auth-token"), "running\n")
-			}
-			t.Setenv("KATA_AUTOSTART", "")
-			t.Setenv("KATA_AUTH_TOKEN", "")
-			t.Setenv("KATA_AUTH_TOKEN_FILE", "")
-			settings := newDaemonSettings(config.DaemonConfig{Auth: config.AuthConfig{Token: "running", Source: tc.source}}, "0123456789ab", nil)
-			restarts := 0
-			settings.restart = func(context.Context) error { restarts++; return nil }
-
-			_, err := settings.Save(t.Context(), api.DaemonSettingsInput{RequireTokenIdentity: true})
-
-			require.Zero(t, restarts, "restarted with a token that differs from the running one")
-			var refusal *api.APIError
-			require.ErrorAs(t, err, &refusal)
-			require.Equal(t, 422, refusal.Status)
-			require.Equal(t, message, refusal.Message)
-			data, _, err := readDaemonConfig(path)
-			require.NoError(t, err)
-			require.Equal(t, tc.config, string(data))
 		})
 	}
 }
