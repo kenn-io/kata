@@ -5,5 +5,7 @@ import type { DaemonBackupInput } from './daemonBackupInput.ts'
 
 export interface DaemonSettingsInput {
   backup?: DaemonBackupInput
+  /** Connect the Docbank on the daemon's machine, as kata docbank setup --yes does, and restart the daemon. */
+  connect_docbank?: boolean
   timezone?: string
 }

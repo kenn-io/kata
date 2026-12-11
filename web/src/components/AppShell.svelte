@@ -82,6 +82,7 @@
   import SearchSettings from './SearchSettings.svelte'
   import SettingsView from './SettingsView.svelte'
   import DaemonSettings from './DaemonSettings.svelte'
+  import DocbankSettings from './DocbankSettings.svelte'
   import Sidebar from './Sidebar.svelte'
   import SplitLayout from './SplitLayout.svelte'
 
@@ -379,7 +380,7 @@
   let settingsSection = $derived.by<SettingsSectionID>(() => {
     const section = route.section ?? 'search'
     return (section === 'access' && !accessAdministrationAvailable && !credentialAuditAvailable) ||
-      (section === 'backups' && !daemonSettingsAvailable)
+      ((section === 'backups' || section === 'attachments') && !daemonSettingsAvailable)
       ? 'appearance'
       : section
   })
@@ -1292,6 +1293,16 @@
         >
           {#snippet general()}{@render daemonSettings('general')}{/snippet}
           {#snippet backups()}{@render daemonSettings('backups')}{/snippet}
+          {#snippet attachments()}
+            {#key `${activeDaemonID ?? 'direct'}:${draftFenceGeneration}`}
+              <DocbankSettings
+                part="settings"
+                postFetch={searchSettingsPostFetch}
+                authorized={canAdministerDaemon}
+                onSaved={onDaemonSettingsSaved}
+              />
+            {/key}
+          {/snippet}
           {#snippet search()}
             {#key activeDaemonID ?? 'direct'}
               <SearchSettings
@@ -1629,6 +1640,19 @@
   </div>
 {/snippet}
 
+{#snippet docbankConnect()}
+  {#if daemonSettingsAvailable}
+    {#key `${activeDaemonID ?? 'direct'}:${draftFenceGeneration}`}
+      <DocbankSettings
+        part="task"
+        postFetch={searchSettingsPostFetch}
+        authorized={canAdministerDaemon}
+        onSaved={onDaemonSettingsSaved}
+      />
+    {/key}
+  {/if}
+{/snippet}
+
 {#snippet detailPane()}
   <div class="detail-column">
     {#if projection.selected_state === 'available' && projection.selected_detail}
@@ -1658,6 +1682,7 @@
         onCloseGraph={closeGraph}
         attachmentsEnabled={Boolean(snapshot.capabilities.attachments)}
         {onUploadAttachment}
+        docbankMissing={docbankConnect}
         administrativeActionsAllowed={!scopedAuthority}
         {draftResetGeneration}
         {draftFenceGeneration}

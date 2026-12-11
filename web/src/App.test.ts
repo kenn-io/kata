@@ -673,7 +673,7 @@ describe('App', () => {
     expect(searches).toContain('Example')
   })
 
-  it.each(['saved', 'too-large'])(
+  it.each(['saved', 'too-large', 'missing-docbank'])(
     'refreshes authority and re-enables edit after a %s attachment upload',
     async (outcome) => {
       history.replaceState(null, '', '/kata?issue=01J00000000000000000000001#direct=1')
@@ -750,11 +750,30 @@ describe('App', () => {
         )
       else if (outcome === 'too-large')
         finish(Response.json({ error: { code: 'attachment_too_large' } }, { status: 413 }))
+      else
+        finish(
+          Response.json(
+            {
+              error: {
+                code: 'docbank_not_configured',
+                hint: 'run kata docbank setup on the Kata server',
+              },
+            },
+            { status: 503 },
+          ),
+        )
       if (outcome === 'saved')
         await waitFor(() => expect(snapshotReads).toBeGreaterThan(readsBeforeCompletion))
       await waitFor(() => expect(edit.disabled).toBe(false))
       if (outcome === 'too-large')
         expect(screen.getByRole('alert').textContent).toContain('attachment_too_large')
+      // Someone who can't change daemon settings still reads the next step.
+      if (outcome === 'missing-docbank')
+        expect(
+          await screen.findByText(
+            'screen.png docbank_not_configured: run kata docbank setup on the Kata server',
+          ),
+        ).toBeTruthy()
     },
   )
 
@@ -4242,6 +4261,155 @@ describe('App', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(requests.length).toBeGreaterThan(before))
     expect(requests.at(-1)?.headers.has('If-None-Match')).toBe(false)
+  })
+
+  it.each(['docbank_not_configured', 'docbank_hub_not_configured'])(
+    'offers Connect only when previewing a file finds %s',
+    async (code) => {
+      history.replaceState(null, '', '/kata?issue=01J00000000000000000000001#direct=1')
+      const base = snapshot()
+      Object.assign(base.capabilities, { attachments: true, daemon_settings: true })
+      const issue = {
+        ...base.collection[0],
+        metadata: {
+          'attachment.01JB3Z6V2K8M4Q9T1X5W7Y0RNA': {
+            name: 'screen.png',
+            media_type: 'image/png',
+            size: 12,
+            docbank_version: '6f1c2e8a-2222-4222-8222-222222222222',
+          },
+        },
+      }
+      const current = {
+        ...base,
+        collection: [issue, ...base.collection.slice(1)],
+        selected: {
+          state: 'available',
+          issue,
+          comments: [],
+          labels: [],
+          links: [],
+          recurrences: [],
+          history: [],
+        },
+      }
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL) => {
+          const path = new URL(
+            input instanceof Request ? input.url : String(input),
+            window.location.origin,
+          ).pathname
+          if (path === '/api/v1/ui/telemetry') return telemetryAccepted()
+          if (path === '/api/v1/ui/daemons') return Response.json(daemonRoster())
+          if (path === '/api/v1/ui/references') return Response.json({ statuses: [] })
+          if (path.endsWith('/content'))
+            return Response.json(
+              { error: { code, hint: 'run kata docbank setup' } },
+              { status: 503 },
+            )
+          if (path === '/api/v1/daemon/settings')
+            return Response.json({
+              timezone: '',
+              backup: { dir: '', interval: '', retain: '' },
+              backup_locked: false,
+              docbank: { connected: false, can_connect: true, vault: '/home/example/.docbank' },
+            })
+          return Response.json(current, { headers: { ETag: '"snapshot-1"' } })
+        }),
+      )
+      render(App)
+      await fireEvent.click(await screen.findByRole('button', { name: 'Preview screen.png' }))
+      expect(await screen.findByText(`${code}: run kata docbank setup`)).toBeTruthy()
+      if (code === 'docbank_not_configured')
+        expect(await screen.findByRole('button', { name: 'Connect Docbank' })).toBeTruthy()
+      else expect(screen.queryByRole('button', { name: 'Connect Docbank' })).toBeNull()
+    },
+  )
+
+  // Connecting Docbank restarts Kata, which ends the page's session. The first
+  // request to notice is the settings poll, which bypasses the daemon switcher.
+  function stubDocbankRestart(authentication: 'loopback' | 'login') {
+    vi.stubGlobal('confirm', () => true)
+    history.replaceState(null, '', '/kata?view=settings&section=attachments#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const live = snapshot()
+    const current = { ...live, capabilities: { ...live.capabilities, daemon_settings: true } }
+    const vault = '/home/example/.docbank'
+    let restarted = false
+    const sessions: { path: string; body: Record<string, unknown> }[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        const path = new URL(request.url).pathname
+        if (path === '/api/v1/ui/telemetry') return telemetryAccepted()
+        if (path === '/api/v1/ui/daemons') return Response.json(daemonRoster())
+        if (path === '/api/v1/ui/references') return Response.json({ statuses: [] })
+        if (path === '/api/v1/ui/session/local' || path === '/api/v1/ui/session/login') {
+          const body = await jsonRecord(request)
+          sessions.push({ path, body })
+          if (path === '/api/v1/ui/session/local' && authentication !== 'loopback')
+            return new Response('', { status: 404 })
+          return Response.json({
+            session: 'new-session',
+            csrf: 'new-csrf',
+            return_path: body.return_path,
+            writable: true,
+            updates: 'poll',
+            actor_policy: 'identity',
+          })
+        }
+        if (path === '/api/v1/daemon/settings') {
+          if (restarted && request.headers.get('X-Kata-Web-Session') !== 'new-session') {
+            return Response.json(
+              { status: 401, error: { code: 'unauthorized', message: 'session expired' } },
+              { status: 401, headers: { 'X-Kata-Web-Authentication': authentication } },
+            )
+          }
+          if (request.method === 'PUT') restarted = true
+          return Response.json({
+            timezone: '',
+            backup: { dir: '', interval: '', retain: '' },
+            backup_locked: false,
+            docbank: {
+              connected: restarted && request.method !== 'PUT',
+              can_connect: true,
+              connecting: request.method === 'PUT',
+              vault,
+            },
+          })
+        }
+        return Response.json(current, { headers: { ETag: '"snapshot-1"' } })
+      }),
+    )
+    return sessions
+  }
+
+  it('signs in again and returns to connected Settings after Docbank restarts Kata', async () => {
+    const sessions = stubDocbankRestart('loopback')
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Connect Docbank' }))
+    expect(await screen.findByText('Docbank is connected.', {}, { timeout: 5000 })).toBeTruthy()
+    expect(sessions.map(({ path, body }) => [path, body.return_path])).toEqual([
+      ['/api/v1/ui/session/local', '/kata?view=settings&section=attachments'],
+    ])
+    expect(screen.queryByRole('heading', { name: 'Sign in to Kata' })).toBeNull()
+    expect(window.location.search).toBe('?view=settings&section=attachments')
+  })
+
+  it('asks a token user to log in again after Docbank restarts Kata', async () => {
+    stubDocbankRestart('login')
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Connect Docbank' }))
+    expect(await screen.findByRole('form', { name: 'Log in' }, { timeout: 5000 })).not.toBeNull()
+    await fireEvent.input(screen.getByLabelText('Token'), { target: { value: 'example-token' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+    expect(await screen.findByText('Docbank is connected.')).toBeTruthy()
+    expect(window.location.search).toBe('?view=settings&section=attachments')
   })
 
   it('shows an imported GitHub issue in Inbox after an event', async () => {

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Button, CopyCommand, ImagePreview, VideoPlayer } from '@kenn-io/kit-ui'
   import { SvelteMap } from 'svelte/reactivity'
-  import { onDestroy, untrack } from 'svelte'
+  import { onDestroy, untrack, type Snippet } from 'svelte'
   import type { KataAttachment } from '../types.js'
 
   interface Props {
@@ -13,6 +13,8 @@
     uploadAttachment?: ((file: File) => Promise<void>) | undefined
     attachmentsEnabled?: boolean | undefined
     actionsDisabled?: boolean | undefined
+    /** Shown while an upload, preview, or download found no Docbank on this computer, such as a way to connect it. */
+    docbankMissing?: Snippet | undefined
   }
   let {
     attachments = {},
@@ -23,6 +25,7 @@
     uploadAttachment,
     attachmentsEnabled = false,
     actionsDisabled = false,
+    docbankMissing,
   }: Props = $props()
   const previews = new SvelteMap<string, string>()
   const states = new SvelteMap<string, string>()
@@ -34,6 +37,14 @@
   let uploadGeneration = 0
   const canUpload = $derived(attachmentsEnabled && Boolean(uploadAttachment))
   const uploadDisabled = $derived(uploading || actionsDisabled)
+  // Failures read "docbank_not_configured: <hint>"; a hub's own code doesn't match.
+  const showDocbankMissing = $derived(
+    Boolean(docbankMissing) &&
+      [...uploads.values(), ...states.values()].some(
+        (state) =>
+          state === 'docbank_not_configured' || state.startsWith('docbank_not_configured:'),
+      ),
+  )
   const entries = $derived(
     Object.entries(attachments).map(([id, e]) => {
       return {
@@ -136,6 +147,8 @@
     fileInput.value = ''
     const accepted = uploadGeneration
     uploading = true
+    const names = new Set(files.map((file) => file.name))
+    for (const file of uploads.keys()) if (names.has(file.name)) uploads.delete(file)
     for (const file of files) uploads.set(file, 'queued')
     for (const file of files) {
       if (accepted !== uploadGeneration) break
@@ -204,6 +217,7 @@
       {/if}
     </header>
     {#each uploads as [file, state] (file)}<span role="status">{file.name} {state}</span>{/each}
+    {#if showDocbankMissing}<div class="docbank-missing">{@render docbankMissing?.()}</div>{/if}
     {#if entries.length > 0}
       <ul>
         {#each entries as entry (entry.id)}
@@ -274,6 +288,12 @@
     gap: var(--space-4);
     min-height: 28px;
     padding-top: 3px;
+  }
+  .docbank-missing {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-4);
   }
   h3 {
     margin: 0;

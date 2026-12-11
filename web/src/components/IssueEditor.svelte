@@ -35,6 +35,7 @@
     selfActor = undefined,
     attachmentsEnabled = false,
     onUploadAttachment,
+    docbankMissing,
     selectedCommentUID,
     pending = false,
     navigationActive = true,
@@ -661,6 +662,7 @@
             : undefined}
           {attachmentsEnabled}
           actionsDisabled={actionsDisabled || detailInert}
+          {docbankMissing}
         />
       </div>
       <div>

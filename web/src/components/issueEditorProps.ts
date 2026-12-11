@@ -1,4 +1,5 @@
 import type { TypeaheadOption } from '@kenn-io/kit-ui'
+import type { Snippet } from 'svelte'
 
 import type { UIIssueReference } from '../lib/api/generated'
 import type { AttentionViewer } from '../lib/kata/attention'
@@ -26,6 +27,8 @@ export interface IssueEditorProps {
   selfActor?: string | undefined
   attachmentsEnabled?: boolean | undefined
   onUploadAttachment?: ((uid: string, file: File) => Promise<void>) | undefined
+  /** Shown in Attachments while a file action found no Docbank on this computer. */
+  docbankMissing?: Snippet | undefined
   // True while the task shows the list's copy and its comments load.
   pending?: boolean | undefined
   navigationActive?: boolean | undefined
