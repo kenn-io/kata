@@ -196,7 +196,7 @@ describe('CredentialAudit', () => {
       })
       await vi.advanceTimersByTimeAsync(120_000)
       expect(screen.getByRole('alert').textContent).toContain(
-        "Kata hasn't come back after two minutes. Check the server log: the switch may already be saved, so the next start uses per-person tokens unless you set require_token_identity = false in config.toml.",
+        "Kata hasn't come back after two minutes. The switch may already be saved. After the server restarts, check Access to see whether it took effect.",
       )
       expect(screen.getByRole('button', { name: 'Switch to per-person tokens' })).not.toBeNull()
     })
