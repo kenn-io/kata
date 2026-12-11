@@ -10,24 +10,37 @@ import (
 
 const federationSyncRetriesKey = "federation_sync_retries"
 
-// SaveFederationSyncRetries writes the runner leader's holds on the session that
-// holds the runner lock, stamping that session's pid in the same statement so
-// the pid always names the lock holder. Empty data removes the holds. The
-// connection's statement_timeout bounds a slow write.
+// SaveFederationSyncRetries writes the runner leader's holds, stamping the lease
+// session's pid so the pid names the lock holder. Empty data removes the holds.
+// It runs on the pool, so it never waits behind a lease check, and writes only
+// while the lease's token row still holds this lease's token: a former leader's
+// late save finds the successor's token and writes nothing. The pool's
+// statement_timeout bounds a slow write.
 func (s *Store) SaveFederationSyncRetries(ctx context.Context, data []byte) error {
-	s.federationLease.mu.Lock()
-	defer s.federationLease.mu.Unlock()
-	conn := s.federationLease.conn.Load()
-	if conn == nil {
+	lease := s.federationLease.held.Load()
+	if lease == nil {
 		return errors.New("postgres federation runner lease is not held")
 	}
+	return s.saveFederationSyncRetries(ctx, lease, data)
+}
+
+// federationLeaseGuard selects the token row with a share lock, which holds a
+// successor's token write until the save commits. A save that waited behind an
+// earlier token update checks the row again once that update commits.
+const federationLeaseGuard = `SELECT 1 FROM meta WHERE key=$1 AND value=$2 FOR SHARE`
+
+func (s *Store) saveFederationSyncRetries(ctx context.Context, lease *federationLease, data []byte) error {
 	var err error
 	if len(data) == 0 {
-		_, err = conn.ExecContext(ctx, `DELETE FROM meta WHERE key=$1`, federationSyncRetriesKey)
+		_, err = s.ExecContext(ctx, `WITH lease AS (`+federationLeaseGuard+`)
+			DELETE FROM meta WHERE key=$3 AND EXISTS (SELECT 1 FROM lease)`,
+			federationLeaseTokenKey, lease.token, federationSyncRetriesKey)
 	} else {
-		_, err = conn.ExecContext(ctx, `INSERT INTO meta(key,value)
-			VALUES($1, pg_catalog.jsonb_set($2::jsonb, '{pid}', pg_catalog.to_jsonb(pg_catalog.pg_backend_pid()))::text)
-			ON CONFLICT(key) DO UPDATE SET value=excluded.value`, federationSyncRetriesKey, string(data))
+		_, err = s.ExecContext(ctx, `WITH lease AS (`+federationLeaseGuard+`)
+			INSERT INTO meta(key,value)
+			SELECT $3, pg_catalog.jsonb_set($4::jsonb, '{pid}', pg_catalog.to_jsonb($5::int))::text FROM lease
+			ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
+			federationLeaseTokenKey, lease.token, federationSyncRetriesKey, string(data), lease.pid)
 	}
 	if err != nil {
 		return fmt.Errorf("write postgres federation sync retries: %w", err)
@@ -47,7 +60,7 @@ func (s *Store) SaveFederationSyncRetries(ctx context.Context, data []byte) erro
 // On another daemon, a save that keeps failing can leave an old hint until the
 // next successful save.
 func (s *Store) FederationSyncRetries(ctx context.Context) ([]byte, error) {
-	if s.federationLease.conn.Load() != nil {
+	if s.federationLease.held.Load() != nil {
 		return nil, nil
 	}
 	var value string
@@ -64,7 +77,7 @@ func (s *Store) FederationSyncRetries(ctx context.Context) ([]byte, error) {
 	}
 	// A status request that began before this daemon became leader can finish
 	// after it saved and cleared a hold whose empty save failed.
-	if s.federationLease.conn.Load() != nil || !pid.Valid {
+	if s.federationLease.held.Load() != nil || !pid.Valid {
 		return nil, nil
 	}
 	var stamp struct {

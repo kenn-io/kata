@@ -52,6 +52,7 @@ func TestFederationSyncRetriesFollowTheRunnerLock(t *testing.T) {
 	for meta, err := range leader.ExportMeta(ctx) {
 		require.NoError(t, err)
 		assert.NotEqual(t, "federation_sync_retries", meta.Key)
+		assert.NotEqual(t, "federation_runner_lease", meta.Key)
 	}
 
 	require.NoError(t, release())

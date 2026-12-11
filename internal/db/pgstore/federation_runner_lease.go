@@ -2,8 +2,10 @@ package pgstore
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"database/sql/driver"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -21,10 +23,24 @@ type federationRunnerLeaseState struct {
 	// and release operation so the runner and its monitor never drive pgx on
 	// that session concurrently.
 	mu sync.Mutex
-	// conn is stored under mu. FederationSyncRetries reads it without mu, so a
-	// status request never waits behind a stuck save.
-	conn atomic.Pointer[sql.Conn]
+	// held is stored under mu. FederationSyncRetries and saves read it without
+	// mu, so a status request or save never waits behind a stuck lease check.
+	held atomic.Pointer[federationLease]
 }
+
+// federationLease is one won runner lease. The pointer to it is published whole,
+// so a reader never sees a session without its token.
+type federationLease struct {
+	conn *sql.Conn
+	// token is random per lease. Saves write only while the token row still
+	// holds it, which keeps a former leader's late save from replacing its
+	// successor's.
+	token string
+	// pid is the lease session's backend pid, stamped on each save.
+	pid int64
+}
+
+var errFederationLeaseHeld = errors.New("postgres federation runner lease already held by this store")
 
 // federationRunnerLockMatch selects the pg_locks row of the runner lock named
 // by $1 on the current database. The query adds its own pid filter, if any.
@@ -43,14 +59,8 @@ func (s *Store) AcquireFederationRunnerLease(ctx context.Context) (func() error,
 	for {
 		conn, err := s.Conn(ctx)
 		if err != nil {
-			if ctx.Err() != nil {
-				return nil, standby, ctx.Err()
-			}
-			if !isFederationRunnerLeaseRetryable(err) {
-				return nil, standby, fmt.Errorf("reserve postgres federation runner lease connection: %w", mapSQLError(err, nil))
-			}
-			if waitErr := waitForFederationRunnerLeaseRetry(ctx); waitErr != nil {
-				return nil, standby, waitErr
+			if stop := failedFederationLeaseStep(ctx, err, "reserve postgres federation runner lease connection"); stop != nil {
+				return nil, standby, stop
 			}
 			continue
 		}
@@ -62,14 +72,8 @@ func (s *Store) AcquireFederationRunnerLease(ctx context.Context) (func() error,
 		)`, lockName).Scan(&acquired)
 		if err != nil {
 			_ = conn.Close()
-			if ctx.Err() != nil {
-				return nil, standby, ctx.Err()
-			}
-			if !isFederationRunnerLeaseRetryable(err) {
-				return nil, standby, fmt.Errorf("try postgres federation runner lease: %w", mapSQLError(err, nil))
-			}
-			if waitErr := waitForFederationRunnerLeaseRetry(ctx); waitErr != nil {
-				return nil, standby, waitErr
+			if stop := failedFederationLeaseStep(ctx, err, "try postgres federation runner lease"); stop != nil {
+				return nil, standby, stop
 			}
 			continue
 		}
@@ -82,13 +86,16 @@ func (s *Store) AcquireFederationRunnerLease(ctx context.Context) (func() error,
 			continue
 		}
 
-		s.federationLease.mu.Lock()
-		if !s.federationLease.conn.CompareAndSwap(nil, conn) {
-			s.federationLease.mu.Unlock()
-			_ = conn.Close()
-			return nil, standby, errors.New("postgres federation runner lease already held by this store")
+		lease, err := s.publishFederationLease(ctx, conn)
+		if errors.Is(err, errFederationLeaseHeld) {
+			return nil, standby, err
 		}
-		s.federationLease.mu.Unlock()
+		if err != nil {
+			if stop := failedFederationLeaseStep(ctx, err, "write postgres federation runner lease token"); stop != nil {
+				return nil, standby, stop
+			}
+			continue
+		}
 
 		var once sync.Once
 		var releaseErr error
@@ -96,11 +103,10 @@ func (s *Store) AcquireFederationRunnerLease(ctx context.Context) (func() error,
 			once.Do(func() {
 				s.federationLease.mu.Lock()
 				defer s.federationLease.mu.Unlock()
-				s.federationLease.conn.CompareAndSwap(conn, nil)
-				// Discard the dedicated session to release its advisory lock. A
-				// canceled lock check can break the connection, so sending an
+				s.federationLease.held.CompareAndSwap(lease, nil)
+				// A canceled lock check can break the connection, so sending an
 				// unlock query here can fail during normal shutdown.
-				releaseErr = conn.Raw(func(any) error { return driver.ErrBadConn })
+				releaseErr = discardFederationLeaseConn(lease.conn)
 				if errors.Is(releaseErr, driver.ErrBadConn) || errors.Is(releaseErr, sql.ErrConnDone) {
 					// ErrBadConn requests disposal; ErrConnDone means database/sql
 					// already disposed of the session after a failed query.
@@ -110,6 +116,60 @@ func (s *Store) AcquireFederationRunnerLease(ctx context.Context) (func() error,
 			return releaseErr
 		}, standby, nil
 	}
+}
+
+// failedFederationLeaseStep returns the error that ends the acquire loop after
+// a failed step, or nil when the loop should try again after a short wait.
+func failedFederationLeaseStep(ctx context.Context, err error, step string) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if !isFederationRunnerLeaseRetryable(err) {
+		return fmt.Errorf("%s: %w", step, mapSQLError(err, nil))
+	}
+	return waitForFederationRunnerLeaseRetry(ctx)
+}
+
+// federationLeaseTokenKey names the meta row that holds the current lease's
+// token. Export leaves it out.
+const federationLeaseTokenKey = "federation_runner_lease"
+
+// publishFederationLease records a new token for the lease won on conn, then
+// publishes the lease. The advisory lock belongs to conn's session, so any
+// failure discards that session rather than returning it to the pool with the
+// lock still held. A token write waits behind a former leader's save in flight.
+func (s *Store) publishFederationLease(ctx context.Context, conn *sql.Conn) (*federationLease, error) {
+	if s.federationLease.held.Load() != nil {
+		// Writing a token now would void the lease this store still holds.
+		_ = discardFederationLeaseConn(conn)
+		return nil, errFederationLeaseHeld
+	}
+	secret := make([]byte, 16)
+	if _, err := rand.Read(secret); err != nil {
+		_ = discardFederationLeaseConn(conn)
+		return nil, fmt.Errorf("create federation runner lease token: %w", err)
+	}
+	lease := &federationLease{conn: conn, token: hex.EncodeToString(secret)}
+	err := conn.QueryRowContext(ctx, `INSERT INTO meta(key,value) VALUES($1,$2)
+		ON CONFLICT(key) DO UPDATE SET value=excluded.value
+		RETURNING pg_catalog.pg_backend_pid()`, federationLeaseTokenKey, lease.token).Scan(&lease.pid)
+	if err != nil {
+		_ = discardFederationLeaseConn(conn)
+		return nil, err
+	}
+	s.federationLease.mu.Lock()
+	defer s.federationLease.mu.Unlock()
+	if !s.federationLease.held.CompareAndSwap(nil, lease) {
+		_ = discardFederationLeaseConn(conn)
+		return nil, errFederationLeaseHeld
+	}
+	return lease, nil
+}
+
+// discardFederationLeaseConn ends the lease session, which releases its
+// advisory lock.
+func discardFederationLeaseConn(conn *sql.Conn) error {
+	return conn.Raw(func(any) error { return driver.ErrBadConn })
 }
 
 func isFederationRunnerLeaseRetryable(err error) bool {
@@ -132,13 +192,13 @@ func isFederationRunnerLeaseRetryable(err error) bool {
 func (s *Store) ValidateFederationRunnerLease(ctx context.Context) error {
 	s.federationLease.mu.Lock()
 	defer s.federationLease.mu.Unlock()
-	conn := s.federationLease.conn.Load()
-	if conn == nil {
+	lease := s.federationLease.held.Load()
+	if lease == nil {
 		return errors.New("postgres federation runner lease is not held")
 	}
 	lockName := "kata:federation:runner:" + s.schema
 	var held bool
-	err := conn.QueryRowContext(ctx, `
+	err := lease.conn.QueryRowContext(ctx, `
 		SELECT EXISTS (
 			SELECT 1
 			  FROM pg_catalog.pg_locks

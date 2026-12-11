@@ -175,3 +175,15 @@ func AttachQueryRecorderForTest(t testing.TB, store *Store, dsn string, pgConfig
 	}
 	return recorder
 }
+
+// FederationLeaseForTest returns the token and session pid of the lease the
+// store holds, so a test can save as a lease it has since released.
+func FederationLeaseForTest(store *Store) (token string, pid int64) {
+	lease := store.federationLease.held.Load()
+	return lease.token, lease.pid
+}
+
+// SaveFederationSyncRetriesAsForTest saves as the lease named by token and pid.
+func SaveFederationSyncRetriesAsForTest(ctx context.Context, store *Store, token string, pid int64, data []byte) error {
+	return store.saveFederationSyncRetries(ctx, &federationLease{token: token, pid: pid}, data)
+}
