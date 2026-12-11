@@ -507,3 +507,81 @@ func TestDaemonSettingsRequireTokenIdentityAutostartKeepsConfiguredToken(t *test
 		})
 	}
 }
+
+// Contract: a server running on a generated auth-token file keeps that token
+// as the per-person bootstrap token, and a failed restart removes the line the
+// switch added.
+func TestDaemonSettingsSwitchPinsGeneratedToken(t *testing.T) {
+	home, path := settingsHome(t, "timezone = 'UTC'\n")
+	t.Setenv("KATA_AUTOSTART", "")
+	t.Setenv("KATA_AUTH_TOKEN", "")
+	t.Setenv("KATA_AUTH_TOKEN_FILE", "")
+	tokenPath := filepath.Join(home, "kata", "auth-token")
+	writePrivateCredentialFixture(t, tokenPath, "running\n")
+	settings := newDaemonSettings(config.DaemonConfig{Auth: config.AuthConfig{Token: "running", Source: "generated_file"}}, "0123456789ab", nil)
+	var helperFailed func()
+	settings.restart = func(context.Context) error { helperFailed = settings.revertTokenIdentity; return nil }
+
+	_, err := settings.Save(t.Context(), api.DaemonSettingsInput{RequireTokenIdentity: true})
+	require.NoError(t, err)
+	switched, err := config.ReadDaemonConfig()
+	require.NoError(t, err)
+	require.Equal(t, tokenPath, switched.Auth.TokenFile)
+
+	helperFailed()
+
+	data, _, err := readDaemonConfig(path)
+	require.NoError(t, err)
+	after, err := config.ReadDaemonConfig()
+	require.NoError(t, err)
+	require.Empty(t, after.Auth.TokenFile, string(data))
+}
+
+// Contract: a token source saved in config.toml after the daemon started is
+// the shared token the switch compares, so a different one is refused.
+func TestDaemonSettingsSwitchRefusesTokenEnvSavedAfterStart(t *testing.T) {
+	home, path := settingsHome(t, "[auth]\ntoken_env = 'KATA_TEST_ROTATED_TOKEN'\n")
+	t.Setenv("KATA_AUTOSTART", "")
+	t.Setenv("KATA_AUTH_TOKEN", "")
+	t.Setenv("KATA_AUTH_TOKEN_FILE", "")
+	t.Setenv("KATA_TEST_ROTATED_TOKEN", "rotated")
+	writePrivateCredentialFixture(t, filepath.Join(home, "kata", "auth-token"), "running\n")
+	settings := newDaemonSettings(config.DaemonConfig{Auth: config.AuthConfig{Token: "running", Source: "persisted_file"}}, "0123456789ab", nil)
+	restarts := 0
+	settings.restart = func(context.Context) error { restarts++; return nil }
+
+	_, err := settings.Save(t.Context(), api.DaemonSettingsInput{RequireTokenIdentity: true})
+
+	require.ErrorContains(t, err, "The saved config would start Kata with a different shared token, so nothing changed.")
+	require.Zero(t, restarts)
+	data, _, readErr := readDaemonConfig(path)
+	require.NoError(t, readErr)
+	require.NotContains(t, string(data), "token_file", string(data))
+}
+
+// Contract: a failed restart leaves an auth.token_file the administrator
+// already had, even when it names the saved auth-token file.
+func TestDaemonSettingsRevertKeepsConfiguredTokenFile(t *testing.T) {
+	home, path := settingsHome(t, "")
+	t.Setenv("KATA_AUTOSTART", "")
+	t.Setenv("KATA_AUTH_TOKEN", "")
+	t.Setenv("KATA_AUTH_TOKEN_FILE", "")
+	tokenPath := filepath.Join(home, "kata", "auth-token")
+	writePrivateCredentialFixture(t, tokenPath, "running\n")
+	require.NoError(t, os.WriteFile(path, []byte("[auth]\ntoken_file = '"+filepath.ToSlash(tokenPath)+"'\n"), 0o600))
+	settings := newDaemonSettings(config.DaemonConfig{Auth: config.AuthConfig{Token: "running", Source: "config"}}, "0123456789ab", nil)
+	var helperFailed func()
+	settings.restart = func(context.Context) error { helperFailed = settings.revertTokenIdentity; return nil }
+
+	_, err := settings.Save(t.Context(), api.DaemonSettingsInput{RequireTokenIdentity: true})
+	require.NoError(t, err)
+
+	helperFailed()
+
+	data, _, err := readDaemonConfig(path)
+	require.NoError(t, err)
+	after, err := config.ReadDaemonConfig()
+	require.NoError(t, err)
+	require.False(t, after.Auth.RequireTokenIdentity, string(data))
+	require.Equal(t, tokenPath, after.Auth.TokenFile, string(data))
+}
