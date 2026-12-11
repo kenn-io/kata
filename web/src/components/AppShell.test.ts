@@ -3407,7 +3407,7 @@ describe('AppShell', () => {
     expect(screen.queryByText('No projects yet')).toBeNull()
   })
 
-  test('offers Retry only while the connection is unavailable', async () => {
+  test('offers Retry while the connection is unavailable or stale', async () => {
     const onRetryConnection = vi.fn(async () => {})
     const props = {
       route: inboxRoute(),
@@ -3424,12 +3424,14 @@ describe('AppShell', () => {
     await fireEvent.click(within(strip).getByRole('button', { name: 'Retry' }))
     expect(onRetryConnection).toHaveBeenCalledOnce()
 
-    await view.rerender({ ...props, stale: false, reconnecting: true })
-    expect(
+    const retry = () =>
       within(screen.getByRole('status', { name: 'Active connection' })).queryByRole('button', {
         name: 'Retry',
-      }),
-    ).toBeNull()
+      })
+    await view.rerender({ ...props, stale: true, reconnecting: true })
+    expect(retry()).not.toBeNull()
+    await view.rerender({ ...props, stale: false, reconnecting: true })
+    expect(retry()).toBeNull()
   })
 
   test.each([

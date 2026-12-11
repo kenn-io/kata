@@ -128,6 +128,38 @@ describe('App', () => {
     },
   )
 
+  it('clears the failed-switch message from the connection strip on Retry', async () => {
+    const roster = daemonRoster()
+    roster.daemons.push({
+      id: 'example-remote',
+      url: 'https://daemon.example',
+      default: false,
+      auth: 'token',
+      health: 'connected',
+    })
+    localStorage.setItem(
+      'kata.web.workspace-state.v1',
+      JSON.stringify({
+        version: 1,
+        daemons: { 'example-remote': '/kata?issue=example-project%23abc4' },
+      }),
+    )
+    stubShortLink(() => {
+      throw new TypeError('connection failed')
+    }, roster)
+    render(App)
+    await fireEvent.click(
+      await screen.findByRole('button', { name: 'Switch Kata daemon: example-local' }),
+    )
+    await fireEvent.click(screen.getByRole('menuitemradio', { name: /example-remote/ }))
+    const strip = await screen.findByRole('status', { name: 'Active connection' })
+    await waitFor(() => expect(strip.textContent).toContain('Connection unavailable'))
+    await fireEvent.click(within(strip).getByRole('button', { name: 'Retry' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('status', { name: 'Active connection' })).toBeNull(),
+    )
+  })
+
   it('retries resolving a short link after a server failure', async () => {
     history.replaceState(null, '', '/kata?scope=example-project&issue=abc4')
     const resolutions: URL[] = []

@@ -318,7 +318,7 @@
           ? 'Credential expired'
           : reconnecting
             ? 'Reconnecting'
-            : stale || daemonError || activeConnection?.health === 'down'
+            : stale || daemonError
               ? 'Connection unavailable'
               : activeConnection?.health === 'upgrade_required'
                 ? 'Upgrade required'
@@ -1210,7 +1210,7 @@
       {#if stale}
         <span>Workspace data may be out of date. Editing is paused.</span>
       {/if}
-      {#if connectionStatus === 'Connection unavailable'}
+      {#if connectionStatus === 'Connection unavailable' || (stale && connectionStatus === 'Reconnecting')}
         <Button
           size="sm"
           label="Retry"

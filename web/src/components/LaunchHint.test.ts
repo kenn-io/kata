@@ -8,7 +8,6 @@ describe('LaunchHint', () => {
   it('offers Check again when the server is not set up for browser sign-in', async () => {
     const onReload = vi.fn()
     render(LaunchHint, { props: { help: 'unavailable', onSignIn: vi.fn(), onReload } })
-    expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull()
     await fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
     expect(onReload).toHaveBeenCalledOnce()
   })

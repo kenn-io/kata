@@ -25,8 +25,6 @@
   let loading = $state(false)
   let linking = $state(false)
   let readError = $state<string>()
-  // The folder that failed to open, kept apart from `path`, which can change during a load.
-  let failedPath = $state<string>()
   let linkError = $state<string>()
   let listFrame: HTMLDivElement | undefined = $state()
   let loadGeneration = 0
@@ -72,10 +70,8 @@
         if (editGeneration === pathEditGeneration && path === requestedPath) path = next.path
       }
     } catch (err) {
-      if (generation === loadGeneration) {
-        failedPath = nextPath
+      if (generation === loadGeneration)
         readError = err instanceof Error && err.message ? err.message : "Can't open this folder."
-      }
     } finally {
       if (generation === loadGeneration) loading = false
     }
@@ -141,7 +137,7 @@
             size="sm"
             label="Retry"
             disabled={linking}
-            onclick={() => void load(failedPath)}
+            onclick={() => void load(path.trim() ? path : undefined)}
           />
         </div>
       {:else}

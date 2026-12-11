@@ -1611,7 +1611,6 @@
   }
 
   async function retryConnection(): Promise<void> {
-    void refreshDaemonRoster()
     if (await startAuthority()) daemonError = undefined
   }
 
