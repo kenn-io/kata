@@ -58,8 +58,11 @@ func (s *Store) saveFederationSyncRetries(ctx context.Context, lease *federation
 // FederationSyncRetries returns the saved holds while the session that wrote
 // them still holds the runner lock, and nil otherwise: no row, no runner, a
 // different runner, or a value this reader cannot parse. A dead writer's row
-// stays in meta until the next leader saves a change, and its token no longer
-// matches the token row, even when the new leader's session reuses its pid.
+// stays in meta until the next leader saves a change. Once the new leader
+// writes its token, the old row's token no longer matches, even when the new
+// leader's session reuses the old pid. Between the new leader taking the lock
+// and writing its token, a reused pid can show the old row; the token write
+// can wait behind a former leader's save, so this has no fixed bound.
 //
 // The daemon that holds the lease reads its holds in memory, so it gets nothing
 // here, which keeps a failing save from leaving its own old row on screen.
