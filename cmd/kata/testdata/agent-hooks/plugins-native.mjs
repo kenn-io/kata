@@ -114,10 +114,8 @@ if(api!=='amp'){
   assert.match(await prompt('lookup-late-reject'),/contract:source/,'a lookup that fails after the timeout keeps the contract');
   await new Promise(resolve=>realSetTimeout(resolve,150));process.off('unhandledRejection',onRejection);
   assert.deepEqual(rejections,[],'a lookup that loses the timeout race leaves no unhandled rejection');
-  if(mode==='both'){
-   await contextMessages('both-child');await start('both-child');
-   assert.equal(lookups.get('both-child'),1,'user and project plugins share one lookup');
-  }
+  await contextMessages('both-child');await start('both-child');
+  assert.equal(lookups.get('both-child'),1,'plugins share one lookup of a session');
   const system=['authored'];for(const h of registrations)await h['experimental.chat.system.transform']?.({},{system});
   assert.match(system.slice(1).join('\n'),/contract:source/,'a v1 transform without a session id keeps the contract');
  }

@@ -1024,6 +1024,7 @@ export const KataPlugin = async ({ directory, client }) => {
     // TaskTool prompts also reach chat.message. Only a verified root session
     // may claim the launcher-owned attention ref; failed lookups skip writes.
     try {
+      // start() re-checks selection after the await: it can change during the lookup.
       if (!selected(adapter, cwd, "attention")) return;
       const session = await sessionInfo(input.sessionID);
       if (!session || session.parentID) return;
