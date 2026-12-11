@@ -965,10 +965,6 @@ func TestDaemonRestrictsUnixSocketToOwner(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows daemons listen on TCP")
 	}
-	resetFlags(t)
-	setupKataEnv(t)
-	t.Setenv("KATA_DSN", "")
-	t.Setenv("PORT", "")
 	// Short, to stay within the Unix socket path limit.
 	runtimeDir, err := os.MkdirTemp("", "kata-rt-")
 	require.NoError(t, err)
@@ -976,21 +972,19 @@ func TestDaemonRestrictsUnixSocketToOwner(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
 
 	// Leave the socket as umask 022 would, without changing the process umask.
-	socketPaths := make(chan string, 1)
 	originalListen := listenPrimaryDaemon
 	listenPrimaryDaemon = func(ctx context.Context, endpoint kitdaemon.Endpoint, opts ...kitdaemon.ListenOption) (net.Listener, error) {
 		ln, err := kitdaemon.Listen(ctx, endpoint, opts...)
 		if err != nil {
 			return nil, err
 		}
-		socketPaths <- endpoint.Address
 		return ln, os.Chmod(endpoint.Address, 0o755) //nolint:gosec // the permissive mode under test
 	}
 	t.Cleanup(func() { listenPrimaryDaemon = originalListen })
 
-	launchDaemonWithTimeout(t, "", 10*time.Second)
+	ns, _ := readRuntimeRecordFromStartedDaemon(t, "")
 
-	info, err := os.Stat(<-socketPaths)
+	info, err := os.Stat(filepath.Join(ns.SocketDir, "daemon.sock"))
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 }
@@ -1955,10 +1949,10 @@ func startDaemonWithFederationConfig(t *testing.T, configBody string) string {
 
 func launchDaemon(t *testing.T) string {
 	t.Helper()
-	return launchDaemonWithTimeout(t, "127.0.0.1:0", 10*time.Second)
+	return launchDaemonWithTimeout(t, 10*time.Second)
 }
 
-func launchDaemonWithTimeout(t *testing.T, listen string, startupTimeout time.Duration) string {
+func launchDaemonWithTimeout(t *testing.T, startupTimeout time.Duration) string {
 	t.Helper()
 	originalTelemetry := newTelemetryReporter
 	newTelemetryReporter = func(telemetry.Options) telemetry.Client {
@@ -1969,7 +1963,7 @@ func launchDaemonWithTimeout(t *testing.T, listen string, startupTimeout time.Du
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
-		done <- runDaemonWithListen(ctx, listen, false, false)
+		done <- runDaemonWithListen(ctx, "127.0.0.1:0", false, false)
 	}()
 	t.Cleanup(func() {
 		cancel()

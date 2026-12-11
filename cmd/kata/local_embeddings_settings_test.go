@@ -437,7 +437,7 @@ func TestSharedChoiceDaemonStartup(t *testing.T) {
 				t.Cleanup(func() { localEmbeddingsEndpoint = oldEndpoint })
 				localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) { return provider.URL, nil }
 			}
-			baseURL := launchDaemonWithTimeout(t, "127.0.0.1:0", 10*time.Second)
+			baseURL := launchDaemonWithTimeout(t, 10*time.Second)
 			status := getJSON[api.LocalEmbeddingsStatus](t, baseURL+"/api/v1/embeddings/local")
 			if scenario == "enabled" {
 				require.Equal(t, "built_in", status.Provider)
@@ -498,7 +498,7 @@ func TestSharedServerDaemonStartup(t *testing.T) {
 			}
 			if listed {
 				require.True(t, t.Run("create task", func(t *testing.T) {
-					createTask(t, launchDaemonWithTimeout(t, "127.0.0.1:0", 30*time.Second))
+					createTask(t, launchDaemonWithTimeout(t, 30*time.Second))
 				}))
 			}
 			documentSeen := make(chan struct{})
@@ -522,7 +522,7 @@ func TestSharedServerDaemonStartup(t *testing.T) {
 				apps = append(apps, "kata")
 			}
 			require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: provider.URL + "/v1", Model: "shared-model", Dimensions: 2, Apps: apps}))
-			baseURL := launchDaemonWithTimeout(t, "127.0.0.1:0", 30*time.Second)
+			baseURL := launchDaemonWithTimeout(t, 30*time.Second)
 			if listed {
 				status := getJSON[api.LocalEmbeddingsStatus](t, baseURL+"/api/v1/embeddings/local")
 				require.Equal(t, provider.URL+"/v1", status.Endpoint)
