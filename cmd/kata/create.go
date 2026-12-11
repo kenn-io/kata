@@ -242,9 +242,11 @@ stays unset.
 	return cmd
 }
 
-// checkCreateLinkSyntax checks link IDs before any project is known.
+// checkCreateLinkSyntax checks link IDs before any project is known. Parents
+// are compared against a name no project has, so alpha#abcd and beta#abcd stay
+// different issues.
 func checkCreateLinkSyntax(parent, blocks, blockedBy, related []string) error {
-	if _, err := singletonRefToWire(parent, "--parent", ""); err != nil {
+	if _, err := singletonRefToWire(parent, "--parent", "\x00"); err != nil {
 		return err
 	}
 	for _, link := range []struct {

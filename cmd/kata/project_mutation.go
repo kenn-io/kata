@@ -74,9 +74,7 @@ func prepareIssueMutation(cmd *cobra.Command, ref string, resolveNow bool) (*pro
 	if !errors.Is(err, errNoWorkspaceProject) || !unlinkedRef(err, ref) {
 		return p, issue, err
 	}
-	// With no .kata.toml the folder check never continues with a project:
-	// it reports, or kata init ran and the binding now exists.
-	if _, err := checkUnlinkedFolder(cmd, a, start, err); err != nil {
+	if err := checkUnlinkedFolder(cmd, a, start, err); err != nil {
 		return nil, resolvedIssueRef{}, err
 	}
 	return prepareIssueMutationWith(cmd, a, start, ref, resolveNow)

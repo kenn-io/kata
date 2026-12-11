@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -239,6 +240,18 @@ func TestInitOfferTypedBodyIsKeptExactly(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, body, edited.Body)
 	})
+}
+
+func TestInitOfferConflictingParentsFailBeforeAsking(t *testing.T) {
+	env, dir := offerEnv(t)
+
+	_, stderr, err := runAtTerminal(t, env, dir, "y\n", "create", "fix login", "--parent", "alpha#abcd", "--parent", "beta#abcd")
+
+	assert.Contains(t, requireCLIError(t, err, ExitValidation).Message, "--parent only accepts one ref")
+	assert.NotContains(t, stderr, initOfferPrompt)
+	assert.NoFileExists(t, filepath.Join(dir, config.ProjectConfigFilename))
+	_, err = env.DB.ProjectByName(t.Context(), "spoke-project")
+	require.ErrorIs(t, err, db.ErrNotFound)
 }
 
 func TestInitOfferBatchMoveAsksOnceBeforeMoving(t *testing.T) {
@@ -533,20 +546,34 @@ func TestInitOfferBindingNamesUnknownProject(t *testing.T) {
 		require.NoError(t, lookupErr)
 		assert.Equal(t, "issue_not_found", requireCLIError(t, err, ExitNotFound).Code)
 	})
-	t.Run("alias on active project", func(t *testing.T) {
-		env, dir := offerEnv(t)
-		_, issue := registeredCheckout(t, env, dir)
-		before := bind(t, dir, "named-project")
+	for _, answer := range []string{"y", "n"} {
+		t.Run("alias on active project, "+answer, func(t *testing.T) {
+			env, dir := offerEnv(t)
+			_, issue := registeredCheckout(t, env, dir)
+			before := bind(t, dir, "named-project")
+			stubIsTTY(t, false)
+			_, _, want := runCLIWithErr(t, env, dir, "close", issue.ShortID, "--wontfix", "-m", reason)
+			wantErr := requireCLIError(t, want, ExitNotFound)
 
-		_, stderr, err := runAtTerminal(t, env, dir, "y\n", "close", issue.ShortID, "--wontfix", "-m", reason)
+			_, stderr, err := runAtTerminal(t, env, dir, answer+"\n", "close", issue.ShortID, "--wontfix", "-m", reason)
 
-		require.NoError(t, err, stderr)
-		assert.NotContains(t, stderr, initOfferPrompt)
-		closed, err := env.DB.IssueByID(t.Context(), issue.ID)
-		require.NoError(t, err)
-		assert.Equal(t, "closed", closed.Status)
-		after, readErr := os.ReadFile(filepath.Join(dir, config.ProjectConfigFilename)) //nolint:gosec // test-controlled path
-		require.NoError(t, readErr)
-		assert.Equal(t, before, after)
-	})
+			assert.Contains(t, stderr, initOfferPrompt)
+			got, ok := errors.AsType[*cliError](err)
+			require.True(t, ok, "%v", err)
+			if answer == "y" {
+				assert.Equal(t, "project_alias_conflict", got.Code)
+			} else {
+				assert.Equal(t, wantErr.Message, got.Message)
+			}
+			still, err := env.DB.IssueByID(t.Context(), issue.ID)
+			require.NoError(t, err)
+			assert.Equal(t, "open", still.Status)
+			after, readErr := os.ReadFile(filepath.Join(dir, config.ProjectConfigFilename)) //nolint:gosec // test-controlled path
+			require.NoError(t, readErr)
+			assert.Equal(t, before, after)
+			// A later read sees the same unlinked folder the write saw.
+			_, _, err = runCLIWithErr(t, env, dir, "show", issue.ShortID)
+			assert.Equal(t, wantErr.Message, requireCLIError(t, err, ExitNotFound).Message)
+		})
+	}
 }

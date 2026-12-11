@@ -238,7 +238,7 @@ func resolveScopedTokenIssue(cmd *cobra.Command, a daemonAPI, raw string) (token
 	}
 	projectID, parsed, err := lookup()
 	if unlinkedRef(err, raw) {
-		projectID, parsed, err = recoverUnlinkedRef(cmd, a, start, raw, err, lookup)
+		projectID, parsed, err = recoverUnlinkedRef(cmd, a, start, err, lookup)
 	}
 	if err != nil {
 		return tokenScopeCLIOut{}, "", err

@@ -311,15 +311,13 @@ func confirmUpdate(cmd *cobra.Command, info *selfupdate.Info) error {
 	}
 	reader := bufio.NewReader(cmd.InOrStdin())
 	answer, _ := reader.ReadString('\n')
-	switch strings.ToLower(strings.TrimSpace(answer)) {
-	case "y", "yes":
+	if isYes(answer) {
 		return nil
-	default:
-		return &cliError{
-			Message:  "update cancelled",
-			Kind:     kindConfirm,
-			ExitCode: ExitConfirm,
-		}
+	}
+	return &cliError{
+		Message:  "update cancelled",
+		Kind:     kindConfirm,
+		ExitCode: ExitConfirm,
 	}
 }
 

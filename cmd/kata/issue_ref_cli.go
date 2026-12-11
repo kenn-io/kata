@@ -61,7 +61,7 @@ func resolveIssueRefForCommandWithOptions(
 	}
 	pid, issue, err := lookup()
 	if offer && unlinkedRef(err, ref) {
-		pid, issue, err = recoverUnlinkedRef(cmd, a, start, ref, err, lookup)
+		pid, issue, err = recoverUnlinkedRef(cmd, a, start, err, lookup)
 	}
 	if err != nil {
 		return nil, "", 0, resolvedIssueRef{}, err
@@ -70,24 +70,15 @@ func resolveIssueRefForCommandWithOptions(
 }
 
 // recoverUnlinkedRef handles a bare ref that found no project in this folder:
-// it continues with the folder's project, repeats lookup after kata init, or
-// returns the error to report.
+// it repeats lookup after kata init, or returns the error to report.
 func recoverUnlinkedRef(
-	cmd *cobra.Command, a daemonAPI, start, ref string, original error,
+	cmd *cobra.Command, a daemonAPI, start string, original error,
 	lookup func() (int64, resolvedIssueRef, error),
 ) (int64, resolvedIssueRef, error) {
-	project, err := checkUnlinkedFolder(cmd, a, start, original)
-	if err != nil {
+	if err := checkUnlinkedFolder(cmd, a, start, original); err != nil {
 		return 0, resolvedIssueRef{}, err
 	}
-	if project.ID == 0 {
-		return lookup()
-	}
-	parsed, err := ResolveRef(ref, project.Name)
-	if err != nil {
-		return 0, resolvedIssueRef{}, refError(err)
-	}
-	return project.ID, resolvedIssueRef{RefForAPI: parsed.RefForAPI, ProjectName: project.Name}, nil
+	return lookup()
 }
 
 func refError(err error) *cliError {

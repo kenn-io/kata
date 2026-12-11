@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -96,8 +95,13 @@ func readYesLine(r io.Reader) (bool, error) {
 			return false, err
 		}
 	}
-	answer := strings.ToLower(strings.TrimSpace(string(line)))
-	return answer == "y" || answer == "yes", nil
+	return isYes(string(line)), nil
+}
+
+// isYes reports whether a typed answer is y or yes, in any case.
+func isYes(answer string) bool {
+	answer = strings.ToLower(strings.TrimSpace(answer))
+	return answer == "y" || answer == "yes"
 }
 
 // offerInit runs lookup and, when it failed only because start isn't linked
@@ -127,45 +131,42 @@ func unlinkedRef(err error, ref string) bool {
 	return errors.Is(err, errNoWorkspaceProject) || ok && ce.Code == "project_not_initialized"
 }
 
-// checkUnlinkedFolder decides what to do when a bare ID found no project.
-// Both failures skip the daemon's alias lookup, so this asks it with the alias
-// alone, which never attaches the alias or rewrites .kata.toml. It returns the
-// project to continue with, a zero project when init ran, or an error.
-func checkUnlinkedFolder(cmd *cobra.Command, a daemonAPI, start string, original error) (projectRef, error) {
+// checkUnlinkedFolder decides whether to offer kata init when a bare ID found
+// no project. Both failures skip the daemon's alias lookup, so this asks it
+// with the alias alone, which never attaches the alias or rewrites
+// .kata.toml. It returns nil only when init ran.
+func checkUnlinkedFolder(cmd *cobra.Command, a daemonAPI, start string, original error) error {
 	if !canOfferInit(cmd, start) {
-		return projectRef{}, original
+		return original
 	}
 	disc, err := config.DiscoverPaths(start)
 	if err != nil {
-		return projectRef{}, original
+		return original
 	}
 	alias, err := config.ComputeAliasIdentity(a.ctx, disc)
 	if err != nil {
-		return projectRef{}, original
+		return original
 	}
 	linked := workspaceProjectName(start) != ""
-	project, err := resolveAliasOnly(a, alias)
-	switch {
-	case err == nil && linked:
-		return project, nil
+	switch err := resolveAlias(a, alias); {
 	case err == nil:
 	case aliasUnregistered(err):
 		// init uses .kata.toml's name when there is one, so its restore
 		// hint comes from the name lookup.
 		if linked && restoreHint(original) || !linked && restoreHint(err) {
-			return projectRef{}, original
+			return original
 		}
 	default:
-		return projectRef{}, original
+		return original
 	}
 	ran, err := askToInit(cmd, a, start)
 	if err != nil {
-		return projectRef{}, err
+		return err
 	}
 	if !ran {
-		return projectRef{}, original
+		return original
 	}
-	return projectRef{}, nil
+	return nil
 }
 
 func aliasUnregistered(err error) bool {
@@ -173,26 +174,18 @@ func aliasUnregistered(err error) bool {
 	return ok && ce.Code == "project_not_initialized" && strings.HasSuffix(ce.Message, "is not registered")
 }
 
-func resolveAliasOnly(a daemonAPI, alias config.AliasInfo) (projectRef, error) {
+// resolveAlias reports the daemon's answer for the alias alone.
+func resolveAlias(a daemonAPI, alias config.AliasInfo) error {
 	apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
 	if err != nil {
-		return projectRef{}, err
+		return err
 	}
 	body := generated.ResolveProjectBody{Alias: &generated.AliasInput{Identity: alias.Identity, Kind: alias.Kind}}
 	response, callErr := apiClient.ResolveProjectWithResponse(a.ctx, &generated.ResolveProjectRequestOptions{Body: &body})
 	if response == nil {
-		return projectRef{}, externalCLITransportError(response, callErr)
+		return externalCLITransportError(response, callErr)
 	}
-	if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
-		return projectRef{}, err
-	}
-	var resolved struct {
-		Project projectRef `json:"project"`
-	}
-	if err := json.Unmarshal(response.Body, &resolved); err != nil {
-		return projectRef{}, err
-	}
-	return resolved.Project, nil
+	return externalCLIResponseError(response.StatusCode, response.Body, callErr)
 }
 
 // send runs a write once, and once more when the daemon refused it only
