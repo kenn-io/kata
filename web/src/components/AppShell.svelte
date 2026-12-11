@@ -1640,14 +1640,17 @@
   </div>
 {/snippet}
 
-{#snippet docbankConnect()}
+{#snippet docbankConnect(connected: () => void)}
   {#if daemonSettingsAvailable}
     {#key `${activeDaemonID ?? 'direct'}:${draftFenceGeneration}`}
       <DocbankSettings
         part="task"
         postFetch={searchSettingsPostFetch}
         authorized={canAdministerDaemon}
-        onSaved={onDaemonSettingsSaved}
+        onSaved={() => {
+          connected()
+          onDaemonSettingsSaved()
+        }}
       />
     {/key}
   {/if}

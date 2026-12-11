@@ -912,8 +912,14 @@
       failure = attachmentFailure(result.data)
       return result
     })
-    if (!accepted)
-      throw new Error(failure ?? mutationMessage(mutationState) ?? 'attachment_upload_failed')
+    if (!accepted) throw new Error(attachmentError(failure))
+  }
+
+  // A missing Docbank is a known failure that Attachments names, so it doesn't
+  // leave the banner calling the write uncertain.
+  function attachmentError(failure: string | undefined): string {
+    if (failure) mutationState = { kind: 'idle' }
+    return failure ?? mutationMessage(mutationState) ?? 'attachment_upload_failed'
   }
 
   // A missing Docbank comes back as 503, which the mutation state reports as

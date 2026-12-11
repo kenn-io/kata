@@ -131,7 +131,7 @@ it('shows an unavailable state while preserving name, type and size', async () =
     },
   })
   await fireEvent.click(screen.getByRole('button', { name: 'Preview screen.png' }))
-  await waitFor(() => expect(screen.getByText('docbank_not_configured')).toBeTruthy())
+  await waitFor(() => expect(screen.getByText("Kata isn't connected to Docbank.")).toBeTruthy())
   expect(screen.getByText('screen.png')).toBeTruthy()
   expect(screen.getByText('12 B · PNG image')).toBeTruthy()
 })
@@ -306,7 +306,7 @@ it('offers Connect after an upload finds no Docbank, until that file is chosen a
   const input = view.container.querySelector('input[type="file"]')!
   await fireEvent.change(input, { target: { files: [new File(['a'], 'a.txt')] } })
   await waitFor(() => expect(screen.getByText('Connect here')).toBeTruthy())
-  expect(screen.getByText('a.txt docbank_not_configured: run kata docbank setup on the Kata server')).toBeTruthy()
+  expect(screen.getByText("a.txt: Kata isn't connected to Docbank. Run kata docbank setup on the Kata server.")).toBeTruthy()
 
   await fireEvent.change(input, { target: { files: [new File(['a'], 'a.txt')] } })
   await waitFor(() => expect(uploadAttachment).toHaveBeenCalledTimes(2))
@@ -360,3 +360,119 @@ it('keeps Connect when a later file in a batch fails for another reason', async 
   await waitFor(() => expect(screen.getByText(/invalid_attachment_name/)).toBeTruthy())
   expect(screen.getByText('Connect here')).toBeTruthy()
 })
+
+it("names a missing Docbank in a sentence with its command as code", async () => {
+  const uploadAttachment = vi
+    .fn()
+    .mockRejectedValueOnce(
+      new Error(
+        "docbank_not_configured: run `kata docbank setup` on the Kata server",
+      ),
+    );
+  const view = render(IssueAttachments, {
+    attachmentsEnabled: true,
+    attachments: { [id]: entry },
+    baseURL: "/attachments",
+    uploadAttachment,
+    fetchAttachment: async () => {
+      throw new Error(
+        "docbank_hub_not_configured: run `kata docbank setup` on the project's root hub",
+      );
+    },
+  });
+  await fireEvent.change(view.container.querySelector('input[type="file"]')!, {
+    target: { files: [new File(["a"], "a.txt")] },
+  });
+  await fireEvent.click(
+    screen.getByRole("button", { name: "Preview screen.png" }),
+  );
+  const local = await screen.findByText(
+    (_, node) =>
+      node?.tagName === "SPAN" &&
+      node.textContent?.startsWith("a.txt:") === true,
+  );
+  expect(local.textContent).toBe(
+    "a.txt: Kata isn't connected to Docbank. Run kata docbank setup on the Kata server.",
+  );
+  expect(local.querySelector("code")?.textContent).toBe("kata docbank setup");
+  const hub = await screen.findByText(
+    (_, node) =>
+      node?.tagName === "SPAN" &&
+      node.textContent?.startsWith("The project's hub") === true,
+  );
+  expect(hub.textContent).toBe(
+    "The project's hub isn't connected to Docbank. Run kata docbank setup on the project's root hub.",
+  );
+  expect(hub.querySelector("code")?.textContent).toBe("kata docbank setup");
+  expect(view.container.textContent).not.toMatch(/docbank_|`/);
+});
+
+it("offers Connect under the file whose preview found no Docbank", async () => {
+  const view = render(IssueAttachments, {
+    attachmentsEnabled: true,
+    attachments: { [id]: entry },
+    baseURL: "/attachments",
+    fetchAttachment: async () => {
+      throw new Error(
+        "docbank_not_configured: run `kata docbank setup` on the Kata server",
+      );
+    },
+    docbankMissing,
+  });
+  await fireEvent.click(
+    screen.getByRole("button", { name: "Preview screen.png" }),
+  );
+  const connect = await screen.findByText("Connect here");
+  const row = view.container.querySelector(`[id="kata-attachment-${id}"]`)!;
+  expect(row.contains(connect)).toBe(true);
+  const failure = screen.getByText(/isn't connected to Docbank/);
+  expect(
+    failure.compareDocumentPosition(connect) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+});
+
+it("replaces Docbank failures once Connect reports Docbank connected", async () => {
+  const connectable = createRawSnippet((connected: () => () => void) => ({
+    render: () => "<button>Connect here</button>",
+    setup: (node) => {
+      node.addEventListener("click", () => connected()());
+    },
+  }));
+  const uploadAttachment = vi
+    .fn()
+    .mockRejectedValueOnce(
+      new Error(
+        "docbank_not_configured: run `kata docbank setup` on the Kata server",
+      ),
+    );
+  const view = render(IssueAttachments, {
+    attachmentsEnabled: true,
+    attachments: { [id]: entry },
+    baseURL: "/attachments",
+    uploadAttachment,
+    fetchAttachment: async () => {
+      throw new Error(
+        "docbank_not_configured: run `kata docbank setup` on the Kata server",
+      );
+    },
+    docbankMissing: connectable,
+  });
+  await fireEvent.change(view.container.querySelector('input[type="file"]')!, {
+    target: { files: [new File(["a"], "a.txt")] },
+  });
+  await fireEvent.click(
+    screen.getByRole("button", { name: "Preview screen.png" }),
+  );
+  await waitFor(() =>
+    expect(screen.getAllByText(/isn't connected to Docbank/)).toHaveLength(2),
+  );
+  await fireEvent.click(screen.getByRole("button", { name: "Connect here" }));
+  await waitFor(() =>
+    expect(screen.queryByText(/isn't connected to Docbank/)).toBeNull(),
+  );
+  expect(
+    screen.getByText("a.txt: Docbank is connected. Try again."),
+  ).toBeTruthy();
+  expect(screen.getByText("Docbank is connected. Try again.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Connect here" })).toBeNull();
+});

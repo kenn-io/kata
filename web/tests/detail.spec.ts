@@ -105,3 +105,49 @@ test('comments, links, checklist, and history update without API fan-out', async
   await expect(page.getByRole('region', { name: 'Links' })).toContainText(peer.short_id)
   await expect(page.getByRole('heading', { name: 'History' })).toBeVisible()
 })
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+
+  test("gives a file's failure the row's full width", async ({ page, kata }) => {
+    const credentials = await kata.launch(page)
+    const issue = await kata.seedIssue(page, credentials, {
+      title: 'Example file',
+      metadata: {
+        'attachment.01JB3Z6V2K8M4Q9T1X5W7Y0RNA': {
+          name: 'diagram.png',
+          media_type: 'image/png',
+          size: 146,
+          docbank_version: '6f1c2e8a-2222-4222-8222-222222222222',
+        },
+      },
+    })
+    await page.route('**/api/v1/ui/snapshot?*', async (route) => {
+      const response = await route.fetch()
+      if (response.status() !== 200) return route.fulfill({ response })
+      const snapshot = (await response.json()) as { capabilities: Record<string, unknown> }
+      snapshot.capabilities.attachments = true
+      return route.fulfill({ response, json: snapshot })
+    })
+    await page.route('**/attachments/*/content', (route) =>
+      route.fulfill({
+        status: 503,
+        json: {
+          error: {
+            code: 'docbank_hub_not_configured',
+            hint: "run `kata docbank setup` on the project's root hub",
+          },
+        },
+      }),
+    )
+    await page.goto(`${kata.origin}/kata?issue=${issue.uid}`)
+    await page.getByRole('button', { name: 'Preview diagram.png' }).click()
+    const failure = page.getByRole('status').filter({ hasText: "The project's hub" })
+    await expect(failure).toBeVisible()
+    const row = (await page
+      .locator('[id="kata-attachment-01JB3Z6V2K8M4Q9T1X5W7Y0RNA"]')
+      .boundingBox())!
+    const box = (await failure.boundingBox())!
+    expect(box.width).toBeGreaterThan(row.width - 2)
+  })
+})

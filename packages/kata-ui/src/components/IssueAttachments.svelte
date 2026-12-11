@@ -13,8 +13,12 @@
     uploadAttachment?: ((file: File) => Promise<void>) | undefined
     attachmentsEnabled?: boolean | undefined
     actionsDisabled?: boolean | undefined
-    /** Shown while an upload, preview, or download found no Docbank on this computer, such as a way to connect it. */
-    docbankMissing?: Snippet | undefined
+    /**
+     * Shown while an upload, preview, or download found no Docbank on this
+     * computer, such as a way to connect it. Call its argument once Docbank
+     * connects.
+     */
+    docbankMissing?: Snippet<[() => void]> | undefined
   }
   let {
     attachments = {},
@@ -37,14 +41,28 @@
   let uploadGeneration = 0
   const canUpload = $derived(attachmentsEnabled && Boolean(uploadAttachment))
   const uploadDisabled = $derived(uploading || actionsDisabled)
+  const docbankMessages: Record<string, string> = {
+    docbank_not_configured: "Kata isn't connected to Docbank.",
+    docbank_hub_not_configured: "The project's hub isn't connected to Docbank.",
+    docbank_connected: 'Docbank is connected. Try again.',
+  }
   // Failures read "docbank_not_configured: <hint>"; a hub's own code doesn't match.
-  const showDocbankMissing = $derived(
-    Boolean(docbankMissing) &&
-      [...uploads.values(), ...states.values()].some(
-        (state) =>
-          state === 'docbank_not_configured' || state.startsWith('docbank_not_configured:'),
-      ),
-  )
+  function docbankMissed(state: string | undefined): boolean {
+    return state === 'docbank_not_configured' || !!state?.startsWith('docbank_not_configured:')
+  }
+  // "Kata isn't connected to Docbank. Run `kata docbank setup` …": a sentence, then the hint with its command as code.
+  function describe(state: string): { message: string; hint: string[] } | undefined {
+    const split = state.indexOf(':')
+    const message = docbankMessages[split < 0 ? state : state.slice(0, split)]
+    if (!message) return undefined
+    const hint = split < 0 ? '' : state.slice(split + 1).trim()
+    const sentence = hint && `${hint[0]!.toUpperCase()}${hint.slice(1)}${/[.!?]$/.test(hint) ? '' : '.'}`
+    return { message, hint: sentence ? sentence.split('`') : [] }
+  }
+  function markDocbankConnected(): void {
+    for (const [file, state] of uploads) if (docbankMissed(state)) uploads.set(file, 'docbank_connected')
+    for (const [id, state] of states) if (docbankMissed(state)) states.set(id, 'docbank_connected')
+  }
   const entries = $derived(
     Object.entries(attachments).map(([id, e]) => {
       return {
@@ -67,6 +85,13 @@
           ) && e.size <= 100 << 20,
       }
     }),
+  )
+  // Connect follows the first failure it fixes: a failed upload, else a file's preview or download.
+  const connectAfterUploads = $derived(!!docbankMissing && [...uploads.values()].some(docbankMissed))
+  const connectAfterEntry = $derived(
+    docbankMissing && !connectAfterUploads
+      ? entries.find((entry) => docbankMissed(states.get(entry.id)))?.id
+      : undefined,
   )
   let references = new Map<string, string>()
   let previousBaseURL: string | undefined
@@ -191,6 +216,13 @@
   }
 </script>
 
+{#snippet failure(state: string, name: string | undefined = undefined)}
+  {@const known = describe(state)}
+  {#if !known}{name ? `${name} ` : ''}{state}{:else}{name ? `${name}: ` : ''}{known.message}{#each known.hint as part, index (index)}{index === 0 ? ' ' : ''}{#if index % 2}<code>{part}</code>{:else}{part}{/if}{/each}{/if}
+{/snippet}
+
+{#snippet connect()}<div class="docbank-missing">{@render docbankMissing?.(markDocbankConnected)}</div>{/snippet}
+
 {#if entries.length > 0 || canUpload || showEmpty}
   <section aria-label="Attachments" class="attachments">
     <header>
@@ -216,8 +248,8 @@
         />
       {/if}
     </header>
-    {#each uploads as [file, state] (file)}<span role="status">{file.name} {state}</span>{/each}
-    {#if showDocbankMissing}<div class="docbank-missing">{@render docbankMissing?.()}</div>{/if}
+    {#each uploads as [file, state] (file)}<span role="status">{@render failure(state, file.name)}</span>{/each}
+    {#if connectAfterUploads}{@render connect()}{/if}
     {#if entries.length > 0}
       <ul>
         {#each entries as entry (entry.id)}
@@ -257,7 +289,8 @@
                 {/if}
               </div>
             {/if}
-            {#if states.has(entry.id)}<span role="status">{states.get(entry.id)}</span>{/if}
+            {#if states.has(entry.id)}<span role="status" class="file-state">{@render failure(states.get(entry.id)!)}</span>{/if}
+            {#if entry.id === connectAfterEntry}{@render connect()}{/if}
             {#if previews.has(entry.id)}
               <div class="preview">
                 {#if entry.video}
@@ -294,6 +327,11 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2) var(--space-4);
+  }
+  /* A file's failure and its Connect take the row's full width. */
+  .file-state,
+  li .docbank-missing {
+    grid-column: 1 / -1;
   }
   h3 {
     margin: 0;

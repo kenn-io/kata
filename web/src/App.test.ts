@@ -767,13 +767,16 @@ describe('App', () => {
       await waitFor(() => expect(edit.disabled).toBe(false))
       if (outcome === 'too-large')
         expect(screen.getByRole('alert').textContent).toContain('attachment_too_large')
-      // Someone who can't change daemon settings still reads the next step.
-      if (outcome === 'missing-docbank')
+      // Someone who can't change daemon settings still reads the next step,
+      // and no banner calls the failed upload uncertain.
+      if (outcome === 'missing-docbank') {
         expect(
           await screen.findByText(
-            'screen.png docbank_not_configured: run kata docbank setup on the Kata server',
+            "screen.png: Kata isn't connected to Docbank. Run kata docbank setup on the Kata server.",
           ),
         ).toBeTruthy()
+        expect(screen.queryByText(/write result is uncertain/)).toBeNull()
+      }
     },
   )
 
@@ -4295,7 +4298,7 @@ describe('App', () => {
       }
       vi.stubGlobal(
         'fetch',
-        vi.fn(async (input: RequestInfo | URL) => {
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
           const path = new URL(
             input instanceof Request ? input.url : String(input),
             window.location.origin,
@@ -4313,17 +4316,28 @@ describe('App', () => {
               timezone: '',
               backup: { dir: '', interval: '', retain: '' },
               backup_locked: false,
-              docbank: { connected: false, can_connect: true, vault: '/home/example/.docbank' },
+              docbank: {
+                connected: init?.method === 'PUT',
+                can_connect: true,
+                vault: '/home/example/.docbank',
+              },
             })
           return Response.json(current, { headers: { ETag: '"snapshot-1"' } })
         }),
       )
       render(App)
       await fireEvent.click(await screen.findByRole('button', { name: 'Preview screen.png' }))
-      expect(await screen.findByText(`${code}: run kata docbank setup`)).toBeTruthy()
-      if (code === 'docbank_not_configured')
-        expect(await screen.findByRole('button', { name: 'Connect Docbank' })).toBeTruthy()
-      else expect(screen.queryByRole('button', { name: 'Connect Docbank' })).toBeNull()
+      expect(
+        await screen.findByText(/isn't connected to Docbank\. Run kata docbank setup\.$/),
+      ).toBeTruthy()
+      if (code === 'docbank_hub_not_configured') {
+        expect(screen.queryByRole('button', { name: 'Connect Docbank' })).toBeNull()
+        return
+      }
+      vi.stubGlobal('confirm', () => true)
+      await fireEvent.click(await screen.findByRole('button', { name: 'Connect Docbank' }))
+      expect(await screen.findByText('Docbank is connected. Try again.')).toBeTruthy()
+      expect(screen.queryByText(/isn't connected to Docbank/)).toBeNull()
     },
   )
 
