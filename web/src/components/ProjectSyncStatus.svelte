@@ -98,7 +98,7 @@
 
   // A recorded time stays until that attempt finishes, so it can already be past.
   function attemptText(at: string) {
-    return Date.parse(at) > Date.now() ? `next attempt ${formatTimestamp(at)}` : 'retrying now'
+    return Date.parse(at) > Date.now() ? `next attempt ${formatTimestamp(at)}` : 'retry due'
   }
 
   // Who this project syncs with, by the hub's host rather than a role.

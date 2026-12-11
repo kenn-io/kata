@@ -128,14 +128,14 @@ describe('ProjectSyncStatus', () => {
     expect(screen.queryByText(/next attempt/)).toBeNull()
   })
 
-  it('says a held sync whose attempt time has passed is retrying now', async () => {
+  it('marks a held sync whose attempt time has passed as retry due', async () => {
     const past = new Date(Date.now() - 60_000).toISOString()
     setGeneratedFetch(
       vi.fn().mockResolvedValueOnce(Response.json(heldBody(2, true, 'unavailable', 429, past))),
     )
     render(ProjectSyncStatus, { props: { projectID: 7, projectUID } })
     await openSync()
-    expect(screen.getByText('Hub busy or unavailable, retrying now')).not.toBeNull()
+    expect(screen.getByText('Hub busy or unavailable, retry due')).not.toBeNull()
     expect(screen.queryByText(/next attempt/)).toBeNull()
   })
 
