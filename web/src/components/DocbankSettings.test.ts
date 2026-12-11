@@ -178,6 +178,20 @@ describe('DocbankSettings', () => {
     },
   )
 
+  test.each(['settings', 'task'] as const)(
+    'warns about vault access before the manual config in %s',
+    async (part) => {
+      vi.useFakeTimers()
+      render(DocbankSettings, { part, postFetch: daemon(stuck).fetcher })
+      await settle()
+      expect(
+        screen.getByText(
+          `Every issue reader and metadata writer served by this daemon can read any file in the Docbank vault at ${vault}.`,
+        ),
+      ).toBeTruthy()
+    },
+  )
+
   test('reads Settings again from Try again after a failed read', async () => {
     vi.useFakeTimers()
     const { fetcher } = daemon(new Error('offline'), found)

@@ -30,6 +30,8 @@
   const command = 'kata docbank setup'
   // The section docs/guide/attachments.md gives for a manual setup.
   const config = '[docbank]\nlocal = true'
+  const access = (vault: string) =>
+    `Every issue reader and metadata writer served by this daemon can read any file in the Docbank vault at ${vault}.`
   const pollMs = 2000
   const requestTimeoutMs = 10_000
   const restartWaitMs = 120_000
@@ -112,7 +114,7 @@
     if (!page || connecting || !canConnect || !authorized || !docbank?.vault) return
     if (
       !confirm(
-        `Every issue reader and metadata writer served by this daemon can read any file in the Docbank vault at ${docbank.vault}. Connect Docbank and restart Kata? Everyone using it disconnects briefly. If you sign in with a token, you'll enter it again.`,
+        `${access(docbank.vault)} Connect Docbank and restart Kata? Everyone using it disconnects briefly. If you sign in with a token, you'll enter it again.`,
       )
     )
       return
@@ -155,6 +157,7 @@
 
 {#snippet manual()}
   <div class="docbank-manual">
+    <p class="settings-note">{access(docbank?.vault ?? '')}</p>
     <p class="settings-note">
       Docbank is on the machine running Kata, but Kata can't restart itself to connect it, so
       <code>{command}</code> won't work here. Add this to Kata's config.toml, then stop and start Kata
