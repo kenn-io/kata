@@ -841,6 +841,7 @@ const registry = globalThis[Symbol.for("kata." + options.agent + ".native.plugin
   adapters: new Map(), starts: new Map(), contracts: new Set(), contractReads: new Map(), context: new WeakMap()
 };
 registry.contractReads ||= new Map();
+registry.sessions ||= new Map();
 function register(location = "", route = "") {
   const key = options.scope + ":" + options.workspace + ":" + location;
   const adapter = { options, key, route, enabled: { contract: options.contract, attention: options.attention } };
@@ -1003,9 +1004,20 @@ export const KataPlugin = async ({ directory, client }) => {
   const cwd = nativeDirectory(directory);
   const adapter = register(cwd, cwd);
   const hooks = {};
+  // A session's parentID never changes, so a resolved session is cached in the
+  // registry shared by the user and project plugins. Failures, missing sessions
+  // and timeouts are not cached; they throw or return undefined as before.
   async function sessionInfo(id) {
-    const result = await client.session.get({ path: { id }, query: { directory: cwd } });
-    return result.data?.id === id ? result.data : undefined;
+    const cached = registry.sessions.get(id);
+    if (cached) return cached;
+    let timer;
+    const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("session lookup timed out")), 10000); });
+    try {
+      const result = await Promise.race([client.session.get({ path: { id }, query: { directory: cwd } }), timeout]);
+      if (result.data?.id !== id) return undefined;
+      registry.sessions.set(id, result.data);
+      return result.data;
+    } finally { clearTimeout(timer); }
   }
   if (options.attention) hooks["chat.message"] = async input => {
     // TaskTool prompts also reach chat.message. Only a verified root session
