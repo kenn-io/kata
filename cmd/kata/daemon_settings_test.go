@@ -295,7 +295,7 @@ func TestRewriteTokenIdentity(t *testing.T) {
 		{name: "byte order mark", original: "\ufeff# header\n" + web},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			data, err := setTokenIdentityTOML([]byte(tc.original), true)
+			data, err := setAuthKeyTOML([]byte(tc.original), "require_token_identity", true)
 
 			require.NoError(t, err)
 			require.Equal(t, strings.HasPrefix(tc.original, "\ufeff"), strings.HasPrefix(string(data), "\ufeff"))
@@ -445,35 +445,23 @@ func TestDaemonSettingsSwitchPinsPersistedToken(t *testing.T) {
 func TestDaemonSettingsRequireTokenIdentityRefusesChangedToken(t *testing.T) {
 	const message = "The saved config would start Kata with a different shared token, so nothing changed."
 	for _, tc := range []struct {
-		name      string
-		config    string
-		persisted string
-		allowed   bool
+		name   string
+		config string
 	}{
 		{name: "config token edited", config: "[auth]\ntoken = 'edited'\n"},
 		{name: "config token removed", config: "timezone = 'UTC'\n"},
-		{name: "persisted token replaced", config: "timezone = 'UTC'\n", persisted: "rotated\n"},
-		{name: "persisted token kept", config: "timezone = 'UTC'\n", persisted: "running\n", allowed: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			home, path := settingsHome(t, tc.config)
+			_, path := settingsHome(t, tc.config)
 			t.Setenv("KATA_AUTOSTART", "")
 			t.Setenv("KATA_AUTH_TOKEN", "")
 			t.Setenv("KATA_AUTH_TOKEN_FILE", "")
-			if tc.persisted != "" {
-				writePrivateCredentialFixture(t, filepath.Join(home, "kata", "auth-token"), tc.persisted)
-			}
 			settings := newDaemonSettings(config.DaemonConfig{Auth: config.AuthConfig{Token: "running"}}, "0123456789ab", nil)
 			restarts := 0
 			settings.restart = func(context.Context) error { restarts++; return nil }
 
 			_, err := settings.Save(t.Context(), api.DaemonSettingsInput{RequireTokenIdentity: true})
 
-			if tc.allowed {
-				require.NoError(t, err)
-				require.Equal(t, 1, restarts)
-				return
-			}
 			require.Zero(t, restarts, "restarted with a token that differs from the running one")
 			var refusal *api.APIError
 			require.ErrorAs(t, err, &refusal)

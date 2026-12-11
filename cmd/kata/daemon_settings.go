@@ -90,18 +90,7 @@ func (s *daemonSettings) applyLocked(ctx context.Context, cfg config.DaemonConfi
 // resolves to the shared token the daemon is running with, so the restart
 // can't lock out the clients using it.
 func (s *daemonSettings) switchTokenIdentity(ctx context.Context, next config.DaemonConfig) error {
-	token := next.Auth.Token
-	if token == "" {
-		home, err := config.KataHome()
-		if err == nil {
-			token, err = config.ReadPersistedAuthToken(home)
-		}
-		if err != nil {
-			slog.Warn("read persisted token for per-person switch", "err", err)
-			return settingsValidationError("require_token_identity", "Kata can't read the saved shared token, so nothing changed. The server log has the reason.")
-		}
-	}
-	if token != s.config.Auth.Token {
+	if next.Auth.Token != s.config.Auth.Token {
 		return settingsValidationError("require_token_identity", "The saved config would start Kata with a different shared token, so nothing changed.")
 	}
 	if err := s.restart(ctx); err != nil {
@@ -242,40 +231,32 @@ func (s *daemonSettings) revertTokenIdentity() {
 	}
 }
 
-// setTokenIdentityTOML sets auth.require_token_identity, keeping the rest of
-// the text and its comments.
-func setTokenIdentityTOML(data []byte, value bool) ([]byte, error) {
-	return setAuthKeyTOML(data, "require_token_identity", value, "")
-}
-
 // switchTokenIdentityTOML turns per-person tokens on. When the daemon runs on
 // the saved auth-token file, it also names that file as auth.token_file so the
 // restart keeps the same bootstrap token without a startup fallback.
 func (s *daemonSettings) switchTokenIdentityTOML(data []byte) ([]byte, error) {
 	s.pinnedTokenFile = false
-	switched, err := setTokenIdentityTOML(data, true)
+	switched, err := setAuthKeyTOML(data, "require_token_identity", true)
 	if err != nil || !s.pinsSavedToken(data) {
 		return switched, err
 	}
-	path, err := persistedTokenPath()
+	home, err := config.KataHome()
 	if err != nil {
 		return nil, err
 	}
-	pinned, err := setAuthKeyTOML(switched, "token_file", path, "")
+	path, err := filepath.Abs(filepath.Join(home, "auth-token"))
+	if err != nil {
+		return nil, err
+	}
+	pinned, err := setAuthKeyTOML(switched, "token_file", path)
 	s.pinnedTokenFile = err == nil
 	return pinned, err
 }
 
-// runsOnSavedToken reports whether the daemon started on the saved auth-token
-// file, whether it found or generated it. Only then does the switch name that
-// file as auth.token_file.
-func (s *daemonSettings) runsOnSavedToken() bool {
-	return s.config.Auth.Source == "persisted_file" || s.config.Auth.Source == "generated_file"
-}
-
 // pinsSavedToken reports whether the switch should name the saved auth-token
-// file in data. A token source the administrator saved there stays theirs, so
-// the comparison in switchTokenIdentity checks it.
+// file in data: the daemon started on that file, found or generated, and the
+// administrator saved no token source of their own there, which the comparison
+// in switchTokenIdentity checks instead.
 func (s *daemonSettings) pinsSavedToken(data []byte) bool {
 	var saved struct {
 		Auth struct {
@@ -284,45 +265,23 @@ func (s *daemonSettings) pinsSavedToken(data []byte) bool {
 		} `toml:"auth"`
 	}
 	err := toml.Unmarshal(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}), &saved)
-	return err == nil && s.runsOnSavedToken() && saved.Auth.TokenFile == "" && saved.Auth.TokenEnv == ""
+	return err == nil && (s.config.Auth.Source == "persisted_file" || s.config.Auth.Source == "generated_file") &&
+		saved.Auth.TokenFile == "" && saved.Auth.TokenEnv == ""
 }
 
 // revertTokenIdentityTOML undoes switchTokenIdentityTOML, removing
 // auth.token_file only when the switch added it.
 func (s *daemonSettings) revertTokenIdentityTOML(data []byte) ([]byte, error) {
-	if !s.pinnedTokenFile {
-		return setTokenIdentityTOML(data, false)
+	reverted, err := setAuthKeyTOML(data, "require_token_identity", false)
+	if err != nil || !s.pinnedTokenFile {
+		return reverted, err
 	}
-	s.pinnedTokenFile = false
-	return unswitchTokenIdentityTOML(data)
-}
-
-// unswitchTokenIdentityTOML undoes switchTokenIdentityTOML, leaving an
-// auth.token_file that names anything else.
-func unswitchTokenIdentityTOML(data []byte) ([]byte, error) {
-	reverted, err := setTokenIdentityTOML(data, false)
-	if err != nil {
-		return nil, err
-	}
-	path, err := persistedTokenPath()
-	if err != nil {
-		return nil, err
-	}
-	return setAuthKeyTOML(reverted, "token_file", nil, path)
-}
-
-func persistedTokenPath() (string, error) {
-	home, err := config.KataHome()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Abs(filepath.Join(home, "auth-token"))
+	return setAuthKeyTOML(reverted, "token_file", nil)
 }
 
 // setAuthKeyTOML sets an auth key, or removes it when value is nil, keeping
-// the rest of the text and its comments. A non-empty onlyIf limits the change
-// to a key whose string value is onlyIf.
-func setAuthKeyTOML(data []byte, key string, value any, onlyIf string) ([]byte, error) {
+// the rest of the text and its comments.
+func setAuthKeyTOML(data []byte, key string, value any) ([]byte, error) {
 	bom := []byte{0xef, 0xbb, 0xbf}
 	hasBOM := bytes.HasPrefix(data, bom)
 	data = bytes.TrimPrefix(data, bom)
@@ -340,8 +299,7 @@ func setAuthKeyTOML(data []byte, key string, value any, onlyIf string) ([]byte, 
 			inline = true
 			return true
 		}
-		return slices.Equal(path, []string{"auth", key}) &&
-			(onlyIf == "" || string(node.Value().Data) == onlyIf)
+		return slices.Equal(path, []string{"auth", key})
 	})
 	if err != nil {
 		return nil, err
@@ -364,10 +322,9 @@ func setAuthKeyTOML(data []byte, key string, value any, onlyIf string) ([]byte, 
 			return nil, err
 		}
 		auth, _ := document["auth"].(map[string]any)
-		switch {
-		case value != nil:
+		if value != nil {
 			auth[key] = value
-		case onlyIf == "" || auth[key] == onlyIf:
+		} else {
 			delete(auth, key)
 		}
 		encoded, err := toml.Marshal(map[string]any{"auth": auth})
