@@ -134,8 +134,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `kata federation join --hub-url` with signing flags.
 - `kata docbank setup --url` can now configure a plain-HTTP Docbank on a
   trusted private network: pass `--trust-private-network` and setup writes
-  `trust_private_network = true` with the rest of `[docbank]`. Setup's
-  refusal of a plain-HTTP URL now names this flag.
+  `trust_private_network = true` with the rest of `[docbank]`. When the flag
+  would admit a refused plain-HTTP URL, setup's refusal names it.
 
 ## 0.26.0
 <small>2026-12-08</small>

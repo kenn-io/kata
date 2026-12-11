@@ -13,7 +13,8 @@ import (
 	"go.kenn.io/kata/internal/httpurl"
 )
 
-// ErrDocbankPlainHTTP is returned for a plain-HTTP docbank.url that is not on loopback and not trusted.
+// ErrDocbankPlainHTTP is returned for every plain-HTTP docbank.url that CanonicalEndpoint refuses
+// with the configured trust: untrusted private hosts, public IPs, and malformed paths.
 var ErrDocbankPlainHTTP = errors.New("docbank.url requires HTTPS except on loopback, or on a trusted private network with docbank.trust_private_network = true")
 
 // DocbankConfig selects a vault shared by every issue reader and metadata writer
