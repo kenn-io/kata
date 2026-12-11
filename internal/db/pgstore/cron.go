@@ -9,7 +9,14 @@ import (
 )
 
 func (s *Store) cronSQL() db.CronSQL {
-	return db.CronSQL{CreateIssueTx: s.createIssueTx, PatchIssueMetadataTx: func(ctx context.Context, tx *sql.Tx, in db.PatchIssueMetadataIn) (db.PatchIssueMetadataOut, error) {
+	return db.CronSQL{PruneGate: func(ctx context.Context, tx *sql.Tx, project db.Project) error {
+		return rejectPendingRelayResetTx(ctx, tx, project)
+	}, ReserveResetCursor: func(ctx context.Context, tx *sql.Tx) (int64, error) {
+		if err := lockEventSequenceTx(ctx, tx); err != nil {
+			return 0, err
+		}
+		return s.reserveIdentityValue(ctx, tx, "events", "id")
+	}, CreateIssueTx: s.createIssueTx, PatchIssueMetadataTx: func(ctx context.Context, tx *sql.Tx, in db.PatchIssueMetadataIn) (db.PatchIssueMetadataOut, error) {
 		return s.patchIssueMetadata(ctx, in, func(_ context.Context, run transactionFunc) error { return run(tx) })
 	}, Postgres: true, InstanceUID: s.InstanceUID(), Query: s, ReadTransact: s.readCronTransaction, Transact: func(ctx context.Context, run func(*sql.Tx) error) error { return s.withSerializableTx(ctx, run) }, WriteGate: func(ctx context.Context, tx *sql.Tx, id int64) error { return ensureProjectWritableTx(ctx, tx, id) }, EffectiveActor: func(ctx context.Context, tx *sql.Tx, projectID int64, actor string) (string, error) {
 		return effectiveLocalMutationActorTx(ctx, tx, projectID, actor)
@@ -53,6 +60,11 @@ func (s *Store) ListCronWorkflows(ctx context.Context, in db.CronList) ([]db.Cro
 	return s.cronSQL().Workflows(ctx, in)
 }
 
+// ListCronWorkflowCatalog lists workflow definitions with the held UIDs that list omits.
+func (s *Store) ListCronWorkflowCatalog(ctx context.Context, in db.CronList) (db.CronWorkflowCatalog, error) {
+	return s.cronSQL().WorkflowCatalog(ctx, in)
+}
+
 // ListRecurringCronJobs returns lightweight native scheduling candidates.
 func (s *Store) ListRecurringCronJobs(ctx context.Context, after string, limit int) ([]db.RecurringCronCandidate, error) {
 	return s.cronSQL().RecurringJobs(ctx, after, limit)
@@ -62,6 +74,11 @@ func (s *Store) ListRecurringCronJobs(ctx context.Context, after string, limit i
 func (s *Store) DispatchRecurringCron(ctx context.Context, in db.DispatchRecurringCronIn) (db.DispatchRecurringCronOut, error) {
 	return s.cronSQL().DispatchRecurring(ctx, in)
 }
+// ExplainRecurringCron evaluates one consistent read without mutation fences.
+func (s *Store) ExplainRecurringCron(ctx context.Context, projectID int64, jobUID string, now time.Time) (db.RecurringExplanation, error) {
+	return s.cronSQL().ExplainRecurring(ctx, projectID, jobUID, now)
+}
+
 // SetCronProjectPause changes root-owned policy in the cron project transaction.
 func (s *Store) SetCronProjectPause(ctx context.Context, in db.SetCronProjectPauseIn) (db.PatchProjectMetadataOut, error) {
 	return s.cronSQL().SetProjectPause(ctx, in)
@@ -101,8 +118,50 @@ func (s *Store) CronJobControlRead(ctx context.Context, pid int64, id string) (d
 func (s *Store) ListCronJobControlReads(ctx context.Context, pid int64, includeDeleted bool) ([]db.CronJobControlRead, error) {
 	return s.cronSQL().JobControlReads(ctx, pid, includeDeleted)
 }
-
 // ListAllCronJobs lists jobs across active authorized projects.
-func (s *Store) ListAllCronJobs(ctx context.Context, in db.CronAllList) ([]db.CronJob, error) {
+func (s *Store) ListAllCronJobs(ctx context.Context, in db.CronAllList) ([]db.CronFleetJob, error) {
 	return s.cronSQL().AllJobs(ctx, in)
+}
+
+// RecurringCronDelivery reads status without changing delivery evidence.
+func (s *Store) RecurringCronDelivery(ctx context.Context, query db.CronDeliveryQuery, now time.Time) ([]db.CronDeliveryJob, error) {
+	tx, err := s.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	a := s.cronSQL()
+	a.Query = tx
+	a.RecurringChild = func(ctx context.Context, parentID int64, jobUID string) (*db.RecurringChild, error) {
+		if s.uiReadStage != nil {
+			if err := s.uiReadStage(ctx); err != nil {
+				return nil, err
+			}
+		}
+		return s.recurringChildTx(ctx, tx, parentID, jobUID)
+	}
+	out, err := a.RecurringDelivery(ctx, query, now)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Store) recurringChildTx(ctx context.Context, tx *sql.Tx, parentID int64, jobUID string) (*db.RecurringChild, error) {
+	query, args := recurringChildQuery(ctx, parentID, jobUID)
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	return db.LastRecurringChild(ctx, rows)
+}
+
+func recurringChildQuery(ctx context.Context, parentID int64, jobUID string) (string, []any) {
+	args := []any{parentID, jobUID}
+	//nolint:gosec // The authorization predicate is generated from fixed SQL and bound parameters.
+	query := `SELECT i.id, i.uid, i.metadata::jsonb ->> 'cron.occurrence' FROM links l JOIN issues i ON i.id=l.from_issue_id JOIN projects p ON p.id=i.project_id WHERE l.to_issue_id=$1 AND l.type='parent' AND i.deleted_at IS NULL AND p.deleted_at IS NULL AND (i.metadata::jsonb -> 'cron.occurrence' ->> 'job_uid')=$2 AND ` + authorizedLinkPredicate(ctx, "l.", &args) + ` ORDER BY i.id DESC`
+	return query, args
 }

@@ -175,7 +175,7 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 				if err := db.ValidateFederationEntries(source.Type, source.EventUID, source.Payload); err != nil {
 					return err
 				}
-				existing, err := federationEventHashByUID(ctx, tx, source.EventUID)
+				existing, err := federationEventHashByUID(ctx, tx, projectUID, source.EventUID)
 				if err == nil && existing != source.ContentHash {
 					return db.ErrRemoteEventConflict
 				}

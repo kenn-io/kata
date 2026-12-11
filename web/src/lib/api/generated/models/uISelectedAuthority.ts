@@ -5,13 +5,14 @@ import type { CommentOut } from './commentOut.ts'
 import type { Event } from './event.ts'
 import type { IssueLabel } from './issueLabel.ts'
 import type { Recurrence } from './recurrence.ts'
+import type { UIHistoryEvent } from './uIHistoryEvent.ts'
 import type { UIIssue } from './uIIssue.ts'
 import type { UILink } from './uILink.ts'
 
 export interface UISelectedAuthority {
   comments: CommentOut[]
   effective_close_event?: Event
-  history: Event[]
+  history: UIHistoryEvent[]
   issue?: UIIssue
   labels: IssueLabel[]
   links: UILink[]

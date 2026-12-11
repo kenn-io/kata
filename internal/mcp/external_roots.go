@@ -52,11 +52,13 @@ type ConnectorFieldMappingOutput struct {
 
 // BridgeInput selects one issue bridge inside the startup scope.
 type BridgeInput struct {
+	ContributionInput
 	Ref string `json:"ref"`
 }
 
 // BridgeBindInput binds an issue to an existing external root.
 type BridgeBindInput struct {
+	ContributionInput
 	Ref             string `json:"ref"`
 	Connector       string `json:"connector"`
 	External        string `json:"external"`
@@ -65,12 +67,14 @@ type BridgeBindInput struct {
 
 // BridgePauseInput pauses an issue bridge with an optional safe reason.
 type BridgePauseInput struct {
+	ContributionInput
 	Ref    string `json:"ref"`
 	Reason string `json:"reason,omitempty"`
 }
 
 // BridgeResolveFieldInput selects the winner for one planning-field conflict.
 type BridgeResolveFieldInput struct {
+	ContributionInput
 	Ref       string `json:"ref"`
 	KataField string `json:"kata_field"`
 	Use       string `json:"use"`
@@ -78,6 +82,7 @@ type BridgeResolveFieldInput struct {
 
 // BridgeResolveCommentInput resolves uncertain outbound comment delivery.
 type BridgeResolveCommentInput struct {
+	ContributionInput
 	Ref               string `json:"ref"`
 	Action            string `json:"action"`
 	ExternalCommentID string `json:"external_comment_id,omitempty"`
@@ -105,13 +110,13 @@ func registerExternalRootTools(server *sdkmcp.Server, handlers toolHandlers) {
 	addTool(server, "kata.connector_field_map", "Map connector field", "Map one Kata planning field to a canonical external field; requires daemon-wide scope.", openWorld, handlers.connectorFieldMap)
 	addTool(server, "kata.connector_field_unmap", "Unmap connector field", "Disable one connector planning-field mapping; requires daemon-wide scope.", openWorld, handlers.connectorFieldUnmap)
 	addTool(server, "kata.bridge_show", "Show bridge", "Read external-root bridge status for one issue.", read, handlers.bridgeShow)
-	addTool(server, "kata.bridge_bind", "Bind bridge", "Bind one issue to an existing external root; requires daemon-wide scope.", openWorld, handlers.bridgeBind)
-	addTool(server, "kata.bridge_reconcile", "Reconcile bridge", "Run one external-root reconciliation pass.", nonIdempotent(toolHints(false, true, true)), handlers.bridgeReconcile)
-	addTool(server, "kata.bridge_pause", "Pause bridge", "Pause external-root reconciliation for one issue.", mutating, handlers.bridgePause)
-	addTool(server, "kata.bridge_resume", "Resume bridge", "Validate and resume external-root reconciliation for one issue.", openWorld, handlers.bridgeResume)
-	addTool(server, "kata.bridge_resolve_field", "Resolve bridge field", "Choose the Kata or external candidate for one planning-field conflict.", openWorld, handlers.bridgeResolveField)
-	addTool(server, "kata.bridge_resolve_comment", "Resolve bridge comment", "Adopt, retry, or skip uncertain outbound comment delivery.", openWorld, handlers.bridgeResolveComment)
-	addTool(server, "kata.bridge_unbind", "Unbind bridge", "Deactivate one issue bridge while preserving its history.", mutating, handlers.bridgeUnbind)
+	addContributionTool(server, handlers, "kata.bridge_bind", "Bind bridge", "Bind one issue to an existing external root; requires daemon-wide scope.", openWorld, handlers.bridgeBind)
+	addContributionTool(server, handlers, "kata.bridge_reconcile", "Reconcile bridge", "Run one external-root reconciliation pass.", nonIdempotent(toolHints(false, true, true)), handlers.bridgeReconcile)
+	addContributionTool(server, handlers, "kata.bridge_pause", "Pause bridge", "Pause external-root reconciliation for one issue.", mutating, handlers.bridgePause)
+	addContributionTool(server, handlers, "kata.bridge_resume", "Resume bridge", "Validate and resume external-root reconciliation for one issue.", openWorld, handlers.bridgeResume)
+	addContributionTool(server, handlers, "kata.bridge_resolve_field", "Resolve bridge field", "Choose the Kata or external candidate for one planning-field conflict.", openWorld, handlers.bridgeResolveField)
+	addContributionTool(server, handlers, "kata.bridge_resolve_comment", "Resolve bridge comment", "Adopt, retry, or skip uncertain outbound comment delivery.", openWorld, handlers.bridgeResolveComment)
+	addContributionTool(server, handlers, "kata.bridge_unbind", "Unbind bridge", "Deactivate one issue bridge while preserving its history.", mutating, handlers.bridgeUnbind)
 }
 
 func (h toolHandlers) connectors(ctx context.Context, _ *sdkmcp.CallToolRequest, input ConnectorsInput) (*sdkmcp.CallToolResult, ConnectorsOutput, error) {

@@ -1,7 +1,7 @@
 ---
 title: Configuration
 description: Reference Kata environment variables, workspace files, daemon settings, authentication, and integrations.
-last_edited: 2026-12-07
+last_edited: 2026-12-10
 ---
 
 # Configuration
@@ -209,13 +209,14 @@ object as the parsed event stream.
 | `KATA_HOME` | Data directory. Defaults to `~/.kata`. |
 | `KATA_DSN` | Explicit database DSN. Accepts a bare SQLite path, `sqlite://...`, `postgres://...`, or `postgresql://...`. |
 | `KATA_DB` | Legacy explicit SQLite database path. Used when `KATA_DSN` is unset. |
+| `KATA_ALLOW_DEV_MIGRATION` | Set to `1` to allow a development CLI daemon to upgrade an existing SQLite database. Embedded library callers do not read this setting. See [daemon commands](cli.md#daemon-and-diagnostics). |
 | `KATA_SQLITE_BUSY_TIMEOUT` | Overrides `[storage.sqlite].busy_timeout` for SQLite writer contention between processes. Default `5s`; whole milliseconds from `1ms` to `5m`. Restart the daemon to apply. |
 | `KATA_POSTGRES_SCHEMA` | Dedicated Postgres schema. Defaults to `kata`. |
 | `KATA_POSTGRES_SCHEMA_MODE` | Postgres startup policy: `bootstrap` or `validate`. Defaults to `bootstrap`. |
 | `KATA_POSTGRES_SCHEMA_OWNER` | Trusted owner role for the selected schema. Required in `validate` mode. |
 | `KATA_POSTGRES_ALLOW_INSECURE` | Set to `1` only to permit a non-loopback Postgres connection without server-identity-verified TLS. |
 | `KATA_AUTHOR` | Default actor for mutations. |
-| `KATA_TEAMMATE` | Optional teammate attribution for comments and newly created issues. A command-level `--teammate` overrides it; `--teammate=''` suppresses it. |
+| `KATA_TEAMMATE` | Optional contributor for requested CLI issue mutations. See [request contribution](http-api.md#request-contribution) for flag overrides and empty suppression. |
 | `KATA_CLOSE_TRANSCRIPT_ENABLED` | Overrides `[close.transcript].enabled` for the process that runs `kata close`. Takes `true`, `false` or `auto`; `false` also ignores the file's other transcript settings. An invalid value warns and the close proceeds without a transcript. Set it again when retrying a keyed close that used it. |
 | `KATA_TRANSCRIPT_AGENT` | Agent name for an explicit `KATA_TRANSCRIPT_SESSION_ID`, using the token rules above; setting it skips variable discovery, and an agent alone warns and skips attachment. Preserves the original agent when replaying a keyed close from another shell. |
 | `KATA_TRANSCRIPT_SESSION_ID` | Explicit current closing session ID. Used only when close transcript attachment is enabled; overrides the configured session variables. |
@@ -246,11 +247,13 @@ object as the parsed event stream.
 | `KATA_ALLOW_UNAUTHENTICATED_PRIVATE_NETWORK_WRITES` | Set to `1` to permit tokenless writes and event streams on a literal private-IP daemon bind. |
 | `KATA_ALLOW_IDENTITY_CONNECTOR_ADMINISTRATION` | Set to `1` to let database-backed identity tokens administer connectors and external-root bridges. Off by default. |
 | `KATA_ALLOW_INSECURE` | Set to `1` or `true` to allow a configured remote daemon hostname over plain HTTP. Federation uses `kata federation enroll --allow-insecure` and `kata federation join --allow-insecure` instead because enrollment credentials are stored separately. |
-| `KATA_HTTP_TIMEOUT` | Timeout for configured-remote connectivity probes and non-streaming CLI requests, such as `30s` or `2m`. Defaults to `5s` per daemon request. After a busy refusal, Kata has `11s` by default to start retries; each daemon request has its own timeout. This variable overrides both. It also overrides the federation sync client's separate 60-second request budget, including in autostarted local-profile daemons; under `16s`, spokes stop holding polls at their hubs. Larger values increase how long an unreachable remote can delay a command or sync attempt. |
+| `KATA_HTTP_TIMEOUT` | Timeout for configured-remote connectivity probes and non-streaming CLI requests, such as `30s` or `2m`. Defaults to `5s` per daemon request, `15s` for `kata claim`, and `25s` for `kata federation bridge connect`, `bridge disconnect`, and `rebind`, whose daemon request waits on the hub. After a busy refusal, Kata has `11s` by default to start retries; each daemon request has its own timeout. This variable overrides both. It also overrides the federation sync client's separate 60-second request budget, including in autostarted local-profile daemons; under `16s`, spokes stop holding polls at their hubs. Larger values increase how long an unreachable remote can delay a command or sync attempt. For a hub or daemon on another host, values under `11s` count as `11s`: each connection attempt gets 6 seconds across the addresses the hub name resolves to, and the request needs time left to finish on the next address. |
 | `KATA_AUTOSTART` | Internal process marker for an automatically started daemon; it does not override the client `autostart` policy. |
 | `KATA_AUTOSTART_IDLE_TIMEOUT` | Overrides `autostart_idle_timeout`. Empty or `0` disables idle shutdown; positive values must be at least `10s`. |
 | `KATA_LINEAR_TOKEN` | Default daemon-owned Linear credential; `[linear_sync].token_env` selects another variable. |
 | `KATA_TWENTY_TOKEN` | Default daemon-side Twenty API key; `[twenty_sync].token_env` can select another environment variable. |
+| `KATA_GITLAB_TOKEN` | Default daemon-side GitLab token, sent only to `[gitlab_sync].token_host` (default `gitlab.com`); `[gitlab_sync].token_env` can select another environment variable. Other hosts use `glab` credentials for that exact host. |
+| `KATA_GITLAB_SYNC_ALLOWED_HOSTS` | Comma-separated self-managed GitLab hosts, with optional port, that GitLab sync may contact. `gitlab.com` is always trusted. |
 | `KATA_TICKTICK_TOKEN` | Default daemon-side TickTick access token; `[ticktick_sync].token_env` can select another environment variable. |
 | `KATA_PLANE_TOKEN` | Default daemon-side Plane API key; `[plane_sync].token_env` can select another environment variable. |
 | `KATA_TODOIST_TOKEN` | Todoist daemon API token; `[todoist_sync].token_env` selects another variable. |
@@ -634,6 +637,10 @@ api_origin = "https://api.twenty.com"
 web_origin = "https://app.twenty.com"
 token_env = "KATA_TWENTY_TOKEN"
 
+[gitlab_sync]
+token_env = "KATA_GITLAB_TOKEN"
+token_host = "gitlab.com"
+
 [ticktick_sync]
 token_env = "KATA_TICKTICK_TOKEN"
 
@@ -763,8 +770,8 @@ configured interval. Ordinary health probes do not renew the timeout. A running
 sends marked `GET /api/v1/ping` keepalives after applicable listener policy
 checks in both stdio and streamable-HTTP modes, so the bridge remains usable
 for its full lifetime. Scheduled backups keep an auto-started daemon running
-until backups are disabled. If GitHub, Notion, Plane, Linear, Twenty, or TickTick
-sync, federation, or timed-claim maintenance must stay continuously scheduled
+until backups are disabled. If GitHub, GitLab, Notion, Plane, Linear, Twenty, or
+TickTick sync, federation, or timed-claim maintenance must stay continuously scheduled
 without a client present, run an explicit daemon service.
 
 The optional top-level `timezone` supplies the default for date-only and local
@@ -1628,6 +1635,14 @@ Kata captures tokens once per run, rejects redirects, and does not let binding
 requests select credentials or origins. Configure the selected project and
 history floor with `kata sync todoist enable`. See
 [Todoist sync](../operations/todoist-sync.md).
+
+`[gitlab_sync]` selects the daemon-owned token environment variable through
+`token_env`, which defaults to `KATA_GITLAB_TOKEN`, and the one host that token
+may reach through `token_host`, which defaults to `gitlab.com`. Every other host
+uses the `glab` credential stored for that exact host. Self-managed hosts must
+also appear in `KATA_GITLAB_SYNC_ALLOWED_HOSTS`. Select the project, cutoff,
+and status direction with `kata sync gitlab enable`. See
+[GitLab sync](../operations/gitlab-sync.md).
 
 `[ticktick_sync]` selects the daemon-owned token environment variable through
 `token_env`, which defaults to `KATA_TICKTICK_TOKEN`. The API origin is fixed

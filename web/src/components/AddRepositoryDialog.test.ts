@@ -85,6 +85,25 @@ describe('AddRepositoryDialog', () => {
       expect(onLink).toHaveBeenCalledWith('/example/workspace/example-repo', undefined),
     )
   })
+  it.each([
+    ['"C:\\code\\webshop"', 'C:\\code\\webshop'],
+    ['""', '""'],
+    ['"C:\\a" "C:\\b"', '"C:\\a" "C:\\b"'],
+  ])('opens and links %s as %s', async (typed, expected) => {
+    const onListFolders = vi.fn(
+      async (path?: string): Promise<UIFoldersResponseBody> =>
+        folders[path ?? '/example/workspace'] ?? { path: path ?? '', folders: [] },
+    )
+    const { onLink } = setup(undefined, onListFolders)
+    await screen.findByRole('button', { name: 'example-repo' })
+    const input = screen.getByRole('textbox', { name: 'Folder path' })
+    await fireEvent.input(input, { target: { value: typed } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(onListFolders).toHaveBeenLastCalledWith(expected))
+    await fireEvent.input(input, { target: { value: typed } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Link' }))
+    await waitFor(() => expect(onLink).toHaveBeenCalledWith(expected, undefined))
+  })
   it('keeps an error in the dialog', async () => {
     setup(
       vi.fn(async () => {

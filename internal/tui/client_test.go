@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -1611,4 +1612,44 @@ func TestRecurrenceHistoricalRefUsesCurrentProject(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, changed.Changed)
 	assert.Equal(t, "FREQ=DAILY", h.rows()[0].RRule, "saves through a historical reference use the current project")
+}
+
+// A TUI request to a daemon on another host gets enough time for a dial to move
+// past an address that never answers, including through the undo wrapper the
+// model holds; the local daemon keeps the 5 s budget.
+func TestRequestTimeoutForFollowsTarget(t *testing.T) {
+	remote := NewClient("https://daemon.example", nil)
+	local := NewClient("http://kata.invalid", nil)
+	assert.Equal(t, 11*time.Second, requestTimeoutFor(remote))
+	assert.Equal(t, 11*time.Second, requestTimeoutFor(newUndoClient(remote)))
+	assert.Equal(t, 5*time.Second, requestTimeoutFor(local))
+	assert.Equal(t, 5*time.Second, requestTimeoutFor(newUndoClient(local)))
+	assert.Equal(t, 5*time.Second, requestTimeoutFor(struct{}{}))
+}
+
+// A timed claim on a spoke waits for the daemon's hub forward, which can take
+// longer than the 5 s local budget, so the TUI must keep waiting for it.
+func TestDetailTimedClaimWaitsPastLocalBudgetForHubForward(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		forwarded := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			select {
+			case <-r.Context().Done():
+				return nil, r.Context().Err()
+			case <-time.After(12 * time.Second):
+			}
+			body := `{"issue":{"short_id":"abc4","title":"t","status":"open"},"events":[],"changed":true}`
+			return &http.Response{
+				StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
+				Body: io.NopCloser(strings.NewReader(body)), Request: r,
+			}, nil
+		})
+		c := NewClient(clientpkg.UnixBase, &http.Client{Transport: forwarded, Timeout: defaultHTTPTimeout})
+		dm := detailModel{issue: &Issue{ShortID: "abc4"}, scopePID: 7, actor: "alice"}
+
+		msg := dm.dispatchTimedAssignment(c, "1h")()
+
+		done, ok := msg.(mutationDoneMsg)
+		require.True(t, ok, "%T", msg)
+		require.NoError(t, done.err)
+	})
 }

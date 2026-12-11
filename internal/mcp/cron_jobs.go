@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/authorname"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/cronhistory"
@@ -144,23 +145,50 @@ func cronHistoryPage(in *generated.ListCronVersionsResponseBody) (db.CronVersion
 	return out, nil
 }
 
-func (h toolHandlers) cronJobs(ctx context.Context, _ *sdkmcp.CallToolRequest, in CronListInput) (*sdkmcp.CallToolResult, generated.ListCronJobsResponse, error) {
-	p, err := h.createTarget(ctx, in.Project)
-	if err != nil {
-		return nil, generated.ListCronJobsResponse{}, err
-	}
-	return cronResult(h.options.Client.ListCronJobs(ctx, &generated.ListCronJobsRequestOptions{PathParams: &generated.ListCronJobsPath{ProjectID: p.ID}, Query: &generated.ListCronJobsQuery{IncludeDeleted: &in.IncludeDeleted}}))
+// Optional fields are absent when the daemon predates job last-run reads.
+type cronJobOutput struct {
+	generated.ShowCronJobResponse
+	LastRun **generated.ShowCronJobResponseBody_LastRun `json:"last_run,omitzero"`
 }
-func (h toolHandlers) cronJob(ctx context.Context, _ *sdkmcp.CallToolRequest, in CronIdentityInput) (*sdkmcp.CallToolResult, generated.ShowCronJobResponse, error) {
+
+func (h toolHandlers) cronJob(ctx context.Context, _ *sdkmcp.CallToolRequest, in CronIdentityInput) (*sdkmcp.CallToolResult, cronJobOutput, error) {
 	id, err := cronUID(in.UID)
 	if err != nil {
-		return nil, generated.ShowCronJobResponse{}, err
+		return nil, cronJobOutput{}, err
 	}
 	p, err := h.createTarget(ctx, in.Project)
 	if err != nil {
-		return nil, generated.ShowCronJobResponse{}, err
+		return nil, cronJobOutput{}, err
 	}
-	return cronResult(h.options.Client.ShowCronJob(ctx, &generated.ShowCronJobRequestOptions{PathParams: &generated.ShowCronJobPath{ProjectID: p.ID, CronUID: id}}))
+	supported, err := h.daemonSupportsAPIVersion(ctx, cron.APIVersionJobLastRun)
+	if err != nil {
+		return nil, cronJobOutput{}, err
+	}
+	result, response, err := cronResult(h.options.Client.ShowCronJob(ctx, &generated.ShowCronJobRequestOptions{PathParams: &generated.ShowCronJobPath{ProjectID: p.ID, CronUID: id}, Query: &generated.ShowCronJobQuery{Include: new("delivery")}}))
+	out := cronJobOutput{ShowCronJobResponse: response}
+	if supported {
+		out.LastRun = &response.LastRun
+	}
+	return result, out, err
+}
+
+func (h toolHandlers) cronJobDispatch(ctx context.Context, _ *sdkmcp.CallToolRequest, in CronIdentityInput) (*sdkmcp.CallToolResult, generated.ExplainCronJobDispatchResponse, error) {
+	id, err := cronUID(in.UID)
+	if err != nil {
+		return nil, generated.ExplainCronJobDispatchResponse{}, err
+	}
+	p, err := h.createTarget(ctx, in.Project)
+	if err != nil {
+		return nil, generated.ExplainCronJobDispatchResponse{}, err
+	}
+	supported, err := h.daemonSupportsAPIVersion(ctx, api.CronDispatchAPIMinVersion)
+	if err != nil {
+		return nil, generated.ExplainCronJobDispatchResponse{}, err
+	}
+	if !supported {
+		return nil, generated.ExplainCronJobDispatchResponse{}, fmt.Errorf("cron dispatch explanation requires daemon API %s or newer", api.CronDispatchAPIMinVersion)
+	}
+	return cronResult(h.options.Client.ExplainCronJobDispatch(ctx, &generated.ExplainCronJobDispatchRequestOptions{PathParams: &generated.ExplainCronJobDispatchPath{ProjectID: p.ID, CronUID: id}}))
 }
 func (h toolHandlers) cronJobCreate(ctx context.Context, _ *sdkmcp.CallToolRequest, in CronJobCreateInput) (*sdkmcp.CallToolResult, generated.ReplaceCronJobResponse, error) {
 	return h.cronPutJob(ctx, in, nil)
@@ -183,7 +211,7 @@ func (h toolHandlers) cronPutJob(ctx context.Context, in CronJobCreateInput, exp
 		return nil, generated.ReplaceCronJobResponse{}, err
 	}
 	if strings.TrimSpace(in.ParentRef) != "" {
-		parent, err := h.cronParent(ctx, p, in.ParentRef)
+		parent, err := h.cronIssueRef(ctx, p, "parent_ref", in.ParentRef)
 		if err != nil {
 			return nil, generated.ReplaceCronJobResponse{}, err
 		}
@@ -204,13 +232,13 @@ func (h toolHandlers) cronPutJob(ctx context.Context, in CronJobCreateInput, exp
 	}
 	return cronResult(h.options.Client.ReplaceCronJob(ctx, &generated.ReplaceCronJobRequestOptions{PathParams: &generated.ReplaceCronJobPath{ProjectID: p.ID, CronUID: id}, Body: &generated.ReplaceCronJobBody{Actor: &h.options.Actor, Name: in.Name, Definition: in.Definition, ExpectedEventUID: expected}}))
 }
-func (h toolHandlers) cronParent(ctx context.Context, p ProjectIdentity, raw string) (string, error) {
+func (h toolHandlers) cronIssueRef(ctx context.Context, p ProjectIdentity, field, raw string) (string, error) {
 	parsed, err := shortid.Parse(strings.TrimSpace(raw))
 	if err != nil {
 		return "", err
 	}
 	if parsed.Project != "" && parsed.Project != p.Name {
-		return "", errors.New("parent_ref must belong to the selected project")
+		return "", fmt.Errorf("%s must belong to the selected project", field)
 	}
 	ref := parsed.ShortID
 	if parsed.ULID != "" {
@@ -221,7 +249,7 @@ func (h toolHandlers) cronParent(ctx context.Context, p ProjectIdentity, raw str
 		return "", err
 	}
 	if shown.Issue.ProjectID != p.ID || (p.UID != "" && (shown.Issue.ProjectUID == nil || *shown.Issue.ProjectUID != p.UID)) {
-		return "", fmt.Errorf("parent_ref resolved outside project %q", p.Name)
+		return "", fmt.Errorf("%s resolved outside project %q", field, p.Name)
 	}
 	return shown.Issue.UID, nil
 }

@@ -2,7 +2,6 @@ package tui
 
 import (
 	"context"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -90,7 +89,7 @@ func fetchLabelsCmd(api labelLister, pid, gen int64) tea.Cmd {
 		}
 	}
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(api)
 		defer cancel()
 		labels, err := api.ListLabels(ctx, pid)
 		return labelsFetchedMsg{pid: pid, gen: gen, labels: labels, err: err}

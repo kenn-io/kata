@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-09
+last_edited: 2026-12-11
 ---
 
 # CLI reference
@@ -52,7 +52,7 @@ flag names compactly, and `kata --help` has their full descriptions.
 | `--project <name-or-id>` | Select a project by name; `show` and `comment` also accept a numeric project ID for bare UID refs. Otherwise resolve `.kata.toml` at or above `--workspace`. Qualified refs select their project by exact name. |
 | `--daemon <name>` | Target a named daemon catalog entry. Without it, select `KATA_SERVER`, workspace config, `active_daemon`, then local. |
 | `--as <actor>` | Override the actor for this command. An explicitly empty value is a validation error; actor fallback applies only when the flag is absent. |
-| `--teammate <handle>` | Attribute supported comments, new issues, and cron run observations to one teammate under the accountable actor. An explicit empty value suppresses `KATA_TEAMMATE`. |
+| `--teammate <handle>` | Attribute native issue actions, supported comments, new issues, and cron run observations to one teammate under the accountable actor. An explicit empty value suppresses `KATA_TEAMMATE`. |
 | `--agent` | Emit an `OK` or `ERR` status line, then command-specific details. Use in agent sessions. |
 | `--json` | Emit the full JSON envelope for scripts. |
 | `--format <mode>` | Select an output mode explicitly. General commands accept `human`, `json`, or `agent`; `quickstart` also accepts `contract`. |
@@ -268,15 +268,21 @@ this text in a harness-native response. To load it in every session, see
 ## Agent setup
 
 In Kata 0.24.0 and later, `kata agent setup [<harness>...]` installs user hooks
-for the agents you name. If you pass no names, it selects installed Claude Code
-and Codex. To check readiness without installing anything, add `--check`. When
-Codex hooks need review, open Codex and run `/hooks`. When an agent has
-`[agent_hooks.<agent>].contract = false` in `<KATA_HOME>/config.toml`, `kata agent setup`
-manages only its attention hooks and reports `ok` with `contract supplied elsewhere`
-when they are current. Under the default selection, absent hooks are named
-individually (for example, a missing contract hook recommends
-`kata agent-hook install <agent> --contract-only`). The command exits with code 1
-when a selected agent needs attention.
+for Claude Code and Codex and checks readiness for any agents you name. If you
+pass no names, it selects installed Claude Code, Codex, and Antigravity CLI
+(`agy`). To check readiness without installing anything, add `--check`. For
+other Kata hook harnesses such as Pi and OpenCode, `kata agent setup --check <harness>`
+inspects the owned user-scope artifacts offline using the same status check as
+`kata agent-hook status`, reporting `ok` with an offline caveat when configured
+and `kata agent-hook install <harness>` when hooks are missing (offline checks
+cannot confirm runtime loading or embedded executable paths in JS adapters).
+When Codex hooks need review, open Codex and run `/hooks`.
+When an agent has `[agent_hooks.<agent>].contract = false` in
+`<KATA_HOME>/config.toml`, `kata agent setup` manages only its attention hooks
+and reports `ok` with `contract supplied elsewhere` when they are current. Under
+the default selection, absent hooks are named individually (for example, a
+missing contract hook recommends `kata agent-hook install <agent> --contract-only`).
+The command exits with code 1 when a selected agent needs attention.
 
 ## Agent hook
 
@@ -722,7 +728,8 @@ workspace's project. Pass `--workspace` or `--project` to select one explicit
 project, `--projects` to fix an allowlist of project names pinned by immutable
 project UID, or `--all` to follow every project in the selected daemon catalog.
 The startup scope and actor apply to every tool call. The initial catalog
-contains issue discovery and mutation tools and section loaders for other tools.
+contains issue discovery and mutation tools, `kata_close`, `kata_projects`, and
+section loaders for other tools.
 Optional `--storage-root` and repeatable `--storage-target alias=path-or-DSN`
 enable the host-local JSONL tools, which are otherwise absent. Daemon-wide token
 tools stay absent unless you explicitly pass `--enable-token-admin`. For
@@ -845,7 +852,7 @@ same project prints bare; one in another project is qualified
 rows add `reason` and `successor` keys. JSON carries `closed_reason` on each
 issue, and `successor` on the issue in `show` and `list`, or on each `results[]`
 entry beside `issue` in `search` (see [Closed issue
-successor](http-api.md#closed-issue-successor), API `0.111.0`). The daemon shows
+successor](http-api.md#closed-issue-successor), API `0.121.0`). The daemon shows
 the successor when the close is visible in the caller's history of the issue and
 the caller can read the successor; closes recorded before successors were stored
 as UIDs show the reason alone. Embedded hosts are the exception and get a
@@ -1194,12 +1201,18 @@ identical requests return the original result, while changing the body,
 participant, target, or kind with that key returns a conflict. Equivalent target
 spellings share a receipt.
 
-`KATA_TEAMMATE` sets an optional default for comment creation. `--teammate`
+`KATA_TEAMMATE` sets an optional default for request attribution and comment creation.
+An invalid nonempty default causes CLI issue mutations to fail validation. Reads remain available. `--teammate`
 overrides it, and `--teammate=''` suppresses it for one command. A nonempty
-teammate requires daemon API 0.18.0 or newer and is stored separately from the
-accountable author. On `kata create`, the same default writes the string to the
-new issue's initial `metadata.teammate`. Commenting on an existing issue never
-changes that issue metadata.
+comment teammate requires daemon API 0.18.0 or newer and is stored separately
+from the accountable author. On `kata create`, the same default writes the string
+to the new issue's initial `metadata.teammate`. Commenting on an existing issue
+never changes that issue metadata.
+
+Native issue actions also carry this selection as optional request
+contribution in raw event history. It does not change the accountable actor
+or comment addressing. Older daemons may ignore this header without refusing
+the write. See [Request contribution](http-api.md#request-contribution).
 
 `kata comment edit` replaces the current comment body while keeping the comment
 UID, author, teammate, creation time, reply edge, and thread position. Read
@@ -1383,7 +1396,9 @@ unassigned issue; it conflicts even if the current actor already holds the
 assignment. `--force` may replace another actor's assignment.
 
 On a push-enabled spoke, `kata claim --ttl` bounds its pending push, hub claim,
-and move recovery under one deadline inside `KATA_HTTP_TIMEOUT` (default 5 s).
+and move recovery under one deadline inside `KATA_HTTP_TIMEOUT` (default 15 s
+for `kata claim`, which leaves the hub request time to move past a hub address
+that does not answer).
 If the hub stalls before the claim is sent, Kata exits with code 7 and
 `federation_offline`, naming the project and hub leg. If the request was already
 written to the hub, Kata exits with code 7 and `claim_pending`; retrying the
@@ -1493,8 +1508,8 @@ the job. Put the repeating work under the issue with
 ## Teammate requests
 
 ```sh
-kata notify <ref> [--to <recipient> | --broadcast] \
-  [--re <comment>] [--teammates] --message TEXT
+kata notify <ref> --to <recipient> [--re <comment>] --message TEXT [--follow-up <date-or-time>]
+kata notify <ref> --broadcast [--re <comment>] [--teammates] --message TEXT
 kata notify <ref> --to <recipient> [--if-from <actor>] --clear
 kata notify <ref> --to <recipient> --no-replace --message TEXT
 kata notify abc4 --to coordinator --message "Please decide"
@@ -1520,8 +1535,39 @@ delivery channel. The command rejects an issue it reads as closed. Concurrent
 writes preserve other recipients' requests, and the last write to the same
 recipient wins. Closure can still race with the write, and either way the
 request stays hidden while the issue is closed. Messages must be nonblank and at
-most 1024 bytes. Requests do not change ownership or readiness.
+most 1024 bytes. Requests do not change ownership. Without `--follow-up`, they
+do not change readiness.
 In `--agent` inbox output, pass `from_address` to `kata notify --to`.
+
+Add `--follow-up <date-or-time>` to write a targeted request and set the
+issue's `scheduled_on` in one daemon transaction. It uses the same validation
+and timezone rules as [`kata schedule`](#issue-metadata), including past dates.
+Relative words and numeric UTC offsets are rejected. `--follow-up` cannot be
+empty, `-`, or combined with `--clear` or `--broadcast`; these are usage errors
+(exit 2). Clear the date with `kata schedule <ref> -`.
+
+The date is shared by every request on the issue. Each follow-up replaces it;
+clearing or answering a request leaves it intact. Future dates hide the issue
+from `ready` and `next` until the gate opens. Due reminders go to the current
+owner, or author when unowned, using the existing occupied-slot and deduplication
+rules below. Changing a recurring occurrence's date leaves its recurrence rule
+and future occurrences unchanged.
+
+`--follow-up` also works with `--re` and `--no-replace`. An identical targeted
+request and date returns `changed: false`. JSON output is the daemon response
+unchanged, with the date in `issue.metadata.scheduled_on`; agent and text output
+append `scheduled_on=<value>`, including on no-op follow-ups. Calls without the
+flag retain their existing output.
+
+Validation or authorization rejection commits neither part. A lost response or
+a failure after commit can leave both changes saved; inspect the issue before
+retrying. An older daemon that rejects the new request field cannot perform this
+operation; there is no fallback to separate writes.
+
+Recipients may be outside handles with no Kata actor account. They identify
+exact Kata inboxes; `notify` does not send email or contact an external service.
+See [Waiting on a person](../workflows/agents.md#waiting-on-a-person) for parking,
+follow-up, and cleanup commands.
 
 `--no-replace` refuses to overwrite a request the recipient still holds: the
 command exits with the conflict code and the error names the held request's
@@ -1869,6 +1915,25 @@ reads prove the operation is safe. Recurring completion and cascade operations
 are blocked, and other fields remain incoming-only. For ownership, setup, and
 recovery, see [Todoist sync](../operations/todoist-sync.md).
 
+### GitLab
+
+```sh
+kata sync gitlab enable [--repo group/sub-group/project] [--host gitlab.example]
+kata sync gitlab enable [--interval 5m] [--since 2026-01-01] [--title-prefix=false] [--status-sync=one-way|two-way]
+kata sync gitlab status
+kata sync gitlab once
+kata sync gitlab disable
+```
+
+Without `--repo`, re-enable keeps the saved project; first enable infers it
+from the workspace's single GitLab git alias. The daemon resolves the path to
+its numeric project ID and binds to that ID. Re-enabling keeps any options you
+omit, and `--since=` clears the cutoff. Credentials stay on the daemon host:
+`[gitlab_sync]` selects an environment token for one host, and `glab` supplies
+host-scoped credentials otherwise. Two-way mode sends explicit close and reopen
+actions. For hierarchy, host trust, and recovery, see
+[GitLab sync](../operations/gitlab-sync.md).
+
 ### TickTick
 
 ```sh
@@ -2177,7 +2242,7 @@ skipped record on stderr with its PID and reason, for example
 `skipping daemon pid=54 (another PID namespace)`.
 
 ```sh
-kata daemon start [--foreground] [--listen <host:port>] [--insecure-readonly]
+kata daemon start [--foreground] [--listen <host:port>] [--insecure-readonly] [--allow-dev-migration]
 kata daemon status
 kata daemon locate [--json | --agent]
 kata daemon diagnose [--expect-project-uid <uid>] [--json | --agent]
@@ -2307,25 +2372,35 @@ and fails in these cases:
 The error names both versions or schemas.
 
 `daemon start` starts a background daemon and returns after confirming startup.
+Development CLI daemons refuse to upgrade an existing older SQLite database and
+report its database and `KATA_HOME` paths. Use an isolated temporary `KATA_HOME`
+and `KATA_DB` for manual checks, or pass `daemon start --allow-dev-migration`
+(or set `KATA_ALLOW_DEV_MIGRATION=1`) to upgrade an existing database
+deliberately. Fresh databases, databases already at the binary's schema, clean
+release builds, explicit `kata import` operations, and embedded `kata.Service`
+callers keep automatic initialization or upgrades. PostgreSQL retains its
+configured schema startup policy.
+
 If the running local daemon was auto-started with `autostart_idle_timeout` in
-effect, `daemon start` stops it, starts an explicit daemon in its place, and
-reports the replaced PID. For a resident daemon, `daemon start` reports that
-the daemon is already running. For service managers, hosted deployments, and any
-setup where the daemon process should stay attached to the terminal, use
-`daemon start --foreground`. `daemon stop` waits until the daemon stops serving
-before reporting success.
+effect, `daemon start` checks development migration consent before stopping it,
+then starts an explicit daemon in its place and reports the replaced PID. For a
+resident daemon, `daemon start` reports that the daemon is already running. For
+service managers, hosted deployments, and any setup where the daemon process
+should stay attached to the terminal, use `daemon start --foreground`.
+`daemon stop` waits until the daemon stops serving before reporting success.
 
 `daemon restart` asks each running local daemon to replace itself in its
 original environment using the installed executable that the CLI invoked, while
 keeping its startup options, credentials, network, and idle policy. The CLI and
 daemon must see the same process IDs and executable paths. Separate PID or
 filesystem views can prevent daemon discovery or executable handoff. The
-selected executable validates configuration in the daemon's environment before
-stopping the daemon. If configuration validation fails, the daemon keeps
-serving. Listener binding happens during replacement startup. Explicit restart
-flags override startup options and persist through later restarts. To clear
-these overrides and use the current startup settings, run `kata daemon stop`
-followed by `kata daemon start`.
+selected executable validates configuration and development migration consent
+before stopping the daemon; set `KATA_ALLOW_DEV_MIGRATION=1` for a deliberate
+restart upgrade. If validation fails, the daemon keeps serving. Listener
+binding happens during replacement startup. Explicit restart flags override
+startup options and persist through later restarts. To clear these overrides
+and use the current startup settings, run `kata daemon stop` followed by
+`kata daemon start`.
 
 `kata daemon local-embeddings` configures semantic search for the current
 `KATA_HOME` and rejects `--daemon`. For a home without embeddings configured,
@@ -2422,12 +2497,20 @@ experiments, and explicit tokenless private-network writes, see
 directly, pass an optional issue ref, such as `kata tui abc4`. The ref accepts
 the same bare short ID, qualified short ID, and full UID forms as `kata show`.
 
-**Cron tabs.** Press `1` for **Kata**, `2` for **Jobs**, `3` for **Runs**, or
-`4` for **Workflows**. **Runs** is read-only, while on **Jobs** and
+**Tabs.** The tab header stays visible on every screen, with **Kata** selected
+at startup. Press `1` for **Kata**, `2` for **Jobs**, `3` for **Runs**, or `4`
+for **Workflows**. In the full-width issue list and the cron lists, `Tab`
+cycles forward and `Shift+Tab` cycles backward, wrapping at either end. In
+split panes, issue details, filters, and forms, these keys keep their existing
+focus and field bindings. **Runs** is read-only, while on **Jobs** and
 **Workflows** you can create and change records as described below. Cron tabs
 show the current project. In **All projects**, press `P` to pick one. Each tab
 keeps its filter and position when you switch tabs, and returning to **Kata**
 keeps the issue you were browsing.
+
+Project and daemon names appear on the right of the tab row. A separate
+connection summary appears below it only when the connection needs attention;
+a healthy connection uses just the tab row.
 
 A job's detail lists its next three run times in the trigger's time zone, with
 the zone abbreviation so daylight-saving changes read clearly. A native
@@ -2455,6 +2538,7 @@ See [Cron](cron.md#preview-saved-jobs) for timezone rules and preview availabili
 | `/` | Filter a list; Enter applies the filter and Esc clears it. |
 | `r` | Refresh the loaded data. |
 | `1`–`4` | Switch tabs. |
+| `Tab` / `Shift+Tab` | Cycle tabs forward / backward from a list. |
 | `?` | Explain jobs, workflows, and runs, and show keybindings. |
 | `q` | Quit. |
 
@@ -2522,9 +2606,20 @@ job follows its catch-up policy for the time it was archived. Archiving and
 restoring are not part of `u` undo. Edit an archived definition after restoring
 it.
 
-**Runs** loads the newest 100 observations for the current project, and job and
-workflow details show matching runs from that loaded project history. Run
-details distinguish the recorded definition revision from the current job or
+**Runs** loads the newest 100 observations for the current project, and workflow
+details show matching runs from that loaded project history. A job's detail
+reads that job's own runs, 20 at a time and newest first, so it reaches runs
+older than the project's newest 100. Its summary counts exactly the loaded pages
+and reports whether the server returned an older-page cursor. Select
+**Load older runs** and press `Enter` to read the next page; if that read fails,
+the loaded pages stay and `Enter` retries the same page. New events refresh the
+newest page until an older page is loaded. After that the pages stay as read and
+a notice says runs may have changed when a relevant event arrives; press `r` to
+reload from the newest page along with the job and project state. A failed
+refresh keeps the loaded pages and `Enter` on its notice retries it. Opening a
+run from these pages shows that loaded observation, and going back keeps the
+pages. Leaving the job detail drops them, so reopening it reads the newest page.
+Run details distinguish the recorded definition revision from the current job or
 workflow, including definitions that have changed or disappeared.
 
 In the detail **Comments** tab, press `R` to reply to the selected comment.
@@ -2930,12 +3025,20 @@ route.
 as Markdown without contacting a daemon. It matches the installed CLI version
 and covers job choices, adapter options, schedules, and delivery checks.
 
+Job `create`, `update`, and `restore` accept `--receipt` for a versioned JSON
+envelope containing the saved response and an advisory schedule preview.
+Default output is unchanged; preview failures do not fail a saved mutation, and
+`--quiet` skips the preview read. See [mutation receipts](cron.md#mutation-receipts).
+
 ```sh
+kata cron export --all --output cron-bundle.json
+kata cron import --file cron-bundle.json --project <target-project>
+kata cron copy --job <job-uid> --to-project <target-project>
 kata cron job create --uid <job-uid> --file job.json --json
 kata cron job validate --file job.json [--uid <job-uid>] [--expected-event-uid <event-uid>] [--parent <issue-ref>] [--count 5] [--from <RFC3339>]
 kata cron workflow validate --file workflow.json [--uid <workflow-uid>] [--expected-event-uid <event-uid>]
-kata cron job list [--include-deleted] --json
-kata cron job show <job-uid> --json
+kata cron job list [--all] [--include-deleted] [--status <status>[,<status>...]] --json
+kata cron job show <job-uid> [--why] --json
 kata cron job inputs <job-uid> --json
 kata cron job next <job-uid> --count 5 --json
 kata cron job edit <job-uid>
@@ -2955,15 +3058,27 @@ kata cron request list [--state pending|answered|expired] --json
 kata cron new-uid --json
 kata cron capabilities --json
 kata cron guide
+kata cron runtime list --json
+kata cron runtime beat <runtime-uid> --json-input beat.json --json
 kata cron run observe <run-uid> --json-input observation.json --json
-kata cron run list [--limit 100] [--before-uid <uid>] [--job-uid <job-uid>] [--status <status>[,<status>...]] [--reason <code>] --json
+kata cron run list [--all] [--limit 100] [--before-uid <uid>] [--job-uid <job-uid>] \
+  [--status <status>[,<status>...]] [--reason <code>] [--issue-uid <uid>]... \
+  [--executor-label <label>]... [--by-teammate <name>]... [--since <rfc3339>] --json
 kata cron run show <run-uid> --json
 kata cron run stats [--job-uid <uid> | --workflow-uid <uid>] [--since <RFC3339|Nd|Nh>] [--until <RFC3339>] [--bucket day] [--timezone <IANA>] --json
 kata cron run usage <run-uid> [--json|--agent]
 kata cron run reap <run-uid> [--apply] [--force] --json
+kata cron run prune --older-than 90d [--keep 10] [--limit 5000] [--job <uid> | --workflow <uid>]
+kata cron run prune --older-than 90d --force --confirm "PRUNE example-project cron runs" --json
 kata show <issue-ref> --planning-dates --json
 ```
 
+See [export definitions](cron.md#export-definitions) and [copy jobs and
+workflows](cron.md#copy-jobs-and-workflows) for portable bundles.
+
+Job list and show include [delivery status](cron.md#delivery-status) for native
+recurring jobs on daemon API `0.119.0` or newer, and fall back to a plain job
+read against older daemons.
 Recurring job create and update commands also accept `--parent <issue-ref>`.
 See [recurring child issues](cron.md#recurring-child-issues) for the request
 format. Workflow commands use the same definition actions and revision flags.
@@ -2984,6 +3099,20 @@ The planning-date read returns native resolved dates without changing readiness.
 and writes nothing. `--apply` records an `unknown` outcome, and `--force`
 permits a run before its stale deadline. See
 [Reap abandoned evidence](cron.md#reap-abandoned-evidence).
+
+`--all` lists jobs or runs across every non-archived project you can read and
+ignores the workspace project; it cannot be combined with `--project` and
+needs daemon API `0.109.0` or later. `kata cron job list --status` filters jobs
+by their latest run status (`running`, `succeeded`, `failed`, `cancelled`,
+`unknown`, `skipped`, or `never_ran`) on one project or with `--all`, and needs
+daemon API `0.117.0` or later. Run filters apply to one project or to `--all`.
+Repeat `--status`, `--issue-uid`, `--executor-label`, or `--by-teammate` to
+match any of the values; different filters all apply before paging. Only
+`--by-teammate` filters by teammate: the root `--teammate` attribution flag and
+`KATA_TEAMMATE` never filter a run list. `--since` takes an RFC 3339 instant.
+An empty filter value is an error. `--issue-uid`, `--executor-label`,
+`--by-teammate`, and `--since` require daemon API `0.109.0` or later. See
+[Read cron across projects](cron.md#read-cron-across-projects).
 
 ## Federation
 

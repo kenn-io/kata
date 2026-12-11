@@ -41,9 +41,7 @@ func newDoctorCmd() *cobra.Command {
 func collectDoctor(ctx context.Context) diagnostics.Report {
 	s := &doctorState{}
 	s.localChecks(ctx)
-	for _, name := range []string{"claude", "codex"} {
-		s.add("agent."+name, "agent", func() diagnostics.Check { return doctorAgentInWorkspace(ctx, name, s.workspace) })
-	}
+	s.agentChecks(ctx)
 	s.daemonChecks(ctx)
 	return diagnostics.NewReport(s.checks)
 }

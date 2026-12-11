@@ -116,7 +116,7 @@ func (h toolHandlers) cronJobValidate(ctx context.Context, _ *sdkmcp.CallToolReq
 	}
 	parentIncompatible := false
 	if strings.TrimSpace(in.ParentRef) != "" {
-		parent, err := h.cronParent(ctx, project, in.ParentRef)
+		parent, err := h.cronIssueRef(ctx, project, "parent_ref", in.ParentRef)
 		if err != nil {
 			return nil, nil, err
 		}

@@ -31,8 +31,10 @@ type DispatchRecurringCronIn struct {
 
 // DispatchRecurringCronOut contains only events from the committed transaction.
 type DispatchRecurringCronOut struct {
-	Events []Event
-	More   bool
+	Events    []Event
+	More      bool
+	Reason    cron.DispatchReason
+	Delivered int
 }
 
 type recurringWriteKey struct{}
@@ -56,10 +58,15 @@ func recurringWriteContext(ctx context.Context) context.Context {
 	return context.WithValue(ctx, recurringWriteKey{}, true)
 }
 
-func recurringAuthority(ctx context.Context, tx *sql.Tx, projectID int64) (bool, FederationRole, error) {
+// recurringRowQuery lets nonlocking status reads share writer lookups.
+type recurringRowQuery interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func recurringAuthority(ctx context.Context, q recurringRowQuery, projectID int64) (bool, FederationRole, error) {
 	var role FederationRole
 	var enabled int
-	err := tx.QueryRowContext(ctx, `SELECT role,enabled FROM federation_bindings WHERE project_id=$1`, projectID).Scan(&role, &enabled)
+	err := q.QueryRowContext(ctx, `SELECT role,enabled FROM federation_bindings WHERE project_id=$1`, projectID).Scan(&role, &enabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return true, "", nil
 	}
@@ -70,14 +77,14 @@ func recurringAuthority(ctx context.Context, tx *sql.Tx, projectID int64) (bool,
 }
 
 // recurringParent reads the bound parent and whether it is soft-deleted.
-func (a CronSQL) recurringParent(ctx context.Context, tx *sql.Tx, projectID int64, parentUID string, lock bool) (Issue, bool, error) {
-	return a.recurringParentRead(ctx, tx, projectID, parentUID, lock, 0)
+func (a CronSQL) recurringParent(ctx context.Context, q recurringRowQuery, projectID int64, parentUID string, lock bool) (Issue, bool, error) {
+	return a.recurringParentRead(ctx, q, projectID, parentUID, lock, 0)
 }
 
 // A finite metadata limit is used only by informational fleet previews. Its
 // byte prefix can end inside a UTF-8 rune; callers reject the oversized
 // lookahead before decoding it as JSON.
-func (a CronSQL) recurringParentRead(ctx context.Context, tx *sql.Tx, projectID int64, parentUID string, lock bool, metadataLimit int) (Issue, bool, error) {
+func (a CronSQL) recurringParentRead(ctx context.Context, q recurringRowQuery, projectID int64, parentUID string, lock bool, metadataLimit int) (Issue, bool, error) {
 	metadata := "metadata"
 	args := []any{parentUID, projectID}
 	if metadataLimit > 0 {
@@ -94,7 +101,7 @@ func (a CronSQL) recurringParentRead(ctx context.Context, tx *sql.Tx, projectID 
 	}
 	var p Issue
 	var deleted bool
-	err := tx.QueryRowContext(ctx, query, args...).Scan(&p.ID, &p.UID, &p.Status, &p.Owner, &p.Author, &p.Metadata, &p.Revision, &deleted)
+	err := q.QueryRowContext(ctx, query, args...).Scan(&p.ID, &p.UID, &p.Status, &p.Owner, &p.Author, &p.Metadata, &p.Revision, &deleted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, false, ErrNotFound
 	}
@@ -235,98 +242,57 @@ func (a CronSQL) RecurringJobs(ctx context.Context, after string, limit int) ([]
 	return result, rows.Err()
 }
 
+// recurringOccurrence is the supported delivery evidence in cron.occurrence.
+// Dispatch adds provenance identifiers; status reads validate only these fields.
+type recurringOccurrence struct {
+	Version     int       `json:"version"`
+	ScheduledAt time.Time `json:"scheduled_at"`
+}
+
 // DispatchRecurring composes ordinary issue writes and progress in one fenced transaction.
 func (a CronSQL) DispatchRecurring(ctx context.Context, in DispatchRecurringCronIn) (DispatchRecurringCronOut, error) {
 	var out DispatchRecurringCronOut
-	err := a.transactProject(ctx, in.ProjectID, func(tx *sql.Tx) error {
+	var failureReason cron.DispatchReason
+	err := a.transactProject(ctx, in.ProjectID, func(tx *sql.Tx) (txErr error) {
 		out = DispatchRecurringCronOut{}
-		if err := LockCronProject(ctx, tx, in.ProjectID); errors.Is(err, ErrNotFound) {
-			return nil
-		} else if err != nil {
-			return err
-		}
-		authority, _, err := recurringAuthority(ctx, tx, in.ProjectID)
-		if err != nil || !authority {
-			return err
-		}
-		project, err := a.openCronProject(ctx, tx, in.ProjectID)
-		if errors.Is(err, ErrNotFound) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if CronProjectPauseFromMetadata(project.Metadata) != nil {
-			return nil
-		}
-		row, err := scanCron(tx.QueryRowContext(ctx, `SELECT `+cronDefinitionColumns+` FROM cron_jobs WHERE project_id=$1 AND uid=$2`, in.ProjectID, in.JobUID))
-		if errors.Is(err, ErrNotFound) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if row.DeletedAt != nil || row.DefinitionEventUID != in.ExpectedEventUID {
-			return nil
-		}
-		job, err := jobFromRow(row)
-		if err != nil {
-			return err
-		}
-		if !cron.IsRecurringIssueJob(job.Definition) || !job.Definition.Enabled {
-			return nil
-		}
-		parent, deleted, err := a.recurringParent(ctx, tx, project.ID, job.Definition.Issue.ParentUID, true)
-		if errors.Is(err, ErrNotFound) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if deleted || parent.Status != "open" {
-			return nil
-		}
-		progress, err := readRecurringProgress(parent, job.UID)
-		if err != nil {
-			return err
-		}
-		original := progress
-		if passover := CronPassoverFromMetadata(project.Metadata, job.UID); passover != nil {
-			if passover.Invalid {
-				return fmt.Errorf("%w: invalid applicable cron passover", cron.ErrInvalid)
+		failureReason = ""
+		defer func() {
+			if txErr != nil {
+				failureReason = out.Reason
 			}
-			progress, err = cron.ApplyPassover(progress, passover.Through)
-			if err != nil {
-				return err
-			}
+		}()
+		g, err := a.recurringGateTx(ctx, tx, in, true)
+		out.Reason = g.reason
+		if err != nil || g.reason != "" {
+			return err
+		}
+		project, job, parent := g.project, g.job, g.parent
+		original, progress, reason, err := recurringPlanProgress(g)
+		if err != nil {
+			out.Reason = reason
+			return err
 		}
 		batch, err := cron.PlanRecurring(job.Definition, job.DefinitionEventUID, progress, in.Now)
 		if err != nil {
+			out.Reason = cron.DispatchScheduleInvalid
 			return err
 		}
 		actor, err := a.effectiveMutationActor(ctx, tx, project.ID, "system")
 		if err != nil {
 			return err
 		}
-		recipient := job.Definition.Action.Recipient
-		if recipient == "current-owner-or-author" {
-			recipient = parent.Author
-			if parent.Owner != nil && *parent.Owner != "" {
-				recipient = *parent.Owner
-			}
-		}
-		recipient, err = notification.NormalizeRecipient(recipient)
+		recipient, err := recurringRecipient(job, parent)
 		if err != nil {
+			out.Reason = cron.DispatchRecipientInvalid
 			return err
 		}
 		for _, due := range batch.Due {
 			stamp := due.UTC().Format(time.RFC3339Nano)
 			occurrence, err := json.Marshal(struct {
-				Version            int       `json:"version"`
-				JobUID             string    `json:"job_uid"`
-				DefinitionEventUID string    `json:"definition_event_uid"`
-				ScheduledAt        time.Time `json:"scheduled_at"`
-			}{1, job.UID, job.DefinitionEventUID, due.UTC()})
+				recurringOccurrence
+				JobUID             string `json:"job_uid"`
+				DefinitionEventUID string `json:"definition_event_uid"`
+			}{recurringOccurrence{Version: 1, ScheduledAt: due.UTC()}, job.UID, job.DefinitionEventUID})
 			if err != nil {
 				return err
 			}
@@ -361,11 +327,15 @@ func (a CronSQL) DispatchRecurring(ctx context.Context, in DispatchRecurringCron
 				out.Events = append(out.Events, changed.Event)
 			}
 		}
-		out.More = batch.More
+		out.More, out.Delivered = batch.More, len(batch.Due)
+		out.Reason = recurringBatchReason(progress, batch, cron.DispatchDelivered)
 		return nil
 	})
 	if err != nil {
-		return DispatchRecurringCronOut{}, err
+		if failureReason == "" {
+			failureReason = cron.DispatchError
+		}
+		return DispatchRecurringCronOut{Reason: failureReason}, err
 	}
 	return out, nil
 }
@@ -479,4 +449,16 @@ func CheckNativeRecurringParentMove(ctx context.Context, tx *sql.Tx, postgres bo
 		return &NativeRecurringParentPinnedError{}
 	}
 	return nil
+}
+
+// recurringRecipient validates routing even when a plan is idle or skips only.
+func recurringRecipient(job CronJob, parent Issue) (string, error) {
+	recipient := job.Definition.Action.Recipient
+	if recipient == "current-owner-or-author" {
+		recipient = parent.Author
+		if parent.Owner != nil && *parent.Owner != "" {
+			recipient = *parent.Owner
+		}
+	}
+	return notification.NormalizeRecipient(recipient)
 }

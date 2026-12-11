@@ -4198,6 +4198,7 @@ describe('App', () => {
   })
 
   it('refreshes the snapshot when daemon settings are saved', async () => {
+    vi.spyOn(Intl, 'supportedValuesOf').mockReturnValue(['Europe/Paris', 'UTC'])
     history.replaceState(null, '', '/kata?scope=01J00000000000000000000002#direct=1')
     sessionStorage.setItem(
       'kata.web.session.v1',
@@ -4233,6 +4234,9 @@ describe('App', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
     await fireEvent.click(await screen.findByRole('tab', { name: 'General' }))
     await fireEvent.click(await screen.findByRole('button', { name: 'Time zone: Not set' }))
+    await fireEvent.input(screen.getByRole('combobox', { name: 'Time zone' }), {
+      target: { value: 'Europe/Paris' },
+    })
     await fireEvent.mouseDown(screen.getByRole('option', { name: /Europe\/Paris/ }))
     const before = requests.length
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
@@ -4307,7 +4311,11 @@ describe('App', () => {
     expect(snapshotViews.every((view) => view === 'all-open')).toBe(true)
   })
 
-  function stubFirstRunWrites() {
+  function stubFirstRunWrites({
+    staleCatalog = false,
+    otherInbox = false,
+    failFirstIssue = false,
+  } = {}) {
     history.replaceState(null, '', '/kata#direct=1')
     sessionStorage.setItem(
       'kata.web.session.v1',
@@ -4321,6 +4329,21 @@ describe('App', () => {
     const writes: { path: string; body: Record<string, unknown> }[] = []
     let importRefused = false
     let projectExists = false
+    let issueFailed = false
+    let projectsCreated = 0
+    const publishCatalog = () => {
+      current.catalog = [
+        { project, stats: { Open: 0, Closed: 0, LastEventAt: '2026-08-01T12:00:00.000Z' } },
+      ]
+      if (otherInbox) {
+        // Another client designates a different Inbox after this one's designation.
+        current.catalog.push({
+          project: { ...project, id: 8, uid: 'other-inbox', metadata: { role: 'inbox' } },
+          stats: { Open: 0, Closed: 0, LastEventAt: '2026-08-01T12:00:00.000Z' },
+        })
+        project.metadata.role = ''
+      }
+    }
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -4332,16 +4355,18 @@ describe('App', () => {
           if (path === '/api/v1/projects') {
             if (typeof body.name !== 'string') throw new Error('Expected a project name')
             project.name = body.name
-            current.catalog = [
-              { project, stats: { Open: 0, Closed: 0, LastEventAt: '2026-08-01T12:00:00.000Z' } },
-            ]
+            if (!staleCatalog) publishCatalog()
             const created = !projectExists
+            if (created) projectsCreated++
             projectExists = true
             return Response.json({ created, project })
           }
           if (path.endsWith('/metadata')) {
             project.metadata.role = 'inbox'
-            return Response.json({ changed: true, project })
+            const patched = Response.json({ changed: true, project })
+            // The competing Inbox lands before the issue request is made.
+            if (otherInbox) publishCatalog()
+            return patched
           }
           if (path.endsWith('/imports')) {
             if (!importRefused) {
@@ -4369,7 +4394,15 @@ describe('App', () => {
           }
           if (path.endsWith('/issues')) {
             if (typeof body.title !== 'string') throw new Error('Expected a task title')
+            if (failFirstIssue && !issueFailed) {
+              issueFailed = true
+              return Response.json(
+                { error: { code: 'validation', message: 'Try again' } },
+                { status: 422 },
+              )
+            }
             issue.title = body.title
+            if (staleCatalog) publishCatalog()
             current.collection = [issue]
             current.catalog[0]!.stats.Open = 1
             return Response.json({ issue }, { status: 201 })
@@ -4378,7 +4411,7 @@ describe('App', () => {
         return Response.json(current, { headers: { ETag: '"snapshot-1"' } })
       }),
     )
-    return { writes, importWasRefused: () => importRefused }
+    return { writes, importWasRefused: () => importRefused, projectsCreated: () => projectsCreated }
   }
 
   it('writes the first task from the empty Inbox', async () => {
@@ -4394,6 +4427,49 @@ describe('App', () => {
       '/api/v1/projects/7/issues',
     ])
     expect(writes[2]!.body.title).toBe('Renew passport')
+    expect(await screen.findByText('Renew passport')).toBeTruthy()
+  })
+
+  it.each([
+    { name: 'the catalog is stale', otherInbox: false },
+    { name: 'the catalog is stale and another Inbox appears', otherInbox: true },
+  ])('writes the first task to the project it created when $name', async ({ otherInbox }) => {
+    const { writes } = stubFirstRunWrites({ staleCatalog: true, otherInbox })
+    render(App)
+    const input = await screen.findByRole('textbox', { name: 'Quick capture' })
+    await fireEvent.input(input, { target: { value: 'Renew passport' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(writes.length).toBe(3))
+    expect(writes.map(({ path }) => path)).toEqual([
+      '/api/v1/projects',
+      '/api/v1/projects/7/metadata',
+      '/api/v1/projects/7/issues',
+    ])
+    expect(writes[2]!.body.title).toBe('Renew passport')
+    expect(screen.queryByText('Task project is not available.')).toBeNull()
+  })
+
+  it('retries a refused first task in the same project', async () => {
+    const { writes, projectsCreated } = stubFirstRunWrites({
+      staleCatalog: true,
+      failFirstIssue: true,
+    })
+    render(App)
+    const input = await screen.findByRole('textbox', { name: 'Quick capture' })
+    await fireEvent.input(input, { target: { value: 'Renew passport' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(writes.some(({ path }) => path.endsWith('/issues'))).toBe(true))
+    await waitFor(() => expect((input as HTMLInputElement).disabled).toBe(false))
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() =>
+      expect(writes.filter(({ path }) => path.endsWith('/issues'))).toHaveLength(2),
+    )
+    expect(projectsCreated()).toBe(1)
+    const issues = writes.filter(({ path }) => path.endsWith('/issues'))
+    expect(issues.map(({ path }) => path)).toEqual([
+      '/api/v1/projects/7/issues',
+      '/api/v1/projects/7/issues',
+    ])
     expect(await screen.findByText('Renew passport')).toBeTruthy()
   })
 

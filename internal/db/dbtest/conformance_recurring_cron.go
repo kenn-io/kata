@@ -36,7 +36,7 @@ func checkRecurringMetadataProtection(t *testing.T, s db.Storage) error {
 	return nil
 }
 
-func recurringFixture(t *testing.T, s db.Storage, catchup string) (db.Project, db.Issue, db.CronJob, cron.RecurringProgress) {
+func recurringFixture(t *testing.T, s db.Storage, catchup string, trigger ...cron.Trigger) (db.Project, db.Issue, db.CronJob, cron.RecurringProgress) {
 	t.Helper()
 	p, e := s.CreateProject(t.Context(), "recurring-project")
 	require.NoError(t, e)
@@ -44,6 +44,9 @@ func recurringFixture(t *testing.T, s db.Storage, catchup string) (db.Project, d
 	parent, _, e := s.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: p.ID, Title: "Ongoing commitment", Author: "operator", Owner: &owner})
 	require.NoError(t, e)
 	j := cron.JobDefinition{Version: 1, Kind: "job", Enabled: true, Trigger: cron.Trigger{Kind: "interval", IntervalSeconds: 7200}, Action: cron.Action{Kind: "notify", Recipient: "current-owner-or-author"}, Issue: &cron.IssuePolicy{Kind: "per-run", ParentUID: parent.UID, Title: "Review service"}, Overlap: "allow", Catchup: catchup}
+	if len(trigger) != 0 {
+		j.Trigger = trigger[0]
+	}
 	job, events, e := s.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Periodic review", Actor: "operator", Definition: j})
 	require.NoError(t, e)
 	require.Len(t, events, 2)
@@ -447,6 +450,8 @@ func checkRecurringFederation(t *testing.T, hub db.Storage, b Backend) error {
 	out, e := peer.DispatchRecurringCron(ctx, in)
 	require.NoError(t, e)
 	require.Empty(t, out.Events)
+	require.Equal(t, cron.DispatchReplica, out.Reason)
+	require.Zero(t, out.Delivered)
 	// A retained disabled binding is still a replica, even when generic writes pass.
 	q := peer.(interface {
 		ExecContext(context.Context, string, ...any) (sql.Result, error)
@@ -456,6 +461,50 @@ func checkRecurringFederation(t *testing.T, hub db.Storage, b Backend) error {
 	out, e = peer.DispatchRecurringCron(ctx, in)
 	require.NoError(t, e)
 	require.Empty(t, out.Events)
+	require.Equal(t, cron.DispatchReplica, out.Reason)
+	require.Zero(t, out.Delivered)
+	// Preserve the deleted-job replica input from the explain scenario as well
+	// as the live-job dispatch input. A job tombstone must not outrank authority.
+	replayDeletion := func(deleted bool) {
+		t.Helper()
+		var events []db.Event
+		job, events, e = hub.PutCronJob(ctx, db.PutCronJob{UID: job.UID, ProjectID: p.ID, Name: job.Name, Definition: job.Definition, ExpectedEventUID: job.DefinitionEventUID, Actor: "operator", Deleted: deleted})
+		require.NoError(t, e)
+		for _, event := range events {
+			_, err := peer.InsertRemoteEvent(ctx, adopted.Project.ID, portableNativeEvent(event))
+			require.NoError(t, err)
+		}
+		require.NoError(t, peer.MaterializeFederatedProject(ctx, adopted.Project.ID))
+	}
+	// The moved decision scenarios used a disabled binding without push. Keep
+	// that input too; the earlier disabled-binding check deliberately enables it.
+	_, e = q.ExecContext(ctx, `UPDATE federation_bindings SET push_enabled=0 WHERE project_id=$1`, adopted.Project.ID)
+	require.NoError(t, e)
+	out, e = peer.DispatchRecurringCron(ctx, in)
+	require.NoError(t, e)
+	require.Empty(t, out.Events)
+	require.Equal(t, cron.DispatchReplica, out.Reason)
+	require.Zero(t, out.Delivered)
+	replayDeletion(true)
+	explanation, e := peer.ExplainRecurringCron(ctx, in.ProjectID, in.JobUID, in.Now)
+	require.NoError(t, e)
+	require.Equal(t, cron.DispatchReplica, explanation.Reason)
+	require.Equal(t, explanation.Reason.PublicDetail(), explanation.Detail)
+	missing, e := peer.ExplainRecurringCron(ctx, in.ProjectID, "01K5ZN7SP700000000000000001", in.Now)
+	require.NoError(t, e)
+	require.Equal(t, cron.DispatchJobMissing, missing.Reason, "membership precedes replica authority")
+	missingIn := in
+	missingIn.JobUID = "01K5ZN7SP700000000000000001"
+	missingDispatch, e := peer.DispatchRecurringCron(ctx, missingIn)
+	require.NoError(t, e)
+	require.Equal(t, cron.DispatchReplica, missingDispatch.Reason, "dispatch checks authority first")
+	_, e = q.ExecContext(ctx, `UPDATE federation_bindings SET push_enabled=1 WHERE project_id=$1`, adopted.Project.ID)
+	require.NoError(t, e)
+	// Restore the job so only the disabled binding keeps it off the schedule.
+	replayDeletion(false)
+	live, e := peer.CronJob(ctx, adopted.Project.ID, job.UID)
+	require.NoError(t, e)
+	require.Nil(t, live.DeletedAt)
 	candidate, e = peer.ListRecurringCronJobs(ctx, "", 100)
 	require.NoError(t, e)
 	require.Empty(t, candidate)
@@ -471,6 +520,8 @@ func checkRecurringFederation(t *testing.T, hub db.Storage, b Backend) error {
 	after, e := hub.MaxEventID(ctx)
 	require.NoError(t, e)
 	require.Equal(t, before, after)
+	_, e = q.ExecContext(ctx, `UPDATE federation_bindings SET push_enabled=0 WHERE project_id=$1`, adopted.Project.ID)
+	require.NoError(t, e)
 	return nil
 }
 

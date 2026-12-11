@@ -123,6 +123,9 @@ func (p *FoldProjection) apply(e FoldEvent) {
 		}
 	case "project.author_rewritten":
 		p.applyAuthorRewritten(e, payload)
+	case "project.cron_runs_pruned":
+		// Local retention audit record, not replicated projection state.
+		return
 	case "project.federation_enabled":
 		if e.ProjectUID != "" && len(payload["metadata"]) > 0 && string(payload["metadata"]) != "null" {
 			p.ProjectMetadata[e.ProjectUID] = applyCronProjectMetadataBaseline(p.ProjectMetadata[e.ProjectUID], payload["metadata"])
@@ -205,7 +208,7 @@ func (p *FoldProjection) applyIssueCreated(e FoldEvent) {
 		p.setLink(from, to, link.Type, true, clockOf(e), author, link.CreatedAt)
 	}
 	for _, comment := range in.Comments {
-		p.setComment(comment.CommentUID, uid, comment.Author, comment.Teammate, comment.Body, comment.CreatedAt, comment.ReplyToUID, comment.ReplyKind, comment.EditedAt, clockOf(e))
+		p.setComment(comment.CommentUID, uid, comment.Author, comment.Teammate, snapshotDisplay(comment.AttributedTeammate, comment.Teammate), comment.Body, comment.CreatedAt, comment.ReplyToUID, comment.ReplyKind, comment.EditedAt, clockOf(e))
 	}
 }
 
@@ -302,7 +305,7 @@ func (p *FoldProjection) applyIssueRestated(e FoldEvent) {
 		}
 		existing, known := p.Comments[comment.CommentUID]
 		if !known || existing.CreatedAt == "" {
-			p.setComment(comment.CommentUID, uid, comment.Author, comment.Teammate, comment.Body, comment.CreatedAt,
+			p.setComment(comment.CommentUID, uid, comment.Author, comment.Teammate, snapshotDisplay(comment.AttributedTeammate, comment.Teammate), comment.Body, comment.CreatedAt,
 				comment.ReplyToUID, comment.ReplyKind, comment.EditedAt, clock)
 			continue
 		}
@@ -517,7 +520,7 @@ func (p *FoldProjection) applyComment(e FoldEvent, payload map[string]jsontext.V
 	if createdAt == "" {
 		createdAt = e.CreatedAt
 	}
-	p.setComment(commentUID, uid, author, teammate, body, createdAt, replyTo, replyKind, editedAt, clockOf(e))
+	p.setComment(commentUID, uid, author, teammate, DisplayContribution(e.Type, e.Payload), body, createdAt, replyTo, replyKind, editedAt, clockOf(e))
 	p.touchIssue(uid, createdAt)
 }
 
@@ -539,13 +542,14 @@ func (p *FoldProjection) applyCommentEdited(e FoldEvent, payload map[string]json
 	p.touchIssue(uid, editedAt)
 }
 
-func (p *FoldProjection) setComment(commentUID, issueUID, author, teammate, body, createdAt, replyTo, replyKind, editedAt string, clock FoldClock) {
+func (p *FoldProjection) setComment(commentUID, issueUID, author, teammate, attributedTeammate, body, createdAt, replyTo, replyKind, editedAt string, clock FoldClock) {
 	if commentUID == "" {
 		return
 	}
 	comment := FoldComment{UID: commentUID, IssueUID: issueUID, Clock: clock}
 	comment.Author = author
 	comment.Teammate = teammate
+	comment.AttributedTeammate = attributedTeammate
 	comment.Body = body
 	comment.CreatedAt = createdAt
 	comment.ReplyToUID, comment.ReplyKind, comment.EditedAt = replyTo, replyKind, editedAt
@@ -654,6 +658,15 @@ func (p *FoldProjection) applyMoved(e FoldEvent, payload map[string]jsontext.Val
 	}
 	advanceIssueUpdatedAt(&issue, issueUpdatedAt(e, payload))
 	p.Issues[uid] = issue
+	var raw map[string]jsontext.Value
+	if json.Unmarshal(payload["comment_display_contributions"], &raw) == nil {
+		for id, value := range raw {
+			if comment, ok := p.Comments[id]; ok && comment.IssueUID == uid {
+				comment.AttributedTeammate = displayHandle(value)
+				p.Comments[id] = comment
+			}
+		}
+	}
 }
 
 func (p *FoldProjection) applyAuthorRewritten(e FoldEvent, payload map[string]jsontext.Value) {

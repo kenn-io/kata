@@ -1,9 +1,8 @@
- Project: example-project                                       kata カタ · dev
-kata カタ jobs [runs] workflows
+ kata カタ jobs [runs] workflows                 Project: example-project · dev
  / search                                             1 loaded run · newest 100
 
-  Status     Job            Occurrence   Started     Ended       Summary
-▶ succeeded  Daily summary               05-01 10:00 05-01 11:00 Report ready
+  Status     Job            Ended       Actor        Executor     Summary
+▶ succeeded  Daily summary  05-01 11:00 worker       executor-a   Report ready
 
 
 
@@ -21,4 +20,5 @@ kata カタ jobs [runs] workflows
 
 
 
- j/k move▕ ↵/l open▕ / filter▕ h/esc kata▕ r refresh▕ 1-4 tabs▕ ? help▕ q quit
+ j/k move▕ ↵/l open▕ / filter            ▕ h/esc kata▕ r refresh▕ 1-4 tabs
+ ? help  ▕ q quit  ▕ Tab/S-Tab cycle tabs

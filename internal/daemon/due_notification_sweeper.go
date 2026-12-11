@@ -14,12 +14,16 @@ const defaultDueNotificationSweepInterval = 30 * time.Second
 
 // maxRecurringBatchesPerSweep bounds one job's work per sweep so a huge
 // backlog cannot starve other jobs; the next sweep continues from progress.
-const maxRecurringBatchesPerSweep = 20
+const (
+	maxRecurringBatchesPerSweep = 20
+	recurringSweepPageSize      = 100
+)
 
 // DueNotificationSweeper surfaces reached planning dates and native recurring
 // child issues through the same notify.* inbox slots written by kata notify,
 // and records each newly reached scheduled_on value as issue.scheduled_reached.
 type DueNotificationSweeper struct {
+	CronRecorder    *CronDispatchRecorder
 	DB              db.Storage
 	Publish         EventPublisher
 	DefaultTimezone string
@@ -114,9 +118,10 @@ func (s *DueNotificationSweeper) runOnce(ctx context.Context, now time.Time) (<-
 			errs = append(errs, fmt.Errorf("plan inbox request for issue %d: %w", issueID, result.NotificationErr))
 		}
 	}
-	candidates, err := s.DB.ListRecurringCronJobs(ctx, s.recurringAfterUID, 100)
+	candidates, err := s.DB.ListRecurringCronJobs(ctx, s.recurringAfterUID, recurringSweepPageSize)
 	if err != nil {
 		errs = append(errs, err)
+		s.recurringAfterUID = ""
 	} else {
 		for _, candidate := range candidates {
 			s.recurringAfterUID = candidate.JobUID
@@ -124,7 +129,7 @@ func (s *DueNotificationSweeper) runOnce(ctx context.Context, now time.Time) (<-
 				errs = append(errs, err)
 			}
 		}
-		if len(candidates) < 100 {
+		if len(candidates) < recurringSweepPageSize {
 			s.recurringAfterUID = ""
 		}
 	}
@@ -137,11 +142,14 @@ func (s *DueNotificationSweeper) dispatchRecurring(ctx context.Context, candidat
 	in := db.DispatchRecurringCronIn{ProjectID: candidate.ProjectID, JobUID: candidate.JobUID, ExpectedEventUID: candidate.ExpectedEventUID, Now: now}
 	for range maxRecurringBatchesPerSweep {
 		out, err := s.DB.DispatchRecurringCron(ctx, in)
-		if err != nil {
-			return fmt.Errorf("dispatch recurring job %s in project %d: %w", candidate.JobUID, candidate.ProjectID, err)
-		}
 		for _, event := range out.Events {
 			s.Publish.EventFrom(event.ProjectID, event, fork)
+		}
+		if s.CronRecorder != nil {
+			s.CronRecorder.Record(ctx, candidate, out, err, now)
+		}
+		if err != nil {
+			return fmt.Errorf("dispatch recurring job %s in project %d: %w", candidate.JobUID, candidate.ProjectID, err)
 		}
 		if !out.More {
 			return nil

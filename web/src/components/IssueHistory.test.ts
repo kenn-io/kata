@@ -27,6 +27,15 @@ async function renderHistory(options: Parameters<typeof render<typeof IssueHisto
 afterEach(cleanup)
 
 describe('IssueHistory', () => {
+  it('prefixes retained contribution on the existing description line', async () => {
+    const { container } = await renderHistory({
+      props: {
+        events: [{ ...event('display', '2026-08-01T12:00:00Z'), attributed_teammate: 'writer' }],
+      },
+    })
+    expect(container.querySelector('.event-label')?.textContent).toContain('user-a / writer')
+  })
+
   it.each([
     ['pi', '00000000-0000-4000-8000-000000000001'],
     ['opencode', 'ses_0123456789AbCd'],

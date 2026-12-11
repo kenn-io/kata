@@ -413,7 +413,16 @@ func federationIssueComments(
 		comment.ReplyToUID, comment.ReplyKind, comment.EditedAt = replyTo.String, replyKind.String, editedAt.String
 		output = append(output, comment)
 	}
-	return output, mapSQLError(rows.Err(), nil)
+	if err := rows.Err(); err != nil {
+		return nil, mapSQLError(err, nil)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := db.SnapshotCommentDisplays(ctx, tx.QueryContext, issueID, dollarPlaceholder, output); err != nil {
+		return nil, err
+	}
+	return output, nil
 }
 
 func federationIssueRecurrenceUID(ctx context.Context, tx *sql.Tx, recurrenceID *int64) (string, error) {

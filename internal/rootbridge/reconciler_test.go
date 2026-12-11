@@ -15,6 +15,7 @@ import (
 	connectorclient "go.kenn.io/kata/internal/connector"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
+	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/pkg/connector"
 )
 
@@ -1138,9 +1139,12 @@ func TestReconcileDeletedMissingAndIdentityChangedRootsPauseWithoutIssueMutation
 			h.client.read.Title = "Must not project"
 			test.mutate(h)
 
-			result, err := h.reconciler.Run(t.Context(), h.binding.ID, RunOptions{})
+			ctx := selection.WithRequest(t.Context(), "worker-1")
+			result, err := h.reconciler.Run(ctx, h.binding.ID, RunOptions{})
 			require.NoError(t, err)
 			assert.True(t, result.Paused)
+			paused := requireEventType(t, result.Events, "issue.external_root_paused")
+			assert.NotContains(t, paused.Payload, `"attributed_teammate"`)
 			issue, readErr := h.store.IssueByID(t.Context(), h.issue.ID)
 			require.NoError(t, readErr)
 			assert.Equal(t, h.issue.Title, issue.Title)

@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-09
+last_edited: 2026-12-10
 ---
 
 # HTTP API schema
@@ -428,13 +428,40 @@ daemons can ignore the `issue` query and return unfiltered project events. When
 the header is missing or changes between pages, the TUI stops pagination and
 prompts you to upgrade the daemon.
 
+### Request contribution
+
+Native issue and claim mutations accept an optional `X-Kata-Teammate` header
+(1–64 ASCII letters, digits, dots, underscores, or hyphens, starting with a
+letter or digit). An empty value suppresses contribution. After authenticating
+the request, the daemon rejects an invalid handle with HTTP `400`
+(`invalid_teammate`).
+
+The daemon records valid handles as `attributed_teammate` in the raw JSON
+payload of native issue and claim events before hashing, and preserves the
+field in full and scoped issue history. It is display-only: it never changes
+the accountable actor, comment `teammate`, issue metadata, inbox routing, or
+idempotency keys. System writes, project/cron/snapshot mutations, imported
+history, and background sync do not inherit request contribution. Retries keep
+the committed event's attribution. Older daemons ignore the header with no
+version preflight required; see the [CLI](cli.md) and [MCP](mcp.md) references
+for client flags and tool inputs.
+
 ### Version history
 
 This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
-| `0.111.0` | Show, list and search responses carry `successor` for issues closed as duplicate or superseded. |
+| `0.121.0` | Show, list and search responses carry `successor` for issues closed as duplicate or superseded. |
+| `0.120.0` | Notification requests accept `scheduled_on`, which sets the issue's shared schedule in the same transaction as the request; the returned issue carries the resulting date in its metadata. Older daemons reject the field. |
+| `0.119.0` | Cron job show and list accept `include=delivery` for a consistent native recurring delivery view. |
+| `0.118.0` | Adds `GET /api/v1/projects/{project_id}/cron/jobs/{cron_uid}/dispatch` for native recurring dispatch explanations. |
+| `0.117.0` | `GET /projects/{project_id}/cron/jobs/{cron_uid}` includes `last_run`, the job's latest run or `null`. Both `GET /projects/{project_id}/cron/jobs` and `GET /api/v1/cron/jobs` return `last_runs` and accept a repeatable `status` filter, including `never_ran`. Older daemons omit both fields and ignore the filter. |
+| `0.116.0` | Comment, reply-link, event, and UI history responses include retained display contributors separately from routing teammates. |
+| `0.115.0` | Adds `GET /projects/{project_id}/cron/runtimes` and `PUT /projects/{project_id}/cron/runtimes/{runtime_uid}` for local adapter heartbeats. |
+| `0.114.0` | Adds `POST /api/v1/projects/{project_id}/cron/runs/actions/prune` to preview and prune old terminal cron runs in bounded batches, returning pruned and retained counts and resetting replicas on committed deletions. |
+| `0.113.0` | Native issue and claim mutations accept `X-Kata-Teammate` (returning `400 invalid_teammate` after auth on bad handles) and record `attributed_teammate` in event payloads. Older daemons ignore the header. |
+| `0.112.0` | `GET /projects/{project_id}/cron/workflows` names omitted [held legacy workflows](cron.md#held-legacy-workflows) in `held_workflow_uids`. `kata cron export --all` requires this version. |
 | `0.110.0` | Link writes refused because one project is a spoke and the other is not a spoke of the same hub return `409 link_server_mismatch` with `data.spoke_project` and `data.other_project`; link writes refused by a relay boundary return `409 relay_link_unsupported`. Both were `federated_read_only` before. See [Adopting an existing project](../operations/federation.md#adopting-an-existing-project). |
 | `0.109.0` | Adds `GET /api/v1/cron/jobs` and `GET /api/v1/cron/runs` across active authorized projects. Both run lists accept `reason` plus repeated `status`, `issue_uid`, `executor_label`, `teammate`, and `since` filters and echo them in `filters`; fleet responses label referenced projects. A cursor outside the selected history returns `404 not_found`. See [cron fleet reads](cron.md#read-cron-across-projects). |
 | `0.108.0` | Adds `POST /api/v1/projects/{project_id}/cron/runs/{run_uid}/reap` so operators can record an `unknown` outcome for abandoned running runs under their own attribution. |
@@ -690,7 +717,7 @@ validators include the principal and policy revision.
 Project administration follows project access. Any credential that can access a
 project can rename it, archive it (`DELETE /api/v1/projects/{project_id}`),
 restore it, purge it, detach its aliases, purge its issues, rewrite its author
-identities, and enable, disable, inspect, or run its issue sync. Merging
+identities, prune its old cron runs, and enable, disable, inspect, or run its issue sync. Merging
 requires access to both the source and target projects. Every operation rechecks
 access to all projects it names inside its transaction.
 
@@ -917,7 +944,7 @@ get a successor only when it is in the closed issue's own project and the issue
 is still in the project it was closed in. A search hit whose row the shared
 server served carries none. When the shared server answers semantically, the
 local row wins for an issue both sides return and keeps its successor; when it
-answers lexically, the higher-ranked copy wins. Requires API 0.111.0.
+answers lexically, the higher-ranked copy wins. Requires API 0.121.0.
 
 ## Listing issues
 
@@ -1470,8 +1497,8 @@ to local and single-user daemons. When the GitHub host exposes the queried
 parent fields, the daemon imports GitHub-sourced parent links; unsupported
 schemas are nonfatal and keep existing source-managed parent links intact.
 
-The endpoint layout is provider-neutral so future providers such as GitLab or
-Linear can share the same lifecycle routes. Provider-specific identity belongs
+The endpoint layout is provider-neutral, so other providers share the same
+lifecycle routes. Provider-specific identity belongs
 in `config`, which must not contain raw credentials; providers that need
 credentials should use a credential reference or a daemon-local auth mechanism.
 
@@ -1631,6 +1658,16 @@ re-enable. The daemon resolves `account_id`. Account, origin, project, and
 history floor are immutable, and requests cannot supply tokens or origins.
 Two-way delivery calls completion and reopen endpoints after fresh safety
 checks. See [Todoist sync](../operations/todoist-sync.md).
+
+GitLab uses the same issue-sync routes with provider `gitlab`. Initial enable
+`config` requires string `project_path`, a namespace path that may include
+nested groups. Optional `host` defaults to `gitlab.com`, and any other host must
+be in the daemon's `KATA_GITLAB_SYNC_ALLOWED_HOSTS`. Optional `since` and
+boolean `title_prefix` keep their saved values when omitted on re-enable, and
+`since: null` clears the cutoff. Enable resolves the path to the numeric project
+ID, which forms the immutable source key `gitlab:<host>:<id>`. Top-level
+`status_sync` accepts `one-way` or `two-way`. Tokens are daemon-owned and
+rejected in request config. See [GitLab sync](../operations/gitlab-sync.md).
 
 TickTick uses the same issue-sync routes with provider `ticktick`. Initial
 enable `config` requires string `project_id`, which is immutable, and optional

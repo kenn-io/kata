@@ -1246,6 +1246,12 @@ has no root receipt and stays in place. New enrollments also use this path when
 a purge boundary or missing creation history makes ordinary replay incomplete,
 while uncompacted enrollment keeps the existing small-batch replay.
 
+Manual [cron run pruning](../reference/cron.md#run-retention) uses the same durable
+project reset boundary. Each nonempty batch forces direct spokes and relay
+descendants to rebuild without the removed runs. Pending relay deliveries and
+prepared resets awaiting activation block pruning until drained or revoked.
+Spokes and upstream-bound relays refuse both preview and deletion.
+
 The signed snapshot includes complete ordered manifests for retained artifacts
 that match each issue's current content, without vector bytes. Reset
 installation keeps validated portable bytes for retained issues, removes bytes
@@ -2763,6 +2769,11 @@ For ordinary issue synchronization, upgrade the hub first and let spokes
 upgrade later. You do not need to stop or upgrade every spoke at the same time.
 A hub database migration changes the hub's local database, and each spoke keeps
 its own database.
+
+Comment contributors survive snapshots and moves once participating peers
+understand `comment_display_v1`. A transfer that needs this capability waits
+until the older peer upgrades, so a regenerated snapshot cannot silently replace
+the contributor with the routing teammate.
 
 Before writing dates with saved zones, upgrade the hub and every participating
 spoke, including relays. Older hubs refuse uploads with zoned dates, and a

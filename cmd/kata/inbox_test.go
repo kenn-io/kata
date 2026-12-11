@@ -101,13 +101,13 @@ func TestInboxSkipsMalformedMetadataAndReportsWarning(t *testing.T) {
 
 	stdout, stderr, err := runCLIWithErr(t, env, dir, "inbox", "--for", "reviewer")
 	require.NoError(t, err)
-	assert.Contains(t, stdout, validRef)
-	assert.NotContains(t, stdout, badRef)
-	assert.Contains(t, stderr, "skipped malformed notification")
+	assert.Equal(t, fmt.Sprintf("%s  valid\n  from agent-a: valid request\n", validRef), stdout)
+	assert.Equal(t, fmt.Sprintf("warning: skipped malformed notification on %s\n", badRef), stderr)
 
 	stdout, stderr, err = runCLIWithErr(t, env, dir, "inbox", "--for", "reviewer", "--context", "--quiet")
 	require.NoError(t, err)
-	assert.Contains(t, stdout, validRef)
+	assert.Equal(t, 1, strings.Count(stdout, "\n- issue="))
+	assert.Contains(t, stdout, fmt.Sprintf(`- issue=%q title="valid"`, validRef))
 	assert.Empty(t, stderr)
 }
 

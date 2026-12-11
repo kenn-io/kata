@@ -44,6 +44,7 @@ const (
 // the generator's output for that method disappears on the next regenerate.
 var alreadyImplemented = map[string]bool{
 	"FormerInstanceUIDs":               true,
+	"RecurringCronDelivery":            true, // cron.go
 	"DispatchRecurringCron":            true, // cron.go
 	"ListRecurringCronJobs":            true, // cron.go
 	"CronJobControlRead":               true, // cron.go
@@ -80,34 +81,37 @@ var alreadyImplemented = map[string]bool{
 	"PutMCPEventsKeyCheckIfAbsent":     true, // mcp_event_subscriptions.go
 	"ImportMCPEventSubscription":       true, // mcp_event_subscriptions.go
 	"ExportMCPEventSubscriptions":      true, // mcp_event_subscription_export.go
+	"ExplainRecurringCron":             true, // cron.go
 	"ValidateCronJob":                  true, // cron_validate.go
 	"ValidateCronWorkflow":             true, // cron_validate.go
 
 	"PrepareSetupFinished":  true, // setup_finished.go
 	"CompleteSetupFinished": true, // setup_finished.go
 
-	"ClaimScreenView":     true, // store.go
-	"ReleaseScreenView":   true, // store.go
-	"ObserveCronRun":      true,
-	"ReapCronRun":         true,
-	"IssuePlanningDates":  true,
-	"CronRun":             true,
-	"ListCronRuns":        true,
-	"CronRunStats":        true,
-	"ReadFederation":      true, // federation_read.go
-	"PutCronJob":          true,
-	"PutCronWorkflow":     true,
-	"CronJob":             true,
-	"CronWorkflow":        true,
-	"CronWorkflowMetadata": true,
-	"ListAllCronJobs":     true,
-	"ListCronJobs":        true,
-	"ListCronWorkflows":   true,
-	"ListCronJobVersions": true, // cron_versions.go
+	"ClaimScreenView":          true, // store.go
+	"ReleaseScreenView":        true, // store.go
+	"ObserveCronRun":           true,
+	"ReapCronRun":              true,
+	"IssuePlanningDates":       true,
+	"CronRun":                  true,
+	"ListCronRuns":             true,
+	"CronRunStats":             true,
+	"PruneCronRuns":            true,
+	"ReadFederation":           true, // federation_read.go
+	"PutCronJob":               true,
+	"PutCronWorkflow":          true,
+	"CronJob":                  true,
+	"CronWorkflow":             true,
+	"CronWorkflowMetadata":     true,
+	"ListAllCronJobs":          true,
+	"ListCronJobs":             true,
+	"ListCronWorkflows":        true,
+	"ListCronWorkflowCatalog":  true,
+	"ListCronJobVersions":      true, // cron_versions.go
 	"ListCronWorkflowVersions": true, // cron_versions.go
-	"ExportCronJobs":      true,
-	"ExportCronWorkflows": true,
-	"ExportCronRuns":      true,
+	"ExportCronJobs":           true,
+	"ExportCronWorkflows":      true,
+	"ExportCronRuns":           true,
 
 	"AcceptRelayDeliveries":    true, // native relay storage
 	"AckRelayDeliveries":       true, // native relay storage

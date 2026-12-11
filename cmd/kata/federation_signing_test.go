@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -140,4 +142,20 @@ func TestSigningSourceResolvesRelativeKeyFileForDaemonWorkingDirectory(t *testin
 	loaded, err := source.Load()
 	require.NoError(t, err)
 	require.Equal(t, key, loaded)
+}
+
+func TestJoinSigningRejectsPlainHTTPHubURL(t *testing.T) {
+	t.Setenv("KATA_HOME", t.TempDir())
+	daemon := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(daemon.Close)
+	_, _, err := runCmdCapture(t, &testenv.Env{URL: daemon.URL},
+		"federation", "join", "--project", "spoke-project",
+		"--hub-url", "http://hub.example", "--hub-project-id", "42",
+		"--token", "enroll-token", "--actor", "worker",
+		"--signing-key-id", "key-a", "--signing-key-env", "TEST_JOIN_SIGNING_KEY")
+	var ce *cliError
+	require.ErrorAs(t, err, &ce)
+	require.Equal(t, "with signing flags, --hub-url must be an https URL with a host, an optional valid port, "+
+		"an optional normalized path, and no user info, query or fragment", ce.Message)
+	require.Equal(t, ExitValidation, exitCodeForErr(err, true))
 }

@@ -1,6 +1,6 @@
 # Every tool docs/screenshots/generate.sh needs, for hosts that have only
 # Docker. Versions follow mise.toml, web/package.json and Freeze 0.2.2.
-FROM golang:1.27.4-bookworm AS go
+FROM golang:1.27.5-bookworm AS go
 
 FROM mcr.microsoft.com/playwright:v1.64.1-noble
 RUN apt-get update && apt-get install -y --no-install-recommends \

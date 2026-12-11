@@ -27,6 +27,7 @@ import (
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/githubsync"
+	"go.kenn.io/kata/internal/gitlabsync"
 	"go.kenn.io/kata/internal/hooks"
 	"go.kenn.io/kata/internal/issuesync"
 	"go.kenn.io/kata/internal/linearsync"
@@ -51,6 +52,8 @@ type ServerConfig struct {
 	CronExecution             config.CronConfig
 	EmbeddingProjectAllowed   func(context.Context, string) (bool, error)
 	AgentsView                *agentsview.Service
+	// CronRuntimes owns ephemeral advertisements for this server lifetime.
+	CronRuntimes              *CronRuntimeRegistry
 	FederationSigning         *federationsigning.Verifier
 	FederationSigningRequired bool
 	DB                        db.Storage
@@ -123,6 +126,10 @@ type ServerConfig struct {
 	TickTickSyncFetcher      tickticksync.Fetcher
 	TickTickSyncProgress     *issuesync.ProgressTracker
 	TickTickSyncWake         func()
+	GitLabSyncConfig         config.GitLabSyncConfig
+	GitLabSyncFetcher        gitlabsync.Fetcher
+	GitLabSyncProgress       *issuesync.ProgressTracker
+	GitLabSyncWake           func()
 	PlaneSyncConfig          config.PlaneSyncConfig
 	PlaneSyncFetcher         planesync.Fetcher
 	PlaneSyncProgress        *issuesync.ProgressTracker
@@ -211,6 +218,9 @@ type ServerConfig struct {
 	ReconcilerHealth func() ReconcilerHealth
 	LocalEmbeddings  LocalEmbeddings
 	DaemonSettings   DaemonSettings
+
+	// CronRecorder retains daemon-local recurring dispatch observations in memory.
+	CronRecorder *CronDispatchRecorder
 
 	// FederationConfigHealth snapshots declarative federation convergence for
 	// /health. Nil means no mappings are configured, so the block is omitted.
@@ -344,6 +354,9 @@ type ListenerBinding struct {
 // NewServer wires routes onto a fresh http.ServeMux. The returned handler is
 // safe to mount in tests via httptest.NewServer.
 func NewServer(cfg ServerConfig) *Server {
+	if cfg.CronRuntimes == nil {
+		cfg.CronRuntimes = NewCronRuntimeRegistry(cfg.StartedAt, nil)
+	}
 	if cfg.TwentySyncProgress == nil {
 		cfg.TwentySyncProgress = issuesync.NewProgressTracker()
 	}
@@ -361,6 +374,12 @@ func NewServer(cfg ServerConfig) *Server {
 	}
 	if cfg.TickTickSyncFetcher == nil {
 		cfg.TickTickSyncFetcher = tickTickSyncFetcher(cfg)
+	}
+	if cfg.GitLabSyncProgress == nil {
+		cfg.GitLabSyncProgress = issuesync.NewProgressTracker()
+	}
+	if cfg.GitLabSyncFetcher == nil {
+		cfg.GitLabSyncFetcher = gitlabSyncFetcher(cfg)
 	}
 	if cfg.PlaneSyncProgress == nil {
 		cfg.PlaneSyncProgress = issuesync.NewProgressTracker()
@@ -459,7 +478,7 @@ func NewServer(cfg ServerConfig) *Server {
 		noProjectDataRoutes(humaAPI.OpenAPI()))
 	s.authPolicy = policy
 
-	s.baseHandler = withHubBusy(mux)
+	s.baseHandler = withEventTeammate(withHubBusy(mux), policy.SelfAuthenticatedRoutes)
 	s.handler, _ = s.HandlerFor(ListenerPolicy{Kind: ListenerSocket})
 	return s
 }
@@ -883,6 +902,7 @@ func registerRecurrences(humaAPI huma.API, cfg ServerConfig) {
 	registerRecurrencesHandlers(humaAPI, cfg)
 	registerCronDefinitionHandlers(humaAPI, cfg)
 	registerCronRunHandlers(humaAPI, cfg)
+	registerCronRuntimeHandlers(humaAPI, cfg)
 }
 
 // registerMetadata registers metadata patch routes.

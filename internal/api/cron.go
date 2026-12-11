@@ -2,12 +2,16 @@ package api
 
 import (
 	"encoding/json/jsontext"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 )
+
+// CronDispatchAPIMinVersion is the first daemon API version with dispatch explanations.
+const CronDispatchAPIMinVersion = "0.118.0"
 
 // CronJobDefinition is the portable job document exposed by the API.
 type CronJobDefinition struct {
@@ -80,6 +84,7 @@ type CronJob struct {
 	db.CronDefinition
 	Definition CronJobDefinition `json:"definition"`
 	UpdatedBy  *string           `json:"updated_by" doc:"Actor of the winning definition event, or null when that event is not held locally."`
+	Delivery   *CronJobDelivery  `json:"delivery,omitempty"`
 }
 
 // CronWorkflow combines workflow identity and revision with its portable definition.
@@ -96,7 +101,7 @@ func CronJobFrom(value db.CronJob) CronJob {
 	// storage copy is not part of the wire contract, so clear it to keep the
 	// value equal to its own JSON round trip.
 	identity.UpdatedBy = nil
-	return CronJob{identity, CronJobDefinitionFrom(value.Definition), value.UpdatedBy}
+	return CronJob{CronDefinition: identity, Definition: CronJobDefinitionFrom(value.Definition), UpdatedBy: value.UpdatedBy}
 }
 
 // CronWorkflowFrom converts a storage value to its API representation.
@@ -117,6 +122,23 @@ type CronDefinitionRequest struct {
 type ListCronDefinitionsRequest struct {
 	ProjectID      int64 `path:"project_id"`
 	IncludeDeleted bool  `query:"include_deleted"`
+}
+
+// ListCronJobsRequest selects project jobs by the status of their latest run
+// and optional projections.
+type ListCronJobsRequest struct {
+	ListCronDefinitionsRequest
+	CronJobStatusFilter
+	Include string `query:"include"`
+}
+
+// Resolve preserves repeated status parameters and rejects empty or malformed values.
+func (in *ListCronJobsRequest) Resolve(ctx huma.Context) []error {
+	q, err := cronQueryValues(ctx)
+	if err != nil {
+		return []error{err}
+	}
+	return in.resolve(q)
 }
 
 // CronDefinitionActionBody attributes a lifecycle change and supplies its expected revision.
@@ -215,6 +237,16 @@ type CronJobResponse struct {
 	}
 }
 
+// ShowCronJobResponse is a job read with its latest run. Mutation responses
+// omit the run so they never report a stale or missing one.
+type ShowCronJobResponse struct {
+	Body struct {
+		Job      CronJob       `json:"job"`
+		Passover *CronPassover `json:"passover"`
+		LastRun  *CronLastRun  `json:"last_run" doc:"The job's latest run by creation time, then UID; null when it never ran"`
+	}
+}
+
 // CronResolvedInput describes a resolved scalar input on the wire.
 type CronResolvedInput cron.ResolvedInput
 
@@ -250,14 +282,72 @@ type ListCronJobsResponse struct {
 	Body struct {
 		Jobs         []CronJob                `json:"jobs"`
 		Passovers    map[string]*CronPassover `json:"passovers"`
+		LastRuns     map[string]CronRun       `json:"last_runs" doc:"Each listed job's latest run by creation time, then UID, keyed by job UID; a job that never ran has no entry"`
 		ProjectPause *CronProjectPause        `json:"project_pause"`
 		Controls     []string                 `json:"controls,omitempty"`
 	}
 }
 
+// CronHeldWorkflowsAPIVersion is the first daemon API whose workflow list
+// reports held_workflow_uids, so an exported "all" bundle can refuse omissions.
+const CronHeldWorkflowsAPIVersion = "0.112.0"
+
 // ListCronWorkflowsResponse returns the selected portable workflows.
 type ListCronWorkflowsResponse struct {
 	Body struct {
 		Workflows []CronWorkflow `json:"workflows"`
+		// HeldWorkflowUIDs names workflows the list omits because current rules
+		// cannot represent them. Absent when none are held.
+		HeldWorkflowUIDs []string `json:"held_workflow_uids,omitempty"`
 	}
+}
+// CronDispatchDecision is a sanitized observation of a dispatch attempt.
+type CronDispatchDecision struct {
+	At                 time.Time           `json:"at"`
+	DefinitionEventUID string              `json:"definition_event_uid"`
+	Reason             cron.DispatchReason `json:"reason"`
+	Delivered          int                 `json:"delivered"`
+	More               bool                `json:"more"`
+	Detail             string              `json:"detail,omitempty"`
+}
+
+// CronDispatchExplanation combines read-only eligibility with this daemon's
+// retained batch observations. Eligibility does not promise a successful write.
+type CronDispatchExplanation struct {
+	ObservingSince *time.Time              `json:"observing_since,omitempty"`
+	JobUID         string                  `json:"job_uid"`
+	EvaluatedAt    time.Time               `json:"evaluated_at"`
+	Gate           db.RecurringExplanation `json:"gate"`
+	Last           *CronDispatchDecision   `json:"last"`
+	LastNonIdle    *CronDispatchDecision   `json:"last_non_idle"`
+}
+
+// TransformSchema preserves the required null state for an absent observation.
+func (CronDispatchExplanation) TransformSchema(registry huma.Registry, schema *huma.Schema) *huma.Schema {
+	for _, field := range []string{"last", "last_non_idle"} {
+		schema.Properties[field] = requiredNullableObjectSchema[CronDispatchDecision](registry)
+	}
+	return schema
+}
+
+// CronDispatchResponse contains a live explanation and optional local evidence.
+type CronDispatchResponse struct{ Body CronDispatchExplanation }
+
+// PublicCronDispatchDecision copies an observation without local error details.
+func PublicCronDispatchDecision(value *CronDispatchDecision) *CronDispatchDecision {
+	if value == nil {
+		return nil
+	}
+	out := *value
+	out.Detail = out.Reason.PublicDetail()
+	return &out
+}
+
+// CronJobDelivery is an opt-in, locally evaluated native delivery view.
+type CronJobDelivery db.RecurringDelivery
+
+// ShowCronJobRequest includes optional projections only on job reads.
+type ShowCronJobRequest struct {
+	CronDefinitionRequest
+	Include string `query:"include"`
 }

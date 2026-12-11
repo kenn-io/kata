@@ -43,6 +43,7 @@ import (
 	"go.kenn.io/kata/internal/issuesync"
 	"go.kenn.io/kata/internal/notionsync"
 	"go.kenn.io/kata/internal/rootbridge"
+	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/telemetry"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/vector"
@@ -1112,7 +1113,7 @@ func TestDaemonStart_DetachesByDefaultAfterStartup(t *testing.T) {
 	t.Cleanup(func() { startDetachedDaemon = oldStart })
 	var gotListen string
 	var gotInsecureReadonly, gotNoAutoToken bool
-	startDetachedDaemon = func(_ context.Context, listen string, insecureReadonly, noAutoToken bool) (daemonStartOutput, error) {
+	startDetachedDaemon = func(_ context.Context, listen string, insecureReadonly, noAutoToken, _ bool) (daemonStartOutput, error) {
 		gotListen = listen
 		gotInsecureReadonly = insecureReadonly
 		gotNoAutoToken = noAutoToken
@@ -1200,14 +1201,14 @@ func TestDaemonStart_ReplacesIdleAutostartDaemon(t *testing.T) {
 
 	orig := launchDetachedDaemon
 	t.Cleanup(func() { launchDetachedDaemon = orig })
-	launchDetachedDaemon = func(context.Context, string, string, bool, bool) (daemonStartOutput, error) {
+	launchDetachedDaemon = func(context.Context, string, string, bool, bool, bool) (daemonStartOutput, error) {
 		if kitdaemon.ProcessAlive(child.Process.Pid) {
 			return daemonStartOutput{}, errors.New("replacement started before the idle daemon stopped")
 		}
 		return daemonStartOutput{Action: "started", PID: 4243, Address: "127.0.0.1:7777"}, nil
 	}
 
-	out, err := defaultStartDetachedDaemon(t.Context(), "", false, false)
+	out, err := defaultStartDetachedDaemon(t.Context(), "", false, false, false)
 
 	require.NoError(t, err)
 	assert.Equal(t, "replaced", out.Action)
@@ -1224,7 +1225,7 @@ func TestDaemonStart_ReplacesIdleDaemonDiscoveredAfterCutover(t *testing.T) {
 	launches := 0
 	orig := launchDetachedDaemon
 	t.Cleanup(func() { launchDetachedDaemon = orig })
-	launchDetachedDaemon = func(context.Context, string, string, bool, bool) (daemonStartOutput, error) {
+	launchDetachedDaemon = func(context.Context, string, string, bool, bool, bool) (daemonStartOutput, error) {
 		launches++
 		if launches == 1 {
 			writeRuntimeRecordFor(t, home, address, child.Process.Pid)
@@ -1236,7 +1237,7 @@ func TestDaemonStart_ReplacesIdleDaemonDiscoveredAfterCutover(t *testing.T) {
 		return daemonStartOutput{Action: "started", PID: 4243, Address: address}, nil
 	}
 
-	out, err := defaultStartDetachedDaemon(t.Context(), address, false, false)
+	out, err := defaultStartDetachedDaemon(t.Context(), address, false, false, false)
 
 	require.NoError(t, err)
 	assert.Equal(t, "replaced", out.Action)
@@ -1254,11 +1255,11 @@ func TestDaemonStart_KeepsResidentDaemonWithoutIdleShutdown(t *testing.T) {
 
 	orig := launchDetachedDaemon
 	t.Cleanup(func() { launchDetachedDaemon = orig })
-	launchDetachedDaemon = func(context.Context, string, string, bool, bool) (daemonStartOutput, error) {
+	launchDetachedDaemon = func(context.Context, string, string, bool, bool, bool) (daemonStartOutput, error) {
 		return daemonStartOutput{}, errors.New("resident daemon must not be replaced")
 	}
 
-	out, err := defaultStartDetachedDaemon(t.Context(), "", false, false)
+	out, err := defaultStartDetachedDaemon(t.Context(), "", false, false, false)
 
 	require.NoError(t, err)
 	assert.Equal(t, "already_running", out.Action)
@@ -1271,7 +1272,7 @@ func TestDaemonStart_ReportsReplacedDaemon(t *testing.T) {
 	setupKataEnv(t)
 	oldStart := startDetachedDaemon
 	t.Cleanup(func() { startDetachedDaemon = oldStart })
-	startDetachedDaemon = func(context.Context, string, bool, bool) (daemonStartOutput, error) {
+	startDetachedDaemon = func(context.Context, string, bool, bool, bool) (daemonStartOutput, error) {
 		return daemonStartOutput{
 			Action: "replaced", PID: 1234, ReplacedPID: 1111, Address: "127.0.0.1:7777",
 		}, nil
@@ -1289,7 +1290,7 @@ func TestDaemonStart_ListenConflictWithExistingDaemon(t *testing.T) {
 	home := setupKataEnv(t)
 	require.NoError(t, writeRuntimeFor(home, "127.0.0.1:7777"))
 
-	out, err := defaultStartDetachedDaemon(t.Context(), "100.64.0.5:7777", false, false)
+	out, err := defaultStartDetachedDaemon(t.Context(), "100.64.0.5:7777", false, false, false)
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "daemon already running")
@@ -1303,7 +1304,7 @@ func TestDaemonStart_ListenMatchesExistingDaemon(t *testing.T) {
 	home := setupKataEnv(t)
 	require.NoError(t, writeRuntimeFor(home, "100.64.0.5:7777"))
 
-	out, err := defaultStartDetachedDaemon(t.Context(), "100.64.0.5:7777", false, false)
+	out, err := defaultStartDetachedDaemon(t.Context(), "100.64.0.5:7777", false, false, false)
 
 	require.NoError(t, err)
 	assert.Equal(t, "already_running", out.Action)
@@ -1317,7 +1318,7 @@ func TestDaemonStart_ExplicitListenMatchIgnoresMalformedConfig(t *testing.T) {
 	require.NoError(t, writeRuntimeFor(home, "100.64.0.5:7777"))
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("listen =\n"), 0o600))
 
-	out, err := defaultStartDetachedDaemon(t.Context(), "100.64.0.5:7777", false, false)
+	out, err := defaultStartDetachedDaemon(t.Context(), "100.64.0.5:7777", false, false, false)
 
 	require.NoError(t, err)
 	assert.Equal(t, "already_running", out.Action)
@@ -1332,7 +1333,7 @@ func TestDaemonStart_ConfigListenConflictWithExistingDaemon(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"),
 		[]byte(`listen = "100.64.0.5:7777"`+"\n"), 0o600))
 
-	out, err := defaultStartDetachedDaemon(t.Context(), "", false, false)
+	out, err := defaultStartDetachedDaemon(t.Context(), "", false, false, false)
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "daemon already running")
@@ -1347,7 +1348,7 @@ func TestDaemonStart_PortListenConflictWithExistingDaemon(t *testing.T) {
 	t.Setenv("PORT", "8080")
 	require.NoError(t, writeRuntimeFor(home, "127.0.0.1:7777"))
 
-	out, err := defaultStartDetachedDaemon(t.Context(), "", false, false)
+	out, err := defaultStartDetachedDaemon(t.Context(), "", false, false, false)
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "daemon already running")
@@ -1366,13 +1367,13 @@ func TestDaemonStart_ForegroundKeepsCurrentProcess(t *testing.T) {
 		runDaemonForeground = oldRun
 	})
 	var detachedCalled bool
-	startDetachedDaemon = func(context.Context, string, bool, bool) (daemonStartOutput, error) {
+	startDetachedDaemon = func(context.Context, string, bool, bool, bool) (daemonStartOutput, error) {
 		detachedCalled = true
 		return daemonStartOutput{}, nil
 	}
 	var gotListen string
 	var gotInsecureReadonly bool
-	runDaemonForeground = func(_ context.Context, listen string, insecureReadonly, _ bool) error {
+	runDaemonForeground = func(_ context.Context, listen string, insecureReadonly, _, _ bool) error {
 		gotListen = listen
 		gotInsecureReadonly = insecureReadonly
 		return nil
@@ -1505,7 +1506,7 @@ func TestDaemonRestart_StartsWhenNoDaemonIsRunning(t *testing.T) {
 
 	orig := startDetachedDaemon
 	t.Cleanup(func() { startDetachedDaemon = orig })
-	startDetachedDaemon = func(_ context.Context, listen string, insecureReadonly, noAutoToken bool) (daemonStartOutput, error) {
+	startDetachedDaemon = func(_ context.Context, listen string, insecureReadonly, noAutoToken, _ bool) (daemonStartOutput, error) {
 		assert.Equal(t, "100.64.0.5:7777", listen)
 		assert.True(t, insecureReadonly)
 		assert.True(t, noAutoToken)
@@ -1529,7 +1530,7 @@ func TestDaemonRestart_JSONReportsStartedDaemon(t *testing.T) {
 
 	orig := startDetachedDaemon
 	t.Cleanup(func() { startDetachedDaemon = orig })
-	startDetachedDaemon = func(context.Context, string, bool, bool) (daemonStartOutput, error) {
+	startDetachedDaemon = func(context.Context, string, bool, bool, bool) (daemonStartOutput, error) {
 		return daemonStartOutput{
 			Action: "started", PID: 4242, Address: "127.0.0.1:7777",
 			WebURL: "http://127.0.0.1:28888",
@@ -1563,7 +1564,7 @@ func TestDaemonRestart_AgentReportsStartedDaemon(t *testing.T) {
 
 	orig := startDetachedDaemon
 	t.Cleanup(func() { startDetachedDaemon = orig })
-	startDetachedDaemon = func(context.Context, string, bool, bool) (daemonStartOutput, error) {
+	startDetachedDaemon = func(context.Context, string, bool, bool, bool) (daemonStartOutput, error) {
 		return daemonStartOutput{
 			Action: "started", PID: 4242, Address: "127.0.0.1:7777",
 			WebURL: "http://127.0.0.1:28888",
@@ -1652,7 +1653,7 @@ model = "example-model"
 			orig := startDetachedDaemon
 			t.Cleanup(func() { startDetachedDaemon = orig })
 			startCalled := false
-			startDetachedDaemon = func(context.Context, string, bool, bool) (daemonStartOutput, error) {
+			startDetachedDaemon = func(context.Context, string, bool, bool, bool) (daemonStartOutput, error) {
 				startCalled = true
 				return daemonStartOutput{}, errors.New("replacement startup attempted")
 			}
@@ -4211,7 +4212,7 @@ func TestDaemonControlsSkipUnknownRecord(t *testing.T) {
 			case "restart":
 				original := startDetachedDaemon
 				t.Cleanup(func() { startDetachedDaemon = original })
-				startDetachedDaemon = func(context.Context, string, bool, bool) (daemonStartOutput, error) {
+				startDetachedDaemon = func(context.Context, string, bool, bool, bool) (daemonStartOutput, error) {
 					return daemonStartOutput{Action: "started", PID: 4242, Address: "127.0.0.1:7777"}, nil
 				}
 			case "stop", "reload":
@@ -4238,6 +4239,70 @@ func TestDaemonControlsSkipUnknownRecord(t *testing.T) {
 			assert.FileExists(t, path)
 		})
 	}
+}
+
+// Daemon startup must not copy the launch contribution into background sync.
+func TestDaemonLaunchContributionDoesNotReachBackgroundSync(t *testing.T) {
+	resetFlags(t)
+	setupKataEnv(t)
+	t.Setenv("PORT", "")
+	t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
+	t.Setenv("KATA_TEAMMATE", "launch-worker")
+	store, _, _ := newDaemonGitHubSyncStore(t)
+	t.Setenv("KATA_DB", store.Path())
+	require.NoError(t, store.Close())
+	started := make(chan context.Context, 1)
+	originalRunner, originalTelemetry := newGitHubSyncDaemonRunner, newTelemetryReporter
+	newTelemetryReporter = func(telemetry.Options) telemetry.Client { return &fakeTelemetryReporter{} }
+	newGitHubSyncDaemonRunner = func(_ githubsync.RunnerConfig) issueSyncDaemonRunner {
+		return &contributionSyncRunner{started: started}
+	}
+	t.Cleanup(func() { newGitHubSyncDaemonRunner, newTelemetryReporter = originalRunner, originalTelemetry })
+	type contextMarker struct{}
+	root := newRootCmd()
+	root.SetContext(context.WithValue(t.Context(), contextMarker{}, "preserved"))
+	require.NoError(t, root.PersistentPreRunE(root, nil))
+	ctx, cancel := context.WithCancel(root.Context())
+	done := make(chan error, 1)
+	go func() { done <- runDaemonProcess(ctx, "127.0.0.1:0", false, true, false, nil, io.Discard) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil && !errors.Is(err, context.Canceled) {
+				t.Errorf("daemon shutdown: %v", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Error("daemon did not stop after cancellation")
+		}
+	})
+	var workerContext context.Context
+	select {
+	case workerContext = <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("sync runner did not start")
+	}
+	require.Equal(t, "preserved", workerContext.Value(contextMarker{}))
+	handle, present := selection.FromRequest(workerContext)
+	require.True(t, present)
+	require.Empty(t, handle, "daemon startup must clear the launch teammate before the sync runner starts")
+	cancel()
+	select {
+	case <-workerContext.Done():
+	case <-time.After(time.Second):
+		t.Fatal("background sync did not stop after cancellation")
+	}
+	require.ErrorIs(t, workerContext.Err(), context.Canceled)
+}
+
+type contributionSyncRunner struct {
+	started chan<- context.Context
+}
+
+func (r *contributionSyncRunner) Run(ctx context.Context) error {
+	r.started <- ctx
+	<-ctx.Done()
+	return ctx.Err()
 }
 
 func TestDaemonStartsBackgroundWorkersAfterPublishingReadiness(t *testing.T) {

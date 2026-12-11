@@ -3,6 +3,7 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"reflect"
@@ -68,6 +69,9 @@ type Options struct {
 	EnableTokenAdmin  bool
 	// StartupSections preloads section IDs; empty keeps the loader-only catalog.
 	StartupSections []string
+	// ServeStartup also lists kata_close and kata_projects at startup, so
+	// clients that keep the first tool list can close tasks and list projects.
+	ServeStartup bool
 	// ObserveToolCall must return immediately; nil disables activity reporting.
 	ObserveToolCall func()
 }
@@ -236,16 +240,16 @@ func registerIssueDiscoveryTools(server *sdkmcp.Server, handlers toolHandlers) {
 func registerIssueMutationTools(server *sdkmcp.Server, handlers toolHandlers) {
 	additive := toolHints(false, false, false)
 	mutating := toolHints(false, true, false)
-	addTool(server, "kata.claim", "Claim issue", "Claim an issue for the bound actor. Without force the call fails when another owner already holds it; force replaces that owner. Pass ttl_seconds to expire the claim, and renew it before expiry by claiming again with ttl_seconds, without if_unowned.", mutating, handlers.claim)
+	addContributionTool(server, handlers, "kata.claim", "Claim issue", "Claim an issue for the bound actor. Without force the call fails when another owner already holds it; force replaces that owner. Pass ttl_seconds to expire the claim, and renew it before expiry by claiming again with ttl_seconds, without if_unowned.", mutating, handlers.claim)
 	addTool(server, "kata.comment", "Add comment", "Append a finding a later reader needs using a required idempotency key. Keep live status in work.attention_msg.", additive, handlers.comment)
 	addTool(server, "kata.create", "Create issue", "Create project work after searching for duplicates. A stable idempotency key is required.", additive, handlers.create)
-	addTool(server, "kata.edit", "Edit issue", "Edit issue fields, ownership, priority, and relationship deltas atomically.", mutating, handlers.edit)
-	addTool(server, "kata.edit_comment", "Edit comment", "Replace one comment body as the startup actor. Use it to correct your own comment.", mutating, handlers.editComment)
-	addTool(server, "kata.move", "Move issue", "Move an issue and its active descendants to another in-scope project while preserving UIDs and relationships. Pass single to move one issue or dry_run to preview.", mutating, handlers.move)
-	addTool(server, "kata.set_deadline", "Set deadline", "Set or clear an issue deadline. Dates and local date-times accept [IANA/Zone]; otherwise Kata uses the issue timezone, daemon timezone, or UTC when resolving it. UTC instants end in Z.", mutating, handlers.setDeadline)
-	addTool(server, "kata.set_label", "Set label presence", "Ensure that a label is present or absent on an issue.", mutating, handlers.setLabel)
-	addTool(server, "kata.set_metadata", "Patch metadata", "Patch issue metadata; JSON null removes a key. An optional revision makes the write conditional.", mutating, handlers.setMetadata)
-	addTool(server, "kata.set_schedule", "Set schedule", "Set or clear an issue schedule gate. Dates and local date-times accept [IANA/Zone]; otherwise Kata uses the issue timezone, daemon timezone, or UTC when resolving it. UTC instants end in Z.", mutating, handlers.setSchedule)
+	addContributionTool(server, handlers, "kata.edit", "Edit issue", "Edit issue fields, ownership, priority, and relationship deltas atomically.", mutating, handlers.edit)
+	addContributionTool(server, handlers, "kata.edit_comment", "Edit comment", "Replace one comment body as the startup actor. Use it to correct your own comment.", mutating, handlers.editComment)
+	addContributionTool(server, handlers, "kata.move", "Move issue", "Move an issue and its active descendants to another in-scope project while preserving UIDs and relationships. Pass single to move one issue or dry_run to preview.", mutating, handlers.move)
+	addContributionTool(server, handlers, "kata.set_deadline", "Set deadline", "Set or clear an issue deadline. Dates and local date-times accept [IANA/Zone]; otherwise Kata uses the issue timezone, daemon timezone, or UTC when resolving it. UTC instants end in Z.", mutating, handlers.setDeadline)
+	addContributionTool(server, handlers, "kata.set_label", "Set label presence", "Ensure that a label is present or absent on an issue.", mutating, handlers.setLabel)
+	addContributionTool(server, handlers, "kata.set_metadata", "Patch metadata", "Patch issue metadata; JSON null removes a key. An optional revision makes the write conditional.", mutating, handlers.setMetadata)
+	addContributionTool(server, handlers, "kata.set_schedule", "Set schedule", "Set or clear an issue schedule gate. Dates and local date-times accept [IANA/Zone]; otherwise Kata uses the issue timezone, daemon timezone, or UTC when resolving it. UTC instants end in Z.", mutating, handlers.setSchedule)
 }
 
 func registerIssueLifecycleTools(server *sdkmcp.Server, handlers toolHandlers) {
@@ -253,12 +257,50 @@ func registerIssueLifecycleTools(server *sdkmcp.Server, handlers toolHandlers) {
 	additive := toolHints(false, false, false)
 	mutating := toolHints(false, true, false)
 	addTool(server, "kata.audit_closes", "Audit closes", "List close records with bounded project and time filters.", read, handlers.auditCloses)
-	addTool(server, "kata.close", "Close issue", "Close a completed issue with a reason, substantive message, and typed evidence. Work whose PR is open and not merged is not complete.", mutating, handlers.close)
-	addTool(server, "kata.delete", "Delete issue", "Soft-delete an issue after exact confirmation.", mutating, handlers.deleteIssue)
+	registerCloseTool(server, handlers)
+	addContributionTool(server, handlers, "kata.delete", "Delete issue", "Soft-delete an issue after exact confirmation.", mutating, handlers.deleteIssue)
 	addTool(server, "kata.purge", "Purge issue", "Irreversibly purge a soft-deleted issue after exact confirmation.", mutating, handlers.purgeIssue)
-	addTool(server, "kata.reopen", "Reopen issue", "Reopen a closed issue when new work is required.", mutating, handlers.reopen)
-	addTool(server, "kata.restore", "Restore issue", "Restore a soft-deleted issue.", additive, handlers.restoreIssue)
+	addContributionTool(server, handlers, "kata.reopen", "Reopen issue", "Reopen a closed issue when new work is required.", mutating, handlers.reopen)
+	addContributionTool(server, handlers, "kata.restore", "Restore issue", "Restore a soft-deleted issue.", additive, handlers.restoreIssue)
 	addTool(server, "kata.wait", "Wait for issues", "Wait up to 300 seconds for status, delegated work.attention, or an exact recipient's notification change after the first poll. until modes also finish on closure; requests are never consumed. Use any to match one issue; status waits collect a snapshot or return at the deadline.", read, handlers.wait)
+}
+
+// contributionInput marks MCP tool inputs that accept an optional per-call
+// teammate display contribution override.
+type contributionInput interface {
+	teammateOverride() *string
+}
+
+// ContributionInput adds the optional per-call teammate display contribution
+// override to native issue mutation tool inputs.
+type ContributionInput struct {
+	Teammate *string `json:"teammate,omitempty" jsonschema:"Display contribution; empty suppresses the startup default"`
+}
+
+func (in ContributionInput) teammateOverride() *string { return in.Teammate }
+
+func addContributionTool[In contributionInput, Out any](
+	server *sdkmcp.Server,
+	handlers toolHandlers,
+	name string,
+	title string,
+	description string,
+	annotations *sdkmcp.ToolAnnotations,
+	handler sdkmcp.ToolHandlerFor[In, Out],
+) {
+	addTool(server, name, title, description, annotations, func(ctx context.Context, req *sdkmcp.CallToolRequest, in In) (*sdkmcp.CallToolResult, Out, error) {
+		var err error
+		ctx, err = handlers.contributionContext(ctx, in.teammateOverride())
+		if err != nil {
+			var zero Out
+			return nil, zero, err
+		}
+		return handler(ctx, req, in)
+	})
+}
+
+func registerCloseTool(server *sdkmcp.Server, handlers toolHandlers) {
+	addContributionTool(server, handlers, "kata.close", "Close issue", "Close a completed issue with a reason, substantive message, and typed evidence. Work whose PR is open and not merged is not complete.", toolHints(false, true, false), handlers.close)
 }
 
 func addTool[In, Out any](
@@ -280,7 +322,12 @@ func addTool[In, Out any](
 }
 
 func schemaFor[T any]() *jsonschema.Schema {
-	schema, err := jsonschema.ForType(reflect.TypeFor[T](), &jsonschema.ForOptions{})
+	// Raw cron definitions and bundles are JSON objects, rather than byte arrays.
+	schema, err := jsonschema.ForType(reflect.TypeFor[T](), &jsonschema.ForOptions{
+		TypeSchemas: map[reflect.Type]*jsonschema.Schema{
+			reflect.TypeFor[jsontext.Value](): {Type: "object"},
+		},
+	})
 	if err != nil {
 		panic(fmt.Errorf("infer MCP schema for %T: %w", *new(T), err))
 	}
@@ -525,6 +572,8 @@ func inputSchemaFor[T any](toolName string) *jsonschema.Schema {
 		setNumberBounds("limit", 1, maximumResultLimit)
 	case "kata.read_doc":
 		setStringBounds("id", 1, 512)
+	case "kata.cron_jobs", "kata.cron_runs":
+		restrictCronFleetSchema(schema)
 	}
 	switch len(forbidden) {
 	case 0:
@@ -769,6 +818,7 @@ type CreateInput struct {
 
 // EditInput applies issue field and relationship deltas atomically.
 type EditInput struct {
+	ContributionInput
 	Ref              string         `json:"ref" jsonschema:"Issue reference; use project#ref in multi-project mode"`
 	Title            *string        `json:"title,omitempty" jsonschema:"Replacement title"`
 	Body             *string        `json:"body,omitempty" jsonschema:"Replacement body"`
@@ -804,6 +854,7 @@ type CommentInput struct {
 
 // ClaimInput claims an issue, optionally replacing its current owner.
 type ClaimInput struct {
+	ContributionInput
 	Ref        string `json:"ref" jsonschema:"Issue reference; use project#ref in multi-project mode"`
 	Force      bool   `json:"force,omitempty" jsonschema:"Replace a different current owner"`
 	IfUnowned  bool   `json:"if_unowned,omitempty" jsonschema:"Claim only when the issue has no active owner"`
@@ -812,6 +863,7 @@ type ClaimInput struct {
 
 // SetLabelInput makes label presence explicit and naturally idempotent.
 type SetLabelInput struct {
+	ContributionInput
 	Ref     string `json:"ref" jsonschema:"Issue reference; use project#ref in multi-project mode"`
 	Label   string `json:"label" jsonschema:"Project label"`
 	Present bool   `json:"present" jsonschema:"True to add the label; false to remove it"`
@@ -819,6 +871,7 @@ type SetLabelInput struct {
 
 // SetDeadlineInput sets or clears the deadline_on metadata primitive.
 type SetDeadlineInput struct {
+	ContributionInput
 	Ref           string  `json:"ref" jsonschema:"Issue reference in the bound project"`
 	Deadline      *string `json:"deadline,omitempty" jsonschema:"Deadline date or local date-time with optional [IANA/Zone], or RFC 3339 UTC instant ending in Z"`
 	ClearDeadline bool    `json:"clear_deadline,omitempty" jsonschema:"Remove the current deadline"`
@@ -827,6 +880,7 @@ type SetDeadlineInput struct {
 
 // SetScheduleInput sets or clears the scheduled_on metadata primitive.
 type SetScheduleInput struct {
+	ContributionInput
 	Ref           string  `json:"ref" jsonschema:"Issue reference in the bound project"`
 	Schedule      *string `json:"schedule,omitempty" jsonschema:"Schedule date or local date-time with optional [IANA/Zone], or RFC 3339 UTC instant ending in Z"`
 	ClearSchedule bool    `json:"clear_schedule,omitempty" jsonschema:"Remove the current schedule gate"`
@@ -835,6 +889,7 @@ type SetScheduleInput struct {
 
 // SetMetadataInput patches several keys in one operation.
 type SetMetadataInput struct {
+	ContributionInput
 	Ref      string         `json:"ref" jsonschema:"Issue reference; use project#ref in multi-project mode"`
 	Patch    map[string]any `json:"patch" jsonschema:"Metadata values to set; JSON null removes a key"`
 	Revision *int64         `json:"revision,omitempty" jsonschema:"Required current issue revision for a conditional write"`
@@ -855,6 +910,7 @@ type Evidence struct {
 
 // CloseInput makes the completion assertion explicit.
 type CloseInput struct {
+	ContributionInput
 	Ref            string     `json:"ref" jsonschema:"Issue reference; use project#ref in multi-project mode"`
 	Reason         string     `json:"reason" jsonschema:"Close reason: done, wontfix, duplicate, superseded, or audit-no-change"`
 	Message        string     `json:"message" jsonschema:"Substantive completion message"`
@@ -866,6 +922,7 @@ type CloseInput struct {
 
 // ReopenInput reactivates closed work.
 type ReopenInput struct {
+	ContributionInput
 	Ref string `json:"ref" jsonschema:"Issue reference; use project#ref in multi-project mode"`
 }
 
@@ -959,6 +1016,9 @@ type LabelsOutput struct {
 
 // CommentSummary is a bounded comment representation.
 type CommentSummary struct {
+	// AttributedTeammate is the retained display contributor. An empty value
+	// deliberately suppresses the label; an absent one comes from an older daemon.
+	AttributedTeammate *string           `json:"attributed_teammate,omitzero"`
 	AccountableActor   *string           `json:"accountable_actor,omitempty"`
 	SourceActor        *string           `json:"source_actor,omitempty"`
 	AuthorityUID       *string           `json:"authority_uid,omitempty"`

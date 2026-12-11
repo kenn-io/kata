@@ -76,18 +76,19 @@ func aggregate(sessions []SessionUsage, incomplete bool) (Total, error) {
 	return result, nil
 }
 
-// Service owns a single global four-slot limit even across credential reloads.
+// Service owns the usage client and the single doctor probe slot across
+// credential reloads. Usage lookups are not queued: AgentsView sets no request
+// concurrency limit, and a run records at most 64 sessions.
 type Service struct {
 	mu         sync.RWMutex
 	cfg        config.ResolvedAgentsView
 	current    *Client
-	slots      chan struct{}
 	probeSlots chan struct{}
 }
 
 // NewService creates a usage service for the resolved configuration.
 func NewService(cfg config.ResolvedAgentsView, trustPrivate bool) (*Service, error) {
-	s := &Service{cfg: cfg, slots: make(chan struct{}, 4), probeSlots: make(chan struct{}, 1)}
+	s := &Service{cfg: cfg, probeSlots: make(chan struct{}, 1)}
 	if cfg.Enabled() {
 		client, err := NewClient(cfg, trustPrivate)
 		if err != nil {
@@ -143,7 +144,7 @@ func (s *Service) Usage(ctx context.Context, uid string, summary cron.Summary) (
 	entries := *summary.Sessions
 	result.Sessions = make([]RunSession, len(entries))
 	facts := make([]SessionUsage, len(entries))
-	state := s.bounded(ctx, func(ctx context.Context) SessionUsage { return SessionUsage{State: client.versionState(ctx)} }).State
+	state := bounded(ctx, func(ctx context.Context) SessionUsage { return SessionUsage{State: client.versionState(ctx)} }).State
 	var wg sync.WaitGroup
 	for i, entry := range entries {
 		wg.Add(1)
@@ -152,7 +153,7 @@ func (s *Service) Usage(ctx context.Context, uid string, summary cron.Summary) (
 			link, _ := (transcript.Transcript{Agent: entry.Agent, SessionID: entry.SessionID}).Link(cfg.BrowserURL)
 			fact := SessionUsage{State: state}
 			if state == "" {
-				fact = s.bounded(ctx, func(ctx context.Context) SessionUsage {
+				fact = bounded(ctx, func(ctx context.Context) SessionUsage {
 					fact, _ := client.lookup(ctx, entry.SessionID, &entry.Agent)
 					return fact
 				})
@@ -170,7 +171,7 @@ func (s *Service) Usage(ctx context.Context, uid string, summary cron.Summary) (
 	return result, nil
 }
 
-func (s *Service) bounded(ctx context.Context, call func(context.Context) SessionUsage) SessionUsage {
+func bounded(ctx context.Context, call func(context.Context) SessionUsage) SessionUsage {
 	failure := func() SessionUsage {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return SessionUsage{State: "budget_exhausted"}
@@ -180,12 +181,6 @@ func (s *Service) bounded(ctx context.Context, call func(context.Context) Sessio
 	if ctx.Err() != nil {
 		return failure()
 	}
-	select {
-	case s.slots <- struct{}{}:
-	case <-ctx.Done():
-		return failure()
-	}
-	defer func() { <-s.slots }()
 	lookup, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	fact := call(lookup)

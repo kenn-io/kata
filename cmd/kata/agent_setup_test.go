@@ -17,11 +17,13 @@ import (
 
 type agentSetupReport struct {
 	Rows []struct {
-		Agent     string `json:"agent"`
-		State     string `json:"state"`
-		Reason    string `json:"reason"`
-		NextStep  string `json:"next_step"`
-		HookCount int    `json:"hook_count"`
+		Agent      string `json:"agent"`
+		AgentName  string `json:"agent_name"`
+		State      string `json:"state"`
+		Reason     string `json:"reason"`
+		NextStep   string `json:"next_step"`
+		ConfigPath string `json:"config_path"`
+		HookCount  int    `json:"hook_count"`
 	} `json:"rows"`
 }
 
@@ -166,11 +168,15 @@ func TestAgentSetupNoDetectedAgent(t *testing.T) {
 	require.ErrorContains(t, err, "no supported agent found")
 }
 
-func TestAgentSetupUnknownAgentDoesNotInstall(t *testing.T) {
+func TestAgentSetupOfflineAndUnknownAgentsDoNotInstall(t *testing.T) {
 	home := isolateAgentHookHomes(t)
-	report, err := runAgentSetup(t, "gemini")
+	report, err := runAgentSetup(t, "gemini", "unknown-agent")
 	require.Error(t, err)
-	require.Equal(t, "unknown", report.Rows[0].State)
+	require.Len(t, report.Rows, 2)
+	require.Equal(t, "missing", report.Rows[0].State)
+	require.Equal(t, "kata agent-hook install gemini", report.Rows[0].NextStep)
+	require.Equal(t, "unknown", report.Rows[1].State)
+	require.Equal(t, "kata agent-hook status", report.Rows[1].NextStep)
 	require.NoFileExists(t, filepath.Join(home, "gemini", ".gemini", "settings.json"))
 	require.NoFileExists(t, filepath.Join(home, "gemini", ".gemini", "config", "hooks.json"))
 }
@@ -526,14 +532,18 @@ func TestAgentSetupMovesHookOutOfForeignManagedGroup(t *testing.T) {
 
 func TestAgentSetupExplicitMixedProfiles(t *testing.T) {
 	home := isolateAgentHookHomes(t)
-	report, err := runAgentSetup(t, "antigravity", "gemini", "claude")
+	report, err := runAgentSetup(t, "antigravity", "gemini", "unknown-agent", "claude")
 	require.Error(t, err)
-	require.Len(t, report.Rows, 3)
-	for i, agent := range []string{"antigravity", "gemini", "claude"} {
+	require.Len(t, report.Rows, 4)
+	for i, agent := range []string{"antigravity", "gemini", "unknown-agent", "claude"} {
 		require.Equal(t, agent, report.Rows[i].Agent)
 	}
-	require.Equal(t, "unknown", report.Rows[0].State)
-	require.Equal(t, "unknown", report.Rows[1].State)
+	require.Equal(t, "missing", report.Rows[0].State)
+	require.Equal(t, "kata agent-hook install antigravity", report.Rows[0].NextStep)
+	require.Equal(t, "missing", report.Rows[1].State)
+	require.Equal(t, "kata agent-hook install gemini", report.Rows[1].NextStep)
+	require.Equal(t, "unknown", report.Rows[2].State)
+	require.Equal(t, "kata agent-hook status", report.Rows[2].NextStep)
 	require.FileExists(t, filepath.Join(home, "claude", "settings.json"))
 	require.NoFileExists(t, filepath.Join(home, "gemini", ".gemini", "settings.json"))
 }
@@ -687,6 +697,249 @@ func TestAgentSetupCheckNamesAbsentContractHook(t *testing.T) {
 			require.Empty(t, okReport.Rows[0].Reason)
 		})
 	}
+}
+
+func TestAgentSetupCheckPiAndOpenCode(t *testing.T) {
+	t.Run("missing before install and ok after install", func(t *testing.T) {
+		home := isolateAgentHookHomes(t)
+
+		missing, err := runAgentSetup(t, "--check", "pi", "opencode")
+		require.Error(t, err)
+		require.Len(t, missing.Rows, 2)
+		require.Equal(t, "pi", missing.Rows[0].Agent)
+		require.Equal(t, "missing", missing.Rows[0].State)
+		require.Equal(t, "kata agent-hook install pi", missing.Rows[0].NextStep)
+		require.Equal(t, 0, missing.Rows[0].HookCount)
+		require.Equal(t, "opencode", missing.Rows[1].Agent)
+		require.Equal(t, "missing", missing.Rows[1].State)
+		require.Equal(t, "kata agent-hook install opencode", missing.Rows[1].NextStep)
+		require.Equal(t, 0, missing.Rows[1].HookCount)
+
+		// Setup without --check does not write Pi or OpenCode files.
+		_, err = runAgentSetup(t, "pi", "opencode")
+		require.Error(t, err)
+		piPath := filepath.Join(home, ".pi", "agent", "extensions", "kata.js")
+		openCodeV2Path := filepath.Join(home, ".config", "opencode", "plugins", "kata-user", "index.js")
+		require.NoFileExists(t, piPath)
+		require.NoFileExists(t, openCodeV2Path)
+
+		_, err = runHookSetup(t, "install", "pi", "--executable", os.Args[0])
+		require.NoError(t, err)
+		_, err = runHookSetup(t, "install", "opencode", "--api", "v2", "--executable", os.Args[0])
+		require.NoError(t, err)
+
+		okReport, err := runAgentSetup(t, "--check", "pi", "opencode")
+		require.NoError(t, err, okReport.Rows)
+		require.Len(t, okReport.Rows, 2)
+		require.Equal(t, "ok", okReport.Rows[0].State)
+		require.Equal(t, 3, okReport.Rows[0].HookCount)
+		require.Equal(t, piPath, okReport.Rows[0].ConfigPath)
+		require.Equal(t, "offline, cannot confirm runtime loading", okReport.Rows[0].Reason)
+		require.Empty(t, okReport.Rows[0].NextStep)
+
+		require.Equal(t, "ok", okReport.Rows[1].State)
+		require.Equal(t, 2, okReport.Rows[1].HookCount)
+		require.Equal(t, openCodeV2Path, okReport.Rows[1].ConfigPath)
+		require.Equal(t, "offline, cannot confirm runtime loading", okReport.Rows[1].Reason)
+		require.Empty(t, okReport.Rows[1].NextStep)
+
+		textOut, stderr, err := executeAgentHook(t, unreadableHookInput{}, "agent", "setup", "--check", "pi", "opencode")
+		require.NoError(t, err, stderr)
+		require.Empty(t, stderr)
+		require.Contains(t, textOut, "3 hooks in ~/.pi/agent/extensions/kata.js (offline, cannot confirm runtime loading)")
+		require.Contains(t, textOut, "2 hooks in ~/.config/opencode/plugins/kata-user/index.js (offline, cannot confirm runtime loading)")
+		require.Contains(t, textOut, "Done.")
+	})
+
+	t.Run("opencode v1 plugin passes check", func(t *testing.T) {
+		home := isolateAgentHookHomes(t)
+		_, err := runHookSetup(t, "install", "opencode", "--api", "v1", "--executable", os.Args[0])
+		require.NoError(t, err)
+
+		report, err := runAgentSetup(t, "--check", "opencode")
+		require.NoError(t, err, report.Rows)
+		require.Len(t, report.Rows, 1)
+		require.Equal(t, "ok", report.Rows[0].State)
+		require.Equal(t, 2, report.Rows[0].HookCount)
+		require.Equal(t, filepath.Join(home, ".config", "opencode", "plugin", "kata-user.js"), report.Rows[0].ConfigPath)
+		require.Equal(t, "offline, cannot confirm runtime loading", report.Rows[0].Reason)
+	})
+
+	t.Run("pi partial states and attention-only preference", func(t *testing.T) {
+		isolateAgentHookHomes(t)
+
+		// Contract-only is outdated until attention is installed.
+		_, err := runHookSetup(t, "install", "pi", "--contract-only", "--executable", os.Args[0])
+		require.NoError(t, err)
+		partial, err := runAgentSetup(t, "--check", "pi")
+		require.Error(t, err)
+		require.Equal(t, "outdated", partial.Rows[0].State)
+		require.Equal(t, 1, partial.Rows[0].HookCount)
+		require.Equal(t, "attention hooks are not installed", partial.Rows[0].Reason)
+		require.Equal(t, "kata agent-hook install pi", partial.Rows[0].NextStep)
+
+		// Full install then removing contract-only names missing contract.
+		_, err = runHookSetup(t, "install", "pi", "--executable", os.Args[0])
+		require.NoError(t, err)
+		_, err = runHookSetup(t, "uninstall", "pi", "--contract-only")
+		require.NoError(t, err)
+		noContract, err := runAgentSetup(t, "--check", "pi")
+		require.Error(t, err)
+		require.Equal(t, "outdated", noContract.Rows[0].State)
+		require.Equal(t, 2, noContract.Rows[0].HookCount)
+		require.Equal(t, "contract hook is not installed", noContract.Rows[0].Reason)
+		require.Equal(t, "kata agent-hook install pi --contract-only", noContract.Rows[0].NextStep)
+
+		// Following the suggested next step restores ok.
+		_, err = runHookSetup(t, "install", "pi", "--contract-only", "--executable", os.Args[0])
+		require.NoError(t, err)
+		okReport, err := runAgentSetup(t, "--check", "pi")
+		require.NoError(t, err, okReport.Rows)
+		require.Equal(t, "ok", okReport.Rows[0].State)
+		require.Equal(t, 3, okReport.Rows[0].HookCount)
+
+		// Attention-only with --contract=false records preference and passes check.
+		_, err = runHookSetup(t, "install", "pi", "--contract=false", "--executable", os.Args[0])
+		require.NoError(t, err)
+		attnOnly, err := runAgentSetup(t, "--check", "pi")
+		require.NoError(t, err, attnOnly.Rows)
+		require.Equal(t, "ok", attnOnly.Rows[0].State)
+		require.Equal(t, 2, attnOnly.Rows[0].HookCount)
+		require.Equal(t, "contract supplied elsewhere; offline, cannot confirm runtime loading", attnOnly.Rows[0].Reason)
+	})
+
+	t.Run("opencode partial states and unregistered v2 plugin", func(t *testing.T) {
+		home := isolateAgentHookHomes(t)
+
+		// Contract-only is missing attention start.
+		_, err := runHookSetup(t, "install", "opencode", "--api", "v2", "--contract-only", "--executable", os.Args[0])
+		require.NoError(t, err)
+		partial, err := runAgentSetup(t, "--check", "opencode")
+		require.Error(t, err)
+		require.Equal(t, "outdated", partial.Rows[0].State)
+		require.Equal(t, 1, partial.Rows[0].HookCount)
+		require.Equal(t, "attention start hook is not installed", partial.Rows[0].Reason)
+		require.Equal(t, "kata agent-hook install opencode", partial.Rows[0].NextStep)
+
+		// Full install then removing contract-only names missing contract.
+		_, err = runHookSetup(t, "install", "opencode", "--api", "v2", "--executable", os.Args[0])
+		require.NoError(t, err)
+		_, err = runHookSetup(t, "uninstall", "opencode", "--contract-only")
+		require.NoError(t, err)
+		noContract, err := runAgentSetup(t, "--check", "opencode")
+		require.Error(t, err)
+		require.Equal(t, "outdated", noContract.Rows[0].State)
+		require.Equal(t, 1, noContract.Rows[0].HookCount)
+		require.Equal(t, "contract hook is not installed", noContract.Rows[0].Reason)
+		require.Equal(t, "kata agent-hook install opencode --contract-only", noContract.Rows[0].NextStep)
+
+		// Restoring contract and then removing registration from opencode.json reports outdated.
+		_, err = runHookSetup(t, "install", "opencode", "--api", "v2", "--contract-only", "--executable", os.Args[0])
+		require.NoError(t, err)
+		openCodeCfg := filepath.Join(home, ".config", "opencode", "opencode.json")
+		writeAgentHookConfig(t, openCodeCfg, map[string]any{"plugin": []any{}})
+		unregistered, err := runAgentSetup(t, "--check", "opencode")
+		require.Error(t, err)
+		require.Equal(t, "outdated", unregistered.Rows[0].State)
+		require.Equal(t, 0, unregistered.Rows[0].HookCount)
+		require.Equal(t, "kata agent-hook install opencode", unregistered.Rows[0].NextStep)
+
+		// Attention-only with --contract=false passes check.
+		_, err = runHookSetup(t, "install", "opencode", "--api", "v2", "--contract=false", "--executable", os.Args[0])
+		require.NoError(t, err)
+		attnOnly, err := runAgentSetup(t, "--check", "opencode")
+		require.NoError(t, err, attnOnly.Rows)
+		require.Equal(t, "ok", attnOnly.Rows[0].State)
+		require.Equal(t, 1, attnOnly.Rows[0].HookCount)
+		require.Equal(t, "contract supplied elsewhere; offline, cannot confirm runtime loading", attnOnly.Rows[0].Reason)
+	})
+
+	t.Run("corrupted pi extension reports unknown with status command", func(t *testing.T) {
+		home := isolateAgentHookHomes(t)
+		piPath := filepath.Join(home, ".pi", "agent", "extensions", "kata.js")
+		require.NoError(t, os.MkdirAll(filepath.Dir(piPath), 0o700))
+		require.NoError(t, os.WriteFile(piPath, []byte("// user-authored extension\n"), 0o600))
+
+		report, err := runAgentSetup(t, "--check", "pi")
+		require.Error(t, err)
+		require.Equal(t, "unknown", report.Rows[0].State)
+		require.Contains(t, report.Rows[0].Reason, "preserving Pi extension")
+		require.Equal(t, "kata agent-hook status pi", report.Rows[0].NextStep)
+	})
+}
+
+func TestAgentSetupCheckOtherOfflineHarnesses(t *testing.T) {
+	t.Run("gemini ok and outdated when executable is deleted", func(t *testing.T) {
+		isolateAgentHookHomes(t)
+		stale := filepath.Join(t.TempDir(), executableName("kata"))
+		require.NoError(t, os.WriteFile(stale, []byte("fixture"), 0o700)) //nolint:gosec // Executable fixture in a temporary directory.
+
+		_, err := runHookSetup(t, "install", "gemini", "--executable", stale)
+		require.NoError(t, err)
+		okReport, err := runAgentSetup(t, "--check", "gemini")
+		require.NoError(t, err, okReport.Rows)
+		require.Equal(t, "ok", okReport.Rows[0].State)
+		require.Equal(t, 3, okReport.Rows[0].HookCount)
+		require.Equal(t, "offline, cannot confirm runtime loading", okReport.Rows[0].Reason)
+
+		require.NoError(t, os.Remove(stale))
+		outdated, err := runAgentSetup(t, "--check", "gemini")
+		require.Error(t, err)
+		require.Equal(t, "outdated", outdated.Rows[0].State)
+		require.Equal(t, "Kata hooks need updating", outdated.Rows[0].Reason)
+		require.Equal(t, "kata agent-hook install gemini", outdated.Rows[0].NextStep)
+	})
+
+	t.Run("muse suggests managed-attention and passes after enabling it", func(t *testing.T) {
+		isolateAgentHookHomes(t)
+
+		_, err := runHookSetup(t, "install", "muse", "--executable", os.Args[0])
+		require.NoError(t, err)
+		partial, err := runAgentSetup(t, "--check", "muse")
+		require.Error(t, err)
+		require.Equal(t, "outdated", partial.Rows[0].State)
+		require.Equal(t, 1, partial.Rows[0].HookCount)
+		require.Equal(t, "attention hooks are not installed", partial.Rows[0].Reason)
+		require.Equal(t, "kata agent-hook install muse --managed-attention", partial.Rows[0].NextStep)
+
+		_, err = runHookSetup(t, "install", "muse", "--managed-attention", "--executable", os.Args[0])
+		require.NoError(t, err)
+		okReport, err := runAgentSetup(t, "--check", "muse")
+		require.NoError(t, err, okReport.Rows)
+		require.Equal(t, "ok", okReport.Rows[0].State)
+		require.Equal(t, 3, okReport.Rows[0].HookCount)
+	})
+
+	t.Run("attention-only harness kimi reports missing and ok cleanly", func(t *testing.T) {
+		isolateAgentHookHomes(t)
+
+		missing, err := runAgentSetup(t, "--check", "kimi")
+		require.Error(t, err)
+		require.Equal(t, "Kimi", missing.Rows[0].AgentName)
+		require.Equal(t, "missing", missing.Rows[0].State)
+		require.Equal(t, "attention hooks are not installed", missing.Rows[0].Reason)
+		require.Equal(t, "kata agent-hook install kimi", missing.Rows[0].NextStep)
+
+		_, err = runHookSetup(t, "install", "kimi", "--executable", os.Args[0])
+		require.NoError(t, err)
+		okReport, err := runAgentSetup(t, "--check", "kimi")
+		require.NoError(t, err, okReport.Rows)
+		require.Equal(t, "ok", okReport.Rows[0].State)
+		require.Equal(t, 2, okReport.Rows[0].HookCount)
+		require.Equal(t, "offline, cannot confirm runtime loading", okReport.Rows[0].Reason)
+	})
+
+	t.Run("agy alias inspects antigravity hooks", func(t *testing.T) {
+		isolateAgentHookHomes(t)
+
+		_, err := runHookSetup(t, "install", "antigravity", "--executable", os.Args[0])
+		require.NoError(t, err)
+		okReport, err := runAgentSetup(t, "--check", "agy")
+		require.NoError(t, err, okReport.Rows)
+		require.Equal(t, "Antigravity CLI", okReport.Rows[0].AgentName)
+		require.Equal(t, "ok", okReport.Rows[0].State)
+		require.Equal(t, 2, okReport.Rows[0].HookCount)
+	})
 }
 
 func installClaudeAgentFixture(t *testing.T) {

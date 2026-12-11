@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-09
+last_edited: 2026-12-11
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -9,6 +9,54 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- `kata notify --follow-up <date-or-time>` saves an attention request and the
+  issue's shared follow-up date in one transaction, using the same dates as
+  `kata schedule`. A future date parks the issue until that date, when its owner,
+  or its author when unowned, gets the usual reminder. Requires daemon API
+  `0.120.0` or newer. See
+  [Waiting on a person](workflows/agents.md#waiting-on-a-person).
+- See native recurring job delivery progress and child evidence together in
+  `kata cron job show`, `kata cron job list`, and the `kata_cron_job` /
+  `kata_cron_jobs` MCP tools (API `0.119.0`). Delivery status honors project
+  pause and delivery cutoffs the way dispatch does. Older daemons continue to
+  work via a plain job read without `delivery`.
+- Explain native recurring dispatch with `kata cron job show --why`, `GET /api/v1/projects/{project_id}/cron/jobs/{cron_uid}/dispatch`, and MCP `kata_cron_job_dispatch`. Requires daemon API `0.118.0` or newer.
+- Get a price for each session of a run with many recorded sessions in
+  `kata cron run usage`. The daemon now looks up all of a run's sessions in
+  AgentsView at once. It used to send four lookups at a time across every usage
+  read, so later sessions could report `usage lookup budget exhausted; retry`
+  while waiting their turn. See [live run cost](reference/cron.md#live-run-cost).
+- Mirror a GitLab project's issues, user notes, and same-project parent links
+  into Kata with `kata sync gitlab enable`, including nested groups and
+  self-managed hosts. Status is one-way by default; `--status-sync=two-way`
+  sends explicit close and reopen back. Credentials stay host-scoped: an
+  environment token reaches one host, and `glab` supplies the rest. See
+  [GitLab sync](operations/gitlab-sync.md).
+- Fail over quickly when a remote hub or daemon name resolves to several
+  addresses and one stops answering. A connection to another host now gets 6
+  seconds split across the resolved addresses (3 seconds each for two). Remote
+  request budgets in the CLI, `kata tui`, the Web UI daemon switcher, and the
+  daemon's hub claim, connect, and rebind calls are at least 11 seconds so a
+  request can reach the next address, and HTTP/2 connections whose peer goes
+  silent are closed after a missed ping. Timed claims, which a spoke forwards
+  to its hub, wait 15 seconds in `kata claim` and 20 seconds in `kata tui`;
+  `kata federation bridge connect`, `bridge disconnect`, and `rebind` wait 25
+  seconds.
+  `kata events --tail` reconnects when its stream sends nothing, not even a
+  heartbeat, for 60 seconds.
+- `kata mcp serve` lists `kata_close` and `kata_projects` at startup, so clients
+  that keep the first tool list, such as Codex, can close tasks and list
+  projects.
+- Add opt-in `--receipt` on `kata cron job create`, `update`, and `restore` to
+  return a versioned JSON envelope holding the saved response and an advisory
+  schedule preview. See [mutation receipts](reference/cron.md#mutation-receipts).
+- Share one tab navigation header across every `kata tui` screen, with `Tab`
+  and `Shift+Tab` cycling tabs in full-width lists and the connection banner
+  shown only when the connection needs attention. Page a cron job's own runs
+  (20 at a time) and show its 30-day run count, success rate, median and p95
+  duration, and failure streak in its job detail (statistics require daemon API
+  `0.89.0` or newer). See [Terminal UI](reference/cli.md#terminal-ui) and
+  [cron statistics](reference/cron.md#run-statistics).
 - Tell a refused link apart from a read-only project. For projects without a
   relay, a link write is refused with `409 link_server_mismatch` when one
   project is a spoke (a disabled spoke binding counts) and the other is not a
@@ -17,6 +65,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `409 relay_link_unsupported`. A client creating or editing an issue can retry
   without the link (API `0.110.0`; older daemons return `federated_read_only`).
   See [links between spoke projects](operations/federation.md#adopting-an-existing-project).
+- Hooks no longer inherit `KATA_TEAMMATE`; select a teammate explicitly for hook-initiated contributions.
+- Preserve explicit teammate contribution on native issue and existing live claim
+  events in raw event JSON, independently of comment addressing and the
+  accountable actor. CLI, Go-client, and per-call MCP selections use the optional
+  request header; older daemons still accept writes. See
+  [Request contribution](reference/http-api.md#request-contribution).
 - Keep OpenCode subagents focused: a session started with a parent, such as a
   task-tool subagent, no longer gets the Kata contract or the lead's inbox in
   either generated plugin; the lead keeps both. With v1 plugins, children still
@@ -35,12 +89,17 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `events/subscribe` and refresh refuse a private callback without a trusted
   grant with `Forbidden` (`-32024`) and `destination_not_allowed`. See
   [MCP Events webhook delivery](operations/mcp-events.md#deduplicate-by-webhook-id).
+- Import cron bundles with `kata cron import`, preview them with `--dry-run`,
+  and copy jobs and workflows between projects or daemons with `kata cron copy`.
+  See [copy jobs and workflows](reference/cron.md#copy-jobs-and-workflows).
+- Export and copy cron jobs and workflows through MCP with `kata_cron_export`
+  and `kata_cron_import`. See the [MCP reference](reference/mcp.md#native-cron-through-mcp).
 - See why a closed issue closed: `kata show` prints `[closed · done]`, or
   `[closed · superseded by abcd]` and `[closed · duplicate of abcd]` when the
   close named a successor, and `kata search` and `kata list` show the same
   reason and successor on closed rows. `--agent` output adds the reason and
   successor, and show, list and search responses carry `successor` when the
-  caller's history shows the close and the caller can read it (API `0.111.0`;
+  caller's history shows the close and the caller can read it (API `0.121.0`;
   older daemons omit it and the CLI prints the reason alone). See
   [Closed issue successor](reference/http-api.md#closed-issue-successor).
 - Search only open issues by default: set `[search] default_status = "open"`
@@ -65,6 +124,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
   state.
   Before, PostgreSQL refused such a batch with a parent cycle when the item
   adding the new parent came first.
+- Report an unusable `[federation.signing] external_url`, such as a plain
+  `http://` URL, as a configuration error that names the field and its https
+  rule instead of `invalid federation request signature`, and do the same for
+  `kata federation join --hub-url` with signing flags.
 
 ## 0.26.0
 <small>2026-12-08</small>

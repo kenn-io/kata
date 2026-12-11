@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-12-07
+last_edited: 2026-12-09
 ---
 
 # Model Context Protocol server
@@ -257,14 +257,16 @@ projects, scoped servers replace close-guard refusal messages
 (`parent_has_open_children`, `sibling_throttle`, `duplicate_message`) with
 scope-safe guidance.
 
-You can pass `--teammate` or set `KATA_TEAMMATE` to configure a default
-participant attribution for the process. `kata_comment` and `kata_create` also
-accept a per-call `teammate` override, and passing an explicit empty value
-suppresses the startup default. Use the per-call value when sibling agents
-share one MCP process so one participant's handle cannot leak into another
-call. Comment output keeps `author` and `teammate` separate. New issues record
-the teammate in initial `metadata.teammate`, while comments store it in their
-dedicated field.
+The process may take `--teammate` or `KATA_TEAMMATE` as its default
+participant attribution. Native issue mutation tools accept an optional
+per-call `teammate`, including `kata_assign`, `kata_unassign`, `kata_lease`,
+`kata_lease_force_release`, and `kata_lease_steal`. An explicit empty value
+suppresses the startup default. Use the per-call value when siblings share
+one MCP process so one participant's handle cannot leak into another call. Comment output keeps
+`author` and `teammate` separate. New issues store the teammate in initial
+`metadata.teammate`; comments store it in their dedicated field. Request
+contribution appears as `attributed_teammate` in existing native issue and
+live claim event payloads. Lease renewal does not create a history event.
 
 The MCP server still starts against its documented baseline daemon. When a
 `kata_comment` call includes a nonempty teammate, the server checks for API
@@ -378,7 +380,9 @@ permission to invoke it.
 ## Progressive tool catalog
 
 At startup, `kata mcp serve` exposes issue discovery and mutation tools,
-read-only section loaders, and `kata_skills`.
+`kata_close`, `kata_projects`, read-only section loaders, and `kata_skills`.
+Clients that keep the first tool list, such as Codex, can close tasks and list
+projects without a refresh.
 Starting in Kata 0.23.0, it also exposes `kata_search_tools`. Kata 0.23.0 and
 0.24.0 use the dotted names `kata.skills` and `kata.search_tools`; Kata 0.25.0
 and later use underscores. For other sections, call the loader you need, then
@@ -387,7 +391,7 @@ refresh the tool list when the server sends the standard
 tools to the catalog without loading every section up front.
 
 The first `tools/list` from the workspace-bound default `kata mcp serve` is
-about 92 KB for 37 tools. With every default-available section loaded, it
+about 103 KB for 39 tools. With every default-available section loaded, it
 grows to about 310 KB for 124 tools. Detailed storage, team, and token tools
 require startup flags and fall outside these default catalogs.
 
@@ -396,10 +400,10 @@ require startup flags and fall outside these default catalogs.
 | `kata_load_issue_discovery` | `kata_search`, `kata_list`, `kata_show`, `kata_ready`, `kata_next`, `kata_labels`, `kata_graph` |
 | `kata_load_issue_mutation` | `kata_create`, `kata_edit`, `kata_comment`, `kata_edit_comment`, `kata_claim`, `kata_set_label`, `kata_set_metadata`, `kata_set_schedule`, `kata_set_deadline`, `kata_move` |
 | `kata_load_coordination` | `kata_assign`, `kata_unassign`, `kata_notify`, `kata_inbox`, `kata_status`, and `kata_event_subscriptions` when the server offers Events |
-| `kata_load_cron` | `kata_cron_capabilities`, `kata_cron_new_uid`, `kata_cron_jobs`, `kata_cron_job`, `kata_cron_job_history`, `kata_cron_job_inputs`, `kata_cron_job_create`, `kata_cron_job_update`, `kata_cron_job_delete`, `kata_cron_job_restore`, `kata_cron_job_validate`, `kata_cron_job_pause`, `kata_cron_job_resume`, `kata_cron_project_pause`, `kata_cron_project_resume`, `kata_cron_job_request_run`, `kata_cron_run_request_cancel`, `kata_cron_request_list`, `kata_cron_workflows`, `kata_cron_workflow`, `kata_cron_workflow_create`, `kata_cron_workflow_update`, `kata_cron_workflow_delete`, `kata_cron_workflow_restore`, `kata_cron_workflow_validate`, `kata_cron_runs`, `kata_cron_run_stats`, `kata_cron_run`, `kata_cron_run_observe` |
-| `kata_load_issue_lifecycle` | `kata_close`, `kata_reopen`, `kata_delete`, `kata_restore`, `kata_purge`, `kata_wait`, `kata_audit_closes` |
+| `kata_load_cron` | `kata_cron_export`, `kata_cron_import`, `kata_cron_capabilities`, `kata_cron_runtimes`, `kata_cron_new_uid`, `kata_cron_jobs`, `kata_cron_job`, `kata_cron_job_dispatch`, `kata_cron_job_history`, `kata_cron_job_inputs`, `kata_cron_job_create`, `kata_cron_job_update`, `kata_cron_job_delete`, `kata_cron_job_restore`, `kata_cron_job_validate`, `kata_cron_job_pause`, `kata_cron_job_resume`, `kata_cron_project_pause`, `kata_cron_project_resume`, `kata_cron_job_request_run`, `kata_cron_run_request_cancel`, `kata_cron_request_list`, `kata_cron_workflows`, `kata_cron_workflow`, `kata_cron_workflow_create`, `kata_cron_workflow_update`, `kata_cron_workflow_delete`, `kata_cron_workflow_restore`, `kata_cron_workflow_validate`, `kata_cron_runs`, `kata_cron_run_stats`, `kata_cron_run`, `kata_cron_run_observe` |
+| `kata_load_issue_lifecycle` | `kata_close` (also in the first list), `kata_reopen`, `kata_delete`, `kata_restore`, `kata_purge`, `kata_wait`, `kata_audit_closes` |
 | `kata_load_leases` | `kata_lease_status`, `kata_lease`, `kata_lease_force_release`, `kata_lease_steal` |
-| `kata_load_projects` | `kata_projects`, `kata_project_show`, `kata_project_create`, `kata_project_update`, `kata_project_merge`, `kata_project_remove`, `kata_project_restore`, `kata_project_purge` |
+| `kata_load_projects` | `kata_projects` (also in the first list), `kata_project_show`, `kata_project_create`, `kata_project_update`, `kata_project_merge`, `kata_project_remove`, `kata_project_restore`, `kata_project_purge` |
 | `kata_load_teams` | `kata_teams`, `kata_team_create`, `kata_team_show`, `kata_team_delete`, `kata_team_member_set`, `kata_project_access_show`, `kata_project_access_set` with the same explicit daemon-wide administration capability |
 | `kata_load_tokens` | `kata_tokens`, `kata_token_create`, `kata_token_revoke` when `--enable-token-admin` is set in daemon-wide mode |
 | `kata_load_system` | `kata_system` |
@@ -508,8 +512,8 @@ loader call with no priming hook required. All loaders remain available and
 idempotent, so clients can still load other sections progressively. To keep
 the default loader-only initial catalog, omit the setting or set
 `startup_sections = []`. These settings apply only to the daemon mount;
-`kata mcp serve` starts with issue discovery and mutation tools and loads other
-sections progressively.
+`kata mcp serve` starts with issue discovery and mutation tools, `kata_close`,
+and `kata_projects`, and loads other sections progressively.
 
 ## Native cron through MCP
 
@@ -518,20 +522,39 @@ discovery, and attributed run evidence. These tools manage cron job
 definitions; to manage RRULE issue templates, load `kata_load_recurrence`
 instead.
 
+`kata_cron_runtimes` reads the selected daemon's local runtime observations and
+version warnings. It does not write heartbeats or establish execution eligibility.
+See [runtime observations](cron.md#runtime-observations).
+
 | Purpose | Tools |
 | --- | --- |
-| Discovery and identity | `kata_cron_capabilities`, `kata_cron_new_uid` |
-| Jobs | `kata_cron_jobs`, `kata_cron_job`, `kata_cron_job_history`, `kata_cron_job_inputs`, `kata_cron_job_create`, `kata_cron_job_update`, `kata_cron_job_delete`, `kata_cron_job_restore`, `kata_cron_job_validate` |
+| Discovery and identity | `kata_cron_capabilities`, `kata_cron_runtimes`, `kata_cron_new_uid` |
+| Jobs | `kata_cron_jobs`, `kata_cron_job`, `kata_cron_job_dispatch`, `kata_cron_job_history`, `kata_cron_job_inputs`, `kata_cron_job_create`, `kata_cron_job_update`, `kata_cron_job_delete`, `kata_cron_job_restore`, `kata_cron_job_validate` |
 | Workflows | `kata_cron_workflows`, `kata_cron_workflow`, `kata_cron_workflow_create`, `kata_cron_workflow_update`, `kata_cron_workflow_delete`, `kata_cron_workflow_restore`, `kata_cron_workflow_validate` |
 | Pause and discard | `kata_cron_job_pause`, `kata_cron_job_resume`, `kata_cron_project_pause`, `kata_cron_project_resume` |
 | Runtime requests | `kata_cron_job_request_run`, `kata_cron_run_request_cancel`, `kata_cron_request_list` |
+| Copy definitions | `kata_cron_export`, `kata_cron_import` |
 | Run evidence | `kata_cron_runs`, `kata_cron_run_stats`, `kata_cron_run`, `kata_cron_run_observe` |
 
 Every cron call uses the MCP server's configured daemon credentials, project
 scope, and accountable actor. In multi-project modes, pass `project`
-explicitly. Run observations accept the usual per-call `teammate` override,
+explicitly, except that `kata_cron_jobs` and `kata_cron_runs` read across the
+whole startup scope when `project` is omitted (daemon API `0.109.0` or later)
+and then add `projects` labels. A blank `project` is an error outside a bound
+scope; a bound scope reads its project. On daemon API `0.117.0` or later,
+`kata_cron_job` includes `last_run`, and `kata_cron_jobs` includes `last_runs`
+and accepts a `status` array (`running`, `succeeded`, `failed`, `cancelled`,
+`unknown`, `skipped`, or `never_ran`) to filter jobs by their latest run. Run
+observations accept the usual per-call `teammate` override,
 and an empty value suppresses the startup default without changing the actor.
 Issue-scoped tokens do not gain project-level cron authority.
+
+Use `kata_cron_job_dispatch` to read a job's live gate and local observations.
+It calls the daemon diagnostic directly, even for undecodable definitions; `kata cron job show --why` instead preserves the ordinary show decode error.
+It requires daemon API 0.118.0. `observing_since` marks when the recorder began;
+a null `last` means no observation for that job since then, while an absent
+`observing_since` means the server does not record observations. See
+[dispatch explanations](cron.md#dispatch-decisions-and-skipped-occurrences) for the decision details.
 
 Before creating a job or workflow, call `kata_cron_new_uid` and keep the
 returned `uid`. That helper creates and reserves nothing and does not bind the
@@ -541,11 +564,35 @@ with `kata_cron_job` or `kata_cron_workflow`; repeating the create preserves
 the daemon's conflict instead of turning into an update.
 
 Update, delete, and restore calls require the current `expected_event_uid`.
-After a conflict, read the current definition and decide whether to retry; MCP
-never fetches a new compare-and-set value on your behalf. Delete performs the
-existing reversible cron tombstone operation. Workflow-in-use checks and native
-parent bindings are preserved, and typed definitions and opaque option objects
-keep exact JSON numbers.
+After a conflict, read the current definition and decide whether to retry; these
+individual mutation tools never fetch a new compare-and-set value on your behalf.
+Delete performs the existing reversible cron tombstone operation. Workflow-in-use
+checks and native parent bindings are preserved, and typed definitions and opaque
+option objects keep exact JSON numbers.
+
+Export selected `job_uids`, `workflow_uids`, or `all: true` with
+`kata_cron_export`, then pass its bundle object to `kata_cron_import` with the
+target `project`. Both use the same bundle code as `kata cron export` and
+`kata cron import`. The target must be in the server's startup scope; use
+`--projects source-project,target-project` or `--all` for copies between
+projects. Across hubs, export through the source daemon's MCP server and import
+through the target daemon's MCP server. Jobs include their workflows. `all`
+requires daemon API `0.112.0` or newer and fails while the project has held
+legacy workflows that the export would omit.
+
+Copies receive deterministic UIDs and new jobs start disabled unless
+`keep_enabled` is true. Cross-project issue references require
+`issue_mappings` from source issue UIDs to destination issue references. Use
+`dry_run` to predict outcomes without writes. With `replace`, import reads the
+authoritative conflict revision and attempts one guarded replacement; existing
+jobs keep their enablement unless `keep_enabled` is also true. A stopped import
+returns an error with its partial per-item report intact. Retry an interrupted
+import with the same bundle and options; `replace` can overwrite later edits to
+completed copies. The bundle archive limit is 16 MiB, while MCP messages are
+limited to 8 MiB. An export response includes both the structured bundle and its
+JSON text, plus the envelope, and all of them count toward that limit. Use
+[CLI export and import](cron.md#copy-jobs-and-workflows) for bundles too large
+for MCP.
 
 `kata_cron_job_validate` and `kata_cron_workflow_validate` accept an unsaved
 `name` and raw `definition`, plus optional `uid` and `expected_event_uid` for
@@ -576,7 +623,14 @@ MCP history covers jobs; use the CLI or HTTP API for workflow history.
 
 `kata_cron_runs` defaults to 20 records, accepts `limit` from 1 through 100,
 and returns `next_before_uid` to pass back as `before_uid` for the next page.
-Use `job_uid` to filter history and `status` (an array of statuses; a run matches any of them) to keep only runs with those statuses, such as `["succeeded", "failed"]` to leave out `skipped`, and see
+Filter with `job_uid`, `reason`, and the `status`, `issue_uid`,
+`executor_label`, and `teammate` arrays, whose values are alternatives, such as
+`"status": ["succeeded", "failed"]` to leave out `skipped`, and a `since`
+RFC 3339 instant; different filters all apply before paging. `teammate` never
+inherits the startup default. In every scope, a supplied filter that is null,
+an empty array, or blank is an error rather than an omitted filter. Responses
+include the applied `filters`; `issue_uid`, `executor_label`, `teammate`, and
+`since` require daemon API `0.109.0` or newer. See
 [Run list page size](cron.md#run-list-page-size) for the HTTP, CLI, and TUI
 defaults. The optional `reason` input filters by structured reason, or an exact
 legacy `reason: <code>` first line, before pagination; structured reasons take
@@ -674,6 +728,8 @@ Messages must be nonblank and at most 1024 UTF-8 bytes. Optional `re` links a
 comment handle or UID that needs an answer. The daemon resolves that reference
 and fixes the sender's actor; `teammate` overrides the startup teammate, with
 an empty string suppressing it. Targeted identical retries make no change.
+`kata_notify` does not take a follow-up date; set one with a separate
+`kata_set_schedule` call.
 
 After handling a request, call `{ref, to, clear: true}` to remove only that
 recipient's slot. Clear cannot include `message`, `re`, `broadcast`, or

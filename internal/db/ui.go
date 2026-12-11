@@ -16,6 +16,7 @@ const UIEventCursorSQL = `SELECT MAX(cursor) FROM (
  UNION ALL SELECT COALESCE(MAX(purge_reset_after_event_id),0) FROM purge_log
  UNION ALL SELECT COALESCE(MAX(purge_reset_after_event_id),0) FROM project_purge_log
  UNION ALL SELECT COALESCE(MAX(CAST(value AS BIGINT)),0) FROM meta WHERE substr(key,1,length('attribution_ui_reset.'))='attribution_ui_reset.'
+ UNION ALL SELECT COALESCE(MAX(CAST(value AS BIGINT)),0) FROM meta WHERE substr(key,1,length('project_stream_reset.'))='project_stream_reset.'
 ) AS cursors`
 
 // UIStore is the narrow coherent-read contract used by the browser API.

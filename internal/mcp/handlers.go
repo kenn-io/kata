@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/kata/internal/searchhint"
 	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/internal/teammate"
+	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -483,6 +484,7 @@ func (h toolHandlers) create(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	if err != nil {
 		return nil, MutationOutput{}, err
 	}
+	ctx = kataclient.WithTeammate(ctx, handle)
 	title := strings.TrimSpace(input.Title)
 	if title == "" {
 		return nil, MutationOutput{}, errors.New("title must not be empty")
@@ -659,6 +661,7 @@ func (h toolHandlers) comment(ctx context.Context, _ *sdkmcp.CallToolRequest, in
 	if err != nil {
 		return nil, CommentOutput{}, err
 	}
+	ctx = kataclient.WithTeammate(ctx, handle)
 	if handle != "" {
 		health, err := h.options.Client.Health(ctx)
 		if err != nil {
@@ -1114,7 +1117,7 @@ func (h toolHandlers) readProjects(ctx context.Context, selector string) ([]Proj
 func (h toolHandlers) createTarget(ctx context.Context, selector string) (ProjectIdentity, error) {
 	selector = strings.TrimSpace(selector)
 	if h.options.Scope.Mode() != ScopeBound && selector == "" {
-		return ProjectIdentity{}, errors.New("multi-project creates require project")
+		return ProjectIdentity{}, errors.New("multi-project operations require project")
 	}
 	return h.options.Scope.Project(ctx, h.options.Client, selector, false)
 }
@@ -1421,16 +1424,17 @@ func commentSummary(comment generated.Comment) CommentSummary {
 		handle = *comment.Teammate
 	}
 	return CommentSummary{
-		AccountableActor: displayActor(comment.AccountableActor),
-		SourceActor:      displayActor(comment.SourceActor),
-		AuthorityUID:     comment.AuthorityUID,
-		Verification:     (*string)(comment.Verification),
-		Teammate:         handle,
-		UID:              comment.UID,
-		Author:           authorname.Display(comment.Author),
-		AuthorFilter:     comment.Author,
-		Body:             comment.Body,
-		CreatedAt:        formatTime(comment.CreatedAt),
+		AttributedTeammate: comment.AttributedTeammate,
+		AccountableActor:   displayActor(comment.AccountableActor),
+		SourceActor:        displayActor(comment.SourceActor),
+		AuthorityUID:       comment.AuthorityUID,
+		Verification:       (*string)(comment.Verification),
+		Teammate:           handle,
+		UID:                comment.UID,
+		Author:             authorname.Display(comment.Author),
+		AuthorFilter:       comment.Author,
+		Body:               comment.Body,
+		CreatedAt:          formatTime(comment.CreatedAt),
 	}
 }
 
@@ -1755,6 +1759,7 @@ func (h toolHandlers) requireCommentLinksAPI(ctx context.Context) error {
 
 func commentReadSummary(c generated.CommentOut) CommentSummary {
 	out := CommentSummary{
+		AttributedTeammate: c.AttributedTeammate,
 		AccountableActor:   displayActor(c.AccountableActor),
 		SourceActor:        displayActor(c.SourceActor),
 		AuthorityUID:       c.AuthorityUID,
@@ -1784,7 +1789,7 @@ func commentReadSummary(c generated.CommentOut) CommentSummary {
 	return out
 }
 func commentLinkSummary(r generated.CommentLink) commentref.Link {
-	return commentref.Link{Body: commentValue(r.Body), CreatedAt: commentValue(r.CreatedAt), EditedAt: r.EditedAt, UID: commentValue(r.UID), Handle: commentValue(r.Handle), Kind: r.Kind, Author: authorname.Display(commentValue(r.Author)), Teammate: commentValue(r.Teammate), IssueUID: commentValue(r.IssueUID), IssueShortID: commentValue(r.IssueShortID), ProjectUID: commentValue(r.ProjectUID), ProjectID: commentValue(r.ProjectID), Status: commentValue(r.Status), TargetEdited: commentValue(r.TargetEdited)}
+	return commentref.Link{AttributedTeammate: r.AttributedTeammate, Body: commentValue(r.Body), CreatedAt: commentValue(r.CreatedAt), EditedAt: r.EditedAt, UID: commentValue(r.UID), Handle: commentValue(r.Handle), Kind: r.Kind, Author: authorname.Display(commentValue(r.Author)), Teammate: commentValue(r.Teammate), IssueUID: commentValue(r.IssueUID), IssueShortID: commentValue(r.IssueShortID), ProjectUID: commentValue(r.ProjectUID), ProjectID: commentValue(r.ProjectID), Status: commentValue(r.Status), TargetEdited: commentValue(r.TargetEdited)}
 }
 func commentValue[T any](v *T) T {
 	if v != nil {
@@ -1800,4 +1805,12 @@ func optionalCommentEnum[T ~string](value string) *T {
 	}
 	converted := T(value)
 	return &converted
+}
+
+func (h toolHandlers) contributionContext(ctx context.Context, override *string) (context.Context, error) {
+	handle, err := teammate.Resolve(override, h.options.Teammate)
+	if err != nil {
+		return ctx, err
+	}
+	return kataclient.WithTeammate(ctx, handle), nil
 }

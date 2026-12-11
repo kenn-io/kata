@@ -597,7 +597,7 @@ func TestDaemonLivenessWatchdog_DoesNotTripDuringSlowStartup(t *testing.T) {
 	var diagnostics bytes.Buffer
 	done := make(chan error, 1)
 	go func() {
-		done <- runDaemonProcess(ctx, "127.0.0.1:0", false, true, nil, &diagnostics)
+		done <- runDaemonProcess(ctx, "127.0.0.1:0", false, true, false, nil, &diagnostics)
 	}()
 
 	select {

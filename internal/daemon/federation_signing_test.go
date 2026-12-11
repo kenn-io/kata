@@ -29,6 +29,7 @@ import (
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
+	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/uid"
 )
@@ -117,9 +118,9 @@ func TestSignedFederationRestrictedIngressRoundTrip(t *testing.T) {
 		require.NoError(t, federationsigning.InitializeReplayState(state))
 		v, err := federationsigning.NewVerifier(base, []signingpolicy.Key{{Source: source, EnrollmentID: enrollment.Enrollment.ID}, {Source: globalSource, EnrollmentID: globalEnrollment.Enrollment.ID}, {Source: pullSource, EnrollmentID: pullEnrollment.Enrollment.ID}, {Source: pushSource, EnrollmentID: pushEnrollment.Enrollment.ID}, {Source: removedSource, EnrollmentID: removedEnrollment.Enrollment.ID}, {Source: relayCleanupSource, EnrollmentID: relayGrant.Enrollment.ID}}, state)
 		t.Cleanup(func() { _ = v.Close() })
-		previous := http.DefaultTransport
-		http.DefaultTransport = public.Client().Transport
-		t.Cleanup(func() { http.DefaultTransport = previous })
+		previous := httpurl.RemoteTransport
+		httpurl.RemoteTransport = public.Client().Transport
+		t.Cleanup(func() { httpurl.RemoteTransport = previous })
 		require.NoError(t, err)
 		access := &countingFederationAccess{}
 		server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, HostFederationAccess: access, StartedAt: time.Now(), FederationSigning: v, FederationSigningRequired: true})

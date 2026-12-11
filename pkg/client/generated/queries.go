@@ -25,8 +25,29 @@ type AuditClosesQuery struct {
 }
 
 type ListAllCronJobsQuery struct {
-	ProjectIds     []int64 `json:"project_ids,omitempty"`
-	IncludeDeleted *bool   `json:"include_deleted,omitempty"`
+	ProjectIds []int64 `json:"project_ids,omitempty"`
+
+	// Status List only jobs whose latest run has any of these statuses, or never_ran for jobs without runs; repeat the parameter for several
+	Status         []ListAllCronJobsQueryStatus `json:"status,omitempty"`
+	IncludeDeleted *bool                        `json:"include_deleted,omitempty"`
+}
+
+func (l ListAllCronJobsQuery) Validate() error {
+	var errors runtime.ValidationErrors
+	if len(l.Status) > 7 {
+		errors = errors.Add("Status", fmt.Sprintf("must have at most 7 items, got %d", len(l.Status)))
+	}
+	for i, item := range l.Status {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Status[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type ListAllCronRunsQuery struct {
@@ -213,6 +234,28 @@ func (d DetachProjectAliasQuery) Validate() error {
 
 type ListCronJobsQuery struct {
 	IncludeDeleted *bool `json:"include_deleted,omitempty"`
+
+	// Status List only jobs whose latest run has any of these statuses, or never_ran for jobs without runs; repeat the parameter for several
+	Status  []ListCronJobsQueryStatus `json:"status,omitempty"`
+	Include *string                   `json:"include,omitempty"`
+}
+
+func (l ListCronJobsQuery) Validate() error {
+	var errors runtime.ValidationErrors
+	if len(l.Status) > 7 {
+		errors = errors.Add("Status", fmt.Sprintf("must have at most 7 items, got %d", len(l.Status)))
+	}
+	for i, item := range l.Status {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Status[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type ValidateCronJobQuery struct {
@@ -225,6 +268,10 @@ type ValidateCronJobQuery struct {
 
 func (v ValidateCronJobQuery) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(v))
+}
+
+type ShowCronJobQuery struct {
+	Include *string `json:"include,omitempty"`
 }
 
 type ListCronJobVersionsQuery struct {

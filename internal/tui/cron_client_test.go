@@ -395,3 +395,79 @@ func TestCronClientRuntimeRequestsRoundTrip(t *testing.T) {
 	require.Equal(t, db.CronRequestKindCancel, byUID[cancelRequest].Kind)
 	require.Equal(t, runID, *byUID[cancelRequest].RunUID)
 }
+func TestCronClientPagesSelectedJobRuns(t *testing.T) {
+	env := testenv.New(t)
+	c := NewClient(env.URL, env.HTTP)
+	ctx := t.Context()
+	project, err := c.EnsureProject(ctx, "cron-paging-example", "worker")
+	require.NoError(t, err)
+	client, err := c.generatedClient()
+	require.NoError(t, err)
+	const selected, other = "01ARZ3NDEKTSV4RRFFQ69G5FAV", "01ARZ3NDEKTSV4RRFFQ69G5FAW"
+	for _, uid := range []string{selected, other} {
+		require.NoError(t, c.PutCronJob(ctx, project.ID, uid, api.PutCronJobBody{Name: uid, Actor: "worker", Definition: api.CronJobDefinitionFrom(manualExecuteJob(`{}`))}))
+	}
+	// Runs of another job sit between the selected job's runs.
+	for i, job := range []string{selected, other, selected, other, selected} {
+		shown, err := c.ShowCronJob(ctx, project.ID, job)
+		require.NoError(t, err)
+		run, err := client.ObserveCronRunWithResponse(ctx, &generated.ObserveCronRunRequestOptions{
+			PathParams: &generated.ObserveCronRunPath{ProjectID: project.ID, RunUID: fmt.Sprintf("01ARZ3NDEKTSV4RRFFQ69G5FB%d", i)},
+			Body: &generated.ObserveCronRunBody{
+				Actor: new("worker"), Status: "succeeded", JobUID: new(job), DefinitionEventUID: &shown.Job.DefinitionEventUID,
+				Summary: generated.Summary{Version: 1, Message: new(fmt.Sprint("run ", i))},
+			},
+		})
+		require.NoError(t, err)
+		require.Equal(t, 200, run.HTTPResponse.StatusCode, string(run.Body))
+	}
+	var pages [][]string
+	before := ""
+	for {
+		runs, next, err := c.ListCronJobRuns(ctx, project.ID, selected, before, 2)
+		require.NoError(t, err)
+		var page []string
+		for _, r := range runs {
+			require.Equal(t, selected, deref(r.JobUID))
+			page = append(page, deref(r.Summary.Message))
+		}
+		pages = append(pages, page)
+		if next == "" {
+			break
+		}
+		before = next
+	}
+	require.Equal(t, [][]string{{"run 4", "run 2"}, {"run 0"}}, pages)
+}
+
+func TestListCronRuntimesInventoryResponses(t *testing.T) {
+	for _, tc := range []struct {
+		name                       string
+		status                     int
+		contentType, body, wantErr string
+	}{
+		{"empty inventory", http.StatusOK, "application/json", `{"daemon_started_at":"2030-01-01T00:00:00Z","runtimes":[],"warnings":[]}`, ""},
+		{"non-JSON", http.StatusOK, "text/plain", "not JSON", "decod"},
+		{"no content", http.StatusNoContent, "text/plain", "", "unexpected status code: 204"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			called := false
+			c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				called = true
+				require.Equal(t, "/api/v1/projects/1/cron/runtimes", r.URL.Path)
+				w.Header().Set("Content-Type", tc.contentType)
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			})
+			inventory, err := c.ListCronRuntimes(t.Context(), 1)
+			require.True(t, called)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				require.Nil(t, inventory)
+			} else {
+				require.NoError(t, err)
+				require.Empty(t, inventory.Runtimes)
+			}
+		})
+	}
+}

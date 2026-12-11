@@ -36,12 +36,8 @@ var (
 	newFederationRebindHTTPClient = func(
 		_ context.Context, baseURL, token string,
 	) (*http.Client, error) {
-		transport, ok := http.DefaultTransport.(*http.Transport)
-		if !ok {
-			return nil, errors.New("default HTTP transport is unavailable")
-		}
 		httpClient := &http.Client{
-			Transport: transport.Clone(),
+			Transport: httpurl.TransportFor(baseURL),
 			Timeout:   federationRebindRequestTimeout,
 		}
 		if err := (config.BearerPolicy{}).ConfigureClient(httpClient, baseURL, token); err != nil {

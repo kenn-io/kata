@@ -49,7 +49,7 @@ enrollment ID. Retrying after a lost response reuses the pending enrollment.`,
 				return federationRebindSelectorError(err.Error())
 			}
 			actor, _ := resolveActor(cmd.Context(), flags.As, nil)
-			a, err := dialDaemon(cmd.Context())
+			a, err := dialDaemonForHub(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -156,7 +156,7 @@ func federationBridgeDisconnectCmd() *cobra.Command {
 		if err := config.ValidateProjectName(project); err != nil {
 			return federationRebindSelectorError(err.Error())
 		}
-		a, err := dialDaemon(cmd.Context())
+		a, err := dialDaemonForHub(cmd.Context())
 		if err != nil {
 			return err
 		}

@@ -92,7 +92,10 @@
             <EventIcon size={14} strokeWidth={1.8} />
           </span>
           <span class="event-label"
-            >{event.actor === selfActor ? 'You' : event.actor} {descriptor.label}</span
+            >{event.actor === selfActor ? 'You' : event.actor}{event.attributed_teammate
+              ? ` / ${event.attributed_teammate}`
+              : ''}
+            {descriptor.label}</span
           >
           {#if time}
             <time class="event-time" datetime={event.created_at} title={time.full}

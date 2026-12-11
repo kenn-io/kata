@@ -4,7 +4,11 @@
   import { onMount } from 'svelte'
 
   import { commentRetryIdentity } from './lib/kata/commentRetry'
-  import type { KataCommentReplyIntent, KataTaskSummary } from './lib/kata/types'
+  import type {
+    KataCommentReplyIntent,
+    KataCreatedProject,
+    KataTaskSummary,
+  } from './lib/kata/types'
   import { webActor } from './lib/kata/attention'
   import { defaultDoneLimit, maxDoneLimit, type BoardMovePlan } from './lib/kata/board'
   import AppShell from './components/AppShell.svelte'
@@ -651,19 +655,22 @@
     return activeDaemonID ? { ...intent, daemonID: activeDaemonID } : intent
   }
 
-  async function createProject(name: string, makeInbox = false): Promise<{ changed: boolean }> {
+  async function createProject(name: string, makeInbox = false): Promise<KataCreatedProject> {
     let changed = false
+    let project: KataCreatedProject['project']
     const accepted = await runMutation({}, async (context) => {
       const result = await initProject(context.body({ name }, requestActor))
       if (result.status !== 200) return result
       changed = result.data.created
-      return makeInbox ? patchInboxProject(result.data.project, context) : result
+      if (!makeInbox) return result
+      project = { id: result.data.project.id, uid: result.data.project.uid }
+      return patchInboxProject(result.data.project, context)
     })
     if (!accepted) {
       if (changed && mutationState.kind === 'domain-error') await refreshSnapshot(true)
       throw new Error(mutationMessage(mutationState) ?? 'Could not create project.')
     }
-    return { changed }
+    return { changed, ...(project ? { project } : {}) }
   }
 
   async function createGettingStarted(): Promise<void> {
@@ -765,14 +772,16 @@
   async function createIssue(
     title: string,
     parent?: { projectID: number; projectUID: string; issueUID: string },
-    projectUID?: string,
+    target?: string | { id: number; uid: string },
   ): Promise<void> {
     const project = parent
       ? authority?.snapshot?.catalog?.find(({ project }) => project.id === parent.projectID)
           ?.project
-      : authority?.snapshot?.catalog?.find(({ project }) =>
-          projectUID ? project.uid === projectUID : project.metadata?.role === 'inbox',
-        )?.project
+      : typeof target === 'object'
+        ? target
+        : authority?.snapshot?.catalog?.find(({ project }) =>
+            target ? project.uid === target : project.metadata?.role === 'inbox',
+          )?.project
     if (!project) throw new Error('Task project is not available.')
 
     const create =

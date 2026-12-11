@@ -143,7 +143,7 @@ func dispatchFormSetDates(apiClient any, target formTarget, in DatesInput, formG
 				err: errors.New("TUI client does not support editing dates"),
 			}
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(writer)
 		defer cancel()
 		resp, err := writer.SetDates(ctx, target.projectID, target.issueShortID, in)
 		if isRevisionConflict(err) {

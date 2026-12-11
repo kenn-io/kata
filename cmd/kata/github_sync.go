@@ -82,7 +82,7 @@ func newSyncCmd() *cobra.Command {
 		Use:   "sync",
 		Short: "sync external systems",
 	}
-	cmd.AddCommand(newGitHubSyncCmd(), newNotionSyncCmd(), newPlaneSyncCmd(), newLinearSyncCmd(), newTwentySyncCmd(), newTodoistSyncCmd(), newTickTickSyncCmd())
+	cmd.AddCommand(newGitHubSyncCmd(), newNotionSyncCmd(), newPlaneSyncCmd(), newLinearSyncCmd(), newTwentySyncCmd(), newTodoistSyncCmd(), newTickTickSyncCmd(), newGitLabSyncCmd())
 	return cmd
 }
 
@@ -232,27 +232,13 @@ func parseGitHubSyncRepo(repo string) (string, string, error) {
 
 func inferIssueSyncBinding(a daemonAPI, projectID int64, requestedHost string) (githubsync.Binding, error) {
 	requestedHost = strings.ToLower(strings.TrimSpace(requestedHost))
-	apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+	aliases, err := projectGitAliases(a, projectID)
 	if err != nil {
-		return githubsync.Binding{}, err
-	}
-	response, callErr := apiClient.ShowProjectWithResponse(a.ctx, &generated.ShowProjectRequestOptions{PathParams: &generated.ShowProjectPath{ProjectID: projectID}})
-	if response == nil {
-		return githubsync.Binding{}, externalCLITransportError(response, callErr)
-	}
-	if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
-		return githubsync.Binding{}, err
-	}
-	bs := response.Body
-	var out struct {
-		Aliases []projectAliasRef `json:"aliases"`
-	}
-	if err := json.Unmarshal(bs, &out); err != nil {
 		return githubsync.Binding{}, err
 	}
 	matches := make([]githubsync.Binding, 0, 1)
 	seen := map[string]bool{}
-	for _, alias := range out.Aliases {
+	for _, alias := range aliases {
 		if alias.AliasKind != "git" {
 			continue
 		}
@@ -286,6 +272,29 @@ func inferIssueSyncBinding(a daemonAPI, projectID int64, requestedHost string) (
 			ExitCode: ExitValidation,
 		}
 	}
+}
+
+// projectGitAliases reads the project's aliases so a sync provider can infer
+// its remote from the workspace's git identity.
+func projectGitAliases(a daemonAPI, projectID int64) ([]projectAliasRef, error) {
+	apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+	if err != nil {
+		return nil, err
+	}
+	response, callErr := apiClient.ShowProjectWithResponse(a.ctx, &generated.ShowProjectRequestOptions{PathParams: &generated.ShowProjectPath{ProjectID: projectID}})
+	if response == nil {
+		return nil, externalCLITransportError(response, callErr)
+	}
+	if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+		return nil, err
+	}
+	var out struct {
+		Aliases []projectAliasRef `json:"aliases"`
+	}
+	if err := json.Unmarshal(response.Body, &out); err != nil {
+		return nil, err
+	}
+	return out.Aliases, nil
 }
 
 func githubSyncPrintBindingBody(w io.Writer, bs []byte, action string) error {

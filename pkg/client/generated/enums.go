@@ -46,6 +46,23 @@ func (a ActionRequestBodySource) Validate() error {
 	}
 }
 
+type BeatCronRuntimeBodyState string
+
+const (
+	CronRuntimeBeatActive   BeatCronRuntimeBodyState = "active"
+	CronRuntimeBeatStopping BeatCronRuntimeBodyState = "stopping"
+)
+
+// Validate checks if the BeatCronRuntimeBodyState value is valid
+func (b BeatCronRuntimeBodyState) Validate() error {
+	switch b {
+	case CronRuntimeBeatActive, CronRuntimeBeatStopping:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid BeatCronRuntimeBodyState value, got: %v", b))
+	}
+}
+
 type CaptureTelemetryEventResponseBodyStatus string
 
 const (
@@ -854,6 +871,40 @@ func (r RunUsageState) Validate() error {
 	}
 }
 
+type RuntimeState string
+
+const (
+	CronRuntimeActive   RuntimeState = "active"
+	CronRuntimeStopping RuntimeState = "stopping"
+)
+
+// Validate checks if the RuntimeState value is valid
+func (r RuntimeState) Validate() error {
+	switch r {
+	case CronRuntimeActive, CronRuntimeStopping:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid RuntimeState value, got: %v", r))
+	}
+}
+
+type RuntimeStatus string
+
+const (
+	CronRuntimeExpired RuntimeStatus = "expired"
+	CronRuntimeLive    RuntimeStatus = "live"
+)
+
+// Validate checks if the RuntimeStatus value is valid
+func (r RuntimeStatus) Validate() error {
+	switch r {
+	case CronRuntimeExpired, CronRuntimeLive:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid RuntimeStatus value, got: %v", r))
+	}
+}
+
 type SetProjectAccessRequestBodyVisibility string
 
 const (
@@ -990,6 +1041,28 @@ func (u UILaunchTargetResponseBodyReason) Validate() error {
 	}
 }
 
+type ListAllCronJobsQueryStatus string
+
+const (
+	ListAllCronJobsQueryStatusCancelled ListAllCronJobsQueryStatus = "cancelled"
+	ListAllCronJobsQueryStatusFailed    ListAllCronJobsQueryStatus = "failed"
+	ListAllCronJobsQueryStatusRunning   ListAllCronJobsQueryStatus = "running"
+	ListAllCronJobsQueryStatusSkipped   ListAllCronJobsQueryStatus = "skipped"
+	ListAllCronJobsQueryStatusSucceeded ListAllCronJobsQueryStatus = "succeeded"
+	ListAllCronJobsQueryStatusUnknown   ListAllCronJobsQueryStatus = "unknown"
+	NeverRan                            ListAllCronJobsQueryStatus = "never_ran"
+)
+
+// Validate checks if the ListAllCronJobsQueryStatus value is valid
+func (l ListAllCronJobsQueryStatus) Validate() error {
+	switch l {
+	case ListAllCronJobsQueryStatusCancelled, ListAllCronJobsQueryStatusFailed, ListAllCronJobsQueryStatusRunning, ListAllCronJobsQueryStatusSkipped, ListAllCronJobsQueryStatusSucceeded, ListAllCronJobsQueryStatusUnknown, NeverRan:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid ListAllCronJobsQueryStatus value, got: %v", l))
+	}
+}
+
 type ListAllCronRunsQueryStatus string
 
 const (
@@ -1064,6 +1137,28 @@ func (s ShowIssueByUIDQueryKind) Validate() error {
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid ShowIssueByUIDQueryKind value, got: %v", s))
+	}
+}
+
+type ListCronJobsQueryStatus string
+
+const (
+	ListCronJobsQueryStatusCancelled ListCronJobsQueryStatus = "cancelled"
+	ListCronJobsQueryStatusFailed    ListCronJobsQueryStatus = "failed"
+	ListCronJobsQueryStatusNeverRan  ListCronJobsQueryStatus = "never_ran"
+	ListCronJobsQueryStatusRunning   ListCronJobsQueryStatus = "running"
+	ListCronJobsQueryStatusSkipped   ListCronJobsQueryStatus = "skipped"
+	ListCronJobsQueryStatusSucceeded ListCronJobsQueryStatus = "succeeded"
+	ListCronJobsQueryStatusUnknown   ListCronJobsQueryStatus = "unknown"
+)
+
+// Validate checks if the ListCronJobsQueryStatus value is valid
+func (l ListCronJobsQueryStatus) Validate() error {
+	switch l {
+	case ListCronJobsQueryStatusCancelled, ListCronJobsQueryStatusFailed, ListCronJobsQueryStatusNeverRan, ListCronJobsQueryStatusRunning, ListCronJobsQueryStatusSkipped, ListCronJobsQueryStatusSucceeded, ListCronJobsQueryStatusUnknown:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid ListCronJobsQueryStatus value, got: %v", l))
 	}
 }
 

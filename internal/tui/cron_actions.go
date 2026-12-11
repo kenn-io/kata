@@ -105,15 +105,11 @@ func (m Model) cronActionCurrent(a cronPending) bool {
 		return ref.kind == cronJobs && data.projectErr == nil && data.jobsErr == nil && slices.Contains(data.project.controls, "run_request") && data.project.pause == nil &&
 			job != nil && job.DeletedAt == nil && job.Definition.Enabled && job.Definition.Action.Kind == "execute" && job.DefinitionEventUID == a.expected
 	}
-	if ref.kind != cronRuns || data.projectErr != nil || data.runsErr != nil || !slices.Contains(data.project.controls, "cancel_request") {
+	if ref.kind != cronRuns || data.projectErr != nil || !slices.Contains(data.project.controls, "cancel_request") {
 		return false
 	}
-	for _, run := range data.runs {
-		if run.UID == a.target {
-			return run.Status == "running" && run.Revision == a.revision
-		}
-	}
-	return false
+	run, ok := m.cronShownRun(a.target)
+	return ok && run.Status == "running" && run.Revision == a.revision
 }
 
 // cronArchiveCurrent reports whether the selected job or workflow is still the
@@ -235,10 +231,8 @@ func (m Model) selectedCronAction(kind string) (cronPending, bool) {
 			a.kind = cronResume
 		}
 	}
-	for _, run := range m.cron.data.runs {
-		if run.UID == ref.uid {
-			a.revision = run.Revision
-		}
+	if run, ok := m.cronShownRun(ref.uid); ok {
+		a.revision = run.Revision
 	}
 	return a, m.cronActionCurrent(a)
 }
@@ -286,7 +280,7 @@ func (m Model) routeCronEnabledKey() (Model, tea.Cmd) {
 			return cronActionMsg{action: a}
 		}
 		// Bubble Tea commands own their request lifetime; the framework supplies no context.
-		ctx, cancel := context.WithTimeout(context.Background(), defaultHTTPTimeout)
+		ctx, cancel := requestContext(api)
 		defer cancel()
 		var err error
 		a.count, err = cronResumeBacklog(ctx, api, pid, a)
@@ -425,7 +419,7 @@ func (m Model) confirmCronAction(discard bool) (Model, tea.Cmd) {
 
 func (m Model) sendCronAction(a cronPending) tea.Cmd {
 	api, pid := m.api, m.scope.projectID
-	timeout := defaultHTTPTimeout
+	timeout := requestTimeoutFor(api)
 	if !a.request() {
 		timeout = cronEnabledTimeout
 	}

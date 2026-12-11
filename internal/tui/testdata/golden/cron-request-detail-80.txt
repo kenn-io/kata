@@ -1,19 +1,19 @@
- Project: example-project                                       kata カタ · dev
-kata カタ [jobs] runs workflows
- jobs / Digest
+ kata カタ [jobs] runs workflows                 Project: example-project · dev
+ jobs / Digest                                                         loading…
 
+      "scheduled_offset_seconds": 3600,
+      "title": "Digest"
+    },
+    "kind": "job",
+    "overlap": "forbid",
+    "trigger": {
+      "kind": "manual"
+    },
     "version": 1
   }
 
-  Run history from the latest 100 project runs
-  Sample: 1 observation
-  succeeded 1 · failed 0 · cancelled 0 · running 0 · skipped 0 · unknown 0
-  Order: S
-  Oldest left, newest right; S succeeded, F failed, C cancelled, R running, K
-  skipped, ? unknown
-
-  Loaded run links · newest 100
-  succeeded · 2026-05-01T11:00:00Z · Report ready
+  Run history of this job
+  Loading this job's runs…
 
   Requests (1)
   run · pending · 01ARZ3NDEKTSV4RRFFQ69G5FB9

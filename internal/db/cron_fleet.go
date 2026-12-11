@@ -17,6 +17,12 @@ type CronAllList struct {
 	IncludeDeleted bool
 }
 
+// CronFleetJob pairs a job definition with its latest run for fleet listings.
+type CronFleetJob struct {
+	Job     CronJob
+	LastRun *CronRunView
+}
+
 // CronRunFilters are the predicates applied to a history page, as echoed in
 // run responses. Values within a field are alternatives; fields intersect.
 // Pagination and authorization scope are deliberately separate from filters.
@@ -108,19 +114,37 @@ func cronProjectPredicate(ctx context.Context, ids []int64, args *[]any) string 
 	return query + ")"
 }
 
-// AllJobs lists definitions across active, authorized projects in stable order.
-func (a CronSQL) AllJobs(ctx context.Context, in CronAllList) ([]CronJob, error) {
+// AllJobs lists definitions and their latest runs across active, authorized
+// projects in stable order.
+func (a CronSQL) AllJobs(ctx context.Context, in CronAllList) ([]CronFleetJob, error) {
 	rows, err := a.listJobs(ctx, in)
 	if err != nil {
 		return nil, err
 	}
-	result := []CronJob{}
+	result := make([]CronFleetJob, 0, len(rows))
 	for _, row := range rows {
 		job, err := jobFromRow(row)
 		if err != nil {
 			return nil, err
 		}
-		result = append(result, job)
+		result = append(result, CronFleetJob{Job: job})
+	}
+	if len(result) == 0 {
+		return result, nil
+	}
+	args := []any{}
+	jobWhere := "j." + cronProjectPredicate(ctx, in.ProjectIDs, &args)
+	if !in.IncludeDeleted {
+		jobWhere += " AND j.deleted_at IS NULL"
+	}
+	lastRuns, err := a.lastRunsByJob(ctx, "", jobWhere, args)
+	if err != nil {
+		return nil, err
+	}
+	for i := range result {
+		if run, ok := lastRuns[result[i].Job.UID]; ok {
+			result[i].LastRun = &run
+		}
 	}
 	return result, nil
 }

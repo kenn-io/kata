@@ -3,8 +3,11 @@ package daemon
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/kata/internal/api"
@@ -70,17 +73,56 @@ func cronJobResponse(ctx context.Context, cfg ServerConfig, projectID int64, job
 	return out, nil
 }
 
-// cronJobControlResponse reads the current definition and cutoff together.
-func cronJobControlResponse(ctx context.Context, cfg ServerConfig, projectID int64, id string, events []db.Event) (*api.CronJobResponse, error) {
+// cronJobControlResponse reads the current definition, cutoff, and latest run
+// together.
+func cronJobControlResponse(ctx context.Context, cfg ServerConfig, projectID int64, id string) (*api.ShowCronJobResponse, error) {
 	read, err := cfg.DB.CronJobControlRead(ctx, projectID, id)
 	if err != nil {
 		return nil, cronAPIError(ctx, cfg, err, projectID, id, true)
 	}
-	out := &api.CronJobResponse{}
+	return cronJobReadResponse(read, daemonObservationTime(cfg)), nil
+}
+
+func cronJobReadResponse(read db.CronJobControlRead, now time.Time) *api.ShowCronJobResponse {
+	out := &api.ShowCronJobResponse{}
 	out.Body.Job = api.CronJobFrom(read.Job)
 	out.Body.Passover = api.CronPassoverFrom(read.Passover)
-	out.Body.Events = events
-	return out, nil
+	out.Body.LastRun = (*api.CronLastRun)(cronLastRun(read.Job, read.LastRun, now))
+	return out
+}
+
+// cronLastRun returns a read job's latest run with the staleness a run listing
+// reports for it, or nil when the job never ran.
+func cronLastRun(job db.CronJob, last *db.CronRunView, now time.Time) *api.CronRun {
+	if last == nil {
+		return nil
+	}
+	value := api.CronRunFrom(*last)
+	value.Staleness = cron.Staleness(last.Status, last.UpdatedAt, job.Definition.TimeoutSeconds, now)
+	return &value
+}
+
+func matchesCronJobStatus(statuses []string, last *db.CronRunView) bool {
+	if len(statuses) == 0 {
+		return true
+	}
+	status := "never_ran"
+	if last != nil {
+		status = last.Status
+	}
+	return slices.Contains(statuses, status)
+}
+
+// isInvalidStateDispatchReason reports reasons where ExplainRecurringCron
+// returns a diagnostic gate alongside a non-nil validation error for stored
+// job state rather than an internal storage/transaction failure.
+func isInvalidStateDispatchReason(reason cron.DispatchReason) bool {
+	switch reason {
+	case cron.DispatchProgressInvalid, cron.DispatchPassoverInvalid, cron.DispatchScheduleInvalid, cron.DispatchRecipientInvalid:
+		return true
+	default:
+		return false
+	}
 }
 
 // checkCronLifecycleState refuses deleting a deleted definition or restoring
@@ -264,11 +306,53 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 		}
 		return put(ctx, in.ProjectID, in.UID, in.Body, false, enrollment, true)
 	})
-	huma.Register(h, huma.Operation{OperationID: "showCronJob", Method: http.MethodGet, Path: path + "/{cron_uid}"}, func(ctx context.Context, in *api.CronDefinitionRequest) (*api.CronJobResponse, error) {
+	huma.Register(h, huma.Operation{OperationID: "showCronJob", Method: http.MethodGet, Path: path + "/{cron_uid}"}, func(ctx context.Context, in *api.ShowCronJobRequest) (*api.ShowCronJobResponse, error) {
 		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
-		return cronJobControlResponse(ctx, cfg, in.ProjectID, in.UID, nil)
+		if includeContains(in.Include, "delivery") {
+			ctx, err := authorizeHostProjectScope(ctx, nil, nil, true)
+			if err != nil {
+				return nil, err
+			}
+			now := daemonObservationTime(cfg)
+			rows, err := cfg.DB.RecurringCronDelivery(ctx, db.CronDeliveryQuery{ProjectID: in.ProjectID, JobUID: in.UID}, now)
+			if err != nil {
+				return nil, cronAPIError(ctx, cfg, err, in.ProjectID, in.UID, true)
+			}
+			out := cronJobReadResponse(rows[0].CronJobControlRead, now)
+			out.Body.Job.Delivery = (*api.CronJobDelivery)(rows[0].Delivery)
+			return out, nil
+		}
+		return cronJobControlResponse(ctx, cfg, in.ProjectID, in.UID)
+	})
+	huma.Register(h, huma.Operation{OperationID: "explainCronJobDispatch", Method: http.MethodGet, Path: path + "/{cron_uid}/dispatch"}, func(ctx context.Context, in *api.CronDefinitionRequest) (*api.CronDispatchResponse, error) {
+		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+			return nil, err
+		}
+		in.UID = strings.ToUpper(strings.TrimSpace(in.UID))
+		now := time.Now().UTC()
+		gate, err := cfg.DB.ExplainRecurringCron(ctx, in.ProjectID, in.UID, now)
+		if err != nil && !isInvalidStateDispatchReason(gate.Reason) {
+			logger := cfg.Logger
+			if logger == nil {
+				logger = slog.Default()
+			}
+			logger.ErrorContext(ctx, "explain recurring cron dispatch", "project_id", in.ProjectID, "job_uid", in.UID, "err", err)
+			return nil, api.NewError(http.StatusInternalServerError, "internal", "failed to evaluate recurring dispatch", "", nil)
+		}
+		if gate.Reason == cron.DispatchJobMissing || gate.Reason == cron.DispatchProjectUnavailable {
+			return nil, cronAPIError(ctx, cfg, db.ErrNotFound, in.ProjectID, in.UID, true)
+		}
+		out := &api.CronDispatchResponse{Body: api.CronDispatchExplanation{JobUID: in.UID, EvaluatedAt: now, Gate: gate}}
+		if cfg.CronRecorder != nil {
+			since := cfg.CronRecorder.ObservingSince()
+			out.Body.ObservingSince = &since
+			if gate.Reason != cron.DispatchExternalAdapter {
+				out.Body.Last, out.Body.LastNonIdle = cfg.CronRecorder.Last(in.ProjectID, in.UID)
+			}
+		}
+		return out, nil
 	})
 	huma.Register(h, huma.Operation{OperationID: "getCronJobInputs", Method: http.MethodGet, Path: path + "/{cron_uid}/inputs"}, func(ctx context.Context, in *api.CronDefinitionRequest) (*api.CronJobInputsResponse, error) {
 		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
@@ -302,12 +386,25 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 		out.Body.Errors = result.Errors
 		return out, nil
 	})
-	huma.Register(h, huma.Operation{OperationID: "listCronJobs", Method: http.MethodGet, Path: path}, func(ctx context.Context, in *api.ListCronDefinitionsRequest) (*api.ListCronJobsResponse, error) {
+	huma.Register(h, huma.Operation{OperationID: "listCronJobs", Method: http.MethodGet, Path: path}, func(ctx context.Context, in *api.ListCronJobsRequest) (*api.ListCronJobsResponse, error) {
 		project, err := activeProjectByID(ctx, cfg.DB, in.ProjectID)
 		if err != nil {
 			return nil, err
 		}
-		values, err := cfg.DB.ListCronJobControlReads(ctx, in.ProjectID, in.IncludeDeleted)
+		now := daemonObservationTime(cfg)
+		var rows []db.CronDeliveryJob
+		if includeContains(in.Include, "delivery") {
+			if ctx, err = authorizeHostProjectScope(ctx, nil, nil, true); err != nil {
+				return nil, err
+			}
+			rows, err = cfg.DB.RecurringCronDelivery(ctx, db.CronDeliveryQuery{ProjectID: in.ProjectID, IncludeDeleted: in.IncludeDeleted}, now)
+		} else {
+			var values []db.CronJobControlRead
+			values, err = cfg.DB.ListCronJobControlReads(ctx, in.ProjectID, in.IncludeDeleted)
+			for _, value := range values {
+				rows = append(rows, db.CronDeliveryJob{CronJobControlRead: value})
+			}
+		}
 		if err != nil {
 			return nil, cronAPIError(ctx, cfg, err, in.ProjectID, "", true)
 		}
@@ -318,10 +415,19 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 		}
 		out.Body.Jobs = []api.CronJob{}
 		out.Body.Passovers = map[string]*api.CronPassover{}
-		for _, value := range values {
-			out.Body.Jobs = append(out.Body.Jobs, api.CronJobFrom(value.Job))
-			if value.Passover != nil {
-				out.Body.Passovers[value.Job.UID] = api.CronPassoverFrom(value.Passover)
+		out.Body.LastRuns = map[string]api.CronRun{}
+		for _, row := range rows {
+			if !matchesCronJobStatus(in.Statuses, row.LastRun) {
+				continue
+			}
+			job := api.CronJobFrom(row.Job)
+			job.Delivery = (*api.CronJobDelivery)(row.Delivery)
+			out.Body.Jobs = append(out.Body.Jobs, job)
+			if row.Passover != nil {
+				out.Body.Passovers[row.Job.UID] = api.CronPassoverFrom(row.Passover)
+			}
+			if last := cronLastRun(row.Job, row.LastRun, now); last != nil {
+				out.Body.LastRuns[row.Job.UID] = *last
 			}
 		}
 		return out, nil
@@ -417,13 +523,14 @@ func registerCronWorkflowHandlers(h huma.API, cfg ServerConfig) {
 		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
-		values, err := cfg.DB.ListCronWorkflows(ctx, db.CronList{ProjectID: in.ProjectID, IncludeDeleted: in.IncludeDeleted})
+		catalog, err := cfg.DB.ListCronWorkflowCatalog(ctx, db.CronList{ProjectID: in.ProjectID, IncludeDeleted: in.IncludeDeleted})
 		if err != nil {
 			return nil, cronAPIError(ctx, cfg, err, in.ProjectID, "", false)
 		}
 		out := &api.ListCronWorkflowsResponse{}
 		out.Body.Workflows = []api.CronWorkflow{}
-		for _, value := range values {
+		out.Body.HeldWorkflowUIDs = catalog.HeldUIDs
+		for _, value := range catalog.Workflows {
 			out.Body.Workflows = append(out.Body.Workflows, api.CronWorkflowFrom(value))
 		}
 		return out, nil

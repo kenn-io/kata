@@ -105,6 +105,7 @@ type federationPagePlan struct {
 	NodeType  string               `json:"Node Type"`
 	Relation  string               `json:"Relation Name"`
 	IndexName string               `json:"Index Name"`
+	IndexCond string               `json:"Index Cond"`
 	ScanDir   string               `json:"Scan Direction"`
 	Rows      float64              `json:"Actual Rows"`
 	Loops     float64              `json:"Actual Loops"`
@@ -140,16 +141,31 @@ func (p federationPagePlan) hasSeqScanOnEvents() bool {
 	return false
 }
 
-func (p federationPagePlan) hasExecutedSeqScanOnEvents() bool {
-	if p.NodeType == "Seq Scan" && p.Relation == "events" && p.Loops > 0 {
+func (p federationPagePlan) hasExecutedSeqScan(relation string) bool {
+	if p.NodeType == "Seq Scan" && p.Relation == relation && p.Loops > 0 {
 		return true
 	}
 	for _, child := range p.Plans {
-		if child.hasExecutedSeqScanOnEvents() {
+		if child.hasExecutedSeqScan(relation) {
 			return true
 		}
 	}
 	return false
+}
+
+func (p federationPagePlan) hasExecutedSeqScanOnEvents() bool {
+	return p.hasExecutedSeqScan("events")
+}
+
+func (p federationPagePlan) executedNodesOn(relation string) []federationPagePlan {
+	var out []federationPagePlan
+	if p.Relation == relation && p.Loops > 0 {
+		out = append(out, p)
+	}
+	for _, child := range p.Plans {
+		out = append(out, child.executedNodesOn(relation)...)
+	}
+	return out
 }
 
 func (p federationPagePlan) hasExecutedEventsPKeyForwardScan() bool {

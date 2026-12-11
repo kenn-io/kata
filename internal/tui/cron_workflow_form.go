@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -119,7 +118,7 @@ func (m Model) routeCronWorkflowKey(key string, lines []cronLine, cursor int) (M
 	m.cron.editSeq++
 	api, pid, conn, scope, seq := m.api, m.scope.projectID, m.connGen, m.scopeGen, m.cron.editSeq
 	return m, func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), defaultHTTPTimeout)
+		ctx, cancel := requestContext(api)
 		defer cancel()
 		rec, err := api.ShowCronWorkflow(ctx, pid, selected)
 		return workflowOpenedMsg{conn: conn, scope: scope, seq: seq, uid: selected, record: rec, err: err}
@@ -149,7 +148,7 @@ func (m Model) workflowOpened(msg workflowOpenedMsg) (Model, tea.Cmd) {
 func (m Model) cronSaveWorkflowCmd(f cronForm) tea.Cmd {
 	api, pid, actor, conn, scope := m.api, m.scope.projectID, m.list.actor, m.connGen, m.scopeGen
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), defaultHTTPTimeout)
+		ctx, cancel := requestContext(api)
 		defer cancel()
 		fail := func(err error) tea.Msg { return cronSavedMsg{conn: conn, scope: scope, err: err} }
 		name, def, err := f.workflowBuild()

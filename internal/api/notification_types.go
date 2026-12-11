@@ -23,14 +23,15 @@ type NotifyIssueRequest struct {
 	ProjectTarget
 	Ref  string `path:"ref" required:"true"`
 	Body struct {
-		Actor     string `json:"actor,omitempty"`
-		Teammate  string `json:"teammate,omitempty"`
-		To        string `json:"to,omitempty"`
-		Re        string `json:"re,omitempty"`
-		Message   string `json:"message" required:"true"`
-		Broadcast bool   `json:"broadcast,omitzero"`
-		Teammates bool   `json:"teammates,omitzero"`
-		Replace   *bool  `json:"replace,omitempty" doc:"false answers 409 notification_held instead of replacing the recipient's held request; absent means true"`
+		Actor       string  `json:"actor,omitempty"`
+		Teammate    string  `json:"teammate,omitempty"`
+		To          string  `json:"to,omitempty"`
+		Re          string  `json:"re,omitempty"`
+		Message     string  `json:"message" required:"true"`
+		Broadcast   bool    `json:"broadcast,omitzero"`
+		Teammates   bool    `json:"teammates,omitzero"`
+		Replace     *bool   `json:"replace,omitempty" doc:"false answers 409 notification_held instead of replacing the recipient's held request; absent means true"`
+		ScheduledOn *string `json:"scheduled_on,omitempty" doc:"Set the issue schedule atomically with the request; accepts the same dates as kata schedule."`
 	}
 }
 

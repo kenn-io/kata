@@ -6,7 +6,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"time"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
@@ -176,7 +175,7 @@ func (m Model) routeMoveKey(msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 func (m Model) fetchMoveProjects() tea.Cmd {
 	apiClient, connGen, formGen := m.api, m.connGen, m.move.formGen
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(apiClient)
 		defer cancel()
 		projects, err := apiClient.ListProjects(ctx)
 		return moveProjectsMsg{connGen: connGen, formGen: formGen, projects: projects, err: err}
@@ -352,7 +351,7 @@ func (m Model) dispatchMovePreview() (Model, tea.Cmd) {
 func (m Model) moveRequest(in MoveInput) func() (*MutationResp, error) {
 	mover, target := m.move.mover, m.move.target
 	return func() (*MutationResp, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(mover)
 		defer cancel()
 		return mover.MoveIssue(ctx, target.projectID, target.issueShortID, in)
 	}

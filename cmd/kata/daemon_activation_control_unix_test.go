@@ -78,7 +78,7 @@ func TestSocketActivationLiveMetadataPreventsDetachedStart(t *testing.T) {
 		Metadata: map[string]string{daemonruntime.RuntimeSocketActivationKey: "systemd"},
 	})
 	require.NoError(t, err)
-	_, err = defaultStartDetachedDaemon(t.Context(), "", false, true)
+	_, err = defaultStartDetachedDaemon(t.Context(), "", false, true, false)
 	requireActivationManagerRefusal(t, err, "systemd")
 	require.NoError(t, process.Signal(syscall.Signal(0)))
 }

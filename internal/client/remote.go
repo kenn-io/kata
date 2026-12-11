@@ -465,6 +465,6 @@ func remoteURLForError(raw string) string {
 // stub the network call without dialing TEST-NET addresses.
 var probeRemote = func(ctx context.Context, base string) bool {
 	timeout, _ := ParseHTTPTimeout(os.Getenv(HTTPTimeoutEnvVar), DefaultHTTPTimeout)
-	client := &http.Client{Timeout: timeout}
+	client := &http.Client{Transport: httpurl.TransportFor(base), Timeout: httpurl.TimeoutFor(base, timeout)}
 	return Ping(ctx, client, base)
 }

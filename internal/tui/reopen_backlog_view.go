@@ -1,10 +1,8 @@
 package tui
 
 import (
-	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -74,7 +72,7 @@ func (m Model) routeReopenKey(msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	m.reopenLookupPending = true
 	connGen := m.connGen
 	return m, func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(checker)
 		defer cancel()
 		count, err := checker.ReopenBacklog(ctx, target.projectID, target.issueShortID)
 		if err != nil {
@@ -119,7 +117,7 @@ func (m Model) dispatchReopen(target formTarget) tea.Cmd {
 		actor = m.detail.actor
 	}
 	return withConnGen(func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := requestContext(apiClient)
 		defer cancel()
 		resp, err := apiClient.Reopen(ctx, target.projectID, target.issueShortID, actor)
 		return mutationDoneMsg{origin: target.origin, gen: target.detailGen, kind: "reopen", resp: resp, err: err}
