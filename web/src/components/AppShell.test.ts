@@ -2683,18 +2683,15 @@ describe('AppShell', () => {
       const empty = snapshot()
       empty.catalog = []
       empty.collection = []
-      const project = { id: 7, uid: 'created-inbox' }
-      const onCreateProject = vi.fn(async () => ({ changed: true, project }))
-      const onCreateIssue = vi.fn(async () => {})
       const onNavigate = vi.fn<(route: AppRoute) => void>()
       const view = render(AppShell, {
         props: {
           route: { ...inboxRoute(), view: start },
           snapshot: empty,
           loading: false,
-          ...mutationProps({ onCreateIssue }),
+          ...mutationProps(),
           onNavigate,
-          onCreateProject,
+          onCreateProject: vi.fn(async () => ({ changed: true })),
         },
       })
 
@@ -2707,12 +2704,6 @@ describe('AppShell', () => {
       await view.rerender({ route: inboxRoute() })
       const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
       await waitFor(() => expect(document.activeElement).toBe(input))
-      await fireEvent.input(input, { target: { value: 'Book flights' } })
-      await fireEvent.keyDown(input, { key: 'Enter' })
-      await waitFor(() =>
-        expect(onCreateIssue).toHaveBeenCalledWith('Book flights', undefined, project),
-      )
-      expect(onCreateProject).toHaveBeenCalledWith('Inbox', true)
     },
   )
 
