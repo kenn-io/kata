@@ -9,6 +9,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Switch a shared-token server to per-person tokens from **Settings** >
+  **Access** in the web UI. Kata saves the setting and restarts. Afterward,
+  people, agents, command lines, and MCP clients need their own token to change
+  tasks. Per-person mode now ignores the `[mcp]` token settings instead of
+  refusing to start. Requires daemon API `0.124.0` or newer. See
+  [Switch to per-person tokens](guide/web-ui.md#switch-to-per-person-tokens).
 - Publish an open native issue to GitHub, Notion, Linear, Plane, TickTick,
   Todoist, or Twenty with `kata sync <provider> publish <issue-ref>` (API
   `0.123.0`). The title and body become an upstream object linked to the same

@@ -3038,7 +3038,9 @@ kata tokens revoke <id>
 
 Use identity tokens when a remote or shared daemon sets
 `require_token_identity = true`. Before you create a token, configure and
-restart the daemon in that mode. If identity mode is disabled on a shared-token
+restart the daemon in that mode, or
+[switch from **Settings** > **Access**](../guide/web-ui.md#switch-to-per-person-tokens)
+in the web UI. If identity mode is disabled on a shared-token
 daemon, it refuses token creation rather than minting a bearer credential it
 does not accept.
 

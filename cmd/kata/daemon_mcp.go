@@ -144,11 +144,9 @@ func resolveDaemonMCPStartup(ctx context.Context, cfg *config.DaemonConfig, endp
 		}
 	}
 	var token string
-	if cfg.Auth.RequireTokenIdentity {
-		if cfg.MCP.TokenFile != "" || cfg.MCP.TokenEnv != "" {
-			return "", errors.New("[mcp] identity mode uses caller tokens; remove token_file and token_env")
-		}
-	} else {
+	// Per-person mode authenticates each caller's own token, so it ignores the
+	// MCP actor and token settings.
+	if !cfg.Auth.RequireTokenIdentity {
 		cfg.MCP.Actor, _ = resolveActor(ctx, cfg.MCP.Actor, nil)
 		cfg.MCP.Actor = strings.TrimSpace(cfg.MCP.Actor)
 		if cfg.MCP.Actor == "" {
