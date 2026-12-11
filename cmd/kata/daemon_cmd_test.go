@@ -975,10 +975,6 @@ func TestDaemonRestrictsUnixSocketToOwner(t *testing.T) {
 	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(runtimeDir)) })
 	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
 
-	originalTelemetry := newTelemetryReporter
-	newTelemetryReporter = func(telemetry.Options) telemetry.Client { return &fakeTelemetryReporter{} }
-	t.Cleanup(func() { newTelemetryReporter = originalTelemetry })
-
 	// Leave the socket as umask 022 would, without changing the process umask.
 	socketPaths := make(chan string, 1)
 	originalListen := listenPrimaryDaemon
@@ -992,29 +988,7 @@ func TestDaemonRestrictsUnixSocketToOwner(t *testing.T) {
 	}
 	t.Cleanup(func() { listenPrimaryDaemon = originalListen })
 
-	ctx, cancel := context.WithCancel(t.Context())
-	exited := make(chan struct{})
-	go func() {
-		defer close(exited)
-		assert.NoError(t, runDaemonWithListen(ctx, "", false, false))
-	}()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case <-exited:
-		case <-time.After(3 * time.Second):
-			t.Error("daemon did not stop during test cleanup")
-		}
-	})
-
-	ns, err := daemonruntime.NewNamespace()
-	require.NoError(t, err)
-	runtimePath, err := (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Path(os.Getpid())
-	require.NoError(t, err)
-	require.Eventually(t, func() bool { //nolint:kennlint // sleeptest: real daemon readiness is published through its runtime record
-		_, statErr := os.Stat(runtimePath)
-		return statErr == nil
-	}, 3*time.Second, 10*time.Millisecond, "daemon did not publish its runtime record")
+	launchDaemonWithTimeout(t, "", 10*time.Second)
 
 	info, err := os.Stat(<-socketPaths)
 	require.NoError(t, err)
@@ -1981,10 +1955,10 @@ func startDaemonWithFederationConfig(t *testing.T, configBody string) string {
 
 func launchDaemon(t *testing.T) string {
 	t.Helper()
-	return launchDaemonWithTimeout(t, 10*time.Second)
+	return launchDaemonWithTimeout(t, "127.0.0.1:0", 10*time.Second)
 }
 
-func launchDaemonWithTimeout(t *testing.T, startupTimeout time.Duration) string {
+func launchDaemonWithTimeout(t *testing.T, listen string, startupTimeout time.Duration) string {
 	t.Helper()
 	originalTelemetry := newTelemetryReporter
 	newTelemetryReporter = func(telemetry.Options) telemetry.Client {
@@ -1995,7 +1969,7 @@ func launchDaemonWithTimeout(t *testing.T, startupTimeout time.Duration) string 
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
-		done <- runDaemonWithListen(ctx, "127.0.0.1:0", false, false)
+		done <- runDaemonWithListen(ctx, listen, false, false)
 	}()
 	t.Cleanup(func() {
 		cancel()
