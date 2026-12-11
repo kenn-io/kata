@@ -13,6 +13,22 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
+func TestSyncRetryCopierPacesCopies(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		copies := 0
+		wait := startSyncRetryCopier(ctx, func(context.Context) { copies++ })
+		time.Sleep(500 * time.Millisecond)
+		synctest.Wait()
+		require.Zero(t, copies)
+		time.Sleep(1500 * time.Millisecond)
+		synctest.Wait()
+		require.Equal(t, 2, copies)
+		cancel()
+		wait()
+	})
+}
+
 type fakeSyncRetryStore struct {
 	saves    [][]byte
 	err      error
