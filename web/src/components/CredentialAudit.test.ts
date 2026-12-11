@@ -154,11 +154,11 @@ describe('CredentialAudit', () => {
       expect(requests).toEqual([
         { method: 'PUT', path: '/api/v1/daemon/settings', body: { require_token_identity: true } },
       ])
-      return view
+      return { view, requests }
     }
 
     it('keeps the restart status while the page reconnects', async () => {
-      const view = await confirmSwitch(async () => Response.json({}))
+      const { view } = await confirmSwitch(async () => Response.json({}))
       await vi.advanceTimersByTimeAsync(0)
       expect(screen.getByText(restarting)).not.toBeNull()
       expect(screen.queryByRole('button', { name: 'Switch to per-person tokens' })).toBeNull()
@@ -168,10 +168,14 @@ describe('CredentialAudit', () => {
       expect(screen.getByText(restarting)).not.toBeNull()
     })
 
-    it('shows the reason when the server refuses', async () => {
+    it('shows the reason when the server refuses, and lets the user try again', async () => {
       const reason = "This server can't restart itself, so nothing changed."
-      await confirmSwitch(async () =>
-        Response.json({ error: { code: 'validation', message: reason } }, { status: 422 }),
+      // The daemon sends validation refusals as HTTP 400 with status 422 in the body.
+      const { requests } = await confirmSwitch(async () =>
+        Response.json(
+          { status: 422, error: { code: 'validation', message: reason } },
+          { status: 400 },
+        ),
       )
       await vi.advanceTimersByTimeAsync(0)
       expect(screen.getByRole('alert').textContent).toContain(reason)
@@ -183,6 +187,9 @@ describe('CredentialAudit', () => {
       await vi.advanceTimersByTimeAsync(120_000)
       expect(screen.getAllByRole('alert')).toHaveLength(1)
       expect(screen.getByRole('alert').textContent).toContain(reason)
+      await fireEvent.click(screen.getByRole('button', { name: 'Switch to per-person tokens' }))
+      await fireEvent.click(screen.getByRole('button', { name: 'Switch and restart' }))
+      expect(requests).toHaveLength(2)
     })
 
     it('asks for a manual restart when Kata does not come back in two minutes', async () => {
