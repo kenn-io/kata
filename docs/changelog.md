@@ -9,6 +9,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- `kata notify --follow-up <date-or-time>` saves an attention request and the
+  issue's shared follow-up date in one transaction, using the same dates as
+  `kata schedule`. A future date parks the issue until that date, when its owner,
+  or its author when unowned, gets the usual reminder. Requires daemon API
+  `0.120.0` or newer. See
+  [Waiting on a person](workflows/agents.md#waiting-on-a-person).
 - See native recurring job delivery progress and child evidence together in
   `kata cron job show`, `kata cron job list`, and the `kata_cron_job` /
   `kata_cron_jobs` MCP tools (API `0.119.0`). Delivery status honors project

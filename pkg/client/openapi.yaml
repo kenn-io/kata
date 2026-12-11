@@ -5888,6 +5888,9 @@ components:
         replace:
           description: false answers 409 notification_held instead of replacing the recipient's held request; absent means true
           type: boolean
+        scheduled_on:
+          description: Set the issue schedule atomically with the request; accepts the same dates as kata schedule.
+          type: string
         teammate:
           type: string
         teammates:
@@ -9319,7 +9322,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.119.0
+  version: 0.120.0
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:

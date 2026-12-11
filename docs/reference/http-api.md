@@ -452,6 +452,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.120.0` | Notification requests accept `scheduled_on`, which sets the issue's shared schedule in the same transaction as the request; the returned issue carries the resulting date in its metadata. Older daemons reject the field. |
 | `0.119.0` | Cron job show and list accept `include=delivery` for a consistent native recurring delivery view. |
 | `0.118.0` | Adds `GET /api/v1/projects/{project_id}/cron/jobs/{cron_uid}/dispatch` for native recurring dispatch explanations. |
 | `0.117.0` | `GET /projects/{project_id}/cron/jobs/{cron_uid}` includes `last_run`, the job's latest run or `null`. Both `GET /projects/{project_id}/cron/jobs` and `GET /api/v1/cron/jobs` return `last_runs` and accept a repeatable `status` filter, including `never_ran`. Older daemons omit both fields and ignore the filter. |
