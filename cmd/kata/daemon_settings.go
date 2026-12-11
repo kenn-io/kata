@@ -92,8 +92,8 @@ func (s *daemonSettings) docbankSetupExited(err error, output string) {
 	defer s.mu.Unlock()
 	s.docbankConnecting = false
 	if err == nil {
-		// Setup restarts this daemon whenever it changes config.toml. Still
-		// being here means this daemon hasn't loaded the Docbank config.
+		// Setup restarts this daemon whenever it succeeds. Still
+		// being here means the restart did not take effect.
 		s.docbankError = "Docbank is set up. Restart Kata to connect it."
 		return
 	}

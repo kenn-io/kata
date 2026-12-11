@@ -364,7 +364,7 @@ func TestDaemonSettingsConnectDocbankAsksForRestartWhenSetupLeavesDaemonRunning(
 	_, err = settings.Save(t.Context(), api.DaemonSettingsInput{ConnectDocbank: true})
 	require.NoError(t, err)
 
-	// Setup exits cleanly without restarting when config.toml already has the section.
+	// Setup exits cleanly while this daemon is still running, e.g. a restart that did not take effect.
 	exit(nil, "Docbank attachments are already set up\n")
 
 	status, err := settings.Status(t.Context())

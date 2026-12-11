@@ -104,13 +104,42 @@ func TestDocbankSetupRerunChangesNothing(t *testing.T) {
 	first, err := os.ReadFile(path) // #nosec G304 -- test-owned configuration
 	require.NoError(t, err)
 
-	out, stderr, err := executeRootCapture(t, t.Context(), "docbank", "setup", "--url", fake.Server.URL, "--key-file", keyFile, "--json")
+	out, stderr, err := executeRootCapture(t, t.Context(), "docbank", "setup", "--url", fake.Server.URL, "--key-file", keyFile, "--yes", "--json")
 	require.NoError(t, err, stderr)
 
 	require.JSONEq(t, `{"kata_api_version":1,"local":false,"url":"`+fake.Server.URL+`","folder":"/kata","key_file":`+strconv.Quote(keyFile)+`,"changed":false}`, out)
 	second, err := os.ReadFile(path) // #nosec G304 -- test-owned configuration
 	require.NoError(t, err)
 	require.Equal(t, string(first), string(second))
+}
+
+func TestDocbankSetupRerunAsksBeforeRestarting(t *testing.T) {
+	home := setupDocbankEnv(t)
+	stubIsTTY(t, false)
+	fake := docbanktest.New(t)
+	keyFile := writeDocbankKey(t, "test-key")
+	path := filepath.Join(home, "config.toml")
+	original := "[docbank]\nurl = " + strconv.Quote(fake.Server.URL) + "\napi_key_file = " + strconv.Quote(keyFile) + "\nfolder = \"/kata\"\n"
+	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
+
+	_, _, err := executeRootCapture(t, t.Context(), "docbank", "setup", "--url", fake.Server.URL, "--key-file", keyFile)
+
+	require.ErrorContains(t, err, "no TTY")
+	require.Empty(t, fake.Requests(), "nothing contacts Docbank before the restart is approved")
+}
+
+// A section added by hand while the daemon runs still needs the restart, so a rerun reaches the restart step.
+func TestDocbankSetupRerunRestartsDaemons(t *testing.T) {
+	home := setupDocbankEnv(t)
+	fake := docbanktest.New(t)
+	keyFile := writeDocbankKey(t, "test-key")
+	path := filepath.Join(home, "config.toml")
+	original := "socket_activation = \"systemd\"\n[docbank]\nurl = " + strconv.Quote(fake.Server.URL) + "\napi_key_file = " + strconv.Quote(keyFile) + "\nfolder = \"/kata\"\n"
+	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
+
+	_, _, err := executeRootCapture(t, t.Context(), "docbank", "setup", "--url", fake.Server.URL, "--key-file", keyFile, "--yes")
+
+	requireActivationManagerRefusal(t, err, "systemd")
 }
 
 func TestDocbankSetupLocal(t *testing.T) {
