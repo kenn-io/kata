@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -54,6 +55,9 @@ per match.`,
 			if strings.TrimSpace(query) == "" {
 				return &cliError{Message: "query must be non-empty", Kind: kindValidation, ExitCode: ExitValidation}
 			}
+			// defaulted is the status [search].default_status applied, when
+			// --status was omitted.
+			defaulted := ""
 			if cmd.Flags().Changed("status") {
 				if issueStatus != "open" && issueStatus != "closed" && issueStatus != "all" {
 					return &cliError{Message: "--status must be open, closed or all", Kind: kindValidation, ExitCode: ExitValidation}
@@ -67,6 +71,7 @@ per match.`,
 					return &cliError{Message: err.Error(), Kind: kindValidation, ExitCode: ExitValidation}
 				}
 				if configured != "" {
+					defaulted = configured
 					// Marking the flag changed lets continuation commands keep the
 					// effective status.
 					if err := cmd.Flags().Set("status", configured); err != nil {
@@ -172,6 +177,9 @@ per match.`,
 						return err
 					}
 				}
+				if bs, err = reportDefaultStatusHint(ctx, cmd, bs, apiClient, pid, *params, defaulted, len(r.Results) == 0 && cursor == ""); err != nil {
+					return err
+				}
 			}
 			if err := printSearchResults(cmd, bs, projectName); err != nil {
 				return err
@@ -199,6 +207,34 @@ per match.`,
 	cmd.Flags().StringSliceVar(&labels, "label", nil, "only issues with this label (repeatable, AND logic)")
 	cmd.Flags().StringSliceVar(&noLabels, "no-label", nil, "exclude issues with this label (repeatable)")
 	return cmd
+}
+
+// reportDefaultStatusHint adds an excluded_<status> hint when an empty first
+// page was narrowed by [search].default_status and an issue with the other
+// status contains every query word. The probe is lexical because a semantic
+// leg returns the nearest issue for any query. A failed probe adds nothing.
+func reportDefaultStatusHint(ctx context.Context, cmd *cobra.Command, body []byte, apiClient *kataclient.Client, pid int64, params generated.SearchIssuesQuery, defaulted string, emptyFirstPage bool) ([]byte, error) {
+	hidden := map[string]string{"open": "closed", "closed": "open"}[defaulted]
+	if hidden == "" || !emptyFirstPage || (flags.Quiet && currentOutputMode() != outputJSON) {
+		return body, nil
+	}
+	params.Status, params.Limit, params.Mode = new(generated.SearchIssuesQueryStatus(hidden)), new(int64(1)), new(generated.Lexical)
+	probe, err := apiClient.SearchIssuesWithResponse(ctx, &generated.SearchIssuesRequestOptions{
+		PathParams: &generated.SearchIssuesPath{ProjectID: pid}, Query: &params,
+	})
+	if err != nil || probe.JSON200 == nil || len(probe.JSON200.Results) == 0 {
+		return body, nil
+	}
+	commands, err := retryCommand(cmd, "search", []string{"--status", "all"}, []string{"limit", "include-deleted", "lexical", "hybrid", "semantic", "label", "no-label"})
+	if err != nil {
+		return nil, err
+	}
+	next := commands.POSIX
+	if runtime.GOOS == "windows" {
+		next = commands.PowerShell
+	}
+	message := fmt.Sprintf("no %s issues match; [search].default_status hides %s matches; see %s", defaulted, hidden, next)
+	return reportHint(cmd, body, cliHint{Code: "excluded_" + hidden, Message: message, Next: next})
 }
 
 // searchByMeaningOffHint names the searched profile's home, since Settings and

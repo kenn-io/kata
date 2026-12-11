@@ -1,7 +1,7 @@
 ---
 title: Configuration
 description: Reference Kata environment variables, workspace files, daemon settings, authentication, and integrations.
-last_edited: 2026-12-10
+last_edited: 2026-12-12
 ---
 
 # Configuration
@@ -556,6 +556,10 @@ daemon. It uses the invoking client's config even when connecting to a remote
 or named daemon, and it applies only to `kata search`. When `--status` is
 omitted, an invalid value makes `kata search` fail before it contacts the
 daemon. The daemon ignores `default_status`, and `kata doctor` checks it.
+
+When the default leaves the first page of a search empty but an issue with the
+other status contains every query word, `kata search` prints a hint with a
+`--status all` retry. An explicit `--status` never prints it.
 
 ## Agent hook preferences
 
