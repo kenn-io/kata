@@ -2492,7 +2492,7 @@ func formatFederationSyncRetry(retry api.FederationSyncRetry, providerManaged bo
 	next := "next attempt"
 	if retry.Failures > 0 {
 		reason = fmt.Sprintf("%s on %d %s", reason, retry.Failures, attempts)
-	} else if retry.Reason == "unavailable" {
+	} else {
 		next = "next download attempt"
 	}
 	line := fmt.Sprintf("%s; %s %s", reason, next, retry.NextAttemptAt.UTC().Format(time.RFC3339))
