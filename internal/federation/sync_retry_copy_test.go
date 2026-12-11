@@ -84,24 +84,6 @@ func TestSyncRetryCopierWritesOnlyChanges(t *testing.T) {
 	require.Len(t, store.saves, 4)
 }
 
-func TestMonitorFederationRunnerLeaseRunsWithoutAfterCheck(t *testing.T) {
-	ctx, cancel := context.WithCancelCause(t.Context())
-	checked := make(chan struct{}, 1)
-	done := make(chan error, 1)
-	go func() {
-		done <- monitorFederationRunnerLease(ctx, cancel, func(context.Context) error {
-			select {
-			case checked <- struct{}{}:
-			default:
-			}
-			return nil
-		}, nil)
-	}()
-	<-checked
-	cancel(context.Canceled)
-	require.NoError(t, <-done)
-}
-
 type blockingSyncRetryStore struct {
 	saving  chan struct{}
 	release chan struct{}

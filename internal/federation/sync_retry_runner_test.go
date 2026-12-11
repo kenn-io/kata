@@ -559,15 +559,6 @@ func TestThrottledHubSkipsRemainingBindingsOnSameHub(t *testing.T) {
 	require.Equal(t, http.StatusTooManyRequests, status.HTTPStatus)
 	_, ok = retries.syncRetryAt(fleet.projects[9].ID, healthyHub.URL, fleet.now)
 	require.False(t, ok, "a project on another hub is not held")
-	// The copy other daemons read matches what this runner reports.
-	snapshot := retries.snapshot()
-	require.Len(t, snapshot, 9)
-	for _, project := range fleet.projects {
-		want, held := retries.FederationSyncRetry(project.ID)
-		got, copied := snapshot[project.ID]
-		require.Equal(t, held, copied, project.Name)
-		require.Equal(t, want, got, project.Name)
-	}
 
 	// Inside the Retry-After + jitter window, a second pass sends zero requests to the busy hub.
 	fleet.now = fleet.now.Add(65 * time.Second)

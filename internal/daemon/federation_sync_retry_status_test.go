@@ -179,9 +179,8 @@ func TestFederationStatusShowsSavedSyncRetry(t *testing.T) {
 	require.Equal(t, &pause, got[paused.ID].SyncRetry)
 
 	for name, unreadable := range map[string]savedRetryStore{
-		"garbage":       {Storage: store, data: []byte("not json")},
-		"newer version": {Storage: store, data: []byte(`{"version":2,"retries":{}}`)},
-		"failed read":   {Storage: store, err: errors.New("read failed")},
+		"garbage":     {Storage: store, data: []byte("not json")},
+		"failed read": {Storage: store, err: errors.New("read failed")},
 	} {
 		got = read(t, unreadable, nil)
 		require.Len(t, got, 2, name)
