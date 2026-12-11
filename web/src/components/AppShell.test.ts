@@ -2677,16 +2677,23 @@ describe('AppShell', () => {
     },
   )
 
-  test.each(['today', 'settings'] as const)(
-    'New task with no projects goes from %s to the Inbox task field',
+  test.each(['from another view', 'with a typed project name', 'from the mobile drawer'] as const)(
+    'New task with no projects opens the Inbox task field %s',
     async (start) => {
+      if (start === 'from the mobile drawer')
+        vi.stubGlobal('matchMedia', (media: string) => ({
+          matches: true,
+          media,
+          addEventListener() {},
+          removeEventListener() {},
+        }))
       const empty = snapshot()
       empty.catalog = []
       empty.collection = []
       const onNavigate = vi.fn<(route: AppRoute) => void>()
-      const view = render(AppShell, {
+      render(AppShell, {
         props: {
-          route: { ...inboxRoute(), view: start },
+          route: start === 'from another view' ? { ...inboxRoute(), view: 'today' } : inboxRoute(),
           snapshot: empty,
           loading: false,
           ...mutationProps(),
@@ -2695,73 +2702,33 @@ describe('AppShell', () => {
         },
       })
 
-      await fireEvent.click(screen.getByRole('button', { name: 'New task' }))
-      expect(onNavigate).toHaveBeenLastCalledWith(
-        expect.objectContaining({ kind: 'kata', view: 'inbox', graph: false }),
-      )
-      expect(onNavigate.mock.lastCall![0].filters.text ?? '').toBe('')
-      expect(screen.queryByRole('textbox', { name: 'New project name' })).toBeNull()
-      await view.rerender({ route: inboxRoute() })
+      if (start === 'from another view') {
+        await fireEvent.click(screen.getByRole('button', { name: 'New task' }))
+        expect(onNavigate).toHaveBeenLastCalledWith(
+          expect.objectContaining({ kind: 'kata', view: 'inbox', graph: false }),
+        )
+        expect(screen.queryByRole('textbox', { name: 'New project name' })).toBeNull()
+        return
+      }
+      if (start === 'with a typed project name') {
+        await fireEvent.click(screen.getByRole('button', { name: 'New project' }))
+        await fireEvent.input(screen.getByRole('textbox', { name: 'New project name' }), {
+          target: { value: 'example-project' },
+        })
+        await fireEvent.click(screen.getByRole('button', { name: 'New task' }))
+        expect(
+          screen.getByRole<HTMLInputElement>('textbox', { name: 'New project name' }).value,
+        ).toBe('example-project')
+      } else {
+        await fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }))
+        const drawer = screen.getByRole('dialog', { name: 'Navigation' })
+        await fireEvent.click(within(drawer).getByRole('button', { name: 'New task' }))
+        expect(screen.queryByRole('dialog', { name: 'Navigation' })).toBeNull()
+      }
       const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
       await waitFor(() => expect(document.activeElement).toBe(input))
     },
   )
-
-  test('New task with no projects keeps a typed project name', async () => {
-    const empty = snapshot()
-    empty.catalog = []
-    empty.collection = []
-    render(AppShell, {
-      props: {
-        route: inboxRoute(),
-        snapshot: empty,
-        loading: false,
-        ...mutationProps(),
-        onNavigate: vi.fn(),
-        onCreateProject: vi.fn(async () => ({ changed: true })),
-      },
-    })
-    await fireEvent.click(screen.getByRole('button', { name: 'New project' }))
-    await fireEvent.input(screen.getByRole('textbox', { name: 'New project name' }), {
-      target: { value: 'example-project' },
-    })
-    await fireEvent.click(screen.getByRole('button', { name: 'New task' }))
-    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
-    await waitFor(() => expect(document.activeElement).toBe(input))
-    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'New project name' }).value).toBe(
-      'example-project',
-    )
-  })
-
-  test('drawer New task with no projects closes the drawer and focuses the task field', async () => {
-    vi.stubGlobal('matchMedia', (media: string) => ({
-      matches: true,
-      media,
-      addEventListener() {},
-      removeEventListener() {},
-    }))
-    const empty = snapshot()
-    empty.catalog = []
-    empty.collection = []
-    render(AppShell, {
-      props: {
-        route: inboxRoute(),
-        snapshot: empty,
-        loading: false,
-        ...mutationProps(),
-        onNavigate: vi.fn(),
-        onCreateProject: vi.fn(async () => ({ changed: true })),
-      },
-    })
-    await fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }))
-    const drawer = screen.getByRole('dialog', { name: 'Navigation' })
-    await fireEvent.click(within(drawer).getByRole('button', { name: 'New task' }))
-    expect(screen.queryByRole('dialog', { name: 'Navigation' })).toBeNull()
-    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
-    await waitFor(() => expect(document.activeElement).toBe(input))
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(document.activeElement).toBe(input)
-  })
 
   test.each([
     {

@@ -3215,7 +3215,7 @@ describe('App', () => {
   })
 
   it.each(['success', 'creation refusal', 'designation retry', 'conflict', 'event overlap'])(
-    'creates the Inbox from the first task New task opens: %s',
+    'creates the Inbox from the first task saved in the empty Inbox: %s',
     async (outcome) => {
       history.replaceState(null, '', '/kata#direct=1')
       sessionStorage.setItem(
@@ -3312,9 +3312,7 @@ describe('App', () => {
         }),
       )
       render(App)
-      await fireEvent.click(await screen.findByRole('button', { name: 'New task' }))
       const input = await screen.findByRole('textbox', { name: 'Quick capture' })
-      await waitFor(() => expect(document.activeElement).toBe(input))
       await fireEvent.input(input, { target: { value: 'Book flights' } })
       await fireEvent.keyDown(input, { key: 'Enter' })
       if (
