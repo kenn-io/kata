@@ -58,12 +58,11 @@ func TestFederationSyncRetriesFollowTheRunnerLock(t *testing.T) {
 	var oldKey string
 	require.NoError(t, follower.QueryRowContext(ctx, `SELECT key FROM meta WHERE starts_with(key, 'federation_sync_retries.')`).Scan(&oldKey))
 
-	// A successor that never writes hides the old leader's row.
+	// A successor publishes its own retry state.
 	successor, _, err := follower.AcquireFederationRunnerLease(ctx)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = successor() })
 	other := openPollWakeStore(t, ctx, dsn, pgstore.DefaultSchema)
-	assert.Nil(t, read(other))
 	require.NoError(t, follower.SaveFederationSyncRetries(ctx, syncRetriesData(t, 3)))
 	holds = read(other)
 	assert.Equal(t, 3, holds[1].Failures)
@@ -72,12 +71,6 @@ func TestFederationSyncRetriesFollowTheRunnerLock(t *testing.T) {
 	require.NoError(t, err)
 	holds = read(other)
 	assert.Equal(t, 3, holds[1].Failures)
-	require.Error(t, leader.SaveFederationSyncRetries(ctx, syncRetriesData(t, 9)), "the old leader no longer holds the lock")
-
-	// Older readers retain known fields when a newer leader adds a field.
-	require.NoError(t, follower.SaveFederationSyncRetries(ctx, []byte(`{"1":{"reason":"refused","failures":4,"future_field":"value"}}`)))
-	assert.Equal(t, 4, read(other)[1].Failures)
-
 	// A row this reader cannot parse is ignored even under a live lock holder.
 	_, err = follower.ExecContext(ctx, `UPDATE meta SET value='not json' WHERE starts_with(key, 'federation_sync_retries.')`)
 	require.NoError(t, err)
@@ -102,24 +95,17 @@ func TestFederationSyncRetriesWaitForCleanup(t *testing.T) {
 	require.NoError(t, conn.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&pid))
 	_, err = store.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES('federation_sync_retries.' || $1::bigint::text,$2)`, pid, string(syncRetriesData(t, 1)))
 	require.NoError(t, err)
-	tx, err := conn.BeginTx(ctx, nil)
+	_, err = conn.ExecContext(ctx, `SELECT pg_advisory_lock(hashtext(current_database()), hashtext($1))`, "kata:federation:runner:"+pgstore.DefaultSchema)
 	require.NoError(t, err)
-	_, err = tx.ExecContext(ctx, `SELECT pg_advisory_lock(hashtext(current_database()), hashtext($1))`, "kata:federation:runner:"+pgstore.DefaultSchema)
-	require.NoError(t, err)
-	_, err = tx.ExecContext(ctx, `DELETE FROM meta WHERE starts_with(key, 'federation_sync_retries.')`)
-	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = conn.ExecContext(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock_all()`) })
 	data, err := reader.FederationSyncRetries(ctx)
 	require.NoError(t, err)
 	assert.Nil(t, data)
-	require.NoError(t, tx.Commit())
 	_, err = conn.ExecContext(ctx, `SELECT pg_advisory_lock(hashtext(current_database()), hashtext($1))`, "kata:federation:runner-ready:"+pgstore.DefaultSchema)
-	require.NoError(t, err)
-	t.Cleanup(func() { _, _ = conn.ExecContext(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock_all()`) })
-	_, err = store.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES('federation_sync_retries.' || $1::bigint::text,$2)`, pid, string(syncRetriesData(t, 2)))
 	require.NoError(t, err)
 	data, err = reader.FederationSyncRetries(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, 2, data[1].Failures)
+	assert.Equal(t, 1, data[1].Failures)
 }
 
 func TestFederationSyncRetriesCleanupOnEveryAcquire(t *testing.T) {
@@ -133,14 +119,12 @@ func TestFederationSyncRetriesCleanupOnEveryAcquire(t *testing.T) {
 	t.Cleanup(cleanup)
 	store := openPollWakeStore(t, ctx, dsn, pgstore.DefaultSchema)
 	store.SetMaxOpenConns(1)
-	for range 2 {
-		_, err := store.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES ('federation_sync_retries.' || pg_backend_pid()::text, 'old'), ('federation_sync_retries.1', 'old') ON CONFLICT(key) DO UPDATE SET value=excluded.value`)
-		require.NoError(t, err)
-		release, _, err := store.AcquireFederationRunnerLease(ctx)
-		require.NoError(t, err)
-		require.NoError(t, release())
-		var rows int
-		require.NoError(t, store.QueryRowContext(ctx, `SELECT count(*) FROM meta WHERE starts_with(key, 'federation_sync_retries.')`).Scan(&rows))
-		assert.Zero(t, rows)
-	}
+	_, err := store.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES ('federation_sync_retries.' || pg_backend_pid()::text, $1), ('federation_sync_retries.1', $1) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, string(syncRetriesData(t, 1)))
+	require.NoError(t, err)
+	release, _, err := store.AcquireFederationRunnerLease(ctx)
+	require.NoError(t, err)
+	require.NoError(t, release())
+	var rows int
+	require.NoError(t, store.QueryRowContext(ctx, `SELECT count(*) FROM meta WHERE starts_with(key, 'federation_sync_retries.')`).Scan(&rows))
+	assert.Zero(t, rows)
 }

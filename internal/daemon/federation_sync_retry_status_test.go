@@ -22,6 +22,38 @@ import (
 	"go.kenn.io/kata/internal/uid"
 )
 
+func readFederationRetryStatus(t *testing.T, server *daemon.Server, path string) map[int64]api.FederationProjectStatus {
+	t.Helper()
+	httpServer := httptest.NewServer(server.Handler())
+	t.Cleanup(httpServer.Close)
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, httpServer.URL+path, nil)
+	require.NoError(t, err)
+	request.Header.Set("Authorization", "Bearer bootstrap-test-token")
+	response, err := httpServer.Client().Do(request)
+	require.NoError(t, err)
+	defer func() { _ = response.Body.Close() }()
+	require.Equal(t, http.StatusOK, response.StatusCode)
+	var body api.FederationStatusBody
+	require.NoError(t, json.UnmarshalRead(response.Body, &body))
+	statuses := map[int64]api.FederationProjectStatus{}
+	for _, status := range body.Statuses {
+		statuses[status.ProjectID] = status
+	}
+	return statuses
+}
+
+func newRetrySpoke(t *testing.T, store *sqlitestore.Store, name string, hubProjectID int64) db.Project {
+	t.Helper()
+	project, err := store.CreateProject(t.Context(), name)
+	require.NoError(t, err)
+	_, err = store.UpsertFederationBinding(t.Context(), db.FederationBinding{
+		ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+		HubProjectID: hubProjectID, HubProjectUID: project.UID, ReplayHorizonEventID: 1, Enabled: true, PushEnabled: true, Actor: "tester",
+	})
+	require.NoError(t, err)
+	return project
+}
+
 // Both federation status routes show a spoke binding the runner is holding
 // back, and why, and leave other bindings without a retry block.
 func TestFederationStatusShowsSyncRetry(t *testing.T) {
@@ -31,14 +63,7 @@ func TestFederationStatusShowsSyncRetry(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	newSpoke := func(name string, hubProjectID int64) db.Project {
-		project, err := store.CreateProject(ctx, name)
-		require.NoError(t, err)
-		_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
-			ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
-			HubProjectID: hubProjectID, HubProjectUID: project.UID, ReplayHorizonEventID: 1, Enabled: true, PushEnabled: true, Actor: "tester",
-		})
-		require.NoError(t, err)
-		return project
+		return newRetrySpoke(t, store, name, hubProjectID)
 	}
 	refused := newSpoke("refused-project", 42)
 	healthy := newSpoke("healthy-project", 43)
@@ -72,23 +97,8 @@ func TestFederationStatusShowsSyncRetry(t *testing.T) {
 		},
 	})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
-	httpServer := httptest.NewServer(server.Handler())
-	t.Cleanup(httpServer.Close)
 	read := func(path string) map[int64]api.FederationProjectStatus {
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, httpServer.URL+path, nil)
-		require.NoError(t, err)
-		request.Header.Set("Authorization", "Bearer bootstrap-test-token")
-		response, err := httpServer.Client().Do(request)
-		require.NoError(t, err)
-		defer func() { _ = response.Body.Close() }()
-		require.Equal(t, http.StatusOK, response.StatusCode)
-		var body api.FederationStatusBody
-		require.NoError(t, json.UnmarshalRead(response.Body, &body))
-		statuses := map[int64]api.FederationProjectStatus{}
-		for _, status := range body.Statuses {
-			statuses[status.ProjectID] = status
-		}
-		return statuses
+		return readFederationRetryStatus(t, server, path)
 	}
 
 	all := read("/api/v1/federation/status")
@@ -134,22 +144,7 @@ func TestFederationStatusShowsSavedSyncRetry(t *testing.T) {
 			FederationSyncRetry: liveRetry,
 		})
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
-		httpServer := httptest.NewServer(server.Handler())
-		t.Cleanup(httpServer.Close)
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, httpServer.URL+"/api/v1/federation/status", nil)
-		require.NoError(t, err)
-		request.Header.Set("Authorization", "Bearer bootstrap-test-token")
-		response, err := httpServer.Client().Do(request)
-		require.NoError(t, err)
-		defer func() { _ = response.Body.Close() }()
-		require.Equal(t, http.StatusOK, response.StatusCode)
-		var body api.FederationStatusBody
-		require.NoError(t, json.UnmarshalRead(response.Body, &body))
-		statuses := map[int64]api.FederationProjectStatus{}
-		for _, status := range body.Statuses {
-			statuses[status.ProjectID] = status
-		}
-		return statuses
+		return readFederationRetryStatus(t, server, "/api/v1/federation/status")
 	}
 
 	// With no spoke listed, nothing can show a saved hold, so status skips the read.
@@ -158,14 +153,7 @@ func TestFederationStatusShowsSavedSyncRetry(t *testing.T) {
 	require.Zero(t, reads)
 
 	spoke := func(name string, hubProjectID int64) db.Project {
-		project, err := store.CreateProject(ctx, name)
-		require.NoError(t, err)
-		_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
-			ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
-			HubProjectID: hubProjectID, HubProjectUID: project.UID, ReplayHorizonEventID: 1, Enabled: true,
-		})
-		require.NoError(t, err)
-		return project
+		return newRetrySpoke(t, store, name, hubProjectID)
 	}
 	held, paused := spoke("held-project", 42), spoke("paused-project", 43)
 	// The saved holds are long past: they stay until the runner retries, and a

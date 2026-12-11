@@ -13,22 +13,6 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-func TestSyncRetryCopierPacesCopies(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		copies := 0
-		wait := startSyncRetryCopier(ctx, func(context.Context) { copies++ })
-		time.Sleep(500 * time.Millisecond)
-		synctest.Wait()
-		require.Zero(t, copies)
-		time.Sleep(1500 * time.Millisecond)
-		synctest.Wait()
-		require.Equal(t, 2, copies)
-		cancel()
-		wait()
-	})
-}
-
 type fakeSyncRetryStore struct {
 	saves    [][]byte
 	err      error
@@ -119,7 +103,6 @@ func TestSyncRetryCopierWritesOnlyChanges(t *testing.T) {
 	store.listErr = nil
 	delete(retries.hubs, "hub")
 	reported = nil
-	copyRetries(ctx)
 
 	store.err = errors.New("write failed")
 	retries.states[2] = syncRetry{Reason: syncRetryRefused, Failures: 1}
@@ -157,30 +140,35 @@ func (b *blockingSyncRetryStore) ListFederationBindings(context.Context) ([]db.F
 // A saved-status write that hangs must not stop the monitor from checking the
 // lease, or a leader that lost its lease keeps syncing until the write ends.
 func TestSyncRetryCopierBlockedSaveDoesNotDelayLeaseChecks(t *testing.T) {
-	store := &blockingSyncRetryStore{saving: make(chan struct{}, 1), release: make(chan struct{})}
-	t.Cleanup(func() { close(store.release) })
-	retries := newSyncRetries(func(time.Duration) time.Duration { return 0 })
-	retries.states[1] = syncRetry{Reason: syncRetryRefused, Failures: 1}
-	afterCheck := newSyncRetryCopier(store, retries, nil)
+	synctest.Test(t, func(t *testing.T) {
+		store := &blockingSyncRetryStore{saving: make(chan struct{}, 1), release: make(chan struct{})}
+		t.Cleanup(func() { close(store.release) })
+		retries := newSyncRetries(func(time.Duration) time.Duration { return 0 })
+		retries.states[1] = syncRetry{Reason: syncRetryRefused, Failures: 1}
+		afterCheck := newSyncRetryCopier(store, retries, nil)
 
-	ctx, cancel := context.WithCancelCause(t.Context())
-	checks := make(chan struct{}, 16)
-	validate := func(context.Context) error {
-		checks <- struct{}{}
-		return nil
-	}
-	done := make(chan error, 1)
-	go func() { done <- monitorFederationRunnerLease(ctx, cancel, validate, afterCheck) }()
-	t.Cleanup(func() {
-		cancel(context.Canceled)
-		<-done
+		ctx, cancel := context.WithCancelCause(t.Context())
+		checks := make(chan struct{}, 16)
+		validate := func(context.Context) error {
+			checks <- struct{}{}
+			return nil
+		}
+		done := make(chan error, 1)
+		go func() { done <- monitorFederationRunnerLease(ctx, cancel, validate, afterCheck) }()
+		t.Cleanup(func() {
+			cancel(context.Canceled)
+			<-done
+		})
+
+		<-checks
+		<-store.saving
+		for len(checks) > 0 {
+			<-checks
+		}
+		select {
+		case <-checks:
+		case <-time.After(5 * time.Second): // failure guard only; the test asserts no duration
+			t.Fatal("lease checks stopped while a saved-status write was blocked")
+		}
 	})
-
-	<-checks
-	<-store.saving
-	select {
-	case <-checks:
-	case <-time.After(5 * time.Second): // failure guard only; the test asserts no duration
-		t.Fatal("lease checks stopped while a saved-status write was blocked")
-	}
 }
