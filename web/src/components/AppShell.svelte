@@ -1315,6 +1315,8 @@
                 onRefresh={onRefreshCredentials}
                 pending={mutationPending}
                 sharedToken={snapshot.capabilities.auth_kind === 'static_token'}
+                bootstrap={snapshot.capabilities.auth_kind === 'bootstrap'}
+                postFetch={searchSettingsPostFetch}
                 {issuedToken}
                 onIssued={(
                   (daemonID, account) => (token: string) =>

@@ -12,11 +12,19 @@
     SearchInput,
     SelectDropdown,
     SettingsSection,
+    Spinner,
     type SelectDropdownOption,
   } from '@kenn-io/kit-ui'
   import { formatRelativeTime as ago } from '@kenn-io/kit-ui/utils/time'
 
-  import { createToken, revokeToken, type TokenOut } from '../lib/api/generated'
+  import { orvalFetch } from '../lib/api/client'
+  import {
+    createToken,
+    getSaveDaemonSettingsUrl,
+    revokeToken,
+    type saveDaemonSettingsResponse,
+    type TokenOut,
+  } from '../lib/api/generated'
   import type { MutationContext, MutationResult } from '../lib/mutations/controller'
   import { formatDay } from '../lib/kata/dates'
 
@@ -30,6 +38,13 @@
     onRefresh: () => void | Promise<void>
     pending?: boolean
     sharedToken?: boolean
+    /** Signed in with the shared token after the switch to per-person tokens. */
+    bootstrap?: boolean
+    /**
+     * Saves daemon settings on the server serving this page, bypassing the
+     * daemon switcher's proxy, which refuses them.
+     */
+    postFetch?: typeof fetch
     issuedToken?: string | undefined
     onIssued?: ((token: string) => void) | undefined
     onDismissIssued?: (() => void) | undefined
@@ -48,6 +63,8 @@
     onRefresh,
     pending = false,
     sharedToken = false,
+    bootstrap = false,
+    postFetch = fetch,
     issuedToken = undefined,
     onIssued = undefined,
     onDismissIssued = undefined,
@@ -56,6 +73,51 @@
   let actor = $state('')
   let name = $state('')
   let creating = $state(false)
+
+  const restartWaitMs = 120_000
+  let switchStep = $state<'idle' | 'confirming' | 'restarting'>('idle')
+  let switchError = $state<string>()
+  let page: AbortController | undefined
+
+  $effect(() => {
+    const abort = new AbortController()
+    page = abort
+    return () => abort.abort()
+  })
+
+  async function switchToPersonalTokens(): Promise<void> {
+    if (!onMutation || !page || pending || switchStep === 'restarting') return
+    const signal = page.signal
+    switchStep = 'restarting'
+    switchError = undefined
+    // A restarted server refuses this session, and postFetch then opens sign-in.
+    const timer = setTimeout(() => {
+      switchError =
+        "Kata hasn't restarted. Restart the server, then switch again if Access still offers it."
+      switchStep = 'idle'
+    }, restartWaitMs)
+    signal.addEventListener('abort', () => clearTimeout(timer))
+    let response: saveDaemonSettingsResponse | undefined
+    try {
+      response = await orvalFetch<saveDaemonSettingsResponse>(
+        getSaveDaemonSettingsUrl(),
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ require_token_identity: true }),
+          signal,
+        },
+        postFetch,
+      )
+    } catch {
+      // The server may stop before its reply arrives.
+    }
+    if (signal.aborted || !response || response.status === 200) return
+    clearTimeout(timer)
+    const failure = response.data as { error?: { message?: string } } | undefined
+    switchError = failure?.error?.message || "Couldn't switch. Try again."
+    switchStep = 'idle'
+  }
 
   async function create(): Promise<void> {
     const draft = { actor: actor.trim(), name: name.trim() }
@@ -125,6 +187,7 @@
 
 {#snippet errorIcon()}<CircleAlertIcon />{/snippet}
 {#snippet infoIcon()}<InfoIcon />{/snippet}
+{#snippet spinnerIcon()}<Spinner size={14} />{/snippet}
 
 <div class="credential-audit">
   <SettingsSection title="Tokens">
@@ -171,14 +234,46 @@
       </div>
     {/if}
 
-    {#if onMutation}
+    {#if switchStep === 'restarting'}
+      <Notice
+        variant="inline"
+        icon={spinnerIcon}
+        message="Restarting Kata with per-person tokens. Kata asks you to sign in when it's back."
+      />
+    {:else if onMutation}
       {#if sharedToken}
-        <p class="audit-message">
-          This server uses one shared token. To create per-person tokens, set <code
-            >require_token_identity = true</code
-          >
-          in <code>[auth]</code> and restart the daemon.
-        </p>
+        {#if switchStep === 'confirming'}
+          <div class="switch-confirm" role="group" aria-label="Switch to per-person tokens">
+            <p class="audit-message">This server uses one shared token.</p>
+            <p class="audit-message switch-warning">
+              Agents, command lines, and this browser using the shared token can still read and
+              manage tokens, but can't change tasks until they sign in with their own. Kata
+              restarts.
+            </p>
+            <div class="switch-actions">
+              <Button
+                size="sm"
+                tone="info"
+                surface="solid"
+                disabled={pending}
+                onclick={() => void switchToPersonalTokens()}>Switch and restart</Button
+              >
+              <Button size="sm" onclick={() => (switchStep = 'idle')}>Cancel</Button>
+            </div>
+          </div>
+        {:else}
+          <div class="switch-offer">
+            <p class="audit-message">This server uses one shared token.</p>
+            <Button
+              size="sm"
+              disabled={pending}
+              onclick={() => {
+                switchError = undefined
+                switchStep = 'confirming'
+              }}>Switch to per-person tokens</Button
+            >
+          </div>
+        {/if}
       {:else if creating}
         <form
           class="inline-field token-form"
@@ -201,6 +296,13 @@
           <Button type="submit" size="sm" disabled={pending}>Create</Button>
         </form>
       {:else}
+        {#if bootstrap}
+          <Notice
+            variant="inline"
+            icon={infoIcon}
+            message="Create your own token, then open Kata in a new tab and sign in with it to change tasks."
+          />
+        {/if}
         <button
           type="button"
           class="add-row"
@@ -209,6 +311,9 @@
           ><PlusIcon size={14} aria-hidden="true" />New token</button
         >
       {/if}
+    {/if}
+    {#if switchError}
+      <Notice variant="inline" live tone="error" icon={errorIcon} message={switchError} />
     {/if}
     {#if issuedToken}
       <Notice variant="inline" icon={infoIcon}>
@@ -311,6 +416,23 @@
 
   .token-form {
     margin-top: var(--space-2);
+  }
+
+  .switch-offer,
+  .switch-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .switch-confirm {
+    display: grid;
+    gap: var(--space-2);
+  }
+
+  .switch-warning {
+    max-width: 70ch;
   }
 
   .token-secret {

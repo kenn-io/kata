@@ -103,11 +103,111 @@ describe('CredentialAudit', () => {
     confirm.mockRestore()
   })
 
-  it('explains why a shared-token server cannot create a token', () => {
+  it('offers a shared-token server the switch to per-person tokens', () => {
     render(CredentialAudit, { props: auditProps({ onMutation: vi.fn(), sharedToken: true }) })
     expect(screen.queryByRole('button', { name: 'New token' })).toBeNull()
-    expect(screen.getByText(/one shared token/)).not.toBeNull()
+    expect(screen.getByText('This server uses one shared token.')).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Switch to per-person tokens' })).not.toBeNull()
+    expect(screen.queryByText(/require_token_identity/)).toBeNull()
     expect(screen.getByRole('button', { name: 'Revoke Build worker' })).not.toBeNull()
+  })
+
+  it('explains the switch and sends nothing on Cancel', async () => {
+    const postFetch = vi.fn<typeof fetch>()
+    render(CredentialAudit, {
+      props: auditProps({ onMutation: vi.fn(), postFetch, sharedToken: true }),
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Switch to per-person tokens' }))
+    const panel = screen.getByRole('group', { name: 'Switch to per-person tokens' })
+    expect(
+      within(panel).getByText(
+        "Agents, command lines, and this browser using the shared token can still read and manage tokens, but can't change tasks until they sign in with their own. Kata restarts.",
+      ),
+    ).not.toBeNull()
+    await fireEvent.click(within(panel).getByRole('button', { name: 'Cancel' }))
+    expect(postFetch).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Switch to per-person tokens' })).not.toBeNull()
+  })
+
+  describe('switching to per-person tokens', () => {
+    const restarting =
+      "Restarting Kata with per-person tokens. Kata asks you to sign in when it's back."
+
+    afterEach(() => vi.useRealTimers())
+
+    async function confirmSwitch(reply: () => Promise<Response>) {
+      vi.useFakeTimers()
+      const requests: { method: string; path: string; body: unknown }[] = []
+      const postFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        requests.push({
+          method: init?.method ?? 'GET',
+          path: new URL(requestURL(input)).pathname,
+          body: JSON.parse(init?.body as string),
+        })
+        return reply()
+      })
+      const view = render(CredentialAudit, {
+        props: auditProps({ onMutation: vi.fn(), postFetch, sharedToken: true }),
+      })
+      await fireEvent.click(screen.getByRole('button', { name: 'Switch to per-person tokens' }))
+      await fireEvent.click(screen.getByRole('button', { name: 'Switch and restart' }))
+      expect(requests).toEqual([
+        { method: 'PUT', path: '/api/v1/daemon/settings', body: { require_token_identity: true } },
+      ])
+      return view
+    }
+
+    it('keeps the restart status while the page reconnects', async () => {
+      const view = await confirmSwitch(async () => Response.json({}))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(screen.getByText(restarting)).not.toBeNull()
+      expect(screen.queryByRole('button', { name: 'Switch to per-person tokens' })).toBeNull()
+      // Editing pauses while the page is disconnected, which drops onMutation.
+      await view.rerender({ onMutation: undefined })
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(screen.getByText(restarting)).not.toBeNull()
+    })
+
+    it('shows the reason when the server refuses', async () => {
+      const reason = "This server can't restart itself, so nothing changed."
+      await confirmSwitch(async () =>
+        Response.json({ error: { code: 'validation', message: reason } }, { status: 422 }),
+      )
+      await vi.advanceTimersByTimeAsync(0)
+      expect(screen.getByRole('alert').textContent).toContain(reason)
+      expect(screen.queryByText(restarting)).toBeNull()
+      expect(
+        screen.getByRole<HTMLButtonElement>('button', { name: 'Switch to per-person tokens' })
+          .disabled,
+      ).toBe(false)
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(screen.getAllByRole('alert')).toHaveLength(1)
+      expect(screen.getByRole('alert').textContent).toContain(reason)
+    })
+
+    it('asks for a manual restart when Kata does not come back in two minutes', async () => {
+      await confirmSwitch(async () => {
+        throw new TypeError('Failed to fetch')
+      })
+      await vi.advanceTimersByTimeAsync(119_000)
+      expect(screen.getByText(restarting)).not.toBeNull()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(screen.getByRole('alert').textContent).toContain(
+        "Kata hasn't restarted. Restart the server, then switch again if Access still offers it.",
+      )
+      expect(screen.getByRole('button', { name: 'Switch to per-person tokens' })).not.toBeNull()
+    })
+  })
+
+  it('asks a shared-token sign-in after the switch to create its own token', () => {
+    render(CredentialAudit, { props: auditProps({ onMutation: vi.fn(), bootstrap: true }) })
+    expect(
+      screen.getByText(
+        'Create your own token, then open Kata in a new tab and sign in with it to change tasks.',
+      ),
+    ).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'New token' })).not.toBeNull()
+    expect(screen.queryByRole('button', { name: 'Switch to per-person tokens' })).toBeNull()
   })
 
   it('reads each credential as one compact row', () => {
