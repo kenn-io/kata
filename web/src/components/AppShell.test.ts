@@ -2738,6 +2738,30 @@ describe('AppShell', () => {
     await waitFor(() => expect(document.activeElement).toBe(input))
   })
 
+  test('New task with no projects dismisses an open project prompt', async () => {
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    render(AppShell, {
+      props: {
+        route: inboxRoute(),
+        snapshot: empty,
+        loading: false,
+        ...mutationProps(),
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'New project' }))
+    expect(screen.getByRole('textbox', { name: 'New project name' })).not.toBeNull()
+    await fireEvent.click(screen.getByRole('button', { name: 'New task' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('textbox', { name: 'New project name' })).toBeNull(),
+    )
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
+    await waitFor(() => expect(document.activeElement).toBe(input))
+  })
+
   test('drawer New task with no projects closes the drawer and focuses the task field', async () => {
     vi.stubGlobal('matchMedia', (media: string) => ({
       matches: true,

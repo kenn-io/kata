@@ -325,11 +325,11 @@ describe('Sidebar', () => {
   })
 
   it('discards its local draft when shared project creation ends', async () => {
-    const view = renderSidebar({ creationIntent: 'project' })
+    const view = renderSidebar({ creatingProject: true })
     await fireEvent.input(screen.getByRole('textbox', { name: 'New project name' }), {
       target: { value: 'cancelled-project' },
     })
-    await view.rerender({ creationIntent: null })
+    await view.rerender({ creatingProject: false })
     await fireEvent.click(screen.getByRole('button', { name: 'New project' }))
     expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'New project name' }).value).toBe(
       '',

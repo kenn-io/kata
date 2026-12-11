@@ -345,7 +345,7 @@
   let captureOpen = $state(false)
   let mobileNavigationOpen = $state(false)
   let detailBeside = $state(false)
-  let creationIntent = $state<'project' | null>(null)
+  let creatingProject = $state(false)
   let firstTaskSection = $state<HTMLElement>()
   const mediumScreen = new MediaQuery(MEDIA.medium)
   let linkFilters = $state(createKataLinkFilters('all'))
@@ -519,7 +519,7 @@
   function closeNavigation(): void {
     if (!mobileNavigationOpen) return
     mobileNavigationOpen = false
-    creationIntent = null
+    creatingProject = false
   }
 
   $effect(() => {
@@ -824,6 +824,7 @@
     }
     if (projection.projects.length === 0) {
       // A task needs no project: the Inbox's first-task field saves it there.
+      creatingProject = false
       openView('inbox')
       await tick()
       firstTaskSection?.querySelector('input')?.focus()
@@ -837,7 +838,7 @@
     if (mediumScreen.current) mobileNavigationOpen = true
     else if (preferences.sidebarCollapsed)
       onPreferencesChange({ ...preferences, sidebarCollapsed: false })
-    creationIntent = 'project'
+    creatingProject = true
   }
 
   function openAddRepository(): void {
@@ -1144,7 +1145,7 @@
     }}
     {searchFilters}
     {projectCreationBlockedReason}
-    bind:creationIntent
+    bind:creatingProject
     {draftFenceGeneration}
     settingsActive={daemonRoute}
     onOpenSettings={openSettings}

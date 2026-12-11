@@ -28,7 +28,7 @@
     searchFilters: KataTaskSearchFilters
     /** Why project creation is blocked; undefined when it is allowed. */
     projectCreationBlockedReason: string | undefined
-    creationIntent?: 'project' | null
+    creatingProject?: boolean
     draftFenceGeneration?: number | undefined
     settingsActive?: boolean | undefined
     header?: Snippet | undefined
@@ -45,7 +45,7 @@
     currentView,
     searchFilters,
     projectCreationBlockedReason,
-    creationIntent = $bindable(null),
+    creatingProject = $bindable(false),
     draftFenceGeneration = 0,
     settingsActive = false,
     header,
@@ -73,7 +73,6 @@
     { name: 'logbook', label: 'Logbook', icon: BookCheckIcon },
   ]
 
-  let creatingProject = $derived(creationIntent !== null)
   $effect(() => {
     if (creatingProject) queueMicrotask(() => createInput?.focus())
     else createDraft = ''
@@ -125,11 +124,11 @@
 
   function startCreatingProject(): void {
     if (projectCreationBlockedReason) return
-    creationIntent = 'project'
+    creatingProject = true
   }
 
   function cancelCreatingProject(): void {
-    creationIntent = null
+    creatingProject = false
   }
 
   async function submitCreateProject(): Promise<void> {
@@ -138,7 +137,7 @@
     createSaving = true
     try {
       await onCreateProject(name)
-      creationIntent = null
+      creatingProject = false
     } catch (err) {
       showFlash(err instanceof Error ? err.message : 'Could not create project.', {
         tone: 'danger',

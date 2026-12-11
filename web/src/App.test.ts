@@ -3360,6 +3360,12 @@ describe('App', () => {
         )
         expect(issue).toBeDefined()
       })
+      const issue = requests.findLast(
+        (request) =>
+          request.method === 'POST' &&
+          new URL(request.url).pathname === '/api/v1/projects/7/issues',
+      )!
+      expect(await issue.json()).toMatchObject({ title: 'Book flights' })
     },
   )
 
