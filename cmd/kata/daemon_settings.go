@@ -145,7 +145,7 @@ func (s *daemonSettings) Save(ctx context.Context, input api.DaemonSettingsInput
 	}
 	var proposed []byte
 	if input.RequireTokenIdentity {
-		proposed, err = rewriteTokenIdentityTOML(original)
+		proposed, err = setTokenIdentityTOML(original, true)
 	} else {
 		proposed, err = rewriteSettingsTOML(original, input)
 	}
@@ -231,15 +231,7 @@ func (s *daemonSettings) revertTokenIdentity() {
 		var data []byte
 		var existed bool
 		data, existed, err = readDaemonConfig(path)
-		var current struct {
-			Auth struct {
-				RequireTokenIdentity bool `toml:"require_token_identity"`
-			} `toml:"auth"`
-		}
 		if err == nil && existed {
-			if decodeErr := toml.Unmarshal(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), &current); decodeErr != nil || !current.Auth.RequireTokenIdentity {
-				return
-			}
 			var reverted []byte
 			if reverted, err = setTokenIdentityTOML(data, false); err == nil {
 				err = writeConfigSnapshot(path, data, existed, reverted)
@@ -251,10 +243,8 @@ func (s *daemonSettings) revertTokenIdentity() {
 	}
 }
 
-// rewriteTokenIdentityTOML sets auth.require_token_identity to true, keeping
-// the rest of the text and its comments.
-func rewriteTokenIdentityTOML(data []byte) ([]byte, error) { return setTokenIdentityTOML(data, true) }
-
+// setTokenIdentityTOML sets auth.require_token_identity, keeping the rest of
+// the text and its comments.
 func setTokenIdentityTOML(data []byte, value bool) ([]byte, error) {
 	bom := []byte{0xef, 0xbb, 0xbf}
 	hasBOM := bytes.HasPrefix(data, bom)

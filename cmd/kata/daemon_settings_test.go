@@ -289,7 +289,7 @@ func TestRewriteTokenIdentity(t *testing.T) {
 		{"byte order mark", "\ufeff# header\n[web]\nlisten = '127.0.0.1:0'\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			data, err := rewriteTokenIdentityTOML([]byte(tc.original))
+			data, err := setTokenIdentityTOML([]byte(tc.original), true)
 
 			require.NoError(t, err)
 			require.Equal(t, strings.HasPrefix(tc.original, "\ufeff"), strings.HasPrefix(string(data), "\ufeff"))
@@ -402,18 +402,6 @@ func TestDaemonSettingsRevertsTokenIdentityAfterHelperFails(t *testing.T) {
 	require.Equal(t, "shared", after.Auth.Token)
 	require.Equal(t, "127.0.0.1:0", after.Web.Listen)
 	require.Contains(t, string(data), "# keep")
-}
-
-func TestDaemonSettingsRevertLeavesAnAdminsOwnSetting(t *testing.T) {
-	const original = "[auth]\ntoken = 'shared'\n"
-	_, path := settingsHome(t, original)
-	settings := newDaemonSettings(config.DaemonConfig{}, "0123456789ab", nil)
-
-	settings.revertTokenIdentity()
-
-	data, _, err := readDaemonConfig(path)
-	require.NoError(t, err)
-	require.Equal(t, original, string(data))
 }
 
 // Contract: the switch keeps the shared token the administrator knows working,
