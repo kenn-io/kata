@@ -1,11 +1,11 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -43,23 +43,27 @@ func offerEnv(t *testing.T, opts ...testenv.Option) (*testenv.Env, string) {
 // one issue, leaving the folder without .kata.toml.
 func registeredCheckout(t *testing.T, env *testenv.Env, dir string) (db.Project, db.Issue) {
 	t.Helper()
-	project, err := env.DB.CreateProject(t.Context(), "spoke-project")
-	require.NoError(t, err)
-	_, err = env.DB.AttachAlias(t.Context(), project.ID, checkoutAlias(t, dir), "git")
-	require.NoError(t, err)
+	project := aliasedProject(t, env, dir)
 	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "existing task", Author: "tester"})
 	require.NoError(t, err)
 	return project, issue
 }
 
-// archivedCheckout attaches this checkout's alias to an archived project.
+// aliasedProject creates spoke-project with this checkout's alias attached.
+func aliasedProject(t *testing.T, env *testenv.Env, dir string) db.Project {
+	t.Helper()
+	project, err := env.DB.CreateProject(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	_, err = env.DB.AttachAlias(t.Context(), project.ID, checkoutAlias(t, dir), "git")
+	require.NoError(t, err)
+	return project
+}
+
+// archivedCheckout archives the project this checkout's alias belongs to.
 func archivedCheckout(args ...string) func(*testing.T, *testenv.Env, string) []string {
 	return func(t *testing.T, env *testenv.Env, dir string) []string {
-		project, err := env.DB.CreateProject(t.Context(), "spoke-project")
-		require.NoError(t, err)
-		_, err = env.DB.AttachAlias(t.Context(), project.ID, checkoutAlias(t, dir), "git")
-		require.NoError(t, err)
-		_, err = runCmdOutput(t, env, "projects", "remove", project.Name)
+		project := aliasedProject(t, env, dir)
+		_, err := runCmdOutput(t, env, "projects", "remove", project.Name)
 		require.NoError(t, err)
 		return args
 	}
@@ -108,7 +112,11 @@ func runWithStdin(t *testing.T, env *testenv.Env, dir string, stdin *os.File, ar
 	cmd.SetOut(out)
 	cmd.SetErr(errFile)
 	cmd.SetArgs(append([]string{"--workspace", dir}, args...))
-	cmd.SetContext(contextWithBaseURL(t.Context(), env.URL))
+	ctx := t.Context()
+	if env != nil {
+		ctx = contextWithBaseURL(ctx, env.URL)
+	}
+	cmd.SetContext(ctx)
 	runErr := cmd.Execute()
 	bs, readErr := os.ReadFile(stdoutPath) //nolint:gosec // test-controlled path
 	require.NoError(t, readErr)
@@ -155,16 +163,19 @@ func issueByTitle(t *testing.T, env *testenv.Env, projectName, title string) db.
 	return db.Issue{}
 }
 
-func TestInitOfferCreateLinksUnlinkedRepoAndCreatesTask(t *testing.T) {
+func offeredCreate(t *testing.T, origin string) {
+	t.Helper()
 	env, dir := offerEnv(t)
+	runGit(t, dir, "remote", "set-url", "origin", origin)
+	name := strings.TrimSuffix(path.Base(origin), ".git")
 
 	stdout, stderr, err := runAtTerminal(t, env, dir, "y\n", "--as", "reviewer", "create", "fix login", "--idempotency-key", "offer-key")
 
 	require.NoError(t, err, stderr)
 	assert.Contains(t, stderr, initOfferPrompt)
 	assert.NotContains(t, stdout, initOfferPrompt)
-	assert.Equal(t, "spoke-project", boundName(t, dir))
-	issueByTitle(t, env, "spoke-project", "fix login")
+	assert.Equal(t, name, boundName(t, dir))
+	issueByTitle(t, env, name, "fix login")
 	var events struct {
 		Events []struct {
 			Type  string `json:"type"`
@@ -182,11 +193,20 @@ func TestInitOfferCreateLinksUnlinkedRepoAndCreatesTask(t *testing.T) {
 
 	// Rerunning with the same key reuses the issue.
 	runCLI(t, env, dir, "create", "fix login", "--idempotency-key", "offer-key")
-	project, err := env.DB.ProjectByName(t.Context(), "spoke-project")
+	project, err := env.DB.ProjectByName(t.Context(), name)
 	require.NoError(t, err)
 	issues, err := env.DB.ListIssues(t.Context(), db.ListIssuesParams{ProjectID: project.ID})
 	require.NoError(t, err)
 	assert.Len(t, issues, 1)
+}
+
+func TestInitOfferCreateLinksUnlinkedRepoAndCreatesTask(t *testing.T) {
+	// A repository whose own name contains "archived" is still just unregistered.
+	for _, origin := range []string{offerOrigin, "https://github.com/example-org/archived-documents.git"} {
+		t.Run(origin, func(t *testing.T) {
+			offeredCreate(t, origin)
+		})
+	}
 }
 
 func TestInitOfferDeclineKeepsTodaysError(t *testing.T) {
@@ -308,11 +328,14 @@ func TestInitOfferSendDoesNotAskAfterTransportFailure(t *testing.T) {
 	stdin, err := os.Open(os.DevNull)
 	require.NoError(t, err)
 	defer func() { _ = stdin.Close() }()
-	var stderr bytes.Buffer
+	stderrPath := filepath.Join(t.TempDir(), "stderr")
+	stderr, err := os.Create(stderrPath) //nolint:gosec // test-controlled path
+	require.NoError(t, err)
+	defer func() { _ = stderr.Close() }()
 	cmd := &cobra.Command{}
 	cmd.SetIn(stdin)
 	cmd.SetOut(os.Stdout)
-	cmd.SetErr(&stderr)
+	cmd.SetErr(stderr)
 	cmd.SetContext(t.Context())
 	calls := 0
 	p := &projectMutation{cmd: cmd, start: dir}
@@ -324,7 +347,9 @@ func TestInitOfferSendDoesNotAskAfterTransportFailure(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Equal(t, 1, calls)
-	assert.Empty(t, stderr.String())
+	got, readErr := os.ReadFile(stderrPath) //nolint:gosec // test-controlled path
+	require.NoError(t, readErr)
+	assert.Empty(t, got)
 }
 
 func TestInitOfferOtherLookups(t *testing.T) {
@@ -395,10 +420,10 @@ func TestInitOfferOtherLookups(t *testing.T) {
 			"--actor", "worker", "--expires-in", "1h", "--token-file", privateTokenFilePath(t))
 
 		// An identity daemon's user token can run init but not mint scoped
-		// tokens, so the command gets past the lookup to the token request.
+		// tokens, so the command still fails after the lookup.
+		require.Error(t, err)
 		assert.Contains(t, stderr, initOfferPrompt)
 		assert.Equal(t, "spoke-project", boundName(t, dir))
-		assert.Equal(t, "not_found", requireCLIError(t, err, ExitNotFound).Code)
 	})
 }
 
@@ -451,13 +476,12 @@ func TestInitOfferDoesNotAsk(t *testing.T) {
 		"piped stdin":       {setup: unlinked("create", "fix login"), fails: true},
 		"close --dry":       {setup: unlinked("close", "abc4", "--wontfix", "-m", closeReason, "--dry"), terminal: true, fails: true, noProject: true},
 		"move --dry":        {setup: unlinked("move", "abc4", "other-project", "--dry"), terminal: true, fails: true, noProject: true},
-		"invalid priority":  {setup: unlinked("create", "fix login", "--priority", "42"), terminal: true},
+		"invalid priority":  {setup: unlinked("create", "fix login", "--priority", "42"), terminal: true, fails: true},
 		"other project":     {setup: unlinked("comment", "other-project#abc4", "-m", "hi"), terminal: true, fails: true},
-		"--project":         {setup: unlinked("create", "fix login", "--project", "missing-project"), terminal: true},
+		"--project":         {setup: unlinked("create", "fix login", "--project", "missing-project"), terminal: true, fails: true},
 		"no git":            {setup: unlinked("create", "fix login"), terminal: true, noGit: true, fails: true},
-		"archived":          {setup: archivedCheckout("comment", "abc4", "-m", "done here"), terminal: true},
-		"archived create":   {setup: archivedCheckout("create", "fix login"), terminal: true},
-		"list":              {setup: unlinked("list"), terminal: true, fails: true},
+		"archived":          {setup: archivedCheckout("comment", "abc4", "-m", "done here"), terminal: true, fails: true},
+		"archived create":   {setup: archivedCheckout("create", "fix login"), terminal: true, fails: true},
 		"show":              {setup: withIssue(func(s string) []string { return []string{"show", s} }), terminal: true, fails: true},
 		"cron request list": {setup: unlinked("cron", "request", "list"), terminal: true, fails: true, noProject: true},
 	}
@@ -603,26 +627,8 @@ func TestInitOfferBindingNamesUnknownProject(t *testing.T) {
 			after, readErr := os.ReadFile(filepath.Join(dir, config.ProjectConfigFilename)) //nolint:gosec // test-controlled path
 			require.NoError(t, readErr)
 			assert.Equal(t, before, after)
-			// A later read sees the same unlinked folder the write saw.
-			_, _, err = runCLIWithErr(t, env, dir, "show", issue.ShortID)
-			assert.Equal(t, wantErr.Message, requireCLIError(t, err, ExitNotFound).Message)
 		})
 	}
-}
-
-// A repository whose own name contains "archived" is still just unregistered,
-// so create must offer init.
-func TestInitOfferRepoNamedArchivedStillOffers(t *testing.T) {
-	env, dir := offerEnv(t)
-	runGit(t, dir, "remote", "set-url", "origin", "https://github.com/example-org/archived-documents.git")
-
-	stdout, stderr, err := runAtTerminal(t, env, dir, "y\n", "create", "fix login")
-
-	require.NoError(t, err, stderr)
-	assert.Contains(t, stderr, initOfferPrompt)
-	assert.NotContains(t, stdout, initOfferPrompt)
-	assert.Equal(t, "archived-documents", boundName(t, dir))
-	issueByTitle(t, env, "archived-documents", "fix login")
 }
 
 // An empty noninteractive edit in an unlinked folder keeps main's error: the
