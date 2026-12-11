@@ -135,7 +135,7 @@ func TestDocbankSetupPassesConfigRefusalThroughWhenTrustWouldNotHelp(t *testing.
 func TestDocbankSetupRefusesBeforeWriting(t *testing.T) {
 	for _, tc := range []struct {
 		name, key, config, env, wantErr string
-		extraArgs, args                 []string
+		extraArgs                       []string
 		wantRequest                     bool
 	}{
 		{name: "rejected key", key: "wrong-key", wantRequest: true, wantErr: "rejected the API key (HTTP 401)"},
@@ -158,9 +158,6 @@ func TestDocbankSetupRefusesBeforeWriting(t *testing.T) {
 			require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
 
 			args := append([]string{"docbank", "setup", "--url", fake.Server.URL, "--key-file", keyFile, "--yes"}, tc.extraArgs...)
-			if tc.args != nil {
-				args = append(append([]string{"docbank", "setup", "--key-file", keyFile, "--yes"}, tc.args...), tc.extraArgs...)
-			}
 			_, _, err := executeRootCapture(t, t.Context(), args...)
 
 			require.ErrorContains(t, err, tc.wantErr)
