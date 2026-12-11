@@ -198,7 +198,9 @@
         {:else}
           {@render status()}
           {#if canConnect || connecting}
-            <p class="settings-note">Store task attachments in the Docbank on this computer.</p>
+            <p class="settings-note">
+              Store task attachments in the Docbank on the machine running Kata.
+            </p>
             <div class="settings-actions">
               <Button
                 tone="info"
@@ -211,13 +213,13 @@
             </div>
           {:else if found}
             <p class="settings-note">
-              Docbank is on this computer, but Kata can't restart itself to connect it. To see why,
-              run:
+              Docbank is on the machine running Kata, but Kata can't restart itself to connect it.
+              To see why, run:
             </p>
             <CopyCommand label="setup command" {command} />
           {:else}
             <p class="settings-note">
-              Docbank isn't on this computer. Install it, or set it up with:
+              Docbank isn't on the machine running Kata. Install it, or set it up with:
             </p>
             <CopyCommand label="setup command" {command} />
           {/if}

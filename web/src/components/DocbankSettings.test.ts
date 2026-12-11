@@ -65,7 +65,9 @@ describe('DocbankSettings', () => {
     const onSaved = vi.fn()
     render(DocbankSettings, { part: 'settings', postFetch: fetcher, onSaved })
     await settle()
-    expect(screen.getByText('Store task attachments in the Docbank on this computer.')).toBeTruthy()
+    expect(
+      screen.getByText('Store task attachments in the Docbank on the machine running Kata.'),
+    ).toBeTruthy()
 
     await fireEvent.click(screen.getByRole('button', { name: 'Connect Docbank' }))
     expect(confirm).toHaveBeenCalledWith(
@@ -117,10 +119,10 @@ describe('DocbankSettings', () => {
   })
 
   test.each([
-    [notFound, "Docbank isn't on this computer. Install it, or set it up with:"],
+    [notFound, "Docbank isn't on the machine running Kata. Install it, or set it up with:"],
     [
       stuck,
-      "Docbank is on this computer, but Kata can't restart itself to connect it. To see why, run:",
+      "Docbank is on the machine running Kata, but Kata can't restart itself to connect it. To see why, run:",
     ],
   ])('names the setup command in Settings when Connect would fail', async (docbank, text) => {
     vi.useFakeTimers()
