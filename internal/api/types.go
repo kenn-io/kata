@@ -1966,8 +1966,8 @@ type DaemonSettingsInput struct {
 	Timezone       *string            `json:"timezone,omitempty"`
 	Backup         *DaemonBackupInput `json:"backup,omitempty"`
 	ConnectDocbank bool               `json:"connect_docbank,omitempty" doc:"Connect the Docbank on the daemon's machine, as kata docbank setup --yes does, and restart the daemon."`
-	// RequireTokenIdentity switches to per-person tokens and restarts the daemon.
-	// It cannot be combined with other settings.
+	// RequireTokenIdentity switches to per-person tokens and restarts the
+	// daemon. It can't be combined with other settings.
 	RequireTokenIdentity bool `json:"require_token_identity,omitempty"`
 }
 
