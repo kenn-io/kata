@@ -2491,9 +2491,9 @@ func formatFederationSyncRetry(retry api.FederationSyncRetry, providerManaged bo
 	default:
 		reason = fmt.Sprintf("%s on %d attempts", reason, retry.Failures)
 	}
-	// A hub's cooldown holds only downloads, so uploads may go sooner.
+	// A hub's cooldown alone holds only downloads, so uploads may go sooner.
 	next := "next attempt"
-	if retry.Reason == "unavailable" {
+	if retry.Reason == "unavailable" && retry.Failures == 0 {
 		next = "next download attempt"
 	}
 	line := fmt.Sprintf("%s; %s %s", reason, next, retry.NextAttemptAt.UTC().Format(time.RFC3339))
