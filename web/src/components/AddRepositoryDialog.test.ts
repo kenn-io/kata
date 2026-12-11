@@ -130,4 +130,42 @@ describe('AddRepositoryDialog', () => {
     expect(input.value).toBe('')
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Link' }).disabled).toBe(true)
   })
+
+  it('retries the folder that failed, not text typed while it loaded', async () => {
+    let failChosen: (() => void) | undefined
+    const onListFolders = vi.fn(async (path?: string): Promise<UIFoldersResponseBody> => {
+      if (path === '/example/workspace/example-repo' && onListFolders.mock.calls.length === 2)
+        return new Promise((_, reject) => {
+          failChosen = () => reject(new Error('Folder is busy.'))
+        })
+      return folders[path ?? '/example/workspace']!
+    })
+    setup(undefined, onListFolders)
+    await fireEvent.click(await screen.findByRole('button', { name: 'example-repo' }))
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Folder path' }), {
+      target: { value: '/example/typed' },
+    })
+    failChosen!()
+    await screen.findByText('Folder is busy.')
+    await fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() =>
+      expect(onListFolders).toHaveBeenLastCalledWith('/example/workspace/example-repo'),
+    )
+    expect(await screen.findByText('No folders here.')).toBeTruthy()
+  })
+
+  it('retries a failed first listing with no path', async () => {
+    const onListFolders = vi.fn(async (path?: string): Promise<UIFoldersResponseBody> => {
+      if (onListFolders.mock.calls.length === 1) throw new Error('Home is unavailable.')
+      return folders[path ?? '/example/workspace']!
+    })
+    setup(undefined, onListFolders)
+    await screen.findByText('Home is unavailable.')
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Folder path' }), {
+      target: { value: '/example/typed' },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByRole('button', { name: 'example-repo' })).toBeTruthy()
+    expect(onListFolders).toHaveBeenLastCalledWith(undefined)
+  })
 })

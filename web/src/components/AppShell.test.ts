@@ -3407,6 +3407,31 @@ describe('AppShell', () => {
     expect(screen.queryByText('No projects yet')).toBeNull()
   })
 
+  test('offers Retry only while the connection is unavailable', async () => {
+    const onRetryConnection = vi.fn(async () => {})
+    const props = {
+      route: inboxRoute(),
+      snapshot: snapshot(),
+      loading: false,
+      ...mutationProps(),
+      stale: true,
+      onRetryConnection,
+      onNavigate: vi.fn(),
+      onCreateProject: vi.fn(async () => ({ changed: true })),
+    }
+    const view = render(AppShell, { props })
+    const strip = screen.getByRole('status', { name: 'Active connection' })
+    await fireEvent.click(within(strip).getByRole('button', { name: 'Retry' }))
+    expect(onRetryConnection).toHaveBeenCalledOnce()
+
+    await view.rerender({ ...props, stale: false, reconnecting: true })
+    expect(
+      within(screen.getByRole('status', { name: 'Active connection' })).queryByRole('button', {
+        name: 'Retry',
+      }),
+    ).toBeNull()
+  })
+
   test.each([
     ['a token session', 'static_token', undefined, 'local', true, true],
     ['a remote daemon', 'web_local', 'team', 'local', true, true],

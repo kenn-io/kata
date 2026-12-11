@@ -126,6 +126,7 @@
     onPreferencesChange?: ((preferences: Preferences) => void) | undefined
     onSelectDaemon?: ((id: string) => void) | undefined
     onOpenDaemon?: (() => void) | undefined
+    onRetryConnection?: (() => Promise<void>) | undefined
     onAccessMutation?:
       | ((
           draft: unknown,
@@ -230,6 +231,7 @@
     onPreferencesChange = () => {},
     onSelectDaemon = () => {},
     onOpenDaemon = () => {},
+    onRetryConnection = async () => {},
     onAccessMutation = undefined,
     onRefreshCredentials = () => {},
     onSearchEmpty = undefined,
@@ -1208,6 +1210,14 @@
       {#if stale}
         <span>Workspace data may be out of date. Editing is paused.</span>
       {/if}
+      {#if connectionStatus === 'Connection unavailable'}
+        <Button
+          size="sm"
+          label="Retry"
+          disabled={loading}
+          onclick={() => void onRetryConnection()}
+        />
+      {/if}
     </div>
   {/if}
   <div class="mobile-navigation-trigger">
@@ -1725,6 +1735,7 @@
   .active-connection {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: 0.25rem 1rem;
     padding: 0.375rem 0.75rem;
     border-start-start-radius: 0;

@@ -25,6 +25,8 @@
   let loading = $state(false)
   let linking = $state(false)
   let readError = $state<string>()
+  // The folder that failed to open, kept apart from `path`, which can change during a load.
+  let failedPath = $state<string>()
   let linkError = $state<string>()
   let listFrame: HTMLDivElement | undefined = $state()
   let loadGeneration = 0
@@ -70,8 +72,10 @@
         if (editGeneration === pathEditGeneration && path === requestedPath) path = next.path
       }
     } catch (err) {
-      if (generation === loadGeneration)
+      if (generation === loadGeneration) {
+        failedPath = nextPath
         readError = err instanceof Error && err.message ? err.message : "Can't open this folder."
+      }
     } finally {
       if (generation === loadGeneration) loading = false
     }
@@ -131,7 +135,15 @@
     </div>
     <div class="repo-folders-frame" bind:this={listFrame}>
       {#if readError}
-        <p class="repo-error repo-empty" role="alert">{readError}</p>
+        <div class="repo-empty repo-read-error">
+          <p class="repo-error" role="alert">{readError}</p>
+          <Button
+            size="sm"
+            label="Retry"
+            disabled={linking}
+            onclick={() => void load(failedPath)}
+          />
+        </div>
       {:else}
         <div class="repo-folders" {@attach overlayScrollbars({ axis: 'y', host: listFrame })}>
           <ul aria-label="Folders" aria-busy={loading}>
@@ -247,6 +259,11 @@
     color: var(--text-muted);
     font-size: var(--font-size-sm);
     text-align: center;
+  }
+  .repo-read-error {
+    display: grid;
+    justify-items: center;
+    gap: var(--space-3);
   }
   .repo-project {
     display: grid;

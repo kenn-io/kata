@@ -5,9 +5,10 @@
   interface Props {
     help: 'retry' | 'host' | 'unavailable'
     onSignIn: () => void
+    onReload?: (() => void) | undefined
   }
 
-  let { help, onSignIn }: Props = $props()
+  let { help, onSignIn, onReload = () => window.location.reload() }: Props = $props()
   const descriptions = {
     retry: undefined,
     host: "Kata refused this browser's sign-in. Use a browser on the computer running Kata.",
@@ -19,7 +20,15 @@
   {#if help === 'retry'}
     <p role="alert">Couldn't sign in. Try again.</p>
   {/if}
-  {#if help !== 'unavailable'}
+  {#if help === 'unavailable'}
+    <Button
+      class="launch-sign-in"
+      tone="info"
+      surface="solid"
+      label="Check again"
+      onclick={onReload}
+    />
+  {:else}
     <Button class="launch-sign-in" tone="info" surface="solid" label="Sign in" onclick={onSignIn} />
   {/if}
 </StatusPage>
