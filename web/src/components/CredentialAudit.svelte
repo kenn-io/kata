@@ -241,6 +241,13 @@
         message="Restarting Kata with per-person tokens. Kata asks you to sign in when it's back."
       />
     {:else if onMutation}
+      {#if bootstrap && !issuedToken}
+        <Notice
+          variant="inline"
+          icon={infoIcon}
+          message="Create your own token, then open Kata in a new tab and sign in with it to change tasks."
+        />
+      {/if}
       {#if sharedToken}
         {#if switchStep === 'confirming'}
           <div role="group" aria-label="Switch to per-person tokens">
@@ -281,44 +288,35 @@
             >
           </div>
         {/if}
-      {:else}
-        {#if bootstrap && !issuedToken}
-          <Notice
-            variant="inline"
-            icon={infoIcon}
-            message="Create your own token, then open Kata in a new tab and sign in with it to change tasks."
+      {:else if creating}
+        <form
+          class="inline-field token-form"
+          onsubmit={(event) => {
+            event.preventDefault()
+            void create()
+          }}
+        >
+          <!-- svelte-ignore a11y_autofocus -->
+          <input
+            aria-label="Account"
+            placeholder="Account"
+            bind:value={actor}
+            autofocus
+            required
+            pattern=".*\S.*"
+            disabled={pending}
           />
-        {/if}
-        {#if creating}
-          <form
-            class="inline-field token-form"
-            onsubmit={(event) => {
-              event.preventDefault()
-              void create()
-            }}
-          >
-            <!-- svelte-ignore a11y_autofocus -->
-            <input
-              aria-label="Account"
-              placeholder="Account"
-              bind:value={actor}
-              autofocus
-              required
-              pattern=".*\S.*"
-              disabled={pending}
-            />
-            <input aria-label="Name" placeholder="Name" bind:value={name} disabled={pending} />
-            <Button type="submit" size="sm" disabled={pending}>Create</Button>
-          </form>
-        {:else}
-          <button
-            type="button"
-            class="add-row"
-            disabled={pending || !!issuedToken}
-            onclick={() => (creating = true)}
-            ><PlusIcon size={14} aria-hidden="true" />New token</button
-          >
-        {/if}
+          <input aria-label="Name" placeholder="Name" bind:value={name} disabled={pending} />
+          <Button type="submit" size="sm" disabled={pending}>Create</Button>
+        </form>
+      {:else}
+        <button
+          type="button"
+          class="add-row"
+          disabled={pending || !!issuedToken}
+          onclick={() => (creating = true)}
+          ><PlusIcon size={14} aria-hidden="true" />New token</button
+        >
       {/if}
     {/if}
     {#if switchError}
