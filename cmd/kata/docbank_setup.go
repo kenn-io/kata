@@ -76,9 +76,17 @@ func newDocbankSetupCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("read %s: %w", path, err)
 			}
-			want, err := config.NormalizeDocbankConfig(config.DocbankConfig{Local: local, URL: docbankURL, APIKeyFile: keyFile, Folder: folder, TrustPrivateNetwork: have.TrustPrivateNetwork || trustPrivateNetwork})
+			trusted := have.TrustPrivateNetwork || trustPrivateNetwork
+			wantCfg := config.DocbankConfig{Local: local, URL: docbankURL, APIKeyFile: keyFile, Folder: folder, TrustPrivateNetwork: trusted}
+			want, err := config.NormalizeDocbankConfig(wantCfg)
 			if errors.Is(err, config.ErrDocbankPlainHTTP) {
-				return &cliError{Message: "--url uses plain HTTP: pass --trust-private-network for a Docbank on a trusted private network, or use HTTPS", Kind: kindValidation, ExitCode: ExitValidation}
+				if !trusted {
+					wantCfg.TrustPrivateNetwork = true
+					if _, retryErr := config.NormalizeDocbankConfig(wantCfg); retryErr == nil {
+						return &cliError{Message: "--url uses plain HTTP: pass --trust-private-network for a Docbank on a trusted private network, or use HTTPS", Kind: kindValidation, ExitCode: ExitValidation}
+					}
+				}
+				return &cliError{Message: "--url: plain HTTP is refused for this address even on a trusted private network; use HTTPS", Kind: kindValidation, ExitCode: ExitValidation}
 			}
 			if err != nil {
 				return &cliError{Message: err.Error(), Kind: kindValidation, ExitCode: ExitValidation}
