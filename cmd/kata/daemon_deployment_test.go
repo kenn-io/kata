@@ -476,3 +476,15 @@ trusted_proxy_listeners = ["[fd00::5]:7777"]
 	require.Empty(t, startup.Config.Auth.Token)
 	require.True(t, (daemon.WebEndpoint{Endpoint: startup.Endpoint}).AllowsTrustedProxySession(startup.Config.Auth))
 }
+
+// Contract: per-person mode without a configured bootstrap token refuses to
+// start rather than reviving a retired shared token from the old auth-token file.
+func TestDeploymentTokenIdentityIgnoresUnreferencedSavedToken(t *testing.T) {
+	home := deploymentHome(t)
+	writePrivateCredentialFixture(t, filepath.Join(home, "auth-token"), "retired-shared-secret\n")
+	cfg := &config.DaemonConfig{Auth: config.AuthConfig{RequireTokenIdentity: true, TrustPrivateNetwork: true}}
+
+	require.NoError(t, prepareDaemonAuth(cfg, kitdaemon.Endpoint{Network: kitdaemon.NetworkTCP, Address: "100.64.0.5:7777"}, false, false, home))
+
+	require.Empty(t, cfg.Auth.Token)
+}

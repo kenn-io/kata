@@ -211,10 +211,6 @@ func (s *daemonSettings) validateTokenIdentity(input api.DaemonSettingsInput) er
 		return refuse("switch to per-person tokens on its own")
 	case s.restart == nil:
 		return refuse("This server can't restart itself, so nothing changed.")
-	// An auto-started daemon in per-person mode ignores these variables.
-	case config.EnvTruthy("KATA_AUTOSTART") &&
-		(strings.TrimSpace(os.Getenv("KATA_AUTH_TOKEN")) != "" || strings.TrimSpace(os.Getenv("KATA_AUTH_TOKEN_FILE")) != ""):
-		return refuse("Kata can't keep your shared token through a restart, so nothing changed.")
 	}
 	return nil
 }

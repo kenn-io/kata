@@ -238,7 +238,6 @@ func TestDaemonSettingsRequireTokenIdentityAlreadyOn(t *testing.T) {
 func TestDaemonSettingsRequireTokenIdentityRefuses(t *testing.T) {
 	const original = "# keep\ntimezone = 'UTC'\nauth = { token = 'shared' }\n"
 	const noRestart = "This server can't restart itself, so nothing changed."
-	const dropsToken = "Kata can't keep your shared token through a restart, so nothing changed."
 	paris := "Europe/Paris"
 	for _, tc := range []struct {
 		name          string
@@ -250,8 +249,6 @@ func TestDaemonSettingsRequireTokenIdentityRefuses(t *testing.T) {
 	}{
 		{name: "restart check fails", restartErr: errors.New("check replacement startup: exit status 1"), message: "Kata can't restart with per-person tokens, so nothing changed. The server log has the reason."},
 		{name: "cannot restart itself", cannotRestart: true, message: noRestart},
-		{name: "auto-started with a token", env: map[string]string{"KATA_AUTOSTART": "1", "KATA_AUTH_TOKEN": "shared"}, message: dropsToken},
-		{name: "auto-started with a token file", env: map[string]string{"KATA_AUTOSTART": "1", "KATA_AUTH_TOKEN_FILE": "/example/token"}, message: dropsToken},
 		{name: "with a time zone", input: api.DaemonSettingsInput{Timezone: &paris}, message: "switch to per-person tokens on its own"},
 		{name: "with a backup", input: api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{}}, message: "switch to per-person tokens on its own"},
 	} {
@@ -449,6 +446,28 @@ func TestDaemonSettingsRequireTokenIdentityRefusesChangedToken(t *testing.T) {
 			data, _, err := readDaemonConfig(path)
 			require.NoError(t, err)
 			require.Equal(t, tc.config, string(data))
+		})
+	}
+}
+
+// Contract: an auto-started daemon whose environment carries the shared token
+// may switch when config.toml holds the same token, since the restart keeps it.
+func TestDaemonSettingsRequireTokenIdentityAutostartKeepsConfiguredToken(t *testing.T) {
+	for _, key := range []string{"KATA_AUTH_TOKEN", "KATA_AUTH_TOKEN_FILE"} {
+		t.Run(key, func(t *testing.T) {
+			_, _ = settingsHome(t, "[auth]\ntoken = 'shared'\n")
+			t.Setenv("KATA_AUTOSTART", "1")
+			t.Setenv("KATA_AUTH_TOKEN", "")
+			t.Setenv("KATA_AUTH_TOKEN_FILE", "")
+			t.Setenv(key, "shared")
+			settings := newDaemonSettings(config.DaemonConfig{Auth: config.AuthConfig{Token: "shared"}}, "0123456789ab", nil)
+			restarts := 0
+			settings.restart = func(context.Context) error { restarts++; return nil }
+
+			_, err := settings.Save(t.Context(), api.DaemonSettingsInput{RequireTokenIdentity: true})
+
+			require.NoError(t, err)
+			require.Equal(t, 1, restarts)
 		})
 	}
 }
