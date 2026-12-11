@@ -439,8 +439,9 @@ func (u UploadFederatedDocbankQuery) Validate() error {
 }
 
 type FederatedDocbankContentQuery struct {
-	ProjectUID string `json:"project_uid" validate:"required"`
-	Origin     string `json:"origin" validate:"required"`
+	ProjectUID string  `json:"project_uid" validate:"required"`
+	Origin     string  `json:"origin" validate:"required"`
+	Sha256     *string `json:"sha256,omitempty"`
 }
 
 func (f FederatedDocbankContentQuery) Validate() error {

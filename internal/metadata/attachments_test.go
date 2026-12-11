@@ -43,4 +43,12 @@ func TestAttachmentValid(t *testing.T) {
 		_, valid := Valid(jsontext.Value(`{` + fields + `,"origin":` + origin + `}`))
 		require.False(t, valid, origin)
 	}
+	validSHA := strings.Repeat("a", 64)
+	got, valid := Valid(jsontext.Value(`{` + fields + `,"sha256":"` + validSHA + `"}`))
+	require.True(t, valid)
+	require.Equal(t, validSHA, got.SHA256)
+	for _, sha := range []string{`""`, `null`, `"` + strings.Repeat("A", 64) + `"`, `"` + strings.Repeat("a", 63) + `"`, `"` + strings.Repeat("z", 64) + `"`} {
+		_, valid := Valid(jsontext.Value(`{` + fields + `,"sha256":` + sha + `}`))
+		require.False(t, valid, sha)
+	}
 }

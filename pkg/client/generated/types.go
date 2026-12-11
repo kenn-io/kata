@@ -289,6 +289,7 @@ type Attachment struct {
 	MediaType      string    `json:"media_type" validate:"required"`
 	Name           string    `json:"name" validate:"required"`
 	Origin         *string   `json:"origin,omitempty"`
+	Sha256         *string   `json:"sha256,omitempty"`
 	Size           int64     `json:"size"`
 }
 

@@ -227,6 +227,8 @@ components:
           type: string
         origin:
           type: string
+        sha256:
+          type: string
         size:
           format: int64
           type: integer
@@ -9337,7 +9339,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.121.0
+  version: 0.122.0
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:
@@ -12651,6 +12653,11 @@ paths:
           in: query
           name: origin
           required: true
+          schema:
+            type: string
+        - explode: false
+          in: query
+          name: sha256
           schema:
             type: string
       responses:

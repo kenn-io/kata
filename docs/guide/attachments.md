@@ -1,7 +1,7 @@
 ---
 title: Issue attachments
 description: Attach files through Docbank and view images and videos in Kata.
-last_edited: 2026-12-04
+last_edited: 2026-12-09
 ---
 
 # Issue attachments
@@ -137,6 +137,19 @@ reference never falls back to a different local vault: an unreachable upstream
 returns `federation_offline`; a missing or changed route is an explicit origin
 error; a missing version at a reachable origin remains
 `attachment_content_missing`.
+
+Uploads and Docbank links record the file's lowercase hex SHA-256 digest in
+`sha256` alongside `size`. Local origin reads require valid blob hash and size
+headers from Docbank; the root checks both against its immutable version catalog
+and the requested checksum, relays verify the checksum and stream while
+forwarding, and the serving daemon checks both against the saved reference
+before sending headers. Each hop verifies the hash and actual byte count while
+streaming, withholding the final chunk until both match. Invalid headers or a
+size or checksum disagreement return `attachment_content_invalid`. A failure
+after streaming starts aborts the response; it does not publish a complete
+successful file. Older upstream hubs or relays that omit `X-Docbank-Blob-*`
+headers continue streaming during mixed-version upgrades, and legacy unmarked
+references retain local resolution.
 
 Signed uploads use bounded temporary disk files for digest verification at
 each hop. The 256 MiB file limit remains. Transfer failures or a denied final

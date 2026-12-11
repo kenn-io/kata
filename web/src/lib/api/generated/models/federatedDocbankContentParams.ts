@@ -5,4 +5,5 @@
 export type FederatedDocbankContentParams = {
   project_uid: string
   origin: string
+  sha256?: string
 }
