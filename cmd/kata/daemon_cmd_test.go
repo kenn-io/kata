@@ -1001,6 +1001,34 @@ func TestAutostartDaemonPublishesRuntimeThenExitsAfterIdleTimeout(t *testing.T) 
 	require.ErrorIs(t, err, os.ErrNotExist, "idle exit left a discoverable runtime record")
 }
 
+func TestDaemonRestrictsUnixSocketToOwner(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows daemons listen on TCP")
+	}
+	// Short, to stay within the Unix socket path limit.
+	runtimeDir, err := os.MkdirTemp("", "kata-rt-")
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(runtimeDir)) })
+	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
+
+	// Leave the socket as umask 022 would, without changing the process umask.
+	originalListen := listenPrimaryDaemon
+	listenPrimaryDaemon = func(ctx context.Context, endpoint kitdaemon.Endpoint, opts ...kitdaemon.ListenOption) (net.Listener, error) {
+		ln, err := kitdaemon.Listen(ctx, endpoint, opts...)
+		if err != nil {
+			return nil, err
+		}
+		return ln, os.Chmod(endpoint.Address, 0o755) //nolint:gosec // the permissive mode under test
+	}
+	t.Cleanup(func() { listenPrimaryDaemon = originalListen })
+
+	ns, _ := readRuntimeRecordFromStartedDaemon(t, "")
+
+	info, err := os.Stat(filepath.Join(ns.SocketDir, "daemon.sock"))
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+}
+
 func TestDaemonDoesNotPublishRuntimeBeforeEmbeddingInitializationCompletes(t *testing.T) {
 	resetFlags(t)
 	home := setupKataEnv(t)

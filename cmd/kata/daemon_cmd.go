@@ -1508,6 +1508,13 @@ func runDaemonProcess(
 		if err != nil {
 			return err
 		}
+		if endpoint.IsUnix() {
+			// The bind leaves the mode to the umask; clients require owner-only.
+			if err := os.Chmod(endpoint.Address, 0o600); err != nil {
+				_ = listener.Close()
+				return fmt.Errorf("restrict daemon socket permissions: %w", err)
+			}
+		}
 	}
 	defer func() { _ = listener.Close() }()
 
