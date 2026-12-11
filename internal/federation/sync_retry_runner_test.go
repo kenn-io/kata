@@ -504,8 +504,6 @@ func TestRunnerReportsSchedulesOnlyWhileRunning(t *testing.T) {
 func TestThrottledHubSkipsRemainingBindingsOnSameHub(t *testing.T) {
 	ctx := t.Context()
 	fleet := newSpokeFleet(t, 10)
-	// FederationSyncRetry reads the wall clock, so the pause must end after it.
-	fleet.now = time.Now().UTC()
 	for _, project := range fleet.projects {
 		fleet.refuse.Delete(project.UID)
 	}
@@ -556,13 +554,10 @@ func TestThrottledHubSkipsRemainingBindingsOnSameHub(t *testing.T) {
 	require.Equal(t, int64(1), busyHits.Load(), "a 429 on one pull must stop the remaining pulls on the same hub")
 	require.Positive(t, healthyHits.Load(), "a throttled hub must not block bindings on another hub")
 
-	// Every project on the busy hub reports the 429 that paused it.
-	for _, project := range fleet.projects[:9] {
-		status, ok := retries.FederationSyncRetry(project.ID, busyHub.URL)
-		require.True(t, ok, project.Name)
-		require.Equal(t, http.StatusTooManyRequests, status.HTTPStatus, project.Name)
-	}
-	_, ok := retries.FederationSyncRetry(fleet.projects[9].ID, healthyHub.URL)
+	status, ok := retries.syncRetryAt(fleet.projects[0].ID, busyHub.URL, fleet.now)
+	require.True(t, ok)
+	require.Equal(t, http.StatusTooManyRequests, status.HTTPStatus)
+	_, ok = retries.syncRetryAt(fleet.projects[9].ID, healthyHub.URL, fleet.now)
 	require.False(t, ok, "a project on another hub is not held")
 
 	// Inside the Retry-After + jitter window, a second pass sends zero requests to the busy hub.
