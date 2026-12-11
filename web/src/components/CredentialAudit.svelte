@@ -93,7 +93,7 @@
     // A restarted server refuses this session, and postFetch then opens sign-in.
     const timer = setTimeout(() => {
       switchError =
-        "Kata hasn't come back after two minutes. The switch may already be saved. After the server restarts, check Access to see whether it took effect."
+        "Kata hasn't come back after two minutes. The switch may already be saved. Once the server is back, reload this page. If Kata asks you to sign in, the switch worked. If it still says this server uses one shared token, it didn't."
       switchStep = 'idle'
     }, restartWaitMs)
     signal.addEventListener('abort', () => clearTimeout(timer))

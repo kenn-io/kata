@@ -196,7 +196,7 @@ describe('CredentialAudit', () => {
       })
       await vi.advanceTimersByTimeAsync(120_000)
       expect(screen.getByRole('alert').textContent).toContain(
-        "Kata hasn't come back after two minutes. The switch may already be saved. After the server restarts, check Access to see whether it took effect.",
+        "Kata hasn't come back after two minutes. The switch may already be saved. Once the server is back, reload this page. If Kata asks you to sign in, the switch worked. If it still says this server uses one shared token, it didn't.",
       )
       expect(screen.getByRole('button', { name: 'Switch to per-person tokens' })).not.toBeNull()
     })
