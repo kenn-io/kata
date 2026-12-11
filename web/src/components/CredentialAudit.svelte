@@ -12,11 +12,19 @@
     SearchInput,
     SelectDropdown,
     SettingsSection,
+    Spinner,
     type SelectDropdownOption,
   } from '@kenn-io/kit-ui'
   import { formatRelativeTime as ago } from '@kenn-io/kit-ui/utils/time'
 
-  import { createToken, revokeToken, type TokenOut } from '../lib/api/generated'
+  import { orvalFetch } from '../lib/api/client'
+  import {
+    createToken,
+    getSaveDaemonSettingsUrl,
+    revokeToken,
+    type saveDaemonSettingsResponse,
+    type TokenOut,
+  } from '../lib/api/generated'
   import type { MutationContext, MutationResult } from '../lib/mutations/controller'
   import { formatDay } from '../lib/kata/dates'
 
@@ -30,6 +38,13 @@
     onRefresh: () => void | Promise<void>
     pending?: boolean
     sharedToken?: boolean
+    /** Signed in with the shared token after the switch to per-person tokens. */
+    bootstrap?: boolean
+    /**
+     * Saves daemon settings on the server serving this page, bypassing the
+     * daemon switcher's proxy, which refuses them.
+     */
+    postFetch?: typeof fetch
     issuedToken?: string | undefined
     onIssued?: ((token: string) => void) | undefined
     onDismissIssued?: (() => void) | undefined
@@ -48,6 +63,8 @@
     onRefresh,
     pending = false,
     sharedToken = false,
+    bootstrap = false,
+    postFetch = fetch,
     issuedToken = undefined,
     onIssued = undefined,
     onDismissIssued = undefined,
@@ -56,6 +73,50 @@
   let actor = $state('')
   let name = $state('')
   let creating = $state(false)
+
+  const restartWaitMs = 120_000
+  // Stalled means Kata didn't come back in time; Refresh or a page reload leaves it.
+  let switchStep = $state<'idle' | 'confirming' | 'restarting' | 'stalled'>('idle')
+  let switchError = $state<string>()
+  // A failed credential load while Kata restarts repeats what the switch status says.
+  let serverAway = $derived(switchStep === 'restarting' || switchStep === 'stalled')
+  let page: AbortController | undefined
+
+  $effect(() => {
+    const abort = new AbortController()
+    page = abort
+    return () => abort.abort()
+  })
+
+  async function switchToPersonalTokens(): Promise<void> {
+    if (!onMutation || !page || pending || switchStep === 'restarting') return
+    const signal = page.signal
+    switchStep = 'restarting'
+    switchError = undefined
+    // A restarted server refuses this session, and postFetch then opens sign-in.
+    const timer = setTimeout(() => (switchStep = 'stalled'), restartWaitMs)
+    signal.addEventListener('abort', () => clearTimeout(timer))
+    let response: saveDaemonSettingsResponse | undefined
+    try {
+      response = await orvalFetch<saveDaemonSettingsResponse>(
+        getSaveDaemonSettingsUrl(),
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ require_token_identity: true }),
+          signal,
+        },
+        postFetch,
+      )
+    } catch {
+      // The server may stop before its reply arrives.
+    }
+    if (signal.aborted || !response || response.status === 200) return
+    clearTimeout(timer)
+    const failure = response.data as { error?: { message?: string } } | undefined
+    switchError = failure?.error?.message || "Couldn't switch. Try again."
+    switchStep = 'idle'
+  }
 
   async function create(): Promise<void> {
     const draft = { actor: actor.trim(), name: name.trim() }
@@ -125,6 +186,7 @@
 
 {#snippet errorIcon()}<CircleAlertIcon />{/snippet}
 {#snippet infoIcon()}<InfoIcon />{/snippet}
+{#snippet spinnerIcon()}<Spinner size={14} />{/snippet}
 
 <div class="credential-audit">
   <SettingsSection title="Tokens">
@@ -133,7 +195,10 @@
         size="sm"
         ariaLabel="Refresh credentials"
         disabled={loading}
-        onclick={() => void onRefresh()}
+        onclick={() => {
+          if (switchStep === 'stalled') switchStep = 'idle'
+          void onRefresh()
+        }}
       >
         <RefreshCwIcon size={14} aria-hidden="true" />
         <span>Refresh</span>
@@ -171,14 +236,69 @@
       </div>
     {/if}
 
-    {#if onMutation}
+    {#if switchStep === 'restarting'}
+      <Notice
+        variant="inline"
+        icon={spinnerIcon}
+        message="Restarting Kata with per-person tokens. Kata asks you to sign in when it's back."
+      />
+    {:else if switchStep === 'stalled'}
+      <Notice
+        variant="inline"
+        live
+        tone="error"
+        icon={errorIcon}
+        message="Kata hasn't come back after two minutes. The switch may already be saved. Once the server is back, reload this page to check whether it took effect."
+      />
+    {:else if onMutation}
+      {#if bootstrap && !issuedToken}
+        <Notice
+          variant="inline"
+          icon={infoIcon}
+          message="Create your own token, then open Kata in a new tab and sign in with it to change tasks."
+        />
+      {/if}
       {#if sharedToken}
-        <p class="audit-message">
-          This server uses one shared token. To create per-person tokens, set <code
-            >require_token_identity = true</code
-          >
-          in <code>[auth]</code> and restart the daemon.
-        </p>
+        {#if switchStep === 'confirming'}
+          <div role="group" aria-label="Switch to per-person tokens">
+            <Notice variant="inline" live={false} icon={infoIcon} class="switch-confirm-notice">
+              <div class="switch-confirm">
+                <p>
+                  Agents, command lines, and this browser using the shared token can still read and
+                  manage tokens, but can't change tasks until they sign in with their own. Joined
+                  servers keep syncing, but joining a new one needs an account with its own token.
+                  Kata restarts.
+                </p>
+                <p class="switch-emphasis">
+                  MCP clients stop working with their current credentials, shared or separate. Give
+                  each one its own token.
+                </p>
+                <div class="switch-actions">
+                  <Button
+                    size="sm"
+                    tone="info"
+                    surface="solid"
+                    disabled={pending}
+                    onclick={() => void switchToPersonalTokens()}>Switch and restart</Button
+                  >
+                  <Button size="sm" onclick={() => (switchStep = 'idle')}>Cancel</Button>
+                </div>
+              </div>
+            </Notice>
+          </div>
+        {:else}
+          <div class="switch-offer">
+            <p class="audit-message">This server uses one shared token.</p>
+            <Button
+              size="sm"
+              disabled={pending}
+              onclick={() => {
+                switchError = undefined
+                switchStep = 'confirming'
+              }}>Switch to per-person tokens</Button
+            >
+          </div>
+        {/if}
       {:else if creating}
         <form
           class="inline-field token-form"
@@ -210,9 +330,15 @@
         >
       {/if}
     {/if}
+    {#if switchError}
+      <Notice variant="inline" live tone="error" icon={errorIcon} message={switchError} />
+    {/if}
     {#if issuedToken}
       <Notice variant="inline" icon={infoIcon}>
         <div>Copy this token now. Kata won't show it again.</div>
+        {#if bootstrap}
+          <div>Then open Kata in a new tab and sign in with it to change tasks.</div>
+        {/if}
         <div class="token-secret">
           <CopyCommand command={issuedToken} ariaLabel="Copy token" />
           <Button size="sm" onclick={onDismissIssued}>Done</Button>
@@ -221,7 +347,9 @@
     {/if}
 
     {#if error}
-      <Notice variant="inline" live tone="error" icon={errorIcon} message={error} />
+      {#if !serverAway}
+        <Notice variant="inline" live tone="error" icon={errorIcon} message={error} />
+      {/if}
     {:else if loading && tokens.length === 0}
       <p class="audit-message" role="status">Loading credentials…</p>
     {:else if tokens.length === 0}
@@ -311,6 +439,36 @@
 
   .token-form {
     margin-top: var(--space-2);
+  }
+
+  .switch-offer,
+  .switch-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .credential-audit :global(.kit-notice.switch-confirm-notice) {
+    padding-block: var(--space-4);
+  }
+
+  .switch-confirm {
+    display: grid;
+    gap: var(--space-3);
+  }
+
+  .switch-confirm p {
+    max-width: 70ch;
+    margin: 0;
+  }
+
+  .switch-emphasis {
+    font-weight: var(--font-weight-semibold);
+  }
+
+  .switch-confirm .switch-actions {
+    margin-top: var(--space-1);
   }
 
   .token-secret {
@@ -407,6 +565,12 @@
     font-family: var(--font-mono);
     font-size: var(--font-size-xs);
     overflow-wrap: anywhere;
+  }
+
+  @media (max-width: 640px) {
+    .switch-confirm .switch-actions {
+      margin-top: var(--space-4);
+    }
   }
 
   @media (max-width: 760px) {

@@ -496,7 +496,9 @@ kata meta unset <ref> someday
 When a schedule or deadline is reached, the daemon writes the same `notify.*`
 request that `kata notify` uses for the current owner, or for the author when
 the issue is unowned. The recipient clears it with
-`kata notify <ref> --to <recipient> --clear`.
+`kata notify <ref> --to <recipient> --clear`. An issue with
+`notify_on_unblock` set to `true` gets the same kind of request when its last
+open blocker closes.
 
 ### Waiting on a person
 

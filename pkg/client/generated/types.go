@@ -2869,8 +2869,9 @@ type DaemonSettingsInput struct {
 	Backup *DaemonBackupInput `json:"backup,omitempty"`
 
 	// ConnectDocbank Connect the Docbank on the daemon's machine, as kata docbank setup --yes does, and restart the daemon.
-	ConnectDocbank *bool   `json:"connect_docbank,omitempty"`
-	Timezone       *string `json:"timezone,omitempty"`
+	ConnectDocbank       *bool   `json:"connect_docbank,omitempty"`
+	RequireTokenIdentity *bool   `json:"require_token_identity,omitempty"`
+	Timezone             *string `json:"timezone,omitempty"`
 }
 
 func (d DaemonSettingsInput) Validate() error {

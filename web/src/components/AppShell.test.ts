@@ -2679,6 +2679,59 @@ describe('AppShell', () => {
     },
   )
 
+  test.each(['from another view', 'with a typed project name', 'from the mobile drawer'] as const)(
+    'New task with no projects opens the Inbox task field %s',
+    async (start) => {
+      if (start === 'from the mobile drawer')
+        vi.stubGlobal('matchMedia', (media: string) => ({
+          matches: true,
+          media,
+          addEventListener() {},
+          removeEventListener() {},
+        }))
+      const empty = snapshot()
+      empty.catalog = []
+      empty.collection = []
+      const onNavigate = vi.fn<(route: AppRoute) => void>()
+      render(AppShell, {
+        props: {
+          route: start === 'from another view' ? { ...inboxRoute(), view: 'today' } : inboxRoute(),
+          snapshot: empty,
+          loading: false,
+          ...mutationProps(),
+          onNavigate,
+          onCreateProject: vi.fn(async () => ({ changed: true })),
+        },
+      })
+
+      if (start === 'from another view') {
+        await fireEvent.click(screen.getByRole('button', { name: 'New task' }))
+        expect(onNavigate).toHaveBeenLastCalledWith(
+          expect.objectContaining({ kind: 'kata', view: 'inbox', graph: false }),
+        )
+        expect(screen.queryByRole('textbox', { name: 'New project name' })).toBeNull()
+        return
+      }
+      if (start === 'with a typed project name') {
+        await fireEvent.click(screen.getByRole('button', { name: 'New project' }))
+        await fireEvent.input(screen.getByRole('textbox', { name: 'New project name' }), {
+          target: { value: 'example-project' },
+        })
+        await fireEvent.click(screen.getByRole('button', { name: 'New task' }))
+        expect(
+          screen.getByRole<HTMLInputElement>('textbox', { name: 'New project name' }).value,
+        ).toBe('example-project')
+      } else {
+        await fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }))
+        const drawer = screen.getByRole('dialog', { name: 'Navigation' })
+        await fireEvent.click(within(drawer).getByRole('button', { name: 'New task' }))
+        expect(screen.queryByRole('dialog', { name: 'Navigation' })).toBeNull()
+      }
+      const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
+      await waitFor(() => expect(document.activeElement).toBe(input))
+    },
+  )
+
   test.each([
     {
       name: 'a project page',
@@ -3486,10 +3539,9 @@ describe('AppShell', () => {
     expect(within(collection).getByText('No projects yet')).not.toBeNull()
     await fireEvent.click(within(collection).getByRole('button', { name: 'New project' }))
     const input = screen.getByRole('textbox', { name: 'New project name' })
-    await fireEvent.click(screen.getByRole('button', { name: 'New task' }))
     await fireEvent.input(input, { target: { value: 'example-project' } })
     await fireEvent.keyDown(input, { key: 'Enter' })
-    await waitFor(() => expect(onCreateProject).toHaveBeenCalledWith('example-project', true))
+    await waitFor(() => expect(onCreateProject).toHaveBeenCalledWith('example-project'))
     await expect(onCreateProject.mock.results[0]!.value).rejects.toThrow()
     expect(screen.queryByRole('textbox', { name: 'Quick capture' })).toBeNull()
     const existing = snapshot()
@@ -3728,58 +3780,6 @@ describe('AppShell', () => {
       })
       expect(screen.getByText(warning).getAttribute('role')).toBe('status')
       expect(screen.queryByRole('alert')).toBeNull()
-    },
-  )
-
-  test.each(['close', 'fence'])(
-    'cancels pending first-project capture after %s',
-    async (action) => {
-      const empty = snapshot()
-      empty.catalog = []
-      empty.collection = []
-      vi.stubGlobal('matchMedia', (media: string) => ({
-        matches: true,
-        media,
-        addEventListener() {},
-        removeEventListener() {},
-      }))
-      let finish = () => {}
-      const onCreateProject = vi.fn(
-        () =>
-          new Promise<{ changed: boolean }>(
-            (resolve) => (finish = () => resolve({ changed: true })),
-          ),
-      )
-      const view = render(AppShell, {
-        props: {
-          route: {
-            kind: 'kata',
-            view: 'all-open',
-            graph: false,
-            filters: { status: [], owner: [], label: [], relationship: [] },
-          },
-          snapshot: empty,
-          loading: false,
-          ...mutationProps(),
-          onNavigate: vi.fn(),
-          onCreateProject,
-        },
-      })
-      const sidebar = document.querySelector<HTMLElement>('.desktop-navigation')!
-      await fireEvent.click(within(sidebar).getByRole('button', { name: 'New task' }))
-      const drawer = screen.getByRole('dialog', { name: 'Navigation' })
-      const input = within(drawer).getByRole('textbox', { name: 'New project name' })
-      await fireEvent.input(input, { target: { value: 'example-project' } })
-      await fireEvent.keyDown(input, { key: 'Enter' })
-      await waitFor(() => expect(onCreateProject).toHaveBeenCalledWith('example-project', true))
-      if (action === 'close')
-        await fireEvent.click(within(drawer).getByRole('button', { name: 'Close' }))
-      else await view.rerender({ draftFenceGeneration: 1 })
-      finish()
-      await new Promise((resolve) => setTimeout(resolve, 0))
-      if (action === 'fence')
-        expect(screen.queryAllByRole('textbox', { name: 'New project name' })).toHaveLength(0)
-      expect(screen.queryByRole('textbox', { name: 'Quick capture' })).toBeNull()
     },
   )
 

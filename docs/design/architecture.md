@@ -237,7 +237,7 @@ changes must preserve these boundaries:
   `/mcp`, it requires its own constant-time MCP bearer (`[mcp].token_file` or
   `token_env`) outside identity mode, or each caller's database identity token
   when `[auth].require_token_identity = true` (where static `[mcp]` token
-  settings are rejected; see
+  settings are ignored; see
   [Daemon mount with identity tokens](../reference/mcp.md#daemon-mount-with-identity-tokens)).
   It skips the browser-listener `Origin` requirement unless the request carries
   browser evidence (`Origin`, Fetch Metadata, session headers, or session

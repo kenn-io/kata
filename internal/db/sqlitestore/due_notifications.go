@@ -38,6 +38,15 @@ func (d *Store) ListDueNotificationIssueIDs(ctx context.Context, now time.Time) 
 				  WHERE entry.key LIKE 'notify.%'
 				    AND CASE WHEN entry.type = 'object' THEN json_extract(entry.value, '$.from') END = 'system'
 			 )
+			 OR (json_extract(i.metadata, '$.notify_on_unblock') = 1
+			  AND EXISTS (SELECT 1 FROM links l WHERE l.type = 'blocks' AND l.to_issue_id = i.id)
+			  AND NOT EXISTS (
+				 SELECT 1 FROM links l
+				   JOIN issues blocker ON blocker.id = l.from_issue_id
+				   JOIN projects bp ON bp.id = blocker.project_id
+				  WHERE l.type = 'blocks' AND l.to_issue_id = i.id
+				    AND blocker.status = 'open' AND blocker.deleted_at IS NULL AND bp.deleted_at IS NULL
+			 ))
 		   )
 		 ORDER BY i.id`, metadata.ScheduleDueCutoff(now), metadata.ScheduleDueCutoff(now))
 	if err != nil {
@@ -111,9 +120,15 @@ func (d *Store) reconcileDueNotification(ctx context.Context, in db.ReconcileDue
 			return out, err
 		}
 	}
+	var unblocked db.Unblocked
+	if db.NotifyOnUnblock(jsontext.Value(issue.Metadata)) {
+		if unblocked, err = blockerStatesTx(ctx, tx, issue.ID); err != nil {
+			return out, err
+		}
+	}
 	patch, err := db.PlanDueNotification(
 		jsontext.Value(issue.Metadata), owner, issue.Author, in.Now,
-		in.DefaultTimezone, scheduledTimezone, history,
+		in.DefaultTimezone, scheduledTimezone, history, unblocked,
 	)
 	if err != nil {
 		// The reached event needs no recipient, so record it regardless.
@@ -133,7 +148,7 @@ func (d *Store) reconcileDueNotification(ctx context.Context, in db.ReconcileDue
 		}
 		event, err := d.insertEventTx(ctx, tx, eventInsert{
 			ProjectID: issue.ProjectID, ProjectName: projectName, IssueID: &issue.ID,
-			Type: db.ScheduledReachedEventType, Actor: "system", Payload: string(payload),
+			Type: db.ScheduledReachedEventType, Actor: db.SystemActor, Payload: string(payload),
 		})
 		if err != nil {
 			return out, err
@@ -175,7 +190,7 @@ func (d *Store) reconcileDueNotification(ctx context.Context, in db.ReconcileDue
 	}
 	event, err := d.insertEventTx(ctx, tx, eventInsert{
 		ProjectID: issue.ProjectID, ProjectName: projectName, IssueID: &issue.ID,
-		Type: "issue.metadata_updated", Actor: "system", Payload: string(payload),
+		Type: "issue.metadata_updated", Actor: db.SystemActor, Payload: string(payload),
 	})
 	if err != nil {
 		return out, err
@@ -210,9 +225,52 @@ func enabledSpokeProjectTx(ctx context.Context, tx *sql.Tx, projectID int64) (bo
 	return enabled == 1 && role == string(db.FederationRoleSpoke), nil
 }
 
+// blockerStatesSQL lists every blocker of one issue with the state flags and the
+// latest local event that closed it, deleted it, or archived its project. Only explicit events
+// count: issue.closed (native or ingested), issue.soft_deleted and
+// project.removed, with no payload inspection. A blocker that departed without
+// one (connector sync, re-run import, snapshot restatement) reports event id 0.
+// A subquery runs only for a state the blocker is in. It applies the
+// ready-queue predicate without actor authorization because the sweeper runs as
+// the system. Events match by issue id, or by uid for an event ingested without
+// a local issue row.
+var blockerStatesSQL = `
+	SELECT blocker.uid, blocker.project_id <> target.project_id, blocker.status <> 'open', blocker.deleted_at IS NOT NULL, bp.deleted_at IS NOT NULL,
+	       COALESCE(CASE WHEN blocker.status <> 'open' THEN (SELECT MAX(e.id) FROM events e WHERE e.type = 'issue.closed' AND (e.issue_id = blocker.id OR (e.issue_id IS NULL AND e.issue_uid = blocker.uid))) END, 0),
+	       COALESCE(CASE WHEN blocker.deleted_at IS NOT NULL THEN (SELECT MAX(e.id) FROM events e WHERE e.type = 'issue.soft_deleted' AND (e.issue_id = blocker.id OR (e.issue_id IS NULL AND e.issue_uid = blocker.uid))) END, 0),
+	       COALESCE(CASE WHEN bp.deleted_at IS NOT NULL THEN (SELECT MAX(e.id) FROM events e WHERE e.type = 'project.removed' AND e.project_id = bp.id) END, 0)
+	  FROM links l
+	  JOIN issues target ON target.id = l.to_issue_id
+	  JOIN issues blocker ON blocker.id = l.from_issue_id
+	  JOIN projects bp ON bp.id = blocker.project_id
+	 WHERE l.type = 'blocks' AND l.to_issue_id = ?
+	 ORDER BY blocker.id`
+
+// blockerStatesTx returns the departure of the blocker that stopped blocking
+// last, or the zero value when the issue has no blockers or any is still open.
+func blockerStatesTx(ctx context.Context, tx *sql.Tx, issueID int64) (db.Unblocked, error) {
+	rows, err := tx.QueryContext(ctx, blockerStatesSQL, issueID)
+	if err != nil {
+		return db.Unblocked{}, fmt.Errorf("read due notification blockers: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var blockers []db.BlockerState
+	for rows.Next() {
+		var b db.BlockerState
+		if err := rows.Scan(&b.UID, &b.OtherProject, &b.Closed, &b.Deleted, &b.Archived, &b.ClosedEvent, &b.DeletedEvent, &b.ArchiveEvent); err != nil {
+			return db.Unblocked{}, fmt.Errorf("scan due notification blocker: %w", err)
+		}
+		blockers = append(blockers, b)
+	}
+	if err := rows.Err(); err != nil {
+		return db.Unblocked{}, fmt.Errorf("read due notification blockers: %w", err)
+	}
+	return db.LastDeparture(blockers), nil
+}
+
 func issueMetadataHistoryTx(ctx context.Context, tx *sql.Tx, issueID int64, issueUID string) ([]db.Event, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT uid, origin_instance_uid, type, payload, hlc_physical_ms, hlc_counter, created_at
+		SELECT id, uid, origin_instance_uid, type, actor, payload, hlc_physical_ms, hlc_counter, created_at
 		  FROM events
 		 WHERE (issue_id = ? OR (issue_id IS NULL AND issue_uid = ?))
 		   AND type IN ('issue.created', 'issue.snapshot', 'issue.restated', 'issue.metadata_updated', 'issue.scheduled_reached', 'recurrence.materialized')
@@ -224,7 +282,7 @@ func issueMetadataHistoryTx(ctx context.Context, tx *sql.Tx, issueID int64, issu
 	var history []db.Event
 	for rows.Next() {
 		var event db.Event
-		if err := rows.Scan(&event.UID, &event.OriginInstanceUID, &event.Type, &event.Payload,
+		if err := rows.Scan(&event.ID, &event.UID, &event.OriginInstanceUID, &event.Type, &event.Actor, &event.Payload,
 			&event.HLCPhysicalMS, &event.HLCCounter, &event.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan due notification history: %w", err)
 		}

@@ -1,10 +1,13 @@
 package main
 
 import (
+	"cmp"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/BurntSushi/toml"
@@ -191,6 +194,119 @@ func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, configText, string(data))
 			require.Equal(t, "UTC", settings.Timezone())
+		})
+	}
+}
+
+func TestDaemonSettingsRequireTokenIdentityAlreadyOn(t *testing.T) {
+	const original = "[auth]\ntoken = 'shared'\nrequire_token_identity = true\n"
+	_, path := settingsHome(t, original)
+	settings := newDaemonSettings(config.DaemonConfig{Auth: config.AuthConfig{Token: "shared", RequireTokenIdentity: true}}, "0123456789ab", nil)
+	settings.restart = func(context.Context) error {
+		t.Error("restarted a server that already uses per-person tokens")
+		return nil
+	}
+
+	_, err := settings.Save(t.Context(), api.DaemonSettingsInput{RequireTokenIdentity: true})
+
+	require.NoError(t, err)
+	data, _, err := readDaemonConfig(path)
+	require.NoError(t, err)
+	require.Equal(t, original, string(data))
+}
+
+// Contract: a refused switch leaves config.toml byte for byte.
+func TestDaemonSettingsRequireTokenIdentityRefuses(t *testing.T) {
+	const original = "# keep\ntimezone = 'UTC'\nauth = { token = 'shared' }\n"
+	const noRestart = "This server can't restart itself, so nothing changed."
+	const changedSharedAuth = "The saved config would start Kata with a different shared token, so nothing changed."
+	paris := "Europe/Paris"
+	for _, tc := range []struct {
+		name          string
+		input         api.DaemonSettingsInput
+		cannotRestart bool
+		restartErr    error
+		message       string
+		config        string // config.toml before the save; original when empty
+		source        string // how the running token was loaded
+	}{
+		{name: "restart check fails", restartErr: errors.New("check replacement startup: exit status 1"), message: "Kata can't restart with per-person tokens, so nothing changed. The server log has the reason."},
+		{name: "cannot restart itself", cannotRestart: true, message: noRestart},
+		{name: "with a time zone", input: api.DaemonSettingsInput{Timezone: &paris}, message: "switch to per-person tokens on its own"},
+		{name: "with a backup", input: api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{}}, message: "switch to per-person tokens on its own"},
+		{name: "with Docbank", input: api.DaemonSettingsInput{ConnectDocbank: true}, message: "switch to per-person tokens on its own"},
+		{name: "config token edited", config: "[auth]\ntoken = 'edited'\n", message: changedSharedAuth},
+		{name: "config token removed", config: "timezone = 'UTC'\n", message: changedSharedAuth},
+		{name: "token env saved after start", config: "[auth]\ntoken_env = 'KATA_TEST_ROTATED_TOKEN'\n", source: "persisted_file", message: changedSharedAuth},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			text := cmp.Or(tc.config, original)
+			home, path := settingsHome(t, text)
+			t.Setenv("KATA_TEST_ROTATED_TOKEN", "rotated")
+			if tc.source == "persisted_file" {
+				writePrivateCredentialFixture(t, filepath.Join(home, "kata", "auth-token"), "shared\n")
+			}
+			for _, key := range []string{"KATA_AUTOSTART", "KATA_AUTH_TOKEN", "KATA_AUTH_TOKEN_FILE"} {
+				t.Setenv(key, "")
+			}
+			settings := newDaemonSettings(config.DaemonConfig{Timezone: "UTC", Auth: config.AuthConfig{Token: "shared", Source: tc.source}}, "0123456789ab", func(config.BackupConfig) error { return nil })
+			restarts := 0
+			if !tc.cannotRestart {
+				settings.restart = func(context.Context) error { restarts++; return tc.restartErr }
+			}
+			tc.input.RequireTokenIdentity = true
+
+			_, err := settings.Save(t.Context(), tc.input)
+
+			var refusal *api.APIError
+			require.ErrorAs(t, err, &refusal)
+			require.Equal(t, 422, refusal.Status)
+			require.Contains(t, refusal.Message, tc.message)
+			data, _, err := readDaemonConfig(path)
+			require.NoError(t, err)
+			require.Equal(t, text, string(data))
+			require.Equal(t, "UTC", settings.Timezone())
+			if tc.message == changedSharedAuth {
+				require.Zero(t, restarts, "restarted with a token that differs from the running one")
+			}
+		})
+	}
+}
+
+func TestRewriteTokenIdentity(t *testing.T) {
+	const web = "[web]\nlisten = '127.0.0.1:0'\n"
+	for _, tc := range []struct {
+		name, original string
+		token          string
+		trustPrivate   bool
+		proxyHeader    string
+		comments       []string
+	}{
+		{name: "no auth", original: "# header\n[web]\nlisten = '127.0.0.1:0'"},
+		{name: "table with comments", original: "# header\n[auth] # who can sign in\ntoken = 'shared' # keep\n" + web, token: "shared", comments: []string{"# who can sign in", "# keep"}},
+		{name: "only auth.proxy", original: "# header\n[auth.proxy]\ntrusted_actor_header = 'X-Actor'\n" + web, proxyHeader: "X-Actor"},
+		{name: "set to false", original: "# header\n[auth]\ntoken = 'shared'\nrequire_token_identity = false\n" + web, token: "shared"},
+		{name: "dotted", original: "# header\nauth.token = 'shared'\nauth.require_token_identity = false\n" + web, token: "shared"},
+		{name: "inline", original: "# header\nauth = { token = 'shared', trust_private_network = true, require_token_identity = false, proxy = { trusted_actor_header = 'X-Actor' } }\n[web]\nlisten = '127.0.0.1:0'", token: "shared", trustPrivate: true, proxyHeader: "X-Actor"},
+		{name: "byte order mark", original: "\ufeff# header\n" + web},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data, err := setAuthKeyTOML([]byte(tc.original), "require_token_identity", true)
+
+			require.NoError(t, err)
+			require.Equal(t, strings.HasPrefix(tc.original, "\ufeff"), strings.HasPrefix(string(data), "\ufeff"))
+			var doc config.DaemonConfig
+			_, err = toml.Decode(strings.TrimPrefix(string(data), "\ufeff"), &doc)
+			require.NoError(t, err, string(data))
+			require.True(t, doc.Auth.RequireTokenIdentity)
+			require.Equal(t, "127.0.0.1:0", doc.Web.Listen)
+			require.Contains(t, string(data), "# header")
+			require.Equal(t, tc.token, doc.Auth.Token)
+			require.Equal(t, tc.trustPrivate, doc.Auth.TrustPrivateNetwork)
+			require.Equal(t, tc.proxyHeader, doc.Auth.Proxy.TrustedActorHeader)
+			for _, comment := range tc.comments {
+				require.Contains(t, string(data), comment)
+			}
 		})
 	}
 }
@@ -424,4 +540,111 @@ func requireSettingsField(t *testing.T, err error, field string) {
 	require.True(t, ok, "%v", err)
 	require.Equal(t, 422, apiErr.Status)
 	require.Equal(t, map[string]any{"field": field}, apiErr.Data)
+}
+
+// Contract: an auto-started daemon ignores its environment's token in
+// per-person mode, so the switch passes when config.toml holds the running
+// token even though the environment carries a different one.
+func TestDaemonSettingsRequireTokenIdentityAutostartKeepsConfiguredToken(t *testing.T) {
+	for _, key := range []string{"KATA_AUTH_TOKEN", "KATA_AUTH_TOKEN_FILE"} {
+		t.Run(key, func(t *testing.T) {
+			home, _ := settingsHome(t, "[auth]\ntoken = 'shared'\n")
+			t.Setenv("KATA_AUTOSTART", "1")
+			t.Setenv("KATA_AUTH_TOKEN", "")
+			t.Setenv("KATA_AUTH_TOKEN_FILE", "")
+			envToken := "client-token"
+			if key == "KATA_AUTH_TOKEN_FILE" {
+				envToken = filepath.Join(home, "client-token")
+				writePrivateCredentialFixture(t, envToken, "client-token\n")
+			}
+			t.Setenv(key, envToken)
+			settings := newDaemonSettings(config.DaemonConfig{Auth: config.AuthConfig{Token: "shared"}}, "0123456789ab", nil)
+			restarts := 0
+			settings.restart = func(context.Context) error { restarts++; return nil }
+
+			_, err := settings.Save(t.Context(), api.DaemonSettingsInput{RequireTokenIdentity: true})
+
+			require.NoError(t, err)
+			require.Equal(t, 1, restarts)
+		})
+	}
+}
+
+// Contract: reverting a switch turns the flag back off and removes only the
+// auth.token_file line the switch added, leaving settings edited since and any
+// token_file the administrator saved or chose.
+func TestDaemonSettingsRevertTokenIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		source    string
+		savedFile bool   // config.toml already names the saved token file
+		chosen    bool   // the administrator names another file after the switch
+		pinned    bool   // the switch names the saved token file itself
+		wantFile  string // "", "saved", or "chosen" after the revert
+		editMade  bool   // a settings edit lands between the switch and the revert
+	}{
+		{name: "config token adds no pin", source: "config", editMade: true},
+		{name: "persisted token file", source: "persisted_file", pinned: true},
+		{name: "generated token file", source: "generated_file", pinned: true},
+		{name: "saved token file kept", source: "persisted_file", savedFile: true, wantFile: "saved"},
+		{name: "token file edited after the switch kept", source: "persisted_file", chosen: true, pinned: true, wantFile: "chosen"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, path := settingsHome(t, "# keep\ntimezone = 'UTC'\n[auth]\ntoken = 'running'\n")
+			t.Setenv("KATA_AUTOSTART", "")
+			t.Setenv("KATA_AUTH_TOKEN", "")
+			t.Setenv("KATA_AUTH_TOKEN_FILE", "")
+			home := filepath.Dir(filepath.Dir(path))
+			tokenPath := filepath.Join(home, "kata", "auth-token")
+			writePrivateCredentialFixture(t, tokenPath, "running\n")
+			chosen := filepath.Join(home, "chosen-token")
+			writePrivateCredentialFixture(t, chosen, "chosen\n")
+			if tc.source != "config" {
+				require.NoError(t, os.WriteFile(path, []byte("# keep\ntimezone = 'UTC'\n"), 0o600))
+			}
+			if tc.savedFile {
+				require.NoError(t, os.WriteFile(path, []byte("[auth]\ntoken_file = '"+filepath.ToSlash(tokenPath)+"'\n"), 0o600))
+			}
+			settings := newDaemonSettings(config.DaemonConfig{Auth: config.AuthConfig{Token: "running", Source: tc.source}}, "0123456789ab", nil)
+			var revert func()
+			restarts := 0
+			settings.restart = func(context.Context) error { restarts++; revert = settings.revertTokenIdentity; return nil }
+
+			_, err := settings.Save(t.Context(), api.DaemonSettingsInput{RequireTokenIdentity: true})
+			require.NoError(t, err)
+			require.Equal(t, 1, restarts)
+			switched, err := config.ReadDaemonConfig()
+			require.NoError(t, err)
+			require.True(t, switched.Auth.RequireTokenIdentity)
+			require.Equal(t, "running", switched.Auth.Token)
+			if tc.pinned {
+				require.Equal(t, tokenPath, switched.Auth.TokenFile)
+			}
+			saved, _, err := readDaemonConfig(path)
+			require.NoError(t, err)
+			if tc.chosen {
+				saved, err = setAuthKeyTOML(saved, "token_file", chosen)
+				require.NoError(t, err)
+			}
+			if tc.editMade {
+				saved = append(saved, []byte("[web]\nlisten = '127.0.0.1:0'\n")...)
+			}
+			require.NoError(t, os.WriteFile(path, saved, 0o600))
+
+			revert()
+
+			data, _, err := readDaemonConfig(path)
+			require.NoError(t, err)
+			after, err := config.ReadDaemonConfig()
+			require.NoError(t, err)
+			require.False(t, after.Auth.RequireTokenIdentity, string(data))
+			want := map[string]string{"": "", "saved": tokenPath, "chosen": chosen}[tc.wantFile]
+			require.Equal(t, filepath.ToSlash(want), filepath.ToSlash(after.Auth.TokenFile), string(data))
+			if tc.editMade {
+				require.Equal(t, "running", after.Auth.Token)
+				require.Equal(t, "127.0.0.1:0", after.Web.Listen)
+				require.Contains(t, string(data), "# keep")
+			}
+		})
+	}
 }

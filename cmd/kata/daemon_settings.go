@@ -24,8 +24,8 @@ import (
 )
 
 // daemonSettings saves the default time zone and backup schedule to
-// config.toml and applies them to the running daemon. It also connects a
-// Docbank by running `kata docbank setup`.
+// config.toml and applies them to the running daemon. It can connect Docbank
+// or switch to per-person tokens, both of which require a restart.
 type daemonSettings struct {
 	mu          sync.Mutex
 	config      config.DaemonConfig
@@ -41,6 +41,12 @@ type daemonSettings struct {
 	generation        string
 	docbankConnecting bool
 	docbankError      string
+	// restart checks that the saved config can start, then replaces the
+	// daemon. It is nil when the daemon can't restart itself.
+	restart func(context.Context) error
+	// pinnedTokenFile records that the last switch added auth.token_file, so
+	// a revert removes only a key the switch wrote.
+	pinnedTokenFile bool
 }
 
 func newDaemonSettings(cfg config.DaemonConfig, storageID string, backups func(config.BackupConfig) error) *daemonSettings {
@@ -138,7 +144,12 @@ func (s *daemonSettings) statusLocked() api.DaemonSettings {
 	return status
 }
 
-func (s *daemonSettings) applyLocked(cfg config.DaemonConfig, input api.DaemonSettingsInput) error {
+func (s *daemonSettings) applyLocked(ctx context.Context, cfg config.DaemonConfig, input api.DaemonSettingsInput) error {
+	if input.RequireTokenIdentity {
+		if err := s.switchTokenIdentity(ctx, cfg); err != nil {
+			return err
+		}
+	}
 	if input.Backup != nil {
 		if err := s.backups(cfg.Backup); err != nil {
 			return settingsValidationError("backup.dir", err.Error())
@@ -148,6 +159,20 @@ func (s *daemonSettings) applyLocked(cfg config.DaemonConfig, input api.DaemonSe
 	if input.Timezone != nil {
 		s.config.Timezone = cfg.Timezone
 		s.zone.Store(&cfg.Timezone)
+	}
+	return nil
+}
+
+// switchTokenIdentity restarts into per-person tokens once the saved config
+// resolves to the shared token the daemon is running with, so the restart
+// can't lock out the clients using it.
+func (s *daemonSettings) switchTokenIdentity(ctx context.Context, next config.DaemonConfig) error {
+	if next.Auth.Token != s.config.Auth.Token {
+		return settingsValidationError("require_token_identity", "The saved config would start Kata with a different shared token, so nothing changed.")
+	}
+	if err := s.restart(ctx); err != nil {
+		slog.Warn("switch to per-person tokens failed", "err", err)
+		return settingsValidationError("require_token_identity", "Kata can't restart with per-person tokens, so nothing changed. The server log has the reason.")
 	}
 	return nil
 }
@@ -169,7 +194,7 @@ func settingsValidationError(field, message string) error {
 // daemon can't apply the result, it restores the file. A Docbank connection
 // starts after any other settings are saved.
 func (s *daemonSettings) Save(ctx context.Context, input api.DaemonSettingsInput) (api.DaemonSettings, error) {
-	status, err := s.save(input)
+	status, err := s.save(ctx, input)
 	if err != nil {
 		return api.DaemonSettings{}, err
 	}
@@ -177,9 +202,12 @@ func (s *daemonSettings) Save(ctx context.Context, input api.DaemonSettingsInput
 	return status, nil
 }
 
-func (s *daemonSettings) save(input api.DaemonSettingsInput) (api.DaemonSettings, error) {
+func (s *daemonSettings) save(ctx context.Context, input api.DaemonSettingsInput) (api.DaemonSettings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.config.Auth.RequireTokenIdentity {
+		input.RequireTokenIdentity = false
+	}
 	if input.Backup != nil {
 		input.Backup.Dir = strings.TrimSpace(input.Backup.Dir)
 	}
@@ -194,7 +222,12 @@ func (s *daemonSettings) save(input api.DaemonSettingsInput) (api.DaemonSettings
 	if err != nil {
 		return api.DaemonSettings{}, err
 	}
-	proposed, err := rewriteSettingsTOML(original, input)
+	var proposed []byte
+	if input.RequireTokenIdentity {
+		proposed, err = s.switchTokenIdentityTOML(original)
+	} else {
+		proposed, err = rewriteSettingsTOML(original, input)
+	}
 	if err != nil {
 		return api.DaemonSettings{}, err
 	}
@@ -203,7 +236,7 @@ func (s *daemonSettings) save(input api.DaemonSettingsInput) (api.DaemonSettings
 	}
 	next, err := config.ReadDaemonConfig()
 	if err == nil {
-		err = s.applyLocked(*next, input)
+		err = s.applyLocked(ctx, *next, input)
 	}
 	if err != nil {
 		_, restoreErr := restoreConfigSnapshot(path, original, existed, proposed)
@@ -216,6 +249,9 @@ func (s *daemonSettings) save(input api.DaemonSettingsInput) (api.DaemonSettings
 }
 
 func (s *daemonSettings) validate(input api.DaemonSettingsInput) error {
+	if input.RequireTokenIdentity {
+		return s.validateTokenIdentity(input)
+	}
 	if input.ConnectDocbank && s.startHelper == nil {
 		return settingsValidationError("connect_docbank", "this daemon can't restart itself; run `kata docbank setup`")
 	}
@@ -251,6 +287,171 @@ func (s *daemonSettings) validate(input api.DaemonSettingsInput) error {
 		return err
 	}
 	return nil
+}
+
+func (s *daemonSettings) validateTokenIdentity(input api.DaemonSettingsInput) error {
+	refuse := func(message string) error { return settingsValidationError("require_token_identity", message) }
+	switch {
+	case input.Timezone != nil || input.Backup != nil || input.ConnectDocbank:
+		return refuse("switch to per-person tokens on its own")
+	case s.restart == nil:
+		return refuse("This server can't restart itself, so nothing changed.")
+	}
+	return nil
+}
+
+// revertTokenIdentity turns a saved per-person-token switch back off after
+// the restart helper failed once Save had returned, so a later manual restart
+// can't apply a switch the admin was told failed. It changes only that key and
+// leaves any other edit made since.
+func (s *daemonSettings) revertTokenIdentity() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	path, err := config.DaemonConfigPath()
+	if err == nil {
+		var data []byte
+		var existed bool
+		data, existed, err = readDaemonConfig(path)
+		if err == nil && existed {
+			var reverted []byte
+			if reverted, err = s.revertTokenIdentityTOML(data); err == nil {
+				err = writeConfigSnapshot(path, data, existed, reverted)
+			}
+		}
+	}
+	if err != nil {
+		slog.Warn("turn per-person tokens back off after a failed restart", "err", err)
+	}
+}
+
+// switchTokenIdentityTOML turns per-person tokens on. When the daemon runs on
+// the saved auth-token file, it also names that file as auth.token_file so the
+// restart keeps the same bootstrap token without a startup fallback.
+func (s *daemonSettings) switchTokenIdentityTOML(data []byte) ([]byte, error) {
+	s.pinnedTokenFile = false
+	switched, err := setAuthKeyTOML(data, "require_token_identity", true)
+	if err != nil || !s.pinsSavedToken(data) {
+		return switched, err
+	}
+	path, err := persistedTokenPath()
+	if err != nil {
+		return nil, err
+	}
+	pinned, err := setAuthKeyTOML(switched, "token_file", path)
+	s.pinnedTokenFile = err == nil
+	return pinned, err
+}
+
+// pinsSavedToken reports whether the switch should name the saved auth-token
+// file in data: the daemon started on that file, found or generated, and the
+// administrator saved no token source of their own there, which the comparison
+// in switchTokenIdentity checks instead.
+func (s *daemonSettings) pinsSavedToken(data []byte) bool {
+	var saved struct {
+		Auth struct {
+			TokenFile string `toml:"token_file"`
+			TokenEnv  string `toml:"token_env"`
+		} `toml:"auth"`
+	}
+	err := toml.Unmarshal(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}), &saved)
+	return err == nil && (s.config.Auth.Source == "persisted_file" || s.config.Auth.Source == "generated_file") &&
+		saved.Auth.TokenFile == "" && saved.Auth.TokenEnv == ""
+}
+
+// revertTokenIdentityTOML undoes switchTokenIdentityTOML, removing
+// auth.token_file only when the switch added it.
+func (s *daemonSettings) revertTokenIdentityTOML(data []byte) ([]byte, error) {
+	reverted, err := setAuthKeyTOML(data, "require_token_identity", false)
+	if err != nil || !s.pinnedTokenFile {
+		return reverted, err
+	}
+	return dropSavedTokenFileTOML(reverted)
+}
+
+func persistedTokenPath() (string, error) {
+	home, err := config.KataHome()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Abs(filepath.Join(home, "auth-token"))
+}
+
+// dropSavedTokenFileTOML removes auth.token_file only while it still names the
+// saved auth-token file, leaving a path the administrator edited in since.
+func dropSavedTokenFileTOML(data []byte) ([]byte, error) {
+	path, err := persistedTokenPath()
+	if err != nil {
+		return nil, err
+	}
+	var saved struct {
+		Auth struct {
+			TokenFile string `toml:"token_file"`
+		} `toml:"auth"`
+	}
+	if err := toml.Unmarshal(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}), &saved); err != nil || saved.Auth.TokenFile != path {
+		return data, err
+	}
+	return setAuthKeyTOML(data, "token_file", nil)
+}
+
+// setAuthKeyTOML sets an auth key, or removes it when value is nil, keeping
+// the rest of the text and its comments.
+func setAuthKeyTOML(data []byte, key string, value any) ([]byte, error) {
+	bom := []byte{0xef, 0xbb, 0xbf}
+	hasBOM := bytes.HasPrefix(data, bom)
+	data = bytes.TrimPrefix(data, bom)
+	var setting []byte
+	if value != nil {
+		encoded, err := toml.Marshal(map[string]any{key: value})
+		if err != nil {
+			return nil, err
+		}
+		setting = encoded
+	}
+	inline := false
+	rewritten, inserted, err := rewriteTOMLKeys(data, []string{"auth"}, setting, func(path []string, node *unstable.Node) bool {
+		if slices.Equal(path, []string{"auth"}) && node.Value().Kind == unstable.InlineTable {
+			inline = true
+			return true
+		}
+		return slices.Equal(path, []string{"auth", key})
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out bytes.Buffer
+	if hasBOM {
+		out.Write(bom)
+	}
+	if !inserted && !inline && value != nil {
+		// A dotted key also works beside other dotted auth keys or an
+		// [auth.*] subtable.
+		out.WriteString("auth." + string(setting))
+	}
+	out.Write(rewritten)
+	if inline {
+		// TOML doesn't let other lines extend an inline table, so it becomes
+		// an [auth] section.
+		var document map[string]any
+		if err := toml.Unmarshal(data, &document); err != nil {
+			return nil, err
+		}
+		auth, _ := document["auth"].(map[string]any)
+		if value != nil {
+			auth[key] = value
+		} else {
+			delete(auth, key)
+		}
+		encoded, err := toml.Marshal(map[string]any{"auth": auth})
+		if err != nil {
+			return nil, err
+		}
+		if len(rewritten) > 0 && rewritten[len(rewritten)-1] != '\n' {
+			out.WriteByte('\n')
+		}
+		out.Write(encoded)
+	}
+	return out.Bytes(), nil
 }
 
 // checkBackupFolder creates the folder when requested and checks that the

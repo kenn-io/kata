@@ -2,6 +2,7 @@ package notification
 
 import (
 	"encoding/json"
+	"encoding/json/jsontext"
 	"strings"
 	"testing"
 
@@ -70,4 +71,51 @@ func TestParseAutomaticRequiresTheCompleteCanonicalShape(t *testing.T) {
 	}
 	_, ok := ParseAutomatic("notify.not-base64!", json.RawMessage(valid[0].raw))
 	assert.False(t, ok)
+}
+
+func TestUnblockedRequestListsItsBlockers(t *testing.T) {
+	key := MetadataKey("worker-a")
+	const first, second = "01ARZ3NDEKTSV4RRFFQ69G5FA1", "01ARZ3NDEKTSV4RRFFQ69G5FA2"
+	raw, err := MarshalSystem(Unblocked, first+","+second)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"from":"system","message":"No open blockers remain.","blockers":["`+first+`","`+second+`"]}`, string(raw))
+	got, ok := ParseAutomatic(key, raw)
+	require.True(t, ok)
+	assert.Equal(t, Automatic{Recipient: "worker-a", Kind: Unblocked, SourceValue: first + "," + second}, got)
+	assert.Equal(t, []string{first, second}, IssueReferences(raw))
+
+	// A blocker in another project is marked first, without its UID.
+	raw, err = MarshalSystem(Unblocked, OtherProjectBlocker+","+first)
+	require.NoError(t, err)
+	got, ok = ParseAutomatic(key, raw)
+	require.True(t, ok)
+	assert.Equal(t, OtherProjectBlocker+","+first, got.SourceValue)
+	assert.Equal(t, []string{OtherProjectBlocker, first}, IssueReferences(raw))
+
+	// The message names no blocker, and an unblock request lists at least one.
+	for _, source := range []string{"", "abcd", second + "," + first, first + "," + first, first + "," + OtherProjectBlocker, OtherProjectBlocker + "," + OtherProjectBlocker} {
+		_, err = MarshalSystem(Unblocked, source)
+		require.Error(t, err, source)
+	}
+	for _, slot := range []string{
+		`{"from":"system","message":"No open blockers remain. ","blockers":["` + first + `"]}`,
+		`{"from":"system","message":"No open blockers remain"}`,
+		`{"from":"system","message":"No open blockers remain."}`,
+		`{"from":"system","message":"No open blockers remain.","blockers":[]}`,
+		`{"from":"system","message":"Deadline reached: 2026-09-16","blockers":["` + first + `"]}`,
+	} {
+		_, ok := ParseAutomatic(key, jsontext.Value(slot))
+		assert.False(t, ok, slot)
+	}
+	assert.Equal(t, []string{"<invalid>"}, IssueReferences(jsontext.Value(`{"blockers":"`+first+`"}`)))
+}
+
+// A move event carries the moved issue's metadata in its snapshot, so reads
+// must see its notification slots as they see an issue.snapshot's.
+func TestWalkEventPayloadVisitsMoveSnapshotSlots(t *testing.T) {
+	payload := jsontext.Value(`{"snapshot":{"metadata":{"notify.d29ya2Vy":{"from":"lead","message":"private"}}},"to_project_uid":"p"}`)
+	projected, err := WalkEventPayload(payload, "issue.moved", func(jsontext.Value) (bool, error) { return false, nil })
+	require.NoError(t, err)
+	assert.NotContains(t, string(projected), "private")
+	assert.Contains(t, string(projected), "to_project_uid")
 }
