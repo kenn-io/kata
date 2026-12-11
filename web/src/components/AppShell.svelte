@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
   import { MediaQuery } from 'svelte/reactivity'
   import {
     Button,
@@ -345,7 +345,8 @@
   let captureOpen = $state(false)
   let mobileNavigationOpen = $state(false)
   let detailBeside = $state(false)
-  let creationIntent = $state<'project' | 'task' | null>(null)
+  let creationIntent = $state<'project' | null>(null)
+  let firstTaskSection = $state<HTMLElement>()
   const mediumScreen = new MediaQuery(MEDIA.medium)
   let linkFilters = $state(createKataLinkFilters('all'))
   let navigationGeneration = $state(0)
@@ -814,7 +815,7 @@
     await onCreateIssue(title, undefined, created)
   }
 
-  function beginNewTask(): void {
+  async function beginNewTask(): Promise<void> {
     if (newTaskBlockedReason) return
     closeNavigation()
     if (scopedAuthority) {
@@ -822,18 +823,21 @@
       return
     }
     if (projection.projects.length === 0) {
-      beginProjectCreation('task')
+      // A task needs no project: the Inbox's first-task field saves it there.
+      openView('inbox')
+      await tick()
+      firstTaskSection?.querySelector('input')?.focus()
       return
     }
     captureOpen = true
   }
 
-  function beginProjectCreation(intent: 'project' | 'task' = 'project'): void {
+  function beginProjectCreation(): void {
     if (projectCreationBlockedReason) return
     if (mediumScreen.current) mobileNavigationOpen = true
     else if (preferences.sidebarCollapsed)
       onPreferencesChange({ ...preferences, sidebarCollapsed: false })
-    creationIntent = intent
+    creationIntent = 'project'
   }
 
   function openAddRepository(): void {
@@ -849,16 +853,6 @@
     linkWarning = warning ? { projectUID, message: warning } : undefined
     addRepositoryOpen = false
     openProject(projectUID)
-  }
-
-  async function createProject(name: string): Promise<KataCreatedProject> {
-    const task = creationIntent === 'task'
-    const result = await onCreateProject(name, task)
-    if (task && creationIntent === 'task') {
-      mobileNavigationOpen = false
-      captureOpen = true
-    }
-    return result
   }
 
   function submitCapture(title: string, projectUID?: string): void | Promise<void> {
@@ -1023,6 +1017,7 @@
       <!-- One QuickCapture instance across the empty and filled states keeps a draft's focus. -->
       <div class={['first-run-paths', { setup: workspaceEmpty }]}>
         <section
+          bind:this={firstTaskSection}
           class="first-run-path"
           aria-labelledby={workspaceEmpty ? 'first-run-task-title' : undefined}
         >
@@ -1155,7 +1150,7 @@
     onOpenSettings={openSettings}
     onOpenView={openView}
     onOpenProject={openProject}
-    onCreateProject={createProject}
+    {onCreateProject}
     onAddRepository={repositoryLinkAvailable ? openAddRepository : undefined}
   >
     {#snippet header()}

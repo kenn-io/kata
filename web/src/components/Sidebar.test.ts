@@ -325,7 +325,7 @@ describe('Sidebar', () => {
   })
 
   it('discards its local draft when shared project creation ends', async () => {
-    const view = renderSidebar({ creationIntent: 'task' })
+    const view = renderSidebar({ creationIntent: 'project' })
     await fireEvent.input(screen.getByRole('textbox', { name: 'New project name' }), {
       target: { value: 'cancelled-project' },
     })

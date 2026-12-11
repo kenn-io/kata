@@ -28,7 +28,7 @@
     searchFilters: KataTaskSearchFilters
     /** Why project creation is blocked; undefined when it is allowed. */
     projectCreationBlockedReason: string | undefined
-    creationIntent?: 'project' | 'task' | null
+    creationIntent?: 'project' | null
     draftFenceGeneration?: number | undefined
     settingsActive?: boolean | undefined
     header?: Snippet | undefined

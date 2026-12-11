@@ -3215,7 +3215,7 @@ describe('App', () => {
   })
 
   it.each(['success', 'creation refusal', 'designation retry', 'conflict', 'event overlap'])(
-    'creates the first project as Inbox before opening task capture: %s',
+    'creates the Inbox from the first task New task opens: %s',
     async (outcome) => {
       history.replaceState(null, '', '/kata#direct=1')
       sessionStorage.setItem(
@@ -3308,8 +3308,9 @@ describe('App', () => {
       )
       render(App)
       await fireEvent.click(await screen.findByRole('button', { name: 'New task' }))
-      const input = screen.getByRole('textbox', { name: 'New project name' })
-      await fireEvent.input(input, { target: { value: 'example-project' } })
+      const input = await screen.findByRole('textbox', { name: 'Quick capture' })
+      await waitFor(() => expect(document.activeElement).toBe(input))
+      await fireEvent.input(input, { target: { value: 'Book flights' } })
       await fireEvent.keyDown(input, { key: 'Enter' })
       if (
         outcome === 'creation refusal' ||
@@ -3336,33 +3337,29 @@ describe('App', () => {
         expect(recoveryReads).toBe(1)
         if (outcome !== 'conflict') await fireEvent.keyDown(input, { key: 'Enter' })
       }
-      if (outcome !== 'conflict') {
-        const dialog = await screen.findByRole('dialog', { name: 'New task' })
-        expect(within(dialog).getByRole('textbox', { name: 'Quick capture' })).not.toBeNull()
-      }
-      const designation = requests.findLast(
-        (request) =>
-          request.method === 'POST' &&
-          new URL(request.url).pathname === '/api/v1/projects/7/metadata',
-      )!
+      const designated = () =>
+        requests.findLast(
+          (request) =>
+            request.method === 'POST' &&
+            new URL(request.url).pathname === '/api/v1/projects/7/metadata',
+        )
+      await waitFor(() => expect(designated()).toBeDefined())
+      const designation = designated()!
       expect(await designation.json()).toEqual({ actor: 'kata-web', patch: { role: 'inbox' } })
       expect(designation.headers.get('If-Match')).toBe('"rev-1"')
       if (outcome === 'conflict') return
-      expect(screen.getByRole('dialog', { name: 'New task' }).textContent).toContain(
-        'example-project',
-      )
       if (outcome === 'event overlap') {
-        expect(release).toBeDefined()
+        await waitFor(() => expect(release).toBeDefined())
         release!()
-        await waitFor(() =>
-          expect(
-            within(screen.getByRole('dialog', { name: 'New task' })).getByRole<HTMLInputElement>(
-              'textbox',
-              { name: 'Quick capture' },
-            ).disabled,
-          ).toBe(false),
-        )
       }
+      await waitFor(() => {
+        const issue = requests.findLast(
+          (request) =>
+            request.method === 'POST' &&
+            new URL(request.url).pathname === '/api/v1/projects/7/issues',
+        )
+        expect(issue).toBeDefined()
+      })
     },
   )
 
