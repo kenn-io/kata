@@ -85,11 +85,28 @@ class DraftMap<T> {
   }
 }
 
-interface Stored extends Partial<Omit<BodyDraft, 'text'>> {
+interface Stored {
   text?: unknown
   login?: unknown
-  reply?: KataCommentReplyIntent
-  stale?: boolean
+  start?: unknown
+  titleStart?: unknown
+  revision?: unknown
+  conflict?: unknown
+  reply?: unknown
+  stale?: unknown
+}
+
+function validReply(value: unknown): value is KataCommentReplyIntent {
+  if (!value || typeof value !== 'object') return false
+  const reply = value as Record<string, unknown>
+  return (
+    typeof reply.replyTo === 'string' &&
+    (reply.kind === 'reply' ||
+      reply.kind === 'confirm' ||
+      reply.kind === 'refute' ||
+      reply.kind === 'supersede') &&
+    typeof reply.force === 'boolean'
+  )
 }
 
 export function encodeBody(draft: BodyDraft) {
@@ -165,13 +182,24 @@ export class TaskDrafts {
         !v ||
         typeof v.text !== 'string' ||
         v.login !== (this.loginID() ?? null) ||
-        (kind === 'body' && this.wasRenewed)
+        (kind === 'body' &&
+          (this.wasRenewed ||
+            typeof v.start !== 'string' ||
+            typeof v.titleStart !== 'string' ||
+            (v.revision !== undefined && typeof v.revision !== 'number') ||
+            typeof v.conflict !== 'boolean')) ||
+        (kind === 'comment' &&
+          (typeof v.stale !== 'boolean' || (v.reply !== undefined && !validReply(v.reply))))
       ) {
         this.storage.discard(key)
         return undefined
       }
       if (kind === 'body') return { ...v, fromWrite: true } as BodyDraft
-      return { text: v.text, reply: v.reply, fence: this.wasRenewed || v.stale ? -1 : undefined }
+      return {
+        text: v.text,
+        reply: v.reply as KataCommentReplyIntent | undefined,
+        fence: this.wasRenewed || v.stale ? -1 : undefined,
+      }
     } catch {
       return undefined
     }
