@@ -62,19 +62,6 @@ describe('task draft storage', () => {
     expect(new TaskDrafts(scope, login).comments.take('task', take)?.text).toBe('original')
   })
 
-  it('retains a failed submission after repeated task switches', () => {
-    const drafts = new TaskDrafts(scope, login)
-    const token = {}
-    const draft = { text: 'unsent', fence: 1 }
-    drafts.sync('comment', 'task', encodeComment(draft, 1))
-    drafts.comments.park('task', draft, token)
-    expect(drafts.comments.take('task', take)).toBeUndefined()
-    expect(drafts.comments.take('task', take)).toBeUndefined()
-    drafts.comments.settle('task', token, false)
-    expect(drafts.comments.take('task', take)?.text).toBe('unsent')
-    expect(new TaskDrafts(scope, login).comments.take('task', take)?.text).toBe('unsent')
-  })
-
   it('preserves the stale comment flag', () => {
     const first = new TaskDrafts(scope, login)
     first.sync('comment', 'task', encodeComment({ text: 'reply', fence: 1 }, 2))
@@ -123,10 +110,13 @@ describe('task draft storage', () => {
     const draft = { text: 'reply', fence: 1 }
     first.sync('comment', 'task', encodeComment(draft, 1))
     first.comments.park('task', draft, token)
+    expect(first.comments.take('task', take)).toBeUndefined()
+    expect(first.comments.take('task', take)).toBeUndefined()
     first.sync('comment', 'task', undefined)
     expect(new TaskDrafts(scope, login).comments.take('task', take)?.text).toBe('reply')
     first.comments.settle('task', token, false)
     expect(first.comments.take('task', take)?.text).toBe('reply')
+    expect(new TaskDrafts(scope, login).comments.take('task', take)?.text).toBe('reply')
   })
   it('removes a successfully saved parked draft', () => {
     const first = new TaskDrafts(scope, login)

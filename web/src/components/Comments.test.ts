@@ -101,7 +101,7 @@ describe('Comments', () => {
   describe('drafts kept while away', () => {
     const composer = () => screen.getByLabelText<HTMLTextAreaElement>('Comment')
 
-    it('keeps the reply target and kind', async () => {
+    it.each(['same drafts', 'reload'])('keeps the reply target and kind after %s', async (how) => {
       const drafts = new TaskDrafts()
       const first = renderComments({
         drafts,
@@ -111,7 +111,7 @@ describe('Comments', () => {
         target: { value: 'Evidence typed for the confirmation' },
       })
       first.unmount()
-      renderComments({ drafts })
+      renderComments({ drafts: how === 'reload' ? new TaskDrafts() : drafts })
       expect(screen.getByLabelText<HTMLTextAreaElement>('Reply evidence').value).toBe(
         'Evidence typed for the confirmation',
       )
@@ -120,44 +120,8 @@ describe('Comments', () => {
       ).toBe('true')
     })
 
-    it('restores the text and reply target after a reload', async () => {
-      const first = renderComments({
-        drafts: new TaskDrafts(),
-        initialReply: { replyTo: 'target-one', kind: 'confirm', force: false },
-      })
-      await fireEvent.input(screen.getByLabelText('Reply evidence'), {
-        target: { value: 'Evidence typed before the reload' },
-      })
-      first.unmount()
+    it('forgets stored text when the composer is emptied', async () => {
       renderComments({ drafts: new TaskDrafts() })
-      expect(screen.getByLabelText<HTMLTextAreaElement>('Reply evidence').value).toBe(
-        'Evidence typed before the reload',
-      )
-      expect(
-        screen.getByRole('radio', { name: 'Confirm, with evidence' }).getAttribute('aria-checked'),
-      ).toBe('true')
-    })
-
-    it('stays unpostable after a reload when the text predates a renewal', async () => {
-      const view = renderComments({ drafts: new TaskDrafts(), draftFenceGeneration: 1 })
-      await fireEvent.input(composer(), { target: { value: 'Old authority draft' } })
-      await view.rerender({ draftFenceGeneration: 2 })
-      view.unmount()
-      renderComments({ drafts: new TaskDrafts(), draftFenceGeneration: 2 })
-      expect(composer().value).toBe('Old authority draft')
-      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add comment' }).disabled).toBe(
-        true,
-      )
-    })
-
-    it('forgets the stored text once the post succeeds or the composer is emptied', async () => {
-      const view = renderComments({ drafts: new TaskDrafts() })
-      await fireEvent.input(composer(), { target: { value: 'Sent text' } })
-      await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
-      await new Promise((resolve) => setTimeout(resolve))
-      view.unmount()
-      renderComments({ drafts: new TaskDrafts() })
-      expect(composer().value).toBe('')
       await fireEvent.input(composer(), { target: { value: 'Typed, then cleared' } })
       await fireEvent.input(composer(), { target: { value: '' } })
       cleanup()
@@ -179,23 +143,30 @@ describe('Comments', () => {
       expect(composer().value).toBe('Text in flight')
     })
 
-    it('stays unpostable when the session renewed while the user was away', async () => {
+    it.each(['same drafts', 'reload'])('stays unpostable after renewal with %s', async (how) => {
       const drafts = new TaskDrafts()
       const first = renderComments({ drafts, draftFenceGeneration: 1 })
       await fireEvent.input(composer(), { target: { value: 'Old authority draft' } })
+      if (how === 'reload') await first.rerender({ draftFenceGeneration: 2 })
       first.unmount()
       const submit = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Add comment' })
-      const second = renderComments({ drafts, draftFenceGeneration: 1 })
-      expect(submit().disabled).toBe(false)
-      second.unmount()
-      renderComments({ drafts, draftFenceGeneration: 2 })
+      if (how === 'same drafts') {
+        const second = renderComments({ drafts, draftFenceGeneration: 1 })
+        expect(submit().disabled).toBe(false)
+        second.unmount()
+      }
+      renderComments({ drafts: how === 'reload' ? new TaskDrafts() : drafts, draftFenceGeneration: 2 })
       expect(composer().value).toBe('Old authority draft')
       expect(submit().disabled).toBe(true)
     })
 
-    it.each(['after the post succeeds', 'while the post runs'])(
-      'shows an empty composer when the user leaves %s',
-      async (when) => {
+    it.each([
+      { when: 'after the post succeeds', reload: false },
+      { when: 'after the post succeeds', reload: true },
+      { when: 'while the post runs', reload: false },
+    ])(
+      'shows an empty composer when the user leaves $when (reload: $reload)',
+      async ({ when, reload }) => {
         const drafts = new TaskDrafts()
         const post = deferred<boolean>()
         if (when === 'after the post succeeds') post.resolve(true)
@@ -203,7 +174,7 @@ describe('Comments', () => {
         await fireEvent.input(composer(), { target: { value: 'Posted text' } })
         await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
         first.unmount()
-        renderComments({ drafts })
+        renderComments({ drafts: reload ? new TaskDrafts() : drafts })
         expect(composer().value).toBe('')
         post.resolve(true)
         await new Promise((resolve) => setTimeout(resolve))
