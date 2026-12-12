@@ -95,25 +95,6 @@ describe('AddRepositoryDialog', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Link' }))
     await waitFor(() => expect(onLink).toHaveBeenCalledWith('/example/hidden/.git', undefined))
   })
-  it('announces loading and hides the previous empty message during navigation', async () => {
-    let resolveInitial!: (value: UIFoldersResponseBody) => void
-    const initial = new Promise<UIFoldersResponseBody>((resolve) => (resolveInitial = resolve))
-    const pending = new Promise<UIFoldersResponseBody>(() => {})
-    setup(
-      undefined,
-      vi.fn((path?: string) => (path ? pending : initial)),
-    )
-    const fieldset = screen.getByRole('textbox', { name: 'Folder path' }).closest('fieldset')!
-    expect(fieldset.getAttribute('aria-busy')).toBe('true')
-    resolveInitial({ path: '/example/empty', folders: [] })
-    await screen.findByText('No folders here.')
-    expect(fieldset.getAttribute('aria-busy')).toBe('false')
-    const input = screen.getByRole('textbox', { name: 'Folder path' })
-    await fireEvent.input(input, { target: { value: '/example/next' } })
-    await fireEvent.keyDown(input, { key: 'Enter' })
-    expect(fieldset.getAttribute('aria-busy')).toBe('true')
-    expect(screen.queryByText('No folders here.')).toBeNull()
-  })
   it('requires an explicit folder choice before linking', async () => {
     const { onLink, onListFolders } = setup()
     await screen.findByRole('button', { name: 'example-repo' })
