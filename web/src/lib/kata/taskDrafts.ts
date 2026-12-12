@@ -141,13 +141,7 @@ export class TaskDrafts {
   private saved(kind: 'body' | 'comment', uid: string, text: string): void {
     const key = draftKey(...this.scope(), kind, uid)
     const raw = this.storage.get(key)
-    if (raw === undefined) return
-    try {
-      const value = JSON.parse(raw) as Stored | null
-      if (value?.text === text) this.storage.discard(key)
-    } catch {
-      // An unreadable stored value is ignored on restore.
-    }
+    if (raw !== undefined && (JSON.parse(raw) as Stored).text === text) this.storage.discard(key)
   }
 
   private stamp(value: object): string {

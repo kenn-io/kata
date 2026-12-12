@@ -209,8 +209,6 @@ export function clearSessionCredentials(storage: Storage = sessionStorage): void
   }
 }
 
-const newLoginID = () => crypto.getRandomValues(new Uint32Array(4)).join()
-
 async function acceptSessionResponse(
   response: Response,
   storage: Storage,
@@ -235,7 +233,7 @@ async function acceptSessionResponse(
   }
   assertValidIssueScopedCapabilities(body, failureMessage)
   const credentials = { session: body.session, csrf: body.csrf }
-  if (newLogin) storage.setItem(loginIDStorageKey, newLoginID())
+  if (newLogin) storage.setItem(loginIDStorageKey, crypto.randomUUID())
   storage.setItem(sessionStorageKey, JSON.stringify(credentials))
   return {
     kind: 'authenticated',
