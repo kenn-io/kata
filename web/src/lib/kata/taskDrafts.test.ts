@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { Drafts, draftKey } from '@kenn-io/kit-ui'
 import { encodeComment, TaskDrafts } from './taskDrafts'
 
 const scope = () => ['daemon']
@@ -6,6 +7,17 @@ const login = () => 'login'
 const take = () => false
 
 describe('task draft storage', () => {
+  it.each(['{', 'null'])('completes a save with an unreadable stored draft: %s', (raw) => {
+    const drafts = new TaskDrafts(scope, login)
+    const token = {}
+    drafts.comments.park('task', { text: 'reply' }, token)
+    new Drafts('kata-task-1', { storage: 'session' }).set(
+      draftKey('daemon', 'comment', 'task'),
+      raw,
+    )
+    expect(() => drafts.comments.settle('task', token, true)).not.toThrow()
+  })
+
   it('clears body drafts and marks comment drafts stale across a reload after renewal', () => {
     const drafts = new TaskDrafts(scope, login)
     drafts.sync('body', 'task', {

@@ -18,6 +18,32 @@ describe('browser session bootstrap', () => {
     history.replaceState(null, '', '/kata')
   })
 
+  it('logs in when randomUUID is unavailable', async () => {
+    const randomUUID = vi.spyOn(crypto, 'randomUUID').mockImplementation(() => {
+      throw new Error('randomUUID unavailable')
+    })
+    const fetcher = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            session: 'session',
+            csrf: 'csrf',
+            return_path: '/kata',
+            writable: true,
+            updates: 'sse',
+            actor_policy: 'identity',
+          }),
+          { status: 200 },
+        ),
+    )
+    try {
+      await exchangeLoginToken('bearer', '/kata', fetcher, sessionStorage)
+      expect(loadLoginID(sessionStorage)).toBeTruthy()
+    } finally {
+      randomUUID.mockRestore()
+    }
+  })
+
   it('keeps the login id through automatic renewal and changes it on interactive login', async () => {
     const fetcher = vi.fn(
       async () =>
