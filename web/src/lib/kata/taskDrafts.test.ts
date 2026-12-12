@@ -129,7 +129,7 @@ describe('task draft storage', () => {
     })
   })
 
-  it('keeps stored text while its write is pending', () => {
+  it.each([false, true])('keeps a parked draft until its write settles (saved: %s)', (ok) => {
     const first = new TaskDrafts(scope, login)
     const token = {}
     const draft = { text: 'reply', fence: 1 }
@@ -138,17 +138,12 @@ describe('task draft storage', () => {
     expect(first.comments.take('task', take)).toBeUndefined()
     first.sync('comment', 'task', undefined)
     expect(new TaskDrafts(scope, login).comments.take('task', take)?.text).toBe('reply')
-    first.comments.settle('task', token, false)
-    expect(first.comments.take('task', take)?.text).toBe('reply')
-    expect(new TaskDrafts(scope, login).comments.take('task', take)?.text).toBe('reply')
-  })
-  it('removes a successfully saved parked draft', () => {
-    const first = new TaskDrafts(scope, login)
-    const token = {}
-    const draft = { text: 'reply', fence: 1 }
-    first.sync('comment', 'task', encodeComment(draft, 1))
-    first.comments.park('task', draft, token)
-    first.comments.settle('task', token, true)
-    expect(new TaskDrafts(scope, login).comments.take('task', take)).toBeUndefined()
+    first.comments.settle('task', token, ok)
+    if (ok) {
+      expect(new TaskDrafts(scope, login).comments.take('task', take)).toBeUndefined()
+    } else {
+      expect(first.comments.take('task', take)?.text).toBe('reply')
+      expect(new TaskDrafts(scope, login).comments.take('task', take)?.text).toBe('reply')
+    }
   })
 })
