@@ -1,3 +1,5 @@
+import { beforeEach } from 'vitest'
+
 import '../../../scripts/test/resize-observer'
 
 class MemoryStorage implements Storage {
@@ -33,6 +35,8 @@ class MemoryStorage implements Storage {
 const storage = new MemoryStorage()
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage })
 Object.defineProperty(window, 'localStorage', { configurable: true, value: storage })
+// Unsaved-draft text lives in sessionStorage; one test's drafts never reach the next.
+beforeEach(() => sessionStorage.clear())
 
 Object.defineProperty(Element.prototype, 'scrollIntoView', {
   configurable: true,

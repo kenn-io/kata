@@ -27,7 +27,7 @@
   import PlusIcon from '@lucide/svelte/icons/plus'
 
   import type { TokenOut, UIFoldersResponseBody, UIIssueReference } from '../lib/api/generated'
-  import { loadSessionCredentials } from '../lib/auth/session'
+  import { loadLoginID, loadSessionCredentials } from '../lib/auth/session'
   import type { WebDaemonInfo } from '../lib/daemons/client'
   import type { KataRoute, SettingsSectionID, ShareableFilters, SystemView } from '../lib/router'
   import {
@@ -755,10 +755,10 @@
     githubRepository = ''
     githubError = ''
   })
-  // Unsaved description and comment text outlives a task view; a session end or
-  // server switch destroys the shell. A renewal clears descriptions here, while
-  // comments stay and the composer blocks posting them until edited.
-  const taskDrafts = new TaskDrafts()
+  // Unsaved description and comment text outlives a task view and a reload; a
+  // new login never sees it. A renewal clears descriptions here, while comments
+  // stay and the composer blocks posting them until edited.
+  const taskDrafts = new TaskDrafts(() => [activeDaemonID ?? 'direct'], loadLoginID)
   let lastTaskDraftFence: number | null = null
   $effect(() => {
     const generation = draftFenceGeneration

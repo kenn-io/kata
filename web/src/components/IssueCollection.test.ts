@@ -1241,6 +1241,28 @@ describe('IssueCollection', () => {
     expect(within(header).queryByText('Labels')).toBeNull()
   })
 
+  it.each(['not-json', JSON.stringify({ key: 'future', direction: 'asc' })])(
+    'uses the default sort for a bad saved value: %s',
+    (saved) => {
+      localStorage.setItem('kata:issue-sort/v1', saved)
+      render(IssueCollection, {
+        props: { currentView: viewWithIssues(baseIssues), onSelect: () => {} },
+      })
+      expect(
+        screen.getByRole('button', { name: 'Sort by Updated, currently descending' }),
+      ).toBeTruthy()
+    },
+  )
+
+  it('reads the latest saved sort when the list is reopened', () => {
+    const props = { currentView: viewWithIssues(baseIssues), onSelect: () => {} }
+    const first = render(IssueCollection, { props })
+    first.unmount()
+    localStorage.setItem('kata:issue-sort/v1', JSON.stringify({ key: 'owner', direction: 'asc' }))
+    render(IssueCollection, { props })
+    expect(screen.getByRole('button', { name: 'Sort by Owner, currently ascending' })).toBeTruthy()
+  })
+
   it('reconciles a restored sort whose optional column is disabled', () => {
     localStorage.setItem(
       KATA_TASK_COLUMNS_STORAGE_KEY,

@@ -5,6 +5,7 @@ import { assertValidIssueScopedCapabilities } from './scopedAuthority'
 export const sessionStorageKey = 'kata.web.session.v1'
 export const authenticationModeStorageKey = 'kata.web.authentication-mode.v1'
 const directTargetStorageKey = 'kata.web.direct-target.v1'
+const loginIDStorageKey = 'kata.web.login-id.v1'
 
 export type AuthenticationMode = 'login'
 
@@ -170,7 +171,7 @@ export async function exchangeLoginToken(
       return_path: normalizeReturnPath(returnPath, applicationRoutePath()),
     }),
   })
-  return acceptSessionResponse(response, storage, 'Login failed')
+  return acceptSessionResponse(response, storage, 'Login failed', true)
 }
 
 export function loadSessionCredentials(
@@ -195,6 +196,11 @@ export function loadSessionCredentials(
   return undefined
 }
 
+// The login id survives automatic credential renewal in this tab.
+export function loadLoginID(storage: Storage = sessionStorage): string | undefined {
+  return storage.getItem(loginIDStorageKey) || undefined
+}
+
 export function clearSessionCredentials(storage: Storage = sessionStorage): void {
   storage.removeItem(sessionStorageKey)
   for (let index = storage.length - 1; index >= 0; index--) {
@@ -203,10 +209,13 @@ export function clearSessionCredentials(storage: Storage = sessionStorage): void
   }
 }
 
+const newLoginID = () => crypto.getRandomValues(new Uint32Array(4)).join()
+
 async function acceptSessionResponse(
   response: Response,
   storage: Storage,
   failureMessage: string,
+  newLogin = false,
 ): Promise<AuthenticatedSession> {
   if (!response.ok) {
     throw new Error(failureMessage)
@@ -226,6 +235,7 @@ async function acceptSessionResponse(
   }
   assertValidIssueScopedCapabilities(body, failureMessage)
   const credentials = { session: body.session, csrf: body.csrf }
+  if (newLogin) storage.setItem(loginIDStorageKey, newLoginID())
   storage.setItem(sessionStorageKey, JSON.stringify(credentials))
   return {
     kind: 'authenticated',

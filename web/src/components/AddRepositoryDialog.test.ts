@@ -14,6 +14,14 @@ const folders: Record<string, UIFoldersResponseBody> = {
     parent: '/example/workspace',
     folders: [],
   },
+  '/example/hidden': {
+    path: '/example/hidden',
+    parent: '/example',
+    folders: [
+      { name: 'example-repo', path: '/example/hidden/example-repo' },
+      { name: '.git', path: '/example/hidden/.git' },
+    ],
+  },
 }
 const projects = [
   {
@@ -40,6 +48,45 @@ function setup(
   return { onListFolders, onLink }
 }
 describe('AddRepositoryDialog', () => {
+  it('keeps the hidden folder choice when reopened', async () => {
+    const onListFolders = vi.fn(async () => folders['/example/hidden']!)
+    const props = { open: true, projects, onListFolders, onLink: vi.fn(), onClose: vi.fn() }
+    const view = render(AddRepositoryDialog, { props })
+    await screen.findByRole('checkbox', { name: 'Show hidden (1)' })
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'Show hidden (1)' }))
+    await view.rerender({ open: false })
+    await view.rerender({ open: true })
+    expect(
+      (await screen.findByRole<HTMLInputElement>('checkbox', { name: 'Show hidden (1)' })).checked,
+    ).toBe(true)
+    expect(screen.getByRole('button', { name: '.git' })).toBeTruthy()
+  })
+  it.each([
+    [[{ name: '.git', path: '/example/.git' }], 'Only hidden folders here.'],
+    [[], 'No folders here.'],
+  ])('explains an empty visible folder list', async (entries, message) => {
+    setup(
+      undefined,
+      vi.fn(async () => ({
+        path: '/example',
+        parent: '/',
+        folders: entries,
+      })),
+    )
+    await screen.findByText(message)
+  })
+  it('filters hidden folders and reveals them on request', async () => {
+    setup(
+      undefined,
+      vi.fn(
+        async (path?: string) => folders[path ?? '/example/hidden'] ?? { path: path!, folders: [] },
+      ),
+    )
+    await screen.findByRole('button', { name: 'example-repo' })
+    expect(screen.queryByRole('button', { name: '.git' })).toBeNull()
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'Show hidden (1)' }))
+    expect(screen.getByRole('button', { name: '.git' })).toBeTruthy()
+  })
   it('requires an explicit folder choice before linking', async () => {
     const { onLink, onListFolders } = setup()
     await screen.findByRole('button', { name: 'example-repo' })
@@ -103,6 +150,24 @@ describe('AddRepositoryDialog', () => {
     await fireEvent.input(input, { target: { value: typed } })
     await fireEvent.click(screen.getByRole('button', { name: 'Link' }))
     await waitFor(() => expect(onLink).toHaveBeenCalledWith(expected, undefined))
+  })
+  it('refreshes the home folder when Refresh is pressed during the first load', async () => {
+    const initial = new Promise<UIFoldersResponseBody>(() => {})
+    let resolveRefresh!: (value: UIFoldersResponseBody) => void
+    const refresh = new Promise<UIFoldersResponseBody>((resolve) => (resolveRefresh = resolve))
+    const { onListFolders } = setup(
+      undefined,
+      vi.fn().mockReturnValueOnce(initial).mockReturnValueOnce(refresh),
+    )
+    await fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    expect(onListFolders).toHaveBeenCalledTimes(2)
+    resolveRefresh(folders['/example/workspace']!)
+    await waitFor(() =>
+      expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Folder path' }).value).toBe(
+        '/example/workspace',
+      ),
+    )
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Link' }).disabled).toBe(true)
   })
   it('keeps an error in the dialog', async () => {
     setup(

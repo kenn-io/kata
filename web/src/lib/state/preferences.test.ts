@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   defaultPreferences,
@@ -8,32 +8,34 @@ import {
 } from './preferences'
 
 describe('origin-local preferences', () => {
+  beforeEach(() => localStorage.clear())
   it('defaults to the beside-list layout and pixel sash size', () => {
-    expect(loadPreferences(new MapStorage())).toMatchObject({
+    expect(loadPreferences()).toMatchObject({
       splitDirection: 'horizontal',
       splitSize: 480,
     })
   })
 
-  it('persists only presentation preferences under the versioned key', () => {
-    const storage = new MapStorage()
-    savePreferences(
-      {
-        ...defaultPreferences,
-        theme: 'dark',
-        columns: ['owner', 'priority'],
-        splitDirection: 'vertical',
-        splitSize: 520,
-        collapsedGroups: ['system'],
-        session: 'must-not-persist',
-      },
-      storage,
-    )
+  it('uses the default split direction for a partial saved record', () => {
+    localStorage.setItem('kata.preferences.v1', '{}')
+    expect(loadPreferences().splitDirection).toBe('horizontal')
+  })
 
-    const raw = [...storage.values()][0]
+  it('persists only presentation preferences under the versioned key', () => {
+    savePreferences({
+      ...defaultPreferences,
+      theme: 'dark',
+      columns: ['owner', 'priority'],
+      splitDirection: 'vertical',
+      splitSize: 520,
+      collapsedGroups: ['system'],
+      session: 'must-not-persist',
+    })
+
+    const raw = localStorage.getItem('kata.preferences.v1')
     expect(raw).toContain('"theme":"dark"')
     expect(raw).not.toContain('session')
-    expect(loadPreferences(storage)).toMatchObject({
+    expect(loadPreferences()).toMatchObject({
       theme: 'dark',
       columns: ['owner', 'priority'],
       splitDirection: 'vertical',
@@ -43,24 +45,20 @@ describe('origin-local preferences', () => {
   })
 
   it('remembers compact board cards and collapsed board columns', () => {
-    const storage = new MapStorage()
-    savePreferences(
-      {
-        ...defaultPreferences,
-        boardCompact: true,
-        collapsedBoardColumns: ['done', 'attention', 'done'],
-      },
-      storage,
-    )
+    savePreferences({
+      ...defaultPreferences,
+      boardCompact: true,
+      collapsedBoardColumns: ['done', 'attention', 'done'],
+    })
 
-    expect(loadPreferences(storage)).toMatchObject({
+    expect(loadPreferences()).toMatchObject({
       boardCompact: true,
       collapsedBoardColumns: ['attention', 'done'],
     })
   })
 
   it('starts with comfortable cards, every board column open, and remote highlights on', () => {
-    expect(loadPreferences(new MapStorage())).toMatchObject({
+    expect(loadPreferences()).toMatchObject({
       boardCompact: false,
       collapsedBoardColumns: [],
       boardHighlightRemote: true,
@@ -68,32 +66,46 @@ describe('origin-local preferences', () => {
   })
 
   it('remembers turning remote-change highlights off', () => {
-    const storage = new MapStorage()
-    savePreferences({ ...defaultPreferences, boardHighlightRemote: false }, storage)
+    savePreferences({ ...defaultPreferences, boardHighlightRemote: false })
 
-    expect(loadPreferences(storage).boardHighlightRemote).toBe(false)
+    expect(loadPreferences().boardHighlightRemote).toBe(false)
   })
 
   it('ignores malformed board settings', () => {
-    const storage = new MapStorage()
-    storage.setItem(
+    localStorage.setItem(
       'kata.preferences.v1',
       JSON.stringify({ boardCompact: 'yes', collapsedBoardColumns: [1, 2] }),
     )
 
-    expect(loadPreferences(storage)).toMatchObject({
+    expect(loadPreferences()).toMatchObject({
       boardCompact: false,
       collapsedBoardColumns: [],
     })
   })
 
   it('keeps the navigation sidebar width and collapsed state', () => {
-    const storage = new MapStorage()
-    expect(loadPreferences(storage)).toMatchObject({ sidebarWidth: 240, sidebarCollapsed: false })
+    expect(loadPreferences()).toMatchObject({ sidebarWidth: 240, sidebarCollapsed: false })
 
-    savePreferences({ ...defaultPreferences, sidebarWidth: 320, sidebarCollapsed: true }, storage)
+    savePreferences({ ...defaultPreferences, sidebarWidth: 320, sidebarCollapsed: true })
 
-    expect(loadPreferences(storage)).toMatchObject({ sidebarWidth: 320, sidebarCollapsed: true })
+    expect(loadPreferences()).toMatchObject({ sidebarWidth: 320, sidebarCollapsed: true })
+  })
+
+  it('falls back and stays usable when storage is blocked', () => {
+    vi.stubGlobal('localStorage', {
+      getItem: () => {
+        throw new Error('blocked')
+      },
+      setItem: () => {
+        throw new Error('blocked')
+      },
+    })
+    try {
+      expect(loadPreferences()).toEqual(defaultPreferences)
+      expect(() => savePreferences(defaultPreferences)).not.toThrow()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('reports degraded origins without copying preference state', () => {
@@ -101,35 +113,3 @@ describe('origin-local preferences', () => {
     expect(originStabilityWarning(true)).toBeUndefined()
   })
 })
-
-class MapStorage implements Storage {
-  readonly #data = new Map<string, string>()
-
-  get length(): number {
-    return this.#data.size
-  }
-
-  clear(): void {
-    this.#data.clear()
-  }
-
-  getItem(key: string): string | null {
-    return this.#data.get(key) ?? null
-  }
-
-  key(index: number): string | null {
-    return [...this.#data.keys()][index] ?? null
-  }
-
-  removeItem(key: string): void {
-    this.#data.delete(key)
-  }
-
-  setItem(key: string, value: string): void {
-    this.#data.set(key, value)
-  }
-
-  values(): IterableIterator<string> {
-    return this.#data.values()
-  }
-}
