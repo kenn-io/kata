@@ -57,7 +57,7 @@ stays unset.
 		Args: cobra.ExactArgs(1),
 	}
 	var idempotencyKey string
-	var forceNew bool
+	var forceNew, boilerplateBody bool
 	cmd.Flags().StringVar(&src.Body, "body", "", "issue body")
 	cmd.Flags().StringVar(&src.File, "body-file", "", "read body from file")
 	cmd.Flags().BoolVar(&src.Stdin, "body-stdin", false, "read body from stdin")
@@ -80,6 +80,7 @@ stays unset.
 		"initial metadata key=value (repeatable; value stored as a JSON string)")
 	cmd.Flags().StringVar(&idempotencyKey, "idempotency-key", "", "send Idempotency-Key header for safe retry")
 	cmd.Flags().BoolVar(&forceNew, "force-new", false, "bypass look-alike soft-block (idempotency still wins)")
+	cmd.Flags().BoolVar(&boilerplateBody, "boilerplate-body", false, "the body is fixed client text: compare titles only when checking for look-alikes")
 
 	// RunE is set after flag registration so we can reference cmd.Flags().Changed.
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
@@ -136,6 +137,11 @@ stays unset.
 		a, err := dialDaemon(ctx)
 		if err != nil {
 			return err
+		}
+		if boilerplateBody {
+			if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, apiVersionLookalikeOptions, "create look-alike options"); err != nil {
+				return err
+			}
 		}
 		withLinks := len(parentRefSlice)+len(blocks)+len(blockedBy)+len(related) > 0
 		project, err := prepareProjectMutation(a, start, withLinks)
@@ -199,6 +205,9 @@ stays unset.
 		}
 		if forceNew {
 			req.ForceNew = &forceNew
+		}
+		if boilerplateBody {
+			req.LookalikeBody = new(generated.Ignore)
 		}
 		apiClient, err := project.generatedClient()
 		if err != nil {

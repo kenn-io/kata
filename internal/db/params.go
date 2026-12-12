@@ -315,6 +315,7 @@ type SearchFTSParams struct {
 	Query           string
 	TitleQuery      string // title prefix; opts into SQLite look-alike scoring
 	TitleBody       string // original body for look-alike scoring
+	TitleOnly       bool   // look-alike scoring compares titles alone; with TitleQuery, SQLite ranks large stores by title overlap
 	Limit           int
 	IncludeDeleted  bool
 	Labels          []string // issues must have ALL these labels (AND logic)

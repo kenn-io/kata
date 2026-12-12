@@ -19,13 +19,15 @@ type lookalikeQueryRecordingStore struct {
 	query      string
 	titleQuery string
 	titleBody  string
+	titleOnly  bool
 }
 
 func (s *lookalikeQueryRecordingStore) SearchFTSAny(_ context.Context, params db.SearchFTSParams) ([]db.SearchCandidate, error) {
 	s.query = params.Query
 	s.titleQuery = params.TitleQuery
 	s.titleBody = params.TitleBody
-	return nil, nil
+	s.titleOnly = params.TitleOnly
+	return s.candidates, nil
 }
 
 func TestMatchLookalikesBoundsSearchQuery(t *testing.T) {
@@ -57,6 +59,28 @@ func TestMatchLookalikesBoundsSearchQuery(t *testing.T) {
 	assert.NotContains(t, store.query, "discarded-title-suffix")
 	assert.Equal(t, strings.Repeat("界", 499)+"留", store.titleQuery)
 	assert.True(t, utf8.ValidString(store.query))
+}
+
+func TestMatchLookalikesIgnoreBody(t *testing.T) {
+	candidate := db.SearchCandidate{Issue: db.Issue{UID: "near-title", Title: "fix login crash now", Body: "Safari double-submits the callback"}}
+	for _, body := range []string{"Part of the login plan. Todo task.", "Safari double-submits the callback"} {
+		store := &lookalikeQueryRecordingStore{}
+		store.candidates = []db.SearchCandidate{candidate}
+		in := &api.CreateIssueRequest{ProjectID: 7}
+		in.Body.Title = "fix login crash"
+		in.Body.Body = body
+		in.Body.LookalikeBody = "ignore"
+
+		matches, err := matchLookalikes(t.Context(), ServerConfig{DB: store}, in)
+
+		require.NoError(t, err)
+		assert.Equal(t, "fix login crash", store.query)
+		assert.Empty(t, store.titleBody)
+		assert.True(t, store.titleOnly)
+		require.Len(t, matches, 1)
+		assert.InDelta(t, 0.75, matches[0].score, 1e-9)
+		assert.False(t, matches[0].exactTitle)
+	}
 }
 
 type lookalikeCandidateStore struct {

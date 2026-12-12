@@ -29,8 +29,9 @@ func (d *Store) SearchFTS(ctx context.Context, p db.SearchFTSParams) ([]db.Searc
 // Look-alike checks score title and body overlap, so comments don't contribute
 // candidates, scores, or MatchedIn flags. A single OR match sums BM25 relevance
 // across query words for each issue. With TitleQuery on stores of 5k+ issues,
-// SQLite can rank eligible titles by similarity score, then ID. When more
-// than Limit rows reach the warning threshold, it retains BM25 ranking.
+// SQLite can rank eligible titles by similarity score, then ID; TitleOnly makes
+// that score the title overlap alone. When more than Limit rows reach the
+// warning threshold, it retains BM25 ranking.
 func (d *Store) SearchFTSAny(ctx context.Context, p db.SearchFTSParams) ([]db.SearchCandidate, error) {
 	return d.searchFTS(ctx, searchFTSReq{params: p, mode: searchAny})
 }
@@ -144,6 +145,12 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 			}
 			var ids []int64
 			titleTokens := similarity.Tokenize(r.params.TitleQuery)
+			// With a body, a title may still reach the threshold on body
+			// overlap; scored alone, it must reach it by itself.
+			minTitle := similarity.MinTitleJaccard
+			if r.params.TitleOnly {
+				minTitle = similarity.Threshold
+			}
 			for rows.Next() {
 				var id int64
 				var title string
@@ -152,7 +159,7 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 					return nil, err
 				}
 				titleScore := similarity.Jaccard(titleTokens, similarity.Tokenize(similarity.TitlePrefix(title)))
-				if titleScore >= similarity.MinTitleJaccard {
+				if titleScore >= minTitle {
 					ids = append(ids, id)
 					if len(ids) > 200 {
 						break
@@ -181,7 +188,11 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 				}
 				warnings := 0
 				for i := range out {
-					out[i].Score = similarity.Score(r.params.TitleQuery, r.params.TitleBody, out[i].Issue.Title, out[i].Issue.Body)
+					if r.params.TitleOnly {
+						out[i].Score = similarity.TitleScore(r.params.TitleQuery, out[i].Issue.Title)
+					} else {
+						out[i].Score = similarity.Score(r.params.TitleQuery, r.params.TitleBody, out[i].Issue.Title, out[i].Issue.Body)
+					}
 					if out[i].Score >= similarity.Threshold {
 						warnings++
 					}

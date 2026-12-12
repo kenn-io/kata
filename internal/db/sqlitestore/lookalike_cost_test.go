@@ -447,3 +447,37 @@ func TestSearchFTSAny_LookalikeStopWordTitle(t *testing.T) {
 		})
 	}
 }
+
+// With TitleOnly the large-store title filter and its ranking ignore bodies:
+// a title that needs body overlap to reach the threshold drops out, and a
+// same-title issue ranks first whatever its body says.
+func TestSearchFTSAny_LookalikeTitleOnly(t *testing.T) {
+	ctx := t.Context()
+	store := openTestDB(t)
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	sqlitestore.SetLookalikeLargeStoreThresholdForTest(store, 10)
+	for range 15 {
+		createTesterIssueWithBody(ctx, t, store, project.ID, "unrelated issue", "other content")
+	}
+	title, body := "login callback drop session token", "paper tray sensor jams after pickup"
+	partial := createTesterIssueWithBody(ctx, t, store, project.ID, "login callback token", body)
+	sameTitle := createTesterIssueWithBody(ctx, t, store, project.ID, title, "completely different words here")
+	params := db.SearchFTSParams{
+		ProjectID: project.ID, Query: similarity.LookalikeQuery(title, body),
+		TitleQuery: title, TitleBody: body, Limit: 20,
+	}
+
+	withBody, err := store.SearchFTSAny(ctx, params)
+	require.NoError(t, err)
+	require.Len(t, withBody, 2)
+	require.Equal(t, partial.ID, withBody[0].Issue.ID)
+	require.InDelta(t, 0.76, withBody[0].Score, 1e-9)
+
+	params.Query, params.TitleBody, params.TitleOnly = title, "", true
+	titleOnly, err := store.SearchFTSAny(ctx, params)
+	require.NoError(t, err)
+	require.Len(t, titleOnly, 1)
+	require.Equal(t, sameTitle.ID, titleOnly[0].Issue.ID)
+	require.InDelta(t, 1.0, titleOnly[0].Score, 1e-9)
+}

@@ -1702,19 +1702,33 @@ type lookalikeMatch struct {
 // over the scorer's 500-code-point title and body prefixes. OR retrieval keeps
 // near-duplicates that differ by a token. An issue matches when its title has
 // the same two or more words as the new title, or when its score is at or
-// above 0.7. Matches come back highest score first, then most recently
+// above 0.7; with lookalike_body=ignore the score is the title overlap alone.
+// Matches come back highest score first, then most recently
 // updated; nil when nothing matched. Spec §3.7.
 func matchLookalikes(ctx context.Context, cfg ServerConfig, in *api.CreateIssueRequest) ([]lookalikeMatch, error) {
-	q := similarity.LookalikeQuery(in.Body.Title, in.Body.Body)
+	// lookalike_body=ignore: the caller's body is fixed text shared by its
+	// other issues, so it takes no part in retrieval or scoring.
+	ignoreBody := in.Body.LookalikeBody == "ignore"
+	body := in.Body.Body
+	if ignoreBody {
+		body = ""
+	}
 	candidates, err := cfg.DB.SearchFTSAny(ctx, db.SearchFTSParams{
-		ProjectID: in.ProjectID, Query: q, TitleQuery: similarity.TitlePrefix(in.Body.Title), TitleBody: in.Body.Body, Limit: 20, IssueScope: issueScopeFromContext(ctx),
+		ProjectID: in.ProjectID, Query: similarity.LookalikeQuery(in.Body.Title, body),
+		TitleQuery: similarity.TitlePrefix(in.Body.Title), TitleBody: body, TitleOnly: ignoreBody,
+		Limit: 20, IssueScope: issueScopeFromContext(ctx),
 	})
 	if err != nil {
 		return nil, internalAPIError(err)
 	}
 	var matched []lookalikeMatch
 	addMatch := func(issue db.Issue) {
-		score := similarity.Score(in.Body.Title, in.Body.Body, issue.Title, issue.Body)
+		var score float64
+		if ignoreBody {
+			score = similarity.TitleScore(in.Body.Title, issue.Title)
+		} else {
+			score = similarity.Score(in.Body.Title, in.Body.Body, issue.Title, issue.Body)
+		}
 		exactTitle := similarity.SameTitle(in.Body.Title, issue.Title)
 		if exactTitle || score >= similarity.Threshold {
 			matched = append(matched, lookalikeMatch{issue: issue, score: score, exactTitle: exactTitle})

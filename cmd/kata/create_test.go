@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -832,4 +834,61 @@ func TestCreateDefaultPriorityValidationBeforeNetwork(t *testing.T) {
 			assert.Zero(t, requests.Load())
 		})
 	}
+}
+
+// lookalikeOptionsDaemon fronts env's daemon, reports apiVersion from health
+// and records the body of every issue create that reaches it.
+func lookalikeOptionsDaemon(t *testing.T, env *testenv.Env, apiVersion string) (*testenv.Env, *[][]byte) {
+	t.Helper()
+	target, err := url.Parse(env.URL)
+	require.NoError(t, err)
+	proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(target) }}
+	var creates [][]byte
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/health" {
+			recorded := httptest.NewRecorder()
+			proxy.ServeHTTP(recorded, r)
+			var health map[string]any
+			assert.NoError(t, json.Unmarshal(recorded.Body.Bytes(), &health))
+			health["api_schema_version"] = apiVersion
+			assert.NoError(t, json.NewEncoder(w).Encode(health))
+			return
+		}
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/issues") {
+			body, err := io.ReadAll(r.Body)
+			assert.NoError(t, err)
+			creates = append(creates, body)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	fronted := *env
+	fronted.URL = server.URL
+	return &fronted, &creates
+}
+
+func TestCreate_LookalikeFlagsRequireDaemonAPI(t *testing.T) {
+	env, dir, _ := setupCLIWorkspace(t)
+	old, creates := lookalikeOptionsDaemon(t, env, "0.124.0")
+
+	_, err := runCLICapture(t, old, dir, "create", "fix login race", "--boilerplate-body")
+
+	cli := requireCLIError(t, err, ExitValidation)
+	assert.Equal(t, "daemon_api_too_old", cli.Code)
+	assert.Contains(t, cli.Message, "requires daemon API 0.125.0")
+	assert.Empty(t, *creates)
+}
+
+func TestCreate_LookalikeFlagsReachDaemon(t *testing.T) {
+	env, dir, _ := setupCLIWorkspace(t)
+	current, creates := lookalikeOptionsDaemon(t, env, "0.125.0")
+
+	_, err := runCLICapture(t, current, dir, "create", "fix login race", "--boilerplate-body")
+
+	require.NoError(t, err)
+	require.Len(t, *creates, 1)
+	var sent map[string]any
+	require.NoError(t, json.Unmarshal((*creates)[0], &sent))
+	assert.Equal(t, "ignore", sent["lookalike_body"])
 }

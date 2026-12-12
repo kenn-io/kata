@@ -1322,10 +1322,13 @@ type CreateIssueRequestBody struct {
 	ForceNew *bool                   `json:"force_new,omitempty"`
 	Labels   []string                `json:"labels,omitempty"`
 	Links    []CreateInitialLinkBody `json:"links,omitempty"`
-	Metadata map[string]any          `json:"metadata,omitempty"`
-	Owner    *string                 `json:"owner,omitempty"`
-	Priority *int64                  `json:"priority,omitempty"`
-	Title    string                  `json:"title" validate:"required"`
+
+	// LookalikeBody ignore: the body is fixed client text, so the look-alike check compares titles only.
+	LookalikeBody *CreateIssueRequestBodyLookalikeBody `json:"lookalike_body,omitempty"`
+	Metadata      map[string]any                       `json:"metadata,omitempty"`
+	Owner         *string                              `json:"owner,omitempty"`
+	Priority      *int64                               `json:"priority,omitempty"`
+	Title         string                               `json:"title" validate:"required"`
 }
 
 func (c CreateIssueRequestBody) Validate() error {
@@ -1334,6 +1337,13 @@ func (c CreateIssueRequestBody) Validate() error {
 		if v, ok := any(item).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append(fmt.Sprintf("Links[%d]", i), err)
+			}
+		}
+	}
+	if c.LookalikeBody != nil {
+		if v, ok := any(c.LookalikeBody).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("LookalikeBody", err)
 			}
 		}
 	}

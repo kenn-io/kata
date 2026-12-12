@@ -1045,6 +1045,12 @@ components:
           items:
             $ref: "#/components/schemas/CreateInitialLinkBody"
           type: array
+        lookalike_body:
+          description: "ignore: the body is fixed client text, so the look-alike check compares titles only."
+          enum:
+            - ignore
+            - ""
+          type: string
         metadata:
           additionalProperties: true
           type: object
@@ -9404,7 +9410,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.124.0
+  version: 0.125.0
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:
