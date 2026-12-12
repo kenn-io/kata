@@ -253,6 +253,54 @@ describe('AddRepositoryDialog', () => {
     expect(screen.queryByRole('button', { name: 'example-repo' })).toBeNull()
     expect(await screen.findByText('No folders here.')).toBeTruthy()
   })
+  it('browses the displayed parent path when it is entered while a child folder opens', async () => {
+    const parent = '/example/workspace'
+    const target = '/example/workspace/example-repo'
+    let resolveTarget!: (value: UIFoldersResponseBody) => void
+    const onListFolders = vi.fn((path?: string): Promise<UIFoldersResponseBody> => {
+      if (path === target)
+        return new Promise<UIFoldersResponseBody>((resolve) => (resolveTarget = resolve))
+      return Promise.resolve(folders[path ?? parent]!)
+    })
+    setup(undefined, onListFolders)
+    await fireEvent.click(await screen.findByRole('button', { name: 'example-repo' }))
+    await waitFor(() => expect(onListFolders).toHaveBeenLastCalledWith(target))
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Folder path' })
+    await fireEvent.input(input, { target: { value: parent } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    resolveTarget(folders[target]!)
+    await new Promise((resolve) => setTimeout(resolve))
+    expect(onListFolders).toHaveBeenLastCalledWith(parent)
+    expect(input.value).toBe(parent)
+    expect(await screen.findByRole('button', { name: 'example-repo' })).toBeTruthy()
+    expect(screen.queryByText('No folders here.')).toBeNull()
+  })
+  it('lets Refresh work in a reopened dialog while an old navigation is still pending', async () => {
+    const target = '/example/workspace/example-repo'
+    const onListFolders = vi.fn((path?: string): Promise<UIFoldersResponseBody> => {
+      if (path === target) return new Promise<UIFoldersResponseBody>(() => {})
+      return Promise.resolve(folders[path ?? '/example/workspace']!)
+    })
+    const { rerender } = render(AddRepositoryDialog, {
+      props: {
+        open: true,
+        projects,
+        onListFolders,
+        onLink: vi.fn(async () => {}),
+        onClose: vi.fn(),
+      },
+    })
+    await fireEvent.click(await screen.findByRole('button', { name: 'example-repo' }))
+    await waitFor(() => expect(onListFolders).toHaveBeenLastCalledWith(target))
+    await rerender({ open: false })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await rerender({ open: true })
+    await screen.findByRole('button', { name: 'example-repo' })
+    const calls = onListFolders.mock.calls.length
+    await fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => expect(onListFolders.mock.calls.length).toBe(calls + 1))
+    expect(onListFolders).toHaveBeenLastCalledWith('/example/workspace')
+  })
   it('chooses the initially shown path on Enter in the path input, but not on Show hidden', async () => {
     const { onLink } = setup(
       undefined,
