@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
@@ -140,6 +141,27 @@ func TestMatchLookalikesExactTitleGate(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMatchLookalikesSortsByScoreThenUpdated(t *testing.T) {
+	in := &api.CreateIssueRequest{ProjectID: 7}
+	in.Body.Title = "Inventory page crashes"
+	in.Body.Body = "apples bananas cherries dates"
+	older := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	store := &lookalikeCandidateStore{candidates: []db.SearchCandidate{
+		{Issue: db.Issue{UID: "same-title-older", Title: in.Body.Title, Body: "unrelated words entirely", UpdatedAt: older}},
+		{Issue: db.Issue{UID: "same-title-newer", Title: in.Body.Title, Body: "other text altogether", UpdatedAt: older.Add(time.Hour)}},
+		{Issue: db.Issue{UID: "same-text", Title: in.Body.Title, Body: in.Body.Body, UpdatedAt: older.Add(-time.Hour)}},
+	}}
+
+	matches, err := matchLookalikes(t.Context(), ServerConfig{DB: store}, in)
+
+	require.NoError(t, err)
+	uids := make([]string, len(matches))
+	for i, m := range matches {
+		uids[i] = m.issue.UID
+	}
+	assert.Equal(t, []string{"same-text", "same-title-newer", "same-title-older"}, uids)
 }
 
 func closedLookalike(title, body, uid string) db.SearchCandidate {

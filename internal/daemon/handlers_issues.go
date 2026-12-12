@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -1701,7 +1702,8 @@ type lookalikeMatch struct {
 // over the scorer's 500-code-point title and body prefixes. OR retrieval keeps
 // near-duplicates that differ by a token. An issue matches when its title has
 // the same two or more words as the new title, or when its score is at or
-// above 0.7. It returns nil when nothing matched. Spec §3.7.
+// above 0.7. Matches come back highest score first, then most recently
+// updated; nil when nothing matched. Spec §3.7.
 func matchLookalikes(ctx context.Context, cfg ServerConfig, in *api.CreateIssueRequest) ([]lookalikeMatch, error) {
 	q := similarity.LookalikeQuery(in.Body.Title, in.Body.Body)
 	candidates, err := cfg.DB.SearchFTSAny(ctx, db.SearchFTSParams{
@@ -1742,6 +1744,9 @@ func matchLookalikes(ctx context.Context, cfg ServerConfig, in *api.CreateIssueR
 			}
 		}
 	}
+	slices.SortStableFunc(matched, func(a, b lookalikeMatch) int {
+		return cmp.Or(cmp.Compare(b.score, a.score), b.issue.UpdatedAt.Compare(a.issue.UpdatedAt))
+	})
 	return matched, nil
 }
 
