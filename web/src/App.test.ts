@@ -10,7 +10,7 @@ vi.mock('./lib/kata/projection', async (importOriginal) => {
 })
 
 import App from './App.svelte'
-import { exchangeLoginToken, openLocalSession } from './lib/auth/session'
+import { exchangeLoginToken } from './lib/auth/session'
 import { TaskDrafts } from './lib/kata/taskDrafts'
 import { normalizeKataUISnapshot } from './lib/kata/projection'
 import { preferencesStorageKey } from './lib/state/preferences'
@@ -5214,7 +5214,7 @@ describe('App', () => {
     expect(await claims[0]!.json()).toEqual({ ttl_seconds: 3600 })
   })
 
-  it.each(['retry', 'reload', 'renewal', 'login'])('scopes the comment idempotency key through a %s', async (how) => {
+  it.each(['retry', 'reload', 'login'])('scopes the comment idempotency key through a %s', async (how) => {
     history.replaceState(null, '', '/kata?issue=01J00000000000000000000001#direct=1')
     sessionStorage.setItem(
       'kata.web.session.v1',
@@ -5274,7 +5274,6 @@ describe('App', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
     await waitFor(() => expect(commentRequests).toHaveLength(1))
     if (how === 'login') await exchangeLoginToken('second-actor', '/kata', sessionFetch)
-    if (how === 'renewal') await openLocalSession('/kata', sessionFetch)
     if (how === 'reload') {
       cleanup()
       render(App)

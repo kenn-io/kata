@@ -21,7 +21,8 @@ test('comment retry identity distinguishes each canonical reply field', () => {
 test('comment retry key persists per submission intent until cleared', () => {
   const first = commentRetryKey('a')
   expect(commentRetryKey('a')).toBe(first)
-  expect(commentRetryKey('b')).not.toBe(first)
+  const second = commentRetryKey('b')
+  expect(second).not.toBe(first)
   clearCommentRetry()
-  expect(commentRetryKey('b')).not.toBe(commentRetryKey('a'))
+  expect(commentRetryKey('b')).not.toBe(second)
 })
