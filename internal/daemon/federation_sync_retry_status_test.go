@@ -1,11 +1,13 @@
 package daemon_test
 
 import (
+	"crypto/ed25519"
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
+	"go.kenn.io/kata/internal/uid"
 )
 
 // Both federation status routes show a spoke binding the runner is holding
@@ -30,20 +33,39 @@ func TestFederationStatusShowsSyncRetry(t *testing.T) {
 		require.NoError(t, err)
 		_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
 			ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
-			HubProjectID: hubProjectID, HubProjectUID: project.UID, ReplayHorizonEventID: 1, Enabled: true,
+			HubProjectID: hubProjectID, HubProjectUID: project.UID, ReplayHorizonEventID: 1, Enabled: true, PushEnabled: true, Actor: "tester",
 		})
 		require.NoError(t, err)
 		return project
 	}
 	refused := newSpoke("refused-project", 42)
 	healthy := newSpoke("healthy-project", 43)
+	relay := newSpoke("relay-project", 44)
+	rootUID, err := uid.New()
+	require.NoError(t, err)
+	bindingUID, err := uid.New()
+	require.NoError(t, err)
+	public, _, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	require.NoError(t, store.PinRootAuthority(ctx, db.RootKeyPin{
+		ProjectUID: relay.UID, AuthorityUID: rootUID,
+		KeyID: db.RootPublicKeyID(public), PublicKey: public,
+	}))
+	_, err = store.SetRelayBindingConfig(ctx, relay.ID, db.RelayBindingConfig{
+		ProtocolVersion: db.RelayProtocolVersion, BindingUID: bindingUID,
+		UpstreamInstanceUID: rootUID, AuthorityUID: rootUID,
+		HubPath: []string{rootUID, store.InstanceUID()}, LocalActor: "tester", ResetEpoch: 1,
+	})
+	require.NoError(t, err)
 	next := time.Date(2026, 1, 1, 0, 15, 0, 0, time.UTC)
 	retry := api.FederationSyncRetry{Reason: "refused", HTTPStatus: http.StatusForbidden, Failures: 5, NextAttemptAt: next}
+	var pauseHubs sync.Map
 
 	server := daemon.NewServer(daemon.ServerConfig{
 		DB:   store,
 		Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true},
-		FederationSyncRetry: func(projectID int64) (api.FederationSyncRetry, bool) {
+		FederationSyncRetry: func(projectID int64, hubURL string) (api.FederationSyncRetry, bool) {
+			pauseHubs.Store(projectID, hubURL)
 			return retry, projectID == refused.ID
 		},
 	})
@@ -70,6 +92,12 @@ func TestFederationStatusShowsSyncRetry(t *testing.T) {
 	all := read("/api/v1/federation/status")
 	require.Equal(t, &retry, all[refused.ID].SyncRetry)
 	require.Nil(t, all[healthy.ID].SyncRetry)
+	hub := func(projectID int64) any {
+		got, _ := pauseHubs.Load(projectID)
+		return got
+	}
+	require.Equal(t, "https://hub.example", hub(healthy.ID), "a spoke's own hub is asked about its pause")
+	require.Empty(t, hub(relay.ID), "a relay binding is never held by a hub pause")
 	one := read(fmt.Sprintf("/api/v1/projects/%d/federation/status?omit_errors=true", refused.ID))
 	require.Equal(t, &retry, one[refused.ID].SyncRetry, "the schedule is not error text")
 }

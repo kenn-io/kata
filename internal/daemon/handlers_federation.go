@@ -245,7 +245,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err := addFederationRelayCapacityStatus(ctx, cfg, &body); err != nil {
 			return nil, err
 		}
-		addFederationSyncRetryStatus(cfg, &body)
+		addFederationSyncRetryStatus(ctx, cfg, &body)
 		return &api.FederationStatusResponse{Body: body}, nil
 	})
 
@@ -1642,7 +1642,7 @@ func federationStatusBindings(ctx context.Context, store db.Storage, projectID *
 // relay checkpoint measurement; omitErrors then removes error text, which the
 // browser must not receive.
 func finishFederationProjectStatus(ctx context.Context, cfg ServerConfig, body *api.FederationStatusBody, compact, omitErrors bool) error {
-	addFederationSyncRetryStatus(cfg, body)
+	addFederationSyncRetryStatus(ctx, cfg, body)
 	if !compact {
 		if err := addFederationRelayCapacityStatus(ctx, cfg, body); err != nil {
 			return err
@@ -1655,8 +1655,9 @@ func finishFederationProjectStatus(ctx context.Context, cfg ServerConfig, body *
 }
 
 // addFederationSyncRetryStatus attaches the runner's retry schedule to each
-// spoke binding it is holding back.
-func addFederationSyncRetryStatus(cfg ServerConfig, body *api.FederationStatusBody) {
+// spoke binding it is holding back. A relay binding is never held by a hub
+// pause, so its pause hub is "".
+func addFederationSyncRetryStatus(ctx context.Context, cfg ServerConfig, body *api.FederationStatusBody) {
 	if cfg.FederationSyncRetry == nil {
 		return
 	}
@@ -1665,10 +1666,20 @@ func addFederationSyncRetryStatus(cfg ServerConfig, body *api.FederationStatusBo
 		if status.Role != string(db.FederationRoleSpoke) {
 			continue
 		}
-		if retry, ok := cfg.FederationSyncRetry(status.ProjectID); ok {
+		if retry, ok := cfg.FederationSyncRetry(status.ProjectID, federationPauseHubURL(ctx, cfg.DB, status.ProjectID)); ok {
 			status.SyncRetry = &retry
 		}
 	}
+}
+
+// federationPauseHubURL returns the hub URL whose pause holds the project's
+// downloads, or "" when the binding is missing or relays.
+func federationPauseHubURL(ctx context.Context, store db.Storage, projectID int64) string {
+	binding, err := store.FederationBindingByProject(ctx, projectID)
+	if err != nil || binding.RelayConfig != nil {
+		return ""
+	}
+	return binding.HubURL
 }
 
 // omitFederationStatusErrors clears every error text in statuses and flags a

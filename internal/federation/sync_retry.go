@@ -81,7 +81,9 @@ type hubProbe struct {
 // it. probeID and probeUntil reserve a single recovery probe once nextAttemptAt
 // passes, independently of the cooldown version.
 type hubRetry struct {
-	version       uint64
+	version uint64
+	// status is the HTTP status of the refusal that set the deadline.
+	status        int
 	delay         time.Duration
 	nextAttemptAt time.Time
 	probeID       uint64
@@ -124,14 +126,22 @@ func newSyncRetries(jitter func(time.Duration) time.Duration) *SyncRetries {
 }
 
 // FederationSyncRetry returns the binding's retry schedule while the runner is
-// waiting on it.
-func (s *SyncRetries) FederationSyncRetry(projectID int64) (api.FederationSyncRetry, bool) {
+// waiting on it. A hub cooldown on hubURL is reported when no project retry is
+// pending; hubURL is "" for a binding no hub cooldown holds.
+func (s *SyncRetries) FederationSyncRetry(projectID int64, hubURL string) (api.FederationSyncRetry, bool) {
 	if s == nil {
 		return api.FederationSyncRetry{}, false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	now := time.Now()
 	state, ok := s.states[projectID]
+	pause, paused := s.hubs[retryHubKey(hubURL)]
+	if paused && pause.nextAttemptAt.After(now) {
+		if !ok || !state.NextAttemptAt.After(now) {
+			return api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: pause.status, NextAttemptAt: pause.nextAttemptAt}, true
+		}
+	}
 	return state.FederationSyncRetry, ok
 }
 
@@ -326,7 +336,7 @@ func retryHubKey(hubURL string) string {
 // previous.version) escalates delay; concurrent pre-cooldown failures that
 // arrive afterward preserve the active delay and probe reservation while still
 // honoring any longer Retry-After.
-func (s *SyncRetries) recordHubUnavailable(hubURL string, started uint64, retryAfter, interval time.Duration, completed time.Time) time.Duration {
+func (s *SyncRetries) recordHubUnavailable(hubURL string, started uint64, status int, retryAfter, interval time.Duration, completed time.Time) time.Duration {
 	if s == nil {
 		return 0
 	}
@@ -364,9 +374,10 @@ func (s *SyncRetries) recordHubUnavailable(hubURL string, started uint64, retryA
 		version = s.next
 	} else {
 		version = previous.version
+		status = previous.status
 	}
 	s.hubs[key] = hubRetry{
-		version: version, delay: delay, nextAttemptAt: nextAt,
+		version: version, status: status, delay: delay, nextAttemptAt: nextAt,
 		probeID: probeID, probeUntil: probeUntil,
 	}
 	return max(nextAt.Sub(completed), 0)

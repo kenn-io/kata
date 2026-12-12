@@ -510,8 +510,7 @@ func TestWatchThrottleDelaysIntervalAndWatchRetries(t *testing.T) {
 	// Add a brand-new binding on the SAME hub after the 429; it was never in
 	// the throttled watch and has no per-project retry schedule.
 	freshSpoke, _ := h.addBinding(t, "throttle-fresh-project", frontURL)
-	_, hasPerProjectRetry := retries.FederationSyncRetry(freshSpoke.ID)
-	require.False(t, hasPerProjectRetry, "fresh binding must have no per-project retry schedule")
+	require.Empty(t, retries.waiting(freshSpoke.ID), "fresh binding must have no per-project retry schedule")
 
 	watchesAfter := watches.Load()
 	pollsAfter := intervalPolls.Load()
@@ -541,7 +540,7 @@ func TestWatchRecoveryProbeUsesZeroWaitAndResumesHeldWatch(t *testing.T) {
 
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	retries := newSyncRetries(noJitter)
-	retries.recordHubUnavailable(srv.URL, 0, time.Minute, 30*time.Second, now)
+	retries.recordHubUnavailable(srv.URL, 0, http.StatusTooManyRequests, time.Minute, 30*time.Second, now)
 	now = now.Add(time.Minute) // Cooldown has just expired.
 
 	polls := newHubLongPolls(t.Context(), nil, nil, client.Opts{AllowInsecure: true, Timeout: 30 * time.Second}, 30*time.Second, nil, nil, retries, func() time.Time { return now })

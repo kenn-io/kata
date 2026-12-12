@@ -918,8 +918,8 @@ func pullDirectSpoke(
 	pullVersion := hubProbe.version
 	recordPullError := func(pullErr error) error {
 		if hubCapacityUnavailable(pullErr) {
-			_, _, retryAfter := classifySyncRetry(pullErr)
-			hubPull.recordUnavailable(client.baseURL, pullVersion, retryAfter)
+			_, status, retryAfter := classifySyncRetry(pullErr)
+			hubPull.recordUnavailable(client.baseURL, pullVersion, status, retryAfter)
 		}
 		releaseProbe()
 		at := time.Now().UTC()
@@ -2596,11 +2596,11 @@ func (c *hubPullRetryContext) clear(hubURL string, probe hubProbe) {
 	c.retries.clearHubUnavailable(hubURL, probe)
 }
 
-func (c *hubPullRetryContext) recordUnavailable(hubURL string, started uint64, retryAfter time.Duration) {
+func (c *hubPullRetryContext) recordUnavailable(hubURL string, started uint64, status int, retryAfter time.Duration) {
 	if c == nil || c.retries == nil {
 		return
 	}
-	c.retries.recordHubUnavailable(hubURL, started, retryAfter, c.interval, c.currentNow())
+	c.retries.recordHubUnavailable(hubURL, started, status, retryAfter, c.interval, c.currentNow())
 }
 
 func (c *hubPullRetryContext) markSkipped() {
