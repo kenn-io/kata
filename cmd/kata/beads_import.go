@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -258,54 +257,25 @@ func resolveBeadsProjectOrInit(ctx context.Context, cmd *cobra.Command, baseURL,
 	if !errors.As(err, &ce) || ce.Code != "project_not_initialized" {
 		return 0, err
 	}
-	if isBeadsImportUnattended(cmd) {
+	if !personAtTerminal(cmd) {
 		return 0, beadsInitRequiredError()
 	}
-	ok, promptErr := confirmBeadsInit(cmd)
-	if promptErr != nil {
-		return 0, promptErr
+	client, clientErr := httpClientFor(ctx, baseURL)
+	if clientErr != nil {
+		return 0, clientErr
 	}
-	if !ok {
-		return 0, beadsInitRequiredError()
-	}
-	out, initErr := callInit(ctx, baseURL, start, callInitOpts{})
+	ran, initErr := askToInit(cmd, daemonAPI{ctx: ctx, client: client, baseURL: baseURL}, start)
 	if initErr != nil {
 		return 0, initErr
 	}
-	if !flags.Quiet {
-		if _, writeErr := fmt.Fprint(cmd.OutOrStdout(), out); writeErr != nil {
-			return 0, writeErr
-		}
+	if !ran {
+		return 0, beadsInitRequiredError()
 	}
 	return resolveProjectID(ctx, baseURL, start)
 }
 
-func confirmBeadsInit(cmd *cobra.Command) (bool, error) {
-	if _, err := fmt.Fprint(cmd.OutOrStdout(), "No kata project found. Run kata init now? [y/N] "); err != nil {
-		return false, err
-	}
-	line, err := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
-	if err != nil && !errors.Is(err, io.EOF) {
-		return false, err
-	}
-	answer := strings.ToLower(strings.TrimSpace(line))
-	return answer == "y" || answer == "yes", nil
-}
-
 func beadsInitRequiredError() error {
 	return &cliError{Message: "run kata init first", Kind: kindValidation, ExitCode: ExitValidation}
-}
-
-func isBeadsImportUnattended(cmd *cobra.Command) bool {
-	if currentOutputMode() != outputHuman || flags.Quiet {
-		return true
-	}
-	in, ok := cmd.InOrStdin().(*os.File)
-	if !ok || !isTTY(in) {
-		return true
-	}
-	out, ok := cmd.OutOrStdout().(*os.File)
-	return !ok || !isTTY(out)
 }
 
 func printBeadsImportResult(cmd *cobra.Command, bs []byte, projectID int64) error {

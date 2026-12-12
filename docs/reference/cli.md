@@ -113,6 +113,14 @@ With `--workspace <dir>`, init refuses when the binding it would change lies
 outside `<dir>`: an enclosing folder's `.kata.toml`, or a `<dir>/.kata.toml`
 symlink to a file elsewhere.
 
+When a command that changes data runs in a folder Kata hasn't linked yet, and
+you're at a terminal, Kata asks `No Kata project here. Run kata init now? [y/N]`
+on stderr. Answer `y` and Kata runs `kata init` for that folder, with the same
+`--workspace` limits and `--as` actor, then finishes the command. Kata doesn't
+ask for reading commands, previews such as `--dry`, `--json`, `--agent`,
+`--quiet`, piped input, `--project`, or an ID qualified with another project.
+The new link stays even if the command then fails.
+
 To add or refresh Kata's marker-delimited guidance block where coding agents
 look for workspace instructions, pass `--with-agents`. Kata refreshes existing
 real `AGENTS.md` and `CLAUDE.md` files; if neither exists, it creates

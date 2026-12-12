@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -117,11 +118,13 @@ work.attention_msg, and add the needs-review label.`,
 		if idempotencyKey != "" {
 			options.Header = &generated.CreateCommentHeaders{IdempotencyKey: &idempotencyKey}
 		}
-		response, callErr := apiClient.CreateCommentWithResponse(project.api.ctx, options)
-		if err := externalCLITransportError(response, callErr); err != nil {
-			return err
-		}
-		bs, err := project.finishMutation(response.HTTPResponse, response.Body, callErr)
+		bs, err := project.send(func() (*http.Response, []byte, error) {
+			response, callErr := apiClient.CreateCommentWithResponse(project.api.ctx, options)
+			if response == nil {
+				return nil, nil, callErr
+			}
+			return response.HTTPResponse, response.Body, callErr
+		})
 		if err != nil {
 			return err
 		}
@@ -169,7 +172,7 @@ func newCommentEditCmd() *cobra.Command {
 			if commentRef == "" {
 				return &cliError{Message: "comment uid is required", Kind: kindValidation, ExitCode: ExitValidation}
 			}
-			ctx, baseURL, pid, issue, err := resolveIssueRefForCommand(cmd, args[0])
+			ctx, baseURL, pid, issue, err := resolveIssueRefForWrite(cmd, args[0], false)
 			if err != nil {
 				return err
 			}

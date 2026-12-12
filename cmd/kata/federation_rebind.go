@@ -48,7 +48,7 @@ func federationRebindCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			targets, err := federationRebindTargets(a, args, all)
+			targets, err := federationRebindTargets(cmd, a, args, all)
 			if err != nil {
 				return err
 			}
@@ -93,6 +93,7 @@ func federationRebindSelectorError(message string) error {
 }
 
 func federationRebindTargets(
+	cmd *cobra.Command,
 	a daemonAPI,
 	args []string,
 	all bool,
@@ -142,7 +143,7 @@ func federationRebindTargets(
 		return nil, federationRebindNotSpoke(name)
 	}
 
-	project, err := resolveFederationProject(a, nil, false, "")
+	project, err := resolveFederationProject(cmd, a, nil, false, "")
 	if err != nil {
 		return nil, err
 	}

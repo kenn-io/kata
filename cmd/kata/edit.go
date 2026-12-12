@@ -194,13 +194,15 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 		if err != nil {
 			return err
 		}
-		response, callErr := apiClient.EditIssueWithResponse(ctx, &generated.EditIssueRequestOptions{
-			PathParams: &generated.EditIssuePath{ProjectID: project.selector, Ref: issue.RefForAPI}, Body: &request,
+		bs, err := project.send(func() (*http.Response, []byte, error) {
+			response, callErr := apiClient.EditIssueWithResponse(ctx, &generated.EditIssueRequestOptions{
+				PathParams: &generated.EditIssuePath{ProjectID: project.selector, Ref: issue.RefForAPI}, Body: &request,
+			})
+			if response == nil {
+				return nil, nil, callErr
+			}
+			return response.HTTPResponse, response.Body, callErr
 		})
-		if err := externalCLITransportError(response, callErr); err != nil {
-			return err
-		}
-		bs, err := project.finishMutation(response.HTTPResponse, response.Body, callErr)
 		if err != nil {
 			return err
 		}

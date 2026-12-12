@@ -286,7 +286,7 @@ func runActionWithHeaders(
 	if err != nil {
 		return err
 	}
-	ctx, baseURL, pid, issue, err := resolveIssueRefForCommand(cmd, raw)
+	ctx, baseURL, pid, issue, err := resolveIssueRefForWrite(cmd, raw, extra["dry_run"] == true)
 	if err != nil {
 		return err
 	}

@@ -117,7 +117,7 @@ saved done statuses.`,
 			}
 			body.Interval = &value
 		}
-		a, projectID, err := githubSyncProjectAPI(cmd.Context())
+		a, projectID, err := githubSyncProjectAPI(cmd, true)
 		if err != nil {
 			return err
 		}

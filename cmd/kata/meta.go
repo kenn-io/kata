@@ -337,7 +337,7 @@ func runMetaPatchGuarded(
 	if strings.TrimSpace(key) == "" {
 		return &cliError{Message: "metadata key must not be empty", Kind: kindValidation, ExitCode: ExitValidation}
 	}
-	ctx, baseURL, pid, ref, err := resolveIssueRefForCommand(cmd, rawRef)
+	ctx, baseURL, pid, ref, err := resolveIssueRefForWrite(cmd, rawRef, false)
 	if err != nil {
 		return err
 	}

@@ -73,7 +73,7 @@ so reopen the task in TickTick.`,
 			}
 			body.Interval = &value
 		}
-		a, projectID, err := githubSyncProjectAPI(cmd.Context())
+		a, projectID, err := githubSyncProjectAPI(cmd, true)
 		if err != nil {
 			return err
 		}

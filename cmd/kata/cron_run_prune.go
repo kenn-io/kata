@@ -65,7 +65,7 @@ Counts describe this batch. Preview each batch before deleting it.`,
 			if err != nil {
 				return err
 			}
-			project, err := resolveCronProject(a)
+			project, err := resolveCronProject(cmd, a, force)
 			if err != nil {
 				return err
 			}

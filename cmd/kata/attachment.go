@@ -41,7 +41,7 @@ func newAttachmentCmd() *cobra.Command {
 			cmd.Flags().BoolVar(&force, "force", false, "replace the destination")
 		}
 		cmd.RunE = func(cmd *cobra.Command, args []string) error {
-			ctx, base, pid, ref, err := resolveIssueRefForCommand(cmd, args[0])
+			ctx, base, pid, ref, err := resolveIssueRefForCommandWithOptions(cmd, args[0], false, action == "add" || action == "rm")
 			if err != nil {
 				return err
 			}

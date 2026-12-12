@@ -33,7 +33,7 @@ for this exact ref.`,
 					Kind:    kindValidation, ExitCode: ExitValidation,
 				}
 			}
-			ctx, baseURL, pid, issue, err := resolveIssueRefForCommand(cmd, args[0])
+			ctx, baseURL, pid, issue, err := resolveIssueRefForWrite(cmd, args[0], false)
 			if err != nil {
 				return err
 			}

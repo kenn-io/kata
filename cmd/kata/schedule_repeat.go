@@ -82,7 +82,7 @@ func runScheduleRepeat(cmd *cobra.Command, args []string, opts scheduleRepeatOpt
 		return scheduleRepeatUsage("--repeat must not be blank; use --repeat - to stop a recurrence")
 	}
 
-	ctx, baseURL, pid, ref, err := resolveIssueRefForCommand(cmd, args[0])
+	ctx, baseURL, pid, ref, err := resolveIssueRefForWrite(cmd, args[0], false)
 	if err != nil {
 		return err
 	}

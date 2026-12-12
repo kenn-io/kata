@@ -491,7 +491,7 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 		if o.parent != "" {
 			project, body, err = o.applyParent(cmd, daemon, body)
 		} else {
-			project, err = resolveCronProject(daemon)
+			project, err = resolveCronProject(cmd, daemon, o.mutation() || o.action == "edit")
 		}
 	}
 	if err != nil {
@@ -595,7 +595,7 @@ func (o *cronCLIOptions) applyParent(cmd *cobra.Command, daemon daemonAPI, raw [
 	if o.parentIncompatible && o.action != "validate" {
 		return projectRef{}, nil, cronCLIValidation(cronParentIssueRequired)
 	}
-	ctx, baseURL, pid, ref, err := resolveIssueRefForCommand(cmd, o.parent)
+	ctx, baseURL, pid, ref, err := resolveIssueRefForWrite(cmd, o.parent, !o.mutation())
 	if err != nil {
 		return projectRef{}, nil, err
 	}
@@ -605,7 +605,7 @@ func (o *cronCLIOptions) applyParent(cmd *cobra.Command, daemon daemonAPI, raw [
 		return projectRef{}, nil, err
 	}
 	if strings.TrimSpace(flags.Project) != "" || workspaceProjectName(start) != "" {
-		selected, err := resolveCronProject(daemon)
+		selected, err := resolveCronProject(cmd, daemon, o.mutation())
 		if err != nil {
 			return projectRef{}, nil, err
 		}

@@ -260,7 +260,7 @@ func projectsRewriteAuthorCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			project, err := resolveProjectArgFlagOrWorkspace(a, args)
+			project, err := resolveProjectArgFlagOrWorkspace(cmd, a, args, true)
 			if err != nil {
 				return err
 			}
@@ -543,9 +543,13 @@ func resolveProjectSelector(a daemonAPI, selector string) (projectRef, error) {
 	return resolveProjectSelectorFromRefs(selector, projects)
 }
 
+// resolveProjectArgFlagOrWorkspace offers kata init when write is set and
+// the workspace has no project; cmd may be nil otherwise.
 func resolveProjectArgFlagOrWorkspace(
+	cmd *cobra.Command,
 	a daemonAPI,
 	args []string,
+	write bool,
 ) (projectRef, error) {
 	if len(args) > 0 {
 		return resolveProjectSelector(a, args[0])
@@ -557,11 +561,10 @@ func resolveProjectArgFlagOrWorkspace(
 	if err != nil {
 		return projectRef{}, err
 	}
-	id, name, err := resolveProjectIDAndNameWithClient(a, start)
-	if err != nil {
-		return projectRef{}, err
-	}
-	return projectRef{ID: id, Name: name}, nil
+	return offerInit(cmd, a, start, write, func() (projectRef, error) {
+		id, name, err := resolveProjectIDAndNameWithClient(a, start)
+		return projectRef{ID: id, Name: name}, err
+	})
 }
 
 func resolveProjectSelectorIncludingArchived(a daemonAPI, selector string) (projectRef, error) {

@@ -24,7 +24,7 @@ func newCronReapCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		project, err := resolveCronProject(a)
+		project, err := resolveCronProject(cmd, a, apply)
 		if err != nil {
 			return err
 		}

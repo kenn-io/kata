@@ -29,7 +29,7 @@ func newAttachmentLinkCmd() *cobra.Command {
 			}
 			input.VersionID = &id
 		}
-		ctx, base, pid, ref, err := resolveIssueRefForCommand(cmd, args[0])
+		ctx, base, pid, ref, err := resolveIssueRefForWrite(cmd, args[0], false)
 		if err != nil {
 			return err
 		}

@@ -32,13 +32,20 @@ import (
 // from their subsequent hydrateRefWithQualified call with includeDeleted=true;
 // resolving the positional ref itself needs no destructive-command option.
 func resolveIssueRefForCommand(cmd *cobra.Command, ref string) (context.Context, string, int64, resolvedIssueRef, error) {
-	return resolveIssueRefForCommandWithOptions(cmd, ref, false)
+	return resolveIssueRefForCommandWithOptions(cmd, ref, false, false)
+}
+
+// resolveIssueRefForWrite is resolveIssueRefForCommand for a write. Unless
+// preview is set, a person at a terminal whose folder isn't linked is asked
+// to run kata init.
+func resolveIssueRefForWrite(cmd *cobra.Command, ref string, preview bool) (context.Context, string, int64, resolvedIssueRef, error) {
+	return resolveIssueRefForCommandWithOptions(cmd, ref, false, !preview)
 }
 
 func resolveIssueRefForCommandWithOptions(
 	cmd *cobra.Command,
 	ref string,
-	includeArchivedProject bool,
+	includeArchivedProject, offer bool,
 ) (context.Context, string, int64, resolvedIssueRef, error) {
 	ctx := cmd.Context()
 	start, err := resolveStartPath(flags.Workspace)
@@ -49,6 +56,28 @@ func resolveIssueRefForCommandWithOptions(
 	if err != nil {
 		return nil, "", 0, resolvedIssueRef{}, err
 	}
+	lookup := func() (int64, resolvedIssueRef, error) {
+		return lookupIssueRef(cmd, a, start, ref, includeArchivedProject)
+	}
+	pid, issue, err := lookup()
+	if offer && unlinkedRef(err, ref) {
+		if err = checkUnlinkedFolder(cmd, a, start, err); err == nil {
+			pid, issue, err = lookup()
+		}
+	}
+	if err != nil {
+		return nil, "", 0, resolvedIssueRef{}, err
+	}
+	return a.ctx, a.baseURL, pid, issue, nil
+}
+
+func refError(err error) *cliError {
+	return &cliError{Message: err.Error(), Kind: kindValidation, ExitCode: ExitValidation, cause: err}
+}
+
+func lookupIssueRef(
+	cmd *cobra.Command, a daemonAPI, start, ref string, includeArchivedProject bool,
+) (int64, resolvedIssueRef, error) {
 	// Fallback chain for bare refs: --project flag → workspace binding → "".
 	// An explicit --project must override the workspace binding so users
 	// can target a different project from outside (or inside) a workspace
@@ -60,26 +89,22 @@ func resolveIssueRefForCommandWithOptions(
 	}
 	parsed, err := ResolveRef(ref, bareProject)
 	if err != nil {
-		return nil, "", 0, resolvedIssueRef{}, &cliError{
-			Message:  err.Error(),
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
-		}
+		return 0, resolvedIssueRef{}, refError(err)
 	}
 	project, numeric, err := resolveNumericRefProject(cmd, a, ref, includeArchivedProject)
 	if err != nil {
-		return nil, "", 0, resolvedIssueRef{}, err
+		return 0, resolvedIssueRef{}, err
 	}
 	if numeric {
-		return a.ctx, a.baseURL, project.ID, resolvedIssueRef{RefForAPI: parsed.RefForAPI, ProjectName: project.Name}, nil
+		return project.ID, resolvedIssueRef{RefForAPI: parsed.RefForAPI, ProjectName: project.Name}, nil
 	}
 	pid, projectName, err := resolveProjectIDAndNameForRef(
 		a, start, parsed.ProjectName, includeArchivedProject,
 	)
 	if err != nil {
-		return nil, "", 0, resolvedIssueRef{}, err
+		return 0, resolvedIssueRef{}, err
 	}
-	return a.ctx, a.baseURL, pid, resolvedIssueRef{
+	return pid, resolvedIssueRef{
 		RefForAPI:   parsed.RefForAPI,
 		ProjectName: projectName,
 	}, nil

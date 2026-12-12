@@ -79,7 +79,7 @@ func newCronImportCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		project, err := cronBundleProject(a.ctx, a)
+		project, err := cronBundleProject(a.ctx, cmd, a, !options.dryRun)
 		if err != nil {
 			return err
 		}
@@ -111,7 +111,7 @@ func newCronCopyCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		source, err := cronBundleProject(a.ctx, a)
+		source, err := cronBundleProject(a.ctx, cmd, a, !options.dryRun)
 		if err != nil {
 			return err
 		}

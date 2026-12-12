@@ -228,31 +228,24 @@ func createScopedToken(cmd *cobra.Command, actor, name, issue, expiresIn, tokenP
 	return printScopedTokenCreated(cmd, response.Token, qualifiedIssue, reservation.Path())
 }
 
-func resolveScopedTokenIssue(_ *cobra.Command, a daemonAPI, raw string) (tokenScopeCLIOut, string, error) {
+func resolveScopedTokenIssue(cmd *cobra.Command, a daemonAPI, raw string) (tokenScopeCLIOut, string, error) {
 	start, err := resolveStartPath(flags.Workspace)
 	if err != nil {
 		return tokenScopeCLIOut{}, "", err
 	}
-	fallback := strings.TrimSpace(flags.Project)
-	if fallback == "" {
-		fallback = workspaceProjectName(start)
+	lookup := func() (int64, resolvedIssueRef, error) {
+		return lookupScopedTokenIssue(a, start, raw)
 	}
-	parsed, err := ResolveRef(raw, fallback)
-	if err != nil {
-		return tokenScopeCLIOut{}, "", &cliError{Message: err.Error(), Kind: kindValidation, ExitCode: ExitValidation}
-	}
-	if explicit := strings.TrimSpace(flags.Project); explicit != "" && parsed.ProjectName != explicit {
-		return tokenScopeCLIOut{}, "", &cliError{
-			Message:  fmt.Sprintf("--project %q conflicts with issue project %q", explicit, parsed.ProjectName),
-			Kind:     kindValidation,
-			Code:     "conflicting_project_selector",
-			ExitCode: ExitValidation,
+	projectID, parsed, err := lookup()
+	if unlinkedRef(err, raw) {
+		if err = checkUnlinkedFolder(cmd, a, start, err); err == nil {
+			projectID, parsed, err = lookup()
 		}
 	}
-	projectID, projectName, err := resolveProjectIDAndNameForRef(a, start, parsed.ProjectName, false)
 	if err != nil {
 		return tokenScopeCLIOut{}, "", err
 	}
+	projectName := parsed.ProjectName
 	var shown struct {
 		Issue struct {
 			UID        string `json:"uid"`
@@ -291,6 +284,30 @@ func resolveScopedTokenIssue(_ *cobra.Command, a daemonAPI, raw string) (tokenSc
 	return tokenScopeCLIOut{
 		Kind: "issue_subtree", ProjectUID: shown.Issue.ProjectUID, RootIssueUID: shown.Issue.UID,
 	}, displayRef, nil
+}
+
+func lookupScopedTokenIssue(a daemonAPI, start, raw string) (int64, resolvedIssueRef, error) {
+	fallback := strings.TrimSpace(flags.Project)
+	if fallback == "" {
+		fallback = workspaceProjectName(start)
+	}
+	parsed, err := ResolveRef(raw, fallback)
+	if err != nil {
+		return 0, resolvedIssueRef{}, refError(err)
+	}
+	if explicit := strings.TrimSpace(flags.Project); explicit != "" && parsed.ProjectName != explicit {
+		return 0, resolvedIssueRef{}, &cliError{
+			Message:  fmt.Sprintf("--project %q conflicts with issue project %q", explicit, parsed.ProjectName),
+			Kind:     kindValidation,
+			Code:     "conflicting_project_selector",
+			ExitCode: ExitValidation,
+		}
+	}
+	projectID, projectName, err := resolveProjectIDAndNameForRef(a, start, parsed.ProjectName, false)
+	if err != nil {
+		return 0, resolvedIssueRef{}, err
+	}
+	return projectID, resolvedIssueRef{RefForAPI: parsed.RefForAPI, ProjectName: projectName}, nil
 }
 
 func cleanupScopedTokenCreation(a daemonAPI, tokenID int64, cause error) error {

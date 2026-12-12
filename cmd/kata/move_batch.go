@@ -138,19 +138,24 @@ func runMoveBatch(cmd *cobra.Command, args []string, refsFrom string) error {
 	if err != nil {
 		return errors.Join(err, printMoveBatch(cmd, results))
 	}
-	projects, err := loadProjectRefs(a)
-	if err != nil {
-		return errors.Join(err, printMoveBatch(cmd, results))
-	}
 	var bareErr error
 	if bareProject == "" {
 		for _, row := range rows {
 			parsed, parseErr := shortid.Parse(row.Ref)
 			if parseErr == nil && parsed.ULID == "" && parsed.Project == "" {
-				_, bareProject, bareErr = resolveProjectIDAndNameWithClient(a, start)
+				var project projectRef
+				project, bareErr = offerInit(cmd, a, start, true, func() (projectRef, error) {
+					_, name, err := resolveProjectIDAndNameWithClient(a, start)
+					return projectRef{Name: name}, err
+				})
+				bareProject = project.Name
 				break
 			}
 		}
+	}
+	projects, err := loadProjectRefs(a)
+	if err != nil {
+		return errors.Join(err, printMoveBatch(cmd, results))
 	}
 	client, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
 	if err != nil {
