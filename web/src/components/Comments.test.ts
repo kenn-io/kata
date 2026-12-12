@@ -152,10 +152,7 @@ describe('Comments', () => {
       expect(submit().disabled).toBe(true)
     })
 
-    it.each([
-      { when: 'after the post succeeds' },
-      { when: 'while the post runs' },
-    ])(
+    it.each([{ when: 'after the post succeeds' }, { when: 'while the post runs' }])(
       'shows an empty composer when the user leaves $when',
       async ({ when }) => {
         const drafts = new TaskDrafts()
