@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-11
+last_edited: 2026-12-12
 ---
 
 # CLI reference
@@ -965,6 +965,17 @@ output adds a `hints` entry with code `every_word_required` and that message.
 `[search].default_status` from your config and otherwise searches both statuses;
 see [Default status for search](configuration.md#default-status-for-search). A
 continuation command keeps the status that applied.
+
+If `[search].default_status` narrowed the search to `open` or `closed` and the
+first page is empty, Kata runs one search with the same filters for the other
+status: lexical, or semantic with `--semantic`. When it finds an issue with that
+status, it prints a hint to stderr, for example
+`Hint: no open issues match; [search].default_status hides closed matches; see kata search --status all -- login`.
+This hint replaces the every-word hint above. An explicit `--status` prints no
+such hint. `--quiet` suppresses it on stderr. JSON output, with or without
+`--quiet`, includes a `hints` entry with code `excluded_closed` or
+`excluded_open`, the message, and `next`, a retry command that keeps your
+scope, output, mode, limit, `--include-deleted` and label flags.
 
 When a local daemon has search by meaning turned off, the first page of
 `kata search` prints a setup hint to stderr, including with `--lexical`, naming

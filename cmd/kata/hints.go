@@ -19,17 +19,25 @@ type cliHint struct {
 	Next    string `json:"next,omitempty"`
 }
 
-// reportHint adds hint to a JSON response body, or prints it to stderr unless
-// --quiet, and returns the body to render.
-func reportHint(cmd *cobra.Command, body []byte, hint cliHint) ([]byte, error) {
+// reportHint adds hints to a JSON response body as one "hints" array, or prints
+// each to stderr unless --quiet, and returns the body to render. Call it once
+// per body: a second call would add a duplicate "hints" member.
+func reportHint(cmd *cobra.Command, body []byte, hints ...cliHint) ([]byte, error) {
+	if len(hints) == 0 {
+		return body, nil
+	}
 	if currentOutputMode() != outputJSON {
 		if flags.Quiet {
 			return body, nil
 		}
-		_, err := fmt.Fprintln(cmd.ErrOrStderr(), "Hint: "+hint.Message)
-		return body, err
+		for _, hint := range hints {
+			if _, err := fmt.Fprintln(cmd.ErrOrStderr(), "Hint: "+hint.Message); err != nil {
+				return body, err
+			}
+		}
+		return body, nil
 	}
-	encoded, err := json.Marshal([]cliHint{hint})
+	encoded, err := json.Marshal(hints)
 	body = bytes.TrimSpace(body)
 	return slices.Concat(body[:len(body)-1], []byte(`,"hints":`), encoded, []byte("}")), err
 }

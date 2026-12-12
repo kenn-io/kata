@@ -7,9 +7,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -608,6 +612,149 @@ func TestSearch_ContinuationKeepsEffectiveStatus(t *testing.T) {
 			} else {
 				assert.Contains(t, command, tc.want)
 			}
+		})
+	}
+}
+
+// An empty first page narrowed by [search].default_status names the hidden
+// status, and its retry finds the issue the default hid.
+func TestSearch_DefaultStatusHint(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	require.NoError(t, os.WriteFile(filepath.Join(env.Home, "config.toml"), []byte("[search]\ndefault_status = 'open'\n"), 0o600))
+	ref := createIssue(t, env, pid, "needle hidden match")
+	runCLI(t, env, dir, "close", ref, "--done", "--message", "finished the example work for this fixture", "--commit", "deadbeef")
+	out, stderr, err := runCLIWithErr(t, env, dir, "search", "needle", "--json")
+	require.NoError(t, err, stderr)
+	var got struct {
+		Results []any     `json:"results"`
+		Hints   []cliHint `json:"hints"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &got))
+	require.Empty(t, got.Results)
+	require.Len(t, got.Hints, 1)
+	assert.Equal(t, cliHint{Code: "excluded_closed", Message: "no open issues match; [search].default_status hides closed matches; see " + got.Hints[0].Next, Next: got.Hints[0].Next}, got.Hints[0])
+	out, stderr, err = runCLIWithErr(t, env, dir, retryShellArgs(t, got.Hints[0].Next)...)
+	require.NoError(t, err, stderr)
+	assert.Contains(t, out, "needle hidden match")
+
+	_, stderr, err = runCLIWithErr(t, env, dir, "--agent", "search", "needle")
+	require.NoError(t, err)
+	assert.Equal(t, "Hint: "+strings.Replace(got.Hints[0].Message, "--json", "--agent", 1)+"\n", stderr)
+
+	// Human output may also carry the search-by-meaning setup hint.
+	_, stderr, err = runCLIWithErr(t, env, dir, "search", "needle")
+	require.NoError(t, err)
+	assert.Contains(t, stderr, "Hint: "+strings.NewReplacer(" --json", "", " '--json'", "").Replace(got.Hints[0].Message)+"\n")
+}
+
+// The probe for the hidden status runs once, lexical unless the search is
+// --semantic, with the search's filters, only for an empty first page whose
+// status came from the config default and whose output can show the hint. A
+// failed probe keeps the empty result. A hidden match replaces the every-word
+// hint, whose advice it disproves.
+func TestSearch_DefaultStatusHintRequests(t *testing.T) {
+	const hit = `{"issue":{"id":1,"project_id":1,"uid":"01ARZ3NDEKTSV4RRFFQ69G5FAV","short_id":"abcd","qualified_id":"spoke-project#abcd","title":"a match","body":"matching issue body","status":"open","author":"tester","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z","revision":1,"metadata":{}},"score":1,"matched_in":["title"]}`
+	base := []string{"--json", "search", "--project", "spoke-project"}
+	for _, tt := range []struct {
+		name, config, query string
+		args                []string
+		calls               int32
+		probe               url.Values // the probe's expected filters besides q
+		next                []string   // flags after "kata search --status all" in the hint
+		everyWord           bool       // expect only the every_word_required hint
+	}{
+		{name: "probe", config: "open", args: base, calls: 2,
+			probe: url.Values{"status": {"closed"}, "limit": {"1"}, "mode": {"lexical"}}, next: []string{"--project", "spoke-project", "--json"}},
+		{name: "closed default", config: "closed", args: base, calls: 2,
+			probe: url.Values{"status": {"open"}, "limit": {"1"}, "mode": {"lexical"}}, next: []string{"--project", "spoke-project", "--json"}},
+		{name: "keeps filters", config: "open", args: append(slices.Clone(base), "--semantic", "--limit", "5", "--include-deleted", "--label", "bug", "--no-label", "wont"), calls: 2,
+			probe: url.Values{"status": {"closed"}, "limit": {"1"}, "mode": {"semantic"}, "include_deleted": {"true"}, "label": {"bug"}, "exclude_label": {"wont"}},
+			next:  []string{"--project", "spoke-project", "--json", "--limit", "5", "--include-deleted", "--semantic", "--label", "bug", "--no-label", "wont"}},
+		{name: "hybrid probes lexically", config: "open", args: append(slices.Clone(base), "--hybrid"), calls: 2,
+			probe: url.Values{"status": {"closed"}, "limit": {"1"}, "mode": {"lexical"}}, next: []string{"--project", "spoke-project", "--json", "--hybrid"}},
+		{name: "quiet json", config: "open", args: append(slices.Clone(base), "--quiet"), calls: 2,
+			probe: url.Values{"status": {"closed"}, "limit": {"1"}, "mode": {"lexical"}}, next: []string{"--project", "spoke-project", "--json", "--quiet"}},
+		{name: "no hidden match", config: "open", args: base, calls: 2, probe: url.Values{"status": {"closed"}, "limit": {"1"}, "mode": {"lexical"}}},
+		{name: "probe failed", config: "open", args: base, calls: 2, probe: url.Values{"status": {"closed"}, "limit": {"1"}, "mode": {"lexical"}}},
+		{name: "two words", config: "open", query: "needle thread", args: base, calls: 2,
+			probe: url.Values{"status": {"closed"}, "limit": {"1"}, "mode": {"lexical"}}, next: []string{"--project", "spoke-project", "--json"}},
+		{name: "two words no hidden match", config: "open", query: "needle thread", args: base, calls: 2,
+			probe: url.Values{"status": {"closed"}, "limit": {"1"}, "mode": {"lexical"}}, everyWord: true},
+		{name: "nonempty", config: "open", args: base, calls: 1},
+		{name: "explicit status", config: "open", args: append(slices.Clone(base), "--status", "open"), calls: 1},
+		{name: "default all", config: "all", args: base, calls: 1},
+		{name: "no config", args: base, calls: 1},
+		{name: "cursor", config: "open", args: append(slices.Clone(base), "--lexical", "--cursor", "next-page"), calls: 1},
+		{name: "quiet text", config: "open", args: []string{"--quiet", "search", "--project", "spoke-project"}, calls: 1},
+		{name: "quiet agent", config: "open", args: []string{"--quiet", "--agent", "search", "--project", "spoke-project"}, calls: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.query == "" {
+				tt.query = "needle"
+			}
+			home := t.TempDir()
+			t.Setenv("KATA_HOME", home)
+			if tt.config != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[search]\ndefault_status = '"+tt.config+"'\n"), 0o600))
+			}
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/api/v1/health":
+					_, _ = fmt.Fprint(w, `{"ok":true,"api_schema_version":"0.27.0"}`)
+				case "/api/v1/projects/resolve":
+					_, _ = fmt.Fprint(w, `{"project":{"id":1,"name":"spoke-project"}}`)
+				case "/api/v1/projects/1/search":
+					query := r.URL.Query()
+					assert.Equal(t, tt.query, query.Get("q"))
+					if calls.Add(1) == 1 {
+						results := ""
+						if tt.name == "nonempty" {
+							results = hit
+						}
+						_, _ = fmt.Fprintf(w, `{"query":%q,"mode":"lexical","results":[%s]}`, tt.query, results)
+						return
+					}
+					query.Del("q")
+					assert.Equal(t, tt.probe, query)
+					switch tt.name {
+					case "probe failed":
+						w.WriteHeader(http.StatusServiceUnavailable)
+						_, _ = fmt.Fprint(w, `{"error":{"code":"unavailable","message":"search unavailable"}}`)
+					case "no hidden match", "two words no hidden match":
+						_, _ = fmt.Fprintf(w, `{"query":%q,"mode":"lexical","results":[]}`, tt.query)
+					default:
+						_, _ = fmt.Fprintf(w, `{"query":%q,"mode":"lexical","results":[%s]}`, tt.query, hit)
+					}
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+			out, stderr, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), append(slices.Clone(tt.args), strings.Fields(tt.query)...)...)
+			require.NoError(t, err, stderr)
+			assert.Empty(t, stderr)
+			assert.Equal(t, tt.calls, calls.Load())
+			if tt.args[0] != "--json" {
+				return
+			}
+			var got map[string]any
+			require.NoError(t, json.Unmarshal([]byte(out), &got))
+			if tt.everyWord {
+				assert.Equal(t, []any{map[string]any{"code": "every_word_required", "message": "no issue contains every word; search again with fewer words"}}, got["hints"])
+				return
+			}
+			if tt.next == nil {
+				assert.NotContains(t, got, "hints")
+				return
+			}
+			next := "kata search --status all " + strings.Join(tt.next, " ") + " -- " + tt.query
+			if runtime.GOOS == "windows" {
+				next = "& 'kata' 'search' '--status' 'all' '" + strings.Join(tt.next, "' '") + "' '--' '" + strings.Join(strings.Fields(tt.query), "' '") + "'"
+			}
+			hidden := tt.probe.Get("status")
+			assert.Equal(t, []any{map[string]any{"code": "excluded_" + hidden, "message": "no " + tt.config + " issues match; [search].default_status hides " + hidden + " matches; see " + next, "next": next}}, got["hints"])
 		})
 	}
 }
