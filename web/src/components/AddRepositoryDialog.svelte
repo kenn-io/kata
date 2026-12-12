@@ -20,7 +20,6 @@
   let path = $state('')
   let name = $state('')
   let chosen = $state(false)
-  let showHidden = $state(false)
   let loading = $state(false)
   let linking = $state(false)
   let readError = $state<string>()
@@ -29,13 +28,6 @@
   let linkGeneration = 0
   let pathEditGeneration = 0
   const projectName = $derived(name.trim())
-  const emptyLabel = $derived(
-    readError || loading || !listing
-      ? ''
-      : listing.folders.length
-        ? 'Only hidden folders here.'
-        : 'No folders here.',
-  )
 
   $effect(() => {
     if (nameInput) nameInput.setAttribute('list', projectListID)
@@ -75,9 +67,8 @@
         if (editGeneration === pathEditGeneration && path === requestedPath) path = next.path
       }
     } catch (err) {
-      if (generation === loadGeneration) {
+      if (generation === loadGeneration)
         readError = err instanceof Error && err.message ? err.message : "Can't open this folder."
-      }
     } finally {
       if (generation === loadGeneration) loading = false
     }
@@ -114,20 +105,19 @@
   <div class="repo-picker">
     <fieldset class="repo-browser" disabled={linking} aria-busy={loading}>
       <FolderBrowser
-        path={readError ? path : (listing?.path ?? path)}
+        path={listing?.path ?? ''}
         parent={listing?.parent ?? ''}
         folders={readError ? [] : (listing?.folders ?? [])}
-        {emptyLabel}
-        bind:showHidden
+        emptyLabel={readError || loading || !listing ? '' : 'No folders here.'}
         bind:text={
           () => path,
           (value: string) => {
             path = value
             pathEditGeneration++
-            chosen = value.trim() !== ''
+            chosen = path.trim() !== ''
           }
         }
-        onnavigate={(next) => void load(next || undefined)}
+        onnavigate={(nextPath) => void load(nextPath || undefined)}
       />
     </fieldset>
     {#if readError}<p class="repo-error" role="alert">{readError}</p>{/if}
@@ -175,10 +165,10 @@
     min-width: 0;
   }
   .repo-browser {
-    min-width: 0;
     margin: 0;
     padding: 0;
     border: 0;
+    min-width: 0;
   }
   .repo-project {
     display: grid;
