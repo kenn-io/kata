@@ -637,22 +637,19 @@ describe('IssueDetail drafts kept while away', () => {
     expect(screen.getAllByText(/Someone changed this task/).length).toBeGreaterThan(0)
   })
 
-  it.each([{ how: 'Cancel' }, { how: 'Escape' }])(
-    'forgets a description closed with $how',
-    async ({ how }) => {
-      const drafts = new TaskDrafts()
-      const view = renderDetail({ issue: taskA(), drafts })
-      await typeBody('Dropped text')
-      if (how === 'Cancel') await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-      else await fireEvent.keyDown(screen.getByLabelText('Edit description'), { key: 'Escape' })
-      await view.rerender({ issue: taskB() })
-      await view.rerender({ issue: taskA() })
-      expect(editor()).toBeNull()
-      view.unmount()
-      renderDetail({ issue: taskA(), drafts: new TaskDrafts() })
-      expect(editor()).toBeNull()
-    },
-  )
+  it.each(['Cancel', 'Escape'])('forgets a description closed with %s', async (how) => {
+    const drafts = new TaskDrafts()
+    const view = renderDetail({ issue: taskA(), drafts })
+    await typeBody('Dropped text')
+    if (how === 'Cancel') await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    else await fireEvent.keyDown(screen.getByLabelText('Edit description'), { key: 'Escape' })
+    await view.rerender({ issue: taskB() })
+    await view.rerender({ issue: taskA() })
+    expect(editor()).toBeNull()
+    view.unmount()
+    renderDetail({ issue: taskA(), drafts: new TaskDrafts() })
+    expect(editor()).toBeNull()
+  })
 
   it.each([
     { when: 'while the user is away', ok: true },
@@ -788,7 +785,7 @@ describe('IssueDetail drafts kept while away', () => {
     })
   })
 
-  it('keeps text typed after a save through the refresh', async () => {
+  it('keeps text typed after a save through the refresh, unless it was canceled first', async () => {
     const open = renderDetail({ issue: taskA(), draftResetGeneration: 0 })
     await typeBody('Saved text')
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
@@ -801,9 +798,8 @@ describe('IssueDetail drafts kept while away', () => {
       draftResetGeneration: 1,
     })
     expect(editor()?.value).toBe('Saved text and more')
-  })
-
-  it('does not restore text canceled after a save through the refresh', async () => {
+    cleanup()
+    sessionStorage.clear()
     const view = renderDetail({ issue: taskA(), draftResetGeneration: 0 })
     await typeBody('Saved text')
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
