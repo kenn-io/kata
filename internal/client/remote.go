@@ -188,7 +188,7 @@ func resolveRemoteSelection(
 		if mode == remoteEndpointOnly {
 			selection.credentialErr = nil
 		}
-		return bringUpSelection(ctx, selection, workspaceStart, mode != remoteRequestTarget, nil)
+		return bringUpSelection(ctx, selection, workspaceStart, mode != remoteRequestTarget, liveDiscovery{scan: liveDaemons, verify: verifyLocalProfileInstance})
 	}
 	if cfg.Server.URL == "" {
 		return resolveActiveRemoteSelection(ctx, mode)
