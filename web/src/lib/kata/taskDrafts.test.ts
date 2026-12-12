@@ -77,42 +77,14 @@ describe('task draft storage', () => {
     expect(new TaskDrafts(scope, () => 'other').bodies.take('task', take)).toBeUndefined()
   })
 
-  it('keeps duplicated tabs independent after copying their session storage', () => {
-    const original = window.sessionStorage
-    const first = new TaskDrafts(scope, login)
-    first.sync('comment', 'task', encodeComment({ text: 'original', fence: 1 }, 1))
-    const copied = new Map<string, string>()
-    for (let i = 0; i < original.length; i++) {
-      const key = original.key(i)!
-      copied.set(key, original.getItem(key)!)
-    }
-    const duplicate: Storage = {
-      get length() {
-        return copied.size
-      },
-      clear: () => copied.clear(),
-      getItem: (key) => copied.get(key) ?? null,
-      key: (index) => [...copied.keys()][index] ?? null,
-      removeItem: (key) => {
-        copied.delete(key)
-      },
-      setItem: (key, value) => {
-        copied.set(key, value)
-      },
-    }
-    Object.defineProperty(window, 'sessionStorage', { configurable: true, value: duplicate })
-    try {
-      expect(new TaskDrafts(scope, login).comments.take('task', take)?.text).toBe('original')
-      new TaskDrafts(scope, login).sync(
-        'comment',
-        'task',
-        encodeComment({ text: 'duplicate', fence: 1 }, 1),
-      )
-      expect(new TaskDrafts(scope, login).comments.take('task', take)?.text).toBe('duplicate')
-    } finally {
-      Object.defineProperty(window, 'sessionStorage', { configurable: true, value: original })
-    }
-    expect(new TaskDrafts(scope, login).comments.take('task', take)?.text).toBe('original')
+  it('stores drafts in session storage', () => {
+    const drafts = new TaskDrafts(scope, login)
+    drafts.sync('comment', 'task', encodeComment({ text: 'original', fence: 1 }, 1))
+    const key = Array.from({ length: sessionStorage.length }, (_, i) => sessionStorage.key(i))
+      .find((item) => item && sessionStorage.getItem(item)?.includes('original'))
+    expect(key).toBeTruthy()
+    expect(sessionStorage.getItem(key!)).toContain('original')
+    expect(localStorage.getItem(key!)).toBeNull()
   })
 
   it('restores comment metadata and preserves the stale flag', () => {

@@ -16,7 +16,6 @@ import { encodeComment, TaskDrafts } from '../kata/taskDrafts'
 
 describe('browser session bootstrap', () => {
   beforeEach(() => {
-    sessionStorage.clear()
     history.replaceState(null, '', '/kata')
   })
 

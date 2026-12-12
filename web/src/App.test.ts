@@ -17,7 +17,6 @@ import { isRecord, jsonRecord, requestJSON, requestURL } from './test/fetch'
 
 describe('App', () => {
   beforeEach(() => {
-    sessionStorage.clear()
     localStorage.clear()
     document.documentElement.classList.remove('dark')
     history.replaceState(null, '', '/kata')
@@ -1717,7 +1716,7 @@ describe('App', () => {
       () => ['example-local'],
       () => 'login',
     )
-    expect.soft(restored.comments.take('task', () => false)?.fence).toBe(-1)
+    expect(restored.comments.take('task', () => false)?.fence).toBe(-1)
     expect(restored.bodies.take('task', () => false)).toBeUndefined()
   })
 
