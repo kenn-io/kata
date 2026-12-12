@@ -217,6 +217,44 @@ describe('AddRepositoryDialog', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Link' }))
     expect(onLink).toHaveBeenCalledWith('/other/repo', undefined)
   })
+  it.each([
+    ['a typed path', 'type'],
+    ['a selected folder', 'click'],
+  ])('retries %s on Refresh after a transient failure and links it', async (_label, how) => {
+    const target = how === 'type' ? '/example/flaky' : '/example/workspace/example-repo'
+    let failures = 1
+    const onListFolders = vi.fn(async (path?: string): Promise<UIFoldersResponseBody> => {
+      if (path === target && failures-- > 0) throw new Error('Temporarily unavailable.')
+      return folders[path ?? '/example/workspace'] ?? { path: path ?? '', folders: [] }
+    })
+    const { onLink } = setup(undefined, onListFolders)
+    await screen.findByRole('button', { name: 'example-repo' })
+    if (how === 'type') {
+      const input = screen.getByRole('textbox', { name: 'Folder path' })
+      await fireEvent.input(input, { target: { value: target } })
+      await fireEvent.keyDown(input, { key: 'Enter' })
+    } else {
+      await fireEvent.click(screen.getByRole('button', { name: 'example-repo' }))
+    }
+    expect((await screen.findByRole('alert')).textContent).toBe('Temporarily unavailable.')
+    await fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => expect(onListFolders).toHaveBeenLastCalledWith(target))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    await fireEvent.click(screen.getByRole('button', { name: 'Link' }))
+    await waitFor(() => expect(onLink).toHaveBeenCalledWith(target, undefined))
+  })
+  it('chooses the initially shown path on Enter and enables Link', async () => {
+    const { onLink } = setup()
+    await screen.findByRole('button', { name: 'example-repo' })
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Folder path' })
+    await waitFor(() => expect(input.value).toBe('/example/workspace'))
+    const link = screen.getByRole<HTMLButtonElement>('button', { name: 'Link' })
+    expect(link.disabled).toBe(true)
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(link.disabled).toBe(false))
+    await fireEvent.click(link)
+    await waitFor(() => expect(onLink).toHaveBeenCalledWith('/example/workspace', undefined))
+  })
   it('clears the old folder rows when opening a folder fails', async () => {
     const onListFolders = vi.fn(async (path?: string): Promise<UIFoldersResponseBody> => {
       if (path === '/example/workspace/example-repo') throw new Error('Permission denied.')
@@ -243,6 +281,23 @@ describe('AddRepositoryDialog', () => {
       }),
     )
     await screen.findByRole('alert')
+    expect(screen.queryByText('No folders here.')).toBeNull()
+  })
+  it('says "Only hidden folders here." when a folder holds only hidden folders', async () => {
+    setup(
+      undefined,
+      vi.fn(
+        async (): Promise<UIFoldersResponseBody> => ({
+          path: '/example/dots',
+          parent: '/example',
+          folders: [
+            { name: '.git', path: '/example/dots/.git' },
+            { name: '.cache', path: '/example/dots/.cache' },
+          ],
+        }),
+      ),
+    )
+    expect(await screen.findByText('Only hidden folders here.')).toBeTruthy()
     expect(screen.queryByText('No folders here.')).toBeNull()
   })
   it('says "No folders here." for an empty folder', async () => {
