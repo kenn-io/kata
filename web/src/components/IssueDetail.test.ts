@@ -788,7 +788,7 @@ describe('IssueDetail drafts kept while away', () => {
     })
   })
 
-  it('keeps text typed after a save through the refresh, unless it was canceled first', async () => {
+  it('keeps text typed after a save through the refresh', async () => {
     const open = renderDetail({ issue: taskA(), draftResetGeneration: 0 })
     await typeBody('Saved text')
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
@@ -801,8 +801,9 @@ describe('IssueDetail drafts kept while away', () => {
       draftResetGeneration: 1,
     })
     expect(editor()?.value).toBe('Saved text and more')
-    cleanup()
-    sessionStorage.clear()
+  })
+
+  it('does not restore text canceled after a save through the refresh', async () => {
     const view = renderDetail({ issue: taskA(), draftResetGeneration: 0 })
     await typeBody('Saved text')
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }))

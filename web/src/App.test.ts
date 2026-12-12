@@ -10,7 +10,7 @@ vi.mock('./lib/kata/projection', async (importOriginal) => {
 })
 
 import App from './App.svelte'
-import { encodeComment, TaskDrafts } from './lib/kata/taskDrafts'
+import { TaskDrafts } from './lib/kata/taskDrafts'
 import { normalizeKataUISnapshot } from './lib/kata/projection'
 import { preferencesStorageKey } from './lib/state/preferences'
 import { isRecord, jsonRecord, requestJSON, requestURL } from './test/fetch'
@@ -1683,7 +1683,6 @@ describe('App', () => {
       conflict: false,
       fromWrite: false,
     })
-    drafts.sync('comment', 'task', encodeComment({ text: 'old comment', fence: 0 }, 0))
     let expired = true
     vi.stubGlobal(
       'fetch',
@@ -1717,28 +1716,7 @@ describe('App', () => {
       () => ['example-local'],
       () => 'login',
     )
-    expect.soft(restored.bodies.take('task', () => false)).toBeUndefined()
-    expect
-      .soft(restored.comments.take('task', () => false))
-      .toMatchObject({ text: 'old comment', fence: -1 })
-    drafts.sync('body', 'new-task', {
-      text: 'new body',
-      start: '',
-      titleStart: '',
-      conflict: false,
-      fromWrite: false,
-    })
-    drafts.sync('comment', 'new-task', encodeComment({ text: 'new comment', fence: 0 }, 0))
-    history.replaceState(null, '', '/kata?issue=abc4')
-    await fireEvent(window, new PopStateEvent('popstate'))
-    await screen.findByRole('heading', { name: 'Page not found' })
-    history.replaceState(null, '', '/kata')
-    await fireEvent(window, new PopStateEvent('popstate'))
-    await screen.findByRole('region', { name: 'Kata workspace' })
-    expect(restored.bodies.take('new-task', () => false)?.text).toBe('new body')
-    const newComment = restored.comments.take('new-task', () => false)
-    expect(newComment).toMatchObject({ text: 'new comment' })
-    expect(newComment?.fence).toBeUndefined()
+    expect(restored.bodies.take('task', () => false)).toBeUndefined()
   })
 
   it('ignores a delayed expired-session 401 while renewed authority is loading', async () => {

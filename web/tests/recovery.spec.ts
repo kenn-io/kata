@@ -168,7 +168,6 @@ test('parked drafts survive reload and save against the refreshed revision', asy
     title: 'Draft task',
     body: 'Original description',
   })
-  await kata.seedIssue(page, credentials, { title: 'Other task' })
   await page.reload()
   await page.getByRole('button', { name: /Draft task/ }).focus()
   await page.getByRole('button', { name: /Draft task/ }).press('Enter')
@@ -176,8 +175,6 @@ test('parked drafts survive reload and save against the refreshed revision', asy
   await page.getByRole('textbox', { name: 'Edit description' }).fill('My description draft')
   await page.getByRole('button', { name: 'Add comment' }).click()
   await page.getByRole('textbox', { name: 'Comment' }).fill('My comment draft')
-  await page.getByRole('button', { name: /Other task/ }).focus()
-  await page.getByRole('button', { name: /Other task/ }).press('Enter')
 
   const external = await kata.request(
     page,

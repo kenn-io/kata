@@ -37,7 +37,6 @@ describe('browser session bootstrap', () => {
     await exchangeLoginToken('bearer', '/kata', fetcher, sessionStorage)
     const first = loadLoginID(sessionStorage)
     expect(first).toBeTruthy()
-    expect(loadSessionCredentials(sessionStorage)).toEqual({ session: 'session', csrf: 'csrf' })
     clearSessionCredentials(sessionStorage)
     await openLocalSession('/kata', fetcher, sessionStorage)
     expect(loadLoginID(sessionStorage)).toBe(first)

@@ -108,16 +108,19 @@ describe('Comments', () => {
         initialReply: { replyTo: 'target-one', kind: 'confirm', force: false },
       })
       await fireEvent.input(screen.getByLabelText('Reply evidence'), {
-        target: { value: 'Evidence typed for the confirmation' },
+        target: { value: 'Evidence typed for the confirmation with enough detail' },
       })
       first.unmount()
       renderComments({ drafts: how === 'reload' ? new TaskDrafts() : drafts })
       expect(screen.getByLabelText<HTMLTextAreaElement>('Reply evidence').value).toBe(
-        'Evidence typed for the confirmation',
+        'Evidence typed for the confirmation with enough detail',
       )
       expect(
         screen.getByRole('radio', { name: 'Confirm, with evidence' }).getAttribute('aria-checked'),
       ).toBe('true')
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add comment' }).disabled).toBe(
+        false,
+      )
     })
 
     it('forgets stored text when the composer is emptied', async () => {

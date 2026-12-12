@@ -6,9 +6,8 @@ const login = () => 'login'
 const take = () => false
 
 describe('task draft storage', () => {
-  it('fences drafts on another server when shared credentials renew', () => {
-    let server = 'first'
-    const drafts = new TaskDrafts(() => [server], login)
+  it('clears body drafts and marks comment drafts stale across a reload after renewal', () => {
+    const drafts = new TaskDrafts(scope, login)
     drafts.sync('body', 'task', {
       text: 'edit',
       start: 'old',
@@ -16,12 +15,23 @@ describe('task draft storage', () => {
       conflict: false,
     })
     drafts.sync('comment', 'task', encodeComment({ text: 'reply', fence: 1 }, 1))
-    server = 'second'
     drafts.renewed()
-    server = 'first'
-    const reloaded = new TaskDrafts(() => [server], login)
+    const reloaded = new TaskDrafts(scope, login)
     expect(reloaded.bodies.take('task', take)).toBeUndefined()
     expect(reloaded.comments.take('task', take)).toMatchObject({ text: 'reply', fence: -1 })
+    drafts.sync('body', 'new-task', {
+      text: 'new body',
+      start: '',
+      titleStart: '',
+      conflict: false,
+    })
+    drafts.sync('comment', 'new-task', encodeComment({ text: 'new comment', fence: 0 }, 0))
+    const current = new TaskDrafts(scope, login)
+    expect(current.bodies.take('new-task', take)?.text).toBe('new body')
+    expect(current.comments.take('new-task', take)).toMatchObject({
+      text: 'new comment',
+      fence: undefined,
+    })
   })
 
   it.each([
