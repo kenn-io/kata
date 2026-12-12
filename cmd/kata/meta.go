@@ -29,6 +29,7 @@ func newMetaCmd() *cobra.Command {
   work.attention_msg  one-line reason shown with work.attention
   work.branch         git branch doing the work
   work.pr_url         the issue's PR URL, still valid after close
+  verify.required     true (with --json-value) requires a --confirmed claim on close --done
   someday             true (with --json-value) parks the issue without a date
 Kata accepts only the listed work.attention values. By convention, agents
 write only their own work.* keys and never on closed issues, and readers

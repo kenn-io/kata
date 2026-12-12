@@ -300,3 +300,16 @@ func TestCloseEvidenceComparesAttachmentsWithTheIssue(t *testing.T) {
 		})
 	}
 }
+
+func TestFormatEvidenceItem_VerdictAndFile(t *testing.T) {
+	assert.Equal(t, "confirmed c:abc123", formatEvidenceItem(map[string]any{"type": "confirmed", "comment": "c:abc123"}, nil))
+	assert.Equal(t, "refuted c:def456", formatEvidenceItem(map[string]any{"type": "refuted", "comment": "c:def456"}, nil))
+	assert.Equal(t, "file docs:report.txt (sha256: deadbeef)", formatEvidenceItem(map[string]any{
+		"type": "file",
+		"file": map[string]any{"source": "docs", "path": "report.txt", "sha256": "deadbeef"},
+	}, nil))
+	assert.Equal(t, "file docs:report.txt", formatEvidenceItem(map[string]any{
+		"type": "file",
+		"file": map[string]any{"source": "docs", "path": "report.txt"},
+	}, nil))
+}
