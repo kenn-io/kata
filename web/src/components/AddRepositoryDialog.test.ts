@@ -124,6 +124,31 @@ describe('AddRepositoryDialog', () => {
     expect(screen.getByRole('button', { name: '.git' })).toBeTruthy()
     expect(screen.getByRole('button', { name: '.cache' })).toBeTruthy()
   })
+  it('keeps Show hidden ticked after closing and reopening the dialog', async () => {
+    const onListFolders = vi.fn(async () => folders['/example/hidden']!)
+    const { rerender } = render(AddRepositoryDialog, {
+      props: {
+        open: true,
+        projects,
+        onListFolders,
+        onLink: vi.fn(async () => {}),
+        onClose: vi.fn(),
+      },
+    })
+    await screen.findByRole('button', { name: 'example-repo' })
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'Show hidden (2)' }))
+    expect(screen.getByRole('button', { name: '.git' })).toBeTruthy()
+
+    await rerender({ open: false })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await rerender({ open: true })
+    await screen.findByRole('button', { name: 'example-repo' })
+
+    expect(
+      (screen.getByRole('checkbox', { name: /^Show hidden/ }) as HTMLInputElement).checked,
+    ).toBe(true)
+    expect(screen.getByRole('button', { name: '.git' })).toBeTruthy()
+  })
   it('browses and links a quoted home path', async () => {
     const onListFolders = vi.fn(
       async (path?: string): Promise<UIFoldersResponseBody> =>
