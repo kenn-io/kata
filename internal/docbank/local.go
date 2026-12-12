@@ -49,6 +49,18 @@ type Local struct {
 	Start func(ctx context.Context, home string) error
 }
 
+// Found reports whether this machine has a Docbank: one is running, or the
+// docbank command is on PATH. It starts nothing.
+func (Local) Found(ctx context.Context) bool {
+	if home, err := LocalHome(); err == nil {
+		if _, running, err := discoverDocbank(ctx, home); err == nil && running {
+			return true
+		}
+	}
+	_, err := exec.LookPath("docbank")
+	return err == nil
+}
+
 // Ready checks that a Docbank on this machine is running, starting it when it
 // is not, and that it holds the key its runtime record names.
 func (l Local) Ready(ctx context.Context) error {

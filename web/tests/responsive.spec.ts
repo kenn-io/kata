@@ -147,39 +147,65 @@ test('Settings tabs stay above the section at desktop and mobile widths', async 
   }
 })
 
-test('Settings tabs keep direct links and keyboard focus visible on mobile', async ({
-  page,
-  kata,
-}) => {
-  await page.setViewportSize({ width: 390, height: 800 })
-  await kata.launch(page)
-  await kata.loginOwner(page, '/kata?view=settings&section=access')
-  const tabs = page.getByRole('tablist', { name: 'Settings' })
-  const selected = page.getByRole('tab', { name: 'Access' })
-  await expect(selected).toHaveAttribute('aria-selected', 'true')
-  const strip = (await tabs.boundingBox())!
-  const tab = (await selected.boundingBox())!
-  const view = (await page.locator('.settings-view').boundingBox())!
-  expect(strip.x).toBeCloseTo(view.x, 0)
-  expect(strip.x + strip.width).toBeCloseTo(view.x + view.width, 0)
-  expect(tab.x).toBeGreaterThanOrEqual(strip.x + 15)
-  expect(tab.x + tab.width).toBeLessThanOrEqual(strip.x + strip.width - 15)
-  const first = page.getByRole('tab', { name: 'General' })
-  const last = page.getByRole('tab', { name: 'Access' })
-  await first.click()
-  await expect(page).toHaveURL(/view=settings&section=appearance/)
-  await first.focus()
-  await page.keyboard.press('End')
-  await expect(last).toBeFocused()
-  await expect(page).toHaveURL(/view=settings&section=appearance/)
-  await expect(first).toHaveAttribute('aria-selected', 'true')
-  const focusedStrip = (await tabs.boundingBox())!
-  const focused = (await last.boundingBox())!
-  expect(focused.x).toBeGreaterThanOrEqual(focusedStrip.x)
-  expect(focused.x + focused.width).toBeLessThanOrEqual(focusedStrip.x + focusedStrip.width + 1)
-  await page.keyboard.press('Enter')
-  await expect(page).toHaveURL(/view=settings&section=access/)
-  await expect(last).toHaveAttribute('aria-selected', 'true')
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true })
+
+  test('Settings tabs keep direct links and keyboard focus visible on mobile', async ({
+    page,
+    kata,
+  }) => {
+    await kata.launch(page)
+    await kata.loginOwner(page, '/kata?view=settings&section=access')
+    const tabs = page.getByRole('tablist', { name: 'Settings' })
+    const selected = page.getByRole('tab', { name: 'Access' })
+    await expect(selected).toHaveAttribute('aria-selected', 'true')
+    const strip = (await tabs.boundingBox())!
+    const tab = (await selected.boundingBox())!
+    const view = (await page.locator('.settings-view').boundingBox())!
+    expect(strip.x).toBeCloseTo(view.x, 0)
+    expect(strip.x + strip.width).toBeCloseTo(view.x + view.width, 0)
+    expect(tab.x).toBeGreaterThanOrEqual(strip.x + 15)
+    expect(tab.x + tab.width).toBeLessThanOrEqual(strip.x + strip.width - 15)
+    const first = page.getByRole('tab', { name: 'General' })
+    const last = page.getByRole('tab', { name: 'Access' })
+    await first.click()
+    await expect(page).toHaveURL(/view=settings&section=appearance/)
+    await first.focus()
+    await page.keyboard.press('End')
+    await expect(last).toBeFocused()
+    await expect(page).toHaveURL(/view=settings&section=appearance/)
+    await expect(first).toHaveAttribute('aria-selected', 'true')
+    const focusedStrip = (await tabs.boundingBox())!
+    const focused = (await last.boundingBox())!
+    expect(focused.x).toBeGreaterThanOrEqual(focusedStrip.x)
+    expect(focused.x + focused.width).toBeLessThanOrEqual(focusedStrip.x + focusedStrip.width + 1)
+    await page.keyboard.press('Enter')
+    await expect(page).toHaveURL(/view=settings&section=access/)
+    await expect(last).toHaveAttribute('aria-selected', 'true')
+  })
+
+  test('Settings tabs wrap within the mobile view', async ({ page, kata }) => {
+    await kata.launch(page)
+    await kata.loginOwner(page, '/kata?view=settings&section=attachments')
+    const tabs = page.getByRole('tablist', { name: 'Settings' })
+    await expect(page.getByRole('tab', { name: 'Attachments' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    const strip = (await tabs.boundingBox())!
+    const general = (await tabs.locator('.kit-tabs__label').first().boundingBox())!
+    let rowY = general.y
+    for (const tab of await tabs.getByRole('tab').all()) {
+      const label = (await tab.locator('.kit-tabs__label').boundingBox())!
+      expect(label.x).toBeGreaterThanOrEqual(strip.x + 15)
+      expect(label.x + label.width).toBeLessThanOrEqual(strip.x + strip.width - 15)
+      // A tab that wraps to a later row starts at the same edge as General.
+      if (label.y > rowY + general.height) {
+        expect(label.x).toBeCloseTo(general.x, 0)
+        rowY = label.y
+      }
+    }
+  })
 })
 
 test('Settings selection updates keep keyboard focus in view', async ({ page, kata }) => {
