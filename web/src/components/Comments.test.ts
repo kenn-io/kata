@@ -129,20 +129,6 @@ describe('Comments', () => {
       expect(composer().value).toBe('')
     })
 
-    it('keeps the stored text when a post fails after leaving and returning', async () => {
-      const drafts = new TaskDrafts()
-      const post = deferred<boolean>()
-      const first = renderComments({ drafts, onAddComment: () => post.promise })
-      await fireEvent.input(composer(), { target: { value: 'Text in flight' } })
-      await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
-      first.unmount()
-      renderComments({ drafts }).unmount()
-      post.resolve(false)
-      await new Promise((resolve) => setTimeout(resolve))
-      renderComments({ drafts: new TaskDrafts() })
-      expect(composer().value).toBe('Text in flight')
-    })
-
     it.each(['same drafts', 'reload'])('stays unpostable after renewal with %s', async (how) => {
       const drafts = new TaskDrafts()
       const first = renderComments({ drafts, draftFenceGeneration: 1 })

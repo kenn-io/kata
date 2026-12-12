@@ -1736,7 +1736,9 @@ describe('App', () => {
     await fireEvent(window, new PopStateEvent('popstate'))
     await screen.findByRole('region', { name: 'Kata workspace' })
     expect(restored.bodies.take('new-task', () => false)?.text).toBe('new body')
-    expect(restored.comments.take('new-task', () => false)?.fence).toBeUndefined()
+    const newComment = restored.comments.take('new-task', () => false)
+    expect(newComment).toMatchObject({ text: 'new comment' })
+    expect(newComment?.fence).toBeUndefined()
   })
 
   it('ignores a delayed expired-session 401 while renewed authority is loading', async () => {

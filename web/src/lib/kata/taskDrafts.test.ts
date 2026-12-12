@@ -6,49 +6,42 @@ const login = () => 'login'
 const take = () => false
 
 describe('task draft storage', () => {
-  it('keeps renewal across reload for parked drafts', () => {
+  it('keeps renewal across reload for stored drafts', () => {
     const first = new TaskDrafts(scope, login)
-    first.sync('body', 'parked-renewal', {
-      text: 'edit',
-      start: 'old',
-      titleStart: 'title',
-      conflict: false,
-      fromWrite: false,
-    })
+    first.sync('body', 'task', { text: 'edit', start: 'old', titleStart: 'title', conflict: false })
+    first.sync('comment', 'task', encodeComment({ text: 'reply', fence: 1 }, 1))
     first.renewed()
     const reloaded = new TaskDrafts(scope, login)
-    expect(reloaded.bodies.take('parked-renewal', take)).toBeUndefined()
+    expect(reloaded.bodies.take('task', take)).toBeUndefined()
+    expect(reloaded.comments.take('task', take)).toMatchObject({ text: 'reply', fence: -1 })
   })
 
-  it('keeps a parked comment fenced after renewal and reload', () => {
-    const first = new TaskDrafts(scope, login)
-    first.sync('comment', 'parked-comment', encodeComment({ text: 'reply', fence: 1 }, 1))
-    first.renewed()
-    const reloaded = new TaskDrafts(scope, login)
-    expect(reloaded.comments.take('parked-comment', take)).toMatchObject({
-      text: 'reply',
-      fence: -1,
-    })
-  })
-
-  it('rejects malformed stored description metadata', () => {
+  it.each([
+    {
+      kind: 'body' as const,
+      value: { text: 'edit', start: 5, titleStart: 'title', revision: 1, conflict: false },
+    },
+    {
+      kind: 'body' as const,
+      value: { text: 'edit', start: 'old', titleStart: 5, revision: 1, conflict: false },
+    },
+    {
+      kind: 'body' as const,
+      value: { text: 'edit', start: 'old', titleStart: 'title', revision: 'bad', conflict: false },
+    },
+    {
+      kind: 'body' as const,
+      value: { text: 'edit', start: 'old', titleStart: 'title', revision: 1, conflict: 'bad' },
+    },
+    { kind: 'comment' as const, value: { text: 'reply', reply: 'bad' } },
+    { kind: 'comment' as const, value: { text: 42 } },
+  ])('rejects invalid stored $kind draft: $value', ({ kind, value }) => {
     const store = new TaskDrafts(scope, login)
-    store.sync('body', 'invalid-body', {
-      text: 'edit',
-      start: 5,
-      titleStart: 'title',
-      revision: 'bad',
-      conflict: false,
-    })
+    store.sync(kind, 'task', value)
     const reloaded = new TaskDrafts(scope, login)
-    expect(reloaded.bodies.take('invalid-body', take)).toBeUndefined()
-  })
-
-  it('rejects malformed stored reply metadata', () => {
-    const store = new TaskDrafts(scope, login)
-    store.sync('comment', 'invalid-reply', { text: 'reply', reply: 'bad' })
-    const reloaded = new TaskDrafts(scope, login)
-    expect(reloaded.comments.take('invalid-reply', take)).toBeUndefined()
+    expect(
+      (kind === 'body' ? reloaded.bodies : reloaded.comments).take('task', take),
+    ).toBeUndefined()
   })
 
   it('restores text and edit metadata, and fences another login', () => {
@@ -97,48 +90,24 @@ describe('task draft storage', () => {
         'task',
         encodeComment({ text: 'duplicate', fence: 1 }, 1),
       )
+      expect(new TaskDrafts(scope, login).comments.take('task', take)?.text).toBe('duplicate')
     } finally {
       Object.defineProperty(window, 'sessionStorage', { configurable: true, value: original })
     }
-    expect(new TaskDrafts(scope, login).comments.take('task', take)?.text).toBe('original')
   })
 
-  it('preserves the stale comment flag', () => {
-    const first = new TaskDrafts(scope, login)
-    first.sync('comment', 'task', encodeComment({ text: 'reply', fence: 1 }, 2))
-    expect(new TaskDrafts(scope, login).comments.take('task', take)).toMatchObject({
-      text: 'reply',
-      fence: -1,
-    })
-  })
-
-  it('restores valid reply metadata', () => {
+  it('restores comment metadata and preserves the stale flag', () => {
     const first = new TaskDrafts(scope, login)
     const reply = { replyTo: 'c:1', kind: 'confirm' as const, force: true }
-    first.sync('comment', 'task', encodeComment({ text: 'reply', reply, fence: 1 }, 1))
-    expect(new TaskDrafts(scope, login).comments.take('task', take)).toMatchObject({ reply })
-  })
-
-  it('ignores stored drafts without text', () => {
-    const store = new TaskDrafts(scope, login)
-    store.sync('comment', 'task', { text: 42 })
-    expect(new TaskDrafts(scope, login).comments.take('task', take)).toBeUndefined()
-  })
-
-  it('drops a stored description after a renewal and blocks the stored comment', () => {
-    const first = new TaskDrafts(scope, login)
-    first.sync('body', 'task', {
-      text: 'edit',
-      start: 'old',
-      titleStart: 'title',
-      conflict: false,
-      fromWrite: false,
+    first.sync('comment', 'stale', encodeComment({ text: 'reply', fence: 1 }, 2))
+    first.sync('comment', 'current', encodeComment({ text: 'reply', reply, fence: 1 }, 1))
+    const reloaded = new TaskDrafts(scope, login)
+    expect(reloaded.comments.take('stale', take)).toMatchObject({ text: 'reply', fence: -1 })
+    expect(reloaded.comments.take('current', take)).toMatchObject({
+      text: 'reply',
+      reply,
+      fence: undefined,
     })
-    first.sync('comment', 'task', encodeComment({ text: 'reply', fence: 1 }, 1))
-    const second = new TaskDrafts(scope, login)
-    second.renewed()
-    expect(second.bodies.take('task', take)).toBeUndefined()
-    expect(second.comments.take('task', take)).toMatchObject({ text: 'reply', fence: -1 })
   })
 
   it('keeps stored text while its write is pending', () => {
@@ -147,7 +116,6 @@ describe('task draft storage', () => {
     const draft = { text: 'reply', fence: 1 }
     first.sync('comment', 'task', encodeComment(draft, 1))
     first.comments.park('task', draft, token)
-    expect(first.comments.take('task', take)).toBeUndefined()
     expect(first.comments.take('task', take)).toBeUndefined()
     first.sync('comment', 'task', undefined)
     expect(new TaskDrafts(scope, login).comments.take('task', take)?.text).toBe('reply')

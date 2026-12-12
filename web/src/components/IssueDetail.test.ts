@@ -637,26 +637,22 @@ describe('IssueDetail drafts kept while away', () => {
     expect(screen.getAllByText(/Someone changed this task/).length).toBeGreaterThan(0)
   })
 
-  it.each([
-    { how: 'Cancel', reload: false },
-    { how: 'Cancel', reload: true },
-    { how: 'Escape', reload: false },
-    { how: 'Escape', reload: true },
-  ])('forgets a description closed with $how (reload: $reload)', async ({ how, reload }) => {
-    const drafts = new TaskDrafts()
-    const view = renderDetail({ issue: taskA(), drafts })
-    await typeBody('Dropped text')
-    if (how === 'Cancel') await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    else await fireEvent.keyDown(screen.getByLabelText('Edit description'), { key: 'Escape' })
-    if (!reload) {
+  it.each([{ how: 'Cancel' }, { how: 'Escape' }])(
+    'forgets a description closed with $how',
+    async ({ how }) => {
+      const drafts = new TaskDrafts()
+      const view = renderDetail({ issue: taskA(), drafts })
+      await typeBody('Dropped text')
+      if (how === 'Cancel') await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      else await fireEvent.keyDown(screen.getByLabelText('Edit description'), { key: 'Escape' })
       await view.rerender({ issue: taskB() })
       await view.rerender({ issue: taskA() })
       expect(editor()).toBeNull()
-    }
-    view.unmount()
-    renderDetail({ issue: taskA(), drafts: new TaskDrafts() })
-    expect(editor()).toBeNull()
-  })
+      view.unmount()
+      renderDetail({ issue: taskA(), drafts: new TaskDrafts() })
+      expect(editor()).toBeNull()
+    },
+  )
 
   it.each([
     { when: 'while the user is away', ok: true },
