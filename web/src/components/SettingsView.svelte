@@ -21,6 +21,8 @@
     /** Rows after Theme in General, such as the time zone. */
     general?: Snippet
     backups?: Snippet
+    /** Shown in an Attachments tab after Backups, when Backups is available. */
+    attachments?: Snippet
     search: Snippet
     credentials: Snippet
     access: Snippet
@@ -37,6 +39,7 @@
     onSelect,
     general,
     backups,
+    attachments,
     search,
     credentials,
     access,
@@ -53,6 +56,7 @@
     { id: 'appearance', label: 'General' },
     { id: 'search', label: 'Search by meaning' },
     ...(backupsAvailable && backups ? [{ id: 'backups', label: 'Backups' }] : []),
+    ...(backupsAvailable && attachments ? [{ id: 'attachments', label: 'Attachments' }] : []),
     ...(credentialsAvailable || accessAvailable ? [{ id: 'access', label: 'Access' }] : []),
   ])
 
@@ -112,6 +116,8 @@
             </SettingsSection>
           {:else if id === 'backups'}
             {@render backups?.()}
+          {:else if id === 'attachments'}
+            {@render attachments?.()}
           {:else if id === 'search'}
             {@render search()}
           {/if}
@@ -324,11 +330,25 @@
       display: none;
     }
 
+    /* Tabs wrap to a second row so no label is cut off at the strip's edge. */
     .settings-view :global(.kit-tabs__list) {
+      flex-wrap: wrap;
       width: 100%;
       box-sizing: border-box;
       padding-inline: var(--layout-inset);
       scroll-padding-inline: var(--layout-inset);
+    }
+
+    /* Every row starts its label at the inset, as the first tab does. */
+    .settings-view :global(.kit-tabs__tab) {
+      padding-left: 0;
+      padding-right: calc(2 * var(--space-4));
+    }
+
+    .settings-view :global(.kit-tabs__tab::after),
+    .settings-view :global(.kit-tabs__tab:first-child::after) {
+      left: 0;
+      right: calc(2 * var(--space-4));
     }
   }
 </style>

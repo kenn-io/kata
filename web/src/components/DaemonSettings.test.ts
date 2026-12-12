@@ -10,6 +10,7 @@ function settings(patch: Partial<Settings> = {}): Settings {
     timezone: '',
     backup: { dir: '', interval: '', retain: '' },
     backup_locked: false,
+    docbank: { connected: false, can_connect: false, connecting: false },
     ...patch,
   }
 }

@@ -1,0 +1,102 @@
+package pgstore_test
+
+import (
+	"context"
+	"encoding/json/v2"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/db/pgstore"
+	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
+)
+
+func syncRetriesData(t *testing.T, failures int) []byte {
+	t.Helper()
+	data, err := json.Marshal(map[int64]api.FederationSyncRetry{
+		1: {Reason: "refused", HTTPStatus: 403, Failures: failures, NextAttemptAt: time.Date(2026, 1, 1, 0, 15, 0, 0, time.UTC)},
+	})
+	require.NoError(t, err)
+	return data
+}
+
+func TestFederationSyncRetriesFollowTheRunnerLock(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires postgres testcontainer")
+	}
+	pgstore.ParallelTestSlot(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	dsn, cleanup := pgstoretest.NewDatabase(t, ctx)
+	t.Cleanup(cleanup)
+	leader := openPollWakeStore(t, ctx, dsn, pgstore.DefaultSchema)
+	follower := openPollWakeStore(t, ctx, dsn, pgstore.DefaultSchema)
+	read := func(store *pgstore.Store) map[int64]api.FederationSyncRetry {
+		data, err := store.FederationSyncRetries(ctx)
+		require.NoError(t, err)
+		return data
+	}
+	require.Error(t, leader.SaveFederationSyncRetries(ctx, syncRetriesData(t, 1)), "only the lock holder saves")
+
+	release, _, err := leader.AcquireFederationRunnerLease(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = release() })
+	require.NoError(t, leader.SaveFederationSyncRetries(ctx, syncRetriesData(t, 1)))
+	require.NoError(t, leader.SaveFederationSyncRetries(ctx, syncRetriesData(t, 2)))
+	holds := read(follower)
+	assert.Equal(t, 2, holds[1].Failures)
+	assert.Nil(t, read(leader), "the leader reports its own holds in memory")
+
+	require.NoError(t, release())
+	//nolint:kennlint // sleeptest: PostgreSQL releases session locks after processing the disconnect.
+	require.Eventually(t, func() bool {
+		data, err := follower.FederationSyncRetries(ctx)
+		return err == nil && data == nil
+	}, 5*time.Second, 10*time.Millisecond, "the closed runner session releases its lock")
+	var oldKey string
+	require.NoError(t, follower.QueryRowContext(ctx, `SELECT key FROM meta WHERE starts_with(key, 'federation_sync_retries.')`).Scan(&oldKey))
+
+	// A successor publishes its own retry state.
+	successor, _, err := follower.AcquireFederationRunnerLease(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = successor() })
+	var rows int
+	require.NoError(t, follower.QueryRowContext(ctx, `SELECT count(*) FROM meta WHERE starts_with(key, 'federation_sync_retries.')`).Scan(&rows))
+	assert.Zero(t, rows)
+	other := openPollWakeStore(t, ctx, dsn, pgstore.DefaultSchema)
+	require.NoError(t, follower.SaveFederationSyncRetries(ctx, syncRetriesData(t, 3)))
+	holds = read(other)
+	assert.Equal(t, 3, holds[1].Failures)
+	// The old leader's save in flight at release lands under its own key.
+	_, err = leader.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,$2)`, oldKey, string(syncRetriesData(t, 9)))
+	require.NoError(t, err)
+	holds = read(other)
+	assert.Equal(t, 3, holds[1].Failures)
+	// A row this reader cannot parse is ignored even under a live lock holder.
+	_, err = follower.ExecContext(ctx, `UPDATE meta SET value='not json' WHERE starts_with(key, 'federation_sync_retries.')`)
+	require.NoError(t, err)
+	assert.Nil(t, read(other))
+	require.NoError(t, successor())
+	_, err = other.ExecContext(ctx, `DELETE FROM meta WHERE starts_with(key, 'federation_sync_retries.')`)
+	require.NoError(t, err)
+	conn, err := other.Conn(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	var pid int64
+	require.NoError(t, conn.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&pid))
+	_, err = other.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES('federation_sync_retries.' || $1::bigint::text,$2)`, pid, string(syncRetriesData(t, 1)))
+	require.NoError(t, err)
+	_, err = conn.ExecContext(ctx, `SELECT pg_advisory_lock(hashtext(current_database()), hashtext($1))`, "kata:federation:runner:"+pgstore.DefaultSchema)
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = conn.ExecContext(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock_all()`) })
+	data, err := leader.FederationSyncRetries(ctx)
+	require.NoError(t, err)
+	assert.Nil(t, data)
+	_, err = conn.ExecContext(ctx, `SELECT pg_advisory_lock(hashtext(current_database()), hashtext($1))`, "kata:federation:runner-ready:"+pgstore.DefaultSchema)
+	require.NoError(t, err)
+	data, err = leader.FederationSyncRetries(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, data[1].Failures)
+}

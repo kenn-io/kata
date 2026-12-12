@@ -232,8 +232,10 @@ type ServerConfig struct {
 	FederationConfigProjectStatus func(projectName string) (api.FederationConfigReconciliationStatus, bool)
 
 	// FederationSyncRetry reports a spoke binding's automatic retry schedule
-	// for federation status. Nil means this server has no federation runner.
-	FederationSyncRetry func(projectID int64) (api.FederationSyncRetry, bool)
+	// for federation status. hubURL is the hub whose pause may hold its
+	// downloads, "" for a relay binding. Nil means this server has no federation
+	// runner.
+	FederationSyncRetry func(projectID int64, hubURL string) (api.FederationSyncRetry, bool)
 
 	// HostAccess enables in-process authentication and authorization supplied
 	// by a mounting application. It is nil for the standalone daemon.
