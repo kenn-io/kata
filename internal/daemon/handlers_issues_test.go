@@ -2209,7 +2209,7 @@ func TestCreate_LookalikeSameTitleOtherCase(t *testing.T) {
 	requireOK(t, first)
 
 	second := postWithHeader(t, ts, path, nil,
-		map[string]any{"actor": "agent-1", "title": "fix login race", "body": "token refresh loses the cookie"})
+		map[string]any{"actor": "agent-1", "title": "fix login race", "body": "token refresh loses cookies"})
 
 	require.Equal(t, http.StatusConflict, second.status, string(second.body))
 	var conflict struct {

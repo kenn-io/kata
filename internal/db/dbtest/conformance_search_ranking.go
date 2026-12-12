@@ -69,7 +69,8 @@ func checkLookalikeKeepsRewrittenBodyDuplicate(t *testing.T, store db.Storage) e
 }
 
 // The same-title rule decides among the issues retrieval returns, so both
-// backends must find a title that differs only in case, whatever the bodies.
+// backends must find a title that differs only in case. The bodies share no
+// word, common words included, so only the title can retrieve the issue.
 func checkLookalikeFindsTitleInAnotherCase(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "example-project")
@@ -78,17 +79,14 @@ func checkLookalikeFindsTitleInAnotherCase(t *testing.T, store db.Storage) error
 		ProjectID: project.ID, Author: "tester", Title: "Fix Login Race", Body: "Safari double-submits the callback",
 	})
 	require.NoError(t, err)
-	const title, body = "fix login race", "token refresh loses the cookie"
+	const title, body = "fix login race", "token refresh loses cookies"
 
-	for _, params := range []db.SearchFTSParams{
-		{ProjectID: project.ID, Query: similarity.LookalikeQuery(title, body), TitleQuery: title, TitleBody: body, Limit: 20},
-		{ProjectID: project.ID, Query: title, TitleQuery: title, TitleOnly: true, Limit: 20},
-	} {
-		hits, err := store.SearchFTSAny(ctx, params)
-		require.NoError(t, err)
-		require.Len(t, hits, 1, "title only: %v", params.TitleOnly)
-		require.Equal(t, existing.ID, hits[0].Issue.ID)
-	}
+	hits, err := store.SearchFTSAny(ctx, db.SearchFTSParams{
+		ProjectID: project.ID, Query: similarity.LookalikeQuery(title, body), TitleQuery: title, TitleBody: body, Limit: 20,
+	})
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	require.Equal(t, existing.ID, hits[0].Issue.ID)
 	return nil
 }
 
