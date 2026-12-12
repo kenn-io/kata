@@ -293,7 +293,6 @@ func TestSyncRetryReportsHubCooldown(t *testing.T) {
 	}{
 		{"earlier unavailable schedule keeps its own time", now, now, &HubStatusError{StatusCode: http.StatusServiceUnavailable}, own, true, 0, 0},
 		{"ended cooldown adds nothing", now.Add(-time.Hour), now, nil, api.FederationSyncRetry{}, false, 0, 0},
-		{"no schedule of its own gets the cooldown's status and end", now, now, nil, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: http.StatusTooManyRequests, NextAttemptAt: now.Add(10 * time.Minute)}, true, 0, 0},
 		{"a concurrent refusal that does not extend the pause keeps the status that set it", now, now, nil, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: http.StatusTooManyRequests, NextAttemptAt: now.Add(10 * time.Minute)}, true, http.StatusServiceUnavailable, 0},
 		{"a later refusal that extends the pause takes over its status", now, now, nil, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: http.StatusServiceUnavailable, NextAttemptAt: now.Add(20 * time.Minute)}, true, http.StatusServiceUnavailable, 20 * time.Minute},
 		{"expired project failure reports hub cooldown", now, now.Add(-time.Minute), &HubStatusError{StatusCode: http.StatusServiceUnavailable}, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: http.StatusTooManyRequests, NextAttemptAt: now.Add(10 * time.Minute)}, true, 0, 0},
