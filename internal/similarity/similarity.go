@@ -138,9 +138,9 @@ const (
 // same set of two or more tokens. Tokenize lowercases and drops punctuation
 // and stop words, so case, punctuation and word order do not matter. A title
 // with fewer than two distinct tokens never matches this way: one word alone
-// is too weak a signal. Tokenize also drops one-character words, which is
-// what tells "migrate table 1" from "migrate table 2", so those must be the
-// same in both titles too.
+// is too weak a signal. Tokenize also drops one-character words, which leaves
+// "migrate table 1" and "migrate table 2" with equal token sets, so those
+// words, the stop word "a" aside, must be the same in both titles too.
 func SameTitle(a, b string) bool {
 	a, b = TitlePrefix(a), TitlePrefix(b)
 	setA := tokenSet(Tokenize(a))

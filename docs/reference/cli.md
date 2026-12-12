@@ -793,10 +793,10 @@ with no words, such as punctuation, an emoji, a single letter, or only common
 words, matches only an issue with identical title text, and only when one of
 the two bodies has no words.
 
-With `--boilerplate-body` the bodies are left out of both rules, and single
-letters and digits count as words. A title with one word then matches an issue
-whose title is that word alone, and a title with no words still needs
-identical title text.
+With `--boilerplate-body` the bodies are left out of both rules, and the score
+counts single letters and digits as words; the same-title rule does not
+change. A title with one word then matches an issue whose title is that word
+alone, and a title with no words still needs identical title text.
 
 Three flags tune the check for clients that create issues in code. Each needs
 daemon API `0.126.0` or newer; an older daemon gets an upgrade message and no
