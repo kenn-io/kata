@@ -496,7 +496,8 @@ func TestCreate_ConflictReportsClosedCandidateReason(t *testing.T) {
 	_, stderr, err := executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL),
 		"--workspace", dir, "--as", "test-agent", "--agent", "create", "fix login crash", "--body", "login crashes on startup")
 
-	requireCLIError(t, err, ExitConflict)
+	cli := requireCLIError(t, err, ExitConflict)
+	assert.Equal(t, "duplicate_candidates", cli.Code)
 	line, _, _ := strings.Cut(stderr, "\n")
 	assert.Equal(t, "ERR create conflict: 1 existing issue matches this title (example-project#"+ref+" (closed: done))", line)
 }
