@@ -77,7 +77,8 @@
     layoutMode: 'compact',
     layoutDirection: null,
   }
-  const initialGraphPreferences = readGraphPreferences()
+  const graphPreference = graphSetting()
+  const initialGraphPreferences = graphPreference.value
 
   let hideDone = $state(false)
   let contextDepth = $state<KataGraphContextDepth>(initialGraphPreferences.contextDepth)
@@ -296,12 +297,8 @@
     })
   }
 
-  function readGraphPreferences(): KataGraphPreferences {
-    return graphSetting().value
-  }
-
   function writeGraphPreferences(preferences: KataGraphPreferences): void {
-    graphSetting().set(preferences)
+    graphPreference.set(preferences)
   }
 
   function optionLabel<T extends string>(

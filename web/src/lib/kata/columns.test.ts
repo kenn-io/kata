@@ -5,10 +5,10 @@ import {
   KATA_TASK_COLUMNS_STORAGE_KEY,
   KATA_TASK_COLUMN_WIDTHS_STORAGE_KEY,
   defaultKataTaskColumnVisibility,
-  loadKataTaskColumnVisibility as actualloadKataTaskColumnVisibility,
-  loadKataTaskColumnWidths as actualloadKataTaskColumnWidths,
-  persistKataTaskColumnVisibility as actualpersistKataTaskColumnVisibility,
-  persistKataTaskColumnWidths as actualpersistKataTaskColumnWidths,
+  loadKataTaskColumnVisibility as actualLoadKataTaskColumnVisibility,
+  loadKataTaskColumnWidths as actualLoadKataTaskColumnWidths,
+  persistKataTaskColumnVisibility as actualPersistKataTaskColumnVisibility,
+  persistKataTaskColumnWidths as actualPersistKataTaskColumnWidths,
   summarizeBlockedBy,
 } from './columns'
 
@@ -22,22 +22,22 @@ function withStorage<T>(storage: TestStorage, run: () => T): T {
   }
 }
 function loadKataTaskColumnVisibility(storage: TestStorage) {
-  return withStorage(storage, actualloadKataTaskColumnVisibility)
+  return withStorage(storage, actualLoadKataTaskColumnVisibility)
 }
 function loadKataTaskColumnWidths(storage: TestStorage) {
-  return withStorage(storage, actualloadKataTaskColumnWidths)
+  return withStorage(storage, actualLoadKataTaskColumnWidths)
 }
 function persistKataTaskColumnVisibility(
-  value: Parameters<typeof actualpersistKataTaskColumnVisibility>[0],
+  value: Parameters<typeof actualPersistKataTaskColumnVisibility>[0],
   storage: TestStorage,
 ) {
-  return withStorage(storage, () => actualpersistKataTaskColumnVisibility(value))
+  return withStorage(storage, () => actualPersistKataTaskColumnVisibility(value))
 }
 function persistKataTaskColumnWidths(
-  value: Parameters<typeof actualpersistKataTaskColumnWidths>[0],
+  value: Parameters<typeof actualPersistKataTaskColumnWidths>[0],
   storage: TestStorage,
 ) {
-  return withStorage(storage, () => actualpersistKataTaskColumnWidths(value))
+  return withStorage(storage, () => actualPersistKataTaskColumnWidths(value))
 }
 
 describe('Kata task column visibility', () => {
@@ -156,6 +156,10 @@ describe('Kata task column visibility', () => {
       setItem: vi.fn(),
     }
     expect(loadKataTaskColumnWidths(storage)).toEqual({ id: 48, project: 480, due: 72 })
+  })
+
+  it.each(['not-json', 'null', '[]'])('uses default widths for malformed storage: %s', (raw) => {
+    expect(loadKataTaskColumnWidths({ getItem: vi.fn(() => raw), setItem: vi.fn() })).toEqual({})
   })
 
   it('persists column widths and tolerates storage failures', () => {

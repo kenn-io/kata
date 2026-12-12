@@ -30,6 +30,7 @@
     SplitResizeHandle,
     Setting,
     copyToClipboard,
+    jsonCodec,
     overlayScrollbars,
     showFlash,
     type SplitResizeEvent,
@@ -123,7 +124,8 @@
   const SORT_STORAGE_KEY = 'kata:issue-sort/v1'
   const restoredColumnVisibility = loadKataTaskColumnVisibility()
   const restoredColumnWidths = loadKataTaskColumnWidths()
-  const restoredSort = loadSort()
+  const sortPreference = sortSetting()
+  const restoredSort = sortPreference.value
   const initialSort =
     restoredSort.key === 'id' ||
     (restoredSort.key === 'due' &&
@@ -501,39 +503,24 @@
   })
 
   function sortSetting(): Setting<KataTaskSort> {
-    return new Setting(SORT_STORAGE_KEY, DEFAULT_KATA_TASK_SORT, {
-      parse(raw) {
-        try {
-          const parsed = JSON.parse(raw) as Partial<KataTaskSort> | null
-          const validKeys: KataTaskSortKey[] = [
-            'priority',
-            'title',
-            'updated',
-            'owner',
-            'id',
-            'due',
-          ]
-          if (
-            parsed?.key &&
-            validKeys.includes(parsed.key) &&
-            (parsed.direction === 'asc' || parsed.direction === 'desc')
-          )
-            return { key: parsed.key, direction: parsed.direction }
-        } catch {
-          return undefined
-        }
-        return undefined
-      },
-      format: JSON.stringify,
-    })
-  }
-
-  function loadSort(): KataTaskSort {
-    return sortSetting().value
+    const validKeys: KataTaskSortKey[] = ['priority', 'title', 'updated', 'owner', 'id', 'due']
+    return new Setting(
+      SORT_STORAGE_KEY,
+      DEFAULT_KATA_TASK_SORT,
+      jsonCodec((value): value is KataTaskSort => {
+        if (!value || typeof value !== 'object') return false
+        const candidate = value as Partial<KataTaskSort>
+        return (
+          !!candidate.key &&
+          validKeys.includes(candidate.key) &&
+          (candidate.direction === 'asc' || candidate.direction === 'desc')
+        )
+      }),
+    )
   }
 
   function persistSort(next: KataTaskSort) {
-    sortSetting().set(next)
+    sortPreference.set(next)
   }
 
   function handleSortClick(key: KataTaskSortKey) {
