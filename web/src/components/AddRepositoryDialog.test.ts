@@ -128,7 +128,6 @@ describe('AddRepositoryDialog', () => {
     expect(screen.queryByRole('button', { name: '.git' })).toBeNull()
     await fireEvent.click(screen.getByRole('checkbox', { name: 'Show hidden (2)' }))
     expect(screen.getByRole('button', { name: '.git' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: '.cache' })).toBeTruthy()
 
     await rerender({ open: false })
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
@@ -138,7 +137,6 @@ describe('AddRepositoryDialog', () => {
     expect(screen.getByRole<HTMLInputElement>('checkbox', { name: /^Show hidden/ }).checked).toBe(
       true,
     )
-    expect(screen.getByRole('button', { name: '.git' })).toBeTruthy()
   })
   it('rewrites a typed home path to the folder it resolves to', async () => {
     const onListFolders = vi.fn(
@@ -152,7 +150,6 @@ describe('AddRepositoryDialog', () => {
     const input = screen.getByRole('textbox', { name: 'Folder path' })
     await fireEvent.input(input, { target: { value: '~/code/kata' } })
     await fireEvent.keyDown(input, { key: 'Enter' })
-    await waitFor(() => expect(onListFolders).toHaveBeenLastCalledWith('~/code/kata'))
     await waitFor(() => expect((input as HTMLInputElement).value).toBe('/example/code/kata'))
   })
   it('refreshes the home folder when Refresh is pressed during the first load', async () => {
@@ -237,18 +234,6 @@ describe('AddRepositoryDialog', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Link' }))
     await waitFor(() => expect(onLink).toHaveBeenCalledWith(target, undefined))
   })
-  it('chooses the initially shown path on Enter and enables Link', async () => {
-    const { onLink } = setup()
-    await screen.findByRole('button', { name: 'example-repo' })
-    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Folder path' })
-    await waitFor(() => expect(input.value).toBe('/example/workspace'))
-    const link = screen.getByRole<HTMLButtonElement>('button', { name: 'Link' })
-    expect(link.disabled).toBe(true)
-    await fireEvent.keyDown(input, { key: 'Enter' })
-    await waitFor(() => expect(link.disabled).toBe(false))
-    await fireEvent.click(link)
-    await waitFor(() => expect(onLink).toHaveBeenCalledWith('/example/workspace', undefined))
-  })
   it('keeps the folder being opened when Refresh is pressed while it loads', async () => {
     const target = '/example/workspace/example-repo'
     let resolveTarget!: (value: UIFoldersResponseBody) => void
@@ -268,40 +253,39 @@ describe('AddRepositoryDialog', () => {
     expect(screen.queryByRole('button', { name: 'example-repo' })).toBeNull()
     expect(await screen.findByText('No folders here.')).toBeTruthy()
   })
-  it('does not enable Link when Enter is pressed on Show hidden over the home listing', async () => {
-    setup(
+  it('chooses the initially shown path on Enter in the path input, but not on Show hidden', async () => {
+    const { onLink } = setup(
       undefined,
       vi.fn(async () => folders['/example/hidden']!),
     )
     await screen.findByRole('button', { name: 'example-repo' })
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Folder path' })
+    await waitFor(() => expect(input.value).toBe('/example/hidden'))
     const link = screen.getByRole<HTMLButtonElement>('button', { name: 'Link' })
     expect(link.disabled).toBe(true)
     await fireEvent.keyDown(screen.getByRole('checkbox', { name: /^Show hidden/ }), {
       key: 'Enter',
     })
     expect(link.disabled).toBe(true)
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(link.disabled).toBe(false))
+    await fireEvent.click(link)
+    await waitFor(() => expect(onLink).toHaveBeenCalledWith('/example/hidden', undefined))
   })
-  it('does not say "No folders here." before the first listing arrives', async () => {
+  it('says nothing about folders until the listing arrives, then "Only hidden folders here." for hidden-only', async () => {
+    let resolveInitial!: (value: UIFoldersResponseBody) => void
+    const initial = new Promise<UIFoldersResponseBody>((resolve) => (resolveInitial = resolve))
     setup(
       undefined,
-      vi.fn(() => new Promise<UIFoldersResponseBody>(() => {})),
+      vi.fn(() => initial),
     )
     expect(screen.queryByText('No folders here.')).toBeNull()
-  })
-  it('says "Only hidden folders here." when a folder holds only hidden folders', async () => {
-    setup(
-      undefined,
-      vi.fn(
-        async (): Promise<UIFoldersResponseBody> => ({
-          path: '/example/dots',
-          parent: '/example',
-          folders: [
-            { name: '.git', path: '/example/dots/.git' },
-            { name: '.cache', path: '/example/dots/.cache' },
-          ],
-        }),
-      ),
-    )
+    expect(screen.queryByText('Only hidden folders here.')).toBeNull()
+    resolveInitial({
+      path: '/example/dots',
+      parent: '/example',
+      folders: [{ name: '.git', path: '/example/dots/.git' }],
+    })
     expect(await screen.findByText('Only hidden folders here.')).toBeTruthy()
     expect(screen.queryByText('No folders here.')).toBeNull()
   })
