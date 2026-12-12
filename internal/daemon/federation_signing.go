@@ -135,7 +135,7 @@ func (s *Server) withFederationSigning(next http.Handler, ingress bool) http.Han
 			}
 		}
 		deadline := time.Now().Add(60 * time.Second)
-		if attachmentTransfer {
+		if attachmentTransfer || route.operation == "linkFederatedDocbank" {
 			deadline = time.Now().Add(federationsigning.AttachmentTransferTimeout)
 		}
 		_ = http.NewResponseController(w).SetReadDeadline(deadline)

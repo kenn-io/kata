@@ -705,7 +705,7 @@ describe('App', () => {
     expect(searches).toContain('Example')
   })
 
-  it.each(['saved', 'too-large'])(
+  it.each(['saved', 'too-large', 'missing-docbank'])(
     'refreshes authority and re-enables edit after a %s attachment upload',
     async (outcome) => {
       history.replaceState(null, '', '/kata?issue=01J00000000000000000000001#direct=1')
@@ -782,11 +782,28 @@ describe('App', () => {
         )
       else if (outcome === 'too-large')
         finish(Response.json({ error: { code: 'attachment_too_large' } }, { status: 413 }))
+      else
+        finish(
+          Response.json(
+            {
+              error: {
+                code: 'docbank_not_configured',
+                hint: 'run kata docbank setup on the Kata server',
+              },
+            },
+            { status: 503 },
+          ),
+        )
       if (outcome === 'saved')
         await waitFor(() => expect(snapshotReads).toBeGreaterThan(readsBeforeCompletion))
       await waitFor(() => expect(edit.disabled).toBe(false))
       if (outcome === 'too-large')
         expect(screen.getByRole('alert').textContent).toContain('attachment_too_large')
+      // The failed upload reads as a Docbank gap, never as an uncertain write.
+      if (outcome === 'missing-docbank') {
+        await screen.findByText(/isn't connected to Docbank/)
+        expect(screen.queryByText(/write result is uncertain/)).toBeNull()
+      }
     },
   )
 
@@ -2276,6 +2293,26 @@ describe('App', () => {
     )
 
     it.each([
+      [
+        'cannot derive project name outside a workspace',
+        'Pick a Git repository, or type a project name.',
+      ],
+      ['project name taken', 'validation: project name taken'],
+    ])('shows a failed link once, in the dialog (%s)', async (detail, shown) => {
+      stubLocalDaemon(() =>
+        Response.json({ error: { code: 'validation', message: detail } }, { status: 400 }),
+      )
+
+      const dialog = await linkFromEmptyState()
+
+      await waitFor(() => {
+        expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toEqual([shown])
+        expect(document.querySelector('.mutation-message')).toBeNull()
+      })
+      expect(within(dialog).getByRole('alert').textContent).toBe(shown)
+    })
+
+    it.each([
       ['the roster disallows linking', { linkingAllowed: false }],
       ['the roster requires authentication', { rosterStatus: 401 }],
     ])('hides Add repository on a direct target when %s', async (_, options) => {
@@ -3318,7 +3355,7 @@ describe('App', () => {
   })
 
   it.each(['success', 'creation refusal', 'designation retry', 'conflict', 'event overlap'])(
-    'creates the first project as Inbox before opening task capture: %s',
+    'creates the Inbox from the first task saved in the empty Inbox: %s',
     async (outcome) => {
       history.replaceState(null, '', '/kata#direct=1')
       sessionStorage.setItem(
@@ -3326,6 +3363,7 @@ describe('App', () => {
         JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
       )
       const created = snapshot()
+      const task = { ...created.collection[0]!, title: 'Book flights' }
       created.collection = []
       created.catalog[0]!.project.revision = 1
       if (outcome === 'event overlap') created.capabilities.updates = 'sse'
@@ -3402,6 +3440,10 @@ describe('App', () => {
             created.catalog[0]!.project.revision = 2
             return Response.json({ changed: true, project: created.catalog[0]!.project })
           }
+          if (request.method === 'POST' && path === '/api/v1/projects/7/issues') {
+            created.collection = [task]
+            return Response.json({ issue: task, changed: true })
+          }
           if (designationRefused && path === '/api/v1/ui/snapshot') recoveryReads += 1
           return new Response(JSON.stringify(accepted), {
             status: 200,
@@ -3410,9 +3452,8 @@ describe('App', () => {
         }),
       )
       render(App)
-      await fireEvent.click(await screen.findByRole('button', { name: 'New task' }))
-      const input = screen.getByRole('textbox', { name: 'New project name' })
-      await fireEvent.input(input, { target: { value: 'example-project' } })
+      const input = await screen.findByRole('textbox', { name: 'Quick capture' })
+      await fireEvent.input(input, { target: { value: 'Book flights' } })
       await fireEvent.keyDown(input, { key: 'Enter' })
       if (
         outcome === 'creation refusal' ||
@@ -3439,35 +3480,83 @@ describe('App', () => {
         expect(recoveryReads).toBe(1)
         if (outcome !== 'conflict') await fireEvent.keyDown(input, { key: 'Enter' })
       }
-      if (outcome !== 'conflict') {
-        const dialog = await screen.findByRole('dialog', { name: 'New task' })
-        expect(within(dialog).getByRole('textbox', { name: 'Quick capture' })).not.toBeNull()
-      }
-      const designation = requests.findLast(
-        (request) =>
-          request.method === 'POST' &&
-          new URL(request.url).pathname === '/api/v1/projects/7/metadata',
-      )!
+      const posted = (path: string) =>
+        requests.findLast(
+          (request) => request.method === 'POST' && new URL(request.url).pathname === path,
+        )
+      await waitFor(() => expect(posted('/api/v1/projects/7/metadata')).toBeDefined())
+      const designation = posted('/api/v1/projects/7/metadata')!
       expect(await designation.json()).toEqual({ actor: 'kata-web', patch: { role: 'inbox' } })
       expect(designation.headers.get('If-Match')).toBe('"rev-1"')
       if (outcome === 'conflict') return
-      expect(screen.getByRole('dialog', { name: 'New task' }).textContent).toContain(
-        'example-project',
-      )
       if (outcome === 'event overlap') {
-        expect(release).toBeDefined()
+        await waitFor(() => expect(release).toBeDefined())
         release!()
-        await waitFor(() =>
-          expect(
-            within(screen.getByRole('dialog', { name: 'New task' })).getByRole<HTMLInputElement>(
-              'textbox',
-              { name: 'Quick capture' },
-            ).disabled,
-          ).toBe(false),
-        )
       }
+      expect(await screen.findByRole('button', { name: /Book flights/ })).not.toBeNull()
+      expect(await posted('/api/v1/projects/7/issues')!.json()).toMatchObject({
+        title: 'Book flights',
+      })
     },
   )
+
+  it('moves from Today to the Inbox field on New task with no projects and saves the first task', async () => {
+    history.replaceState(null, '', '/kata?view=today#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const created = snapshot()
+    const task = { ...created.collection[0]!, title: 'Book flights' }
+    created.collection = []
+    const empty = { ...created, catalog: [] }
+    let accepted: typeof created = empty
+    let release: (() => void) | undefined
+    let delayed = false
+    const requests: Request[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        requests.push(request)
+        const url = new URL(request.url)
+        const path = url.pathname
+        if (
+          path === '/api/v1/ui/snapshot' &&
+          !delayed &&
+          url.searchParams.get('view') !== 'today'
+        ) {
+          delayed = true
+          return new Promise<Response>((resolve) => {
+            release = () => resolve(Response.json(accepted, { headers: { ETag: '"inbox"' } }))
+          })
+        }
+        if (request.method === 'POST' && path === '/api/v1/projects') {
+          accepted = created
+          return Response.json({ created: true, project: created.catalog[0]!.project })
+        }
+        if (request.method === 'POST' && path === '/api/v1/projects/7/metadata') {
+          created.catalog[0]!.project.metadata.role = 'inbox'
+          created.catalog[0]!.project.revision = 3
+          return Response.json({ changed: true, project: created.catalog[0]!.project })
+        }
+        if (request.method === 'POST' && path === '/api/v1/projects/7/issues') {
+          created.collection = [task]
+          return Response.json({ issue: task, changed: true })
+        }
+        return Response.json(accepted, { headers: { ETag: `"snapshot-${requests.length}"` } })
+      }),
+    )
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'New task' }))
+    await waitFor(() => expect(release).toBeDefined())
+    release!()
+    const input = await screen.findByRole('textbox', { name: 'Quick capture' })
+    await waitFor(() => expect(document.activeElement).toBe(input))
+    await fireEvent.input(input, { target: { value: 'Book flights' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    expect(await screen.findByRole('button', { name: /Book flights/ })).not.toBeNull()
+  })
 
   it("shows another client's first repeating task after a remote poll", async () => {
     vi.useFakeTimers()
@@ -4347,6 +4436,178 @@ describe('App', () => {
     expect(requests.at(-1)?.headers.has('If-None-Match')).toBe(false)
   })
 
+  it('offers Connect in the page when previewing a file finds no Docbank', async () => {
+    history.replaceState(null, '', '/kata?issue=01J00000000000000000000001#direct=1')
+    const base = snapshot()
+    Object.assign(base.capabilities, { attachments: true, daemon_settings: true })
+    const issue = {
+      ...base.collection[0],
+      metadata: {
+        'attachment.01JB3Z6V2K8M4Q9T1X5W7Y0RNA': {
+          name: 'screen.png',
+          media_type: 'image/png',
+          size: 12,
+          docbank_version: '6f1c2e8a-2222-4222-8222-222222222222',
+        },
+      },
+    }
+    const current = {
+      ...base,
+      collection: [issue, ...base.collection.slice(1)],
+      selected: {
+        state: 'available',
+        issue,
+        comments: [],
+        labels: [],
+        links: [],
+        recurrences: [],
+        history: [],
+      },
+    }
+    let put = false
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(
+          input instanceof Request ? input.url : String(input),
+          window.location.origin,
+        ).pathname
+        if (path === '/api/v1/ui/telemetry') return telemetryAccepted()
+        if (path === '/api/v1/ui/daemons') return Response.json(daemonRoster())
+        if (path === '/api/v1/ui/references') return Response.json({ statuses: [] })
+        if (path.endsWith('/content'))
+          return Response.json(
+            { error: { code: 'docbank_not_configured', hint: 'run kata docbank setup' } },
+            { status: 503 },
+          )
+        if (path === '/api/v1/daemon/settings') {
+          if (init?.method === 'PUT') put = true
+          return Response.json({
+            timezone: '',
+            backup: { dir: '', interval: '', retain: '' },
+            backup_locked: false,
+            docbank: {
+              connected: put && init?.method !== 'PUT',
+              connecting: init?.method === 'PUT',
+              can_connect: true,
+              vault: '/home/example/.docbank',
+            },
+          })
+        }
+        return Response.json(current, { headers: { ETag: '"snapshot-1"' } })
+      }),
+    )
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Preview screen.png' }))
+    vi.stubGlobal('confirm', () => true)
+    const connect = await screen.findByRole('button', { name: 'Connect Docbank' })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    await fireEvent.click(connect)
+    await afterPolling(() => screen.queryByText('Docbank is connected. Try again.'))
+    expect(put).toBe(true)
+    expect(screen.queryByText(/isn't connected to Docbank/)).toBeNull()
+  })
+
+  // Connecting Docbank restarts Kata, which ends the page's session. The first
+  // request to notice is the settings poll, which bypasses the daemon switcher.
+  function stubDocbankRestart(authentication: 'loopback' | 'login') {
+    vi.stubGlobal('confirm', () => true)
+    history.replaceState(null, '', '/kata?view=settings&section=attachments#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const live = snapshot()
+    const current = { ...live, capabilities: { ...live.capabilities, daemon_settings: true } }
+    const vault = '/home/example/.docbank'
+    let restarted = false
+    const sessions: { path: string; body: Record<string, unknown> }[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        const path = new URL(request.url).pathname
+        if (path === '/api/v1/ui/telemetry') return telemetryAccepted()
+        if (path === '/api/v1/ui/daemons') return Response.json(daemonRoster())
+        if (path === '/api/v1/ui/references') return Response.json({ statuses: [] })
+        if (path === '/api/v1/ui/session/local' || path === '/api/v1/ui/session/login') {
+          const body = await jsonRecord(request)
+          sessions.push({ path, body })
+          if (path === '/api/v1/ui/session/local' && authentication !== 'loopback')
+            return new Response('', { status: 404 })
+          return Response.json({
+            session: 'new-session',
+            csrf: 'new-csrf',
+            return_path: body.return_path,
+            writable: true,
+            updates: 'poll',
+            actor_policy: 'identity',
+          })
+        }
+        if (path === '/api/v1/daemon/settings') {
+          if (restarted && request.headers.get('X-Kata-Web-Session') !== 'new-session') {
+            return Response.json(
+              { status: 401, error: { code: 'unauthorized', message: 'session expired' } },
+              { status: 401, headers: { 'X-Kata-Web-Authentication': authentication } },
+            )
+          }
+          if (request.method === 'PUT') restarted = true
+          return Response.json({
+            timezone: '',
+            backup: { dir: '', interval: '', retain: '' },
+            backup_locked: false,
+            docbank: {
+              connected: restarted && request.method !== 'PUT',
+              can_connect: true,
+              connecting: request.method === 'PUT',
+              vault,
+            },
+          })
+        }
+        return Response.json(current, { headers: { ETag: '"snapshot-1"' } })
+      }),
+    )
+    return sessions
+  }
+
+  // Runs the settings poll on a fake clock until the page shows what it waits for.
+  async function afterPolling(find: () => HTMLElement | null): Promise<HTMLElement> {
+    for (let step = 0; step < 20; step++) {
+      await vi.advanceTimersByTimeAsync(500)
+      const found = find()
+      if (found) return found
+    }
+    throw new Error('The page never showed it')
+  }
+
+  it('signs in again and returns to connected Settings after Docbank restarts Kata', async () => {
+    const sessions = stubDocbankRestart('loopback')
+    render(App)
+    const connect = await screen.findByRole('button', { name: 'Connect Docbank' })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    await fireEvent.click(connect)
+    await afterPolling(() => screen.queryByText('Docbank is connected.'))
+    expect(sessions.map(({ path, body }) => [path, body.return_path])).toEqual([
+      ['/api/v1/ui/session/local', '/kata?view=settings&section=attachments'],
+    ])
+    expect(screen.queryByRole('heading', { name: 'Sign in to Kata' })).toBeNull()
+    expect(window.location.search).toBe('?view=settings&section=attachments')
+  })
+
+  it('asks a token user to log in again after Docbank restarts Kata', async () => {
+    stubDocbankRestart('login')
+    render(App)
+    const connect = await screen.findByRole('button', { name: 'Connect Docbank' })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    await fireEvent.click(connect)
+    await afterPolling(() => screen.queryByRole('form', { name: 'Log in' }))
+    vi.useRealTimers()
+    await fireEvent.input(screen.getByLabelText('Token'), { target: { value: 'example-token' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+    expect(await screen.findByText('Docbank is connected.')).toBeTruthy()
+    expect(window.location.search).toBe('?view=settings&section=attachments')
+  })
+
   it('shows an imported GitHub issue in Inbox after an event', async () => {
     history.replaceState(null, '', '/kata#direct=1')
     sessionStorage.setItem(
@@ -4412,6 +4673,72 @@ describe('App', () => {
     expect(await screen.findByText('Imported GitHub issue')).toBeTruthy()
     expect(existing.project.metadata.role).toBe('inbox')
     expect(snapshotViews.every((view) => view === 'all-open')).toBe(true)
+  })
+
+  const missingGitHubCredentials =
+    'no GitHub credentials for github.com/dana/site: configure [[github_sync.app]], set KATA_GITHUB_TOKEN with [github_sync].token_host = "github.com", or run `gh auth login --hostname github.com`'
+
+  function stubFailedImport(detail: string) {
+    history.replaceState(null, '', '/kata#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const current = snapshot()
+    current.capabilities.actor_policy = 'request'
+    current.catalog = []
+    current.collection = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        const url = new URL(request.url)
+        if (request.method === 'POST' && url.pathname === '/api/v1/ui/github-import')
+          return Response.json({ error: { code: 'validation', message: detail } }, { status: 400 })
+        if (request.method === 'POST' && url.pathname === '/api/v1/projects')
+          return Response.json(
+            { error: { code: 'conflict', message: 'project name taken' } },
+            { status: 409 },
+          )
+        return Response.json(current, { headers: { ETag: '"snapshot-1"' } })
+      }),
+    )
+  }
+
+  async function bringIn(): Promise<void> {
+    render(App)
+    const field = await screen.findByRole('textbox', { name: 'GitHub repository' })
+    await fireEvent.input(field, { target: { value: 'dana/site' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Bring in' }))
+  }
+
+  it.each([
+    [
+      missingGitHubCredentials,
+      'Install GitHub CLI and run gh auth login on the computer that runs Kata, then try again. If you just installed GitHub CLI, restart Kata first.',
+    ],
+    ['repository not found: dana/site', 'validation: repository not found: dana/site'],
+  ])('shows a failed GitHub import once, under the form (%s)', async (detail, shown) => {
+    stubFailedImport(detail)
+    await bringIn()
+    await waitFor(() => {
+      expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toEqual([shown])
+      expect(document.querySelector('.mutation-message')).toBeNull()
+    })
+  })
+
+  it('keeps the banner for another failed write after a failed import', async () => {
+    stubFailedImport(missingGitHubCredentials)
+    await bringIn()
+    await screen.findByText(/Install GitHub CLI/)
+    const input = await screen.findByRole('textbox', { name: 'Quick capture' })
+    await fireEvent.input(input, { target: { value: 'Renew passport' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() =>
+      expect(document.querySelector('.mutation-message')?.textContent).toBe(
+        'conflict: project name taken',
+      ),
+    )
   })
 
   function stubFirstRunWrites({

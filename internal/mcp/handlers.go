@@ -1657,7 +1657,7 @@ func (h toolHandlers) convertEvidence(ctx context.Context, project ProjectIdenti
 }
 
 func successResult() *sdkmcp.CallToolResult {
-	return &sdkmcp.CallToolResult{Content: []sdkmcp.Content{}}
+	return &sdkmcp.CallToolResult{}
 }
 
 func boundedLimit(value int) (int, error) {

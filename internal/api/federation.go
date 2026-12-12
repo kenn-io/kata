@@ -198,7 +198,7 @@ type FederationProjectStatus struct {
 	LastHubErrors               []ErrorBody                           `json:"last_hub_errors,omitempty" doc:"Hub error responses in the last sync error, in order, with the code, message, hint, and data each hub sent. Absent when that error holds no hub error response or when omit_errors removed the error text."`
 	HasSyncError                bool                                  `json:"has_sync_error,omitempty" doc:"True when a sync error was recorded and omit_errors removed its text."`
 	LastResetAt                 *time.Time                            `json:"last_reset_at,omitempty"`
-	SyncRetry                   *FederationSyncRetry                  `json:"sync_retry,omitempty" doc:"Present while this daemon's federation runner waits before it contacts the hub for this spoke binding again."`
+	SyncRetry                   *FederationSyncRetry                  `json:"sync_retry,omitempty" doc:"Present while the federation runner for this database waits to retry this spoke binding, or while a hub-wide pause after a 429 or 503 holds its downloads. Uploads may continue during a hub-wide pause when the project has no failures of its own."`
 	Reconciliation              *FederationConfigReconciliationStatus `json:"reconciliation,omitempty" doc:"Present while this daemon's declarative federation reconciler has not yet converged this project's mapping."`
 }
 
@@ -213,12 +213,13 @@ type FederationConfigReconciliationStatus struct {
 }
 
 // FederationSyncRetry is a spoke binding's automatic retry schedule after the
-// hub refused, throttled, or could not serve its last attempt.
+// hub refused, throttled, or could not serve its last attempt, or while a
+// hub-wide pause holds its downloads.
 type FederationSyncRetry struct {
 	Reason        string    `json:"reason" enum:"refused,unavailable,relay_cross_project_links" doc:"refused: the hub rejected the credential (401 or 403); it waits up to 15 minutes between attempts, or longer when the hub also sent Retry-After, and retries at once when the credential or binding changes. unavailable: the hub throttled the request, was unavailable (429, 500, 502, 503, or 504), or gave no answer; it waits up to 5 minutes, or longer when the hub sent Retry-After. relay_cross_project_links: a relay hub refused the project's cross-project issue links."`
-	HTTPStatus    int       `json:"http_status" doc:"Hub response status of the last attempt, or 0 when no answer arrived."`
-	Failures      int       `json:"failures" doc:"Consecutive attempts that ended for this reason."`
-	NextAttemptAt time.Time `json:"next_attempt_at" doc:"Earliest time the runner contacts the hub again. The attempt happens on the runner's first pass at or after this time."`
+	HTTPStatus    int       `json:"http_status" doc:"Hub response status of the last attempt, or 0 when no answer arrived. When failures is 0, the status of the refusal that set the current hub-wide pause deadline."`
+	Failures      int       `json:"failures" doc:"Consecutive attempts by this binding that ended for this reason. 0 when only a hub-wide pause holds it."`
+	NextAttemptAt time.Time `json:"next_attempt_at" doc:"Earliest time of the next attempt. The attempt happens on the runner's first pass at or after this time. When failures is 0, a hub-wide pause holds only downloads, and uploads may continue before it."`
 }
 
 // FederationQuarantineSummary is an unresolved poisoned federation batch shown

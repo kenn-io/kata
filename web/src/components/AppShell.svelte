@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
   import { MediaQuery } from 'svelte/reactivity'
   import {
     Button,
@@ -38,6 +38,7 @@
   } from '../lib/kata/authority'
   import { type BoardColumnID, type BoardMovePlan } from '../lib/kata/board'
   import { attentionViewer } from '../lib/kata/attention'
+  import { TaskDrafts } from '../lib/kata/taskDrafts'
   import { createKataLinkFilters, type KataLinkFilters } from '../lib/kata/linkFilters'
   import { normalizeKataUISnapshot, withPendingSelection } from '../lib/kata/projection'
   import { localDateString } from '../lib/kata/dates'
@@ -82,6 +83,7 @@
   import SearchSettings from './SearchSettings.svelte'
   import SettingsView from './SettingsView.svelte'
   import DaemonSettings from './DaemonSettings.svelte'
+  import DocbankSettings from './DocbankSettings.svelte'
   import Sidebar from './Sidebar.svelte'
   import SplitLayout from './SplitLayout.svelte'
 
@@ -347,7 +349,8 @@
   let captureOpen = $state(false)
   let mobileNavigationOpen = $state(false)
   let detailBeside = $state(false)
-  let creationIntent = $state<'project' | 'task' | null>(null)
+  let creatingProject = $state(false)
+  let firstTaskSection = $state<HTMLElement>()
   const mediumScreen = new MediaQuery(MEDIA.medium)
   let linkFilters = $state(createKataLinkFilters('all'))
   let navigationGeneration = $state(0)
@@ -381,7 +384,7 @@
   let settingsSection = $derived.by<SettingsSectionID>(() => {
     const section = route.section ?? 'search'
     return (section === 'access' && !accessAdministrationAvailable && !credentialAuditAvailable) ||
-      (section === 'backups' && !daemonSettingsAvailable)
+      ((section === 'backups' || section === 'attachments') && !daemonSettingsAvailable)
       ? 'appearance'
       : section
   })
@@ -520,7 +523,7 @@
   function closeNavigation(): void {
     if (!mobileNavigationOpen) return
     mobileNavigationOpen = false
-    creationIntent = null
+    creatingProject = false
   }
 
   $effect(() => {
@@ -754,6 +757,16 @@
     githubRepository = ''
     githubError = ''
   })
+  // Unsaved description and comment text outlives a task view; a session end or
+  // server switch destroys the shell. A renewal clears descriptions here, while
+  // comments stay and the composer blocks posting them until edited.
+  const taskDrafts = new TaskDrafts()
+  let lastTaskDraftFence: number | null = null
+  $effect(() => {
+    const generation = draftFenceGeneration
+    if (lastTaskDraftFence !== null && generation !== lastTaskDraftFence) taskDrafts.bodies.clear()
+    lastTaskDraftFence = generation
+  })
   let firstDraft = $state('')
   let firstDraftKey: string | undefined
   function firstTaskDraftKey(): string {
@@ -816,7 +829,7 @@
     await onCreateIssue(title, undefined, created)
   }
 
-  function beginNewTask(): void {
+  async function beginNewTask(): Promise<void> {
     if (newTaskBlockedReason) return
     closeNavigation()
     if (scopedAuthority) {
@@ -824,18 +837,21 @@
       return
     }
     if (projection.projects.length === 0) {
-      beginProjectCreation('task')
+      // A task needs no project: the Inbox's first-task field saves it there.
+      openView('inbox')
+      await tick()
+      firstTaskSection?.querySelector('input')?.focus()
       return
     }
     captureOpen = true
   }
 
-  function beginProjectCreation(intent: 'project' | 'task' = 'project'): void {
+  function beginProjectCreation(): void {
     if (projectCreationBlockedReason) return
     if (mediumScreen.current) mobileNavigationOpen = true
     else if (preferences.sidebarCollapsed)
       onPreferencesChange({ ...preferences, sidebarCollapsed: false })
-    creationIntent = intent
+    creatingProject = true
   }
 
   function openAddRepository(): void {
@@ -851,16 +867,6 @@
     linkWarning = warning ? { projectUID, message: warning } : undefined
     addRepositoryOpen = false
     openProject(projectUID)
-  }
-
-  async function createProject(name: string): Promise<KataCreatedProject> {
-    const task = creationIntent === 'task'
-    const result = await onCreateProject(name, task)
-    if (task && creationIntent === 'task') {
-      mobileNavigationOpen = false
-      captureOpen = true
-    }
-    return result
   }
 
   function submitCapture(title: string, projectUID?: string): void | Promise<void> {
@@ -1025,6 +1031,7 @@
       <!-- One QuickCapture instance across the empty and filled states keeps a draft's focus. -->
       <div class={['first-run-paths', { setup: workspaceEmpty }]}>
         <section
+          bind:this={firstTaskSection}
           class="first-run-path"
           aria-labelledby={workspaceEmpty ? 'first-run-task-title' : undefined}
         >
@@ -1097,7 +1104,17 @@
                     disabled={mutationPending || !githubRepository.trim()}
                   />
                 </form>
-                {#if githubError}<p role="alert">{githubError}</p>{/if}
+                {#if githubError}
+                  <div class="github-import-alert">
+                    <p role="alert">{githubError}</p>
+                    <Button
+                      size="sm"
+                      label="Dismiss"
+                      disabled={mutationPending}
+                      onclick={() => (githubError = '')}
+                    />
+                  </div>
+                {/if}
               </div>
             </div>
           {/if}
@@ -1151,13 +1168,13 @@
     }}
     {searchFilters}
     {projectCreationBlockedReason}
-    bind:creationIntent
+    bind:creatingProject
     {draftFenceGeneration}
     settingsActive={daemonRoute}
     onOpenSettings={openSettings}
     onOpenView={openView}
     onOpenProject={openProject}
-    onCreateProject={createProject}
+    {onCreateProject}
     onAddRepository={repositoryLinkAvailable ? openAddRepository : undefined}
   >
     {#snippet header()}
@@ -1304,6 +1321,16 @@
         >
           {#snippet general()}{@render daemonSettings('general')}{/snippet}
           {#snippet backups()}{@render daemonSettings('backups')}{/snippet}
+          {#snippet attachments()}
+            {#key `${activeDaemonID ?? 'direct'}:${draftFenceGeneration}`}
+              <DocbankSettings
+                part="settings"
+                postFetch={searchSettingsPostFetch}
+                authorized={canAdministerDaemon}
+                onSaved={onDaemonSettingsSaved}
+              />
+            {/key}
+          {/snippet}
           {#snippet search()}
             {#key activeDaemonID ?? 'direct'}
               <SearchSettings
@@ -1327,6 +1354,8 @@
                 onRefresh={onRefreshCredentials}
                 pending={mutationPending}
                 sharedToken={snapshot.capabilities.auth_kind === 'static_token'}
+                bootstrap={snapshot.capabilities.auth_kind === 'bootstrap'}
+                postFetch={searchSettingsPostFetch}
                 {issuedToken}
                 onIssued={(
                   (daemonID, account) => (token: string) =>
@@ -1483,7 +1512,7 @@
           {/key}
         {/if}
       {/snippet}
-      {#if githubError && viewName === 'inbox' && currentView.groups.some((group) => group.issues.length > 0)}
+      {#if githubError && viewName === 'inbox' && !firstRun}
         <div class="github-import-error" role="alert">
           <span>{githubError}</span>
           <Button
@@ -1491,6 +1520,12 @@
             label="Retry GitHub import"
             disabled={mutationPending}
             onclick={() => void importGitHub()}
+          />
+          <Button
+            size="sm"
+            label="Dismiss"
+            disabled={mutationPending}
+            onclick={() => (githubError = '')}
           />
         </div>
       {/if}
@@ -1641,6 +1676,22 @@
   </div>
 {/snippet}
 
+{#snippet docbankConnect(connected: () => void)}
+  {#if daemonSettingsAvailable}
+    {#key `${activeDaemonID ?? 'direct'}:${draftFenceGeneration}`}
+      <DocbankSettings
+        part="task"
+        postFetch={searchSettingsPostFetch}
+        authorized={canAdministerDaemon}
+        onSaved={() => {
+          connected()
+          onDaemonSettingsSaved()
+        }}
+      />
+    {/key}
+  {/if}
+{/snippet}
+
 {#snippet detailPane()}
   <div class="detail-column">
     {#if projection.selected_state === 'available' && projection.selected_detail}
@@ -1670,9 +1721,11 @@
         onCloseGraph={closeGraph}
         attachmentsEnabled={Boolean(snapshot.capabilities.attachments)}
         {onUploadAttachment}
+        docbankMissing={docbankConnect}
         administrativeActionsAllowed={!scopedAuthority}
         {draftResetGeneration}
         {draftFenceGeneration}
+        drafts={taskDrafts}
         movePending={mutationPending}
         {onMoveIssue}
         {onPatchMetadata}
@@ -1795,6 +1848,7 @@
     align-items: flex-start;
     gap: 8px;
     width: min(720px, 100%);
+    text-align: left;
   }
   .first-run-paths {
     display: grid;
@@ -1808,7 +1862,6 @@
     gap: 8px;
     min-width: 0;
     font-size: var(--font-size-sm);
-    text-align: left;
   }
   .first-run-paths.setup .first-run-path {
     border: 1px solid var(--border-default);
@@ -1847,7 +1900,6 @@
     flex: 1;
     color: var(--text-primary);
     font-size: var(--font-size-sm);
-    text-align: left;
   }
   .first-run-option-copy span {
     color: var(--text-secondary);
@@ -1859,15 +1911,14 @@
     width: 100%;
   }
 
-  .github-import {
-    align-items: flex-start;
-  }
   .first-run-option + .github-import {
     border-top: 1px solid var(--border-default);
   }
-  .github-import svg {
+  .first-run-option > :global(svg) {
     flex: none;
-    margin-top: 4px;
+    align-self: flex-start;
+    font-size: var(--font-size-sm);
+    margin-top: calc((1lh - 16px) / 2);
   }
   .github-import-title {
     font-weight: var(--font-weight-semibold, 600);
@@ -1899,6 +1950,16 @@
     margin: 8px 0 0;
     color: var(--text-secondary);
     font-size: var(--font-size-sm);
+  }
+  .github-import-alert {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .github-import-alert p {
+    margin: 0;
   }
   .github-import-error {
     display: flex;

@@ -30,7 +30,10 @@ const attachmentPath = "/api/v1/projects/{project_id}/issues/{ref}/attachments"
 // attachmentProxyTimeout covers both sequential legs of a maximum-size transfer through the daemon switcher.
 const attachmentProxyTimeout = 75 * time.Minute
 
-var attachmentRoute = lazyre.New(`^(?:/api/v1/ui/proxy)?/api/v1/projects/[^/]+/issues/[^/]+/attachments(/[^/]+/content)?$`)
+var (
+	attachmentRoute     = lazyre.New(`^(?:/api/v1/ui/proxy)?/api/v1/projects/[^/]+/issues/[^/]+/attachments(/[^/]+/content)?$`)
+	attachmentLinkRoute = lazyre.New(`^(?:/api/v1/ui/proxy)?/api/v1/projects/[^/]+/issues/[^/]+/attachments/links$`)
+)
 
 // isAttachmentTransfer matches the upload and content routes, which stream file bytes.
 func isAttachmentTransfer(r *http.Request) bool {
@@ -41,6 +44,12 @@ func isAttachmentTransfer(r *http.Request) bool {
 	return m != nil && (r.Method == http.MethodPost && m[1] == "" || r.Method == http.MethodGet && m[1] != "")
 }
 
+// isAttachmentLink matches attachment link routes, which keep small JSON body
+// limits but may fall back to streaming Docbank content for checksum lookup.
+func isAttachmentLink(r *http.Request) bool {
+	return r.Method == http.MethodPost && attachmentLinkRoute.MatchString(r.URL.Path)
+}
+
 func isAttachmentUpload(r *http.Request) bool {
 	return r.Method == http.MethodPost && isAttachmentTransfer(r)
 }
@@ -48,7 +57,11 @@ func isAttachmentUpload(r *http.Request) bool {
 type attachmentUploadContextKey struct{}
 
 func attachmentError(status int, code string) error {
-	return api.NewError(status, code, strings.ReplaceAll(code, "_", " "), "", nil)
+	hint := ""
+	if code == "docbank_not_configured" {
+		hint = "once Docbank is installed, run `kata docbank setup` on the Kata server if Kata can restart itself"
+	}
+	return api.NewError(status, code, strings.ReplaceAll(code, "_", " "), hint, nil)
 }
 
 // Only a content read treats 404 as missing content; on upload it is a bad request.
@@ -197,9 +210,21 @@ func registerAttachmentHandlers(h huma.API, cfg ServerConfig) {
 			if cfg.Docbank == nil {
 				return nil, attachmentError(503, "docbank_not_configured")
 			}
-			resp, err = cfg.Docbank.Content(ctx, e.DocbankVersion)
-			if err != nil {
-				return nil, docbankError(err, docbankContentErrors)
+			if e.Origin == "" && e.SHA256 == "" {
+				// Unmarked legacy references without a saved checksum keep
+				// their reported-size behavior.
+				resp, err = cfg.Docbank.Content(ctx, e.DocbankVersion)
+				if err != nil {
+					return nil, docbankError(err, docbankContentErrors)
+				}
+			} else {
+				version, err := cfg.Docbank.Version(ctx, e.DocbankVersion)
+				if err != nil {
+					return nil, docbankError(err, docbankContentErrors)
+				}
+				if resp, err = localOriginContent(ctx, cfg, version, e.DocbankVersion, e.SHA256); err != nil {
+					return nil, err
+				}
 			}
 		} else {
 			project, err := activeProjectByID(ctx, cfg.DB, iss.ProjectID)
@@ -215,6 +240,12 @@ func registerAttachmentHandlers(h huma.API, cfg ServerConfig) {
 				return nil, err
 			}
 		}
+		if e.Origin != "" && (local || resp.Header.Get("X-Docbank-Blob-Hash") != "" || resp.Header.Get("X-Docbank-Blob-Size") != "") {
+			if resp.ContentLength != e.Size || (e.SHA256 != "" && !strings.EqualFold(resp.Header.Get("X-Docbank-Blob-Hash"), e.SHA256)) {
+				_ = resp.Body.Close()
+				return nil, attachmentError(502, "attachment_content_invalid")
+			}
+		}
 		typ, disposition := "application/octet-stream", "attachment"
 		if inlineAttachmentType(e.MediaType) {
 			typ, disposition = e.MediaType, "inline"
@@ -225,6 +256,11 @@ func registerAttachmentHandlers(h huma.API, cfg ServerConfig) {
 			hctx.SetHeader("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": e.Name}))
 			if resp.ContentLength >= 0 {
 				hctx.SetHeader("Content-Length", strconv.FormatInt(resp.ContentLength, 10))
+			}
+			for _, name := range []string{"X-Docbank-Blob-Hash", "X-Docbank-Blob-Size"} {
+				if val := resp.Header.Get(name); val != "" {
+					hctx.SetHeader(name, val)
+				}
 			}
 			hctx.SetHeader("X-Content-Type-Options", "nosniff")
 			if _, err := io.Copy(hctx.BodyWriter(), resp.Body); err != nil {

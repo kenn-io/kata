@@ -444,7 +444,7 @@ func TestMatch_IssueMetadataUpdatedRecognized(t *testing.T) {
 	}
 }
 
-func TestMatch_ExternalRootEventsRecognized(t *testing.T) {
+func TestMatch_ExternalAndPublicationEventsRecognized(t *testing.T) {
 	eventTypes := []string{
 		"issue.external_root_bound",
 		"issue.external_root_paused",
@@ -462,7 +462,8 @@ func TestMatch_ExternalRootEventsRecognized(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, eventType := range eventTypes {
+	publicationEvents := []string{"issue.published", "issue.publication_resolved"}
+	for _, eventType := range append(eventTypes, publicationEvents...) {
 		t.Run(eventType, func(t *testing.T) {
 			_, exact, err := compileEventMatcher(eventType)
 			if err != nil {

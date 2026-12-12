@@ -141,3 +141,33 @@ func TestLocalClientAbandonsKeyProofWhenRequestEnds(t *testing.T) {
 		t.Fatal("the key proof kept its connection open after the request ended")
 	}
 }
+
+func TestLocalFound(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		published, command bool
+		want               bool
+	}{
+		{"running Docbank", true, false, true},
+		{"installed command", false, true, true},
+		{"neither", false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home, bin := t.TempDir(), t.TempDir()
+			t.Setenv("DOCBANK_HOME", home)
+			t.Setenv("PATH", bin)
+			if tc.published {
+				docbanktest.New(t).Publish(t, home)
+			}
+			if tc.command {
+				name := "docbank"
+				if runtime.GOOS == "windows" {
+					name += ".exe"
+				}
+				require.NoError(t, os.WriteFile(filepath.Join(bin, name), nil, 0o700)) //nolint:gosec // the lookup needs an executable file
+			}
+
+			require.Equal(t, tc.want, publishedOnly.Found(t.Context()))
+		})
+	}
+}

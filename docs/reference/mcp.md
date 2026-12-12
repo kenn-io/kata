@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-12-09
+last_edited: 2026-12-10
 ---
 
 # Model Context Protocol server
@@ -164,8 +164,9 @@ enabled = true
 projects = ["example-project"] # or all_projects = true
 ```
 
-In identity mode, remove `[mcp] token_file` and `token_env`; startup rejects
-either setting. `[mcp] actor` and `KATA_MCP_ACTOR` also have no effect here.
+In identity mode, `[mcp] token_file`, `token_env`, `actor`, `KATA_MCP_TOKEN_FILE`,
+and `KATA_MCP_ACTOR` have no effect. Releases before API `0.123.0` refuse to
+start when a token setting is present.
 Missing, invalid, expired, revoked, and bootstrap tokens receive HTTP 401.
 Each session stays bound to the exact token that initialized it. To switch
 tokens, initialize a new session, even when both tokens name the same actor. Token administration remains available only through the explicitly
@@ -443,7 +444,11 @@ optional startup dependency is absent. Loaded tools keep their own input and
 output schemas and safety annotations; Kata never combines unrelated actions
 into a generic command tool.
 
-Every tool uses structured input and output. List-like results, including
+Every tool uses structured input and output. Each reply also carries its
+structured result as JSON text for clients that read only text, except
+`kata_skills`, whose text is its Markdown guide. That copy roughly doubles a
+reply's size, so a result over about 4 MiB, such as `kata_show` on an imported
+issue with a huge body, fails at the 8 MiB message limit. List-like results, including
 `kata_audit_closes` rows, default to 20 and cap at 100. `kata_audit_closes`
 pages with an opaque `cursor` (returning `truncated` and `next_cursor`)
 validated against the close history below it, so shared timestamps cannot skip

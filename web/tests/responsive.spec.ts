@@ -1,3 +1,4 @@
+import type { Locator } from '@playwright/test'
 import { isRecord } from '../src/test/fetch'
 import { commandWidthExcess } from './copy-command'
 import { expect, test } from './fixtures'
@@ -146,39 +147,65 @@ test('Settings tabs stay above the section at desktop and mobile widths', async 
   }
 })
 
-test('Settings tabs keep direct links and keyboard focus visible on mobile', async ({
-  page,
-  kata,
-}) => {
-  await page.setViewportSize({ width: 390, height: 800 })
-  await kata.launch(page)
-  await kata.loginOwner(page, '/kata?view=settings&section=access')
-  const tabs = page.getByRole('tablist', { name: 'Settings' })
-  const selected = page.getByRole('tab', { name: 'Access' })
-  await expect(selected).toHaveAttribute('aria-selected', 'true')
-  const strip = (await tabs.boundingBox())!
-  const tab = (await selected.boundingBox())!
-  const view = (await page.locator('.settings-view').boundingBox())!
-  expect(strip.x).toBeCloseTo(view.x, 0)
-  expect(strip.x + strip.width).toBeCloseTo(view.x + view.width, 0)
-  expect(tab.x).toBeGreaterThanOrEqual(strip.x + 15)
-  expect(tab.x + tab.width).toBeLessThanOrEqual(strip.x + strip.width - 15)
-  const first = page.getByRole('tab', { name: 'General' })
-  const last = page.getByRole('tab', { name: 'Access' })
-  await first.click()
-  await expect(page).toHaveURL(/view=settings&section=appearance/)
-  await first.focus()
-  await page.keyboard.press('End')
-  await expect(last).toBeFocused()
-  await expect(page).toHaveURL(/view=settings&section=appearance/)
-  await expect(first).toHaveAttribute('aria-selected', 'true')
-  const focusedStrip = (await tabs.boundingBox())!
-  const focused = (await last.boundingBox())!
-  expect(focused.x).toBeGreaterThanOrEqual(focusedStrip.x)
-  expect(focused.x + focused.width).toBeLessThanOrEqual(focusedStrip.x + focusedStrip.width + 1)
-  await page.keyboard.press('Enter')
-  await expect(page).toHaveURL(/view=settings&section=access/)
-  await expect(last).toHaveAttribute('aria-selected', 'true')
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true })
+
+  test('Settings tabs keep direct links and keyboard focus visible on mobile', async ({
+    page,
+    kata,
+  }) => {
+    await kata.launch(page)
+    await kata.loginOwner(page, '/kata?view=settings&section=access')
+    const tabs = page.getByRole('tablist', { name: 'Settings' })
+    const selected = page.getByRole('tab', { name: 'Access' })
+    await expect(selected).toHaveAttribute('aria-selected', 'true')
+    const strip = (await tabs.boundingBox())!
+    const tab = (await selected.boundingBox())!
+    const view = (await page.locator('.settings-view').boundingBox())!
+    expect(strip.x).toBeCloseTo(view.x, 0)
+    expect(strip.x + strip.width).toBeCloseTo(view.x + view.width, 0)
+    expect(tab.x).toBeGreaterThanOrEqual(strip.x + 15)
+    expect(tab.x + tab.width).toBeLessThanOrEqual(strip.x + strip.width - 15)
+    const first = page.getByRole('tab', { name: 'General' })
+    const last = page.getByRole('tab', { name: 'Access' })
+    await first.click()
+    await expect(page).toHaveURL(/view=settings&section=appearance/)
+    await first.focus()
+    await page.keyboard.press('End')
+    await expect(last).toBeFocused()
+    await expect(page).toHaveURL(/view=settings&section=appearance/)
+    await expect(first).toHaveAttribute('aria-selected', 'true')
+    const focusedStrip = (await tabs.boundingBox())!
+    const focused = (await last.boundingBox())!
+    expect(focused.x).toBeGreaterThanOrEqual(focusedStrip.x)
+    expect(focused.x + focused.width).toBeLessThanOrEqual(focusedStrip.x + focusedStrip.width + 1)
+    await page.keyboard.press('Enter')
+    await expect(page).toHaveURL(/view=settings&section=access/)
+    await expect(last).toHaveAttribute('aria-selected', 'true')
+  })
+
+  test('Settings tabs wrap within the mobile view', async ({ page, kata }) => {
+    await kata.launch(page)
+    await kata.loginOwner(page, '/kata?view=settings&section=attachments')
+    const tabs = page.getByRole('tablist', { name: 'Settings' })
+    await expect(page.getByRole('tab', { name: 'Attachments' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    const strip = (await tabs.boundingBox())!
+    const general = (await tabs.locator('.kit-tabs__label').first().boundingBox())!
+    let rowY = general.y
+    for (const tab of await tabs.getByRole('tab').all()) {
+      const label = (await tab.locator('.kit-tabs__label').boundingBox())!
+      expect(label.x).toBeGreaterThanOrEqual(strip.x + 15)
+      expect(label.x + label.width).toBeLessThanOrEqual(strip.x + strip.width - 15)
+      // A tab that wraps to a later row starts at the same edge as General.
+      if (label.y > rowY + general.height) {
+        expect(label.x).toBeCloseTo(general.x, 0)
+        rowY = label.y
+      }
+    }
+  })
 })
 
 test('Settings selection updates keep keyboard focus in view', async ({ page, kata }) => {
@@ -527,3 +554,73 @@ test('a new Inbox scrolls its setup panel to the docs links', async ({ page, kat
     await expect(docs.getByRole('link', { name: 'Quickstart' })).toBeInViewport({ ratio: 1 })
   }
 })
+
+test('the empty Inbox keeps its text and option icons aligned', async ({ page, kata }) => {
+  const credentials = await kata.launch(page, '/kata?view=inbox')
+  const heading = page.getByText('Your Inbox is empty')
+  const description = page.getByText('Kata tracks tasks and handoffs')
+  const options = page.locator('.first-run-option')
+  await expect(options).toHaveCount(2)
+
+  for (const { touch, ...size } of [
+    { width: 1440, height: 800, touch: false },
+    { width: 360, height: 800, touch: false },
+    { width: 360, height: 800, touch: true },
+  ]) {
+    await page.setViewportSize(size)
+    await page
+      .locator(':root')
+      .evaluate((root, on) => root.classList.toggle('kit-type-touch', on), touch)
+    const headingLeft = await heading.evaluate((element) => {
+      const range = document.createRange()
+      range.selectNodeContents(element)
+      return range.getBoundingClientRect().left
+    })
+    const lineLefts = await description.evaluate((element) => {
+      const range = document.createRange()
+      range.selectNodeContents(element)
+      return [...range.getClientRects()].filter((rect) => rect.width > 0).map((rect) => rect.left)
+    })
+    for (const left of lineLefts) expect(Math.abs(left - headingLeft)).toBeLessThan(1)
+
+    for (const offset of await iconOffsets(options)) expect(Math.abs(offset)).toBeLessThan(1)
+  }
+
+  // Once the workspace has a task, the empty Inbox keeps only the GitHub option.
+  const issue = await kata.seedIssue(page, credentials, { title: 'Closed before the Inbox' })
+  const closed = await kata.request(
+    page,
+    credentials,
+    'POST',
+    `/api/v1/projects/${issue.project_id}/issues/${issue.uid}/actions/close`,
+    {
+      actor: 'user-a',
+      reason: 'done',
+      message: 'Closed so the workspace has a task outside the Inbox.',
+      evidence: [{ type: 'test', command: 'make test' }],
+    },
+  )
+  expect(closed.ok()).toBe(true)
+  await page.setViewportSize({ width: 360, height: 800 })
+  await page.reload()
+  await expect(heading).toBeHidden()
+  await expect(options).toHaveCount(1)
+  const github = options.locator('.first-run-option-copy')
+  await expect(github).toHaveCSS('text-align', 'left')
+  for (const offset of await iconOffsets(options)) expect(Math.abs(offset)).toBeLessThan(1)
+})
+
+// How far each option icon's center sits from the center of its title's first line.
+function iconOffsets(options: Locator) {
+  return options.evaluateAll((rows) =>
+    rows.map((row) => {
+      const icon = row.querySelector(':scope > svg')!
+      const title = row.querySelector('.first-run-option-copy > div')!
+      const range = document.createRange()
+      range.selectNodeContents(title)
+      const firstLine = range.getClientRects()[0]!
+      const iconBox = icon.getBoundingClientRect()
+      return iconBox.top + iconBox.height / 2 - (firstLine.top + firstLine.height / 2)
+    }),
+  )
+}

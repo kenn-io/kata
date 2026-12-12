@@ -182,10 +182,11 @@ func TestAttachmentAdmissionBeforeBody(t *testing.T) {
 		filename             string
 		want                 int
 		code                 string
+		wantHint             string // a fragment, checked when set
 	}{
-		{"unconfigured", false, false, "shot.png", 503, "docbank_not_configured"},
-		{"read-only", true, true, "shot.png", 409, "federated_read_only"},
-		{"invalid name", true, false, "bad%FF.png", 400, "attachment_invalid"},
+		{"unconfigured", false, false, "shot.png", 503, "docbank_not_configured", "kata docbank setup"},
+		{"read-only", true, true, "shot.png", 409, "federated_read_only", ""},
+		{"invalid name", true, false, "bad%FF.png", 400, "attachment_invalid", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env, f := attachmentEnv(t)
@@ -210,6 +211,9 @@ func TestAttachmentAdmissionBeforeBody(t *testing.T) {
 			daemon.NewServer(cfg).Handler().ServeHTTP(res, req)
 			require.Equal(t, tc.want, res.Code, res.Body.String())
 			require.Contains(t, res.Body.String(), tc.code)
+			if tc.wantHint != "" {
+				require.Contains(t, res.Body.String(), tc.wantHint)
+			}
 			require.Zero(t, body.Reads)
 			require.Empty(t, f.Requests())
 		})
@@ -264,7 +268,7 @@ func TestAttachmentContentTypesAndReportedLength(t *testing.T) {
 			require.Equal(t, tc.typ, resp.Header.Get("Content-Type"))
 			require.Equal(t, "nosniff", resp.Header.Get("X-Content-Type-Options"))
 			require.Empty(t, resp.Header.Get("Set-Cookie"))
-			require.Len(t, f.Requests(), calls+1, "a read only fetches the immutable version")
+			require.Len(t, f.Requests(), calls+2, "a read only fetches the immutable version record and content")
 			if tc.typ == "application/octet-stream" {
 				require.Contains(t, resp.Header.Get("Content-Disposition"), "attachment")
 			}
@@ -306,6 +310,29 @@ func TestAttachmentMalformedReferenceAndReadErrors(t *testing.T) {
 		require.Equal(t, tc.want, code, string(raw))
 		require.Contains(t, string(raw), tc.code)
 	}
+}
+
+func TestAttachmentReadWithoutDocbank(t *testing.T) {
+	// The daemon has no Docbank, yet the issue already holds a file reference.
+	env := testenv.New(t)
+	p, iss := seedProjectAndIssue(t, env)
+	const id = "01JB3Z6V2K8M4Q9T1X5W7Y0RNA"
+	patch, err := json.Marshal(map[string]any{"actor": "operator", "patch": map[string]any{"attachment." + id: map[string]any{
+		"name": "shot.png", "media_type": "image/png", "size": 5, "docbank_version": "6f1c2e8a-2222-4222-8222-222222222222",
+	}}})
+	require.NoError(t, err)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, env.URL+fmt.Sprintf("/api/v1/projects/%d/issues/%s/metadata", p.ID, iss.ShortID), strings.NewReader(string(patch)))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := env.HTTP.Do(req)
+	require.NoError(t, err)
+	body, _ := io.ReadAll(res.Body)
+	require.NoError(t, res.Body.Close())
+	require.Equal(t, 200, res.StatusCode, string(body))
+
+	code, raw := env.Get(t, fmt.Sprintf("/api/v1/projects/%d/issues/%s/attachments/%s/content", p.ID, iss.ShortID, id))
+
+	assertAPIError(t, code, raw, http.StatusServiceUnavailable, "docbank_not_configured")
 }
 
 func TestAttachmentReportsUnresolvableKeyWithoutContactingDocbank(t *testing.T) {

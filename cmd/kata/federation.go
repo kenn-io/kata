@@ -2487,8 +2487,15 @@ func formatFederationSyncRetry(retry api.FederationSyncRetry, providerManaged bo
 	if retry.HTTPStatus != 0 {
 		reason = fmt.Sprintf("%s (%d)", reason, retry.HTTPStatus)
 	}
-	line := fmt.Sprintf("%s on %d %s; next attempt %s",
-		reason, retry.Failures, attempts, retry.NextAttemptAt.UTC().Format(time.RFC3339))
+	// A project held only by its hub's cooldown has made no attempt of its
+	// own, and that cooldown holds only its downloads.
+	next := "next attempt"
+	if retry.Failures > 0 {
+		reason = fmt.Sprintf("%s on %d %s", reason, retry.Failures, attempts)
+	} else {
+		next = "next download attempt"
+	}
+	line := fmt.Sprintf("%s; %s %s", reason, next, retry.NextAttemptAt.UTC().Format(time.RFC3339))
 	if retry.Reason == "refused" && !providerManaged {
 		// A new credential resets the schedule; a hub-side grant waits for
 		// the next attempt.

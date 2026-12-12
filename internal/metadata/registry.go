@@ -35,12 +35,13 @@ type Entry struct {
 // IssueRegistry is the set of server-reserved keys for issues.metadata.
 // Keys outside this set are accepted opaquely by Validate.
 var IssueRegistry = map[string]Entry{
-	"scheduled_on":   {Type: TypeSchedule},
-	"deadline_on":    {Type: TypeSchedule},
-	"someday":        {Type: TypeBool},
-	"checklist":      {Type: TypeChecklist},
-	"timezone":       {Type: TypeTimezoneIANA},
-	"work.attention": {Type: TypeAttention},
+	"scheduled_on":      {Type: TypeSchedule},
+	"deadline_on":       {Type: TypeSchedule},
+	"someday":           {Type: TypeBool},
+	"checklist":         {Type: TypeChecklist},
+	"timezone":          {Type: TypeTimezoneIANA},
+	"work.attention":    {Type: TypeAttention},
+	"notify_on_unblock": {Type: TypeBool},
 }
 
 // ProjectRegistry is the set of server-reserved keys for projects.metadata.

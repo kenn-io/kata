@@ -801,7 +801,7 @@ func (g *webDaemonGateway) proxy(d resolvedWebDaemon) (http.Handler, error) {
 	}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		timeout := webDaemonProxyTimeout
-		if isAttachmentTransfer(r) {
+		if isAttachmentTransfer(r) || isAttachmentLink(r) {
 			timeout = attachmentProxyTimeout
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)

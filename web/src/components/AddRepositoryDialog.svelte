@@ -1,7 +1,5 @@
 <script lang="ts">
-  import CornerLeftUpIcon from '@lucide/svelte/icons/corner-left-up'
-  import FolderIcon from '@lucide/svelte/icons/folder'
-  import { Button, IconButton, TextInput, overlayScrollbars } from '@kenn-io/kit-ui'
+  import { Button, FolderBrowser, TextInput } from '@kenn-io/kit-ui'
   import { untrack } from 'svelte'
   import Modal from './Modal.svelte'
   import type { UIFoldersResponseBody } from '../lib/api/generated'
@@ -26,7 +24,6 @@
   let linking = $state(false)
   let readError = $state<string>()
   let linkError = $state<string>()
-  let listFrame: HTMLDivElement | undefined = $state()
   let loadGeneration = 0
   let linkGeneration = 0
   let pathEditGeneration = 0
@@ -106,56 +103,35 @@
   }}
 >
   <div class="repo-picker">
-    <div class="repo-location">
-      <IconButton
-        ariaLabel="Up"
-        disabled={!listing?.parent || linking}
-        onclick={() => void load(listing?.parent)}><CornerLeftUpIcon size={14} /></IconButton
-      >
-      <TextInput
-        bind:value={path}
-        block
-        ariaLabel="Folder path"
-        disabled={linking}
-        oninput={() => {
-          pathEditGeneration++
-          chosen = path.trim() !== ''
-        }}
-        onkeydown={(event) => {
-          if (event.key === 'Enter') {
-            event.preventDefault()
-            if (path.trim()) void load(path)
+    <fieldset class="repo-browser" disabled={linking} aria-busy={loading}>
+      <FolderBrowser
+        path={listing?.path ?? ''}
+        parent={listing?.parent ?? ''}
+        folders={readError ? [] : (listing?.folders ?? [])}
+        showHidden={true}
+        emptyLabel={readError || loading || !listing ? '' : 'No folders here.'}
+        bind:text={
+          () => path,
+          (value: string) => {
+            path = value
+            pathEditGeneration++
+            chosen = path.trim() !== ''
           }
-        }}
+        }
+        onnavigate={(nextPath) => void load(nextPath)}
       />
-    </div>
-    <div class="repo-folders-frame" bind:this={listFrame}>
-      {#if readError}
-        <div class="repo-empty repo-read-error">
-          <p class="repo-error" role="alert">{readError}</p>
-          <Button
-            size="sm"
-            label="Retry"
-            disabled={linking}
-            onclick={() => void load(path.trim() ? path : undefined)}
-          />
-        </div>
-      {:else}
-        <div class="repo-folders" {@attach overlayScrollbars({ axis: 'y', host: listFrame })}>
-          <ul aria-label="Folders" aria-busy={loading}>
-            {#each listing?.folders ?? [] as folder (folder.path)}
-              <li>
-                <button type="button" disabled={linking} onclick={() => void load(folder.path)}
-                  ><FolderIcon size={16} /><span>{folder.name}</span></button
-                >
-              </li>
-            {:else}
-              {#if listing && !loading}<li class="repo-empty">No folders here.</li>{/if}
-            {/each}
-          </ul>
-        </div>
-      {/if}
-    </div>
+    </fieldset>
+    {#if readError}
+      <div class="repo-read-error">
+        <p class="repo-error" role="alert">{readError}</p>
+        <Button
+          size="sm"
+          label="Retry"
+          disabled={linking}
+          onclick={() => void load(path.trim() ? path : undefined)}
+        />
+      </div>
+    {/if}
     <div class="repo-project">
       <TextInput
         bind:value={name}
@@ -199,62 +175,11 @@
     gap: var(--space-4);
     min-width: 0;
   }
-  .repo-location {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: center;
-    gap: var(--space-3);
-    min-width: 0;
-  }
-  .repo-folders-frame {
-    min-width: 0;
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-md);
-  }
-  .repo-folders {
-    height: min(320px, 45vh);
-    overflow-y: auto;
-    padding: var(--space-2);
-  }
-  .repo-folders ul {
-    display: grid;
+  .repo-browser {
     margin: 0;
     padding: 0;
-    list-style: none;
-    transition: opacity 120ms ease-out;
-  }
-  .repo-folders ul[aria-busy='true'] {
-    opacity: 0.55;
-  }
-  .repo-folders button {
-    display: grid;
-    grid-template-columns: 16px minmax(0, 1fr);
-    align-items: center;
-    gap: var(--space-3);
-    width: 100%;
-    min-height: var(--nav-subitem-h);
-    padding: 0 9px;
-    border-radius: 5px;
-    color: var(--text-secondary);
-    text-align: left;
-  }
-  .repo-folders button:hover:not(:disabled) {
-    background: var(--bg-surface-hover);
-    color: var(--text-primary);
-  }
-  .repo-folders button:disabled {
-    opacity: var(--opacity-disabled);
-  }
-  .repo-folders button span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .repo-empty {
-    padding: var(--space-5) var(--space-4);
-    color: var(--text-muted);
-    font-size: var(--font-size-sm);
-    text-align: center;
+    border: 0;
+    min-width: 0;
   }
   /* Matches the space above the message's letters below Retry. */
   .repo-read-error {

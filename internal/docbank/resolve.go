@@ -17,14 +17,16 @@ type Node struct {
 	Kind             string    `json:"kind"`
 	Size             int64     `json:"size"`
 	CurrentVersionID uuid.UUID `json:"current_version_id"`
+	BlobHash         string    `json:"blob_hash,omitempty"`
 	TrashedAt        string    `json:"trashed_at"`
 }
 
 // Version describes immutable content without transferring its bytes.
 type Version struct {
-	ID     uuid.UUID `json:"id"`
-	NodeID int64     `json:"node_id"`
-	Size   int64     `json:"size"`
+	ID       uuid.UUID `json:"id"`
+	NodeID   int64     `json:"node_id"`
+	Size     int64     `json:"size"`
+	BlobHash string    `json:"blob_hash,omitempty"`
 }
 
 // ResolvePath resolves an absolute virtual path.

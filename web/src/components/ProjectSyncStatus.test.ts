@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { formatTimestamp } from '@kenn-io/kit-ui/utils/time'
 import { setGeneratedFetch } from '../lib/api/client'
 import ProjectSyncStatus from './ProjectSyncStatus.svelte'
 import { requestURL } from '../test/fetch'
@@ -36,6 +37,22 @@ function statusBody(projectID = 7, uid = projectUID, pending = 2, failed = true)
 
 function response(projectID = 7, uid = projectUID, pending = 2, failed = true): Response {
   return Response.json(statusBody(projectID, uid, pending, failed))
+}
+
+const nextAttempt = new Date(Date.now() + 10 * 60_000).toISOString()
+function heldBody(
+  pending: number,
+  failed: boolean,
+  reason = 'refused',
+  httpStatus = 401,
+  at = nextAttempt,
+  failures = 2,
+) {
+  const body = statusBody(7, projectUID, pending, failed)
+  Object.assign(body.statuses[0]!, {
+    sync_retry: { reason, http_status: httpStatus, failures, next_attempt_at: at },
+  })
+  return body
 }
 
 async function openSync(name: RegExp = /Sync failed/) {
@@ -76,6 +93,77 @@ describe('ProjectSyncStatus', () => {
     expect(screen.getByText('1 generated · 1 reused · 1 without index')).not.toBeNull()
     expect(screen.getByText('3 of 32 embeddings, limited')).not.toBeNull()
     expect(screen.getByText('example-model, 2 dimensions')).not.toBeNull()
+  })
+
+  it.each([
+    ['refused', 401, 'Hub refused the credential, next attempt'],
+    ['unavailable', 429, 'Hub busy or unavailable, next attempt'],
+    ['unavailable', 0, 'No answer from hub, next attempt'],
+    ['relay_cross_project_links', 409, 'Relay hub refused cross-project links, next attempt'],
+  ])('says why a %s sync (HTTP %i) is held and when it tries again', async (reason, code, text) => {
+    setGeneratedFetch(vi.fn().mockResolvedValueOnce(Response.json(heldBody(2, true, reason, code))))
+    render(ProjectSyncStatus, { props: { projectID: 7, projectUID } })
+    await openSync()
+    expect(screen.getByText(`${text} ${formatTimestamp(nextAttempt)}`)).not.toBeNull()
+  })
+
+  it('shows a held sync with nothing waiting as a delayed warning and keeps its attempt date unbroken', async () => {
+    setGeneratedFetch(
+      vi.fn().mockResolvedValueOnce(Response.json(heldBody(0, false, 'unavailable', 0))),
+    )
+    render(ProjectSyncStatus, { props: { projectID: 7, projectUID } })
+    const button = await screen.findByRole('button', { name: 'Sync delayed' })
+    expect(button.querySelector('svg.lucide-triangle-alert')).not.toBeNull()
+    await openSync(/^Sync delayed$/)
+    // A narrow screen wraps before the date, never between the date and time.
+    const date = screen.getByText(/next attempt/).textContent.split('next attempt ')[1]!
+    expect(date).toContain('\u00a0')
+    expect(date).not.toContain(' ')
+  })
+
+  it('says a sync held only by its hub cooldown retries downloads', async () => {
+    setGeneratedFetch(
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          Response.json(heldBody(2, false, 'unavailable', 429, nextAttempt, 0)),
+        ),
+    )
+    render(ProjectSyncStatus, { props: { projectID: 7, projectUID } })
+    await openSync(/^2 to sync$/)
+    expect(
+      screen.getByText(
+        `Hub busy or unavailable, next download attempt ${formatTimestamp(nextAttempt)}`,
+      ),
+    ).not.toBeNull()
+  })
+
+  it('marks a held sync whose attempt time has passed as retry due', async () => {
+    const past = new Date(Date.now() - 60_000).toISOString()
+    setGeneratedFetch(
+      vi.fn().mockResolvedValueOnce(Response.json(heldBody(2, true, 'unavailable', 429, past))),
+    )
+    render(ProjectSyncStatus, { props: { projectID: 7, projectUID } })
+    await openSync()
+    expect(screen.getByText('Hub busy or unavailable, retry due')).not.toBeNull()
+  })
+
+  it('says a held sync with changes waiting is delayed', async () => {
+    setGeneratedFetch(
+      vi.fn().mockResolvedValueOnce(Response.json(heldBody(2, false, 'unavailable', 0))),
+    )
+    render(ProjectSyncStatus, { props: { projectID: 7, projectUID } })
+    await openSync(/^2 to sync$/)
+    expect(screen.getByText('Sync delayed · 2 changes waiting')).not.toBeNull()
+  })
+
+  it('promises no next attempt while sync is disabled', async () => {
+    const body = heldBody(3, false, 'unavailable', 0)
+    body.statuses[0]!.enabled = false
+    setGeneratedFetch(vi.fn().mockResolvedValueOnce(Response.json(body)))
+    render(ProjectSyncStatus, { props: { projectID: 7, projectUID } })
+    await openSync(/^Sync disabled$/)
+    expect(screen.queryByText(/attempt/)).toBeNull()
   })
 
   it('says there are no changes to send when nothing is waiting', async () => {

@@ -579,6 +579,11 @@ func (s *Store) transitionIssue(ctx context.Context, issueID int64, actor, delet
 		if ifMatchRev != nil && *ifMatchRev != current.Revision {
 			return &db.RevisionConflictError{CurrentRevision: current.Revision}
 		}
+		if deleteIssue {
+			if err := publications.EnsureNoPending(ctx, tx, current.ProjectID, current.ID); err != nil {
+				return err
+			}
+		}
 		if deleteIssue && current.DeletedAt != nil || !deleteIssue && current.Status == "open" {
 			issue = current
 			return nil

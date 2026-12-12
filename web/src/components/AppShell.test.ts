@@ -1216,7 +1216,9 @@ describe('AppShell', () => {
           onCreateProject: vi.fn(async () => ({ changed: true })),
         },
       })
-      await fireEvent.input(screen.getByLabelText('Search tasks'), { target: { value: 'example' } })
+      await fireEvent.input(screen.getByLabelText('Search tasks'), {
+        target: { value: 'example' },
+      })
       expect(onNavigate).toHaveBeenLastCalledWith(
         expect.objectContaining({ filters: { ...filters, text: 'example' } }),
       )
@@ -2677,6 +2679,59 @@ describe('AppShell', () => {
     },
   )
 
+  test.each(['from another view', 'with a typed project name', 'from the mobile drawer'] as const)(
+    'New task with no projects opens the Inbox task field %s',
+    async (start) => {
+      if (start === 'from the mobile drawer')
+        vi.stubGlobal('matchMedia', (media: string) => ({
+          matches: true,
+          media,
+          addEventListener() {},
+          removeEventListener() {},
+        }))
+      const empty = snapshot()
+      empty.catalog = []
+      empty.collection = []
+      const onNavigate = vi.fn<(route: AppRoute) => void>()
+      render(AppShell, {
+        props: {
+          route: start === 'from another view' ? { ...inboxRoute(), view: 'today' } : inboxRoute(),
+          snapshot: empty,
+          loading: false,
+          ...mutationProps(),
+          onNavigate,
+          onCreateProject: vi.fn(async () => ({ changed: true })),
+        },
+      })
+
+      if (start === 'from another view') {
+        await fireEvent.click(screen.getByRole('button', { name: 'New task' }))
+        expect(onNavigate).toHaveBeenLastCalledWith(
+          expect.objectContaining({ kind: 'kata', view: 'inbox', graph: false }),
+        )
+        expect(screen.queryByRole('textbox', { name: 'New project name' })).toBeNull()
+        return
+      }
+      if (start === 'with a typed project name') {
+        await fireEvent.click(screen.getByRole('button', { name: 'New project' }))
+        await fireEvent.input(screen.getByRole('textbox', { name: 'New project name' }), {
+          target: { value: 'example-project' },
+        })
+        await fireEvent.click(screen.getByRole('button', { name: 'New task' }))
+        expect(
+          screen.getByRole<HTMLInputElement>('textbox', { name: 'New project name' }).value,
+        ).toBe('example-project')
+      } else {
+        await fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }))
+        const drawer = screen.getByRole('dialog', { name: 'Navigation' })
+        await fireEvent.click(within(drawer).getByRole('button', { name: 'New task' }))
+        expect(screen.queryByRole('dialog', { name: 'Navigation' })).toBeNull()
+      }
+      const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
+      await waitFor(() => expect(document.activeElement).toBe(input))
+    },
+  )
+
   test.each([
     {
       name: 'a project page',
@@ -3067,16 +3122,93 @@ describe('AppShell', () => {
     expect(screen.queryByText(/gh auth login/)).toBeNull()
   })
 
+  function renderFailedImport() {
+    const empty = snapshot()
+    empty.collection = []
+    const rejects: ((error: Error) => void)[] = []
+    const onImportGitHub = vi.fn(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejects.push(reject)
+        }),
+    )
+    const view = render(AppShell, {
+      props: {
+        route: inboxRoute(),
+        snapshot: empty,
+        loading: false,
+        ...mutationProps(),
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+        onImportGitHub,
+      },
+    })
+    return { view, rejects, onImportGitHub }
+  }
+
+  async function bringIn(): Promise<void> {
+    await fireEvent.input(screen.getByRole('textbox', { name: 'GitHub repository' }), {
+      target: { value: 'dana/site' },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Bring in' }))
+  }
+
+  test.each([
+    [
+      'the Inbox is filtered to no results',
+      async (view: ReturnType<typeof renderFailedImport>['view']) => {
+        const filtered = snapshot()
+        filtered.collection = []
+        await view.rerender({
+          snapshot: filtered,
+          route: {
+            ...inboxRoute(),
+            filters: { status: [], owner: [], label: ['no-such-label'], relationship: [] },
+          },
+        })
+      },
+    ],
+    [
+      'a first-task draft keeps the form open over tasks',
+      async (view: ReturnType<typeof renderFailedImport>['view']) => {
+        await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
+          target: { value: 'Example draft' },
+        })
+        await view.rerender({ snapshot: snapshot() })
+      },
+    ],
+  ])('dismisses an import error once %s', async (_state, arrange) => {
+    const { view, rejects, onImportGitHub } = renderFailedImport()
+    await bringIn()
+    await arrange(view)
+    rejects[0]!(new Error('GitHub sync failed'))
+
+    await waitFor(() =>
+      expect(screen.getAllByRole('alert').map((alert) => alert.textContent?.trim())).toEqual([
+        expect.stringContaining('GitHub sync failed'),
+      ]),
+    )
+    await fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(onImportGitHub).toHaveBeenCalledTimes(1)
+  })
+
   test('offers GitHub import in an unfiltered empty Inbox and keeps errors retryable', async () => {
     const empty = snapshot()
     empty.catalog = []
     empty.collection = []
+    const rejects: ((error: Error) => void)[] = []
     const onImportGitHub = vi
       .fn()
       .mockRejectedValueOnce(
         new Error('no GitHub credentials: run `gh auth login --hostname github.com`'),
       )
-      .mockResolvedValue(undefined)
+      .mockImplementation(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            rejects.push(reject)
+          }),
+      )
     const route = {
       kind: 'kata' as const,
       view: 'inbox' as const,
@@ -3116,7 +3248,22 @@ describe('AppShell', () => {
     )
     await fireEvent.click(screen.getByRole('button', { name: 'Bring in' }))
     await waitFor(() => expect(onImportGitHub).toHaveBeenCalledTimes(2))
-    await view.rerender({ route: { ...route, filters: { ...route.filters, text: 'not found' } } })
+    await view.rerender({ snapshot: snapshot() })
+    rejects[0]!(new Error('GitHub sync failed'))
+    await fireEvent.click(await screen.findByRole('button', { name: 'Retry GitHub import' }))
+    expect(onImportGitHub).toHaveBeenCalledTimes(3)
+    expect(screen.queryByRole('alert')).toBeNull()
+    rejects[1]!(new Error('GitHub rate limit'))
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toContain('GitHub rate limit'),
+    )
+    await fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(onImportGitHub).toHaveBeenCalledTimes(3)
+    await view.rerender({
+      snapshot: empty,
+      route: { ...route, filters: { ...route.filters, text: 'not found' } },
+    })
     expect(screen.queryByRole('textbox', { name: 'GitHub repository' })).toBeNull()
   })
 
@@ -3392,10 +3539,9 @@ describe('AppShell', () => {
     expect(within(collection).getByText('No projects yet')).not.toBeNull()
     await fireEvent.click(within(collection).getByRole('button', { name: 'New project' }))
     const input = screen.getByRole('textbox', { name: 'New project name' })
-    await fireEvent.click(screen.getByRole('button', { name: 'New task' }))
     await fireEvent.input(input, { target: { value: 'example-project' } })
     await fireEvent.keyDown(input, { key: 'Enter' })
-    await waitFor(() => expect(onCreateProject).toHaveBeenCalledWith('example-project', true))
+    await waitFor(() => expect(onCreateProject).toHaveBeenCalledWith('example-project'))
     await expect(onCreateProject.mock.results[0]!.value).rejects.toThrow()
     expect(screen.queryByRole('textbox', { name: 'Quick capture' })).toBeNull()
     const existing = snapshot()
@@ -3661,58 +3807,6 @@ describe('AppShell', () => {
       })
       expect(screen.getByText(warning).getAttribute('role')).toBe('status')
       expect(screen.queryByRole('alert')).toBeNull()
-    },
-  )
-
-  test.each(['close', 'fence'])(
-    'cancels pending first-project capture after %s',
-    async (action) => {
-      const empty = snapshot()
-      empty.catalog = []
-      empty.collection = []
-      vi.stubGlobal('matchMedia', (media: string) => ({
-        matches: true,
-        media,
-        addEventListener() {},
-        removeEventListener() {},
-      }))
-      let finish = () => {}
-      const onCreateProject = vi.fn(
-        () =>
-          new Promise<{ changed: boolean }>(
-            (resolve) => (finish = () => resolve({ changed: true })),
-          ),
-      )
-      const view = render(AppShell, {
-        props: {
-          route: {
-            kind: 'kata',
-            view: 'all-open',
-            graph: false,
-            filters: { status: [], owner: [], label: [], relationship: [] },
-          },
-          snapshot: empty,
-          loading: false,
-          ...mutationProps(),
-          onNavigate: vi.fn(),
-          onCreateProject,
-        },
-      })
-      const sidebar = document.querySelector<HTMLElement>('.desktop-navigation')!
-      await fireEvent.click(within(sidebar).getByRole('button', { name: 'New task' }))
-      const drawer = screen.getByRole('dialog', { name: 'Navigation' })
-      const input = within(drawer).getByRole('textbox', { name: 'New project name' })
-      await fireEvent.input(input, { target: { value: 'example-project' } })
-      await fireEvent.keyDown(input, { key: 'Enter' })
-      await waitFor(() => expect(onCreateProject).toHaveBeenCalledWith('example-project', true))
-      if (action === 'close')
-        await fireEvent.click(within(drawer).getByRole('button', { name: 'Close' }))
-      else await view.rerender({ draftFenceGeneration: 1 })
-      finish()
-      await new Promise((resolve) => setTimeout(resolve, 0))
-      if (action === 'fence')
-        expect(screen.queryAllByRole('textbox', { name: 'New project name' })).toHaveLength(0)
-      expect(screen.queryByRole('textbox', { name: 'Quick capture' })).toBeNull()
     },
   )
 
@@ -4301,6 +4395,60 @@ describe('AppShell task selection', () => {
     })
     expect(await screen.findAllByText('Second comment')).not.toHaveLength(0)
     expect(screen.queryByRole('status', { name: 'Loading comments' })).toBeNull()
+  })
+
+  test('keeps an unsaved description while another task is open, until authority renews', async () => {
+    const props = {
+      route: { ...listRoute, issueUID: firstUID },
+      snapshot: twoTaskSnapshot(),
+      loading: false,
+      draftFenceGeneration: 0,
+      ...mutationProps(),
+      onNavigate: vi.fn(),
+      onCreateProject: vi.fn(async () => ({ changed: true })),
+    }
+    const { rerender } = render(AppShell, { props })
+    const openSecond = async () => {
+      const arrived = twoTaskSnapshot()
+      arrived.selected = {
+        ...arrived.selected!,
+        issue: { ...arrived.collection[1]!, body: 'Second body' },
+      }
+      await rerender({ ...props, route: { ...listRoute, issueUID: secondUID }, snapshot: arrived })
+    }
+    const description = () =>
+      screen.queryByRole<HTMLTextAreaElement>('textbox', { name: 'Edit description' })
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit description' }))
+    await fireEvent.input(screen.getByLabelText('Edit description'), {
+      target: { value: 'Half typed' },
+    })
+    await openSecond()
+    expect(description()).toBeNull()
+    await rerender(props)
+    expect(description()?.value).toBe('Half typed')
+
+    await openSecond()
+    await rerender({ draftFenceGeneration: 1 })
+    await rerender({ ...props, draftFenceGeneration: 1 })
+    expect(description()).toBeNull()
+  })
+
+  test('keeps a half-typed comment when the open task moves from the board to the list', async () => {
+    const props = {
+      route: { ...listRoute, board: true as const, issueUID: firstUID },
+      snapshot: twoTaskSnapshot(),
+      loading: false,
+      ...mutationProps(),
+      onNavigate: vi.fn(),
+      onCreateProject: vi.fn(async () => ({ changed: true })),
+    }
+    const { rerender } = render(AppShell, { props })
+    await fireEvent.input(screen.getByLabelText('Comment'), {
+      target: { value: 'Half typed comment' },
+    })
+    await rerender({ ...props, route: { ...listRoute, issueUID: firstUID } })
+    expect(screen.getByLabelText<HTMLTextAreaElement>('Comment').value).toBe('Half typed comment')
   })
 
   test('keeps the accepted task when the clicked task is not in the loaded list', async () => {

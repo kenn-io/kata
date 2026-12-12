@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
+	"io"
 	"path"
 	"slices"
 	"strings"
@@ -137,9 +139,16 @@ func resolveDocbankAttachment(ctx context.Context, cfg ServerConfig, input api.L
 	if node.Kind != "file" {
 		return metadata.Attachment{}, attachmentError(400, "attachment_not_file")
 	}
-	version := docbank.Version{ID: node.CurrentVersionID, NodeID: node.ID, Size: node.Size}
+	version := docbank.Version{ID: node.CurrentVersionID, NodeID: node.ID, Size: node.Size, BlobHash: node.BlobHash}
 	if input.VersionID != nil {
 		version, err = cfg.Docbank.Version(ctx, *input.VersionID)
+		if err != nil {
+			return metadata.Attachment{}, docbankError(err, docbankLinkErrors)
+		}
+	} else if version.BlobHash == "" {
+		// Node lookups may omit blob_hash; consult the immutable version
+		// record before falling back to verified content.
+		version, err = cfg.Docbank.Version(ctx, version.ID)
 		if err != nil {
 			return metadata.Attachment{}, docbankError(err, docbankLinkErrors)
 		}
@@ -150,5 +159,35 @@ func resolveDocbankAttachment(ctx context.Context, cfg ServerConfig, input api.L
 	if !metadata.ValidAttachmentName(node.Name) {
 		return metadata.Attachment{}, attachmentError(400, "attachment_invalid")
 	}
-	return metadata.Attachment{Name: node.Name, MediaType: attachmentMediaType(node.Name), Size: version.Size, DocbankVersion: version.ID}, nil
+	sha, err := resolveDocbankVersionSHA256(ctx, cfg, version)
+	if err != nil {
+		return metadata.Attachment{}, err
+	}
+	return metadata.Attachment{Name: node.Name, MediaType: attachmentMediaType(node.Name), Size: version.Size, DocbankVersion: version.ID, SHA256: sha}, nil
+}
+
+func resolveDocbankVersionSHA256(ctx context.Context, cfg ServerConfig, version docbank.Version) (string, error) {
+	if version.BlobHash != "" {
+		sha := strings.ToLower(version.BlobHash)
+		if !metadata.ValidAttachmentSHA256(sha) {
+			return "", attachmentError(502, "attachment_content_invalid")
+		}
+		return sha, nil
+	}
+	resp, err := cfg.Docbank.OriginContent(ctx, version.ID, "", version.Size)
+	if err != nil {
+		if errors.Is(err, docbank.ErrContentIntegrity) {
+			return "", attachmentError(502, "attachment_content_invalid")
+		}
+		return "", docbankError(err, docbankLinkErrors)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if _, err := io.Copy(io.Discard, resp.Body); err != nil {
+		return "", attachmentError(502, "attachment_content_invalid")
+	}
+	sha := strings.ToLower(resp.Header.Get("X-Docbank-Blob-Hash"))
+	if !metadata.ValidAttachmentSHA256(sha) {
+		return "", attachmentError(502, "attachment_content_invalid")
+	}
+	return sha, nil
 }

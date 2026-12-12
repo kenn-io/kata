@@ -1,7 +1,7 @@
 ---
 title: Issue attachments
 description: Attach files through Docbank and view images and videos in Kata.
-last_edited: 2026-12-04
+last_edited: 2026-12-11
 ---
 
 # Issue attachments
@@ -21,6 +21,39 @@ organize files; use separate vaults for different audiences.
 `kata docbank setup` turns attachments on for the current `KATA_HOME` and
 restarts its running daemons. Run it on each daemon that uploads or serves
 files.
+
+### Connect from the web UI
+
+When Docbank is installed on the daemon's machine, a daemon administrator can
+connect it without a terminal from **Settings › Attachments**. Kata shows the
+same shared-vault warning as setup, then runs `kata docbank setup --yes`, which
+starts Docbank if it isn't running, and restarts the daemon. Everyone using the
+daemon disconnects briefly, and anyone who signs in with a token enters it
+again.
+
+A task offers the same **Connect Docbank** button only after an upload,
+preview, or download in its **Attachments** section fails because this daemon
+has no Docbank. Tasks show those controls without a local Docbank only when the
+daemon has an enabled spoke. On a daemon with neither, tasks hide attachment
+controls, so use Settings.
+
+When Docbank isn't on the machine, Kata shows the setup command instead of
+**Connect Docbank**. When Docbank is there but the daemon can't restart itself,
+such as under socket activation, Kata shows this section to add to the daemon's
+`config.toml`:
+
+```toml
+[docbank]
+local = true
+```
+
+Then stop and start Kata the way you first started it, such as through its
+service manager.
+
+A task in a shared project stores its files on the project's hub, so its error
+names `kata docbank setup` for the hub and offers no button.
+
+### Connect from the terminal
 
 For a Docbank on the same machine, run:
 
@@ -100,7 +133,7 @@ If the daemon cannot read its key, upload, content, and link requests return
 Docbank. Run `kata doctor` on the daemon host, or with a daemon-owner token, to
 see which key source failed and why.
 
-Without Docbank configured, references still appear in lists, and the web UI shows their names and details. Local upload and content requests return `docbank_not_configured`. A relayed project uses its origin's configuration instead. If a referenced version is absent from the selected Docbank, reads return `attachment_content_missing`.
+Without Docbank configured, references still appear in lists, and the web UI shows their names and details. Local upload and content requests return `docbank_not_configured`. A relayed project uses its origin's configuration instead, and returns `docbank_hub_not_configured` when the hub has none. If a referenced version is absent from the selected Docbank, reads return `attachment_content_missing`.
 
 ## Use attachments through project relays
 
@@ -137,6 +170,19 @@ reference never falls back to a different local vault: an unreachable upstream
 returns `federation_offline`; a missing or changed route is an explicit origin
 error; a missing version at a reachable origin remains
 `attachment_content_missing`.
+
+Uploads and Docbank links record the file's lowercase hex SHA-256 digest in
+`sha256` alongside `size`. Local origin reads require valid blob hash and size
+headers from Docbank; the root checks both against its immutable version catalog
+and the requested checksum, relays verify the checksum and stream while
+forwarding, and the serving daemon checks both against the saved reference
+before sending headers. Each hop verifies the hash and actual byte count while
+streaming, withholding the final chunk until both match. Invalid headers or a
+size or checksum disagreement return `attachment_content_invalid`. A failure
+after streaming starts aborts the response; it does not publish a complete
+successful file. Older upstream hubs or relays that omit `X-Docbank-Blob-*`
+headers continue streaming during mixed-version upgrades, and legacy unmarked
+references retain local resolution.
 
 Signed uploads use bounded temporary disk files for digest verification at
 each hop. The 256 MiB file limit remains. Transfer failures or a denied final

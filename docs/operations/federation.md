@@ -808,10 +808,14 @@ credential (403) on 5 attempts; next attempt 2026-01-01T00:15:00Z; to retry
 now, enroll again on the hub and run the join command it prints`. A
 provider-managed spoke gets no join hint; its provider line says what to
 do. When the hub gives no answer, status shows `no answer from hub` without a
-status code. The JSON output carries these fields in `sync_retry`. The schedule lives in
-the daemon running the federation runner, so restarting that daemon makes a
-fresh attempt for every project, and with PostgreSQL only the runner leader
-reports it.
+status code. A project held by another project's `429` or `503` shows the line
+without an attempt count, for example `sync retry: hub unavailable (429); next
+download attempt 2026-01-01T00:01:00Z`. That time applies to downloads; uploads
+may continue before it. The JSON output carries these fields in `sync_retry`.
+The schedule lives in the daemon running the federation runner, so restarting
+that daemon makes a fresh attempt for every project. With PostgreSQL, every
+daemon shows the leader's holds, hub-wide pauses included, until the runner
+retries the project or that leader stops holding the lock.
 
 ### Relay checkpoint capacity
 
@@ -1002,10 +1006,11 @@ describe stored artifacts, not provider requests or billing. JSON output keeps
 the exact preferred recipe along with each retained artifact's digest and state.
 
 In the web UI, a project's sync summary shows pending delivery, the last
-successful sync, credential state, producer, and retained-artifact counts. It
-refreshes every 30 seconds while the tab is visible and when you return to the
-tab. To read the state right away, open the project sync chip and click
-**Refresh**. This view requires current project access and does not require
+successful sync, credential state, producer, and retained-artifact counts. When
+the server running sync has scheduled a retry for the project, it also shows why
+and when it tries again. It refreshes every 30 seconds while the tab is visible
+and when you return to the tab. To read the state right away, open the project
+sync chip and click **Refresh**. This view requires current project access and does not require
 credential inventory or administration. The summary clears when the session
 expires, the project leaves the visible catalog, or connection authority changes.
 It is available on the source daemon, including its local catalog entry. Remote

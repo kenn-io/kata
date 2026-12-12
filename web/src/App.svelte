@@ -261,9 +261,11 @@
   // Reads the direct target's own roster permission. A 401 here leaves linking
   // unavailable instead of starting an authentication transition.
   const directPermissionFetch = createCredentialedFetch(undefined, fetch)
+  // Bypasses the daemon switcher, but still reads how the page signs in, so a
+  // first 401 here after Kata restarts recovers the session.
   const searchSettingsPostFetch = createCredentialedFetch(
     undefined,
-    fetch,
+    observedFetch,
     rejectCredentialsAndRequireAuthentication,
   )
   setGeneratedFetch(browserFetch)
@@ -716,7 +718,13 @@
       importGitHubProject(context.body({ repository }, requestActor)),
     )
     if (!accepted)
-      throw new Error(mutationMessage(mutationState) ?? 'Could not import GitHub issues.')
+      throw new Error(
+        actionFailure(
+          (detail) => detail.includes('no GitHub credentials for '),
+          'Install GitHub CLI and run gh auth login on the computer that runs Kata, then try again. If you just installed GitHub CLI, restart Kata first.',
+          'Could not import GitHub issues.',
+        ),
+      )
   }
 
   async function listFolders(path?: string): Promise<UIFoldersResponseBody> {
@@ -756,7 +764,13 @@
       return result
     })
     if (!accepted || !linked) {
-      throw new Error(mutationMessage(mutationState) ?? 'Could not link this repository.')
+      throw new Error(
+        actionFailure(
+          (detail) => detail === 'cannot derive project name outside a workspace',
+          'Pick a Git repository, or type a project name.',
+          'Could not link this repository.',
+        ),
+      )
     }
     return { projectUID: linked.uid, ...(warning ? { warning } : {}) }
   }
@@ -899,15 +913,36 @@
   async function attachFile(uid: string, file: File): Promise<void> {
     const target = selectedMutationTarget(uid)
     if (!target) throw new Error('issue_not_found')
-    const accepted = await runMutation({ draft: file }, (context) =>
-      addAttachment(
+    let failure: string | undefined
+    const accepted = await runMutation({ draft: file }, async (context) => {
+      const result = await addAttachment(
         { projectId: target.project_id, ref: target.ref },
         file,
         { name: file.name, ...context.body<{ actor?: string }>({}, requestActor) },
         { headers: context.headers },
-      ),
-    )
-    if (!accepted) throw new Error(mutationMessage(mutationState) ?? 'attachment_upload_failed')
+      )
+      failure = attachmentFailure(result.data)
+      return result
+    })
+    if (!accepted) throw new Error(attachmentError(failure))
+  }
+
+  // A missing Docbank is a known failure that Attachments names, so it doesn't
+  // leave the banner calling the write uncertain.
+  function attachmentError(failure: string | undefined): string {
+    if (failure) mutationState = { kind: 'idle' }
+    return failure ?? mutationMessage(mutationState) ?? 'attachment_upload_failed'
+  }
+
+  // A missing Docbank comes back as 503, which the mutation state reports as
+  // uncertain; keep its code and next step for the task's Attachments section.
+  function attachmentFailure(body: unknown): string | undefined {
+    const error = (body as { error?: { code?: unknown; hint?: unknown } } | undefined)?.error
+    if (error?.code !== 'docbank_not_configured' && error?.code !== 'docbank_hub_not_configured')
+      return undefined
+    return typeof error.hint === 'string' && error.hint
+      ? `${error.code}: ${error.hint}`
+      : error.code
   }
 
   async function addComment(
@@ -1377,6 +1412,20 @@
   async function refreshMutationAuthority(): Promise<boolean> {
     const accepted = await refreshSnapshot(true)
     return accepted && authority?.stale === false && authority.canMutate
+  }
+
+  // The form or dialog that started the write shows its error, so the banner
+  // stays quiet. A known validation detail becomes a next step for people.
+  function actionFailure(
+    recognises: (detail: string) => boolean,
+    plain: string,
+    fallback: string,
+  ): string {
+    const state = mutationState
+    mutationState = { kind: 'idle' }
+    if (state.kind === 'domain-error' && state.code === 'validation' && recognises(state.detail))
+      return plain
+    return mutationMessage(state) ?? fallback
   }
 
   function mutationMessage(state: MutationState): string | undefined {

@@ -1,7 +1,7 @@
 ---
 title: TickTick sync
 description: Import a scoped TickTick task project into Kata and send ordinary task completion back through the public API.
-last_edited: 2026-11-20
+last_edited: 2026-12-10
 ---
 
 # TickTick sync
@@ -12,6 +12,40 @@ default, the daemon polls every five minutes. If you opt into
 TickTick and pulls upstream status changes. Titles, descriptions, priorities,
 and assignments stay incoming-only. This feature requires a build that includes
 TickTick sync; it is not part of older releases.
+
+## Publish a native issue
+
+The CLI and selected daemon must support issue publishing.
+
+Use the existing TickTick binding to publish one open, native Kata issue:
+
+```sh
+kata sync ticktick publish abc4
+kata sync ticktick status
+```
+
+The binding must be enabled for a new publication. Only the initial title and
+body are sent. TickTick then owns the imported content: the next ordinary sync
+updates the same Kata issue UID with the existing source formatting, including
+any TickTick edit made since publication. TickTick reports no modification
+time, so Kata compares the published title and body with the issue instead. If
+you edit either one in Kata after publishing and before that first sync, your
+text stays until TickTick next changes the task. Publishing preserves the
+binding's one-way or two-way status setting and adds no second binding.
+
+Let one ordinary sync complete before moving the issue to another project.
+Kata blocks that move until the first import has run.
+
+The daemon token needs write access to the bound TASK project. NOTE projects, closed projects, and read-only or comment-only projects cannot receive publications.
+
+If the result is uncertain, inspect the pending attempt in `status` and inspect
+TickTick before acting. To attach a confirmed object without creating another,
+use `kata sync ticktick publish abc4 --adopt <remote-id>`, where
+`<remote-id>` is the task ID. Recovery can run with the binding disabled.
+See [publication recovery](../reference/cli.md#publish-a-native-issue) for
+attempt resolution and the in-flight request wait. After restoring a backup,
+keep the binding disabled and [reconcile remote creations](backup-restore.md#restore-with-published-issues)
+before resuming sync or publishing.
 
 ## Configure the daemon
 
@@ -140,7 +174,8 @@ or TickTick no longer has it. This recovers completion without rereading
 completed history on every run.
 
 If you closed the Kata issue locally while TickTick still showed the task as
-open, Kata reads the task once more to record its completion. After that, Kata
+open, Kata reads the task once more to record its completion. This includes a
+published task closed locally before its first ordinary import. After that, Kata
 stops reading the task and forgets its fingerprint. If the task comes back, for
 example after a reopen in either tool, Kata starts from the source version saved
 on its mapping. Unchanged content cannot replace newer local edits, and a

@@ -7,6 +7,7 @@ export interface Attachment {
   media_type: string
   name: string
   origin?: string
+  sha256?: string
   size: number
   [key: string]: unknown
 }

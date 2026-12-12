@@ -340,6 +340,12 @@ func heldNotificationVisibleTx(ctx context.Context, tx *sql.Tx, raw jsontext.Val
 				return visible, err
 			}
 		}
+		for _, ref := range notification.IssueReferences(raw) {
+			visible, err := notificationIssueVisibleTx(ctx, tx, ref, allowed)
+			if err != nil || !visible {
+				return visible, err
+			}
+		}
 	}
 	return true, nil
 }

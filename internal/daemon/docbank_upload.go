@@ -60,5 +60,6 @@ func uploadDocbankAttachment(ctx context.Context, cfg ServerConfig, iss db.Issue
 		return metadata.Attachment{}, docbankError(err, docbankUploadErrors)
 	}
 	e.MediaType = attachmentMediaType(e.Name)
+	e.SHA256 = sha
 	return e, nil
 }

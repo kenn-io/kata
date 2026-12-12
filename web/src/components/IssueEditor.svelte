@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte'
+  import { tick, untrack } from 'svelte'
   import { Avatar, CopyValue, Markdown, Notice, overlayScrollbars } from '@kenn-io/kit-ui'
   import { CreationAttribution, IssueAttachments, projectIssueDetail } from '@kenn-io/kata-ui'
   import NetworkIcon from '@lucide/svelte/icons/network'
@@ -17,6 +17,7 @@
   import { describeResolution } from '../lib/history/format'
   import { closingAttachments } from '../lib/history/attachments'
   import { createKataLinkFilters } from '../lib/kata/linkFilters'
+  import type { BodyDraft } from '../lib/kata/taskDrafts'
   import type { KataTaskEvent } from '../lib/kata/types'
   import Checklist from './Checklist.svelte'
   import Comments from './Comments.svelte'
@@ -35,6 +36,7 @@
     selfActor = undefined,
     attachmentsEnabled = false,
     onUploadAttachment,
+    docbankMissing,
     selectedCommentUID,
     pending = false,
     navigationActive = true,
@@ -53,6 +55,7 @@
     administrativeActionsAllowed = true,
     draftResetGeneration = 0,
     draftFenceGeneration = 0,
+    drafts,
     movePending = false,
     onMoveIssue,
     onPatchMetadata,
@@ -110,6 +113,11 @@
   let pendingTitleResetGeneration = $state<number | null>(null)
   let pendingBodyResetUID = $state<string | null>(null)
   let pendingBodyResetGeneration = $state<number | null>(null)
+  // The text a successful save sent, until the refreshed task arrives.
+  let pendingBodyResetValue: string | undefined
+  let bodyEpoch = 0
+  let saveToken: object | undefined
+  let disposed = false
   let moveDialog: { open: () => Promise<void> } | null = $state(null)
   let stateDialog = $state<{ activate: () => void } | null>(null)
   let consumedStatusGeneration = 0
@@ -147,22 +155,99 @@
     return []
   })
 
+  function parkBody(uid: string): void {
+    if (!editingBody) return
+    const posted = pendingBodyResetUID === uid && pendingBodyResetValue !== undefined
+    const start = posted ? pendingBodyResetValue! : bodyStart
+    if (bodyDraft === start) return
+    const write = savingBody ? saveToken : undefined
+    drafts.bodies.park(
+      uid,
+      {
+        text: bodyDraft,
+        start,
+        titleStart: bodyTitleStart,
+        revision: posted ? undefined : bodyRevision,
+        conflict: bodyConflict,
+        fromWrite: write !== undefined,
+      },
+      write,
+    )
+  }
+
+  function restoreBody(draft: BodyDraft): void {
+    const uid = issue.issue.uid
+    bodyDraft = draft.text
+    bodyStart = draft.start
+    bodyTitleStart = draft.titleStart
+    bodyRevision = draft.revision
+    bodyConflict = draft.conflict
+    if (draft.revision === undefined) {
+      // The save that preceded this text succeeded; its revision is unknown.
+      // Compare the task as it is now with the saved text, and warn when it differs.
+      const issueNow = issue.issue
+      if (issueNow.body !== draft.start || issueNow.title !== draft.titleStart) {
+        bodyConflict = true
+      }
+      bodyRevision = issueNow.content_revision
+    }
+    editingBody = true
+    if (draft.fromWrite) void tick().then(() => checkBodyConflict(uid))
+  }
+
+  // A failed save may have been a conflict: compare the refreshed task with
+  // what the edit began from.
+  function checkBodyConflict(uid: string): void {
+    if (
+      issue.issue.uid === uid &&
+      (issue.issue.content_revision !== bodyRevision ||
+        issue.issue.title !== bodyTitleStart ||
+        issue.issue.body !== bodyStart)
+    ) {
+      bodyConflict = true
+      bodyRevision = issue.issue.content_revision
+    }
+  }
+
+  function bodyFailed(uid: string): (draft: BodyDraft) => boolean {
+    return (draft) => {
+      if (disposed || issue.issue.uid !== uid || editingBody) return false
+      restoreBody(draft)
+      return true
+    }
+  }
+
   $effect(() => {
     const uid = issue.issue.uid
     if (uid === lastIssueUID) return
-    lastIssueUID = uid
-    editingTitle = false
-    titleConflict = false
-    editingBody = false
-    bodyConflict = false
-    savingTitle = false
-    savingBody = false
-    cancelingTitle = false
-    pendingTitleResetUID = null
-    pendingTitleResetGeneration = null
-    pendingBodyResetUID = null
-    pendingBodyResetGeneration = null
+    untrack(() => {
+      if (lastIssueUID !== null) parkBody(lastIssueUID)
+      lastIssueUID = uid
+      bodyEpoch += 1
+      editingTitle = false
+      titleConflict = false
+      editingBody = false
+      bodyConflict = false
+      savingTitle = false
+      savingBody = false
+      cancelingTitle = false
+      pendingTitleResetUID = null
+      pendingTitleResetGeneration = null
+      pendingBodyResetUID = null
+      pendingBodyResetGeneration = null
+      pendingBodyResetValue = undefined
+      const draft = drafts.bodies.take(uid, bodyFailed(uid))
+      if (draft) restoreBody(draft)
+    })
   })
+
+  $effect(
+    () => () =>
+      untrack(() => {
+        disposed = true
+        if (lastIssueUID !== null) parkBody(lastIssueUID)
+      }),
+  )
 
   $effect(() => {
     const nextGeneration = draftFenceGeneration
@@ -190,7 +275,7 @@
       resetTitleDraft()
     }
     if (pendingBodyResetUID === uid && pendingBodyResetGeneration !== nextGeneration) {
-      resetBodyDraft()
+      endSavedBodyEdit()
     }
   })
 
@@ -202,12 +287,28 @@
     pendingTitleResetGeneration = null
   }
 
+  // Text typed after the save stays, now measured from the saved task.
+  function endSavedBodyEdit(): void {
+    const posted = pendingBodyResetValue!
+    const typed = editingBody ? bodyDraft : posted
+    resetBodyDraft()
+    if (typed === posted) return
+    restoreBody({
+      text: typed,
+      start: posted,
+      titleStart: bodyTitleStart,
+      conflict: false,
+      fromWrite: false,
+    })
+  }
+
   function resetBodyDraft(): void {
     editingBody = false
     bodyDraft = ''
     bodyConflict = false
     pendingBodyResetUID = null
     pendingBodyResetGeneration = null
+    pendingBodyResetValue = undefined
   }
 
   const blocker = $derived(issue.issue.open_blocked_by?.[0])
@@ -345,7 +446,8 @@
 
   function startEditingBody(): void {
     if (actionsDisabled) return
-    bodyDraft = issue.issue.body
+    drafts.bodies.discard(issue.issue.uid)
+    bodyDraft = pendingBodyResetValue ?? issue.issue.body
     bodyStart = issue.issue.body
     bodyTitleStart = issue.issue.title
     bodyRevision = issue.issue.content_revision
@@ -363,34 +465,33 @@
     }
     const mutationUID = issue.issue.uid
     const resetGeneration = draftResetGeneration
+    const epoch = bodyEpoch
+    const token = {}
+    saveToken = token
     savingBody = true
     try {
       const result = await onEditIssue(mutationUID, {
         body: next,
         ...(bodyRevision === undefined ? {} : { expected_content_revision: bodyRevision }),
       })
+      if (epoch !== bodyEpoch || disposed) {
+        drafts.bodies.settle(mutationUID, token, result === true)
+        return
+      }
       if (result === true) {
-        if (issue.issue.uid !== mutationUID) return
         if (draftResetGeneration !== resetGeneration) {
           resetBodyDraft()
         } else {
           pendingBodyResetUID = mutationUID
           pendingBodyResetGeneration = resetGeneration
+          pendingBodyResetValue = next
         }
       } else {
         await tick()
-        if (
-          issue.issue.uid === mutationUID &&
-          (issue.issue.content_revision !== bodyRevision ||
-            issue.issue.title !== bodyTitleStart ||
-            issue.issue.body !== bodyStart)
-        ) {
-          bodyConflict = true
-          bodyRevision = issue.issue.content_revision
-        }
+        if (epoch === bodyEpoch) checkBodyConflict(mutationUID)
       }
     } finally {
-      savingBody = false
+      if (epoch === bodyEpoch) savingBody = false
     }
   }
 
@@ -661,6 +762,7 @@
             : undefined}
           {attachmentsEnabled}
           actionsDisabled={actionsDisabled || detailInert}
+          {docbankMissing}
         />
       </div>
       <div>
@@ -674,6 +776,7 @@
           {actionsDisabled}
           {draftResetGeneration}
           {draftFenceGeneration}
+          {drafts}
           {onAddComment}
           commentError={mutationError}
           onOpenComment={(

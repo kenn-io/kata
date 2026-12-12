@@ -105,17 +105,20 @@ func projectNotificationJSONWithWalker(
 		(!bytes.Contains(raw, []byte(notification.KeyPrefix)) && !bytes.Contains(raw, []byte(`\u`))) {
 		return raw, nil
 	}
-	uids := map[string]bool{}
+	uids, issueUIDs := map[string]bool{}, map[string]bool{}
 	_, err := walk(raw, func(slot jsontext.Value) (bool, error) {
 		for _, uid := range notification.References(slot) {
 			uids[uid] = true
+		}
+		for _, uid := range notification.IssueReferences(slot) {
+			issueUIDs[uid] = true
 		}
 		return true, nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	if len(uids) == 0 {
+	if len(uids) == 0 && len(issueUIDs) == 0 {
 		return raw, nil
 	}
 	targets := make([]string, 0, len(uids))
@@ -126,11 +129,16 @@ func projectNotificationJSONWithWalker(
 	if err != nil {
 		return nil, err
 	}
+	blockers, err := notificationBlockersByUIDs(ctx, store, issueUIDs)
+	if err != nil {
+		return nil, err
+	}
 	allowed, scoped, err := issueScopedAllowedIDSet(ctx, store)
 	if err != nil {
 		return nil, err
 	}
 	readable := make(map[int64]bool)
+	blockerReadable := make(map[int64]bool)
 	return walk(raw, func(slot jsontext.Value) (bool, error) {
 		for _, uid := range notification.References(slot) {
 			id, ok := ids[uid]
@@ -153,8 +161,47 @@ func projectNotificationJSONWithWalker(
 			}
 			db.RecordIssueScopeTarget(ctx, id)
 		}
+		for _, uid := range notification.IssueReferences(slot) {
+			blocker, ok := blockers[uid]
+			if !ok {
+				return false, nil
+			}
+			if _, ok := allowed[blocker.ID]; scoped && !ok {
+				return false, nil
+			}
+			visible, known := blockerReadable[blocker.ID]
+			if !known {
+				visible, err = notificationProjectReadable(ctx, blocker.ProjectID, blocker.ProjectUID)
+				if err != nil {
+					return false, err
+				}
+				blockerReadable[blocker.ID] = visible
+			}
+			if !visible {
+				return false, nil
+			}
+			db.RecordIssueScopeTarget(ctx, blocker.ID)
+		}
 		return true, nil
 	})
+}
+
+// notificationBlockersByUIDs resolves the blockers an unblock request lists,
+// all in the request's own project. A deleted blocker still departed and still
+// resolves, so a project-restricted caller or a host that reads the issue sees
+// the request. The lookup applies the caller's scope: an issue-scoped token
+// sees it only when every blocker is a live issue in its subtree, since deleted
+// issues are outside every subtree. notification.OtherProjectBlocker resolves to
+// nothing, so a request with a blocker in another project is always hidden.
+func notificationBlockersByUIDs(ctx context.Context, store db.Storage, uids map[string]bool) (map[string]db.Issue, error) {
+	if len(uids) == 0 {
+		return nil, nil
+	}
+	list := make([]string, 0, len(uids))
+	for uid := range uids {
+		list = append(list, uid)
+	}
+	return store.IssuesByUIDs(ctx, list, db.IncludeDeletedYes)
 }
 
 // Only event payload and metadata strings are decoded as JSON. Bodies and
@@ -241,18 +288,27 @@ func notificationEventStillVisible(ctx context.Context, store db.Storage, event 
 	if !notificationReadRestricted(ctx) {
 		return true, nil
 	}
-	var uids []string
+	var uids, issueUIDs []string
 	_, err := notification.WalkEventPayload(jsontext.Value(event.Payload), event.Type, func(slot jsontext.Value) (bool, error) {
 		uids = append(uids, notification.References(slot)...)
+		issueUIDs = append(issueUIDs, notification.IssueReferences(slot)...)
 		return true, nil
 	})
 	if err != nil {
 		return false, err
 	}
-	if len(uids) == 0 {
+	if len(uids) == 0 && len(issueUIDs) == 0 {
 		return true, nil
 	}
 	targets, err := store.CommentIssueIDsByUIDs(ctx, uids)
+	if err != nil {
+		return false, err
+	}
+	named := make(map[string]bool, len(issueUIDs))
+	for _, uid := range issueUIDs {
+		named[uid] = true
+	}
+	blockers, err := notificationBlockersByUIDs(ctx, store, named)
 	if err != nil {
 		return false, err
 	}
@@ -270,6 +326,20 @@ func notificationEventStillVisible(ctx context.Context, store db.Storage, event 
 			}
 			seen[id] = true
 			ids = append(ids, id)
+		}
+	}
+	for _, uid := range issueUIDs {
+		blocker, ok := blockers[uid]
+		if !ok {
+			return false, nil
+		}
+		if !seen[blocker.ID] {
+			readable, err := notificationProjectReadable(ctx, blocker.ProjectID, blocker.ProjectUID)
+			if err != nil || !readable {
+				return false, err
+			}
+			seen[blocker.ID] = true
+			ids = append(ids, blocker.ID)
 		}
 	}
 	if scope := issueScopeFromContext(ctx); scope != nil {

@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"strings"
 	"unicode"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/client"
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/searchhint"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -33,7 +36,8 @@ func newSearchCmd() *cobra.Command {
 		Short: "search issues by title/body/comments",
 		Long: `Find issues whose title, body, or comments contain every word. Run this before
 kata create and reuse an open match; one or two distinctive words find the most.
-Searches the bound project (or --project), open and closed unless --status.
+Searches the bound project (or --project), open and closed unless --status or
+[search].default_status in <KATA_HOME>/config.toml narrows it.
 Mode is auto by default: hybrid when embeddings are configured, else
 lexical. --agent prints "OK search count=N" then one "- issue=<ref> ..." row
 per match.`,
@@ -50,8 +54,29 @@ per match.`,
 			if strings.TrimSpace(query) == "" {
 				return &cliError{Message: "query must be non-empty", Kind: kindValidation, ExitCode: ExitValidation}
 			}
-			if cmd.Flags().Changed("status") && issueStatus != "open" && issueStatus != "closed" {
-				return &cliError{Message: "--status must be open or closed", Kind: kindValidation, ExitCode: ExitValidation}
+			if cmd.Flags().Changed("status") {
+				if issueStatus != "open" && issueStatus != "closed" && issueStatus != "all" {
+					return &cliError{Message: "--status must be open, closed or all", Kind: kindValidation, ExitCode: ExitValidation}
+				}
+			} else {
+				configured, err := config.ReadSearchDefaultStatus()
+				if err != nil {
+					if _, ok := errors.AsType[*os.PathError](err); ok {
+						return err
+					}
+					return &cliError{Message: err.Error(), Kind: kindValidation, ExitCode: ExitValidation}
+				}
+				if configured != "" {
+					// Marking the flag changed lets continuation commands keep the
+					// effective status.
+					if err := cmd.Flags().Set("status", configured); err != nil {
+						return err
+					}
+				}
+			}
+			statusFilter := issueStatus
+			if statusFilter == "all" {
+				statusFilter = ""
 			}
 			modeFlags := 0
 			for _, b := range []bool{lexical, hybrid, semantic} {
@@ -101,7 +126,7 @@ per match.`,
 				if err := requireDaemonAPIVersion(ctx, client, baseURL, apiVersionDiscoveryPagination, "lexical search pagination"); err != nil {
 					return err
 				}
-			} else if issueStatus != "" {
+			} else if statusFilter != "" {
 				if err := requireDaemonAPIVersion(ctx, client, baseURL, apiVersionSearchStatus, "status-filtered search"); err != nil {
 					return err
 				}
@@ -122,8 +147,8 @@ per match.`,
 			if cursor != "" {
 				params.Cursor = &cursor
 			}
-			if issueStatus != "" {
-				params.Status = new(generated.SearchIssuesQueryStatus(issueStatus))
+			if statusFilter != "" {
+				params.Status = new(generated.SearchIssuesQueryStatus(statusFilter))
 			}
 			if includeDeleted {
 				params.IncludeDeleted = &includeDeleted
@@ -165,7 +190,7 @@ per match.`,
 		},
 	}
 	cmd.Flags().StringVar(&cursor, "cursor", "", "continue --lexical search with the same query and filters")
-	cmd.Flags().StringVar(&issueStatus, "status", "", "issue status: open or closed (default both)")
+	cmd.Flags().StringVar(&issueStatus, "status", "", "issue status: open, closed or all (default [search].default_status, else all)")
 	cmd.Flags().IntVar(&limit, "limit", 20, "max rows")
 	cmd.Flags().BoolVar(&includeDeleted, "include-deleted", false, "include soft-deleted issues")
 	cmd.Flags().BoolVar(&lexical, "lexical", false, "lexical (FTS) search in creation order; supports continuation")

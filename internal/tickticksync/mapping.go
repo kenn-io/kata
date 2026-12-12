@@ -86,7 +86,7 @@ func buildImportBatchWithLimit(c Config, data ProjectData, old Checkpoint, at ti
 		return db.ImportBatchParams{}, old, fmt.Errorf("TickTick observations exceed the collection and recovery limits")
 	}
 	at = at.UTC().Truncate(time.Millisecond)
-	cp := Checkpoint{Versions: map[string]TaskVersion{}, MissingAfter: old.MissingAfter}
+	cp := Checkpoint{Versions: map[string]TaskVersion{}, Published: maps.Clone(old.Published), MissingAfter: old.MissingAfter}
 	maps.Copy(cp.Versions, old.Versions)
 	batch := db.ImportBatchParams{Source: c.SourceKey(), Actor: "ticktick-sync", Items: []db.ImportItem{}, ReconcileLabelsForUnchanged: map[string][]string{}, ReconcileStatusForUnchanged: true, ImportStatusObservations: map[string]db.IssueStatusObservation{}}
 	seen := map[string]string{}

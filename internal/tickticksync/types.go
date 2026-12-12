@@ -86,6 +86,12 @@ type TaskVersion struct {
 
 // Checkpoint survives partial import/restart and bounds absent-task recovery laps.
 type Checkpoint struct {
-	Versions     map[string]TaskVersion `json:"versions"`
-	MissingAfter string                 `json:"missing_after,omitempty"`
+	Versions map[string]TaskVersion `json:"versions"`
+	// Published maps a published task's external ID to the native content
+	// revision that was sent. The store records it when a publication attaches;
+	// the first import consumes it. TickTick has no modification clock, so
+	// this revision, not a timestamp, tells that import whether the native
+	// title or body changed after publication.
+	Published    map[string]int64 `json:"published_content_revisions,omitempty"`
+	MissingAfter string           `json:"missing_after,omitempty"`
 }
