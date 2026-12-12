@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { clearCommentRetry, commentRetryIdentity, commentRetryKey } from './commentRetry'
 
 test('comment retry identity distinguishes each canonical reply field', () => {
@@ -25,4 +25,18 @@ test('comment retry key persists per submission intent until cleared', () => {
   expect(second).not.toBe(first)
   clearCommentRetry()
   expect(commentRetryKey('b')).not.toBe(second)
+})
+
+test('comment retries keep the same key when session storage is full', () => {
+  const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('Storage full', 'QuotaExceededError')
+  })
+  try {
+    const key = commentRetryKey('storage-full')
+    expect(commentRetryKey('storage-full')).toBe(key)
+    clearCommentRetry()
+    expect(commentRetryKey('storage-full')).not.toBe(key)
+  } finally {
+    setItem.mockRestore()
+  }
 })
