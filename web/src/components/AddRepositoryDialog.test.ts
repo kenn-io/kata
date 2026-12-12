@@ -49,6 +49,29 @@ function setup(
   return { onListFolders, onLink }
 }
 describe('AddRepositoryDialog', () => {
+  it('keeps the hidden folder choice when reopened', async () => {
+    const onListFolders = vi.fn(async () => folders['/example/hidden']!)
+    const props = { open: true, projects, onListFolders, onLink: vi.fn(), onClose: vi.fn() }
+    const view = render(AddRepositoryDialog, { props })
+    await screen.findByRole('checkbox', { name: 'Show hidden (2)' })
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'Show hidden (2)' }))
+    await view.rerender({ open: false })
+    await view.rerender({ open: true })
+    expect(
+      (await screen.findByRole<HTMLInputElement>('checkbox', { name: 'Show hidden (2)' })).checked,
+    ).toBe(true)
+    expect(screen.getByRole('button', { name: '.git' })).toBeTruthy()
+  })
+  it('explains when a folder contains only hidden folders', async () => {
+    setup(
+      undefined,
+      vi.fn(async () => ({ path: '/example', folders: [{ name: '.git', path: '/example/.git' }] })),
+    )
+    await screen.findByText('Only hidden folders here.')
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'Show hidden (1)' }))
+    expect(screen.queryByText('Only hidden folders here.')).toBeNull()
+    expect(screen.getByRole('button', { name: '.git' })).toBeTruthy()
+  })
   it('filters hidden folders and links a revealed folder', async () => {
     const { onLink } = setup(
       undefined,
