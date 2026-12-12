@@ -15,6 +15,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   tasks. Per-person mode now ignores the `[mcp]` token settings instead of
   refusing to start. Requires daemon API `0.124.0` or newer. See
   [Switch to per-person tokens](guide/web-ui.md#switch-to-per-person-tokens).
+- Go client: `DiscoveredDaemon` now reports the selecting catalog `Name` and a
+  `Source` matching `kata daemon locate` for a non-blank name (a blank
+  `DiscoverOptions.Daemon` counts as no name), and `CatalogDaemon` adds `URL`,
+  `Home`, `InstanceUID`, `AllowInsecure` and `TokenSource`, none of which
+  carry credentials. See
+  [Go client](reference/go-client.md#check-which-daemon-discover-selected).
 - Publish an open native issue to GitHub, Notion, Linear, Plane, TickTick,
   Todoist, or Twenty with `kata sync <provider> publish <issue-ref>` (API
   `0.123.0`). The title and body become an upstream object linked to the same

@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+
+	"go.kenn.io/kata/internal/httpurl"
 )
 
 // TokenEnvError reports a catalog entry whose token_env variable is unset or
@@ -38,17 +40,69 @@ func (d CatalogDaemonConfig) HasClientToken() bool {
 	return d.Token != "" || d.TokenFile != "" || d.TokenEnv != ""
 }
 
-// DisplayEndpoint names where the entry points: "local", a Unix socket endpoint,
-// or an HTTP(S) host and port. It never includes HTTP URL userinfo.
+// Token source kinds reported by TokenKind.
+const (
+	TokenKindToken     = "token"
+	TokenKindTokenFile = "token_file"
+	TokenKindTokenEnv  = "token_env"
+	TokenKindNone      = "none"
+)
+
+// TokenKind names the credential selector with the precedence ClientToken
+// uses (token > token_file > token_env), without reading any file or
+// variable. Blank selectors are empty because the catalog reader trims them.
+func (d CatalogDaemonConfig) TokenKind() string {
+	switch {
+	case d.Token != "":
+		return TokenKindToken
+	case d.TokenFile != "":
+		return TokenKindTokenFile
+	case d.TokenEnv != "":
+		return TokenKindTokenEnv
+	default:
+		return TokenKindNone
+	}
+}
+
+// unixEndpoint returns the entry's URL when it names an absolute unix://
+// socket path, and whether the URL uses the unix:// scheme at all.
+func (d CatalogDaemonConfig) unixEndpoint() (endpoint string, isUnix bool) {
+	socket, isUnix := strings.CutPrefix(d.URL, "unix://")
+	if !isUnix || !filepath.IsAbs(socket) {
+		return "", isUnix
+	}
+	return d.URL, true
+}
+
+// CredentialFreeURL returns the entry's endpoint without secrets: an HTTP(S)
+// origin canonicalised as `kata daemon locate` prints it (userinfo, path, query
+// and fragment dropped, default port omitted), or an absolute unix:// socket
+// path as configured. Local entries, relative socket paths and unparsable URLs
+// return "".
+func (d CatalogDaemonConfig) CredentialFreeURL() string {
+	if endpoint, isUnix := d.unixEndpoint(); isUnix {
+		return endpoint
+	}
+	u, err := url.Parse(d.URL)
+	if err != nil {
+		return ""
+	}
+	origin, err := httpurl.CanonicalHTTPOrigin((&url.URL{Scheme: u.Scheme, Host: u.Host}).String())
+	if err != nil {
+		return ""
+	}
+	return origin
+}
+
+// DisplayEndpoint names where the entry points: "local", an absolute Unix
+// socket endpoint, or an HTTP(S) host and port. It never includes HTTP URL
+// userinfo.
 func (d CatalogDaemonConfig) DisplayEndpoint() string {
 	if d.Local {
 		return "local"
 	}
-	if socket, unix := strings.CutPrefix(d.URL, "unix://"); unix {
-		if filepath.IsAbs(socket) {
-			return d.URL
-		}
-		return ""
+	if endpoint, isUnix := d.unixEndpoint(); isUnix {
+		return endpoint
 	}
 	u, err := url.Parse(d.URL)
 	if err != nil {

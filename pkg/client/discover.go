@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	internalclient "go.kenn.io/kata/internal/client"
 )
@@ -22,8 +23,9 @@ type DiscoverOptions struct {
 	// starts. Empty uses the process working directory.
 	Workspace string
 	// Daemon names a daemon catalog entry, as the CLI's global --daemon flag
-	// does. It replaces every other selection source, so Workspace is ignored.
-	// DaemonCatalog lists the names.
+	// does. A non-blank name replaces every other selection source, so
+	// Workspace is ignored. A blank name counts as no name. DaemonCatalog lists
+	// the names.
 	Daemon string
 	// StartWith is the path of a kata executable. When it is set and the
 	// selected local daemon has no runtime, Discover runs `kata daemon start`,
@@ -34,9 +36,34 @@ type DiscoverOptions struct {
 	StartWith string
 }
 
+// DiscoverySource names the kind of input that selected a daemon, using the
+// source labels of `kata daemon locate`. See the daemon discovery reference for
+// the selection order.
+type DiscoverySource string
+
+// DiscoverySource values.
+const (
+	// SourceDaemonFlag is an explicit DiscoverOptions.Daemon catalog name.
+	SourceDaemonFlag DiscoverySource = internalclient.DiscoveryLabelDaemonFlag
+	// SourceConfigured is KATA_SERVER, .kata.local.toml, or active_daemon
+	// naming a remote or a pinned local profile.
+	SourceConfigured DiscoverySource = internalclient.DiscoveryLabelConfigured
+	// SourceLocalDefault is the default local daemon, including a legacy local
+	// active_daemon entry.
+	SourceLocalDefault DiscoverySource = internalclient.DiscoveryLabelLocalDefault
+)
+
 // DiscoveredDaemon describes the daemon Discover selected. It carries no
 // credentials or endpoint details.
 type DiscoveredDaemon struct {
+	// Name is the catalog entry that selected the daemon. It is empty for
+	// KATA_SERVER, a workspace [server].url, the default local daemon, and a
+	// legacy local active_daemon entry.
+	Name string
+	// Source is the kind of input that selected the daemon, matching
+	// `kata daemon locate`'s source for a non-blank name (a blank
+	// DiscoverOptions.Daemon counts as no name).
+	Source DiscoverySource
 	// Remote reports a configured endpoint, matching `kata daemon locate`'s
 	// kind=remote. This includes an explicit Unix socket: clients must not
 	// assume it can read the caller's files or belongs to the current home.
@@ -67,6 +94,7 @@ type DiscoveredDaemon struct {
 // probed; the first request establishes reachability. Use Client.Discovered to
 // check whether the selected daemon is remote.
 func Discover(ctx context.Context, discover DiscoverOptions, opts ...Option) (*Client, error) {
+	discover.Daemon = strings.TrimSpace(discover.Daemon)
 	resolved, ok, err := internalclient.DiscoverSelected(ctx, internalclient.DiscoverRequest{
 		WorkspaceStart: discover.Workspace,
 		Name:           discover.Daemon,
@@ -91,6 +119,10 @@ func Discover(ctx context.Context, discover DiscoverOptions, opts ...Option) (*C
 	if err != nil {
 		return nil, err
 	}
-	api.discovered = &DiscoveredDaemon{Remote: resolved.ConfiguredRemote()}
+	api.discovered = &DiscoveredDaemon{
+		Name:   resolved.Name,
+		Source: DiscoverySource(resolved.DiscoveryLabel()),
+		Remote: resolved.ConfiguredRemote(),
+	}
 	return api, nil
 }

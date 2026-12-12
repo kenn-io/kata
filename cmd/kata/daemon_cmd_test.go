@@ -236,6 +236,46 @@ token_env = "KATA_EXAMPLE_REMOTE_TOKEN"
 	assert.NotContains(t, string(out), "catalog-secret-that-must-not-be-emitted")
 }
 
+func TestDaemonLocate_JSONReportsNamedLocalEntryAsDaemonFlag(t *testing.T) {
+	resetFlags(t)
+	home := setupKataEnv(t)
+	t.Setenv("KATA_SERVER", "")
+	addr, cleanup := pipeServer(t)
+	t.Cleanup(cleanup)
+	require.NoError(t, writeRuntimeFor(home, addr))
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(`
+[[daemon]]
+name = "example-local"
+local = true
+`), 0o600))
+
+	out := executeRoot(t, newRootCmd(),
+		"--daemon", "example-local", "daemon", "locate", "--json")
+
+	var got daemonLocateOutput
+	require.NoError(t, json.Unmarshal(out, &got))
+	assert.Equal(t, "daemon_flag", got.Source)
+	assert.Equal(t, "local", got.Kind)
+	assert.Equal(t, "http://"+addr, got.RequestBaseURL)
+}
+
+func TestDaemonLocate_JSONReportsBlankDaemonFlagAsDaemonFlag(t *testing.T) {
+	resetFlags(t)
+	home := setupKataEnv(t)
+	t.Setenv("KATA_SERVER", "")
+	addr, cleanup := pipeServer(t)
+	t.Cleanup(cleanup)
+	require.NoError(t, writeRuntimeFor(home, addr))
+
+	out := executeRoot(t, newRootCmd(),
+		"--daemon", "  ", "daemon", "locate", "--json")
+
+	var got daemonLocateOutput
+	require.NoError(t, json.Unmarshal(out, &got))
+	assert.Equal(t, "daemon_flag", got.Source)
+	assert.Equal(t, "http://"+addr, got.RequestBaseURL)
+}
+
 func TestDaemonLocate_JSONReportsActiveRemoteWithoutResolvingCatalogToken(t *testing.T) {
 	resetFlags(t)
 	home := setupKataEnv(t)

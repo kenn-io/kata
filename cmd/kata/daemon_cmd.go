@@ -217,8 +217,8 @@ func daemonLocateCmd() *cobra.Command {
 
 func locateDaemon(ctx context.Context) (daemonLocateOutput, error) {
 	var target client.RunningDaemon
-	source := "configured"
-	selectedProfile := false
+	source := client.DiscoveryLabelLocalDefault
+	kind := "local"
 	if injected, ok := ctx.Value(client.BaseURLKey{}).(string); ok && injected != "" && flags.Daemon == "" {
 		target = client.RunningDaemon{BaseURL: injected, Address: injected, Network: "tcp", Scheme: "http"}
 	} else {
@@ -239,16 +239,12 @@ func locateDaemon(ctx context.Context) (daemonLocateOutput, error) {
 			return daemonLocateOutput{}, diagnosisError(diagnosis)
 		}
 		target = selection.Resolved.Running()
-		selectedProfile = selection.Profile != nil
-	}
-	if flags.Daemon != "" {
-		source = "daemon_flag"
-	}
-	kind := "remote"
-	if !target.ConfiguredRemote {
-		kind = "local"
-		if flags.Daemon == "" && !selectedProfile {
-			source = "local_default"
+		source = selection.Resolved.DiscoveryLabel()
+		if flags.Daemon != "" {
+			source = client.DiscoveryLabelDaemonFlag
+		}
+		if target.ConfiguredRemote {
+			kind = "remote"
 		}
 	}
 	requestBaseURL := target.BaseURL

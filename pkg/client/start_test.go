@@ -113,25 +113,34 @@ func TestDiscoverRecoversStoppedNamedProfile(t *testing.T) {
 }
 
 func TestDiscoverRecoversStoppedWorkspaceProfile(t *testing.T) {
-	home := isolateKataHome(t)
-	work := katatest.New(t, katatest.WithUnixSocket())
-	initProject(t, work.Client(t), "work-project")
-	kata, ranWith := fakeKataStarts(t, pinnedProfile(t, home, work), work.Endpoint)
-	workspace := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.toml"), []byte(
-		"version = 1\n\n[project]\nidentity = \"example.test/work-project\"\nname = \"work-project\"\n",
-	), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.local.toml"),
-		[]byte("version = 1\n\n[server]\ndaemon = \"work\"\n"), 0o600))
+	for _, tc := range []struct{ name, daemon string }{
+		{"no name", ""},
+		{"blank name", "  "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := isolateKataHome(t)
+			work := katatest.New(t, katatest.WithUnixSocket())
+			initProject(t, work.Client(t), "work-project")
+			kata, ranWith := fakeKataStarts(t, pinnedProfile(t, home, work), work.Endpoint)
+			workspace := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.toml"), []byte(
+				"version = 1\n\n[project]\nidentity = \"example.test/work-project\"\nname = \"work-project\"\n",
+			), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.local.toml"),
+				[]byte("version = 1\n\n[server]\ndaemon = \"work\"\n"), 0o600))
 
-	api, err := client.Discover(t.Context(), client.DiscoverOptions{Workspace: workspace, StartWith: kata})
-	require.NoError(t, err)
+			api, err := client.Discover(t.Context(), client.DiscoverOptions{
+				Daemon: tc.daemon, Workspace: workspace, StartWith: kata,
+			})
+			require.NoError(t, err)
 
-	assert.Equal(t, []string{"--workspace", workspace, "daemon", "recover"}, ranWith(),
-		"kata must select the profile from the same workspace")
-	projects := listProjects(t, api)
-	require.Len(t, projects, 1)
-	assert.Equal(t, "work-project", projects[0].Name)
+			assert.Equal(t, []string{"--workspace", workspace, "daemon", "recover"}, ranWith(),
+				"kata must select the profile from the same workspace")
+			projects := listProjects(t, api)
+			require.Len(t, projects, 1)
+			assert.Equal(t, "work-project", projects[0].Name)
+		})
+	}
 }
 
 func TestDiscoverReportsKataStartFailure(t *testing.T) {
