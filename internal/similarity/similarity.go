@@ -5,6 +5,8 @@
 package similarity
 
 import (
+	"maps"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -197,10 +199,10 @@ func TitleScore(a, b string) float64 {
 	return Jaccard(wordsA, titleWords(b))
 }
 
-// HasOneRuneTitleWords reports whether the first 500 code points of title
-// hold a one-character word that TitleScore counts and Tokenize drops.
-func HasOneRuneTitleWords(title string) bool {
-	return len(oneRuneWords(TitlePrefix(title))) > 0
+// OneRuneTitleWords returns, sorted, the one-character words in the first 500
+// code points of title that TitleScore counts and Tokenize drops.
+func OneRuneTitleWords(title string) []string {
+	return slices.Sorted(maps.Keys(oneRuneWords(TitlePrefix(title))))
 }
 
 func titleWords(title string) []string {

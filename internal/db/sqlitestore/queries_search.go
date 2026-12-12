@@ -549,19 +549,31 @@ func (d *Store) postingCounts(ctx context.Context, words []byte, limit int, comm
 	return counts, rows.Err()
 }
 
+// lookalikeMatch returns a title query that reads every issue whose title can
+// reach the look-alike threshold: the rarer half of the title's words, plus
+// one. An issue sharing none of them shares under half of the words. It
+// reports common instead when even the rarest word is too frequent to walk,
+// or when the title has no word to filter on.
 func (d *Store) lookalikeMatch(ctx context.Context, titleQuery string, titleOnly bool) (string, bool, error) {
 	titles := similarity.Tokenize(titleQuery)
 	slices.Sort(titles)
 	titles = slices.Compact(titles)
-	if len(titles) == 0 || titleOnly && similarity.HasOneRuneTitleWords(titleQuery) {
-		// Stop words and one-letter words leave no title words to filter on,
-		// but full-text search still indexes them, so use ordinary retrieval.
-		// Title-only scoring counts one-letter words, so a title holding any
-		// can match an issue that shares none of its longer words.
-		return "", true, nil
-	}
 	for i, token := range titles {
 		titles[i] = `{title} : "` + token + `"*`
+	}
+	if titleOnly {
+		// Title-only scoring counts one-letter words too, so an issue can
+		// qualify through them alone. They have no ending to stem: match
+		// them as whole terms.
+		for _, word := range similarity.OneRuneTitleWords(titleQuery) {
+			titles = append(titles, `{title} : "`+word+`"`)
+		}
+	}
+	if len(titles) == 0 {
+		// Stop words and, with a body, one-letter words leave no title words
+		// to filter on, but full-text search still indexes them, so use
+		// ordinary retrieval.
+		return "", true, nil
 	}
 	words, err := json.Marshal(titles)
 	if err != nil {

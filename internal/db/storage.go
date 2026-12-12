@@ -357,8 +357,9 @@ type Storage interface {
 	// With TitleQuery on stores of 5k+ issues, SQLite retrieves title matches that
 	// can reach the similarity threshold, ordered by similarity score then ID,
 	// with Score holding that similarity (title overlap alone with TitleOnly).
-	// Above Limit warnings or 200 eligible
-	// titles it uses BM25 ranking. Limit and match flags apply to both paths.
+	// Above Limit warnings or 200 eligible titles, or when even the rarest
+	// title word is too frequent to walk, it uses BM25 ranking and Score is
+	// that relevance. Limit and match flags apply to both paths.
 	SearchFTSAny(ctx context.Context, p SearchFTSParams) ([]SearchCandidate, error)
 
 	// embeddings (semantic search)

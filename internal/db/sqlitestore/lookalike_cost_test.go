@@ -499,6 +499,18 @@ func TestSearchFTSAny_LookalikeTitleOnly(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, shared, 1)
 	require.Equal(t, lettered.ID, shared[0].Issue.ID)
+
+	// A numbered title keeps the title lookup: its backlog issue is read
+	// however many shorter issues a relevance-ranked page would put first.
+	for n := range 21 {
+		createTesterIssueWithBody(ctx, t, store, project.ID, fmt.Sprintf("phase 2 rollout plan step %d", n+10), "short")
+	}
+	backlog := createTesterIssueWithBody(ctx, t, store, project.ID, "phase 2: rollout plan", strings.Repeat("unrelated log detail ", 300))
+	params.Query, params.TitleQuery = "Phase 2 rollout plan", "Phase 2 rollout plan"
+	numberedTitle, err := store.SearchFTSAny(ctx, params)
+	require.NoError(t, err)
+	require.Len(t, numberedTitle, 1)
+	require.Equal(t, backlog.ID, numberedTitle[0].Issue.ID)
 }
 
 // The look-alike candidate reads cost one statement whatever the candidate count.
