@@ -68,6 +68,30 @@ func checkLookalikeKeepsRewrittenBodyDuplicate(t *testing.T, store db.Storage) e
 	return nil
 }
 
+// The same-title rule decides among the issues retrieval returns, so both
+// backends must find a title that differs only in case, whatever the bodies.
+func checkLookalikeFindsTitleInAnotherCase(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	existing, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: project.ID, Author: "tester", Title: "Fix Login Race", Body: "Safari double-submits the callback",
+	})
+	require.NoError(t, err)
+	const title, body = "fix login race", "token refresh loses the cookie"
+
+	for _, params := range []db.SearchFTSParams{
+		{ProjectID: project.ID, Query: similarity.LookalikeQuery(title, body), TitleQuery: title, TitleBody: body, Limit: 20},
+		{ProjectID: project.ID, Query: title, TitleQuery: title, TitleOnly: true, Limit: 20},
+	} {
+		hits, err := store.SearchFTSAny(ctx, params)
+		require.NoError(t, err)
+		require.Len(t, hits, 1, "title only: %v", params.TitleOnly)
+		require.Equal(t, existing.ID, hits[0].Issue.ID)
+	}
+	return nil
+}
+
 // RewrittenBodyFixture produces a duplicate whose rewritten body loses rare
 // query words, among distractors that compete for title and body relevance.
 func RewrittenBodyFixture(title string, count int) (body, originalBody string, distractors iter.Seq2[string, string]) {
