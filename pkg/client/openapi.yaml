@@ -5613,7 +5613,7 @@ components:
         qualified_id:
           type: string
         score:
-          description: Similarity from 0 to 1; 0.7 or more is a match.
+          description: Similarity from 0 to 1. An issue matches at 0.7 or more; an exact_title match can score less.
           format: double
           type: number
         short_id:

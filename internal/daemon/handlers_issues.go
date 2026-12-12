@@ -1785,13 +1785,24 @@ const lookalikeCloseMessageRunes = 160
 // look-alike matches. Labels, lease holders and close messages are read once
 // for the whole list, so the cost does not grow with the number of matches.
 func lookalikeCandidates(ctx context.Context, cfg ServerConfig, projectID int64, projectName string, matches []lookalikeMatch) ([]api.LookalikeCandidate, error) {
+	candidates := make([]api.LookalikeCandidate, len(matches))
 	ids := make([]int64, len(matches))
 	var closedUIDs []string
 	for i, m := range matches {
+		candidates[i] = api.LookalikeCandidate{
+			IssueRef: issueRefFromDB(m.issue, projectName), Score: m.score, ExactTitle: m.exactTitle,
+			Metadata: db.JSONBlob("{}"), Labels: []string{},
+		}
 		ids[i] = m.issue.ID
 		if m.issue.Status == "closed" {
 			closedUIDs = append(closedUIDs, m.issue.UID)
 		}
+	}
+	// An embedded host authorized this request as a create and may deny the
+	// same caller reads of the project's issues. It gets what the refusal has
+	// always named, the reference, and none of the issue's fields.
+	if hostAccessGoverns(ctx) {
+		return candidates, nil
 	}
 	labels, err := cfg.DB.LabelsByIssues(ctx, projectID, ids)
 	if err != nil {
@@ -1813,31 +1824,22 @@ func lookalikeCandidates(ctx context.Context, cfg ServerConfig, projectID int64,
 	// successor.
 	var closeMessages map[string]string
 	if len(closedUIDs) > 0 && !notificationReadRestricted(ctx) {
-		if closeMessages, err = cfg.DB.LatestCloseMessages(ctx, projectID, closedUIDs); err != nil {
+		if closeMessages, err = cfg.DB.EffectiveCloseMessages(ctx, projectID, closedUIDs); err != nil {
 			return nil, internalAPIError(err)
 		}
 	}
 	now := time.Now().UTC()
-	candidates := make([]api.LookalikeCandidate, len(matches))
 	for i, m := range matches {
-		candidate := api.LookalikeCandidate{
-			IssueRef:     issueRefFromDB(m.issue, projectName),
-			Score:        m.score,
-			ExactTitle:   m.exactTitle,
-			ClosedReason: m.issue.ClosedReason,
-			Owner:        m.issue.Owner,
-			Metadata:     m.issue.Metadata,
-			Labels:       labels[m.issue.ID],
-			CloseMessage: runePrefix(closeMessages[m.issue.UID], lookalikeCloseMessageRunes),
+		candidate := &candidates[i]
+		candidate.ClosedReason, candidate.Owner, candidate.Metadata = m.issue.ClosedReason, m.issue.Owner, m.issue.Metadata
+		if issueLabels := labels[m.issue.ID]; issueLabels != nil {
+			candidate.Labels = issueLabels
 		}
-		if candidate.Labels == nil {
-			candidate.Labels = []string{}
-		}
+		candidate.CloseMessage = runePrefix(closeMessages[m.issue.UID], lookalikeCloseMessageRunes)
 		// The read does not expire timed leases; one past its expiry is not held.
 		if claim, ok := claims[m.issue.ID]; ok && (claim.ClaimKind != "timed" || claim.ExpiresAt == nil || claim.ExpiresAt.After(now)) {
 			candidate.Holder = claim.Holder
 		}
-		candidates[i] = candidate
 	}
 	return candidates, nil
 }

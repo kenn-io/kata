@@ -184,15 +184,26 @@ func oneRuneWords(s string) map[string]struct{} {
 	return words
 }
 
-// TitleScore returns the Jaccard overlap of the tokens in the first 500 code
-// points of both titles. A title with no tokens scores 1 against identical
-// title text and 0 otherwise.
+// TitleScore returns the Jaccard overlap of the words in the first 500 code
+// points of both titles: their tokens plus the one-character words SameTitle
+// compares, so "migrate table 1" and "migrate table 2" overlap in two words
+// of four. A title with no words scores 1 against identical title text and 0
+// otherwise.
 func TitleScore(a, b string) float64 {
-	tokensA := Tokenize(TitlePrefix(a))
-	if len(tokensA) == 0 && a == b {
+	wordsA := titleWords(a)
+	if len(wordsA) == 0 && a == b {
 		return 1
 	}
-	return Jaccard(tokensA, Tokenize(TitlePrefix(b)))
+	return Jaccard(wordsA, titleWords(b))
+}
+
+func titleWords(title string) []string {
+	title = TitlePrefix(title)
+	words := Tokenize(title)
+	for word := range oneRuneWords(title) {
+		words = append(words, word)
+	}
+	return words
 }
 
 // Score returns the weighted similarity between two issues:

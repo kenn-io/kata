@@ -2184,7 +2184,9 @@ func TestCreate_LookalikeMissingBody(t *testing.T) {
 			Code string `json:"code"`
 			Data struct {
 				Candidates []struct {
-					ShortID string `json:"short_id"`
+					ShortID    string  `json:"short_id"`
+					Score      float64 `json:"score"`
+					ExactTitle bool    `json:"exact_title"`
 				} `json:"candidates"`
 			} `json:"data"`
 		} `json:"error"`
@@ -2193,6 +2195,9 @@ func TestCreate_LookalikeMissingBody(t *testing.T) {
 	assert.Equal(t, "duplicate_candidates", conflict.Error.Code)
 	require.Len(t, conflict.Error.Data.Candidates, 1)
 	assert.Equal(t, firstShortID, conflict.Error.Data.Candidates[0].ShortID)
+	// A title without words matches on identical text, not as a same-title match.
+	assert.InDelta(t, 1.0, conflict.Error.Data.Candidates[0].Score, 1e-9)
+	assert.False(t, conflict.Error.Data.Candidates[0].ExactTitle)
 }
 
 func TestCreate_LookalikeSameTitleOtherCase(t *testing.T) {
@@ -2227,6 +2232,8 @@ func TestCreate_LookalikeSameTitleOtherCase(t *testing.T) {
 	assert.InDelta(t, 0.6, conflict.Error.Data.Candidates[0].Score, 1e-9)
 }
 
+// With lookalike_body=ignore the score is the title overlap alone: the body
+// the create sends, shared with the existing issue or not, does not change it.
 func TestCreate_LookalikeBodyIgnore(t *testing.T) {
 	h, pid := bootstrapProject(t)
 	ts := h.ts.(*httptest.Server)
@@ -2234,32 +2241,28 @@ func TestCreate_LookalikeBodyIgnore(t *testing.T) {
 	first := postWithHeader(t, ts, path, nil,
 		map[string]any{"actor": "agent-1", "title": "fix login crash now", "body": "Safari double-submits the callback"})
 	requireOK(t, first)
-	request := map[string]any{
-		"actor": "agent-1", "title": "fix login crash",
-		"body": "Part of the login plan. Todo task.", "lookalike_body": "ignore",
+
+	for _, body := range []string{"Part of the login plan. Todo task.", "Safari double-submits the callback"} {
+		second := postWithHeader(t, ts, path, nil, map[string]any{
+			"actor": "agent-1", "title": "fix login crash", "body": body, "lookalike_body": "ignore",
+		})
+
+		require.Equal(t, http.StatusConflict, second.status, string(second.body))
+		var conflict struct {
+			Error struct {
+				Data struct {
+					Candidates []struct {
+						ShortID string  `json:"short_id"`
+						Score   float64 `json:"score"`
+					} `json:"candidates"`
+				} `json:"data"`
+			} `json:"error"`
+		}
+		require.NoError(t, json.Unmarshal(second.body, &conflict))
+		require.Len(t, conflict.Error.Data.Candidates, 1)
+		assert.Equal(t, issueShortIDFromCreate(t, first.body), conflict.Error.Data.Candidates[0].ShortID)
+		assert.InDelta(t, 0.75, conflict.Error.Data.Candidates[0].Score, 1e-9)
 	}
-
-	second := postWithHeader(t, ts, path, nil, request)
-
-	require.Equal(t, http.StatusConflict, second.status, string(second.body))
-	var conflict struct {
-		Error struct {
-			Data struct {
-				Candidates []struct {
-					ShortID string  `json:"short_id"`
-					Score   float64 `json:"score"`
-				} `json:"candidates"`
-			} `json:"data"`
-		} `json:"error"`
-	}
-	require.NoError(t, json.Unmarshal(second.body, &conflict))
-	require.Len(t, conflict.Error.Data.Candidates, 1)
-	assert.Equal(t, issueShortIDFromCreate(t, first.body), conflict.Error.Data.Candidates[0].ShortID)
-	assert.InDelta(t, 0.75, conflict.Error.Data.Candidates[0].Score, 1e-9)
-
-	request["lookalike_body"] = "other"
-	invalid := postWithHeader(t, ts, path, nil, request)
-	assert.Equal(t, http.StatusBadRequest, invalid.status, string(invalid.body))
 }
 
 // A client's own plan items share the new title's words and its fixed body, so

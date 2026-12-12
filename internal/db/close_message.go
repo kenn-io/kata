@@ -1,6 +1,7 @@
 package db
 
 import (
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"strings"
 )
@@ -14,33 +15,51 @@ func NormalizeCloseMessage(message string) string {
 	return strings.TrimRight(message, ".?!")
 }
 
-// LatestCloseMessages folds issue.closed and issue.reopened event rows into
-// the close message of each issue whose newest status event is a close. Both
-// stores feed it rows ordered newest first within an issue.
-type LatestCloseMessages struct {
-	messages map[string]string
-	seen     map[string]struct{}
+// CloseMessageEventTypes are the issue events the fold reads a status from.
+// An issue.moved event carries the snapshot a moved issue's history starts
+// from when its earlier events are out of reach.
+var CloseMessageEventTypes = []string{
+	"issue.created", "issue.snapshot", "issue.updated", "issue.closed", "issue.reopened", "issue.moved",
 }
 
-// NewLatestCloseMessages returns a fold that writes into messages.
-func NewLatestCloseMessages(messages map[string]string) *LatestCloseMessages {
-	return &LatestCloseMessages{messages: messages, seen: map[string]struct{}{}}
-}
-
-// Add offers one status event row. Only the first row of an issue counts.
-func (l *LatestCloseMessages) Add(issueUID, eventType, payload string) {
-	if _, ok := l.seen[issueUID]; ok {
-		return
+// EffectiveCloseMessages folds the status history of several issues and
+// returns, per issue UID, the message of the issue.closed event its closed
+// status still rests on. An issue reopened since is absent, and so is one
+// opened or closed again by a status change that is no close event (a
+// provider sync, an import): as on show, such an issue has no effective close.
+func EffectiveCloseMessages(events []Event) map[string]string {
+	fold := make([]FoldEvent, 0, len(events))
+	closePayloads := map[string]string{}
+	for _, event := range events {
+		issueUID := EventIssueUID(event.IssueUID)
+		if issueUID == "" {
+			continue
+		}
+		fold = append(fold, FoldEvent{
+			UID: event.UID, OriginInstanceUID: event.OriginInstanceUID,
+			ProjectUID: event.ProjectUID, IssueUID: issueUID,
+			Type: event.Type, Actor: event.Actor,
+			HLCPhysicalMS: event.HLCPhysicalMS, HLCCounter: event.HLCCounter,
+			CreatedAt: event.CreatedAt.UTC().Format(EventTimestampFormat),
+			Payload:   jsontext.Value(event.Payload),
+		})
+		if event.Type == "issue.closed" {
+			closePayloads[event.UID] = event.Payload
+		}
 	}
-	l.seen[issueUID] = struct{}{}
-	if eventType != "issue.closed" {
-		return
+	messages := map[string]string{}
+	for issueUID, issue := range FoldEvents(fold).Issues {
+		payload, ok := closePayloads[issue.StatusIntentUID]
+		if issue.Status != "closed" || !ok {
+			continue
+		}
+		var decoded struct {
+			Message string `json:"message"`
+		}
+		if err := json.Unmarshal([]byte(payload), &decoded); err != nil || decoded.Message == "" {
+			continue
+		}
+		messages[issueUID] = decoded.Message
 	}
-	var decoded struct {
-		Message string `json:"message"`
-	}
-	if err := json.Unmarshal([]byte(payload), &decoded); err != nil {
-		return
-	}
-	l.messages[issueUID] = decoded.Message
+	return messages
 }

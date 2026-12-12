@@ -145,12 +145,6 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 			}
 			var ids []int64
 			titleTokens := similarity.Tokenize(r.params.TitleQuery)
-			// With a body, a title may still reach the threshold on body
-			// overlap; scored alone, it must reach it by itself.
-			minTitle := similarity.MinTitleJaccard
-			if r.params.TitleOnly {
-				minTitle = similarity.Threshold
-			}
 			for rows.Next() {
 				var id int64
 				var title string
@@ -158,8 +152,15 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 					_ = rows.Close()
 					return nil, err
 				}
-				titleScore := similarity.Jaccard(titleTokens, similarity.Tokenize(similarity.TitlePrefix(title)))
-				if titleScore >= minTitle {
+				// With a body, a title may still reach the threshold on body
+				// overlap; scored alone, it must reach it by itself.
+				var eligible bool
+				if r.params.TitleOnly {
+					eligible = similarity.TitleScore(r.params.TitleQuery, title) >= similarity.Threshold
+				} else {
+					eligible = similarity.Jaccard(titleTokens, similarity.Tokenize(similarity.TitlePrefix(title))) >= similarity.MinTitleJaccard
+				}
+				if eligible {
 					ids = append(ids, id)
 					if len(ids) > 200 {
 						break

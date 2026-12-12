@@ -78,7 +78,7 @@ func checkLiveClaimsByIssues(t *testing.T, store db.Storage) error {
 	return nil
 }
 
-func checkLatestCloseMessages(t *testing.T, store db.Storage) error {
+func checkEffectiveCloseMessages(t *testing.T, store db.Storage) error {
 	t.Helper()
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "close-messages-project")
@@ -92,10 +92,6 @@ func checkLatestCloseMessages(t *testing.T, store db.Storage) error {
 	create := func(projectID int64, title string) (db.Issue, error) {
 		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projectID, Title: title, Author: "worker"})
 		return issue, err
-	}
-	closeWith := func(issue db.Issue, message string) error {
-		_, _, _, err := store.CloseIssue(ctx, issue.ID, "done", "worker", message, nil)
-		return err
 	}
 	closed, err := create(project.ID, "closed once")
 	if err != nil {
@@ -113,7 +109,15 @@ func checkLatestCloseMessages(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return err
 	}
+	synced, err := create(project.ID, "closed, then reopened and closed by sync")
+	if err != nil {
+		return err
+	}
 	elsewhere, err := create(other.ID, "closed in another project")
+	if err != nil {
+		return err
+	}
+	moved, err := create(other.ID, "closed, then moved in")
 	if err != nil {
 		return err
 	}
@@ -127,7 +131,9 @@ func checkLatestCloseMessages(t *testing.T, store db.Storage) error {
 		{reclosed, "second attempt held"},
 		{reopened, "closed too early"},
 		{reopened, ""},
+		{synced, "closed here before the sync"},
 		{elsewhere, "closed elsewhere"},
+		{moved, "closed before the move"},
 	} {
 		if step.message == "" {
 			if _, _, _, err := store.ReopenIssue(ctx, step.issue.ID, "worker"); err != nil {
@@ -135,23 +141,51 @@ func checkLatestCloseMessages(t *testing.T, store db.Storage) error {
 			}
 			continue
 		}
-		if err := closeWith(step.issue, step.message); err != nil {
+		if _, _, _, err := store.CloseIssue(ctx, step.issue.ID, "done", "worker", step.message, nil); err != nil {
 			return fmt.Errorf("close %q: %w", step.issue.Title, err)
 		}
 	}
-
-	messages, err := store.LatestCloseMessages(ctx, project.ID,
-		[]string{closed.UID, reclosed.UID, reopened.UID, open.UID, elsewhere.UID})
+	// A provider sync changes status with issue.updated events, which carry no
+	// close message and replace the close above.
+	binding, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "github", SourceKey: "github:example-repository", RemoteID: "example-repository", DisplayName: "example-owner/example-repo", Config: []byte(`{}`), IntervalSeconds: 60})
 	if err != nil {
-		return fmt.Errorf("latest close messages: %w", err)
+		return fmt.Errorf("issue sync binding: %w", err)
+	}
+	mapping, err := store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: project.ID, Source: binding.SourceKey, ObjectType: "issue", ExternalID: "issue-id:123", IssueID: &synced.ID})
+	if err != nil {
+		return fmt.Errorf("import mapping: %w", err)
+	}
+	startedAt := synced.CreatedAt.Add(time.Hour)
+	if _, claimed, err := store.ClaimIssueSyncBinding(ctx, binding.ID, binding.Provider, startedAt, startedAt.Add(-time.Hour)); err != nil || !claimed {
+		return fmt.Errorf("claim issue sync binding: claimed=%v: %w", claimed, err)
+	}
+	for i, status := range []string{"open", "closed"} {
+		changed, _, err := store.(db.IssueStatusWriter).ObserveIssueStatus(ctx, db.IssueStatusObservationParams{
+			Guard:     db.IssueSyncImportGuard{BindingID: binding.ID, Provider: binding.Provider, StartedAt: startedAt},
+			MappingID: mapping.ID, ExternalID: mapping.ExternalID, IssueUID: synced.UID, Status: status,
+			Observation: db.IssueStatusObservation{Raw: &status, Version: startedAt.Add(time.Duration(i) * time.Minute)},
+		})
+		if err != nil || !changed {
+			return fmt.Errorf("sync status %q: changed=%v: %w", status, changed, err)
+		}
+	}
+	if _, err := store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: moved.ID, FromProjectID: other.ID, ToProjectID: project.ID, IfMatchRev: moved.Revision + 1, Actor: "worker"}); err != nil {
+		return fmt.Errorf("move closed issue: %w", err)
+	}
+
+	messages, err := store.EffectiveCloseMessages(ctx, project.ID,
+		[]string{closed.UID, reclosed.UID, reopened.UID, open.UID, synced.UID, elsewhere.UID, moved.UID})
+	if err != nil {
+		return fmt.Errorf("effective close messages: %w", err)
 	}
 	assert.Equal(t, map[string]string{
 		closed.UID:   "shipped the callback fix",
 		reclosed.UID: "second attempt held",
+		moved.UID:    "closed before the move",
 	}, messages)
-	empty, err := store.LatestCloseMessages(ctx, project.ID, nil)
+	empty, err := store.EffectiveCloseMessages(ctx, project.ID, nil)
 	if err != nil {
-		return fmt.Errorf("latest close messages for no issues: %w", err)
+		return fmt.Errorf("effective close messages for no issues: %w", err)
 	}
 	assert.Empty(t, empty)
 	return nil

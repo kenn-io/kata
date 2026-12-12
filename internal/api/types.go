@@ -573,10 +573,12 @@ type MutationResponse struct {
 // LookalikeCandidate is an existing issue the create look-alike check matched.
 type LookalikeCandidate struct {
 	IssueRef
-	Score      float64 `json:"score" doc:"Similarity from 0 to 1; 0.7 or more is a match."`
+	Score      float64 `json:"score" doc:"Similarity from 0 to 1. An issue matches at 0.7 or more; an exact_title match can score less."`
 	ExactTitle bool    `json:"exact_title" doc:"True when both titles have the same two or more words, whatever their case, punctuation or order."`
 	// Metadata must keep the key "metadata": the scoped response transformer
-	// projects notify.* slots under that key, error envelopes included.
+	// projects notify.* slots under that key, error envelopes included. An
+	// embedded host that applies its own access rules gets none of the
+	// fields below: empty metadata and labels, the rest omitted.
 	ClosedReason *string     `json:"closed_reason,omitempty"`
 	Owner        *string     `json:"owner,omitempty"`
 	Metadata     db.JSONBlob `json:"metadata"`

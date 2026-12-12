@@ -787,15 +787,16 @@ An existing issue is a look-alike when either rule holds:
 A one-word title, including a title in a script written without spaces, does
 not match on the title alone: it needs body overlap to reach 0.7. A title with
 no words at all, such as punctuation or an emoji, matches only an issue with
-identical title text, and only when one of the two bodies has no words.
+identical title text, and only when one of the two bodies has no words or
+`--boilerplate-body` leaves the bodies out.
 
 Three flags tune the check for clients that create issues in code. Each needs
 daemon API `0.126.0` or newer; an older daemon gets an upgrade message and no
 issue is created.
 
 - `--boilerplate-body` says the body is fixed text that the client writes into
-  every issue. The score is then the title word overlap alone, and the body
-  takes no part in finding candidates.
+  every issue. The score is then the title word overlap alone, one-character
+  words included, and the body takes no part in finding candidates.
 - `--lookalike-exclude-label LABEL` leaves issues that carry the label out of
   the check, so a client's own plan items cannot crowd out a backlog issue
   with the same title. Repeat the flag for several labels.
@@ -810,9 +811,12 @@ issue is created.
 The check returns at most 20 look-alikes. An issue with identical title text
 is always found among the first 20 issues that carry the title, shortest
 bodies first. A title that differs in case or punctuation is found through a
-full-text search page of 20 issues, so 20 closer text matches can hide it.
-`--boilerplate-body` and `--lookalike-exclude-label` keep a client's own
-issues from filling that page.
+full-text search page of 20 issues, so 20 issues that rank higher in that
+search can hide it. `--boilerplate-body` and `--lookalike-exclude-label` keep
+a client's own issues from filling that page. The search matches whole words:
+when two titles share words only after an ending is stripped, such as
+`Load test` and `loading tests`, the existing issue is found only if the
+texts share another word.
 
 Pass `--force-new` to skip the look-alike check; a matching idempotency key
 still wins. If creation times out, the request is canceled or the connection
@@ -829,20 +833,21 @@ score first, then most recently updated. Each candidate has these fields:
 | Field | Value |
 | --- | --- |
 | `uid`, `short_id`, `qualified_id`, `title` | The existing issue. |
-| `score` | Similarity from 0 to 1. |
+| `score` | Similarity from 0 to 1. A same-title match can score below 0.7. |
 | `exact_title` | `true` when the same-title rule matched. |
 | `status` | `open` or `closed`. |
 | `closed_reason` | The close reason of a closed issue. |
 | `owner` | The owner, when the issue has one. |
 | `labels` | The issue's labels; an empty list when it has none. |
 | `metadata` | The issue's metadata. |
-| `holder` | The holder of the issue's live lease, in a hub or spoke project. |
+| `holder` | The holder of the issue's live lease, in a hub or spoke project, as this daemon last recorded it. A spoke does not ask its hub for this. |
 | `close_message` | The first 160 characters of a closed issue's close message. |
 
 Candidates follow the caller's token. An issue-scoped token gets candidates
 only from the issues it may read, with the metadata `kata show` gives it.
-`close_message` is left out for issue-scoped tokens, project-restricted tokens,
-and embedded hosts that apply their own access rules.
+`close_message` is left out for issue-scoped and project-restricted tokens.
+An embedded host that applies its own access rules gets the issue reference,
+`score`, `exact_title`, and `status` only, with empty `labels` and `metadata`.
 
 With `--agent`, the error line lists each match as `ref (status)`, or
 `ref (closed: reason)` for a closed issue, for example

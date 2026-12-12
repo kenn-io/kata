@@ -381,7 +381,7 @@ var alreadyImplemented = map[string]bool{
 	"ReadyIssues":                          true, // discovery.go
 	"ReadyIssuesGlobal":                    true, // discovery.go
 	"RecentSameMessageClose":               true, // events.go
-	"LatestCloseMessages":                  true, // events.go
+	"EffectiveCloseMessages":               true, // events.go
 	"RecentSiblingCloses":                  true, // events.go
 	"EnsureScheduledReachedFloor":          true, // due_notifications.go
 	"ReconcileDueNotification":             true, // due_notifications.go

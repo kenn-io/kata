@@ -958,3 +958,18 @@ func TestCreate_LookalikesFlagUsage(t *testing.T) {
 	}
 	assert.Empty(t, *creates)
 }
+
+// A daemon older than the look-alike fields sends no status, and a closed
+// issue may carry no reason: the printed ref must stay readable in both cases.
+func TestLookalikeForCLIString(t *testing.T) {
+	for _, tc := range []struct {
+		want      string
+		candidate lookalikeForCLI
+	}{
+		{"example-project#abc4", lookalikeForCLI{QualifiedID: "example-project#abc4"}},
+		{"example-project#abc4 (closed)", lookalikeForCLI{QualifiedID: "example-project#abc4", Status: "closed"}},
+		{"example-project#abc4 (closed: wontfix)", lookalikeForCLI{QualifiedID: "example-project#abc4", Status: "closed", ClosedReason: new("wontfix")}},
+	} {
+		assert.Equal(t, tc.want, tc.candidate.String())
+	}
+}

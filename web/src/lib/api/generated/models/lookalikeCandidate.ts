@@ -15,7 +15,7 @@ export interface LookalikeCandidate {
   metadata: LookalikeCandidateMetadata
   owner?: string
   qualified_id: string
-  /** Similarity from 0 to 1; 0.7 or more is a match. */
+  /** Similarity from 0 to 1. An issue matches at 0.7 or more; an exact_title match can score less. */
   score: number
   short_id: string
   status: string

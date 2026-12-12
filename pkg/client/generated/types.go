@@ -6099,7 +6099,7 @@ type LookalikeCandidate struct {
 	Owner       *string        `json:"owner,omitempty"`
 	QualifiedID string         `json:"qualified_id" validate:"required"`
 
-	// Score Similarity from 0 to 1; 0.7 or more is a match.
+	// Score Similarity from 0 to 1. An issue matches at 0.7 or more; an exact_title match can score less.
 	Score   float64 `json:"score"`
 	ShortID string  `json:"short_id" validate:"required"`
 	Status  string  `json:"status" validate:"required"`

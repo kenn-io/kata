@@ -203,6 +203,9 @@ func TestTitleScore(t *testing.T) {
 	assert.InDelta(t, 2.0/3.0, similarity.TitleScore("fix login crash", "fix login"), epsilon)
 	assert.InDelta(t, 1.0, similarity.TitleScore("!!!", "!!!"), epsilon)
 	assert.InDelta(t, 0.0, similarity.TitleScore("!!!", "???"), epsilon)
+	assert.InDelta(t, 0.5, similarity.TitleScore("migrate table 1", "migrate table 2"), epsilon,
+		"a one-character word counts as a word of the title")
+	assert.InDelta(t, 1.0, similarity.TitleScore("Migrate table 1", "migrate table 1"), epsilon)
 }
 
 func TestScore_Title500RuneLimit(t *testing.T) {

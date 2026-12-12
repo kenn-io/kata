@@ -506,7 +506,7 @@ func TestLookalikeBatchReadsUseOneStatement(t *testing.T) {
 		require.Empty(t, claims)
 		require.Equal(t, int64(1), claimStatements.Count(), "live claims for %d issues", n)
 
-		messages, err := store.LatestCloseMessages(messageStatements.Context(ctx), project.ID, uids[:n])
+		messages, err := store.EffectiveCloseMessages(messageStatements.Context(ctx), project.ID, uids[:n])
 		require.NoError(t, err)
 		require.Len(t, messages, n)
 		require.Equal(t, int64(1), messageStatements.Count(), "close messages for %d issues", n)
