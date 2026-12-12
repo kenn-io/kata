@@ -75,9 +75,12 @@ type cliError struct {
 	Code       string
 	ExitCode   int
 	Data       jsontext.Value
+	cause      error
 }
 
 func (e *cliError) Error() string { return e.Message }
+
+func (e *cliError) Unwrap() error { return e.cause }
 
 // errKind is the coarse classification surfaced in the --json error
 // envelope. Maps roughly onto the spec §4.7 exit codes but is named

@@ -30,7 +30,7 @@ func newCronUsageCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		project, err := resolveCronProject(daemon)
+		project, err := resolveCronProject(cmd, daemon, false)
 		if err != nil {
 			return err
 		}

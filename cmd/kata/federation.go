@@ -118,7 +118,7 @@ func federationEnableCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			project, err := resolveFederationProject(a, args, false, "")
+			project, err := resolveFederationProject(cmd, a, args, false, "")
 			if err != nil {
 				return err
 			}
@@ -195,7 +195,7 @@ func federationEnrollCmd() *cobra.Command {
 			if requestActor == "" {
 				requestActor, _ = resolveActor(ctx, flags.As, nil)
 			}
-			project, err := resolveFederationProject(hub, args, true, requestActor)
+			project, err := resolveFederationProject(nil, hub, args, true, requestActor)
 			if err != nil {
 				return federationEnrollHTTPClientError(err)
 			}
@@ -890,14 +890,14 @@ func federationJoinCmd() *cobra.Command {
 // runs the normal bound path (idempotent hub revoke + teardown). The cwd
 // workspace form keeps active-only resolution: its alias surface treats
 // archived projects as gone.
-func resolveLeaveProject(a daemonAPI, args []string) (projectRef, error) {
+func resolveLeaveProject(cmd *cobra.Command, a daemonAPI, args []string) (projectRef, error) {
 	if len(args) > 0 {
 		return resolveProjectSelectorIncludingArchived(a, args[0])
 	}
 	if projectName := strings.TrimSpace(flags.Project); projectName != "" {
 		return resolveProjectSelectorIncludingArchived(a, projectName)
 	}
-	return resolveFederationProject(a, args, false, "")
+	return resolveFederationProject(cmd, a, args, false, "")
 }
 
 // spokeLeaveTarget captures the resolved local spoke a leave will tear down.
@@ -952,7 +952,7 @@ func federationLeaveCmd() *cobra.Command {
 					releasePrepared()
 				}
 			}()
-			target, err := resolveSpokeForLeave(a, args)
+			target, err := resolveSpokeForLeave(cmd, a, args)
 			if err != nil {
 				return err
 			}
@@ -1123,8 +1123,8 @@ func federationLeaveCmd() *cobra.Command {
 //     resume for plain leave; archive-only path for --delete).
 //   - hub binding    → hard error "not_a_spoke" (this command does not disband
 //     hubs).
-func resolveSpokeForLeave(a daemonAPI, args []string) (spokeLeaveTarget, error) {
-	project, err := resolveLeaveProject(a, args)
+func resolveSpokeForLeave(cmd *cobra.Command, a daemonAPI, args []string) (spokeLeaveTarget, error) {
+	project, err := resolveLeaveProject(cmd, a, args)
 	if err != nil {
 		return spokeLeaveTarget{}, err
 	}
@@ -1569,7 +1569,10 @@ func hydrateFederationJoinMetadata(ctx context.Context, bundle *federationJoinBu
 	return nil
 }
 
+// resolveFederationProject offers kata init for a workspace with no project
+// when cmd is set.
 func resolveFederationProject(
+	cmd *cobra.Command,
 	a daemonAPI,
 	args []string,
 	createMissing bool,
@@ -1590,11 +1593,10 @@ func resolveFederationProject(
 	if err != nil {
 		return projectRef{}, err
 	}
-	id, name, err := resolveProjectIDAndNameWithClient(a, start)
-	if err != nil {
-		return projectRef{}, err
-	}
-	return projectRef{ID: id, Name: name}, nil
+	return offerInit(cmd, a, start, cmd != nil, func() (projectRef, error) {
+		id, name, err := resolveProjectIDAndNameWithClient(a, start)
+		return projectRef{ID: id, Name: name}, err
+	})
 }
 
 func resolveFederationProjectByName(a daemonAPI, name string) (projectRef, error) {

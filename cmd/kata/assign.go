@@ -61,7 +61,7 @@ func runAssign(cmd *cobra.Command, raw, owner string, unassign bool, expectedOwn
 	if err != nil {
 		return err
 	}
-	ctx, baseURL, pid, issue, err := resolveIssueRefForCommand(cmd, raw)
+	ctx, baseURL, pid, issue, err := resolveIssueRefForWrite(cmd, raw, false)
 	if err != nil {
 		return err
 	}

@@ -97,7 +97,7 @@ the import to work items updated after a date; pass --since= to clear it.
 			}
 			body.Interval = &value
 		}
-		a, projectID, err := githubSyncProjectAPI(cmd.Context())
+		a, projectID, err := githubSyncProjectAPI(cmd, true)
 		if err != nil {
 			return err
 		}

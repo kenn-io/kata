@@ -71,7 +71,7 @@ func runClaim(cmd *cobra.Command, raw string, force, ifUnowned bool, ttlSeconds 
 	if err != nil {
 		return err
 	}
-	ctx, baseURL, pid, issue, err := resolveIssueRefForCommand(cmd, raw)
+	ctx, baseURL, pid, issue, err := resolveIssueRefForWrite(cmd, raw, false)
 	if err != nil {
 		return err
 	}

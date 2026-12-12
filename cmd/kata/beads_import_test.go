@@ -67,11 +67,11 @@ func TestImportBeadsAgentMissingProjectDoesNotPrompt(t *testing.T) {
 	env := testenv.New(t)
 	dir := t.TempDir()
 
-	out, err := runBeadsImportTTY(t, env, dir, "y\n", "--agent")
+	stdout, stderr, err := runAtTerminal(t, env, dir, "y\n", "import", "--source-format", "beads", "--agent")
 
 	ce := requireCLIError(t, err, ExitValidation)
 	assert.Contains(t, ce.Message, "run kata init first")
-	assert.NotContains(t, out, "Run kata init now?")
+	assert.NotContains(t, stdout+stderr, "Run kata init now?")
 }
 
 func TestImportBeadsFromLiveBD(t *testing.T) {
@@ -197,10 +197,10 @@ func TestImportBeadsPromptsInitAndRetries(t *testing.T) {
 	runGit(t, dir, "remote", "add", "origin", "https://github.com/wesm/kata.git")
 	installFakeBD(t)
 
-	out, err := runBeadsImportTTY(t, env, dir, "y\n", "--as", "importer")
+	out, stderr, err := runAtTerminal(t, env, dir, "y\n", "import", "--source-format", "beads", "--as", "importer")
 	require.NoError(t, err)
-	assert.Contains(t, out, "No kata project found. Run kata init now? [y/N]")
-	assert.Contains(t, out, "created and bound project")
+	assert.Contains(t, stderr, "No Kata project here. Run kata init now? [y/N]")
+	assert.Contains(t, out+stderr, "created and bound project")
 	assert.Contains(t, out, "imported beads: created 1, updated 0, unchanged 0, comments 1, links 0")
 	assert.FileExists(t, filepath.Join(dir, ".kata.toml"))
 }
@@ -240,7 +240,7 @@ func TestImportBeadsInitializesWithSelectedProfileCredential(t *testing.T) {
 	_, err = env.DB.ProjectByName(t.Context(), "spoke-project")
 	require.ErrorIs(t, err, db.ErrNotFound)
 
-	out, err := runBeadsImportTTY(t, nil, dir, "y\n", "--as", "importer")
+	out, _, err := runAtTerminal(t, nil, dir, "y\n", "import", "--source-format", "beads", "--as", "importer")
 
 	require.NoError(t, err)
 	assert.Contains(t, out, "imported beads: created 1, updated 0, unchanged 0, comments 1, links 0")
@@ -254,40 +254,10 @@ func TestImportBeadsPromptNoReturnsInitValidation(t *testing.T) {
 	env := testenv.New(t)
 	dir := t.TempDir()
 
-	out, err := runBeadsImportTTY(t, env, dir, "n\n")
+	_, stderr, err := runAtTerminal(t, env, dir, "n\n", "import", "--source-format", "beads")
 	ce := requireCLIError(t, err, ExitValidation)
 	assert.Contains(t, ce.Message, "run kata init first")
-	assert.Contains(t, out, "No kata project found. Run kata init now? [y/N]")
-}
-
-func runBeadsImportTTY(t *testing.T, env *testenv.Env, dir, input string, args ...string) (string, error) {
-	t.Helper()
-	stdinPath := filepath.Join(t.TempDir(), "stdin")
-	require.NoError(t, os.WriteFile(stdinPath, []byte(input), 0o600))
-	stdin, err := os.Open(stdinPath) //nolint:gosec // test-controlled path
-	require.NoError(t, err)
-	defer func() { _ = stdin.Close() }()
-
-	stdoutPath := filepath.Join(t.TempDir(), "stdout")
-	stdout, err := os.Create(stdoutPath) //nolint:gosec // test-controlled path
-	require.NoError(t, err)
-	defer func() { _ = stdout.Close() }()
-
-	cmd := newRootCmd()
-	cmd.SetIn(stdin)
-	cmd.SetOut(stdout)
-	cmd.SetErr(stdout)
-	cmd.SetArgs(append([]string{"--workspace", dir, "import", "--source-format", "beads"}, args...))
-	ctx := t.Context()
-	if env != nil {
-		ctx = contextWithBaseURL(ctx, env.URL)
-	}
-	cmd.SetContext(ctx)
-	err = cmd.Execute()
-	require.NoError(t, stdout.Sync())
-	bs, readErr := os.ReadFile(stdoutPath) //nolint:gosec // test-controlled path
-	require.NoError(t, readErr)
-	return string(bs), err
+	assert.Contains(t, stderr, "No Kata project here. Run kata init now? [y/N]")
 }
 
 func installFakeBD(t *testing.T) {
