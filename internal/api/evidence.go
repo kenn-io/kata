@@ -4,6 +4,8 @@ package api
 import (
 	"encoding/json/v2"
 	"fmt"
+
+	"go.kenn.io/kata/internal/db"
 )
 
 // EvidenceType is one of the typed-union tags carried on a close action.
@@ -14,6 +16,9 @@ type EvidenceType string
 // action's evidence array. See spec §3.3 and the per-reason validation
 // matrix in §3.5.
 const (
+	EvidenceFile          EvidenceType = "file"
+	EvidenceConfirmed     EvidenceType = "confirmed"
+	EvidenceRefuted       EvidenceType = "refuted"
 	EvidenceAttachment    EvidenceType = "attachment"
 	EvidenceCommit        EvidenceType = "commit"
 	EvidencePR            EvidenceType = "pr"
@@ -29,8 +34,10 @@ const (
 // Only the fields appropriate to Type are populated; per-reason validation
 // in internal/daemon/close_validation.go enforces shape.
 type Evidence struct {
-	Type EvidenceType `json:"type"`
+	Type EvidenceType        `json:"type"`
+	File *db.FileEvidenceRef `json:"file,omitempty"`
 
+	Comment      string   `json:"comment,omitempty"`       // confirmed, refuted
 	AttachmentID string   `json:"attachment_id,omitempty"` // attachment
 	SHA          string   `json:"sha,omitempty"`           // commit
 	URL          string   `json:"url,omitempty"`           // pr
@@ -42,6 +49,9 @@ type Evidence struct {
 }
 
 var validEvidenceTypes = map[EvidenceType]struct{}{
+	EvidenceFile:          {},
+	EvidenceConfirmed:     {},
+	EvidenceRefuted:       {},
 	EvidenceAttachment:    {},
 	EvidenceCommit:        {},
 	EvidencePR:            {},
@@ -64,7 +74,7 @@ func (e *Evidence) UnmarshalJSON(bs []byte) error {
 	if _, ok := validEvidenceTypes[r.Type]; !ok {
 		return fmt.Errorf("evidence: unknown type %q", r.Type)
 	}
-	if r.Type == EvidenceAttachment {
+	if r.Type == EvidenceAttachment || r.Type == EvidenceFile {
 		if err := json.Unmarshal(bs, &r, json.RejectUnknownMembers(true)); err != nil {
 			return err
 		}
@@ -72,3 +82,6 @@ func (e *Evidence) UnmarshalJSON(bs []byte) error {
 	*e = Evidence(r)
 	return nil
 }
+
+// RetainedEvidence carries daemon-frozen close evidence descriptors in read responses.
+type RetainedEvidence db.Evidence

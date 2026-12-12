@@ -1049,6 +1049,9 @@ func buildShowIssueResponse(ctx context.Context, cfg ServerConfig, issue db.Issu
 	if err != nil {
 		return nil, err
 	}
+	if issue.Status == "closed" && out.Body.CloseEvidence == nil {
+		out.Body.CloseEvidence = []api.RetainedEvidence{}
+	}
 	out.Body.MirrorDeprecatedClaimFields()
 	return out, nil
 }
@@ -1115,13 +1118,53 @@ func hydrateShowIssueResponse(ctx context.Context, cfg ServerConfig, issue db.Is
 	if len(selectors) > 0 {
 		opts = selectors[0]
 	}
-	query := db.CommentGraphQuery{ProjectID: issue.ProjectID, IncludeDeletedSourceIssueID: includeDeletedSourceIssueID}
+	query := db.CommentGraphQuery{
+		ProjectID:                   issue.ProjectID,
+		IncludeDeletedSourceIssueID: includeDeletedSourceIssueID,
+		VerdictClosure:              true,
+	}
 	if opts.Thread == "" && opts.Inbound == "" && opts.Since == "" {
 		query.SelectedIssueID = issue.ID
 	}
 	records, err := readCommentRecords(ctx, cfg.DB, query)
 	if err != nil {
 		return nil, err
+	}
+	v := commentref.Evaluate(records, issue.UID)
+	v.Required = db.VerificationRequired(issue)
+	if issue.Status == "closed" {
+		effective, err := effectiveCloseEventForShow(ctx, cfg.DB, issue)
+		if err != nil {
+			return nil, internalAPIError(err)
+		}
+		if effective != nil {
+			latest, err := scopedMutationEvent(ctx, cfg.DB, effective)
+			if err != nil {
+				return nil, err
+			}
+			if latest != nil {
+				handleByUID := make(map[string]string, len(records))
+				for _, r := range records {
+					if r.IssueUID == issue.UID {
+						handleByUID[r.UID] = commentref.HandleForIssue(r.Handle, r.IssueUID, r.IssueShortID, issue.UID)
+					}
+				}
+				for _, e := range closePayloadEvidence(latest.Payload) {
+					if (e.Type == "confirmed" || e.Type == "refuted") && handleByUID[e.Comment] != "" {
+						e.Comment = handleByUID[e.Comment]
+					}
+					out.Body.CloseEvidence = append(out.Body.CloseEvidence, api.RetainedEvidence(e))
+					if e.Type == "confirmed" || e.Type == "refuted" {
+						v.Evidence = append(v.Evidence, db.VerdictEvidence{Type: e.Type, Comment: e.Comment})
+					}
+				}
+				out.Body.CloseEventUID = latest.UID
+			}
+		}
+	}
+	recordVerificationResponseScope(ctx, records, issue.UID, &v)
+	if v.Activity || v.Required || len(v.Evidence) > 0 {
+		out.Body.Verification = &v
 	}
 	selected, err := commentref.Select(records, issue.UID, opts)
 	if err != nil {

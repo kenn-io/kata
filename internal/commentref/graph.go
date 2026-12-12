@@ -18,6 +18,9 @@ type Record = CommentOut
 // CommentOut carries the current issue identity, handle, and visible edges.
 type CommentOut struct {
 	db.Comment
+	// OriginalReplyKind keeps the original reply classification when an
+	// issue-scoped read redacts the hidden target edge.
+	OriginalReplyKind  string `json:"-"`
 	IssueUID           string `json:"issue_uid,omitempty"`
 	IssueShortID       string `json:"issue_short_id,omitempty"`
 	ProjectUID         string `json:"project_uid,omitempty"`
@@ -100,6 +103,9 @@ func Project(records []Record, states map[string]TargetState) []Record {
 		}
 		state, ok := states[r.ReplyToUID]
 		if state.Status == "hidden" {
+			if result[i].OriginalReplyKind == "" {
+				result[i].OriginalReplyKind = r.ReplyKind
+			}
 			result[i].ReplyToUID = ""
 			result[i].ReplyKind = ""
 			continue

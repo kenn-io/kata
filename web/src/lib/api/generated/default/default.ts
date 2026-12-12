@@ -142,6 +142,7 @@ import type {
   FederationStatusBody,
   FederationWatchEventsBody,
   FederationWatchEventsRequestBody,
+  FileEvidenceBody,
   ForceReleaseIssueLeasePathParameters,
   GetConnectorStatusPathParameters,
   GetCronCapabilitiesPathParameters,
@@ -286,6 +287,8 @@ import type {
   ReachableGraphResponseBody,
   ReachableIssueGraphParams,
   ReachableIssueGraphPathParameters,
+  ReadFileEvidenceParams,
+  ReadFileEvidencePathParameters,
   ReadProjectByNameParams,
   ReadUILaunchTargetParams,
   ReadUIReferencesParams,
@@ -7289,6 +7292,57 @@ export const editComment = async (
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(editCommentRequestBody),
+  })
+}
+
+export type readFileEvidenceResponse200 = {
+  data: FileEvidenceBody
+  status: 200
+}
+
+export type readFileEvidenceResponseDefault = {
+  data: ErrorEnvelope
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type readFileEvidenceResponseSuccess = readFileEvidenceResponse200 & {
+  headers: Headers
+}
+export type readFileEvidenceResponseError = readFileEvidenceResponseDefault & {
+  headers: Headers
+}
+
+export type readFileEvidenceResponse =
+  | readFileEvidenceResponseSuccess
+  | readFileEvidenceResponseError
+
+export const getReadFileEvidenceUrl = (
+  { projectId, ref }: ReadFileEvidencePathParameters,
+  params?: ReadFileEvidenceParams,
+) => {
+  const normalizedParams = new URLSearchParams()
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  })
+
+  const stringifiedParams = normalizedParams.toString()
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/projects/${encodeURIComponent(String(projectId))}/issues/${encodeURIComponent(String(ref))}/file-evidence?${stringifiedParams}`
+    : `/api/v1/projects/${encodeURIComponent(String(projectId))}/issues/${encodeURIComponent(String(ref))}/file-evidence`
+}
+
+export const readFileEvidence = async (
+  { projectId, ref }: ReadFileEvidencePathParameters,
+  params?: ReadFileEvidenceParams,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<readFileEvidenceResponse> => {
+  return orvalFetch<readFileEvidenceResponse>(getReadFileEvidenceUrl({ projectId, ref }, params), {
+    ...options,
+    method: 'GET',
   })
 }
 

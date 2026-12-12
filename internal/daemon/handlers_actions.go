@@ -155,6 +155,10 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, api.NewError(400, "validation", err.Error(), "", nil)
 		}
+		verificationFenceID, err := checkCloseVerification(ctx, cfg, issue, in.Body, dbEvidence)
+		if err != nil {
+			return nil, err
+		}
 		if err := CheckParentCloseCompleteness(ctx, cfg.DB, issue.ID, issue.ShortID, issue.ProjectID); err != nil {
 			return nil, api.NewError(409, "parent_has_open_children",
 				scopedCloseRefusal(ctx, err.Error(), "issue has open children; close them before closing the parent"), "", nil)
@@ -201,6 +205,9 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 					scopedCloseRefusal(ctx, refusal.Error(), "close temporarily refused by repeated-message policy"), "", nil)
 			}
 		}
+		if err := captureFileEvidence(ctx, cfg, dbEvidence); err != nil {
+			return nil, api.NewError(400, "file_evidence_unavailable", err.Error(), "", nil)
+		}
 		// Dry-run: report what would happen after all guards run, but
 		// skip the DB mutation. Validation, evidence-target resolution,
 		// parent completeness, sibling-throttle, and repeated-message
@@ -227,8 +234,10 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				IssueID: issue.ID, ExpectedProjectID: issue.ProjectID,
 				Reason: in.Body.Reason, Actor: actor, ActorSubject: actorSubject,
 				Message: in.Body.Message, Evidence: dbEvidence, IfMatchRev: ifMatchRev,
-				Transcript:     recordedTranscript,
-				IdempotencyKey: in.IdempotencyKey, IdempotencyFingerprint: idempotencyFingerprint,
+				Transcript:                recordedTranscript,
+				IdempotencyKey:            in.IdempotencyKey,
+				IdempotencyFingerprint:    idempotencyFingerprint,
+				VerificationFenceEventID:  verificationFenceID,
 				DisallowRecurrenceEffects: issueScopeFromContext(ctx) != nil,
 			})
 			if len(events) > 0 {
@@ -291,6 +300,17 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			}
 			if errors.Is(err, db.ErrFederatedReadOnly) {
 				return nil, federationReadOnlyError(err)
+			}
+			if errors.Is(err, db.ErrConfirmationRequired) {
+				return nil, api.NewError(409, "confirmation_required",
+					"verify.required=true requires confirmed evidence citing a claim verified by another teammate or author",
+					fmt.Sprintf("Post a claim comment on %s, ask another teammate or author to confirm it, then close --done with --confirmed c:<claim>.", issue.ShortID),
+					nil)
+			}
+			if errors.Is(err, db.ErrVerificationStale) {
+				return nil, api.NewError(409, "verification_stale",
+					"comments or verification state changed before the close committed",
+					"recheck verification status and retry", nil)
 			}
 			if errors.Is(err, db.ErrEvidenceTargetUnavailable) {
 				return nil, api.NewError(400, "validation", "evidence target issue was deleted before the close committed", "", nil)
@@ -712,6 +732,8 @@ func evidenceToDB(in []api.Evidence) []db.Evidence {
 	for i, e := range in {
 		out[i] = db.Evidence{
 			Type:         string(e.Type),
+			File:         e.File,
+			Comment:      e.Comment,
 			SHA:          e.SHA,
 			URL:          e.URL,
 			Command:      e.Command,

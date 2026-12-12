@@ -450,6 +450,7 @@ func TestServerPublishesCurrentToolsOnly(t *testing.T) {
 		"kata_token_create",
 		"kata_token_revoke",
 		"kata_tokens",
+		"kata_file_evidence",
 		"kata_unassign",
 		"kata_wait",
 	}
@@ -546,6 +547,7 @@ func TestServerToolAnnotationsMatchMutationRisk(t *testing.T) {
 		"kata_digest":            true,
 		"kata_events":            true,
 		"kata_federation_status": true,
+		"kata_file_evidence":     true,
 		"kata_graph":             true,
 		"kata_inbox":             true,
 		"kata_labels":            true,
@@ -722,7 +724,7 @@ func TestCreateAndCommentRequireIdempotencyKeys(t *testing.T) {
 	closeProperties := schemaObject(t, byName["kata_close"].InputSchema)["properties"].(map[string]any)
 	require.ElementsMatch(t, []any{"done", "wontfix", "duplicate", "superseded", "audit-no-change"}, closeProperties["reason"].(map[string]any)["enum"])
 	evidenceItems := closeProperties["evidence"].(map[string]any)["items"].(map[string]any)
-	require.Len(t, evidenceItems["oneOf"], 9)
+	require.Len(t, evidenceItems["oneOf"], 12)
 	require.Contains(t, schemaObject(t, byName["kata_close"].InputSchema), "if")
 
 	require.Contains(t, schemaObject(t, byName["kata_list"].InputSchema), "not")
