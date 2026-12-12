@@ -2195,6 +2195,38 @@ func TestCreate_LookalikeMissingBody(t *testing.T) {
 	assert.Equal(t, firstShortID, conflict.Error.Data.Candidates[0].ShortID)
 }
 
+func TestCreate_LookalikeSameTitleOtherCase(t *testing.T) {
+	h, pid := bootstrapProject(t)
+	ts := h.ts.(*httptest.Server)
+	path := issuesURL(pid)
+	first := postWithHeader(t, ts, path, nil,
+		map[string]any{"actor": "agent-1", "title": "Fix login race", "body": "Safari double-submits the callback"})
+	requireOK(t, first)
+
+	second := postWithHeader(t, ts, path, nil,
+		map[string]any{"actor": "agent-1", "title": "fix login race", "body": "token refresh loses the cookie"})
+
+	require.Equal(t, http.StatusConflict, second.status, string(second.body))
+	var conflict struct {
+		Error struct {
+			Code string `json:"code"`
+			Data struct {
+				Candidates []struct {
+					ShortID    string  `json:"short_id"`
+					ExactTitle bool    `json:"exact_title"`
+					Score      float64 `json:"score"`
+				} `json:"candidates"`
+			} `json:"data"`
+		} `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal(second.body, &conflict))
+	assert.Equal(t, "duplicate_candidates", conflict.Error.Code)
+	require.Len(t, conflict.Error.Data.Candidates, 1)
+	assert.Equal(t, issueShortIDFromCreate(t, first.body), conflict.Error.Data.Candidates[0].ShortID)
+	assert.True(t, conflict.Error.Data.Candidates[0].ExactTitle)
+	assert.InDelta(t, 0.6, conflict.Error.Data.Candidates[0].Score, 1e-9)
+}
+
 // TestCreate_ForceNewBypassesLookalike verifies that force_new=true on a body
 // that would otherwise trip the look-alike check creates a new issue (200).
 func TestCreate_ForceNewBypassesLookalike(t *testing.T) {

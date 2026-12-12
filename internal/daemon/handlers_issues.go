@@ -224,8 +224,12 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 		if !in.Body.ForceNew {
-			if err := runLookalikeCheck(ctx, cfg, in, project.Name); err != nil {
+			matches, err := matchLookalikes(ctx, cfg, in)
+			if err != nil {
 				return nil, err
+			}
+			if len(matches) > 0 {
+				return nil, duplicateCandidatesError(lookalikeCandidates(project.Name, matches))
 			}
 		}
 		var archivedTarget *db.LinkTargetArchivedError
@@ -1686,29 +1690,32 @@ func tryIdempotencyMatch(ctx context.Context, cfg ServerConfig, in *api.CreateIs
 	return fp, out, nil
 }
 
-// runLookalikeCheck scores exact full-title matches and SearchFTSAny results
+// lookalikeMatch is an existing issue the create look-alike check matched.
+type lookalikeMatch struct {
+	issue      db.Issue
+	score      float64
+	exactTitle bool
+}
+
+// matchLookalikes scores exact full-title matches and SearchFTSAny results
 // over the scorer's 500-code-point title and body prefixes. OR retrieval keeps
-// near-duplicates that differ by a token. A score at or above 0.7 returns a
-// 409 duplicate_candidates error; nil means proceed. Spec §3.7.
-func runLookalikeCheck(ctx context.Context, cfg ServerConfig, in *api.CreateIssueRequest, projectName string) error {
+// near-duplicates that differ by a token. An issue matches when its title has
+// the same two or more words as the new title, or when its score is at or
+// above 0.7. It returns nil when nothing matched. Spec §3.7.
+func matchLookalikes(ctx context.Context, cfg ServerConfig, in *api.CreateIssueRequest) ([]lookalikeMatch, error) {
 	q := similarity.LookalikeQuery(in.Body.Title, in.Body.Body)
 	candidates, err := cfg.DB.SearchFTSAny(ctx, db.SearchFTSParams{
 		ProjectID: in.ProjectID, Query: q, TitleQuery: similarity.TitlePrefix(in.Body.Title), TitleBody: in.Body.Body, Limit: 20, IssueScope: issueScopeFromContext(ctx),
 	})
 	if err != nil {
-		return internalAPIError(err)
+		return nil, internalAPIError(err)
 	}
-	matched := []map[string]any{}
+	var matched []lookalikeMatch
 	addMatch := func(issue db.Issue) {
 		score := similarity.Score(in.Body.Title, in.Body.Body, issue.Title, issue.Body)
-		if score >= similarity.Threshold {
-			matched = append(matched, map[string]any{
-				"uid":          issue.UID,
-				"short_id":     issue.ShortID,
-				"qualified_id": qualifiedID(projectName, issue.ShortID),
-				"title":        issue.Title,
-				"score":        score,
-			})
+		exactTitle := similarity.SameTitle(in.Body.Title, issue.Title)
+		if exactTitle || score >= similarity.Threshold {
+			matched = append(matched, lookalikeMatch{issue: issue, score: score, exactTitle: exactTitle})
 		}
 	}
 	seen := make(map[string]bool, len(candidates))
@@ -1724,7 +1731,7 @@ func runLookalikeCheck(ctx context.Context, cfg ServerConfig, in *api.CreateIssu
 			ShortestBodyFirst: true, IssueScope: issueScopeFromContext(ctx),
 		})
 		if err != nil {
-			return internalAPIError(err)
+			return nil, internalAPIError(err)
 		}
 		for _, issue := range exact {
 			if !seen[issue.UID] {
@@ -1735,13 +1742,29 @@ func runLookalikeCheck(ctx context.Context, cfg ServerConfig, in *api.CreateIssu
 			}
 		}
 	}
-	if len(matched) == 0 {
-		return nil
+	return matched, nil
+}
+
+// lookalikeCandidates builds the candidate list a create returns for its
+// look-alike matches.
+func lookalikeCandidates(projectName string, matches []lookalikeMatch) []api.LookalikeCandidate {
+	candidates := make([]api.LookalikeCandidate, len(matches))
+	for i, m := range matches {
+		candidates[i] = api.LookalikeCandidate{
+			IssueRef:   issueRefFromDB(m.issue, projectName),
+			Score:      m.score,
+			ExactTitle: m.exactTitle,
+		}
 	}
+	return candidates
+}
+
+// duplicateCandidatesError is the 409 a create gets when look-alikes exist.
+func duplicateCandidatesError(candidates []api.LookalikeCandidate) *api.APIError {
 	return api.NewError(409, "duplicate_candidates",
-		formatDuplicateMessage(matched),
+		formatDuplicateMessage(len(candidates)),
 		"comment on an existing issue, or pass --force-new to create anyway",
-		map[string]any{"candidates": matched})
+		map[string]any{"candidates": candidates})
 }
 
 // titleHasPortableToken accepts ASCII letters, digits, and spaces, with at
@@ -1756,8 +1779,7 @@ func titleHasPortableToken(title string) bool {
 
 // formatDuplicateMessage produces a singular/plural-aware human message for
 // the duplicate_candidates 409 response.
-func formatDuplicateMessage(matched []map[string]any) string {
-	n := len(matched)
+func formatDuplicateMessage(n int) string {
 	if n == 1 {
 		return "1 existing issue matches this title"
 	}

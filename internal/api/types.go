@@ -564,6 +564,13 @@ type MutationResponse struct {
 	}
 }
 
+// LookalikeCandidate is an existing issue the create look-alike check matched.
+type LookalikeCandidate struct {
+	IssueRef
+	Score      float64 `json:"score" doc:"Similarity from 0 to 1; 0.7 or more is a match."`
+	ExactTitle bool    `json:"exact_title" doc:"True when both titles have the same two or more words, whatever their case, punctuation or order."`
+}
+
 // ListIssuesRequest is GET /api/v1/projects/{id}/issues. Priority and
 // MaxPriority are decoded as strings so the absent-vs-zero distinction
 // survives Huma's query parsing (which forbids pointer query types). Empty

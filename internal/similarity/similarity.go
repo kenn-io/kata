@@ -103,14 +103,7 @@ func Jaccard(a, b []string) float64 {
 	if len(a) == 0 || len(b) == 0 {
 		return 0
 	}
-	setA := make(map[string]struct{}, len(a))
-	for _, t := range a {
-		setA[t] = struct{}{}
-	}
-	setB := make(map[string]struct{}, len(b))
-	for _, t := range b {
-		setB[t] = struct{}{}
-	}
+	setA, setB := tokenSet(a), tokenSet(b)
 	intersect := 0
 	for t := range setA {
 		if _, ok := setB[t]; ok {
@@ -124,6 +117,14 @@ func Jaccard(a, b []string) float64 {
 	return float64(intersect) / float64(union)
 }
 
+func tokenSet(tokens []string) map[string]struct{} {
+	set := make(map[string]struct{}, len(tokens))
+	for _, t := range tokens {
+		set[t] = struct{}{}
+	}
+	return set
+}
+
 const (
 	titleWeight = 0.6
 	bodyWeight  = 0.4
@@ -133,19 +134,56 @@ const (
 	MinTitleJaccard = (Threshold - bodyWeight) / titleWeight
 )
 
+// SameTitle reports whether the first 500 code points of both titles hold the
+// same set of two or more tokens. Tokenize lowercases and drops punctuation
+// and stop words, so case, punctuation and word order do not matter. A title
+// with fewer than two distinct tokens never matches this way: one word alone
+// is too weak a signal.
+func SameTitle(a, b string) bool {
+	setA := tokenSet(Tokenize(TitlePrefix(a)))
+	if len(setA) < 2 {
+		return false
+	}
+	setB := tokenSet(Tokenize(TitlePrefix(b)))
+	if len(setA) != len(setB) {
+		return false
+	}
+	for t := range setA {
+		if _, ok := setB[t]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// TitleScore returns the Jaccard overlap of the tokens in the first 500 code
+// points of both titles. A title with no tokens scores 1 against identical
+// title text and 0 otherwise.
+func TitleScore(a, b string) float64 {
+	tokensA := Tokenize(TitlePrefix(a))
+	if len(tokensA) == 0 && a == b {
+		return 1
+	}
+	return Jaccard(tokensA, Tokenize(TitlePrefix(b)))
+}
+
 // Score returns the weighted similarity between two issues:
 //
 //	0.6 * Jaccard(title[:500] tokens) + 0.4 * Jaccard(body[:500] tokens)
 //
 // Field slicing is rune-based: the first 500 Unicode codepoints of each title
-// and body are tokenized. Spec §3.7. If either bounded body has no tokens,
-// identical full title strings score 1.
+// and body are tokenized. Spec §3.7. A title without tokens (punctuation,
+// emoji, one rune, stop words only) cannot overlap anything, so identical
+// full title strings of that kind score 1 when either bounded body has no
+// tokens. A title with tokens gets no such shortcut: identical one-token
+// titles score 0.6 without body overlap.
 func Score(titleA, bodyA, titleB, bodyB string) float64 {
+	titleTokensA := Tokenize(TitlePrefix(titleA))
 	bodyTokensA, bodyTokensB := Tokenize(BodyPrefix(bodyA)), Tokenize(BodyPrefix(bodyB))
-	if (len(bodyTokensA) == 0 || len(bodyTokensB) == 0) && titleA == titleB {
+	if len(titleTokensA) == 0 && titleA == titleB && (len(bodyTokensA) == 0 || len(bodyTokensB) == 0) {
 		return 1
 	}
-	titleScore := Jaccard(Tokenize(TitlePrefix(titleA)), Tokenize(TitlePrefix(titleB)))
+	titleScore := Jaccard(titleTokensA, Tokenize(TitlePrefix(titleB)))
 	bodyScore := Jaccard(bodyTokensA, bodyTokensB)
 	return titleWeight*titleScore + bodyWeight*bodyScore
 }

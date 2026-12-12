@@ -164,18 +164,41 @@ func TestScore_MissingBody(t *testing.T) {
 		name, titleA, bodyA, titleB, bodyB string
 		want                               float64
 	}{
-		{"first empty", "fix login crash", "", "fix login crash", "stack trace here", 1},
-		{"second empty", "fix login crash", "stack trace here", "fix login crash", "", 1},
+		{"first empty", "fix login crash", "", "fix login crash", "stack trace here", 0.6},
+		{"second empty", "fix login crash", "stack trace here", "fix login crash", "", 0.6},
 		{"case differs", "fix LOGIN crash", "", "fix login crash", "", 0.6},
 		{"whitespace differs", " fix\tlogin crash ", "", "fix login crash", "", 0.6},
-		{"empty bounded body", "fix login crash", strings.Repeat(" ", 500) + "trace", "fix login crash", "trace", 1},
+		{"empty bounded body", "fix login crash", strings.Repeat(" ", 500) + "trace", "fix login crash", "trace", 0.6},
 		{"punctuation only", "!!!", "", "!!!", "", 1},
+		{"one-token title", "cleanup", "", "cleanup", "", 0.6},
 		{"suffix past rune limit", strings.Repeat("界", 500) + "alpha", "", strings.Repeat("界", 500) + "beta", "", 0.6},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assertScore(t, tc.want, tc.titleA, tc.bodyA, tc.titleB, tc.bodyB)
 		})
 	}
+}
+
+func TestSameTitle(t *testing.T) {
+	for _, tc := range []struct {
+		name, a, b string
+		want       bool
+	}{
+		{"case differs", "Fix login race", "fix login race", true},
+		{"one token", "Cleanup", "Cleanup", false},
+		{"one repeated token", "fix fix", "fix fix", false},
+		{"different token sets", "fix login race", "fix login crash", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, similarity.SameTitle(tc.a, tc.b))
+		})
+	}
+}
+
+func TestTitleScore(t *testing.T) {
+	assert.InDelta(t, 2.0/3.0, similarity.TitleScore("fix login crash", "fix login"), epsilon)
+	assert.InDelta(t, 1.0, similarity.TitleScore("!!!", "!!!"), epsilon)
+	assert.InDelta(t, 0.0, similarity.TitleScore("!!!", "???"), epsilon)
 }
 
 func TestScore_Title500RuneLimit(t *testing.T) {

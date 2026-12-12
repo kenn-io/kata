@@ -27,13 +27,13 @@ func (s *lookalikeQueryRecordingStore) SearchFTSAny(_ context.Context, params db
 	return nil, nil
 }
 
-func TestRunLookalikeCheckBoundsSearchQuery(t *testing.T) {
+func TestMatchLookalikesBoundsSearchQuery(t *testing.T) {
 	store := &lookalikeQueryRecordingStore{}
 	in := &api.CreateIssueRequest{ProjectID: 7}
 	in.Body.Title = "full issue title"
 	in.Body.Body = strings.Repeat("界", 499) + "留 discard-this-suffix"
 
-	err := runLookalikeCheck(t.Context(), ServerConfig{DB: store}, in, "example-project")
+	_, err := matchLookalikes(t.Context(), ServerConfig{DB: store}, in)
 
 	require.NoError(t, err)
 	assert.Contains(t, store.query, in.Body.Title)
@@ -47,7 +47,7 @@ func TestRunLookalikeCheckBoundsSearchQuery(t *testing.T) {
 	in.Body.Title = strings.Repeat("界", 499) + "留 discarded-title-suffix"
 	in.Body.Body = "plain body"
 
-	err = runLookalikeCheck(t.Context(), ServerConfig{DB: store}, in, "example-project")
+	_, err = matchLookalikes(t.Context(), ServerConfig{DB: store}, in)
 
 	require.NoError(t, err)
 	assert.Contains(t, store.query, "plain body")
@@ -75,7 +75,7 @@ func (s *lookalikeCandidateStore) SearchFTSAny(_ context.Context, _ db.SearchFTS
 	return s.candidates, nil
 }
 
-func TestRunLookalikeCheckExactTitleGate(t *testing.T) {
+func TestMatchLookalikesExactTitleGate(t *testing.T) {
 	for _, tc := range []struct {
 		name, title      string
 		hits, qualifying int
@@ -87,7 +87,7 @@ func TestRunLookalikeCheckExactTitleGate(t *testing.T) {
 		{"scorer stop word remains searchable", "the", 0, 0, false, 0},
 		{"Unicode", "𞤢", 0, 0, true, 20},
 		{"PostgreSQL tag", "<T>", 0, 0, true, 20},
-		{"title past search prefix", strings.Repeat("x", 501), 0, 0, true, 20},
+		{"title past search prefix", strings.Repeat("x", 501), 0, 0, true, 0},
 		{"twenty qualifying FTS hits", "Inventory page crashes", 20, 20, false, 20},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -98,14 +98,14 @@ func TestRunLookalikeCheckExactTitleGate(t *testing.T) {
 			ctx := WithPrincipal(t.Context(), Principal{Kind: PrincipalDBToken, Scope: scope})
 			store := &lookalikeCandidateStore{}
 			for i := range tc.hits {
-				body := "apples"
+				title, body := "Inventory page loads", "apples"
 				if i < tc.qualifying {
-					body = in.Body.Body
+					title, body = tc.title, in.Body.Body
 					if i == 0 {
 						body = ""
 					}
 				}
-				store.candidates = append(store.candidates, db.SearchCandidate{Issue: db.Issue{UID: fmt.Sprintf("fts-%d", i), Title: tc.title, Body: body}})
+				store.candidates = append(store.candidates, db.SearchCandidate{Issue: db.Issue{UID: fmt.Sprintf("fts-%d", i), Title: title, Body: body}})
 			}
 			calls := 0
 			store.listIssues = func(params db.ListIssuesParams) ([]db.Issue, error) {
@@ -125,25 +125,18 @@ func TestRunLookalikeCheckExactTitleGate(t *testing.T) {
 				}
 				return rows, nil
 			}
-			err := runLookalikeCheck(ctx, ServerConfig{DB: store}, in, "example-project")
+			matches, err := matchLookalikes(ctx, ServerConfig{DB: store}, in)
+			require.NoError(t, err)
 			if tc.lookup {
 				assert.Equal(t, 1, calls)
 			} else {
 				assert.Zero(t, calls)
 			}
-			if tc.wantCandidates == 0 {
-				require.NoError(t, err)
-				return
-			}
-			var apiErr *api.APIError
-			require.ErrorAs(t, err, &apiErr)
-			assert.Equal(t, "duplicate_candidates", apiErr.Code)
-			matches := apiErr.Data["candidates"].([]map[string]any)
 			assert.Len(t, matches, tc.wantCandidates)
-			seen := map[any]bool{}
+			seen := map[string]bool{}
 			for _, match := range matches {
-				assert.False(t, seen[match["uid"]], "duplicate candidate %v", match["uid"])
-				seen[match["uid"]] = true
+				assert.False(t, seen[match.issue.UID], "duplicate candidate %v", match.issue.UID)
+				seen[match.issue.UID] = true
 			}
 		})
 	}
@@ -163,7 +156,7 @@ func closedLookalike(title, body, uid string) db.SearchCandidate {
 	}
 }
 
-func TestRunLookalikeCheckConflictMessageCountsClosedCandidates(t *testing.T) {
+func TestMatchLookalikesConflictMessageCountsClosedCandidates(t *testing.T) {
 	title := "printer jams on tray two"
 	body := "paper path sensor reports a jam after pickup"
 	in := &api.CreateIssueRequest{ProjectID: 3}
@@ -175,11 +168,10 @@ func TestRunLookalikeCheckConflictMessageCountsClosedCandidates(t *testing.T) {
 			closedLookalike(title, body, "01J5EXAMPLE000000000000EXA"),
 		}}
 
-		err := runLookalikeCheck(t.Context(), ServerConfig{DB: store}, in, "example-project")
+		matches, err := matchLookalikes(t.Context(), ServerConfig{DB: store}, in)
+		require.NoError(t, err)
+		apiErr := duplicateCandidatesError(lookalikeCandidates("example-project", matches))
 
-		require.Error(t, err)
-		var apiErr *api.APIError
-		require.ErrorAs(t, err, &apiErr)
 		assert.Equal(t, 409, apiErr.Status)
 		assert.Equal(t, "duplicate_candidates", apiErr.Code)
 		assert.Equal(t, "1 existing issue matches this title", apiErr.Message)
@@ -192,11 +184,10 @@ func TestRunLookalikeCheckConflictMessageCountsClosedCandidates(t *testing.T) {
 			closedLookalike(title, body, "01J5EXAMPLE000000000000EXB"),
 		}}
 
-		err := runLookalikeCheck(t.Context(), ServerConfig{DB: store}, in, "example-project")
+		matches, err := matchLookalikes(t.Context(), ServerConfig{DB: store}, in)
+		require.NoError(t, err)
+		apiErr := duplicateCandidatesError(lookalikeCandidates("example-project", matches))
 
-		require.Error(t, err)
-		var apiErr *api.APIError
-		require.ErrorAs(t, err, &apiErr)
 		assert.Equal(t, 409, apiErr.Status)
 		assert.Equal(t, "2 existing issues match this title", apiErr.Message)
 		assert.NotContains(t, apiErr.Message, "open")
