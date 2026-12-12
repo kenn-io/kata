@@ -101,35 +101,53 @@ describe('Comments', () => {
   describe('drafts kept while away', () => {
     const composer = () => screen.getByLabelText<HTMLTextAreaElement>('Comment')
 
-    it('keeps the reply target and kind', async () => {
+    it.each(['same drafts', 'reload'])('keeps the reply target and kind after %s', async (how) => {
       const drafts = new TaskDrafts()
       const first = renderComments({
         drafts,
         initialReply: { replyTo: 'target-one', kind: 'confirm', force: false },
       })
       await fireEvent.input(screen.getByLabelText('Reply evidence'), {
-        target: { value: 'Evidence typed for the confirmation' },
+        target: { value: 'Evidence typed for the confirmation with enough detail' },
       })
       first.unmount()
-      renderComments({ drafts })
+      renderComments({ drafts: how === 'reload' ? new TaskDrafts() : drafts })
       expect(screen.getByLabelText<HTMLTextAreaElement>('Reply evidence').value).toBe(
-        'Evidence typed for the confirmation',
+        'Evidence typed for the confirmation with enough detail',
       )
       expect(
         screen.getByRole('radio', { name: 'Confirm, with evidence' }).getAttribute('aria-checked'),
       ).toBe('true')
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add comment' }).disabled).toBe(
+        false,
+      )
     })
 
-    it('stays unpostable when the session renewed while the user was away', async () => {
+    it('forgets stored text when the composer is emptied', async () => {
+      renderComments({ drafts: new TaskDrafts() })
+      await fireEvent.input(composer(), { target: { value: 'Typed, then cleared' } })
+      await fireEvent.input(composer(), { target: { value: '' } })
+      cleanup()
+      renderComments({ drafts: new TaskDrafts() })
+      expect(composer().value).toBe('')
+    })
+
+    it.each(['same drafts', 'reload'])('stays unpostable after renewal with %s', async (how) => {
       const drafts = new TaskDrafts()
       const first = renderComments({ drafts, draftFenceGeneration: 1 })
       await fireEvent.input(composer(), { target: { value: 'Old authority draft' } })
       first.unmount()
+      if (how === 'reload') new TaskDrafts().renewed()
       const submit = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Add comment' })
-      const second = renderComments({ drafts, draftFenceGeneration: 1 })
-      expect(submit().disabled).toBe(false)
-      second.unmount()
-      renderComments({ drafts, draftFenceGeneration: 2 })
+      if (how === 'same drafts') {
+        const second = renderComments({ drafts, draftFenceGeneration: 1 })
+        expect(submit().disabled).toBe(false)
+        second.unmount()
+      }
+      renderComments({
+        drafts: how === 'reload' ? new TaskDrafts() : drafts,
+        draftFenceGeneration: 2,
+      })
       expect(composer().value).toBe('Old authority draft')
       expect(submit().disabled).toBe(true)
     })

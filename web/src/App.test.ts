@@ -10,13 +10,13 @@ vi.mock('./lib/kata/projection', async (importOriginal) => {
 })
 
 import App from './App.svelte'
+import { TaskDrafts } from './lib/kata/taskDrafts'
 import { normalizeKataUISnapshot } from './lib/kata/projection'
 import { preferencesStorageKey } from './lib/state/preferences'
 import { isRecord, jsonRecord, requestJSON, requestURL } from './test/fetch'
 
 describe('App', () => {
   beforeEach(() => {
-    sessionStorage.clear()
     localStorage.clear()
     document.documentElement.classList.remove('dark')
     history.replaceState(null, '', '/kata')
@@ -1663,6 +1663,53 @@ describe('App', () => {
     await waitFor(() =>
       expect(sessionStorage.getItem('kata.web.session.v1')).toContain('renewed-session'),
     )
+  })
+
+  it('fences stored task drafts before renewed workspace loading completes', async () => {
+    sessionStorage.setItem('kata.web.login-id.v1', 'login')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'expired', csrf: 'old' }),
+    )
+    const drafts = new TaskDrafts(
+      () => ['example-local'],
+      () => 'login',
+    )
+    drafts.sync('comment', 'task', { text: 'old comment', stale: false })
+    let expired = true
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(requestURL(input), window.location.origin).pathname
+        if (path === '/api/v1/ui/daemons') return Response.json(daemonRoster())
+        if (path === '/api/v1/ui/session/local')
+          return Response.json({
+            session: 'renewed',
+            csrf: 'new',
+            return_path: '/kata',
+            writable: true,
+            updates: 'poll',
+            actor_policy: 'request',
+          })
+        if (path.endsWith('/api/v1/ui/references'))
+          return Response.json({ issues: [], labels: [], owners: [], projects: [] })
+        if (expired) {
+          expired = false
+          return new Response('', {
+            status: 401,
+            headers: { 'X-Kata-Web-Authentication': 'loopback' },
+          })
+        }
+        return new Promise<Response>(() => {})
+      }),
+    )
+    render(App)
+    await waitFor(() => expect(sessionStorage.getItem('kata.web.session.v1')).toContain('renewed'))
+    const restored = new TaskDrafts(
+      () => ['example-local'],
+      () => 'login',
+    )
+    expect(restored.comments.take('task', () => false)?.fence).toBe(-1)
   })
 
   it('ignores a delayed expired-session 401 while renewed authority is loading', async () => {

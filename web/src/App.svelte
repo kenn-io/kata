@@ -4,6 +4,7 @@
   import { onMount } from 'svelte'
 
   import { commentRetryIdentity } from './lib/kata/commentRetry'
+  import { TaskDrafts } from './lib/kata/taskDrafts'
   import type {
     KataCommentReplyIntent,
     KataCreatedProject,
@@ -1464,6 +1465,8 @@
     sessionEnded?.pause()
     fenceCredentialAudit()
     clearSessionCredentials()
+    // Stored drafts predate the renewal from here on, even if the shell never mounts.
+    new TaskDrafts().renewed()
     draftFenceGeneration += 1
     return requireAuthentication()
   }
