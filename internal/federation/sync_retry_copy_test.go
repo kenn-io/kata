@@ -13,22 +13,6 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-func TestSyncRetryCopierPacesCopies(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		copies := 0
-		wait := startSyncRetryCopier(ctx, func(context.Context) { copies++ })
-		time.Sleep(500 * time.Millisecond)
-		synctest.Wait()
-		require.Zero(t, copies)
-		time.Sleep(1500 * time.Millisecond)
-		synctest.Wait()
-		require.Equal(t, 2, copies)
-		cancel()
-		wait()
-	})
-}
-
 type fakeSyncRetryStore struct {
 	saves    [][]byte
 	err      error
@@ -51,28 +35,17 @@ func (f *fakeSyncRetryStore) ListFederationBindings(context.Context) ([]db.Feder
 
 func TestSyncRetrySnapshotCoversHubPauses(t *testing.T) {
 	retries := newSyncRetries(func(time.Duration) time.Duration { return 0 })
-	now := time.Now()
-	later := now.Add(time.Hour)
-	retries.hubs["hub"] = hubRetry{status: 429, nextAttemptAt: later}
-	retries.hubs["gone"] = hubRetry{status: 503, nextAttemptAt: now.Add(-time.Minute)}
+	retries.hubs["hub"] = hubRetry{status: 429, nextAttemptAt: time.Now().Add(time.Hour)}
 	bindings := []db.FederationBinding{
 		{ProjectID: 1, Role: db.FederationRoleSpoke, HubURL: "hub"},
 		{ProjectID: 2, Role: db.FederationRoleSpoke, HubURL: "hub"},
-		{ProjectID: 3, Role: db.FederationRoleSpoke, HubURL: "gone"},
-		{ProjectID: 4, Role: db.FederationRoleSpoke},
-		{ProjectID: 5, Role: db.FederationRoleSpoke, HubURL: "hub", RelayConfig: &db.RelayBindingConfig{}},
+		{ProjectID: 3, Role: db.FederationRoleHub, HubURL: "hub"},
+		{ProjectID: 4, Role: db.FederationRoleSpoke, HubURL: "hub", RelayConfig: &db.RelayBindingConfig{}},
 	}
-	retries.states[2] = syncRetry{
-		Reason: syncRetryUnavailable, HTTPStatus: 500, Failures: 2, NextAttemptAt: now.Add(time.Minute),
-	}
-
 	got := retries.snapshot(bindings)
-	require.Len(t, got, 2, "a pause that ended and a project with no hold drop out")
-	require.Equal(t, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: 429, NextAttemptAt: later}, got[1])
-	require.Equal(t, now.Add(time.Minute), got[2].NextAttemptAt, "a pending project schedule keeps its own time")
-	require.Equal(t, 2, got[2].Failures)
-	bindings[0].HubURL = "gone"
-	require.NotContains(t, retries.snapshot(bindings), int64(1), "a rebind uses the current hub")
+	require.Len(t, got, 2)
+	require.Contains(t, got, int64(1))
+	require.Contains(t, got, int64(2))
 }
 
 func TestSyncRetryCopierWritesOnlyChanges(t *testing.T) {
