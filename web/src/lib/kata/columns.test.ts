@@ -5,12 +5,40 @@ import {
   KATA_TASK_COLUMNS_STORAGE_KEY,
   KATA_TASK_COLUMN_WIDTHS_STORAGE_KEY,
   defaultKataTaskColumnVisibility,
-  loadKataTaskColumnVisibility,
-  loadKataTaskColumnWidths,
-  persistKataTaskColumnVisibility,
-  persistKataTaskColumnWidths,
+  loadKataTaskColumnVisibility as actualloadKataTaskColumnVisibility,
+  loadKataTaskColumnWidths as actualloadKataTaskColumnWidths,
+  persistKataTaskColumnVisibility as actualpersistKataTaskColumnVisibility,
+  persistKataTaskColumnWidths as actualpersistKataTaskColumnWidths,
   summarizeBlockedBy,
 } from './columns'
+
+type TestStorage = Pick<Storage, 'getItem' | 'setItem'>
+function withStorage<T>(storage: TestStorage, run: () => T): T {
+  vi.stubGlobal('localStorage', storage)
+  try {
+    return run()
+  } finally {
+    vi.unstubAllGlobals()
+  }
+}
+function loadKataTaskColumnVisibility(storage: TestStorage) {
+  return withStorage(storage, actualloadKataTaskColumnVisibility)
+}
+function loadKataTaskColumnWidths(storage: TestStorage) {
+  return withStorage(storage, actualloadKataTaskColumnWidths)
+}
+function persistKataTaskColumnVisibility(
+  value: Parameters<typeof actualpersistKataTaskColumnVisibility>[0],
+  storage: TestStorage,
+) {
+  return withStorage(storage, () => actualpersistKataTaskColumnVisibility(value))
+}
+function persistKataTaskColumnWidths(
+  value: Parameters<typeof actualpersistKataTaskColumnWidths>[0],
+  storage: TestStorage,
+) {
+  return withStorage(storage, () => actualpersistKataTaskColumnWidths(value))
+}
 
 describe('Kata task column visibility', () => {
   it('shows Project and hides ID and Blocked by by default', () => {

@@ -28,6 +28,7 @@
     CopyValue,
     PageHeader,
     SplitResizeHandle,
+    Setting,
     copyToClipboard,
     overlayScrollbars,
     showFlash,
@@ -499,33 +500,40 @@
     showRows(pinnedRows)
   })
 
+  function sortSetting(): Setting<KataTaskSort> {
+    return new Setting(SORT_STORAGE_KEY, DEFAULT_KATA_TASK_SORT, {
+      parse(raw) {
+        try {
+          const parsed = JSON.parse(raw) as Partial<KataTaskSort> | null
+          const validKeys: KataTaskSortKey[] = [
+            'priority',
+            'title',
+            'updated',
+            'owner',
+            'id',
+            'due',
+          ]
+          if (
+            parsed?.key &&
+            validKeys.includes(parsed.key) &&
+            (parsed.direction === 'asc' || parsed.direction === 'desc')
+          )
+            return { key: parsed.key, direction: parsed.direction }
+        } catch {
+          return undefined
+        }
+        return undefined
+      },
+      format: JSON.stringify,
+    })
+  }
+
   function loadSort(): KataTaskSort {
-    if (typeof window === 'undefined') return DEFAULT_KATA_TASK_SORT
-    try {
-      const raw = window.localStorage.getItem(SORT_STORAGE_KEY)
-      if (!raw) return DEFAULT_KATA_TASK_SORT
-      const parsed = JSON.parse(raw) as Partial<KataTaskSort>
-      const validKeys: KataTaskSortKey[] = ['priority', 'title', 'updated', 'owner', 'id', 'due']
-      if (
-        parsed.key &&
-        validKeys.includes(parsed.key) &&
-        (parsed.direction === 'asc' || parsed.direction === 'desc')
-      ) {
-        return { key: parsed.key, direction: parsed.direction }
-      }
-    } catch {
-      // Corrupt — fall back to defaults silently.
-    }
-    return DEFAULT_KATA_TASK_SORT
+    return sortSetting().value
   }
 
   function persistSort(next: KataTaskSort) {
-    if (typeof window === 'undefined') return
-    try {
-      window.localStorage.setItem(SORT_STORAGE_KEY, JSON.stringify(next))
-    } catch {
-      // Storage unavailable — best-effort.
-    }
+    sortSetting().set(next)
   }
 
   function handleSortClick(key: KataTaskSortKey) {

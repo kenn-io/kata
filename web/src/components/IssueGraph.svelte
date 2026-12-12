@@ -2,7 +2,7 @@
   import type { Snippet } from 'svelte'
   import ELK, { type ElkNode } from 'elkjs/lib/elk.bundled.js'
   import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left'
-  import { Card, FilterDropdown } from '@kenn-io/kit-ui'
+  import { Card, FilterDropdown, Setting } from '@kenn-io/kit-ui'
   import {
     Background,
     BackgroundVariant,
@@ -283,34 +283,25 @@
     }
   }
 
-  function graphPreferenceStorage(): Storage | null {
-    try {
-      return globalThis.localStorage ?? null
-    } catch {
-      return null
-    }
+  function graphSetting(): Setting<KataGraphPreferences> {
+    return new Setting(graphPreferencesStorageKey, defaultGraphPreferences, {
+      parse(raw) {
+        try {
+          return normalizeGraphPreferences(JSON.parse(raw))
+        } catch {
+          return undefined
+        }
+      },
+      format: JSON.stringify,
+    })
   }
 
   function readGraphPreferences(): KataGraphPreferences {
-    try {
-      const storage = graphPreferenceStorage()
-      if (!storage) return defaultGraphPreferences
-      return normalizeGraphPreferences(
-        JSON.parse(storage.getItem(graphPreferencesStorageKey) ?? 'null'),
-      )
-    } catch {
-      return defaultGraphPreferences
-    }
+    return graphSetting().value
   }
 
   function writeGraphPreferences(preferences: KataGraphPreferences): void {
-    try {
-      const storage = graphPreferenceStorage()
-      if (!storage) return
-      storage.setItem(graphPreferencesStorageKey, JSON.stringify(preferences))
-    } catch {
-      // localStorage may be unavailable in private or quota-restricted contexts.
-    }
+    graphSetting().set(preferences)
   }
 
   function optionLabel<T extends string>(
