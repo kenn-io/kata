@@ -103,9 +103,10 @@ a:hover {
   text-align: left;
 }
 
-.loading-heading {
-  font-size: var(--font-size-md);
-  font-weight: 400;
+.loading-center {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
 }
 
 /* Drawer and banner close buttons get a full 44×44 touch target on phones and touch

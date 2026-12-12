@@ -26,6 +26,7 @@
     Avatar,
     Chip,
     CopyValue,
+    EmptyState,
     PageHeader,
     SplitResizeHandle,
     Setting,
@@ -88,6 +89,8 @@
     empty?: Snippet | undefined
     /** Whose attention the badges read; see AttentionViewer. */
     viewer?: AttentionViewer | undefined
+    /** A search or filter is narrowing the list. */
+    filtered?: boolean
   }
 
   const EMPTY_READY_ISSUE_UIDS: ReadonlySet<string> = new Set()
@@ -119,6 +122,7 @@
     onOpenGraph = undefined,
     empty = undefined,
     viewer = undefined,
+    filtered = false,
   }: Props = $props()
 
   const SORT_STORAGE_KEY = 'kata:issue-sort/v1'
@@ -1366,7 +1370,16 @@
           onfocusout={handleRowsFocusOut}
         >
           {#if visibleRootIssues.length === 0}
-            <div class="empty">No tasks</div>
+            {#if filtered}
+              <EmptyState
+                align="top"
+                role="status"
+                title="No tasks match"
+                description="Adjust the search or clear filters."
+              />
+            {:else}
+              <EmptyState align="top" role="status" title="No tasks" />
+            {/if}
           {/if}
 
           {#if hasTemporaryReveal || isProjectScoped || shouldFlatten || currentView.name === 'inbox'}
@@ -1851,13 +1864,6 @@
     flex: 1;
     overflow: auto;
     padding: 0 0 12px;
-  }
-
-  .empty {
-    padding: 48px 12px;
-    color: var(--text-muted);
-    font-size: var(--font-size-md);
-    text-align: center;
   }
 
   .group {

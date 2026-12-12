@@ -1521,6 +1521,7 @@
         lead={firstRun ? firstTask : undefined}
         {viewer}
         toolbar={filtersToolbar}
+        filtered={Boolean(searchFilters.query.trim() || searchFilters.owner || searchFilters.label)}
         headerAccessory={projectRecurrences}
         layoutControl={viewName === 'all' ? layoutControl : undefined}
         now={connectionNow}
