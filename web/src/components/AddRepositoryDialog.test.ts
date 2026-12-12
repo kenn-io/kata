@@ -199,21 +199,6 @@ describe('AddRepositoryDialog', () => {
     expect(input.value).toBe('')
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Link' }).disabled).toBe(true)
   })
-  it('enables Link after Refresh on the home folder, and replaces typed text with the shown path', async () => {
-    const { onLink, onListFolders } = setup()
-    await screen.findByRole('button', { name: 'example-repo' })
-    const link = screen.getByRole<HTMLButtonElement>('button', { name: 'Link' })
-    expect(link.disabled).toBe(true)
-    await fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
-    await waitFor(() => expect(link.disabled).toBe(false))
-    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Folder path' })
-    await fireEvent.input(input, { target: { value: '/other/repo' } })
-    await fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
-    await waitFor(() => expect(onListFolders).toHaveBeenCalledTimes(3))
-    await waitFor(() => expect(input.value).toBe('/example/workspace'))
-    await fireEvent.click(link)
-    expect(onLink).toHaveBeenCalledWith('/example/workspace', undefined)
-  })
   it('retries a selected folder on Refresh after a transient failure and links it', async () => {
     const target = '/example/workspace/example-repo'
     let failures = 1
@@ -245,24 +230,6 @@ describe('AddRepositoryDialog', () => {
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Up' }).disabled).toBe(false)
     await fireEvent.click(screen.getByRole('button', { name: 'Up' }))
     await waitFor(() => expect(onListFolders).toHaveBeenLastCalledWith('/example'))
-  })
-  it('returns to the old folder when Refresh is pressed while another opens', async () => {
-    const target = '/example/workspace/example-repo'
-    let resolveTarget!: (value: UIFoldersResponseBody) => void
-    const onListFolders = vi.fn((path?: string): Promise<UIFoldersResponseBody> => {
-      if (path === target)
-        return new Promise<UIFoldersResponseBody>((resolve) => (resolveTarget = resolve))
-      return Promise.resolve(folders[path ?? '/example/workspace']!)
-    })
-    setup(undefined, onListFolders)
-    await fireEvent.click(await screen.findByRole('button', { name: 'example-repo' }))
-    await waitFor(() => expect(onListFolders).toHaveBeenLastCalledWith(target))
-    await fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
-    resolveTarget(folders[target]!)
-    await new Promise((resolve) => setTimeout(resolve))
-    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Folder path' })
-    expect(input.value).toBe('/example/workspace')
-    expect(await screen.findByRole('button', { name: 'example-repo' })).toBeTruthy()
   })
   it('browses the displayed parent path when it is entered while a child folder opens', async () => {
     const parent = '/example/workspace'

@@ -52,12 +52,6 @@
       linkGeneration++
     }
   })
-  // Enter on the shown path chooses it, like opening or refreshing a folder.
-  function chooseOnEnter(event: KeyboardEvent): void {
-    const input = event.target instanceof HTMLInputElement ? event.target : undefined
-    if (event.key === 'Enter' && !event.isComposing && input?.type === 'text')
-      chosen = path.trim() !== ''
-  }
   const unquote = (value: string) => value.match(/^\s*"([^"]+)"\s*$/)?.[1] ?? value
   async function load(nextPath?: string): Promise<void> {
     if (nextPath !== undefined) {
@@ -114,7 +108,7 @@
   }}
 >
   <div class="repo-picker">
-    <fieldset class="repo-browser" disabled={linking} onkeydowncapture={chooseOnEnter}>
+    <fieldset class="repo-browser" disabled={linking}>
       <FolderBrowser
         path={listing?.path ?? path}
         {parent}
