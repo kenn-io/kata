@@ -450,6 +450,9 @@ func TestCreate_ConflictReportsExistingIssues(t *testing.T) {
 						for _, ref := range refs {
 							assert.Contains(t, lines[0], ref)
 						}
+						if code == "duplicate_candidates" {
+							assert.Contains(t, lines[0], refs[0]+" (open)")
+						}
 						return
 					}
 					var envelope struct {
@@ -480,6 +483,22 @@ func TestCreate_ConflictReportsExistingIssues(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCreate_ConflictReportsClosedCandidateReason(t *testing.T) {
+	env := testenv.New(t)
+	dir, _ := initLocalBoundWorkspace(t, env, "example-project")
+	ref := strings.TrimSpace(runCLI(t, env, dir, "--quiet", "--as", "test-agent", "create",
+		"fix login crash", "--body", "login crashes on startup"))
+	runCLI(t, env, dir, "--as", "test-agent", "close", ref, "--done",
+		"--message", "Fixed the startup crash by guarding the nil session.", "--test", "go test ./...")
+
+	_, stderr, err := executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL),
+		"--workspace", dir, "--as", "test-agent", "--agent", "create", "fix login crash", "--body", "login crashes on startup")
+
+	requireCLIError(t, err, ExitConflict)
+	line, _, _ := strings.Cut(stderr, "\n")
+	assert.Equal(t, "ERR create conflict: 1 existing issue matches this title (example-project#"+ref+" (closed: done))", line)
 }
 
 // TestCreate_IdempotentReuseHumanModeOmitsLinksSummary pins that a
