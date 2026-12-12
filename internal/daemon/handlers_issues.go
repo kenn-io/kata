@@ -1716,7 +1716,7 @@ func matchLookalikes(ctx context.Context, cfg ServerConfig, in *api.CreateIssueR
 	candidates, err := cfg.DB.SearchFTSAny(ctx, db.SearchFTSParams{
 		ProjectID: in.ProjectID, Query: similarity.LookalikeQuery(in.Body.Title, body),
 		TitleQuery: similarity.TitlePrefix(in.Body.Title), TitleBody: body, TitleOnly: ignoreBody,
-		Limit: 20, IssueScope: issueScopeFromContext(ctx),
+		Limit: 20, ExcludeLabels: in.Body.LookalikeExcludeLabels, IssueScope: issueScopeFromContext(ctx),
 	})
 	if err != nil {
 		return nil, internalAPIError(err)
@@ -1744,7 +1744,7 @@ func matchLookalikes(ctx context.Context, cfg ServerConfig, in *api.CreateIssueR
 	if len(matched) < 20 && (len(candidates) == 20 || !titleHasWord) {
 		exact, err := cfg.DB.ListIssues(ctx, db.ListIssuesParams{
 			ProjectID: in.ProjectID, ExactTitle: in.Body.Title, Limit: 20,
-			ShortestBodyFirst: true, IssueScope: issueScopeFromContext(ctx),
+			ShortestBodyFirst: true, ExcludeLabels: in.Body.LookalikeExcludeLabels, IssueScope: issueScopeFromContext(ctx),
 		})
 		if err != nil {
 			return nil, internalAPIError(err)

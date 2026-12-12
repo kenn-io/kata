@@ -521,9 +521,10 @@ type CreateIssueRequest struct {
 		Labels   []string                `json:"labels,omitempty"`
 		Links    []CreateInitialLinkBody `json:"links,omitempty"`
 		ForceNew bool                    `json:"force_new,omitempty,omitzero"`
-		// LookalikeBody tunes the look-alike check and does not change the
-		// created issue, so it stays out of the idempotency fingerprint.
-		LookalikeBody string `json:"lookalike_body,omitempty" enum:"ignore," doc:"ignore: the body is fixed client text, so the look-alike check compares titles only."`
+		// The lookalike_* fields tune the look-alike check and do not change
+		// the created issue, so they stay out of the idempotency fingerprint.
+		LookalikeBody          string   `json:"lookalike_body,omitempty" enum:"ignore," doc:"ignore: the body is fixed client text, so the look-alike check compares titles only."`
+		LookalikeExcludeLabels []string `json:"lookalike_exclude_labels,omitempty" doc:"Issues carrying any of these labels are left out of the look-alike check."`
 		// Metadata is optional initial issue metadata. Keys are validated
 		// against metadata.IssueRegistry (reserved keys through their type
 		// validator; unknown keys pass opaquely). JSON null values are

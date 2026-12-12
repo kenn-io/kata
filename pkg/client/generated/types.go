@@ -1325,10 +1325,13 @@ type CreateIssueRequestBody struct {
 
 	// LookalikeBody ignore: the body is fixed client text, so the look-alike check compares titles only.
 	LookalikeBody *CreateIssueRequestBodyLookalikeBody `json:"lookalike_body,omitempty"`
-	Metadata      map[string]any                       `json:"metadata,omitempty"`
-	Owner         *string                              `json:"owner,omitempty"`
-	Priority      *int64                               `json:"priority,omitempty"`
-	Title         string                               `json:"title" validate:"required"`
+
+	// LookalikeExcludeLabels Issues carrying any of these labels are left out of the look-alike check.
+	LookalikeExcludeLabels []string       `json:"lookalike_exclude_labels,omitempty"`
+	Metadata               map[string]any `json:"metadata,omitempty"`
+	Owner                  *string        `json:"owner,omitempty"`
+	Priority               *int64         `json:"priority,omitempty"`
+	Title                  string         `json:"title" validate:"required"`
 }
 
 func (c CreateIssueRequestBody) Validate() error {

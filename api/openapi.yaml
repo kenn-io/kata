@@ -1085,6 +1085,11 @@ components:
             - ignore
             - ""
           type: string
+        lookalike_exclude_labels:
+          description: Issues carrying any of these labels are left out of the look-alike check.
+          items:
+            type: string
+          type: array
         metadata:
           additionalProperties: true
           type: object

@@ -119,6 +119,7 @@ func TestMatchLookalikesExactTitleGate(t *testing.T) {
 			in := &api.CreateIssueRequest{ProjectID: 7}
 			in.Body.Title = tc.title
 			in.Body.Body = "apples bananas cherries dates elderberries figs grapes hazelnuts"
+			in.Body.LookalikeExcludeLabels = []string{"kata-plan"}
 			scope := &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: "01HAAAAAAAAAAAAAAAAAAAAAAA", RootIssueUID: "01HBBBBBBBBBBBBBBBBBBBBBBB"}
 			ctx := WithPrincipal(t.Context(), Principal{Kind: PrincipalDBToken, Scope: scope})
 			store := &lookalikeCandidateStore{}
@@ -141,6 +142,7 @@ func TestMatchLookalikesExactTitleGate(t *testing.T) {
 				require.Equal(t, scope, params.IssueScope)
 				require.Equal(t, 20, params.Limit)
 				require.True(t, params.ShortestBodyFirst)
+				require.Equal(t, []string{"kata-plan"}, params.ExcludeLabels)
 				rows := make([]db.Issue, 20)
 				for i := range rows {
 					rows[i] = db.Issue{UID: fmt.Sprintf("exact-%d", i), Title: tc.title}

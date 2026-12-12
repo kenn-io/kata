@@ -872,11 +872,13 @@ func TestCreate_LookalikeFlagsRequireDaemonAPI(t *testing.T) {
 	env, dir, _ := setupCLIWorkspace(t)
 	old, creates := lookalikeOptionsDaemon(t, env, "0.124.0")
 
-	_, err := runCLICapture(t, old, dir, "create", "fix login race", "--boilerplate-body")
+	for _, flag := range [][]string{{"--boilerplate-body"}, {"--lookalike-exclude-label", "kata-plan"}} {
+		_, err := runCLICapture(t, old, dir, append([]string{"create", "fix login race"}, flag...)...)
 
-	cli := requireCLIError(t, err, ExitValidation)
-	assert.Equal(t, "daemon_api_too_old", cli.Code)
-	assert.Contains(t, cli.Message, "requires daemon API 0.125.0")
+		cli := requireCLIError(t, err, ExitValidation)
+		assert.Equal(t, "daemon_api_too_old", cli.Code)
+		assert.Contains(t, cli.Message, "requires daemon API 0.125.0")
+	}
 	assert.Empty(t, *creates)
 }
 
@@ -884,11 +886,13 @@ func TestCreate_LookalikeFlagsReachDaemon(t *testing.T) {
 	env, dir, _ := setupCLIWorkspace(t)
 	current, creates := lookalikeOptionsDaemon(t, env, "0.125.0")
 
-	_, err := runCLICapture(t, current, dir, "create", "fix login race", "--boilerplate-body")
+	_, err := runCLICapture(t, current, dir, "create", "fix login race", "--boilerplate-body",
+		"--lookalike-exclude-label", "kata-plan", "--lookalike-exclude-label", "wip")
 
 	require.NoError(t, err)
 	require.Len(t, *creates, 1)
 	var sent map[string]any
 	require.NoError(t, json.Unmarshal((*creates)[0], &sent))
 	assert.Equal(t, "ignore", sent["lookalike_body"])
+	assert.Equal(t, []any{"kata-plan", "wip"}, sent["lookalike_exclude_labels"])
 }

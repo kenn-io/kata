@@ -58,6 +58,7 @@ stays unset.
 	}
 	var idempotencyKey string
 	var forceNew, boilerplateBody bool
+	var lookalikeExcludeLabels []string
 	cmd.Flags().StringVar(&src.Body, "body", "", "issue body")
 	cmd.Flags().StringVar(&src.File, "body-file", "", "read body from file")
 	cmd.Flags().BoolVar(&src.Stdin, "body-stdin", false, "read body from stdin")
@@ -81,6 +82,7 @@ stays unset.
 	cmd.Flags().StringVar(&idempotencyKey, "idempotency-key", "", "send Idempotency-Key header for safe retry")
 	cmd.Flags().BoolVar(&forceNew, "force-new", false, "bypass look-alike soft-block (idempotency still wins)")
 	cmd.Flags().BoolVar(&boilerplateBody, "boilerplate-body", false, "the body is fixed client text: compare titles only when checking for look-alikes")
+	cmd.Flags().StringSliceVar(&lookalikeExcludeLabels, "lookalike-exclude-label", nil, "leave issues with this label out of the look-alike check (repeatable)")
 
 	// RunE is set after flag registration so we can reference cmd.Flags().Changed.
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
@@ -138,7 +140,7 @@ stays unset.
 		if err != nil {
 			return err
 		}
-		if boilerplateBody {
+		if boilerplateBody || len(lookalikeExcludeLabels) > 0 {
 			if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, apiVersionLookalikeOptions, "create look-alike options"); err != nil {
 				return err
 			}
@@ -208,6 +210,9 @@ stays unset.
 		}
 		if boilerplateBody {
 			req.LookalikeBody = new(generated.Ignore)
+		}
+		if len(lookalikeExcludeLabels) > 0 {
+			req.LookalikeExcludeLabels = lookalikeExcludeLabels
 		}
 		apiClient, err := project.generatedClient()
 		if err != nil {

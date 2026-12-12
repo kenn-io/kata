@@ -13,6 +13,8 @@ export interface CreateIssueRequestBody {
   links?: CreateInitialLinkBody[]
   /** ignore: the body is fixed client text, so the look-alike check compares titles only. */
   lookalike_body?: CreateIssueRequestBodyLookalikeBody
+  /** Issues carrying any of these labels are left out of the look-alike check. */
+  lookalike_exclude_labels?: string[]
   metadata?: CreateIssueRequestBodyMetadata
   owner?: string
   priority?: number
