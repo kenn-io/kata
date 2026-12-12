@@ -102,6 +102,7 @@
     mutationMessage?: string | undefined
     draftResetGeneration: number
     draftFenceGeneration?: number | undefined
+    lastTaskDraftFence?: number | undefined
     ownerOptions: TypeaheadOption[]
     preferences?: Preferences | undefined
     daemons?: WebDaemonInfo[] | undefined
@@ -209,6 +210,7 @@
     mutationMessage = undefined,
     draftResetGeneration,
     draftFenceGeneration = 0,
+    lastTaskDraftFence = $bindable(0),
     ownerOptions,
     preferences = defaultPreferences,
     daemons = [],
@@ -759,7 +761,6 @@
   // new login never sees it. A renewal clears descriptions here, while comments
   // stay and the composer blocks posting them until edited.
   const taskDrafts = new TaskDrafts(() => [activeDaemonID ?? 'direct'], loadLoginID)
-  let lastTaskDraftFence = 0
   $effect(() => {
     const generation = draftFenceGeneration
     if (generation !== lastTaskDraftFence) taskDrafts.renewed()

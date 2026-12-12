@@ -1689,7 +1689,7 @@ describe('App', () => {
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
         const path = new URL(requestURL(input), window.location.origin).pathname
-        if (path === '/api/v1/ui/daemons') return Response.json({ daemons: [...daemonRoster().daemons, { id: 'example-remote', url: 'https://daemon.example', default: false, auth: 'token', health: 'connected' }] })
+        if (path === '/api/v1/ui/daemons') return Response.json(daemonRoster())
         if (path === '/api/v1/ui/session/local')
           return Response.json({
             session: 'renewed',
@@ -1721,15 +1721,20 @@ describe('App', () => {
     expect
       .soft(restored.comments.take('task', () => false))
       .toMatchObject({ text: 'old comment', fence: -1 })
-    drafts.sync('body', 'new-task', { text: 'new body', start: '', titleStart: '', conflict: false, fromWrite: false })
+    drafts.sync('body', 'new-task', {
+      text: 'new body',
+      start: '',
+      titleStart: '',
+      conflict: false,
+      fromWrite: false,
+    })
     drafts.sync('comment', 'new-task', encodeComment({ text: 'new comment', fence: 0 }, 0))
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Switch Kata daemon: example-local' })).not.toBeDisabled())
-    await fireEvent.click(screen.getByRole('button', { name: 'Switch Kata daemon: example-local' }))
-    await fireEvent.click(screen.getByRole('menuitemradio', { name: /example-remote/ }))
-    await screen.findByRole('button', { name: 'Switch Kata daemon: example-remote' })
-    await fireEvent.click(screen.getByRole('button', { name: 'Switch Kata daemon: example-remote' }))
-    await fireEvent.click(screen.getByRole('menuitemradio', { name: /example-local/ }))
-    await screen.findByRole('button', { name: 'Switch Kata daemon: example-local' })
+    history.replaceState(null, '', '/kata?issue=abc4')
+    await fireEvent(window, new PopStateEvent('popstate'))
+    await screen.findByRole('heading', { name: 'Page not found' })
+    history.replaceState(null, '', '/kata')
+    await fireEvent(window, new PopStateEvent('popstate'))
+    await screen.findByRole('region', { name: 'Kata workspace' })
     expect(restored.bodies.take('new-task', () => false)?.text).toBe('new body')
     expect(restored.comments.take('new-task', () => false)?.fence).toBeUndefined()
   })

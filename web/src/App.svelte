@@ -196,6 +196,7 @@
   })
   let mutationState = $state<MutationState>({ kind: 'idle' })
   let draftFenceGeneration = $state(0)
+  let lastTaskDraftFence = $state(0)
   let pendingCreate:
     | { title: string; parentIssueUID?: string; projectUID: string; key: string }
     | undefined
@@ -1961,6 +1962,7 @@
         mutationMessage={mutationMessage(mutationState)}
         draftResetGeneration={authority.cursor}
         {draftFenceGeneration}
+        bind:lastTaskDraftFence
         {preferences}
         daemons={daemonInfos}
         {repositoryLinkingAllowed}
