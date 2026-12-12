@@ -197,4 +197,59 @@ describe('AddRepositoryDialog', () => {
     expect(input.value).toBe('')
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Link' }).disabled).toBe(true)
   })
+  it('keeps Link disabled after refreshing the initial home folder', async () => {
+    setup()
+    await screen.findByRole('button', { name: 'example-repo' })
+    await fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh' })).toBeTruthy())
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Link' }).disabled).toBe(true)
+  })
+  it('keeps a typed path when Refresh is pressed', async () => {
+    const { onLink, onListFolders } = setup()
+    await screen.findByRole('button', { name: 'example-repo' })
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Folder path' })
+    await fireEvent.input(input, { target: { value: '/other/repo' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => expect(onListFolders).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(onListFolders).toHaveBeenLastCalledWith('/example/workspace'))
+    await new Promise((resolve) => setTimeout(resolve))
+    expect(input.value).toBe('/other/repo')
+    await fireEvent.click(screen.getByRole('button', { name: 'Link' }))
+    expect(onLink).toHaveBeenCalledWith('/other/repo', undefined)
+  })
+  it('clears the old folder rows when opening a folder fails', async () => {
+    const onListFolders = vi.fn(async (path?: string): Promise<UIFoldersResponseBody> => {
+      if (path === '/example/workspace/example-repo') throw new Error('Permission denied.')
+      return folders[path ?? '/example/workspace']!
+    })
+    setup(undefined, onListFolders)
+    await fireEvent.click(await screen.findByRole('button', { name: 'example-repo' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('Permission denied.')
+    expect(screen.queryByRole('button', { name: 'example-repo' })).toBeNull()
+    expect(screen.queryByText('No folders here.')).toBeNull()
+  })
+  it('does not say "No folders here." before the first listing arrives', async () => {
+    setup(
+      undefined,
+      vi.fn(() => new Promise<UIFoldersResponseBody>(() => {})),
+    )
+    expect(screen.queryByText('No folders here.')).toBeNull()
+  })
+  it('does not say "No folders here." when the first listing fails', async () => {
+    setup(
+      undefined,
+      vi.fn(async () => {
+        throw new Error('Permission denied.')
+      }),
+    )
+    await screen.findByRole('alert')
+    expect(screen.queryByText('No folders here.')).toBeNull()
+  })
+  it('says "No folders here." for an empty folder', async () => {
+    setup(
+      undefined,
+      vi.fn(async () => folders['/example/workspace/example-repo']!),
+    )
+    expect(await screen.findByText('No folders here.')).toBeTruthy()
+  })
 })

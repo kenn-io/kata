@@ -48,10 +48,15 @@
   })
   const unquote = (value: string) => value.match(/^\s*"([^"]+)"\s*$/)?.[1] ?? value
   async function load(nextPath?: string): Promise<void> {
+    // Refresh re-reads the listed folder; it leaves the typed text and the choice alone.
+    let refresh = false
     if (nextPath !== undefined) {
       nextPath = unquote(nextPath)
-      path = nextPath
-      chosen = true
+      refresh = nextPath === listing?.path
+      if (!refresh) {
+        path = nextPath
+        chosen = true
+      }
     }
     const requestedPath = path
     const editGeneration = pathEditGeneration
@@ -62,11 +67,14 @@
       const next = await onListFolders(nextPath)
       if (generation === loadGeneration) {
         listing = next
-        if (editGeneration === pathEditGeneration && path === requestedPath) path = next.path
+        if (!refresh && editGeneration === pathEditGeneration && path === requestedPath)
+          path = next.path
       }
     } catch (err) {
-      if (generation === loadGeneration)
+      if (generation === loadGeneration) {
+        listing = undefined
         readError = err instanceof Error && err.message ? err.message : "Can't open this folder."
+      }
     }
   }
   async function link(): Promise<void> {
@@ -104,6 +112,7 @@
         path={listing?.path ?? ''}
         parent={listing?.parent ?? ''}
         folders={listing?.folders ?? []}
+        emptyLabel={listing ? 'No folders here.' : ''}
         bind:text={
           () => path,
           (value: string) => {
