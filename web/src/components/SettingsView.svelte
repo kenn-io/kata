@@ -65,9 +65,18 @@
     ...(backupsAvailable && attachments ? [{ id: 'attachments', label: 'Attachments' }] : []),
     ...(credentialsAvailable || accessAvailable ? [{ id: 'access', label: 'Access' }] : []),
   ])
+
+  let container = $state<HTMLDivElement>()
+  $effect(() => {
+    void active
+    void categories
+    container
+      ?.querySelector<HTMLElement>('.kit-settings__nav-item[aria-current="true"]')
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  })
 </script>
 
-<div class="settings-view" onfocusin={keepFocusedPillInView}>
+<div class="settings-view" bind:this={container} onfocusin={keepFocusedPillInView}>
   <h2 class="settings-heading">Settings</h2>
   <SettingsLayout
     {categories}
@@ -146,6 +155,25 @@
 
   .settings-view :global(.kit-settings) {
     background: var(--bg-surface);
+  }
+
+  /* Kata keeps its categories in one horizontal strip above the panel. */
+  .settings-view :global(.kit-settings--top .kit-settings__sidebar) {
+    flex-wrap: nowrap;
+    overflow-y: hidden;
+    max-height: none;
+  }
+
+  .settings-view :global(.kit-settings--top .kit-settings__nav) {
+    flex: none;
+    flex-wrap: nowrap;
+    gap: 2px;
+    padding: 2px;
+  }
+
+  .settings-view :global(.kit-settings--top .kit-settings__nav-item) {
+    white-space: nowrap;
+    overflow-wrap: normal;
   }
 
   /* The panel supplies the gutters. The column is the same width on every
