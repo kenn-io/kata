@@ -152,9 +152,9 @@ describe('Comments', () => {
       expect(submit().disabled).toBe(true)
     })
 
-    it.each([{ when: 'after the post succeeds' }, { when: 'while the post runs' }])(
-      'shows an empty composer when the user leaves $when',
-      async ({ when }) => {
+    it.each(['after the post succeeds', 'while the post runs'])(
+      'shows an empty composer when the user leaves %s',
+      async (when) => {
         const drafts = new TaskDrafts()
         const post = deferred<boolean>()
         if (when === 'after the post succeeds') post.resolve(true)

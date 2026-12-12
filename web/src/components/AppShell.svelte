@@ -759,11 +759,10 @@
   // new login never sees it. A renewal clears descriptions here, while comments
   // stay and the composer blocks posting them until edited.
   const taskDrafts = new TaskDrafts(() => [activeDaemonID ?? 'direct'], loadLoginID)
-  let lastTaskDraftFence: number | undefined
+  let lastTaskDraftFence: number | null = null
   $effect(() => {
     const generation = draftFenceGeneration
-    if (lastTaskDraftFence !== undefined && generation !== lastTaskDraftFence)
-      taskDrafts.bodies.clear()
+    if (lastTaskDraftFence !== null && generation !== lastTaskDraftFence) taskDrafts.bodies.clear()
     lastTaskDraftFence = generation
   })
   let firstDraft = $state('')

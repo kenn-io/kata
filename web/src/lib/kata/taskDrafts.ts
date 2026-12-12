@@ -160,7 +160,6 @@ export class TaskDrafts {
   }
 
   renewed(): void {
-    this.bodies.clear()
     this.storage.set(draftKey('epoch'), String(this.epoch() + 1))
   }
 

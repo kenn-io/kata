@@ -1461,17 +1461,13 @@
     return advertisedAuthentication === 'login' ? 'login' : 'launch'
   }
 
-  // Stored drafts predate the renewal from here on, even if the shell never mounts.
-  function advanceDraftFence(): void {
-    new TaskDrafts().renewed()
-    draftFenceGeneration += 1
-  }
-
   function rejectCredentialsAndRequireAuthentication(): boolean {
     sessionEnded?.pause()
     fenceCredentialAudit()
     clearSessionCredentials()
-    advanceDraftFence()
+    // Stored drafts predate the renewal from here on, even if the shell never mounts.
+    new TaskDrafts().renewed()
+    draftFenceGeneration += 1
     return requireAuthentication()
   }
 
