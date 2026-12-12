@@ -478,7 +478,7 @@ send it as `If-Match`. Create calls do not use a revision.
 
 `kata_create` supports `force_new`, and `lookalike_body: "ignore"` for a body
 that is fixed client text: the [look-alike check](cli.md#issue-lifecycle) then
-compares titles only. `lookalike_body` needs daemon API `0.125.0` or newer.
+compares titles only. `lookalike_body` needs daemon API `0.126.0` or newer.
 `kata_claim` supports `force`,
 `if_unowned`, and an optional `ttl_seconds` from 60 through 86400; a timed
 claim renews when the same actor repeats it, and the result includes the

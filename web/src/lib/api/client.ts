@@ -91,9 +91,10 @@ export async function fetchAttachmentBlob(url: string): Promise<Blob> {
   const response = await generatedFetch(applicationURL(url), { method: 'GET' })
   if (!response.ok) {
     const body = (await response.json().catch(() => undefined)) as
-      | { error?: { code?: string } }
+      | { error?: { code?: string; hint?: string } }
       | undefined
-    throw new Error(body?.error?.code ?? 'docbank_unreachable')
+    const code = body?.error?.code ?? 'docbank_unreachable'
+    throw new Error(body?.error?.hint ? `${code}: ${body.error.hint}` : code)
   }
   return response.blob()
 }

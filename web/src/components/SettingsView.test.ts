@@ -21,6 +21,7 @@ function renderView(active: SettingsSection, backupsAvailable: boolean) {
       onSelect: vi.fn(),
       general: text('Time zone row'),
       backups: text('Backup rows'),
+      attachments: text('Docbank rows'),
       search: text('Search rows'),
       credentials: text('Credential rows'),
       access: text('Access rows'),
@@ -35,18 +36,22 @@ describe('SettingsView', () => {
   test.each([
     ['appearance', false],
     ['backups', true],
+    ['attachments', true],
   ] as const)('renders %s with backups available: %s', (active, backupsAvailable) => {
     renderView(active, backupsAvailable)
     const tabs = screen.getAllByRole('tab').map((tab) => tab.textContent?.trim())
     expect(tabs).toEqual(
       backupsAvailable
-        ? ['General', 'Search by meaning', 'Backups']
+        ? ['General', 'Search by meaning', 'Backups', 'Attachments']
         : ['General', 'Search by meaning'],
     )
     const panel = screen.getByRole('tabpanel')
     if (active === 'appearance') {
       expect(within(panel).getByRole('radiogroup', { name: 'Theme' })).not.toBeNull()
       expect(within(panel).getByText('Time zone row')).not.toBeNull()
-    } else expect(within(panel).getByText('Backup rows')).not.toBeNull()
+    } else
+      expect(
+        within(panel).getByText(active === 'backups' ? 'Backup rows' : 'Docbank rows'),
+      ).not.toBeNull()
   })
 })

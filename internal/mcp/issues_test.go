@@ -285,7 +285,7 @@ func TestCreateLookalikeBodyNeedsCurrentDaemon(t *testing.T) {
 	for _, tc := range []struct {
 		version string
 		sent    bool
-	}{{"0.124.0", false}, {"0.125.0", true}} {
+	}{{"0.125.0", false}, {"0.126.0", true}} {
 		t.Run(tc.version, func(t *testing.T) {
 			var creates [][]byte
 			daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -312,7 +312,7 @@ func TestCreateLookalikeBodyNeedsCurrentDaemon(t *testing.T) {
 			require.NoError(t, err)
 			if !tc.sent {
 				require.True(t, result.IsError)
-				require.Contains(t, string(mustJSON(t, result)), "lookalike_body requires daemon API 0.125.0 or newer")
+				require.Contains(t, string(mustJSON(t, result)), "lookalike_body requires daemon API 0.126.0 or newer")
 				require.Empty(t, creates)
 				return
 			}

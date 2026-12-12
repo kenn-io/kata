@@ -1777,8 +1777,8 @@ func (h toolHandlers) requireLookalikeOptionsAPI(ctx context.Context) error {
 	if health.APISchemaVersion != nil {
 		reported = *health.APISchemaVersion
 	}
-	if !semver.IsValid("v"+reported) || semver.Compare("v"+reported, "v0.125.0") < 0 {
-		return fmt.Errorf("lookalike_body requires daemon API 0.125.0 or newer; daemon reports %q; upgrade the daemon", reported)
+	if !semver.IsValid("v"+reported) || semver.Compare("v"+reported, "v0.126.0") < 0 {
+		return fmt.Errorf("lookalike_body requires daemon API 0.126.0 or newer; daemon reports %q; upgrade the daemon", reported)
 	}
 	return nil
 }

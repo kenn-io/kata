@@ -790,7 +790,7 @@ no words at all, such as punctuation or an emoji, matches only an issue with
 identical title text, and only when one of the two bodies has no words.
 
 Three flags tune the check for clients that create issues in code. Each needs
-daemon API `0.125.0` or newer; an older daemon gets an upgrade message and no
+daemon API `0.126.0` or newer; an older daemon gets an upgrade message and no
 issue is created.
 
 - `--boilerplate-body` says the body is fixed text that the client writes into
@@ -846,7 +846,7 @@ and embedded hosts that apply their own access rules.
 
 With `--agent`, the error line lists each match as `ref (status)`, or
 `ref (closed: reason)` for a closed issue, for example
-`example-project#abc4 (closed: done)`. A daemon older than API `0.125.0` sends
+`example-project#abc4 (closed: done)`. A daemon older than API `0.126.0` sends
 only `uid`, `short_id`, `qualified_id`, `title`, and `score`, and the line
 shows the bare ref.
 

@@ -890,21 +890,21 @@ func lookalikeOptionsDaemon(t *testing.T, env *testenv.Env, apiVersion string) (
 
 func TestCreate_LookalikeFlagsRequireDaemonAPI(t *testing.T) {
 	env, dir, _ := setupCLIWorkspace(t)
-	old, creates := lookalikeOptionsDaemon(t, env, "0.124.0")
+	old, creates := lookalikeOptionsDaemon(t, env, "0.125.0")
 
 	for _, flag := range [][]string{{"--boilerplate-body"}, {"--lookalike-exclude-label", "kata-plan"}, {"--lookalikes", "report"}} {
 		_, err := runCLICapture(t, old, dir, append([]string{"create", "fix login race"}, flag...)...)
 
 		cli := requireCLIError(t, err, ExitValidation)
 		assert.Equal(t, "daemon_api_too_old", cli.Code)
-		assert.Contains(t, cli.Message, "requires daemon API 0.125.0")
+		assert.Contains(t, cli.Message, "requires daemon API 0.126.0")
 	}
 	assert.Empty(t, *creates)
 }
 
 func TestCreate_LookalikeFlagsReachDaemon(t *testing.T) {
 	env, dir, _ := setupCLIWorkspace(t)
-	current, creates := lookalikeOptionsDaemon(t, env, "0.125.0")
+	current, creates := lookalikeOptionsDaemon(t, env, "0.126.0")
 
 	_, err := runCLICapture(t, current, dir, "create", "fix login race", "--boilerplate-body",
 		"--lookalike-exclude-label", "kata-plan", "--lookalike-exclude-label", "wip")
@@ -943,7 +943,7 @@ func TestCreate_LookalikesReportListsMatches(t *testing.T) {
 
 func TestCreate_LookalikesFlagUsage(t *testing.T) {
 	env, dir, _ := setupCLIWorkspace(t)
-	fronted, creates := lookalikeOptionsDaemon(t, env, "0.125.0")
+	fronted, creates := lookalikeOptionsDaemon(t, env, "0.126.0")
 	for _, tc := range []struct {
 		message string
 		flags   []string
