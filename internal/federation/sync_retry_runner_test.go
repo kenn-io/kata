@@ -183,7 +183,7 @@ func TestUnavailableFleetRetryAndRecovery(t *testing.T) {
 			}
 			retries := newSyncRetries(noJitter)
 			fleet.pass(t.Context(), retries)
-			status, ok := retries.FederationSyncRetry(project.ID)
+			status, ok := retries.FederationSyncRetry(project.ID, "")
 			require.True(t, ok)
 			require.Equal(t, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: tc.status, Failures: 1, NextAttemptAt: fleet.now.Add(30 * time.Second)}, status)
 			before := fleet.requests.Load()
@@ -193,7 +193,7 @@ func TestUnavailableFleetRetryAndRecovery(t *testing.T) {
 			fleet.now = status.NextAttemptAt
 			fleet.failureMode.Store(0)
 			fleet.pass(t.Context(), retries)
-			_, ok = retries.FederationSyncRetry(project.ID)
+			_, ok = retries.FederationSyncRetry(project.ID, "")
 			require.False(t, ok)
 		})
 	}
@@ -248,7 +248,7 @@ func TestRefusedSpokeRetriesAtOnceAfterCredentialChange(t *testing.T) {
 	retries := newSyncRetries(noJitter)
 	fleet.pass(ctx, retries)
 	require.Equal(t, int64(2), fleet.requests.Load())
-	status, ok := retries.FederationSyncRetry(fleet.projects[0].ID)
+	status, ok := retries.FederationSyncRetry(fleet.projects[0].ID, "")
 	require.True(t, ok)
 	require.Equal(t, syncRetryRefused, status.Reason)
 	require.Equal(t, http.StatusForbidden, status.HTTPStatus)
@@ -268,9 +268,9 @@ func TestRefusedSpokeRetriesAtOnceAfterCredentialChange(t *testing.T) {
 	before := fleet.requests.Load()
 	fleet.pass(ctx, retries)
 	require.Positive(t, fleet.requests.Load()-before)
-	_, ok = retries.FederationSyncRetry(fleet.projects[0].ID)
+	_, ok = retries.FederationSyncRetry(fleet.projects[0].ID, "")
 	require.False(t, ok, "the accepted binding has no retry schedule")
-	_, ok = retries.FederationSyncRetry(fleet.projects[1].ID)
+	_, ok = retries.FederationSyncRetry(fleet.projects[1].ID, "")
 	require.True(t, ok)
 }
 
@@ -285,7 +285,7 @@ func TestRefusedSpokeKeepsWaitingAfterAnotherProjectsWake(t *testing.T) {
 
 	fleet.now = fleet.now.Add(30 * time.Second)
 	_, _, _, _ = fleet.runner.runOnce(ctx, nil, map[int64]bool{fleet.projects[0].ID: true}, retries)
-	status, ok := retries.FederationSyncRetry(fleet.projects[1].ID)
+	status, ok := retries.FederationSyncRetry(fleet.projects[1].ID, "")
 	require.True(t, ok, "the binding the wake skipped keeps its schedule")
 	require.Equal(t, syncRetryRefused, status.Reason)
 
@@ -307,7 +307,7 @@ func TestRefusedSpokeRetriesAtOnceAfterRebind(t *testing.T) {
 	_, err = fleet.store.UpsertFederationBinding(ctx, binding)
 	require.NoError(t, err)
 	fleet.pass(ctx, retries)
-	_, ok := retries.FederationSyncRetry(fleet.projects[0].ID)
+	_, ok := retries.FederationSyncRetry(fleet.projects[0].ID, "")
 	require.False(t, ok, "a disabled binding drops its schedule")
 
 	binding.Enabled = true
@@ -367,7 +367,7 @@ func TestRefusedSpokeRetriesAtOnceAfterChangeAtTurnEnd(t *testing.T) {
 	fleet.now = fleet.now.Add(30 * time.Second)
 	fleet.pass(ctx, retries)
 	require.Greater(t, fleet.requests.Load(), int64(1), "the replacement credential is tried at once")
-	_, ok := retries.FederationSyncRetry(project.ID)
+	_, ok := retries.FederationSyncRetry(project.ID, "")
 	require.False(t, ok)
 }
 
@@ -395,7 +395,7 @@ func TestRefusedSpokeRetriesAtOnceAfterTokenReplacedMidRequest(t *testing.T) {
 	fleet.now = fleet.now.Add(30 * time.Second)
 	fleet.pass(ctx, retries)
 	require.Greater(t, fleet.requests.Load(), int64(1), "the replacement token is tried at once")
-	_, ok := retries.FederationSyncRetry(project.ID)
+	_, ok := retries.FederationSyncRetry(project.ID, "")
 	require.False(t, ok)
 }
 
@@ -489,11 +489,11 @@ func TestRunnerReportsSchedulesOnlyWhileRunning(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- fleet.runner.run(ctx, nil) }()
 	<-passed
-	_, ok := retries.FederationSyncRetry(project.ID)
+	_, ok := retries.FederationSyncRetry(project.ID, "")
 	require.True(t, ok, "the refused binding waits")
 	cancel()
 	require.ErrorIs(t, <-done, context.Canceled)
-	_, ok = retries.FederationSyncRetry(project.ID)
+	_, ok = retries.FederationSyncRetry(project.ID, "")
 	require.False(t, ok, "a stopped runner reports no schedule")
 }
 
@@ -504,6 +504,8 @@ func TestRunnerReportsSchedulesOnlyWhileRunning(t *testing.T) {
 func TestThrottledHubSkipsRemainingBindingsOnSameHub(t *testing.T) {
 	ctx := t.Context()
 	fleet := newSpokeFleet(t, 10)
+	// FederationSyncRetry reads the wall clock, so the pause must end after it.
+	fleet.now = time.Now().UTC()
 	for _, project := range fleet.projects {
 		fleet.refuse.Delete(project.UID)
 	}
@@ -553,6 +555,12 @@ func TestThrottledHubSkipsRemainingBindingsOnSameHub(t *testing.T) {
 	fleet.pass(ctx, retries)
 	require.Equal(t, int64(1), busyHits.Load(), "a 429 on one pull must stop the remaining pulls on the same hub")
 	require.Positive(t, healthyHits.Load(), "a throttled hub must not block bindings on another hub")
+
+	status, ok := retries.FederationSyncRetry(fleet.projects[0].ID, busyHub.URL)
+	require.True(t, ok)
+	require.Equal(t, http.StatusTooManyRequests, status.HTTPStatus)
+	_, ok = retries.FederationSyncRetry(fleet.projects[9].ID, healthyHub.URL)
+	require.False(t, ok, "a project on another hub is not held")
 
 	// Inside the Retry-After + jitter window, a second pass sends zero requests to the busy hub.
 	fleet.now = fleet.now.Add(65 * time.Second)
@@ -661,7 +669,7 @@ func TestThrottledHubSkippedPullAndMidPassRebind(t *testing.T) {
 		require.NoError(t, err)
 
 		retries := newSyncRetries(noJitter)
-		retries.recordHubUnavailable(binding1.HubURL, 0, time.Minute, 30*time.Second, fleet.now)
+		retries.recordHubUnavailable(binding1.HubURL, 0, http.StatusTooManyRequests, time.Minute, 30*time.Second, fleet.now)
 
 		// Attach a long-poll entry marking project 1 quiet well past the cooldown.
 		polls := &hubLongPolls{
@@ -777,7 +785,7 @@ func TestThrottledHubSkippedPullAndMidPassRebind(t *testing.T) {
 		fleet.pass(ctx, retries)
 		require.Equal(t, int64(3), polls.Load(), "healthy sibling projects must still pull after 503 signature_invalid")
 		require.False(t, retries.hubBlocked(hub.URL, fleet.now.Add(time.Second)), "503 signature_invalid must not trigger hub-wide cooldown")
-		_, failingBackedOff := retries.FederationSyncRetry(fleet.projects[0].ID)
+		_, failingBackedOff := retries.FederationSyncRetry(fleet.projects[0].ID, "")
 		require.True(t, failingBackedOff, "the misconfigured enrollment must still back off per binding")
 	})
 

@@ -160,8 +160,11 @@ func TestFederationPollWakeSecretConcurrentBootstrapAndExport(t *testing.T) {
 		}
 		require.Equal(t, first, secret)
 	}
+	_, err := store.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES('federation_sync_retries.123', '{}')`)
+	require.NoError(t, err)
 	for meta, err := range store.ExportMeta(ctx) {
 		require.NoError(t, err)
 		require.NotEqual(t, "federation_poll_wake_secret", meta.Key)
+		require.NotContains(t, meta.Key, "federation_sync_retries.")
 	}
 }

@@ -4339,13 +4339,13 @@ func (f FederationStatusBody) Validate() error {
 }
 
 type FederationSyncRetry struct {
-	// Failures Consecutive attempts that ended for this reason.
+	// Failures Consecutive attempts by this binding that ended for this reason. 0 when only a hub-wide pause holds it.
 	Failures int64 `json:"failures"`
 
-	// HTTPStatus Hub response status of the last attempt, or 0 when no answer arrived.
+	// HTTPStatus Hub response status of the last attempt, or 0 when no answer arrived. When failures is 0, the status of the refusal that set the current hub-wide pause deadline.
 	HTTPStatus int64 `json:"http_status"`
 
-	// NextAttemptAt Earliest time the runner contacts the hub again. The attempt happens on the runner's first pass at or after this time.
+	// NextAttemptAt Earliest time of the next attempt. The attempt happens on the runner's first pass at or after this time. When failures is 0, a hub-wide pause holds only downloads, and uploads may continue before it.
 	NextAttemptAt time.Time `json:"next_attempt_at" validate:"required"`
 
 	// Reason refused: the hub rejected the credential (401 or 403); it waits up to 15 minutes between attempts, or longer when the hub also sent Retry-After, and retries at once when the credential or binding changes. unavailable: the hub throttled the request, was unavailable (429, 500, 502, 503, or 504), or gave no answer; it waits up to 5 minutes, or longer when the hub sent Retry-After. relay_cross_project_links: a relay hub refused the project's cross-project issue links.
