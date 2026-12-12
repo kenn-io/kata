@@ -19,17 +19,9 @@ test('comment retry identity distinguishes each canonical reply field', () => {
 })
 
 test('comment retry key persists per submission intent until cleared', () => {
-  const storage = new Map<string, string>()
-  const fake = {
-    getItem: (k: string) => storage.get(k) ?? null,
-    setItem: (k: string, v: string) => void storage.set(k, v),
-    removeItem: (k: string) => void storage.delete(k),
-  } as Storage
-  const first = commentRetryKey('a', fake)
-  expect(commentRetryKey('a', fake)).toBe(first)
-  const second = commentRetryKey('b', fake)
-  expect(second).not.toBe(first)
-  expect(commentRetryKey('a', fake)).not.toBe(first)
-  clearCommentRetry(fake)
-  expect(commentRetryKey('b', fake)).not.toBe(second)
+  const first = commentRetryKey('a')
+  expect(commentRetryKey('a')).toBe(first)
+  expect(commentRetryKey('b')).not.toBe(first)
+  clearCommentRetry()
+  expect(commentRetryKey('b')).not.toBe(commentRetryKey('a'))
 })

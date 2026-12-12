@@ -5213,7 +5213,7 @@ describe('App', () => {
     expect(await claims[0]!.json()).toEqual({ ttl_seconds: 3600 })
   })
 
-  it.each(['retry', 'reload'])('reuses the comment idempotency key after an uncertain response and %s', async (how) => {
+  it.each(['retry', 'reload'])('keeps the comment idempotency key through a %s', async (how) => {
     history.replaceState(null, '', '/kata?issue=01J00000000000000000000001#direct=1')
     sessionStorage.setItem(
       'kata.web.session.v1',
@@ -5271,7 +5271,9 @@ describe('App', () => {
     if (how === 'reload') {
       cleanup()
       render(App)
-      expect((await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Comment' })).value).toBe('Retry-safe comment')
+      expect(
+        (await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Comment' })).value,
+      ).toBe('Retry-safe comment')
     }
     const addComment = screen.getByRole<HTMLButtonElement>('button', { name: 'Add comment' })
     await waitFor(() => expect(addComment.disabled).toBe(false))
