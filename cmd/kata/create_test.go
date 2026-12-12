@@ -891,7 +891,7 @@ func TestCreate_LookalikeFlagsRequireDaemonAPI(t *testing.T) {
 	env, dir, _ := setupCLIWorkspace(t)
 	old, creates := lookalikeOptionsDaemon(t, env, "0.124.0")
 
-	for _, flag := range [][]string{{"--boilerplate-body"}, {"--lookalike-exclude-label", "kata-plan"}} {
+	for _, flag := range [][]string{{"--boilerplate-body"}, {"--lookalike-exclude-label", "kata-plan"}, {"--lookalikes", "report"}} {
 		_, err := runCLICapture(t, old, dir, append([]string{"create", "fix login race"}, flag...)...)
 
 		cli := requireCLIError(t, err, ExitValidation)
@@ -914,4 +914,46 @@ func TestCreate_LookalikeFlagsReachDaemon(t *testing.T) {
 	require.NoError(t, json.Unmarshal((*creates)[0], &sent))
 	assert.Equal(t, "ignore", sent["lookalike_body"])
 	assert.Equal(t, []any{"kata-plan", "wip"}, sent["lookalike_exclude_labels"])
+}
+
+func TestCreate_LookalikesReportListsMatches(t *testing.T) {
+	env := testenv.New(t)
+	dir, _ := initLocalBoundWorkspace(t, env, "example-project")
+	first := strings.TrimSpace(runCLI(t, env, dir, "--quiet", "--as", "test-agent", "create",
+		"Fix login race", "--body", "Safari double-submits the callback"))
+	ctx := contextWithBaseURL(t.Context(), env.URL)
+	args := []string{"--workspace", dir, "--as", "test-agent", "create", "fix login race",
+		"--body", "token refresh loses the cookie", "--lookalikes", "report"}
+
+	stdout, _, err := executeRootCapture(t, ctx, append(args, "--agent")...)
+	require.NoError(t, err)
+	lines := strings.Split(strings.TrimSuffix(stdout, "\n"), "\n")
+	second, created := strings.CutPrefix(lines[0], "OK create ")
+	require.True(t, created, stdout)
+	assert.Contains(t, lines, "Lookalike: example-project#"+first+" (open)")
+
+	stdout, _, err = executeRootCapture(t, ctx, append(args, "--format", "human")...)
+	require.NoError(t, err)
+	lines = strings.Split(strings.TrimSuffix(stdout, "\n"), "\n")
+	require.Len(t, lines, 2, stdout)
+	// The issue the agent-mode create added has the same body, so it scores higher.
+	assert.Equal(t, "look-alikes: example-project#"+second+" (open), example-project#"+first+" (open)", lines[1])
+}
+
+func TestCreate_LookalikesFlagUsage(t *testing.T) {
+	env, dir, _ := setupCLIWorkspace(t)
+	fronted, creates := lookalikeOptionsDaemon(t, env, "0.125.0")
+	for _, tc := range []struct {
+		message string
+		flags   []string
+	}{
+		{"--lookalikes must be report", []string{"--lookalikes", "list"}},
+		{"--force-new and --lookalikes report are mutually exclusive", []string{"--lookalikes", "report", "--force-new"}},
+	} {
+		_, err := runCLICapture(t, fronted, dir, append([]string{"create", "fix login race"}, tc.flags...)...)
+
+		cli := requireCLIError(t, err, ExitUsage)
+		assert.Equal(t, tc.message, cli.Message)
+	}
+	assert.Empty(t, *creates)
 }

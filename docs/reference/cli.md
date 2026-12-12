@@ -759,7 +759,8 @@ kata create <title> \
   [--idempotency-key KEY] \
   [--force-new] \
   [--boilerplate-body] \
-  [--lookalike-exclude-label LABEL]
+  [--lookalike-exclude-label LABEL] \
+  [--lookalikes report]
 ```
 
 If you omit `--priority`, `kata create` uses the optional
@@ -788,7 +789,7 @@ not match on the title alone: it needs body overlap to reach 0.7. A title with
 no words at all, such as punctuation or an emoji, matches only an issue with
 identical title text, and only when one of the two bodies has no words.
 
-Two flags tune the check for clients that create issues in code. Both need
+Three flags tune the check for clients that create issues in code. Each needs
 daemon API `0.125.0` or newer; an older daemon gets an upgrade message and no
 issue is created.
 
@@ -798,6 +799,13 @@ issue is created.
 - `--lookalike-exclude-label LABEL` leaves issues that carry the label out of
   the check, so a client's own plan items cannot crowd out a backlog issue
   with the same title. Repeat the flag for several labels.
+- `--lookalikes report` creates the issue even when look-alikes exist, and
+  lists them in the result instead of refusing. With `--json` the list is in
+  `.lookalikes` and has the candidate fields below. With `--agent` each match
+  is a `Lookalike:` line, and human output adds a `look-alikes:` line. A
+  create with no look-alikes carries no list, and neither does a repeated
+  idempotency key, which returns the original issue. You cannot combine
+  `--lookalikes report` with `--force-new`.
 
 The check returns at most 20 look-alikes. An issue with identical title text
 is always found among the first 20 issues that carry the title, shortest

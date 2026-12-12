@@ -116,6 +116,17 @@ Issue: abc4 "Fix login race"
 Status: open
 ```
 
+A create sent with `--lookalikes report` adds one `Lookalike:` line for each
+existing issue the look-alike check matched, in the format the refusal line
+uses:
+
+```text
+OK create abc5
+Issue: abc5 "Fix login race"
+Status: open
+Lookalike: example-project#abc4 (closed: done)
+```
+
 ```text
 OK close abc4
 Issue: abc4 "Fix login race"

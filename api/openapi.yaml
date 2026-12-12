@@ -1090,6 +1090,12 @@ components:
           items:
             type: string
           type: array
+        lookalikes:
+          description: "report: create the issue and return look-alikes in the response instead of refusing with duplicate_candidates."
+          enum:
+            - report
+            - ""
+          type: string
         metadata:
           additionalProperties: true
           type: object
@@ -5743,6 +5749,54 @@ components:
         - ollama_available
         - can_change
       type: object
+    LookalikeCandidate:
+      additionalProperties: true
+      properties:
+        close_message:
+          description: First 160 characters of the close message; omitted for issue-scoped, project-restricted and embedded-host callers.
+          type: string
+        closed_reason:
+          type: string
+        exact_title:
+          description: True when both titles have the same two or more words, whatever their case, punctuation or order.
+          type: boolean
+        holder:
+          description: Holder of the issue's live lease in a hub or spoke project.
+          type: string
+        labels:
+          items:
+            type: string
+          type: array
+        metadata:
+          additionalProperties: true
+          type: object
+        owner:
+          type: string
+        qualified_id:
+          type: string
+        score:
+          description: Similarity from 0 to 1; 0.7 or more is a match.
+          format: double
+          type: number
+        short_id:
+          type: string
+        status:
+          type: string
+        title:
+          type: string
+        uid:
+          type: string
+      required:
+        - score
+        - exact_title
+        - metadata
+        - labels
+        - uid
+        - short_id
+        - qualified_id
+        - title
+        - status
+      type: object
     MCPEventsArguments:
       additionalProperties: false
       properties:
@@ -6088,6 +6142,11 @@ components:
           $ref: "#/components/schemas/Event"
         issue:
           $ref: "#/components/schemas/Issue"
+        lookalikes:
+          description: Look-alike issues found for a create sent with lookalikes=report; set only by create.
+          items:
+            $ref: "#/components/schemas/LookalikeCandidate"
+          type: array
         original_event:
           $ref: "#/components/schemas/Event"
         parent_ready:

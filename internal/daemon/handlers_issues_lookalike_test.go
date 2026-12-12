@@ -149,3 +149,51 @@ func TestCreate_LookalikeScopedTokenFields(t *testing.T) {
 	assert.Equal(t, map[string]any{"work.branch": "reply-source"}, shown.Issue.Metadata)
 	assert.Equal(t, shown.Issue.Metadata, candidates[0].Metadata)
 }
+
+func TestCreate_LookalikesReport(t *testing.T) {
+	env := testenv.New(t)
+	project, err := env.DB.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	existing, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
+		ProjectID: project.ID, Title: "Fix login race", Body: "Safari double-submits the callback", Author: "agent-1",
+	})
+	require.NoError(t, err)
+	path := fmt.Sprintf("/api/v1/projects/%d/issues", project.ID)
+	type created struct {
+		Issue struct {
+			ShortID string `json:"short_id"`
+		} `json:"issue"`
+		Lookalikes []struct {
+			ShortID    string `json:"short_id"`
+			ExactTitle bool   `json:"exact_title"`
+		} `json:"lookalikes"`
+	}
+
+	resp, raw := envDoRaw(t, env, http.MethodPost, path, map[string]any{
+		"actor": "agent-1", "title": "fix login race", "body": "token refresh loses the cookie", "lookalikes": "report",
+	}, nil)
+
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	var reported created
+	require.NoError(t, json.Unmarshal(raw, &reported))
+	assert.NotEmpty(t, reported.Issue.ShortID)
+	assert.NotEqual(t, existing.ShortID, reported.Issue.ShortID)
+	require.Len(t, reported.Lookalikes, 1)
+	assert.Equal(t, existing.ShortID, reported.Lookalikes[0].ShortID)
+	assert.True(t, reported.Lookalikes[0].ExactTitle)
+
+	resp, raw = envDoRaw(t, env, http.MethodPost, path, map[string]any{
+		"actor": "agent-1", "title": "rotate signing keys", "lookalikes": "report",
+	}, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	assert.NotContains(t, string(raw), `"lookalikes"`)
+
+	resp, raw = envDoRaw(t, env, http.MethodPost, path, map[string]any{
+		"actor": "agent-1", "title": "fix login race", "lookalikes": "report", "force_new": true,
+	}, nil)
+	envelope := assertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
+	assert.Contains(t, envelope.Error.Message, "mutually exclusive")
+	issues, err := env.DB.ListIssues(t.Context(), db.ListIssuesParams{ProjectID: project.ID, Limit: 10})
+	require.NoError(t, err)
+	assert.Len(t, issues, 3, "the refused request must create nothing")
+}

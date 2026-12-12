@@ -3,6 +3,7 @@
  */
 import type { CreateInitialLinkBody } from './createInitialLinkBody.ts'
 import type { CreateIssueRequestBodyLookalikeBody } from './createIssueRequestBodyLookalikeBody.ts'
+import type { CreateIssueRequestBodyLookalikes } from './createIssueRequestBodyLookalikes.ts'
 import type { CreateIssueRequestBodyMetadata } from './createIssueRequestBodyMetadata.ts'
 
 export interface CreateIssueRequestBody {
@@ -15,6 +16,8 @@ export interface CreateIssueRequestBody {
   lookalike_body?: CreateIssueRequestBodyLookalikeBody
   /** Issues carrying any of these labels are left out of the look-alike check. */
   lookalike_exclude_labels?: string[]
+  /** report: create the issue and return look-alikes in the response instead of refusing with duplicate_candidates. */
+  lookalikes?: CreateIssueRequestBodyLookalikes
   metadata?: CreateIssueRequestBodyMetadata
   owner?: string
   priority?: number

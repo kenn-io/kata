@@ -60,6 +60,7 @@ stays unset.
 	var idempotencyKey string
 	var forceNew, boilerplateBody bool
 	var lookalikeExcludeLabels []string
+	var lookalikes string
 	cmd.Flags().StringVar(&src.Body, "body", "", "issue body")
 	cmd.Flags().StringVar(&src.File, "body-file", "", "read body from file")
 	cmd.Flags().BoolVar(&src.Stdin, "body-stdin", false, "read body from stdin")
@@ -84,6 +85,7 @@ stays unset.
 	cmd.Flags().BoolVar(&forceNew, "force-new", false, "bypass look-alike soft-block (idempotency still wins)")
 	cmd.Flags().BoolVar(&boilerplateBody, "boilerplate-body", false, "the body is fixed client text: compare titles only when checking for look-alikes")
 	cmd.Flags().StringSliceVar(&lookalikeExcludeLabels, "lookalike-exclude-label", nil, "leave issues with this label out of the look-alike check (repeatable)")
+	cmd.Flags().StringVar(&lookalikes, "lookalikes", "", "report: create anyway and list look-alikes instead of refusing")
 
 	// RunE is set after flag registration so we can reference cmd.Flags().Changed.
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
@@ -93,6 +95,14 @@ stays unset.
 		title := args[0]
 		if strings.TrimSpace(title) == "" {
 			return &cliError{Message: "title must not be empty", Kind: kindValidation, ExitCode: ExitValidation}
+		}
+		if cmd.Flags().Changed("lookalikes") {
+			if lookalikes != "report" {
+				return &cliError{Message: "--lookalikes must be report", Kind: kindUsage, ExitCode: ExitUsage}
+			}
+			if forceNew {
+				return &cliError{Message: "--force-new and --lookalikes report are mutually exclusive", Kind: kindUsage, ExitCode: ExitUsage}
+			}
 		}
 		if err := validateCreateLabels(labels); err != nil {
 			return err
@@ -141,7 +151,7 @@ stays unset.
 		if err != nil {
 			return err
 		}
-		if boilerplateBody || len(lookalikeExcludeLabels) > 0 {
+		if boilerplateBody || len(lookalikeExcludeLabels) > 0 || lookalikes != "" {
 			if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, apiVersionLookalikeOptions, "create look-alike options"); err != nil {
 				return err
 			}
@@ -214,6 +224,9 @@ stays unset.
 		}
 		if len(lookalikeExcludeLabels) > 0 {
 			req.LookalikeExcludeLabels = lookalikeExcludeLabels
+		}
+		if lookalikes != "" {
+			req.Lookalikes = new(generated.Report)
 		}
 		apiClient, err := project.generatedClient()
 		if err != nil {
@@ -669,8 +682,9 @@ func printMutationWithApplied(cmd *cobra.Command, bs []byte, applied *mutationCh
 			Title   string `json:"title"`
 			Status  string `json:"status"`
 		} `json:"issue"`
-		Changed bool             `json:"changed"`
-		Changes *mutationChanges `json:"changes,omitempty"`
+		Changed    bool              `json:"changed"`
+		Changes    *mutationChanges  `json:"changes,omitempty"`
+		Lookalikes []lookalikeForCLI `json:"lookalikes,omitempty"`
 	}
 	if err := json.Unmarshal(bs, &b); err != nil {
 		return err
@@ -721,6 +735,11 @@ func printMutationWithApplied(cmd *cobra.Command, bs []byte, applied *mutationCh
 					}
 				}
 			}
+			for _, lookalike := range b.Lookalikes {
+				if err := writeAgentField(w, "Lookalike", lookalike.String()); err != nil {
+					return err
+				}
+			}
 			return nil
 		})
 	}
@@ -752,6 +771,15 @@ func printMutationWithApplied(cmd *cobra.Command, bs []byte, applied *mutationCh
 	}
 	if _, err := fmt.Fprintln(cmd.OutOrStdout()); err != nil {
 		return err
+	}
+	if len(b.Lookalikes) > 0 {
+		refs := make([]string, len(b.Lookalikes))
+		for i, lookalike := range b.Lookalikes {
+			refs[i] = lookalike.String()
+		}
+		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "look-alikes: %s\n", strings.Join(refs, ", ")); err != nil {
+			return err
+		}
 	}
 	if shouldPrintCloseReminder(verb, changed) {
 		_, err := fmt.Fprintf(cmd.OutOrStdout(), "Reminder: %s\n", closeReminderText)

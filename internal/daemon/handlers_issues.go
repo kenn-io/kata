@@ -184,6 +184,12 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err := validateIssueTitle(in.Body.Title); err != nil {
 			return nil, err
 		}
+		reportLookalikes := in.Body.Lookalikes == "report"
+		if reportLookalikes && in.Body.ForceNew {
+			return nil, api.NewError(400, "validation",
+				"force_new and lookalikes=report are mutually exclusive",
+				"drop force_new to create the issue and get its look-alikes", nil)
+		}
 
 		// Hold one backend-wide project/key lock across lookup and commit. A
 		// daemon-local mutex is insufficient for PostgreSQL because several
@@ -224,17 +230,20 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err := requireFederatedLinkClaims(ctx, cfg, actor, linkTargets...); err != nil {
 			return nil, err
 		}
+		var lookalikes []api.LookalikeCandidate
 		if !in.Body.ForceNew {
 			matches, err := matchLookalikes(ctx, cfg, in)
 			if err != nil {
 				return nil, err
 			}
 			if len(matches) > 0 {
-				candidates, err := lookalikeCandidates(ctx, cfg, in.ProjectID, project.Name, matches)
+				lookalikes, err = lookalikeCandidates(ctx, cfg, in.ProjectID, project.Name, matches)
 				if err != nil {
 					return nil, err
 				}
-				return nil, duplicateCandidatesError(candidates)
+				if !reportLookalikes {
+					return nil, duplicateCandidatesError(lookalikes)
+				}
 			}
 		}
 		var archivedTarget *db.LinkTargetArchivedError
@@ -291,6 +300,7 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 		out.Body.Issue = issue
 		out.Body.Event = projected
 		out.Body.Changed = true
+		out.Body.Lookalikes = lookalikes
 		return out, nil
 	}))
 

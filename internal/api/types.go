@@ -521,10 +521,11 @@ type CreateIssueRequest struct {
 		Labels   []string                `json:"labels,omitempty"`
 		Links    []CreateInitialLinkBody `json:"links,omitempty"`
 		ForceNew bool                    `json:"force_new,omitempty,omitzero"`
-		// The lookalike_* fields tune the look-alike check and do not change
+		// The look-alike fields tune the look-alike check and do not change
 		// the created issue, so they stay out of the idempotency fingerprint.
 		LookalikeBody          string   `json:"lookalike_body,omitempty" enum:"ignore," doc:"ignore: the body is fixed client text, so the look-alike check compares titles only."`
 		LookalikeExcludeLabels []string `json:"lookalike_exclude_labels,omitempty" doc:"Issues carrying any of these labels are left out of the look-alike check."`
+		Lookalikes             string   `json:"lookalikes,omitempty" enum:"report," doc:"report: create the issue and return look-alikes in the response instead of refusing with duplicate_candidates."`
 		// Metadata is optional initial issue metadata. Keys are validated
 		// against metadata.IssueRegistry (reserved keys through their type
 		// validator; unknown keys pass opaquely). JSON null values are
@@ -559,12 +560,13 @@ type CreateInitialLinkBody struct {
 type MutationResponse struct {
 	ProjectNameHeader
 	Body struct {
-		Issue         db.Issue  `json:"issue"`
-		Event         *db.Event `json:"event"`
-		OriginalEvent *db.Event `json:"original_event,omitempty"`
-		Changed       bool      `json:"changed"`
-		Reused        bool      `json:"reused,omitzero"`
-		ParentReady   *IssueRef `json:"parent_ready,omitempty" doc:"Open parent with no open children after this close; set only by close."`
+		Issue         db.Issue             `json:"issue"`
+		Event         *db.Event            `json:"event"`
+		OriginalEvent *db.Event            `json:"original_event,omitempty"`
+		Changed       bool                 `json:"changed"`
+		Reused        bool                 `json:"reused,omitzero"`
+		ParentReady   *IssueRef            `json:"parent_ready,omitempty" doc:"Open parent with no open children after this close; set only by close."`
+		Lookalikes    []LookalikeCandidate `json:"lookalikes,omitempty" doc:"Look-alike issues found for a create sent with lookalikes=report; set only by create."`
 	}
 }
 
