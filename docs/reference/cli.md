@@ -786,8 +786,9 @@ An existing issue is a look-alike when either rule holds:
 
 A one-word title, including a title in a script written without spaces, does
 not match on the title alone: it needs body overlap to reach 0.7. A title with
-no words at all, such as punctuation or an emoji, matches only an issue with
-identical title text, and only when one of the two bodies has no words. With
+no word of two or more characters, such as punctuation, an emoji, a single
+character, or only common words, matches only an issue with identical title
+text, and only when one of the two bodies has no words. With
 `--boilerplate-body` the bodies are left out of both rules, so an identical
 one-word or no-word title is a match by itself.
 

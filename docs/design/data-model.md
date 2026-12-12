@@ -144,7 +144,9 @@ title and body overlap reaches 0.7. A title is compared without its body in the
 first case because clients that create issues in code write the same fixed body
 into each one, which makes body overlap say nothing about the work. One word
 alone is too weak a signal, so a one-word title needs body overlap unless the
-caller sends `lookalike_body: "ignore"` and scores titles alone. This check
+caller sends `lookalike_body: "ignore"` and scores titles alone. A title with
+no word of two or more characters keeps the identical-text match the
+reference describes. This check
 is bypassable with `force_new`, and a caller that wants the issue and the
 candidates sends `lookalikes: "report"`. If fewer than 20 candidates qualify, an
 exact-title fallback checks up to 20 issues, shortest bodies first, when

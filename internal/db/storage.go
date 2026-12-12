@@ -299,7 +299,8 @@ type Storage interface {
 	// EffectiveCloseMessages returns, per issue UID, the message of the
 	// issue.closed event the closed status of that issue of projectID still
 	// rests on, in one statement. An issue reopened since, never closed, or
-	// whose status a sync or import changed after its last close is absent.
+	// whose status a sync, import or restatement changed after its last close
+	// is absent.
 	// Empty input returns an empty map without a query.
 	EffectiveCloseMessages(ctx context.Context, projectID int64, issueUIDs []string) (map[string]string, error)
 	LabelsForIssue(ctx context.Context, issueID int64) ([]string, error)

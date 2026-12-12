@@ -422,14 +422,15 @@ func (d *Store) EffectiveCloseMessages(ctx context.Context, projectID int64, iss
 	if err != nil {
 		return nil, err
 	}
+	eventTypes := db.FoldStatusEventTypes()
 	args := []any{projectID, string(encoded)}
-	for _, eventType := range db.FoldStatusEventTypes {
+	for _, eventType := range eventTypes {
 		args = append(args, eventType)
 	}
 	rows, err := d.QueryContext(ctx, eventSelect+`
  WHERE e.issue_uid IN (SELECT candidate.uid FROM issues candidate
                         WHERE candidate.project_id = ? AND candidate.uid IN (SELECT value FROM json_each(?)))
-   AND e.type IN (?`+strings.Repeat(",?", len(db.FoldStatusEventTypes)-1)+`)`, args...)
+   AND e.type IN (?`+strings.Repeat(",?", len(eventTypes)-1)+`)`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("effective close messages: %w", err)
 	}

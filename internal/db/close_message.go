@@ -20,8 +20,9 @@ func NormalizeCloseMessage(message string) string {
 // status still rests on. An issue reopened since is absent, and so is one
 // opened or closed again by a status change that is no close event (a
 // provider sync, an import, a restatement): as on show, such an issue has no
-// effective close. The events of FoldStatusEventTypes are enough: only they
-// set a status, so no other event can replace or restore a close.
+// effective close. The events of FoldStatusEventTypes are enough: their order
+// alone decides which close a status rests on, and a move snapshot, the one
+// other place a status is read from, only seeds a baseline before them.
 func EffectiveCloseMessages(events []Event) map[string]string {
 	fold := make([]FoldEvent, 0, len(events))
 	closePayloads := map[string]string{}
