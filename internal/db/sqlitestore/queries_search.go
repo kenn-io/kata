@@ -549,11 +549,12 @@ func (d *Store) postingCounts(ctx context.Context, words []byte, limit int, comm
 	return counts, rows.Err()
 }
 
-// lookalikeMatch returns a title query that reads every issue whose title can
-// reach the look-alike threshold: the rarer half of the title's words, plus
-// one. An issue sharing none of them shares under half of the words. It
-// reports common instead when even the rarest word is too frequent to walk,
-// or when the title has no word to filter on.
+// lookalikeMatch returns a title query built from the rarer half of the
+// title's words, plus one: an issue sharing none of them shares under half of
+// the words and cannot reach the look-alike threshold. A word the index
+// splits differently from the scorer, such as "x²", is missed here as it is
+// by ordinary retrieval. It reports common instead when even the rarest word
+// is too frequent to walk, or when the title has no word to filter on.
 func (d *Store) lookalikeMatch(ctx context.Context, titleQuery string, titleOnly bool) (string, bool, error) {
 	titles := similarity.Tokenize(titleQuery)
 	slices.Sort(titles)
@@ -591,7 +592,7 @@ func (d *Store) lookalikeMatch(ctx context.Context, titleQuery string, titleOnly
 		if n := cmp.Compare(frequencies[a], frequencies[b]); n != 0 {
 			return n
 		}
-		// Prefer longer prefixes when the bounded probe can't distinguish them.
+		// Prefer longer terms when the bounded probe can't distinguish them.
 		return cmp.Compare(len(b), len(a))
 	})
 	if frequencies[titles[0]] == 5_000 {

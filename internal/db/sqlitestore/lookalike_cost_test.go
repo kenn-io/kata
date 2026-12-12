@@ -484,6 +484,8 @@ func TestSearchFTSAny_LookalikeTitleOnly(t *testing.T) {
 
 	// One-character words are words of a title: an issue that adds two of
 	// them to the query's two words shares half of its words and stays out.
+	// This is the one case that fails when the filter compares longer words
+	// only, which would score the two titles as equal.
 	createTesterIssueWithBody(ctx, t, store, project.ID, "migrate table 1 2", "")
 	params.Query, params.TitleQuery = "migrate table", "migrate table"
 	numbered, err := store.SearchFTSAny(ctx, params)
