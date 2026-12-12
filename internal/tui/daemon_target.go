@@ -169,12 +169,12 @@ func connectImplicitDaemonTarget(
 		target.Implicit = false
 	}
 	if resolved.LocalProfile != nil {
-		target.Local = true
 		target.Home = resolved.LocalProfile.Home
-		target.URL = ""
 	}
-	target.workspaceStart = workspaceStart
-	target.skipInitialScope = skipInitialScope
+	if resolved.LocalProfile != nil || resolved.Source == client.DaemonSourceLocalRuntime {
+		target.Local, target.URL = true, ""
+	}
+	target.workspaceStart, target.skipInitialScope = workspaceStart, skipInitialScope
 	return connectResolvedDaemonTarget(ctx, target, resolved.BaseURL)
 }
 

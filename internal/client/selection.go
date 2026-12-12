@@ -93,20 +93,17 @@ func inspectSelection(ctx context.Context, start, name string, keepActiveLocalCa
 		if !ok {
 			return DaemonSelection{}, fmt.Errorf("%w: %q", ErrNamedDaemonNotFound, name)
 		}
-		if entry.Home == "" && source == DaemonSourceLocalConfig {
-			return DaemonSelection{}, fmt.Errorf("server.daemon requires an explicit local profile with home and instance_uid")
-		}
 		if entry.Home == "" && entry.Local && source == DaemonSourceActiveDaemon && !keepActiveLocalCatalogCredential {
 			return DaemonSelection{Resolved: ResolvedDaemon{Source: DaemonSourceLocalRuntime}.withGlobalAuth()}, nil
 		}
 		token, credentialErr := catalogClientToken(entry)
 		if entry.Home == "" {
-			if entry.Local && source == DaemonSourceActiveDaemon {
+			if entry.Local && source != DaemonSourceNamedCatalog {
 				if credentialErr != nil {
 					return DaemonSelection{}, credentialErr
 				}
 				return DaemonSelection{
-					Resolved:           (ResolvedDaemon{Source: DaemonSourceLocalRuntime}).withLocalTargetAuth(token),
+					Resolved:           (ResolvedDaemon{Source: DaemonSourceLocalRuntime, Name: name}).withLocalTargetAuth(token),
 					activeLocalCatalog: true,
 				}, nil
 			}

@@ -374,7 +374,7 @@ func federationSpokeProbeExplicit(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return selection.Profile != nil || selection.Resolved.Source != clientpkg.DaemonSourceLocalRuntime, nil
+	return selection.Profile != nil || selection.Resolved.Source != clientpkg.DaemonSourceLocalRuntime || selection.Resolved.Name != "", nil
 }
 
 func federationSpokeProbePreflight(ctx context.Context, spokeInstance string) error {
