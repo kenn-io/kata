@@ -94,6 +94,7 @@ describe('task draft storage', () => {
     } finally {
       Object.defineProperty(window, 'sessionStorage', { configurable: true, value: original })
     }
+    expect(new TaskDrafts(scope, login).comments.take('task', take)?.text).toBe('original')
   })
 
   it('restores comment metadata and preserves the stale flag', () => {
