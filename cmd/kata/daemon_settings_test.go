@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/docbank/docbanktest"
 )
 
 // settingsHome points KATA_HOME at a temporary folder with config.toml
@@ -22,6 +23,9 @@ func settingsHome(t *testing.T, original string) (string, string) {
 	t.Helper()
 	home := clearLocalEmbeddingsEnv(t)
 	t.Setenv("KATA_HOME", filepath.Join(home, "kata"))
+	// Settings report the Docbank on this machine; hide any real one.
+	t.Setenv("DOCBANK_HOME", filepath.Join(home, "docbank"))
+	t.Setenv("PATH", t.TempDir())
 	for _, key := range []string{"KATA_BACKUP_DIR", "KATA_BACKUP_INTERVAL", "KATA_BACKUP_RETAIN"} {
 		t.Setenv(key, "")
 	}
@@ -230,6 +234,7 @@ func TestDaemonSettingsRequireTokenIdentityRefuses(t *testing.T) {
 		{name: "cannot restart itself", cannotRestart: true, message: noRestart},
 		{name: "with a time zone", input: api.DaemonSettingsInput{Timezone: &paris}, message: "switch to per-person tokens on its own"},
 		{name: "with a backup", input: api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{}}, message: "switch to per-person tokens on its own"},
+		{name: "with Docbank", input: api.DaemonSettingsInput{ConnectDocbank: true}, message: "switch to per-person tokens on its own"},
 		{name: "config token edited", config: "[auth]\ntoken = 'edited'\n", message: changedSharedAuth},
 		{name: "config token removed", config: "timezone = 'UTC'\n", message: changedSharedAuth},
 		{name: "token env saved after start", config: "[auth]\ntoken_env = 'KATA_TEST_ROTATED_TOKEN'\n", source: "persisted_file", message: changedSharedAuth},
@@ -361,6 +366,180 @@ func TestDaemonSettingsRewrite(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDaemonSettingsReportsDocbank(t *testing.T) {
+	canRestart := func(func(error, string), ...string) error { return nil }
+	for _, tc := range []struct {
+		name, config   string
+		found, restart bool
+		want           func(vault string) api.DaemonDocbankSettings
+	}{
+		{"found", "", true, true, func(vault string) api.DaemonDocbankSettings {
+			return api.DaemonDocbankSettings{Vault: vault, CanConnect: true}
+		}},
+		{"connected", "[docbank]\nlocal = true\n", true, true, func(string) api.DaemonDocbankSettings {
+			return api.DaemonDocbankSettings{Connected: true, CanConnect: true}
+		}},
+		{"cannot restart", "", true, false, func(vault string) api.DaemonDocbankSettings {
+			return api.DaemonDocbankSettings{Vault: vault}
+		}},
+		// A service manager owns the daemon, so setup's restart would not take effect.
+		{"socket activation", "socket_activation = 'systemd'\n", true, true, func(vault string) api.DaemonDocbankSettings {
+			return api.DaemonDocbankSettings{Vault: vault}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home, _ := settingsHome(t, tc.config)
+			vault := filepath.Join(home, "docbank")
+			if tc.found {
+				require.NoError(t, os.Mkdir(vault, 0o700))
+				docbanktest.New(t).Publish(t, vault)
+			}
+			cfg, err := config.ReadDaemonConfig()
+			require.NoError(t, err)
+			settings := newDaemonSettings(*cfg, "0123456789ab", nil)
+			if tc.restart {
+				settings.startHelper = canRestart
+			}
+
+			status, err := settings.Status(t.Context())
+
+			require.NoError(t, err)
+			require.Equal(t, tc.want(vault), status.Docbank)
+		})
+	}
+}
+
+func TestDaemonSettingsConnectDocbankRunsSetupOnce(t *testing.T) {
+	_, path := settingsHome(t, "timezone = 'UTC' # keep\n")
+	cfg, err := config.ReadDaemonConfig()
+	require.NoError(t, err)
+	settings := newDaemonSettings(*cfg, "0123456789ab", nil)
+	var runs [][]string
+	var exit func(error, string)
+	settings.startHelper = func(exited func(error, string), args ...string) error {
+		runs, exit = append(runs, args), exited
+		return nil
+	}
+	connect := api.DaemonSettingsInput{ConnectDocbank: true}
+
+	for range 2 {
+		status, err := settings.Save(t.Context(), connect)
+		require.NoError(t, err)
+		require.True(t, status.Docbank.Connecting)
+	}
+
+	require.Equal(t, [][]string{{"docbank", "setup", "--yes"}}, runs)
+	saved, err := os.ReadFile(path) //nolint:gosec // test-owned path
+	require.NoError(t, err)
+	require.Equal(t, "timezone = 'UTC' # keep\n", string(saved))
+
+	exit(errors.New("exit status 1"), "warning\nkata: cannot use the Docbank on this machine\n\n")
+	status, err := settings.Status(t.Context())
+	require.NoError(t, err)
+	require.False(t, status.Docbank.Connecting)
+	require.Equal(t, "cannot use the Docbank on this machine", status.Docbank.Error)
+
+	status, err = settings.Save(t.Context(), connect)
+	require.NoError(t, err)
+	require.True(t, status.Docbank.Connecting, "a failed setup can be retried")
+	require.Empty(t, status.Docbank.Error)
+	require.Len(t, runs, 2)
+}
+
+func TestDaemonSettingsConnectDocbankWhenConnectedRunsNothing(t *testing.T) {
+	settingsHome(t, "[docbank]\nlocal = true\n")
+	cfg, err := config.ReadDaemonConfig()
+	require.NoError(t, err)
+	settings := newDaemonSettings(*cfg, "0123456789ab", nil)
+	var runs [][]string
+	settings.startHelper = func(_ func(error, string), args ...string) error {
+		runs = append(runs, args)
+		return nil
+	}
+
+	status, err := settings.Save(t.Context(), api.DaemonSettingsInput{ConnectDocbank: true})
+
+	require.NoError(t, err)
+	require.True(t, status.Docbank.Connected)
+	require.False(t, status.Docbank.Connecting)
+	require.Empty(t, runs)
+}
+
+// Setup exits cleanly without restarting when config.toml already has the section, so Settings restarts the daemon that asked, and only that one.
+func TestDaemonSettingsConnectDocbankRestartsWhenSetupLeavesDaemonRunning(t *testing.T) {
+	settingsHome(t, "")
+	cfg, err := config.ReadDaemonConfig()
+	require.NoError(t, err)
+	settings := newDaemonSettings(*cfg, "0123456789ab", nil)
+	settings.generation = "4242.1700000000000000000"
+	var runs [][]string
+	var exits []func(error, string)
+	settings.startHelper = func(exited func(error, string), args ...string) error {
+		runs, exits = append(runs, args), append(exits, exited)
+		return nil
+	}
+	_, err = settings.Save(t.Context(), api.DaemonSettingsInput{ConnectDocbank: true})
+	require.NoError(t, err)
+
+	exits[0](nil, "Docbank attachments are already set up\n")
+
+	status, err := settings.Status(t.Context())
+	require.NoError(t, err)
+	require.True(t, status.Docbank.Connecting)
+	require.Empty(t, status.Docbank.Error)
+	require.Equal(t, [][]string{{"docbank", "setup", "--yes"}, {"daemon", "restart", "--generation", "4242.1700000000000000000"}}, runs)
+
+	exits[1](errors.New("exit status 1"), "restarting\nkata: another restart is running\n")
+
+	status, err = settings.Status(t.Context())
+	require.NoError(t, err)
+	require.False(t, status.Docbank.Connecting)
+	require.Equal(t, "another restart is running", status.Docbank.Error)
+}
+
+func TestDaemonSettingsConnectDocbankCannotStart(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		fail string
+	}{{"restart", "daemon"}, {"setup", "docbank"}, {"no restart", ""}} {
+		t.Run(tc.name, func(t *testing.T) {
+			settingsHome(t, "")
+			settings := newDaemonSettings(config.DaemonConfig{}, "0123456789ab", nil)
+			var setupExited func(error, string)
+			if tc.fail != "" {
+				settings.startHelper = func(exited func(error, string), args ...string) error {
+					if args[0] == tc.fail {
+						return errors.New("no such file")
+					}
+					setupExited = exited
+					return nil
+				}
+			}
+			status, err := settings.Save(t.Context(), api.DaemonSettingsInput{ConnectDocbank: true})
+			if tc.fail == "" {
+				requireSettingsField(t, err, "connect_docbank")
+				return
+			}
+			require.NoError(t, err)
+			if tc.fail == "daemon" {
+				setupExited(nil, "")
+				status, err = settings.Status(t.Context())
+				require.NoError(t, err)
+			}
+			require.False(t, status.Docbank.Connecting)
+			require.Equal(t, "no such file", status.Docbank.Error)
+		})
+	}
+}
+
+func requireSettingsField(t *testing.T, err error, field string) {
+	t.Helper()
+	apiErr, ok := errors.AsType[*api.APIError](err)
+	require.True(t, ok, "%v", err)
+	require.Equal(t, 422, apiErr.Status)
+	require.Equal(t, map[string]any{"field": field}, apiErr.Data)
 }
 
 // Contract: an auto-started daemon ignores its environment's token in

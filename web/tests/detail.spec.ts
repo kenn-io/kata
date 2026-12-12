@@ -1,4 +1,6 @@
 import { commandWidthExcess } from './copy-command'
+import type { Page } from '@playwright/test'
+
 import { expect, test } from './fixtures'
 
 test.use({ trace: 'off' })
@@ -105,3 +107,91 @@ test('comments, links, checklist, and history update without API fan-out', async
   await expect(page.getByRole('region', { name: 'Links' })).toContainText(peer.short_id)
   await expect(page.getByRole('heading', { name: 'History' })).toBeVisible()
 })
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+
+  test("gives a file's failure the row's full width and keeps its command on one line", async ({
+    page,
+    kata,
+  }) => {
+    const credentials = await kata.launch(page)
+    const issue = await kata.seedIssue(page, credentials, {
+      title: 'Example file',
+      metadata: { [`attachment.${fileA}`]: fileEntry('diagram.png') },
+    })
+    await failAttachments(
+      page,
+      'docbank_hub_not_configured',
+      "run `kata docbank setup` on the project's root hub",
+    )
+    await page.goto(`${kata.origin}/kata?issue=${issue.uid}`)
+    await page.getByRole('button', { name: 'Preview diagram.png' }).click()
+    const failure = page.getByRole('alert').filter({ hasText: "The project's hub" })
+    await expect(failure).toBeVisible()
+    const row = (await page.locator(`[id="kata-attachment-${fileA}"]`).boundingBox())!
+    const box = (await failure.boundingBox())!
+    expect(box.width).toBeGreaterThan(row.width - 2)
+    const command = page.locator('code', { hasText: 'kata docbank setup' })
+    // Wherever the sentence wraps, it wraps around the command.
+    for (const width of [320, 375, 430]) {
+      await page.setViewportSize({ width, height: 844 })
+      expect(await command.evaluate((node) => node.getClientRects().length), `at ${width}px`).toBe(
+        1,
+      )
+    }
+  })
+})
+
+test("sets a file's failure apart from the next file", async ({ page, kata }) => {
+  const credentials = await kata.launch(page)
+  const issue = await kata.seedIssue(page, credentials, {
+    title: 'Example files',
+    metadata: {
+      [`attachment.${fileA}`]: fileEntry('diagram.png'),
+      [`attachment.${fileB}`]: fileEntry('release-notes.png'),
+    },
+  })
+  await failAttachments(
+    page,
+    'docbank_hub_not_configured',
+    "run `kata docbank setup` on the project's root hub",
+  )
+  await page.goto(`${kata.origin}/kata?issue=${issue.uid}`)
+  const files = page.locator('[id^="kata-attachment-"]')
+  const [file, next] = [files.first(), files.nth(1)]
+  await file.getByRole('button', { name: /^Preview/ }).click()
+  const failure = (await file
+    .locator(':scope > *', { hasText: /hub isn't connected/ })
+    .boundingBox())!
+  const name = (await file.locator('.file-name').boundingBox())!
+  const row = (await file.boundingBox())!
+  const below = (await next.boundingBox())!
+  expect(below.y - (row.y + row.height)).toBeGreaterThan(failure.y - (name.y + name.height))
+})
+
+const fileA = '01JB3Z6V2K8M4Q9T1X5W7Y0RNA'
+const fileB = '01JB3Z6V2K8M4Q9T1X5W7Y0RNB'
+
+function fileEntry(name: string) {
+  return {
+    name,
+    media_type: 'image/png',
+    size: 146,
+    docbank_version: '6f1c2e8a-2222-4222-8222-222222222222',
+  }
+}
+
+// Turns attachments on and fails every file read with the given error.
+async function failAttachments(page: Page, code: string, hint: string): Promise<void> {
+  await page.route('**/api/v1/ui/snapshot?*', async (route) => {
+    const response = await route.fetch()
+    if (response.status() !== 200) return route.fulfill({ response })
+    const snapshot = (await response.json()) as { capabilities: Record<string, unknown> }
+    snapshot.capabilities.attachments = true
+    return route.fulfill({ response, json: snapshot })
+  })
+  await page.route('**/attachments/*/content', (route) =>
+    route.fulfill({ status: 503, json: { error: { code, hint } } }),
+  )
+}

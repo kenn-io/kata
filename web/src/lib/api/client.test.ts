@@ -111,6 +111,15 @@ it('fetches attachment blobs through the active browser transport and exposes st
     await expect(fetchAttachmentBlob('/attachments/content')).rejects.toThrow(
       'docbank_not_configured',
     )
+    setGeneratedFetch(async () =>
+      Response.json(
+        { error: { code: 'docbank_not_configured', hint: 'run kata docbank setup' } },
+        { status: 503 },
+      ),
+    )
+    await expect(fetchAttachmentBlob('/attachments/content')).rejects.toThrow(
+      'docbank_not_configured: run kata docbank setup',
+    )
   } finally {
     setGeneratedFetch(createCredentialedFetch())
   }

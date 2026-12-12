@@ -12,7 +12,7 @@ export const systemViews = [
 
 export type SystemView = (typeof systemViews)[number]
 export type DaemonView = 'settings'
-export type SettingsSection = 'appearance' | 'backups' | 'search' | 'access'
+export type SettingsSection = 'appearance' | 'backups' | 'attachments' | 'search' | 'access'
 export type SettingsSectionID = SettingsSection
 
 export interface ShareableFilters {
@@ -161,7 +161,13 @@ function isSystemView(value: string | undefined): value is SystemView {
 }
 
 function isSettingsSection(value: string | null): value is SettingsSection {
-  return value === 'appearance' || value === 'backups' || value === 'search' || value === 'access'
+  return (
+    value === 'appearance' ||
+    value === 'backups' ||
+    value === 'attachments' ||
+    value === 'search' ||
+    value === 'access'
+  )
 }
 
 export function validUID(value: string): boolean {
