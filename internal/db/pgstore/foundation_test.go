@@ -622,7 +622,7 @@ func TestValidationRejectsUnexpectedSchemaAndObjectOwnership(t *testing.T) {
 		`, attackerRole, runtimeRole, attackerRole, runtimeRole)) // #nosec G201 -- role names are fixed prefixes plus process ID.
 	})
 
-	assertRejected := func(t *testing.T, want string) {
+	assertRejected := func(t *testing.T, want string) string {
 		t.Helper()
 		untrusted, openErr := pgstore.OpenWithConfig(ctx,
 			postgresDSNWithUser(t, dsn, runtimeRole, "runtime-password"),
@@ -636,6 +636,7 @@ func TestValidationRejectsUnexpectedSchemaAndObjectOwnership(t *testing.T) {
 		}
 		require.Error(t, openErr)
 		assert.Contains(t, openErr.Error(), want)
+		return openErr.Error()
 	}
 
 	t.Run("namespace owner", func(t *testing.T) {
@@ -649,7 +650,9 @@ func TestValidationRejectsUnexpectedSchemaAndObjectOwnership(t *testing.T) {
 	t.Run("metadata owner", func(t *testing.T) {
 		_, err := admin.ExecContext(ctx, `ALTER TABLE ownership_store.meta OWNER TO `+attackerRole) // #nosec G202 -- role is a fixed prefix plus process ID.
 		require.NoError(t, err)
-		assertRejected(t, `relation "meta"`)
+		// Changing a table's owner also changes its index owner; either can be reported first.
+		message := assertRejected(t, `owner "`+attackerRole+`" does not match trusted owner "`+trustedOwner+`"`)
+		assert.Regexp(t, `relation "meta(_pkey)?" owner`, message)
 		_, err = admin.ExecContext(ctx, `ALTER TABLE ownership_store.meta OWNER TO `+trustedOwner) // #nosec G202 -- owner came from PostgreSQL current_user.
 		require.NoError(t, err)
 	})
