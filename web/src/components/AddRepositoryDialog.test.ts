@@ -135,9 +135,9 @@ describe('AddRepositoryDialog', () => {
     await rerender({ open: true })
     await screen.findByRole('button', { name: 'example-repo' })
 
-    expect(
-      (screen.getByRole('checkbox', { name: /^Show hidden/ }) as HTMLInputElement).checked,
-    ).toBe(true)
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: /^Show hidden/ }).checked).toBe(
+      true,
+    )
     expect(screen.getByRole('button', { name: '.git' })).toBeTruthy()
   })
   it('rewrites a typed home path to the folder it resolves to', async () => {
