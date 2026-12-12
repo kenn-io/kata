@@ -4402,6 +4402,7 @@ describe('AppShell task selection', () => {
     expect(description()?.value).toBe('Half typed')
 
     await openSecond()
+    // App advances the stored draft epoch before passing the new fence to the shell.
     new TaskDrafts().renewed()
     await rerender({ draftFenceGeneration: 1 })
     await rerender({ ...props, draftFenceGeneration: 1 })

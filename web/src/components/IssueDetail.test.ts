@@ -625,16 +625,23 @@ describe('IssueDetail drafts kept while away', () => {
   )
 
   it('warns after a reload when the task changed meanwhile', async () => {
+    const onEditIssue = vi.fn(async () => true)
     const first = renderDetail({ issue: taskA(), drafts: new TaskDrafts() })
     await typeBody('My edit')
     first.unmount()
     renderDetail({
       issue: taskA({ body: 'Someone else edited this', content_revision: 2 }),
       drafts: new TaskDrafts(),
+      onEditIssue,
     })
     await settle()
     expect(editor()?.value).toBe('My edit')
     expect(screen.getAllByText(/Someone changed this task/).length).toBeGreaterThan(0)
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(onEditIssue).toHaveBeenLastCalledWith('issue-1', {
+      body: 'My edit',
+      expected_content_revision: 2,
+    })
   })
 
   it.each(['Cancel', 'Escape'])('forgets a description closed with %s', async (how) => {

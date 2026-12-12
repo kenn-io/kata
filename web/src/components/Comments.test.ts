@@ -136,8 +136,8 @@ describe('Comments', () => {
       const drafts = new TaskDrafts()
       const first = renderComments({ drafts, draftFenceGeneration: 1 })
       await fireEvent.input(composer(), { target: { value: 'Old authority draft' } })
-      if (how === 'reload') await first.rerender({ draftFenceGeneration: 2 })
       first.unmount()
+      if (how === 'reload') new TaskDrafts().renewed()
       const submit = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Add comment' })
       if (how === 'same drafts') {
         const second = renderComments({ drafts, draftFenceGeneration: 1 })
