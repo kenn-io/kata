@@ -14,6 +14,19 @@ import { normalizeKataUISnapshot } from './lib/kata/projection'
 import { preferencesStorageKey } from './lib/state/preferences'
 import { isRecord, jsonRecord, requestJSON, requestURL } from './test/fetch'
 
+// The app sidebar's footer is also a navigation named Settings; the categories are the one `SettingsLayout` renders.
+function settingsCategories() {
+  const nav = screen
+    .getAllByRole('navigation', { name: 'Settings' })
+    .find((element) => element.classList.contains('kit-settings__nav'))
+  if (!nav) throw new Error('Settings categories are not shown')
+  return within(nav)
+}
+
+async function settingsCategory(name: string) {
+  return waitFor(() => settingsCategories().getByRole('button', { name }))
+}
+
 describe('App', () => {
   beforeEach(() => {
     sessionStorage.clear()
@@ -2464,7 +2477,7 @@ describe('App', () => {
     render(App)
     expect(await screen.findByRole('region', { name: 'Kata workspace' })).not.toBeNull()
     await fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
-    await fireEvent.click(await screen.findByRole('tab', { name: 'Access' }))
+    await fireEvent.click(await settingsCategory('Access'))
 
     expect(await screen.findByText('Build worker')).not.toBeNull()
     expect(snapshotViews.length).toBeGreaterThan(0)
@@ -2780,7 +2793,7 @@ describe('App', () => {
       } else {
         await screen.findByRole('heading', { name: 'General' })
         expect(screen.queryByText('example-secret')).toBeNull()
-        expect(screen.queryByRole('tab', { name: 'Access' })).toBeNull()
+        expect(settingsCategories().queryByRole('button', { name: 'Access' })).toBeNull()
         expireNextSnapshot = true
         window.dispatchEvent(new Event('pagehide'))
         window.dispatchEvent(new Event('focus'))
@@ -2788,7 +2801,7 @@ describe('App', () => {
         principal = 'bootstrap'
         await fireEvent.input(screen.getByLabelText('Token'), { target: { value: 'admin-token' } })
         await fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
-        await fireEvent.click(await screen.findByRole('tab', { name: 'Access' }))
+        await fireEvent.click(await settingsCategory('Access'))
         await screen.findByRole('heading', { name: 'Tokens' })
         expect(screen.queryByText('example-secret')).toBeNull()
       }
@@ -4321,7 +4334,7 @@ describe('App', () => {
     render(App)
     await screen.findByRole('region', { name: 'Kata workspace' })
     await fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
-    await fireEvent.click(await screen.findByRole('tab', { name: 'General' }))
+    await fireEvent.click(await settingsCategory('General'))
     await fireEvent.click(await screen.findByRole('button', { name: 'Time zone: Not set' }))
     await fireEvent.input(screen.getByRole('combobox', { name: 'Time zone' }), {
       target: { value: 'Europe/Paris' },
@@ -4915,7 +4928,7 @@ describe('App', () => {
 
     expect(document.documentElement.classList.contains('dark')).toBe(true)
     await fireEvent.click(await screen.findByRole('button', { name: 'Settings' }))
-    await fireEvent.click(await screen.findByRole('tab', { name: 'General' }))
+    await fireEvent.click(await settingsCategory('General'))
     await fireEvent.click(await screen.findByRole('radio', { name: 'System' }))
     expect(JSON.parse(localStorage.getItem(preferencesStorageKey) ?? '{}')).toEqual(
       expect.objectContaining({ theme: 'system', splitDirection: 'horizontal', splitSize: 520 }),
@@ -5566,8 +5579,8 @@ describe('App', () => {
       expect(screen.queryByRole('status', { name: 'Active connection' })).toBeNull(),
     )
     await fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
-    expect(await screen.findByRole('tab', { name: 'Access' })).not.toBeNull()
-    await fireEvent.click(await screen.findByRole('tab', { name: 'Access' }))
+    expect(await settingsCategory('Access')).not.toBeNull()
+    await fireEvent.click(await settingsCategory('Access'))
     expect(await screen.findByRole('heading', { name: 'Teams' })).not.toBeNull()
   }, 15_000)
 
@@ -5620,7 +5633,7 @@ describe('App', () => {
     expect(await screen.findByRole('heading', { name: 'Tokens' })).not.toBeNull()
     await waitFor(() => expect(snapshotRequests.length).toBeGreaterThanOrEqual(2))
     await waitFor(() => expect(streamRequests).toBeGreaterThanOrEqual(2))
-    expect(await screen.findByRole('tab', { name: 'Access' })).not.toBeNull()
+    expect(await settingsCategory('Access')).not.toBeNull()
   })
 
   it('refreshes authority when the initial SSE connection opens', async () => {

@@ -108,7 +108,7 @@ test('Settings pills, heading, and section share one left edge and the column st
   kata,
 }) => {
   await kata.launch(page, '/kata?view=settings&section=appearance')
-  for (const width of [1280, 600]) {
+  for (const width of [1280, 800]) {
     await page.setViewportSize({ width, height: 800 })
     const categories = page.locator('.kit-settings__nav')
     const heading = page.getByRole('heading', { name: 'Settings', level: 2 })

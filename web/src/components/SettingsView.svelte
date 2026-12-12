@@ -51,17 +51,8 @@
     else if (active === 'access') accessVisited = true
   })
 
-  let view: HTMLDivElement | undefined = $state()
-  // The shared layout scrolls the selected pill flush to the row's edge; keep
-  // the gutter beside it.
-  $effect(() => {
-    void active
-    view
-      ?.querySelector<HTMLElement>('.kit-settings__nav-item--active')
-      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  })
-
-  // Tabbing to a pill past the row's edge scrolls it in, with the gutter.
+  // Tab alone leaves a pill half past the row's edge; scroll it in with the
+  // gutter. The layout reveals the selected pill itself.
   function keepFocusedPillInView(event: FocusEvent) {
     const pill = (event.target as HTMLElement).closest<HTMLElement>('.kit-settings__nav-item')
     pill?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -76,7 +67,7 @@
   ])
 </script>
 
-<div class="settings-view" bind:this={view} onfocusin={keepFocusedPillInView}>
+<div class="settings-view" onfocusin={keepFocusedPillInView}>
   <h2 class="settings-heading">Settings</h2>
   <SettingsLayout
     {categories}
@@ -147,6 +138,12 @@
     font-weight: 650;
   }
 
+  @media (max-width: 760px) {
+    .settings-heading {
+      display: none;
+    }
+  }
+
   .settings-view :global(.kit-settings) {
     background: var(--bg-surface);
   }
@@ -163,8 +160,8 @@
     margin: 0;
   }
 
-  /* A row that scrolls sideways shows no bar, and the pill that scrolls into
-   * view keeps the row's gutter. */
+  /* A row that scrolls sideways shows no bar, and a focused pill keeps the
+   * row's gutter. */
   .settings-view :global(.kit-settings__sidebar) {
     scrollbar-width: none;
   }
