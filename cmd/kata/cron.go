@@ -99,7 +99,7 @@ kata_skills {"name":"cron"}.`,
 	}
 	runtimes := &cobra.Command{Use: "runtime", Short: "report and check adapter status"}
 	runtimes.AddCommand(newCronOperationCmd("runtime", "list"), newCronOperationCmd("runtime", "beat"))
-	command.AddCommand(runs, runtimes, capabilities, newCronProjectPauseCmd(true), newCronProjectPauseCmd(false), newCronNewUIDCmd(), guide, newCronExportCmd(), newCronImportCmd(), newCronCopyCmd())
+	command.AddCommand(runs, runtimes, capabilities, newCronProjectPauseCmd(true), newCronProjectPauseCmd(false), newCronNewUIDCmd(), guide, newCronExportCmd(), newCronImportCmd(), newCronCopyCmd(), cronAccessCmd())
 	return command
 }
 

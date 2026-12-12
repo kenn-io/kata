@@ -2837,6 +2837,13 @@ advancing the push cursor.
 
 ## Quarantine
 
+A receiving daemon can reject fresh cron definitions or run observations with
+`400 cron_permission_denied` when the pushing enrollment's actor lacks its
+local `define` or `observe` grant. Have that daemon's owner grant the intended
+team access, then retry the quarantined batch. The policy applies to direct
+spokes and negotiated relay hops. See [cron permissions](../reference/cron.md#permissions)
+for setup and the preserved upstream/baseline exceptions.
+
 A spoke records an active quarantine when it encounters a permanently poisoned
 push batch. Quarantine blocks further push and can block reset. Direct spokes
 continue pulling hub work while the push is quarantined.

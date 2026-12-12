@@ -39,6 +39,7 @@ const (
 	apiVersionGlobalListFilters         = "0.9.0"
 	apiVersionDeleteReason              = "0.73.0"
 	apiVersionCronHistory               = "0.86.0"
+	apiVersionCronAccess                = "0.126.0"
 	apiVersionCronRunStatusFilter       = cron.APIVersionRunStatusFilter
 	apiVersionCronReap                  = "0.108.0"
 	apiVersionHeldWorkflowUIDs          = api.CronHeldWorkflowsAPIVersion

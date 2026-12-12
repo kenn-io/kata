@@ -44,6 +44,7 @@ var inPlaceUpgrades = []struct {
 	{57, 58, nil, nil, nil, []string{`UPDATE pending_claim_requests SET rejected_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), last_attempt_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), last_error = 'set aside at upgrade' WHERE rejected_at IS NULL AND resolved_at IS NULL`}, nil},
 	{58, 59, nil, []string{"idx_cron_runs_project_skipped"}, nil, nil, []string{"cron_runs"}},
 	{59, 60, nil, []string{"idx_events_cron_summary_v2", "idx_cron_runs_summary_v2"}, nil, nil, nil},
+	{60, 61, []string{"cron_access_policies", "cron_access_teams"}, []string{"idx_cron_access_teams_team"}, nil, nil, nil},
 }
 
 // UpgradesInPlace reports whether in-place steps reach the current schema.

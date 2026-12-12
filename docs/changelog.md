@@ -136,6 +136,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `--status` is omitted. `--status all` searches open and closed issues again,
   and `kata doctor` reports an invalid value. See
   [Default status for search](reference/configuration.md#default-status-for-search).
+- Let the daemon owner limit who may define cron execution jobs and who may
+  report run evidence with separate team grants, managed by `kata cron access`
+  and owner-only `GET` and `PUT /api/v1/projects/{project_id}/cron/access`.
+  Cron capabilities report the caller's effective grants. Existing projects
+  allow both until the owner sets a policy. Requires daemon API `0.126.0`. See
+  [cron permissions](reference/cron.md#permissions).
 
 **Bug fixes**
 
