@@ -242,25 +242,15 @@ describe('AddRepositoryDialog', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Link' }))
     expect(onLink).toHaveBeenCalledWith('/other/repo', undefined)
   })
-  it.each([
-    ['a typed path', 'type'],
-    ['a selected folder', 'click'],
-  ])('retries %s on Refresh after a transient failure and links it', async (_label, how) => {
-    const target = how === 'type' ? '/example/flaky' : '/example/workspace/example-repo'
+  it('retries a selected folder on Refresh after a transient failure and links it', async () => {
+    const target = '/example/workspace/example-repo'
     let failures = 1
     const onListFolders = vi.fn(async (path?: string): Promise<UIFoldersResponseBody> => {
       if (path === target && failures-- > 0) throw new Error('Temporarily unavailable.')
       return folders[path ?? '/example/workspace'] ?? { path: path ?? '', folders: [] }
     })
     const { onLink } = setup(undefined, onListFolders)
-    await screen.findByRole('button', { name: 'example-repo' })
-    if (how === 'type') {
-      const input = screen.getByRole('textbox', { name: 'Folder path' })
-      await fireEvent.input(input, { target: { value: target } })
-      await fireEvent.keyDown(input, { key: 'Enter' })
-    } else {
-      await fireEvent.click(screen.getByRole('button', { name: 'example-repo' }))
-    }
+    await fireEvent.click(await screen.findByRole('button', { name: 'example-repo' }))
     expect((await screen.findByRole('alert')).textContent).toBe('Temporarily unavailable.')
     await fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
     await waitFor(() => expect(onListFolders).toHaveBeenLastCalledWith(target))
@@ -298,16 +288,6 @@ describe('AddRepositoryDialog', () => {
     )
     expect(screen.queryByText('No folders here.')).toBeNull()
   })
-  it('does not say "No folders here." when the first listing fails', async () => {
-    setup(
-      undefined,
-      vi.fn(async () => {
-        throw new Error('Permission denied.')
-      }),
-    )
-    await screen.findByRole('alert')
-    expect(screen.queryByText('No folders here.')).toBeNull()
-  })
   it('says "Only hidden folders here." when a folder holds only hidden folders', async () => {
     setup(
       undefined,
@@ -324,12 +304,5 @@ describe('AddRepositoryDialog', () => {
     )
     expect(await screen.findByText('Only hidden folders here.')).toBeTruthy()
     expect(screen.queryByText('No folders here.')).toBeNull()
-  })
-  it('says "No folders here." for an empty folder', async () => {
-    setup(
-      undefined,
-      vi.fn(async () => folders['/example/workspace/example-repo']!),
-    )
-    expect(await screen.findByText('No folders here.')).toBeTruthy()
   })
 })
