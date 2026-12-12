@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-10
+last_edited: 2026-12-12
 ---
 
 # HTTP API schema
@@ -452,6 +452,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.125.0` | Issue create accepts `lookalike_body: "ignore"`, which compares titles only, and `lookalike_exclude_labels`, which leaves issues with those labels out of the look-alike check. An existing issue whose title has the same two or more words now matches whatever the bodies say, and identical one-word titles no longer match without body overlap. A `duplicate_candidates` conflict lists its `candidates` by score, then last update, and each one adds `exact_title`, `status`, `closed_reason`, `owner`, `metadata`, `labels`, `holder`, and `close_message`. See [issue lifecycle](cli.md#issue-lifecycle) for the rule and the fields. |
 | `0.124.0` | Saving daemon settings accepts `require_token_identity`, which switches the server to per-person tokens and restarts it. Send it without other settings. The server returns a `validation` error and tries to restore the old setting when its startup check fails with the setting. After the save returns, if the restart can't begin, the server tries to set `require_token_identity` back to `false` in `config.toml` and leaves other edits. If the restarted server fails to start, for example because its database is unreachable, the setting can stay `true`, and the next start uses per-person tokens. |
 | `0.123.0` | Adds `POST /projects/{project_id}/issue-sync/{provider}/publish`, which creates an upstream object for an open native issue and attaches its mapping. `adopt` attaches a confirmed remote object instead, and `attempt` with `resolve_not_created` settles an inspected uncertain attempt. Issue sync status reports a retained attempt in `pending_publication`. |
 | `0.122.0` | Attachment references include optional `sha256` (lowercase 64-hex content digest), and federated Docbank content reads accept optional `sha256` so every hop verifies origin content size and checksum while streaming. |

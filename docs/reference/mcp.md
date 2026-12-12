@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-12-10
+last_edited: 2026-12-12
 ---
 
 # Model Context Protocol server
@@ -476,7 +476,10 @@ immutable UID.
 Recurrence patch and delete calls require the current positive `revision` and
 send it as `If-Match`. Create calls do not use a revision.
 
-`kata_create` supports `force_new`. `kata_claim` supports `force`,
+`kata_create` supports `force_new`, and `lookalike_body: "ignore"` for a body
+that is fixed client text: the [look-alike check](cli.md#issue-lifecycle) then
+compares titles only. `lookalike_body` needs daemon API `0.125.0` or newer.
+`kata_claim` supports `force`,
 `if_unowned`, and an optional `ttl_seconds` from 60 through 86400; a timed
 claim renews when the same actor repeats it, and the result includes the
 assignment expiry and previous owner when present. When a timed claim on an open issue expires while `work.attention` is `ok`, Kata sets it to `needs-human` with the message `claim expired without hand-off`. Renew before expiry by calling `kata_claim` again with `ttl_seconds`, without `if_unowned`. A new claim leaves the attention state and message unchanged. `kata_edit` supports field,

@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-07
+last_edited: 2026-12-12
 ---
 
 # Data model and durability
@@ -138,13 +138,18 @@ mistaken reuse is caught.
 
 **Look-alike soft-block.** Independently, `create` runs a full-text and
 similarity search and refuses when an existing issue is too close, returning the
-candidates so the caller can comment instead. This check is bypassable with
-`force_new`. If fewer than 20 candidates qualify, an exact-title fallback
-checks up to 20 issues, shortest bodies first, when full-text search fills
-its page or the title lacks searchable terms. Non-ASCII title text also
-keeps the fallback because store tokenizers may differ. See
-[issue lifecycle](../reference/cli.md#issue-lifecycle) for matching rules
-and limits.
+candidates so the caller can comment instead. An issue is too close when its
+title has the same two or more words as the new title, or when its weighted
+title and body overlap reaches 0.7. A title is compared without its body in the
+first case because clients that create issues in code write the same fixed body
+into each one, which makes body overlap say nothing about the work. One word
+alone is too weak a signal, so a one-word title needs body overlap. This check
+is bypassable with `force_new`. If fewer than 20 candidates qualify, an
+exact-title fallback checks up to 20 issues, shortest bodies first, when
+full-text search fills its page or the title lacks searchable terms. Non-ASCII
+title text also keeps the fallback because store tokenizers may differ. See
+[issue lifecycle](../reference/cli.md#issue-lifecycle) for matching rules,
+client options, candidate fields, and limits.
 
 Where the two interact, **idempotency wins**: an idempotent reuse never emits a
 duplicate even when `force_new` is set. The retry-safety guarantee takes
