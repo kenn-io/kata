@@ -1916,7 +1916,7 @@
         {/if}
       </StatusPage>
     {:else}
-      <div class="loading-center"><Spinner label="Loading" /></div>
+      <Spinner label="Loading" />
     {/if}
   {:else if route.kind === 'route-error'}
     <RouteError

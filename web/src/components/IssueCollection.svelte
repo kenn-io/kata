@@ -1370,16 +1370,12 @@
           onfocusout={handleRowsFocusOut}
         >
           {#if visibleRootIssues.length === 0}
-            {#if filtered}
-              <EmptyState
-                align="top"
-                role="status"
-                title="No tasks match"
-                description="Adjust the search or clear filters."
-              />
-            {:else}
-              <EmptyState align="top" role="status" title="No tasks" />
-            {/if}
+            <EmptyState
+              align="top"
+              role="status"
+              title={filtered ? 'No tasks match' : 'No tasks'}
+              description={filtered ? 'Adjust the search or clear filters.' : ''}
+            />
           {/if}
 
           {#if hasTemporaryReveal || isProjectScoped || shouldFlatten || currentView.name === 'inbox'}

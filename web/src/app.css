@@ -103,12 +103,6 @@ a:hover {
   text-align: left;
 }
 
-.loading-center {
-  display: grid;
-  place-items: center;
-  min-height: 100vh;
-}
-
 /* Drawer and banner close buttons get a full 44×44 touch target on phones and touch
    screens; kit-ui sizes them for a mouse pointer. */
 @media (max-width: 640px), (pointer: coarse) {
