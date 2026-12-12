@@ -6,6 +6,19 @@ const login = () => 'login'
 const take = () => false
 
 describe('task draft storage', () => {
+  it('fences drafts on another server when shared credentials renew', () => {
+    let server = 'first'
+    const drafts = new TaskDrafts(() => [server], login)
+    drafts.sync('body', 'task', { text: 'edit', start: 'old', titleStart: 'title', conflict: false })
+    drafts.sync('comment', 'task', encodeComment({ text: 'reply', fence: 1 }, 1))
+    server = 'second'
+    drafts.renewed()
+    server = 'first'
+    const reloaded = new TaskDrafts(() => [server], login)
+    expect(reloaded.bodies.take('task', take)).toBeUndefined()
+    expect(reloaded.comments.take('task', take)).toMatchObject({ text: 'reply', fence: -1 })
+  })
+
   it('keeps renewal across reload for stored drafts', () => {
     const first = new TaskDrafts(scope, login)
     first.sync('body', 'task', { text: 'edit', start: 'old', titleStart: 'title', conflict: false })

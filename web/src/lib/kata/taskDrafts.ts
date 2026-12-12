@@ -166,12 +166,12 @@ export class TaskDrafts {
 
   // Counts session renewals in storage, so a reload still tells which drafts predate one.
   private epoch(): number {
-    return Number(this.storage.get(draftKey(...this.scope(), 'epoch')) ?? 0)
+    return Number(this.storage.get(draftKey('epoch')) ?? 0)
   }
 
   renewed(): void {
     this.bodies.clear()
-    this.storage.set(draftKey(...this.scope(), 'epoch'), String(this.epoch() + 1))
+    this.storage.set(draftKey('epoch'), String(this.epoch() + 1))
   }
 
   private read(kind: 'body', uid: string): BodyDraft | undefined
