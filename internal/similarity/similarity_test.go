@@ -188,6 +188,10 @@ func TestSameTitle(t *testing.T) {
 		{"one token", "Cleanup", "Cleanup", false},
 		{"one repeated token", "fix fix", "fix fix", false},
 		{"different token sets", "fix login race", "fix login crash", false},
+		{"numbered series", "migrate table 1", "migrate table 2", false},
+		{"lettered series", "Rollout phase A", "Rollout phase B", false},
+		{"same number", "Migrate table 1", "migrate table 1", true},
+		{"article differs", "Add a retry test", "add retry test", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, similarity.SameTitle(tc.a, tc.b))

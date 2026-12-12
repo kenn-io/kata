@@ -138,22 +138,50 @@ const (
 // same set of two or more tokens. Tokenize lowercases and drops punctuation
 // and stop words, so case, punctuation and word order do not matter. A title
 // with fewer than two distinct tokens never matches this way: one word alone
-// is too weak a signal.
+// is too weak a signal. Tokenize also drops one-character words, which is
+// what tells "migrate table 1" from "migrate table 2", so those must be the
+// same in both titles too.
 func SameTitle(a, b string) bool {
-	setA := tokenSet(Tokenize(TitlePrefix(a)))
-	if len(setA) < 2 {
+	a, b = TitlePrefix(a), TitlePrefix(b)
+	setA := tokenSet(Tokenize(a))
+	return len(setA) >= 2 && sameSet(setA, tokenSet(Tokenize(b))) &&
+		sameSet(oneRuneWords(a), oneRuneWords(b))
+}
+
+func sameSet(a, b map[string]struct{}) bool {
+	if len(a) != len(b) {
 		return false
 	}
-	setB := tokenSet(Tokenize(TitlePrefix(b)))
-	if len(setA) != len(setB) {
-		return false
-	}
-	for t := range setA {
-		if _, ok := setB[t]; !ok {
+	for t := range a {
+		if _, ok := b[t]; !ok {
 			return false
 		}
 	}
 	return true
+}
+
+// oneRuneWords returns the lowercased letter-or-digit runs of s that are one
+// rune long and no stop word: the words Tokenize drops for their length alone.
+func oneRuneWords(s string) map[string]struct{} {
+	words := map[string]struct{}{}
+	var word []rune
+	flush := func() {
+		if len(word) == 1 {
+			if _, isStop := stopWords[string(word)]; !isStop {
+				words[string(word)] = struct{}{}
+			}
+		}
+		word = word[:0]
+	}
+	for _, r := range strings.ToLower(norm.NFC.String(s)) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			word = append(word, r)
+			continue
+		}
+		flush()
+	}
+	flush()
+	return words
 }
 
 // TitleScore returns the Jaccard overlap of the tokens in the first 500 code
