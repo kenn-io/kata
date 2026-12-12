@@ -249,6 +249,38 @@ describe('AddRepositoryDialog', () => {
     await fireEvent.click(link)
     await waitFor(() => expect(onLink).toHaveBeenCalledWith('/example/workspace', undefined))
   })
+  it('keeps the folder being opened when Refresh is pressed while it loads', async () => {
+    const target = '/example/workspace/example-repo'
+    let resolveTarget!: (value: UIFoldersResponseBody) => void
+    const onListFolders = vi.fn((path?: string): Promise<UIFoldersResponseBody> => {
+      if (path === target)
+        return new Promise<UIFoldersResponseBody>((resolve) => (resolveTarget = resolve))
+      return Promise.resolve(folders[path ?? '/example/workspace']!)
+    })
+    setup(undefined, onListFolders)
+    await fireEvent.click(await screen.findByRole('button', { name: 'example-repo' }))
+    await waitFor(() => expect(onListFolders).toHaveBeenLastCalledWith(target))
+    await fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    resolveTarget?.(folders[target]!)
+    await new Promise((resolve) => setTimeout(resolve))
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Folder path' })
+    expect(input.value).toBe(target)
+    expect(screen.queryByRole('button', { name: 'example-repo' })).toBeNull()
+    expect(await screen.findByText('No folders here.')).toBeTruthy()
+  })
+  it('does not enable Link when Enter is pressed on Show hidden over the home listing', async () => {
+    setup(
+      undefined,
+      vi.fn(async () => folders['/example/hidden']!),
+    )
+    await screen.findByRole('button', { name: 'example-repo' })
+    const link = screen.getByRole<HTMLButtonElement>('button', { name: 'Link' })
+    expect(link.disabled).toBe(true)
+    await fireEvent.keyDown(screen.getByRole('checkbox', { name: /^Show hidden/ }), {
+      key: 'Enter',
+    })
+    expect(link.disabled).toBe(true)
+  })
   it('does not say "No folders here." before the first listing arrives', async () => {
     setup(
       undefined,
