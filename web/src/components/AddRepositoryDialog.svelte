@@ -52,8 +52,16 @@
   })
   // Enter on the shown path chooses it, like opening a different one; Refresh does not.
   function chooseOnEnter(event: KeyboardEvent): void {
-    if (event.key === 'Enter' && !event.isComposing && event.target instanceof HTMLInputElement)
+    const input = event.target instanceof HTMLInputElement ? event.target : undefined
+    if (event.key === 'Enter' && !event.isComposing && input?.type === 'text')
       chosen = path.trim() !== ''
+  }
+  // Refresh while a folder is opening would cancel that open; ignore it until the open settles.
+  let pendingNavigations = 0
+  function navigate(next: string | undefined): void {
+    if (pendingNavigations && next !== undefined && unquote(next) === listing?.path) return
+    pendingNavigations++
+    void load(next).finally(() => pendingNavigations--)
   }
   const unquote = (value: string) => value.match(/^\s*"([^"]+)"\s*$/)?.[1] ?? value
   async function load(nextPath?: string): Promise<void> {
@@ -131,7 +139,7 @@
             chosen = value.trim() !== ''
           }
         }
-        onnavigate={(next) => void load(next || undefined)}
+        onnavigate={(next) => navigate(next || undefined)}
       />
     </fieldset>
     {#if readError}<p class="repo-error" role="alert">{readError}</p>{/if}
