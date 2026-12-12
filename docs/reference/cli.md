@@ -790,9 +790,12 @@ A title with one word, including a title in a script written without spaces,
 does not match on the title alone: it needs body overlap to reach 0.7. A title
 with no words, such as punctuation, an emoji, a single letter, or only common
 words, matches only an issue with identical title text, and only when one of
-the two bodies has no words. With `--boilerplate-body` the bodies are left out
-of both rules, so an identical title with one word or none is a match by
-itself.
+the two bodies has no words.
+
+With `--boilerplate-body` the bodies are left out of both rules, and single
+letters and digits count as words. A title with one word then matches an issue
+whose title is that word alone, and a title with no words still needs
+identical title text.
 
 Three flags tune the check for clients that create issues in code. Each needs
 daemon API `0.126.0` or newer; an older daemon gets an upgrade message and no
@@ -818,10 +821,10 @@ is always found among the first 20 issues that carry the title, shortest
 bodies first. A title that differs in case or punctuation is found through a
 full-text search page of 20 issues, so 20 issues that rank higher in that
 search can hide it. `--boilerplate-body` and `--lookalike-exclude-label` keep
-a client's own issues from filling that page. The search matches whole words:
-when two titles share words only after an ending is stripped, such as
-`Load test` and `loading tests`, the existing issue is found only if the
-texts share another word.
+a client's own issues from filling that page. The search does not remove
+word endings everywhere: when two titles share words only after an ending is
+removed, such as `Load test` and `loading tests`, the existing issue can be
+missed unless the texts share another word.
 
 Pass `--force-new` to skip the look-alike check; a matching idempotency key
 still wins. If creation times out, the request is canceled or the connection

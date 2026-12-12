@@ -1714,10 +1714,10 @@ type lookalikeMatch struct {
 
 // matchLookalikes scores exact full-title matches and SearchFTSAny results
 // over the scorer's 500-code-point title and body prefixes. OR retrieval keeps
-// near-duplicates that differ by a token. An issue matches when its title has
-// the same two or more words as the new title, or when its score is at or
-// above 0.7; with lookalike_body=ignore the score is the title overlap alone.
-// Matches come back highest score first, then most recently
+// near-duplicates that differ by a token. An issue matches when
+// similarity.SameTitle holds for its title and the new one, or when its score
+// is at or above 0.7; with lookalike_body=ignore the score is the title
+// overlap alone. Matches come back highest score first, then most recently
 // updated; nil when nothing matched. Spec §3.7.
 func matchLookalikes(ctx context.Context, cfg ServerConfig, in *api.CreateIssueRequest) ([]lookalikeMatch, error) {
 	// lookalike_body=ignore: the caller's body is fixed text shared by its

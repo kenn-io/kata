@@ -139,7 +139,8 @@ mistaken reuse is caught.
 **Look-alike soft-block.** Independently, `create` runs a full-text and
 similarity search and refuses when an existing issue is too close, returning the
 candidates so the caller can comment instead. An issue is too close when its
-title has the same two or more words as the new title, or when its weighted
+title is the new title apart from case, punctuation, word order, word endings
+and common words, and has at least two words, or when its weighted
 title and body overlap reaches 0.7. A title is compared without its body in the
 first case because clients that create issues in code write the same fixed body
 into each one, which makes body overlap say nothing about the work. One word
