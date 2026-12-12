@@ -245,7 +245,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err := addFederationRelayCapacityStatus(ctx, cfg, &body); err != nil {
 			return nil, err
 		}
-		addFederationSyncRetryStatus(ctx, cfg, &body)
+		addFederationSyncRetryStatus(ctx, cfg, body.Statuses)
 		return &api.FederationStatusResponse{Body: body}, nil
 	})
 
@@ -1642,7 +1642,7 @@ func federationStatusBindings(ctx context.Context, store db.Storage, projectID *
 // relay checkpoint measurement; omitErrors then removes error text, which the
 // browser must not receive.
 func finishFederationProjectStatus(ctx context.Context, cfg ServerConfig, body *api.FederationStatusBody, compact, omitErrors bool) error {
-	addFederationSyncRetryStatus(ctx, cfg, body)
+	addFederationSyncRetryStatus(ctx, cfg, body.Statuses)
 	if !compact {
 		if err := addFederationRelayCapacityStatus(ctx, cfg, body); err != nil {
 			return err
@@ -1654,20 +1654,38 @@ func finishFederationProjectStatus(ctx context.Context, cfg ServerConfig, body *
 	return nil
 }
 
+// federationSyncRetryReader reads the holds the runner leader saved for the
+// other daemons on a shared database.
+type federationSyncRetryReader interface {
+	FederationSyncRetries(ctx context.Context) (map[int64]api.FederationSyncRetry, error)
+}
+
 // addFederationSyncRetryStatus attaches the runner's retry schedule to each
-// spoke binding it is holding back. A relay binding is never held by a hub
-// pause, so its pause hub is "".
-func addFederationSyncRetryStatus(ctx context.Context, cfg ServerConfig, body *api.FederationStatusBody) {
-	if cfg.FederationSyncRetry == nil {
+// spoke binding it is holding back. This daemon's runner answers first;
+// otherwise the leader's saved holds do, read only when a spoke is listed.
+func addFederationSyncRetryStatus(ctx context.Context, cfg ServerConfig, statuses []api.FederationProjectStatus) {
+	if !slices.ContainsFunc(statuses, func(s api.FederationProjectStatus) bool { return s.Role == string(db.FederationRoleSpoke) }) {
 		return
 	}
-	for i := range body.Statuses {
-		status := &body.Statuses[i]
+	var saved map[int64]api.FederationSyncRetry
+	if reader, ok := cfg.DB.(federationSyncRetryReader); ok {
+		if holds, err := reader.FederationSyncRetries(ctx); err == nil {
+			saved = holds
+		}
+	}
+	for i := range statuses {
+		status := &statuses[i]
 		if status.Role != string(db.FederationRoleSpoke) {
 			continue
 		}
-		if retry, ok := cfg.FederationSyncRetry(status.ProjectID, federationPauseHubURL(ctx, cfg.DB, status.ProjectID)); ok {
-			status.SyncRetry = &retry
+		if cfg.FederationSyncRetry != nil {
+			if retry, ok := cfg.FederationSyncRetry(status.ProjectID, federationPauseHubURL(ctx, cfg.DB, status.ProjectID)); ok {
+				status.SyncRetry = &retry
+				continue
+			}
+		}
+		if hold, ok := saved[status.ProjectID]; ok {
+			status.SyncRetry = &hold
 		}
 	}
 }

@@ -3266,9 +3266,16 @@ func (r *Runner) Run(ctx context.Context) (runErr error) {
 
 func (r *Runner) runAsFederationLeader(ctx context.Context, validateLease func(context.Context) error) error {
 	leaderCtx, cancelLeader := context.WithCancelCause(ctx)
+	// The monitor copies the holds for the other daemons because a pass can
+	// wait on a slow hub long after it recorded one. The copy runs beside the
+	// lease checks, never in them.
+	var afterCheck func(context.Context)
+	if store, ok := r.DB.(syncRetryStore); ok && r.Retries != nil {
+		afterCheck = newSyncRetryCopier(store, r.Retries, r.OnError)
+	}
 	monitorDone := make(chan error, 1)
 	go func() {
-		monitorDone <- monitorFederationRunnerLease(leaderCtx, cancelLeader, validateLease)
+		monitorDone <- monitorFederationRunnerLease(leaderCtx, cancelLeader, validateLease, afterCheck)
 	}()
 	runErr := r.run(leaderCtx, validateLease)
 	cancelLeader(context.Canceled)
@@ -3279,7 +3286,9 @@ func monitorFederationRunnerLease(
 	ctx context.Context,
 	cancel context.CancelCauseFunc,
 	validateLease func(context.Context) error,
+	afterCheck func(context.Context),
 ) error {
+	defer startSyncRetryCopier(ctx, afterCheck)()
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -3293,6 +3302,31 @@ func monitorFederationRunnerLease(
 			}
 		}
 	}
+}
+
+// startSyncRetryCopier runs save every second until ctx ends, off
+// the lease checks, so a slow save never delays one. The returned function
+// waits for the last copy to return. Each project's latest hold is saved
+// eventually; a snapshot that changes again before its save may never be saved.
+func startSyncRetryCopier(ctx context.Context, save func(context.Context)) (wait func()) {
+	if save == nil {
+		return func() {}
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				save(ctx)
+			}
+		}
+	}()
+	return func() { <-done }
 }
 
 func (r *Runner) run(ctx context.Context, validateLease func(context.Context) error) error {

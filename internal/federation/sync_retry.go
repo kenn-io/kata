@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/rand/v2"
 	"net"
 	"net/http"
@@ -54,8 +55,9 @@ const (
 
 // SyncRetries holds the automatic runner's per-binding retry schedules. The
 // runner and held-poll watchers write it; status readers may read it concurrently.
-// State lives only in memory: a runner that starts, or a daemon that becomes the runner leader,
-// makes a fresh attempt for every binding. Synchronous passes never consult it.
+// Retry decisions use only this memory: a runner that starts, or a daemon that becomes the runner
+// leader, makes a fresh attempt for every binding. A PostgreSQL leader also saves a copy for the
+// other daemons to show. Synchronous passes never consult it.
 type SyncRetries struct {
 	mu     sync.Mutex
 	states map[int64]syncRetry
@@ -134,7 +136,11 @@ func (s *SyncRetries) FederationSyncRetry(projectID int64, hubURL string) (api.F
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := time.Now()
+	return s.retryLocked(projectID, hubURL, time.Now())
+}
+
+// retryLocked is FederationSyncRetry for a caller holding s.mu.
+func (s *SyncRetries) retryLocked(projectID int64, hubURL string, now time.Time) (api.FederationSyncRetry, bool) {
 	state, ok := s.states[projectID]
 	pause, paused := s.hubs[retryHubKey(hubURL)]
 	if paused && pause.nextAttemptAt.After(now) {
@@ -143,6 +149,28 @@ func (s *SyncRetries) FederationSyncRetry(projectID int64, hubURL string) (api.F
 		}
 	}
 	return state.FederationSyncRetry, ok
+}
+
+// snapshot copies what FederationSyncRetry reports for every project that has
+// a schedule or sits under a hub pause, keyed by project ID.
+func (s *SyncRetries) snapshot(bindings []db.FederationBinding) map[int64]api.FederationSyncRetry {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := map[int64]api.FederationSyncRetry{}
+	now := time.Now()
+	for _, binding := range bindings {
+		if binding.Role != db.FederationRoleSpoke {
+			continue
+		}
+		hubURL := binding.HubURL
+		if binding.RelayConfig != nil {
+			hubURL = ""
+		}
+		if retry, ok := s.retryLocked(binding.ProjectID, hubURL, now); ok {
+			out[binding.ProjectID] = retry
+		}
+	}
+	return out
 }
 
 // waiting returns the reason of the binding's schedule, or "" when it has
@@ -649,4 +677,49 @@ func (r *Runner) effectiveInterval() time.Duration {
 		return r.Interval
 	}
 	return 30 * time.Second
+}
+
+// syncRetryStore saves the runner leader's holds where the other daemons on
+// its database read them.
+type syncRetryStore interface {
+	SaveFederationSyncRetries(ctx context.Context, data []byte) error
+	ListFederationBindings(ctx context.Context) ([]db.FederationBinding, error)
+}
+
+// newSyncRetryCopier returns a function that saves retries' holds to store when
+// they differ from the last set written. A failed save leaves that set alone,
+// so the next call tries again. A new copier starts with nothing written: a former leader's row is
+// hidden from readers once its session no longer holds the runner lock.
+func newSyncRetryCopier(store syncRetryStore, retries *SyncRetries, onError func(error)) func(context.Context) {
+	written := map[int64]api.FederationSyncRetry{}
+	return func(ctx context.Context) {
+		retries.mu.Lock()
+		idle := len(retries.states) == 0 && len(retries.hubs) == 0
+		retries.mu.Unlock()
+		if idle && len(written) == 0 {
+			return
+		}
+		bindings, err := store.ListFederationBindings(ctx)
+		var holds map[int64]api.FederationSyncRetry
+		if err == nil {
+			holds = retries.snapshot(bindings)
+		}
+		if err == nil && maps.Equal(holds, written) {
+			return
+		}
+		var data []byte
+		if err == nil && len(holds) > 0 {
+			data, err = json.Marshal(holds)
+		}
+		if err == nil {
+			err = store.SaveFederationSyncRetries(ctx, data)
+		}
+		if err != nil {
+			if ctx.Err() == nil && onError != nil {
+				onError(fmt.Errorf("save federation sync retries: %w", err))
+			}
+			return
+		}
+		written = holds
+	}
 }

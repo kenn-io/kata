@@ -198,7 +198,7 @@ type FederationProjectStatus struct {
 	LastHubErrors               []ErrorBody                           `json:"last_hub_errors,omitempty" doc:"Hub error responses in the last sync error, in order, with the code, message, hint, and data each hub sent. Absent when that error holds no hub error response or when omit_errors removed the error text."`
 	HasSyncError                bool                                  `json:"has_sync_error,omitempty" doc:"True when a sync error was recorded and omit_errors removed its text."`
 	LastResetAt                 *time.Time                            `json:"last_reset_at,omitempty"`
-	SyncRetry                   *FederationSyncRetry                  `json:"sync_retry,omitempty" doc:"Present while this daemon's federation runner waits to retry this spoke binding, or while a hub-wide pause after a 429 or 503 holds its downloads. Uploads may continue during a hub-wide pause when the project has no failures of its own."`
+	SyncRetry                   *FederationSyncRetry                  `json:"sync_retry,omitempty" doc:"Present while the federation runner for this database waits to retry this spoke binding, or while a hub-wide pause after a 429 or 503 holds its downloads. Uploads may continue during a hub-wide pause when the project has no failures of its own."`
 	Reconciliation              *FederationConfigReconciliationStatus `json:"reconciliation,omitempty" doc:"Present while this daemon's declarative federation reconciler has not yet converged this project's mapping."`
 }
 
