@@ -19,7 +19,7 @@ describe('browser session bootstrap', () => {
     history.replaceState(null, '', '/kata')
   })
 
-  it('gives each login its own id, kept beside the credentials', async () => {
+  it('keeps the login id through automatic renewal and changes it on interactive login', async () => {
     const fetcher = vi.fn(
       async () =>
         new Response(
@@ -38,10 +38,14 @@ describe('browser session bootstrap', () => {
     const first = loadLoginID(sessionStorage)
     expect(first).toBeTruthy()
     expect(loadSessionCredentials(sessionStorage)).toEqual({ session: 'session', csrf: 'csrf' })
+    clearSessionCredentials(sessionStorage)
+    await openLocalSession('/kata', fetcher, sessionStorage)
+    expect(loadLoginID(sessionStorage)).toBe(first)
+    clearSessionCredentials(sessionStorage)
+    await openTrustedProxySession('/kata', fetcher, sessionStorage)
+    expect(loadLoginID(sessionStorage)).toBe(first)
     await exchangeLoginToken('bearer', '/kata', fetcher, sessionStorage)
     expect(loadLoginID(sessionStorage)).not.toBe(first)
-    clearSessionCredentials(sessionStorage)
-    expect(loadLoginID(sessionStorage)).toBeUndefined()
   })
 
   it('bootstraps a direct local tab without a launch fragment', async () => {
