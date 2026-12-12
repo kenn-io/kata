@@ -103,35 +103,37 @@
   }}
 >
   <div class="repo-picker">
-    <fieldset class="repo-browser" disabled={linking} aria-busy={loading}>
-      <FolderBrowser
-        path={listing?.path ?? ''}
-        parent={listing?.parent ?? ''}
-        folders={readError ? [] : (listing?.folders ?? [])}
-        showHidden={true}
-        emptyLabel={readError || loading || !listing ? '' : 'No folders here.'}
-        bind:text={
-          () => path,
-          (value: string) => {
-            path = value
-            pathEditGeneration++
-            chosen = path.trim() !== ''
+    <div class="repo-browser-area">
+      <fieldset class="repo-browser" disabled={linking} aria-busy={loading}>
+        <FolderBrowser
+          path={listing?.path ?? ''}
+          parent={listing?.parent ?? ''}
+          folders={readError ? [] : (listing?.folders ?? [])}
+          showHidden={true}
+          emptyLabel={readError || loading || !listing ? '' : 'No folders here.'}
+          bind:text={
+            () => path,
+            (value: string) => {
+              path = value
+              pathEditGeneration++
+              chosen = path.trim() !== ''
+            }
           }
-        }
-        onnavigate={(nextPath) => void load(nextPath)}
-      />
-    </fieldset>
-    {#if readError}
-      <div class="repo-read-error">
-        <p class="repo-error" role="alert">{readError}</p>
-        <Button
-          size="sm"
-          label="Retry"
-          disabled={linking}
-          onclick={() => void load(path.trim() ? path : undefined)}
+          onnavigate={(nextPath) => void load(nextPath)}
         />
-      </div>
-    {/if}
+      </fieldset>
+      {#if readError}
+        <div class="repo-read-error">
+          <p class="repo-error" role="alert">{readError}</p>
+          <Button
+            size="sm"
+            label="Retry"
+            disabled={linking}
+            onclick={() => void load(path.trim() ? path : undefined)}
+          />
+        </div>
+      {/if}
+    </div>
     <div class="repo-project">
       <TextInput
         bind:value={name}
@@ -181,10 +183,22 @@
     border: 0;
     min-width: 0;
   }
+  .repo-browser-area {
+    position: relative;
+    min-width: 0;
+  }
+  /* The folder browser has no error slot. With no folders listed, its list
+   * area is the last thing in the browser, so the error covers exactly that. */
   .repo-read-error {
+    position: absolute;
+    inset: auto var(--border-width, 1px) var(--border-width, 1px);
+    height: min(320px, 45vh);
     display: grid;
+    align-content: center;
     justify-items: center;
     gap: var(--space-3);
+    padding: var(--space-4);
+    text-align: center;
   }
   @media (max-width: 640px), (pointer: coarse) {
     .repo-read-error :global(.kit-button) {
