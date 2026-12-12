@@ -24,11 +24,22 @@ describe('browser session bootstrap', () => {
     sessionStorage.setItem('kata.web.session.v1', JSON.stringify({ session: 'old', csrf: 'old' }))
     const drafts = new TaskDrafts(() => ['direct'], loadLoginID)
     drafts.sync('comment', 'task', encodeComment({ text: 'keep me', fence: 0 }, 0))
-    await openLocalSession('/kata', vi.fn(async () => Response.json({
-      session: 'new', csrf: 'new', return_path: '/kata', writable: true,
-      updates: 'poll', actor_policy: 'request',
-    })))
-    expect(new TaskDrafts(() => ['direct'], loadLoginID).comments.take('task', () => false)?.text).toBe('keep me')
+    await openLocalSession(
+      '/kata',
+      vi.fn(async () =>
+        Response.json({
+          session: 'new',
+          csrf: 'new',
+          return_path: '/kata',
+          writable: true,
+          updates: 'poll',
+          actor_policy: 'request',
+        }),
+      ),
+    )
+    expect(
+      new TaskDrafts(() => ['direct'], loadLoginID).comments.take('task', () => false)?.text,
+    ).toBe('keep me')
   })
 
   it('keeps the login id through automatic renewal and changes it on interactive login', async () => {

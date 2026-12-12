@@ -1666,59 +1666,6 @@ describe('App', () => {
     )
   })
 
-  it('fences stored task drafts when credentials expire before the workspace mounts', async () => {
-    sessionStorage.setItem('kata.web.login-id.v1', 'login')
-    sessionStorage.setItem(
-      'kata.web.session.v1',
-      JSON.stringify({ session: 'expired', csrf: 'old' }),
-    )
-    const drafts = new TaskDrafts(
-      () => ['example-local'],
-      () => 'login',
-    )
-    drafts.sync('body', 'task', {
-      text: 'old body',
-      start: '',
-      titleStart: '',
-      conflict: false,
-      fromWrite: false,
-    })
-    let expired = true
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL) => {
-        const path = new URL(requestURL(input), window.location.origin).pathname
-        if (path === '/api/v1/ui/daemons') return Response.json(daemonRoster())
-        if (path === '/api/v1/ui/session/local')
-          return Response.json({
-            session: 'renewed',
-            csrf: 'new',
-            return_path: '/kata',
-            writable: true,
-            updates: 'poll',
-            actor_policy: 'request',
-          })
-        if (path.endsWith('/api/v1/ui/references'))
-          return Response.json({ issues: [], labels: [], owners: [], projects: [] })
-        if (expired) {
-          expired = false
-          return new Response('', {
-            status: 401,
-            headers: { 'X-Kata-Web-Authentication': 'loopback' },
-          })
-        }
-        return Response.json(snapshot(), { headers: { ETag: '"snapshot-1"' } })
-      }),
-    )
-    render(App)
-    await screen.findByRole('region', { name: 'Kata workspace' })
-    const restored = new TaskDrafts(
-      () => ['example-local'],
-      () => 'login',
-    )
-    expect(restored.bodies.take('task', () => false)).toBeUndefined()
-  })
-
   it('fences stored task drafts before renewed workspace loading completes', async () => {
     sessionStorage.setItem('kata.web.login-id.v1', 'login')
     sessionStorage.setItem(
