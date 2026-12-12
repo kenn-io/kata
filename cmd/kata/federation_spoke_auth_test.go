@@ -185,6 +185,39 @@ func TestFederationWorkspaceHTTPSpokeDoesNotInheritActiveCatalogToken(t *testing
 	}
 }
 
+func TestFederationWorkspaceLocalSpokeUsesSelectedCredential(t *testing.T) {
+	resetFlags(t)
+	home := setupKataEnv(t)
+	t.Setenv("KATA_SERVER", "")
+	t.Setenv("KATA_AUTH_TOKEN", "hub-token")
+	flags.Workspace = t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(flags.Workspace, ".kata.toml"), []byte("version=1\n[project]\nname=\"spoke-project\"\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(flags.Workspace, ".kata.local.toml"), []byte("version=1\n[server]\ndaemon=\"chosen\"\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("active_daemon=\"other\"\n[[daemon]]\nname=\"other\"\nlocal=true\ntoken=\"other-token\"\n[[daemon]]\nname=\"chosen\"\nlocal=true\ntoken=\"chosen-token\"\n"), 0600))
+	var authorization string
+	spoke := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authorization = r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(spoke.Close)
+	selection, err := clientpkg.InspectSelection(t.Context(), flags.Workspace, "")
+	require.NoError(t, err)
+	resolved := selection.Resolved
+	resolved.BaseURL = spoke.URL
+	auth, err := federationSpokeTargetAuth(t.Context(), resolved)
+	require.NoError(t, err)
+	ctx := context.WithValue(t.Context(), resolvedDaemonContextKey{}, resolved.WithTargetAuth(auth))
+	hc, err := federationSpokeHTTPClient(ctx, spoke.URL)
+	require.NoError(t, err)
+	t.Cleanup(hc.CloseIdleConnections)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, spoke.URL+"/api/v1/projects", nil)
+	require.NoError(t, err)
+	resp, err := hc.Do(req)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	assert.Equal(t, "Bearer chosen-token", authorization)
+}
+
 func TestFederationNamedSpokeTokenStaysWithResolvedEndpoint(t *testing.T) {
 	resetFlags(t)
 	home := setupKataEnv(t)

@@ -103,7 +103,7 @@ func inspectSelection(ctx context.Context, start, name string, keepActiveLocalCa
 					return DaemonSelection{}, credentialErr
 				}
 				return DaemonSelection{
-					Resolved:           (ResolvedDaemon{Source: DaemonSourceLocalRuntime}).withLocalTargetAuth(token),
+					Resolved:           (ResolvedDaemon{Source: DaemonSourceLocalRuntime, Name: name}).withLocalTargetAuth(token),
 					activeLocalCatalog: true,
 				}, nil
 			}
