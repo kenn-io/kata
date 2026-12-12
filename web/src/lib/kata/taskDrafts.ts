@@ -85,6 +85,13 @@ class DraftMap<T> {
   }
 }
 
+interface Stored extends Partial<Omit<BodyDraft, 'text'>> {
+  text?: unknown
+  login?: unknown
+  reply?: KataCommentReplyIntent
+  stale?: boolean
+}
+
 export function encodeBody(draft: BodyDraft) {
   return {
     text: draft.text,
@@ -133,7 +140,7 @@ export class TaskDrafts {
     const raw = this.storage.get(key)
     if (raw === undefined) return
     try {
-      const value = JSON.parse(raw)
+      const value = JSON.parse(raw) as Stored | null
       if (value?.text === text && value.login === (this.loginID() ?? null))
         this.storage.discard(key)
     } catch {
@@ -153,7 +160,7 @@ export class TaskDrafts {
     const raw = this.storage.get(key)
     if (raw === undefined) return undefined
     try {
-      const v = JSON.parse(raw)
+      const v = JSON.parse(raw) as Stored | null
       if (
         !v ||
         typeof v.text !== 'string' ||

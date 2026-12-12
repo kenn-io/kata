@@ -624,6 +624,36 @@ describe('IssueDetail drafts kept while away', () => {
     },
   )
 
+  it('brings an unsaved description back after a reload', async () => {
+    const first = renderDetail({ issue: taskA(), drafts: new TaskDrafts() })
+    await typeBody('Typed before the reload')
+    first.unmount()
+    renderDetail({ issue: taskA(), drafts: new TaskDrafts() })
+    expect(editor()?.value).toBe('Typed before the reload')
+  })
+
+  it('warns after a reload when the task changed meanwhile', async () => {
+    const first = renderDetail({ issue: taskA(), drafts: new TaskDrafts() })
+    await typeBody('My edit')
+    first.unmount()
+    renderDetail({
+      issue: taskA({ body: 'Someone else edited this', content_revision: 2 }),
+      drafts: new TaskDrafts(),
+    })
+    await settle()
+    expect(editor()?.value).toBe('My edit')
+    expect(screen.getAllByText(/Someone changed this task/).length).toBeGreaterThan(0)
+  })
+
+  it('forgets a canceled description across a reload', async () => {
+    const first = renderDetail({ issue: taskA(), drafts: new TaskDrafts() })
+    await typeBody('Dropped text')
+    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    first.unmount()
+    renderDetail({ issue: taskA(), drafts: new TaskDrafts() })
+    expect(editor()).toBeNull()
+  })
+
   it.each(['Cancel', 'Escape'])('forgets a description closed with %s', async (how) => {
     const drafts = new TaskDrafts()
     const view = renderDetail({ issue: taskA(), drafts })
@@ -783,6 +813,7 @@ describe('IssueDetail drafts kept while away', () => {
     })
     expect(editor()?.value).toBe('Saved text and more')
     cleanup()
+    localStorage.clear()
     const view = renderDetail({ issue: taskA(), draftResetGeneration: 0 })
     await typeBody('Saved text')
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }))

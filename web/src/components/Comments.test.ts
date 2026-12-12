@@ -120,6 +120,65 @@ describe('Comments', () => {
       ).toBe('true')
     })
 
+    it('restores the text and reply target after a reload', async () => {
+      const first = renderComments({
+        drafts: new TaskDrafts(),
+        initialReply: { replyTo: 'target-one', kind: 'confirm', force: false },
+      })
+      await fireEvent.input(screen.getByLabelText('Reply evidence'), {
+        target: { value: 'Evidence typed before the reload' },
+      })
+      first.unmount()
+      renderComments({ drafts: new TaskDrafts() })
+      expect(screen.getByLabelText<HTMLTextAreaElement>('Reply evidence').value).toBe(
+        'Evidence typed before the reload',
+      )
+      expect(
+        screen.getByRole('radio', { name: 'Confirm, with evidence' }).getAttribute('aria-checked'),
+      ).toBe('true')
+    })
+
+    it('stays unpostable after a reload when the text predates a renewal', async () => {
+      const view = renderComments({ drafts: new TaskDrafts(), draftFenceGeneration: 1 })
+      await fireEvent.input(composer(), { target: { value: 'Old authority draft' } })
+      await view.rerender({ draftFenceGeneration: 2 })
+      view.unmount()
+      renderComments({ drafts: new TaskDrafts(), draftFenceGeneration: 2 })
+      expect(composer().value).toBe('Old authority draft')
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add comment' }).disabled).toBe(
+        true,
+      )
+    })
+
+    it('forgets the stored text once the post succeeds or the composer is emptied', async () => {
+      const view = renderComments({ drafts: new TaskDrafts() })
+      await fireEvent.input(composer(), { target: { value: 'Sent text' } })
+      await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
+      await new Promise((resolve) => setTimeout(resolve))
+      view.unmount()
+      renderComments({ drafts: new TaskDrafts() })
+      expect(composer().value).toBe('')
+      await fireEvent.input(composer(), { target: { value: 'Typed, then cleared' } })
+      await fireEvent.input(composer(), { target: { value: '' } })
+      cleanup()
+      renderComments({ drafts: new TaskDrafts() })
+      expect(composer().value).toBe('')
+    })
+
+    it('keeps the stored text when a post fails after leaving and returning', async () => {
+      const drafts = new TaskDrafts()
+      const post = deferred<boolean>()
+      const first = renderComments({ drafts, onAddComment: () => post.promise })
+      await fireEvent.input(composer(), { target: { value: 'Text in flight' } })
+      await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
+      first.unmount()
+      renderComments({ drafts }).unmount()
+      post.resolve(false)
+      await new Promise((resolve) => setTimeout(resolve))
+      renderComments({ drafts: new TaskDrafts() })
+      expect(composer().value).toBe('Text in flight')
+    })
+
     it('stays unpostable when the session renewed while the user was away', async () => {
       const drafts = new TaskDrafts()
       const first = renderComments({ drafts, draftFenceGeneration: 1 })

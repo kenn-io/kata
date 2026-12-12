@@ -195,6 +195,16 @@ export function loadSessionCredentials(
   return undefined
 }
 
+// A random id for this login, kept beside the credentials and gone when they are.
+export function loadLoginID(storage: Storage = sessionStorage): string | undefined {
+  try {
+    const stored = JSON.parse(storage.getItem(sessionStorageKey) ?? 'null') as { login?: unknown }
+    return typeof stored?.login === 'string' ? stored.login : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export function clearSessionCredentials(storage: Storage = sessionStorage): void {
   storage.removeItem(sessionStorageKey)
   for (let index = storage.length - 1; index >= 0; index--) {
@@ -202,6 +212,8 @@ export function clearSessionCredentials(storage: Storage = sessionStorage): void
     if (key?.startsWith('kata.web.first-task.')) storage.removeItem(key)
   }
 }
+
+const newLoginID = () => crypto.getRandomValues(new Uint32Array(4)).join()
 
 async function acceptSessionResponse(
   response: Response,
@@ -226,7 +238,7 @@ async function acceptSessionResponse(
   }
   assertValidIssueScopedCapabilities(body, failureMessage)
   const credentials = { session: body.session, csrf: body.csrf }
-  storage.setItem(sessionStorageKey, JSON.stringify(credentials))
+  storage.setItem(sessionStorageKey, JSON.stringify({ ...credentials, login: newLoginID() }))
   return {
     kind: 'authenticated',
     credentials,

@@ -2,8 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   authenticationModeStorageKey,
+  clearSessionCredentials,
   consumeLaunchFragment,
   exchangeLoginToken,
+  loadLoginID,
   loadSessionCredentials,
   openLocalSession,
   openTrustedProxySession,
@@ -15,6 +17,31 @@ describe('browser session bootstrap', () => {
   beforeEach(() => {
     sessionStorage.clear()
     history.replaceState(null, '', '/kata')
+  })
+
+  it('gives each login its own id, kept beside the credentials', async () => {
+    const fetcher = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            session: 'session',
+            csrf: 'csrf',
+            return_path: '/kata',
+            writable: true,
+            updates: 'sse',
+            actor_policy: 'identity',
+          }),
+          { status: 200 },
+        ),
+    )
+    await exchangeLoginToken('bearer', '/kata', fetcher, sessionStorage)
+    const first = loadLoginID(sessionStorage)
+    expect(first).toBeTruthy()
+    expect(loadSessionCredentials(sessionStorage)).toEqual({ session: 'session', csrf: 'csrf' })
+    await exchangeLoginToken('bearer', '/kata', fetcher, sessionStorage)
+    expect(loadLoginID(sessionStorage)).not.toBe(first)
+    clearSessionCredentials(sessionStorage)
+    expect(loadLoginID(sessionStorage)).toBeUndefined()
   })
 
   it('bootstraps a direct local tab without a launch fragment', async () => {

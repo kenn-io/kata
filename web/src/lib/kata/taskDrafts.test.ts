@@ -39,6 +39,26 @@ describe('task draft storage', () => {
     })
   })
 
+  it('drops a stored description after a renewal and blocks the stored comment', () => {
+    const first = new TaskDrafts(scope, login)
+    first.sync(
+      'body',
+      'task',
+      encodeBody({
+        text: 'edit',
+        start: 'old',
+        titleStart: 'title',
+        conflict: false,
+        fromWrite: false,
+      }),
+    )
+    first.sync('comment', 'task', encodeComment({ text: 'reply', fence: 1 }, 1))
+    const second = new TaskDrafts(scope, login)
+    second.renewed()
+    expect(second.bodies.take('task', take)).toBeUndefined()
+    expect(second.comments.take('task', take)).toMatchObject({ text: 'reply', fence: -1 })
+  })
+
   it('keeps stored text while its write is pending', () => {
     const first = new TaskDrafts(scope, login)
     const token = {}

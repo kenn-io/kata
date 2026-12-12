@@ -158,3 +158,47 @@ test('uncertain writes refresh authority before preserving an editable draft', a
     'Uncertain local draft',
   )
 })
+
+test('parked drafts survive reload and save against the refreshed revision', async ({
+  page,
+  kata,
+}) => {
+  const credentials = await kata.launch(page, '/kata?view=all-open')
+  const issue = await kata.seedIssue(page, credentials, {
+    title: 'Draft task',
+    body: 'Original description',
+  })
+  await kata.seedIssue(page, credentials, { title: 'Other task' })
+  await page.reload()
+  await page.getByRole('button', { name: /Draft task/ }).focus()
+  await page.getByRole('button', { name: /Draft task/ }).press('Enter')
+  await page.getByRole('button', { name: 'Edit description' }).click()
+  await page.getByRole('textbox', { name: 'Edit description' }).fill('My description draft')
+  await page.getByRole('button', { name: 'Add comment' }).click()
+  await page.getByRole('textbox', { name: 'Comment' }).fill('My comment draft')
+  await page.getByRole('button', { name: /Other task/ }).focus()
+  await page.getByRole('button', { name: /Other task/ }).press('Enter')
+
+  const external = await kata.request(
+    page,
+    credentials,
+    'PATCH',
+    `/api/v1/projects/${kata.projectID}/issues/${issue.short_id}`,
+    { actor: 'user-a', body: 'Someone else edited this' },
+    { 'If-Match': `"rev-${issue.revision}"` },
+  )
+  expect(external.ok()).toBe(true)
+  await page.reload()
+  await page.getByRole('button', { name: /Draft task/ }).focus()
+  await page.getByRole('button', { name: /Draft task/ }).press('Enter')
+  await expect(page.getByRole('textbox', { name: 'Edit description' })).toHaveValue(
+    'My description draft',
+  )
+  await expect(page.getByRole('textbox', { name: 'Comment' })).toHaveValue('My comment draft')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Description' })).toContainText(
+    'My description draft',
+  )
+  await page.getByRole('button', { name: 'Add comment' }).click()
+  await expect(page.getByText('My comment draft', { exact: true })).toBeVisible()
+})
