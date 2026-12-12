@@ -20,6 +20,7 @@
   let path = $state('')
   let name = $state('')
   let chosen = $state(false)
+  let showHidden = $state(false)
   let loading = $state(false)
   let linking = $state(false)
   let readError = $state<string>()
@@ -108,8 +109,12 @@
         path={listing?.path ?? ''}
         parent={listing?.parent ?? ''}
         folders={readError ? [] : (listing?.folders ?? [])}
-        showHidden={true}
-        emptyLabel={readError || loading || !listing ? '' : 'No folders here.'}
+        emptyLabel={readError || loading || !listing
+          ? ''
+          : listing.folders.length
+            ? 'Only hidden folders here.'
+            : 'No folders here.'}
+        bind:showHidden
         bind:text={
           () => path,
           (value: string) => {
@@ -118,7 +123,7 @@
             chosen = path.trim() !== ''
           }
         }
-        onnavigate={(nextPath) => void load(nextPath)}
+        onnavigate={(nextPath) => void load(nextPath || undefined)}
       />
     </fieldset>
     {#if readError}<p class="repo-error" role="alert">{readError}</p>{/if}
