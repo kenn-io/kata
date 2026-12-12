@@ -6,6 +6,55 @@ const login = () => 'login'
 const take = () => false
 
 describe('task draft storage', () => {
+  it('keeps renewal across reload for parked drafts', () => {
+    const first = new TaskDrafts(scope, login)
+    first.sync(
+      'body',
+      'parked-renewal',
+      encodeBody({
+        text: 'edit',
+        start: 'old',
+        titleStart: 'title',
+        conflict: false,
+        fromWrite: false,
+      }),
+    )
+    first.renewed()
+    const reloaded = new TaskDrafts(scope, login)
+    expect(reloaded.bodies.take('parked-renewal', take)).toBeUndefined()
+  })
+
+  it('keeps a parked comment fenced after renewal and reload', () => {
+    const first = new TaskDrafts(scope, login)
+    first.sync('comment', 'parked-comment', encodeComment({ text: 'reply', fence: 1 }, 1))
+    first.renewed()
+    const reloaded = new TaskDrafts(scope, login)
+    expect(reloaded.comments.take('parked-comment', take)).toMatchObject({
+      text: 'reply',
+      fence: -1,
+    })
+  })
+
+  it('rejects malformed stored description metadata', () => {
+    const store = new TaskDrafts(scope, login)
+    store.sync('body', 'invalid-body', {
+      text: 'edit',
+      start: 5,
+      titleStart: 'title',
+      revision: 'bad',
+      conflict: false,
+    })
+    const reloaded = new TaskDrafts(scope, login)
+    expect(reloaded.bodies.take('invalid-body', take)).toBeUndefined()
+  })
+
+  it('rejects malformed stored reply metadata', () => {
+    const store = new TaskDrafts(scope, login)
+    store.sync('comment', 'invalid-reply', { text: 'reply', reply: 'bad' })
+    const reloaded = new TaskDrafts(scope, login)
+    expect(reloaded.comments.take('invalid-reply', take)).toBeUndefined()
+  })
+
   it('restores text and edit metadata, and fences another login', () => {
     const first = new TaskDrafts(scope, login)
     first.sync(
