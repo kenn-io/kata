@@ -14,7 +14,7 @@ func (d *Store) cronSQL() db.CronSQL {
 	}, ReserveResetCursor: func(ctx context.Context, tx *sql.Tx) (int64, error) {
 		cursor, err := reserveEventSequence(ctx, tx, true)
 		return cursor.Int64, err
-	}, CreateIssueTx: func(ctx context.Context, tx *sql.Tx, p db.CreateIssueParams) (db.Issue, db.Event, error) {
+	}, LockAccess: lockProjectAccess, CreateIssueTx: func(ctx context.Context, tx *sql.Tx, p db.CreateIssueParams) (db.Issue, db.Event, error) {
 		id, event, err := d.createIssueTx(ctx, tx, p)
 		if err != nil {
 			return db.Issue{}, db.Event{}, err

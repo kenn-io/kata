@@ -262,3 +262,90 @@ func TestProjectAccessLegacyCutoverPreservesPolicy(t *testing.T) {
 		assert.NotContains(t, scoped.String(), kind)
 	}
 }
+
+// Both exporters keep local authority only as typed complete-owner records.
+func TestCronAccessOwnerBackupAndProjectTransfer(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		t.Run(fmt.Sprint(legacy), func(t *testing.T) {
+			ctx := t.Context()
+			source, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "source.db"))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = source.Close() })
+			project, err := source.CreateProject(ctx, "example-project")
+			require.NoError(t, err)
+			team, _, err := source.CreateTeam(ctx, "operators", "owner")
+			require.NoError(t, err)
+			before, _, err := source.SetCronAccessPolicy(ctx, db.ProjectCronAccessPolicy{ProjectUID: project.UID, Define: db.CronGrant{Mode: "teams", TeamUIDs: []string{team.UID}}, Observe: db.CronGrant{Mode: "teams"}}, "owner")
+			require.NoError(t, err)
+			export := func(out *bytes.Buffer, opts ExportOptions) error {
+				if legacy {
+					return exportForCutover(ctx, source, out, opts)
+				}
+				return Export(ctx, source, out, opts)
+			}
+			var backup bytes.Buffer
+			require.NoError(t, export(&backup, ExportOptions{IncludeDeleted: true}))
+			require.Contains(t, backup.String(), `"kind":"project_cron_access_policy"`)
+			target, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "target.db"))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = target.Close() })
+			require.NoError(t, Import(ctx, bytes.NewReader(backup.Bytes()), target))
+			after, err := target.CronAccessPolicy(ctx, project.UID)
+			require.NoError(t, err)
+			require.Equal(t, before, after)
+			var scoped bytes.Buffer
+			require.NoError(t, export(&scoped, ExportOptions{ProjectID: project.ID}))
+			require.NotContains(t, scoped.String(), "project_cron_access_policy")
+		})
+	}
+}
+
+// A restore must refuse a policy record it cannot fully interpret. Dropping an
+// unknown restriction or version would commit a broader grant than the owner
+// recorded.
+func TestCronAccessBackupRejectsUninterpretablePolicyRecord(t *testing.T) {
+	ctx := t.Context()
+	source, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "source.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = source.Close() })
+	project, err := source.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	team, _, err := source.CreateTeam(ctx, "operators", "owner")
+	require.NoError(t, err)
+	_, _, err = source.SetCronAccessPolicy(ctx, db.ProjectCronAccessPolicy{ProjectUID: project.UID, Define: db.CronGrant{Mode: "teams", TeamUIDs: []string{team.UID}}, Observe: db.CronGrant{Mode: "any"}}, "owner")
+	require.NoError(t, err)
+	var backup bytes.Buffer
+	require.NoError(t, Export(ctx, source, &backup, ExportOptions{IncludeDeleted: true}))
+	const marker = `"kind":"project_cron_access_policy","data":{`
+	require.Contains(t, backup.String(), marker)
+	// Edit only the typed policy line; the audit event carries a similar payload.
+	editPolicyLine := func(edit func(string) string) string {
+		lines := strings.Split(backup.String(), "\n")
+		for i, line := range lines {
+			if strings.Contains(line, marker) {
+				lines[i] = edit(line)
+			}
+		}
+		return strings.Join(lines, "\n")
+	}
+	for name, edit := range map[string]func(string) string{
+		"future restriction": func(s string) string {
+			return strings.Replace(s, marker, marker+`"define_hours":{"mode":"teams"},`, 1)
+		},
+		"future version": func(s string) string { return strings.Replace(s, marker, marker+`"version":2,`, 1) },
+		"missing team list": func(s string) string {
+			return strings.Replace(s, `"observe":{"mode":"any","team_uids":[]}`, `"observe":{"mode":"any"}`, 1)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			edited := editPolicyLine(edit)
+			require.NotEqual(t, backup.String(), edited)
+			target, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "target.db"))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = target.Close() })
+			require.ErrorContains(t, Import(ctx, strings.NewReader(edited), target), "project_cron_access_policy")
+			_, err = target.CronAccessPolicy(ctx, project.UID)
+			require.ErrorIs(t, err, db.ErrNotFound)
+		})
+	}
+}

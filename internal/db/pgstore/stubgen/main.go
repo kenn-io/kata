@@ -112,6 +112,9 @@ var alreadyImplemented = map[string]bool{
 	"ExportCronJobs":           true,
 	"ExportCronWorkflows":      true,
 	"ExportCronRuns":           true,
+	"CronAccessPolicy":         true, // cron_access.go
+	"SetCronAccessPolicy":      true, // cron_access.go
+	"CronActorAccess":          true, // cron_access.go
 
 	"AcceptRelayDeliveries":    true, // native relay storage
 	"AckRelayDeliveries":       true, // native relay storage

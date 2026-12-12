@@ -627,3 +627,25 @@ grants remain sufficient, and runtime credentials cannot migrate. SQLite
 upgrades in place. Start the matching schema 60 binary after migration. Older
 binaries cannot open schema 60; rollback requires the pre-upgrade backup and
 matching older binary.
+
+## Schema 61: cron access policy tables
+
+Separate cron `define` and `observe` grants are stored in two daemon-local
+tables mirroring `project_access_policies` and `project_access_teams`. The
+60→61 migration adds `cron_access_policies(project_uid, define_mode,
+observe_mode, revision)` with `REFERENCES projects(uid) ON DELETE CASCADE`,
+`cron_access_teams(project_uid, grant_kind, team_uid)` with foreign keys to
+`cron_access_policies` and `teams` (`ON DELETE CASCADE`), and
+`idx_cron_access_teams_team` on `(team_uid, project_uid, grant_kind)`. No
+`CHECK` constraints are added; modes and grant kinds are validated in Go. Both
+tables start empty, so existing projects default to `any` for both grants until
+the owner configures a policy.
+
+Stop serving daemons and imports, back up the database, and run
+`kata storage postgres migrate` with schema-owner credentials. Reapply runtime
+role grants for `cron_access_policies` and `cron_access_teams` using
+[PostgreSQL operations](../operations/postgres.md), then start the matching
+schema 61 binary. Validation-only runtime credentials cannot migrate. SQLite
+upgrades in place by adding the two empty tables and index. Older binaries
+cannot open schema 61; rollback requires the pre-upgrade backup and matching
+older binary.
