@@ -452,7 +452,7 @@ func requireSecureOrPrivate(u *url.URL, allowInsecure bool) error {
 	}
 	host := u.Hostname()
 	if err := daemonruntime.ValidateNonPublicAddress(net.JoinHostPort(host, "1")); err != nil {
-		return fmt.Errorf("plain http to %q is not allowed: %w; use https or set allow_insecure (env KATA_ALLOW_INSECURE=1, or [server].allow_insecure=true in .kata.local.toml)", host, err)
+		return fmt.Errorf("plain http to %q is not allowed: %w; use https or set allow_insecure on the selected [server] or [[daemon]] entry (KATA_ALLOW_INSECURE=1 for KATA_SERVER)", host, err)
 	}
 	return nil
 }

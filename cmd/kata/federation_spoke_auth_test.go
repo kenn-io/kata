@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -19,6 +20,28 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/testenv"
 )
+
+func TestFederationEnrollFailsWhenWorkspaceLocalDaemonIsStopped(t *testing.T) {
+	resetFlags(t)
+	hub := testenv.New(t, testenv.WithAuthToken("hub-token"))
+	home := setupKataEnv(t)
+	t.Setenv("KATA_SERVER", "")
+	t.Setenv("KATA_AUTH_TOKEN", "")
+	t.Setenv("EXAMPLE_HUB_TOKEN", "hub-token")
+	workspace := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.toml"), []byte("version=1\n[project]\nname=\"spoke-project\"\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.local.toml"), []byte("version=1\n[server]\ndaemon=\"chosen\"\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("autostart=false\n[[daemon]]\nname=\"chosen\"\nlocal=true\ntoken=\"chosen-token\"\n"), 0600))
+	cmd := newRootCmd()
+	cmd.SetArgs([]string{"--workspace", workspace, "--project", "spoke-project", "federation", "enroll", "--spoke-instance", "01HZZZZZZZZZZZZZZZZZZZZZ01", "--hub-url", hub.URL, "--hub-token-env", "EXAMPLE_HUB_TOKEN", "--actor", "operator"})
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	err := cmd.ExecuteContext(ctx)
+	require.ErrorContains(t, err, "kata daemon is not ready; it is managed externally")
+	enrollments, err := hub.DB.ListFederationEnrollments(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, enrollments)
+}
 
 func TestFederationEnrollAnonymousSpokeIgnoresUnselectedCredentialFailure(t *testing.T) {
 	for _, network := range []string{"tcp", "unix"} {

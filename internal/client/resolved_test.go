@@ -125,6 +125,19 @@ func TestWorkspaceRemoteResolutionFailures(t *testing.T) {
 	assert.Contains(t, err.Error(), filepath.Join(root, ".kata.local.toml"))
 }
 
+func TestWorkspaceCatalogHTTPErrorIdentifiesCatalogPolicy(t *testing.T) {
+	setupKataEnv(t)
+	t.Setenv("KATA_SERVER", "")
+	require.NoError(t, writeRawConfig(os.Getenv("KATA_HOME"), "[[daemon]]\nname=\"remote\"\nurl=\"http://daemon.example:7777\"\n"))
+	root := t.TempDir()
+	writeNeutralWorkspaceMarker(t, root)
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".kata.local.toml"), []byte("version=1\n[server]\ndaemon=\"remote\"\n"), 0600))
+	_, err := InspectSelection(t.Context(), root, "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "[[daemon]]")
+	assert.NotContains(t, err.Error(), "[server].allow_insecure")
+}
+
 // TestNewHTTPClientForResolvedUsesCarriedUnixSocket pins that client
 // construction consumes the socket selected during resolution. Requiring a
 // runtime record here would reintroduce a time-of-check/time-of-use re-scan.
