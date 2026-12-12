@@ -20,6 +20,7 @@
   let path = $state('')
   let name = $state('')
   let chosen = $state(false)
+  let showHidden = $state(false)
   let linking = $state(false)
   let readError = $state<string>()
   let linkError = $state<string>()
@@ -121,6 +122,7 @@
         parent={listing?.parent ?? ''}
         folders={listing?.folders ?? []}
         {emptyLabel}
+        bind:showHidden
         bind:text={
           () => path,
           (value: string) => {
