@@ -18,10 +18,10 @@
   let nameInput: HTMLInputElement | undefined = $state()
   let listing = $state<UIFoldersResponseBody>()
   let path = $state('')
-  let parent = $state('')
   let name = $state('')
   let chosen = $state(false)
   let showHidden = $state(false)
+  let loading = $state(false)
   let linking = $state(false)
   let readError = $state<string>()
   let linkError = $state<string>()
@@ -30,7 +30,11 @@
   let pathEditGeneration = 0
   const projectName = $derived(name.trim())
   const emptyLabel = $derived(
-    !listing ? '' : listing.folders.length ? 'Only hidden folders here.' : 'No folders here.',
+    readError || loading || !listing
+      ? ''
+      : listing.folders.length
+        ? 'Only hidden folders here.'
+        : 'No folders here.',
   )
 
   $effect(() => {
@@ -41,7 +45,6 @@
     untrack(() => {
       path = ''
       name = ''
-      parent = ''
       chosen = false
       linking = false
       listing = undefined
@@ -62,20 +65,21 @@
     const requestedPath = path
     const editGeneration = pathEditGeneration
     const generation = ++loadGeneration
+    loading = true
     readError = undefined
     linkError = undefined
     try {
       const next = await onListFolders(nextPath)
       if (generation === loadGeneration) {
         listing = next
-        parent = next.parent ?? ''
         if (editGeneration === pathEditGeneration && path === requestedPath) path = next.path
       }
     } catch (err) {
       if (generation === loadGeneration) {
-        listing = undefined
         readError = err instanceof Error && err.message ? err.message : "Can't open this folder."
       }
+    } finally {
+      if (generation === loadGeneration) loading = false
     }
   }
   async function link(): Promise<void> {
@@ -108,11 +112,11 @@
   }}
 >
   <div class="repo-picker">
-    <fieldset class="repo-browser" disabled={linking}>
+    <fieldset class="repo-browser" disabled={linking} aria-busy={loading}>
       <FolderBrowser
-        path={listing?.path ?? path}
-        {parent}
-        folders={listing?.folders ?? []}
+        path={readError ? path : (listing?.path ?? path)}
+        parent={listing?.parent ?? ''}
+        folders={readError ? [] : (listing?.folders ?? [])}
         {emptyLabel}
         bind:showHidden
         bind:text={
