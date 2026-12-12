@@ -17,13 +17,11 @@ describe('origin-local preferences', () => {
   })
 
   it('uses the default split direction for a partial saved record', () => {
-    const storage = localStorage
-    storage.setItem('kata.preferences.v1', '{}')
+    localStorage.setItem('kata.preferences.v1', '{}')
     expect(loadPreferences().splitDirection).toBe('horizontal')
   })
 
   it('persists only presentation preferences under the versioned key', () => {
-    const storage = localStorage
     savePreferences({
       ...defaultPreferences,
       theme: 'dark',
@@ -34,7 +32,7 @@ describe('origin-local preferences', () => {
       session: 'must-not-persist',
     })
 
-    const raw = storage.getItem('kata.preferences.v1')
+    const raw = localStorage.getItem('kata.preferences.v1')
     expect(raw).toContain('"theme":"dark"')
     expect(raw).not.toContain('session')
     expect(loadPreferences()).toMatchObject({
@@ -74,8 +72,7 @@ describe('origin-local preferences', () => {
   })
 
   it('ignores malformed board settings', () => {
-    const storage = localStorage
-    storage.setItem(
+    localStorage.setItem(
       'kata.preferences.v1',
       JSON.stringify({ boardCompact: 'yes', collapsedBoardColumns: [1, 2] }),
     )
