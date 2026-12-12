@@ -14,6 +14,15 @@ const folders: Record<string, UIFoldersResponseBody> = {
     parent: '/example/workspace',
     folders: [],
   },
+  '/example/hidden': {
+    path: '/example/hidden',
+    parent: '/example',
+    folders: [
+      { name: 'example-repo', path: '/example/hidden/example-repo' },
+      { name: '.git', path: '/example/hidden/.git' },
+      { name: '.cache', path: '/example/hidden/.cache' },
+    ],
+  },
 }
 const projects = [
   {
@@ -103,6 +112,69 @@ describe('AddRepositoryDialog', () => {
     await fireEvent.input(input, { target: { value: typed } })
     await fireEvent.click(screen.getByRole('button', { name: 'Link' }))
     await waitFor(() => expect(onLink).toHaveBeenCalledWith(expected, undefined))
+  })
+  it('hides dot-folders until Show hidden is ticked', async () => {
+    setup(
+      undefined,
+      vi.fn(async () => folders['/example/hidden']!),
+    )
+    await screen.findByRole('button', { name: 'example-repo' })
+    expect(screen.queryByRole('button', { name: '.git' })).toBeNull()
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'Show hidden (2)' }))
+    expect(screen.getByRole('button', { name: '.git' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '.cache' })).toBeTruthy()
+  })
+  it('shows no Show hidden checkbox when a folder has no dot-folders', async () => {
+    setup()
+    await screen.findByRole('button', { name: 'example-repo' })
+    expect(screen.queryByRole('checkbox')).toBeNull()
+  })
+  it('browses and links a quoted home path', async () => {
+    const onListFolders = vi.fn(
+      async (path?: string): Promise<UIFoldersResponseBody> =>
+        path === '~/code/kata'
+          ? { path: '/example/code/kata', folders: [] }
+          : folders[path ?? '/example/workspace']!,
+    )
+    const { onLink } = setup(undefined, onListFolders)
+    await screen.findByRole('button', { name: 'example-repo' })
+    const input = screen.getByRole('textbox', { name: 'Folder path' })
+    await fireEvent.input(input, { target: { value: '"~/code/kata"' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(onListFolders).toHaveBeenLastCalledWith('~/code/kata'))
+    await waitFor(() => expect((input as HTMLInputElement).value).toBe('/example/code/kata'))
+    await fireEvent.click(screen.getByRole('button', { name: 'Link' }))
+    await waitFor(() => expect(onLink).toHaveBeenCalledWith('/example/code/kata', undefined))
+  })
+  it('shows a failed folder read as an alert', async () => {
+    setup(
+      undefined,
+      vi.fn(async () => {
+        throw new Error('Permission denied.')
+      }),
+    )
+    expect((await screen.findByRole('alert')).textContent).toBe('Permission denied.')
+  })
+  it('refreshes the home folder when Refresh is pressed during the first load', async () => {
+    const initial = new Promise<UIFoldersResponseBody>(() => {})
+    const { onListFolders } = setup(
+      undefined,
+      vi.fn(() => initial),
+    )
+    await fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    expect(onListFolders).toHaveBeenCalledTimes(2)
+    expect(onListFolders).toHaveBeenLastCalledWith(undefined)
+  })
+  it('disables the browser while linking', async () => {
+    const { onLink } = setup(vi.fn(() => new Promise<void>(() => {})))
+    await screen.findByRole('button', { name: 'example-repo' })
+    await fireEvent.click(screen.getByRole('button', { name: 'example-repo' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Link' }))
+    await waitFor(() => expect(onLink).toHaveBeenCalled())
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: 'Folder path' }).matches(':disabled')).toBe(true),
+    )
+    expect(screen.getByRole('button', { name: 'Refresh' }).matches(':disabled')).toBe(true)
   })
   it('keeps an error in the dialog', async () => {
     setup(
