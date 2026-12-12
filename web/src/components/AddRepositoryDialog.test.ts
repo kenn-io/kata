@@ -65,12 +65,16 @@ describe('AddRepositoryDialog', () => {
   it('explains when a folder contains only hidden folders', async () => {
     setup(
       undefined,
-      vi.fn(async () => ({ path: '/example', folders: [{ name: '.git', path: '/example/.git' }] })),
+      vi.fn(async () => ({
+        path: '/example',
+        parent: '/',
+        folders: [{ name: '.git', path: '/example/.git' }],
+      })),
     )
     await screen.findByText('Only hidden folders here.')
-    await fireEvent.click(screen.getByRole('checkbox', { name: 'Show hidden (1)' }))
-    expect(screen.queryByText('Only hidden folders here.')).toBeNull()
-    expect(screen.getByRole('button', { name: '.git' })).toBeTruthy()
+    cleanup()
+    setup(undefined, vi.fn(async () => ({ path: '/example', parent: '/', folders: [] })))
+    await screen.findByText('No folders here.')
   })
   it('filters hidden folders and links a revealed folder', async () => {
     const { onLink } = setup(
