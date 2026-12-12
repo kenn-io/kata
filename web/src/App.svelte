@@ -77,6 +77,7 @@
     consumeLaunchFragment,
     exchangeLoginToken,
     isAuthenticationRequiredError,
+    loadLoginID,
     loadSessionCredentials,
     openLocalSession,
     openTrustedProxySession,
@@ -952,7 +953,7 @@
   ): Promise<boolean> {
     const target = selectedMutationTarget(uid)
     if (!target) return false
-    const key = commentRetryKey(commentRetryIdentity(uid, body, reply))
+    const key = commentRetryKey(JSON.stringify([loadLoginID() ?? null, commentRetryIdentity(uid, body, reply)]))
     const accepted = await runMutation({ draft: body }, (context) =>
       createComment(
         { projectId: String(target.project_id), ref: target.ref },
