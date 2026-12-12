@@ -1,3 +1,4 @@
+import type { Locator } from '@playwright/test'
 import { isRecord } from '../src/test/fetch'
 import { commandWidthExcess } from './copy-command'
 import { expect, test } from './fixtures'
@@ -162,6 +163,14 @@ test.describe('on a phone', () => {
       expect(box.x).toBeGreaterThanOrEqual(strip.x)
       expect(box.x + box.width).toBeLessThanOrEqual(strip.x + strip.width + 1)
     }
+    // The panel supplies the section's inset without an extra gutter.
+    const panel = (await page.locator('.kit-settings__panel').boundingBox())!
+    const content = (await page.locator('.settings-content').boundingBox())!
+    const gutter = await page
+      .locator('.kit-settings__panel')
+      .evaluate((el) => parseFloat(getComputedStyle(el).paddingLeft))
+    expect(content.x - panel.x).toBeCloseTo(gutter, 0)
+
     await buttons.first().focus()
     for (let i = 1; i < count; i++) {
       await page.keyboard.press('Tab')

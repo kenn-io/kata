@@ -51,8 +51,7 @@
     else if (active === 'access') accessVisited = true
   })
 
-  // Tab alone leaves a pill half past the row's edge; scroll it in with the
-  // gutter. The layout reveals the selected pill itself.
+  // Keep focused pills visible when the category area scrolls vertically.
   function keepFocusedPillInView(event: FocusEvent) {
     const pill = (event.target as HTMLElement).closest<HTMLElement>('.kit-settings__nav-item')
     pill?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -158,11 +157,6 @@
     max-width: 720px;
     box-sizing: border-box;
     margin: 0;
-  }
-
-  /* A focused pill keeps the row's gutter beside it. */
-  .settings-view :global(.kit-settings__nav-item) {
-    scroll-margin-inline: var(--space-6);
   }
 
   .access-sections:not([hidden]) {
