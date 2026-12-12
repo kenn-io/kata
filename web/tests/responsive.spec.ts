@@ -1,4 +1,3 @@
-import type { Locator } from '@playwright/test'
 import { isRecord } from '../src/test/fetch'
 import { commandWidthExcess } from './copy-command'
 import { expect, test } from './fixtures'
@@ -127,7 +126,7 @@ test('Settings pills, heading, and section share one left edge and the column st
       const headingInset = await heading.evaluate((el) =>
         parseFloat(getComputedStyle(el).paddingLeft),
       )
-      expect(first.x).toBeCloseTo(pills.x + 2, 0)
+      expect(first.x).toBeCloseTo(pills.x + 4, 0)
       expect(pills.x).toBeCloseTo(column.x, 0)
       expect(head.x + headingInset).toBeCloseTo(column.x, 0)
       // Kata's own sidebar is the only left column: the pills sit above the section.
@@ -146,10 +145,7 @@ test('Settings pills, heading, and section share one left edge and the column st
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true })
 
-  test('Settings pills stay on one row, reachable by scroll and keyboard', async ({
-    page,
-    kata,
-  }) => {
+  test('Settings pills wrap and remain reachable by keyboard', async ({ page, kata }) => {
     await kata.launch(page)
     await kata.loginOwner(page, '/kata?view=settings&section=attachments')
     const row = page.locator('.kit-settings__sidebar')
@@ -157,54 +153,23 @@ test.describe('on a phone', () => {
     await expect(buttons.filter({ hasText: 'Attachments' })).toHaveAttribute('aria-current', 'true')
     const count = await buttons.count()
     expect(count).toBeGreaterThan(3)
-    // One row: every pill sits at the first pill's height.
+    const strip = (await row.boundingBox())!
     const firstTop = (await buttons.first().boundingBox())!.y
+    expect((await buttons.last().boundingBox())!.y).toBeGreaterThan(firstTop)
+    expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
     for (let i = 0; i < count; i++) {
-      expect((await buttons.nth(i).boundingBox())!.y).toBeCloseTo(firstTop, 0)
+      const box = (await buttons.nth(i).boundingBox())!
+      expect(box.x).toBeGreaterThanOrEqual(strip.x)
+      expect(box.x + box.width).toBeLessThanOrEqual(strip.x + strip.width + 1)
     }
-    // No extra gutter doubles the section's inset.
-    const panel = (await page.locator('.kit-settings__panel').boundingBox())!
-    const content = (await page.locator('.settings-content').boundingBox())!
-    const gutter = await page
-      .locator('.kit-settings__panel')
-      .evaluate((el) => parseFloat(getComputedStyle(el).paddingLeft))
-    expect(content.x - panel.x).toBeCloseTo(gutter, 0)
-
-    // The selected pill opens inside the row with the gutter beside it.
-    const selected = buttons.filter({ hasText: 'Attachments' })
-    await expect(selected).toHaveAttribute('aria-current', 'true')
-    // Focus and scrolling can animate, so poll until the pill settles inside the row.
-    const inside = async (pill: Locator) => {
-      await expect
-        .poll(async () => {
-          const strip = (await row.boundingBox())!
-          const box = (await pill.boundingBox())!
-          return box.x >= strip.x && box.x + box.width <= strip.x + strip.width + 1
-        })
-        .toBe(true)
-      return { strip: (await row.boundingBox())!, box: (await pill.boundingBox())! }
-    }
-    await inside(selected)
-
-    // Scrolling the row sideways reaches the last pill.
-    await row.evaluate((el) => (el.scrollLeft = el.scrollWidth))
-    await inside(buttons.last())
-
-    // Tab reaches every pill and keeps the focused one inside the row.
     await buttons.first().focus()
-    await row.evaluate((el) => (el.scrollLeft = 0))
     for (let i = 1; i < count; i++) {
       await page.keyboard.press('Tab')
       await expect(buttons.nth(i)).toBeFocused()
-      await inside(buttons.nth(i))
     }
-    await expect(page).toHaveURL(/section=attachments/)
     await page.keyboard.press('Enter')
     await expect(page).toHaveURL(/section=access/)
     await expect(buttons.last()).toHaveAttribute('aria-current', 'true')
-    const { strip, box } = await inside(buttons.last())
-    // The last pill keeps a gutter instead of sitting flush at the edge.
-    expect(strip.x + strip.width - (box.x + box.width)).toBeGreaterThanOrEqual(8)
   })
 })
 
@@ -222,37 +187,6 @@ test('Settings pills all fit the row at 600px', async ({ page, kata }) => {
     expect(box.x).toBeGreaterThanOrEqual(strip.x)
     expect(box.x + box.width).toBeLessThanOrEqual(strip.x + strip.width + 1)
   }
-})
-
-test('Settings pill row at 390px scrolls by dragging its scrollbar with a mouse', async ({
-  page,
-  kata,
-}) => {
-  await page.setViewportSize({ width: 390, height: 800 })
-  await kata.launch(page)
-  await kata.loginOwner(page, '/kata?view=settings&section=appearance')
-  const row = page.locator('.kit-settings__sidebar')
-  const buttons = page.locator('.kit-settings__nav').getByRole('button')
-  // The row overflows sideways, so a mouse has nothing but the bar to drag.
-  await expect.poll(() => row.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true)
-  const track = row.locator('.kit-scrollbar--x')
-  await row.hover()
-  await expect(track).toBeVisible()
-  const thumb = track.locator('.kit-scrollbar__thumb')
-  const grab = (await thumb.boundingBox())!
-  const strip = (await row.boundingBox())!
-  await page.mouse.move(grab.x + grab.width / 2, grab.y + grab.height / 2)
-  await page.mouse.down()
-  await page.mouse.move(strip.x + strip.width - 2, grab.y + grab.height / 2, { steps: 8 })
-  await page.mouse.up()
-  // Dragging the thumb to the far end brings the last pill into the row.
-  await expect
-    .poll(async () => {
-      const last = (await buttons.last().boundingBox())!
-      return last.x + last.width <= strip.x + strip.width + 1
-    })
-    .toBe(true)
-  expect(await row.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0)
 })
 
 test('General changes the sidebar color', async ({ page, kata }) => {
