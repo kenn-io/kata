@@ -399,7 +399,7 @@ func (s *Store) EffectiveCloseMessages(ctx context.Context, projectID int64, iss
 	rows, err := s.QueryContext(ctx, eventSelect+`
  WHERE e.issue_uid IN (SELECT candidate.uid FROM issues candidate
                         WHERE candidate.project_id = $1 AND candidate.uid = ANY($2::text[]))
-   AND e.type = ANY($3::text[])`, projectID, issueUIDs, db.CloseMessageEventTypes)
+   AND e.type = ANY($3::text[])`, projectID, issueUIDs, db.FoldStatusEventTypes)
 	if err != nil {
 		return nil, mapSQLError(err, nil)
 	}

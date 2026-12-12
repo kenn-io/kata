@@ -14,12 +14,13 @@ All notable changes to kata, grouped by release. Versioned releases start with
   create whatever the case, punctuation, or bodies, and the refusal shows each
   match's status, for example `example-project#abc4 (closed: done)`. A
   one-word title, including a title in a script written without spaces, no
-  longer matches on the title alone and needs body overlap. Clients that
-  create issues in code can pass `--boilerplate-body` to compare titles only,
-  `--lookalike-exclude-label` to leave their own issues out, or
-  `--lookalikes report` to create anyway and get the matches back; these need
-  daemon API `0.126.0` or newer. Matches come sorted by score, each with its
-  status, owner, labels, metadata, lease holder, and close message. See
+  longer matches on the title alone and needs body overlap, unless the caller
+  asks for titles only. Clients that create issues in code can pass
+  `--boilerplate-body` to compare titles only, `--lookalike-exclude-label` to
+  leave their own issues out, or `--lookalikes report` to create anyway and
+  get the matches back; these need daemon API `0.126.0` or newer. Matches come
+  sorted by score, each with its status, owner, labels, metadata, lease
+  holder, and close message. See
   [issue lifecycle](reference/cli.md#issue-lifecycle).
 - Switch a shared-token server to per-person tokens from **Settings** >
   **Access** in the web UI. Kata saves the setting and restarts. Afterward,

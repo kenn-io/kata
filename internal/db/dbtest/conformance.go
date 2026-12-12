@@ -57,7 +57,7 @@ type scenario struct {
 
 var storageScenarios = []scenario{
 	{name: "live claims by issues", methods: []string{"CreateProject", "CreateIssue", "AcquireClaim", "ReleaseClaim", "LiveClaimsByIssues"}, run: checkLiveClaimsByIssues},
-	{name: "effective close messages", methods: []string{"CreateProject", "CreateIssue", "CloseIssue", "ReopenIssue", "MoveIssueProject", "UpsertIssueSyncBinding", "UpsertImportMapping", "ClaimIssueSyncBinding", "EffectiveCloseMessages"}, run: checkEffectiveCloseMessages},
+	{name: "effective close messages", methods: []string{"CreateProject", "CreateIssue", "CloseIssue", "ReopenIssue", "MoveIssueProject", "UpsertIssueSyncBinding", "UpsertImportMapping", "ClaimIssueSyncBinding", "InsertRemoteEvent", "EffectiveCloseMessages"}, run: checkEffectiveCloseMessages},
 	{name: "comment display", run: checkCommentDisplay},
 	{name: "comment display moved export", runWithBackend: checkCommentDisplayMovedExport},
 	{name: "event teammate", runWithBackend: checkEventTeammate},

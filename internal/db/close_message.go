@@ -15,18 +15,13 @@ func NormalizeCloseMessage(message string) string {
 	return strings.TrimRight(message, ".?!")
 }
 
-// CloseMessageEventTypes are the issue events the fold reads a status from.
-// An issue.moved event carries the snapshot a moved issue's history starts
-// from when its earlier events are out of reach.
-var CloseMessageEventTypes = []string{
-	"issue.created", "issue.snapshot", "issue.updated", "issue.closed", "issue.reopened", "issue.moved",
-}
-
 // EffectiveCloseMessages folds the status history of several issues and
 // returns, per issue UID, the message of the issue.closed event its closed
 // status still rests on. An issue reopened since is absent, and so is one
 // opened or closed again by a status change that is no close event (a
-// provider sync, an import): as on show, such an issue has no effective close.
+// provider sync, an import, a restatement): as on show, such an issue has no
+// effective close. The events of FoldStatusEventTypes are enough: only they
+// set a status, so no other event can replace or restore a close.
 func EffectiveCloseMessages(events []Event) map[string]string {
 	fold := make([]FoldEvent, 0, len(events))
 	closePayloads := map[string]string{}

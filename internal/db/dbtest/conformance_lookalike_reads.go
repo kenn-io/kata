@@ -1,6 +1,7 @@
 package dbtest
 
 import (
+	"encoding/json/jsontext"
 	"fmt"
 	"testing"
 	"time"
@@ -113,6 +114,10 @@ func checkEffectiveCloseMessages(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return err
 	}
+	restated, err := create(project.ID, "closed, then reopened and closed by restatements")
+	if err != nil {
+		return err
+	}
 	elsewhere, err := create(other.ID, "closed in another project")
 	if err != nil {
 		return err
@@ -132,6 +137,7 @@ func checkEffectiveCloseMessages(t *testing.T, store db.Storage) error {
 		{reopened, "closed too early"},
 		{reopened, ""},
 		{synced, "closed here before the sync"},
+		{restated, "closed here before the restatements"},
 		{elsewhere, "closed elsewhere"},
 		{moved, "closed before the move"},
 	} {
@@ -169,12 +175,25 @@ func checkEffectiveCloseMessages(t *testing.T, store db.Storage) error {
 			return fmt.Errorf("sync status %q: changed=%v: %w", status, changed, err)
 		}
 	}
+	// So does a restatement of the issue that a hub accepted from a repeated import.
+	origin, err := uid.New()
+	if err != nil {
+		return err
+	}
+	for i, status := range []string{"open", "closed"} {
+		event := newRemoteEvent(t, project, &restated.UID, db.RepeatedImportEventType, "hub-actor", origin,
+			time.Now().Add(time.Duration(i+1)*time.Hour).UnixMilli(),
+			IssueDocument(t, restated.UID, jsontext.Value(`{"title":"`+restated.Title+`","status":"`+status+`"}`)))
+		if inserted, err := store.InsertRemoteEvent(ctx, project.ID, event); err != nil || !inserted {
+			return fmt.Errorf("restate as %q: inserted=%v: %w", status, inserted, err)
+		}
+	}
 	if _, err := store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: moved.ID, FromProjectID: other.ID, ToProjectID: project.ID, IfMatchRev: moved.Revision + 1, Actor: "worker"}); err != nil {
 		return fmt.Errorf("move closed issue: %w", err)
 	}
 
 	messages, err := store.EffectiveCloseMessages(ctx, project.ID,
-		[]string{closed.UID, reclosed.UID, reopened.UID, open.UID, synced.UID, elsewhere.UID, moved.UID})
+		[]string{closed.UID, reclosed.UID, reopened.UID, open.UID, synced.UID, restated.UID, elsewhere.UID, moved.UID})
 	if err != nil {
 		return fmt.Errorf("effective close messages: %w", err)
 	}

@@ -1799,8 +1799,8 @@ func lookalikeCandidates(ctx context.Context, cfg ServerConfig, projectID int64,
 		}
 	}
 	// An embedded host authorized this request as a create and may deny the
-	// same caller reads of the project's issues. It gets what the refusal has
-	// always named, the reference, and none of the issue's fields.
+	// same caller reads of the project's issues. It gets the reference, which
+	// carries the status, and none of the issue's other fields.
 	if hostAccessGoverns(ctx) {
 		return candidates, nil
 	}

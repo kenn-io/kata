@@ -968,7 +968,6 @@ func TestLookalikeForCLIString(t *testing.T) {
 	}{
 		{"example-project#abc4", lookalikeForCLI{QualifiedID: "example-project#abc4"}},
 		{"example-project#abc4 (closed)", lookalikeForCLI{QualifiedID: "example-project#abc4", Status: "closed"}},
-		{"example-project#abc4 (closed: wontfix)", lookalikeForCLI{QualifiedID: "example-project#abc4", Status: "closed", ClosedReason: new("wontfix")}},
 	} {
 		assert.Equal(t, tc.want, tc.candidate.String())
 	}

@@ -481,6 +481,14 @@ func TestSearchFTSAny_LookalikeTitleOnly(t *testing.T) {
 	require.Len(t, titleOnly, 1)
 	require.Equal(t, sameTitle.ID, titleOnly[0].Issue.ID)
 	require.InDelta(t, 1.0, titleOnly[0].Score, 1e-9)
+
+	// A one-character word is a word of the title: the next item of a numbered
+	// series shares two words of four and stays out.
+	createTesterIssueWithBody(ctx, t, store, project.ID, "migrate table 2", "")
+	params.Query, params.TitleQuery = "migrate table 1", "migrate table 1"
+	numbered, err := store.SearchFTSAny(ctx, params)
+	require.NoError(t, err)
+	require.Empty(t, numbered)
 }
 
 // The look-alike candidate reads cost one statement whatever the candidate count.
