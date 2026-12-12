@@ -196,6 +196,12 @@ test.describe('on a phone', () => {
     }
     await inside(selected)
 
+    // The library's overlay thumb would sit against the tray: it never renders, even mid-scroll.
+    await row.evaluate((el) => (el.scrollLeft = 40))
+    const track = row.locator('.kit-scrollbar--x')
+    await expect(track).toHaveCount(1)
+    await expect(track).toBeHidden()
+
     // Scrolling the row sideways reaches the last pill.
     await row.evaluate((el) => (el.scrollLeft = el.scrollWidth))
     await inside(buttons.last())
