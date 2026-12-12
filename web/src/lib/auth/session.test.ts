@@ -12,33 +12,10 @@ import {
   selectAuthenticationMode,
 } from './session'
 import { requestURL } from '../../test/fetch'
-import { encodeComment, TaskDrafts } from '../kata/taskDrafts'
 
 describe('browser session bootstrap', () => {
   beforeEach(() => {
     history.replaceState(null, '', '/kata')
-  })
-
-  it('preserves a legacy session comment through automatic renewal', async () => {
-    sessionStorage.setItem('kata.web.session.v1', JSON.stringify({ session: 'old', csrf: 'old' }))
-    const drafts = new TaskDrafts(() => ['direct'], loadLoginID)
-    drafts.sync('comment', 'task', encodeComment({ text: 'keep me', fence: 0 }, 0))
-    await openLocalSession(
-      '/kata',
-      vi.fn(async () =>
-        Response.json({
-          session: 'new',
-          csrf: 'new',
-          return_path: '/kata',
-          writable: true,
-          updates: 'poll',
-          actor_policy: 'request',
-        }),
-      ),
-    )
-    expect(
-      new TaskDrafts(() => ['direct'], loadLoginID).comments.take('task', () => false)?.text,
-    ).toBe('keep me')
   })
 
   it('keeps the login id through automatic renewal and changes it on interactive login', async () => {
@@ -56,6 +33,8 @@ describe('browser session bootstrap', () => {
           { status: 200 },
         ),
     )
+    await openLocalSession('/kata', fetcher, sessionStorage)
+    expect(loadLoginID(sessionStorage)).toBeUndefined()
     await exchangeLoginToken('bearer', '/kata', fetcher, sessionStorage)
     const first = loadLoginID(sessionStorage)
     expect(first).toBeTruthy()

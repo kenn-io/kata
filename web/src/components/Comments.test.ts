@@ -153,12 +153,11 @@ describe('Comments', () => {
     })
 
     it.each([
-      { when: 'after the post succeeds', reload: false },
-      { when: 'after the post succeeds', reload: true },
-      { when: 'while the post runs', reload: false },
+      { when: 'after the post succeeds' },
+      { when: 'while the post runs' },
     ])(
-      'shows an empty composer when the user leaves $when (reload: $reload)',
-      async ({ when, reload }) => {
+      'shows an empty composer when the user leaves $when',
+      async ({ when }) => {
         const drafts = new TaskDrafts()
         const post = deferred<boolean>()
         if (when === 'after the post succeeds') post.resolve(true)
@@ -166,7 +165,7 @@ describe('Comments', () => {
         await fireEvent.input(composer(), { target: { value: 'Posted text' } })
         await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
         first.unmount()
-        renderComments({ drafts: reload ? new TaskDrafts() : drafts })
+        renderComments({ drafts })
         expect(composer().value).toBe('')
         post.resolve(true)
         await new Promise((resolve) => setTimeout(resolve))

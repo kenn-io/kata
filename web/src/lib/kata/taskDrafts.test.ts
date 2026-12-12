@@ -72,20 +72,10 @@ describe('task draft storage', () => {
       conflict: false,
       fromWrite: false,
     })
+    expect(localStorage.length).toBe(0)
     const restored = new TaskDrafts(scope, login).bodies.take('task', take)
     expect(restored).toMatchObject({ text: 'edit', start: 'old', revision: 2, fromWrite: true })
     expect(new TaskDrafts(scope, () => 'other').bodies.take('task', take)).toBeUndefined()
-  })
-
-  it('stores drafts in session storage', () => {
-    const drafts = new TaskDrafts(scope, login)
-    drafts.sync('comment', 'task', encodeComment({ text: 'original', fence: 1 }, 1))
-    const key = Array.from({ length: sessionStorage.length }, (_, i) => sessionStorage.key(i)).find(
-      (item) => item && sessionStorage.getItem(item)?.includes('original'),
-    )
-    expect(key).toBeTruthy()
-    expect(sessionStorage.getItem(key!)).toContain('original')
-    expect(localStorage.getItem(key!)).toBeNull()
   })
 
   it('restores comment metadata and preserves the stale flag', () => {

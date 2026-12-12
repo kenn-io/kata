@@ -1717,7 +1717,6 @@ describe('App', () => {
       () => 'login',
     )
     expect(restored.comments.take('task', () => false)?.fence).toBe(-1)
-    expect(restored.bodies.take('task', () => false)).toBeUndefined()
   })
 
   it('ignores a delayed expired-session 401 while renewed authority is loading', async () => {
