@@ -482,13 +482,23 @@ func TestSearchFTSAny_LookalikeTitleOnly(t *testing.T) {
 	require.Equal(t, sameTitle.ID, titleOnly[0].Issue.ID)
 	require.InDelta(t, 1.0, titleOnly[0].Score, 1e-9)
 
-	// A one-character word is a word of the title: the next item of a numbered
-	// series shares two words of four and stays out.
-	createTesterIssueWithBody(ctx, t, store, project.ID, "migrate table 2", "")
-	params.Query, params.TitleQuery = "migrate table 1", "migrate table 1"
+	// One-character words are words of a title: an issue that adds two of
+	// them to the query's two words shares half of its words and stays out.
+	createTesterIssueWithBody(ctx, t, store, project.ID, "migrate table 1 2", "")
+	params.Query, params.TitleQuery = "migrate table", "migrate table"
 	numbered, err := store.SearchFTSAny(ctx, params)
 	require.NoError(t, err)
 	require.Empty(t, numbered)
+
+	// A title can qualify through its one-character words alone: three words
+	// of four here. No longer word is shared, so a lookup by longer words
+	// would never read the issue.
+	lettered := createTesterIssueWithBody(ctx, t, store, project.ID, "x y z", "")
+	params.Query, params.TitleQuery = "x y z coordinates", "x y z coordinates"
+	shared, err := store.SearchFTSAny(ctx, params)
+	require.NoError(t, err)
+	require.Len(t, shared, 1)
+	require.Equal(t, lettered.ID, shared[0].Issue.ID)
 }
 
 // The look-alike candidate reads cost one statement whatever the candidate count.

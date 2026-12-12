@@ -121,7 +121,7 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 		}
 	}
 	if issueCount == largeStoreThreshold {
-		titleMatch, common, err := d.lookalikeMatch(ctx, r.params.TitleQuery)
+		titleMatch, common, err := d.lookalikeMatch(ctx, r.params.TitleQuery, r.params.TitleOnly)
 		if err != nil {
 			return nil, err
 		}
@@ -549,13 +549,15 @@ func (d *Store) postingCounts(ctx context.Context, words []byte, limit int, comm
 	return counts, rows.Err()
 }
 
-func (d *Store) lookalikeMatch(ctx context.Context, titleQuery string) (string, bool, error) {
+func (d *Store) lookalikeMatch(ctx context.Context, titleQuery string, titleOnly bool) (string, bool, error) {
 	titles := similarity.Tokenize(titleQuery)
 	slices.Sort(titles)
 	titles = slices.Compact(titles)
-	if len(titles) == 0 {
+	if len(titles) == 0 || titleOnly && similarity.HasOneRuneTitleWords(titleQuery) {
 		// Stop words and one-letter words leave no title words to filter on,
 		// but full-text search still indexes them, so use ordinary retrieval.
+		// Title-only scoring counts one-letter words, so a title holding any
+		// can match an issue that shares none of its longer words.
 		return "", true, nil
 	}
 	for i, token := range titles {

@@ -197,6 +197,12 @@ func TitleScore(a, b string) float64 {
 	return Jaccard(wordsA, titleWords(b))
 }
 
+// HasOneRuneTitleWords reports whether the first 500 code points of title
+// hold a one-character word that TitleScore counts and Tokenize drops.
+func HasOneRuneTitleWords(title string) bool {
+	return len(oneRuneWords(TitlePrefix(title))) > 0
+}
+
 func titleWords(title string) []string {
 	title = TitlePrefix(title)
 	words := Tokenize(title)
