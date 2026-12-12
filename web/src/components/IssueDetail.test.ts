@@ -637,7 +637,12 @@ describe('IssueDetail drafts kept while away', () => {
     expect(screen.getAllByText(/Someone changed this task/).length).toBeGreaterThan(0)
   })
 
-  it.each([{ how: 'Cancel', reload: false }, { how: 'Cancel', reload: true }, { how: 'Escape', reload: false }, { how: 'Escape', reload: true }])('forgets a description closed with $how (reload: $reload)', async ({ how, reload }) => {
+  it.each([
+    { how: 'Cancel', reload: false },
+    { how: 'Cancel', reload: true },
+    { how: 'Escape', reload: false },
+    { how: 'Escape', reload: true },
+  ])('forgets a description closed with $how (reload: $reload)', async ({ how, reload }) => {
     const drafts = new TaskDrafts()
     const view = renderDetail({ issue: taskA(), drafts })
     await typeBody('Dropped text')

@@ -155,7 +155,10 @@ describe('Comments', () => {
         expect(submit().disabled).toBe(false)
         second.unmount()
       }
-      renderComments({ drafts: how === 'reload' ? new TaskDrafts() : drafts, draftFenceGeneration: 2 })
+      renderComments({
+        drafts: how === 'reload' ? new TaskDrafts() : drafts,
+        draftFenceGeneration: 2,
+      })
       expect(composer().value).toBe('Old authority draft')
       expect(submit().disabled).toBe(true)
     })
