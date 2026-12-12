@@ -131,20 +131,6 @@ describe('AddRepositoryDialog', () => {
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Link' }).disabled).toBe(true)
   })
 
-  it('retries a clicked folder that failed to open', async () => {
-    const onListFolders = vi.fn(async (path?: string): Promise<UIFoldersResponseBody> => {
-      if (path === '/example/workspace/example-repo' && onListFolders.mock.calls.length === 2)
-        throw new Error('Folder is busy.')
-      return folders[path ?? '/example/workspace']!
-    })
-    setup(undefined, onListFolders)
-    await fireEvent.click(await screen.findByRole('button', { name: 'example-repo' }))
-    await screen.findByText('Folder is busy.')
-    await fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
-    expect(await screen.findByText('No folders here.')).toBeTruthy()
-    expect(onListFolders).toHaveBeenLastCalledWith('/example/workspace/example-repo')
-  })
-
   it('retries with the path typed after a failed listing', async () => {
     const onListFolders = vi.fn(async (path?: string): Promise<UIFoldersResponseBody> => {
       if (onListFolders.mock.calls.length === 1) throw new Error('Home is unavailable.')

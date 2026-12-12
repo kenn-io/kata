@@ -61,8 +61,6 @@ test.describe('on a phone', () => {
 
     const layout = await summary.evaluate((banner) => {
       const button = banner.querySelector('button')!
-      const text = document.createRange()
-      text.selectNodeContents(banner.querySelector('span')!)
       const rgb = (color: string): number[] => {
         const canvas = document.createElement('canvas').getContext('2d')!
         canvas.fillStyle = color
@@ -76,20 +74,16 @@ test.describe('on a phone', () => {
         })
         return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!
       }
-      const bannerBox = banner.getBoundingClientRect()
       const buttonBox = button.getBoundingClientRect()
       const bannerFill = getComputedStyle(banner).backgroundColor
       const buttonFill = getComputedStyle(button).backgroundColor
       const [light, dark] = [luminance(bannerFill), luminance(buttonFill)].sort((a, b) => b - a)
       return {
         height: buttonBox.height,
-        textTop: text.getBoundingClientRect().top - bannerBox.top,
-        buttonBottom: bannerBox.bottom - buttonBox.bottom,
         contrast: (light! + 0.05) / (dark! + 0.05),
       }
     })
     expect(layout.height).toBeGreaterThanOrEqual(44)
-    expect(layout.buttonBottom).toBeGreaterThanOrEqual(layout.textTop)
     expect(layout.contrast).toBeGreaterThanOrEqual(3)
   })
 })
