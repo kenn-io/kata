@@ -27,6 +27,9 @@
   let linkGeneration = 0
   let pathEditGeneration = 0
   const projectName = $derived(name.trim())
+  const emptyLabel = $derived(
+    !listing ? '' : listing.folders.length ? 'Only hidden folders here.' : 'No folders here.',
+  )
 
   $effect(() => {
     if (nameInput) nameInput.setAttribute('list', projectListID)
@@ -46,6 +49,11 @@
       linkGeneration++
     }
   })
+  // Enter on the shown path chooses it, like opening a different one; Refresh does not.
+  function chooseOnEnter(event: KeyboardEvent): void {
+    if (event.key === 'Enter' && !event.isComposing && event.target instanceof HTMLInputElement)
+      chosen = path.trim() !== ''
+  }
   const unquote = (value: string) => value.match(/^\s*"([^"]+)"\s*$/)?.[1] ?? value
   async function load(nextPath?: string): Promise<void> {
     // Refresh re-reads the listed folder; it leaves the typed text and the choice alone.
@@ -107,12 +115,12 @@
   }}
 >
   <div class="repo-picker">
-    <fieldset class="repo-browser" disabled={linking}>
+    <fieldset class="repo-browser" disabled={linking} onkeydowncapture={chooseOnEnter}>
       <FolderBrowser
-        path={listing?.path ?? ''}
+        path={listing?.path ?? path}
         parent={listing?.parent ?? ''}
         folders={listing?.folders ?? []}
-        emptyLabel={listing ? 'No folders here.' : ''}
+        {emptyLabel}
         bind:text={
           () => path,
           (value: string) => {
