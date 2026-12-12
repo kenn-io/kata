@@ -171,6 +171,8 @@ func TestScore_MissingBody(t *testing.T) {
 		{"empty bounded body", "fix login crash", strings.Repeat(" ", 500) + "trace", "fix login crash", "trace", 0.6},
 		{"punctuation only", "!!!", "", "!!!", "", 1},
 		{"one-token title", "cleanup", "", "cleanup", "", 0.6},
+		{"single character", "x", "", "x", "", 1},
+		{"stop words only", "this is it", "", "this is it", "", 1},
 		{"suffix past rune limit", strings.Repeat("界", 500) + "alpha", "", strings.Repeat("界", 500) + "beta", "", 0.6},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -203,6 +205,8 @@ func TestTitleScore(t *testing.T) {
 	assert.InDelta(t, 2.0/3.0, similarity.TitleScore("fix login crash", "fix login"), epsilon)
 	assert.InDelta(t, 1.0, similarity.TitleScore("!!!", "!!!"), epsilon)
 	assert.InDelta(t, 0.0, similarity.TitleScore("!!!", "???"), epsilon)
+	assert.InDelta(t, 1.0, similarity.TitleScore("Cleanup", "cleanup"), epsilon,
+		"scored alone, a one-word title matches by itself")
 	assert.InDelta(t, 0.5, similarity.TitleScore("migrate table 1", "migrate table 2"), epsilon,
 		"a one-character word counts as a word of the title")
 }

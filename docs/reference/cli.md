@@ -773,32 +773,35 @@ You can repeat `--meta` to set string-valued metadata when you create an issue.
 
 Before creating an issue, the daemon compares it with the project's existing
 non-deleted issues, closed ones included, over the first 500 Unicode code
-points of the title and body. Words are compared in lowercase, without common
-words such as `the`, and without the endings `-ing`, `-ed`, `-es`, and `-s`.
-An existing issue is a look-alike when either rule holds:
+points of the title and body. The comparison works on words: runs of letters
+and digits at least two characters long, in lowercase, with common words such
+as `the` left out and the endings `-ing`, `-ed`, `-es`, and `-s` removed. An
+existing issue is a look-alike when either rule holds:
 
-- **Same title.** Its title has the same two or more words as the new title,
+- **Same title.** Both titles have the same words, at least two of them,
   whatever their case, punctuation, or order, and whatever the bodies say.
-  One-character words such as `1` or `B` must be the same too, so
-  `migrate table 1` and `migrate table 2` do not match this way.
+  Single letters and digits are not words, but apart from `a` they must be
+  the same in both titles too, so `migrate table 1` and `migrate table 2` do
+  not match this way.
 - **Similar text.** Its score is 0.7 or more. The score is 0.6 × the title
   word overlap plus 0.4 × the body word overlap.
 
-A one-word title, including a title in a script written without spaces, does
-not match on the title alone: it needs body overlap to reach 0.7. A title with
-no word of two or more characters, such as punctuation, an emoji, a single
-character, or only common words, matches only an issue with identical title
-text, and only when one of the two bodies has no words. With
-`--boilerplate-body` the bodies are left out of both rules, so an identical
-one-word or no-word title is a match by itself.
+A title with one word, including a title in a script written without spaces,
+does not match on the title alone: it needs body overlap to reach 0.7. A title
+with no words, such as punctuation, an emoji, a single letter, or only common
+words, matches only an issue with identical title text, and only when one of
+the two bodies has no words. With `--boilerplate-body` the bodies are left out
+of both rules, so an identical title with one word or none is a match by
+itself.
 
 Three flags tune the check for clients that create issues in code. Each needs
 daemon API `0.126.0` or newer; an older daemon gets an upgrade message and no
 issue is created.
 
 - `--boilerplate-body` says the body is fixed text that the client writes into
-  every issue. The score is then the title word overlap alone, one-character
-  words included, and the body takes no part in finding candidates.
+  every issue. The score is then the title word overlap alone, with single
+  letters and digits counted as words, and the body takes no part in finding
+  candidates.
 - `--lookalike-exclude-label LABEL` leaves issues that carry the label out of
   the check, so a client's own plan items cannot crowd out a backlog issue
   with the same title. Repeat the flag for several labels.
