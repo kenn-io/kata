@@ -76,6 +76,7 @@ class DraftMap<T> {
     return this.entries.get(uid)?.write !== undefined
   }
 
+  // Starting a new edit supersedes a draft a failed write left behind.
   discard(uid: string): void {
     this.entries.delete(uid)
   }
@@ -88,10 +89,6 @@ class DraftMap<T> {
 interface Stored {
   text?: unknown
   login?: unknown
-  start?: unknown
-  titleStart?: unknown
-  revision?: unknown
-  conflict?: unknown
   reply?: unknown
   stale?: unknown
 }
@@ -144,8 +141,7 @@ export class TaskDrafts {
     if (raw === undefined) return
     try {
       const value = JSON.parse(raw) as Stored | null
-      if (value?.text === text && value.login === (this.loginID() ?? null))
-        this.storage.discard(key)
+      if (value?.text === text) this.storage.discard(key)
     } catch {
       // An unreadable stored value is ignored on restore.
     }

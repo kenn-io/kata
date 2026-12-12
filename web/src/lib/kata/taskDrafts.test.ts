@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { encodeBody, encodeComment, TaskDrafts } from './taskDrafts'
 
 const scope = () => ['daemon']
@@ -6,11 +6,6 @@ const login = () => 'login'
 const take = () => false
 
 describe('task draft storage', () => {
-  beforeEach(() => {
-    localStorage.clear()
-    sessionStorage.clear()
-  })
-
   it('restores text and edit metadata, and fences another login', () => {
     const first = new TaskDrafts(scope, login)
     first.sync(
