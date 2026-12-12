@@ -51,6 +51,22 @@
     else if (active === 'access') accessVisited = true
   })
 
+  let view: HTMLDivElement | undefined = $state()
+  // The shared layout scrolls the selected pill flush to the row's edge; keep
+  // the gutter beside it.
+  $effect(() => {
+    void active
+    view
+      ?.querySelector<HTMLElement>('.kit-settings__nav-item--active')
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  })
+
+  // Tabbing to a pill past the row's edge scrolls it in, with the gutter.
+  function keepFocusedPillInView(event: FocusEvent) {
+    const pill = (event.target as HTMLElement).closest<HTMLElement>('.kit-settings__nav-item')
+    pill?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }
+
   let categories = $derived<SettingsCategory[]>([
     { id: 'appearance', label: 'General' },
     { id: 'search', label: 'Search by meaning' },
@@ -60,7 +76,8 @@
   ])
 </script>
 
-<div class="settings-view">
+<div class="settings-view" bind:this={view} onfocusin={keepFocusedPillInView}>
+  <h2 class="settings-heading">Settings</h2>
   <SettingsLayout
     {categories}
     title=""
@@ -116,18 +133,48 @@
     background: var(--bg-surface);
   }
 
+  /* The heading, the pills, and the section share one left edge: the gutter
+   * the pill row and the panel both use. */
+  .settings-heading {
+    display: flex;
+    align-items: center;
+    flex: none;
+    height: var(--layout-header-h);
+    margin: 0;
+    padding: 0 var(--space-6);
+    color: var(--text-primary);
+    font-size: var(--font-size-lg);
+    font-weight: 650;
+  }
+
   .settings-view :global(.kit-settings) {
     background: var(--bg-surface);
   }
 
+  /* The panel supplies the gutters. The column is the same width on every
+   * category and starts at the pills' left edge. */
   .settings-content {
     display: flex;
     flex-direction: column;
     gap: var(--space-7);
-    max-width: calc(720px + 2 * var(--layout-inset));
+    width: 100%;
+    max-width: 720px;
     box-sizing: border-box;
-    margin: 0 auto;
-    padding: 0 var(--layout-inset) var(--space-8);
+    margin: 0;
+  }
+
+  /* A row that scrolls sideways shows no bar, and the pill that scrolls into
+   * view keeps the row's gutter. */
+  .settings-view :global(.kit-settings__sidebar) {
+    scrollbar-width: none;
+  }
+
+  .settings-view :global(.kit-settings__sidebar::-webkit-scrollbar) {
+    display: none;
+  }
+
+  .settings-view :global(.kit-settings__nav-item) {
+    scroll-margin-inline: var(--space-6);
   }
 
   .access-sections:not([hidden]) {

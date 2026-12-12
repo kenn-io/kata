@@ -103,7 +103,7 @@ test('resizing an open drawer restores desktop navigation and its project state'
   await expect(projects).toHaveAttribute('aria-expanded', 'false')
 })
 
-test('Settings categories are pills above the section at desktop and phone widths', async ({
+test('Settings pills, heading, and section share one left edge and the column stays put', async ({
   page,
   kata,
 }) => {
@@ -111,40 +111,111 @@ test('Settings categories are pills above the section at desktop and phone width
   for (const width of [1280, 600]) {
     await page.setViewportSize({ width, height: 800 })
     const categories = page.locator('.kit-settings__nav')
-    const heading = page.getByRole('heading', { name: 'General' })
-    const general = categories.getByRole('button', { name: 'General' })
-    await expect(general).toHaveAttribute('aria-current', 'true')
-    const bounds = (await categories.boundingBox())!
-    const headingBounds = (await heading.boundingBox())!
-    expect(bounds.y + bounds.height).toBeLessThanOrEqual(headingBounds.y)
-    // Kata's own sidebar is the only left column: the pills sit above the section.
-    const sidebar = (await page.locator('.kit-settings__sidebar').boundingBox())!
-    expect(sidebar.width).toBeGreaterThan(sidebar.height)
-    // Every category is reachable: visible, or inside the row's sideways scroll.
+    const heading = page.getByRole('heading', { name: 'Settings', level: 2 })
+    await expect(heading).toBeVisible()
+    const content = page.locator('.settings-content')
+    const columns: { x: number; width: number }[] = []
     for (const name of ['General', 'Search by meaning']) {
-      await expect(categories.getByRole('button', { name })).toBeAttached()
+      await categories.getByRole('button', { name }).click()
+      await expect(categories.getByRole('button', { name })).toHaveAttribute('aria-current', 'true')
+      const column = (await content.boundingBox())!
+      columns.push({ x: column.x, width: column.width })
+      // The heading, the first pill, and the section start at the same edge.
+      const pills = (await categories.boundingBox())!
+      const first = (await categories.getByRole('button').first().boundingBox())!
+      const head = (await heading.boundingBox())!
+      const headingInset = await heading.evaluate((el) =>
+        parseFloat(getComputedStyle(el).paddingLeft),
+      )
+      expect(first.x).toBeCloseTo(pills.x + 2, 0)
+      expect(pills.x).toBeCloseTo(column.x, 0)
+      expect(head.x + headingInset).toBeCloseTo(column.x, 0)
+      // Kata's own sidebar is the only left column: the pills sit above the section.
+      const sidebar = (await page.locator('.kit-settings__sidebar').boundingBox())!
+      expect(sidebar.width).toBeGreaterThan(sidebar.height)
+      expect(sidebar.y + sidebar.height).toBeLessThanOrEqual(column.y)
+      expect(head.y + head.height).toBeLessThanOrEqual(sidebar.y + 1)
     }
+    // The column neither moves nor resizes between categories.
+    const [one, two] = columns
+    expect(two?.x).toBeCloseTo(one!.x, 0)
+    expect(two?.width).toBeCloseTo(one!.width, 0)
   }
 })
 
-test('Settings links open their category and keep it in view on a phone', async ({
-  page,
-  kata,
-}) => {
-  await page.setViewportSize({ width: 600, height: 800 })
-  await kata.launch(page)
-  await kata.loginOwner(page, '/kata?view=settings&section=access')
-  const row = page.locator('.kit-settings__nav')
-  const access = row.getByRole('button', { name: 'Access' })
-  await expect(access).toHaveAttribute('aria-current', 'true')
-  const strip = (await row.boundingBox())!
-  const selected = (await access.boundingBox())!
-  expect(selected.x).toBeGreaterThanOrEqual(strip.x)
-  expect(selected.x + selected.width).toBeLessThanOrEqual(strip.x + strip.width + 1)
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true })
 
-  await row.getByRole('button', { name: 'General' }).click()
-  await expect(page).toHaveURL(/view=settings&section=appearance/)
-  await expect(row.getByRole('button', { name: 'General' })).toHaveAttribute('aria-current', 'true')
+  test('Settings pills stay on one row, reachable by scroll and keyboard', async ({
+    page,
+    kata,
+  }) => {
+    await kata.launch(page)
+    await kata.loginOwner(page, '/kata?view=settings&section=attachments')
+    const row = page.locator('.kit-settings__sidebar')
+    const buttons = page.locator('.kit-settings__nav').getByRole('button')
+    await expect(buttons.filter({ hasText: 'Attachments' })).toHaveAttribute('aria-current', 'true')
+    const count = await buttons.count()
+    expect(count).toBeGreaterThan(3)
+    // One row: every pill sits at the first pill's height.
+    const firstTop = (await buttons.first().boundingBox())!.y
+    for (let i = 0; i < count; i++) {
+      expect((await buttons.nth(i).boundingBox())!.y).toBeCloseTo(firstTop, 0)
+    }
+    // No scroll bar shows under the row, and no extra gutter doubles the section's inset.
+    const barHeight = await row.evaluate((el: HTMLElement) => {
+      const style = getComputedStyle(el)
+      return (
+        el.offsetHeight -
+        el.clientHeight -
+        parseFloat(style.borderTopWidth) -
+        parseFloat(style.borderBottomWidth)
+      )
+    })
+    expect(barHeight).toBe(0)
+    const panel = (await page.locator('.kit-settings__panel').boundingBox())!
+    const content = (await page.locator('.settings-content').boundingBox())!
+    const gutter = await page
+      .locator('.kit-settings__panel')
+      .evaluate((el) => parseFloat(getComputedStyle(el).paddingLeft))
+    expect(content.x - panel.x).toBeCloseTo(gutter, 0)
+
+    // The selected pill opens inside the row with the gutter beside it.
+    const selected = buttons.filter({ hasText: 'Attachments' })
+    await expect(selected).toHaveAttribute('aria-current', 'true')
+    // Focus and scrolling can animate, so poll until the pill settles inside the row.
+    const inside = async (pill: Locator) => {
+      await expect
+        .poll(async () => {
+          const strip = (await row.boundingBox())!
+          const box = (await pill.boundingBox())!
+          return box.x >= strip.x && box.x + box.width <= strip.x + strip.width + 1
+        })
+        .toBe(true)
+      return { strip: (await row.boundingBox())!, box: (await pill.boundingBox())! }
+    }
+    await inside(selected)
+
+    // Scrolling the row sideways reaches the last pill.
+    await row.evaluate((el) => (el.scrollLeft = el.scrollWidth))
+    await inside(buttons.last())
+
+    // Tab reaches every pill and keeps the focused one inside the row.
+    await buttons.first().focus()
+    await row.evaluate((el) => (el.scrollLeft = 0))
+    for (let i = 1; i < count; i++) {
+      await page.keyboard.press('Tab')
+      await expect(buttons.nth(i)).toBeFocused()
+      await inside(buttons.nth(i))
+    }
+    await expect(page).toHaveURL(/section=attachments/)
+    await page.keyboard.press('Enter')
+    await expect(page).toHaveURL(/section=access/)
+    await expect(buttons.last()).toHaveAttribute('aria-current', 'true')
+    const { strip, box } = await inside(buttons.last())
+    // The last pill keeps a gutter instead of sitting flush at the edge.
+    expect(strip.x + strip.width - (box.x + box.width)).toBeGreaterThanOrEqual(8)
+  })
 })
 
 test('General changes the sidebar color', async ({ page, kata }) => {
