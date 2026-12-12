@@ -177,13 +177,17 @@ describe('AddRepositoryDialog', () => {
   })
   it('refreshes the home folder when Refresh is pressed during the first load', async () => {
     const initial = new Promise<UIFoldersResponseBody>(() => {})
+    let resolveRefresh!: (value: UIFoldersResponseBody) => void
+    const refresh = new Promise<UIFoldersResponseBody>((resolve) => (resolveRefresh = resolve))
     const { onListFolders } = setup(
       undefined,
-      vi.fn(() => initial),
+      vi.fn().mockReturnValueOnce(initial).mockReturnValueOnce(refresh),
     )
     await fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
     expect(onListFolders).toHaveBeenCalledTimes(2)
-    expect(onListFolders).toHaveBeenLastCalledWith(undefined)
+    resolveRefresh(folders['/example/workspace']!)
+    await waitFor(() => expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Folder path' }).value).toBe('/example/workspace'))
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Link' }).disabled).toBe(true)
   })
   it('keeps an error in the dialog', async () => {
     setup(
