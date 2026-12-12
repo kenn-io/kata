@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -36,8 +37,12 @@ func run(mode string) int {
 			ID     int    `json:"id"`
 			Method string `json:"method"`
 			Params struct {
-				Cwd  string   `json:"cwd"`
-				Cwds []string `json:"cwds"`
+				Cwd   string   `json:"cwd"`
+				Cwds  []string `json:"cwds"`
+				Edits []struct {
+					KeyPath string `json:"keyPath"`
+					Value   string `json:"value"`
+				} `json:"edits"`
 			} `json:"params"`
 		}
 		if json.Unmarshal(scanner.Bytes(), &req) != nil {
@@ -57,6 +62,15 @@ func run(mode string) int {
 		case "config/read":
 			result = map[string]any{"config": map[string]any{"features": map[string]bool{"hooks": true}}}
 		case "hooks/list":
+			if mode == "interactive-cold" {
+				marker := filepath.Join(os.Getenv("CODEX_HOME"), "snapshot-started")
+				if _, err := os.Stat(marker); os.IsNotExist(err) {
+					if err := os.WriteFile(marker, []byte("started"), 0600); err != nil {
+						return 1
+					}
+					time.Sleep(15 * time.Second)
+				}
+			}
 			path := filepath.Join(os.Getenv("CODEX_HOME"), "hooks.json")
 			data, err := os.ReadFile(path) //nolint:gosec // Test fixture config path.
 			var config struct {
@@ -70,16 +84,38 @@ func run(mode string) int {
 			hooks := []map[string]any{}
 			for event, groups := range config.Hooks {
 				for i, group := range groups {
-					for j := range group.Hooks {
+					for j, handler := range group.Hooks {
 						trust := os.Getenv("TEST_HOOK_TRUST")
 						if trust == "one-modified" {
 							trust = map[bool]string{true: "modified", false: "trusted"}[strings.EqualFold(event, "SessionEnd")]
 						}
-						hooks = append(hooks, map[string]any{"source": "user", "sourcePath": path, "key": fmt.Sprintf("%s:%s:%d:%d", path, strings.ToLower(event), i, j), "enabled": true, "trustStatus": trust})
+						hook := map[string]any{"source": "user", "sourcePath": path, "key": fmt.Sprintf("%s:%s:%d:%d", path, strings.ToLower(event), i, j), "enabled": true, "trustStatus": trust}
+						if mode == "interactive-cold" {
+							var parsed struct {
+								Command string `json:"command"`
+							}
+							if json.Unmarshal(handler, &parsed) != nil {
+								return 1
+							}
+							hash := fmt.Sprintf("%x", sha256.Sum256([]byte(parsed.Command)))
+							hook["eventName"], hook["command"], hook["currentHash"] = event, parsed.Command, hash
+							if stored, _ := os.ReadFile(filepath.Join(os.Getenv("CODEX_HOME"), "trust-edits.json")); strings.Contains(string(stored), hash) {
+								hook["trustStatus"] = "trusted"
+							}
+						}
+						hooks = append(hooks, hook)
 					}
 				}
 			}
 			result = map[string]any{"data": []any{map[string]any{"hooks": hooks, "errors": []any{}}}}
+		case "config/batchWrite":
+			if mode != "interactive-cold" {
+				return 1
+			}
+			edits, err := json.Marshal(req.Params.Edits)
+			if err != nil || os.WriteFile(filepath.Join(os.Getenv("CODEX_HOME"), "trust-edits.json"), edits, 0600) != nil {
+				return 1
+			}
 		default:
 			return 1
 		}
