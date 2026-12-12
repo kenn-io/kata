@@ -235,10 +235,7 @@ async function acceptSessionResponse(
   }
   assertValidIssueScopedCapabilities(body, failureMessage)
   const credentials = { session: body.session, csrf: body.csrf }
-  storage.setItem(
-    loginIDStorageKey,
-    newLogin ? newLoginID() : (loadLoginID(storage) ?? newLoginID()),
-  )
+  if (newLogin) storage.setItem(loginIDStorageKey, newLoginID())
   storage.setItem(sessionStorageKey, JSON.stringify(credentials))
   return {
     kind: 'authenticated',
