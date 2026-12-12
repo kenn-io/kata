@@ -17,6 +17,74 @@ import (
 	kitdaemon "go.kenn.io/kit/daemon"
 )
 
+func TestWorkspaceSelectsCatalogDaemons(t *testing.T) {
+	setupKataEnv(t)
+	t.Setenv("KATA_SERVER", "")
+	t.Setenv("KATA_AUTH_TOKEN", "")
+	home := os.Getenv("KATA_HOME")
+	require.NoError(t, writeRawConfig(home, `active_daemon = "other"
+[[daemon]]
+name = "other"
+url = "https://other.example"
+token = "other-token"
+[[daemon]]
+name = "remote"
+url = "https://remote.example"
+token = "remote-token"
+[[daemon]]
+name = "local"
+local = true
+token = "local-token"
+`))
+	root := t.TempDir()
+	writeNeutralWorkspaceMarker(t, root)
+	for _, tc := range []struct{ name, token string }{{"remote", "remote-token"}, {"local", "local-token"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, os.WriteFile(filepath.Join(root, ".kata.local.toml"), []byte("version = 1\n[server]\ndaemon = \""+tc.name+"\"\n"), 0600))
+			selected, err := InspectSelection(t.Context(), root, "")
+			require.NoError(t, err)
+			assert.Equal(t, DaemonSourceLocalConfig, selected.Resolved.Source)
+			assert.Equal(t, tc.name, selected.Resolved.Name)
+			assert.Equal(t, tc.token, selected.Resolved.Token)
+		})
+	}
+}
+
+func TestWorkspaceRemoteResolutionUsesCatalogCredential(t *testing.T) {
+	setupKataEnv(t)
+	t.Setenv("KATA_SERVER", "")
+	t.Setenv("KATA_AUTH_TOKEN", "")
+	var authorization string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/ping" {
+			_, _ = w.Write([]byte(`{"ok":true,"service":"kata","version":"test"}`))
+			return
+		}
+		authorization = r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(srv.Close)
+	require.NoError(t, writeRawConfig(os.Getenv("KATA_HOME"), "[[daemon]]\nname = \"remote\"\nurl = \""+srv.URL+"\"\ntoken = \"remote-token\"\n"))
+	root := t.TempDir()
+	writeNeutralWorkspaceMarker(t, root)
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".kata.local.toml"), []byte("version = 1\n[server]\ndaemon = \"remote\"\n"), 0600))
+	base, ok, err := ResolveRemote(t.Context(), root)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, srv.URL, base)
+	resolved, ok, err := DiscoverSelected(t.Context(), DiscoverRequest{WorkspaceStart: root})
+	require.NoError(t, err)
+	require.True(t, ok)
+	c, err := NewHTTPClientForResolved(t.Context(), resolved, Opts{})
+	require.NoError(t, err)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/api/v1/projects", nil)
+	require.NoError(t, err)
+	resp, err := c.Do(req) //nolint:gosec // The target is the test's own server.
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	assert.Equal(t, "Bearer remote-token", authorization)
+}
+
 // TestNewHTTPClientForResolvedUsesCarriedUnixSocket pins that client
 // construction consumes the socket selected during resolution. Requiring a
 // runtime record here would reintroduce a time-of-check/time-of-use re-scan.

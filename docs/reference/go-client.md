@@ -41,7 +41,7 @@ if errors.Is(err, client.ErrDaemonUnavailable) {
 1. `KATA_SERVER`.
 2. `[server].url` or `[server].daemon` in the nearest `.kata.local.toml`,
    walking upward from `Workspace`, or from the process working directory
-   when `Workspace` is empty. `[server].daemon` selects a pinned local profile.
+   when `Workspace` is empty. `[server].daemon` selects a configured daemon.
 3. The `active_daemon` catalog entry, which can be a remote or a pinned local
    profile.
 4. The running default local daemon.

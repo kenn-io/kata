@@ -177,8 +177,21 @@ func resolveRemoteSelection(
 		return ResolvedDaemon{}, false, fmt.Errorf("read %s: %w", path, err)
 	}
 	if cfg.Server.Daemon != "" {
-		_, err := InspectSelection(ctx, workspaceStart, "")
-		return ResolvedDaemon{}, false, err
+		selection, err := InspectSelection(ctx, workspaceStart, "")
+		if err != nil {
+			return ResolvedDaemon{}, false, err
+		}
+		resolved := selection.Resolved
+		if !resolved.ConfiguredRemote() {
+			return ResolvedDaemon{}, false, nil
+		}
+		if mode != remoteEndpointOnly && selection.credentialErr != nil {
+			return ResolvedDaemon{}, false, selection.credentialErr
+		}
+		if mode != remoteRequestTarget && !probeConfigured(ctx, resolved) {
+			return ResolvedDaemon{}, false, remoteUnavailableError(ctx, resolved, workspaceStart)
+		}
+		return resolved, true, nil
 	}
 	if cfg.Server.URL == "" {
 		return resolveActiveRemoteSelection(ctx, mode)
