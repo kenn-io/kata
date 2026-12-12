@@ -18,6 +18,7 @@
   let nameInput: HTMLInputElement | undefined = $state()
   let listing = $state<UIFoldersResponseBody>()
   let path = $state('')
+  let parent = $state('')
   let name = $state('')
   let chosen = $state(false)
   let showHidden = $state(false)
@@ -40,6 +41,7 @@
     untrack(() => {
       path = ''
       name = ''
+      parent = ''
       chosen = false
       linking = false
       listing = undefined
@@ -50,30 +52,18 @@
       linkGeneration++
     }
   })
-  // Enter on the shown path chooses it, like opening a different one; Refresh does not.
+  // Enter on the shown path chooses it, like opening or refreshing a folder.
   function chooseOnEnter(event: KeyboardEvent): void {
     const input = event.target instanceof HTMLInputElement ? event.target : undefined
     if (event.key === 'Enter' && !event.isComposing && input?.type === 'text')
       chosen = path.trim() !== ''
   }
-  // Refresh while a folder is opening would cancel that open; ignore it until the open settles.
-  let pendingNavigations = 0
-  function navigate(next: string | undefined): void {
-    if (pendingNavigations && next !== undefined && unquote(next) === listing?.path) return
-    pendingNavigations++
-    void load(next).finally(() => pendingNavigations--)
-  }
   const unquote = (value: string) => value.match(/^\s*"([^"]+)"\s*$/)?.[1] ?? value
   async function load(nextPath?: string): Promise<void> {
-    // Refresh re-reads the listed folder; it leaves the typed text and the choice alone.
-    let refresh = false
     if (nextPath !== undefined) {
       nextPath = unquote(nextPath)
-      refresh = nextPath === listing?.path
-      if (!refresh) {
-        path = nextPath
-        chosen = true
-      }
+      path = nextPath
+      chosen = true
     }
     const requestedPath = path
     const editGeneration = pathEditGeneration
@@ -84,8 +74,8 @@
       const next = await onListFolders(nextPath)
       if (generation === loadGeneration) {
         listing = next
-        if (!refresh && editGeneration === pathEditGeneration && path === requestedPath)
-          path = next.path
+        parent = next.parent ?? ''
+        if (editGeneration === pathEditGeneration && path === requestedPath) path = next.path
       }
     } catch (err) {
       if (generation === loadGeneration) {
@@ -127,7 +117,7 @@
     <fieldset class="repo-browser" disabled={linking} onkeydowncapture={chooseOnEnter}>
       <FolderBrowser
         path={listing?.path ?? path}
-        parent={listing?.parent ?? ''}
+        {parent}
         folders={listing?.folders ?? []}
         {emptyLabel}
         bind:showHidden
@@ -139,7 +129,7 @@
             chosen = value.trim() !== ''
           }
         }
-        onnavigate={(next) => navigate(next || undefined)}
+        onnavigate={(next) => void load(next || undefined)}
       />
     </fieldset>
     {#if readError}<p class="repo-error" role="alert">{readError}</p>{/if}
