@@ -9,6 +9,7 @@ vi.mock('../lib/kata/projection', async (importOriginal) => {
 import { setGeneratedFetch } from '../lib/api/client'
 import { clearSessionCredentials, sessionStorageKey } from '../lib/auth/session'
 import { normalizeKataUISnapshot } from '../lib/kata/projection'
+import { TaskDrafts } from '../lib/kata/taskDrafts'
 import type { MutationContext, MutationResult } from '../lib/mutations/controller'
 import type { KataRoute, SettingsSection, ShareableFilters } from '../lib/router'
 import { defaultPreferences, type Preferences } from '../lib/state/preferences'
@@ -4401,6 +4402,7 @@ describe('AppShell task selection', () => {
     expect(description()?.value).toBe('Half typed')
 
     await openSecond()
+    new TaskDrafts().renewed()
     await rerender({ draftFenceGeneration: 1 })
     await rerender({ ...props, draftFenceGeneration: 1 })
     expect(description()).toBeNull()
