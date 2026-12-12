@@ -89,8 +89,34 @@ class DraftMap<T> {
 interface Stored {
   text?: unknown
   login?: unknown
+  epoch?: unknown
   reply?: unknown
   stale?: unknown
+  start?: unknown
+  titleStart?: unknown
+  revision?: unknown
+  conflict?: unknown
+}
+
+type Checked = Stored & { text: string; reply?: KataCommentReplyIntent | undefined }
+
+const replyKinds: unknown[] = ['reply', 'confirm', 'refute', 'supersede']
+
+function checked(kind: 'body' | 'comment', v: Stored | null): v is Checked {
+  if (!v || typeof v.text !== 'string') return false
+  if (kind === 'comment') {
+    const r = v.reply as Partial<KataCommentReplyIntent> | undefined
+    return (
+      !r ||
+      (typeof r.replyTo === 'string' && replyKinds.includes(r.kind) && typeof r.force === 'boolean')
+    )
+  }
+  return (
+    typeof v.start === 'string' &&
+    typeof v.titleStart === 'string' &&
+    (v.revision === undefined || typeof v.revision === 'number') &&
+    typeof v.conflict === 'boolean'
+  )
 }
 
 export function encodeBody(draft: BodyDraft) {
@@ -113,7 +139,6 @@ export function encodeComment(draft: CommentDraft, generation: number) {
 
 export class TaskDrafts {
   private storage = new Drafts('kata-task-1', { storage: 'session' })
-  private wasRenewed = false
   readonly bodies = new DraftMap<BodyDraft>(
     (uid) => this.read('body', uid),
     (uid, value) => this.saved('body', uid, value.text),
@@ -130,7 +155,7 @@ export class TaskDrafts {
 
   sync(kind: 'body' | 'comment', uid: string, value: object | undefined): void {
     const key = draftKey(...this.scope(), kind, uid)
-    if (value) this.storage.set(key, JSON.stringify({ ...value, login: this.loginID() ?? null }))
+    if (value) this.storage.set(key, this.stamp(value))
     else if (!(kind === 'body' ? this.bodies : this.comments).pending(uid))
       this.storage.discard(key)
   }
@@ -147,9 +172,18 @@ export class TaskDrafts {
     }
   }
 
+  private stamp(value: object): string {
+    return JSON.stringify({ ...value, login: this.loginID() ?? null, epoch: this.epoch() })
+  }
+
+  // Counts session renewals in storage, so a reload still tells which drafts predate one.
+  private epoch(): number {
+    return Number(this.storage.get(draftKey(...this.scope(), 'epoch')) ?? 0)
+  }
+
   renewed(): void {
     this.bodies.clear()
-    this.wasRenewed = true
+    this.storage.set(draftKey(...this.scope(), 'epoch'), String(this.epoch() + 1))
   }
 
   private read(kind: 'body', uid: string): BodyDraft | undefined
@@ -160,21 +194,17 @@ export class TaskDrafts {
     if (raw === undefined) return undefined
     try {
       const v = JSON.parse(raw) as Stored | null
+      const renewed = !v || v.epoch !== this.epoch()
       if (
-        !v ||
-        typeof v.text !== 'string' ||
+        !checked(kind, v) ||
         v.login !== (this.loginID() ?? null) ||
-        (kind === 'body' && this.wasRenewed)
+        (kind === 'body' && renewed)
       ) {
         this.storage.discard(key)
         return undefined
       }
       if (kind === 'body') return { ...v, fromWrite: true } as BodyDraft
-      return {
-        text: v.text,
-        reply: v.reply as KataCommentReplyIntent | undefined,
-        fence: this.wasRenewed || v.stale ? -1 : undefined,
-      }
+      return { text: v.text, reply: v.reply, fence: renewed || v.stale ? -1 : undefined }
     } catch {
       return undefined
     }
