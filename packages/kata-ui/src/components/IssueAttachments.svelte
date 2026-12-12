@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { Button, CopyCommand, ImagePreview, VideoPlayer } from '@kenn-io/kit-ui'
+  import { Button, CopyCommand, ImagePreview, Notice, VideoPlayer } from '@kenn-io/kit-ui'
   import { SvelteMap } from 'svelte/reactivity'
-  import { onDestroy, untrack } from 'svelte'
+  import { onDestroy, untrack, type Snippet } from 'svelte'
   import type { KataAttachment } from '../types.js'
 
   interface Props {
@@ -13,6 +13,12 @@
     uploadAttachment?: ((file: File) => Promise<void>) | undefined
     attachmentsEnabled?: boolean | undefined
     actionsDisabled?: boolean | undefined
+    /**
+     * Shown while an upload, preview, or download found no Docbank on this
+     * computer, such as a way to connect it. Call its argument once Docbank
+     * connects.
+     */
+    docbankMissing?: Snippet<[() => void]> | undefined
   }
   let {
     attachments = {},
@@ -23,6 +29,7 @@
     uploadAttachment,
     attachmentsEnabled = false,
     actionsDisabled = false,
+    docbankMissing,
   }: Props = $props()
   const previews = new SvelteMap<string, string>()
   const states = new SvelteMap<string, string>()
@@ -34,6 +41,33 @@
   let uploadGeneration = 0
   const canUpload = $derived(attachmentsEnabled && Boolean(uploadAttachment))
   const uploadDisabled = $derived(uploading || actionsDisabled)
+  const docbankMessages: Record<string, string> = {
+    docbank_not_configured: "Kata isn't connected to Docbank.",
+    docbank_hub_not_configured: "The project's hub isn't connected to Docbank.",
+    docbank_connected: 'Docbank is connected. Try again.',
+    docbank_reselect: 'Docbank is connected. Choose the file again.',
+  }
+  // Every state but progress and the all-clear after Connect is a failure.
+  function failed(state: string): boolean {
+    return !['queued', 'uploading', 'docbank_connected', 'docbank_reselect'].includes(state)
+  }
+  // Failures read "docbank_not_configured: <hint>"; a hub's own code doesn't match.
+  function docbankMissed(state: string | undefined): boolean {
+    return state === 'docbank_not_configured' || !!state?.startsWith('docbank_not_configured:')
+  }
+  // "Kata isn't connected to Docbank. Run `kata docbank setup` …": a sentence, then the hint with its command as code.
+  function describe(state: string): { message: string; hint: string[] } | undefined {
+    const split = state.indexOf(':')
+    const message = docbankMessages[split < 0 ? state : state.slice(0, split)]
+    if (!message) return undefined
+    const hint = split < 0 ? '' : state.slice(split + 1).trim()
+    const sentence = hint && `${hint[0]!.toUpperCase()}${hint.slice(1)}${/[.!?]$/.test(hint) ? '' : '.'}`
+    return { message, hint: sentence ? sentence.split('`') : [] }
+  }
+  function markDocbankConnected(): void {
+    for (const [file, state] of uploads) if (docbankMissed(state)) uploads.set(file, 'docbank_reselect')
+    for (const [id, state] of states) if (docbankMissed(state)) states.set(id, 'docbank_connected')
+  }
   const entries = $derived(
     Object.entries(attachments).map(([id, e]) => {
       return {
@@ -56,6 +90,13 @@
           ) && e.size <= 100 << 20,
       }
     }),
+  )
+  // Connect follows the first failure it fixes: a failed upload, else a file's preview or download.
+  const connectAfterUploads = $derived(!!docbankMissing && [...uploads.values()].some(docbankMissed))
+  const connectAfterEntry = $derived(
+    docbankMissing && !connectAfterUploads
+      ? entries.find((entry) => docbankMissed(states.get(entry.id)))?.id
+      : undefined,
   )
   let references = new Map<string, string>()
   let previousBaseURL: string | undefined
@@ -136,6 +177,8 @@
     fileInput.value = ''
     const accepted = uploadGeneration
     uploading = true
+    const names = new Set(files.map((file) => file.name))
+    for (const file of uploads.keys()) if (names.has(file.name)) uploads.delete(file)
     for (const file of files) uploads.set(file, 'queued')
     for (const file of files) {
       if (accepted !== uploadGeneration) break
@@ -178,6 +221,18 @@
   }
 </script>
 
+{#snippet failure(state: string, name: string | undefined = undefined)}
+  {@const known = describe(state)}
+  {#if !known}{name ? `${name} ` : ''}{state}{:else}{name ? `${name}: ` : ''}{known.message}{#each known.hint as part, index (index)}{index === 0 ? ' ' : ''}{#if index % 2}<code class="command">{part}</code>{:else}{part}{/if}{/each}{/if}
+{/snippet}
+
+{#snippet line(state: string, name: string | undefined = undefined)}
+  {#if failed(state)}<Notice variant="inline" tone="error">{@render failure(state, name)}</Notice
+    >{:else}<span role="status">{@render failure(state, name)}</span>{/if}
+{/snippet}
+
+{#snippet connect()}<div class="docbank-missing">{@render docbankMissing?.(markDocbankConnected)}</div>{/snippet}
+
 {#if entries.length > 0 || canUpload || showEmpty}
   <section aria-label="Attachments" class="attachments">
     <header>
@@ -203,7 +258,8 @@
         />
       {/if}
     </header>
-    {#each uploads as [file, state] (file)}<span role="status">{file.name} {state}</span>{/each}
+    {#each uploads as [file, state] (file)}{@render line(state, file.name)}{/each}
+    {#if connectAfterUploads}{@render connect()}{/if}
     {#if entries.length > 0}
       <ul>
         {#each entries as entry (entry.id)}
@@ -243,7 +299,8 @@
                 {/if}
               </div>
             {/if}
-            {#if states.has(entry.id)}<span role="status">{states.get(entry.id)}</span>{/if}
+            {#if states.has(entry.id)}{@render line(states.get(entry.id)!)}{/if}
+            {#if entry.id === connectAfterEntry}{@render connect()}{/if}
             {#if previews.has(entry.id)}
               <div class="preview">
                 {#if entry.video}
@@ -274,6 +331,28 @@
     gap: var(--space-4);
     min-height: 28px;
     padding-top: 3px;
+  }
+  .docbank-missing {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-4);
+  }
+  /* A file's failure and its Connect take the row's full width, set apart
+     from the next file. */
+  li > :global(.kit-notice),
+  li > [role='status'],
+  li .docbank-missing {
+    grid-column: 1 / -1;
+  }
+  li:has(> :global(.kit-notice)):not(:last-child) {
+    margin-bottom: var(--space-4);
+  }
+  .command {
+    padding: 1px var(--space-2);
+    border-radius: var(--radius-sm);
+    background: var(--bg-inset);
+    white-space: nowrap;
   }
   h3 {
     margin: 0;

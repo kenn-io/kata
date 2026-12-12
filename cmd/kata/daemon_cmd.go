@@ -1948,6 +1948,19 @@ func runDaemonProcess(
 				},
 			})
 		}
+		settings.generation = restartGeneration(rec)
+		settings.startHelper = func(exited func(err error, output string), args ...string) error {
+			var output bytes.Buffer
+			return kitdaemon.StartDetached(context.WithoutCancel(ctx), kitdaemon.StartDetachedOptions{
+				Executable: restart.executable, Args: args,
+				Env: os.Environ(), Stdout: &output, Stderr: &output,
+				AfterStart: func(cmd *exec.Cmd) { restart.helperPID.Store(int64(cmd.Process.Pid)) },
+				Exited: func(err error) {
+					restart.helperPID.Store(0)
+					exited(err, output.String())
+				},
+			})
+		}
 		localSetup.restart = func() error { return startRestart(localSetup.restartExited) }
 		settings.restart = func(requestCtx context.Context) error {
 			if err := validateDaemonReplacement(requestCtx, restart.executable, nil); err != nil {

@@ -19,12 +19,13 @@ import (
 	"github.com/pelletier/go-toml/v2/unstable"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kit/safefileio"
 )
 
 // daemonSettings saves the default time zone and backup schedule to
-// config.toml and applies them to the running daemon. It also switches the
-// daemon to per-person tokens, which takes a restart.
+// config.toml and applies them to the running daemon. It can connect Docbank
+// or switch to per-person tokens, both of which require a restart.
 type daemonSettings struct {
 	mu          sync.Mutex
 	config      config.DaemonConfig
@@ -32,6 +33,14 @@ type daemonSettings struct {
 	zone        atomic.Pointer[string]
 	backups     func(config.BackupConfig) error
 	backupError func() string
+	// startHelper runs a kata command that outlives this daemon's restart; nil
+	// when the daemon can't restart itself.
+	startHelper func(exited func(err error, output string), args ...string) error
+	// generation names the daemon process that asked to connect, so a restart
+	// leaves other daemons in the home alone.
+	generation        string
+	docbankConnecting bool
+	docbankError      string
 	// restart checks that the saved config can start, then replaces the
 	// daemon. It is nil when the daemon can't restart itself.
 	restart func(context.Context) error
@@ -49,10 +58,78 @@ func newDaemonSettings(cfg config.DaemonConfig, storageID string, backups func(c
 // Timezone is the default time zone the daemon applies now.
 func (s *daemonSettings) Timezone() string { return *s.zone.Load() }
 
-func (s *daemonSettings) Status(context.Context) (api.DaemonSettings, error) {
+func (s *daemonSettings) Status(ctx context.Context) (api.DaemonSettings, error) {
+	s.mu.Lock()
+	status := s.statusLocked()
+	s.mu.Unlock()
+	addLocalDocbank(ctx, &status.Docbank)
+	return status, nil
+}
+
+// addLocalDocbank names the vault of the Docbank on this machine when none is
+// connected, and withdraws CanConnect where setup would refuse to restart the
+// daemon because a service manager owns it. Looking for Docbank can wait, so
+// call it without s.mu.
+func addLocalDocbank(ctx context.Context, status *api.DaemonDocbankSettings) {
+	if status.CanConnect && requireUnmanagedCurrentDaemon(ctx) != nil {
+		status.CanConnect = false
+	}
+	if !status.Connected && localDocbank.Found(ctx) {
+		// Found stays true for a Docbank on PATH when the home can't be resolved; leave the vault out.
+		if home, err := docbank.LocalHome(); err == nil {
+			status.Vault = home
+		}
+	}
+}
+
+// connectDocbankLocked runs the setup command, which checks Docbank, writes
+// the config, and restarts the daemon.
+func (s *daemonSettings) connectDocbankLocked() {
+	if s.docbankConnecting || s.config.Docbank.Enabled() {
+		return
+	}
+	s.startDocbankHelperLocked(s.docbankSetupExited, "docbank", "setup", "--yes")
+}
+
+// startDocbankHelperLocked marks the connection as running and shows a helper
+// that can't start as the error.
+func (s *daemonSettings) startDocbankHelperLocked(exited func(error, string), args ...string) {
+	s.docbankConnecting, s.docbankError = true, ""
+	if err := s.startHelper(exited, args...); err != nil {
+		slog.Warn("docbank helper failed", "args", args, "err", err)
+		s.docbankConnecting, s.docbankError = false, err.Error()
+	}
+}
+
+func (s *daemonSettings) docbankSetupExited(err error, output string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.statusLocked(), nil
+	if err == nil {
+		// Setup restarts this daemon whenever it writes the section. Still being
+		// here means the section was already there, so restart to load it.
+		s.startDocbankHelperLocked(s.docbankRestartExited, "daemon", "restart", "--generation", s.generation)
+		return
+	}
+	s.docbankConnecting, s.docbankError = false, helperError(err, output)
+}
+
+func (s *daemonSettings) docbankRestartExited(err error, output string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.docbankConnecting = false
+	if err != nil {
+		s.docbankError = helperError(err, output)
+	}
+}
+
+// helperError is the command's last output line, which is its error.
+func helperError(err error, output string) string {
+	slog.Warn("docbank helper failed", "err", err, "output", output)
+	lines := strings.Split(strings.TrimSpace(output), "\n")
+	if line := strings.TrimPrefix(strings.TrimSpace(lines[len(lines)-1]), "kata: "); line != "" {
+		return line
+	}
+	return err.Error()
 }
 
 func (s *daemonSettings) statusLocked() api.DaemonSettings {
@@ -60,7 +137,7 @@ func (s *daemonSettings) statusLocked() api.DaemonSettings {
 	if b.Dir != "" && b.Interval == "" {
 		b.Interval = "24h"
 	}
-	status := api.DaemonSettings{Timezone: s.config.Timezone, Backup: api.DaemonBackupSettings{Dir: b.Dir, Interval: b.Interval, Retain: b.Retain}, BackupLocked: s.backupLocked()}
+	status := api.DaemonSettings{Timezone: s.config.Timezone, Backup: api.DaemonBackupSettings{Dir: b.Dir, Interval: b.Interval, Retain: b.Retain}, BackupLocked: s.backupLocked(), Docbank: api.DaemonDocbankSettings{Connected: s.config.Docbank.Enabled(), CanConnect: s.startHelper != nil, Connecting: s.docbankConnecting, Error: s.docbankError}}
 	if s.backupError != nil {
 		status.Backup.Error = s.backupError()
 	}
@@ -114,8 +191,18 @@ func settingsValidationError(field, message string) error {
 }
 
 // Save validates input, writes it to config.toml, and applies it. When the
-// daemon can't apply the result, it restores the file.
+// daemon can't apply the result, it restores the file. A Docbank connection
+// starts after any other settings are saved.
 func (s *daemonSettings) Save(ctx context.Context, input api.DaemonSettingsInput) (api.DaemonSettings, error) {
+	status, err := s.save(ctx, input)
+	if err != nil {
+		return api.DaemonSettings{}, err
+	}
+	addLocalDocbank(ctx, &status.Docbank)
+	return status, nil
+}
+
+func (s *daemonSettings) save(ctx context.Context, input api.DaemonSettingsInput) (api.DaemonSettings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.config.Auth.RequireTokenIdentity {
@@ -155,12 +242,18 @@ func (s *daemonSettings) Save(ctx context.Context, input api.DaemonSettingsInput
 		_, restoreErr := restoreConfigSnapshot(path, original, existed, proposed)
 		return api.DaemonSettings{}, errors.Join(err, restoreErr)
 	}
+	if input.ConnectDocbank {
+		s.connectDocbankLocked()
+	}
 	return s.statusLocked(), nil
 }
 
 func (s *daemonSettings) validate(input api.DaemonSettingsInput) error {
 	if input.RequireTokenIdentity {
 		return s.validateTokenIdentity(input)
+	}
+	if input.ConnectDocbank && s.startHelper == nil {
+		return settingsValidationError("connect_docbank", "this daemon can't restart itself; run `kata docbank setup`")
 	}
 	if input.Timezone != nil && *input.Timezone != "" {
 		if *input.Timezone == "Local" {
@@ -199,7 +292,7 @@ func (s *daemonSettings) validate(input api.DaemonSettingsInput) error {
 func (s *daemonSettings) validateTokenIdentity(input api.DaemonSettingsInput) error {
 	refuse := func(message string) error { return settingsValidationError("require_token_identity", message) }
 	switch {
-	case input.Timezone != nil || input.Backup != nil:
+	case input.Timezone != nil || input.Backup != nil || input.ConnectDocbank:
 		return refuse("switch to per-person tokens on its own")
 	case s.restart == nil:
 		return refuse("This server can't restart itself, so nothing changed.")
