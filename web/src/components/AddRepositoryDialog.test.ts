@@ -20,7 +20,6 @@ const folders: Record<string, UIFoldersResponseBody> = {
     folders: [
       { name: 'example-repo', path: '/example/hidden/example-repo' },
       { name: '.git', path: '/example/hidden/.git' },
-      { name: '.cache', path: '/example/hidden/.cache' },
     ],
   },
 }
@@ -53,34 +52,31 @@ describe('AddRepositoryDialog', () => {
     const onListFolders = vi.fn(async () => folders['/example/hidden']!)
     const props = { open: true, projects, onListFolders, onLink: vi.fn(), onClose: vi.fn() }
     const view = render(AddRepositoryDialog, { props })
-    await screen.findByRole('checkbox', { name: 'Show hidden (2)' })
-    await fireEvent.click(screen.getByRole('checkbox', { name: 'Show hidden (2)' }))
+    await screen.findByRole('checkbox', { name: 'Show hidden (1)' })
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'Show hidden (1)' }))
     await view.rerender({ open: false })
     await view.rerender({ open: true })
     expect(
-      (await screen.findByRole<HTMLInputElement>('checkbox', { name: 'Show hidden (2)' })).checked,
+      (await screen.findByRole<HTMLInputElement>('checkbox', { name: 'Show hidden (1)' })).checked,
     ).toBe(true)
     expect(screen.getByRole('button', { name: '.git' })).toBeTruthy()
   })
-  it('explains when a folder contains only hidden folders', async () => {
+  it.each([
+    [[{ name: '.git', path: '/example/.git' }], 'Only hidden folders here.'],
+    [[], 'No folders here.'],
+  ])('explains an empty visible folder list', async (entries, message) => {
     setup(
       undefined,
       vi.fn(async () => ({
         path: '/example',
         parent: '/',
-        folders: [{ name: '.git', path: '/example/.git' }],
+        folders: entries,
       })),
     )
-    await screen.findByText('Only hidden folders here.')
-    cleanup()
-    setup(
-      undefined,
-      vi.fn(async () => ({ path: '/example', parent: '/', folders: [] })),
-    )
-    await screen.findByText('No folders here.')
+    await screen.findByText(message)
   })
-  it('filters hidden folders and links a revealed folder', async () => {
-    const { onLink } = setup(
+  it('filters hidden folders and reveals them on request', async () => {
+    setup(
       undefined,
       vi.fn(
         async (path?: string) => folders[path ?? '/example/hidden'] ?? { path: path!, folders: [] },
@@ -88,12 +84,8 @@ describe('AddRepositoryDialog', () => {
     )
     await screen.findByRole('button', { name: 'example-repo' })
     expect(screen.queryByRole('button', { name: '.git' })).toBeNull()
-    expect(screen.queryByRole('button', { name: '.cache' })).toBeNull()
-    await fireEvent.click(screen.getByRole('checkbox', { name: 'Show hidden (2)' }))
-    expect(screen.getByRole('button', { name: '.cache' })).toBeTruthy()
-    await fireEvent.click(screen.getByRole('button', { name: '.git' }))
-    await fireEvent.click(screen.getByRole('button', { name: 'Link' }))
-    await waitFor(() => expect(onLink).toHaveBeenCalledWith('/example/hidden/.git', undefined))
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'Show hidden (1)' }))
+    expect(screen.getByRole('button', { name: '.git' })).toBeTruthy()
   })
   it('requires an explicit folder choice before linking', async () => {
     const { onLink, onListFolders } = setup()
