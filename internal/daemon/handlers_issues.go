@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -183,6 +184,12 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err := validateIssueTitle(in.Body.Title); err != nil {
 			return nil, err
 		}
+		reportLookalikes := in.Body.Lookalikes == "report"
+		if reportLookalikes && in.Body.ForceNew {
+			return nil, api.NewError(400, "validation",
+				"force_new and lookalikes=report are mutually exclusive",
+				"drop force_new to create the issue and get its look-alikes", nil)
+		}
 
 		// Hold one backend-wide project/key lock across lookup and commit. A
 		// daemon-local mutex is insufficient for PostgreSQL because several
@@ -223,9 +230,20 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err := requireFederatedLinkClaims(ctx, cfg, actor, linkTargets...); err != nil {
 			return nil, err
 		}
+		var lookalikes []api.LookalikeCandidate
 		if !in.Body.ForceNew {
-			if err := runLookalikeCheck(ctx, cfg, in, project.Name); err != nil {
+			matches, err := matchLookalikes(ctx, cfg, in)
+			if err != nil {
 				return nil, err
+			}
+			if len(matches) > 0 {
+				lookalikes, err = lookalikeCandidates(ctx, cfg, in.ProjectID, project.Name, matches)
+				if err != nil {
+					return nil, err
+				}
+				if !reportLookalikes {
+					return nil, duplicateCandidatesError(lookalikes)
+				}
 			}
 		}
 		var archivedTarget *db.LinkTargetArchivedError
@@ -282,6 +300,7 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 		out.Body.Issue = issue
 		out.Body.Event = projected
 		out.Body.Changed = true
+		out.Body.Lookalikes = lookalikes
 		return out, nil
 	}))
 
@@ -1686,29 +1705,47 @@ func tryIdempotencyMatch(ctx context.Context, cfg ServerConfig, in *api.CreateIs
 	return fp, out, nil
 }
 
-// runLookalikeCheck scores exact full-title matches and SearchFTSAny results
+// lookalikeMatch is an existing issue the create look-alike check matched.
+type lookalikeMatch struct {
+	issue      db.Issue
+	score      float64
+	exactTitle bool
+}
+
+// matchLookalikes scores exact full-title matches and SearchFTSAny results
 // over the scorer's 500-code-point title and body prefixes. OR retrieval keeps
-// near-duplicates that differ by a token. A score at or above 0.7 returns a
-// 409 duplicate_candidates error; nil means proceed. Spec §3.7.
-func runLookalikeCheck(ctx context.Context, cfg ServerConfig, in *api.CreateIssueRequest, projectName string) error {
-	q := similarity.LookalikeQuery(in.Body.Title, in.Body.Body)
+// near-duplicates that differ by a token. An issue matches when
+// similarity.SameTitle holds for its title and the new one, or when its score
+// is at or above 0.7; with lookalike_body=ignore the score is the title
+// overlap alone. Matches come back highest score first, then most recently
+// updated; nil when nothing matched. Spec §3.7.
+func matchLookalikes(ctx context.Context, cfg ServerConfig, in *api.CreateIssueRequest) ([]lookalikeMatch, error) {
+	// lookalike_body=ignore: the caller's body is fixed text shared by its
+	// other issues, so it takes no part in retrieval or scoring.
+	ignoreBody := in.Body.LookalikeBody == "ignore"
+	body := in.Body.Body
+	if ignoreBody {
+		body = ""
+	}
 	candidates, err := cfg.DB.SearchFTSAny(ctx, db.SearchFTSParams{
-		ProjectID: in.ProjectID, Query: q, TitleQuery: similarity.TitlePrefix(in.Body.Title), TitleBody: in.Body.Body, Limit: 20, IssueScope: issueScopeFromContext(ctx),
+		ProjectID: in.ProjectID, Query: similarity.LookalikeQuery(in.Body.Title, body),
+		TitleQuery: similarity.TitlePrefix(in.Body.Title), TitleBody: body, TitleOnly: ignoreBody,
+		Limit: 20, ExcludeLabels: in.Body.LookalikeExcludeLabels, IssueScope: issueScopeFromContext(ctx),
 	})
 	if err != nil {
-		return internalAPIError(err)
+		return nil, internalAPIError(err)
 	}
-	matched := []map[string]any{}
+	var matched []lookalikeMatch
 	addMatch := func(issue db.Issue) {
-		score := similarity.Score(in.Body.Title, in.Body.Body, issue.Title, issue.Body)
-		if score >= similarity.Threshold {
-			matched = append(matched, map[string]any{
-				"uid":          issue.UID,
-				"short_id":     issue.ShortID,
-				"qualified_id": qualifiedID(projectName, issue.ShortID),
-				"title":        issue.Title,
-				"score":        score,
-			})
+		var score float64
+		if ignoreBody {
+			score = similarity.TitleScore(in.Body.Title, issue.Title)
+		} else {
+			score = similarity.Score(in.Body.Title, in.Body.Body, issue.Title, issue.Body)
+		}
+		exactTitle := similarity.SameTitle(in.Body.Title, issue.Title)
+		if exactTitle || score >= similarity.Threshold {
+			matched = append(matched, lookalikeMatch{issue: issue, score: score, exactTitle: exactTitle})
 		}
 	}
 	seen := make(map[string]bool, len(candidates))
@@ -1721,10 +1758,10 @@ func runLookalikeCheck(ctx context.Context, cfg ServerConfig, in *api.CreateIssu
 	if len(matched) < 20 && (len(candidates) == 20 || !titleHasWord) {
 		exact, err := cfg.DB.ListIssues(ctx, db.ListIssuesParams{
 			ProjectID: in.ProjectID, ExactTitle: in.Body.Title, Limit: 20,
-			ShortestBodyFirst: true, IssueScope: issueScopeFromContext(ctx),
+			ShortestBodyFirst: true, ExcludeLabels: in.Body.LookalikeExcludeLabels, IssueScope: issueScopeFromContext(ctx),
 		})
 		if err != nil {
-			return internalAPIError(err)
+			return nil, internalAPIError(err)
 		}
 		for _, issue := range exact {
 			if !seen[issue.UID] {
@@ -1735,13 +1772,95 @@ func runLookalikeCheck(ctx context.Context, cfg ServerConfig, in *api.CreateIssu
 			}
 		}
 	}
-	if len(matched) == 0 {
-		return nil
+	slices.SortStableFunc(matched, func(a, b lookalikeMatch) int {
+		return cmp.Or(cmp.Compare(b.score, a.score), b.issue.UpdatedAt.Compare(a.issue.UpdatedAt))
+	})
+	return matched, nil
+}
+
+// lookalikeCloseMessageRunes bounds the close prose a candidate carries.
+const lookalikeCloseMessageRunes = 160
+
+// lookalikeCandidates builds the candidate list a create returns for its
+// look-alike matches. Labels, lease holders and close messages are read once
+// for the whole list, so the cost does not grow with the number of matches.
+func lookalikeCandidates(ctx context.Context, cfg ServerConfig, projectID int64, projectName string, matches []lookalikeMatch) ([]api.LookalikeCandidate, error) {
+	candidates := make([]api.LookalikeCandidate, len(matches))
+	ids := make([]int64, len(matches))
+	var closedUIDs []string
+	for i, m := range matches {
+		candidates[i] = api.LookalikeCandidate{
+			IssueRef: issueRefFromDB(m.issue, projectName), Score: m.score, ExactTitle: m.exactTitle,
+			Metadata: db.JSONBlob("{}"), Labels: []string{},
+		}
+		ids[i] = m.issue.ID
+		if m.issue.Status == "closed" {
+			closedUIDs = append(closedUIDs, m.issue.UID)
+		}
 	}
+	// An embedded host authorized this request as a create and may deny the
+	// same caller reads of the project's issues. It gets the reference, which
+	// carries the status, and none of the issue's other fields.
+	if hostAccessGoverns(ctx) {
+		return candidates, nil
+	}
+	labels, err := cfg.DB.LabelsByIssues(ctx, projectID, ids)
+	if err != nil {
+		return nil, internalAPIError(err)
+	}
+	// Leases exist only in hub and spoke projects, as on show.
+	var claims map[int64]db.IssueClaim
+	leased, err := showIssueClaimRelevant(ctx, cfg.DB, projectID)
+	if err != nil {
+		return nil, internalAPIError(err)
+	}
+	if leased {
+		if claims, err = cfg.DB.LiveClaimsByIssues(ctx, projectID, ids); err != nil {
+			return nil, internalAPIError(err)
+		}
+	}
+	// Close prose is history content. A caller with restricted reads may not
+	// see every event of an issue, so it gets no close message, as it gets no
+	// successor.
+	var closeMessages map[string]string
+	if len(closedUIDs) > 0 && !notificationReadRestricted(ctx) {
+		if closeMessages, err = cfg.DB.EffectiveCloseMessages(ctx, projectID, closedUIDs); err != nil {
+			return nil, internalAPIError(err)
+		}
+	}
+	now := time.Now().UTC()
+	for i, m := range matches {
+		candidate := &candidates[i]
+		candidate.ClosedReason, candidate.Owner, candidate.Metadata = m.issue.ClosedReason, m.issue.Owner, m.issue.Metadata
+		if issueLabels := labels[m.issue.ID]; issueLabels != nil {
+			candidate.Labels = issueLabels
+		}
+		candidate.CloseMessage = runePrefix(closeMessages[m.issue.UID], lookalikeCloseMessageRunes)
+		// The read does not expire timed leases; one past its expiry is not held.
+		if claim, ok := claims[m.issue.ID]; ok && (claim.ClaimKind != "timed" || claim.ExpiresAt == nil || claim.ExpiresAt.After(now)) {
+			candidate.Holder = claim.Holder
+		}
+	}
+	return candidates, nil
+}
+
+// runePrefix returns the first n runes of s.
+func runePrefix(s string, n int) string {
+	for i := range s {
+		if n == 0 {
+			return s[:i]
+		}
+		n--
+	}
+	return s
+}
+
+// duplicateCandidatesError is the 409 a create gets when look-alikes exist.
+func duplicateCandidatesError(candidates []api.LookalikeCandidate) *api.APIError {
 	return api.NewError(409, "duplicate_candidates",
-		formatDuplicateMessage(matched),
+		formatDuplicateMessage(len(candidates)),
 		"comment on an existing issue, or pass --force-new to create anyway",
-		map[string]any{"candidates": matched})
+		map[string]any{"candidates": candidates})
 }
 
 // titleHasPortableToken accepts ASCII letters, digits, and spaces, with at
@@ -1756,8 +1875,7 @@ func titleHasPortableToken(title string) bool {
 
 // formatDuplicateMessage produces a singular/plural-aware human message for
 // the duplicate_candidates 409 response.
-func formatDuplicateMessage(matched []map[string]any) string {
-	n := len(matched)
+func formatDuplicateMessage(n int) string {
 	if n == 1 {
 		return "1 existing issue matches this title"
 	}

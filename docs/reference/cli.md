@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-11
+last_edited: 2026-12-12
 ---
 
 # CLI reference
@@ -59,7 +59,7 @@ flag names compactly, and `kata --help` has their full descriptions.
 | `--quiet` | Suppress non-essential output. |
 
 When `kata create` refuses a look-alike issue in human mode, it includes the
-matching issues' qualified refs, as agent mode does.
+matching issues' qualified refs and status, as agent mode does.
 
 `kata --version` prints the same build identity as the `version` command below
 and honors `--json` and `--agent`. Because it is a root-level flag, subcommands
@@ -757,7 +757,10 @@ kata create <title> \
   [--related <ref>] \
   [--meta key=value] \
   [--idempotency-key KEY] \
-  [--force-new]
+  [--force-new] \
+  [--boilerplate-body] \
+  [--lookalike-exclude-label LABEL] \
+  [--lookalikes report]
 ```
 
 If you omit `--priority`, `kata create` uses the optional
@@ -768,24 +771,99 @@ configured default, priority stays unset.
 
 You can repeat `--meta` to set string-valued metadata when you create an issue.
 
-Before creating an issue, the daemon checks for existing non-deleted
-look-alikes, including closed ones, using the first 500 Unicode code points of
-the title and body. When either body has no searchable words, the check requires
-identical full title text, where case, whitespace, and punctuation changes make
-titles different. That exact-title lookup checks at most 20 issues with the
-shortest bodies, and it may miss a longer body with no searchable words if 20
-shorter same-title issues come first and full-text search also misses it. Pass
-`--force-new` to skip the look-alike check; a matching idempotency key still
-wins. If creation times out, the request is canceled or the connection drops
-before the response arrives, or the response is cut off before it completes, the
-CLI reports `create_outcome_unknown`. Check whether the issue exists before you
-retry, and pass `--force-new` only after you confirm that no issue was created.
+Before creating an issue, the daemon compares it with the project's existing
+non-deleted issues, closed ones included, over the first 500 Unicode code
+points of the title and body. The comparison works on words: runs of letters
+and digits at least two characters long, in lowercase, with common words such
+as `the` left out and the endings `-ing`, `-ed`, `-es`, and `-s` removed. An
+ending is cut as written, so `tests` and `test` are the same word, and `races`
+and `race` are not. An existing issue is a look-alike when either rule holds:
+
+- **Same title.** Both titles have the same words, at least two of them,
+  whatever their case, punctuation, or order, and whatever the bodies say.
+  Single letters and digits are not words, but apart from `a` they must be
+  the same in both titles too, so `migrate table 1` and `migrate table 2` do
+  not match this way.
+- **Similar text.** Its score is 0.7 or more. The score is 0.6 × the title
+  word overlap plus 0.4 × the body word overlap.
+
+A title with one word, including a title in a script written without spaces,
+does not match on the title alone: it needs body overlap to reach 0.7. A title
+with no words, such as punctuation, an emoji, a single letter, or only common
+words, matches only an issue with identical title text, and only when one of
+the two bodies has no words.
+
+With `--boilerplate-body` the bodies are left out of both rules, and the score
+counts single letters and digits as words; the same-title rule does not
+change. A title that consists of a single word then matches an issue whose
+title consists of that word, and a title made only of punctuation, emoji, or
+common words still needs identical title text.
+
+Three flags tune the check for clients that create issues in code. Each needs
+daemon API `0.126.0` or newer; an older daemon gets an upgrade message and no
+issue is created.
+
+- `--boilerplate-body` says the body is fixed text that the client writes into
+  every issue. The score is then the title word overlap alone, with single
+  letters and digits counted as words, and the body takes no part in finding
+  candidates.
+- `--lookalike-exclude-label LABEL` leaves issues that carry the label out of
+  the check, so a client's own plan items cannot crowd out a backlog issue
+  with the same title. Repeat the flag for several labels.
+- `--lookalikes report` creates the issue even when look-alikes exist, and
+  lists them in the result instead of refusing. With `--json` the list is in
+  `.lookalikes` and has the candidate fields below. With `--agent` each match
+  is a `Lookalike:` line, and human output adds a `look-alikes:` line. A
+  create with no look-alikes carries no list, and neither does a repeated
+  idempotency key, which returns the original issue. You cannot combine
+  `--lookalikes report` with `--force-new`.
+
+The check returns at most 20 look-alikes. An issue with identical title text
+is always found among the first 20 issues that carry the title, shortest
+bodies first. A title that differs in case or punctuation is found through a
+full-text search page of 20 issues, so 20 issues that rank higher in that
+search can hide it. `--boilerplate-body` and `--lookalike-exclude-label` keep
+a client's own issues from filling that page. The search does not remove
+word endings everywhere: when two titles share words only after an ending is
+removed, such as `Load test` and `loading tests`, the existing issue can be
+missed unless the texts share another word.
+
+Pass `--force-new` to skip the look-alike check; a matching idempotency key
+still wins. If creation times out, the request is canceled or the connection
+drops before the response arrives, or the response is cut off before it
+completes, the CLI reports `create_outcome_unknown`. Check whether the issue
+exists before you retry, and pass `--force-new` only after you confirm that no
+issue was created.
 
 Create conflicts identify the existing issues. With `--json`, `error.data` holds
 the prior issue's `uid`, `short_id`, and `qualified_id` for an idempotency
-conflict, or a `candidates` list with those fields, titles, and similarity
-scores for a look-alike conflict. With `--agent`, the error line includes the
-qualified refs.
+conflict. For a look-alike conflict it holds a `candidates` list, highest
+score first, then most recently updated. Each candidate has these fields:
+
+| Field | Value |
+| --- | --- |
+| `uid`, `short_id`, `qualified_id`, `title` | The existing issue. |
+| `score` | Similarity from 0 to 1. A same-title match can score below 0.7. |
+| `exact_title` | `true` when the same-title rule matched. |
+| `status` | `open` or `closed`. |
+| `closed_reason` | The close reason of a closed issue. |
+| `owner` | The owner, when the issue has one. |
+| `labels` | The issue's labels; an empty list when it has none. |
+| `metadata` | The issue's metadata. |
+| `holder` | The holder of the issue's live lease, in a hub or spoke project, as this daemon last recorded it. A spoke does not ask its hub for this. |
+| `close_message` | The first 160 characters of a closed issue's close message. |
+
+Candidates follow the caller's token. An issue-scoped token gets candidates
+only from the issues it may read, with the metadata `kata show` gives it.
+`close_message` is left out for issue-scoped and project-restricted tokens.
+An embedded host that applies its own access rules gets the issue reference,
+`score`, `exact_title`, and `status` only, with empty `labels` and `metadata`.
+
+With `--agent`, the error line lists each match as `ref (status)`, or
+`ref (closed: reason)` for a closed issue, for example
+`example-project#abc4 (closed: done)`. A daemon older than API `0.126.0` sends
+only `uid`, `short_id`, `qualified_id`, `title`, and `score`, and the line
+shows the bare ref.
 
 Both conflict types come from duplicate prevention. If you reuse an idempotency
 key within seven days with the same request fields, Kata returns the original

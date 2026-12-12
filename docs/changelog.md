@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-11
+last_edited: 2026-12-12
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -9,6 +9,22 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Catch a duplicate that shares a title when you run `kata create`. When the
+  look-alike search finds an existing issue with the same title, such as
+  `Fix login race` for a new `fix login race`, it now blocks the create
+  whatever the bodies say, and the refusal shows each match's status, for
+  example `example-project#abc4 (closed: done)`. Titles need two or more words
+  to match this way, and `migrate table 1` and `migrate table 2` are not the
+  same title. A title with a single word, including a title in a script
+  written without spaces, no longer matches on the title alone and needs body
+  overlap, unless the caller asks for titles only. Clients that create issues
+  in code can pass `--boilerplate-body` to compare titles only,
+  `--lookalike-exclude-label` to leave their own issues out, or
+  `--lookalikes report` to create anyway and get the matches back; these need
+  daemon API `0.126.0` or newer. Matches come sorted by score, each with its
+  status, owner, labels, metadata, lease holder, and close message. See
+  [issue lifecycle](reference/cli.md#issue-lifecycle) for the exact rule, what
+  counts as a word, and the limits of the search.
 - Switch a shared-token server to per-person tokens from **Settings** >
   **Access** in the web UI. Kata saves the setting and restarts. Afterward,
   people, agents, command lines, and MCP clients need their own token to change

@@ -291,6 +291,18 @@ type Storage interface {
 	LabelCounts(ctx context.Context, projectID int64) ([]LabelCount, error)
 	LabelsByIssue(ctx context.Context, issueID int64) ([]IssueLabel, error)
 	LabelsByIssues(ctx context.Context, projectID int64, issueIDs []int64) (map[int64][]string, error)
+	// LiveClaimsByIssues returns the unreleased claims of the given issues in
+	// projectID, keyed by issue ID, in one statement. Like ClaimStatusReadOnly
+	// it never expires a timed claim or writes; callers compare ExpiresAt
+	// themselves. Empty input returns an empty map without a query.
+	LiveClaimsByIssues(ctx context.Context, projectID int64, issueIDs []int64) (map[int64]IssueClaim, error)
+	// EffectiveCloseMessages returns, per issue UID, the message of the
+	// issue.closed event the closed status of that issue of projectID still
+	// rests on, in one statement. An issue reopened since, never closed, or
+	// whose status a sync, import or restatement changed after its last close
+	// is absent.
+	// Empty input returns an empty map without a query.
+	EffectiveCloseMessages(ctx context.Context, projectID int64, issueUIDs []string) (map[string]string, error)
 	LabelsForIssue(ctx context.Context, issueID int64) ([]string, error)
 
 	// links
@@ -342,10 +354,13 @@ type Storage interface {
 	SearchFTS(ctx context.Context, p SearchFTSParams) ([]SearchCandidate, error)
 	// SearchFTSAny finds at least one query term in title and body documents only
 	// for look-alike checks. Comments don't contribute candidates, scores, or MatchedIn flags.
-	// With TitleQuery on stores of 5k+ issues, SQLite retrieves title matches that
-	// can reach the similarity threshold, ordered by similarity score then ID,
-	// with Score holding that similarity. Above Limit warnings or 200 eligible
-	// titles it uses BM25 ranking. Limit and match flags apply to both paths.
+	// With TitleQuery on stores of 5k+ issues, SQLite can retrieve title matches
+	// that can reach the similarity threshold, ordered by similarity score then
+	// ID, with Score holding that similarity (title overlap alone with
+	// TitleOnly). Where that lookup does not apply (a non-ASCII title, a title
+	// with no word to filter on, a rarest title word too frequent to walk, more
+	// than Limit warnings or 200 eligible titles) it uses BM25 ranking and
+	// Score is that relevance. Limit and match flags apply to both paths.
 	SearchFTSAny(ctx context.Context, p SearchFTSParams) ([]SearchCandidate, error)
 
 	// embeddings (semantic search)

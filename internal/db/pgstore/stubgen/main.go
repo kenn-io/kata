@@ -223,6 +223,7 @@ var alreadyImplemented = map[string]bool{
 	"ClaimOwner":                           true, // issue_lifecycle.go
 	"ClaimStatus":                          true, // claims_core.go
 	"ClaimStatusReadOnly":                  true, // claims_core.go
+	"LiveClaimsByIssues":                   true, // claims_core.go
 	"ClaimStatusRefreshError":              true, // claims_pending.go
 	"CheckClaimGate":                       true, // claims_pending.go
 	"ClearClaimStatusRefreshError":         true, // claims_pending.go
@@ -380,6 +381,7 @@ var alreadyImplemented = map[string]bool{
 	"ReadyIssues":                          true, // discovery.go
 	"ReadyIssuesGlobal":                    true, // discovery.go
 	"RecentSameMessageClose":               true, // events.go
+	"EffectiveCloseMessages":               true, // events.go
 	"RecentSiblingCloses":                  true, // events.go
 	"EnsureScheduledReachedFloor":          true, // due_notifications.go
 	"ReconcileDueNotification":             true, // due_notifications.go

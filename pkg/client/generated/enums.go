@@ -210,6 +210,42 @@ func (c CreateInitialLinkBodyType) Validate() error {
 	}
 }
 
+// CreateIssueRequestBodyLookalikeBody ignore: the body is fixed client text, so the look-alike check compares titles only.
+type CreateIssueRequestBodyLookalikeBody string
+
+const (
+	CreateIssueRequestBodyLookalikeBodyEmpty CreateIssueRequestBodyLookalikeBody = ""
+	Ignore                                   CreateIssueRequestBodyLookalikeBody = "ignore"
+)
+
+// Validate checks if the CreateIssueRequestBodyLookalikeBody value is valid
+func (c CreateIssueRequestBodyLookalikeBody) Validate() error {
+	switch c {
+	case CreateIssueRequestBodyLookalikeBodyEmpty, Ignore:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid CreateIssueRequestBodyLookalikeBody value, got: %v", c))
+	}
+}
+
+// CreateIssueRequestBodyLookalikes report: create the issue and return look-alikes in the response instead of refusing with duplicate_candidates.
+type CreateIssueRequestBodyLookalikes string
+
+const (
+	CreateIssueRequestBodyLookalikesEmpty CreateIssueRequestBodyLookalikes = ""
+	Report                                CreateIssueRequestBodyLookalikes = "report"
+)
+
+// Validate checks if the CreateIssueRequestBodyLookalikes value is valid
+func (c CreateIssueRequestBodyLookalikes) Validate() error {
+	switch c {
+	case CreateIssueRequestBodyLookalikesEmpty, Report:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid CreateIssueRequestBodyLookalikes value, got: %v", c))
+	}
+}
+
 type CreateLinkRequestBodyType string
 
 const (

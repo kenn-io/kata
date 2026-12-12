@@ -1322,10 +1322,19 @@ type CreateIssueRequestBody struct {
 	ForceNew *bool                   `json:"force_new,omitempty"`
 	Labels   []string                `json:"labels,omitempty"`
 	Links    []CreateInitialLinkBody `json:"links,omitempty"`
-	Metadata map[string]any          `json:"metadata,omitempty"`
-	Owner    *string                 `json:"owner,omitempty"`
-	Priority *int64                  `json:"priority,omitempty"`
-	Title    string                  `json:"title" validate:"required"`
+
+	// LookalikeBody ignore: the body is fixed client text, so the look-alike check compares titles only.
+	LookalikeBody *CreateIssueRequestBodyLookalikeBody `json:"lookalike_body,omitempty"`
+
+	// LookalikeExcludeLabels Issues carrying any of these labels are left out of the look-alike check.
+	LookalikeExcludeLabels []string `json:"lookalike_exclude_labels,omitempty"`
+
+	// Lookalikes report: create the issue and return look-alikes in the response instead of refusing with duplicate_candidates.
+	Lookalikes *CreateIssueRequestBodyLookalikes `json:"lookalikes,omitempty"`
+	Metadata   map[string]any                    `json:"metadata,omitempty"`
+	Owner      *string                           `json:"owner,omitempty"`
+	Priority   *int64                            `json:"priority,omitempty"`
+	Title      string                            `json:"title" validate:"required"`
 }
 
 func (c CreateIssueRequestBody) Validate() error {
@@ -1334,6 +1343,20 @@ func (c CreateIssueRequestBody) Validate() error {
 		if v, ok := any(item).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append(fmt.Sprintf("Links[%d]", i), err)
+			}
+		}
+	}
+	if c.LookalikeBody != nil {
+		if v, ok := any(c.LookalikeBody).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("LookalikeBody", err)
+			}
+		}
+	}
+	if c.Lookalikes != nil {
+		if v, ok := any(c.Lookalikes).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Lookalikes", err)
 			}
 		}
 	}
@@ -6061,6 +6084,33 @@ func (l LocalEmbeddingsStatus) Validate() error {
 	return errors
 }
 
+type LookalikeCandidate struct {
+	// CloseMessage First 160 characters of the close message; omitted for issue-scoped, project-restricted and embedded-host callers.
+	CloseMessage *string `json:"close_message,omitempty"`
+	ClosedReason *string `json:"closed_reason,omitempty"`
+
+	// ExactTitle True when the same-title rule matched; the CLI reference defines it.
+	ExactTitle bool `json:"exact_title"`
+
+	// Holder Holder of the issue's live lease in a hub or spoke project.
+	Holder      *string        `json:"holder,omitempty"`
+	Labels      []string       `json:"labels" validate:"required"`
+	Metadata    map[string]any `json:"metadata"`
+	Owner       *string        `json:"owner,omitempty"`
+	QualifiedID string         `json:"qualified_id" validate:"required"`
+
+	// Score Similarity from 0 to 1. An issue matches at 0.7 or more; an exact_title match can score less.
+	Score   float64 `json:"score"`
+	ShortID string  `json:"short_id" validate:"required"`
+	Status  string  `json:"status" validate:"required"`
+	Title   string  `json:"title" validate:"required"`
+	UID     string  `json:"uid" validate:"required"`
+}
+
+func (l LookalikeCandidate) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(l))
+}
+
 type MCPEventsArguments struct {
 	AllProjects *bool    `json:"all_projects,omitempty"`
 	For         string   `json:"for" validate:"required"`
@@ -6425,12 +6475,15 @@ func (m MoveIssueResponseBody) Validate() error {
 }
 
 type MutationResponseBody struct {
-	Changed       bool      `json:"changed"`
-	Event         Event     `json:"event"`
-	Issue         Issue     `json:"issue"`
-	OriginalEvent *Event    `json:"original_event,omitempty"`
-	ParentReady   *IssueRef `json:"parent_ready,omitempty"`
-	Reused        *bool     `json:"reused,omitempty"`
+	Changed bool  `json:"changed"`
+	Event   Event `json:"event"`
+	Issue   Issue `json:"issue"`
+
+	// Lookalikes Look-alike issues found for a create sent with lookalikes=report; set only by create.
+	Lookalikes    []LookalikeCandidate `json:"lookalikes,omitempty"`
+	OriginalEvent *Event               `json:"original_event,omitempty"`
+	ParentReady   *IssueRef            `json:"parent_ready,omitempty"`
+	Reused        *bool                `json:"reused,omitempty"`
 }
 
 func (m MutationResponseBody) Validate() error {
@@ -6443,6 +6496,13 @@ func (m MutationResponseBody) Validate() error {
 	if v, ok := any(m.Issue).(runtime.Validator); ok {
 		if err := v.Validate(); err != nil {
 			errors = errors.Append("Issue", err)
+		}
+	}
+	for i, item := range m.Lookalikes {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Lookalikes[%d]", i), err)
+			}
 		}
 	}
 	if m.OriginalEvent != nil {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -448,6 +450,9 @@ func TestCreate_ConflictReportsExistingIssues(t *testing.T) {
 						for _, ref := range refs {
 							assert.Contains(t, lines[0], ref)
 						}
+						if code == "duplicate_candidates" {
+							assert.Contains(t, lines[0], refs[0]+" (open)")
+						}
 						return
 					}
 					var envelope struct {
@@ -478,6 +483,23 @@ func TestCreate_ConflictReportsExistingIssues(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCreate_ConflictReportsClosedCandidateReason(t *testing.T) {
+	env := testenv.New(t)
+	dir, _ := initLocalBoundWorkspace(t, env, "example-project")
+	ref := strings.TrimSpace(runCLI(t, env, dir, "--quiet", "--as", "test-agent", "create",
+		"fix login crash", "--body", "login crashes on startup"))
+	runCLI(t, env, dir, "--as", "test-agent", "close", ref, "--done",
+		"--message", "Fixed the startup crash by guarding the nil session.", "--test", "go test ./...")
+
+	_, stderr, err := executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL),
+		"--workspace", dir, "--as", "test-agent", "--agent", "create", "fix login crash", "--body", "login crashes on startup")
+
+	cli := requireCLIError(t, err, ExitConflict)
+	assert.Equal(t, "duplicate_candidates", cli.Code)
+	line, _, _ := strings.Cut(stderr, "\n")
+	assert.Equal(t, "ERR create conflict: 1 existing issue matches this title (example-project#"+ref+" (closed: done))", line)
 }
 
 // TestCreate_IdempotentReuseHumanModeOmitsLinksSummary pins that a
@@ -831,5 +853,122 @@ func TestCreateDefaultPriorityValidationBeforeNetwork(t *testing.T) {
 			}
 			assert.Zero(t, requests.Load())
 		})
+	}
+}
+
+// lookalikeOptionsDaemon fronts env's daemon, reports apiVersion from health
+// and records the body of every issue create that reaches it.
+func lookalikeOptionsDaemon(t *testing.T, env *testenv.Env, apiVersion string) (*testenv.Env, *[][]byte) {
+	t.Helper()
+	target, err := url.Parse(env.URL)
+	require.NoError(t, err)
+	proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(target) }}
+	var creates [][]byte
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/health" {
+			recorded := httptest.NewRecorder()
+			proxy.ServeHTTP(recorded, r)
+			var health map[string]any
+			assert.NoError(t, json.Unmarshal(recorded.Body.Bytes(), &health))
+			health["api_schema_version"] = apiVersion
+			assert.NoError(t, json.NewEncoder(w).Encode(health))
+			return
+		}
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/issues") {
+			body, err := io.ReadAll(r.Body)
+			assert.NoError(t, err)
+			creates = append(creates, body)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	fronted := *env
+	fronted.URL = server.URL
+	return &fronted, &creates
+}
+
+func TestCreate_LookalikeFlagsRequireDaemonAPI(t *testing.T) {
+	env, dir, _ := setupCLIWorkspace(t)
+	old, creates := lookalikeOptionsDaemon(t, env, "0.125.0")
+
+	for _, flag := range [][]string{{"--boilerplate-body"}, {"--lookalike-exclude-label", "kata-plan"}, {"--lookalikes", "report"}} {
+		_, err := runCLICapture(t, old, dir, append([]string{"create", "fix login race"}, flag...)...)
+
+		cli := requireCLIError(t, err, ExitValidation)
+		assert.Equal(t, "daemon_api_too_old", cli.Code)
+		assert.Contains(t, cli.Message, "requires daemon API 0.126.0")
+	}
+	assert.Empty(t, *creates)
+}
+
+func TestCreate_LookalikeFlagsReachDaemon(t *testing.T) {
+	env, dir, _ := setupCLIWorkspace(t)
+	current, creates := lookalikeOptionsDaemon(t, env, "0.126.0")
+
+	_, err := runCLICapture(t, current, dir, "create", "fix login race", "--boilerplate-body",
+		"--lookalike-exclude-label", "kata-plan", "--lookalike-exclude-label", "wip")
+
+	require.NoError(t, err)
+	require.Len(t, *creates, 1)
+	var sent map[string]any
+	require.NoError(t, json.Unmarshal((*creates)[0], &sent))
+	assert.Equal(t, "ignore", sent["lookalike_body"])
+	assert.Equal(t, []any{"kata-plan", "wip"}, sent["lookalike_exclude_labels"])
+}
+
+func TestCreate_LookalikesReportListsMatches(t *testing.T) {
+	env := testenv.New(t)
+	dir, _ := initLocalBoundWorkspace(t, env, "example-project")
+	first := strings.TrimSpace(runCLI(t, env, dir, "--quiet", "--as", "test-agent", "create",
+		"Fix login race", "--body", "Safari double-submits the callback"))
+	ctx := contextWithBaseURL(t.Context(), env.URL)
+	args := []string{"--workspace", dir, "--as", "test-agent", "create", "fix login race",
+		"--body", "token refresh loses the cookie", "--lookalikes", "report"}
+
+	stdout, _, err := executeRootCapture(t, ctx, append(args, "--agent")...)
+	require.NoError(t, err)
+	lines := strings.Split(strings.TrimSuffix(stdout, "\n"), "\n")
+	second, created := strings.CutPrefix(lines[0], "OK create ")
+	require.True(t, created, stdout)
+	assert.Contains(t, lines, "Lookalike: example-project#"+first+" (open)")
+
+	stdout, _, err = executeRootCapture(t, ctx, append(args, "--format", "human")...)
+	require.NoError(t, err)
+	lines = strings.Split(strings.TrimSuffix(stdout, "\n"), "\n")
+	require.Len(t, lines, 2, stdout)
+	// The issue the agent-mode create added has the same body, so it scores higher.
+	assert.Equal(t, "look-alikes: example-project#"+second+" (open), example-project#"+first+" (open)", lines[1])
+}
+
+func TestCreate_LookalikesFlagUsage(t *testing.T) {
+	env, dir, _ := setupCLIWorkspace(t)
+	fronted, creates := lookalikeOptionsDaemon(t, env, "0.126.0")
+	for _, tc := range []struct {
+		message string
+		flags   []string
+	}{
+		{"--lookalikes must be report", []string{"--lookalikes", "list"}},
+		{"--force-new and --lookalikes report are mutually exclusive", []string{"--lookalikes", "report", "--force-new"}},
+	} {
+		_, err := runCLICapture(t, fronted, dir, append([]string{"create", "fix login race"}, tc.flags...)...)
+
+		cli := requireCLIError(t, err, ExitUsage)
+		assert.Equal(t, tc.message, cli.Message)
+	}
+	assert.Empty(t, *creates)
+}
+
+// A daemon older than the look-alike fields sends no status, and a closed
+// issue may carry no reason: the printed ref must stay readable in both cases.
+func TestLookalikeForCLIString(t *testing.T) {
+	for _, tc := range []struct {
+		want      string
+		candidate lookalikeForCLI
+	}{
+		{"example-project#abc4", lookalikeForCLI{QualifiedID: "example-project#abc4"}},
+		{"example-project#abc4 (closed)", lookalikeForCLI{QualifiedID: "example-project#abc4", Status: "closed"}},
+	} {
+		assert.Equal(t, tc.want, tc.candidate.String())
 	}
 }

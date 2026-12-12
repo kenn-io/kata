@@ -333,6 +333,37 @@ func (d *Store) ClaimStatusReadOnly(ctx context.Context, projectID int64, issueR
 	}, nil
 }
 
+// LiveClaimsByIssues returns the unreleased claims of the given issues without
+// expiring timed claims or writing audit events.
+func (d *Store) LiveClaimsByIssues(ctx context.Context, projectID int64, issueIDs []int64) (map[int64]db.IssueClaim, error) {
+	claims := make(map[int64]db.IssueClaim, len(issueIDs))
+	if len(issueIDs) == 0 {
+		return claims, nil
+	}
+	encoded, err := json.Marshal(issueIDs)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := d.QueryContext(ctx, issueClaimSelect+`
+ WHERE project_id = ? AND released_at IS NULL
+   AND issue_id IN (SELECT value FROM json_each(?))`, projectID, string(encoded))
+	if err != nil {
+		return nil, fmt.Errorf("live claims by issues: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		claim, err := scanIssueClaim(rows)
+		if err != nil {
+			return nil, err
+		}
+		claims[claim.IssueID] = claim
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("live claims by issues: %w", err)
+	}
+	return claims, nil
+}
+
 // EnqueuePendingClaim stores or returns an unresolved offline claim request.
 func (d *Store) EnqueuePendingClaim(ctx context.Context, p db.PendingClaimParams) (db.PendingClaimRequest, error) {
 	now := claimNow(p.Now)

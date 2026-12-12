@@ -464,6 +464,7 @@ func inputSchemaFor[T any](toolName string) *jsonschema.Schema {
 		setStringBounds("title", 1, 1024)
 		setStringBounds("idempotency_key", 1, 256)
 		setNumberBounds("priority", 0, 4)
+		setEnum("lookalike_body", "ignore")
 	case "kata.edit":
 		setStringBounds("ref", 1, 256)
 		setNumberBounds("priority", 0, 4)
@@ -809,6 +810,7 @@ type CreateInput struct {
 	ScheduledOn    string         `json:"scheduled_on,omitempty" jsonschema:"Schedule as YYYY-MM-DD or local YYYY-MM-DDTHH:MM[:SS] with optional [IANA/Zone], or an RFC 3339 UTC instant ending in Z"`
 	Timezone       string         `json:"timezone,omitempty" jsonschema:"IANA timezone for scheduled_on values without an explicit zone"`
 	ForceNew       bool           `json:"force_new,omitempty" jsonschema:"Create even when Kata finds a likely duplicate"`
+	LookalikeBody  string         `json:"lookalike_body,omitempty" jsonschema:"ignore: body is fixed client text, compare titles only"`
 	Parent         string         `json:"parent,omitempty" jsonschema:"Parent issue reference"`
 	Blocks         []string       `json:"blocks,omitempty" jsonschema:"Issues this new issue blocks"`
 	BlockedBy      []string       `json:"blocked_by,omitempty" jsonschema:"Issues that block this new issue"`
