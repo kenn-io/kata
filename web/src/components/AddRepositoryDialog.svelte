@@ -181,12 +181,10 @@
     border: 0;
     min-width: 0;
   }
-  /* Matches the space above the message's letters below Retry. */
   .repo-read-error {
     display: grid;
     justify-items: center;
     gap: var(--space-3);
-    padding-block-end: var(--space-6);
   }
   @media (max-width: 640px), (pointer: coarse) {
     .repo-read-error :global(.kit-button) {
