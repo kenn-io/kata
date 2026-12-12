@@ -91,6 +91,14 @@ type Stored = Record<string, unknown>
 
 type Checked = Stored & { text: string; reply?: KataCommentReplyIntent | undefined }
 
+function parse(raw: string): Stored | null {
+  try {
+    return JSON.parse(raw) as Stored | null
+  } catch {
+    return null
+  }
+}
+
 const replyKinds: unknown[] = Object.values(CommentRequestBodyKind)
 
 function checked(kind: 'body' | 'comment', v: Stored | null): v is Checked {
@@ -141,7 +149,7 @@ export class TaskDrafts {
   private saved(kind: 'body' | 'comment', uid: string, text: string): void {
     const key = draftKey(...this.scope(), kind, uid)
     const raw = this.storage.get(key)
-    if (raw !== undefined && (JSON.parse(raw) as Stored).text === text) this.storage.discard(key)
+    if (raw !== undefined && parse(raw)?.text === text) this.storage.discard(key)
   }
 
   private stamp(value: object): string {
