@@ -128,6 +128,84 @@ describe('App', () => {
     },
   )
 
+  it.each(['failed switch', 'stale workspace'])(
+    'clears the %s connection strip on Retry',
+    async (reason) => {
+      let healthy = true
+      if (reason === 'failed switch') {
+        const roster = daemonRoster()
+        roster.daemons.push({
+          id: 'example-remote',
+          url: 'https://daemon.example',
+          default: false,
+          auth: 'token',
+          health: 'connected',
+        })
+        localStorage.setItem(
+          'kata.web.workspace-state.v1',
+          JSON.stringify({
+            version: 1,
+            daemons: { 'example-remote': '/kata?issue=example-project%23abc4' },
+          }),
+        )
+        stubShortLink(() => {
+          throw new TypeError('connection failed')
+        }, roster)
+        render(App)
+        await fireEvent.click(
+          await screen.findByRole('button', { name: 'Switch Kata daemon: example-local' }),
+        )
+        await fireEvent.click(screen.getByRole('menuitemradio', { name: /example-remote/ }))
+      } else {
+        vi.useFakeTimers()
+        history.replaceState(null, '', '/kata?view=all-open#direct=1')
+        sessionStorage.setItem(
+          'kata.web.session.v1',
+          JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+        )
+        let snapshotReads = 0
+        healthy = true
+        vi.stubGlobal(
+          'fetch',
+          vi.fn(async (input: RequestInfo | URL) => {
+            const target = new URL(requestURL(input), window.location.origin)
+            if (target.pathname !== '/api/v1/ui/snapshot') return Response.json({})
+            snapshotReads++
+            if (!healthy) return new Response('', { status: 503 })
+            return Response.json(snapshot(), { headers: { ETag: `"snapshot-${snapshotReads}"` } })
+          }),
+        )
+        render(App)
+        await vi.advanceTimersByTimeAsync(0)
+        expect(screen.getByRole('button', { name: /Example issue/ })).not.toBeNull()
+        healthy = false
+        window.dispatchEvent(new Event('focus'))
+        await vi.advanceTimersByTimeAsync(0)
+        await tick()
+      }
+      const strip =
+        reason === 'failed switch'
+          ? await screen.findByRole('status', { name: 'Active connection' })
+          : screen.getByRole('status', { name: 'Active connection' })
+      if (reason === 'failed switch') {
+        await waitFor(() => expect(strip.textContent).toContain('Connection unavailable'))
+      } else {
+        expect(strip.textContent).toContain('Connection unavailable')
+      }
+      healthy = true
+      await fireEvent.click(within(strip).getByRole('button', { name: 'Retry' }))
+      if (reason === 'stale workspace') {
+        await vi.advanceTimersByTimeAsync(0)
+        await tick()
+        expect(screen.queryByRole('status', { name: 'Active connection' })).toBeNull()
+      } else {
+        await waitFor(() =>
+          expect(screen.queryByRole('status', { name: 'Active connection' })).toBeNull(),
+        )
+      }
+    },
+  )
+
   it('retries resolving a short link after a server failure', async () => {
     history.replaceState(null, '', '/kata?scope=example-project&issue=abc4')
     const resolutions: URL[] = []

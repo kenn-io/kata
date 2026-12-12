@@ -875,7 +875,14 @@ describe('AppShell', () => {
       onNavigate: vi.fn(),
       onCreateProject: vi.fn(async () => ({ changed: true })),
     }
-    const view = render(AppShell, { props })
+    const onRetryConnection = vi.fn(async () => {})
+    const view = render(AppShell, { props: { ...props, onRetryConnection } })
+    expect(screen.queryByRole('status', { name: 'Active connection' })).toBeNull()
+    await view.rerender({
+      ...props,
+      daemons: [{ id: 'example-local', url: '', default: true, auth: 'none', health: 'down' }],
+      activeDaemonID: 'example-local',
+    })
     expect(screen.queryByRole('status', { name: 'Active connection' })).toBeNull()
     await view.rerender({ ...props, loading: true, canMutate: false })
     expect(screen.queryByRole('status', { name: 'Active connection' })).toBeNull()
@@ -885,6 +892,7 @@ describe('AppShell', () => {
 
     for (const [state, label] of [
       ['stale', 'Connection unavailable'],
+      ['stale-reconnecting', 'Reconnecting'],
       ['reconnecting', 'Reconnecting'],
       ['switching', 'Connecting'],
       ['authentication', 'Authentication required'],
@@ -893,14 +901,25 @@ describe('AppShell', () => {
       await view.rerender({
         ...props,
         loading: true,
-        stale: state === 'stale',
-        reconnecting: state === 'reconnecting',
+        stale: state === 'stale' || state === 'stale-reconnecting',
+        reconnecting: state === 'reconnecting' || state === 'stale-reconnecting',
+        onRetryConnection,
         daemonSwitching: state === 'switching',
         daemonError: state === 'authentication' ? 'Authentication required' : undefined,
         readOnly: state === 'readonly',
       })
-      expect(screen.getByRole('status', { name: 'Active connection' }).textContent).toContain(label)
+      const strip = screen.getByRole('status', { name: 'Active connection' })
+      expect(strip.textContent).toContain(label)
+      const retry = within(strip).queryByRole('button', { name: 'Retry' })
+      expect(retry !== null).toBe(state === 'stale' || state === 'stale-reconnecting')
     }
+    await view.rerender({ ...props, stale: true, onRetryConnection })
+    await fireEvent.click(
+      within(screen.getByRole('status', { name: 'Active connection' })).getByRole('button', {
+        name: 'Retry',
+      }),
+    )
+    expect(onRetryConnection).toHaveBeenCalledOnce()
   })
 
   test.each([

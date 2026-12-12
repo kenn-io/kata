@@ -389,6 +389,11 @@ keeps project context and adds the status and hub. The account
 appears only for read-only connections; every other attention state shows a
 dash, including Reconnecting and Disconnected.
 
+When the web connection is unavailable, or the workspace may be out of date
+while reconnecting, select **Retry** in the summary to reload the workspace.
+If the server isn't set up for browser sign-in, fix its setup and select
+**Check again** to reload the sign-in page.
+
 Account-bound credentials show their canonical actor, and a connection without
 an account identity shows how it authenticated instead. The web summary uses
 these account labels, while the TUI's read-only state uses the bootstrap,

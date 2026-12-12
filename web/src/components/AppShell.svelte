@@ -128,6 +128,7 @@
     onPreferencesChange?: ((preferences: Preferences) => void) | undefined
     onSelectDaemon?: ((id: string) => void) | undefined
     onOpenDaemon?: (() => void) | undefined
+    onRetryConnection?: (() => Promise<void>) | undefined
     onAccessMutation?:
       | ((
           draft: unknown,
@@ -232,6 +233,7 @@
     onPreferencesChange = () => {},
     onSelectDaemon = () => {},
     onOpenDaemon = () => {},
+    onRetryConnection = async () => {},
     onAccessMutation = undefined,
     onRefreshCredentials = () => {},
     onSearchEmpty = undefined,
@@ -318,7 +320,7 @@
           ? 'Credential expired'
           : reconnecting
             ? 'Reconnecting'
-            : stale || daemonError || activeConnection?.health === 'down'
+            : stale || daemonError
               ? 'Connection unavailable'
               : activeConnection?.health === 'upgrade_required'
                 ? 'Upgrade required'
@@ -1225,6 +1227,16 @@
       {#if stale}
         <span>Workspace data may be out of date. Editing is paused.</span>
       {/if}
+      {#if connectionStatus === 'Connection unavailable' || (stale && connectionStatus === 'Reconnecting')}
+        <Button
+          size="sm"
+          tone="info"
+          surface="solid"
+          label="Retry"
+          disabled={loading}
+          onclick={() => void onRetryConnection()}
+        />
+      {/if}
     </div>
   {/if}
   <div class="mobile-navigation-trigger">
@@ -1778,6 +1790,7 @@
   .active-connection {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: 0.25rem 1rem;
     padding: 0.375rem 0.75rem;
     border-start-start-radius: 0;
@@ -1787,6 +1800,14 @@
     color: var(--text-primary);
     font-size: var(--font-size-xs);
     overflow-wrap: anywhere;
+  }
+
+  /* Touch: a 44px Retry target, with as much banner below it as above the text. */
+  @media (max-width: 640px), (pointer: coarse) {
+    .active-connection :global(.kit-button) {
+      min-height: 44px;
+      margin-block-end: 0.25rem;
+    }
   }
 
   :global(.no-projects .kit-empty-state__title) {

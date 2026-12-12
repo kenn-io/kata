@@ -1659,6 +1659,10 @@
     }
   }
 
+  async function retryConnection(): Promise<void> {
+    if (await startAuthority()) daemonError = undefined
+  }
+
   async function switchDaemon(id: string): Promise<void> {
     if (daemonSwitching || authenticationRecoveryPending || id === activeDaemonID) return
     if (daemonInfos.find((daemon) => daemon.id === id)?.health === 'upgrade_required') return
@@ -1993,6 +1997,7 @@
         onDaemonSettingsSaved={daemonSettingsChanged}
         onSelectDaemon={(id: string) => void switchDaemon(id)}
         onOpenDaemon={() => void refreshDaemonRoster()}
+        onRetryConnection={retryConnection}
         onPreferencesChange={updatePreferences}
         {ownerOptions}
         onNavigate={navigate}
