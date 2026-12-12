@@ -96,19 +96,6 @@ interface Stored {
   stale?: unknown
 }
 
-function validReply(value: unknown): value is KataCommentReplyIntent {
-  if (!value || typeof value !== 'object') return false
-  const reply = value as Record<string, unknown>
-  return (
-    typeof reply.replyTo === 'string' &&
-    (reply.kind === 'reply' ||
-      reply.kind === 'confirm' ||
-      reply.kind === 'refute' ||
-      reply.kind === 'supersede') &&
-    typeof reply.force === 'boolean'
-  )
-}
-
 export function encodeBody(draft: BodyDraft) {
   return {
     text: draft.text,
@@ -128,8 +115,7 @@ export function encodeComment(draft: CommentDraft, generation: number) {
 }
 
 export class TaskDrafts {
-  private storage = new Drafts('kata-task-1')
-  private readonly tab = tabIdentity()
+  private storage = new Drafts('kata-task-1', { storage: 'session' })
   private wasRenewed = false
   readonly bodies = new DraftMap<BodyDraft>(
     (uid) => this.read('body', uid),
@@ -146,14 +132,14 @@ export class TaskDrafts {
   ) {}
 
   sync(kind: 'body' | 'comment', uid: string, value: object | undefined): void {
-    const key = draftKey(this.tab, ...this.scope(), kind, uid)
+    const key = draftKey(...this.scope(), kind, uid)
     if (value) this.storage.set(key, JSON.stringify({ ...value, login: this.loginID() ?? null }))
     else if (!(kind === 'body' ? this.bodies : this.comments).pending(uid))
       this.storage.discard(key)
   }
 
   private saved(kind: 'body' | 'comment', uid: string, text: string): void {
-    const key = draftKey(this.tab, ...this.scope(), kind, uid)
+    const key = draftKey(...this.scope(), kind, uid)
     const raw = this.storage.get(key)
     if (raw === undefined) return
     try {
@@ -173,7 +159,7 @@ export class TaskDrafts {
   private read(kind: 'body', uid: string): BodyDraft | undefined
   private read(kind: 'comment', uid: string): CommentDraft | undefined
   private read(kind: 'body' | 'comment', uid: string): BodyDraft | CommentDraft | undefined {
-    const key = draftKey(this.tab, ...this.scope(), kind, uid)
+    const key = draftKey(...this.scope(), kind, uid)
     const raw = this.storage.get(key)
     if (raw === undefined) return undefined
     try {
@@ -182,14 +168,7 @@ export class TaskDrafts {
         !v ||
         typeof v.text !== 'string' ||
         v.login !== (this.loginID() ?? null) ||
-        (kind === 'body' &&
-          (this.wasRenewed ||
-            typeof v.start !== 'string' ||
-            typeof v.titleStart !== 'string' ||
-            (v.revision !== undefined && typeof v.revision !== 'number') ||
-            typeof v.conflict !== 'boolean')) ||
-        (kind === 'comment' &&
-          (typeof v.stale !== 'boolean' || (v.reply !== undefined && !validReply(v.reply))))
+        (kind === 'body' && this.wasRenewed)
       ) {
         this.storage.discard(key)
         return undefined
@@ -203,24 +182,5 @@ export class TaskDrafts {
     } catch {
       return undefined
     }
-  }
-}
-
-function randomID(): string {
-  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
-    byte.toString(16).padStart(2, '0'),
-  ).join('')
-}
-
-function tabIdentity(): string {
-  const key = 'kata-task-draft-tab'
-  try {
-    const existing = sessionStorage.getItem(key)
-    if (existing) return existing
-    const id = randomID()
-    sessionStorage.setItem(key, id)
-    return id
-  } catch {
-    return randomID()
   }
 }

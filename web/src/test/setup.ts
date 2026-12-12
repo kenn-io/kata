@@ -36,7 +36,10 @@ const storage = new MemoryStorage()
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage })
 Object.defineProperty(window, 'localStorage', { configurable: true, value: storage })
 // Unsaved-draft text lives here; one test's drafts never reach the next.
-beforeEach(() => storage.clear())
+beforeEach(() => {
+  storage.clear()
+  sessionStorage.clear()
+})
 
 Object.defineProperty(Element.prototype, 'scrollIntoView', {
   configurable: true,

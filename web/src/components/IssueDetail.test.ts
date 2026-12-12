@@ -813,7 +813,7 @@ describe('IssueDetail drafts kept while away', () => {
     })
     expect(editor()?.value).toBe('Saved text and more')
     cleanup()
-    localStorage.clear()
+    sessionStorage.clear()
     const view = renderDetail({ issue: taskA(), draftResetGeneration: 0 })
     await typeBody('Saved text')
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }))

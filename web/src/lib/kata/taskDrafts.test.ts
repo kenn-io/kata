@@ -30,6 +30,56 @@ describe('task draft storage', () => {
     expect(new TaskDrafts(scope, () => 'other').bodies.take('task', take)).toBeUndefined()
   })
 
+  it('keeps duplicated tabs independent after copying their session storage', () => {
+    const original = window.sessionStorage
+    const first = new TaskDrafts(scope, login)
+    first.sync('comment', 'task', encodeComment({ text: 'original', fence: 1 }, 1))
+    const copied = new Map<string, string>()
+    for (let i = 0; i < original.length; i++) {
+      const key = original.key(i)!
+      copied.set(key, original.getItem(key)!)
+    }
+    const duplicate: Storage = {
+      get length() {
+        return copied.size
+      },
+      clear: () => copied.clear(),
+      getItem: (key) => copied.get(key) ?? null,
+      key: (index) => [...copied.keys()][index] ?? null,
+      removeItem: (key) => {
+        copied.delete(key)
+      },
+      setItem: (key, value) => {
+        copied.set(key, value)
+      },
+    }
+    Object.defineProperty(window, 'sessionStorage', { configurable: true, value: duplicate })
+    try {
+      expect(new TaskDrafts(scope, login).comments.take('task', take)?.text).toBe('original')
+      new TaskDrafts(scope, login).sync(
+        'comment',
+        'task',
+        encodeComment({ text: 'duplicate', fence: 1 }, 1),
+      )
+    } finally {
+      Object.defineProperty(window, 'sessionStorage', { configurable: true, value: original })
+    }
+    expect(new TaskDrafts(scope, login).comments.take('task', take)?.text).toBe('original')
+  })
+
+  it('retains a failed submission after repeated task switches', () => {
+    const drafts = new TaskDrafts(scope, login)
+    const token = {}
+    const draft = { text: 'unsent', fence: 1 }
+    drafts.sync('comment', 'task', encodeComment(draft, 1))
+    drafts.comments.park('task', draft, token)
+    expect(drafts.comments.take('task', take)).toBeUndefined()
+    expect(drafts.comments.take('task', take)).toBeUndefined()
+    drafts.comments.settle('task', token, false)
+    expect(drafts.comments.take('task', take)?.text).toBe('unsent')
+    expect(new TaskDrafts(scope, login).comments.take('task', take)?.text).toBe('unsent')
+  })
+
   it('preserves the stale comment flag', () => {
     const first = new TaskDrafts(scope, login)
     first.sync('comment', 'task', encodeComment({ text: 'reply', fence: 1 }, 2))
@@ -46,29 +96,10 @@ describe('task draft storage', () => {
     expect(new TaskDrafts(scope, login).comments.take('task', take)).toMatchObject({ reply })
   })
 
-  it('ignores stored drafts with invalid metadata', () => {
+  it('ignores stored drafts without text', () => {
     const store = new TaskDrafts(scope, login)
-    const body = { text: 'edit', start: 'old', titleStart: 'title', revision: 2, conflict: false }
-    for (const invalid of [
-      { start: null },
-      { titleStart: 1 },
-      { revision: '2' },
-      { conflict: 'false' },
-    ]) {
-      store.sync('body', 'task', { ...body, ...invalid })
-      expect(new TaskDrafts(scope, login).bodies.take('task', take)).toBeUndefined()
-    }
-    for (const invalid of [
-      { stale: undefined },
-      { stale: 'false' },
-      { reply: null },
-      { reply: { replyTo: 1, kind: 'reply', force: false } },
-      { reply: { replyTo: 'c:1', kind: 'unknown', force: false } },
-      { reply: { replyTo: 'c:1', kind: 'reply', force: 'false' } },
-    ]) {
-      store.sync('comment', 'task', { text: 'reply', stale: false, ...invalid })
-      expect(new TaskDrafts(scope, login).comments.take('task', take)).toBeUndefined()
-    }
+    store.sync('comment', 'task', { text: 42 })
+    expect(new TaskDrafts(scope, login).comments.take('task', take)).toBeUndefined()
   })
 
   it('drops a stored description after a renewal and blocks the stored comment', () => {
