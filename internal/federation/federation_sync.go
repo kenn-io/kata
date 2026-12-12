@@ -3304,8 +3304,6 @@ func monitorFederationRunnerLease(
 	}
 }
 
-const syncRetryCopyInterval = time.Second
-
 // startSyncRetryCopier runs save every second until ctx ends, off
 // the lease checks, so a slow save never delays one. The returned function
 // waits for the last copy to return. Each project's latest hold is saved
@@ -3317,7 +3315,7 @@ func startSyncRetryCopier(ctx context.Context, save func(context.Context)) (wait
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(syncRetryCopyInterval)
+		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		for {
 			select {
