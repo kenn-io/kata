@@ -9,6 +9,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- **Settings** in the web UI lists its categories as a row of pills above the
+  section instead of underlined tabs. On narrow screens the row scrolls sideways,
+  and you can drag its scrollbar with a mouse.
 - Switch a shared-token server to per-person tokens from **Settings** >
   **Access** in the web UI. Kata saves the setting and restarts. Afterward,
   people, agents, command lines, and MCP clients need their own token to change

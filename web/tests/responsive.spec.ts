@@ -162,17 +162,7 @@ test.describe('on a phone', () => {
     for (let i = 0; i < count; i++) {
       expect((await buttons.nth(i).boundingBox())!.y).toBeCloseTo(firstTop, 0)
     }
-    // No scroll bar shows under the row, and no extra gutter doubles the section's inset.
-    const barHeight = await row.evaluate((el: HTMLElement) => {
-      const style = getComputedStyle(el)
-      return (
-        el.offsetHeight -
-        el.clientHeight -
-        parseFloat(style.borderTopWidth) -
-        parseFloat(style.borderBottomWidth)
-      )
-    })
-    expect(barHeight).toBe(0)
+    // No extra gutter doubles the section's inset.
     const panel = (await page.locator('.kit-settings__panel').boundingBox())!
     const content = (await page.locator('.settings-content').boundingBox())!
     const gutter = await page
@@ -196,12 +186,6 @@ test.describe('on a phone', () => {
     }
     await inside(selected)
 
-    // The library's overlay thumb would sit against the tray: it never renders, even mid-scroll.
-    await row.evaluate((el) => (el.scrollLeft = 40))
-    const track = row.locator('.kit-scrollbar--x')
-    await expect(track).toHaveCount(1)
-    await expect(track).toBeHidden()
-
     // Scrolling the row sideways reaches the last pill.
     await row.evaluate((el) => (el.scrollLeft = el.scrollWidth))
     await inside(buttons.last())
@@ -222,6 +206,53 @@ test.describe('on a phone', () => {
     // The last pill keeps a gutter instead of sitting flush at the edge.
     expect(strip.x + strip.width - (box.x + box.width)).toBeGreaterThanOrEqual(8)
   })
+})
+
+test('Settings pills all fit the row at 600px', async ({ page, kata }) => {
+  await page.setViewportSize({ width: 600, height: 800 })
+  await kata.launch(page)
+  await kata.loginOwner(page, '/kata?view=settings&section=appearance')
+  const row = page.locator('.kit-settings__sidebar')
+  const buttons = page.locator('.kit-settings__nav').getByRole('button')
+  const strip = (await row.boundingBox())!
+  const count = await buttons.count()
+  expect(count).toBeGreaterThan(3)
+  for (let i = 0; i < count; i++) {
+    const box = (await buttons.nth(i).boundingBox())!
+    expect(box.x).toBeGreaterThanOrEqual(strip.x)
+    expect(box.x + box.width).toBeLessThanOrEqual(strip.x + strip.width + 1)
+  }
+})
+
+test('Settings pill row at 390px scrolls by dragging its scrollbar with a mouse', async ({
+  page,
+  kata,
+}) => {
+  await page.setViewportSize({ width: 390, height: 800 })
+  await kata.launch(page)
+  await kata.loginOwner(page, '/kata?view=settings&section=appearance')
+  const row = page.locator('.kit-settings__sidebar')
+  const buttons = page.locator('.kit-settings__nav').getByRole('button')
+  // The row overflows sideways, so a mouse has nothing but the bar to drag.
+  await expect.poll(() => row.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true)
+  const track = row.locator('.kit-scrollbar--x')
+  await row.hover()
+  await expect(track).toBeVisible()
+  const thumb = track.locator('.kit-scrollbar__thumb')
+  const grab = (await thumb.boundingBox())!
+  const strip = (await row.boundingBox())!
+  await page.mouse.move(grab.x + grab.width / 2, grab.y + grab.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(strip.x + strip.width - 2, grab.y + grab.height / 2, { steps: 8 })
+  await page.mouse.up()
+  // Dragging the thumb to the far end brings the last pill into the row.
+  await expect
+    .poll(async () => {
+      const last = (await buttons.last().boundingBox())!
+      return last.x + last.width <= strip.x + strip.width + 1
+    })
+    .toBe(true)
+  expect(await row.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0)
 })
 
 test('General changes the sidebar color', async ({ page, kata }) => {

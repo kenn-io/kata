@@ -160,13 +160,7 @@
     margin: 0;
   }
 
-  /* A row that scrolls sideways shows no bar, native or the library's overlay
-   * thumb, which would sit against the pill tray. Touch, wheel, and Tab still
-   * scroll it, and a focused pill keeps the row's gutter. */
-  .settings-view :global(.kit-settings__sidebar > .kit-scrollbar) {
-    display: none;
-  }
-
+  /* A focused pill keeps the row's gutter beside it. */
   .settings-view :global(.kit-settings__nav-item) {
     scroll-margin-inline: var(--space-6);
   }
