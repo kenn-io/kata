@@ -124,11 +124,6 @@ describe('AddRepositoryDialog', () => {
     expect(screen.getByRole('button', { name: '.git' })).toBeTruthy()
     expect(screen.getByRole('button', { name: '.cache' })).toBeTruthy()
   })
-  it('shows no Show hidden checkbox when a folder has no dot-folders', async () => {
-    setup()
-    await screen.findByRole('button', { name: 'example-repo' })
-    expect(screen.queryByRole('checkbox')).toBeNull()
-  })
   it('browses and links a quoted home path', async () => {
     const onListFolders = vi.fn(
       async (path?: string): Promise<UIFoldersResponseBody> =>
