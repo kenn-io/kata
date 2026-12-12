@@ -1675,13 +1675,6 @@ describe('App', () => {
       () => ['example-local'],
       () => 'login',
     )
-    drafts.sync('body', 'task', {
-      text: 'old body',
-      start: '',
-      titleStart: '',
-      conflict: false,
-      fromWrite: false,
-    })
     drafts.sync('comment', 'task', { text: 'old comment', stale: false })
     let expired = true
     vi.stubGlobal(
