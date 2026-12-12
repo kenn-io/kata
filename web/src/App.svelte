@@ -3,7 +3,7 @@
   import { startBrowserTelemetry } from '@kenn-io/kit-ui/utils/browser-telemetry'
   import { onMount } from 'svelte'
 
-  import { clearCommentRetry, commentRetryIdentity, commentRetryKey } from './lib/kata/commentRetry'
+  import { commentRetryIdentity } from './lib/kata/commentRetry'
   import { TaskDrafts } from './lib/kata/taskDrafts'
   import type {
     KataCommentReplyIntent,
@@ -77,7 +77,6 @@
     consumeLaunchFragment,
     exchangeLoginToken,
     isAuthenticationRequiredError,
-    loadLoginID,
     loadSessionCredentials,
     openLocalSession,
     openTrustedProxySession,
@@ -201,6 +200,7 @@
   let pendingCreate:
     | { title: string; parentIssueUID?: string; projectUID: string; key: string }
     | undefined
+  let pendingComment: { identity: string; key: string } | undefined
   let automaticSessionAttempted: 'loopback' | 'proxy' | undefined
   let advertisedAuthentication = $state<
     'loopback' | 'login' | 'proxy' | 'unavailable' | undefined
@@ -953,9 +953,12 @@
   ): Promise<boolean> {
     const target = selectedMutationTarget(uid)
     if (!target) return false
-    const key = commentRetryKey(
-      JSON.stringify([loadLoginID() ?? null, commentRetryIdentity(uid, body, reply)]),
-    )
+    const identity = commentRetryIdentity(uid, body, reply)
+    const comment =
+      pendingComment?.identity === identity
+        ? pendingComment
+        : { identity, key: crypto.randomUUID() }
+    pendingComment = comment
     const accepted = await runMutation({ draft: body }, (context) =>
       createComment(
         { projectId: String(target.project_id), ref: target.ref },
@@ -966,10 +969,10 @@
           },
           requestActor,
         ),
-        { headers: { 'Idempotency-Key': key } },
+        { headers: { 'Idempotency-Key': comment.key } },
       ),
     )
-    if (accepted) clearCommentRetry()
+    if (accepted) pendingComment = undefined
     return accepted
   }
 

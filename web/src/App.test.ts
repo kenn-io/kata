@@ -10,7 +10,6 @@ vi.mock('./lib/kata/projection', async (importOriginal) => {
 })
 
 import App from './App.svelte'
-import { exchangeLoginToken } from './lib/auth/session'
 import { TaskDrafts } from './lib/kata/taskDrafts'
 import { normalizeKataUISnapshot } from './lib/kata/projection'
 import { preferencesStorageKey } from './lib/state/preferences'
@@ -5214,93 +5213,70 @@ describe('App', () => {
     expect(await claims[0]!.json()).toEqual({ ttl_seconds: 3600 })
   })
 
-  it.each(['retry', 'reload', 'login'])(
-    'scopes the comment idempotency key through a %s',
-    async (how) => {
-      history.replaceState(null, '', '/kata?issue=01J00000000000000000000001#direct=1')
-      sessionStorage.setItem(
-        'kata.web.session.v1',
-        JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
-      )
-      const sessionFetch = vi.fn(async () =>
-        Response.json({
-          session: 'tab-session',
-          csrf: 'tab-csrf',
-          return_path: '/kata',
-          writable: true,
-          updates: 'sse',
-          actor_policy: 'identity',
-        }),
-      )
-      await exchangeLoginToken('first-actor', '/kata', sessionFetch)
-      const base = snapshot()
-      const accepted = {
-        ...base,
-        selected: {
-          state: 'available',
-          issue: base.collection[0],
-          comments: [],
-          labels: [],
-          links: [],
-          recurrences: [],
-          history: [],
-        },
-      }
-      const commentRequests: Request[] = []
-      vi.stubGlobal(
-        'fetch',
-        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-          const request =
-            input instanceof Request
-              ? input
-              : new Request(new URL(String(input), window.location.origin), init)
-          const target = new URL(request.url)
-          if (target.pathname.endsWith('/comments') && request.method === 'POST') {
-            commentRequests.push(request)
-            if (commentRequests.length === 1) return new Response('', { status: 502 })
-            return Response.json({
-              issue: base.collection[0],
-              comment: {
-                id: 9,
-                uid: '01J00000000000000000000009',
-                issue_id: 1,
-                author: 'user-a',
-                body: 'Retry-safe comment',
-                created_at: '2026-08-01T12:00:00.000Z',
-              },
-              event: null,
-              changed: false,
-            })
-          }
-          return Response.json(accepted, { headers: { ETag: '"snapshot-1"' } })
-        }),
-      )
+  it('reuses the comment idempotency key after an uncertain response', async () => {
+    history.replaceState(null, '', '/kata?issue=01J00000000000000000000001#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const base = snapshot()
+    const accepted = {
+      ...base,
+      selected: {
+        state: 'available',
+        issue: base.collection[0],
+        comments: [],
+        labels: [],
+        links: [],
+        recurrences: [],
+        history: [],
+      },
+    }
+    const commentRequests: Request[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request =
+          input instanceof Request
+            ? input
+            : new Request(new URL(String(input), window.location.origin), init)
+        const target = new URL(request.url)
+        if (target.pathname.endsWith('/comments') && request.method === 'POST') {
+          commentRequests.push(request)
+          if (commentRequests.length === 1) return new Response('', { status: 502 })
+          return Response.json({
+            issue: base.collection[0],
+            comment: {
+              id: 9,
+              uid: '01J00000000000000000000009',
+              issue_id: 1,
+              author: 'user-a',
+              body: 'Retry-safe comment',
+              created_at: '2026-08-01T12:00:00.000Z',
+            },
+            event: null,
+            changed: false,
+          })
+        }
+        return Response.json(accepted, { headers: { ETag: '"snapshot-1"' } })
+      }),
+    )
 
-      render(App)
-      await fireEvent.click(await screen.findByRole('button', { name: 'Add comment' }))
-      const editor = await screen.findByRole('textbox', { name: 'Comment' })
-      await fireEvent.input(editor, { target: { value: 'Retry-safe comment' } })
-      await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
-      await waitFor(() => expect(commentRequests).toHaveLength(1))
-      if (how === 'login') await exchangeLoginToken('second-actor', '/kata', sessionFetch)
-      if (how === 'reload') {
-        cleanup()
-        render(App)
-        expect(
-          (await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Comment' })).value,
-        ).toBe('Retry-safe comment')
-      }
-      const addComment = screen.getByRole<HTMLButtonElement>('button', { name: 'Add comment' })
-      await waitFor(() => expect(addComment.disabled).toBe(false))
-      await fireEvent.click(addComment)
-      await waitFor(() => expect(commentRequests).toHaveLength(2))
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Add comment' }))
+    const editor = await screen.findByRole('textbox', { name: 'Comment' })
+    await fireEvent.input(editor, { target: { value: 'Retry-safe comment' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
+    await waitFor(() => expect(commentRequests).toHaveLength(1))
+    const addComment = screen.getByRole<HTMLButtonElement>('button', { name: 'Add comment' })
+    await waitFor(() => expect(addComment.disabled).toBe(false))
+    await fireEvent.click(addComment)
+    await waitFor(() => expect(commentRequests).toHaveLength(2))
 
-      const keys = commentRequests.map((request) => request.headers.get('Idempotency-Key'))
-      expect(keys[0]).toBeTruthy()
-      if (how === 'login') expect(keys[1]).not.toBe(keys[0])
-      else expect(keys[1]).toBe(keys[0])
-    },
-  )
+    const keys = commentRequests.map((request) => request.headers.get('Idempotency-Key'))
+    expect(keys[0]).toBeTruthy()
+    expect(keys[1]).toBe(keys[0])
+  })
 
   it('retries a typed reply with the same key and changes the key for force', async () => {
     history.replaceState(null, '', '/kata?issue=01J00000000000000000000001#direct=1')
