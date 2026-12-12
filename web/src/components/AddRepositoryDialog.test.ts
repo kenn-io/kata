@@ -73,7 +73,10 @@ describe('AddRepositoryDialog', () => {
     )
     await screen.findByText('Only hidden folders here.')
     cleanup()
-    setup(undefined, vi.fn(async () => ({ path: '/example', parent: '/', folders: [] })))
+    setup(
+      undefined,
+      vi.fn(async () => ({ path: '/example', parent: '/', folders: [] })),
+    )
     await screen.findByText('No folders here.')
   })
   it('filters hidden folders and links a revealed folder', async () => {
@@ -186,7 +189,11 @@ describe('AddRepositoryDialog', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
     expect(onListFolders).toHaveBeenCalledTimes(2)
     resolveRefresh(folders['/example/workspace']!)
-    await waitFor(() => expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Folder path' }).value).toBe('/example/workspace'))
+    await waitFor(() =>
+      expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Folder path' }).value).toBe(
+        '/example/workspace',
+      ),
+    )
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Link' }).disabled).toBe(true)
   })
   it('keeps an error in the dialog', async () => {
