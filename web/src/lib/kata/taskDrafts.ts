@@ -87,17 +87,7 @@ class DraftMap<T> {
   }
 }
 
-interface Stored {
-  text?: unknown
-  login?: unknown
-  epoch?: unknown
-  reply?: unknown
-  stale?: unknown
-  start?: unknown
-  titleStart?: unknown
-  revision?: unknown
-  conflict?: unknown
-}
+type Stored = Record<string, unknown>
 
 type Checked = Stored & { text: string; reply?: KataCommentReplyIntent | undefined }
 
