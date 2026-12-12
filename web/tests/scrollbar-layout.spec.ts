@@ -153,7 +153,7 @@ test('credential controls stay in place when clearing a search makes the page sc
   await expect(filler).toBeHidden()
 
   await expectNoShiftWhenScrollbarAppears(
-    page.locator('.settings-scroll'),
+    page.locator('.kit-settings__scroll'),
     page.getByRole('button', { name: 'Refresh credentials' }),
     async () => {
       await search.fill('')
