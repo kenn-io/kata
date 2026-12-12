@@ -111,7 +111,7 @@ func RemoteAllowInsecureForBaseURL(ctx context.Context, baseURL, workspaceStart 
 // resolveRemote checks the opt-in remote sources, in order:
 //
 //  1. KATA_SERVER env (highest precedence)
-//  2. .kata.local.toml [server].url walked up from workspaceStart
+//  2. .kata.local.toml [server].url or [server].daemon walked up from workspaceStart
 //     (CWD when workspaceStart is empty)
 //  3. active_daemon in <KATA_HOME>/config.toml when it names a remote
 //     catalog entry
@@ -177,8 +177,18 @@ func resolveRemoteSelection(
 		return ResolvedDaemon{}, false, fmt.Errorf("read %s: %w", path, err)
 	}
 	if cfg.Server.Daemon != "" {
-		_, err := InspectSelection(ctx, workspaceStart, "")
-		return ResolvedDaemon{}, false, err
+		selection, err := InspectSelection(ctx, workspaceStart, "")
+		if err != nil {
+			return ResolvedDaemon{}, false, err
+		}
+		resolved := selection.Resolved
+		if !resolved.ConfiguredRemote() {
+			return ResolvedDaemon{}, false, nil
+		}
+		if mode == remoteEndpointOnly {
+			selection.credentialErr = nil
+		}
+		return bringUpSelection(ctx, selection, workspaceStart, mode != remoteRequestTarget, liveDiscovery{scan: liveDaemons, verify: verifyLocalProfileInstance})
 	}
 	if cfg.Server.URL == "" {
 		return resolveActiveRemoteSelection(ctx, mode)
@@ -398,6 +408,10 @@ func remoteAllowInsecureForBaseURL(ctx context.Context, baseURL, workspaceStart 
 		u, err := normalizeRemoteURL(cfg.Server.URL, true)
 		return err == nil && u == baseURL
 	}
+	if cfg.Server.Daemon != "" {
+		selection, err := InspectSelection(ctx, workspaceStart, "")
+		return err == nil && selection.Resolved.ConfiguredRemote() && selection.Resolved.BaseURL == baseURL && selection.Resolved.AllowInsecure
+	}
 	return activeAllows()
 }
 
@@ -438,7 +452,7 @@ func requireSecureOrPrivate(u *url.URL, allowInsecure bool) error {
 	}
 	host := u.Hostname()
 	if err := daemonruntime.ValidateNonPublicAddress(net.JoinHostPort(host, "1")); err != nil {
-		return fmt.Errorf("plain http to %q is not allowed: %w; use https or set allow_insecure (env KATA_ALLOW_INSECURE=1, or [server].allow_insecure=true in .kata.local.toml)", host, err)
+		return fmt.Errorf("plain http to %q is not allowed: %w; use https or set allow_insecure on the selected [server] or [[daemon]] entry (KATA_ALLOW_INSECURE=1 for KATA_SERVER)", host, err)
 	}
 	return nil
 }

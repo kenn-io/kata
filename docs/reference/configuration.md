@@ -413,8 +413,8 @@ instance_uid = "01J00000000000000000000001"
 
 Use the existing home's observed UID rather than the example UID. `home` and
 `instance_uid` are paired, local-only fields, and `home` must be absolute or
-start with `~/`. A workspace `server.daemon` accepts only such a profile and
-cannot coexist with `server.url`. Profile startup reads the selected home's
+start with `~/`. A workspace `server.daemon` accepts any configured daemon name
+and cannot coexist with `server.url`. Profile startup reads the selected home's
 config and checks its existing database identity and schema before starting a
 process. Legacy `local = true` entries without `home` retain current-home
 behavior. See [Local daemon profiles](../operations/local-daemon-profiles.md)

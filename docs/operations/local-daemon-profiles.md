@@ -54,8 +54,8 @@ their homes, database identities, and hub bindings separate.
    daemon = "work"
    ```
 
-   `server.daemon` accepts only a registered local profile with a home and
-   instance UID, and it is mutually exclusive with `server.url`. Leave the
+   `server.daemon` accepts any registered daemon name and is mutually exclusive
+   with `server.url`. Leave the
    committed `.kata.toml` project binding unchanged. If `server.daemon` appears
    in that committed file, Kata warns and ignores it.
 
