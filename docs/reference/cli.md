@@ -3449,13 +3449,14 @@ To point the daemon for the current `KATA_HOME` at a Docbank, run
 
 ```sh
 kata docbank setup [--folder PATH] [--yes]
-kata docbank setup --url URL --key-file PATH [--folder PATH] [--yes]
+kata docbank setup --url URL --key-file PATH [--trust-private-network] [--folder PATH] [--yes]
 ```
 
 Without `--url`, setup uses the Docbank on this machine. With `--url`, it uses
 a Docbank that runs elsewhere and reads its key from `--key-file`. Both forms
 ask once before writing and then restart running daemons; pass `--yes` to skip
-the question. Both forms reject `--daemon`.
+the question. Both forms reject `--daemon`. `--trust-private-network`, allowed
+only with `--url`, permits a plain-HTTP Docbank on a trusted private network.
 
 JSON output is `{"kata_api_version":1,"local":true,"folder":"/kata","changed":true}`
 for the local form and `{"kata_api_version":1,"local":false,"url":"https://docbank.example","folder":"/kata","key_file":"/abs/path","changed":true}`

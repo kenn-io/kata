@@ -26,11 +26,13 @@ type docbankSection struct {
 	URL        string `toml:"url,omitempty"`
 	APIKeyFile string `toml:"api_key_file,omitempty"`
 	Folder     string `toml:"folder"`
+
+	TrustPrivateNetwork bool `toml:"trust_private_network,omitempty"`
 }
 
 func newDocbankSetupCmd() *cobra.Command {
 	var docbankURL, keyFile, folder string
-	var yes bool
+	var yes, trustPrivateNetwork bool
 	cmd := &cobra.Command{
 		Use:   "setup",
 		Short: "point the daemon at a Docbank for attachments",
@@ -52,6 +54,8 @@ func newDocbankSetupCmd() *cobra.Command {
 			switch {
 			case local && keyFile != "":
 				return &cliError{Message: "--key-file goes with --url; the Docbank on this machine supplies its own key", Kind: kindValidation, ExitCode: ExitValidation}
+			case local && trustPrivateNetwork:
+				return &cliError{Message: "--trust-private-network goes with --url; the Docbank on this machine needs no network trust", Kind: kindValidation, ExitCode: ExitValidation}
 			case !local && keyFile == "":
 				return &cliError{Message: "--url needs --key-file naming a private file that holds the Docbank API key", Kind: kindValidation, ExitCode: ExitValidation}
 			}
@@ -72,7 +76,15 @@ func newDocbankSetupCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("read %s: %w", path, err)
 			}
-			want, err := config.NormalizeDocbankConfig(config.DocbankConfig{Local: local, URL: docbankURL, APIKeyFile: keyFile, Folder: folder, TrustPrivateNetwork: have.TrustPrivateNetwork})
+			trusted := have.TrustPrivateNetwork || trustPrivateNetwork
+			wantCfg := config.DocbankConfig{Local: local, URL: docbankURL, APIKeyFile: keyFile, Folder: folder, TrustPrivateNetwork: trusted}
+			want, err := config.NormalizeDocbankConfig(wantCfg)
+			if errors.Is(err, config.ErrDocbankPlainHTTP) && !trusted {
+				wantCfg.TrustPrivateNetwork = true
+				if _, retryErr := config.NormalizeDocbankConfig(wantCfg); retryErr == nil {
+					return &cliError{Message: "--url uses plain HTTP: pass --trust-private-network for a Docbank on a trusted private network, or use HTTPS", Kind: kindValidation, ExitCode: ExitValidation}
+				}
+			}
 			if err != nil {
 				return &cliError{Message: err.Error(), Kind: kindValidation, ExitCode: ExitValidation}
 			}
@@ -121,7 +133,7 @@ func newDocbankSetupCmd() *cobra.Command {
 				return err
 			}
 			if changed {
-				proposed, err := appendTOMLTable(original, "docbank", docbankSection{Local: want.Local, URL: want.URL, APIKeyFile: want.APIKeyFile, Folder: want.Folder})
+				proposed, err := appendTOMLTable(original, "docbank", docbankSection{Local: want.Local, URL: want.URL, APIKeyFile: want.APIKeyFile, Folder: want.Folder, TrustPrivateNetwork: want.TrustPrivateNetwork})
 				if err != nil {
 					return fmt.Errorf("cannot add [docbank] to %s: %w", path, err)
 				}
@@ -135,9 +147,10 @@ func newDocbankSetupCmd() *cobra.Command {
 			return printDocbankSetup(cmd.OutOrStdout(), want, label, changed)
 		},
 	}
-	cmd.Flags().StringVar(&docbankURL, "url", "", "use a Docbank running elsewhere; HTTPS except on loopback")
+	cmd.Flags().StringVar(&docbankURL, "url", "", "use a Docbank running elsewhere; HTTPS except on loopback or, with --trust-private-network, a private network")
 	cmd.Flags().StringVar(&keyFile, "key-file", "", "private file holding that Docbank's API key (with --url)")
 	cmd.Flags().StringVar(&folder, "folder", "", "Docbank folder for uploads (default /kata)")
+	cmd.Flags().BoolVar(&trustPrivateNetwork, "trust-private-network", false, "allow plain HTTP to a Docbank on a trusted private network (with --url)")
 	cmd.Flags().BoolVar(&yes, "yes", false, "approve the configuration change and restarts")
 	return cmd
 }

@@ -45,10 +45,12 @@ func TestDocbankConfigTrustedPrivateNetwork(t *testing.T) {
 		require.Equal(t, u, cfg.Docbank.URL)
 
 		_, err = readDocbank(t, fmt.Sprintf("[docbank]\nurl=%q\napi_key=\"test-key\"\n", u))
-		require.ErrorContains(t, err, "trust_private_network", "plain HTTP off loopback stays refused without the opt-in: %s", u)
+		require.ErrorIs(t, err, config.ErrDocbankPlainHTTP, "plain HTTP off loopback stays refused without the opt-in: %s", u)
+		require.EqualError(t, err, "docbank.url requires HTTPS except on loopback, or on a trusted private network with docbank.trust_private_network = true")
 	}
 	_, err := readDocbank(t, "[docbank]\nurl=\"http://8.8.8.8:8485\"\napi_key=\"test-key\"\ntrust_private_network=true\n")
-	require.Error(t, err, "the opt-in never admits a public address")
+	require.ErrorIs(t, err, config.ErrDocbankPlainHTTP, "the opt-in never admits a public address")
+	require.EqualError(t, err, "docbank.url requires HTTPS except on loopback, or on a trusted private network with docbank.trust_private_network = true")
 }
 func TestDocbankLocalConfig(t *testing.T) {
 	cfg, err := readDocbank(t, "[docbank]\nlocal=true\n")
