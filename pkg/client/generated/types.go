@@ -6089,7 +6089,7 @@ type LookalikeCandidate struct {
 	CloseMessage *string `json:"close_message,omitempty"`
 	ClosedReason *string `json:"closed_reason,omitempty"`
 
-	// ExactTitle True when the titles are the same apart from case, punctuation, word order, word endings and common words, and have at least two words.
+	// ExactTitle True when the same-title rule matched; the CLI reference defines it.
 	ExactTitle bool `json:"exact_title"`
 
 	// Holder Holder of the issue's live lease in a hub or spoke project.

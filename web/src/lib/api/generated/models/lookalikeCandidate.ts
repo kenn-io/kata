@@ -7,7 +7,7 @@ export interface LookalikeCandidate {
   /** First 160 characters of the close message; omitted for issue-scoped, project-restricted and embedded-host callers. */
   close_message?: string
   closed_reason?: string
-  /** True when the titles are the same apart from case, punctuation, word order, word endings and common words, and have at least two words. */
+  /** True when the same-title rule matched; the CLI reference defines it. */
   exact_title: boolean
   /** Holder of the issue's live lease in a hub or spoke project. */
   holder?: string

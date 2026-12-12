@@ -574,7 +574,7 @@ type MutationResponse struct {
 type LookalikeCandidate struct {
 	IssueRef
 	Score      float64 `json:"score" doc:"Similarity from 0 to 1. An issue matches at 0.7 or more; an exact_title match can score less."`
-	ExactTitle bool    `json:"exact_title" doc:"True when the titles are the same apart from case, punctuation, word order, word endings and common words, and have at least two words."`
+	ExactTitle bool    `json:"exact_title" doc:"True when the same-title rule matched; the CLI reference defines it."`
 	// Metadata must keep the key "metadata": the scoped response transformer
 	// projects notify.* slots under that key, error envelopes included. An
 	// embedded host that applies its own access rules gets none of the

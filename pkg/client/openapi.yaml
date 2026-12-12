@@ -5596,7 +5596,7 @@ components:
         closed_reason:
           type: string
         exact_title:
-          description: True when the titles are the same apart from case, punctuation, word order, word endings and common words, and have at least two words.
+          description: True when the same-title rule matched; the CLI reference defines it.
           type: boolean
         holder:
           description: Holder of the issue's live lease in a hub or spoke project.

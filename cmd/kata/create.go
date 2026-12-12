@@ -43,10 +43,9 @@ func newCreateCmd() *cobra.Command {
 --idempotency-key makes retries safe for seven days: the same key returns
 the original issue; the same key with different fields fails with conflict (exit 5). Use a
 key that is stable for this piece of work, such as "<task>-<date>".
-A title that repeats the title of an open or closed issue (two or more words;
-case, punctuation and word order ignored), or a similar title and body, is
-refused with the matching refs and their status (conflict, exit 5); pass
---force-new only after reading them.
+A title and body that look like an open or closed issue may be refused with
+the matching refs and their status (conflict, exit 5); pass --force-new only
+after reading them.
 Relationship flags take refs. --parent groups work and does not gate
 readiness; --blocked-by does. --meta key=value stores a string.
 When --priority is omitted, [create].default_priority in the invoking client's

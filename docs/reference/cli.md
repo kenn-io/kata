@@ -776,7 +776,8 @@ non-deleted issues, closed ones included, over the first 500 Unicode code
 points of the title and body. The comparison works on words: runs of letters
 and digits at least two characters long, in lowercase, with common words such
 as `the` left out and the endings `-ing`, `-ed`, `-es`, and `-s` removed. An
-existing issue is a look-alike when either rule holds:
+ending is cut as written, so `tests` and `test` are the same word, and `races`
+and `race` are not. An existing issue is a look-alike when either rule holds:
 
 - **Same title.** Both titles have the same words, at least two of them,
   whatever their case, punctuation, or order, and whatever the bodies say.

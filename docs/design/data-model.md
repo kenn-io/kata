@@ -139,13 +139,13 @@ mistaken reuse is caught.
 **Look-alike soft-block.** Independently, `create` runs a full-text and
 similarity search and refuses when an existing issue is too close, returning the
 candidates so the caller can comment instead. An issue is too close when its
-title is the new title apart from case, punctuation, word order, word endings
-and common words, and has at least two words, or when its weighted
-title and body overlap reaches 0.7. A title is compared without its body in the
-first case because clients that create issues in code write the same fixed body
-into each one, which makes body overlap say nothing about the work. One word
-alone is too weak a signal, so a title with one word needs body overlap unless
-the caller sends `lookalike_body: "ignore"` and scores titles alone. This check
+title is the same as the new title, as the reference linked below defines it,
+or when its weighted title and body overlap reaches 0.7. A title is compared
+without its body in the first case because clients that create issues in code
+write the same fixed body into each one, which makes body overlap say nothing
+about the work. One word alone is too weak a signal, so a title with one word
+needs body overlap unless the caller sends `lookalike_body: "ignore"` and
+scores titles alone. This check
 is bypassable with `force_new`, and a caller that wants the issue and the
 candidates sends `lookalikes: "report"`. If fewer than 20 candidates qualify, an
 exact-title fallback checks up to 20 issues, shortest bodies first, when
