@@ -19,13 +19,19 @@ if(api==='v2'){
 }
 // Node needs an ESM boundary; native Amp/OpenCode load these modules as ESM.
 for(const file of [userFile,projectFile])await fs.writeFile(path.join(path.dirname(file),'package.json'),' {"type":"module"}');
+// Shrink only the generated v1 lookup timeout so the stall case is fast.
+const realSetTimeout=globalThis.setTimeout;
+globalThis.setTimeout=(fn,ms,...rest)=>realSetTimeout(fn,ms===10000?50:ms,...rest);
 const user=await import(pathToFileURL(userFile));const project=await import(pathToFileURL(projectFile));
 async function sessionInfo(id){
  if(id==='lookup-failure')throw new Error('native lookup failed');
  if(id==='lookup-missing')return undefined;
- return {id,parentID:id==='child-session'?'native-session':undefined,location:{directory:id==='other-session'?otherWorkspace:workspace}};
+ if(id==='lookup-stall')return new Promise(()=>{});
+ if(id==='lookup-late-reject')return new Promise((_,reject)=>realSetTimeout(()=>reject(new Error('late lookup failure')),80));
+ return {id,parentID:id==='child-session'||id==='both-child'?'native-session':undefined,location:{directory:id==='other-session'?otherWorkspace:workspace}};
 }
-const v1Client={session:{get:async input=>{assert.ok(input.path.id);assert.equal(input.query.directory,workspace);return {data:await sessionInfo(input.path.id)}}}};
+const lookups=new Map();
+const v1Client={session:{get:async input=>{assert.ok(input.path.id);lookups.set(input.path.id,(lookups.get(input.path.id)||0)+1);assert.equal(input.query.directory,workspace);return {data:await sessionInfo(input.path.id)}}}};
 const registrations=[];let cleanup;let releaseContext;let pendingSetup;
 if(api==='amp'){
  function load(mod){const hooks=new Map();mod.default({on:(name,fn)=>hooks.set(name,fn),helpers:{filePathFromURI:u=>new URL(String(u)).pathname}});registrations.push(hooks)}
@@ -84,6 +90,32 @@ if(api!=='amp'){
  assert.deepEqual(await contextMessages('child-session'),[],'a child session gets neither the contract nor the inbox');
  if(api==='v1'){
   for(const id of ['lookup-failure','lookup-missing'])assert.match(await prompt(id),/contract:source/,'an unresolved v1 lookup keeps the contract');
+  // A session's parent never changes: resolved sessions are looked up once
+  // across every loaded plugin; failed, missing and stalled lookups are retried.
+  for(let i=0;i<3;i++)assert.match(await prompt('cache-root'),/contract:source/,'a cached root session keeps the contract');
+  assert.equal(lookups.get('cache-root'),1,'a resolved root session is looked up once');
+  const childBefore=lookups.get('child-session');
+  for(let i=0;i<3;i++)assert.deepEqual(await contextMessages('child-session'),[]);
+  assert.equal(lookups.get('child-session'),childBefore,'a child session already looked up is not looked up again');
+  for(const id of ['lookup-failure','lookup-missing']){
+   const before=lookups.get(id);await prompt(id);const mid=lookups.get(id);await prompt(id);
+   assert.ok(mid>before&&lookups.get(id)>mid,'an unresolved lookup is not cached: '+id);
+  }
+  let last=0;
+  for(let i=0;i<2;i++){
+   assert.match(await prompt('lookup-stall'),/contract:source/,'a stalled lookup keeps the contract after the timeout');
+   assert.ok(lookups.get('lookup-stall')>last,'a stalled lookup is not cached');last=lookups.get('lookup-stall');
+  }
+  const attentionBefore=await attentionCalls();
+  const stallBefore=lookups.get('lookup-stall');await start('lookup-stall');
+  assert.equal(lookups.get('lookup-stall'),stallBefore+1,'one prompt costs one stalled lookup, however many plugins are loaded');
+  assert.deepEqual(await attentionCalls(),attentionBefore,'a stalled lookup claims no attention');
+  const rejections=[];const onRejection=e=>rejections.push(e);process.on('unhandledRejection',onRejection);
+  assert.match(await prompt('lookup-late-reject'),/contract:source/,'a lookup that fails after the timeout keeps the contract');
+  await new Promise(resolve=>realSetTimeout(resolve,150));process.off('unhandledRejection',onRejection);
+  assert.deepEqual(rejections,[],'a lookup that loses the timeout race leaves no unhandled rejection');
+  await contextMessages('both-child');await start('both-child');
+  assert.equal(lookups.get('both-child'),1,'plugins share one lookup of a session');
   const system=['authored'];for(const h of registrations)await h['experimental.chat.system.transform']?.({},{system});
   assert.match(system.slice(1).join('\n'),/contract:source/,'a v1 transform without a session id keeps the contract');
  }
