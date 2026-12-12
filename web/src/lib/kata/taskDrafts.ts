@@ -1,4 +1,5 @@
 import { Drafts, draftKey } from '@kenn-io/kit-ui'
+import { CommentRequestBodyKind } from '../api/generated'
 import type { KataCommentReplyIntent } from './types'
 
 // A write's identity: only the completion of the write that parked an entry
@@ -100,16 +101,13 @@ interface Stored {
 
 type Checked = Stored & { text: string; reply?: KataCommentReplyIntent | undefined }
 
-const replyKinds: unknown[] = ['reply', 'confirm', 'refute', 'supersede']
+const replyKinds: unknown[] = Object.values(CommentRequestBodyKind)
 
 function checked(kind: 'body' | 'comment', v: Stored | null): v is Checked {
   if (!v || typeof v.text !== 'string') return false
   if (kind === 'comment') {
     const r = v.reply as Partial<KataCommentReplyIntent> | undefined
-    return (
-      !r ||
-      (typeof r.replyTo === 'string' && replyKinds.includes(r.kind) && typeof r.force === 'boolean')
-    )
+    return !r || (typeof r.replyTo === 'string' && replyKinds.includes(r.kind))
   }
   return (
     typeof v.start === 'string' &&
@@ -117,16 +115,6 @@ function checked(kind: 'body' | 'comment', v: Stored | null): v is Checked {
     (v.revision === undefined || typeof v.revision === 'number') &&
     typeof v.conflict === 'boolean'
   )
-}
-
-export function encodeBody(draft: BodyDraft) {
-  return {
-    text: draft.text,
-    start: draft.start,
-    titleStart: draft.titleStart,
-    revision: draft.revision,
-    conflict: draft.conflict,
-  }
 }
 
 export function encodeComment(draft: CommentDraft, generation: number) {

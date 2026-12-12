@@ -10,7 +10,7 @@ vi.mock('./lib/kata/projection', async (importOriginal) => {
 })
 
 import App from './App.svelte'
-import { encodeBody, encodeComment, TaskDrafts } from './lib/kata/taskDrafts'
+import { encodeComment, TaskDrafts } from './lib/kata/taskDrafts'
 import { normalizeKataUISnapshot } from './lib/kata/projection'
 import { preferencesStorageKey } from './lib/state/preferences'
 import { isRecord, jsonRecord, requestJSON, requestURL } from './test/fetch'
@@ -1676,24 +1676,20 @@ describe('App', () => {
       () => ['example-local'],
       () => 'login',
     )
-    drafts.sync(
-      'body',
-      'task',
-      encodeBody({
-        text: 'old body',
-        start: '',
-        titleStart: '',
-        conflict: false,
-        fromWrite: false,
-      }),
-    )
+    drafts.sync('body', 'task', {
+      text: 'old body',
+      start: '',
+      titleStart: '',
+      conflict: false,
+      fromWrite: false,
+    })
     drafts.sync('comment', 'task', encodeComment({ text: 'old comment', fence: 0 }, 0))
     let expired = true
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
         const path = new URL(requestURL(input), window.location.origin).pathname
-        if (path === '/api/v1/ui/daemons') return Response.json(daemonRoster())
+        if (path === '/api/v1/ui/daemons') return Response.json({ daemons: [...daemonRoster().daemons, { id: 'example-remote', url: 'https://daemon.example', default: false, auth: 'token', health: 'connected' }] })
         if (path === '/api/v1/ui/session/local')
           return Response.json({
             session: 'renewed',
@@ -1725,6 +1721,17 @@ describe('App', () => {
     expect
       .soft(restored.comments.take('task', () => false))
       .toMatchObject({ text: 'old comment', fence: -1 })
+    drafts.sync('body', 'new-task', { text: 'new body', start: '', titleStart: '', conflict: false, fromWrite: false })
+    drafts.sync('comment', 'new-task', encodeComment({ text: 'new comment', fence: 0 }, 0))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Switch Kata daemon: example-local' })).not.toBeDisabled())
+    await fireEvent.click(screen.getByRole('button', { name: 'Switch Kata daemon: example-local' }))
+    await fireEvent.click(screen.getByRole('menuitemradio', { name: /example-remote/ }))
+    await screen.findByRole('button', { name: 'Switch Kata daemon: example-remote' })
+    await fireEvent.click(screen.getByRole('button', { name: 'Switch Kata daemon: example-remote' }))
+    await fireEvent.click(screen.getByRole('menuitemradio', { name: /example-local/ }))
+    await screen.findByRole('button', { name: 'Switch Kata daemon: example-local' })
+    expect(restored.bodies.take('new-task', () => false)?.text).toBe('new body')
+    expect(restored.comments.take('new-task', () => false)?.fence).toBeUndefined()
   })
 
   it('ignores a delayed expired-session 401 while renewed authority is loading', async () => {

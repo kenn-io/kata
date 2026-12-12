@@ -17,7 +17,7 @@
   import { describeResolution } from '../lib/history/format'
   import { closingAttachments } from '../lib/history/attachments'
   import { createKataLinkFilters } from '../lib/kata/linkFilters'
-  import { encodeBody, type BodyDraft } from '../lib/kata/taskDrafts'
+  import type { BodyDraft } from '../lib/kata/taskDrafts'
   import type { KataTaskEvent } from '../lib/kata/types'
   import Checklist from './Checklist.svelte'
   import Comments from './Comments.svelte'
@@ -255,8 +255,7 @@
     const uid = issue.issue.uid
     if (uid !== lastIssueUID) return
     const draft = bodySnapshot(uid)
-    const value = draft && encodeBody(draft)
-    untrack(() => drafts.sync('body', uid, value))
+    untrack(() => drafts.sync('body', uid, draft))
   })
 
   $effect(() => {

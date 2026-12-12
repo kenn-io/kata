@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { encodeBody, encodeComment, TaskDrafts } from './taskDrafts'
+import { encodeComment, TaskDrafts } from './taskDrafts'
 
 const scope = () => ['daemon']
 const login = () => 'login'
@@ -8,17 +8,13 @@ const take = () => false
 describe('task draft storage', () => {
   it('keeps renewal across reload for parked drafts', () => {
     const first = new TaskDrafts(scope, login)
-    first.sync(
-      'body',
-      'parked-renewal',
-      encodeBody({
-        text: 'edit',
-        start: 'old',
-        titleStart: 'title',
-        conflict: false,
-        fromWrite: false,
-      }),
-    )
+    first.sync('body', 'parked-renewal', {
+      text: 'edit',
+      start: 'old',
+      titleStart: 'title',
+      conflict: false,
+      fromWrite: false,
+    })
     first.renewed()
     const reloaded = new TaskDrafts(scope, login)
     expect(reloaded.bodies.take('parked-renewal', take)).toBeUndefined()
@@ -57,18 +53,14 @@ describe('task draft storage', () => {
 
   it('restores text and edit metadata, and fences another login', () => {
     const first = new TaskDrafts(scope, login)
-    first.sync(
-      'body',
-      'task',
-      encodeBody({
-        text: 'edit',
-        start: 'old',
-        titleStart: 'title',
-        revision: 2,
-        conflict: false,
-        fromWrite: false,
-      }),
-    )
+    first.sync('body', 'task', {
+      text: 'edit',
+      start: 'old',
+      titleStart: 'title',
+      revision: 2,
+      conflict: false,
+      fromWrite: false,
+    })
     const restored = new TaskDrafts(scope, login).bodies.take('task', take)
     expect(restored).toMatchObject({ text: 'edit', start: 'old', revision: 2, fromWrite: true })
     expect(new TaskDrafts(scope, () => 'other').bodies.take('task', take)).toBeUndefined()
@@ -135,17 +127,13 @@ describe('task draft storage', () => {
 
   it('drops a stored description after a renewal and blocks the stored comment', () => {
     const first = new TaskDrafts(scope, login)
-    first.sync(
-      'body',
-      'task',
-      encodeBody({
-        text: 'edit',
-        start: 'old',
-        titleStart: 'title',
-        conflict: false,
-        fromWrite: false,
-      }),
-    )
+    first.sync('body', 'task', {
+      text: 'edit',
+      start: 'old',
+      titleStart: 'title',
+      conflict: false,
+      fromWrite: false,
+    })
     first.sync('comment', 'task', encodeComment({ text: 'reply', fence: 1 }, 1))
     const second = new TaskDrafts(scope, login)
     second.renewed()
