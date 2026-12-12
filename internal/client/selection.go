@@ -98,7 +98,7 @@ func inspectSelection(ctx context.Context, start, name string, keepActiveLocalCa
 		}
 		token, credentialErr := catalogClientToken(entry)
 		if entry.Home == "" {
-			if entry.Local && source == DaemonSourceActiveDaemon {
+			if entry.Local && source != DaemonSourceNamedCatalog {
 				if credentialErr != nil {
 					return DaemonSelection{}, credentialErr
 				}

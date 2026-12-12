@@ -111,7 +111,7 @@ func RemoteAllowInsecureForBaseURL(ctx context.Context, baseURL, workspaceStart 
 // resolveRemote checks the opt-in remote sources, in order:
 //
 //  1. KATA_SERVER env (highest precedence)
-//  2. .kata.local.toml [server].url walked up from workspaceStart
+//  2. .kata.local.toml [server].url or [server].daemon walked up from workspaceStart
 //     (CWD when workspaceStart is empty)
 //  3. active_daemon in <KATA_HOME>/config.toml when it names a remote
 //     catalog entry
@@ -185,13 +185,10 @@ func resolveRemoteSelection(
 		if !resolved.ConfiguredRemote() {
 			return ResolvedDaemon{}, false, nil
 		}
-		if mode != remoteEndpointOnly && selection.credentialErr != nil {
-			return ResolvedDaemon{}, false, selection.credentialErr
+		if mode == remoteEndpointOnly {
+			selection.credentialErr = nil
 		}
-		if mode != remoteRequestTarget && !probeConfigured(ctx, resolved) {
-			return ResolvedDaemon{}, false, remoteUnavailableError(ctx, resolved, workspaceStart)
-		}
-		return resolved, true, nil
+		return bringUpSelection(ctx, selection, workspaceStart, mode != remoteRequestTarget, nil)
 	}
 	if cfg.Server.URL == "" {
 		return resolveActiveRemoteSelection(ctx, mode)
@@ -410,6 +407,10 @@ func remoteAllowInsecureForBaseURL(ctx context.Context, baseURL, workspaceStart 
 		}
 		u, err := normalizeRemoteURL(cfg.Server.URL, true)
 		return err == nil && u == baseURL
+	}
+	if cfg.Server.Daemon != "" {
+		selection, err := InspectSelection(ctx, workspaceStart, "")
+		return err == nil && selection.Resolved.ConfiguredRemote() && selection.Resolved.BaseURL == baseURL && selection.Resolved.AllowInsecure
 	}
 	return activeAllows()
 }
