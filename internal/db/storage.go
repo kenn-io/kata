@@ -291,6 +291,16 @@ type Storage interface {
 	LabelCounts(ctx context.Context, projectID int64) ([]LabelCount, error)
 	LabelsByIssue(ctx context.Context, issueID int64) ([]IssueLabel, error)
 	LabelsByIssues(ctx context.Context, projectID int64, issueIDs []int64) (map[int64][]string, error)
+	// LiveClaimsByIssues returns the unreleased claims of the given issues in
+	// projectID, keyed by issue ID, in one statement. Like ClaimStatusReadOnly
+	// it never expires a timed claim or writes; callers compare ExpiresAt
+	// themselves. Empty input returns an empty map without a query.
+	LiveClaimsByIssues(ctx context.Context, projectID int64, issueIDs []int64) (map[int64]IssueClaim, error)
+	// LatestCloseMessages returns, per issue UID, the message of the issue's
+	// latest issue.closed event recorded in projectID, in one statement. An
+	// issue whose latest status event is issue.reopened, or that has none, is
+	// absent. Empty input returns an empty map without a query.
+	LatestCloseMessages(ctx context.Context, projectID int64, issueUIDs []string) (map[string]string, error)
 	LabelsForIssue(ctx context.Context, issueID int64) ([]string, error)
 
 	// links

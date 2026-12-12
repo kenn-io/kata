@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/similarity"
+	"go.kenn.io/kata/internal/testenv/sqlcount"
 )
 
 type lookalikeBudgetCase struct {
@@ -480,4 +481,34 @@ func TestSearchFTSAny_LookalikeTitleOnly(t *testing.T) {
 	require.Len(t, titleOnly, 1)
 	require.Equal(t, sameTitle.ID, titleOnly[0].Issue.ID)
 	require.InDelta(t, 1.0, titleOnly[0].Score, 1e-9)
+}
+
+// The look-alike candidate reads cost one statement whatever the candidate count.
+func TestLookalikeBatchReadsUseOneStatement(t *testing.T) {
+	t.Cleanup(sqlitestore.CountStatementsForTest())
+	ctx := t.Context()
+	store := openTestDB(t)
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	var ids []int64
+	var uids []string
+	for n := range 20 {
+		issue := createTesterIssueWithBody(ctx, t, store, project.ID, fmt.Sprintf("closed work %d", n), "")
+		_, _, _, err := store.CloseIssue(ctx, issue.ID, "done", "tester", "finished", nil)
+		require.NoError(t, err)
+		ids = append(ids, issue.ID)
+		uids = append(uids, issue.UID)
+	}
+	for _, n := range []int{1, 20} {
+		var claimStatements, messageStatements sqlcount.Counter
+		claims, err := store.LiveClaimsByIssues(claimStatements.Context(ctx), project.ID, ids[:n])
+		require.NoError(t, err)
+		require.Empty(t, claims)
+		require.Equal(t, int64(1), claimStatements.Count(), "live claims for %d issues", n)
+
+		messages, err := store.LatestCloseMessages(messageStatements.Context(ctx), project.ID, uids[:n])
+		require.NoError(t, err)
+		require.Len(t, messages, n)
+		require.Equal(t, int64(1), messageStatements.Count(), "close messages for %d issues", n)
+	}
 }

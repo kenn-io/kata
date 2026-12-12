@@ -573,6 +573,14 @@ type LookalikeCandidate struct {
 	IssueRef
 	Score      float64 `json:"score" doc:"Similarity from 0 to 1; 0.7 or more is a match."`
 	ExactTitle bool    `json:"exact_title" doc:"True when both titles have the same two or more words, whatever their case, punctuation or order."`
+	// Metadata must keep the key "metadata": the scoped response transformer
+	// projects notify.* slots under that key, error envelopes included.
+	ClosedReason *string     `json:"closed_reason,omitempty"`
+	Owner        *string     `json:"owner,omitempty"`
+	Metadata     db.JSONBlob `json:"metadata"`
+	Labels       []string    `json:"labels"`
+	Holder       string      `json:"holder,omitempty" doc:"Holder of the issue's live lease in a hub or spoke project."`
+	CloseMessage string      `json:"close_message,omitempty" doc:"First 160 characters of the close message; omitted for issue-scoped, project-restricted and embedded-host callers."`
 }
 
 // ListIssuesRequest is GET /api/v1/projects/{id}/issues. Priority and

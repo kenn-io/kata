@@ -230,7 +230,11 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 				return nil, err
 			}
 			if len(matches) > 0 {
-				return nil, duplicateCandidatesError(lookalikeCandidates(project.Name, matches))
+				candidates, err := lookalikeCandidates(ctx, cfg, in.ProjectID, project.Name, matches)
+				if err != nil {
+					return nil, err
+				}
+				return nil, duplicateCandidatesError(candidates)
 			}
 		}
 		var archivedTarget *db.LinkTargetArchivedError
@@ -1764,18 +1768,79 @@ func matchLookalikes(ctx context.Context, cfg ServerConfig, in *api.CreateIssueR
 	return matched, nil
 }
 
+// lookalikeCloseMessageRunes bounds the close prose a candidate carries.
+const lookalikeCloseMessageRunes = 160
+
 // lookalikeCandidates builds the candidate list a create returns for its
-// look-alike matches.
-func lookalikeCandidates(projectName string, matches []lookalikeMatch) []api.LookalikeCandidate {
-	candidates := make([]api.LookalikeCandidate, len(matches))
+// look-alike matches. Labels, lease holders and close messages are read once
+// for the whole list, so the cost does not grow with the number of matches.
+func lookalikeCandidates(ctx context.Context, cfg ServerConfig, projectID int64, projectName string, matches []lookalikeMatch) ([]api.LookalikeCandidate, error) {
+	ids := make([]int64, len(matches))
+	var closedUIDs []string
 	for i, m := range matches {
-		candidates[i] = api.LookalikeCandidate{
-			IssueRef:   issueRefFromDB(m.issue, projectName),
-			Score:      m.score,
-			ExactTitle: m.exactTitle,
+		ids[i] = m.issue.ID
+		if m.issue.Status == "closed" {
+			closedUIDs = append(closedUIDs, m.issue.UID)
 		}
 	}
-	return candidates
+	labels, err := cfg.DB.LabelsByIssues(ctx, projectID, ids)
+	if err != nil {
+		return nil, internalAPIError(err)
+	}
+	// Leases exist only in hub and spoke projects, as on show.
+	var claims map[int64]db.IssueClaim
+	leased, err := showIssueClaimRelevant(ctx, cfg.DB, projectID)
+	if err != nil {
+		return nil, internalAPIError(err)
+	}
+	if leased {
+		if claims, err = cfg.DB.LiveClaimsByIssues(ctx, projectID, ids); err != nil {
+			return nil, internalAPIError(err)
+		}
+	}
+	// Close prose is history content. A caller with restricted reads may not
+	// see every event of an issue, so it gets no close message, as it gets no
+	// successor.
+	var closeMessages map[string]string
+	if len(closedUIDs) > 0 && !notificationReadRestricted(ctx) {
+		if closeMessages, err = cfg.DB.LatestCloseMessages(ctx, projectID, closedUIDs); err != nil {
+			return nil, internalAPIError(err)
+		}
+	}
+	now := time.Now().UTC()
+	candidates := make([]api.LookalikeCandidate, len(matches))
+	for i, m := range matches {
+		candidate := api.LookalikeCandidate{
+			IssueRef:     issueRefFromDB(m.issue, projectName),
+			Score:        m.score,
+			ExactTitle:   m.exactTitle,
+			ClosedReason: m.issue.ClosedReason,
+			Owner:        m.issue.Owner,
+			Metadata:     m.issue.Metadata,
+			Labels:       labels[m.issue.ID],
+			CloseMessage: runePrefix(closeMessages[m.issue.UID], lookalikeCloseMessageRunes),
+		}
+		if candidate.Labels == nil {
+			candidate.Labels = []string{}
+		}
+		// The read does not expire timed leases; one past its expiry is not held.
+		if claim, ok := claims[m.issue.ID]; ok && (claim.ClaimKind != "timed" || claim.ExpiresAt == nil || claim.ExpiresAt.After(now)) {
+			candidate.Holder = claim.Holder
+		}
+		candidates[i] = candidate
+	}
+	return candidates, nil
+}
+
+// runePrefix returns the first n runes of s.
+func runePrefix(s string, n int) string {
+	for i := range s {
+		if n == 0 {
+			return s[:i]
+		}
+		n--
+	}
+	return s
 }
 
 // duplicateCandidatesError is the 409 a create gets when look-alikes exist.

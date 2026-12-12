@@ -411,6 +411,39 @@ func (d *Store) RecentSameMessageClose(
 	return nil, nil
 }
 
+// LatestCloseMessages returns the message of each issue's latest issue.closed
+// event in projectID. An issue reopened since, or never closed there, is absent.
+func (d *Store) LatestCloseMessages(ctx context.Context, projectID int64, issueUIDs []string) (map[string]string, error) {
+	messages := make(map[string]string, len(issueUIDs))
+	if len(issueUIDs) == 0 {
+		return messages, nil
+	}
+	encoded, err := json.Marshal(issueUIDs)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := d.QueryContext(ctx, `SELECT issue_uid, type, payload FROM events
+ WHERE project_id = ? AND type IN ('issue.closed', 'issue.reopened')
+   AND issue_uid IN (SELECT value FROM json_each(?))
+ ORDER BY issue_uid, hlc_physical_ms DESC, hlc_counter DESC, id DESC`, projectID, string(encoded))
+	if err != nil {
+		return nil, fmt.Errorf("latest close messages: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	latest := db.NewLatestCloseMessages(messages)
+	for rows.Next() {
+		var issueUID, eventType, payload string
+		if err := rows.Scan(&issueUID, &eventType, &payload); err != nil {
+			return nil, fmt.Errorf("latest close messages: %w", err)
+		}
+		latest.Add(issueUID, eventType, payload)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("latest close messages: %w", err)
+	}
+	return messages, nil
+}
+
 // MaxLocalOriginEventID returns the largest events.id row whose project_id
 // matches and whose origin_instance_uid is this database's instance. Federation
 // uses it to seed the push cursor at "everything we authored so far". Returns 0

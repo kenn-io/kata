@@ -56,6 +56,8 @@ type scenario struct {
 }
 
 var storageScenarios = []scenario{
+	{name: "live claims by issues", methods: []string{"CreateProject", "CreateIssue", "AcquireClaim", "ReleaseClaim", "LiveClaimsByIssues"}, run: checkLiveClaimsByIssues},
+	{name: "latest close messages", methods: []string{"CreateProject", "CreateIssue", "CloseIssue", "ReopenIssue", "LatestCloseMessages"}, run: checkLatestCloseMessages},
 	{name: "comment display", run: checkCommentDisplay},
 	{name: "comment display moved export", runWithBackend: checkCommentDisplayMovedExport},
 	{name: "event teammate", runWithBackend: checkEventTeammate},

@@ -218,7 +218,7 @@ func TestMatchLookalikesConflictMessageCountsClosedCandidates(t *testing.T) {
 
 		matches, err := matchLookalikes(t.Context(), ServerConfig{DB: store}, in)
 		require.NoError(t, err)
-		apiErr := duplicateCandidatesError(lookalikeCandidates("example-project", matches))
+		apiErr := duplicateCandidatesError(make([]api.LookalikeCandidate, len(matches)))
 
 		assert.Equal(t, 409, apiErr.Status)
 		assert.Equal(t, "duplicate_candidates", apiErr.Code)
@@ -234,10 +234,70 @@ func TestMatchLookalikesConflictMessageCountsClosedCandidates(t *testing.T) {
 
 		matches, err := matchLookalikes(t.Context(), ServerConfig{DB: store}, in)
 		require.NoError(t, err)
-		apiErr := duplicateCandidatesError(lookalikeCandidates("example-project", matches))
+		apiErr := duplicateCandidatesError(make([]api.LookalikeCandidate, len(matches)))
 
 		assert.Equal(t, 409, apiErr.Status)
 		assert.Equal(t, "2 existing issues match this title", apiErr.Message)
 		assert.NotContains(t, apiErr.Message, "open")
 	})
+}
+
+type lookalikeReadCountingStore struct {
+	db.Storage
+	labels, claims, closeMessages int
+}
+
+func (s *lookalikeReadCountingStore) LabelsByIssues(ctx context.Context, projectID int64, issueIDs []int64) (map[int64][]string, error) {
+	s.labels++
+	return s.Storage.LabelsByIssues(ctx, projectID, issueIDs)
+}
+
+func (s *lookalikeReadCountingStore) LiveClaimsByIssues(ctx context.Context, projectID int64, issueIDs []int64) (map[int64]db.IssueClaim, error) {
+	s.claims++
+	return s.Storage.LiveClaimsByIssues(ctx, projectID, issueIDs)
+}
+
+func (s *lookalikeReadCountingStore) LatestCloseMessages(ctx context.Context, projectID int64, issueUIDs []string) (map[string]string, error) {
+	s.closeMessages++
+	return s.Storage.LatestCloseMessages(ctx, projectID, issueUIDs)
+}
+
+// Enriching candidates costs the same store reads for one match as for twenty.
+func TestLookalikeCandidatesBatchesReads(t *testing.T) {
+	ctx := t.Context()
+	store := newReconcilerTestStore(t)
+	closedMatches := func(projectName string, federated bool) (db.Project, []lookalikeMatch) {
+		project, err := store.CreateProject(ctx, projectName)
+		require.NoError(t, err)
+		if federated {
+			_, err = store.EnableProjectFederation(ctx, project.ID, "tester")
+			require.NoError(t, err)
+		}
+		matches := make([]lookalikeMatch, 20)
+		for i := range matches {
+			issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("closed work %d", i), Author: "tester"})
+			require.NoError(t, err)
+			closed, _, _, err := store.CloseIssue(ctx, issue.ID, "done", "tester", "finished", nil)
+			require.NoError(t, err)
+			matches[i] = lookalikeMatch{issue: closed, score: 1}
+		}
+		return project, matches
+	}
+	hub, hubMatches := closedMatches("hub-project", true)
+	for _, n := range []int{1, 20} {
+		counting := &lookalikeReadCountingStore{Storage: store}
+
+		candidates, err := lookalikeCandidates(ctx, ServerConfig{DB: counting}, hub.ID, hub.Name, hubMatches[:n])
+
+		require.NoError(t, err)
+		require.Len(t, candidates, n)
+		assert.Equal(t, "finished", candidates[n-1].CloseMessage)
+		assert.Equal(t, lookalikeReadCountingStore{Storage: store, labels: 1, claims: 1, closeMessages: 1}, *counting, "%d candidates", n)
+	}
+
+	local, localMatches := closedMatches("example-project", false)
+	counting := &lookalikeReadCountingStore{Storage: store}
+	_, err := lookalikeCandidates(ctx, ServerConfig{DB: counting}, local.ID, local.Name, localMatches)
+	require.NoError(t, err)
+	assert.Zero(t, counting.claims, "a project without leases needs no lease read")
 }
