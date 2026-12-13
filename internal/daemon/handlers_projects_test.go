@@ -1939,3 +1939,29 @@ func TestInit_RemoteDoesNotJoinSameNamedLocalRepository(t *testing.T) {
 	assert.Equal(t, "work-co-api", work)
 	assert.NotEqual(t, localID, workID)
 }
+
+func TestInit_RestrictedCallerSkipsHiddenProjectName(t *testing.T) {
+	env := testenv.New(t)
+	f := newProjectAccessFixture(t, env.DB)
+	hidden, err := env.DB.CreateProject(t.Context(), "api")
+	require.NoError(t, err)
+	_, _, err = env.DB.SetProjectAccessPolicy(t.Context(), db.ProjectAccessPolicy{
+		ProjectUID: hidden.UID, Visibility: "teams", TeamUIDs: []string{f.team.UID},
+	}, "admin")
+	require.NoError(t, err)
+	alias := map[string]any{"identity": "github.com/work-co/api", "kind": "git"}
+
+	status, _, body := f.request(t, http.MethodPost, "/api/v1/projects/resolve", "nonmember",
+		map[string]any{"alias": alias}, nil)
+	envelope := assertAPIError(t, status, body, http.StatusNotFound, "project_not_initialized")
+	assert.Contains(t, envelope.Error.Hint, `"work-co-api"`)
+
+	status, _, body = f.request(t, http.MethodPost, "/api/v1/projects", "nonmember",
+		map[string]any{"alias": alias}, nil)
+	require.Equal(t, http.StatusOK, status, string(body))
+	created, err := env.DB.ProjectByName(t.Context(), "work-co-api")
+	require.NoError(t, err)
+	bound, err := env.DB.AliasByIdentity(t.Context(), "github.com/work-co/api")
+	require.NoError(t, err)
+	assert.Equal(t, created.ID, bound.ProjectID)
+}

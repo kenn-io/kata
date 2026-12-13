@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -141,6 +142,8 @@ type fakeDaemon struct {
 	mu        sync.Mutex
 	lastReq   map[string]any
 	srv       *httptest.Server
+	// apiVersion is the schema version health reports; empty means current.
+	apiVersion string
 	onRequest func()
 }
 
@@ -150,7 +153,7 @@ func newFakeDaemon(t *testing.T) *fakeDaemon {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/health", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "api_schema_version": daemon.APISchemaVersion})
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "api_schema_version": cmp.Or(f.apiVersion, daemon.APISchemaVersion)})
 	})
 	mux.HandleFunc("/api/v1/projects", func(w http.ResponseWriter, r *http.Request) {
 		bs, _ := io.ReadAll(r.Body)
@@ -1225,4 +1228,18 @@ func TestInit_SameRepoNameOnAnotherRemoteWritesLongerName(t *testing.T) {
 	assert.Equal(t, "api", personal)
 	assert.Equal(t, "work-co-api", work)
 	assert.Equal(t, "work-co-api", again)
+}
+
+func TestInit_OlderDaemonGetsDerivedName(t *testing.T) {
+	resetFlags(t)
+	daemonStub := newFakeDaemon(t)
+	daemonStub.apiVersion = "0.127.0"
+	dir := t.TempDir()
+	runGit(t, dir, "init", "--quiet")
+	runGit(t, dir, "remote", "add", "origin", "https://github.com/work-co/api.git")
+
+	_, err := callInit(t.Context(), daemonStub.srv.URL, dir, callInitOpts{})
+
+	require.NoError(t, err)
+	assert.Equal(t, "api", daemonStub.request()["name"])
 }

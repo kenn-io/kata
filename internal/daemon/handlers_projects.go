@@ -944,8 +944,8 @@ func gitInitName(ctx context.Context, store db.Storage, info config.AliasInfo) (
 		if err != nil {
 			return "", internalAPIError(err)
 		}
-		if err := authorizeIssueScopedProject(ctx, project); err != nil {
-			return "", err
+		if authorizeIssueScopedProject(ctx, project) != nil {
+			continue // another caller's project holds the name
 		}
 		aliases, err := store.ProjectAliases(ctx, project.ID)
 		if err != nil {
