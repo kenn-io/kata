@@ -2397,6 +2397,8 @@ func ownerEqual(a, b *string) bool {
 	return *a == *b
 }
 
+// ownerHandedOffTx reports whether p.HandoffActor handed the issue to someone
+// else, going by the newest event that wrote the issue's owner.
 func ownerHandedOffTx(ctx context.Context, tx *sql.Tx, issue db.Issue, p db.ClaimOwnerParams) (bool, error) {
 	if issue.Owner == nil || p.HandoffActor == "" {
 		return false, nil
@@ -2415,7 +2417,9 @@ func ownerHandedOffTx(ctx context.Context, tx *sql.Tx, issue db.Issue, p db.Clai
 	if err != nil {
 		return false, fmt.Errorf("read last owner event: %w", err)
 	}
-	return p.HandedOffBy(assignedOwner, eventType, actor), nil
+	// The current owner can differ from the recorded one after an author rewrite.
+	return assignedOwner != "" && assignedOwner != p.HandoffActor &&
+		eventType == "issue.assigned" && actor == p.HandoffActor, nil
 }
 
 // ClaimOwner atomically acquires or renews an assignment. Expired assignments

@@ -344,7 +344,6 @@
   async function updateOwner(value: string): Promise<boolean> {
     if (actionsDisabled) return false
     const owner = value.trim()
-    if (owner === (issue.issue.owner ?? '')) return true
     const mutationUID = uid()
     const generation = draftResetGeneration
     const editVersion = ownerEditVersion

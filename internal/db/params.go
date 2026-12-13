@@ -271,17 +271,9 @@ type ClaimOwnerParams struct {
 	TTL       time.Duration
 	Now       time.Time
 	// HandoffActor, when set, lets a claim replace an owner that this actor
-	// assigned to someone else, as long as no later event wrote the owner. Only
-	// SQLite applies it: the daemon leaves it empty on a shared database.
+	// assigned to someone else, as long as no later event wrote the owner.
+	// PostgreSQL ignores it.
 	HandoffActor string
-}
-
-// HandedOffBy reports whether p.HandoffActor handed the issue to someone else,
-// given the newest event that wrote the issue's owner and the owner that event
-// recorded. The current owner can differ after an author rewrite.
-func (p ClaimOwnerParams) HandedOffBy(assignedOwner, eventType, eventActor string) bool {
-	return p.HandoffActor != "" && assignedOwner != "" && assignedOwner != p.HandoffActor &&
-		eventType == "issue.assigned" && eventActor == p.HandoffActor
 }
 
 // ClaimResult contains the result of a ClaimOwner operation. Event is the

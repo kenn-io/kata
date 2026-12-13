@@ -146,18 +146,8 @@ func TestCloseRequiresEvidenceMatchesEffectiveTUIBypass(t *testing.T) {
 	require.True(t, closeRequiresEvidence(WithPrincipal(t.Context(), Principal{Kind: PrincipalStaticToken})))
 }
 
-// sharedWakeStore stands for a store that several daemons can share.
-type sharedWakeStore struct{ db.Storage }
-
-func (sharedWakeStore) PublishFederationPollWake(context.Context, string) error { return nil }
-
-func (sharedWakeStore) ListenFederationPollWake(ctx context.Context, _ func(), _ func(string)) error {
-	<-ctx.Done()
-	return ctx.Err()
-}
-
 // The task page's name is this computer's user only on a daemon that
-// authenticates no callers and shares neither its database nor the project.
+// authenticates no callers and does not share the project.
 func TestClaimHandoffActor(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -169,7 +159,6 @@ func TestClaimHandoffActor(t *testing.T) {
 		{name: "local daemon", want: webLocalActor},
 		{name: "request from another computer", remote: true},
 		{name: "shared token", configure: func(c *ServerConfig) { c.Auth.Token = "example-token" }},
-		{name: "shared database", configure: func(c *ServerConfig) { c.DB = sharedWakeStore{c.DB} }},
 		{name: "federated project", federated: true},
 		{name: "host access", configure: func(c *ServerConfig) {
 			c.HostAccess = struct{ HostAccessController }{}
