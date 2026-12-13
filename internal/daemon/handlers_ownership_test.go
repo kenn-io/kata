@@ -591,6 +591,24 @@ func TestClaim_AlreadyOwnedByDifferentActor(t *testing.T) {
 	assert.Equal(t, 409, resp.StatusCode)
 }
 
+func TestClaim_TakesOwnerHandedOffInPage(t *testing.T) {
+	env := testenv.New(t)
+	pid, n := setupOneIssue(t, env)
+	resp, _ := postAssign(t, env, pid, n, "kata-web", "claude")
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	resp, raw := envDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
+		map[string]any{"actor": "claude-code", "if_unowned": true}, nil)
+
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
+	var out api.ClaimResponseBody
+	require.NoError(t, json.Unmarshal(raw, &out))
+	assert.True(t, out.Changed)
+	require.NotNil(t, out.Event)
+	require.NotNil(t, out.Issue.Owner)
+	assert.Equal(t, "claude-code", *out.Issue.Owner)
+}
+
 func TestClaim_ForceReassign(t *testing.T) {
 	env := testenv.New(t)
 	pid, n := setupOneIssue(t, env)

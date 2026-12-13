@@ -270,6 +270,10 @@ type ClaimOwnerParams struct {
 	IfUnowned bool
 	TTL       time.Duration
 	Now       time.Time
+	// HandoffActor, when set, lets a claim replace an owner that this actor
+	// assigned to someone else, as long as no later event wrote the owner.
+	// PostgreSQL ignores it.
+	HandoffActor string
 }
 
 // ClaimResult contains the result of a ClaimOwner operation. Event is the
