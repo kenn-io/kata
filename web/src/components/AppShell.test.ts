@@ -2503,6 +2503,38 @@ describe('AppShell', () => {
     expect(handle.getAttribute('aria-valuenow')).toBe('700')
   })
 
+  test.each([true, false])('offers Mark handled only to writers (writer: %s)', (canMutate) => {
+    const selected = snapshot()
+    selected.selected = {
+      state: 'available',
+      issue: { ...selected.collection[0]!, metadata: { 'work.attention': 'needs-human' } },
+      comments: [],
+      labels: [],
+      links: [],
+      recurrences: [],
+      history: [],
+    }
+
+    render(AppShell, {
+      props: {
+        route: {
+          kind: 'kata',
+          issueUID: '01J00000000000000000000001',
+          graph: false,
+          filters: { status: [], owner: [], label: [], relationship: [] },
+        },
+        snapshot: selected,
+        loading: false,
+        ...mutationProps({ canMutate, onMoveBoardIssue: vi.fn(async () => true) }),
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      },
+    })
+
+    const detail = within(screen.getByRole('region', { name: 'Task detail' }))
+    expect(detail.queryByRole('button', { name: 'Mark handled' }) !== null).toBe(canMutate)
+  })
+
   test('renders accepted selected authority and forwards detail edits', async () => {
     const selected = snapshot()
     selected.selected = {

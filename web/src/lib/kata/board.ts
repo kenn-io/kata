@@ -152,6 +152,12 @@ export function planBoardMove(
   return plan
 }
 
+/** Handling a task where it stands: clear what asked for a human, move nothing. */
+export function planMarkHandled(issue: KataTaskSummary, context: BoardContext = {}): BoardMovePlan {
+  const stays = isClaimed(issue, context.now ?? new Date()) ? 'in-progress' : 'open'
+  return { clearAttention: clearSignals(issue, stays, context.viewer) }
+}
+
 /** The columns a card can move to, in board order. */
 export function moveTargets(issue: KataTaskSummary, context: BoardContext = {}): BoardColumnID[] {
   return boardColumnOrder.filter((id) => planBoardMove(issue, id, context) !== undefined)

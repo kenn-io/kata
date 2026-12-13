@@ -1730,6 +1730,7 @@
         {onPatchMetadata}
         {onAddComment}
         mutationError={captureOpen ? undefined : mutationMessage}
+        onMarkHandled={canMutate ? onMoveBoardIssue : undefined}
         {selectedCommentUID}
         {returnComment}
         {onEditIssue}
