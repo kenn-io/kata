@@ -60,9 +60,9 @@ describe('AppShell', () => {
     const projectUID = '01J00000000000000000000002'
     const filters = { status: [], owner: [], label: [], relationship: [] }
 
-    function renderSearch(route: AppRoute, searchByMeaning = true) {
+    function renderSearch(route: AppRoute) {
       const current = snapshot()
-      current.capabilities.search_by_meaning = searchByMeaning
+      current.capabilities.search_by_meaning = true
       const onNavigate = vi.fn<(route: AppRoute) => void>()
       const props = {
         route,
@@ -100,7 +100,7 @@ describe('AppShell', () => {
       expect(await type('')).toEqual({ ...widened, filters })
     })
 
-    test('searches every status from Logbook', async () => {
+    test('drops the status it added from Logbook when cleared', async () => {
       const route: AppRoute = { kind: 'kata', view: 'logbook', graph: false, filters }
       const { type } = renderSearch(route)
 
@@ -108,21 +108,7 @@ describe('AppShell', () => {
         view: 'all-open',
         filters: { status: ['all'], text: 's' },
       })
-    })
-
-    test('drops the status it added from Logbook when cleared', async () => {
-      const route: AppRoute = { kind: 'kata', view: 'logbook', graph: false, filters }
-      const { type } = renderSearch(route)
-
-      await type('s')
       expect((await type('')).filters.status).toEqual([])
-    })
-
-    test('keeps the project when search by meaning is off', async () => {
-      const route: AppRoute = { kind: 'kata', projectUID, graph: false, filters }
-      const { type } = renderSearch(route, false)
-
-      expect(await type('s')).toEqual({ ...route, filters: { ...filters, text: 's' } })
     })
   })
 

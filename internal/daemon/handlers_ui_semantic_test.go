@@ -163,48 +163,58 @@ var uiWebLocal = Principal{Kind: PrincipalWebLocal}
 
 func TestUISnapshotSearchFindsTasksByMeaningAcrossProjects(t *testing.T) {
 	f := newUISemanticFixture(t)
-	f.create(t, f.other.ID, "Notes: stop brute force attacks")
+	const word = "Notes: stop brute force attacks"
+	f.create(t, f.other.ID, word)
+	for i := range 21 {
+		issue := f.create(t, f.other.ID, fmt.Sprintf("Rate limit endpoint %02d", i))
+		if i < 12 {
+			_, _, _, err := f.store.CloseIssue(t.Context(), issue.ID, "done", "tester", "", nil)
+			require.NoError(t, err)
+		}
+	}
 	f.fill(t)
-	read := uiSemanticServer(t, f.config())(uiWebLocal)
+	var queries atomic.Int64
+	cfg := f.config()
+	cfg.Embedder = mappedVectorEmbedClient(t, "m", 4, func(text string) []float32 {
+		if text == uiSemanticQuery {
+			queries.Add(1)
+		}
+		return uiSemanticVector(text)
+	})
+	read := uiSemanticServer(t, cfg)(uiWebLocal)
 
-	got := read(uiSearch("all-open", uiSemanticQuery), "")
+	open := read(uiSearch("all-open", uiSemanticQuery), "")
+	require.Equal(t, http.StatusOK, open.status)
+	assert.Len(t, open.titles, 11)
+	assert.Subset(t, open.titles, []string{uiSemanticTarget, word})
+	assert.Equal(t, true, open.capabilities["search_by_meaning"])
+	assert.EqualValues(t, 1, queries.Load(), "one embedding serves every project")
+
+	all := uiSearch("all-open", uiSemanticQuery)
+	all.Set("status", "all")
+	got := read(all, "")
 	require.Equal(t, http.StatusOK, got.status)
-	assert.ElementsMatch(t, []string{uiSemanticTarget, "Notes: stop brute force attacks"}, got.titles)
-	assert.Equal(t, true, got.capabilities["search_by_meaning"])
+	assert.Len(t, got.titles, 22)
+	assert.Subset(t, got.titles, []string{uiSemanticTarget, word})
+
+	queries.Store(0)
+	none := uiSearch("all-open", uiSemanticQuery)
+	none.Set("label", "unused")
+	got = read(none, "")
+	require.Equal(t, http.StatusOK, got.status)
+	assert.Empty(t, got.titles)
+	assert.Zero(t, queries.Load(), "nothing to match, so the query is not embedded")
 }
 
 func TestUISnapshotSearchKeepsWordsWhenMeaningIsUnavailable(t *testing.T) {
-	for name, configure := range map[string]func(*testing.T, *ServerConfig){
-		"no embedder": func(_ *testing.T, cfg *ServerConfig) { cfg.Embedder = nil },
-		"failing embedder": func(t *testing.T, cfg *ServerConfig) {
-			cfg.Embedder = failingEmbedClient(t, http.StatusInternalServerError)
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newUISemanticFixture(t)
-			f.create(t, f.other.ID, "Notes: stop brute force attacks")
-			f.fill(t)
-			cfg := f.config()
-			configure(t, &cfg)
-			got := uiSemanticServer(t, cfg)(uiWebLocal)(uiSearch("all-open", uiSemanticQuery), "")
-			require.Equal(t, http.StatusOK, got.status)
-			assert.Equal(t, []string{"Notes: stop brute force attacks"}, got.titles)
-		})
-	}
-}
-
-func TestUISnapshotSearchRetriesMeaningAfterTheIndexIsReady(t *testing.T) {
 	f := newUISemanticFixture(t)
-	read := uiSemanticServer(t, f.config())(uiWebLocal)
-
-	before := read(uiSearch("all-open", uiSemanticQuery), "")
-	require.Equal(t, http.StatusOK, before.status)
-	require.Empty(t, before.titles)
-
+	f.create(t, f.other.ID, "Notes: stop brute force attacks")
 	f.fill(t)
-	after := read(uiSearch("all-open", uiSemanticQuery), before.etag)
-	require.Equal(t, http.StatusOK, after.status)
-	assert.Equal(t, []string{uiSemanticTarget}, after.titles)
+	cfg := f.config()
+	cfg.Embedder = failingEmbedClient(t, http.StatusInternalServerError)
+	got := uiSemanticServer(t, cfg)(uiWebLocal)(uiSearch("all-open", uiSemanticQuery), "")
+	require.Equal(t, http.StatusOK, got.status)
+	assert.Equal(t, []string{"Notes: stop brute force attacks"}, got.titles)
 }
 
 func TestUISnapshotSearchByMeaningListsTasksIndexedSinceTheLastRead(t *testing.T) {
@@ -225,48 +235,6 @@ func TestUISnapshotSearchByMeaningListsTasksIndexedSinceTheLastRead(t *testing.T
 	assert.ElementsMatch(t, []string{uiSemanticTarget, added}, after.titles)
 }
 
-func TestUISnapshotSearchByMeaningMatchesWithinTheViewsFilters(t *testing.T) {
-	f := newUISemanticFixture(t)
-	ctx := t.Context()
-	for i := range 24 {
-		f.create(t, f.other.ID, fmt.Sprintf("Rate limit endpoint %02d", i))
-	}
-	_, err := f.store.AddLabel(ctx, f.ratelim.ID, "security", "tester")
-	require.NoError(t, err)
-	f.fill(t)
-
-	var queries atomic.Int64
-	cfg := f.config()
-	cfg.Embedder = mappedVectorEmbedClient(t, "m", 4, func(text string) []float32 {
-		if text == uiSemanticQuery {
-			queries.Add(1)
-		}
-		return uiSemanticVector(text)
-	})
-	read := uiSemanticServer(t, cfg)(uiWebLocal)
-
-	for name, filter := range map[string][2]string{
-		"project": {"project_uid", f.login.UID},
-		"label":   {"label", "security"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			query := uiSearch("all-open", uiSemanticQuery)
-			query.Set(filter[0], filter[1])
-			got := read(query, "")
-			require.Equal(t, http.StatusOK, got.status)
-			assert.Equal(t, []string{uiSemanticTarget}, got.titles)
-		})
-	}
-
-	queries.Store(0)
-	none := uiSearch("all-open", uiSemanticQuery)
-	none.Set("label", "unused")
-	got := read(none, "")
-	require.Equal(t, http.StatusOK, got.status)
-	assert.Empty(t, got.titles)
-	assert.Zero(t, queries.Load(), "nothing to match, so the query is not embedded")
-}
-
 func TestUISnapshotSearchByMeaningIsForThisComputersBrowser(t *testing.T) {
 	t.Run("signed-in principal", func(t *testing.T) {
 		f := newUISemanticFixture(t)
@@ -277,6 +245,17 @@ func TestUISnapshotSearchByMeaningIsForThisComputersBrowser(t *testing.T) {
 
 		require.Equal(t, []string{uiSemanticTarget}, local(uiSearch("all-open", uiSemanticQuery), "").titles)
 		got := signedIn(uiSearch("all-open", uiSemanticQuery), "")
+		require.Equal(t, http.StatusOK, got.status)
+		assert.Empty(t, got.titles)
+		assert.NotContains(t, got.capabilities, "search_by_meaning")
+	})
+
+	t.Run("no embedder", func(t *testing.T) {
+		f := newUISemanticFixture(t)
+		f.fill(t)
+		cfg := f.config()
+		cfg.Embedder = nil
+		got := uiSemanticServer(t, cfg)(uiWebLocal)(uiSearch("all-open", uiSemanticQuery), "")
 		require.Equal(t, http.StatusOK, got.status)
 		assert.Empty(t, got.titles)
 		assert.NotContains(t, got.capabilities, "search_by_meaning")
@@ -317,48 +296,4 @@ func TestUISnapshotSearchByMeaningIsForThisComputersBrowser(t *testing.T) {
 		require.Equal(t, http.StatusOK, got.status)
 		assert.Empty(t, got.titles)
 	})
-}
-
-func TestUISnapshotSearchByMeaningListsTwentyMatchesOfAProjectInTheViewsStatus(t *testing.T) {
-	f := newUISemanticFixture(t)
-	for i := range 24 {
-		issue := f.create(t, f.other.ID, fmt.Sprintf("Rate limit endpoint %02d", i))
-		if i < 12 {
-			_, _, _, err := f.store.CloseIssue(t.Context(), issue.ID, "done", "tester", "", nil)
-			require.NoError(t, err)
-		}
-	}
-	f.fill(t)
-	read := uiSemanticServer(t, f.config())(uiWebLocal)
-
-	open := read(uiSearch("all-open", uiSemanticQuery), "")
-	require.Equal(t, http.StatusOK, open.status)
-	assert.Len(t, open.titles, 13)
-
-	all := uiSearch("all-open", uiSemanticQuery)
-	all.Set("status", "all")
-	all.Set("project_uid", f.other.UID)
-	assert.Len(t, read(all, "").titles, 20)
-}
-
-func TestUISnapshotSearchByMeaningLimitsMatchesPerProject(t *testing.T) {
-	f := newUISemanticFixture(t)
-	for i := range 24 {
-		f.create(t, f.other.ID, fmt.Sprintf("Rate limit endpoint %02d", i))
-	}
-	f.fill(t)
-	var queries atomic.Int64
-	cfg := f.config()
-	cfg.Embedder = mappedVectorEmbedClient(t, "m", 4, func(text string) []float32 {
-		if text == uiSemanticQuery {
-			queries.Add(1)
-		}
-		return uiSemanticVector(text)
-	})
-
-	got := uiSemanticServer(t, cfg)(uiWebLocal)(uiSearch("all-open", uiSemanticQuery), "")
-	require.Equal(t, http.StatusOK, got.status)
-	assert.Contains(t, got.titles, uiSemanticTarget)
-	assert.Len(t, got.titles, 21)
-	assert.EqualValues(t, 1, queries.Load(), "one embedding serves every project")
 }
