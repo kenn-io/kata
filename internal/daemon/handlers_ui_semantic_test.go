@@ -323,7 +323,7 @@ func TestUISnapshotSearchByMeaningIsForThisComputersBrowser(t *testing.T) {
 	})
 }
 
-func TestUISnapshotSearchByMeaningListsTwentyMatchesOfTheViewsStatus(t *testing.T) {
+func TestUISnapshotSearchByMeaningListsTwentyMatchesOfAProjectInTheViewsStatus(t *testing.T) {
 	f := newUISemanticFixture(t)
 	for i := range 24 {
 		issue := f.create(t, f.other.ID, fmt.Sprintf("Rate limit endpoint %02d", i))
@@ -341,5 +341,28 @@ func TestUISnapshotSearchByMeaningListsTwentyMatchesOfTheViewsStatus(t *testing.
 
 	all := uiSearch("all-open", uiSemanticQuery)
 	all.Set("status", "all")
+	all.Set("project_uid", f.other.UID)
 	assert.Len(t, read(all, "").titles, 20)
+}
+
+func TestUISnapshotSearchByMeaningLimitsMatchesPerProject(t *testing.T) {
+	f := newUISemanticFixture(t)
+	for i := range 24 {
+		f.create(t, f.other.ID, fmt.Sprintf("Rate limit endpoint %02d", i))
+	}
+	f.fill(t)
+	var queries atomic.Int64
+	cfg := f.config()
+	cfg.Embedder = mappedVectorEmbedClient(t, "m", 4, func(text string) []float32 {
+		if text == uiSemanticQuery {
+			queries.Add(1)
+		}
+		return uiSemanticVector(text)
+	})
+
+	got := uiSemanticServer(t, cfg)(uiWebLocal)(uiSearch("all-open", uiSemanticQuery), "")
+	require.Equal(t, http.StatusOK, got.status)
+	assert.Contains(t, got.titles, uiSemanticTarget)
+	assert.Len(t, got.titles, 21)
+	assert.EqualValues(t, 1, queries.Load(), "one embedding serves every project")
 }

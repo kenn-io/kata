@@ -95,6 +95,22 @@ describe('AppShell', () => {
       expect(await after.type('')).toEqual(route)
     })
 
+    test.each([
+      ['an unversioned', JSON.stringify({ projectUID, addedStatus: false })],
+      ['a later-versioned', JSON.stringify({ version: 2, projectUID, addedStatus: false })],
+      ['a misshapen', JSON.stringify({ version: 1, projectUID: 7, addedStatus: false })],
+      ['an unreadable', '{'],
+    ])('ignores %s stored starting place', async (_name, stored) => {
+      const route: AppRoute = { kind: 'kata', projectUID, graph: false, filters }
+      const before = renderSearch(route)
+      const searching = await before.type('st')
+      before.unmount()
+      sessionStorage.setItem('kata.web.search-origin.direct', stored)
+
+      const after = renderSearch(searching)
+      expect(await after.type('')).toEqual({ ...searching, filters })
+    })
+
     test('forgets where a search started once it is left another way', async () => {
       const route: AppRoute = { kind: 'kata', projectUID, graph: false, filters }
       const before = renderSearch(route)

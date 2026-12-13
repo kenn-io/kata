@@ -55,9 +55,6 @@ type normalizedUISnapshotIntent struct {
 	// SearchByMeaning keeps results that hold meaning matches away from
 	// principals who only get word matches.
 	SearchByMeaning bool `json:"search_by_meaning,omitempty"`
-	// MeaningMissed marks the validator of a response whose meaning search
-	// failed, so the next request never matches it.
-	MeaningMissed bool `json:"meaning_missed,omitempty"`
 }
 
 func (in normalizedUISnapshotIntent) storeQuery() db.UISnapshotQuery {
@@ -466,8 +463,9 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 }
 
 // uiMeaningMatches returns the issues that match the query's text by meaning,
-// among those its other filters keep. Projects that may not be embedded, and
-// projects shared directly from a hub, keep word matches only.
+// among those its other filters keep, with its own match limit for each
+// project. Projects that may not be embedded, and projects shared directly from
+// a hub, keep word matches only.
 func uiMeaningMatches(ctx context.Context, cfg ServerConfig, query db.UISnapshotQuery) ([]int64, error) {
 	text := query.Text
 	// Filtering before the match limit keeps closer tasks outside the view
@@ -479,9 +477,9 @@ func uiMeaningMatches(ctx context.Context, cfg ServerConfig, query db.UISnapshot
 	if err != nil || len(view.Issues) == 0 {
 		return nil, err
 	}
-	allowedIDs := make([]int64, 0, len(view.Issues))
+	candidates := make(map[int64][]int64)
 	for _, issue := range view.Issues {
-		allowedIDs = append(allowedIDs, issue.ID)
+		candidates[issue.ProjectID] = append(candidates[issue.ProjectID], issue.ID)
 	}
 	projects, err := cfg.DB.ListProjects(ctx)
 	if err != nil {
@@ -497,9 +495,9 @@ func uiMeaningMatches(ctx context.Context, cfg ServerConfig, query db.UISnapshot
 			spokes[binding.ProjectID] = true
 		}
 	}
-	searched := make([]string, 0, len(projects))
+	searched := make([]db.Project, 0, len(projects))
 	for _, project := range projects {
-		if spokes[project.ID] || query.ProjectUID != "" && project.UID != query.ProjectUID {
+		if spokes[project.ID] || len(candidates[project.ID]) == 0 {
 			continue
 		}
 		if cfg.EmbeddingProjectAllowed != nil {
@@ -511,20 +509,27 @@ func uiMeaningMatches(ctx context.Context, cfg ServerConfig, query db.UISnapshot
 				continue
 			}
 		}
-		searched = append(searched, project.UID)
+		searched = append(searched, project)
 	}
 	if len(searched) == 0 {
 		return nil, nil
 	}
-	hits, _, err := runVectorLeg(db.WithAuthorizedProjects(ctx, searched), cfg.DB, cfg.VectorIndex, cfg.Embedder,
-		hybridParams{Query: text, Limit: uiMeaningMatchLimit, AllowedIssueIDs: allowedIDs},
-		uiMeaningMatchLimit)
+	key, embedded, err := embedSearchQuery(ctx, cfg.VectorIndex, cfg.Embedder, text)
 	if err != nil {
 		return nil, err
 	}
-	ids := make([]int64, 0, len(hits))
-	for _, hit := range hits {
-		ids = append(ids, hit.Issue.ID)
+	var ids []int64
+	for _, project := range searched {
+		hits, _, err := searchVectorIndex(db.WithAuthorizedProjects(ctx, []string{project.UID}),
+			cfg.DB, cfg.VectorIndex, key, embedded,
+			hybridParams{ProjectID: project.ID, Limit: uiMeaningMatchLimit, AllowedIssueIDs: candidates[project.ID]},
+			uiMeaningMatchLimit)
+		if err != nil {
+			return nil, err
+		}
+		for _, hit := range hits {
+			ids = append(ids, hit.Issue.ID)
+		}
 	}
 	return ids, nil
 }

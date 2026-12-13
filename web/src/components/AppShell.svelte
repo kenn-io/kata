@@ -397,16 +397,38 @@
   let searchTarget = $state<SearchPlace>()
   // Where that search started. It is stored so it outlives a reload.
   type SearchOrigin = SearchPlace & { addedStatus: boolean }
+  const searchOriginVersion = 1
   function searchOriginKey(): string {
     return `kata.web.search-origin.${activeDaemonID ?? 'direct'}`
   }
   function loadSearchOrigin(): SearchOrigin | undefined {
     const stored = globalThis.sessionStorage?.getItem(searchOriginKey())
-    return stored ? (JSON.parse(stored) as SearchOrigin) : undefined
+    if (!stored) return undefined
+    let value: unknown
+    try {
+      value = JSON.parse(stored)
+    } catch {
+      return undefined
+    }
+    return isStoredSearchOrigin(value) ? value : undefined
+  }
+  function isStoredSearchOrigin(value: unknown): value is SearchOrigin {
+    if (typeof value !== 'object' || value === null) return false
+    const { version, view, projectUID, addedStatus } = value as Record<string, unknown>
+    return (
+      version === searchOriginVersion &&
+      typeof addedStatus === 'boolean' &&
+      (view === undefined || typeof view === 'string') &&
+      (projectUID === undefined || typeof projectUID === 'string')
+    )
   }
   function saveSearchOrigin(origin: SearchOrigin | undefined): void {
-    if (origin) globalThis.sessionStorage?.setItem(searchOriginKey(), JSON.stringify(origin))
-    else globalThis.sessionStorage?.removeItem(searchOriginKey())
+    if (!origin) {
+      globalThis.sessionStorage?.removeItem(searchOriginKey())
+      return
+    }
+    const stored = { version: searchOriginVersion, ...origin }
+    globalThis.sessionStorage?.setItem(searchOriginKey(), JSON.stringify(stored))
   }
   // Leaving a search by any route forgets where it started.
   $effect(() => {
