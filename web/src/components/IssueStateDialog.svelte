@@ -51,7 +51,6 @@
 
   async function completeIssue(request: KataTaskCloseRequest): Promise<boolean> {
     pending = true
-    refused = false
     try {
       const ok = await onCloseIssue(request)
       refused = !ok
