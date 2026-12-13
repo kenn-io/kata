@@ -26,6 +26,7 @@ type UICapabilities struct {
 	AllowedActions        []string       `json:"allowed_actions,omitempty"`
 	CloseRequiresEvidence bool           `json:"close_requires_evidence,omitempty,omitzero"`
 	TokenAuditRead        bool           `json:"token_audit_read,omitempty,omitzero"`
+	SearchByMeaning       bool           `json:"search_by_meaning,omitempty,omitzero" doc:"Snapshot text search also lists tasks that match by meaning, from every project on this computer."`
 }
 
 // UISnapshotRequest is the normalized route and projection intent accepted by

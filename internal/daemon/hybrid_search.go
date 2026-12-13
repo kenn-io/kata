@@ -215,20 +215,23 @@ func (p hybridParams) retrievalLimit() int {
 // ceiling, so the leg's short result is a limit of the retrieval depth rather
 // than of the corpus.
 func runVectorLeg(ctx context.Context, store db.Storage, idx *vector.Index, emb *embedding.Client, p hybridParams, fetch int) ([]db.SearchCandidate, bool, error) {
-	project, err := store.ProjectByID(ctx, p.ProjectID)
-	if err != nil {
-		return nil, false, err
-	}
-	if err := authorizeProjectTarget(ctx, project.UID); err != nil {
-		return nil, false, err
-	}
-	// The vector index ranks only the searched project's chunks, so another
-	// project's closer chunks cannot starve this one out of the window.
-	ctx = db.WithAuthorizedProjects(ctx, []string{project.UID})
-	if p.EmbeddingProjectAllowed != nil {
-		allowed, err := p.EmbeddingProjectAllowed(ctx, project.UID)
-		if err != nil || !allowed {
-			return nil, false, errors.New("semantic search is unavailable for this project")
+	// ProjectID 0 searches every project the caller admitted on ctx.
+	if p.ProjectID != 0 {
+		project, err := store.ProjectByID(ctx, p.ProjectID)
+		if err != nil {
+			return nil, false, err
+		}
+		if err := authorizeProjectTarget(ctx, project.UID); err != nil {
+			return nil, false, err
+		}
+		// The vector index ranks only the searched project's chunks, so another
+		// project's closer chunks cannot starve this one out of the window.
+		ctx = db.WithAuthorizedProjects(ctx, []string{project.UID})
+		if p.EmbeddingProjectAllowed != nil {
+			allowed, err := p.EmbeddingProjectAllowed(ctx, project.UID)
+			if err != nil || !allowed {
+				return nil, false, errors.New("semantic search is unavailable for this project")
+			}
 		}
 	}
 	if p.Hub != nil {
@@ -397,7 +400,7 @@ func hydrateVectorHits(ctx context.Context, store db.Storage, hits []kitvec.Hit[
 			}
 			return nil, err
 		}
-		if iss.ProjectID != p.ProjectID || (p.Status != "" && iss.Status != p.Status) {
+		if (p.ProjectID != 0 && iss.ProjectID != p.ProjectID) || (p.Status != "" && iss.Status != p.Status) {
 			continue
 		}
 		if allowed != nil {

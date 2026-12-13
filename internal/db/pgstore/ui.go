@@ -584,8 +584,13 @@ func readUIIssues(ctx context.Context, tx *sql.Tx, query db.UISnapshotQuery,
 	if query.Text != "" {
 		needle := "%" + strings.ToLower(query.Text) + "%"
 		args = append(args, needle, needle, needle)
-		statement += fmt.Sprintf(` AND (LOWER(i.title) LIKE $%d OR LOWER(i.body) LIKE $%d OR LOWER(i.short_id) LIKE $%d)`,
+		predicate := fmt.Sprintf(`LOWER(i.title) LIKE $%d OR LOWER(i.body) LIKE $%d OR LOWER(i.short_id) LIKE $%d`,
 			len(args)-2, len(args)-1, len(args))
+		if len(query.TextMatchIDs) > 0 {
+			args = append(args, query.TextMatchIDs)
+			predicate += fmt.Sprintf(` OR i.id = ANY($%d::bigint[])`, len(args))
+		}
+		statement += ` AND (` + predicate + `)`
 	}
 	if len(query.Relationships) > 0 {
 		predicates := uiPostgresRelationshipPredicates(ctx, query.Relationships, &args)

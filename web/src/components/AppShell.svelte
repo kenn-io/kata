@@ -391,11 +391,19 @@
   )
   let viewName = $derived(viewNameForRoute(route))
   let searchFilters = $derived(searchFiltersForRoute(route, viewName))
+  // Where the last search edit moved to, so the box follows the requested
+  // view while its snapshot is still loading.
+  type SearchPlace = { view: AppRoute['view'] | undefined; projectUID: string | undefined }
+  let searchTarget = $state<SearchPlace>()
+  let searchOrigin: (SearchPlace & { addedStatus: boolean }) | undefined
   let filterRoute = $derived(
     requestedRoute &&
       requestedRoute.view !== 'settings' &&
-      viewNameForRoute(requestedRoute) === viewName &&
-      requestedRoute.projectUID === route.projectUID
+      ((viewNameForRoute(requestedRoute) === viewName &&
+        requestedRoute.projectUID === route.projectUID) ||
+        (searchTarget &&
+          requestedRoute.view === searchTarget.view &&
+          requestedRoute.projectUID === searchTarget.projectUID))
       ? requestedRoute
       : route,
   )
@@ -638,6 +646,8 @@
     changed: keyof KataTaskSearchFilters,
   ): void {
     const shareable = shareableFilters(filters, viewName, changed)
+    if (changed === 'query' && snapshot.capabilities.search_by_meaning && moveSearch(shareable))
+      return
     if (filters.scope.kind === 'project') {
       navigate({
         ...withResolvedView(filterRoute),
@@ -649,6 +659,38 @@
     const next = { ...filterRoute, filters: shareable }
     delete next.projectUID
     navigate(next)
+  }
+
+  // Search by meaning covers every project, so starting a search moves to all
+  // open work across projects and emptying it returns to where it started.
+  function moveSearch(shareable: ShareableFilters): boolean {
+    const searching = Boolean(filterRoute.filters.text)
+    const next: AppRoute = { ...filterRoute, graph: false, filters: shareable }
+    delete next.view
+    delete next.projectUID
+    if (!searching && shareable.text) {
+      const fromView = viewNameForRoute(filterRoute)
+      // Logbook lists closed tasks only until a status is chosen.
+      const addedStatus = fromView === 'logbook' && shareable.status.length === 0
+      searchOrigin = {
+        view: filterRoute.view ?? (fromView === 'inbox' ? 'inbox' : undefined),
+        projectUID: filterRoute.projectUID,
+        addedStatus,
+      }
+      next.view = 'all-open'
+      if (addedStatus) next.filters = { ...shareable, status: ['all'] }
+    } else if (searching && !shareable.text && searchOrigin) {
+      if (searchOrigin.view) next.view = searchOrigin.view
+      if (searchOrigin.projectUID) next.projectUID = searchOrigin.projectUID
+      if (searchOrigin.addedStatus && shareable.status.join() === 'all')
+        next.filters = { ...shareable, status: [] }
+      searchOrigin = undefined
+    } else {
+      return false
+    }
+    searchTarget = { view: next.view, projectUID: next.projectUID }
+    navigate(next)
+    return true
   }
 
   function selectIssue(issueUID: string): void {

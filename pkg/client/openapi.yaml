@@ -9082,6 +9082,9 @@ components:
           type: string
         scope:
           $ref: "#/components/schemas/TokenScopeOut"
+        search_by_meaning:
+          description: Snapshot text search also lists tasks that match by meaning, from every project on this computer.
+          type: boolean
         token_audit_read:
           type: boolean
         updates:

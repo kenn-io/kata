@@ -26,6 +26,8 @@ const (
 	uiSnapshotLimitMax       = 1000
 	uiReferencesLimitDefault = 100
 	uiReferencesLimitMax     = 200
+	// uiMeaningMatchLimit is `kata search`'s default --limit.
+	uiMeaningMatchLimit = 20
 )
 
 type normalizedUISnapshotIntent struct {
@@ -50,6 +52,12 @@ type normalizedUISnapshotIntent struct {
 	ProjectAccessUIDs  []string `json:"project_access_uids,omitempty"`
 	ScopeProjectUID    string   `json:"scope_project_uid,omitempty"`
 	ScopeRootIssueUID  string   `json:"scope_root_issue_uid,omitempty"`
+	// SearchByMeaning keeps results that hold meaning matches away from
+	// principals who only get word matches.
+	SearchByMeaning bool `json:"search_by_meaning,omitempty"`
+	// MeaningMissed marks the validator of a response whose meaning search
+	// failed, so the next request never matches it.
+	MeaningMissed bool `json:"meaning_missed,omitempty"`
 }
 
 func (in normalizedUISnapshotIntent) storeQuery() db.UISnapshotQuery {
@@ -195,6 +203,7 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 				policy.ProjectAccessActor = decision.Actor
 				policy.ProjectAccessEpoch = decision.PolicyRevision
 			}
+			intent.SearchByMeaning = intent.Text != "" && policy.Capabilities.SearchByMeaning
 			var observedCursor *int64
 			if in.IfNoneMatch != "" {
 				cursor, err := cfg.UIStore.UIEventCursor(ctx)
@@ -300,6 +309,15 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 				cursor := cachedAuthority.Cursor
 				query.ReuseAuthorityCursor = &cursor
 			}
+			// A failed meaning search leaves this response with word matches only.
+			validatorIntent := intent
+			if intent.SearchByMeaning {
+				ids, err := uiMeaningMatches(ctx, cfg, intent)
+				if err != nil {
+					validatorIntent.MeaningMissed = true
+				}
+				query.TextMatchIDs = ids
+			}
 			// The build records into its own registry so the cache can keep the
 			// exact dependency set beside the parts it stores.
 			buildCtx := db.WithExposedIssues(ctx)
@@ -316,7 +334,7 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 					return nil, internalAPIError(err)
 				}
 			}
-			validator, err := makeUIETag(intent, data.Cursor, policy)
+			validator, err := makeUIETag(validatorIntent, data.Cursor, policy)
 			if err != nil {
 				return nil, internalAPIError(err)
 			}
@@ -328,10 +346,13 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 			if authorityReused {
 				dependencies = slices.Concat(dependencies, authorityDependencies)
 			}
-			if scopedIssueIDs == nil && !data.AuthorityReused {
+			// Caching a build that missed meaning matches would stop the next
+			// request from trying again.
+			cacheable := scopedIssueIDs == nil && !validatorIntent.MeaningMissed
+			if cacheable && !data.AuthorityReused {
 				authorityCache.put(authorityKey, data, nil, dependencies)
 			}
-			if scopedIssueIDs == nil && uiSnapshotHasEnrichment(intent) && (out.Body.Selected == nil || data.SelectedIssue == nil || !intent.IncludeHistory || data.SelectedIssue.Status != "closed" || out.Body.Selected.EffectiveCloseEvent != nil) {
+			if cacheable && uiSnapshotHasEnrichment(intent) && (out.Body.Selected == nil || data.SelectedIssue == nil || !intent.IncludeHistory || data.SelectedIssue.Status != "closed" || out.Body.Selected.EffectiveCloseEvent != nil) {
 				var closeEvent *db.Event
 				if out.Body.Selected != nil {
 					closeEvent = out.Body.Selected.EffectiveCloseEvent
@@ -444,6 +465,82 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 			}
 			return referencesResponse(data, policy, validator), nil
 		})
+}
+
+// uiMeaningMatches returns the issues that match the snapshot's text by
+// meaning, across every active project that may be embedded. Projects shared
+// directly from a hub keep word matches only.
+func uiMeaningMatches(ctx context.Context, cfg ServerConfig, intent normalizedUISnapshotIntent) ([]int64, error) {
+	projects, err := cfg.DB.ListProjects(ctx)
+	if err != nil {
+		return nil, err
+	}
+	bindings, err := cfg.DB.ListFederationBindings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	spokes := make(map[int64]bool, len(bindings))
+	for _, binding := range bindings {
+		if binding.IsDirectSpoke() {
+			spokes[binding.ProjectID] = true
+		}
+	}
+	searched := make([]string, 0, len(projects))
+	for _, project := range projects {
+		if spokes[project.ID] {
+			continue
+		}
+		if cfg.EmbeddingProjectAllowed != nil {
+			allowed, err := cfg.EmbeddingProjectAllowed(ctx, project.UID)
+			if err != nil {
+				return nil, err
+			}
+			if !allowed {
+				continue
+			}
+		}
+		searched = append(searched, project.UID)
+	}
+	if len(searched) == 0 {
+		return nil, nil
+	}
+	hits, _, err := runVectorLeg(db.WithAuthorizedProjects(ctx, searched), cfg.DB, cfg.VectorIndex, cfg.Embedder,
+		hybridParams{Query: intent.Text, Limit: uiMeaningMatchLimit, Status: uiMeaningStatus(intent)},
+		uiMeaningMatchLimit)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]int64, 0, len(hits))
+	for _, hit := range hits {
+		ids = append(ids, hit.Issue.ID)
+	}
+	return ids, nil
+}
+
+// uiMeaningStatus narrows meaning search to "open" or "closed" when the view
+// lists only one of them, so the other never takes a result slot.
+func uiMeaningStatus(intent normalizedUISnapshotIntent) string {
+	statuses := intent.Statuses
+	if len(statuses) == 0 {
+		switch intent.View {
+		case "all-open", "inbox", "today", "upcoming", "delegated", "deadlines":
+			return "open"
+		case "logbook":
+			return "closed"
+		}
+		return ""
+	}
+	only := ""
+	for _, status := range statuses {
+		if status == "ready" {
+			status = "open"
+		}
+		if (status != "open" && status != "closed") || (only != "" && status != only) {
+			return ""
+		}
+		only = status
+	}
+	return only
 }
 
 // uiReferenceProjects selects the view scope by exact name or UID, rejecting a
@@ -876,6 +973,10 @@ func effectiveUIPolicy(ctx context.Context, cfg ServerConfig, anyEnabledSpoke bo
 			policy.Capabilities.Scope = tokenScopeOut(principal.Scope)
 			policy.Capabilities.AllowedActions = issueScopedAllowedActions(policy.Capabilities.Writable)
 		}
+		// Only this computer's own browser searches by meaning across projects.
+		policy.Capabilities.SearchByMeaning = principal.Kind == PrincipalWebLocal &&
+			policy.Capabilities.Writable && cfg.Embedder != nil && cfg.VectorIndex != nil &&
+			cfg.EmbeddingUnavailableReason == ""
 	}
 	return policy
 }

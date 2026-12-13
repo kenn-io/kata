@@ -29,16 +29,19 @@ type UIStore interface {
 
 // UISnapshotQuery is normalized browser route, filtering, and detail intent.
 type UISnapshotQuery struct {
-	View             string
-	ProjectUID       string
-	Status           string
-	Statuses         []string
-	Owner            string
-	Owners           []string
-	Label            string
-	Labels           []string
-	Relationships    []string
-	Text             string
+	View          string
+	ProjectUID    string
+	Status        string
+	Statuses      []string
+	Owner         string
+	Owners        []string
+	Label         string
+	Labels        []string
+	Relationships []string
+	Text          string
+	// TextMatchIDs are issues that match Text by meaning. They pass the text
+	// filter alongside word matches; every other filter still applies.
+	TextMatchIDs     []int64
 	SelectedIssueUID string
 	IncludeGraph     bool
 	IncludeHistory   bool

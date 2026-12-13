@@ -56,6 +56,69 @@ describe('AppShell', () => {
     vi.useRealTimers()
   })
 
+  describe('search by meaning', () => {
+    const projectUID = '01J00000000000000000000002'
+    const filters = { status: [], owner: [], label: [], relationship: [] }
+
+    function renderSearch(route: AppRoute, searchByMeaning = true) {
+      const current = snapshot()
+      current.capabilities.search_by_meaning = searchByMeaning
+      const onNavigate = vi.fn<(route: AppRoute) => void>()
+      const props = {
+        route,
+        snapshot: current,
+        loading: false,
+        ...mutationProps(),
+        onNavigate,
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      }
+      const view = render(AppShell, { props })
+      // Types into the search box and leaves the requested snapshot pending.
+      const type = async (value: string) => {
+        const box = screen.getByRole<HTMLInputElement>('searchbox', { name: 'Search tasks' })
+        await fireEvent.input(box, { target: { value } })
+        const requestedRoute = onNavigate.mock.lastCall![0]
+        await view.rerender({ ...props, loading: true, requestedRoute })
+        expect(box.value).toBe(value)
+        return requestedRoute
+      }
+      return { type }
+    }
+
+    test('widens a project search to every project and returns when cleared', async () => {
+      const route: AppRoute = { kind: 'kata', projectUID, graph: false, filters }
+      const { type } = renderSearch(route)
+      const widened = {
+        kind: 'kata',
+        view: 'all-open',
+        graph: false,
+        filters: { ...filters, text: 'st' },
+      }
+
+      await type('s')
+      expect(await type('st')).toEqual(widened)
+      expect(await type('')).toEqual(route)
+    })
+
+    test('searches every status from Logbook and returns to Logbook', async () => {
+      const route: AppRoute = { kind: 'kata', view: 'logbook', graph: false, filters }
+      const { type } = renderSearch(route)
+
+      expect(await type('s')).toMatchObject({
+        view: 'all-open',
+        filters: { status: ['all'], text: 's' },
+      })
+      expect(await type('')).toEqual(route)
+    })
+
+    test('keeps the project when search by meaning is off', async () => {
+      const route: AppRoute = { kind: 'kata', projectUID, graph: false, filters }
+      const { type } = renderSearch(route, false)
+
+      expect(await type('s')).toEqual({ ...route, filters: { ...filters, text: 's' } })
+    })
+  })
+
   describe('board layout', () => {
     const projectUID = '01J00000000000000000000002'
     const filters = { status: [], owner: [], label: [], relationship: [] }
