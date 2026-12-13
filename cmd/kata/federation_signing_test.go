@@ -16,7 +16,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 	"go.kenn.io/kata/internal/testenv"
-	"go.kenn.io/kit/secretref"
+	"go.kenn.io/kit/atomicfile"
 )
 
 func TestFederationSigningCLIUsesSelectedDaemon(t *testing.T) {
@@ -125,7 +125,7 @@ func TestJoinSigningFlagsAndSourceSelection(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	keyFile := filepath.Join(home, "signing.key")
-	require.NoError(t, secretref.WriteFile(keyFile, strings.Repeat("k", 64)))
+	require.NoError(t, atomicfile.WriteFile(keyFile, []byte(strings.Repeat("k", 64)), atomicfile.WithPrivate()))
 	s, err = signingSource("https://hub.example", "key-a", keyFile, "")
 	require.NoError(t, err)
 	require.Equal(t, keyFile, filepath.Clean(s.KeyFile))
@@ -137,7 +137,7 @@ func TestSigningSourceResolvesRelativeKeyFileForDaemonWorkingDirectory(t *testin
 	key := []byte(strings.Repeat("c", 64))
 	for home, secret := range map[string][]byte{cliHome: key, daemonHome: []byte(strings.Repeat("d", 64))} {
 		require.NoError(t, os.Chmod(home, 0o700)) //nolint:gosec // G302: a directory needs its execute bit
-		require.NoError(t, secretref.WriteFile(filepath.Join(home, "signing.key"), string(secret)))
+		require.NoError(t, atomicfile.WriteFile(filepath.Join(home, "signing.key"), secret, atomicfile.WithPrivate()))
 	}
 
 	// The daemon has another working directory and home than the CLI.

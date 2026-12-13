@@ -3,11 +3,13 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"go.kenn.io/kit/secretref"
+	"go.kenn.io/kit/safefileio"
 )
 
 // CredentialSourceError reports why the selected source cannot supply a key.
@@ -51,15 +53,48 @@ func ResolveSecret(inline, file, env string) (key, source string, err error) {
 }
 
 func readSecretFile(path string) (string, error) {
-	if path != "~" && !strings.HasPrefix(path, "~/") && !filepath.IsAbs(path) {
+	if path == "~" || strings.HasPrefix(path, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", errors.New("file home directory is unavailable")
+		}
+		// Joining would clean .. before the trusted walk sees what precedes it.
+		path = home + path[1:]
+	}
+	if !filepath.IsAbs(path) {
 		return "", errors.New("must use an absolute path or ~/ path")
 	}
-	secret, err := secretref.Ref{File: path}.Resolve()
+	f, err := safefileio.OpenSecretFile(path)
 	if err != nil {
-		if sourceErr, ok := errors.AsType[*secretref.SourceError](err); ok {
-			return "", errors.New(sourceErr.Reason)
+		// The open error can name the path, so report a fixed reason.
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return "", errors.New("file is missing")
+		case errors.Is(err, fs.ErrPermission):
+			return "", errors.New("file is unreadable")
+		case errors.Is(err, safefileio.ErrWritableParent):
+			return "", errors.New("parent directory is writable by group or others")
 		}
+		return "", errors.New("file must be a regular file with trusted ownership, trusted permissions and parents")
+	}
+	defer func() { _ = f.Close() }()
+	if err := checkRootSecretExposure(f, path); err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(secret.Value), nil
+	// Bound the read, since the file may grow.
+	data, err := io.ReadAll(io.LimitReader(f, (64<<10)+1))
+	if err != nil {
+		return "", errors.New("file is unreadable")
+	}
+	if len(data) > 64<<10 {
+		return "", errors.New("file exceeds 64 KiB")
+	}
+	key := strings.TrimSpace(string(data))
+	if key == "" {
+		return "", errors.New("file is empty")
+	}
+	if strings.ContainsRune(key, 0) {
+		return "", errors.New("secret contains a NUL byte")
+	}
+	return key, nil
 }

@@ -22,9 +22,9 @@ import (
 	"github.com/golang-jwt/jwt/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kit/secretref"
 
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kit/atomicfile"
 )
 
 // appTestTransport fakes GitHub's token endpoint and API. It counts mints,
@@ -69,7 +69,7 @@ func writeAppTestKey(t *testing.T, path string) *rsa.PrivateKey {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
-	require.NoError(t, secretref.WriteFile(path, strings.TrimSpace(string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})))))
+	require.NoError(t, atomicfile.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}), atomicfile.WithPrivate()))
 	return key
 }
 
@@ -151,7 +151,9 @@ func TestCredentialResolverAppRejectsBadKeyOnSetup(t *testing.T) {
 		want    string
 	}{
 		{"missing", func(t *testing.T, path string) { require.NoError(t, os.Remove(path)) }, "read GitHub App private key"},
-		{"invalid", func(t *testing.T, path string) { require.NoError(t, secretref.WriteFile(path, "invalid")) }, "parse GitHub App private key"},
+		{"invalid", func(t *testing.T, path string) {
+			require.NoError(t, atomicfile.WriteFile(path, []byte("invalid"), atomicfile.WithPrivate()))
+		}, "parse GitHub App private key"},
 		{"readable by others", func(t *testing.T, path string) {
 			require.NoError(t, os.Chmod(path, 0o644)) //nolint:gosec // G302: intentionally readable to prove rejection
 		}, "read GitHub App private key"},

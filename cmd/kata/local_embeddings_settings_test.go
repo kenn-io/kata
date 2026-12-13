@@ -33,7 +33,7 @@ import (
 	kitdaemon "go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/embedlocal"
-	"go.kenn.io/kit/kennembed/embedserver"
+	"go.kenn.io/kit/embedserver"
 )
 
 type recordingEmbeddingBackend func(context.Context, int, []embedclient.Input) ([][]float32, error)

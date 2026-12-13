@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
+	"go.kenn.io/kit/atomicfile"
 )
 
 // FederationSigning creates a verifier and its matching spoke key file.
@@ -17,7 +18,7 @@ func FederationSigning(t *testing.T, base, keyID string) (*federationsigning.Ver
 	dir := t.TempDir()
 	require.NoError(t, os.Chmod(dir, 0o700)) //nolint:gosec // G302: the key file rules refuse group-writable folders
 	key := filepath.Join(dir, "spoke signing.key")
-	require.NoError(t, os.WriteFile(key, []byte(strings.Repeat("k", 64)), 0600))
+	require.NoError(t, atomicfile.WriteFile(key, []byte(strings.Repeat("k", 64)), atomicfile.WithPrivate()))
 	state := filepath.Join(dir, "replay.state")
 	require.NoError(t, federationsigning.InitializeReplayState(state))
 	keys := []signingpolicy.Key{{KeyID: keyID, KeyFile: key, EnrollmentID: 1}}

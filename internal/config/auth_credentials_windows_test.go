@@ -39,7 +39,7 @@ func TestReadAuthConfigRejectsCredentialReadableByOtherWindowsUsers(t *testing.T
 
 	_, err = config.ReadAuthConfig()
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "private")
+	require.Contains(t, err.Error(), "trusted ownership, trusted permissions and parents")
 	require.NotContains(t, err.Error(), "example-token")
 }
 

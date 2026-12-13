@@ -19,6 +19,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
+	"go.kenn.io/kit/atomicfile"
 )
 
 func testSource(t testing.TB) signingpolicy.Source {
@@ -192,7 +193,7 @@ func TestVerifierKeepsUnavailableKeysRejectedUntilSourceReturns(t *testing.T) {
 				source.KeyFile = filepath.Join(dir, "key")
 				switch mode {
 				case "short key":
-					require.NoError(t, os.WriteFile(source.KeyFile, []byte("too short"), 0600))
+					require.NoError(t, atomicfile.WriteFile(source.KeyFile, []byte("too short"), atomicfile.WithPrivate()))
 				case "nonregular file":
 					require.NoError(t, os.Mkdir(source.KeyFile, 0700))
 				}
@@ -214,7 +215,7 @@ func TestVerifierKeepsUnavailableKeysRejectedUntilSourceReturns(t *testing.T) {
 				if mode == "nonregular file" {
 					require.NoError(t, os.Remove(source.KeyFile))
 				}
-				require.NoError(t, os.WriteFile(source.KeyFile, []byte(strings.Repeat("a", 64)), 0600))
+				require.NoError(t, atomicfile.WriteFile(source.KeyFile, []byte(strings.Repeat("a", 64)), atomicfile.WithPrivate()))
 			}
 			require.NoError(t, verifyRequest(v, signed(t, source), 7), "restoring the source requires no verifier restart")
 		})

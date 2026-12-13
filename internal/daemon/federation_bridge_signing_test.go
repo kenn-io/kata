@@ -20,7 +20,7 @@ import (
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 	"go.kenn.io/kata/internal/httpurl"
-	"go.kenn.io/kit/secretref"
+	"go.kenn.io/kit/atomicfile"
 )
 
 const bridgeSigningHubBase = "https://hub.example"
@@ -126,7 +126,7 @@ func TestFederationBridgeSignedRelayAndSignatureRejection(t *testing.T) {
 		require.NoError(t, os.Chmod(keyHome, 0o700)) //nolint:gosec // G302: a directory needs its execute bit
 		t.Setenv("HOME", keyHome)
 		t.Setenv("USERPROFILE", keyHome)
-		require.NoError(t, secretref.WriteFile("~/bridge.key", strings.Repeat("b", 64)))
+		require.NoError(t, atomicfile.WriteFile(filepath.Join(keyHome, "bridge.key"), []byte(strings.Repeat("b", 64)), atomicfile.WithPrivate()))
 		body["signing_key_id"] = f.source.KeyID
 		body["signing_key_file"] = "~/bridge.key"
 		code, _, raw := f.local.request(t, http.MethodPost, "/api/v1/federation/bridges", "", body, bridgeOwnerHeaders)

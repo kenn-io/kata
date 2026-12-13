@@ -142,6 +142,10 @@ func (s keyFileSigner) Sign(claims jwt.Claims) (string, error) {
 
 func (s keyFileSigner) readKey() (*rsa.PrivateKey, error) {
 	secret, err := secretref.Ref{File: s.path}.Resolve()
+	if sourceErr, ok := errors.AsType[*secretref.SourceError](err); ok {
+		// The source error names the key's path, so report only the reason.
+		return nil, fmt.Errorf("read GitHub App private key: %s", sourceErr.Reason)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("read GitHub App private key: %w", err)
 	}

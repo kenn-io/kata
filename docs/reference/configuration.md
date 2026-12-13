@@ -1498,12 +1498,11 @@ Docbank `api_key_file`, the generated `auth-token`, federation signing
 relative paths. These path rules do not cover `federation-root.key`,
 `previous_key_file`, or the MCP Events key.
 
-The file and folder rules below also apply to `federation-root.key` and
-`previous_key_file`, which are limited to 256 bytes.
-
 - The file must be regular. On Unix, a file owned by the daemon's effective user
   must have mode `0600` or `0400` (`chmod 600`). A root-owned file that only
-  root can write, such as a mounted container secret, is also accepted.
+  root can write, such as a mounted container secret, is also accepted. For
+  token and API key files, a root-owned file that group or others can read is
+  accepted only in a folder they cannot access.
 - On Unix, every folder and symlink on the path must belong to root or the
   daemon user. A folder that group or others can write is rejected unless it has
   the sticky bit.

@@ -73,7 +73,7 @@ func TestDeploymentConcurrentTokenCreation(t *testing.T) {
 	entries, err := os.ReadDir(home)
 	require.NoError(t, err)
 	for _, entry := range entries {
-		require.NotContains(t, entry.Name(), ".auth-token.tmp-")
+		require.NotContains(t, entry.Name(), ".auth-token-")
 	}
 }
 

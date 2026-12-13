@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kit/atomicfile"
 )
 
 // privateTempDir is a temp dir that passes the key file folder checks under any umask.
@@ -38,7 +40,7 @@ func TestSourceLoadsOwnerOnlyKeyFile(t *testing.T) {
 			t.Setenv("USERPROFILE", dir)
 			t.Chdir(dir)
 			path := filepath.Join(dir, "signing.key")
-			require.NoError(t, os.WriteFile(path, tc.secret, 0600))
+			require.NoError(t, atomicfile.WriteFile(path, tc.secret, atomicfile.WithPrivate()))
 			if tc.keyFile == "" {
 				tc.keyFile = path
 			}
@@ -73,7 +75,7 @@ func TestSourceRejectsKeyFileReadableByOthersOnUnix(t *testing.T) {
 		t.Skip("Unix file permission contract")
 	}
 	path := filepath.Join(privateTempDir(t), "signing.key")
-	require.NoError(t, os.WriteFile(path, []byte(strings.Repeat("k", 64)), 0600))
+	require.NoError(t, atomicfile.WriteFile(path, []byte(strings.Repeat("k", 64)), atomicfile.WithPrivate()))
 	require.NoError(t, os.Chmod(path, 0644)) // #nosec G302 -- intentionally makes the test key readable to prove rejection.
 
 	got, err := (Source{KeyID: "key-a", KeyFile: path}).Load()
@@ -114,7 +116,7 @@ func TestCheckDistinctSecrets(t *testing.T) {
 			if tc.files {
 				for i := range keys {
 					keyFile := filepath.Join(privateTempDir(t), "signing.key")
-					require.NoError(t, os.WriteFile(keyFile, []byte(secret), 0600))
+					require.NoError(t, atomicfile.WriteFile(keyFile, []byte(secret), atomicfile.WithPrivate()))
 					keys[i].KeyEnv = ""
 					keys[i].KeyFile = keyFile
 					paths = append(paths, keyFile)

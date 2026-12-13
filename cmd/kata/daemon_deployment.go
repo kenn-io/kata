@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"net/url"
@@ -14,7 +15,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	kitdaemon "go.kenn.io/kit/daemon"
-	"go.kenn.io/kit/secretref"
+	"go.kenn.io/kit/safefileio"
 )
 
 func nonLoopbackListen(listen string) bool {
@@ -145,22 +146,34 @@ func mintDaemonToken(home string) (string, error) {
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		return "", err
 	}
-	path, err := filepath.Abs(filepath.Join(home, "auth-token"))
-	if err != nil {
+	var secret [32]byte
+	if _, err := rand.Read(secret[:]); err != nil {
 		return "", err
 	}
-	secret, err := secretref.EnsureFile(path, func() (string, error) {
-		var b [32]byte
-		if _, err := rand.Read(b[:]); err != nil {
-			return "", err
+	token := hex.EncodeToString(secret[:])
+	file, err := safefileio.CreatePrivateTemp(home, ".auth-token-*")
+	if err != nil {
+		return "", fmt.Errorf("create auth token file: %w", err)
+	}
+	defer func() { _ = file.Close(); _ = os.Remove(file.Name()) }()
+	if _, err := file.WriteString(token + "\n"); err != nil {
+		return "", err
+	}
+	if err := file.Sync(); err != nil {
+		return "", err
+	}
+	if err := file.Close(); err != nil {
+		return "", err
+	}
+	if err := os.Link(file.Name(), filepath.Join(home, "auth-token")); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			token, readErr := config.ReadPersistedAuthToken(home)
+			if readErr == nil && token == "" {
+				readErr = fmt.Errorf("%w: persisted auth token disappeared during creation", config.ErrCredentialSource)
+			}
+			return token, readErr
 		}
-		return hex.EncodeToString(b[:]), nil
-	})
-	if sourceErr, ok := errors.AsType[*secretref.SourceError](err); ok {
-		return "", &config.CredentialSourceError{Source: "file", Reason: sourceErr.Reason}
+		return "", fmt.Errorf("publish auth token file: %w", err)
 	}
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(secret.Value), nil
+	return token, nil
 }

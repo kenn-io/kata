@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 	"go.kenn.io/kata/internal/rootbridge"
 	"go.kenn.io/kata/internal/telemetry"
+	"go.kenn.io/kit/atomicfile"
 )
 
 // Contract: normal daemon startup opts into a separate restricted listener,
@@ -105,7 +106,7 @@ func TestDaemonStartRejectsKeysSharingOneSecretFile(t *testing.T) {
 	secret := strings.Repeat("k", 64)
 	require.NoError(t, os.Chmod(home, 0o700)) //nolint:gosec // G302: the key file rules refuse group-writable folders
 	keyFile := filepath.Join(home, "signing.key")
-	require.NoError(t, os.WriteFile(keyFile, []byte(secret), 0600))
+	require.NoError(t, atomicfile.WriteFile(keyFile, []byte(secret), atomicfile.WithPrivate()))
 	body := fmt.Sprintf(`[federation.signing]
 external_url = "https://daemon.example/federation"
 [[federation.signing.key]]
