@@ -5,8 +5,11 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -115,9 +118,18 @@ func (execCommandRunner) Run(ctx context.Context, name string, args ...string) (
 	}
 	path, err := exec.LookPath("gh")
 	if err != nil {
-		return nil, nil, err
+		// A running process keeps its old PATH after GitHub CLI is installed.
+		programFiles := os.Getenv("ProgramFiles")
+		if runtime.GOOS != "windows" || programFiles == "" {
+			return nil, nil, err
+		}
+		installed, installedErr := exec.LookPath(filepath.Join(programFiles, "GitHub CLI", "gh.exe"))
+		if installedErr != nil {
+			return nil, nil, err
+		}
+		path = installed
 	}
-	cmd := exec.CommandContext(ctx, path, args...) // #nosec G204 -- name is fixed to gh and path comes from exec.LookPath.
+	cmd := exec.CommandContext(ctx, path, args...) // #nosec G204 G702 -- name is fixed to gh; path comes from PATH or the Program Files install of GitHub CLI.
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	cmd.Stdout = &stdout

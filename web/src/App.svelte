@@ -722,7 +722,7 @@
       throw new Error(
         actionFailure(
           (detail) => detail.includes('no GitHub credentials for '),
-          'Install GitHub CLI and run gh auth login on the computer that runs Kata, then try again. If you just installed GitHub CLI, restart Kata first.',
+          'Install GitHub CLI and run gh auth login on the computer that runs Kata, then try again.',
           'Could not import GitHub issues.',
         ),
       )
