@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
-	"log/slog"
 	"net/http"
 	"slices"
 	"sort"
@@ -314,11 +313,7 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 				// matches only.
 				ids, err := uiMeaningMatches(ctx, cfg, query)
 				if err != nil {
-					logger := cfg.Logger
-					if logger == nil {
-						logger = slog.Default()
-					}
-					logger.WarnContext(ctx, "meaning search failed; showing word matches", "err", err)
+					cfg.logger().WarnContext(ctx, "meaning search failed; showing word matches", "err", err)
 				} else {
 					query.TextMatchIDs = ids
 				}

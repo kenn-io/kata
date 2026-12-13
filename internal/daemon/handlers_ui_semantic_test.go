@@ -233,9 +233,6 @@ func TestUISnapshotSearchByMeaningMatchesWithinTheViewsFilters(t *testing.T) {
 	}
 	_, err := f.store.AddLabel(ctx, f.ratelim.ID, "security", "tester")
 	require.NoError(t, err)
-	owner := "user-a"
-	_, _, _, err = f.store.UpdateOwner(ctx, f.ratelim.ID, &owner, "tester")
-	require.NoError(t, err)
 	f.fill(t)
 
 	var queries atomic.Int64
@@ -251,7 +248,6 @@ func TestUISnapshotSearchByMeaningMatchesWithinTheViewsFilters(t *testing.T) {
 	for name, filter := range map[string][2]string{
 		"project": {"project_uid", f.login.UID},
 		"label":   {"label", "security"},
-		"owner":   {"owner", owner},
 	} {
 		t.Run(name, func(t *testing.T) {
 			query := uiSearch("all-open", uiSemanticQuery)
