@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"go.kenn.io/kit/safefileio"
+
+	"go.kenn.io/kata/internal/credentialfile"
 )
 
 // CredentialSourceError reports why the selected source cannot supply a key.
@@ -78,7 +80,7 @@ func readSecretFile(path string) (string, error) {
 		return "", errors.New("file must be a regular file with trusted ownership, trusted permissions and parents")
 	}
 	defer func() { _ = f.Close() }()
-	if err := checkRootSecretExposure(f, path); err != nil {
+	if err := credentialfile.CheckRootExposure(f, path); err != nil {
 		return "", err
 	}
 	// Bound the read, since the file may grow.

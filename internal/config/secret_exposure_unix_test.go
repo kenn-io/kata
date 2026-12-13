@@ -3,7 +3,6 @@
 package config
 
 import (
-	"io/fs"
 	"os"
 	"syscall"
 	"testing"
@@ -27,18 +26,4 @@ func TestResolveSecretRefusesWorldReadableRootFile(t *testing.T) {
 	assert.Empty(t, key)
 	require.ErrorContains(t, err, "readable by group or others")
 	assert.NotContains(t, err.Error(), path)
-}
-
-func TestRootSecretExposure(t *testing.T) {
-	for _, tc := range []struct {
-		file, dir fs.FileMode
-		exposed   bool
-	}{
-		{0o644, 0o755, true},
-		{0o440, 0o750, true},
-		{0o444, 0o700, false},
-		{0o400, 0o755, false},
-	} {
-		assert.Equal(t, tc.exposed, rootSecretExposed(tc.file, tc.dir), "file %o in folder %o", tc.file, tc.dir)
-	}
 }

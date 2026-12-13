@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/kata/internal/credentialfile"
 	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kit/safefileio"
 )
@@ -127,6 +128,9 @@ func readKeyFile(name string) ([]byte, error) {
 		return nil, fmt.Errorf("%w: %s", ErrKey, reason)
 	}
 	defer func() { _ = f.Close() }()
+	if err := credentialfile.CheckRootExposure(f, name); err != nil {
+		return nil, fmt.Errorf("%w: %s", ErrKey, err)
+	}
 	b, err := io.ReadAll(io.LimitReader(f, maxKeyFileBytes+1))
 	if err != nil || len(b) > maxKeyFileBytes {
 		return nil, ErrKey

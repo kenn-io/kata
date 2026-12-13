@@ -1500,9 +1500,9 @@ relative paths. These path rules do not cover `federation-root.key`,
 
 - The file must be regular. On Unix, a file owned by the daemon's effective user
   must have mode `0600` or `0400` (`chmod 600`). A root-owned file that only
-  root can write, such as a mounted container secret, is also accepted. For
-  token and API key files, a root-owned file that group or others can read is
-  accepted only in a folder they cannot access.
+  root can write, such as a mounted container secret, is also accepted. If
+  group or others can read that root-owned file, it is accepted only in a folder
+  they cannot access.
 - On Unix, every folder and symlink on the path must belong to root or the
   daemon user. A folder that group or others can write is rejected unless it has
   the sticky bit.

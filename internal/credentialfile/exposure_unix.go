@@ -1,6 +1,6 @@
 //go:build unix
 
-package config
+package credentialfile
 
 import (
 	"errors"
@@ -10,10 +10,11 @@ import (
 	"syscall"
 )
 
-// checkRootSecretExposure refuses a root-owned secret that other local users
-// can read. safefileio.OpenSecretFile accepts such a file because only root can
+// CheckRootExposure refuses a root-owned secret that other local users can
+// read. safefileio.OpenSecretFile accepts such a file because only root can
 // change it, but it is only private when its folder shuts those users out.
-func checkRootSecretExposure(f *os.File, path string) error {
+// Its error does not name the path.
+func CheckRootExposure(f *os.File, path string) error {
 	refused := errors.New("root-owned file is readable by group or others; " +
 		"use chmod 600 or a folder without group or other access")
 	info, err := f.Stat()
