@@ -1009,6 +1009,10 @@ conflict, run `next` again. A timed assignment becomes eligible for `next` again
 when it expires; repeat the claim with `--ttl` and without `--if-unowned` before expiry to renew
 it.
 
+On a local Kata, a task you hand over by setting Owner on its page can be claimed
+by any agent under any name, `--if-unowned` included, unless the project is
+shared through federation.
+
 Before continuing or handing off work, check the effective identity, issue
 status, revision, owner, and lease:
 

@@ -843,6 +843,11 @@ var storageScenarios = []scenario{
 		run:     checkConcurrentGuardedOwnerClaim,
 	},
 	{
+		name:    "handed off owner claim",
+		methods: []string{"ClaimOwner", "CreateIssue", "CreateProject", "EditIssue", "UnassignOwner", "UpdateOwner"},
+		run:     checkHandedOffOwnerClaim,
+	},
+	{
 		name:    "timed assignment owner mutations",
 		methods: []string{"ClaimOwner", "CreateIssue", "CreateProject", "EditIssue", "EditIssueAtomic", "UnassignOwner", "UpdateOwner"},
 		run:     checkTimedAssignmentOwnerMutations,

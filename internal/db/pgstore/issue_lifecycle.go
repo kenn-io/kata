@@ -226,6 +226,25 @@ func (s *Store) updateIssueAttribute(
 	return issue, event, changed, err
 }
 
+func ownerHandedOffTx(ctx context.Context, tx *sql.Tx, issue db.Issue, p db.ClaimOwnerParams) (bool, error) {
+	if issue.Owner == nil || p.HandoffActor == "" {
+		return false, nil
+	}
+	var eventType, actor, payload string
+	err := tx.QueryRowContext(ctx, `SELECT type, actor, payload FROM events
+		WHERE issue_id = $1
+		  AND (type IN ('issue.assigned', 'issue.assignment_renewed', 'issue.unassigned')
+		    OR (type = 'issue.updated' AND jsonb_exists(payload::jsonb, 'owner')))
+		ORDER BY id DESC LIMIT 1`, issue.ID).Scan(&eventType, &actor, &payload)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, mapSQLError(err, nil)
+	}
+	return p.HandedOffBy(*issue.Owner, eventType, actor, payload)
+}
+
 // ClaimOwner atomically acquires or renews an assignment. Expired assignments
 // are cleared and recorded before the new assignment is written.
 func (s *Store) ClaimOwner(ctx context.Context, p db.ClaimOwnerParams) (db.ClaimResult, error) {
@@ -291,15 +310,21 @@ func (s *Store) ClaimOwner(ctx context.Context, p db.ClaimOwnerParams) (db.Claim
 			current.AssignmentExpiresOn = nil
 		}
 
-		if p.IfUnowned && current.Owner != nil {
+		handedOff, err := ownerHandedOffTx(ctx, tx, current, p)
+		if err != nil {
+			return err
+		}
+		// A handed-off owner is open to any claimant, so none of the checks
+		// against the current owner apply.
+		if p.IfUnowned && current.Owner != nil && !handedOff {
 			result.CurrentOwner = current.Owner
 			return db.ErrAlreadyAssigned
 		}
-		if current.Owner != nil && *current.Owner == p.Actor && p.TTL == 0 {
+		if current.Owner != nil && *current.Owner == p.Actor && p.TTL == 0 && !handedOff {
 			result.Issue = current
 			return nil
 		}
-		if current.Owner != nil && *current.Owner != p.Actor && !p.Force {
+		if current.Owner != nil && *current.Owner != p.Actor && !p.Force && !handedOff {
 			result.CurrentOwner = current.Owner
 			return db.ErrAlreadyAssigned
 		}

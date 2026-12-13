@@ -591,6 +591,84 @@ func TestClaim_AlreadyOwnedByDifferentActor(t *testing.T) {
 	assert.Equal(t, 409, resp.StatusCode)
 }
 
+// handOffInPage assigns owner the way the task page's Owner field does.
+func handOffInPage(t *testing.T, env *testenv.Env, projectID, ref int64, owner string) {
+	t.Helper()
+	resp, _ := postAssign(t, env, projectID, ref, "kata-web", owner)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+}
+
+func TestClaim_TakesOwnerHandedOffInPage(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body map[string]any
+	}{
+		{name: "if unowned under another name", body: map[string]any{"actor": "claude-code", "if_unowned": true}},
+		{name: "plain claim under another name", body: map[string]any{"actor": "claude-code"}},
+		{name: "permanent claim under the typed name", body: map[string]any{"actor": "claude", "if_unowned": true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := testenv.New(t)
+			pid, n := setupOneIssue(t, env)
+			handOffInPage(t, env, pid, n, "claude")
+
+			resp, raw := envDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"), tc.body, nil)
+			require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
+			var out api.ClaimResponseBody
+			require.NoError(t, json.Unmarshal(raw, &out))
+			assert.True(t, out.Changed)
+			require.NotNil(t, out.Event)
+			require.NotNil(t, out.Issue.Owner)
+			assert.Equal(t, tc.body["actor"], *out.Issue.Owner)
+
+			resp, _ = postClaim(t, env, pid, n, "codex", false)
+			assert.Equal(t, http.StatusConflict, resp.StatusCode)
+		})
+	}
+}
+
+func TestClaim_KeepsOwnerThatWasNotHandedOffLocally(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		assigner string
+		headers  map[string]string
+		shared   bool
+	}{
+		{name: "assigned by another actor", assigner: "alice"},
+		{name: "claim from another computer", assigner: "kata-web", headers: map[string]string{
+			"Authorization": "Bearer example-token", "X-Forwarded-For": "192.0.2.1",
+		}},
+		{name: "project shared with other computers", assigner: "kata-web", shared: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var opts []testenv.Option
+			if tc.headers != nil {
+				opts = append(opts, testenv.WithAuthToken("example-token"))
+			}
+			env := testenv.New(t, opts...)
+			pid := mkProject(t, env, "github.com/test/a", "a")
+			n := mkIssue(t, env, pid, "hand me off").ID
+			_, _, _, err := env.DB.UpdateOwner(t.Context(), n, new("claude"), tc.assigner)
+			require.NoError(t, err)
+			if tc.shared {
+				project, err := env.DB.ProjectByID(t.Context(), pid)
+				require.NoError(t, err)
+				_, err = env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{
+					ProjectID: pid, Role: db.FederationRoleHub,
+					HubProjectID: pid, HubProjectUID: project.UID, Enabled: true,
+				})
+				require.NoError(t, err)
+			}
+
+			resp, raw := envDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
+				map[string]any{"actor": "claude-code", "if_unowned": true}, tc.headers)
+
+			assert.Equalf(t, http.StatusConflict, resp.StatusCode, "body: %s", raw)
+			assert.Contains(t, string(raw), `"current_owner":"claude"`)
+		})
+	}
+}
+
 func TestClaim_ForceReassign(t *testing.T) {
 	env := testenv.New(t)
 	pid, n := setupOneIssue(t, env)

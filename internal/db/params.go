@@ -3,6 +3,8 @@ package db
 import (
 	"context"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -270,6 +272,25 @@ type ClaimOwnerParams struct {
 	IfUnowned bool
 	TTL       time.Duration
 	Now       time.Time
+	// HandoffActor, when set, lets a claim replace an owner that this actor
+	// assigned to someone else, as long as no later event wrote the owner.
+	HandoffActor string
+}
+
+// HandedOffBy reports whether owner was handed off by p.HandoffActor, given the
+// newest event that wrote the issue's owner.
+func (p ClaimOwnerParams) HandedOffBy(owner, eventType, eventActor, payload string) (bool, error) {
+	if p.HandoffActor == "" || owner == p.HandoffActor ||
+		eventType != "issue.assigned" || eventActor != p.HandoffActor {
+		return false, nil
+	}
+	var written struct {
+		Owner string `json:"owner"`
+	}
+	if err := json.Unmarshal([]byte(payload), &written); err != nil {
+		return false, fmt.Errorf("decode %s payload: %w", eventType, err)
+	}
+	return written.Owner == owner, nil
 }
 
 // ClaimResult contains the result of a ClaimOwner operation. Event is the
