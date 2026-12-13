@@ -888,7 +888,6 @@
     gap: 8px 16px;
   }
   .attention-list {
-    min-width: 0;
     margin: 0;
     padding-left: 1.1em;
     overflow-wrap: anywhere;
@@ -931,8 +930,7 @@
     white-space: nowrap;
     cursor: pointer;
   }
-  /* Header actions are 28px controls, Complete… included, and Mark handled
-     matches them. */
+  /* Header actions are 28px controls, Complete… included. */
   .detail-actions :global(.kit-button),
   .attention-row :global(.kit-button) {
     min-height: 28px;
