@@ -57,6 +57,8 @@ func TestCronSummaryIndexesUpgradeVersion59InPlace(t *testing.T) {
 		_, err = d.ExecContext(ctx, `DROP INDEX `+name)
 		require.NoError(t, err)
 	}
+	_, err = d.ExecContext(ctx, `DROP TABLE cron_access_teams; DROP TABLE cron_access_policies`)
+	require.NoError(t, err)
 	_, err = d.ExecContext(ctx, `UPDATE meta SET value='59' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())

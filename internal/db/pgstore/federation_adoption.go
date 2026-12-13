@@ -280,6 +280,10 @@ func replaceProjectUIDTx(ctx context.Context, tx *sql.Tx, projectID int64, proje
 	if err != nil {
 		return err
 	}
+	cronPolicy, err := db.TakeCronAccessPolicyForUIDRewriteTx(ctx, tx, oldUID)
+	if err != nil {
+		return err
+	}
 	if err := retireProjectFederationUIDStateTx(ctx, tx, oldUID); err != nil {
 		return err
 	}
@@ -288,6 +292,9 @@ func replaceProjectUIDTx(ctx context.Context, tx *sql.Tx, projectID int64, proje
 		return fmt.Errorf("rewrite project uid for adoption: %w", mapSQLError(err, nil))
 	}
 	if err := restoreProjectAccessPolicyAfterUIDRewriteTx(ctx, tx, accessPolicy, projectUID); err != nil {
+		return err
+	}
+	if err := db.RestoreCronAccessPolicyAfterUIDRewriteTx(ctx, tx, cronPolicy, projectUID); err != nil {
 		return err
 	}
 	return restoreArtifactAdoptionTx(ctx, tx, projectUID)
