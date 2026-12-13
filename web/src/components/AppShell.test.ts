@@ -82,7 +82,7 @@ describe('AppShell', () => {
         expect(box.value).toBe(value)
         return requestedRoute
       }
-      return { type }
+      return { type, onNavigate, props, view }
     }
 
     test('widens a project search to every project and stays there when cleared', async () => {
@@ -109,6 +109,28 @@ describe('AppShell', () => {
         filters: { status: ['all'], text: 's' },
       })
       expect((await type('')).filters.status).toEqual([])
+    })
+
+    test('keeps an explicit All status when a label changes after a Logbook search', async () => {
+      const route: AppRoute = { kind: 'kata', view: 'logbook', graph: false, filters }
+      const { type, onNavigate, props, view } = renderSearch(route)
+      await type('s')
+
+      // Back to an All open address that chose All itself.
+      const restored: AppRoute = {
+        kind: 'kata',
+        view: 'all-open',
+        graph: false,
+        filters: { ...filters, status: ['all'] },
+      }
+      await view.rerender({ ...props, route: restored, requestedRoute: undefined, loading: false })
+      await fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+      await fireEvent.input(screen.getByLabelText('Label'), { target: { value: 'bug' } })
+
+      expect(onNavigate.mock.lastCall![0].filters).toMatchObject({
+        status: ['all'],
+        label: ['bug'],
+      })
     })
   })
 

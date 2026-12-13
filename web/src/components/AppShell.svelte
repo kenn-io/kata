@@ -647,7 +647,12 @@
     const shareable = shareableFilters(filters, viewName, changed)
     if (changed === 'status') searchAddedStatus = false
     // Clearing a search takes back the status it added, so All Open shows open work.
-    if (searchAddedStatus && !shareable.text && shareable.status.join() === 'all')
+    if (
+      changed === 'query' &&
+      searchAddedStatus &&
+      !shareable.text &&
+      shareable.status.join() === 'all'
+    )
       shareable.status = []
     if (changed === 'query' && snapshot.capabilities.search_by_meaning && moveSearch(shareable))
       return
