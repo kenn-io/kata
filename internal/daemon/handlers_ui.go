@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/internal/uid"
+	kitvec "go.kenn.io/kit/vector"
 )
 
 const (
@@ -465,19 +466,22 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 		})
 }
 
-// uiMeaningMatches returns the issues that match the query's text by meaning,
-// among those its other filters keep, with its own match limit for each
-// project. Projects that may not be embedded, and projects shared directly from
-// a hub, keep word matches only.
+// uiMeaningMatches returns issues matching the query's text by meaning when its
+// words match nothing in the view, limited per project. Projects that may not be
+// embedded, and projects shared directly from a hub, keep word matches only.
 func uiMeaningMatches(ctx context.Context, cfg ServerConfig, query db.UISnapshotQuery) ([]int64, error) {
 	text := query.Text
-	// Filtering before the match limit keeps closer tasks outside the view
-	// from taking its places.
-	query.Text, query.Limit, query.ClosedLimit = "", 0, 0
+	// Filter before limiting, so tasks outside the view take no places.
+	query.Limit, query.ClosedLimit = 0, 0
 	query.SelectedIssueUID, query.IncludeGraph, query.IncludeHistory = "", false, false
 	// These rows only choose candidates, so the response does not expose them.
-	view, err := cfg.UIStore.ReadUISnapshot(db.WithoutIssueRegistries(ctx), query)
-	if err != nil || len(view.Issues) == 0 {
+	readCtx := db.WithoutIssueRegistries(ctx)
+	view, err := cfg.UIStore.ReadUISnapshot(readCtx, query)
+	if err != nil || len(view.Issues) > 0 {
+		return nil, err
+	}
+	query.Text = ""
+	if view, err = cfg.UIStore.ReadUISnapshot(readCtx, query); err != nil {
 		return nil, err
 	}
 	candidates := make(map[int64][]int64)
@@ -498,7 +502,9 @@ func uiMeaningMatches(ctx context.Context, cfg ServerConfig, query db.UISnapshot
 			spokes[binding.ProjectID] = true
 		}
 	}
-	searched := make([]db.Project, 0, len(projects))
+	var ids []int64
+	var key string
+	var embedded kitvec.Vector
 	for _, project := range projects {
 		if spokes[project.ID] || len(candidates[project.ID]) == 0 {
 			continue
@@ -512,17 +518,11 @@ func uiMeaningMatches(ctx context.Context, cfg ServerConfig, query db.UISnapshot
 				continue
 			}
 		}
-		searched = append(searched, project)
-	}
-	if len(searched) == 0 {
-		return nil, nil
-	}
-	key, embedded, err := embedSearchQuery(ctx, cfg.VectorIndex, cfg.Embedder, text)
-	if err != nil {
-		return nil, err
-	}
-	var ids []int64
-	for _, project := range searched {
+		if embedded == nil {
+			if key, embedded, err = embedSearchQuery(ctx, cfg.VectorIndex, cfg.Embedder, text); err != nil {
+				return nil, err
+			}
+		}
 		hits, _, err := searchVectorIndex(db.WithAuthorizedProjects(ctx, []string{project.UID}),
 			cfg.DB, cfg.VectorIndex, key, embedded,
 			hybridParams{ProjectID: project.ID, Limit: uiMeaningMatchLimit, AllowedIssueIDs: candidates[project.ID]},

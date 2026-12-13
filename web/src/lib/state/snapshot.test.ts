@@ -378,6 +378,7 @@ describe('snapshotRequestIntent', () => {
         owners: ['user-a'],
         labels: [],
         relationships: [],
+        text: 'deploy',
         includeGraph: false,
         includeHistory: false,
         timeZone: 'UTC',
@@ -388,30 +389,27 @@ describe('snapshotRequestIntent', () => {
       owners: ['user-a'],
       labels: [],
       relationships: [],
+      text: 'deploy',
       includeGraph: false,
       includeHistory: false,
       timeZone: 'UTC',
     })
   })
 
-  it.each([
-    // Done pages and counts that project's closed issues.
-    ['paged board', { statuses: ['all'], closedLimit: 30 }],
-    // Closer tasks elsewhere take none of its matches.
-    ['text search', { statuses: [], text: 'deploy' }],
-  ])('keeps the project of a %s', (_name, extra) => {
-    const request = {
+  it("keeps a paged board's project, so Done pages and counts that project's closed issues", () => {
+    const board = {
       view: 'all-open' as const,
       projectUID: '01J00000000000000000000002',
+      statuses: ['all'],
       owners: [],
       labels: [],
       relationships: [],
       includeGraph: false,
       includeHistory: false,
       timeZone: 'UTC',
-      ...extra,
+      closedLimit: 30,
     }
-    expect(snapshotRequestIntent(request)).toEqual(request)
+    expect(snapshotRequestIntent(board)).toEqual(board)
   })
 })
 
