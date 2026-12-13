@@ -4860,6 +4860,46 @@ describe('App', () => {
     expect(await screen.findByText('Renew passport')).toBeTruthy()
   })
 
+  it('writes the first task when a live reload replaces the reload after creating the Inbox', async () => {
+    const { writes } = stubFirstRunWrites()
+    const respond = globalThis.fetch
+    const held: (() => void)[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        if (
+          new URL(request.url).pathname === '/api/v1/ui/snapshot' &&
+          writes.length === 2 &&
+          held.length < 2
+        ) {
+          await new Promise<void>((resolve, reject) => {
+            held.push(resolve)
+            request.signal.addEventListener('abort', () =>
+              reject(new DOMException('Aborted', 'AbortError')),
+            )
+          })
+        }
+        return respond(input, init)
+      }),
+    )
+    render(App)
+    const input = await screen.findByRole('textbox', { name: 'Quick capture' })
+    await fireEvent.input(input, { target: { value: 'Renew passport' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(held).toHaveLength(1))
+    await fireEvent.focus(window)
+    await waitFor(() => expect(held).toHaveLength(2))
+    // Give the replaced reload's caller time to decide before the newer one lands.
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    held[1]!()
+
+    await waitFor(() => expect(writes).toHaveLength(3))
+    expect(writes[2]!.path).toBe('/api/v1/projects/7/issues')
+    expect(writes[2]!.body.title).toBe('Renew passport')
+    expect(await screen.findByText('Renew passport')).toBeTruthy()
+  })
+
   it('retries getting started from the empty Inbox after reopening', async () => {
     const { writes, importWasRefused } = stubFirstRunWrites()
     render(App)

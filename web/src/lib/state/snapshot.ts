@@ -53,6 +53,7 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
   readonly #listeners = new Set<StateListener<TIntent, TSnapshot>>()
   #abort: AbortController | undefined
   #acceptedKey = ''
+  #latestLoad: Promise<boolean> | undefined
 
   state: SnapshotState<TIntent, TSnapshot> = {
     generation: 0,
@@ -82,7 +83,22 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
     return () => this.#listeners.delete(listener)
   }
 
-  async load(intent: TIntent, options: { full?: boolean } = {}): Promise<boolean> {
+  load(intent: TIntent, options: { full?: boolean } = {}): Promise<boolean> {
+    this.#latestLoad = this.#load(intent, options)
+    return this.#latestLoad
+  }
+
+  // Resolves once the newest load has finished, including any that replaced
+  // the one in flight when this was called.
+  async settled(): Promise<void> {
+    let awaited: Promise<boolean> | undefined
+    while (awaited !== this.#latestLoad) {
+      awaited = this.#latestLoad
+      await awaited
+    }
+  }
+
+  async #load(intent: TIntent, options: { full?: boolean }): Promise<boolean> {
     const generation = this.state.generation + 1
     const requestedKey = this.#key(intent)
     this.#abort?.abort()

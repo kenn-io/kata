@@ -1411,8 +1411,11 @@
   }
 
   async function refreshMutationAuthority(): Promise<boolean> {
-    const accepted = await refreshSnapshot(true)
-    return accepted && authority?.stale === false && authority.canMutate
+    await refreshSnapshot(true)
+    // A live update can replace this reload, which leaves authority withdrawn
+    // until the newer one finishes.
+    await snapshots.settled()
+    return authority?.stale === false && authority.canMutate
   }
 
   // The form or dialog that started the write shows its error, so the banner

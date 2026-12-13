@@ -57,6 +57,35 @@ describe('SnapshotController', () => {
     expect(controller.state.cursor).toBe(2)
   })
 
+  it('settles only after every load that replaced the one in flight', async () => {
+    const pending: Array<ReturnType<typeof deferredSnapshot>> = []
+    const request: SnapshotRequest<TestIntent, TestSnapshot> = () => {
+      const deferred = deferredSnapshot()
+      pending.push(deferred)
+      return deferred.promise
+    }
+    const controller = new SnapshotController(request, (intent) => intent.key)
+    const accept = (index: number) =>
+      pending[index]!.resolve({ status: 200, etag: '"ok"', snapshot: snapshot('new', index) })
+    void controller.load({ key: 'same-route' })
+    let settled = false
+    const waiting = controller.settled().then(() => {
+      settled = true
+    })
+
+    void controller.load({ key: 'same-route' })
+    accept(0)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    void controller.load({ key: 'same-route' })
+    accept(1)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(settled).toBe(false)
+    accept(2)
+    await waiting
+
+    expect(controller.state.canMutate).toBe(true)
+  })
+
   it('retains accepted authority on 304 and hands its cursor to subscribers', async () => {
     const requests: Array<{ etag?: string }> = []
     const accepted: number[] = []
