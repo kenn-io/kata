@@ -28,15 +28,8 @@ On Windows PowerShell, run:
 powershell -ExecutionPolicy ByPass -c "irm https://katatracker.com/install.ps1 | iex"
 ```
 
-On any of these, you can install from
-[PyPI](https://pypi.org/project/kenn-kata/) instead:
-
-```sh
-uv tool install kenn-kata   # or: pip install kenn-kata
-```
-
 See [Install](install.md) for package upgrades and alternative installation
-methods.
+methods, including PyPI.
 
 Next, move into a workspace, bind it to a kata project, and create your first
 issue:
