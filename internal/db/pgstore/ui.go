@@ -74,6 +74,12 @@ func (s *Store) ReadUISnapshot(ctx context.Context, query db.UISnapshotQuery) (d
 		if err != nil {
 			return db.UISnapshotData{}, err
 		}
+		if query.IncludeDescendants {
+			data.DescendantIssues, data.DescendantLinks, err = readUIDescendants(ctx, tx, query, projectNames, data.Issues)
+			if err != nil {
+				return db.UISnapshotData{}, err
+			}
+		}
 	}
 	if query.SelectedIssueUID != "" {
 		selected, err := readUIIssueByUID(ctx, tx, query.SelectedIssueUID, projectNames, query.AllowedIssueIDs)
@@ -212,6 +218,95 @@ func readUIGraphIssues(
 		return nil, err
 	}
 	return issues, nil
+}
+
+// readUIDescendants walks parent links down from the collection issues through
+// readable issues only, so an unreadable issue also hides its subtree.
+func readUIDescendants(
+	ctx context.Context, tx *sql.Tx, query db.UISnapshotQuery,
+	projectNames map[int64]string, collection []db.UIIssue,
+) ([]db.UIIssue, []db.UILink, error) {
+	if len(collection) == 0 {
+		return []db.UIIssue{}, []db.UILink{}, nil
+	}
+	seedIDs := make([]int64, 0, len(collection))
+	for _, issue := range collection {
+		seedIDs = append(seedIDs, issue.ID)
+	}
+	args := []any{seedIDs, db.SystemProjectName}
+	predicate := `i.deleted_at IS NULL AND p.deleted_at IS NULL AND p.name <> $2`
+	predicate += " AND " + authorizedProjectPredicate(ctx, "p.uid", &args)
+	if allow := uiPostgresIssueAllowlist(&args, `i.id`, query.AllowedIssueIDs); allow != "" {
+		predicate += " AND " + allow
+	}
+	// #nosec G202 -- predicate holds fixed SQL fragments and placeholders; all values stay bound.
+	statement := `WITH RECURSIVE descendants(id) AS (
+		SELECT unnest($1::bigint[])
+		UNION
+		SELECT i.id FROM descendants d
+		JOIN links l ON l.to_issue_id = d.id AND l.type = 'parent'
+		JOIN issues i ON i.id = l.from_issue_id
+		JOIN projects p ON p.id = i.project_id
+		WHERE ` + predicate + `
+	) ` + scheduledIssueSelect + ` WHERE i.id IN (SELECT id FROM descendants)
+		AND NOT (i.id = ANY($1::bigint[])) ORDER BY i.uid`
+	rows, err := tx.QueryContext(ctx, statement, args...)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read UI descendant issues: %w", mapSQLError(err, nil))
+	}
+	issues := []db.UIIssue{}
+	for rows.Next() {
+		issue, recurrenceTimezone, err := scanScheduledIssue(ctx, rows)
+		if err != nil {
+			_ = rows.Close()
+			return nil, nil, err
+		}
+		uiIssue := makeUIIssue(issue, projectNames[issue.ProjectID], nil)
+		// The view's dates without its match: descendants ignore the filters.
+		uiIssue.ScheduledOnDate, uiIssue.DeadlineOnDate, _, err = db.MatchUICalendarView(
+			string(issue.Metadata), query,
+			scheduleDefaultTimezone(recurrenceTimezone, query.DefaultTimezone),
+		)
+		if err != nil {
+			_ = rows.Close()
+			return nil, nil, fmt.Errorf("read UI descendant %s calendar schedule: %w", issue.UID, err)
+		}
+		issues = append(issues, uiIssue)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, nil, fmt.Errorf("iterate UI descendant issues: %w", mapSQLError(err, nil))
+	}
+	if err := rows.Close(); err != nil {
+		return nil, nil, fmt.Errorf("close UI descendant issues: %w", mapSQLError(err, nil))
+	}
+	if len(issues) == 0 {
+		return issues, []db.UILink{}, nil
+	}
+	if err := readUILabelsForIssues(ctx, tx, issues); err != nil {
+		return nil, nil, err
+	}
+	if err := readUICommentCounts(ctx, tx, issues); err != nil {
+		return nil, nil, err
+	}
+	childIDs := make([]int64, 0, len(issues))
+	for _, issue := range issues {
+		childIDs = append(childIDs, issue.ID)
+	}
+	linkArgs := make([]any, 0, 2)
+	childSet := uiPostgresIssueAllowlist(&linkArgs, "l.from_issue_id", childIDs)
+	parentSet := uiPostgresIssueAllowlist(&linkArgs, "l.to_issue_id", slices.Concat(childIDs, seedIDs))
+	linkRows, err := tx.QueryContext(ctx,
+		uiLinkSelect+` WHERE l.type = 'parent' AND `+childSet+` AND `+parentSet+` ORDER BY l.id`, linkArgs...)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read UI descendant links: %w", mapSQLError(err, nil))
+	}
+	links, err := collectUIDetailedLinks(linkRows)
+	if err != nil {
+		return nil, nil, err
+	}
+	db.RecordExposedUILinks(ctx, links)
+	return issues, links, nil
 }
 
 // ReadUIReferenceHydration captures bounded issue summaries, their owning

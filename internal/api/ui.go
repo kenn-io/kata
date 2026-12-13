@@ -32,21 +32,22 @@ type UICapabilities struct {
 // UISnapshotRequest is the normalized route and projection intent accepted by
 // GET /api/v1/ui/snapshot.
 type UISnapshotRequest struct {
-	IfNoneMatch      string      `header:"If-None-Match"`
-	View             string      `query:"view"`
-	ProjectUID       string      `query:"project_uid"`
-	Status           []string    `query:"status"`
-	Owner            []string    `query:"owner"`
-	Label            []string    `query:"label"`
-	Relationship     []string    `query:"relationship" enum:"parent,child,blocks,blocked_by,related"`
-	Text             string      `query:"text"`
-	SelectedIssueUID string      `query:"selected_issue_uid"`
-	IncludeGraph     bool        `query:"include_graph"`
-	IncludeHistory   bool        `query:"include_history"`
-	LocalDate        string      `query:"local_date"`
-	TimeZone         string      `query:"time_zone"`
-	Limit            OptionalInt `query:"limit"`
-	ClosedLimit      OptionalInt `query:"closed_limit" doc:"When set (1-1000), collection holds every matching open issue but only this many of the most recently closed matching issues, and closed_total counts every matching closed issue. Not accepted for the today, upcoming, deadlines, and delegated views."`
+	IfNoneMatch        string      `header:"If-None-Match"`
+	View               string      `query:"view"`
+	ProjectUID         string      `query:"project_uid"`
+	Status             []string    `query:"status"`
+	Owner              []string    `query:"owner"`
+	Label              []string    `query:"label"`
+	Relationship       []string    `query:"relationship" enum:"parent,child,blocks,blocked_by,related"`
+	Text               string      `query:"text"`
+	SelectedIssueUID   string      `query:"selected_issue_uid"`
+	IncludeGraph       bool        `query:"include_graph"`
+	IncludeHistory     bool        `query:"include_history"`
+	IncludeDescendants bool        `query:"include_descendants" doc:"When true, descendants holds every issue below a collection issue through parent links, at any depth and in any project the principal can read, whatever the view and filters. Issues already in collection are left out."`
+	LocalDate          string      `query:"local_date"`
+	TimeZone           string      `query:"time_zone"`
+	Limit              OptionalInt `query:"limit"`
+	ClosedLimit        OptionalInt `query:"closed_limit" doc:"When set (1-1000), collection holds every matching open issue but only this many of the most recently closed matching issues, and closed_total counts every matching closed issue. Not accepted for the today, upcoming, deadlines, and delegated views."`
 }
 
 // Resolve preserves every repeated multivalue filter. Huma's scalar-oriented
@@ -88,6 +89,12 @@ type UIGraph struct {
 	UnresolvedRefs []db.UIGraphUnresolvedRef `json:"unresolved_refs"`
 }
 
+// UIDescendants is the optional subtree projection below the collection.
+type UIDescendants struct {
+	Issues []db.UIIssue `json:"issues" doc:"Every readable descendant of a collection issue that is not itself in collection, whatever its status. An issue the principal cannot read hides its own descendants too."`
+	Links  []db.UILink  `json:"links" doc:"The parent link of each issue in issues: from_issue_uid is the descendant and to_issue_uid its parent, in collection or in issues."`
+}
+
 // UIProject is the browser catalog shape. Scoped callers receive Project with
 // only its identity fields and no project-wide statistics.
 type UIProject struct {
@@ -108,6 +115,7 @@ type UISnapshotResponseBody struct {
 	CollectionLinks []db.UILink          `json:"collection_links" doc:"Every link between two issues the principal can read (non-deleted issues in non-archived projects) that has at least one endpoint in collection, regardless of the collection's view, project_uid, status, owner, label, relationship, text, local_date, time_zone, or limit parameters. Count parent links whose to_issue_uid is a collection issue to get its children: from_status gives each child's status, and the open and total counts equal child_counts from GET /api/v1/issues for the same principal at the same cursor (an absent child_counts means zero)."`
 	Selected        *UISelectedAuthority `json:"selected,omitempty"`
 	Graph           *UIGraph             `json:"graph,omitempty"`
+	Descendants     *UIDescendants       `json:"descendants,omitempty" doc:"Present only when include_descendants is true."`
 }
 
 // UISnapshotResponse supports either a coherent 200 body or an empty 304.

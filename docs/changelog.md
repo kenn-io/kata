@@ -20,6 +20,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   explicit `--status` or a `--cursor` page gets no hint, and `--quiet` hides it
   outside JSON output. See
   [Default status for search](reference/configuration.md#default-status-for-search).
+- `GET /api/v1/ui/snapshot?include_descendants=true` returns the subtrees under
+  the collection's issues in one read, across projects and whatever the view's
+  filters, so a client can nest a filtered list such as `label=epic` under its
+  parents. Without the parameter the snapshot is unchanged. Requires daemon API
+  `0.131.0` or newer. See
+  [browser endpoints](reference/http-api.md#browser-ui-endpoints).
 - Scheduling a task in the web UI without sign-in no longer puts it in
   **Needs attention** when the date arrives. It shows under **Today**, and
   reminders already raised this way are withdrawn. Deadlines, dates set by
