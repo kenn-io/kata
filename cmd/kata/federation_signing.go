@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"path/filepath"
-	"strings"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/config"
@@ -29,9 +28,9 @@ func signingSource(base, id, file, env string) (*signingpolicy.Source, error) {
 			ExitCode: ExitValidation,
 		}
 	}
-	// The daemon expands ~/ itself.
-	if file != "" && file != "~" && !strings.HasPrefix(file, "~/") {
-		file, err = filepath.Abs(file)
+	// Resolve here: the daemon may have another home and working directory.
+	if file != "" {
+		file, err = signingpolicy.AbsKeyFile(file)
 		if err != nil {
 			return nil, fmt.Errorf("resolve federation signing key file: %w", err)
 		}

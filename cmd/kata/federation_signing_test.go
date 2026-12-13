@@ -129,7 +129,7 @@ func TestJoinSigningFlagsAndSourceSelection(t *testing.T) {
 	for _, file := range []string{keyFile, "~/signing.key"} {
 		s, err = signingSource("https://hub.example", "key-a", file, "")
 		require.NoError(t, err)
-		require.Equal(t, file, s.KeyFile)
+		require.Equal(t, keyFile, filepath.Clean(s.KeyFile))
 		require.Empty(t, s.KeyEnv)
 	}
 }
@@ -147,6 +147,26 @@ func TestSigningSourceResolvesRelativeKeyFileForDaemonWorkingDirectory(t *testin
 	require.True(t, filepath.IsAbs(source.KeyFile))
 
 	t.Chdir(daemonDir)
+	loaded, err := source.Load()
+	require.NoError(t, err)
+	require.Equal(t, key, loaded)
+}
+
+func TestSigningSourceExpandsHomeKeyFileWithCLIHome(t *testing.T) {
+	cliHome, daemonHome := t.TempDir(), t.TempDir()
+	key := []byte(strings.Repeat("c", 64))
+	for home, secret := range map[string][]byte{cliHome: key, daemonHome: []byte(strings.Repeat("d", 64))} {
+		require.NoError(t, os.Chmod(home, 0o700)) //nolint:gosec // G302: a directory needs its execute bit
+		require.NoError(t, secretref.WriteFile(filepath.Join(home, "signing.key"), string(secret)))
+	}
+	t.Setenv("HOME", cliHome)
+	t.Setenv("USERPROFILE", cliHome)
+
+	source, err := signingSource("https://hub.example", "key-a", "~/signing.key", "")
+	require.NoError(t, err)
+
+	t.Setenv("HOME", daemonHome)
+	t.Setenv("USERPROFILE", daemonHome)
 	loaded, err := source.Load()
 	require.NoError(t, err)
 	require.Equal(t, key, loaded)

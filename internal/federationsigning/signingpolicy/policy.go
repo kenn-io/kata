@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -75,25 +76,40 @@ func (s Source) Load() ([]byte, error) {
 	return b, nil
 }
 
-// readKeyFile returns the file's exact bytes: a signing key may be binary, so
-// it cannot go through secretref, which refuses NUL bytes. Errors never name
-// the path.
-func readKeyFile(name string) ([]byte, error) {
+// AbsKeyFile expands ~/ with this process's home and makes a relative path
+// absolute against its working directory. On Unix it keeps ".." components:
+// cleaning "link/.." before the OS follows link would name another file.
+// Windows drops ".." lexically, so filepath.Abs matches it there.
+func AbsKeyFile(name string) (string, error) {
 	if name == "~" || strings.HasPrefix(name, "~/") {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return nil, ErrKey
+			return "", err
 		}
 		// Joining would clean ".." before the path checks see it.
 		name = home + name[1:]
 	}
-	if !filepath.IsAbs(name) {
-		// Relative paths are resolved against the daemon's working directory.
-		abs, err := filepath.Abs(name)
-		if err != nil {
-			return nil, ErrKey
-		}
-		name = abs
+	if filepath.IsAbs(name) {
+		return name, nil
+	}
+	if runtime.GOOS == "windows" {
+		return filepath.Abs(name)
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	return wd + string(os.PathSeparator) + name, nil
+}
+
+// readKeyFile returns the file's exact bytes: a signing key may be binary, so
+// it cannot go through secretref, which refuses NUL bytes. Errors never name
+// the path.
+func readKeyFile(name string) ([]byte, error) {
+	// Relative paths are resolved against the daemon's working directory.
+	name, err := AbsKeyFile(name)
+	if err != nil {
+		return nil, ErrKey
 	}
 	f, err := safefileio.OpenSecretFile(name)
 	if errors.Is(err, fs.ErrNotExist) {
