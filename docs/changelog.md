@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-11
+last_edited: 2026-12-12
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -9,6 +9,13 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- `kata search` now says when `[search].default_status` hid every match: if
+  the default leaves the first page empty and an issue with the other status
+  matches the query, a hint gives a `--status all` retry. JSON output
+  carries it as an `excluded_closed` or `excluded_open` entry in `hints`. An
+  explicit `--status` or a `--cursor` page gets no hint, and `--quiet` hides it
+  outside JSON output. See
+  [Default status for search](reference/configuration.md#default-status-for-search).
 - Scheduling a task in the web UI without sign-in no longer puts it in
   **Needs attention** when the date arrives. It shows under **Today**, and
   reminders already raised this way are withdrawn. Deadlines, dates set by
