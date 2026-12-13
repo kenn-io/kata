@@ -84,3 +84,21 @@ func TestRootSigningKeyFileSizeLimit(t *testing.T) {
 	_, err = config.LoadOrCreateRootSigningKey(path)
 	require.EqualError(t, err, "root signing key must be a small owner-only regular file")
 }
+
+func TestRootSigningKeyRejectsWritableParent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permission boundary")
+	}
+	dir := filepath.Join(t.TempDir(), "keys")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	require.NoError(t, os.Chmod(dir, 0o770)) //nolint:gosec // The unsafe parent is the case under test.
+	path := filepath.Join(dir, "root.key")
+	_, err := config.LoadOrCreateRootSigningKey(path)
+	require.Error(t, err)
+	require.NoFileExists(t, path, "no key is created under a writable parent")
+
+	seed := base64.StdEncoding.EncodeToString(make([]byte, ed25519.SeedSize))
+	require.NoError(t, os.WriteFile(path, []byte(seed), 0o600))
+	_, err = config.ReadRootSigningKey(path)
+	require.Error(t, err)
+}
