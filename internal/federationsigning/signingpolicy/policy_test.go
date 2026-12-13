@@ -84,6 +84,8 @@ func TestSourceRejectsKeyFileReadableByOthersOnUnix(t *testing.T) {
 
 	got, err := (Source{KeyID: "key-a", KeyFile: path}).Load()
 	require.ErrorIs(t, err, ErrKey)
+	require.ErrorContains(t, err, "trusted ownership, permissions and parents")
+	require.NotContains(t, err.Error(), path)
 	require.Nil(t, got)
 }
 

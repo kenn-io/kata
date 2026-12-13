@@ -1495,8 +1495,11 @@ rejected. The same rules
 cover daemon catalog `token_file`, AgentsView and MCP token files, embedding and
 Docbank `api_key_file`, the generated `auth-token`, federation signing
 `key_file`, and GitHub App `private_key_path`. The last two also accept other
-relative paths. They do not cover `federation-root.key`, `previous_key_file`, or the MCP
-Events key.
+relative paths. These path rules do not cover `federation-root.key`,
+`previous_key_file`, or the MCP Events key.
+
+The file and folder rules below also apply to `federation-root.key` and
+`previous_key_file`, which are limited to 256 bytes.
 
 - The file must be regular. On Unix, a file owned by the daemon's effective user
   must have mode `0600` or `0400` (`chmod 600`). A root-owned file that only

@@ -116,7 +116,15 @@ func readKeyFile(name string) ([]byte, error) {
 		return nil, ErrKeyRejected
 	}
 	if err != nil {
-		return nil, ErrKey
+		// The open error can name the path, so report a fixed reason.
+		reason := "file must be a regular file with trusted ownership, permissions and parents"
+		switch {
+		case errors.Is(err, fs.ErrPermission):
+			reason = "file is unreadable"
+		case errors.Is(err, safefileio.ErrWritableParent):
+			reason = "parent directory is writable by group or others"
+		}
+		return nil, fmt.Errorf("%w: %s", ErrKey, reason)
 	}
 	defer func() { _ = f.Close() }()
 	b, err := io.ReadAll(io.LimitReader(f, maxKeyFileBytes+1))
