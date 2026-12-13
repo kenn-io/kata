@@ -60,6 +60,58 @@ describe('IssueGraph', () => {
     vi.restoreAllMocks()
   })
 
+  it('defaults invalid graph preferences while keeping valid saved choices', () => {
+    localStorage.setItem(
+      'kata.graph.preferences.v1',
+      JSON.stringify({ layoutMode: 'bad', contextDepth: 'bad', layoutDirection: 'TB' }),
+    )
+    const root = task({ uid: 'issue-root', short_id: 'root' })
+    render(IssueGraph, {
+      props: {
+        graph: graphResponse(root, [root]),
+        sourceIssue: root,
+        onBack: () => {},
+        onSelectIssue: () => {},
+      },
+    })
+    const trigger = screen.getByRole('button', { name: /Graph filters/ })
+    expect(trigger.textContent).toContain('Top to bottom')
+    expect(trigger.textContent).not.toContain('Layered')
+  })
+
+  it('reads graph preferences changed before the graph is reopened', () => {
+    const root = task({ uid: 'issue-root', short_id: 'root' })
+    const props = {
+      graph: graphResponse(root, [root]),
+      sourceIssue: root,
+      onBack: () => {},
+      onSelectIssue: () => {},
+    }
+    const first = render(IssueGraph, { props })
+    first.unmount()
+    localStorage.setItem('kata.graph.preferences.v1', JSON.stringify({ layoutDirection: 'TB' }))
+    render(IssueGraph, { props })
+    expect(screen.getByRole('button', { name: /Graph filters/ }).textContent).toContain(
+      'Top to bottom',
+    )
+  })
+
+  it('uses graph defaults for malformed saved JSON', () => {
+    localStorage.setItem('kata.graph.preferences.v1', '{')
+    const root = task({ uid: 'issue-root', short_id: 'root' })
+    render(IssueGraph, {
+      props: {
+        graph: graphResponse(root, [root]),
+        sourceIssue: root,
+        onBack: () => {},
+        onSelectIssue: () => {},
+      },
+    })
+    expect(screen.getByRole('button', { name: /Graph filters/ }).textContent?.trim()).toBe(
+      'Graph filters',
+    )
+  })
+
   it('renders task titles, status, priority, project marks, and IDs', () => {
     const root = task({ uid: 'issue-root', short_id: 'root', title: 'Root issue', priority: 0 })
     const done = task({

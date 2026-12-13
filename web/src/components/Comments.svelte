@@ -18,7 +18,7 @@
   } from '@kenn-io/kit-ui/utils/time'
 
   import type { UIIssueReference } from '../lib/api/generated'
-  import { TaskDrafts, type CommentDraft } from '../lib/kata/taskDrafts'
+  import { TaskDrafts, encodeComment, type CommentDraft } from '../lib/kata/taskDrafts'
   import type { KataTaskDetail, KataCommentReplyIntent } from '../lib/kata/types'
 
   import type { KataCommentLink, KataReplyKind } from '@kenn-io/kata-ui'
@@ -117,7 +117,7 @@
   let inflight: object | undefined
   function fillComposer(draft: CommentDraft): boolean {
     if (!alive || commentDraft !== '' || replyDraft) return false
-    ;[commentDraft, commentFence] = [draft.text, draft.fence]
+    ;[commentDraft, commentFence] = [draft.text, draft.fence ?? draftFenceGeneration]
     replyDraft = draft.reply ? { ...draft.reply, force: false } : undefined
     failedReplyKey = draft.failedKey
     return true
@@ -225,15 +225,27 @@
     return text === posted ? '' : text
   }
 
+  function composerSnapshot(): CommentDraft | undefined {
+    const text = withoutPosted(commentDraft, pendingCommentReset?.value)
+    return text.trim() === '' && !replyDraft ? undefined : composerDraft(text)
+  }
+
   $effect(
     () => () =>
       untrack(() => {
         alive = false
-        const text = withoutPosted(commentDraft, pendingCommentReset?.value)
-        if (text.trim() === '' && !replyDraft) return
-        drafts.comments.park(taskUID, composerDraft(text), inflight)
+        const draft = composerSnapshot()
+        if (draft) drafts.comments.park(taskUID, draft, inflight)
       }),
   )
+
+  // Mirror the composer to storage. After the restore effect above, so a
+  // stored draft is back in the composer before this sees it.
+  $effect(() => {
+    const draft = composerSnapshot()
+    const value = draft && encodeComment(draft, draftFenceGeneration)
+    untrack(() => drafts.sync('comment', taskUID, value))
+  })
 
   $effect(() => {
     const nextGeneration = draftResetGeneration

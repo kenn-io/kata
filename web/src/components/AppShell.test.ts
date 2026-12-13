@@ -9,6 +9,7 @@ vi.mock('../lib/kata/projection', async (importOriginal) => {
 import { setGeneratedFetch } from '../lib/api/client'
 import { clearSessionCredentials, sessionStorageKey } from '../lib/auth/session'
 import { normalizeKataUISnapshot } from '../lib/kata/projection'
+import { TaskDrafts } from '../lib/kata/taskDrafts'
 import type { MutationContext, MutationResult } from '../lib/mutations/controller'
 import type { KataRoute, SettingsSection, ShareableFilters } from '../lib/router'
 import { defaultPreferences, type Preferences } from '../lib/state/preferences'
@@ -50,7 +51,6 @@ function syncedProjectFetch(
 describe('AppShell', () => {
   afterEach(() => {
     cleanup()
-    sessionStorage.clear()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
     vi.useRealTimers()
@@ -1377,7 +1377,7 @@ describe('AppShell', () => {
     })
     expect(screen.getByRole('heading', { name: 'Teams' })).not.toBeNull()
     expect(screen.getByRole('heading', { name: 'Project visibility' })).not.toBeNull()
-    expect(screen.getByRole('tab', { name: 'Access' })).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Access' })).not.toBeNull()
   })
 
   test('creates a team through the existing mutation authority and refreshes the list', async () => {
@@ -1785,7 +1785,7 @@ describe('AppShell', () => {
     const allowed = kind === 'admin'
     expect(screen.queryByRole('heading', { name: 'Teams' }) !== null).toBe(allowed)
     expect(screen.queryByRole('button', { name: 'New token' }) !== null).toBe(allowed)
-    if (kind === 'nonadmin') expect(screen.queryByRole('tab', { name: 'Access' })).toBeNull()
+    if (kind === 'nonadmin') expect(screen.queryByRole('button', { name: 'Access' })).toBeNull()
     else expect(screen.getByRole('group', { name: 'Credential filters' })).toBeTruthy()
   })
 
@@ -1805,7 +1805,7 @@ describe('AppShell', () => {
       },
     })
 
-    await fireEvent.click(screen.getByRole('tab', { name: 'Access' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Access' }))
     expect(onNavigate).toHaveBeenCalledWith({
       kind: 'kata',
       view: 'settings',
@@ -1816,7 +1816,7 @@ describe('AppShell', () => {
 
     const unauthorized = snapshot()
     await view.rerender({ snapshot: unauthorized })
-    expect(screen.queryByRole('tab', { name: 'Access' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Access' })).toBeNull()
   })
 
   test('keeps the accepted Settings section when access becomes unavailable', async () => {
@@ -1831,10 +1831,14 @@ describe('AppShell', () => {
       onCreateProject: vi.fn(async () => ({ changed: true })),
     }
     const view = render(AppShell, { props })
-    await fireEvent.click(screen.getByRole('tab', { name: 'Access' }))
-    expect(screen.getByRole('tab', { name: 'General' }).getAttribute('aria-selected')).toBe('true')
+    await fireEvent.click(screen.getByRole('button', { name: 'Access' }))
+    expect(screen.getByRole('button', { name: 'General' }).getAttribute('aria-current')).toBe(
+      'true',
+    )
     await view.rerender({ ...props, stale: true })
-    expect(screen.getByRole('tab', { name: 'General' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('button', { name: 'General' }).getAttribute('aria-current')).toBe(
+      'true',
+    )
     expect(screen.getByRole('heading', { name: 'General' })).not.toBeNull()
   })
 
@@ -1874,7 +1878,7 @@ describe('AppShell', () => {
     expect(screen.getByRole('heading', { name: 'Tokens' })).not.toBeNull()
     expect(screen.getByText('Worker')).not.toBeNull()
     expect(screen.queryByLabelText('Search tasks')).toBeNull()
-    expect(screen.getByRole('tab', { name: 'Access' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('button', { name: 'Access' }).getAttribute('aria-current')).toBe('true')
     expect(screen.getByRole('button', { name: 'Settings' }).classList).toContain('active')
     expect(screen.getByRole('button', { name: 'Today' }).classList).not.toContain('active')
     expect(screen.queryByRole('button', { name: 'Back to issues' })).toBeNull()
@@ -1956,7 +1960,7 @@ describe('AppShell', () => {
     expect(await screen.findByText(/kata\.example\.com/)).not.toBeNull()
     expect(screen.getByRole('heading', { name: 'Search by meaning' })).not.toBeNull()
     expect(
-      screen.getByRole('tab', { name: 'Search by meaning' }).getAttribute('aria-selected'),
+      screen.getByRole('button', { name: 'Search by meaning' }).getAttribute('aria-current'),
     ).toBe('true')
     expect(screen.queryByRole('button', { name: /layout/ })).toBeNull()
   })
@@ -2070,7 +2074,7 @@ describe('AppShell', () => {
         access_admin: false,
       })
       expect(screen.getByRole('heading', { name: 'General' })).not.toBeNull()
-      await fireEvent.click(screen.getByRole('tab', { name: 'General' }))
+      await fireEvent.click(screen.getByRole('button', { name: 'General' }))
 
       expect(onNavigate).toHaveBeenCalledWith(settingsRoute('appearance'))
     })
@@ -2115,7 +2119,7 @@ describe('AppShell', () => {
 
     await view.rerender({ ...props, draftFenceGeneration: 1, daemonSettingsSelected: false })
     expect(screen.queryByLabelText('Folder')).toBeNull()
-    expect(screen.queryByRole('tab', { name: 'Backups' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Backups' })).toBeNull()
   })
 
   test('shows task creation errors on Settings', () => {
@@ -4421,6 +4425,8 @@ describe('AppShell task selection', () => {
     expect(description()?.value).toBe('Half typed')
 
     await openSecond()
+    // App advances the stored draft epoch before passing the new fence to the shell.
+    new TaskDrafts().renewed()
     await rerender({ draftFenceGeneration: 1 })
     await rerender({ ...props, draftFenceGeneration: 1 })
     expect(description()).toBeNull()

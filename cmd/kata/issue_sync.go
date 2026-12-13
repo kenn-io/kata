@@ -57,7 +57,7 @@ func newIssueSyncDisableCmd(provider string) *cobra.Command {
 		Example: "  kata sync " + provider + " disable --agent",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			a, projectID, err := githubSyncProjectAPI(cmd.Context())
+			a, projectID, err := githubSyncProjectAPI(cmd, true)
 			if err != nil {
 				return err
 			}
@@ -85,7 +85,7 @@ func newIssueSyncStatusCmd(provider string) *cobra.Command {
 		Example: "  kata sync " + provider + " status --agent",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			a, projectID, err := githubSyncProjectAPI(cmd.Context())
+			a, projectID, err := githubSyncProjectAPI(cmd, false)
 			if err != nil {
 				return err
 			}
@@ -113,7 +113,7 @@ func newIssueSyncOnceCmd(provider string) *cobra.Command {
 		Example: "  kata sync " + provider + " once --agent",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			a, projectID, err := githubSyncProjectAPI(cmd.Context())
+			a, projectID, err := githubSyncProjectAPI(cmd, true)
 			if err != nil {
 				return err
 			}

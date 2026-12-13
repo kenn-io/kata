@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from '@testing-library/svelte'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte'
 import { createRawSnippet } from 'svelte'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
@@ -9,7 +9,11 @@ function text(value: string) {
   return createRawSnippet(() => ({ render: () => `<p>${value}</p>` }))
 }
 
-function renderView(active: SettingsSection, backupsAvailable: boolean) {
+function renderView(
+  active: SettingsSection,
+  backupsAvailable: boolean,
+  onSelect: (section: SettingsSection) => void = vi.fn(),
+) {
   return render(SettingsView, {
     props: {
       active,
@@ -18,7 +22,7 @@ function renderView(active: SettingsSection, backupsAvailable: boolean) {
       credentialsAvailable: false,
       accessAvailable: false,
       backupsAvailable,
-      onSelect: vi.fn(),
+      onSelect,
       general: text('Time zone row'),
       backups: text('Backup rows'),
       attachments: text('Docbank rows'),
@@ -30,28 +34,57 @@ function renderView(active: SettingsSection, backupsAvailable: boolean) {
   })
 }
 
+function categoryNav() {
+  return within(screen.getByRole('navigation', { name: 'Settings' }))
+}
+
 describe('SettingsView', () => {
   afterEach(cleanup)
 
   test.each([
-    ['appearance', false],
-    ['backups', true],
-    ['attachments', true],
-  ] as const)('renders %s with backups available: %s', (active, backupsAvailable) => {
-    renderView(active, backupsAvailable)
-    const tabs = screen.getAllByRole('tab').map((tab) => tab.textContent?.trim())
-    expect(tabs).toEqual(
-      backupsAvailable
-        ? ['General', 'Search by meaning', 'Backups', 'Attachments']
-        : ['General', 'Search by meaning'],
-    )
-    const panel = screen.getByRole('tabpanel')
-    if (active === 'appearance') {
-      expect(within(panel).getByRole('radiogroup', { name: 'Theme' })).not.toBeNull()
-      expect(within(panel).getByText('Time zone row')).not.toBeNull()
-    } else
-      expect(
-        within(panel).getByText(active === 'backups' ? 'Backup rows' : 'Docbank rows'),
-      ).not.toBeNull()
+    ['appearance', false, 'General'],
+    ['backups', true, 'Backups'],
+    ['attachments', true, 'Attachments'],
+  ] as const)(
+    'renders %s with backups available: %s',
+    (active, backupsAvailable, selectedLabel) => {
+      const { container } = renderView(active, backupsAvailable)
+      const nav = categoryNav()
+      const labels = nav.getAllByRole('button').map((button) => button.textContent?.trim())
+      expect(labels).toEqual(
+        backupsAvailable
+          ? ['General', 'Search by meaning', 'Backups', 'Attachments']
+          : ['General', 'Search by meaning'],
+      )
+      expect(nav.getByRole('button', { name: selectedLabel }).getAttribute('aria-current')).toBe(
+        'true',
+      )
+      expect(container.querySelector('.kit-settings--top')).not.toBeNull()
+      const panel = within(container.querySelector<HTMLElement>('.kit-settings__panel')!)
+      if (active === 'appearance') {
+        expect(panel.getByRole('radiogroup', { name: 'Theme' })).not.toBeNull()
+        expect(panel.getByText('Time zone row')).not.toBeNull()
+      } else {
+        expect(
+          panel.getByText(active === 'backups' ? 'Backup rows' : 'Docbank rows'),
+        ).not.toBeNull()
+      }
+    },
+  )
+
+  test('selecting a category reports its section', async () => {
+    const onSelect = vi.fn()
+    renderView('appearance', true, onSelect)
+    await fireEvent.click(categoryNav().getByRole('button', { name: 'Backups' }))
+    expect(onSelect).toHaveBeenCalledWith('backups')
+  })
+
+  test('an unavailable section shows General and clicking General reports it', async () => {
+    const onSelect = vi.fn()
+    renderView('backups', false, onSelect)
+    const general = categoryNav().getByRole('button', { name: 'General' })
+    expect(general.getAttribute('aria-current')).toBe('true')
+    await fireEvent.click(general)
+    expect(onSelect).toHaveBeenCalledWith('appearance')
   })
 })

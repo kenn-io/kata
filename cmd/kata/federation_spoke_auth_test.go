@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -19,6 +20,28 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/testenv"
 )
+
+func TestFederationEnrollFailsWhenWorkspaceLocalDaemonIsStopped(t *testing.T) {
+	resetFlags(t)
+	hub := testenv.New(t, testenv.WithAuthToken("hub-token"))
+	home := setupKataEnv(t)
+	t.Setenv("KATA_SERVER", "")
+	t.Setenv("KATA_AUTH_TOKEN", "")
+	t.Setenv("EXAMPLE_HUB_TOKEN", "hub-token")
+	workspace := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.toml"), []byte("version=1\n[project]\nname=\"spoke-project\"\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.local.toml"), []byte("version=1\n[server]\ndaemon=\"chosen\"\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("autostart=false\n[[daemon]]\nname=\"chosen\"\nlocal=true\ntoken=\"chosen-token\"\n"), 0600))
+	cmd := newRootCmd()
+	cmd.SetArgs([]string{"--workspace", workspace, "--project", "spoke-project", "federation", "enroll", "--spoke-instance", "01HZZZZZZZZZZZZZZZZZZZZZ01", "--hub-url", hub.URL, "--hub-token-env", "EXAMPLE_HUB_TOKEN", "--actor", "operator"})
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	err := cmd.ExecuteContext(ctx)
+	require.ErrorContains(t, err, "kata daemon is not ready; it is managed externally")
+	enrollments, err := hub.DB.ListFederationEnrollments(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, enrollments)
+}
 
 func TestFederationEnrollAnonymousSpokeIgnoresUnselectedCredentialFailure(t *testing.T) {
 	for _, network := range []string{"tcp", "unix"} {
@@ -183,6 +206,39 @@ func TestFederationWorkspaceHTTPSpokeDoesNotInheritActiveCatalogToken(t *testing
 	default:
 		t.Fatal("selected HTTP spoke did not receive the request")
 	}
+}
+
+func TestFederationWorkspaceLocalSpokeUsesSelectedCredential(t *testing.T) {
+	resetFlags(t)
+	home := setupKataEnv(t)
+	t.Setenv("KATA_SERVER", "")
+	t.Setenv("KATA_AUTH_TOKEN", "hub-token")
+	flags.Workspace = t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(flags.Workspace, ".kata.toml"), []byte("version=1\n[project]\nname=\"spoke-project\"\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(flags.Workspace, ".kata.local.toml"), []byte("version=1\n[server]\ndaemon=\"chosen\"\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("active_daemon=\"other\"\n[[daemon]]\nname=\"other\"\nlocal=true\ntoken=\"other-token\"\n[[daemon]]\nname=\"chosen\"\nlocal=true\ntoken=\"chosen-token\"\n"), 0600))
+	var authorization string
+	spoke := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authorization = r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(spoke.Close)
+	selection, err := clientpkg.InspectSelection(t.Context(), flags.Workspace, "")
+	require.NoError(t, err)
+	resolved := selection.Resolved
+	resolved.BaseURL = spoke.URL
+	auth, err := federationSpokeTargetAuth(t.Context(), resolved)
+	require.NoError(t, err)
+	ctx := context.WithValue(t.Context(), resolvedDaemonContextKey{}, resolved.WithTargetAuth(auth))
+	hc, err := federationSpokeHTTPClient(ctx, spoke.URL)
+	require.NoError(t, err)
+	t.Cleanup(hc.CloseIdleConnections)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, spoke.URL+"/api/v1/projects", nil)
+	require.NoError(t, err)
+	resp, err := hc.Do(req)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	assert.Equal(t, "Bearer chosen-token", authorization)
 }
 
 func TestFederationNamedSpokeTokenStaysWithResolvedEndpoint(t *testing.T) {

@@ -78,7 +78,7 @@ func runMove(cmd *cobra.Command, rawRef, targetProject string, dryRun, single bo
 	if err != nil {
 		return err
 	}
-	ctx, baseURL, pid, ref, err := resolveIssueRefForCommand(cmd, rawRef)
+	ctx, baseURL, pid, ref, err := resolveIssueRefForWrite(cmd, rawRef, dryRun)
 	if err != nil {
 		return err
 	}

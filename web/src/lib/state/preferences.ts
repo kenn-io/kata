@@ -1,3 +1,5 @@
+import { Setting } from '@kenn-io/kit-ui'
+
 export const preferencesStorageKey = 'kata.preferences.v1'
 
 export interface Preferences {
@@ -32,40 +34,42 @@ export const defaultPreferences: Preferences = {
   sidebarCollapsed: false,
 }
 
-export function loadPreferences(storage: Storage = localStorage): Preferences {
-  const raw = storage.getItem(preferencesStorageKey)
-  if (!raw) return cloneDefaults()
-  try {
-    const value = JSON.parse(raw) as Partial<Preferences>
-    return {
-      theme: value.theme === 'light' || value.theme === 'dark' ? value.theme : 'system',
-      columns: stringArray(value.columns, defaultPreferences.columns),
-      splitDirection: value.splitDirection === 'horizontal' ? 'horizontal' : 'vertical',
-      splitSize:
-        typeof value.splitSize === 'number' && value.splitSize >= 160 && value.splitSize <= 4000
-          ? value.splitSize
-          : defaultPreferences.splitSize,
-      collapsedGroups: stringArray(value.collapsedGroups, []),
-      boardCompact: value.boardCompact === true,
-      collapsedBoardColumns: stringArray(value.collapsedBoardColumns, []),
-      boardHighlightRemote: value.boardHighlightRemote !== false,
-      sidebarWidth: sidebarWidth(value.sidebarWidth),
-      sidebarCollapsed: value.sidebarCollapsed === true,
-    }
-  } catch {
-    return cloneDefaults()
-  }
+function preferenceSetting(): Setting<Preferences> {
+  return new Setting(preferencesStorageKey, cloneDefaults(), {
+    parse(raw) {
+      try {
+        const value = JSON.parse(raw) as Partial<Preferences>
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+        return {
+          theme: value.theme === 'light' || value.theme === 'dark' ? value.theme : 'system',
+          columns: stringArray(value.columns, defaultPreferences.columns),
+          splitDirection: value.splitDirection === 'vertical' ? 'vertical' : 'horizontal',
+          splitSize:
+            typeof value.splitSize === 'number' && value.splitSize >= 160 && value.splitSize <= 4000
+              ? value.splitSize
+              : defaultPreferences.splitSize,
+          collapsedGroups: stringArray(value.collapsedGroups, []),
+          boardCompact: value.boardCompact === true,
+          collapsedBoardColumns: stringArray(value.collapsedBoardColumns, []),
+          boardHighlightRemote: value.boardHighlightRemote !== false,
+          sidebarWidth: sidebarWidth(value.sidebarWidth),
+          sidebarCollapsed: value.sidebarCollapsed === true,
+        }
+      } catch {
+        return undefined
+      }
+    },
+    format: JSON.stringify,
+  })
 }
 
-export function savePreferences(value: Preferences, storage?: Storage): void
-export function savePreferences(
-  value: Partial<Preferences> & Record<string, unknown>,
-  storage?: Storage,
-): void
-export function savePreferences(
-  value: Partial<Preferences>,
-  storage: Storage = localStorage,
-): void {
+export function loadPreferences(): Preferences {
+  return preferenceSetting().value
+}
+
+export function savePreferences(value: Preferences): void
+export function savePreferences(value: Partial<Preferences> & Record<string, unknown>): void
+export function savePreferences(value: Partial<Preferences>): void {
   const current = { ...cloneDefaults(), ...value }
   const allowed: Preferences = {
     theme:
@@ -73,7 +77,7 @@ export function savePreferences(
         ? current.theme
         : 'system',
     columns: stringArray(current.columns, defaultPreferences.columns),
-    splitDirection: current.splitDirection === 'horizontal' ? 'horizontal' : 'vertical',
+    splitDirection: current.splitDirection === 'vertical' ? 'vertical' : 'horizontal',
     splitSize:
       typeof current.splitSize === 'number' && current.splitSize >= 160 && current.splitSize <= 4000
         ? current.splitSize
@@ -85,7 +89,7 @@ export function savePreferences(
     sidebarWidth: sidebarWidth(current.sidebarWidth),
     sidebarCollapsed: current.sidebarCollapsed === true,
   }
-  storage.setItem(preferencesStorageKey, JSON.stringify(allowed))
+  preferenceSetting().set(allowed)
 }
 
 export function originStabilityWarning(originStable: boolean): string | undefined {

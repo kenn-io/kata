@@ -112,7 +112,7 @@ Recipients may be outside handles; requests go to Kata inboxes, not email.`,
 				return teammateErr
 			}
 
-			ctx, baseURL, pid, ref, err := resolveIssueRefForCommand(cmd, args[0])
+			ctx, baseURL, pid, ref, err := resolveIssueRefForWrite(cmd, args[0], false)
 			if err != nil {
 				return err
 			}

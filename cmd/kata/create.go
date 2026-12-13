@@ -137,16 +137,18 @@ stays unset.
 		if err != nil {
 			return err
 		}
-		withLinks := len(parentRefSlice)+len(blocks)+len(blockedBy)+len(related) > 0
-		project, err := prepareProjectMutation(a, start, withLinks)
-		if err != nil {
-			return err
-		}
-		projectName := project.name
+		// Read the body before the project lookup, which can ask to run
+		// kata init on the same stdin.
 		body, err := resolveBody(src, cmd.InOrStdin())
 		if err != nil {
 			return err
 		}
+		withLinks := len(parentRefSlice)+len(blocks)+len(blockedBy)+len(related) > 0
+		project, err := prepareProjectMutation(cmd, a, start, withLinks)
+		if err != nil {
+			return err
+		}
+		projectName := project.name
 		actor, _ := resolveActor(ctx, flags.As, nil)
 
 		req := &generated.CreateIssueBody{Actor: &actor, Title: title, Body: &body, Priority: initialPriority}
@@ -214,11 +216,13 @@ stays unset.
 		if reportsCLIUse(cmd) {
 			options.Header.XKataSurface = new("cli")
 		}
-		response, callErr := apiClient.CreateIssueWithResponse(ctx, options)
-		if err := externalCLITransportError(response, callErr); err != nil {
-			return createRequestError(err, forceNew)
-		}
-		bs, err := project.finishMutation(response.HTTPResponse, response.Body, callErr)
+		bs, err := project.send(func() (*http.Response, []byte, error) {
+			response, callErr := apiClient.CreateIssueWithResponse(ctx, options)
+			if response == nil {
+				return nil, nil, callErr
+			}
+			return response.HTTPResponse, response.Body, callErr
+		})
 		if err != nil {
 			return createRequestError(err, forceNew)
 		}

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   KATA_OPTIONAL_TASK_COLUMNS,
@@ -13,6 +13,11 @@ import {
 } from './columns'
 
 describe('Kata task column visibility', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    localStorage.clear()
+  })
+
   it('shows Project and hides ID and Blocked by by default', () => {
     expect(defaultKataTaskColumnVisibility()).toEqual({
       id: false,
@@ -27,12 +32,11 @@ describe('Kata task column visibility', () => {
   })
 
   it('restores known columns and ignores duplicate or unknown keys', () => {
-    const storage = {
-      getItem: vi.fn(() => JSON.stringify(['id', 'project', 'future-column', 'updated', 'id'])),
-      setItem: vi.fn(),
-    }
-
-    expect(loadKataTaskColumnVisibility(storage)).toEqual({
+    localStorage.setItem(
+      KATA_TASK_COLUMNS_STORAGE_KEY,
+      JSON.stringify(['id', 'project', 'future-column', 'updated', 'id']),
+    )
+    expect(loadKataTaskColumnVisibility()).toEqual({
       id: true,
       project: true,
       updated: true,
@@ -47,67 +51,50 @@ describe('Kata task column visibility', () => {
   it.each(['not-json', JSON.stringify({ visible: ['updated'] }), JSON.stringify(['updated', 3])])(
     'falls back for malformed storage: %s',
     (raw) => {
-      const storage = { getItem: vi.fn(() => raw), setItem: vi.fn() }
-      expect(loadKataTaskColumnVisibility(storage)).toEqual(defaultKataTaskColumnVisibility())
+      localStorage.setItem(KATA_TASK_COLUMNS_STORAGE_KEY, raw)
+      expect(loadKataTaskColumnVisibility()).toEqual(defaultKataTaskColumnVisibility())
     },
   )
 
   it('enables Project for saved v1 columns without writing on load', () => {
-    const storage = {
-      getItem: vi.fn((key: string) =>
-        key === 'kata:issue-columns/v1' ? JSON.stringify(['updated', 'owner']) : null,
-      ),
-      setItem: vi.fn(),
-    }
-    expect(loadKataTaskColumnVisibility(storage)).toMatchObject({
+    localStorage.setItem('kata:issue-columns/v1', JSON.stringify(['updated', 'owner']))
+    expect(loadKataTaskColumnVisibility()).toMatchObject({
       id: false,
       updated: true,
       owner: true,
       project: true,
       due: false,
     })
-    expect(storage.setItem).not.toHaveBeenCalled()
+    expect(localStorage.getItem(KATA_TASK_COLUMNS_STORAGE_KEY)).toBeNull()
   })
 
   it('falls back when storage reads throw', () => {
-    const storage = {
-      getItem: vi.fn(() => {
-        throw new Error('blocked')
-      }),
-      setItem: vi.fn(),
-    }
-
-    expect(loadKataTaskColumnVisibility(storage)).toEqual(defaultKataTaskColumnVisibility())
+    vi.spyOn(localStorage, 'getItem').mockImplementation(() => {
+      throw new Error('blocked')
+    })
+    expect(loadKataTaskColumnVisibility()).toEqual(defaultKataTaskColumnVisibility())
   })
 
   it('persists visible keys and tolerates write failures', () => {
-    const setItem = vi.fn()
-    persistKataTaskColumnVisibility(
-      {
-        id: true,
-        project: false,
-        updated: true,
-        priority: false,
-        due: true,
-        owner: false,
-        blockedBy: false,
-        tags: false,
-      },
-      { getItem: vi.fn(), setItem },
-    )
-    expect(setItem).toHaveBeenCalledWith(
-      KATA_TASK_COLUMNS_STORAGE_KEY,
-      JSON.stringify(['id', 'due', 'updated']),
-    )
-
-    expect(() =>
-      persistKataTaskColumnVisibility(defaultKataTaskColumnVisibility(), {
-        getItem: vi.fn(),
-        setItem: vi.fn(() => {
-          throw new Error('quota')
-        }),
-      }),
-    ).not.toThrow()
+    persistKataTaskColumnVisibility({
+      id: true,
+      project: false,
+      updated: true,
+      priority: false,
+      due: true,
+      owner: false,
+      blockedBy: false,
+      tags: false,
+    })
+    expect(JSON.parse(localStorage.getItem(KATA_TASK_COLUMNS_STORAGE_KEY)!)).toEqual([
+      'id',
+      'due',
+      'updated',
+    ])
+    vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new Error('quota')
+    })
+    expect(() => persistKataTaskColumnVisibility(defaultKataTaskColumnVisibility())).not.toThrow()
     expect(KATA_OPTIONAL_TASK_COLUMNS.map((column) => column.id)).toEqual([
       'id',
       'project',
@@ -121,33 +108,29 @@ describe('Kata task column visibility', () => {
   })
 
   it('loads and clamps known saved widths', () => {
-    const storage = {
-      getItem: vi.fn(() =>
-        JSON.stringify({ id: 20, project: 500, due: 72, unknown: 90, owner: 'wide' }),
-      ),
-      setItem: vi.fn(),
-    }
-    expect(loadKataTaskColumnWidths(storage)).toEqual({ id: 48, project: 480, due: 72 })
+    localStorage.setItem(
+      KATA_TASK_COLUMN_WIDTHS_STORAGE_KEY,
+      JSON.stringify({ id: 20, project: 500, due: 72, unknown: 90, owner: 'wide' }),
+    )
+    expect(loadKataTaskColumnWidths()).toEqual({ id: 48, project: 480, due: 72 })
+  })
+
+  it.each(['not-json', 'null', '[]'])('uses default widths for malformed storage: %s', (raw) => {
+    localStorage.setItem(KATA_TASK_COLUMN_WIDTHS_STORAGE_KEY, raw)
+    expect(loadKataTaskColumnWidths()).toEqual({})
   })
 
   it('persists column widths and tolerates storage failures', () => {
-    const setItem = vi.fn()
-    persistKataTaskColumnWidths({ id: 72, project: 120, due: 64 }, { getItem: vi.fn(), setItem })
-    expect(setItem).toHaveBeenCalledWith(
-      KATA_TASK_COLUMN_WIDTHS_STORAGE_KEY,
-      JSON.stringify({ id: 72, project: 120, due: 64 }),
-    )
-    expect(() =>
-      persistKataTaskColumnWidths(
-        { due: 80 },
-        {
-          getItem: vi.fn(),
-          setItem: vi.fn(() => {
-            throw new Error('quota')
-          }),
-        },
-      ),
-    ).not.toThrow()
+    persistKataTaskColumnWidths({ id: 72, project: 120, due: 64 })
+    expect(JSON.parse(localStorage.getItem(KATA_TASK_COLUMN_WIDTHS_STORAGE_KEY)!)).toEqual({
+      id: 72,
+      project: 120,
+      due: 64,
+    })
+    vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new Error('quota')
+    })
+    expect(() => persistKataTaskColumnWidths({ due: 80 })).not.toThrow()
   })
 })
 

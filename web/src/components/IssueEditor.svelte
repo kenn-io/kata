@@ -155,24 +155,24 @@
     return []
   })
 
-  function parkBody(uid: string): void {
-    if (!editingBody) return
+  function bodySnapshot(uid: string): BodyDraft | undefined {
+    if (!editingBody) return undefined
     const posted = pendingBodyResetUID === uid && pendingBodyResetValue !== undefined
     const start = posted ? pendingBodyResetValue! : bodyStart
-    if (bodyDraft === start) return
-    const write = savingBody ? saveToken : undefined
-    drafts.bodies.park(
-      uid,
-      {
-        text: bodyDraft,
-        start,
-        titleStart: bodyTitleStart,
-        revision: posted ? undefined : bodyRevision,
-        conflict: bodyConflict,
-        fromWrite: write !== undefined,
-      },
-      write,
-    )
+    if (bodyDraft === start) return undefined
+    return {
+      text: bodyDraft,
+      start,
+      titleStart: bodyTitleStart,
+      revision: posted ? undefined : bodyRevision,
+      conflict: bodyConflict,
+      fromWrite: savingBody,
+    }
+  }
+
+  function parkBody(uid: string): void {
+    const draft = bodySnapshot(uid)
+    if (draft) drafts.bodies.park(uid, draft, savingBody ? saveToken : undefined)
   }
 
   function restoreBody(draft: BodyDraft): void {
@@ -248,6 +248,15 @@
         if (lastIssueUID !== null) parkBody(lastIssueUID)
       }),
   )
+
+  // Mirror the open edit to storage. After the task-switch effect, so a stored
+  // draft is restored before this sees an empty editor.
+  $effect(() => {
+    const uid = issue.issue.uid
+    if (uid !== lastIssueUID) return
+    const draft = bodySnapshot(uid)
+    untrack(() => drafts.sync('body', uid, draft))
+  })
 
   $effect(() => {
     const nextGeneration = draftFenceGeneration

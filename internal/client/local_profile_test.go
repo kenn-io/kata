@@ -388,17 +388,6 @@ func TestLocalProfileDiscoveryDoesNotRepairRuntimePermissions(t *testing.T) {
 	assert.Equal(t, os.FileMode(0755), info.Mode().Perm())
 }
 
-func TestLocalProfileWorkspaceRequiresExplicitHome(t *testing.T) {
-	for _, target := range []string{"local = true", `url = "https://daemon.example"`} {
-		t.Run(target, func(t *testing.T) {
-			_, root := localProfileFixture(t)
-			require.NoError(t, os.WriteFile(filepath.Join(os.Getenv("KATA_HOME"), "config.toml"), []byte("[[daemon]]\nname = \"work\"\n"+target+"\n"), 0600)) //nolint:gosec // KATA_HOME is the test fixture temporary home.
-			_, err := InspectSelection(t.Context(), root, "")
-			require.Error(t, err)
-		})
-	}
-}
-
 func TestLocalProfileHTTPClientIgnoresParentProxy(t *testing.T) {
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "parent proxy reached", http.StatusTeapot) }))
 	defer proxy.Close()

@@ -2,8 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   authenticationModeStorageKey,
+  clearSessionCredentials,
   consumeLaunchFragment,
   exchangeLoginToken,
+  loadLoginID,
   loadSessionCredentials,
   openLocalSession,
   openTrustedProxySession,
@@ -13,8 +15,63 @@ import { requestURL } from '../../test/fetch'
 
 describe('browser session bootstrap', () => {
   beforeEach(() => {
-    sessionStorage.clear()
     history.replaceState(null, '', '/kata')
+  })
+
+  it('logs in when randomUUID is unavailable', async () => {
+    const randomUUID = vi.spyOn(crypto, 'randomUUID').mockImplementation(() => {
+      throw new Error('randomUUID unavailable')
+    })
+    const fetcher = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            session: 'session',
+            csrf: 'csrf',
+            return_path: '/kata',
+            writable: true,
+            updates: 'sse',
+            actor_policy: 'identity',
+          }),
+          { status: 200 },
+        ),
+    )
+    try {
+      await exchangeLoginToken('bearer', '/kata', fetcher, sessionStorage)
+      expect(loadLoginID(sessionStorage)).toBeTruthy()
+    } finally {
+      randomUUID.mockRestore()
+    }
+  })
+
+  it('keeps the login id through automatic renewal and changes it on interactive login', async () => {
+    const fetcher = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            session: 'session',
+            csrf: 'csrf',
+            return_path: '/kata',
+            writable: true,
+            updates: 'sse',
+            actor_policy: 'identity',
+          }),
+          { status: 200 },
+        ),
+    )
+    await openLocalSession('/kata', fetcher, sessionStorage)
+    expect(loadLoginID(sessionStorage)).toBeUndefined()
+    await exchangeLoginToken('bearer', '/kata', fetcher, sessionStorage)
+    const first = loadLoginID(sessionStorage)
+    expect(first).toBeTruthy()
+    clearSessionCredentials(sessionStorage)
+    await openLocalSession('/kata', fetcher, sessionStorage)
+    expect(loadLoginID(sessionStorage)).toBe(first)
+    clearSessionCredentials(sessionStorage)
+    await openTrustedProxySession('/kata', fetcher, sessionStorage)
+    expect(loadLoginID(sessionStorage)).toBe(first)
+    await exchangeLoginToken('bearer', '/kata', fetcher, sessionStorage)
+    expect(loadLoginID(sessionStorage)).not.toBe(first)
   })
 
   it('bootstraps a direct local tab without a launch fragment', async () => {

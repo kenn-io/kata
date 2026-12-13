@@ -2,7 +2,7 @@
   import type { Snippet } from 'svelte'
   import ELK, { type ElkNode } from 'elkjs/lib/elk.bundled.js'
   import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left'
-  import { Card, FilterDropdown } from '@kenn-io/kit-ui'
+  import { Card, FilterDropdown, Setting } from '@kenn-io/kit-ui'
   import {
     Background,
     BackgroundVariant,
@@ -77,7 +77,8 @@
     layoutMode: 'compact',
     layoutDirection: null,
   }
-  const initialGraphPreferences = readGraphPreferences()
+  const graphPreference = graphSetting()
+  const initialGraphPreferences = graphPreference.value
 
   let hideDone = $state(false)
   let contextDepth = $state<KataGraphContextDepth>(initialGraphPreferences.contextDepth)
@@ -283,34 +284,21 @@
     }
   }
 
-  function graphPreferenceStorage(): Storage | null {
-    try {
-      return globalThis.localStorage ?? null
-    } catch {
-      return null
-    }
-  }
-
-  function readGraphPreferences(): KataGraphPreferences {
-    try {
-      const storage = graphPreferenceStorage()
-      if (!storage) return defaultGraphPreferences
-      return normalizeGraphPreferences(
-        JSON.parse(storage.getItem(graphPreferencesStorageKey) ?? 'null'),
-      )
-    } catch {
-      return defaultGraphPreferences
-    }
+  function graphSetting(): Setting<KataGraphPreferences> {
+    return new Setting(graphPreferencesStorageKey, defaultGraphPreferences, {
+      parse(raw) {
+        try {
+          return normalizeGraphPreferences(JSON.parse(raw))
+        } catch {
+          return undefined
+        }
+      },
+      format: JSON.stringify,
+    })
   }
 
   function writeGraphPreferences(preferences: KataGraphPreferences): void {
-    try {
-      const storage = graphPreferenceStorage()
-      if (!storage) return
-      storage.setItem(graphPreferencesStorageKey, JSON.stringify(preferences))
-    } catch {
-      // localStorage may be unavailable in private or quota-restricted contexts.
-    }
+    graphPreference.set(preferences)
   }
 
   function optionLabel<T extends string>(

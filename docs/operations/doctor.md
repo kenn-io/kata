@@ -20,7 +20,7 @@ kata doctor --daemon example-remote --project example-project
 Doctor selects a daemon using the standard CLI precedence: an explicit
 `--daemon`, then `KATA_SERVER`, the workspace's `.kata.local.toml`,
 `active_daemon`, and finally local runtime discovery. A local override can point
-to a URL or a named local profile. Doctor validates the closest honored
+to a URL or a configured daemon name. Doctor validates the closest honored
 `.kata.local.toml` between your starting directory and its workspace boundary,
 including subdirectory overrides. If a configured target is unavailable, doctor
 does not fall back to a local daemon.

@@ -246,6 +246,27 @@ func authorizeAdditionalHostOperation(ctx context.Context, operationID string) (
 	return ctx, nil
 }
 
+// hostAccessAllowsProjectUID probes whether the embedded host also grants read
+// access to projectUID without mutating the request scope on refusal.
+func hostAccessAllowsProjectUID(ctx context.Context, projectUID string) (bool, error) {
+	state, ok := ctx.Value(hostAccessStateContextKey{}).(*hostAccessState)
+	if !ok || projectUID == "" || slices.Contains(state.request.Operation.ProjectUIDs, projectUID) {
+		return true, nil
+	}
+	probe := state.request
+	probe.Operation.ProjectUIDs = append(slices.Clone(probe.Operation.ProjectUIDs), projectUID)
+	if _, err := state.controller.Authorize(ctx, probe); errors.Is(err, ErrHostAccessDenied) {
+		return false, nil
+	} else if err != nil {
+		return false, api.NewError(http.StatusServiceUnavailable,
+			"access_unavailable", "access decision unavailable", "", nil)
+	}
+	if _, err := authorizeHostProjectScope(ctx, nil, []string{projectUID}, false); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func positiveProjectID(raw string) (int64, bool) {
 	projectID, err := strconv.ParseInt(raw, 10, 64)
 	return projectID, err == nil && projectID > 0
