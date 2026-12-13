@@ -269,7 +269,7 @@ func selectedCommentGraphSQL(commentSelect, where, issueParam string, closure bo
 	with, step := `WITH `, ``
 	if closure {
 		with = `WITH RECURSIVE `
-		step = ` UNION SELECT v.uid,v.reply_to_uid FROM visible v JOIN selected s ON v.reply_to_uid=s.uid WHERE v.reply_kind IN ` + commentGraphVerdictKinds
+		step = ` UNION SELECT v.uid,v.reply_to_uid FROM selected s CROSS JOIN visible v WHERE v.reply_to_uid=s.uid AND v.reply_kind IN ` + commentGraphVerdictKinds
 	}
 	// #nosec G202 -- Only backend placeholders and static predicates are concatenated.
 	return with + `visible AS (SELECT c.uid,c.issue_id,c.reply_to_uid,c.reply_kind` + commentGraphFrom + where + `),
@@ -277,7 +277,7 @@ selected(uid,reply_to_uid) AS (SELECT uid,reply_to_uid FROM visible WHERE issue_
 ` + commentSelect + ` WHERE c.uid IN (
  SELECT uid FROM selected
  UNION SELECT v.uid FROM selected s CROSS JOIN visible v WHERE v.reply_to_uid=s.uid
- UNION SELECT v.uid FROM visible v JOIN selected s ON v.uid=s.reply_to_uid
+ UNION SELECT v.uid FROM selected s CROSS JOIN visible v WHERE v.uid=s.reply_to_uid
 )`
 }
 
@@ -291,7 +291,7 @@ func commentGraphSuffixScope(where string, args []any, issueID int64, closure bo
 		own = `SELECT lower(substr(uid,21)) FROM comments WHERE issue_id=` + next()
 	} else {
 		own = `WITH RECURSIVE chain(uid) AS (SELECT uid FROM comments WHERE issue_id=` + next() + `
- UNION SELECT r.uid FROM comments r JOIN chain ch ON r.reply_to_uid=ch.uid WHERE r.reply_kind IN ` + commentGraphVerdictKinds + `)
+ UNION SELECT r.uid FROM chain ch CROSS JOIN comments r WHERE r.reply_to_uid=ch.uid AND r.reply_kind IN ` + commentGraphVerdictKinds + `)
  SELECT lower(substr(uid,21)) FROM chain`
 	}
 	// CROSS JOIN keeps SQLite on the suffix index without planner statistics.
