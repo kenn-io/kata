@@ -14,7 +14,7 @@ import (
 )
 
 func TestSourceRejectsFIFOWithoutBlocking(t *testing.T) {
-	fifo := filepath.Join(t.TempDir(), "signing.key")
+	fifo := filepath.Join(privateTempDir(t), "signing.key")
 	require.NoError(t, unix.Mkfifo(fifo, 0600))
 
 	done := make(chan error, 1)

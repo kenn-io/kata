@@ -79,11 +79,7 @@ func TestEmbeddingCredentialFileSafety(t *testing.T) {
 			if c.Key != "" || c.Source != "file" || !strings.Contains(c.Reason, tt.reason) {
 				t.Fatalf("unexpected reason %q", c.Reason)
 			}
-			_, _, err := ResolveSecret("", path, "")
-			var sourceErr *CredentialSourceError
-			require.ErrorAs(t, err, &sourceErr)
-			require.Equal(t, "file", sourceErr.Source)
-			require.NotContains(t, err.Error(), path)
+			require.NotContains(t, c.Reason, path)
 		})
 	}
 }

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kit/secretref"
 )
 
 // privateTempDir is a temp dir that passes the key file folder checks under any umask.
@@ -21,34 +20,34 @@ func privateTempDir(t *testing.T) string {
 }
 
 func TestSourceLoadsOwnerOnlyKeyFile(t *testing.T) {
-	path := filepath.Join(privateTempDir(t), "signing.key")
-	secret := strings.Repeat("k", 64)
-	require.NoError(t, os.WriteFile(path, []byte(secret), 0600))
+	text := []byte(strings.Repeat("k", 64))
+	binary := []byte(strings.Repeat("k", 64))
+	binary[32] = 0
+	for _, tc := range []struct {
+		name, keyFile string
+		secret        []byte
+	}{
+		{name: "absolute path", secret: text},
+		{name: "relative path", keyFile: "signing.key", secret: text},
+		{name: "home path", keyFile: "~/signing.key", secret: text},
+		{name: "binary key with NUL byte", secret: binary},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := privateTempDir(t)
+			t.Setenv("HOME", dir)
+			t.Setenv("USERPROFILE", dir)
+			t.Chdir(dir)
+			path := filepath.Join(dir, "signing.key")
+			require.NoError(t, os.WriteFile(path, tc.secret, 0600))
+			if tc.keyFile == "" {
+				tc.keyFile = path
+			}
 
-	got, err := (Source{KeyID: "key-a", KeyFile: path}).Load()
-	require.NoError(t, err)
-	require.Equal(t, []byte(secret), got)
-}
-
-func TestSourceLoadsRelativeKeyFile(t *testing.T) {
-	t.Chdir(privateTempDir(t))
-	secret := strings.Repeat("k", 64)
-	require.NoError(t, os.WriteFile("signing.key", []byte(secret), 0600))
-
-	got, err := (Source{KeyID: "key-a", KeyFile: "signing.key"}).Load()
-	require.NoError(t, err)
-	require.Equal(t, []byte(secret), got)
-}
-
-func TestSourceLoadsBinaryKeyWithNULByte(t *testing.T) {
-	path := filepath.Join(privateTempDir(t), "signing.key")
-	secret := []byte(strings.Repeat("k", 64))
-	secret[32] = 0
-	require.NoError(t, os.WriteFile(path, secret, 0600))
-
-	got, err := (Source{KeyID: "key-a", KeyFile: path}).Load()
-	require.NoError(t, err)
-	require.Equal(t, secret, got)
+			got, err := (Source{KeyID: "key-a", KeyFile: tc.keyFile}).Load()
+			require.NoError(t, err)
+			require.Equal(t, tc.secret, got)
+		})
+	}
 }
 
 func TestSourceTellsMissingKeyFileFromBadOne(t *testing.T) {
@@ -59,11 +58,6 @@ func TestSourceTellsMissingKeyFileFromBadOne(t *testing.T) {
 		_, err := (Source{KeyID: "key-a", KeyFile: keyFile}).Load()
 		require.ErrorIs(t, err, ErrKeyRejected, keyFile)
 	}
-	secret := strings.Repeat("k", 64)
-	require.NoError(t, secretref.WriteFile("~/signing.key", secret))
-	got, err := (Source{KeyID: "key-a", KeyFile: "~/signing.key"}).Load()
-	require.NoError(t, err)
-	require.Equal(t, []byte(secret), got)
 }
 
 func TestSourceRejectsNonRegularKeyFile(t *testing.T) {

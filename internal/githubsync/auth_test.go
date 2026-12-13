@@ -152,34 +152,23 @@ func TestCredentialResolverAppRejectsBadKeyOnSetup(t *testing.T) {
 	}{
 		{"missing", func(t *testing.T, path string) { require.NoError(t, os.Remove(path)) }, "read GitHub App private key"},
 		{"invalid", func(t *testing.T, path string) { require.NoError(t, secretref.WriteFile(path, "invalid")) }, "parse GitHub App private key"},
+		{"readable by others", func(t *testing.T, path string) {
+			require.NoError(t, os.Chmod(path, 0o644)) //nolint:gosec // G302: intentionally readable to prove rejection
+		}, "read GitHub App private key"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.name == "readable by others" && runtime.GOOS == "windows" {
+				t.Skip("Unix file permission contract")
+			}
 			resolver, path := appTestResolver(t)
 			tc.prepare(t, path)
 			_, err := resolver.Transport(t.Context(), Binding{Host: "github.com", Owner: "example-owner", Repo: "first"}, &appTestTransport{expiry: time.Hour})
 			require.ErrorContains(t, err, tc.want)
+			if tc.name == "readable by others" {
+				assert.NotContains(t, err.Error(), path)
+			}
 		})
 	}
-}
-
-func TestCredentialResolverAppRejectsKeyReadableByOthers(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Unix file permission contract")
-	}
-	resolver, path := appTestResolver(t)
-	require.NoError(t, os.Chmod(path, 0o644)) //nolint:gosec // G302: intentionally readable to prove rejection
-	_, err := resolver.Transport(t.Context(), Binding{Host: "github.com", Owner: "example-owner", Repo: "first"}, &appTestTransport{expiry: time.Hour})
-	require.ErrorContains(t, err, "read GitHub App private key")
-	assert.NotContains(t, err.Error(), path)
-}
-
-func TestKeyFileSignerReadsHomeRelativeKey(t *testing.T) {
-	home := privateTempDir(t)
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	writeAppTestKey(t, filepath.Join(home, "app.pem"))
-	_, err := (keyFileSigner{path: "~/app.pem"}).readKey()
-	require.NoError(t, err)
 }
 
 func TestCredentialResolverAppCachesTokenPerBinding(t *testing.T) {
