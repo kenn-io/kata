@@ -139,12 +139,12 @@ func TestInit_GitignoreLandsAtWorkspaceRoot(t *testing.T) {
 // returns a synthetic project response without ever touching the
 // filesystem, mirroring how a daemon on another host would respond.
 type fakeDaemon struct {
-	mu        sync.Mutex
-	lastReq   map[string]any
-	srv       *httptest.Server
+	mu      sync.Mutex
+	lastReq map[string]any
+	srv     *httptest.Server
 	// apiVersion is the schema version health reports; empty means current.
 	apiVersion string
-	onRequest func()
+	onRequest  func()
 }
 
 func newFakeDaemon(t *testing.T) *fakeDaemon {
@@ -423,34 +423,6 @@ func TestInit_ExplicitWorkspaceLocalSymlink(t *testing.T) {
 	assert.NotZero(t, info.Mode()&os.ModeSymlink)
 }
 
-// TestInit_RemoteClient_SendsNameNotPath verifies the CLI leaves naming a
-// git remote to the daemon and omits start_path from the request body when it
-// can — that's the contract that lets a daemon on another host serve
-// `kata init` without filesystem access to the client workspace.
-func TestInit_RemoteClient_SendsNameNotPath(t *testing.T) {
-	resetFlags(t)
-	dir := t.TempDir()
-	runGit(t, dir, "init", "--quiet")
-	runGit(t, dir, "remote", "add", "origin", "https://github.com/wesm/kata.git")
-
-	daemonStub := newFakeDaemon(t)
-
-	flags.Mode = outputJSON
-	t.Cleanup(func() { flags.Mode = "" })
-
-	_, err := callInit(t.Context(), daemonStub.srv.URL, dir, callInitOpts{})
-	require.NoError(t, err)
-
-	req := daemonStub.request()
-	require.NotNil(t, req)
-	assert.NotContains(t, req, "name")
-	assert.NotContains(t, req, "project_identity")
-	assert.NotContains(t, req, "start_path", "remote init must not leak client filesystem path")
-
-	// Client wrote .kata.toml itself — daemon never had FS access.
-	assert.FileExists(t, filepath.Join(dir, ".kata.toml"))
-}
-
 // TestInit_RemoteClient_WritesGitignore confirms the .gitignore entry
 // still lands beside .kata.toml in the client workspace, even though
 // the daemon doesn't return workspace_root in path-free mode.
@@ -534,28 +506,38 @@ name     = "kata"
 }
 
 // TestInit_RemoteClient_SendsAliasInfo verifies the CLI computes alias
-// metadata locally and includes it in the request body. The daemon
-// uses that metadata to attach the alias on its side, so the
-// alias-conflict and --reassign semantics survive the path-free flow.
+// metadata locally and leaves naming a git remote to the daemon, so a daemon
+// on another host can serve `kata init` without filesystem access to the
+// client workspace. A daemon too old to pick a name gets the derived one.
 func TestInit_RemoteClient_SendsAliasInfo(t *testing.T) {
-	dir := t.TempDir()
-	runGit(t, dir, "init", "--quiet")
-	runGit(t, dir, "remote", "add", "origin", "https://github.com/wesm/kata.git")
-
-	daemonStub := newFakeDaemon(t)
-
+	resetFlags(t)
 	flags.Mode = outputJSON
-	t.Cleanup(func() { flags.Mode = "" })
+	initClone := func(apiVersion string) (string, map[string]any) {
+		dir := t.TempDir()
+		runGit(t, dir, "init", "--quiet")
+		runGit(t, dir, "remote", "add", "origin", "https://github.com/wesm/kata.git")
+		daemonStub := newFakeDaemon(t)
+		daemonStub.apiVersion = apiVersion
 
-	_, err := callInit(t.Context(), daemonStub.srv.URL, dir, callInitOpts{})
-	require.NoError(t, err)
+		_, err := callInit(t.Context(), daemonStub.srv.URL, dir, callInitOpts{})
 
-	req := daemonStub.request()
-	require.NotNil(t, req)
+		require.NoError(t, err)
+		return dir, daemonStub.request()
+	}
+
+	dir, req := initClone("")
 	alias, ok := req["alias"].(map[string]any)
 	require.True(t, ok, "request must include alias metadata when client has a git workspace; got: %v", req)
 	assert.Equal(t, "github.com/wesm/kata", alias["identity"])
 	assert.Equal(t, "git", alias["kind"])
+	assert.NotContains(t, req, "name")
+	assert.NotContains(t, req, "project_identity")
+	assert.NotContains(t, req, "start_path", "remote init must not leak client filesystem path")
+	// Client wrote .kata.toml itself — daemon never had FS access.
+	assert.FileExists(t, filepath.Join(dir, ".kata.toml"))
+
+	_, req = initClone("0.127.0")
+	assert.Equal(t, "kata", req["name"])
 }
 
 func TestInit_GitignoreAppendsToExisting(t *testing.T) {
@@ -1211,7 +1193,7 @@ func TestInit_SameRepoNameOnAnotherRemoteWritesLongerName(t *testing.T) {
 	resetFlags(t)
 	flags.Mode = outputJSON
 
-	initClone := func(originURL string) (string, string) {
+	initClone := func(originURL string) string {
 		dir := t.TempDir()
 		runGit(t, dir, "init", "--quiet")
 		runGit(t, dir, "remote", "add", "origin", originURL)
@@ -1219,27 +1201,11 @@ func TestInit_SameRepoNameOnAnotherRemoteWritesLongerName(t *testing.T) {
 		require.NoError(t, err)
 		cfg, err := config.ReadProjectConfig(dir)
 		require.NoError(t, err)
-		return dir, cfg.Project.Name
+		return cfg.Project.Name
 	}
 
-	_, personal := initClone("https://github.com/personal-co/api.git")
-	_, work := initClone("https://github.com/work-co/api.git")
-	_, again := initClone("https://github.com/work-co/api.git")
+	personal := initClone("https://github.com/personal-co/api.git")
+	work := initClone("https://github.com/work-co/api.git")
 	assert.Equal(t, "api", personal)
 	assert.Equal(t, "work-co-api", work)
-	assert.Equal(t, "work-co-api", again)
-}
-
-func TestInit_OlderDaemonGetsDerivedName(t *testing.T) {
-	resetFlags(t)
-	daemonStub := newFakeDaemon(t)
-	daemonStub.apiVersion = "0.127.0"
-	dir := t.TempDir()
-	runGit(t, dir, "init", "--quiet")
-	runGit(t, dir, "remote", "add", "origin", "https://github.com/work-co/api.git")
-
-	_, err := callInit(t.Context(), daemonStub.srv.URL, dir, callInitOpts{})
-
-	require.NoError(t, err)
-	assert.Equal(t, "api", daemonStub.request()["name"])
 }
