@@ -366,6 +366,11 @@ describe('IssueProperties', () => {
     const view = renderProperties({ onAssignOwner, onUnassignOwner, draftResetGeneration: 0 })
 
     await fireEvent.click(screen.getByRole('button', { name: 'Owner: user-a' }))
+    await fireEvent.mouseDown(screen.getByRole('option', { name: /user-a/ }))
+    expect(onAssignOwner).not.toHaveBeenCalled()
+    expect(onUnassignOwner).not.toHaveBeenCalled()
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Owner: user-a' }))
     const ownerInput = screen.getByRole('combobox', { name: 'Owner' })
     expect(ownerInput).toBe(document.activeElement)
     await fireEvent.input(ownerInput, { target: { value: 'planner' } })
@@ -394,18 +399,6 @@ describe('IssueProperties', () => {
     await fireEvent.mouseDown(screen.getByRole('option', { name: 'Unassigned' }))
 
     expect(onUnassignOwner).toHaveBeenCalledWith('issue-1')
-  })
-
-  it('sends nothing when the current owner is picked again', async () => {
-    const onAssignOwner = vi.fn(async () => true)
-    const onUnassignOwner = vi.fn(async () => true)
-    renderProperties({ onAssignOwner, onUnassignOwner })
-
-    await fireEvent.click(screen.getByRole('button', { name: 'Owner: user-a' }))
-    await fireEvent.mouseDown(screen.getByRole('option', { name: /user-a/ }))
-
-    expect(onAssignOwner).not.toHaveBeenCalled()
-    expect(onUnassignOwner).not.toHaveBeenCalled()
   })
 
   it('shows assignment expiry and starts or renews a timed assignment', async () => {

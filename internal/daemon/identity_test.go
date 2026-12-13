@@ -146,24 +146,6 @@ func TestCloseRequiresEvidenceMatchesEffectiveTUIBypass(t *testing.T) {
 	require.True(t, closeRequiresEvidence(WithPrincipal(t.Context(), Principal{Kind: PrincipalStaticToken})))
 }
 
-// A keyless daemon refuses a request from another computer before the claim
-// runs, so the local-only rule is checked here rather than over HTTP.
-func TestClaimHandoffNeedsAClaimFromThisComputer(t *testing.T) {
-	d := openAuthTestDB(t)
-	project, err := d.CreateProject(t.Context(), "a")
-	require.NoError(t, err)
-	cfg := ServerConfig{DB: d}
-	ownerLocal := context.WithValue(t.Context(), ownerLocalTransportContextKey{}, true)
-
-	actor, err := claimHandoffActor(ownerLocal, cfg, project.ID)
-	require.NoError(t, err)
-	require.Equal(t, webLocalActor, actor)
-
-	actor, err = claimHandoffActor(t.Context(), cfg, project.ID)
-	require.NoError(t, err)
-	require.Empty(t, actor)
-}
-
 // sharedWakeStore stands for a store that several daemons can share.
 type sharedWakeStore struct{ db.Storage }
 
@@ -174,15 +156,55 @@ func (sharedWakeStore) ListenFederationPollWake(ctx context.Context, _ func(), _
 	return ctx.Err()
 }
 
-func TestClaimHandoffNeedsADatabaseOfItsOwn(t *testing.T) {
-	d := openAuthTestDB(t)
-	project, err := d.CreateProject(t.Context(), "a")
-	require.NoError(t, err)
-	ownerLocal := context.WithValue(t.Context(), ownerLocalTransportContextKey{}, true)
+// The task page's name is this computer's user only on a daemon that
+// authenticates no callers and shares neither its database nor the project.
+func TestClaimHandoffActor(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		configure func(*ServerConfig)
+		remote    bool
+		federated bool
+		want      string
+	}{
+		{name: "local daemon", want: webLocalActor},
+		{name: "request from another computer", remote: true},
+		{name: "shared token", configure: func(c *ServerConfig) { c.Auth.Token = "example-token" }},
+		{name: "shared database", configure: func(c *ServerConfig) { c.DB = sharedWakeStore{c.DB} }},
+		{name: "federated project", federated: true},
+		{name: "host access", configure: func(c *ServerConfig) {
+			c.HostAccess = struct{ HostAccessController }{}
+		}},
+		{name: "embedding application", configure: func(c *ServerConfig) { c.TrustCallerAuthentication = true }},
+		{name: "trusted proxy", configure: func(c *ServerConfig) {
+			c.Auth.Proxy.TrustedActorHeader = "X-Kata-Actor"
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := openAuthTestDB(t)
+			project, err := d.CreateProject(t.Context(), "a")
+			require.NoError(t, err)
+			if tc.federated {
+				_, err = d.UpsertFederationBinding(t.Context(), db.FederationBinding{
+					ProjectID: project.ID, Role: db.FederationRoleHub,
+					HubProjectID: project.ID, HubProjectUID: project.UID, Enabled: true,
+				})
+				require.NoError(t, err)
+			}
+			cfg := ServerConfig{DB: d}
+			if tc.configure != nil {
+				tc.configure(&cfg)
+			}
+			ctx := t.Context()
+			if !tc.remote {
+				ctx = context.WithValue(ctx, ownerLocalTransportContextKey{}, true)
+			}
 
-	actor, err := claimHandoffActor(ownerLocal, ServerConfig{DB: sharedWakeStore{d}}, project.ID)
-	require.NoError(t, err)
-	require.Empty(t, actor)
+			actor, err := claimHandoffActor(ctx, cfg, project.ID)
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, actor)
+		})
+	}
 }
 
 func TestCapabilityCloseRequirementDoesNotDependOnPrincipal(t *testing.T) {

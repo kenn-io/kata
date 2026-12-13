@@ -271,7 +271,8 @@ type ClaimOwnerParams struct {
 	TTL       time.Duration
 	Now       time.Time
 	// HandoffActor, when set, lets a claim replace an owner that this actor
-	// assigned to someone else, as long as no later event wrote the owner.
+	// assigned to someone else, as long as no later event wrote the owner. Only
+	// SQLite applies it: the daemon leaves it empty on a shared database.
 	HandoffActor string
 }
 
