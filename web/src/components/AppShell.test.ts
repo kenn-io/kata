@@ -100,7 +100,7 @@ describe('AppShell', () => {
       expect(await type('')).toEqual({ ...widened, filters })
     })
 
-    test('drops the status it added from Logbook when cleared', async () => {
+    test('keeps the status it added from Logbook when cleared', async () => {
       const route: AppRoute = { kind: 'kata', view: 'logbook', graph: false, filters }
       const { type } = renderSearch(route)
 
@@ -108,7 +108,26 @@ describe('AppShell', () => {
         view: 'all-open',
         filters: { status: ['all'], text: 's' },
       })
-      expect((await type('')).filters.status).toEqual([])
+      expect((await type('')).filters.status).toEqual(['all'])
+    })
+
+    test('keeps an explicit All status when a search restored from history is cleared', async () => {
+      const chosen: AppRoute = {
+        kind: 'kata',
+        view: 'all-open',
+        graph: false,
+        filters: { ...filters, status: ['all'] },
+      }
+      const { type, props, view } = renderSearch(chosen)
+      const searched = await type('s')
+
+      const logbook: AppRoute = { kind: 'kata', view: 'logbook', graph: false, filters }
+      await view.rerender({ ...props, route: logbook, requestedRoute: undefined, loading: false })
+      await type('t')
+
+      // Back to the first search.
+      await view.rerender({ ...props, route: searched, requestedRoute: undefined, loading: false })
+      expect((await type('')).filters.status).toEqual(['all'])
     })
 
     test('keeps an explicit All status when a label changes after a Logbook search', async () => {

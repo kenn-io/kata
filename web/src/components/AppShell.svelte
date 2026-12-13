@@ -645,15 +645,6 @@
     changed: keyof KataTaskSearchFilters,
   ): void {
     const shareable = shareableFilters(filters, viewName, changed)
-    if (changed === 'status') searchAddedStatus = false
-    // Clearing a search takes back the status it added, so All Open shows open work.
-    if (
-      changed === 'query' &&
-      searchAddedStatus &&
-      !shareable.text &&
-      shareable.status.join() === 'all'
-    )
-      shareable.status = []
     if (changed === 'query' && snapshot.capabilities.search_by_meaning && moveSearch(shareable))
       return
     if (filters.scope.kind === 'project') {
@@ -669,9 +660,6 @@
     navigate(next)
   }
 
-  // Whether the last search started added a status the user never chose.
-  let searchAddedStatus = false
-
   // Search by meaning covers every project, so starting a search moves to all
   // open work across projects.
   function moveSearch(shareable: ShareableFilters): boolean {
@@ -679,8 +667,8 @@
     const next: AppRoute = { ...filterRoute, view: 'all-open', graph: false, filters: shareable }
     delete next.projectUID
     // Logbook lists closed tasks only until a status is chosen.
-    searchAddedStatus = viewNameForRoute(filterRoute) === 'logbook' && shareable.status.length === 0
-    if (searchAddedStatus) next.filters = { ...shareable, status: ['all'] }
+    if (viewNameForRoute(filterRoute) === 'logbook' && shareable.status.length === 0)
+      next.filters = { ...shareable, status: ['all'] }
     searchTarget = { view: next.view, projectUID: next.projectUID }
     navigate(next)
     return true
