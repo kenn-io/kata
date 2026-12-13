@@ -902,11 +902,14 @@ func assignmentClaimForwardError(err error) error {
 }
 
 // claimHandoffActor names whose assignments a claim may take over: the task
-// page's, when the claim comes from this computer to a daemon without a token
-// and the project is not shared with other computers. Everywhere else an
-// assigned owner keeps others out.
+// page's, when the claim comes from this computer to a daemon that
+// authenticates no callers, its database serves no other daemon, and the project
+// is not shared with other computers. Everywhere else an assigned owner keeps
+// others out.
 func claimHandoffActor(ctx context.Context, cfg ServerConfig, projectID int64) (string, error) {
-	if cfg.Auth.Token != "" || !ownerLocalTransport(ctx) {
+	_, sharedDB := cfg.DB.(db.FederationPollWakeBus)
+	if sharedDB || cfg.Auth.Token != "" || cfg.HostAccess != nil || cfg.TrustCallerAuthentication ||
+		cfg.Auth.Proxy.TrustedActorHeader != "" || !ownerLocalTransport(ctx) {
 		return "", nil
 	}
 	binding, err := cfg.DB.FederationBindingByProject(ctx, projectID)

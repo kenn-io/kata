@@ -347,7 +347,9 @@
     const mutationUID = uid()
     const generation = draftResetGeneration
     const editVersion = ownerEditVersion
-    const ok = owner ? await onAssignOwner(mutationUID, owner) : await onUnassignOwner(mutationUID)
+    const ok =
+      owner === (issue.issue.owner ?? '') ||
+      (owner ? await onAssignOwner(mutationUID, owner) : await onUnassignOwner(mutationUID))
     if (!ok) return false
     return scheduleAcceptedReset('owner', mutationUID, generation, editVersion)
   }

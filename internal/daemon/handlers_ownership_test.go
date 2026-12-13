@@ -670,6 +670,55 @@ func TestClaim_KeepsOwnerThatWasNotHandedOffLocally(t *testing.T) {
 	}
 }
 
+// A mounting application or trusted proxy identifies callers, so the task
+// page's name is not this computer's user there.
+func TestClaim_KeepsOwnerWhenCallersAreAuthenticatedElsewhere(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		cfg       daemon.ServerConfig
+		principal *daemon.Principal
+	}{
+		{name: "host access", cfg: daemon.ServerConfig{HostAccess: assignmentHostAccess{}},
+			principal: &daemon.Principal{Kind: daemon.PrincipalHost, Subject: "subject-a", Actor: "claude-code"}},
+		{name: "embedding application", cfg: daemon.ServerConfig{TrustCallerAuthentication: true}},
+		{name: "trusted proxy", cfg: daemon.ServerConfig{Auth: config.AuthConfig{Proxy: config.ProxyConfig{
+			TrustedActorHeader: "X-Kata-Actor", TrustedProxyListeners: []string{"127.0.0.1:27123"},
+		}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := openTestDB(t)
+			project, err := d.db.CreateProject(t.Context(), "example-workspace")
+			require.NoError(t, err)
+			issue, _, err := d.db.CreateIssue(t.Context(), db.CreateIssueParams{
+				ProjectID: project.ID, Title: "hand me off", Author: "setup",
+			})
+			require.NoError(t, err)
+			_, _, _, err = d.db.UpdateOwner(t.Context(), issue.ID, new("claude"), "kata-web")
+			require.NoError(t, err)
+			tc.cfg.DB, tc.cfg.StartedAt = d.db, d.now
+			server := daemon.NewServer(tc.cfg)
+			t.Cleanup(func() { _ = server.Close() })
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
+				"http://127.0.0.1:27123"+issuePathRef(project.ID, issue.ShortID, "actions/claim"),
+				strings.NewReader(`{"actor":"claude-code"}`))
+			request.RemoteAddr = "127.0.0.1:40000"
+			request.Header.Set("Content-Type", "application/json")
+			request.Header.Set("X-Kata-Actor", "claude-code")
+			ctx := context.WithValue(request.Context(), http.LocalAddrContextKey,
+				net.Addr(&net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 27123}))
+			if tc.principal != nil {
+				ctx = daemon.WithPrincipal(ctx, *tc.principal)
+			}
+			response := httptest.NewRecorder()
+
+			server.Handler().ServeHTTP(response, request.WithContext(ctx))
+
+			assert.Equalf(t, http.StatusConflict, response.Code, "response: %s", response.Body.String())
+			assert.Contains(t, response.Body.String(), `"current_owner":"claude"`)
+		})
+	}
+}
+
 func TestClaim_ForceReassign(t *testing.T) {
 	env := testenv.New(t)
 	pid, n := setupOneIssue(t, env)

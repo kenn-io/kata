@@ -396,6 +396,18 @@ describe('IssueProperties', () => {
     expect(onUnassignOwner).toHaveBeenCalledWith('issue-1')
   })
 
+  it('sends nothing when the current owner is picked again', async () => {
+    const onAssignOwner = vi.fn(async () => true)
+    const onUnassignOwner = vi.fn(async () => true)
+    renderProperties({ onAssignOwner, onUnassignOwner })
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Owner: user-a' }))
+    await fireEvent.mouseDown(screen.getByRole('option', { name: /user-a/ }))
+
+    expect(onAssignOwner).not.toHaveBeenCalled()
+    expect(onUnassignOwner).not.toHaveBeenCalled()
+  })
+
   it('shows assignment expiry and starts or renews a timed assignment', async () => {
     const onClaimAssignment = vi.fn(async () => true)
     renderProperties({

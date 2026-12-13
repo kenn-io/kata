@@ -1011,7 +1011,7 @@ it.
 
 On a local Kata without a token, a task you hand over by setting Owner on its
 page can be claimed by any agent under any name, `--if-unowned` included, unless
-the project is shared through federation.
+the project is shared through federation or Kata stores its data in PostgreSQL.
 
 Before continuing or handing off work, check the effective identity, issue
 status, revision, owner, and lease:
