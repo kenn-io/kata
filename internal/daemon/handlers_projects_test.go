@@ -1926,6 +1926,19 @@ func TestInit_SameRepoNameOnAnotherRemoteGetsItsOwnProject(t *testing.T) {
 		map[string]any{"start_path": gitWorkspace(t, "https://github.com/other-co/api.git")})
 	envelope := assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
 	assert.Contains(t, envelope.Error.Hint, `"other-co-api"`)
+
+	// A longer remote path keeps its owner in the second project's name.
+	t.Run("Azure DevOps path", func(t *testing.T) {
+		ts, _ := startDefaultTestServer(t)
+		_, first := initForProject(t, ts, map[string]any{
+			"start_path": gitWorkspace(t, "https://dev.azure.com/org-a/shop/_git/api"),
+		})
+		_, second := initForProject(t, ts, map[string]any{
+			"start_path": gitWorkspace(t, "https://dev.azure.com/org-b/shop/_git/api"),
+		})
+		assert.Equal(t, "api", first)
+		assert.Equal(t, "org-b-shop-_git-api", second)
+	})
 }
 
 func TestInit_RestrictedCallerSkipsHiddenProjectName(t *testing.T) {

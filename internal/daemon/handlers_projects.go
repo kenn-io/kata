@@ -920,9 +920,10 @@ func boundProjectName(ctx context.Context, store db.Storage, identity string) (s
 }
 
 // gitInitName is the project name init uses for an unattached git remote when
-// the caller named none: the shortest suffix of the remote ("api",
-// "work-co-api", "github.com-work-co-api") that no project holds, or whose
-// project has no alias yet. Non-git aliases get no name.
+// the caller named none. It tries the repository ("api"), then the path without
+// the host ("work-co-api"), then the whole remote ("github.com-work-co-api"),
+// and takes the first that no project holds, or whose project has no alias yet.
+// Non-git aliases get no name.
 func gitInitName(ctx context.Context, store db.Storage, info config.AliasInfo) (string, error) {
 	if info.Kind != "git" {
 		return "", nil
@@ -930,8 +931,11 @@ func gitInitName(ctx context.Context, store db.Storage, info config.AliasInfo) (
 
 	parts := strings.Split(info.Identity, "/")
 	candidates := []string{config.PickName("", info.Identity)}
-	for i := len(parts) - 2; i >= 0; i-- {
-		candidates = append(candidates, strings.Join(parts[i:], "-"))
+	if len(parts) > 2 {
+		candidates = append(candidates, strings.Join(parts[1:], "-"))
+	}
+	if len(parts) > 1 {
+		candidates = append(candidates, strings.Join(parts, "-"))
 	}
 	for _, name := range candidates {
 		if err := config.ValidateProjectName(name); err != nil {
