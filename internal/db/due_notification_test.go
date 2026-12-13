@@ -2,6 +2,7 @@ package db
 
 import (
 	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
 	"testing"
 	"time"
@@ -75,28 +76,65 @@ func TestPlanDueNotificationPreservesManualSlotAndCleansOnlyStaleAutomaticValues
 
 func TestPlanDueNotificationSkipsTheWebUsersScheduledDate(t *testing.T) {
 	now := time.Date(2026, 9, 16, 10, 0, 0, 0, time.UTC)
-	key := notification.MetadataKey(notification.WebActor)
-	sent := `{"from":"system","message":"Scheduled date reached: 2026-09-16"}`
-	plan := func(metadata, owner, author string) map[string]string {
-		t.Helper()
-		patch, err := PlanDueNotification(json.RawMessage(metadata), owner, author, now, "UTC", "UTC", nil, Unblocked{})
-		require.NoError(t, err)
-		out := make(map[string]string, len(patch))
-		for k, v := range patch {
-			out[k] = string(v)
-		}
-		return out
+	webKey := notification.MetadataKey(notification.WebActor)
+	agentKey := notification.MetadataKey("worker-a")
+	sent := jsontext.Value(`{"from":"system","message":"Scheduled date reached: 2026-09-16"}`)
+	deadline := jsontext.Value(`{"from":"system","message":"Deadline reached: 2026-09-16"}`)
+	const scheduled = `{"scheduled_on":"2026-09-16"}`
+	event := func(eventType, actor, payload string) Event {
+		return Event{Type: eventType, Actor: actor, Payload: payload}
 	}
-
-	assert.Empty(t, plan(`{"scheduled_on":"2026-09-16"}`, "", notification.WebActor))
-	assert.Empty(t, plan(`{"scheduled_on":"2026-09-16"}`, notification.WebActor, "coordinator"))
-	assert.Equal(t, map[string]string{key: "null"},
-		plan(`{"scheduled_on":"2026-09-16","`+key+`":`+sent+`}`, "", notification.WebActor),
-		"a request already sent is withdrawn")
-	assert.Equal(t, map[string]string{notification.MetadataKey("worker-a"): sent},
-		plan(`{"scheduled_on":"2026-09-16"}`, "worker-a", notification.WebActor))
-	assert.Equal(t, map[string]string{key: `{"from":"system","message":"Deadline reached: 2026-09-16"}`},
-		plan(`{"scheduled_on":"2026-09-16","deadline_on":"2026-09-16"}`, "", notification.WebActor))
+	created := func(actor string) Event {
+		return event("issue.created", actor, `{"metadata":`+scheduled+`}`)
+	}
+	edited := func(actor string) Event {
+		return event("issue.metadata_updated", actor,
+			`{"diff":{"scheduled_on":{"from":null,"to":"2026-09-16"}}}`)
+	}
+	web := notification.WebActor
+	for _, tt := range []struct {
+		name, metadata, owner, author string
+		history                       []Event
+		want                          map[string]jsontext.Value
+	}{
+		{name: "web task", metadata: scheduled, author: web, history: []Event{created(web)}},
+		{name: "agent task", metadata: scheduled, author: "worker-a", history: []Event{edited(web)}},
+		{name: "claimed by an agent", metadata: scheduled, owner: "worker-a", author: web,
+			history: []Event{created(web), event("issue.snapshot", "operator", `{"metadata":`+scheduled+`}`)}},
+		{name: "next occurrence", metadata: scheduled, author: web,
+			history: []Event{event("recurrence.materialized", web, `{"occurrence_key":"2026-09-16"}`)}},
+		{name: "agent follow-up on a web task", metadata: scheduled, author: web,
+			history: []Event{created("worker-a"), edited(web), edited("worker-a")},
+			want:    map[string]jsontext.Value{webKey: sent}},
+		{name: "signed-in account", metadata: scheduled, author: "worker-a",
+			history: []Event{created("worker-a")},
+			want:    map[string]jsontext.Value{agentKey: sent}},
+		{name: "date restated by an import", metadata: scheduled, author: "worker-a",
+			history: []Event{
+				event("issue.created", web, `{"metadata":{}}`),
+				event(RepeatedImportEventType, web, `{"metadata":`+scheduled+`}`),
+			},
+			want: map[string]jsontext.Value{agentKey: sent}},
+		{name: "sent request is withdrawn", author: web,
+			metadata: `{"scheduled_on":"2026-09-16","` + webKey + `":` + string(sent) + `}`,
+			history:  []Event{created(web)},
+			want:     map[string]jsontext.Value{webKey: jsontext.Value("null")}},
+		{name: "deadline still asks", author: web,
+			metadata: `{"scheduled_on":"2026-09-16","deadline_on":"2026-09-16"}`,
+			history:  []Event{created(web)},
+			want:     map[string]jsontext.Value{webKey: deadline}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			patch, err := PlanDueNotification(json.RawMessage(tt.metadata), tt.owner, tt.author,
+				now, "UTC", "UTC", tt.history, Unblocked{})
+			require.NoError(t, err)
+			want := tt.want
+			if want == nil {
+				want = map[string]jsontext.Value{}
+			}
+			assert.Equal(t, want, patch)
+		})
+	}
 }
 
 func TestPlanDueNotificationTreatsWrittenAndClearedValuesAsDelivered(t *testing.T) {

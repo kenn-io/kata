@@ -64,17 +64,19 @@ func PlanScheduledReached(current jsontext.Value, now, floor time.Time, defaultT
 			return nil, nil
 		}
 	}
-	if instant.Before(floor) && scheduledValueSetAt(history, value).Before(floor) {
-		return nil, nil
+	if instant.Before(floor) {
+		if _, setAt := scheduledValueSet(history, value); setAt.Before(floor) {
+			return nil, nil
+		}
 	}
 	return &IssuePlanningDate{Field: "scheduled_on", Value: value, Timezone: timezone, Instant: instant}, nil
 }
 
-// scheduledValueSetAt returns when the latest edit set scheduled_on to value,
-// or the zero time when no edit did. A snapshot copies an earlier value, so its
-// time is not an edit time.
-func scheduledValueSetAt(history []Event, value string) time.Time {
-	var setValue string
+// scheduledValueSet returns who made the latest edit that set scheduled_on to
+// value, and when, or zero values when no edit did. A snapshot or restatement
+// copies an earlier value, so it is not an edit.
+func scheduledValueSet(history []Event, value string) (string, time.Time) {
+	var setValue, setBy string
 	var setAt time.Time
 	ordered := append([]Event(nil), history...)
 	sort.SliceStable(ordered, func(i, j int) bool {
@@ -93,15 +95,15 @@ func scheduledValueSetAt(history []Event, value string) time.Time {
 			} else {
 				setValue = ""
 			}
-			setAt = event.CreatedAt
-		case "issue.snapshot":
+			setBy, setAt = event.Actor, event.CreatedAt
+		case "issue.snapshot", RepeatedImportEventType:
 			var values map[string]jsontext.Value
 			if json.Unmarshal(payload["metadata"], &values) != nil {
 				continue
 			}
 			snapshotValue := scheduledString(values["scheduled_on"])
 			if snapshotValue != setValue {
-				setAt = time.Time{}
+				setBy, setAt = "", time.Time{}
 			}
 			setValue = snapshotValue
 		case "issue.metadata_updated":
@@ -112,19 +114,19 @@ func scheduledValueSetAt(history []Event, value string) time.Time {
 				continue
 			}
 			if change, ok := diff["scheduled_on"]; ok {
-				setValue, setAt = scheduledString(change.To), event.CreatedAt
+				setValue, setBy, setAt = scheduledString(change.To), event.Actor, event.CreatedAt
 			}
 		case "recurrence.materialized":
 			occurrence := scheduledString(payload["occurrence_key"])
 			if occurrence != "" {
-				setValue, setAt = occurrence, event.CreatedAt
+				setValue, setBy, setAt = occurrence, event.Actor, event.CreatedAt
 			}
 		}
 	}
 	if setValue != value {
-		return time.Time{}
+		return "", time.Time{}
 	}
-	return setAt
+	return setBy, setAt
 }
 
 func eventClock(event Event) FoldClock {

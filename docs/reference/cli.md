@@ -1467,7 +1467,8 @@ behavior as the metadata commands.
 
 Use `scheduled_on` to keep an issue out of `ready` and `next` until a date or
 time, or set `someday=true` to park it with no date. A deadline value is only a
-deadline and does not park the issue. When either date is reached, the daemon
+deadline and does not park the issue. When either date is reached (other than a
+`scheduled_on` set as `kata-web`, the web UI without sign-in), the daemon
 writes an ordinary inbox request for the current owner, or for the author when
 the issue is unowned. If a request is already in that recipient's slot, it takes
 precedence, and the date remains eligible after that request is cleared:
@@ -1644,8 +1645,8 @@ OS account supplies a default recipient. Recipient filtering is not access
 control: the existing daemon trust boundary applies.
 
 The daemon also uses these same request slots when `scheduled_on` or
-`deadline_on` is reached, except that `kata-web` gets none for `scheduled_on`.
-These requests come from `system`, keep the planning
+`deadline_on` is reached, except for a `scheduled_on` set as `kata-web`, the web
+UI's actor without sign-in. These requests come from `system`, keep the planning
 field and its original value in the message, and work with the same inbox and
 clear commands. Clearing a generated request acknowledges that exact field value
 for that recipient, while changing the date or recipient makes the new

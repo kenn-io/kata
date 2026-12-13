@@ -9,10 +9,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
-- Scheduling your own task in the web UI without sign-in no longer puts it in
+- Scheduling a task in the web UI without sign-in no longer puts it in
   **Needs attention** when the date arrives. It shows under **Today**, and
-  reminders already raised this way are withdrawn. Deadlines, agent-owned
-  tasks, and signed-in accounts keep their requests.
+  reminders already raised this way are withdrawn. Deadlines, dates set by
+  agents, and signed-in accounts keep their requests.
 - **Settings** in the web UI lists its categories as pills above the section
   instead of underlined tabs. On narrow screens the pills wrap onto new lines.
 - Switch a shared-token server to per-person tokens from **Settings** >
