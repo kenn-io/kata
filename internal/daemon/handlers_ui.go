@@ -205,7 +205,9 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 			}
 			intent.SearchByMeaning = intent.Text != "" && policy.Capabilities.SearchByMeaning
 			var observedCursor *int64
-			if in.IfNoneMatch != "" {
+			// Indexing changes which tasks match by meaning without moving the
+			// cursor, so those searches are never revalidated or cached.
+			if in.IfNoneMatch != "" && !intent.SearchByMeaning {
 				cursor, err := cfg.UIStore.UIEventCursor(ctx)
 				if err != nil {
 					return nil, internalAPIError(err)
@@ -309,14 +311,12 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 				cursor := cachedAuthority.Cursor
 				query.ReuseAuthorityCursor = &cursor
 			}
-			// A failed meaning search leaves this response with word matches only.
-			validatorIntent := intent
 			if intent.SearchByMeaning {
-				ids, err := uiMeaningMatches(ctx, cfg, intent)
-				if err != nil {
-					validatorIntent.MeaningMissed = true
+				// A failed meaning search leaves this response with word
+				// matches only.
+				if ids, err := uiMeaningMatches(ctx, cfg, query); err == nil {
+					query.TextMatchIDs = ids
 				}
-				query.TextMatchIDs = ids
 			}
 			// The build records into its own registry so the cache can keep the
 			// exact dependency set beside the parts it stores.
@@ -334,7 +334,7 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 					return nil, internalAPIError(err)
 				}
 			}
-			validator, err := makeUIETag(validatorIntent, data.Cursor, policy)
+			validator, err := makeUIETag(intent, data.Cursor, policy)
 			if err != nil {
 				return nil, internalAPIError(err)
 			}
@@ -346,9 +346,7 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 			if authorityReused {
 				dependencies = slices.Concat(dependencies, authorityDependencies)
 			}
-			// Caching a build that missed meaning matches would stop the next
-			// request from trying again.
-			cacheable := scopedIssueIDs == nil && !validatorIntent.MeaningMissed
+			cacheable := scopedIssueIDs == nil && !intent.SearchByMeaning
 			if cacheable && !data.AuthorityReused {
 				authorityCache.put(authorityKey, data, nil, dependencies)
 			}
@@ -467,10 +465,24 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 		})
 }
 
-// uiMeaningMatches returns the issues that match the snapshot's text by
-// meaning, across every active project that may be embedded. Projects shared
-// directly from a hub keep word matches only.
-func uiMeaningMatches(ctx context.Context, cfg ServerConfig, intent normalizedUISnapshotIntent) ([]int64, error) {
+// uiMeaningMatches returns the issues that match the query's text by meaning,
+// among those its other filters keep. Projects that may not be embedded, and
+// projects shared directly from a hub, keep word matches only.
+func uiMeaningMatches(ctx context.Context, cfg ServerConfig, query db.UISnapshotQuery) ([]int64, error) {
+	text := query.Text
+	// Filtering before the match limit keeps closer tasks outside the view
+	// from taking its places.
+	query.Text, query.Limit, query.ClosedLimit = "", 0, 0
+	query.SelectedIssueUID, query.IncludeGraph, query.IncludeHistory = "", false, false
+	// These rows only choose candidates, so the response does not expose them.
+	view, err := cfg.UIStore.ReadUISnapshot(db.WithoutIssueRegistries(ctx), query)
+	if err != nil || len(view.Issues) == 0 {
+		return nil, err
+	}
+	allowedIDs := make([]int64, 0, len(view.Issues))
+	for _, issue := range view.Issues {
+		allowedIDs = append(allowedIDs, issue.ID)
+	}
 	projects, err := cfg.DB.ListProjects(ctx)
 	if err != nil {
 		return nil, err
@@ -487,7 +499,7 @@ func uiMeaningMatches(ctx context.Context, cfg ServerConfig, intent normalizedUI
 	}
 	searched := make([]string, 0, len(projects))
 	for _, project := range projects {
-		if spokes[project.ID] {
+		if spokes[project.ID] || query.ProjectUID != "" && project.UID != query.ProjectUID {
 			continue
 		}
 		if cfg.EmbeddingProjectAllowed != nil {
@@ -505,7 +517,7 @@ func uiMeaningMatches(ctx context.Context, cfg ServerConfig, intent normalizedUI
 		return nil, nil
 	}
 	hits, _, err := runVectorLeg(db.WithAuthorizedProjects(ctx, searched), cfg.DB, cfg.VectorIndex, cfg.Embedder,
-		hybridParams{Query: intent.Text, Limit: uiMeaningMatchLimit, Status: uiMeaningStatus(intent)},
+		hybridParams{Query: text, Limit: uiMeaningMatchLimit, AllowedIssueIDs: allowedIDs},
 		uiMeaningMatchLimit)
 	if err != nil {
 		return nil, err
@@ -515,32 +527,6 @@ func uiMeaningMatches(ctx context.Context, cfg ServerConfig, intent normalizedUI
 		ids = append(ids, hit.Issue.ID)
 	}
 	return ids, nil
-}
-
-// uiMeaningStatus narrows meaning search to "open" or "closed" when the view
-// lists only one of them, so the other never takes a result slot.
-func uiMeaningStatus(intent normalizedUISnapshotIntent) string {
-	statuses := intent.Statuses
-	if len(statuses) == 0 {
-		switch intent.View {
-		case "all-open", "inbox", "today", "upcoming", "delegated", "deadlines":
-			return "open"
-		case "logbook":
-			return "closed"
-		}
-		return ""
-	}
-	only := ""
-	for _, status := range statuses {
-		if status == "ready" {
-			status = "open"
-		}
-		if (status != "open" && status != "closed") || (only != "" && status != only) {
-			return ""
-		}
-		only = status
-	}
-	return only
 }
 
 // uiReferenceProjects selects the view scope by exact name or UID, rejecting a

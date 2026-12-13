@@ -395,7 +395,23 @@
   // view while its snapshot is still loading.
   type SearchPlace = { view: AppRoute['view'] | undefined; projectUID: string | undefined }
   let searchTarget = $state<SearchPlace>()
-  let searchOrigin: (SearchPlace & { addedStatus: boolean }) | undefined
+  // Where that search started. It is stored so it outlives a reload.
+  type SearchOrigin = SearchPlace & { addedStatus: boolean }
+  function searchOriginKey(): string {
+    return `kata.web.search-origin.${activeDaemonID ?? 'direct'}`
+  }
+  function loadSearchOrigin(): SearchOrigin | undefined {
+    const stored = globalThis.sessionStorage?.getItem(searchOriginKey())
+    return stored ? (JSON.parse(stored) as SearchOrigin) : undefined
+  }
+  function saveSearchOrigin(origin: SearchOrigin | undefined): void {
+    if (origin) globalThis.sessionStorage?.setItem(searchOriginKey(), JSON.stringify(origin))
+    else globalThis.sessionStorage?.removeItem(searchOriginKey())
+  }
+  // Leaving a search by any route forgets where it started.
+  $effect(() => {
+    if (!(requestedRoute ?? route).filters.text) saveSearchOrigin(undefined)
+  })
   let filterRoute = $derived(
     requestedRoute &&
       requestedRoute.view !== 'settings' &&
@@ -665,6 +681,7 @@
   // open work across projects and emptying it returns to where it started.
   function moveSearch(shareable: ShareableFilters): boolean {
     const searching = Boolean(filterRoute.filters.text)
+    const origin = searching && !shareable.text ? loadSearchOrigin() : undefined
     const next: AppRoute = { ...filterRoute, graph: false, filters: shareable }
     delete next.view
     delete next.projectUID
@@ -672,19 +689,18 @@
       const fromView = viewNameForRoute(filterRoute)
       // Logbook lists closed tasks only until a status is chosen.
       const addedStatus = fromView === 'logbook' && shareable.status.length === 0
-      searchOrigin = {
+      saveSearchOrigin({
         view: filterRoute.view ?? (fromView === 'inbox' ? 'inbox' : undefined),
         projectUID: filterRoute.projectUID,
         addedStatus,
-      }
+      })
       next.view = 'all-open'
       if (addedStatus) next.filters = { ...shareable, status: ['all'] }
-    } else if (searching && !shareable.text && searchOrigin) {
-      if (searchOrigin.view) next.view = searchOrigin.view
-      if (searchOrigin.projectUID) next.projectUID = searchOrigin.projectUID
-      if (searchOrigin.addedStatus && shareable.status.join() === 'all')
+    } else if (origin) {
+      if (origin.view) next.view = origin.view
+      if (origin.projectUID) next.projectUID = origin.projectUID
+      if (origin.addedStatus && shareable.status.join() === 'all')
         next.filters = { ...shareable, status: [] }
-      searchOrigin = undefined
     } else {
       return false
     }

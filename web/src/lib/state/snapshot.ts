@@ -316,11 +316,11 @@ export function snapshotIntentForRoute(
 
 // The daemon's list for one project is its list for every project filtered to
 // that project, so the browser requests every project and filters locally.
-// Moving between projects then needs no request. A paged board is the
-// exception: the daemon must page and count that project's closed issues, so
-// its request keeps the project.
+// Moving between projects then needs no request. Two requests keep the project:
+// a paged board, whose closed issues the daemon pages and counts per project,
+// and a text search, whose matches the daemon limits per project.
 export function snapshotRequestIntent(intent: UISnapshotIntent): UISnapshotIntent {
-  if (intent.closedLimit !== undefined) return { ...intent }
+  if (intent.closedLimit !== undefined || intent.text) return { ...intent }
   const request = { ...intent }
   delete request.projectUID
   return request

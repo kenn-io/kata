@@ -378,7 +378,6 @@ describe('snapshotRequestIntent', () => {
         owners: ['user-a'],
         labels: [],
         relationships: [],
-        text: 'deploy',
         includeGraph: false,
         includeHistory: false,
         timeZone: 'UTC',
@@ -389,11 +388,26 @@ describe('snapshotRequestIntent', () => {
       owners: ['user-a'],
       labels: [],
       relationships: [],
-      text: 'deploy',
       includeGraph: false,
       includeHistory: false,
       timeZone: 'UTC',
     })
+  })
+
+  it("keeps a text search's project, so closer tasks elsewhere take none of its matches", () => {
+    const search = {
+      view: 'all-open' as const,
+      projectUID: '01J00000000000000000000002',
+      statuses: [],
+      owners: [],
+      labels: [],
+      relationships: [],
+      text: 'deploy',
+      includeGraph: false,
+      includeHistory: false,
+      timeZone: 'UTC',
+    }
+    expect(snapshotRequestIntent(search)).toEqual(search)
   })
 
   it("keeps a paged board's project, so Done pages and counts that project's closed issues", () => {

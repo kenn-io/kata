@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,15 +27,22 @@ const (
 )
 
 // uiSemanticEmbedClient puts the query and every "Rate limit" document on one
-// axis and everything else on another, so only those documents match by meaning.
+// axis and everything else on another, so only those documents match by
+// meaning. The target sits slightly off the axis, so every other "Rate limit"
+// document ranks above it.
 func uiSemanticEmbedClient(t *testing.T) *embedding.Client {
 	t.Helper()
-	return mappedVectorEmbedClient(t, "m", 4, func(text string) []float32 {
-		if text == uiSemanticQuery || strings.Contains(text, "Rate limit") {
-			return []float32{1, 0, 0, 0}
-		}
-		return []float32{0, 0, 0, 1}
-	})
+	return mappedVectorEmbedClient(t, "m", 4, uiSemanticVector)
+}
+
+func uiSemanticVector(text string) []float32 {
+	switch {
+	case strings.Contains(text, uiSemanticTarget):
+		return []float32{0.8, 0.6, 0, 0}
+	case text == uiSemanticQuery || strings.Contains(text, "Rate limit"):
+		return []float32{1, 0, 0, 0}
+	}
+	return []float32{0, 0, 0, 1}
 }
 
 type uiSemanticSnapshot struct {
@@ -197,7 +205,70 @@ func TestUISnapshotSearchRetriesMeaningAfterTheIndexIsReady(t *testing.T) {
 	after := read(uiSearch("all-open", uiSemanticQuery), before.etag)
 	require.Equal(t, http.StatusOK, after.status)
 	assert.Equal(t, []string{uiSemanticTarget}, after.titles)
-	assert.Equal(t, http.StatusNotModified, read(uiSearch("all-open", uiSemanticQuery), after.etag).status)
+}
+
+func TestUISnapshotSearchByMeaningListsTasksIndexedSinceTheLastRead(t *testing.T) {
+	f := newUISemanticFixture(t)
+	f.fill(t)
+	read := uiSemanticServer(t, f.config())(uiWebLocal)
+	const added = "Rate limit password resets"
+	f.create(t, f.other.ID, added)
+
+	before := read(uiSearch("all-open", uiSemanticQuery), "")
+	require.Equal(t, http.StatusOK, before.status)
+	require.Equal(t, []string{uiSemanticTarget}, before.titles)
+
+	// Indexing records no event, so the durable cursor does not move.
+	f.fill(t)
+	after := read(uiSearch("all-open", uiSemanticQuery), before.etag)
+	require.Equal(t, http.StatusOK, after.status)
+	assert.ElementsMatch(t, []string{uiSemanticTarget, added}, after.titles)
+}
+
+func TestUISnapshotSearchByMeaningMatchesWithinTheViewsFilters(t *testing.T) {
+	f := newUISemanticFixture(t)
+	ctx := t.Context()
+	for i := range 24 {
+		f.create(t, f.other.ID, fmt.Sprintf("Rate limit endpoint %02d", i))
+	}
+	_, err := f.store.AddLabel(ctx, f.ratelim.ID, "security", "tester")
+	require.NoError(t, err)
+	owner := "user-a"
+	_, _, _, err = f.store.UpdateOwner(ctx, f.ratelim.ID, &owner, "tester")
+	require.NoError(t, err)
+	f.fill(t)
+
+	var queries atomic.Int64
+	cfg := f.config()
+	cfg.Embedder = mappedVectorEmbedClient(t, "m", 4, func(text string) []float32 {
+		if text == uiSemanticQuery {
+			queries.Add(1)
+		}
+		return uiSemanticVector(text)
+	})
+	read := uiSemanticServer(t, cfg)(uiWebLocal)
+
+	for name, filter := range map[string][2]string{
+		"project": {"project_uid", f.login.UID},
+		"label":   {"label", "security"},
+		"owner":   {"owner", owner},
+	} {
+		t.Run(name, func(t *testing.T) {
+			query := uiSearch("all-open", uiSemanticQuery)
+			query.Set(filter[0], filter[1])
+			got := read(query, "")
+			require.Equal(t, http.StatusOK, got.status)
+			assert.Equal(t, []string{uiSemanticTarget}, got.titles)
+		})
+	}
+
+	queries.Store(0)
+	none := uiSearch("all-open", uiSemanticQuery)
+	none.Set("label", "unused")
+	got := read(none, "")
+	require.Equal(t, http.StatusOK, got.status)
+	assert.Empty(t, got.titles)
+	assert.Zero(t, queries.Load(), "nothing to match, so the query is not embedded")
 }
 
 func TestUISnapshotSearchByMeaningIsForThisComputersBrowser(t *testing.T) {

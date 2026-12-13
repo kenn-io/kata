@@ -82,8 +82,29 @@ describe('AppShell', () => {
         expect(box.value).toBe(value)
         return requestedRoute
       }
-      return { type }
+      return { type, unmount: view.unmount }
     }
+
+    test('returns to the starting project after a reload mid-search', async () => {
+      const route: AppRoute = { kind: 'kata', projectUID, graph: false, filters }
+      const before = renderSearch(route)
+      const searching = await before.type('st')
+      before.unmount()
+
+      const after = renderSearch(searching)
+      expect(await after.type('')).toEqual(route)
+    })
+
+    test('forgets where a search started once it is left another way', async () => {
+      const route: AppRoute = { kind: 'kata', projectUID, graph: false, filters }
+      const before = renderSearch(route)
+      const searching = await before.type('st')
+      before.unmount()
+      renderSearch({ kind: 'kata', view: 'logbook', graph: false, filters }).unmount()
+
+      const after = renderSearch(searching)
+      expect(await after.type('')).toEqual({ ...searching, filters })
+    })
 
     test('widens a project search to every project and returns when cleared', async () => {
       const route: AppRoute = { kind: 'kata', projectUID, graph: false, filters }
