@@ -22,6 +22,8 @@ const (
 	RecipientMaxBytes = 128
 	// MessageMaxBytes limits the UTF-8 byte length of an inbox message.
 	MessageMaxBytes = 1024
+	// WebActor is who the web UI writes as when the daemon derives no actor.
+	WebActor = "kata-web"
 )
 
 // unblockedMessage is the whole message of an unblock request. It names no
