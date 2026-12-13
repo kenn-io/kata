@@ -632,18 +632,19 @@ func TestClaim_KeepsOwnerThatWasNotHandedOffLocally(t *testing.T) {
 		name     string
 		assigner string
 		headers  map[string]string
+		token    string
 		shared   bool
 	}{
 		{name: "assigned by another actor", assigner: "alice"},
-		{name: "claim from another computer", assigner: "kata-web", headers: map[string]string{
-			"Authorization": "Bearer example-token", "X-Forwarded-For": "192.0.2.1",
+		{name: "daemon with a shared token", assigner: "kata-web", token: "example-token", headers: map[string]string{
+			"Authorization": "Bearer example-token",
 		}},
 		{name: "project shared with other computers", assigner: "kata-web", shared: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var opts []testenv.Option
-			if tc.headers != nil {
-				opts = append(opts, testenv.WithAuthToken("example-token"))
+			if tc.token != "" {
+				opts = append(opts, testenv.WithAuthToken(tc.token))
 			}
 			env := testenv.New(t, opts...)
 			pid := mkProject(t, env, "github.com/test/a", "a")

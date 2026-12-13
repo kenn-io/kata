@@ -145,6 +145,24 @@ func TestCloseRequiresEvidenceMatchesEffectiveTUIBypass(t *testing.T) {
 	require.True(t, closeRequiresEvidence(WithPrincipal(t.Context(), Principal{Kind: PrincipalStaticToken})))
 }
 
+// A keyless daemon refuses a request from another computer before the claim
+// runs, so the local-only rule is checked here rather than over HTTP.
+func TestClaimHandoffNeedsAClaimFromThisComputer(t *testing.T) {
+	d := openAuthTestDB(t)
+	project, err := d.CreateProject(t.Context(), "a")
+	require.NoError(t, err)
+	cfg := ServerConfig{DB: d}
+	ownerLocal := context.WithValue(t.Context(), ownerLocalTransportContextKey{}, true)
+
+	actor, err := claimHandoffActor(ownerLocal, cfg, project.ID)
+	require.NoError(t, err)
+	require.Equal(t, webLocalActor, actor)
+
+	actor, err = claimHandoffActor(t.Context(), cfg, project.ID)
+	require.NoError(t, err)
+	require.Empty(t, actor)
+}
+
 func TestCapabilityCloseRequirementDoesNotDependOnPrincipal(t *testing.T) {
 	remote := t.Context()
 	ownerLocal := context.WithValue(remote, ownerLocalTransportContextKey{}, true)

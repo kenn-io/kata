@@ -844,7 +844,7 @@ var storageScenarios = []scenario{
 	},
 	{
 		name:    "handed off owner claim",
-		methods: []string{"ClaimOwner", "CreateIssue", "CreateProject", "EditIssue", "UnassignOwner", "UpdateOwner"},
+		methods: []string{"ClaimOwner", "CreateIssue", "CreateProject", "EditIssue", "RewriteAuthorIdentity", "UnassignOwner", "UpdateOwner"},
 		run:     checkHandedOffOwnerClaim,
 	},
 	{

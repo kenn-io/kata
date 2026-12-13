@@ -1346,6 +1346,12 @@ func checkHandedOffOwnerClaim(t *testing.T, store db.Storage) error {
 			}
 			return edit(id, nil, new("claude"))
 		}},
+		{name: "owner renamed", page: "old-name", handoff: "page", taken: true, after: func(int64) error {
+			_, err := store.RewriteAuthorIdentity(ctx, db.RewriteAuthorIdentityParams{
+				ProjectID: project.ID, Actor: "editor", From: "old-name", To: "new-name",
+			})
+			return err
+		}},
 		{name: "page owns it", page: "page", handoff: "page"},
 		{name: "no handoff actor", page: "claude"},
 	} {
