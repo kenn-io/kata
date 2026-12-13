@@ -54,6 +54,40 @@ test('claims an Open card from the keyboard, and the daemon records the owner', 
     .toBeTruthy()
 })
 
+test('Mark handled on a task page clears the signals and leaves the task in place', async ({
+  page,
+  kata,
+}) => {
+  const credentials = await kata.launch(page)
+  // kata notify stores the request under notify.<unpadded base64url recipient>.
+  const request = `notify.${Buffer.from('agent-b').toString('base64url')}`
+  const issue = await kata.seedIssue(page, credentials, {
+    title: 'Confirm the rollout window',
+    owner: 'agent-a',
+    labels: ['needs-review'],
+    metadata: {
+      'work.attention': 'needs-human',
+      'work.attention_msg': 'Friday or Monday?',
+      [request]: { from: 'agent-a', message: 'Pick a date' },
+    },
+  })
+  await page.goto(`${kata.origin}/kata?scope=${kata.projectUID}&issue=${issue.uid}`)
+  const note = page.getByRole('note').filter({ hasText: 'Needs attention' })
+
+  await note.getByRole('button', { name: 'Mark handled' }).click()
+
+  await expect(note).toHaveCount(0)
+  await expect
+    .poll(async () => (await issueState(page, kata, credentials, issue.uid)).labels ?? [])
+    .not.toContain('needs-review')
+  const state = await issueState(page, kata, credentials, issue.uid)
+  expect(state.status).toBe('open')
+  expect(state.owner).toBe('agent-a')
+  expect(state.metadata).toMatchObject({ 'work.attention': 'ok' })
+  expect(state.metadata).not.toHaveProperty('work.attention_msg')
+  expect(state.metadata).not.toHaveProperty([request])
+})
+
 test('moving a card out of Needs attention records that a person handled it', async ({
   page,
   kata,

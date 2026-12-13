@@ -130,7 +130,9 @@ sort. Rows that need attention also carry a small badge in every list; its
 tooltip and the row's screen-reader text give the reasons, including the
 agent's `work.attention_msg` and each request's sender and message. Opening the
 task shows the same reasons in full in a **Needs attention** note under its
-title. See
+title. The note's **Mark handled** button clears the same signals as
+[moving a card out of Needs attention](#move-cards-and-handle-attention), and
+the task keeps its status and owner. See
 [Orchestration conventions](../reference/metadata.md#orchestration-conventions-work-keys)
 and [Teammate requests](../reference/metadata.md#teammate-requests-notify-keys).
 

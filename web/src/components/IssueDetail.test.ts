@@ -114,6 +114,27 @@ describe('IssueDetail', () => {
     vi.useRealTimers()
   })
 
+  it('keeps Mark handled focused and inactive while a save is pending', async () => {
+    const onMarkHandled = vi.fn(async () => false)
+    const issue = makeIssue({ metadata: { 'work.attention': 'needs-human' } })
+    const view = renderDetail({ issue, onMarkHandled, authorityBlocked: false })
+    const action = screen.getByRole('button', { name: 'Mark handled' })
+    action.focus()
+
+    await view.rerender({ actionsDisabled: true })
+    await fireEvent.click(action)
+
+    expect(screen.getByRole('button', { name: 'Mark handled' })).toBe(action)
+    expect(document.activeElement).toBe(action)
+    expect(action.getAttribute('aria-disabled')).toBe('true')
+    expect(onMarkHandled).not.toHaveBeenCalled()
+
+    await view.rerender({ actionsDisabled: false })
+    await fireEvent.click(action)
+
+    expect(onMarkHandled).toHaveBeenCalledOnce()
+  })
+
   it('copies the task ID from the detail header', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
