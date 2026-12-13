@@ -73,6 +73,32 @@ func TestPlanDueNotificationPreservesManualSlotAndCleansOnlyStaleAutomaticValues
 	)
 }
 
+func TestPlanDueNotificationSkipsTheWebUsersScheduledDate(t *testing.T) {
+	now := time.Date(2026, 9, 16, 10, 0, 0, 0, time.UTC)
+	key := notification.MetadataKey(notification.WebActor)
+	sent := `{"from":"system","message":"Scheduled date reached: 2026-09-16"}`
+	plan := func(metadata, owner, author string) map[string]string {
+		t.Helper()
+		patch, err := PlanDueNotification(json.RawMessage(metadata), owner, author, now, "UTC", "UTC", nil, Unblocked{})
+		require.NoError(t, err)
+		out := make(map[string]string, len(patch))
+		for k, v := range patch {
+			out[k] = string(v)
+		}
+		return out
+	}
+
+	assert.Empty(t, plan(`{"scheduled_on":"2026-09-16"}`, "", notification.WebActor))
+	assert.Empty(t, plan(`{"scheduled_on":"2026-09-16"}`, notification.WebActor, "coordinator"))
+	assert.Equal(t, map[string]string{key: "null"},
+		plan(`{"scheduled_on":"2026-09-16","`+key+`":`+sent+`}`, "", notification.WebActor),
+		"a request already sent is withdrawn")
+	assert.Equal(t, map[string]string{notification.MetadataKey("worker-a"): sent},
+		plan(`{"scheduled_on":"2026-09-16"}`, "worker-a", notification.WebActor))
+	assert.Equal(t, map[string]string{key: `{"from":"system","message":"Deadline reached: 2026-09-16"}`},
+		plan(`{"scheduled_on":"2026-09-16","deadline_on":"2026-09-16"}`, "", notification.WebActor))
+}
+
 func TestPlanDueNotificationTreatsWrittenAndClearedValuesAsDelivered(t *testing.T) {
 	now := time.Date(2026, 9, 16, 10, 0, 0, 0, time.UTC)
 	key := notification.MetadataKey("worker-a")

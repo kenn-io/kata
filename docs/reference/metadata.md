@@ -115,7 +115,9 @@ To keep only issues that are not actively blocked, add `select(.blocked | not)`.
 
 When a `scheduled_on` or `deadline_on` time is reached, the daemon surfaces it
 through ordinary `notify.*` metadata, addressing the current owner or falling
-back to the author when the issue is unowned. Existing manual inbox content
+back to the author when the issue is unowned. A reached `scheduled_on` that
+would go to `kata-web`, the web UI's actor without sign-in, raises no request,
+since the date already puts the task in Today. Existing manual inbox content
 wins until cleared. Clearing a generated request acknowledges that exact date
 and recipient, while a changed date or assignment can surface again. Kata
 stores no separate reminder record. A reached `scheduled_on` also records an

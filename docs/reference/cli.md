@@ -1644,7 +1644,8 @@ OS account supplies a default recipient. Recipient filtering is not access
 control: the existing daemon trust boundary applies.
 
 The daemon also uses these same request slots when `scheduled_on` or
-`deadline_on` is reached. These requests come from `system`, keep the planning
+`deadline_on` is reached, except that `kata-web` gets none for `scheduled_on`.
+These requests come from `system`, keep the planning
 field and its original value in the message, and work with the same inbox and
 clear commands. Clearing a generated request acknowledges that exact field value
 for that recipient, while changing the date or recipient makes the new
