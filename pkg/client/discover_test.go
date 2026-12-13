@@ -84,7 +84,7 @@ func TestDiscoverUsesRunningLocalDaemonWithGlobalToken(t *testing.T) {
 	assert.Equal(t, "spoke-project", projects[0].Name)
 	discovered, ok := api.Discovered()
 	require.True(t, ok)
-	assert.Equal(t, client.DiscoveredDaemon{Remote: false}, discovered)
+	assert.Equal(t, client.DiscoveredDaemon{Source: client.SourceLocalDefault}, discovered)
 }
 
 func TestDiscoverReportsNoDaemonWithoutStartingOne(t *testing.T) {
@@ -127,7 +127,7 @@ func TestDiscoverPrefersKataServerOverLocalDaemon(t *testing.T) {
 	assert.Equal(t, "hub-project", projects[0].Name)
 	discovered, ok := api.Discovered()
 	require.True(t, ok)
-	assert.Equal(t, client.DiscoveredDaemon{Remote: true}, discovered)
+	assert.Equal(t, client.DiscoveredDaemon{Source: client.SourceConfigured, Remote: true}, discovered)
 }
 
 func TestDiscoverReadsLocalConfigFromWorkspace(t *testing.T) {
@@ -149,6 +149,9 @@ func TestDiscoverReadsLocalConfigFromWorkspace(t *testing.T) {
 	projects := listProjects(t, api)
 	require.Len(t, projects, 1)
 	assert.Equal(t, "hub-project", projects[0].Name)
+	discovered, ok := api.Discovered()
+	require.True(t, ok)
+	assert.Equal(t, client.DiscoveredDaemon{Source: client.SourceConfigured, Remote: true}, discovered)
 }
 
 func TestDiscoveredIsAbsentForExplicitEndpointClient(t *testing.T) {
@@ -180,7 +183,7 @@ token_env = "EXAMPLE_HUB_TOKEN"
 	assert.Equal(t, "hub-project", projects[0].Name)
 	discovered, ok := api.Discovered()
 	require.True(t, ok)
-	assert.Equal(t, client.DiscoveredDaemon{Remote: true}, discovered)
+	assert.Equal(t, client.DiscoveredDaemon{Name: "hub", Source: client.SourceDaemonFlag, Remote: true}, discovered)
 }
 
 func TestDiscoverNamedLocalOverridesActiveDaemon(t *testing.T) {
@@ -208,7 +211,7 @@ token = "local-token"
 	assert.Equal(t, "spoke-project", projects[0].Name)
 	discovered, ok := api.Discovered()
 	require.True(t, ok)
-	assert.Equal(t, client.DiscoveredDaemon{Remote: false}, discovered)
+	assert.Equal(t, client.DiscoveredDaemon{Name: "personal", Source: client.SourceDaemonFlag}, discovered)
 }
 
 // pinnedProfile registers server as the catalog entry "work", a local profile
@@ -245,7 +248,7 @@ func TestDiscoverNamedPinnedLocalProfile(t *testing.T) {
 	assert.Equal(t, "work-project", projects[0].Name)
 	discovered, ok := api.Discovered()
 	require.True(t, ok)
-	assert.Equal(t, client.DiscoveredDaemon{Remote: false}, discovered)
+	assert.Equal(t, client.DiscoveredDaemon{Name: "work", Source: client.SourceDaemonFlag}, discovered)
 }
 
 func TestDiscoverNamedStoppedLocalIsUnavailableWithoutStartingOne(t *testing.T) {
@@ -270,7 +273,7 @@ func TestDiscoverNamedRemoteIsNotProbed(t *testing.T) {
 	require.NoError(t, err, "like workspace discovery, a named remote is not probed")
 	discovered, ok := api.Discovered()
 	require.True(t, ok)
-	assert.Equal(t, client.DiscoveredDaemon{Remote: true}, discovered)
+	assert.Equal(t, client.DiscoveredDaemon{Name: "hub", Source: client.SourceDaemonFlag, Remote: true}, discovered)
 
 	_, err = api.PingWithResponse(t.Context())
 	require.Error(t, err, "the first request reports the unreachable remote")
@@ -299,4 +302,49 @@ token_env = "EXAMPLE_HUB_TOKEN"
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "EXAMPLE_HUB_TOKEN", "the error names the variable to set")
 	assert.NotErrorIs(t, err, client.ErrDaemonUnavailable)
+}
+
+func TestDiscoverActiveDaemonRemoteIsConfigured(t *testing.T) {
+	home := isolateKataHome(t)
+	writeDaemonCatalog(t, home, "active_daemon = \"hub\"\n[[daemon]]\nname = \"hub\"\nurl = \"http://127.0.0.1:1\"\n")
+
+	api, err := client.Discover(t.Context(), client.DiscoverOptions{})
+	require.NoError(t, err)
+
+	discovered, ok := api.Discovered()
+	require.True(t, ok)
+	assert.Equal(t, client.DiscoveredDaemon{Name: "hub", Source: client.SourceConfigured, Remote: true}, discovered)
+}
+
+func TestDiscoverActiveLegacyLocalEntryIsLocalDefault(t *testing.T) {
+	home := isolateKataHome(t)
+	local := katatest.New(t, katatest.WithUnixSocket())
+	publishLocalRuntime(t, home, local.Endpoint)
+	writeDaemonCatalog(t, home, "active_daemon = \"personal\"\n[[daemon]]\nname = \"personal\"\nlocal = true\n")
+
+	api, err := client.Discover(t.Context(), client.DiscoverOptions{})
+	require.NoError(t, err)
+
+	discovered, ok := api.Discovered()
+	require.True(t, ok)
+	assert.Equal(t, client.DiscoveredDaemon{Source: client.SourceLocalDefault}, discovered)
+}
+
+func TestDiscoverWorkspaceDaemonPinsLocalProfileAsConfigured(t *testing.T) {
+	home := isolateKataHome(t)
+	work := katatest.New(t, katatest.WithUnixSocket())
+	publishRuntime(t, pinnedProfile(t, home, work), work.Endpoint, nil)
+	workspace := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.toml"), []byte(
+		"version = 1\n\n[project]\nidentity = \"example.test/work-project\"\nname = \"work-project\"\n",
+	), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.local.toml"),
+		[]byte("version = 1\n\n[server]\ndaemon = \"work\"\n"), 0o600))
+
+	api, err := client.Discover(t.Context(), client.DiscoverOptions{Workspace: workspace})
+	require.NoError(t, err)
+
+	discovered, ok := api.Discovered()
+	require.True(t, ok)
+	assert.Equal(t, client.DiscoveredDaemon{Name: "work", Source: client.SourceConfigured}, discovered)
 }

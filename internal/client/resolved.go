@@ -106,6 +106,27 @@ func (d ResolvedDaemon) ConfiguredRemote() bool {
 	}
 }
 
+// Labels `kata daemon locate` reports as its source, and Discover as its
+// DiscoveredDaemon.Source.
+const (
+	DiscoveryLabelDaemonFlag   = "daemon_flag"
+	DiscoveryLabelConfigured   = "configured"
+	DiscoveryLabelLocalDefault = "local_default"
+)
+
+// DiscoveryLabel names the selection input class: an explicit catalog name,
+// configured endpoint or pinned profile, or the default local daemon.
+func (d ResolvedDaemon) DiscoveryLabel() string {
+	switch {
+	case d.Source == DaemonSourceNamedCatalog:
+		return DiscoveryLabelDaemonFlag
+	case d.ConfiguredRemote() || d.LocalProfile != nil:
+		return DiscoveryLabelConfigured
+	default:
+		return DiscoveryLabelLocalDefault
+	}
+}
+
 // Running returns the credential-free view without dropping exact endpoint
 // address, network, or scheme metadata.
 func (d ResolvedDaemon) Running() RunningDaemon {
