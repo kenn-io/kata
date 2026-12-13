@@ -118,7 +118,6 @@ func (execCommandRunner) Run(ctx context.Context, name string, args ...string) (
 	}
 	path, err := exec.LookPath("gh")
 	if err != nil {
-		// A running process keeps its old PATH after GitHub CLI is installed.
 		programFiles := os.Getenv("ProgramFiles")
 		if runtime.GOOS != "windows" || programFiles == "" {
 			return nil, nil, err
