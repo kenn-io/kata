@@ -4922,7 +4922,7 @@ type InitProjectRequestBody struct {
 	Actor *string     `json:"actor,omitempty"`
 	Alias *AliasInput `json:"alias,omitempty"`
 
-	// Name project name; required when start_path is empty
+	// Name project name; when start_path is empty it may be omitted only if a git alias is supplied
 	Name     *string `json:"name,omitempty"`
 	Reassign *bool   `json:"reassign,omitempty"`
 	Replace  *bool   `json:"replace,omitempty"`

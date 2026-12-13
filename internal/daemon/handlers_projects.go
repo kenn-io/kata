@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -860,7 +861,7 @@ func resolveByAliasInput(ctx context.Context, store db.Storage, in *api.AliasInp
 	// project was registered without this alias.
 	name = strings.TrimSpace(name)
 	if name == "" {
-		initName, err := gitInitName(info)
+		initName, err := gitInitName(ctx, store, info)
 		if err != nil {
 			return nil, err
 		}
@@ -899,15 +900,61 @@ func resolveByAliasInput(ctx context.Context, store db.Storage, in *api.AliasInp
 	}, nil
 }
 
-func gitInitName(info config.AliasInfo) (string, error) {
+// gitInitName is the project name init uses for a git remote when the caller
+// named none: the project the remote is already attached to, else the shortest
+// suffix of the remote ("api", "work-co-api", "github.com-work-co-api") that no
+// other remote holds. Non-git aliases get no name.
+func gitInitName(ctx context.Context, store db.Storage, info config.AliasInfo) (string, error) {
 	if info.Kind != "git" {
 		return "", nil
 	}
-	name := config.PickName("", info.Identity)
-	if err := config.ValidateProjectName(name); err != nil {
-		return "", api.NewError(400, "validation", err.Error(), "", nil)
+	alias, err := store.AliasByIdentity(ctx, info.Identity)
+	switch {
+	case err == nil:
+		project, err := store.ProjectByID(ctx, alias.ProjectID)
+		if err != nil {
+			return "", internalAPIError(err)
+		}
+		if project.DeletedAt == nil {
+			if err := authorizeIssueScopedProject(ctx, project); err != nil {
+				return "", err
+			}
+			return project.Name, nil
+		}
+	case !errors.Is(err, db.ErrNotFound):
+		return "", internalAPIError(err)
 	}
-	return name, nil
+
+	parts := strings.Split(info.Identity, "/")
+	candidates := []string{config.PickName("", info.Identity)}
+	for i := len(parts) - 2; i >= 0; i-- {
+		candidates = append(candidates, strings.Join(parts[i:], "-"))
+	}
+	for _, name := range candidates {
+		if err := config.ValidateProjectName(name); err != nil {
+			return "", api.NewError(400, "validation", err.Error(), "", nil)
+		}
+		project, err := store.ProjectByName(ctx, name)
+		if errors.Is(err, db.ErrNotFound) {
+			return name, nil
+		}
+		if err != nil {
+			return "", internalAPIError(err)
+		}
+		if err := authorizeIssueScopedProject(ctx, project); err != nil {
+			return "", err
+		}
+		aliases, err := store.ProjectAliases(ctx, project.ID)
+		if err != nil {
+			return "", internalAPIError(err)
+		}
+		if !slices.ContainsFunc(aliases, func(a db.ProjectAlias) bool { return a.AliasKind == "git" }) {
+			return name, nil
+		}
+	}
+	return "", api.NewError(400, "validation",
+		"every project name derived from "+info.Identity+" belongs to another remote",
+		"pass --project to name the project", nil)
 }
 
 func projectNotInitialized(ctx context.Context, store db.Storage, message, name, initCommand string, data map[string]any) error {
@@ -1042,7 +1089,7 @@ func resolveByAlias(ctx context.Context, store db.Storage, disc config.Discovere
 	}
 	alias, err := store.AliasByIdentity(ctx, info.Identity)
 	if errors.Is(err, db.ErrNotFound) {
-		name, err := gitInitName(info)
+		name, err := gitInitName(ctx, store, info)
 		if err != nil {
 			return nil, err
 		}
@@ -1091,7 +1138,7 @@ func initProject(
 	ctx context.Context, store db.Storage, req *api.InitProjectRequest, actor string,
 ) (*api.ProjectResolveBody, projectInitMutation, bool, error) {
 	if req.Body.StartPath == "" {
-		if req.Body.Name == "" {
+		if req.Body.Name == "" && req.Body.Alias == nil {
 			return nil, projectInitMutation{}, false, api.NewError(400, "validation",
 				"either name or start_path is required", "", nil)
 		}
@@ -1136,8 +1183,14 @@ func initProject(
 		return nil, projectInitMutation{}, false, api.NewError(400, "validation", err.Error(), "", nil)
 	}
 	explicitName := strings.TrimSpace(req.Body.Name) != ""
+	tomlName := tomlCfg != nil && strings.TrimSpace(tomlCfg.Project.Name) != ""
+	if !explicitName && !tomlName && aliasInfo.Kind == "git" {
+		if name, err = gitInitName(ctx, store, aliasInfo); err != nil {
+			return nil, projectInitMutation{}, false, err
+		}
+	}
 	principal, hasPrincipal := PrincipalFromContext(ctx)
-	keepWorkspaceName := hasPrincipal && principal.Kind == PrincipalWebLocal && tomlCfg != nil && strings.TrimSpace(tomlCfg.Project.Name) != ""
+	keepWorkspaceName := hasPrincipal && principal.Kind == PrincipalWebLocal && tomlName
 	existingAlias, err := store.AliasByIdentity(ctx, aliasInfo.Identity)
 	if err == nil {
 		if !explicitName && !keepWorkspaceName {
@@ -1197,9 +1250,6 @@ func initByName(
 	ctx context.Context, store db.Storage, req *api.InitProjectRequest, actor string,
 ) (*api.ProjectResolveBody, projectInitMutation, bool, error) {
 	name := strings.TrimSpace(req.Body.Name)
-	if err := config.ValidateProjectName(name); err != nil {
-		return nil, projectInitMutation{}, false, api.NewError(400, "validation", err.Error(), "", nil)
-	}
 	if req.Body.Reassign && req.Body.Alias == nil {
 		return nil, projectInitMutation{}, false, api.NewError(400, "validation",
 			"reassign requires alias metadata in path-free init",
@@ -1219,13 +1269,24 @@ func initByName(
 		if err := config.ValidateAliasInfo(info); err != nil {
 			return nil, projectInitMutation{}, false, api.NewError(400, "validation", err.Error(), "", nil)
 		}
+		aliasInfo = &info
+	}
+	if name == "" && aliasInfo != nil {
+		var err error
+		if name, err = gitInitName(ctx, store, *aliasInfo); err != nil {
+			return nil, projectInitMutation{}, false, err
+		}
+	}
+	if err := config.ValidateProjectName(name); err != nil {
+		return nil, projectInitMutation{}, false, api.NewError(400, "validation", err.Error(), "", nil)
+	}
+	if aliasInfo != nil {
 		// Preflight before any project mutation, mirroring path-based
 		// init: avoids creating an orphan project row when the alias
 		// would conflict.
-		if err := preflightAliasConflict(ctx, store, info, name, req.Body.Reassign); err != nil {
+		if err := preflightAliasConflict(ctx, store, *aliasInfo, name, req.Body.Reassign); err != nil {
 			return nil, projectInitMutation{}, false, err
 		}
-		aliasInfo = &info
 	}
 
 	project, event, created, err := upsertProject(ctx, store, name, actor)

@@ -19,6 +19,8 @@ kata init
 ```
 
 In a Git workspace, `kata init` derives the project name from the Git remote.
+If a different remote already holds that name, the new project takes a longer one,
+such as `work-co-api` instead of `api`.
 To choose the name yourself, pass `--project`:
 
 ```sh

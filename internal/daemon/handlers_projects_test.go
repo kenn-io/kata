@@ -1849,3 +1849,80 @@ func TestInit_MergedKataTomlNameResolvesToSurvivingProject(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(cfgBytes), `name = "beta"`)
 }
+
+func gitWorkspace(t *testing.T, originURL string) string {
+	t.Helper()
+	dir := t.TempDir()
+	testfix.RunGit(t, dir, "init", "--quiet")
+	testfix.RunGit(t, dir, "remote", "add", "origin", originURL)
+	return dir
+}
+
+func initForProject(t *testing.T, ts *httptest.Server, request map[string]any) (int64, string) {
+	t.Helper()
+	request["actor"] = "user-a"
+	resp, bs := postJSON(t, ts, "/api/v1/projects", request)
+	require.Equal(t, 200, resp.StatusCode, string(bs))
+	var body struct {
+		Project struct {
+			ID   int64
+			Name string
+		} `json:"project"`
+	}
+	require.NoError(t, json.Unmarshal(bs, &body))
+	return body.Project.ID, body.Project.Name
+}
+
+func TestInit_SameRepoNameOnAnotherRemoteGetsItsOwnProject(t *testing.T) {
+	ts, h := startDefaultTestServer(t)
+
+	personalID, personal := initForProject(t, ts, map[string]any{
+		"start_path": gitWorkspace(t, "https://github.com/personal-co/api.git"),
+	})
+	workID, work := initForProject(t, ts, map[string]any{
+		"start_path": gitWorkspace(t, "https://github.com/work-co/api.git"),
+	})
+	assert.Equal(t, "api", personal)
+	assert.Equal(t, "work-co-api", work)
+	require.NotEqual(t, personalID, workID)
+
+	resp, bs := postJSON(t, ts, fmt.Sprintf("/api/v1/projects/%d/issues", personalID),
+		map[string]any{"actor": "user-a", "title": "personal only"})
+	require.Equal(t, 200, resp.StatusCode, string(bs))
+	issues, err := h.db.ListIssues(t.Context(), db.ListIssuesParams{ProjectID: workID})
+	require.NoError(t, err)
+	assert.Empty(t, issues)
+
+	// Another clone of the second remote stays on its project.
+	againID, _ := initForProject(t, ts, map[string]any{
+		"start_path": gitWorkspace(t, "git@github.com:work-co/api.git"),
+	})
+	assert.Equal(t, workID, againID)
+
+	// The "run kata init" hint names the project init would use.
+	resp, bs = postJSON(t, ts, "/api/v1/projects/resolve",
+		map[string]any{"start_path": gitWorkspace(t, "https://github.com/other-co/api.git")})
+	envelope := assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
+	assert.Contains(t, envelope.Error.Hint, `"other-co-api"`)
+}
+
+func TestInit_SameRepoNameStillJoins(t *testing.T) {
+	ts, h := startDefaultTestServer(t)
+	firstID, _ := initForProject(t, ts, map[string]any{
+		"start_path": gitWorkspace(t, "https://github.com/personal-co/api.git"),
+	})
+
+	typedID, _ := initForProject(t, ts, map[string]any{
+		"name":       "api",
+		"start_path": gitWorkspace(t, "https://github.com/work-co/api.git"),
+	})
+	assert.Equal(t, firstID, typedID)
+
+	// A project with no git remote yet takes the derived name's first remote.
+	empty, err := h.db.CreateProject(t.Context(), "tool")
+	require.NoError(t, err)
+	joinedID, _ := initForProject(t, ts, map[string]any{
+		"start_path": gitWorkspace(t, "https://github.com/work-co/tool.git"),
+	})
+	assert.Equal(t, empty.ID, joinedID)
+}

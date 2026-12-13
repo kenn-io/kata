@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -146,6 +148,10 @@ func newFakeDaemon(t *testing.T) *fakeDaemon {
 	t.Helper()
 	f := &fakeDaemon{}
 	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/health", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "api_schema_version": daemon.APISchemaVersion})
+	})
 	mux.HandleFunc("/api/v1/projects", func(w http.ResponseWriter, r *http.Request) {
 		bs, _ := io.ReadAll(r.Body)
 		var body map[string]any
@@ -157,6 +163,10 @@ func newFakeDaemon(t *testing.T) *fakeDaemon {
 			f.onRequest()
 		}
 		name, _ := body["name"].(string)
+		if alias, ok := body["alias"].(map[string]any); name == "" && ok && alias["kind"] == "git" {
+			identity, _ := alias["identity"].(string)
+			name = path.Base(identity)
+		}
 		if name == "" {
 			http.Error(w, `{"error":{"code":"validation","message":"name required"}}`, http.StatusBadRequest)
 			return
@@ -410,8 +420,8 @@ func TestInit_ExplicitWorkspaceLocalSymlink(t *testing.T) {
 	assert.NotZero(t, info.Mode()&os.ModeSymlink)
 }
 
-// TestInit_RemoteClient_SendsNameNotPath verifies the CLI derives
-// the project name locally and omits start_path from the request body when it
+// TestInit_RemoteClient_SendsNameNotPath verifies the CLI leaves naming a
+// git remote to the daemon and omits start_path from the request body when it
 // can — that's the contract that lets a daemon on another host serve
 // `kata init` without filesystem access to the client workspace.
 func TestInit_RemoteClient_SendsNameNotPath(t *testing.T) {
@@ -430,7 +440,7 @@ func TestInit_RemoteClient_SendsNameNotPath(t *testing.T) {
 
 	req := daemonStub.request()
 	require.NotNil(t, req)
-	assert.Equal(t, "kata", req["name"])
+	assert.NotContains(t, req, "name")
 	assert.NotContains(t, req, "project_identity")
 	assert.NotContains(t, req, "start_path", "remote init must not leak client filesystem path")
 
@@ -1191,4 +1201,28 @@ func TestRewriteGuidanceFileKeepsFileMode(t *testing.T) {
 	got, err := os.ReadFile(path) //nolint:gosec // test fixture under TempDir
 	require.NoError(t, err)
 	assert.Equal(t, "new\n", string(got))
+}
+
+func TestInit_SameRepoNameOnAnotherRemoteWritesLongerName(t *testing.T) {
+	env := testenv.New(t)
+	resetFlags(t)
+	flags.Mode = outputJSON
+
+	initClone := func(originURL string) (string, string) {
+		dir := t.TempDir()
+		runGit(t, dir, "init", "--quiet")
+		runGit(t, dir, "remote", "add", "origin", originURL)
+		_, err := callInit(t.Context(), env.URL, dir, callInitOpts{})
+		require.NoError(t, err)
+		cfg, err := config.ReadProjectConfig(dir)
+		require.NoError(t, err)
+		return dir, cfg.Project.Name
+	}
+
+	_, personal := initClone("https://github.com/personal-co/api.git")
+	_, work := initClone("https://github.com/work-co/api.git")
+	_, again := initClone("https://github.com/work-co/api.git")
+	assert.Equal(t, "api", personal)
+	assert.Equal(t, "work-co-api", work)
+	assert.Equal(t, "work-co-api", again)
 }
