@@ -32,6 +32,7 @@ func TestEmbeddingCredentialResolution(t *testing.T) {
 		{name: "missing env", env: "EXAMPLE_UNSET_KEY", source: "env:EXAMPLE_UNSET_KEY", reason: "unset"},
 		{name: "missing file does not fall through", file: path + ".missing", env: "EXAMPLE_EMBEDDING_KEY", source: "file:" + path + ".missing", reason: "file is missing"},
 		{name: "relative file does not fall through", file: "embedding.key", env: "EXAMPLE_EMBEDDING_KEY", source: "file:embedding.key", reason: "absolute path"},
+		{name: "padded file path is not trimmed", file: path + " ", env: "EXAMPLE_EMBEDDING_KEY", source: "file:" + path + " ", reason: "whitespace"},
 		{name: "no source allows keyless providers", source: "none"},
 		{name: "local ignores unavailable key file", local: true, file: path + ".missing"},
 	} {
@@ -76,7 +77,9 @@ func TestEmbeddingCredentialFileSafety(t *testing.T) {
 				t.Fatalf("unexpected reason %q", c.Reason)
 			}
 			_, _, err := ResolveSecret("", path, "")
-			require.ErrorIs(t, err, ErrCredentialSource)
+			var sourceErr *CredentialSourceError
+			require.ErrorAs(t, err, &sourceErr)
+			require.Equal(t, "file", sourceErr.Source)
 			require.NotContains(t, err.Error(), path)
 		})
 	}

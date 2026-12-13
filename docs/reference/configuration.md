@@ -1491,17 +1491,21 @@ back to a lower-priority source.
 
 Key files must use an absolute path or start with `~/`, which expands to the
 daemon user's home directory rather than `KATA_HOME`. Other relative paths are
-rejected. The same rules cover every configured token and key file, including
-GitHub App and federation signing keys, except that those two also accept
-relative paths where they did before:
+rejected, and so is a path that starts or ends with whitespace. The same rules
+cover daemon catalog `token_file`, AgentsView and MCP token files, embedding and
+Docbank `api_key_file`, the generated `auth-token`, federation signing
+`key_file`, and GitHub App `private_key_path`, which also accepts other relative
+paths. They do not cover `federation-root.key`, `previous_key_file`, or the MCP
+Events key.
 
 - The file must be regular. On Unix, a file owned by the daemon's effective user
   must have mode `0600` or `0400` (`chmod 600`). A root-owned file that only
   root can write, such as a mounted container secret, is also accepted.
 - On Unix, every folder and symlink on the path must belong to root or the
   daemon user. A folder that group or others can write is rejected unless it has
-  the sticky bit. Files on network or FUSE file systems, or with extra access
-  lists, are rejected.
+  the sticky bit.
+- On Linux and macOS, a file or parent folder on a network or FUSE file system
+  is rejected, as is one with an extra access list.
 - On Windows, the file must be owned by the current user and must not inherit
   permissions from its folder. It may grant access only to the current user,
   SYSTEM, and Administrators. A file created in a user profile inherits its
@@ -1511,8 +1515,9 @@ relative paths where they did before:
   permissions are not checked.
 - Kata refuses files larger than 64 KiB and bounds reads to enforce that limit.
 
-Error messages never include the file's path or contents. Token and API key file
-contents are trimmed, including a trailing newline.
+Error messages for these settings never include the file's path or contents.
+Token, API key, and signing key file contents are trimmed, including a trailing
+newline.
 
 Kata resolves the selected credential once at startup and once per
 `kata daemon reload`. Reloading wakes the embedding backlog, while changes to

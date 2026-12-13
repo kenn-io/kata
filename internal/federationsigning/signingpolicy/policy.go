@@ -8,14 +8,17 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"go.kenn.io/kata/internal/httpurl"
-	"go.kenn.io/kit/secretref"
+	"go.kenn.io/kit/safefileio"
 )
 
 // Policy validation and request admission share these errors. They never
@@ -26,6 +29,8 @@ var (
 	ErrKeyRejected  = errors.New("federation signing key rejected")
 	ErrSharedSecret = errors.New("federation signing keys share one secret")
 )
+
+const maxKeyFileBytes = 64 << 10
 
 // Source references a separate secret; it never contains the secret itself.
 // HubURL pins spoke credentials to the exact configured base, including prefix.
@@ -58,18 +63,43 @@ func (s Source) Load() ([]byte, error) {
 		}
 		b = []byte(value)
 	} else {
-		secret, err := secretref.Ref{File: s.KeyFile}.Resolve()
-		if err != nil {
-			// secretref has no typed "missing" error.
-			if source, ok := errors.AsType[*secretref.SourceError](err); ok && source.Reason == "file is missing" {
-				return nil, ErrKeyRejected
-			}
-			return nil, ErrKey
+		var err error
+		if b, err = readKeyFile(s.KeyFile); err != nil {
+			return nil, err
 		}
-		b = []byte(secret.Value)
 	}
 	b = bytes.TrimSpace(b)
 	if len(b) < 64 || len(b) > 4096 {
+		return nil, ErrKey
+	}
+	return b, nil
+}
+
+// readKeyFile returns the file's exact bytes: a signing key may be binary, so
+// it cannot go through secretref, which refuses NUL bytes. Errors never name
+// the path.
+func readKeyFile(name string) ([]byte, error) {
+	if name == "~" || strings.HasPrefix(name, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, ErrKey
+		}
+		// Joining would clean ".." before the path checks see it.
+		name = home + name[1:]
+	}
+	if !filepath.IsAbs(name) {
+		return nil, ErrKey
+	}
+	f, err := safefileio.OpenSecretFile(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, ErrKeyRejected
+	}
+	if err != nil {
+		return nil, ErrKey
+	}
+	defer func() { _ = f.Close() }()
+	b, err := io.ReadAll(io.LimitReader(f, maxKeyFileBytes+1))
+	if err != nil || len(b) > maxKeyFileBytes {
 		return nil, ErrKey
 	}
 	return b, nil

@@ -30,6 +30,17 @@ func TestSourceLoadsOwnerOnlyKeyFile(t *testing.T) {
 	require.Equal(t, []byte(secret), got)
 }
 
+func TestSourceLoadsBinaryKeyWithNULByte(t *testing.T) {
+	path := filepath.Join(privateTempDir(t), "signing.key")
+	secret := []byte(strings.Repeat("k", 64))
+	secret[32] = 0
+	require.NoError(t, os.WriteFile(path, secret, 0600))
+
+	got, err := (Source{KeyID: "key-a", KeyFile: path}).Load()
+	require.NoError(t, err)
+	require.Equal(t, secret, got)
+}
+
 func TestSourceTellsMissingKeyFileFromBadOne(t *testing.T) {
 	home := privateTempDir(t)
 	t.Setenv("HOME", home)

@@ -70,5 +70,6 @@ func TestDiscoverExplicitUnixCredentialFailure(t *testing.T) {
 	t.Setenv("KATA_AUTH_TOKEN_FILE", filepath.Join(home, "missing-token"))
 	_, err := client.Discover(t.Context(), client.DiscoverOptions{StartWith: filepath.Join(home, "must-not-execute")})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "missing-token")
+	assert.Contains(t, err.Error(), "file is missing")
+	assert.NotContains(t, err.Error(), "missing-token")
 }

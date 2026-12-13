@@ -11,20 +11,15 @@ import (
 )
 
 // CredentialSourceError reports why the selected source cannot supply a key.
-// Reason never names the source, so it may reach clients that must not learn
-// daemon-host paths or environment variable names.
+// Source is "file" or "env:NAME", never a file path, and Reason names neither,
+// so health and doctor output cannot show where a secret file lives.
 type CredentialSourceError struct {
 	Source string
 	Reason string
 }
 
-// Error leaves out a file source's path.
 func (e *CredentialSourceError) Error() string {
-	source := e.Source
-	if strings.HasPrefix(source, "file:") {
-		source = "file"
-	}
-	return fmt.Sprintf("%v: %s: %s", ErrCredentialSource, source, e.Reason)
+	return fmt.Sprintf("%v: %s: %s", ErrCredentialSource, e.Source, e.Reason)
 }
 
 func (e *CredentialSourceError) Unwrap() error { return ErrCredentialSource }
@@ -36,11 +31,11 @@ func ResolveSecret(inline, file, env string) (key, source string, err error) {
 	if key = strings.TrimSpace(inline); key != "" {
 		return key, "inline", nil
 	}
-	if file = strings.TrimSpace(file); file != "" {
+	if strings.TrimSpace(file) != "" {
 		source = "file:" + file
 		key, err = readSecretFile(file)
 		if err != nil {
-			return "", source, &CredentialSourceError{Source: source, Reason: err.Error()}
+			return "", source, &CredentialSourceError{Source: "file", Reason: err.Error()}
 		}
 		return key, source, nil
 	}
@@ -56,6 +51,10 @@ func ResolveSecret(inline, file, env string) (key, source string, err error) {
 }
 
 func readSecretFile(path string) (string, error) {
+	// secretref trims the path, which would open a different file.
+	if strings.TrimSpace(path) != path {
+		return "", errors.New("path must not start or end with whitespace")
+	}
 	if path != "~" && !strings.HasPrefix(path, "~/") && !filepath.IsAbs(path) {
 		return "", errors.New("must use an absolute path or ~/ path")
 	}

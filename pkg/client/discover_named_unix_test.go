@@ -42,7 +42,8 @@ func TestDiscoverNamedUnixCredentialsAndPrecedence(t *testing.T) {
 			require.NoError(t, os.Remove(fileB))
 			_, err = client.Discover(t.Context(), options)
 			require.Error(t, err)
-			assert.Contains(t, err.Error(), fileB)
+			assert.Contains(t, err.Error(), "file is missing")
+			assert.NotContains(t, err.Error(), fileB)
 			// Preserve the existing deliberate inline-token override, but not an
 			// unrelated KATA_AUTH_TOKEN_FILE override of a named credential source.
 			t.Setenv("KATA_AUTH_TOKEN", "token-b")

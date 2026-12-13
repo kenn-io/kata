@@ -13,7 +13,6 @@ import (
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
-	"go.kenn.io/kit/atomicfile"
 	kitdaemon "go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/secretref"
 )
@@ -157,17 +156,11 @@ func mintDaemonToken(home string) (string, error) {
 		}
 		return hex.EncodeToString(b[:]), nil
 	})
-	// A published token counts, unless a second copy of it is left on disk.
-	staged := errors.Is(err, atomicfile.ErrStagingLeft)
-	if err == nil || (errors.Is(err, atomicfile.ErrPublished) && !staged) {
-		return strings.TrimSpace(secret.Value), nil
-	}
 	if sourceErr, ok := errors.AsType[*secretref.SourceError](err); ok {
-		reason := sourceErr.Reason
-		if staged {
-			reason = "temporary secret file could not be removed"
-		}
-		return "", &config.CredentialSourceError{Source: "file:" + path, Reason: reason}
+		return "", &config.CredentialSourceError{Source: "file", Reason: sourceErr.Reason}
 	}
-	return "", err
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(secret.Value), nil
 }
