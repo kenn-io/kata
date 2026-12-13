@@ -400,6 +400,16 @@
       : route,
   )
   let inputFilters = $derived(searchFiltersForRoute(filterRoute, viewName))
+  let filtered = $derived(
+    Boolean(
+      searchFilters.query.trim() ||
+      route.filters.owner.length ||
+      route.filters.label.length ||
+      route.filters.relationship.length ||
+      searchFilters.status !==
+        (route.board ? 'all' : defaultKataTaskSearchFilters(viewName).status),
+    ),
+  )
   let currentView = $derived(
     projectKataWorkspaceView({
       view: viewName,
@@ -1521,6 +1531,7 @@
         lead={firstRun ? firstTask : undefined}
         {viewer}
         toolbar={filtersToolbar}
+        {filtered}
         headerAccessory={projectRecurrences}
         layoutControl={viewName === 'all' ? layoutControl : undefined}
         now={connectionNow}

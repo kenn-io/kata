@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, cleanupTheme, initTheme, setThemeMode } from '@kenn-io/kit-ui'
+  import { Button, cleanupTheme, initTheme, setThemeMode, Spinner } from '@kenn-io/kit-ui'
   import { startBrowserTelemetry } from '@kenn-io/kit-ui/utils/browser-telemetry'
   import { onMount } from 'svelte'
 
@@ -1916,7 +1916,7 @@
         {/if}
       </StatusPage>
     {:else}
-      <div role="status"><h1 class="loading-heading">Loading…</h1></div>
+      <Spinner label="Loading" />
     {/if}
   {:else if route.kind === 'route-error'}
     <RouteError

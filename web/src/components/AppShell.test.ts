@@ -88,6 +88,28 @@ describe('AppShell', () => {
       })
     })
 
+    test.each([
+      ['a closed status', { status: ['closed'] }],
+      ['two owners', { owner: ['nobody-a', 'nobody-b'] }],
+      ['two labels', { label: ['nolabel-a', 'nolabel-b'] }],
+      ['a relationship', { relationship: ['blocked'] }],
+    ])('says nothing matched when %s hides every task', (_name, filter) => {
+      const current = snapshot()
+      current.collection = []
+      render(AppShell, {
+        props: {
+          route: { kind: 'kata', projectUID, graph: false, filters: { ...filters, ...filter } },
+          snapshot: current,
+          loading: false,
+          ...mutationProps(),
+          onNavigate: vi.fn(),
+          onCreateProject: vi.fn(async () => ({ changed: true })),
+        },
+      })
+
+      expect(screen.getByText('No tasks match')).toBeTruthy()
+    })
+
     test('offers the board only where it shows the same tasks', () => {
       render(AppShell, {
         props: {
@@ -3514,7 +3536,7 @@ describe('AppShell', () => {
       },
     })
     expect(screen.queryByRole('textbox', { name: 'Quick capture' })).toBeNull()
-    expect(screen.getByText('No tasks')).toBeTruthy()
+    expect(screen.getByText('No tasks match')).toBeTruthy()
   })
 
   test('distinguishes empty projects from empty tasks and keeps refused capture closed', async () => {

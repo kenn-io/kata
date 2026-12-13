@@ -1742,6 +1742,23 @@ describe('IssueCollection', () => {
     },
   )
 
+  it('says nothing matched only while a search or filter is on', () => {
+    const props = {
+      currentView: viewWithIssues([]),
+      selectedIssueUID: null,
+      loading: false,
+      onSelect: () => {},
+    }
+    const { unmount } = render(IssueCollection, { props })
+    expect(screen.getByText('No tasks')).toBeTruthy()
+    expect(screen.queryByText('Adjust the search or clear filters.')).toBeNull()
+    unmount()
+
+    render(IssueCollection, { props: { ...props, filtered: true } })
+    expect(screen.getByText('No tasks match')).toBeTruthy()
+    expect(screen.getByText('Adjust the search or clear filters.')).toBeTruthy()
+  })
+
   it('renders a matched child as a top-level row when its parent is absent', async () => {
     // A search or filter can surface a child whose parent is not in the
     // result set. The child has a parent_short_id, but with no visible
