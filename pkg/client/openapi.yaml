@@ -881,7 +881,7 @@ components:
           description: Daemon environment variable holding the signing secret.
           type: string
         signing_key_file:
-          description: Absolute path of an owner-only signing secret file on the daemon.
+          description: Absolute or ~/ path of an owner-only signing secret file on the daemon.
           type: string
         signing_key_id:
           type: string
@@ -2548,7 +2548,7 @@ components:
           description: Why the key source cannot supply a key.
           type: string
         credential_source:
-          description: "Key source that failed: file:<path> or env:<NAME>; never the key value."
+          description: "Key source that failed: file or env:<NAME>; never the key value."
           type: string
       required:
         - credential
@@ -2821,7 +2821,7 @@ components:
           description: Readable missing or rejected credential reason, without provider response bodies.
           type: string
         credential_source:
-          description: "Selected credential source: inline, file:<path>, env:<NAME>, or none; never the key value."
+          description: "Selected credential source: inline, file, env:<NAME>, or none; never the key value."
           type: string
         embedded:
           format: int64

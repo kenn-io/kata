@@ -864,7 +864,7 @@ func federationJoinCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&signingID, "signing-key-id", "", "public signing key ID")
-	cmd.Flags().StringVar(&signingFile, "signing-key-file", "", "owner-only signing secret file on the spoke")
+	cmd.Flags().StringVar(&signingFile, "signing-key-file", "", "owner-only signing secret file on the spoke (absolute, relative, or ~/ path)")
 	cmd.Flags().StringVar(&signingEnv, "signing-key-env", "", "signing secret environment variable on the spoke")
 	cmd.Flags().StringVar(&bundle.HubURL, "hub-url", "", "hub URL")
 	cmd.Flags().Int64Var(&bundle.HubProjectID, "hub-project-id", 0, "hub project ID")

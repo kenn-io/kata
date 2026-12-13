@@ -62,6 +62,11 @@ installation_id = 67890
 private_key_path = "/var/lib/kata/github-app.pem"
 ```
 
+The key file must be private to the daemon user: run
+`chmod 600 /var/lib/kata/github-app.pem`, since a downloaded key is usually
+readable by others. It follows the
+[key file rules](../reference/configuration.md#credentials-and-batching).
+
 One-way sync needs **Metadata: read** and **Issues: read**. If you use two-way
 status, the daemon credential also needs **Issues: write**. Kata matches App
 entries by exact normalized `(host, owner)`, so it never sends a credential for

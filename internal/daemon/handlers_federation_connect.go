@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -327,8 +326,8 @@ func federationBridgeSigningSource(ctx context.Context, cfg ServerConfig, in *ap
 		if err := requireSigningSourceAuthority(ctx); err != nil {
 			return nil, err
 		}
-		if in.Body.SigningKeyFile != "" && !filepath.IsAbs(in.Body.SigningKeyFile) {
-			return nil, api.NewError(http.StatusBadRequest, "validation", "signing_key_file must be an absolute path on the daemon", "", nil)
+		if in.Body.SigningKeyFile != "" && !daemonKeyPath(in.Body.SigningKeyFile) {
+			return nil, api.NewError(http.StatusBadRequest, "validation", "signing_key_file must be an absolute or ~/ path on the daemon", "", nil)
 		}
 		source := signingpolicy.Source{KeyID: in.Body.SigningKeyID, KeyFile: in.Body.SigningKeyFile, KeyEnv: in.Body.SigningKeyEnv, HubURL: hubURL}
 		if err := signingpolicy.ValidatePolicy(hubURL, []signingpolicy.Key{{Source: source, EnrollmentID: 1}}); err != nil {
@@ -356,7 +355,7 @@ func federationBridgeSigningSource(ctx context.Context, cfg ServerConfig, in *ap
 	case hubRequiresSigning:
 		return nil, api.NewError(http.StatusConflict, "hub_signing_required",
 			"selected hub requires federation request signing and this bridge has no signing source",
-			fmt.Sprintf("connect with --signing-key-id <key-id> and --signing-key-env <var> or --signing-key-file <absolute-path>, or select a source for a retained bridge credential with `kata federation signing configure --project-uid %s --key-id <key-id> --key-env <var>`; the hub operator registers that key for this bridge's enrollment ID", hubProjectUID), nil)
+			fmt.Sprintf("connect with --signing-key-id <key-id> and --signing-key-env <var> or --signing-key-file <absolute-or-~/-path>, or select a source for a retained bridge credential with `kata federation signing configure --project-uid %s --key-id <key-id> --key-env <var>`; the hub operator registers that key for this bridge's enrollment ID", hubProjectUID), nil)
 	}
 	return nil, nil
 }

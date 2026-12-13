@@ -609,7 +609,7 @@ live connectivity):
 | Field | Meaning |
 | --- | --- |
 | `credential` | `ok` when the key resolves, otherwise `missing`. |
-| `credential_source` | The source that failed, `file:<path>` or `env:<NAME>`; absent when `ok`. |
+| `credential_source` | The source that failed, `file` or `env:<NAME>`; absent when `ok`. |
 | `credential_reason` | Why that source cannot supply a key; absent when `ok`. |
 
 `GET /api/v1/federation/status` adds `root_signing_key` (`available` or

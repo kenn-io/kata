@@ -3,12 +3,15 @@
 package config
 
 import (
+	"errors"
 	"os"
 
 	"golang.org/x/sys/unix"
 
 	"go.kenn.io/kata/internal/credentialfile"
 )
+
+var errEmbeddingCredentialWrongOwner = errors.New("credential file is not owned by the daemon user")
 
 func openEmbeddingCredentialFile(path string) (*os.File, error) {
 	f, err := credentialfile.Open(path)
