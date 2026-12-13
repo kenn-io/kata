@@ -82,47 +82,10 @@ describe('AppShell', () => {
         expect(box.value).toBe(value)
         return requestedRoute
       }
-      return { type, unmount: view.unmount }
+      return { type }
     }
 
-    test('returns to the starting project after a reload mid-search', async () => {
-      const route: AppRoute = { kind: 'kata', projectUID, graph: false, filters }
-      const before = renderSearch(route)
-      const searching = await before.type('st')
-      before.unmount()
-
-      const after = renderSearch(searching)
-      expect(await after.type('')).toEqual(route)
-    })
-
-    test.each([
-      ['an unversioned', JSON.stringify({ projectUID, addedStatus: false })],
-      ['a later-versioned', JSON.stringify({ version: 2, projectUID, addedStatus: false })],
-      ['a misshapen', JSON.stringify({ version: 1, projectUID: 7, addedStatus: false })],
-      ['an unreadable', '{'],
-    ])('ignores %s stored starting place', async (_name, stored) => {
-      const route: AppRoute = { kind: 'kata', projectUID, graph: false, filters }
-      const before = renderSearch(route)
-      const searching = await before.type('st')
-      before.unmount()
-      sessionStorage.setItem('kata.web.search-origin.direct', stored)
-
-      const after = renderSearch(searching)
-      expect(await after.type('')).toEqual({ ...searching, filters })
-    })
-
-    test('forgets where a search started once it is left another way', async () => {
-      const route: AppRoute = { kind: 'kata', projectUID, graph: false, filters }
-      const before = renderSearch(route)
-      const searching = await before.type('st')
-      before.unmount()
-      renderSearch({ kind: 'kata', view: 'logbook', graph: false, filters }).unmount()
-
-      const after = renderSearch(searching)
-      expect(await after.type('')).toEqual({ ...searching, filters })
-    })
-
-    test('widens a project search to every project and returns when cleared', async () => {
+    test('widens a project search to every project and stays there when cleared', async () => {
       const route: AppRoute = { kind: 'kata', projectUID, graph: false, filters }
       const { type } = renderSearch(route)
       const widened = {
@@ -134,10 +97,10 @@ describe('AppShell', () => {
 
       await type('s')
       expect(await type('st')).toEqual(widened)
-      expect(await type('')).toEqual(route)
+      expect(await type('')).toEqual({ ...widened, filters })
     })
 
-    test('searches every status from Logbook and returns to Logbook', async () => {
+    test('searches every status from Logbook', async () => {
       const route: AppRoute = { kind: 'kata', view: 'logbook', graph: false, filters }
       const { type } = renderSearch(route)
 
@@ -145,7 +108,6 @@ describe('AppShell', () => {
         view: 'all-open',
         filters: { status: ['all'], text: 's' },
       })
-      expect(await type('')).toEqual(route)
     })
 
     test('keeps the project when search by meaning is off', async () => {

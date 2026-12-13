@@ -395,45 +395,6 @@
   // view while its snapshot is still loading.
   type SearchPlace = { view: AppRoute['view'] | undefined; projectUID: string | undefined }
   let searchTarget = $state<SearchPlace>()
-  // Where that search started. It is stored so it outlives a reload.
-  type SearchOrigin = SearchPlace & { addedStatus: boolean }
-  const searchOriginVersion = 1
-  function searchOriginKey(): string {
-    return `kata.web.search-origin.${activeDaemonID ?? 'direct'}`
-  }
-  function loadSearchOrigin(): SearchOrigin | undefined {
-    const stored = globalThis.sessionStorage?.getItem(searchOriginKey())
-    if (!stored) return undefined
-    let value: unknown
-    try {
-      value = JSON.parse(stored)
-    } catch {
-      return undefined
-    }
-    return isStoredSearchOrigin(value) ? value : undefined
-  }
-  function isStoredSearchOrigin(value: unknown): value is SearchOrigin {
-    if (typeof value !== 'object' || value === null) return false
-    const { version, view, projectUID, addedStatus } = value as Record<string, unknown>
-    return (
-      version === searchOriginVersion &&
-      typeof addedStatus === 'boolean' &&
-      (view === undefined || typeof view === 'string') &&
-      (projectUID === undefined || typeof projectUID === 'string')
-    )
-  }
-  function saveSearchOrigin(origin: SearchOrigin | undefined): void {
-    if (!origin) {
-      globalThis.sessionStorage?.removeItem(searchOriginKey())
-      return
-    }
-    const stored = { version: searchOriginVersion, ...origin }
-    globalThis.sessionStorage?.setItem(searchOriginKey(), JSON.stringify(stored))
-  }
-  // Leaving a search by any route forgets where it started.
-  $effect(() => {
-    if (!(requestedRoute ?? route).filters.text) saveSearchOrigin(undefined)
-  })
   let filterRoute = $derived(
     requestedRoute &&
       requestedRoute.view !== 'settings' &&
@@ -700,32 +661,14 @@
   }
 
   // Search by meaning covers every project, so starting a search moves to all
-  // open work across projects and emptying it returns to where it started.
+  // open work across projects.
   function moveSearch(shareable: ShareableFilters): boolean {
-    const searching = Boolean(filterRoute.filters.text)
-    const origin = searching && !shareable.text ? loadSearchOrigin() : undefined
-    const next: AppRoute = { ...filterRoute, graph: false, filters: shareable }
-    delete next.view
+    if (filterRoute.filters.text || !shareable.text) return false
+    const next: AppRoute = { ...filterRoute, view: 'all-open', graph: false, filters: shareable }
     delete next.projectUID
-    if (!searching && shareable.text) {
-      const fromView = viewNameForRoute(filterRoute)
-      // Logbook lists closed tasks only until a status is chosen.
-      const addedStatus = fromView === 'logbook' && shareable.status.length === 0
-      saveSearchOrigin({
-        view: filterRoute.view ?? (fromView === 'inbox' ? 'inbox' : undefined),
-        projectUID: filterRoute.projectUID,
-        addedStatus,
-      })
-      next.view = 'all-open'
-      if (addedStatus) next.filters = { ...shareable, status: ['all'] }
-    } else if (origin) {
-      if (origin.view) next.view = origin.view
-      if (origin.projectUID) next.projectUID = origin.projectUID
-      if (origin.addedStatus && shareable.status.join() === 'all')
-        next.filters = { ...shareable, status: [] }
-    } else {
-      return false
-    }
+    // Logbook lists closed tasks only until a status is chosen.
+    if (viewNameForRoute(filterRoute) === 'logbook' && shareable.status.length === 0)
+      next.filters = { ...shareable, status: ['all'] }
     searchTarget = { view: next.view, projectUID: next.projectUID }
     navigate(next)
     return true
