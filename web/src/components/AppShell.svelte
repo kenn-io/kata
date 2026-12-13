@@ -1667,6 +1667,7 @@
         {mutationMessage}
         {today}
         {openDependents}
+        evidenceOptional={snapshot.capabilities.auth_kind === 'web_local'}
         onClearFilters={clearCardFilters}
         collapsedColumns={preferences.collapsedBoardColumns}
         onToggleColumn={toggleBoardColumn}
@@ -1695,6 +1696,7 @@
   <div class="detail-column">
     {#if projection.selected_state === 'available' && projection.selected_detail}
       <IssueDetail
+        evidenceOptional={snapshot.capabilities.auth_kind === 'web_local'}
         issue={projection.selected_detail}
         {today}
         {selfActor}

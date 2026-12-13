@@ -78,6 +78,28 @@ test('detail editing and close reasons round-trip through live Kata authority', 
   await expect(page.getByRole('button', { name: 'Reopen' })).toBeVisible()
 })
 
+test('completes a task with nothing filled in from its page in a local session', async ({
+  page,
+  kata,
+}) => {
+  const credentials = await kata.launch(page)
+  const issue = await kata.seedIssue(page, credentials, { title: 'Buy a domain' })
+  await page.goto(`${kata.origin}/kata?issue=${issue.uid}`)
+
+  await page.getByRole('button', { name: 'Complete…' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Complete task' })
+  await dialog.getByRole('button', { name: 'Complete' }).click()
+  await expect(page.getByRole('button', { name: 'Reopen' })).toBeVisible()
+
+  // A refusal shows in the form, over the page.
+  await page.getByRole('button', { name: 'Reopen' }).click()
+  await page.getByRole('button', { name: 'Complete…' }).click()
+  await dialog.getByLabel('Evidence type').selectOption('commit')
+  await dialog.getByLabel('Evidence value').fill('fixed')
+  await dialog.getByRole('button', { name: 'Complete' }).click()
+  await expect(dialog.getByRole('alert')).toContainText('commit')
+})
+
 test('comments, links, checklist, and history update without API fan-out', async ({
   page,
   kata,

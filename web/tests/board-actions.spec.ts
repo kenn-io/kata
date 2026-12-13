@@ -114,10 +114,7 @@ test('Ask… sends the owner a kata notify request and leaves the card where it 
     .toMatchObject({ message: 'Is this ready for review?' })
 })
 
-test('Closed asks for the usual completion evidence before it closes a card', async ({
-  page,
-  kata,
-}) => {
+test('Closed closes a card with no note or evidence in a local session', async ({ page, kata }) => {
   const credentials = await kata.launch(page)
   const issue = await kata.seedIssue(page, credentials, { title: 'Write the board docs' })
   await openBoard(page, kata)
@@ -126,12 +123,6 @@ test('Closed asks for the usual completion evidence before it closes a card', as
   await page.getByRole('menuitem', { name: 'Move to Closed' }).click()
   const dialog = page.getByRole('dialog', { name: 'Complete task' })
   const complete = dialog.getByRole('button', { name: 'Complete' })
-  // A good note alone is not enough: closing still needs evidence.
-  await dialog
-    .getByRole('textbox', { name: /Completion note/ })
-    .fill('Documented the board columns and moves; the docs check passes.')
-  await expect(complete).toBeDisabled()
-  await dialog.getByRole('textbox', { name: 'Evidence value' }).fill('make docs-check')
   await expect(complete).toBeEnabled()
   await complete.click()
 

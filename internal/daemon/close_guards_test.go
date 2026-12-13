@@ -1340,3 +1340,94 @@ func TestCloseParentHint_ConcurrentStores(t *testing.T) {
 		}
 	})
 }
+
+func TestCloseIssue_ProofOptionalForLocalBrowserDone(t *testing.T) {
+	const localBrowser = daemon.PrincipalWebLocal
+	for _, tc := range []struct {
+		name      string
+		principal daemon.PrincipalKind // empty: no browser session, as CLI and MCP close
+		token     string
+		body      string
+		verify    bool
+		status    int
+		code      string
+	}{
+		{name: "blank done", principal: localBrowser, body: `"reason":"done"`, status: http.StatusOK},
+		{name: "commit without a note", principal: localBrowser, status: http.StatusOK,
+			body: `"reason":"done","evidence":[{"type":"commit","sha":"1a2b3c4d"}]`},
+		{name: "malformed commit", principal: localBrowser, status: http.StatusBadRequest, code: "validation",
+			body: `"reason":"done","evidence":[{"type":"commit","sha":"fixed"}]`},
+		{name: "duplicate without a target", principal: localBrowser, body: `"reason":"duplicate"`,
+			status: http.StatusBadRequest, code: "validation"},
+		{name: "needs confirmation", principal: localBrowser, body: `"reason":"done"`, verify: true,
+			status: http.StatusConflict, code: "confirmation_required"},
+		{name: "no session", body: `"reason":"done"`, status: http.StatusBadRequest, code: "validation"},
+		{name: "static token sign-in", principal: daemon.PrincipalStaticToken, token: "static-token",
+			body: `"reason":"done"`, status: http.StatusBadRequest, code: "validation"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := openTestDB(t)
+			project, err := d.db.CreateProject(t.Context(), "example-workspace")
+			require.NoError(t, err)
+			issue, _, err := d.db.CreateIssue(t.Context(), db.CreateIssueParams{
+				ProjectID: project.ID, Title: "Buy a domain", Author: "setup",
+			})
+			require.NoError(t, err)
+			if tc.verify {
+				_, err = d.db.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{
+					IssueID: issue.ID, Actor: "setup",
+					Patch: map[string]jsontext.Value{"verify.required": jsontext.Value("true")},
+				})
+				require.NoError(t, err)
+			}
+			cfg := daemon.ServerConfig{
+				DB: d.db, StartedAt: d.now, Auth: config.AuthConfig{Token: tc.token},
+			}
+			policy := daemon.ListenerPolicy{Kind: daemon.ListenerSocket}
+			var issued daemon.IssuedWebSession
+			if tc.principal != "" {
+				manager, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{
+					Origin: "http://127.0.0.1:27123", InstanceID: "instance_a",
+					Writable: true, Updates: "sse", Auth: cfg.Auth, DB: d.db,
+				})
+				require.NoError(t, err)
+				issued, err = manager.IssueSession(daemon.Principal{Kind: tc.principal}, "/kata")
+				require.NoError(t, err)
+				cfg.WebSessions = manager
+				policy = daemon.ListenerPolicy{
+					Kind: daemon.ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true,
+				}
+			}
+			server := daemon.NewServer(cfg)
+			t.Cleanup(func() { _ = server.Close() })
+			handler, err := server.HandlerFor(policy)
+			require.NoError(t, err)
+
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
+				"http://127.0.0.1:27123"+issuePathRef(project.ID, issue.ShortID, "actions/close"),
+				strings.NewReader(`{"actor":"owner",`+tc.body+`}`))
+			request.Host = "127.0.0.1:27123"
+			request.RemoteAddr = "127.0.0.1:40123"
+			request.Header.Set("Content-Type", "application/json")
+			if tc.principal != "" {
+				request.Header.Set("Origin", "http://127.0.0.1:27123")
+				request.Header.Set("X-Kata-Web-Session", issued.Session)
+				request.Header.Set("X-Kata-CSRF", issued.CSRF)
+				request.AddCookie(cfg.WebSessions.Cookie(issued.Cookie))
+			}
+			response := httptest.NewRecorder()
+
+			handler.ServeHTTP(response, request)
+
+			got, err := d.db.IssueByID(t.Context(), issue.ID)
+			require.NoError(t, err)
+			if tc.status == http.StatusOK {
+				require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+				assert.Equal(t, "closed", got.Status)
+				return
+			}
+			assertAPIError(t, response.Code, response.Body.Bytes(), tc.status, tc.code)
+			assert.Equal(t, "open", got.Status)
+		})
+	}
+}

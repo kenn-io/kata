@@ -50,6 +50,8 @@ export interface IssueEditorProps {
   actionsDisabled?: boolean | undefined
   authorityBlocked?: boolean | undefined
   administrativeActionsAllowed?: boolean | undefined
+  /** Done closes need no note or evidence, as in the owner's local session. */
+  evidenceOptional?: boolean | undefined
   draftResetGeneration?: number | undefined
   draftFenceGeneration?: number | undefined
   // Unsaved description and comment text, kept while the user is on another task.

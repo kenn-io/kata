@@ -8,14 +8,26 @@
   interface Props {
     issue: KataTaskDetail
     disabled?: boolean | undefined
+    evidenceOptional?: boolean | undefined
+    /** The latest failed mutation's message; the form shows it for its own close. */
+    error?: string | undefined
     onCloseIssue: (request: KataTaskCloseRequest) => boolean | Promise<boolean>
     onReopenIssue: () => void | Promise<void>
   }
 
-  let { issue, disabled = false, onCloseIssue, onReopenIssue }: Props = $props()
+  let {
+    issue,
+    disabled = false,
+    evidenceOptional = false,
+    error = undefined,
+    onCloseIssue,
+    onReopenIssue,
+  }: Props = $props()
 
   let completeOpen = $state(false)
   let pending = $state(false)
+  // Set once this opening's close is refused, so an earlier error never shows.
+  let refused = $state(false)
   let trackedUID = $state<string | null>(null)
   const blockedPreview = $derived(
     issue.links.filter(
@@ -33,13 +45,16 @@
 
   function openCompleteDialog(): void {
     if (disabled || pending) return
+    refused = false
     completeOpen = true
   }
 
   async function completeIssue(request: KataTaskCloseRequest): Promise<boolean> {
     pending = true
+    refused = false
     try {
       const ok = await onCloseIssue(request)
+      refused = !ok
       if (ok) completeOpen = false
       return ok
     } finally {
@@ -93,6 +108,8 @@
   title={issue.issue.title}
   qualifiedId={issue.issue.qualified_id}
   {blockedPreview}
+  {evidenceOptional}
+  error={refused ? error : undefined}
   onComplete={completeIssue}
   onCancel={() => {
     completeOpen = false

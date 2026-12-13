@@ -79,6 +79,10 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if principal, ok := PrincipalFromContext(ctx); ok && principal.Kind == PrincipalHost {
 			actorSubject = principal.Subject
 		}
+		// The owner's own browser session may close Done with no note or
+		// evidence. The session kind decides, never the request body.
+		principal, _ := PrincipalFromContext(ctx)
+		proofOptional := principal.Kind == PrincipalWebLocal && in.Body.Reason == "done"
 		idempotencyFingerprint := ""
 		includeDeleted := db.IncludeDeletedNo
 		if in.IdempotencyKey != "" {
@@ -145,7 +149,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 		if !tuiBypass {
-			if err := ValidateCloseInput(in.Body.Reason, in.Body.Message, in.Body.Evidence); err != nil {
+			if err := validateCloseInput(in.Body.Reason, in.Body.Message, in.Body.Evidence, proofOptional); err != nil {
 				return nil, api.NewError(400, "validation", err.Error(), "", nil)
 			}
 		}

@@ -153,13 +153,20 @@ func NormalizeMessage(s string) string {
 // it requires database access, while this function stays pure. The daemon
 // handler resolves the target alongside the existing close path.
 func ValidateCloseInput(reason, message string, evidence []api.Evidence) error {
+	return validateCloseInput(reason, message, evidence, false)
+}
+
+// validateCloseInput is ValidateCloseInput with proofOptional, which skips the
+// message substance checks and the "evidence required" check for done. Any
+// evidence sent is still checked for shape and allowed type.
+func validateCloseInput(reason, message string, evidence []api.Evidence, proofOptional bool) error {
 	norm := NormalizeMessage(message)
-	if _, isTrivial := TrivialMessages[norm]; isTrivial {
+	if _, isTrivial := TrivialMessages[norm]; isTrivial && !proofOptional {
 		return fmt.Errorf("message rejected as trivial (%q). "+
 			"If the work is not actually complete, do not close — leave it open, "+
 			"update work.attention and work.attention_msg, and add the needs-review label", norm)
 	}
-	if len(norm) < messageFloor(reason) {
+	if !proofOptional && len(norm) < messageFloor(reason) {
 		return fmt.Errorf("message too short for reason=%s (need >=%d chars after normalization, got %d)",
 			reason, messageFloor(reason), len(norm))
 	}
@@ -197,7 +204,7 @@ func ValidateCloseInput(reason, message string, evidence []api.Evidence) error {
 			api.EvidenceTest, api.EvidenceReviewedPaths, api.EvidenceExternal, api.EvidenceConfirmed, api.EvidenceAttachment, api.EvidenceFile); err != nil {
 			return err
 		}
-		if !has(api.EvidenceCommit) && !has(api.EvidencePR) &&
+		if !proofOptional && !has(api.EvidenceCommit) && !has(api.EvidencePR) &&
 			!has(api.EvidenceTest) && !has(api.EvidenceReviewedPaths) &&
 			!has(api.EvidenceExternal) && !has(api.EvidenceConfirmed) && !has(api.EvidenceAttachment) && !has(api.EvidenceFile) {
 			return fmt.Errorf("evidence required for reason=done. " +
