@@ -123,11 +123,7 @@ func (execCommandRunner) Run(ctx context.Context, name string, args ...string) (
 		if runtime.GOOS != "windows" || programFiles == "" {
 			return nil, nil, err
 		}
-		installed, installedErr := exec.LookPath(filepath.Join(programFiles, "GitHub CLI", "gh.exe"))
-		if installedErr != nil {
-			return nil, nil, err
-		}
-		path = installed
+		path = filepath.Join(programFiles, "GitHub CLI", "gh.exe")
 	}
 	cmd := exec.CommandContext(ctx, path, args...) // #nosec G204 G702 -- name is fixed to gh; path comes from PATH or the Program Files install of GitHub CLI.
 	var stdout bytes.Buffer
