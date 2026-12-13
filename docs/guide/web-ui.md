@@ -82,9 +82,11 @@ The sidebar lists **Inbox**, **Needs attention**, **Today**, **Scheduled**, **De
   task and press Enter to save it in an Inbox project, or choose **Show me
   around** to add a Getting started project. Until Kata has any tasks, an empty
   Inbox served by the daemon on this machine explains what Kata does and offers
-  three starting paths—adding a task, linking a Git repository with
-  `kata init`, or copying a setup prompt for your coding agent—along with
-  documentation links; the setup panel clears once the workspace has a task.
+  three starting paths—adding a task, linking a Git repository, or copying a
+  setup prompt for your coding agent—along with documentation links; the setup
+  panel clears once the workspace has a task. A direct local session links a
+  repository with **Add repository**, which opens the folder picker; other
+  local pages show `kata init` to run in the repository's folder.
   Choose **Bring in GitHub issues** and enter `owner/repo` to import open issues and keep them in sync. Kata uses a GitHub credential available to the daemon.
   This is separate from `kata inbox`,
   which reads
