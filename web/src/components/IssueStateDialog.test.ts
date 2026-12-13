@@ -222,7 +222,6 @@ describe('IssueStateDialog', () => {
     render(IssueStateDialog, {
       props: {
         issue: makeIssue(),
-        evidenceOptional: true,
         error,
         onCloseIssue: vi.fn(async () => false),
         onReopenIssue: vi.fn(),
@@ -231,6 +230,7 @@ describe('IssueStateDialog', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Complete…' }))
     const dialog = screen.getByRole('dialog', { name: 'Complete task' })
     expect(within(dialog).queryByText(error)).toBeNull()
+    await fireEvent.click(within(dialog).getByRole('radio', { name: /Won't do/ }))
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Complete' }))
     expect(await within(dialog).findByRole('alert')).toHaveProperty('textContent', error)
 

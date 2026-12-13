@@ -1348,11 +1348,12 @@ func TestCloseIssue_ProofOptionalForLocalBrowserDone(t *testing.T) {
 		verify bool
 		status int
 		code   string
+		detail string
 	}{
 		{name: "blank done", body: `"reason":"done"`, status: http.StatusOK},
 		{name: "commit without a note", status: http.StatusOK,
 			body: `"reason":"done","evidence":[{"type":"commit","sha":"1a2b3c4d"}]`},
-		{name: "malformed commit", status: http.StatusBadRequest, code: "validation",
+		{name: "malformed commit", status: http.StatusBadRequest, code: "validation", detail: "commit sha",
 			body: `"reason":"done","evidence":[{"type":"commit","sha":"fixed"}]`},
 		{name: "needs confirmation", body: `"reason":"done"`, verify: true,
 			status: http.StatusConflict, code: "confirmation_required"},
@@ -1407,7 +1408,8 @@ func TestCloseIssue_ProofOptionalForLocalBrowserDone(t *testing.T) {
 				assert.Equal(t, "closed", got.Status)
 				return
 			}
-			assertAPIError(t, response.Code, response.Body.Bytes(), tc.status, tc.code)
+			envelope := assertAPIError(t, response.Code, response.Body.Bytes(), tc.status, tc.code)
+			assert.Contains(t, envelope.Error.Message, tc.detail)
 			assert.Equal(t, "open", got.Status)
 		})
 	}
