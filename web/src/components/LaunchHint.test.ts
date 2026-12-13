@@ -11,13 +11,12 @@ describe('LaunchHint', () => {
   it('offers Check again when the server is not set up for browser sign-in', async () => {
     const reload = vi.fn()
     vi.stubGlobal('location', { reload })
-    render(LaunchHint, { props: { help: 'unavailable', onSignIn: vi.fn() } })
+    const view = render(LaunchHint, { props: { help: 'unavailable', onSignIn: vi.fn() } })
     await fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
     expect(reload).toHaveBeenCalledOnce()
-  })
-
-  it.each(['retry', 'host'] as const)('offers no Check again for %s', (help) => {
-    render(LaunchHint, { props: { help, onSignIn: vi.fn() } })
-    expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull()
+    for (const help of ['retry', 'host'] as const) {
+      await view.rerender({ help })
+      expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull()
+    }
   })
 })

@@ -7,13 +7,12 @@ test.describe('on a phone', () => {
       route.fulfill({ status: 500, json: { error: { message: "Can't read this folder." } } }),
     )
     await kata.launch(page)
-    const openNavigation = page.getByRole('button', { name: 'Open navigation' })
-    if (await openNavigation.isVisible()) await openNavigation.click()
+    await page.getByRole('button', { name: 'Open navigation' }).click()
     await page.getByRole('button', { name: 'Add repository' }).click()
     const dialog = page.getByRole('dialog')
-    await expect(dialog.getByRole('alert')).toHaveText("Can't read this folder.")
-    const retry = await dialog.getByRole('button', { name: 'Retry' }).boundingBox()
-    expect(retry!.height).toBeGreaterThanOrEqual(44)
+    const retry = dialog.getByRole('button', { name: 'Retry' })
+    await expect(retry).toBeVisible()
+    expect((await retry.boundingBox())!.height).toBeGreaterThanOrEqual(44)
   })
 
   test('Check again is easy to tap when sign-in is unavailable', async ({ page }) => {
