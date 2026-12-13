@@ -2401,19 +2401,21 @@ func ownerHandedOffTx(ctx context.Context, tx *sql.Tx, issue db.Issue, p db.Clai
 	if issue.Owner == nil || p.HandoffActor == "" {
 		return false, nil
 	}
-	var eventType, actor string
-	err := tx.QueryRowContext(ctx, `SELECT type, actor FROM events
+	var eventType, actor, assignedOwner string
+	err := tx.QueryRowContext(ctx, `SELECT type, actor,
+		    COALESCE(json_extract(payload, '$.owner'), '')
+		FROM events
 		WHERE issue_id = ?
 		  AND (type IN ('issue.assigned', 'issue.assignment_renewed', 'issue.unassigned')
 		    OR (type = 'issue.updated' AND json_type(payload, '$.owner') IS NOT NULL))
-		ORDER BY id DESC LIMIT 1`, issue.ID).Scan(&eventType, &actor)
+		ORDER BY id DESC LIMIT 1`, issue.ID).Scan(&eventType, &actor, &assignedOwner)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("read last owner event: %w", err)
 	}
-	return p.HandedOffBy(*issue.Owner, eventType, actor), nil
+	return p.HandedOffBy(assignedOwner, eventType, actor), nil
 }
 
 // ClaimOwner atomically acquires or renews an assignment. Expired assignments

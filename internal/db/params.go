@@ -275,10 +275,11 @@ type ClaimOwnerParams struct {
 	HandoffActor string
 }
 
-// HandedOffBy reports whether owner was handed off by p.HandoffActor, given the
-// newest event that wrote the issue's owner.
-func (p ClaimOwnerParams) HandedOffBy(owner, eventType, eventActor string) bool {
-	return p.HandoffActor != "" && owner != p.HandoffActor &&
+// HandedOffBy reports whether p.HandoffActor handed the issue to someone else,
+// given the newest event that wrote the issue's owner and the owner that event
+// recorded. The current owner can differ after an author rewrite.
+func (p ClaimOwnerParams) HandedOffBy(assignedOwner, eventType, eventActor string) bool {
+	return p.HandoffActor != "" && assignedOwner != "" && assignedOwner != p.HandoffActor &&
 		eventType == "issue.assigned" && eventActor == p.HandoffActor
 }
 
