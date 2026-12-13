@@ -201,6 +201,44 @@ describe('IssueStateDialog', () => {
     })
   })
 
+  it('closes done with nothing filled in when evidence is optional', async () => {
+    const onCloseIssue = vi.fn(async () => true)
+    render(IssueStateDialog, {
+      props: { issue: makeIssue(), evidenceOptional: true, onCloseIssue, onReopenIssue: vi.fn() },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Complete…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Complete task' })
+    const evidence = within(dialog).getByLabelText('Evidence value')
+    expect(evidence.hasAttribute('required')).toBe(false)
+    expect(evidence.closest('label')?.textContent).toContain('(optional)')
+    expect(within(dialog).getByText('(optional, markdown)')).toBeTruthy()
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Complete' }))
+
+    expect(onCloseIssue).toHaveBeenCalledWith({ reason: 'done', message: '', evidence: [] })
+  })
+
+  it('shows a refused close in the form, and no earlier error on open', async () => {
+    const error = 'This task needs confirmation.'
+    render(IssueStateDialog, {
+      props: {
+        issue: makeIssue(),
+        error,
+        onCloseIssue: vi.fn(async () => false),
+        onReopenIssue: vi.fn(),
+      },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Complete…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Complete task' })
+    expect(within(dialog).queryByText(error)).toBeNull()
+    await fireEvent.click(within(dialog).getByRole('radio', { name: /Won't do/ }))
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Complete' }))
+    expect(await within(dialog).findByRole('alert')).toHaveProperty('textContent', error)
+
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Complete…' }))
+    expect(screen.queryByText(error)).toBeNull()
+  })
+
   it.each([
     {
       name: 'a duplicate without a target',

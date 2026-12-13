@@ -1340,3 +1340,77 @@ func TestCloseParentHint_ConcurrentStores(t *testing.T) {
 		}
 	})
 }
+
+func TestCloseIssue_ProofOptionalForLocalBrowserDone(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		body   string
+		verify bool
+		status int
+		code   string
+		detail string
+	}{
+		{name: "blank done", body: `"reason":"done"`, status: http.StatusOK},
+		{name: "commit without a note", status: http.StatusOK,
+			body: `"reason":"done","evidence":[{"type":"commit","sha":"1a2b3c4d"}]`},
+		{name: "malformed commit", status: http.StatusBadRequest, code: "validation", detail: "commit sha",
+			body: `"reason":"done","evidence":[{"type":"commit","sha":"fixed"}]`},
+		{name: "needs confirmation", body: `"reason":"done"`, verify: true,
+			status: http.StatusConflict, code: "confirmation_required"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := openTestDB(t)
+			project, err := d.db.CreateProject(t.Context(), "example-workspace")
+			require.NoError(t, err)
+			issue, _, err := d.db.CreateIssue(t.Context(), db.CreateIssueParams{
+				ProjectID: project.ID, Title: "Buy a domain", Author: "setup",
+			})
+			require.NoError(t, err)
+			if tc.verify {
+				_, err = d.db.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{
+					IssueID: issue.ID, Actor: "setup",
+					Patch: map[string]jsontext.Value{"verify.required": jsontext.Value("true")},
+				})
+				require.NoError(t, err)
+			}
+			manager, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{
+				Origin: "http://127.0.0.1:27123", InstanceID: "instance_a",
+				Writable: true, Updates: "sse", DB: d.db,
+			})
+			require.NoError(t, err)
+			issued, err := manager.IssueSession(daemon.Principal{Kind: daemon.PrincipalWebLocal}, "/kata")
+			require.NoError(t, err)
+			server := daemon.NewServer(daemon.ServerConfig{DB: d.db, StartedAt: d.now, WebSessions: manager})
+			t.Cleanup(func() { _ = server.Close() })
+			handler, err := server.HandlerFor(daemon.ListenerPolicy{
+				Kind: daemon.ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true,
+			})
+			require.NoError(t, err)
+
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
+				"http://127.0.0.1:27123"+issuePathRef(project.ID, issue.ShortID, "actions/close"),
+				strings.NewReader(`{"actor":"owner",`+tc.body+`}`))
+			request.Host = "127.0.0.1:27123"
+			request.RemoteAddr = "127.0.0.1:40123"
+			request.Header.Set("Content-Type", "application/json")
+			request.Header.Set("Origin", "http://127.0.0.1:27123")
+			request.Header.Set("X-Kata-Web-Session", issued.Session)
+			request.Header.Set("X-Kata-CSRF", issued.CSRF)
+			request.AddCookie(manager.Cookie(issued.Cookie))
+			response := httptest.NewRecorder()
+
+			handler.ServeHTTP(response, request)
+
+			got, err := d.db.IssueByID(t.Context(), issue.ID)
+			require.NoError(t, err)
+			if tc.status == http.StatusOK {
+				require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+				assert.Equal(t, "closed", got.Status)
+				return
+			}
+			envelope := assertAPIError(t, response.Code, response.Body.Bytes(), tc.status, tc.code)
+			assert.Contains(t, envelope.Error.Message, tc.detail)
+			assert.Equal(t, "open", got.Status)
+		})
+	}
+}

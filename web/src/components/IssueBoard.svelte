@@ -98,6 +98,8 @@
      * warns that they lose the blocker, as on the issue page.
      */
     openDependents?: ((uid: string) => number) | undefined
+    /** Done closes need no note or evidence, as in the owner's local session. */
+    evidenceOptional?: boolean | undefined
     /** Clears the filters that hide a newly added card. */
     onClearFilters?: (() => void) | undefined
     /** Opens Logbook, which lists every closed issue, once Closed can page no further. */
@@ -136,6 +138,7 @@
     mutationMessage = undefined,
     today = localDateString(),
     openDependents = undefined,
+    evidenceOptional = false,
     onClearFilters = undefined,
     compact = false,
     collapsedColumns = [],
@@ -1222,6 +1225,7 @@
   blockedPreview={completing ? (openDependents?.(completing.uid) ?? 0) : 0}
   error={completeError ?? undefined}
   disabled={completeUnavailable}
+  {evidenceOptional}
   onComplete={complete}
   onCancel={() => {
     completing = null

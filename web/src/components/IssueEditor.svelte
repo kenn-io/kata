@@ -54,6 +54,7 @@
     actionsDisabled = false,
     authorityBlocked = undefined,
     administrativeActionsAllowed = true,
+    evidenceOptional = false,
     draftResetGeneration = 0,
     draftFenceGeneration = 0,
     drafts,
@@ -559,6 +560,8 @@
                 disabled={actionsDisabled || detailInert}
                 {onCloseIssue}
                 {onReopenIssue}
+                {evidenceOptional}
+                error={mutationError}
               />{/key}
           </div>
         </div>

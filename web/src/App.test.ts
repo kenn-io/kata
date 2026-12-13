@@ -6608,7 +6608,13 @@ describe('App', () => {
         }
         await waitFor(() => expect(writes).toBe(1))
         if (refused) {
-          expect(await screen.findAllByText('validation: Action refused')).toHaveLength(1)
+          // The new-task form silences the page banner. The completion form
+          // leaves it behind the form, as a refused close from the board does.
+          const copies = action === 'create' ? 1 : 2
+          await waitFor(() =>
+            expect(screen.getAllByText('validation: Action refused')).toHaveLength(copies),
+          )
+          within(screen.getByRole('dialog')).getByText('validation: Action refused')
           await waitFor(() =>
             expect(shownErrors).toEqual([
               {
@@ -6621,7 +6627,7 @@ describe('App', () => {
             ]),
           )
           await tick()
-          expect(screen.getAllByText('validation: Action refused')).toHaveLength(1)
+          expect(screen.getAllByText('validation: Action refused')).toHaveLength(copies)
         } else {
           await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
           expect(shownErrors).toEqual([])

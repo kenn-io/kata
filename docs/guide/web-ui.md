@@ -189,7 +189,7 @@ It adds no workflow vocabulary of its own, so there is nothing to configure:
 | Open | Open issues nobody has claimed, or whose claim has expired | Releases the owner |
 | In progress | Open issues with an owner whose claim has not expired | Claims the issue for you if nobody owns it |
 | Needs attention | Open issues waiting on a human: an agent's `stuck` or `needs-human` signal, a `kata notify` request, or the `needs-review` label, as in the [Needs attention](#needs-attention) view | Not a move target; see below |
-| Closed | Closed issues, newest first, each card naming its close reason; the daemon sends 30 at a time and **Show more** loads the next 30, up to the newest 1,000, after which **Open Logbook** lists the rest | Opens the **Complete task** form, which asks for a reason, note, and evidence before closing |
+| Closed | Closed issues, newest first, each card naming its close reason; the daemon sends 30 at a time and **Show more** loads the next 30, up to the newest 1,000, after which **Open Logbook** lists the rest | Opens the **Complete task** form, which asks for a reason, note, and evidence before closing; in a local session, the note and evidence are optional for Done |
 
 Open, In progress, and Needs attention show 50 cards at a time; **Show more**
 adds the next 50. A card you move into a column stays in view below the
