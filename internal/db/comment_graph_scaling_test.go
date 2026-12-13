@@ -237,6 +237,9 @@ func TestSelectedCommentGraphUsesLookupIndexes(t *testing.T) {
 					require.Contains(t, strings.Join(plan[start+1:start+1+end], "\n"), "USING INDEX idx_comments_reply_to (reply_to_uid=?)")
 				}
 				require.Contains(t, strings.Join(plan, "\n"), "INDEX "+tc.indexes[index])
+				if tc.query.VerdictClosure && index == 0 {
+					require.NotContains(t, strings.Join(plan, "\n"), "idx_issues_project_updated")
+				}
 				if tc.query.Reference != nil {
 					require.NotContains(t, strings.Join(plan, "\n"), "idx_comments_issue")
 				}

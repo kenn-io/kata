@@ -277,7 +277,7 @@ selected(uid,reply_to_uid) AS (SELECT uid,reply_to_uid FROM visible WHERE issue_
 ` + commentSelect + ` WHERE c.uid IN (
  SELECT uid FROM selected
  UNION SELECT v.uid FROM selected s CROSS JOIN visible v WHERE v.reply_to_uid=s.uid
- UNION SELECT v.uid FROM visible v JOIN selected s ON v.uid=s.reply_to_uid
+ UNION SELECT v.uid FROM selected s CROSS JOIN visible v WHERE v.uid=s.reply_to_uid
 )`
 }
 
