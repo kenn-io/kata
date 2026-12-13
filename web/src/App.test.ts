@@ -4900,6 +4900,62 @@ describe('App', () => {
     expect(await screen.findByText('Renew passport')).toBeTruthy()
   })
 
+  it('writes the first task when a reconnect queues a second reload after creating the Inbox', async () => {
+    const { writes } = stubFirstRunWrites()
+    const respond = globalThis.fetch
+    const held: (() => void)[] = []
+    const streams: ReadableStreamDefaultController<Uint8Array>[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        const path = new URL(request.url).pathname
+        if (path === '/api/v1/events/stream')
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                streams.push(controller)
+              },
+            }),
+            { headers: { 'Content-Type': 'text/event-stream' } },
+          )
+        if (path !== '/api/v1/ui/snapshot') return respond(input, init)
+        if (writes.length === 2 && held.length < 3) {
+          await new Promise<void>((resolve, reject) => {
+            held.push(resolve)
+            request.signal.addEventListener('abort', () =>
+              reject(new DOMException('Aborted', 'AbortError')),
+            )
+          })
+        }
+        const response = await respond(input, init)
+        const body = (await response.json()) as ReturnType<typeof snapshot>
+        body.capabilities.updates = 'sse'
+        return Response.json(body, { headers: response.headers })
+      }),
+    )
+    render(App)
+    const input = await screen.findByRole('textbox', { name: 'Quick capture' })
+    await waitFor(() => expect(streams).toHaveLength(1))
+    await fireEvent.input(input, { target: { value: 'Renew passport' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(held).toHaveLength(1))
+    // The stream drops and comes back, which asks for a full reload each time.
+    streams[0]!.close()
+    await waitFor(() => expect(held).toHaveLength(2))
+    await waitFor(() => expect(streams).toHaveLength(2), { timeout: 5000 })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    held[1]!()
+    await waitFor(() => expect(held).toHaveLength(3))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    held[2]!()
+
+    await waitFor(() => expect(writes).toHaveLength(3))
+    expect(writes[2]!.path).toBe('/api/v1/projects/7/issues')
+    expect(writes[2]!.body.title).toBe('Renew passport')
+    expect(await screen.findByText('Renew passport')).toBeTruthy()
+  }, 15_000)
+
   it('retries getting started from the empty Inbox after reopening', async () => {
     const { writes, importWasRefused } = stubFirstRunWrites()
     render(App)
