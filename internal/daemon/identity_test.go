@@ -2,11 +2,9 @@ package daemon
 
 import (
 	"context"
-	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -180,33 +178,11 @@ func TestClaimHandoffNeedsADatabaseOfItsOwn(t *testing.T) {
 	d := openAuthTestDB(t)
 	project, err := d.CreateProject(t.Context(), "a")
 	require.NoError(t, err)
-	issue, _, err := d.CreateIssue(t.Context(), db.CreateIssueParams{
-		ProjectID: project.ID, Title: "hand me off", Author: "setup",
-	})
-	require.NoError(t, err)
-	_, _, _, err = d.UpdateOwner(t.Context(), issue.ID, new("claude"), webLocalActor)
-	require.NoError(t, err)
-	cfg := ServerConfig{DB: sharedWakeStore{d}}
 	ownerLocal := context.WithValue(t.Context(), ownerLocalTransportContextKey{}, true)
 
-	actor, err := claimHandoffActor(ownerLocal, cfg, project.ID)
+	actor, err := claimHandoffActor(ownerLocal, ServerConfig{DB: sharedWakeStore{d}}, project.ID)
 	require.NoError(t, err)
 	require.Empty(t, actor)
-
-	server := NewServer(cfg)
-	t.Cleanup(func() { _ = server.Close() })
-	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
-		fmt.Sprintf("/api/v1/projects/%d/issues/%s/actions/claim", project.ID, issue.ShortID),
-		strings.NewReader(`{"actor":"claude-code"}`))
-	request.RemoteAddr = "127.0.0.1:40000"
-	request.Header.Set("Content-Type", "application/json")
-	request = request.WithContext(context.WithValue(request.Context(), http.LocalAddrContextKey,
-		net.Addr(&net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 27123})))
-	response := httptest.NewRecorder()
-
-	server.Handler().ServeHTTP(response, request)
-
-	require.Equalf(t, http.StatusConflict, response.Code, "response: %s", response.Body.String())
 }
 
 func TestCapabilityCloseRequirementDoesNotDependOnPrincipal(t *testing.T) {

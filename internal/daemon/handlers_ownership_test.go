@@ -591,13 +591,6 @@ func TestClaim_AlreadyOwnedByDifferentActor(t *testing.T) {
 	assert.Equal(t, 409, resp.StatusCode)
 }
 
-// handOffInPage assigns owner the way the task page's Owner field does.
-func handOffInPage(t *testing.T, env *testenv.Env, projectID, ref int64, owner string) {
-	t.Helper()
-	resp, _ := postAssign(t, env, projectID, ref, "kata-web", owner)
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-}
-
 func TestClaim_TakesOwnerHandedOffInPage(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -610,7 +603,8 @@ func TestClaim_TakesOwnerHandedOffInPage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			env := testenv.New(t)
 			pid, n := setupOneIssue(t, env)
-			handOffInPage(t, env, pid, n, "claude")
+			resp, _ := postAssign(t, env, pid, n, "kata-web", "claude")
+			require.Equal(t, http.StatusOK, resp.StatusCode)
 
 			resp, raw := envDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"), tc.body, nil)
 			require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
