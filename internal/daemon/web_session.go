@@ -593,6 +593,7 @@ func browserSessionRequired(r *http.Request, policy ListenerPolicy, manager *Web
 		if strings.HasPrefix(r.URL.Path, "/api/v1/ui/") {
 			_, cookieErr := r.Cookie(manager.CookieName())
 			unmarked := r.Header.Get("Origin") == "" && r.Header.Get(webSessionHeader) == "" &&
+				r.Header.Get("Sec-Fetch-Site") == "" &&
 				errors.Is(cookieErr, http.ErrNoCookie)
 			if manager.auth.Token == "" && unmarked && directBackendRequest(r, policy,
 				manager.auth.AllowUnauthenticatedPrivateNetworkWrites) {
