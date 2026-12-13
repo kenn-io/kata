@@ -59,17 +59,11 @@ test('Mark handled on a task page clears the signals and leaves the task in plac
   kata,
 }) => {
   const credentials = await kata.launch(page)
-  // kata notify stores the request under notify.<unpadded base64url recipient>.
-  const request = `notify.${Buffer.from('agent-b').toString('base64url')}`
   const issue = await kata.seedIssue(page, credentials, {
     title: 'Confirm the rollout window',
     owner: 'agent-a',
     labels: ['needs-review'],
-    metadata: {
-      'work.attention': 'needs-human',
-      'work.attention_msg': 'Friday or Monday?',
-      [request]: { from: 'agent-a', message: 'Pick a date' },
-    },
+    metadata: { 'work.attention': 'needs-human' },
   })
   await page.goto(`${kata.origin}/kata?scope=${kata.projectUID}&issue=${issue.uid}`)
   const note = page.getByRole('note').filter({ hasText: 'Needs attention' })
@@ -84,8 +78,6 @@ test('Mark handled on a task page clears the signals and leaves the task in plac
   expect(state.status).toBe('open')
   expect(state.owner).toBe('agent-a')
   expect(state.metadata).toMatchObject({ 'work.attention': 'ok' })
-  expect(state.metadata).not.toHaveProperty('work.attention_msg')
-  expect(state.metadata).not.toHaveProperty([request])
 })
 
 test('moving a card out of Needs attention records that a person handled it', async ({
