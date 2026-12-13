@@ -18,6 +18,7 @@ import (
 
 	ghinstallation "github.com/bradleyfalzon/ghinstallation/v2"
 	"github.com/golang-jwt/jwt/v4"
+	"go.kenn.io/kit/secretref"
 
 	"go.kenn.io/kata/internal/config"
 )
@@ -140,11 +141,11 @@ func (s keyFileSigner) Sign(claims jwt.Claims) (string, error) {
 }
 
 func (s keyFileSigner) readKey() (*rsa.PrivateKey, error) {
-	pemBytes, err := os.ReadFile(s.path)
+	secret, err := secretref.Ref{File: s.path}.Resolve()
 	if err != nil {
 		return nil, fmt.Errorf("read GitHub App private key: %w", err)
 	}
-	key, err := jwt.ParseRSAPrivateKeyFromPEM(pemBytes)
+	key, err := jwt.ParseRSAPrivateKeyFromPEM([]byte(secret.Value))
 	if err != nil {
 		return nil, fmt.Errorf("parse GitHub App private key: %w", err)
 	}

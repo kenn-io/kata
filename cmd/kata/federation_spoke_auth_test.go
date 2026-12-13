@@ -128,7 +128,8 @@ func TestFederationEnrollSelectedSpokeCredentialFailureIsNotDiscarded(t *testing
 
 	err := cmd.Execute()
 	require.ErrorIs(t, err, config.ErrCredentialSource)
-	assert.Contains(t, err.Error(), selectedFile)
+	assert.Contains(t, err.Error(), "file is missing")
+	assert.NotContains(t, err.Error(), selectedFile)
 	enrollments, err := hub.DB.ListFederationEnrollments(t.Context())
 	require.NoError(t, err)
 	assert.Empty(t, enrollments)

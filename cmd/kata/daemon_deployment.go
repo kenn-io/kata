@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"net"
 	"net/netip"
 	"net/url"
@@ -14,8 +13,9 @@ import (
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kit/atomicfile"
 	kitdaemon "go.kenn.io/kit/daemon"
-	"go.kenn.io/kit/safefileio"
+	"go.kenn.io/kit/secretref"
 )
 
 func nonLoopbackListen(listen string) bool {
@@ -146,34 +146,28 @@ func mintDaemonToken(home string) (string, error) {
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		return "", err
 	}
-	var secret [32]byte
-	if _, err := rand.Read(secret[:]); err != nil {
-		return "", err
-	}
-	token := hex.EncodeToString(secret[:])
-	file, err := safefileio.CreatePrivateTemp(home, ".auth-token-*")
+	path, err := filepath.Abs(filepath.Join(home, "auth-token"))
 	if err != nil {
-		return "", fmt.Errorf("create auth token file: %w", err)
-	}
-	defer func() { _ = file.Close(); _ = os.Remove(file.Name()) }()
-	if _, err := file.WriteString(token + "\n"); err != nil {
 		return "", err
 	}
-	if err := file.Sync(); err != nil {
-		return "", err
-	}
-	if err := file.Close(); err != nil {
-		return "", err
-	}
-	if err := os.Link(file.Name(), filepath.Join(home, "auth-token")); err != nil {
-		if errors.Is(err, os.ErrExist) {
-			token, readErr := config.ReadPersistedAuthToken(home)
-			if readErr == nil && token == "" {
-				readErr = fmt.Errorf("%w: persisted auth token disappeared during creation", config.ErrCredentialSource)
-			}
-			return token, readErr
+	secret, err := secretref.EnsureFile(path, func() (string, error) {
+		var b [32]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			return "", err
 		}
-		return "", fmt.Errorf("publish auth token file: %w", err)
+		return hex.EncodeToString(b[:]), nil
+	})
+	// A published token counts, unless a second copy of it is left on disk.
+	staged := errors.Is(err, atomicfile.ErrStagingLeft)
+	if err == nil || (errors.Is(err, atomicfile.ErrPublished) && !staged) {
+		return strings.TrimSpace(secret.Value), nil
 	}
-	return token, nil
+	if sourceErr, ok := errors.AsType[*secretref.SourceError](err); ok {
+		reason := sourceErr.Reason
+		if staged {
+			reason = "temporary secret file could not be removed"
+		}
+		return "", &config.CredentialSourceError{Source: "file:" + path, Reason: reason}
+	}
+	return "", err
 }

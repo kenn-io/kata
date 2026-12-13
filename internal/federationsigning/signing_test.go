@@ -186,7 +186,10 @@ func TestVerifierKeepsUnavailableKeysRejectedUntilSourceReturns(t *testing.T) {
 				t.Setenv(source.KeyEnv, "")
 			} else {
 				source.KeyEnv = ""
-				source.KeyFile = filepath.Join(t.TempDir(), "key")
+				dir := t.TempDir()
+				// umask 002 makes temp dirs group-writable, which the key file rules refuse.
+				require.NoError(t, os.Chmod(dir, 0o700)) //nolint:gosec // G302: a directory needs its execute bit
+				source.KeyFile = filepath.Join(dir, "key")
 				switch mode {
 				case "short key":
 					require.NoError(t, os.WriteFile(source.KeyFile, []byte("too short"), 0600))

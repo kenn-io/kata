@@ -12,7 +12,7 @@ import (
 )
 
 func TestEmbeddingCredentialFIFOIsRejectedWithoutBlocking(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "embedding.key")
+	path := filepath.Join(privateTempDir(t), "embedding.key")
 	if err := syscall.Mkfifo(path, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +36,7 @@ func TestEmbeddingCredentialFIFOIsRejectedWithoutBlocking(t *testing.T) {
 }
 
 func TestOpenEmbeddingCredentialFileFIFOIsNonblocking(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "embedding.key")
+	path := filepath.Join(privateTempDir(t), "embedding.key")
 	if err := syscall.Mkfifo(path, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestOpenEmbeddingCredentialFileFIFOIsNonblocking(t *testing.T) {
 }
 
 func TestEmbeddingCredentialFileFollowsSymlink(t *testing.T) {
-	dir := t.TempDir()
+	dir := privateTempDir(t)
 	target := filepath.Join(dir, "target.key")
 	if err := os.WriteFile(target, []byte("file-secret"), 0600); err != nil {
 		t.Fatal(err)
@@ -98,7 +98,7 @@ func TestEmbeddingCredentialFileFollowsSymlink(t *testing.T) {
 }
 
 func TestEmbeddingCredentialFileFollowsSymlinkBeforeParentTraversal(t *testing.T) {
-	dir := t.TempDir()
+	dir := privateTempDir(t)
 	targetDir := filepath.Join(dir, "target")
 	if err := os.MkdirAll(filepath.Join(targetDir, "subdir"), 0700); err != nil {
 		t.Fatal(err)
@@ -124,7 +124,7 @@ func TestEmbeddingCredentialFileFollowsSymlinkBeforeParentTraversal(t *testing.T
 	}
 }
 
-func TestEmbeddingCredentialFileAllowsWritableParent(t *testing.T) {
+func TestEmbeddingCredentialFileRejectsWritableParent(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "shared")
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -141,7 +141,17 @@ func TestEmbeddingCredentialFileAllowsWritableParent(t *testing.T) {
 	}
 
 	c := (EmbeddingsConfig{APIKeyFile: path}).ResolveCredential()
-	if c.Key != "file-secret" || c.Reason != "" {
-		t.Fatalf("expected the private file credential under a writable parent, got key match=%t reason=%q", c.Key == "file-secret", c.Reason)
+	if c.Key != "" || !strings.Contains(c.Reason, "writable by group or others") {
+		t.Fatalf("expected a writable parent to be refused, got reason=%q", c.Reason)
 	}
+}
+
+// privateTempDir is a temp dir that passes the key file folder checks under any umask.
+func privateTempDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: a directory needs its execute bit
+		t.Fatal(err)
+	}
+	return dir
 }

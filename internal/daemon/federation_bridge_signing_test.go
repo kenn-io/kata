@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 	"go.kenn.io/kata/internal/httpurl"
+	"go.kenn.io/kit/secretref"
 )
 
 const bridgeSigningHubBase = "https://hub.example"
@@ -120,8 +122,13 @@ func TestFederationBridgeSignedRelayAndSignatureRejection(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newSigningBridgeFixture(t)
 		body := bridgeConnectBody(f.hubProject.Name, false)
+		keyHome := t.TempDir()
+		require.NoError(t, os.Chmod(keyHome, 0o700)) //nolint:gosec // G302: a directory needs its execute bit
+		t.Setenv("HOME", keyHome)
+		t.Setenv("USERPROFILE", keyHome)
+		require.NoError(t, secretref.WriteFile("~/bridge.key", strings.Repeat("b", 64)))
 		body["signing_key_id"] = f.source.KeyID
-		body["signing_key_env"] = f.source.KeyEnv
+		body["signing_key_file"] = "~/bridge.key"
 		code, _, raw := f.local.request(t, http.MethodPost, "/api/v1/federation/bridges", "", body, bridgeOwnerHeaders)
 		require.Equal(t, http.StatusOK, code, string(raw))
 		grants, err := f.hubStore.ListFederationEnrollments(t.Context())

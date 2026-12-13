@@ -15,7 +15,7 @@ type ConnectFederationBridgeRequest struct {
 		Preflight       bool   `json:"preflight,omitempty"`
 		ServeDownstream bool   `json:"serve_downstream,omitempty"`
 		SigningKeyID    string `json:"signing_key_id,omitempty"`
-		SigningKeyFile  string `json:"signing_key_file,omitempty" doc:"Absolute path of an owner-only signing secret file on the daemon."`
+		SigningKeyFile  string `json:"signing_key_file,omitempty" doc:"Absolute or ~/ path of an owner-only signing secret file on the daemon."`
 		SigningKeyEnv   string `json:"signing_key_env,omitempty" doc:"Daemon environment variable holding the signing secret."`
 	}
 }

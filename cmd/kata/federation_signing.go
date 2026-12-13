@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/config"
@@ -28,7 +29,8 @@ func signingSource(base, id, file, env string) (*signingpolicy.Source, error) {
 			ExitCode: ExitValidation,
 		}
 	}
-	if file != "" {
+	// The daemon expands ~/ itself.
+	if file != "" && file != "~" && !strings.HasPrefix(file, "~/") {
 		file, err = filepath.Abs(file)
 		if err != nil {
 			return nil, fmt.Errorf("resolve federation signing key file: %w", err)
@@ -67,7 +69,7 @@ func federationSigningCmd() *cobra.Command {
 	}}
 	configure.Flags().StringVar(&uid, "project-uid", "", "project UID on the selected daemon")
 	configure.Flags().StringVar(&id, "key-id", "", "public signing key ID")
-	configure.Flags().StringVar(&file, "key-file", "", "absolute path to an owner-only signing key file on the daemon")
+	configure.Flags().StringVar(&file, "key-file", "", "absolute or ~/ path to an owner-only signing key file on the daemon")
 	configure.Flags().StringVar(&env, "key-env", "", "daemon environment variable containing the signing secret")
 	configure.Flags().StringVar(&hub, "hub-url", "", "explicit HTTPS base for this signing key, including any prefix")
 	_ = configure.MarkFlagRequired("project-uid")

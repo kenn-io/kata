@@ -433,10 +433,9 @@ url = "https://hub.example"
 token_file = "~/.config/kata/tokens/team-hub"
 ```
 
-The file must use an absolute or `~/` path, be a regular file owned by the user
-running Kata, and have no group or world permissions (`chmod 600`). On Windows,
-it must be a private current-user file. The file must be at most 64 KiB, and
-its trimmed contents must be nonempty. For containers or service managers that
+The file must use an absolute or `~/` path and follow the
+[key file rules](#credentials-and-batching): private, at most 64 KiB, and
+nonempty after trimming. For containers or service managers that
 already inject secrets, use `token_env`.
 
 Loading or listing the catalog does not read its credentials, though selection,
@@ -926,7 +925,8 @@ from configuration.
 `[federation.signing]` configures hub-controlled `required`, the fixed HTTPS
 `external_url` (including a prefix), `replay_state_file`, and
 `[[federation.signing.key]]` entries. Each key entry binds `key_id`,
-`enrollment_id`, and exactly one of `key_env` or `key_file`; an optional Unix
+`enrollment_id`, and exactly one of `key_env` or `key_file` (which follows the
+[key file rules](#credentials-and-batching)); an optional Unix
 `not_after` bounds retirement overlap.
 
 `[federation.ingress]` enables an independent allowlisted listener with
@@ -1491,17 +1491,28 @@ back to a lower-priority source.
 
 Key files must use an absolute path or start with `~/`, which expands to the
 daemon user's home directory rather than `KATA_HOME`. Other relative paths are
-rejected. Symlinks are accepted, and there is no parent-directory ownership or
-permission policy. Kata validates the opened file: it must be regular and owned
-by the daemon's effective user. On Unix, group and world permissions are
-rejected (`chmod 600`). On Windows, the file must not inherit permissions from
-its folder, and it may grant access only to the current user, SYSTEM, and
-Administrators. A file created in a user profile inherits its folder's
-permissions and is rejected even when they list only those accounts. To fix it,
-run this in PowerShell as the daemon user:
-`icacls <file> /inheritance:r /grant:r "${env:USERNAME}:R"`. Kata refuses files
-larger than 64 KiB and bounds reads to enforce that limit. File contents are
-trimmed, including a trailing newline.
+rejected. The same rules cover every configured token and key file, including
+GitHub App and federation signing keys, except that those two also accept
+relative paths where they did before:
+
+- The file must be regular. On Unix, a file owned by the daemon's effective user
+  must have mode `0600` or `0400` (`chmod 600`). A root-owned file that only
+  root can write, such as a mounted container secret, is also accepted.
+- On Unix, every folder and symlink on the path must belong to root or the
+  daemon user. A folder that group or others can write is rejected unless it has
+  the sticky bit. Files on network or FUSE file systems, or with extra access
+  lists, are rejected.
+- On Windows, the file must be owned by the current user and must not inherit
+  permissions from its folder. It may grant access only to the current user,
+  SYSTEM, and Administrators. A file created in a user profile inherits its
+  folder's permissions and is rejected even when they list only those accounts.
+  To fix it, run this in PowerShell as the daemon user:
+  `icacls <file> /inheritance:r /grant:r "${env:USERNAME}:R"`. Folder
+  permissions are not checked.
+- Kata refuses files larger than 64 KiB and bounds reads to enforce that limit.
+
+Error messages never include the file's path or contents. Token and API key file
+contents are trimmed, including a trailing newline.
 
 Kata resolves the selected credential once at startup and once per
 `kata daemon reload`. Reloading wakes the embedding backlog, while changes to

@@ -188,7 +188,7 @@ func TestDoctorReportsUnresolvableDocbankKey(t *testing.T) {
 	finding := doctorFinding(t, collectDoctor(ctx), "daemon.docbank")
 
 	require.EqualValues(t, "warn", finding.Status)
-	require.Equal(t, []string{"source: file:" + keyFile, "reason: cannot read credential file"}, finding.Details)
+	require.Equal(t, []string{"source: file:" + keyFile, "reason: file is missing"}, finding.Details)
 }
 
 func TestDoctorDocbankCheckFollowsHealth(t *testing.T) {

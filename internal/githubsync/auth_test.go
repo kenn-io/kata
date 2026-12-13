@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -21,6 +22,7 @@ import (
 	"github.com/golang-jwt/jwt/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/secretref"
 
 	"go.kenn.io/kata/internal/config"
 )
@@ -55,17 +57,25 @@ func (rt *appTestTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
 }
 
+// privateTempDir is a temp dir that passes the key file folder checks under any umask.
+func privateTempDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.Chmod(dir, 0o700)) //nolint:gosec // G302: a directory needs its execute bit
+	return dir
+}
+
 func writeAppTestKey(t *testing.T, path string) *rsa.PrivateKey {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}), 0600))
+	require.NoError(t, secretref.WriteFile(path, strings.TrimSpace(string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})))))
 	return key
 }
 
 func appTestResolver(t *testing.T) (*CredentialResolver, string) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "app.pem")
+	path := filepath.Join(privateTempDir(t), "app.pem")
 	writeAppTestKey(t, path)
 	return NewCredentialResolver(config.GitHubSyncConfig{Apps: []config.GitHubAppConfig{{Owner: "example-owner", AppID: 123, InstallationID: 456, PrivateKeyPath: path}}}, nil), path
 }
@@ -141,7 +151,7 @@ func TestCredentialResolverAppRejectsBadKeyOnSetup(t *testing.T) {
 		want    string
 	}{
 		{"missing", func(t *testing.T, path string) { require.NoError(t, os.Remove(path)) }, "read GitHub App private key"},
-		{"invalid", func(t *testing.T, path string) { require.NoError(t, os.WriteFile(path, []byte("invalid"), 0600)) }, "parse GitHub App private key"},
+		{"invalid", func(t *testing.T, path string) { require.NoError(t, secretref.WriteFile(path, "invalid")) }, "parse GitHub App private key"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resolver, path := appTestResolver(t)
@@ -150,6 +160,26 @@ func TestCredentialResolverAppRejectsBadKeyOnSetup(t *testing.T) {
 			require.ErrorContains(t, err, tc.want)
 		})
 	}
+}
+
+func TestCredentialResolverAppRejectsKeyReadableByOthers(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix file permission contract")
+	}
+	resolver, path := appTestResolver(t)
+	require.NoError(t, os.Chmod(path, 0o644)) //nolint:gosec // G302: intentionally readable to prove rejection
+	_, err := resolver.Transport(t.Context(), Binding{Host: "github.com", Owner: "example-owner", Repo: "first"}, &appTestTransport{expiry: time.Hour})
+	require.ErrorContains(t, err, "read GitHub App private key")
+	assert.NotContains(t, err.Error(), path)
+}
+
+func TestKeyFileSignerReadsHomeRelativeKey(t *testing.T) {
+	home := privateTempDir(t)
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	writeAppTestKey(t, filepath.Join(home, "app.pem"))
+	_, err := (keyFileSigner{path: "~/app.pem"}).readKey()
+	require.NoError(t, err)
 }
 
 func TestCredentialResolverAppCachesTokenPerBinding(t *testing.T) {

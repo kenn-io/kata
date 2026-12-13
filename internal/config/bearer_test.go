@@ -31,7 +31,8 @@ token_file = %q
 
 	_, err := ReadAuthConfig()
 	require.ErrorIs(t, err, ErrCredentialSource)
-	assert.Contains(t, err.Error(), "missing-local-token")
+	assert.Contains(t, err.Error(), "file is missing")
+	assert.NotContains(t, err.Error(), "missing-local-token")
 	assert.True(t, ResolvedBearerTrustPrivateNetwork())
 }
 

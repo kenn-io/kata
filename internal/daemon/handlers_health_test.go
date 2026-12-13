@@ -321,7 +321,7 @@ func TestHealthReportsDocbankKeySource(t *testing.T) {
 		{
 			name: "unreadable key file",
 			key:  config.DocbankConfig{APIKeyFile: keyFile}.ResolveKey,
-			want: api.DocbankHealth{Credential: "missing", CredentialSource: "file:" + keyFile, CredentialReason: "cannot read credential file"},
+			want: api.DocbankHealth{Credential: "missing", CredentialSource: "file:" + keyFile, CredentialReason: "file is missing"},
 		},
 		{
 			name: "resolvable key",

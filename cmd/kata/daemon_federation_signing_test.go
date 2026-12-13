@@ -103,6 +103,7 @@ func TestDaemonStartRejectsKeysSharingOneSecretFile(t *testing.T) {
 	home := setupKataEnv(t)
 	t.Setenv("PORT", "")
 	secret := strings.Repeat("k", 64)
+	require.NoError(t, os.Chmod(home, 0o700)) //nolint:gosec // G302: the key file rules refuse group-writable folders
 	keyFile := filepath.Join(home, "signing.key")
 	require.NoError(t, os.WriteFile(keyFile, []byte(secret), 0600))
 	body := fmt.Sprintf(`[federation.signing]

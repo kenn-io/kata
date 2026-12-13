@@ -8,16 +8,14 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"net/url"
 	"os"
 	"path"
-	"runtime"
 	"strings"
 	"time"
 
-	"go.kenn.io/kata/internal/credentialfile"
 	"go.kenn.io/kata/internal/httpurl"
+	"go.kenn.io/kit/secretref"
 )
 
 // Policy validation and request admission share these errors. They never
@@ -60,22 +58,15 @@ func (s Source) Load() ([]byte, error) {
 		}
 		b = []byte(value)
 	} else {
-		f, err := credentialfile.Open(s.KeyFile)
+		secret, err := secretref.Ref{File: s.KeyFile}.Resolve()
 		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
+			// secretref has no typed "missing" error.
+			if source, ok := errors.AsType[*secretref.SourceError](err); ok && source.Reason == "file is missing" {
 				return nil, ErrKeyRejected
 			}
 			return nil, ErrKey
 		}
-		defer func() { _ = f.Close() }()
-		info, err := f.Stat()
-		if err != nil || !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0) {
-			return nil, ErrKey
-		}
-		b, err = io.ReadAll(io.LimitReader(f, 4097))
-		if err != nil {
-			return nil, ErrKey
-		}
+		b = []byte(secret.Value)
 	}
 	b = bytes.TrimSpace(b)
 	if len(b) < 64 || len(b) > 4096 {

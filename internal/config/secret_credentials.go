@@ -3,16 +3,12 @@ package config
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
-	"go.kenn.io/kit/safefileio"
+	"go.kenn.io/kit/secretref"
 )
-
-var errEmbeddingCredentialWrongOwner = errors.New("credential file is not owned by the daemon user")
 
 // CredentialSourceError reports why the selected source cannot supply a key.
 // Reason never names the source, so it may reach clients that must not learn
@@ -22,8 +18,13 @@ type CredentialSourceError struct {
 	Reason string
 }
 
+// Error leaves out a file source's path.
 func (e *CredentialSourceError) Error() string {
-	return fmt.Sprintf("%v: %s: %s", ErrCredentialSource, e.Source, e.Reason)
+	source := e.Source
+	if strings.HasPrefix(source, "file:") {
+		source = "file"
+	}
+	return fmt.Sprintf("%v: %s: %s", ErrCredentialSource, source, e.Reason)
 }
 
 func (e *CredentialSourceError) Unwrap() error { return ErrCredentialSource }
@@ -55,50 +56,15 @@ func ResolveSecret(inline, file, env string) (key, source string, err error) {
 }
 
 func readSecretFile(path string) (string, error) {
-	if path == "~" || strings.HasPrefix(path, "~/") {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", errors.New("cannot resolve home")
-		}
-		if path == "~" {
-			path = home
-		} else {
-			path = filepath.Join(home, strings.TrimPrefix(path, "~/"))
-		}
-	}
-	if !filepath.IsAbs(path) {
+	if path != "~" && !strings.HasPrefix(path, "~/") && !filepath.IsAbs(path) {
 		return "", errors.New("must use an absolute path or ~/ path")
 	}
-	f, err := openEmbeddingCredentialFile(path)
+	secret, err := secretref.Ref{File: path}.Resolve()
 	if err != nil {
-		if errors.Is(err, errEmbeddingCredentialWrongOwner) {
-			return "", errors.New("must be owned by the daemon user")
+		if sourceErr, ok := errors.AsType[*secretref.SourceError](err); ok {
+			return "", errors.New(sourceErr.Reason)
 		}
-		return "", errors.New("cannot read credential file")
+		return "", err
 	}
-	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return "", errors.New("not a readable regular file")
-	}
-	if runtime.GOOS == "windows" {
-		if err := safefileio.ValidatePrivateCurrentUserFile(f); err != nil {
-			return "", errors.New("must be a private current-user file: turn off inheritance and allow only the current user, SYSTEM and Administrators")
-		}
-	} else if info.Mode().Perm()&0o077 != 0 {
-		return "", errors.New("group/world-readable; use chmod 600")
-	}
-	// Bound both the reported size and the read, since the file may grow.
-	if info.Size() > 64<<10 {
-		return "", errors.New("exceeds 64 KiB")
-	}
-	data, err := io.ReadAll(io.LimitReader(f, (64<<10)+1))
-	if err != nil || len(data) > 64<<10 {
-		return "", errors.New("cannot read credential file")
-	}
-	key := strings.TrimSpace(string(data))
-	if key == "" {
-		return "", errors.New("credential file is empty")
-	}
-	return key, nil
+	return strings.TrimSpace(secret.Value), nil
 }

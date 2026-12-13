@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kit/secretref"
 )
 
 func TestFederationSigningCLIUsesSelectedDaemon(t *testing.T) {
@@ -119,16 +120,23 @@ func TestJoinSigningFlagsAndSourceSelection(t *testing.T) {
 	s, err = signingSource("https://HUB.EXAMPLE:443/mount", "key-a", "", "TEST_JOIN_SIGNING_KEY")
 	require.NoError(t, err)
 	require.Equal(t, "https://hub.example/mount", s.HubURL)
-	keyFile := filepath.Join(t.TempDir(), "signing.key")
-	require.NoError(t, os.WriteFile(keyFile, []byte(strings.Repeat("k", 64)), 0600))
-	s, err = signingSource("https://hub.example", "key-a", keyFile, "")
-	require.NoError(t, err)
-	require.Equal(t, keyFile, s.KeyFile)
-	require.Empty(t, s.KeyEnv)
+	home := t.TempDir()
+	require.NoError(t, os.Chmod(home, 0o700)) //nolint:gosec // G302: a directory needs its execute bit
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	keyFile := filepath.Join(home, "signing.key")
+	require.NoError(t, secretref.WriteFile(keyFile, strings.Repeat("k", 64)))
+	for _, file := range []string{keyFile, "~/signing.key"} {
+		s, err = signingSource("https://hub.example", "key-a", file, "")
+		require.NoError(t, err)
+		require.Equal(t, file, s.KeyFile)
+		require.Empty(t, s.KeyEnv)
+	}
 }
 
 func TestSigningSourceResolvesRelativeKeyFileForDaemonWorkingDirectory(t *testing.T) {
 	cliDir := t.TempDir()
+	require.NoError(t, os.Chmod(cliDir, 0o700)) //nolint:gosec // G302: a directory needs its execute bit
 	daemonDir := t.TempDir()
 	key := []byte(strings.Repeat("k", 64))
 	require.NoError(t, os.WriteFile(filepath.Join(cliDir, "signing.key"), key, 0600))

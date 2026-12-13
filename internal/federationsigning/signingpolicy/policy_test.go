@@ -9,14 +9,38 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/secretref"
 )
 
+// privateTempDir is a temp dir that passes the key file folder checks under any umask.
+func privateTempDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.Chmod(dir, 0o700)) //nolint:gosec // G302: a directory needs its execute bit
+	return dir
+}
+
 func TestSourceLoadsOwnerOnlyKeyFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "signing.key")
+	path := filepath.Join(privateTempDir(t), "signing.key")
 	secret := strings.Repeat("k", 64)
 	require.NoError(t, os.WriteFile(path, []byte(secret), 0600))
 
 	got, err := (Source{KeyID: "key-a", KeyFile: path}).Load()
+	require.NoError(t, err)
+	require.Equal(t, []byte(secret), got)
+}
+
+func TestSourceTellsMissingKeyFileFromBadOne(t *testing.T) {
+	home := privateTempDir(t)
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	for _, keyFile := range []string{filepath.Join(home, "missing.key"), "~/missing.key"} {
+		_, err := (Source{KeyID: "key-a", KeyFile: keyFile}).Load()
+		require.ErrorIs(t, err, ErrKeyRejected, keyFile)
+	}
+	secret := strings.Repeat("k", 64)
+	require.NoError(t, secretref.WriteFile("~/signing.key", secret))
+	got, err := (Source{KeyID: "key-a", KeyFile: "~/signing.key"}).Load()
 	require.NoError(t, err)
 	require.Equal(t, []byte(secret), got)
 }
@@ -33,7 +57,7 @@ func TestSourceRejectsKeyFileReadableByOthersOnUnix(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix file permission contract")
 	}
-	path := filepath.Join(t.TempDir(), "signing.key")
+	path := filepath.Join(privateTempDir(t), "signing.key")
 	require.NoError(t, os.WriteFile(path, []byte(strings.Repeat("k", 64)), 0600))
 	require.NoError(t, os.Chmod(path, 0644)) // #nosec G302 -- intentionally makes the test key readable to prove rejection.
 
@@ -72,7 +96,7 @@ func TestCheckDistinctSecrets(t *testing.T) {
 			var paths []string
 			if tc.files {
 				for i := range keys {
-					keyFile := filepath.Join(t.TempDir(), "signing.key")
+					keyFile := filepath.Join(privateTempDir(t), "signing.key")
 					require.NoError(t, os.WriteFile(keyFile, []byte(secret), 0600))
 					keys[i].KeyEnv = ""
 					keys[i].KeyFile = keyFile

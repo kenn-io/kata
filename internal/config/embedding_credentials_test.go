@@ -7,12 +7,15 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestEmbeddingCredentialResolution(t *testing.T) {
 	t.Setenv("EXAMPLE_EMBEDDING_KEY", "env-secret")
 	t.Setenv("EXAMPLE_UNSET_KEY", "")
 	home := t.TempDir()
+	require.NoError(t, os.Chmod(home, 0o700)) //nolint:gosec // G302: a directory needs its execute bit
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Chdir(home)
@@ -27,7 +30,7 @@ func TestEmbeddingCredentialResolution(t *testing.T) {
 		{name: "tilde", file: "~/embedding.key", key: "file-secret", source: "file:~/embedding.key"},
 		{name: "env", env: "EXAMPLE_EMBEDDING_KEY", key: "env-secret", source: "env:EXAMPLE_EMBEDDING_KEY"},
 		{name: "missing env", env: "EXAMPLE_UNSET_KEY", source: "env:EXAMPLE_UNSET_KEY", reason: "unset"},
-		{name: "missing file does not fall through", file: path + ".missing", env: "EXAMPLE_EMBEDDING_KEY", source: "file:" + path + ".missing", reason: "cannot read"},
+		{name: "missing file does not fall through", file: path + ".missing", env: "EXAMPLE_EMBEDDING_KEY", source: "file:" + path + ".missing", reason: "file is missing"},
 		{name: "relative file does not fall through", file: "embedding.key", env: "EXAMPLE_EMBEDDING_KEY", source: "file:embedding.key", reason: "absolute path"},
 		{name: "no source allows keyless providers", source: "none"},
 		{name: "local ignores unavailable key file", local: true, file: path + ".missing"},
@@ -46,13 +49,15 @@ func TestEmbeddingCredentialResolution(t *testing.T) {
 
 func TestEmbeddingCredentialFileSafety(t *testing.T) {
 	t.Setenv("EXAMPLE_EMBEDDING_KEY", "env-secret")
-	path := filepath.Join(t.TempDir(), "embedding.key")
+	dir := t.TempDir()
+	require.NoError(t, os.Chmod(dir, 0o700)) //nolint:gosec // G302: a directory needs its execute bit
+	path := filepath.Join(dir, "embedding.key")
 	for _, tt := range []struct {
 		name, contents, reason string
 		mode                   os.FileMode
 	}{
-		{"empty", "\n", "empty", 0600},
-		{"world readable", "file-secret", "group/world-readable", 0644},
+		{"empty", "\n", "file is empty", 0600},
+		{"world readable", "file-secret", "trusted permissions", 0644},
 		{"oversized", strings.Repeat("x", (64<<10)+1), "exceeds 64 KiB", 0600},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -70,12 +75,16 @@ func TestEmbeddingCredentialFileSafety(t *testing.T) {
 			if c.Key != "" || c.Source != "file:"+path || !strings.Contains(c.Reason, tt.reason) {
 				t.Fatalf("unexpected reason %q", c.Reason)
 			}
+			_, _, err := ResolveSecret("", path, "")
+			require.ErrorIs(t, err, ErrCredentialSource)
+			require.NotContains(t, err.Error(), path)
 		})
 	}
 }
 
 func TestReadDaemonConfigEmbeddingKeyFilePrecedence(t *testing.T) {
 	home := t.TempDir()
+	require.NoError(t, os.Chmod(home, 0o700)) //nolint:gosec // G302: a directory needs its execute bit
 	t.Setenv("KATA_HOME", home)
 	path := filepath.Join(home, "embedding.key")
 	writePrivateCredentialFixture(t, path, []byte("file-secret\n"))

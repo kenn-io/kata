@@ -15,6 +15,7 @@ import (
 func FederationSigning(t *testing.T, base, keyID string) (*federationsigning.Verifier, string) {
 	t.Helper()
 	dir := t.TempDir()
+	require.NoError(t, os.Chmod(dir, 0o700)) //nolint:gosec // G302: the key file rules refuse group-writable folders
 	key := filepath.Join(dir, "spoke signing.key")
 	require.NoError(t, os.WriteFile(key, []byte(strings.Repeat("k", 64)), 0600))
 	state := filepath.Join(dir, "replay.state")

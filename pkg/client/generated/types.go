@@ -1153,7 +1153,7 @@ type ConnectFederationBridgeRequestBody struct {
 	// SigningKeyEnv Daemon environment variable holding the signing secret.
 	SigningKeyEnv *string `json:"signing_key_env,omitempty"`
 
-	// SigningKeyFile Absolute path of an owner-only signing secret file on the daemon.
+	// SigningKeyFile Absolute or ~/ path of an owner-only signing secret file on the daemon.
 	SigningKeyFile *string `json:"signing_key_file,omitempty"`
 	SigningKeyID   *string `json:"signing_key_id,omitempty"`
 }

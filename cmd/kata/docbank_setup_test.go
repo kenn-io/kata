@@ -182,7 +182,8 @@ func TestDocbankSetupReportsMissingKeyFileBeforeAsking(t *testing.T) {
 
 	_, stderr, err := executeRootCapture(t, t.Context(), "docbank", "setup", "--url", "https://docbank.example", "--key-file", filepath.Join(t.TempDir(), "missing.key"))
 
-	require.ErrorContains(t, err, "missing.key")
+	require.ErrorContains(t, err, "file is missing")
+	require.NotContains(t, err.Error(), "missing.key")
 	require.NotContains(t, stderr, "can read any file", "a key file that can't be read fails before the warning and question")
 }
 
