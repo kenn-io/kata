@@ -495,8 +495,9 @@ kata meta unset <ref> someday
 
 When a schedule or deadline is reached, the daemon writes the same `notify.*`
 request that `kata notify` uses for the current owner, or for the author when
-the issue is unowned. A `scheduled_on` set as `kata-web`, the web UI without
-sign-in, raises none. The recipient clears it with
+the issue is unowned. A `scheduled_on` last changed as `kata-web`, the web UI without
+sign-in, raises none, and setting the same date again doesn't restore the
+reminder. The recipient clears it with
 `kata notify <ref> --to <recipient> --clear`. An issue with
 `notify_on_unblock` set to `true` gets the same kind of request when its last
 open blocker closes.
