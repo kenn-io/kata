@@ -419,7 +419,7 @@ load the administrator credential inventory.
 
 ## Manage access
 
-An administrator can open **Settings** > **Access** to manage tokens, teams, and project visibility. Under **Tokens**, select **New token**, enter an account and an optional name, and select **Create**. Copy the token before selecting **Done** or reloading: Kata shows it only once. Select **Revoke** beside a live token to cut off its access.
+An administrator can open **Settings** > **Access** to manage tokens, teams, and project visibility. Under **Tokens**, select **New token**, enter an account and an optional name, check **Read-only** for an account that should read but not change issues, projects, tokens or settings, and select **Create**. Copy the token before selecting **Done** or reloading: Kata shows it only once. Select **Revoke** beside a live token to cut off its access.
 
 ### Switch to per-person tokens
 
@@ -438,7 +438,7 @@ If other servers share the same `config.toml`, only the one you're on restarts. 
 
 Kata refuses the switch when the server can't restart itself, or when the restarted server would start with a different shared token, which would lock out clients on the current one.
 
-The token list includes live, expired, and revoked tokens. Filter it by state, scope, and account or name. Each row shows its name, ID, account, scope, and dates. Last use is best-effort, not a request-by-request access log. The list does not include token values, hashes, or token-file paths.
+The token list includes live, expired, and revoked tokens. Filter it by state, scope, and account or name. Each row shows its name, ID, account, scope, and dates, and a **Read-only** chip on read-only tokens. Last use is best-effort, not a request-by-request access log. The list does not include token values, hashes, or token-file paths.
 
 A bootstrap or shared-token administrator can inspect the list even when its browser session cannot change issues. Ordinary local-web, identity-token, scoped-worker, and proxy sessions cannot inspect it. Switching through the local daemon gateway cannot borrow a target's configured credential to gain this view.
 

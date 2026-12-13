@@ -18,3 +18,20 @@ func TestActiveAPITokenGrantMatchesUnscopedNonExpiringToken(t *testing.T) {
 	token := APIToken{ID: 1, Actor: "member"}
 	require.True(t, ActiveAPITokenGrantMatches(token, token, time.Now().UTC()))
 }
+
+// Contract: token.created events written before the access level replay as
+// write, and an unknown level is refused rather than replayed.
+func TestDecodeReplayTokenCreatedAccess(t *testing.T) {
+	const hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	for payload, want := range map[string]APITokenAccess{
+		`{"token_id":1,"token_hash":"` + hash + `","target_actor":"automation"}`:                  APITokenAccessWrite,
+		`{"token_id":1,"token_hash":"` + hash + `","target_actor":"viewer","access":"read"}`:      APITokenAccessRead,
+		`{"token_id":1,"token_hash":"` + hash + `","target_actor":"automation","access":"write"}`: APITokenAccessWrite,
+	} {
+		record, err := DecodeReplayTokenCreated([]byte(payload))
+		require.NoError(t, err, payload)
+		require.Equal(t, want, record.Access, payload)
+	}
+	_, err := DecodeReplayTokenCreated([]byte(`{"token_id":1,"token_hash":"` + hash + `","target_actor":"viewer","access":"admin"}`))
+	require.ErrorContains(t, err, `unknown token access "admin"`)
+}

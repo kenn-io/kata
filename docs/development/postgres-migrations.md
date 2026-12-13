@@ -649,3 +649,14 @@ schema 61 binary. Validation-only runtime credentials cannot migrate. SQLite
 upgrades in place by adding the two empty tables and index. Older binaries
 cannot open schema 61; rollback requires the pre-upgrade backup and matching
 older binary.
+
+## Schema 62: token access level
+
+Identity tokens gain an access level, so an administrator can mint
+[read-only tokens](../reference/http-api.md#read-only-tokens). The 61→62
+migration adds `api_tokens.access`, defaulting to `write`, so every existing
+token keeps its current access. Stop daemons and imports, back up the database,
+and run `kata storage postgres migrate` with schema-owner credentials. Adding
+the column takes a brief table lock. SQLite upgrades in place. Start the
+matching schema 62 binary after migration. Older binaries cannot open schema
+62; rollback requires the pre-upgrade backup and matching older binary.

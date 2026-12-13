@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	canonicalColumnFingerprint     = "d7e30b0e2a16a96bcace31618683856f5dc8caaf70aa8ba944932a3948b6c8b0"
+	canonicalColumnFingerprint     = "8e9c78b7fa52627fddb3f8820800b14fd52e579559a459ffc6eed8ca6ba18dd4"
 	canonicalConstraintFingerprint = "c52894a13a6b750b89916fae8bbcc5773836618025f04e82ed40462443a5affe"
 	canonicalIndexFingerprint      = "1b813f9fc037ec2e8bf9c84a220c40b17fbedb1d97ba29823128ed95f59c2270"
 	vectorColumnFingerprint        = "fee1ce70eef6dbbf6bb0bb4bc609d03ddbdedde3b7450b34968a146ff1a58502"
@@ -41,7 +41,7 @@ var canonicalTableColumns = map[string]string{
 	"project_access_teams":           "project_uid,team_uid", //nolint:gosec // Catalog column names, not credential values.
 	"cron_access_policies":           "project_uid,define_mode,observe_mode,revision",
 	"cron_access_teams":              "project_uid,grant_kind,team_uid",
-	"api_tokens":                     "id,token_hash,actor,name,scope_kind,scope_project_uid,scope_root_issue_uid,expires_at,created_at,last_used_at,revoked_at",
+	"api_tokens":                     "id,token_hash,actor,name,scope_kind,scope_project_uid,scope_root_issue_uid,expires_at,created_at,last_used_at,revoked_at,access",
 	"comments":                       "id,uid,issue_id,author,body,created_at,teammate,reply_to_uid,reply_kind,edited_at",
 	"events":                         "id,uid,origin_instance_uid,project_id,project_name,issue_id,issue_uid,related_issue_id,related_issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash,created_at",
 	"external_field_mappings":        "id,connector_instance,kata_field,external_field_id,external_field_name,accepted_kinds_json,nullable,writable,schema_revision,active,created_at,updated_at",

@@ -264,6 +264,7 @@ CREATE TABLE api_tokens (
   created_at   DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   last_used_at DATETIME,
   revoked_at   DATETIME,
+  access       TEXT NOT NULL DEFAULT 'write',
   CHECK (length(token_hash) = 64),
   CHECK (length(trim(actor)) > 0),
   CHECK (actor <> 'bootstrap'),

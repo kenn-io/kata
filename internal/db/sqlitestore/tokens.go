@@ -106,6 +106,11 @@ func (d *Store) createAPIToken(ctx context.Context, p db.CreateAPITokenParams) (
 	if err := db.ValidateAPITokenGrant(p.Scope, p.ExpiresAt); err != nil {
 		return db.APIToken{}, db.Event{}, err
 	}
+	access, err := db.NormalizeAPITokenAccess(p.Access)
+	if err != nil {
+		return db.APIToken{}, db.Event{}, err
+	}
+	p.Access = access
 	initialTeams, err := db.NormalizeInitialTeams(p.TeamUIDs)
 	if err != nil {
 		return db.APIToken{}, db.Event{}, err
@@ -140,10 +145,10 @@ func (d *Store) createAPIToken(ctx context.Context, p db.CreateAPITokenParams) (
 	}
 	res, err := tx.ExecContext(ctx,
 		`INSERT INTO api_tokens(
-			token_hash, actor, name, scope_kind, scope_project_uid, scope_root_issue_uid, expires_at
-		) VALUES(?, ?, ?, ?, ?, ?, ?)`,
+			token_hash, actor, name, scope_kind, scope_project_uid, scope_root_issue_uid, expires_at, access
+		) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
 		hash, strings.TrimSpace(p.Actor), nullableString(p.Name), scopeKind,
-		scopeProjectUID, scopeRootIssueUID, formatOptionalSQLiteTime(p.ExpiresAt))
+		scopeProjectUID, scopeRootIssueUID, formatOptionalSQLiteTime(p.ExpiresAt), string(p.Access))
 	if err != nil {
 		return db.APIToken{}, db.Event{}, fmt.Errorf("insert api token: %w", err)
 	}
@@ -182,6 +187,7 @@ func (d *Store) createAPIToken(ctx context.Context, p db.CreateAPITokenParams) (
 		Name:        tok.Name,
 		Scope:       tok.Scope,
 		ExpiresAt:   tok.ExpiresAt,
+		Access:      tok.Access,
 	})
 	if err != nil {
 		return db.APIToken{}, db.Event{}, fmt.Errorf("marshal token.created payload: %w", err)
@@ -374,14 +380,14 @@ func (d *Store) IssueScopedTokenTransactionFence(admitted db.APIToken) db.Transa
 	}
 }
 
-const apiTokenSelect = `SELECT id, token_hash, actor, name, scope_kind, scope_project_uid, scope_root_issue_uid, expires_at, created_at, last_used_at, revoked_at FROM api_tokens` //nolint:gosec // SQL projection includes a token_hash column name, not a hardcoded secret.
+const apiTokenSelect = `SELECT id, token_hash, actor, name, scope_kind, scope_project_uid, scope_root_issue_uid, expires_at, created_at, last_used_at, revoked_at, access FROM api_tokens` //nolint:gosec // SQL projection includes a token_hash column name, not a hardcoded secret.
 
 func scanAPIToken(r rowScanner) (db.APIToken, error) {
 	var tok db.APIToken
 	var scopeKind, scopeProjectUID, scopeRootIssueUID sql.NullString
 	err := r.Scan(&tok.ID, &tok.TokenHash, &tok.Actor, &tok.Name,
 		&scopeKind, &scopeProjectUID, &scopeRootIssueUID, &tok.ExpiresAt,
-		&tok.CreatedAt, &tok.LastUsedAt, &tok.RevokedAt)
+		&tok.CreatedAt, &tok.LastUsedAt, &tok.RevokedAt, &tok.Access)
 	if errors.Is(err, sql.ErrNoRows) {
 		return db.APIToken{}, db.ErrNotFound
 	}
@@ -397,6 +403,9 @@ func scanAPIToken(r rowScanner) (db.APIToken, error) {
 	}
 	if err := db.ValidateAPITokenGrant(tok.Scope, tok.ExpiresAt); err != nil {
 		return db.APIToken{}, fmt.Errorf("scan api token grant: %w", err)
+	}
+	if tok.Access, err = db.NormalizeAPITokenAccess(tok.Access); err != nil {
+		return db.APIToken{}, fmt.Errorf("scan api token access: %w", err)
 	}
 	return tok, nil
 }

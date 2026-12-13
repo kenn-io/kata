@@ -3053,7 +3053,7 @@ membership and credential rules.
 ## Remote and identity tokens
 
 ```sh
-kata tokens create --actor <actor> [--name <name>] [--expires-in <duration>] [--team <team>]
+kata tokens create --actor <actor> [--name <name>] [--read-only] [--expires-in <duration>] [--team <team>]
 kata tokens create --actor <actor> --issue <project#ref> \
   --expires-in <duration> --token-file <new-private-path>
 kata tokens list
@@ -3067,6 +3067,11 @@ restart the daemon in that mode, or
 in the web UI. If identity mode is disabled on a shared-token
 daemon, it refuses token creation rather than minting a bearer credential it
 does not accept.
+
+Pass `--read-only` to create a token that reads what its account can read,
+except a deleted issue's history view and connector administration, and cannot
+change issues, projects, tokens or settings. Token listings show each token's
+`access`, `read` or `write`. You can combine `--read-only` with `--issue`.
 
 The `--issue` form creates a finite-lived credential for that issue and its
 current descendants. Creating an issue-scoped token always requires identity

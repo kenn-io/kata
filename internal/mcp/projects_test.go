@@ -127,9 +127,18 @@ func TestAdministrationToolsRoundTripAgainstDaemon(t *testing.T) {
 	token := callAdministrationTool(t, session, "kata_token_create", map[string]any{"token_actor": "automation-agent", "name": "automation"})
 	require.NotEmpty(t, token["token"])
 	tokenID := token["record"].(map[string]any)["id"]
+	_, _, err = store.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
+		PlaintextToken: "viewer-token", Actor: "viewer", AdminActor: db.BootstrapActor, Access: db.APITokenAccessRead,
+	})
+	require.NoError(t, err)
 	tokens := callAdministrationTool(t, session, "kata_tokens", map[string]any{})
-	require.NotEmpty(t, tokens["tokens"])
-	require.NotContains(t, tokens["tokens"].([]any)[0].(map[string]any), "token")
+	require.Len(t, tokens["tokens"], 2)
+	access := map[string]any{}
+	for _, record := range tokens["tokens"].([]any) {
+		require.NotContains(t, record.(map[string]any), "token")
+		access[record.(map[string]any)["actor"].(string)] = record.(map[string]any)["access"]
+	}
+	require.Equal(t, map[string]any{"automation-agent": "write", "viewer": "read"}, access)
 	callAdministrationTool(t, session, "kata_token_revoke", map[string]any{"id": tokenID})
 	callAdministrationTool(t, session, "kata_project_create", map[string]any{"name": "lifecycle-project"})
 	callAdministrationTool(t, session, "kata_project_remove", map[string]any{"project": "lifecycle-project"})
