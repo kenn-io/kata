@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -900,29 +899,33 @@ func resolveByAliasInput(ctx context.Context, store db.Storage, in *api.AliasInp
 	}, nil
 }
 
-// gitInitName is the project name init uses for a git remote when the caller
-// named none: the project the remote is already attached to, else the shortest
-// suffix of the remote ("api", "work-co-api", "github.com-work-co-api") that no
-// other remote holds. Non-git aliases get no name.
+// boundProjectName is the name of the live project identity is attached to,
+// or "" when there is none.
+func boundProjectName(ctx context.Context, store db.Storage, identity string) (string, error) {
+	alias, err := store.AliasByIdentity(ctx, identity)
+	if errors.Is(err, db.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", internalAPIError(err)
+	}
+	project, err := store.ProjectByID(ctx, alias.ProjectID)
+	if err != nil {
+		return "", internalAPIError(err)
+	}
+	if project.DeletedAt != nil {
+		return "", nil
+	}
+	return project.Name, nil
+}
+
+// gitInitName is the project name init uses for an unattached git remote when
+// the caller named none: the shortest suffix of the remote ("api",
+// "work-co-api", "github.com-work-co-api") that no project holds, or whose
+// project has no alias yet. Non-git aliases get no name.
 func gitInitName(ctx context.Context, store db.Storage, info config.AliasInfo) (string, error) {
 	if info.Kind != "git" {
 		return "", nil
-	}
-	alias, err := store.AliasByIdentity(ctx, info.Identity)
-	switch {
-	case err == nil:
-		project, err := store.ProjectByID(ctx, alias.ProjectID)
-		if err != nil {
-			return "", internalAPIError(err)
-		}
-		if project.DeletedAt == nil {
-			if err := authorizeIssueScopedProject(ctx, project); err != nil {
-				return "", err
-			}
-			return project.Name, nil
-		}
-	case !errors.Is(err, db.ErrNotFound):
-		return "", internalAPIError(err)
 	}
 
 	parts := strings.Split(info.Identity, "/")
@@ -948,12 +951,12 @@ func gitInitName(ctx context.Context, store db.Storage, info config.AliasInfo) (
 		if err != nil {
 			return "", internalAPIError(err)
 		}
-		if !slices.ContainsFunc(aliases, func(a db.ProjectAlias) bool { return a.AliasKind == "git" }) {
+		if len(aliases) == 0 {
 			return name, nil
 		}
 	}
 	return "", api.NewError(400, "validation",
-		"every project name derived from "+info.Identity+" belongs to another remote",
+		"every project name derived from "+info.Identity+" is taken",
 		"pass --project to name the project", nil)
 }
 
@@ -1184,22 +1187,21 @@ func initProject(
 	}
 	explicitName := strings.TrimSpace(req.Body.Name) != ""
 	tomlName := tomlCfg != nil && strings.TrimSpace(tomlCfg.Project.Name) != ""
-	if !explicitName && !tomlName && aliasInfo.Kind == "git" {
+	principal, hasPrincipal := PrincipalFromContext(ctx)
+	keepWorkspaceName := hasPrincipal && principal.Kind == PrincipalWebLocal && tomlName
+	boundName, err := boundProjectName(ctx, store, aliasInfo.Identity)
+	if err != nil {
+		return nil, projectInitMutation{}, false, err
+	}
+	switch {
+	case boundName != "":
+		if !explicitName && !keepWorkspaceName {
+			name = boundName
+		}
+	case !explicitName && !tomlName && aliasInfo.Kind == "git":
 		if name, err = gitInitName(ctx, store, aliasInfo); err != nil {
 			return nil, projectInitMutation{}, false, err
 		}
-	}
-	principal, hasPrincipal := PrincipalFromContext(ctx)
-	keepWorkspaceName := hasPrincipal && principal.Kind == PrincipalWebLocal && tomlName
-	existingAlias, err := store.AliasByIdentity(ctx, aliasInfo.Identity)
-	if err == nil {
-		if !explicitName && !keepWorkspaceName {
-			if existingProject, err := store.ProjectByID(ctx, existingAlias.ProjectID); err == nil && existingProject.DeletedAt == nil {
-				name = existingProject.Name
-			}
-		}
-	} else if !errors.Is(err, db.ErrNotFound) {
-		return nil, projectInitMutation{}, false, internalAPIError(err)
 	}
 	// Preflight alias conflict before mutating anything: without this, a fresh
 	// project row would be created and then orphaned when alias attach fails.
@@ -1271,10 +1273,15 @@ func initByName(
 		}
 		aliasInfo = &info
 	}
-	if name == "" && aliasInfo != nil {
+	if name == "" && aliasInfo != nil && aliasInfo.Kind == "git" {
 		var err error
-		if name, err = gitInitName(ctx, store, *aliasInfo); err != nil {
+		if name, err = boundProjectName(ctx, store, aliasInfo.Identity); err != nil {
 			return nil, projectInitMutation{}, false, err
+		}
+		if name == "" {
+			if name, err = gitInitName(ctx, store, *aliasInfo); err != nil {
+				return nil, projectInitMutation{}, false, err
+			}
 		}
 	}
 	if err := config.ValidateProjectName(name); err != nil {

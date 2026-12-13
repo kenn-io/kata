@@ -27,6 +27,14 @@ To choose the name yourself, pass `--project`:
 kata init --project product
 ```
 
+Repositories already sharing a project stay shared. To split one off, run
+`kata init --project <new-name> --replace --reassign` in it; existing tasks stay
+in the old project.
+
+Kata matches remote URLs by their text, so a clone of the same repository under
+another URL, such as Azure DevOps SSH instead of HTTPS, can get its own project;
+commit `.kata.toml` or pass `--project` to keep one.
+
 `kata init` writes `.kata.toml` and makes sure `.kata.local.toml` is ignored.
 You can use `.kata.local.toml` for per-machine settings such as a remote daemon
 URL.

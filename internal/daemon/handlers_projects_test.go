@@ -1852,8 +1852,7 @@ func TestInit_MergedKataTomlNameResolvesToSurvivingProject(t *testing.T) {
 
 func gitWorkspace(t *testing.T, originURL string) string {
 	t.Helper()
-	dir := t.TempDir()
-	testfix.RunGit(t, dir, "init", "--quiet")
+	dir := testfix.InitGitRepo(t)
 	testfix.RunGit(t, dir, "remote", "add", "origin", originURL)
 	return dir
 }
@@ -1925,4 +1924,18 @@ func TestInit_SameRepoNameStillJoins(t *testing.T) {
 		"start_path": gitWorkspace(t, "https://github.com/work-co/tool.git"),
 	})
 	assert.Equal(t, empty.ID, joinedID)
+}
+
+func TestInit_RemoteDoesNotJoinSameNamedLocalRepository(t *testing.T) {
+	ts, _ := startDefaultTestServer(t)
+	localID, _ := initForProject(t, ts, map[string]any{
+		"name":       "api",
+		"start_path": testfix.InitGitRepo(t),
+	})
+
+	workID, work := initForProject(t, ts, map[string]any{
+		"start_path": gitWorkspace(t, "https://github.com/work-co/api.git"),
+	})
+	assert.Equal(t, "work-co-api", work)
+	assert.NotEqual(t, localID, workID)
 }
