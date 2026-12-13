@@ -1491,11 +1491,11 @@ back to a lower-priority source.
 
 Key files must use an absolute path or start with `~/`, which expands to the
 daemon user's home directory rather than `KATA_HOME`. Other relative paths are
-rejected, and so is a path that starts or ends with whitespace. The same rules
+rejected. The same rules
 cover daemon catalog `token_file`, AgentsView and MCP token files, embedding and
 Docbank `api_key_file`, the generated `auth-token`, federation signing
-`key_file`, and GitHub App `private_key_path`, which also accepts other relative
-paths. They do not cover `federation-root.key`, `previous_key_file`, or the MCP
+`key_file`, and GitHub App `private_key_path`. The last two also accept other
+relative paths. They do not cover `federation-root.key`, `previous_key_file`, or the MCP
 Events key.
 
 - The file must be regular. On Unix, a file owned by the daemon's effective user

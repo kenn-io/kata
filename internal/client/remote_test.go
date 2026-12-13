@@ -73,7 +73,7 @@ token = "example-catalog-token"
 			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(cfg), 0o600))
 			_, err := config.ReadDaemonConfig()
 			require.ErrorIs(t, err, config.ErrCredentialSource)
-			require.Contains(t, err.Error(), "missing-local-token")
+			require.NotContains(t, err.Error(), "missing-local-token")
 
 			selection, err := InspectSelection(t.Context(), "", tc.selectionName)
 			require.NoError(t, err)

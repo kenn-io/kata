@@ -3081,7 +3081,7 @@ type DocbankHealth struct {
 	// CredentialReason Why the key source cannot supply a key.
 	CredentialReason *string `json:"credential_reason,omitempty"`
 
-	// CredentialSource Key source that failed: file:<path> or env:<NAME>; never the key value.
+	// CredentialSource Key source that failed: file or env:<NAME>; never the key value.
 	CredentialSource *string `json:"credential_source,omitempty"`
 }
 
@@ -3378,7 +3378,7 @@ type EmbeddingsHealth struct {
 	// CredentialReason Readable missing or rejected credential reason, without provider response bodies.
 	CredentialReason *string `json:"credential_reason,omitempty"`
 
-	// CredentialSource Selected credential source: inline, file:<path>, env:<NAME>, or none; never the key value.
+	// CredentialSource Selected credential source: inline, file, env:<NAME>, or none; never the key value.
 	CredentialSource *string `json:"credential_source,omitempty"`
 	Embedded         int64   `json:"embedded"`
 	ErrorPresent     *bool   `json:"error_present,omitempty"`

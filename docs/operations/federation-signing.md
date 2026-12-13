@@ -120,8 +120,7 @@ Configuration stores references to key sources rather than the secret itself,
 and selecting a missing, unreadable, or short source fails explicitly. On Unix,
 file sources must be regular, owner-only files in folders that group and others
 cannot write, following the
-[key file rules](../reference/configuration.md#credentials-and-batching). Key
-file paths must be absolute or start with `~/`, meaning the daemon user's home. The hub rereads sources on every
+[key file rules](../reference/configuration.md#credentials-and-batching). The hub rereads sources on every
 request, and removing a source revokes that key without waiting for a reload.
 An unavailable key rejects its own requests without blocking daemon startup or
 affecting other keys. If you restore a file source, it takes effect on the next

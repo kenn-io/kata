@@ -88,7 +88,12 @@ func readKeyFile(name string) ([]byte, error) {
 		name = home + name[1:]
 	}
 	if !filepath.IsAbs(name) {
-		return nil, ErrKey
+		// Relative paths are resolved against the daemon's working directory.
+		abs, err := filepath.Abs(name)
+		if err != nil {
+			return nil, ErrKey
+		}
+		name = abs
 	}
 	f, err := safefileio.OpenSecretFile(name)
 	if errors.Is(err, fs.ErrNotExist) {

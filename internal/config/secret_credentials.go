@@ -31,11 +31,11 @@ func ResolveSecret(inline, file, env string) (key, source string, err error) {
 	if key = strings.TrimSpace(inline); key != "" {
 		return key, "inline", nil
 	}
-	if strings.TrimSpace(file) != "" {
-		source = "file:" + file
+	if file = strings.TrimSpace(file); file != "" {
+		source = "file"
 		key, err = readSecretFile(file)
 		if err != nil {
-			return "", source, &CredentialSourceError{Source: "file", Reason: err.Error()}
+			return "", source, &CredentialSourceError{Source: source, Reason: err.Error()}
 		}
 		return key, source, nil
 	}
@@ -51,10 +51,6 @@ func ResolveSecret(inline, file, env string) (key, source string, err error) {
 }
 
 func readSecretFile(path string) (string, error) {
-	// secretref trims the path, which would open a different file.
-	if strings.TrimSpace(path) != path {
-		return "", errors.New("path must not start or end with whitespace")
-	}
 	if path != "~" && !strings.HasPrefix(path, "~/") && !filepath.IsAbs(path) {
 		return "", errors.New("must use an absolute path or ~/ path")
 	}

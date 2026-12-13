@@ -311,6 +311,21 @@ func TestHealthIncludesSafeEmbeddingCredentialWarning(t *testing.T) {
 	assert.True(t, body.Embeddings.LastSuccessAt.Equal(last), "credential state must not replace reconciliation time")
 }
 
+func TestHealthOmitsEmbeddingKeyFilePath(t *testing.T) {
+	d := openTestDB(t)
+	emb, err := embedding.New(embedding.Config{BaseURL: "http://127.0.0.1:9", Model: "m", Dims: 2})
+	require.NoError(t, err)
+	keyFile := filepath.Join(t.TempDir(), "missing", "embedding.key")
+	emb.SetCredential(config.EmbeddingsConfig{APIKeyFile: keyFile}.ResolveCredential())
+	ts := startTestServer(t, daemon.ServerConfig{DB: d.db, StartedAt: d.now, Embedder: emb, ReconcilerHealth: func() daemon.ReconcilerHealth {
+		return daemon.ReconcilerHealth{Configured: true}
+	}})
+	resp, raw := doReq(t, ts, http.MethodGet, "/api/v1/health", nil, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	assert.Contains(t, string(raw), `"credential_source":"file"`)
+	assert.NotContains(t, string(raw), "embedding.key")
+}
+
 func TestHealthReportsDocbankKeySource(t *testing.T) {
 	keyFile := filepath.Join(t.TempDir(), "missing", "docbank.key")
 	for _, tc := range []struct {

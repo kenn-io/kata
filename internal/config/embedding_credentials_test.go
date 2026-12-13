@@ -26,13 +26,13 @@ func TestEmbeddingCredentialResolution(t *testing.T) {
 		local                                        bool
 	}{
 		{name: "inline precedence", inline: "inline-secret", file: path, env: "EXAMPLE_EMBEDDING_KEY", key: "inline-secret", source: "inline"},
-		{name: "file precedence", file: path, env: "EXAMPLE_EMBEDDING_KEY", key: "file-secret", source: "file:" + path},
-		{name: "tilde", file: "~/embedding.key", key: "file-secret", source: "file:~/embedding.key"},
+		{name: "file precedence", file: path, env: "EXAMPLE_EMBEDDING_KEY", key: "file-secret", source: "file"},
+		{name: "tilde", file: "~/embedding.key", key: "file-secret", source: "file"},
 		{name: "env", env: "EXAMPLE_EMBEDDING_KEY", key: "env-secret", source: "env:EXAMPLE_EMBEDDING_KEY"},
 		{name: "missing env", env: "EXAMPLE_UNSET_KEY", source: "env:EXAMPLE_UNSET_KEY", reason: "unset"},
-		{name: "missing file does not fall through", file: path + ".missing", env: "EXAMPLE_EMBEDDING_KEY", source: "file:" + path + ".missing", reason: "file is missing"},
-		{name: "relative file does not fall through", file: "embedding.key", env: "EXAMPLE_EMBEDDING_KEY", source: "file:embedding.key", reason: "absolute path"},
-		{name: "padded file path is not trimmed", file: path + " ", env: "EXAMPLE_EMBEDDING_KEY", source: "file:" + path + " ", reason: "whitespace"},
+		{name: "missing file does not fall through", file: path + ".missing", env: "EXAMPLE_EMBEDDING_KEY", source: "file", reason: "file is missing"},
+		{name: "relative file does not fall through", file: "embedding.key", env: "EXAMPLE_EMBEDDING_KEY", source: "file", reason: "absolute path"},
+		{name: "padded file path is trimmed", file: " " + path + " ", key: "file-secret", source: "file"},
 		{name: "no source allows keyless providers", source: "none"},
 		{name: "local ignores unavailable key file", local: true, file: path + ".missing"},
 	} {
@@ -40,6 +40,9 @@ func TestEmbeddingCredentialResolution(t *testing.T) {
 			c := (EmbeddingsConfig{Local: tt.local, APIKey: tt.inline, APIKeyFile: tt.file, APIKeyEnv: tt.env}).ResolveCredential()
 			if c.Key != tt.key || c.Source != tt.source || !strings.Contains(c.Reason, tt.reason) || (tt.reason == "" && c.Reason != "") {
 				t.Fatalf("unexpected credential: source=%q reason=%q key matches=%t", c.Source, c.Reason, c.Key == tt.key)
+			}
+			if strings.Contains(c.Reason, home) || strings.Contains(c.Source, home) {
+				t.Fatal("credential exposes the file path")
 			}
 			if strings.Contains(c.Reason, "secret") {
 				t.Fatal("reason contains secret")
@@ -73,7 +76,7 @@ func TestEmbeddingCredentialFileSafety(t *testing.T) {
 				t.Fatal(err)
 			}
 			c := (EmbeddingsConfig{APIKeyFile: path, APIKeyEnv: "EXAMPLE_EMBEDDING_KEY"}).ResolveCredential() //nolint:gosec // G101: synthetic environment variable name, not a credential.
-			if c.Key != "" || c.Source != "file:"+path || !strings.Contains(c.Reason, tt.reason) {
+			if c.Key != "" || c.Source != "file" || !strings.Contains(c.Reason, tt.reason) {
 				t.Fatalf("unexpected reason %q", c.Reason)
 			}
 			_, _, err := ResolveSecret("", path, "")

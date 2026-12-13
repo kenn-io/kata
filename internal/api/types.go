@@ -104,7 +104,7 @@ type DocbankHealth struct {
 	// Not an enum: a generated DocbankHealthCredential would take the Missing/Ok
 	// constant names from EmbeddingsHealthCredential in pkg/client.
 	Credential       string `json:"credential" doc:"Docbank API key state, ok or missing; an advisory warning that does not change health.ok."`
-	CredentialSource string `json:"credential_source,omitempty" doc:"Key source that failed: file:<path> or env:<NAME>; never the key value."`
+	CredentialSource string `json:"credential_source,omitempty" doc:"Key source that failed: file or env:<NAME>; never the key value."`
 	CredentialReason string `json:"credential_reason,omitempty" doc:"Why the key source cannot supply a key."`
 }
 
@@ -128,7 +128,7 @@ type DocbankProbe struct {
 type EmbeddingsHealth struct {
 	ErrorPresent     bool       `json:"error_present,omitempty,omitzero"`
 	Credential       string     `json:"credential,omitempty" enum:"missing,rejected,ok" doc:"Embedding credential state; an advisory warning that does not change health.ok."`
-	CredentialSource string     `json:"credential_source,omitempty" doc:"Selected credential source: inline, file:<path>, env:<NAME>, or none; never the key value."`
+	CredentialSource string     `json:"credential_source,omitempty" doc:"Selected credential source: inline, file, env:<NAME>, or none; never the key value."`
 	CredentialReason string     `json:"credential_reason,omitempty" doc:"Readable missing or rejected credential reason, without provider response bodies."`
 	LastError        string     `json:"last_error,omitempty" doc:"Sanitized credential rejection or built-in server setup failure; cleared after the next successful embedding call."`
 	LastErrorAt      *time.Time `json:"last_error_at,omitempty" doc:"Time of the credential rejection or built-in server setup failure; cleared after the next successful embedding call."`
