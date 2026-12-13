@@ -110,6 +110,14 @@ describe('AppShell', () => {
       })
     })
 
+    test('drops the status it added from Logbook when cleared', async () => {
+      const route: AppRoute = { kind: 'kata', view: 'logbook', graph: false, filters }
+      const { type } = renderSearch(route)
+
+      await type('s')
+      expect((await type('')).filters.status).toEqual([])
+    })
+
     test('keeps the project when search by meaning is off', async () => {
       const route: AppRoute = { kind: 'kata', projectUID, graph: false, filters }
       const { type } = renderSearch(route, false)
