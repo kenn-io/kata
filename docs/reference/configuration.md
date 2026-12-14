@@ -614,11 +614,13 @@ marker shows it runs under omp, which cuts every output line at 768 bytes. Other
 harnesses checked (pi, Claude Code, Codex, Gemini CLI, opencode) keep long lines
 whole, so Kata leaves lines whole there and when no harness is detected.
 
-`KATA_AGENT_LINE_WIDTH` and `KATA_AGENT_INDEX_THRESHOLD` override the file. A
-value that is out of range or not a whole number prints a `warning:` line on
-stderr and is skipped, so the next source applies; the command still succeeds.
-The daemon ignores `[agent_output]`, and the settings do not change `--json`,
-human output, or API responses.
+`KATA_AGENT_LINE_WIDTH` and `KATA_AGENT_INDEX_THRESHOLD` override the file.
+Mistakes print a `warning:` line on stderr and the command still succeeds: a
+value out of range, or an environment value that is not a whole number, is
+skipped so the next source applies, and an `[agent_output]` section that cannot
+be read (a misspelled key, a value that is not a number) is skipped as a whole.
+`kata doctor` reports these mistakes. The daemon ignores `[agent_output]`, and
+the settings do not change `--json`, human output, or API responses.
 
 ## TUI preferences
 

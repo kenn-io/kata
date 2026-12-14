@@ -69,7 +69,7 @@ func TestPrintShowAgentAddsIndexOnlyAboveThreshold(t *testing.T) {
 		"- handle=c:aaaaaa uid=01JCCCCCCCCCCCCCCCCCCCAAAA author=alice created_at=2026-12-14T10:00:00Z bytes=2008 excerpt=\"alice reports:" + strings.Repeat(" x", 33) + "\"\n" +
 		"- handle=c:bbbbbb uid=01JCCCCCCCCCCCCCCCCCCCBBBB author=bob created_at=2026-12-14T10:01:00Z bytes=2006 reply_kind=answer reply_to=c:aaaaaa excerpt=\"bob reports:" + strings.Repeat(" x", 34) + "\"\n" +
 		"- handle=c:cccccc uid=01JCCCCCCCCCCCCCCCCCCCCCCC author=carol created_at=2026-12-14T10:02:00Z bytes=2008 excerpt=\"carol reports:" + strings.Repeat(" x", 33) + "\"\n" +
-		"Hint: read one comment with --comment <handle>, or the newest with --comment last\n"
+		"Hint: read one comment with kata show abc4 --comment <handle>, or the newest with --comment last\n"
 
 	over := renderAgentView(t, b, showView{agent: agentOutputSettings{indexThreshold: 4096}})
 	require.Contains(t, over, wantIndex)
@@ -95,18 +95,27 @@ func TestPrintShowAgentCommentSelections(t *testing.T) {
 	assert.NotContains(t, none, "Comment-Index:")
 	assert.NotContains(t, none, "Comments:")
 
-	b.Comments = b.Comments[2:]
-	one := renderAgentView(t, b, showView{oneComment: true})
+	// One comment over the threshold needs no index pointing back at itself.
+	b.Comments = b.Comments[:1]
+	b.Comments[0].Body = strings.Repeat("y ", 10000)
+	one := renderAgentView(t, b, showView{oneComment: true, agent: agentOutputSettings{indexThreshold: 4096}})
 	assert.NotContains(t, one, "Body:")
-	assert.NotContains(t, one, "The callback")
-	assert.Contains(t, one, "Comments:\n- uid=01JCCCCCCCCCCCCCCCCCCCCCCC author=carol")
+	assert.NotContains(t, one, "Comment-Index:")
+	assert.Contains(t, one, "Comments:\n- uid=01JCCCCCCCCCCCCCCCCCCCAAAA author=alice")
 }
 
-func TestPrintShowAgentThreadCapPrintsNext(t *testing.T) {
+func TestThreadNextSinceSkipsARootSortedLast(t *testing.T) {
+	// Federation can give the root a later timestamp than its replies; the
+	// daemon then keeps it as the last comment of the capped page, and a
+	// --since at the root would skip the replies it left out.
 	b := agentViewFixture()
-	b.CommentsTruncated = true
+	b.Comments[0].Reply = &commentref.Link{Kind: "reply", UID: b.Comments[2].UID}
+	b.Comments[1].Reply = &commentref.Link{Kind: "reply", UID: b.Comments[2].UID}
+	b.Comments[2].Reply = nil
 
-	out := renderAgentView(t, b, showView{next: "kata show --since c:cccccc --agent --thread c:aaaaaa -- abc4"})
+	assert.Equal(t, "c:bbbbbb", threadNextSince(b))
 
-	assert.Contains(t, out, "\nComments truncated: true\nNext: kata show --since c:cccccc --agent --thread c:aaaaaa -- abc4\n")
+	b.Comments[2].Reply = &commentref.Link{Kind: "reply", UID: b.Comments[0].UID}
+	b.Comments[0].Reply = nil
+	assert.Equal(t, "c:cccccc", threadNextSince(b))
 }

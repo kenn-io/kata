@@ -76,6 +76,14 @@ func TestResolveAgentOutputIgnoresInvalidValuesWithWarning(t *testing.T) {
 		assert.Equal(t, 720, got.lineWidth)
 		assert.Equal(t, []string{"ignoring [agent_output] line_width = 79: want 0 or a whole number of at least 80"}, warnings)
 	})
+	t.Run("malformed config file is skipped", func(t *testing.T) {
+		agentOutputHome(t, "[agent_output\nline_width = 100\n")
+		t.Setenv("OMPCODE", "1")
+		got, warnings := resolveAgentOutputForTest(t)
+		assert.Equal(t, agentOutputSettings{lineWidth: 720, indexThreshold: 16384}, got)
+		require.Len(t, warnings, 1)
+		assert.Contains(t, warnings[0], "ignoring [agent_output]: parse ")
+	})
 	t.Run("unreadable section is skipped", func(t *testing.T) {
 		agentOutputHome(t, "[agent_output]\nline_wdth = 100\n")
 		got, warnings := resolveAgentOutputForTest(t)

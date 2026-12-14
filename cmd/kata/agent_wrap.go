@@ -12,7 +12,8 @@ import (
 )
 
 // agentWrapMarker ends each piece of a line split where no space break is
-// safe. Removing every " ⏎\n" restores the original line.
+// safe. Removing the " ⏎\n" Kata added restores the original line; a line
+// whose own text ends in " ⏎" is left as it is.
 const agentWrapMarker = " ⏎"
 
 // agentWrapMinRoom is the least room left after a line's Markdown prefix for
@@ -121,16 +122,33 @@ func softWrapLine(b *strings.Builder, prefix, rest string, width int) {
 	b.WriteString(rest)
 }
 
-// softBreak returns the last space within room where a line may end: one that
-// follows neither a space nor a backslash (either would make a Markdown hard
-// break) and has text after it. It returns 0 when there is none.
+// softBreak returns the last space within room where a line may end without
+// changing how the paragraph renders. The line must not end in a backslash or
+// a space (a Markdown hard break) or in what reads as agentWrapMarker, and the
+// next line must have text that cannot start a new block. It returns 0 when
+// there is no such space.
 func softBreak(rest string, room int) int {
 	for i := min(room, len(rest)-1); i > 0; i-- {
-		if rest[i] == ' ' && rest[i-1] != ' ' && rest[i-1] != '\\' && strings.TrimLeft(rest[i:], " ") != "" {
+		if rest[i] != ' ' || rest[i-1] == ' ' || rest[i-1] == '\\' || strings.HasSuffix(rest[:i], agentWrapMarker) {
+			continue
+		}
+		if next := strings.TrimLeft(rest[i:], " "); next != "" && !startsMarkdownBlock(next) {
 			return i
 		}
 	}
 	return 0
+}
+
+// startsMarkdownBlock reports whether a line beginning with s could end the
+// paragraph above it: a list item, quote, heading, fence, HTML block, table
+// row, thematic break or setext underline. It errs towards true; a line that
+// is refused here is only wrapped elsewhere or split.
+func startsMarkdownBlock(s string) bool {
+	if strings.ContainsRune("-+*>#=<|~`_", rune(s[0])) {
+		return true
+	}
+	digits := len(s) - len(strings.TrimLeft(s, "0123456789"))
+	return digits > 0 && digits < len(s) && (s[digits] == '.' || s[digits] == ')')
 }
 
 // hardSplitLine writes line in pieces of at most width bytes, marker included,

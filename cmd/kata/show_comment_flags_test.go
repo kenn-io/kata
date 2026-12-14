@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -40,14 +41,41 @@ func TestShowCommentFlagReadsOneComment(t *testing.T) {
 	assert.Contains(t, first, "first comment")
 	assert.NotContains(t, first, "second comment")
 
+	// The handle the index prints reads the same comment.
+	index := runCLI(t, env, dir, "--agent", "show", issue.ShortID, "--comments", "index")
+	handle := regexp.MustCompile(`(?m)^- handle=(c:[0-9a-z]+) uid=` + comments[1].UID).FindStringSubmatch(index)
+	require.Len(t, handle, 2, index)
+	second := runCLI(t, env, dir, "--agent", "show", issue.ShortID, "--comment", handle[1])
+	assert.Contains(t, second, "second comment")
+	assert.NotContains(t, second, "first comment")
+
 	human := runCLI(t, env, dir, "show", issue.ShortID, "--comment", "last")
 	assert.Contains(t, human, "second comment")
 	assert.NotContains(t, human, "first comment")
 	assert.NotContains(t, human, "issue body text")
 
 	_, err := runCLICapture(t, env, dir, "--agent", "show", issue.ShortID, "--comment", "c:zzzzzz")
-	cliErr := requireCLIError(t, err, ExitUsage)
+	cliErr := requireCLIError(t, err, ExitNotFound)
 	assert.Contains(t, cliErr.Message, `"c:zzzzzz"`)
+}
+
+func TestShowCommentFlagReadsAnotherIssuesReplyFromTheIndex(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	issue, root := createShowFlagsIssue(t, env, pid, "body", "question here")
+	other, _ := createShowFlagsIssue(t, env, pid, "other body")
+	_, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{
+		IssueID: other.ID, Author: "responder", Body: "answer from the other issue",
+		ReplyToUID: root[0].UID, ReplyKind: "reply",
+	})
+	require.NoError(t, err)
+
+	index := runCLI(t, env, dir, "--agent", "show", issue.ShortID, "--thread", root[0].UID, "--comments", "index")
+	handle := regexp.MustCompile(`(?m)^- handle=(` + other.ShortID + `:[0-9a-z]+) `).FindStringSubmatch(index)
+	require.Len(t, handle, 2, index)
+
+	out := runCLI(t, env, dir, "--agent", "show", issue.ShortID, "--comment", handle[1])
+	assert.Contains(t, out, "answer from the other issue")
+	assert.NotContains(t, out, "question here")
 }
 
 func TestShowCommentFlagsRejectStructuredAndCombinedSelections(t *testing.T) {

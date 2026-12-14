@@ -402,9 +402,12 @@ cookie is refreshed in the same request.
 - Paragraph lines, including those in list items and blockquotes, wrap at
   spaces. A list item's continuation is indented to its text and a quote's
   repeats `> `, so the Markdown renders the same.
+- A wrapped line never starts with text that would begin a new block (a list
+  marker, `>`, `#`, a fence) and never ends in a backslash or a space.
 - Other lines that are too long (code, table rows, headings, HTML) and words
   longer than the width are split, and each piece ends with ` ⏎`. Joining the
-  next line onto a line that ends in ` ⏎` restores it.
+  next line onto a line that ends in ` ⏎` restores it. A soft wrap never ends a
+  line that way, but text that already ends a line in ` ⏎` is printed as it is.
 - Use `kata show <ref> --json` for the exact stored text, for example before
   editing a description.
 
@@ -423,8 +426,10 @@ Hint: read one comment with --comment <handle>, or the newest with --comment las
 
 `bytes` is the comment's stored size and `excerpt` its first 80 bytes. Replies
 add `reply_kind` and `reply_to`. A harness that keeps only the start and end of
-a long output still shows the description, the index, and the newest comments;
-read any comment it dropped with `kata show <ref> --comment <handle> --agent`.
+a long output keeps the index at the start, unless the description alone fills
+that part, and the newest comments at the end. Read a comment it dropped with
+`kata show <ref> --comment <handle> --agent`; every handle in the index works
+there, including replies from other issues in a `--thread` read.
 
 `--comments index` prints this section instead of the comments whatever the
 size, and `--comments none` prints neither. `--comment <handle|last>` prints the

@@ -101,6 +101,11 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 	default:
 		return &cliError{Message: "--comments must be all, index or none", Kind: kindUsage, ExitCode: ExitUsage}
 	}
+	if opts.Comment != "" && opts.Comment != "last" {
+		// The daemon resolves every handle form show prints, other issues'
+		// thread replies included; the thread's root is the named comment.
+		opts.Selectors.Thread = opts.Comment
+	}
 	ctx, baseURL, pid, ref, err := resolveIssueRefForCommand(cmd, issueRef)
 	if err != nil {
 		return err
@@ -141,6 +146,9 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 		opts.Selectors.Inbound = actor
 	}
 	_, bs, err := fetchMetaIssue(ctx, client, baseURL, pid, ref.RefForAPI, opts.Selectors)
+	if ce, ok := errors.AsType[*cliError](err); ok && opts.Comment != "" && (ce.Code == "comment_not_found" || ce.Code == "ambiguous_comment") {
+		ce.Message = fmt.Sprintf("--comment %q: %s", opts.Comment, ce.Message)
+	}
 	if err != nil {
 		return err
 	}
@@ -186,7 +194,7 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 	b.Recurrence = recurrence
 	view := showView{comments: opts.Comments, oneComment: opts.Comment != ""}
 	if view.oneComment {
-		c, err := selectShowComment(b, ref.ProjectName, opts.Comment)
+		c, err := pickShowComment(b, opts.Comment)
 		if err != nil {
 			return err
 		}
@@ -197,9 +205,7 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "warning: "+message)
 		})
 		if b.CommentsTruncated && len(b.Comments) > 0 {
-			last := b.Comments[len(b.Comments)-1]
-			since := cmp.Or(commentref.HandleForIssue(last.Handle, last.IssueUID, last.IssueShortID, b.Issue.UID), last.UID)
-			commands, err := retryCommand(cmd, "show", []string{"--since", since}, []string{"thread", "kind", "comments"})
+			commands, err := retryCommand(cmd, "show", []string{"--since", threadNextSince(b)}, []string{"thread", "kind", "comments"})
 			if err != nil {
 				return err
 			}
@@ -228,33 +234,51 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 	)
 }
 
-// selectShowComment picks --comment's comment from the issue's comments: the
-// newest for "last", otherwise the one its reference names.
-func selectShowComment(b showResponseForCLI, project, input string) (cliShowComment, error) {
-	usage := func(message string) error { return &cliError{Message: message, Kind: kindUsage, ExitCode: ExitUsage} }
+// pickShowComment returns --comment's comment: the newest for "last", else the
+// root of the thread the daemon read for the reference.
+func pickShowComment(b showResponseForCLI, input string) (cliShowComment, error) {
 	if input == "last" {
 		if len(b.Comments) == 0 {
-			return cliShowComment{}, usage(b.Issue.ShortID + " has no comments")
+			return cliShowComment{}, &cliError{Message: b.Issue.ShortID + " has no comments", Kind: kindUsage, ExitCode: ExitUsage}
 		}
 		return b.Comments[len(b.Comments)-1], nil
 	}
-	records := make([]commentref.Record, len(b.Comments))
-	for i, c := range b.Comments {
-		records[i].UID = c.UID
-		records[i].IssueUID = cmp.Or(c.IssueUID, b.Issue.UID)
-		records[i].IssueShortID = c.IssueShortID
+	root := threadRoot(b.Comments)
+	i := slices.IndexFunc(b.Comments, func(c cliShowComment) bool { return c.UID == root })
+	if i < 0 {
+		return cliShowComment{}, &cliError{Message: fmt.Sprintf("--comment %q: comment not found", input), Kind: kindNotFound, ExitCode: ExitNotFound}
 	}
-	found, err := commentref.Resolve(records, b.Issue.UID, input, project)
-	switch {
-	case errors.Is(err, commentref.ErrNotFound):
-		return cliShowComment{}, usage(fmt.Sprintf("--comment %q matches no comment on %s", input, b.Issue.ShortID))
-	case errors.Is(err, commentref.ErrAmbiguous):
-		return cliShowComment{}, usage(fmt.Sprintf("--comment %q matches more than one comment on %s; use the full comment UID", input, b.Issue.ShortID))
-	case err != nil:
-		return cliShowComment{}, usage(fmt.Sprintf("--comment %q: %v", input, err))
-	}
-	i := slices.IndexFunc(b.Comments, func(c cliShowComment) bool { return c.UID == found.UID })
 	return b.Comments[i], nil
+}
+
+// threadRoot returns the UID of the comment a --thread read starts from: the
+// one whose reply target is not in the thread. It is "" for no comments.
+func threadRoot(comments []cliShowComment) string {
+	in := make(map[string]bool, len(comments))
+	for _, c := range comments {
+		in[c.UID] = true
+	}
+	for _, c := range comments {
+		if c.Reply == nil || !in[c.Reply.UID] {
+			return c.UID
+		}
+	}
+	return ""
+}
+
+// threadNextSince is the --since reference that continues a capped thread:
+// the last comment shown other than the root, which the daemon keeps in the
+// page even when its timestamp sorts it after replies it left out.
+func threadNextSince(b showResponseForCLI) string {
+	root := threadRoot(b.Comments)
+	last := b.Comments[len(b.Comments)-1]
+	for i := len(b.Comments) - 1; i >= 0; i-- {
+		if b.Comments[i].UID != root {
+			last = b.Comments[i]
+			break
+		}
+	}
+	return cmp.Or(commentref.HandleForIssue(last.Handle, last.IssueUID, last.IssueShortID, b.Issue.UID), last.UID)
 }
 
 func printShowHuman(
@@ -820,7 +844,7 @@ func printShowAgent(out io.Writer, b showResponseForCLI, subjectProject, operati
 		}
 	}
 	threshold := view.agent.indexThreshold
-	index := len(b.Comments) > 0 && (view.comments == "index" ||
+	index := len(b.Comments) > 0 && !view.oneComment && (view.comments == "index" ||
 		view.comments != "none" && threshold > 0 && head.Len()+tail.Len() > threshold)
 	if _, err := head.WriteTo(out); err != nil {
 		return err
@@ -858,7 +882,7 @@ func writeAgentCommentIndex(w io.Writer, b showResponseForCLI) error {
 			return err
 		}
 	}
-	_, err := fmt.Fprintln(w, "Hint: read one comment with --comment <handle>, or the newest with --comment last")
+	_, err := fmt.Fprintf(w, "Hint: read one comment with kata show %s --comment <handle>, or the newest with --comment last\n", b.Issue.ShortID)
 	return err
 }
 

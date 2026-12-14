@@ -46,6 +46,22 @@ func TestWrapAgentTextSplitsUnwrappableLinesWithMarker(t *testing.T) {
 			in:   "| a | b |\n|---|---|\n| one two three | four five six seven |",
 			want: "| a | b |\n|---|---|\n| one two three | four fiv ⏎\ne six seven |",
 		},
+		"indented code": {
+			in:   "text\n\n    echo one two three four five six seven",
+			want: "text\n\n    echo one two three fou ⏎\nr five six seven",
+		},
+		"HTML block": {
+			in:   "<div>\none two three four five six seven eight\n</div>",
+			want: "<div>\none two three four five si ⏎\nx seven eight\n</div>",
+		},
+		"link reference definition": {
+			in:   "[ref]: https://example.com/a/b/c/d/e \"some title\"",
+			want: "[ref]: https://example.com ⏎\n/a/b/c/d/e \"some title\"",
+		},
+		"fence closed by a longer fence": {
+			in:   "````\n```\necho one two three four five six seven\n````",
+			want: "````\n```\necho one two three four fi ⏎\nve six seven\n````",
+		},
 		"long word in prose": {
 			in:   "see https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa now",
 			want: "see\nhttps://example.com/aaaaaa ⏎\naaaaaaaaaaaaaaaaaaaaaaaaaa ⏎\naaaaaaaa now",
@@ -59,6 +75,30 @@ func TestWrapAgentTextSplitsUnwrappableLinesWithMarker(t *testing.T) {
 			assert.Equal(t, strings.Fields(tc.in), strings.Fields(strings.ReplaceAll(out, " ⏎\n", "")), "removing the markers restores the words")
 		})
 	}
+}
+
+func TestWrapAgentTextNeverStartsABlockOnAWrappedLine(t *testing.T) {
+	// Each next word would begin a quote, list item, heading, fence, ordered
+	// list, setext underline or HTML block if it started a line, which would
+	// end the paragraph; the wrap breaks one word earlier instead.
+	for _, word := range []string{">", "-", "*", "+", "#", "```", "1.", "2)", "=", "<div>", "|"} {
+		t.Run(word, func(t *testing.T) {
+			in := "aaaa bbbb cccc dddd eeee ffff " + word + " gggg hhhh"
+
+			out, wrapped := wrapAgentText(in, 30)
+
+			assert.True(t, wrapped)
+			assert.Equal(t, "aaaa bbbb cccc dddd eeee\nffff "+word+" gggg hhhh", out)
+		})
+	}
+}
+
+func TestWrapAgentTextDoesNotEndALineWithAMarkerLookalike(t *testing.T) {
+	// A soft break after a literal "⏎" would read as a split to be joined.
+	out, wrapped := wrapAgentText("press the key marked ⏎ to accept the change", 25)
+
+	assert.True(t, wrapped)
+	assert.Equal(t, "press the key marked\n⏎ to accept the change", out)
 }
 
 func TestWrapAgentTextNeverSplitsInsideACharacter(t *testing.T) {
