@@ -45,6 +45,7 @@ import (
 	"go.kenn.io/kata/internal/linearsync"
 	"go.kenn.io/kata/internal/notionsync"
 	"go.kenn.io/kata/internal/planesync"
+	"go.kenn.io/kata/internal/roamsync"
 	"go.kenn.io/kata/internal/rootbridge"
 	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/telemetry"
@@ -1866,6 +1867,17 @@ func runDaemonProcess(
 	tickTickSyncWake := startTickTickSyncRunner(
 		ctx, workers, waitableDrainAdmission, store, tickTickSyncFetcher, publisher, daemonLog, tickTickSyncProgress,
 	)
+	roamProgress := issuesync.NewProgressTracker()
+	roamProgress.OnResult = syncOutcome
+	var roamWake func()
+	if dcfg.RoamResearchSync.Graph != "" {
+		roamWake = startIssueSyncRunner(ctx, workers, daemonLog, roamsync.Provider, func(wake <-chan struct{}, logger *slog.Logger) issueSyncDaemonRunner {
+			return issuesync.NewRunner(issuesync.RunnerConfig{
+				Store: store, Adapter: roamsync.NewAdapter(dcfg.RoamResearchSync), Progress: roamProgress, Logger: logger,
+				Interval: 30 * time.Second, Wake: wake, DrainAdmission: waitableDrainAdmission,
+			})
+		})
+	}
 	gitLabSyncFetcher := newConfiguredGitLabSyncFetcher(dcfg.GitLabSync)
 	gitLabSyncProgress := issuesync.NewProgressTracker()
 	gitLabSyncProgress.OnResult = syncOutcome
@@ -2059,6 +2071,9 @@ func runDaemonProcess(
 			SiblingBurstEnabled: dcfg.Close.Throttle.ThrottleEnabled(),
 			SiblingBurstWindow:  closeThrottleWindow,
 		},
+		RoamResearchSyncProgress:      roamProgress,
+		RoamResearchSyncConfig:        dcfg.RoamResearchSync,
+		RoamResearchSyncWake:          roamWake,
 		FileEvidence:                  dcfg.FileEvidence,
 		Auth:                          dcfg.Auth,
 		WebSessions:                   webSessions,

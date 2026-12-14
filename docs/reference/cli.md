@@ -2063,6 +2063,23 @@ host-scoped credentials otherwise. Two-way mode sends explicit close and reopen
 actions. For hierarchy, host trust, and recovery, see
 [GitLab sync](../operations/gitlab-sync.md).
 
+### Roam Research
+
+```sh
+kata sync roam-research enable [--graph notes] [--transport local|mcp] [--endpoint URL] [--status-sync outbound] [--interval 1m]
+kata sync roam-research link abc4 ab12cDEF9
+kata sync roam-research status
+kata sync roam-research once
+kata sync roam-research unlink abc4
+kata sync roam-research disable
+```
+
+The daemon selects the graph, transport and endpoint in `[roam_research_sync]`.
+Any supplied flags must match those settings. Link an existing issue to a
+block UID to send subsequent closes and reopens. Unlink discards its pending
+change. There is no import or publish command for Roam. See
+[Roam Research sync](../operations/roam-research-sync.md).
+
 ### TickTick
 
 ```sh

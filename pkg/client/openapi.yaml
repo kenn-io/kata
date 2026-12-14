@@ -2878,6 +2878,7 @@ components:
           enum:
             - one-way
             - two-way
+            - outbound
           type: string
       type: object
     EnableProjectFederationRequestBody:
@@ -4984,6 +4985,28 @@ components:
         - title
         - status
       type: object
+    IssueStatusLinkBody:
+      properties:
+        external_id:
+          type: string
+        issue_ref:
+          type: string
+        issue_uid:
+          type: string
+        provider:
+          type: string
+        result:
+          type: string
+        source_key:
+          type: string
+      required:
+        - provider
+        - issue_uid
+        - issue_ref
+        - source_key
+        - external_id
+        - result
+      type: object
     IssueStruct:
       properties:
         project_uid:
@@ -5238,6 +5261,21 @@ components:
           items:
             $ref: "#/components/schemas/LinkPeer"
           type: array
+      type: object
+    LinkIssueStatusBody:
+      additionalProperties: false
+      properties:
+        actor:
+          type: string
+        external_id:
+          minLength: 1
+          type: string
+        issue_ref:
+          minLength: 1
+          type: string
+      required:
+        - issue_ref
+        - external_id
       type: object
     LinkOut:
       properties:
@@ -9579,6 +9617,17 @@ components:
         expected_owner:
           type: string
       type: object
+    UnlinkIssueStatusBody:
+      additionalProperties: false
+      properties:
+        actor:
+          type: string
+        issue_ref:
+          minLength: 1
+          type: string
+      required:
+        - issue_ref
+      type: object
     UpdateLabelsRequestBody:
       additionalProperties: false
       properties:
@@ -9670,7 +9719,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.130.0
+  version: 0.131.0
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:
@@ -13813,6 +13862,40 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
           description: Error
+  /api/v1/projects/{project_id}/issue-sync/{provider}/link:
+    post:
+      operationId: linkIssueStatus
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema:
+            format: int64
+            type: integer
+        - in: path
+          name: provider
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LinkIssueStatusBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IssueStatusLinkBody"
+          description: OK
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Error
   /api/v1/projects/{project_id}/issue-sync/{provider}/once:
     post:
       operationId: runIssueSyncOnce
@@ -13902,6 +13985,40 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/IssueSyncBody"
+          description: OK
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Error
+  /api/v1/projects/{project_id}/issue-sync/{provider}/unlink:
+    post:
+      operationId: unlinkIssueStatus
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema:
+            format: int64
+            type: integer
+        - in: path
+          name: provider
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UnlinkIssueStatusBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IssueStatusLinkBody"
           description: OK
         default:
           content:

@@ -601,6 +601,16 @@
       "permanent": true
     },
     {
+      "source": "/operations/roam-research-sync/",
+      "destination": "/docs/operations/roam-research-sync/",
+      "permanent": true
+    },
+    {
+      "source": "/operations/roam-research-sync.md",
+      "destination": "/docs/operations/roam-research-sync.md",
+      "permanent": true
+    },
+    {
       "source": "/guide/project-relays/",
       "destination": "/docs/guide/project-relays/",
       "permanent": true

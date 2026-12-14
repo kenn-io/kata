@@ -80,12 +80,12 @@ func (r *Runner) runStatuses(ctx context.Context, binding db.IssueSyncBinding, s
 	}
 	// One-way bindings take status from content imports, as before two-way
 	// sync existed, so a local change stays until the provider changes.
-	if mode != "two-way" {
+	if !db.IssueStatusDelivers(mode) {
 		return binding, false, nil
 	}
 	adapter, ok := r.config.Adapter.(StatusAdapter)
 	if !ok {
-		return binding, true, &StatusError{Message: "provider does not support two-way status sync", Blocked: true}
+		return binding, true, &StatusError{Message: "provider does not support status delivery", Blocked: true}
 	}
 	statusCtx, cancel := context.WithTimeout(ctx, statusRunTimeout)
 	defer cancel()
@@ -94,7 +94,7 @@ func (r *Runner) runStatuses(ctx context.Context, binding db.IssueSyncBinding, s
 		return binding, true, err
 	}
 	if run == nil {
-		return binding, true, &StatusError{Message: "provider does not support two-way status sync", Blocked: true}
+		return binding, true, &StatusError{Message: "provider does not support status delivery", Blocked: true}
 	}
 	reader, readOK := r.config.Store.(db.IssueStatusReader)
 	writer, writeOK := r.config.Store.(db.IssueStatusWriter)
@@ -111,7 +111,7 @@ func (r *Runner) runStatuses(ctx context.Context, binding db.IssueSyncBinding, s
 		guard:   db.IssueSyncImportGuard{BindingID: binding.ID, Provider: binding.Provider, StartedAt: startedAt, BindingUpdatedAt: new(binding.UpdatedAt)},
 		binding: binding, state: state, startedAt: startedAt, eventFork: eventFork, updated: statusUpdated,
 	}
-	err = pass.execute()
+	err = pass.execute(mode)
 	return pass.binding, true, err
 }
 
@@ -132,8 +132,13 @@ type statusPass struct {
 	updated   *int
 }
 
-func (p *statusPass) execute() error {
+func (p *statusPass) execute(mode string) error {
 	var failures []error
+	if mode == "outbound" {
+		// A write includes its own verification. Never scan for inbound changes.
+		_, err := p.lap(true, map[int64]bool{}, &failures)
+		return errors.Join(append(failures, err)...)
+	}
 	if locatorRun, ok := p.run.(StatusLocatorRun); ok {
 		if err := p.refreshLocators(locatorRun); err != nil {
 			failures = append(failures, err)

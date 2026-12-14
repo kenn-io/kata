@@ -138,3 +138,12 @@ func TestServerDoesNotServeDefaultOpenAPIJSON(t *testing.T) {
 		}
 	}
 }
+
+func TestRoamResearchLinkHostPolicy(t *testing.T) {
+	for _, operation := range []string{"linkIssueStatus", "unlinkIssueStatus"} {
+		policy, ok := hostOperationPolicy(operation)
+		if !ok || !policy.Mutation || !policy.restricted || policy.Kind != hostOperationIntegrationAdministration {
+			t.Errorf("unexpected host policy for %s: %+v", operation, policy)
+		}
+	}
+}

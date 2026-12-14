@@ -64,7 +64,7 @@ func (s *Store) observeIssueStatusTx(ctx context.Context, tx *sql.Tx, p db.Issue
 		if err := json.Unmarshal(binding.Config, &config); err != nil {
 			return false, nil, err
 		}
-		if config.Mode != "two-way" {
+		if !db.IssueStatusDelivers(config.Mode) {
 			return false, nil, db.ErrIssueSyncNotEnabled
 		}
 	}

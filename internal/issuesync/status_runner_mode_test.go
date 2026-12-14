@@ -161,3 +161,70 @@ func TestStatusRunnerSummarizesManyBlockedItems(t *testing.T) {
 	require.LessOrEqual(t, strings.Count(result.Status.LastError, "status read blocked"), 3)
 	require.Contains(t, result.Status.LastError, "17 more")
 }
+
+type outboundTestAdapter struct{ *statusTestAdapter }
+
+func (*outboundTestAdapter) Provider() string { return "roam-research" }
+
+func TestStatusRunnerOutboundDeliversOnlyPending(t *testing.T) {
+	ctx := t.Context()
+	s, b, ms, at := statusProviderFixture(t, 2, "roam-research")
+	b, err := s.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{
+		ProjectID: b.ProjectID, Provider: b.Provider, SourceKey: b.SourceKey, RemoteID: b.RemoteID,
+		DisplayName: b.DisplayName, Config: []byte(`{"status_sync":"outbound"}`), IntervalSeconds: 60,
+	})
+	require.NoError(t, err)
+	calls := 0
+	run := &statusTestRun{
+		read: func(context.Context, db.IssueStatusMapping) (StatusObservation, error) {
+			t.Fatal("outbound must never sweep or import a remote change")
+			return StatusObservation{}, nil
+		},
+		write: func(_ context.Context, m db.IssueStatusMapping, desired string, admit func() error) (StatusObservation, error) {
+			calls++
+			switch calls {
+			case 1:
+				return StatusObservation{}, &StatusError{Message: "Desktop unavailable", RetryAfter: time.Minute}
+			case 2:
+				return StatusObservation{}, &StatusError{Message: "authentication failed", AuthFailure: true, RetryAfter: time.Minute}
+			case 3:
+				return StatusObservation{}, &StatusError{Message: "malformed block"}
+			}
+			require.Equal(t, "closed", desired)
+			require.NoError(t, admit())
+			return observed("closed", at), nil
+		},
+	}
+	a := &outboundTestAdapter{statusAdapter(b, run)}
+	r := NewRunner(RunnerConfig{Store: s, Adapter: a, Clock: func() time.Time { return at }})
+	_, err = r.RunOnce(ctx, b.ID)
+	require.NoError(t, err)
+	require.Zero(t, calls)
+	for _, m := range ms {
+		_, _, _, err = s.CloseIssue(ctx, *m.Mapping.IssueID, "done", "worker", "Completed task", nil)
+		require.NoError(t, err)
+	}
+	_, err = r.RunOnce(ctx, b.ID)
+	require.ErrorContains(t, err, "Desktop unavailable")
+	require.Equal(t, 1, calls)
+	for _, m := range ms {
+		require.NotNil(t, privateMapping(t, s, m).PendingEventUID)
+	}
+	at = at.Add(2 * time.Minute)
+	_, err = r.RunOnce(ctx, b.ID)
+	require.ErrorContains(t, err, "authentication failed")
+	require.Equal(t, 2, calls)
+	at = at.Add(2 * time.Minute)
+	_, err = r.RunOnce(ctx, b.ID)
+	require.ErrorContains(t, err, "malformed block")
+	require.Equal(t, 4, calls)
+	require.NotNil(t, privateMapping(t, s, ms[0]).PendingEventUID)
+	require.Nil(t, privateMapping(t, s, ms[1]).PendingEventUID)
+	at = at.Add(2 * time.Minute)
+	_, err = r.RunOnce(ctx, b.ID)
+	require.NoError(t, err)
+	require.Equal(t, 5, calls)
+	for _, m := range ms {
+		require.Nil(t, privateMapping(t, s, m).PendingEventUID)
+	}
+}

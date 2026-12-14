@@ -91,6 +91,8 @@ type DaemonConfig struct {
 	TwentySync   TwentySyncConfig   `toml:"twenty_sync"`
 	TodoistSync  TodoistSyncConfig  `toml:"todoist_sync"`
 	TickTickSync TickTickSyncConfig `toml:"ticktick_sync"`
+	// RoamResearchSync pins the Desktop listener and graph on the daemon.
+	RoamResearchSync RoamResearchSyncConfig `toml:"roam_research_sync"`
 	// GitLabSync names the daemon-owned GitLab token variable and its host.
 	GitLabSync GitLabSyncConfig `toml:"gitlab_sync"`
 	// Connectors declares operator-controlled external root connector processes.
@@ -694,6 +696,10 @@ func readDaemonConfig(path string, mergeEnv, skipSupervisedAuth bool) (*DaemonCo
 		return nil, err
 	}
 	cfg.TickTickSync = tickTickSync
+	cfg.RoamResearchSync, err = NormalizeRoamResearchSyncConfig(cfg.RoamResearchSync)
+	if err != nil {
+		return nil, err
+	}
 	gitLabSync, err := NormalizeGitLabSyncConfig(cfg.GitLabSync)
 	if err != nil {
 		return nil, err

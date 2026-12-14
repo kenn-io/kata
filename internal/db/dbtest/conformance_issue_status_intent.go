@@ -17,8 +17,12 @@ func checkIssueStatusNativeIntent(t *testing.T, store db.Storage, backend Backen
 		QueryRowContext(context.Context, string, ...any) *sql.Row
 		ExecContext(context.Context, string, ...any) (sql.Result, error)
 	})
-	for _, provider := range []string{"notion", "github", "plane", "linear", "twenty", "todoist", "ticktick", "gitlab"} {
-		for _, mode := range []string{"", "one-way", "two-way", "paused"} {
+	for _, provider := range []string{"notion", "github", "plane", "linear", "twenty", "todoist", "ticktick", "gitlab", "roam-research"} {
+		modes := []string{"", "one-way", "two-way", "paused"}
+		if provider == "roam-research" {
+			modes = []string{"outbound", "paused"}
+		}
+		for _, mode := range modes {
 			fixture, err := createIssueFixture(ctx, store, fmt.Sprintf("example-%s-%s", provider, mode), "Mapped task", "worker", nil)
 			require.NoError(t, err)
 			config := `{}`
@@ -26,6 +30,9 @@ func checkIssueStatusNativeIntent(t *testing.T, store db.Storage, backend Backen
 				selected := mode
 				if mode == "paused" {
 					selected = "two-way"
+					if provider == "roam-research" {
+						selected = "outbound"
+					}
 				}
 				config = `{"status_sync":"` + selected + `"}`
 			}
@@ -57,7 +64,7 @@ func checkIssueStatusNativeIntent(t *testing.T, store db.Storage, backend Backen
 			require.NoError(t, err)
 			require.True(t, changed)
 			state := read()
-			if mode == "two-way" || mode == "paused" {
+			if mode == "two-way" || mode == "outbound" || mode == "paused" {
 				require.Equal(t, events[0].UID, state)
 			} else {
 				require.Empty(t, state)
@@ -70,7 +77,7 @@ func checkIssueStatusNativeIntent(t *testing.T, store db.Storage, backend Backen
 			require.NoError(t, err)
 			require.True(t, changed)
 			state = read()
-			if mode == "two-way" || mode == "paused" {
+			if mode == "two-way" || mode == "outbound" || mode == "paused" {
 				require.Equal(t, event.UID, state)
 			} else {
 				require.Empty(t, state)

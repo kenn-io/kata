@@ -82,7 +82,7 @@ func (s *Store) UpsertIssueSyncBinding(
 			if err != nil {
 				return err
 			}
-			if oldMode == "two-way" && nextMode == "one-way" {
+			if db.IssueStatusDelivers(oldMode) && nextMode == "one-way" {
 				if _, err := tx.ExecContext(ctx, `UPDATE import_mappings SET pending_event_uid=NULL WHERE project_id=$1 AND source=$2`, existing.ProjectID, existing.SourceKey); err != nil {
 					return err
 				}

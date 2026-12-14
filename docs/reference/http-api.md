@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-10
+last_edited: 2026-12-14
 ---
 
 # HTTP API schema
@@ -452,6 +452,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.131.0` | Adds outbound Roam Research sync and issue-sync link and unlink operations. |
 | `0.129.0` | `POST /api/v1/projects` accepts path-free init without `name` when a git alias is supplied: the daemon names the project from the remote, using a longer name when another remote holds the short one. |
 | `0.128.0` | Adds owner-only `GET` and `PUT /api/v1/projects/{project_id}/cron/access` for separate `define` and `observe` cron grants, and the `access` object on cron capabilities reports the caller's effective grants. Older daemons do not enforce or report these grants. |
 | `0.127.0` | Adds close-time claim verification (`confirmed`, `refuted`, `verify.required`), local file evidence (`file:<source>:<path>`), `GET /api/v1/projects/{project_id}/issues/{ref}/file-evidence`, and `verification`, `close_evidence`, and `close_event_uid` on issue `show`. |
@@ -1696,3 +1697,20 @@ accepts `interval` or `interval_seconds`. Tokens and the API origin are
 daemon-owned and rejected in request config. Enable reads the project to
 validate its kind, archive state, and permission before a guarded upsert. See
 [TickTick sync](../operations/ticktick-sync.md).
+
+Roam Research uses provider `roam-research`. Enable accepts only `outbound`
+for top-level `status_sync`, the default. Optional `config` fields `graph`,
+`transport` and `endpoint` must match the daemon configuration.
+
+Use integration management authority for the following Roam-only requests.
+
+| POST under `/api/v1/projects/{project_id}/issue-sync/roam-research/` | Body |
+| --- | --- |
+| `link` | `{"issue_ref":"abc4","external_id":"ab12cDEF9","actor":"operator"}` |
+| `unlink` | `{"issue_ref":"abc4","actor":"operator"}` |
+
+Both return the issue and block identity. The authenticated identity determines
+the actor where available. Repeating a link leaves the original mapping intact.
+Unlink discards any pending change. A live sync run can return 409
+`issue_sync_already_running` for a mapping change. See
+[Roam Research sync](../operations/roam-research-sync.md).

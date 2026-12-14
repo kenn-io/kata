@@ -205,7 +205,8 @@ side. See [Comparisons](guide/comparisons.md) for the trade-offs.
     [Twenty](operations/twenty-sync.md),
     [Todoist](operations/todoist-sync.md),
     [TickTick](operations/ticktick-sync.md), or
-    [Forgejo](operations/forgejo-connector.md).
+    [Forgejo](operations/forgejo-connector.md). Send close and reopen changes
+    to linked [Roam Research blocks](operations/roam-research-sync.md).
 
 </div>
 

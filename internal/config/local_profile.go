@@ -202,6 +202,7 @@ func LocalProfileEnvironment(profile LocalProfileConfig, autostart bool) ([]stri
 			profile.Config.TwentySync.TokenEnv,
 			profile.Config.TodoistSync.TokenEnv,
 			profile.Config.TickTickSync.TokenEnv,
+			profile.Config.RoamResearchSync.TokenEnv,
 			profile.Config.GitLabSync.TokenEnv,
 		)
 		for _, entry := range profile.Config.Daemons {

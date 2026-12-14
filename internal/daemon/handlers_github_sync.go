@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/githubsync"
 	"go.kenn.io/kata/internal/issuesync"
+	"go.kenn.io/kata/internal/roamsync"
 )
 
 const defaultGitHubSyncIntervalSeconds = 300
@@ -218,6 +219,8 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 				tracker = cfg.TwentySyncProgress
 			case issueSyncProviderTickTick:
 				tracker = cfg.TickTickSyncProgress
+			case roamsync.Provider:
+				tracker = cfg.RoamResearchSyncProgress
 			case issueSyncProviderGitLab:
 				tracker = cfg.GitLabSyncProgress
 			}
@@ -270,6 +273,8 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 			runner = twentySyncRunner(cfg)
 		case issueSyncProviderTickTick:
 			runner = tickTickSyncRunner(cfg)
+		case roamsync.Provider:
+			runner = roamResearchSyncRunner(cfg)
 		case issueSyncProviderGitLab:
 			runner = gitlabSyncRunner(cfg)
 		default:
@@ -323,6 +328,8 @@ func upsertAndWakeIssueSync(ctx context.Context, cfg ServerConfig, provider stri
 		wake = cfg.TwentySyncWake
 	case issueSyncProviderTickTick:
 		wake = cfg.TickTickSyncWake
+	case roamsync.Provider:
+		wake = cfg.RoamResearchSyncWake
 	case issueSyncProviderGitLab:
 		wake = cfg.GitLabSyncWake
 	}
@@ -337,7 +344,7 @@ func validateIssueSyncProvider(provider string) (string, error) {
 	if provider == "" {
 		return "", api.NewError(http.StatusBadRequest, "validation", "issue sync provider is required", "", nil)
 	}
-	if provider != issueSyncProviderGitHub && provider != issueSyncProviderNotion && provider != issueSyncProviderPlane && provider != issueSyncProviderLinear && provider != issueSyncProviderTwenty && provider != issueSyncProviderTodoist && provider != issueSyncProviderTickTick && provider != issueSyncProviderGitLab {
+	if provider != issueSyncProviderGitHub && provider != issueSyncProviderNotion && provider != issueSyncProviderPlane && provider != issueSyncProviderLinear && provider != issueSyncProviderTwenty && provider != issueSyncProviderTodoist && provider != issueSyncProviderTickTick && provider != issueSyncProviderGitLab && provider != roamsync.Provider {
 		return "", api.NewError(http.StatusBadRequest, "validation", fmt.Sprintf("issue sync provider %q is not supported", provider), "", nil)
 	}
 	return provider, nil
@@ -359,6 +366,8 @@ func issueSyncEnableParams(ctx context.Context, cfg ServerConfig, provider strin
 		return twentySyncEnableParams(ctx, cfg, in)
 	case issueSyncProviderTickTick:
 		return tickTickSyncEnableParams(ctx, cfg, in)
+	case roamsync.Provider:
+		return roamResearchSyncEnableParams(ctx, cfg, in)
 	case issueSyncProviderGitLab:
 		return gitlabSyncEnableParams(ctx, cfg, in)
 	default:
@@ -599,6 +608,8 @@ func issueSyncStorageError(err error, provider string) error {
 			name = "Twenty"
 		case issueSyncProviderTickTick:
 			name = "TickTick"
+		case roamsync.Provider:
+			return api.NewError(http.StatusConflict, "issue_sync_federation_conflict", "enable Roam Research sync on the owning hub project", "", nil)
 		case issueSyncProviderGitLab:
 			name = "GitLab"
 		}
