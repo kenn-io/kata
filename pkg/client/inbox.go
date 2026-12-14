@@ -31,7 +31,7 @@ type WatchInboxOptions struct {
 // change stored before materialization can be missed until another frame or a
 // reconnect. Oversized requests appear only as identifiers. Break or cancel to
 // stop; stream and read errors are yielded as the final error. Repeated resets
-// at the same position reconnect with bounded, cancellable backoff.
+// at the same position reconnect after a cancellable delay.
 func (c *Client) WatchInbox(ctx context.Context, opts WatchInboxOptions) iter.Seq2[Inbox, error] {
 	return func(yield func(Inbox, error) bool) {
 		var previous Inbox
@@ -135,11 +135,7 @@ func (c *Client) WatchInbox(ctx context.Context, opts WatchInboxOptions) iter.Se
 							return false
 						}
 						if lastReset != nil && *lastReset == reset.ResetAfterID {
-							if resetDelay == 0 {
-								resetDelay = 100 * time.Millisecond
-							} else {
-								resetDelay = min(resetDelay*2, time.Second)
-							}
+							resetDelay = time.Second
 						} else {
 							resetDelay = 0
 						}

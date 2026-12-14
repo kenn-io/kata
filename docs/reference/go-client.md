@@ -245,13 +245,13 @@ for inbox, err := range api.WatchInbox(ctx, client.WatchInboxOptions{For: "coord
 }
 ```
 
-The stream coalesces wakeups, so intermediate states can be missed. A change
-stored by a federation spoke before materialization can be missed until another
-frame or reconnect. On a federation spoke, use a slow periodic reread or the
+Each visible event wakes an unscoped watch to reread the whole inbox; wakeups
+coalesce while reads run one at a time. Set `ProjectID` to limit wakes to one
+project. Intermediate states can be missed. A change stored by a federation
+spoke before materialization can be missed until another frame or reconnect. On a federation spoke, use a slow periodic reread or the
 `kata.inbox.changed` webhook as a backstop. On a reset, the watch reconnects
-and rereads, suppressing unchanged snapshots. Repeated resets at the same
-position use bounded backoff that cancellation interrupts. Other stream
-failures end the watch; start it again to reread.
+and rereads. Repeated resets at the same position use a delay that cancellation
+interrupts. Other stream failures end the watch; start it again to reread.
 
 ## Follow the event stream
 

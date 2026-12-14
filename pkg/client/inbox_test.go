@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,40 +16,54 @@ import (
 )
 
 func TestWatchInboxDeliversFrameBeforeStreamEnd(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		for range 100 {
-			var reads int
-			transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
-				body := "id: 1\nevent: issue.updated\ndata: {}\n\n"
-				if r.URL.Path != "/api/v1/events/stream" {
-					reads++
-					body = `{"recipient":"reader","requests":[],"complete":true,"truncated":false}`
-					if reads > 1 {
-						body = `{"recipient":"reader","requests":[{"issue_uid":"changed"}],"complete":true,"truncated":false}`
+	for _, tc := range []struct {
+		name          string
+		frame         string
+		wantSnapshots int
+	}{
+		{name: "frame before EOF", frame: "id: 1\nevent: issue.updated\ndata: {}\n\n", wantSnapshots: 2},
+		{name: "bare EOF", wantSnapshots: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				for range 100 {
+					var reads int
+					transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+						body := tc.frame
+						if r.URL.Path != "/api/v1/events/stream" {
+							reads++
+							body = `{"recipient":"reader","requests":[],"complete":true,"truncated":false}`
+							if reads > 1 {
+								body = `{"recipient":"reader","requests":[{"issue_uid":"changed"}],"complete":true,"truncated":false}`
+							}
+						}
+						return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+					})
+					c, err := NewWithHTTPClient("http://example.test", &http.Client{Transport: transport})
+					require.NoError(t, err)
+					var snapshots []Inbox
+					var terminal error
+					for inbox, err := range c.WatchInbox(t.Context(), WatchInboxOptions{For: "reader"}) {
+						if err != nil {
+							terminal = err
+							break
+						}
+						snapshots = append(snapshots, inbox)
+						if len(snapshots) == 1 {
+							// Let the reader finish before selecting.
+							synctest.Wait()
+						}
+					}
+					require.ErrorIs(t, terminal, ErrEventStreamEnded)
+					require.Len(t, snapshots, tc.wantSnapshots)
+					require.Equal(t, tc.wantSnapshots, reads)
+					if tc.wantSnapshots == 2 {
+						require.Equal(t, "changed", snapshots[1].Requests[0].IssueUID)
 					}
 				}
-				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
 			})
-			c, err := NewWithHTTPClient("http://example.test", &http.Client{Transport: transport})
-			require.NoError(t, err)
-			var snapshots []Inbox
-			var terminal error
-			for inbox, err := range c.WatchInbox(t.Context(), WatchInboxOptions{For: "reader"}) {
-				if err != nil {
-					terminal = err
-					break
-				}
-				snapshots = append(snapshots, inbox)
-				if len(snapshots) == 1 {
-					// Let the reader enqueue the frame and finish before selecting.
-					synctest.Wait()
-				}
-			}
-			require.ErrorIs(t, terminal, ErrEventStreamEnded)
-			require.Len(t, snapshots, 2, "a frame delivered before EOF must trigger a reread")
-			require.Equal(t, "changed", snapshots[1].Requests[0].IssueUID)
-		}
-	})
+		})
+	}
 }
 
 func TestWatchInboxRetriesBoundedPages(t *testing.T) {
@@ -183,6 +198,9 @@ func TestWatchInboxCancelDuringResetBackoff(t *testing.T) {
 			body := `{"recipient":"reader","requests":[],"complete":true,"truncated":false}`
 			if r.URL.Path == "/api/v1/events/stream" {
 				streams++
+				if streams > 2 {
+					return nil, errors.New("unexpected third stream: repeated reset was not delayed")
+				}
 				body = "id: 42\nevent: sync.reset_required\ndata: {\"reset_after_id\":42}\n\n"
 			}
 			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
@@ -210,30 +228,6 @@ func TestWatchInboxCancelDuringResetBackoff(t *testing.T) {
 		cancel()
 		require.ErrorIs(t, <-finished, context.Canceled)
 	})
-}
-
-func TestWatchInboxReportsStreamEnd(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/events/stream" {
-			w.Header().Set("Content-Type", "text/event-stream")
-			w.(http.Flusher).Flush()
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"recipient":"reader","requests":[],"complete":true,"truncated":false}`)
-	}))
-	t.Cleanup(server.Close)
-	c, err := NewWithHTTPClient(server.URL, server.Client())
-	require.NoError(t, err)
-	count := 0
-	for _, err := range c.WatchInbox(t.Context(), WatchInboxOptions{For: "reader"}) {
-		if err != nil {
-			require.ErrorIs(t, err, ErrEventStreamEnded)
-			break
-		}
-		count++
-	}
-	require.Equal(t, 1, count)
 }
 
 func TestWatchInboxReportsReadError(t *testing.T) {
