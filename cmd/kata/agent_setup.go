@@ -55,14 +55,6 @@ func agentSetupOptionsInWorkspace(name, workspace string) (nativeAgentHookOption
 	return opts, nil
 }
 
-func agentSetupInstallCommand(name string, contract bool) string {
-	cmd := "kata agent-hook install " + name
-	if !contract {
-		cmd += " --contract=false"
-	}
-	return cmd
-}
-
 func agentSetupRequiredKinds(opts nativeAgentHookOptions) []agentHookKind {
 	if opts.Contract {
 		return []agentHookKind{contractHook, attentionStartHook, attentionEndHook}
@@ -103,6 +95,47 @@ func portableAgentSetupExecutables(opts nativeAgentHookOptions) map[agentHookKin
 		}
 	}
 	return portable
+}
+
+// A foreign duplicate must not hide a stale owned registration from Kit's check.
+func healthyAgentSetupDuplicates(opts nativeAgentHookOptions, entries []agentHookEntry, portable map[agentHookKind]string) (map[agentHookKind]bool, error) {
+	healthy := make(map[agentHookKind]bool)
+	foreign := make(map[agentHookKind]bool)
+	for _, entry := range entries {
+		if entry.ForeignKind != "" {
+			foreign[entry.ForeignKind] = true
+		}
+	}
+	if len(foreign) == 0 {
+		return healthy, nil
+	}
+	dir, err := os.MkdirTemp("", "kata-setup-check-")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	ownedEntries := slices.DeleteFunc(slices.Clone(entries), func(entry agentHookEntry) bool { return entry.ForeignKind != "" })
+	contract, start, end := kitAgentHookConfigured(agenthook.Agent(opts.Agent), entries)
+	configured := map[agentHookKind]bool{contractHook: contract, attentionStartHook: start, attentionEndHook: end}
+	for kind := range foreign {
+		checkOpts := opts
+		if executable, ok := portable[kind]; ok {
+			checkOpts.Executable = executable
+		}
+		checkOpts.OwnershipMarkers = agentHookOwnershipMarkers(agenthook.Agent(opts.Agent), opts.ConfigPath, checkOpts.Executable, ownedEntries)
+		registration := kitAgentHookRegistration(checkOpts, kind)
+		registration.ConfigPath = filepath.Join(dir, string(kind))
+		result, err := agenthook.PlanInstall(agenthook.Agent(opts.Agent), registration)
+		if err != nil {
+			return nil, err
+		}
+		expected, err := parseAgentHookEntries(agenthook.Agent(opts.Agent), result.Data)
+		if err != nil {
+			return nil, err
+		}
+		healthy[kind] = configured[kind] && ownedAgentHookEntriesMatch(entries, expected, kind)
+	}
+	return healthy, nil
 }
 
 func agentSetupItems(name, workspace string) ([]agentsetup.Item, error) {
@@ -147,12 +180,14 @@ func agentSetupItemsWithWarnings(name, workspace string, warn func(string)) ([]a
 		if err != nil {
 			return err
 		}
-		contract, start, end := kitAgentHookConfigured(agenthook.Agent(name), entries)
-		configured := map[agentHookKind]bool{contractHook: contract, attentionStartHook: start, attentionEndHook: end}
+		healthy, err := healthyAgentSetupDuplicates(opts, entries, portableAgentSetupExecutables(opts))
+		if err != nil {
+			return err
+		}
 		repairOpts := opts
 		repairOpts.SkipKinds = make(map[agentHookKind]bool)
 		for _, entry := range entries {
-			if entry.ForeignKind != "" && configured[entry.ForeignKind] {
+			if entry.ForeignKind != "" && healthy[entry.ForeignKind] {
 				repairOpts.SkipKinds[entry.ForeignKind] = true
 			}
 		}
@@ -161,7 +196,7 @@ func agentSetupItemsWithWarnings(name, workspace string, warn func(string)) ([]a
 			return err
 		}
 		if len(plan.Foreign) > 0 {
-			return fmt.Errorf("%w: hook managed by %s; use %s --replace", agenthook.ErrForeignHook, plan.Foreign[0].ManagedBy, agentSetupInstallCommand(name, opts.Contract))
+			return fmt.Errorf("%w: hook managed by %s; use %s --replace", agenthook.ErrForeignHook, plan.Foreign[0].ManagedBy, offlineAgentInstallCommand(agentHookCapability{Name: name, Contract: true}, opts.Contract, false))
 		}
 		if _, err := publishNativeAgentHookPlan(plan); err != nil {
 			return err
@@ -278,14 +313,13 @@ func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opt
 			attentionStartHook: start,
 			attentionEndHook:   end,
 		}
-		// Kit can report a tagged duplicate instead of the owned hook covering it.
-		foreign := make(map[agentHookKind]bool)
-		for _, entry := range entries {
-			foreign[entry.ForeignKind] = entry.ForeignKind != ""
+		// Kit may report a foreign duplicate before validating the owned entry.
+		healthy, err := healthyAgentSetupDuplicates(opts, entries, portable)
+		if err != nil {
+			return agentsetup.Status{}, err
 		}
-		healthyDuplicate := func(kind agentHookKind) bool { return foreign[kind] && configured[kind] }
-		outdatedKinds = slices.DeleteFunc(outdatedKinds, healthyDuplicate)
-		missingKinds = slices.DeleteFunc(missingKinds, healthyDuplicate)
+		outdatedKinds = slices.DeleteFunc(outdatedKinds, func(kind agentHookKind) bool { return healthy[kind] })
+		missingKinds = slices.DeleteFunc(missingKinds, func(kind agentHookKind) bool { return healthy[kind] })
 		for _, kind := range kinds {
 			if slices.Contains(missingKinds, kind) {
 				if owned[kind] {
@@ -304,7 +338,7 @@ func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opt
 	}
 	for _, entry := range entries {
 		if entry.ForeignKind != "" && (slices.Contains(absentKinds, entry.ForeignKind) || slices.Contains(outdatedKinds, entry.ForeignKind)) {
-			cmd := agentSetupInstallCommand(name, opts.Contract) + " --replace"
+			cmd := offlineAgentInstallCommand(agentHookCapability{Name: name, Contract: true}, opts.Contract, false) + " --replace"
 			return agentsetup.Status{State: agentsetup.StateForeign, Reason: fmt.Sprintf("%s hook managed by %s", entry.Event, entry.ManagedBy), NextStep: cmd, ConfigPath: opts.ConfigPath}, nil
 		}
 	}
@@ -484,7 +518,7 @@ func offlineAgentInstallCommand(capability agentHookCapability, wantContract, ne
 func offlineKitEntriesMissingExecutable(entries []agentHookStatusEntry, wantContract bool, capability agentHookCapability) bool {
 	for _, entry := range entries {
 		required := (entry.Kind == "contract" && wantContract) || (entry.Kind == "attention" && (capability.AttentionStart || capability.AttentionEnd))
-		if required && !entry.ExecutableExists {
+		if required && entry.ManagedBy == "" && !entry.ExecutableExists {
 			return true
 		}
 	}

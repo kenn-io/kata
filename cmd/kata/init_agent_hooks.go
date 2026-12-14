@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
-	"slices"
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/jsonutil"
@@ -81,6 +80,7 @@ func planInitAgentHookSelection(ctx context.Context, names []string, start strin
 				command += " --contract-only"
 			}
 			result.Reason = foreignAgentHookReason(plan.Foreign, command+" --replace")
+			result.Warnings = append(result.Warnings, result.Reason)
 		}
 		combined.Changes = append(combined.Changes, plan.Changes...)
 		result.ConfigPath = plan.Path
@@ -155,9 +155,6 @@ func applyInitHookOptions(ctx context.Context, opts callInitOpts, dir string) (b
 	changed, err := publishNativeAgentHookPlan(plan)
 	for _, result := range results {
 		emitHookWarnings(result.Warnings)
-		if len(opts.AgentHooks) == 0 && result.Reason != "" && !slices.Contains(result.Warnings, result.Reason) {
-			emitHookWarnings([]string{result.Reason})
-		}
 	}
 	if err != nil {
 		return changed, nil, fmt.Errorf("install project agent hooks: %w", err)

@@ -1092,3 +1092,49 @@ func TestAgentSetupForeignAdviceKeepsContractPreference(t *testing.T) {
 	require.Equal(t, agentsetup.StateForeign, status.State)
 	require.Contains(t, status.NextStep, "--contract=false --replace")
 }
+
+func TestAgentSetupForeignDuplicateHealth(t *testing.T) {
+	t.Run("offline ignores foreign missing executable", func(t *testing.T) {
+		isolateAgentHookHomes(t)
+		_, err := runHookSetup(t, "install", "gemini", "--executable", os.Args[0])
+		require.NoError(t, err)
+		path, err := agenthook.ConfigPath(agenthook.AgentGemini)
+		require.NoError(t, err)
+		doc := readAgentHookConfig(t, path)
+		hooks := doc["hooks"].(map[string]any)
+		groups := hooks["SessionStart"].([]any)
+		groups = append(groups, map[string]any{"hooks": []any{map[string]any{"type": "command", "command": filepath.Join(t.TempDir(), "kata") + " agent-hook attention-native gemini start", "_managedBy": "fixture-manager:x"}}})
+		hooks["SessionStart"] = groups
+		writeAgentHookConfig(t, path, doc)
+		report, err := runAgentSetup(t, "--check", "gemini")
+		require.NoError(t, err, report.Rows)
+		require.Equal(t, "ok", report.Rows[0].State)
+	})
+	t.Run("online detects stale owned duplicate", func(t *testing.T) {
+		home := isolateAgentHookHomes(t)
+		installClaudeAgentFixture(t)
+		_, err := runAgentSetup(t, "claude")
+		require.NoError(t, err)
+		path := filepath.Join(home, "claude", "settings.json")
+		doc := readAgentHookConfig(t, path)
+		groups := doc["hooks"].(map[string]any)["SessionStart"].([]any)
+		for _, raw := range groups {
+			group := raw.(map[string]any)
+			handlers := group["hooks"].([]any)
+			for _, rawHandler := range handlers {
+				handler := rawHandler.(map[string]any)
+				if classifyAgentHookHandler(agenthook.AgentClaude, handler) == attentionStartHook {
+					handler["command"] = filepath.Join(t.TempDir(), "kata") + " agent-hook attention-native claude start"
+					duplicate := maps.Clone(handler)
+					duplicate["_managedBy"] = "fixture-manager:x"
+					group["hooks"] = append(handlers, duplicate)
+					break
+				}
+			}
+		}
+		writeAgentHookConfig(t, path, doc)
+		report, err := runAgentSetup(t, "--check", "claude")
+		require.Error(t, err, report.Rows)
+		require.NotEqual(t, "ok", report.Rows[0].State)
+	})
+}
