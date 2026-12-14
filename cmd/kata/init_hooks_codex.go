@@ -51,7 +51,7 @@ func planInitCodexHooks(ctx context.Context, opts nativeAgentHookOptions) (nativ
 		return plan, nil
 	}
 	change := &plan.Changes[0]
-	removal, err := planOwnedAgentHookSnapshot(agenthook.AgentCodex, change.Path, change.Content, !change.Remove, contractHook, nil)
+	removal, err := planOwnedAgentHookSnapshot(agenthook.AgentCodex, change.Path, change.Content, !change.Remove, contractHook, nil, false)
 	if err != nil {
 		return plan, err
 	}

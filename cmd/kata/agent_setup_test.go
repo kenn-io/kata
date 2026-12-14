@@ -539,9 +539,14 @@ func TestAgentSetupMovesHookOutOfForeignManagedGroup(t *testing.T) {
 	}
 	writeAgentHookConfig(t, path, doc)
 
-	report, err = runAgentSetup(t, "claude")
-	require.NoError(t, err, report.Rows)
-	require.Equal(t, "ok", report.Rows[0].State)
+	report, err = runAgentSetup(t, "claude", "--check")
+	require.Error(t, err)
+	require.Equal(t, "foreign", report.Rows[0].State)
+	require.Contains(t, report.Rows[0].Reason, "other-manager")
+	require.Contains(t, report.Rows[0].NextStep, "--replace")
+	resetFlags(t)
+	_, _, err = executeAgentHook(t, unreadableHookInput{}, "agent-hook", "install", "claude", "--replace", "--executable", os.Args[0])
+	require.NoError(t, err)
 	doc = readAgentHookConfig(t, path)
 	groups = doc["hooks"].(map[string]any)["SessionStart"].([]any)
 	var tagged, untagged bool
@@ -1001,4 +1006,29 @@ func executableName(name string) string {
 		return name + ".exe"
 	}
 	return name
+}
+
+func TestAgentSetupForeignOfflineAppearsInDoctor(t *testing.T) {
+	isolateAgentHookHomes(t)
+	path, err := agenthook.ConfigPath(agenthook.AgentGemini)
+	require.NoError(t, err)
+	writeAgentHookConfig(t, path, map[string]any{"hooks": map[string]any{"SessionStart": []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": "kata agent-hook attention-native gemini start", "_managedBy": "fixture-manager:x"}}}}}})
+	capability, err := lookupAgentHookCapability("gemini")
+	require.NoError(t, err)
+	status, owned, err := inspectOfflineAgentSetupWithPrefs(t.Context(), capability, t.TempDir(), config.AgentHooksConfig{})
+	require.NoError(t, err)
+	require.True(t, owned)
+	require.Equal(t, "foreign", string(status.State))
+	require.Contains(t, status.Reason, "fixture-manager")
+	require.Contains(t, status.NextStep, "--replace")
+	checks := doctorInstalledOtherAgents(t.Context(), t.TempDir())
+	found := false
+	for _, check := range checks {
+		if check.ID == "agent.gemini" {
+			found = true
+			require.Contains(t, check.Summary, "fixture-manager")
+			require.Contains(t, check.Fix, "--replace")
+		}
+	}
+	require.True(t, found)
 }

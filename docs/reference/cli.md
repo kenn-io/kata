@@ -425,6 +425,8 @@ kata agent-hook uninstall codex
 kata agent-hook uninstall --all
 ```
 
+For Claude, Codex, Gemini, Copilot, Cursor, Qwen, and Hermes, hooks tagged by another manager are preserved. If any selected hook is foreign, install leaves the entire requested bundle unchanged and names its manager. Uninstall removes Kata's own hooks and leaves foreign hooks in place. Pass `--replace` to install or uninstall to take over the foreign hooks. `agent-hook status` lists them with `managed_by` and does not count them as configured. Untagged copies of Kata commands remain Kata-owned. A recognized trailing manager comment also identifies a foreign hook.
+
 Pass `--dry` to preview install or uninstall without
 writing files or prompting. JSON reports each planned path and action without
 printing config contents. Install previews still run the bounded `opencode

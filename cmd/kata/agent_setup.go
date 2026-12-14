@@ -139,6 +139,9 @@ func agentSetupItemsWithWarnings(name, workspace string, warn func(string)) ([]a
 		if err != nil {
 			return err
 		}
+		if len(plan.Foreign) > 0 {
+			return fmt.Errorf("%w: hook managed by %s; use kata agent-hook install %s --replace", agenthook.ErrForeignHook, plan.Foreign[0].ManagedBy, name)
+		}
 		if _, err := publishNativeAgentHookPlan(plan); err != nil {
 			return err
 		}
@@ -179,6 +182,12 @@ func checkAgentSetupInWorkspace(ctx context.Context, name, workspace string) (ag
 }
 
 func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opts nativeAgentHookOptions, kinds []agentHookKind) (agentsetup.Status, error) {
+	entries, _ := inspectAgentHookEntries(agenthook.Agent(name), opts.ConfigPath)
+	for _, entry := range entries {
+		if entry.ForeignKind != "" && slices.Contains(kinds, entry.ForeignKind) {
+			return agentsetup.Status{State: agentsetup.StateForeign, Reason: fmt.Sprintf("%s hook managed by %s", entry.Event, entry.ManagedBy), NextStep: "kata agent-hook install " + name + " --replace", ConfigPath: opts.ConfigPath}, nil
+		}
+	}
 	status := agentsetup.Status{State: agentsetup.StateOK}
 	var missingKinds, outdatedKinds []agentHookKind
 	var missingReason string
@@ -371,6 +380,11 @@ func inspectOfflineAgentSetupWithPrefs(ctx context.Context, capability agentHook
 	}
 	needsAttention := slices.Contains(absent, attentionStartHook) || slices.Contains(absent, attentionEndHook)
 	repairCmd := offlineAgentInstallCommand(capability, wantContract, needsAttention)
+	for _, entry := range plan.Foreign {
+		if slices.Contains(absent, entry.ForeignKind) {
+			return agentsetup.Status{State: agentsetup.StateForeign, Reason: fmt.Sprintf("%s hook managed by %s", entry.Event, entry.ManagedBy), NextStep: repairCmd + " --replace", ConfigPath: plan.Path, HookCount: hookCount}, true, nil
+		}
+	}
 	if hookCount > 0 && agentHookUsesKit(capability.Name) && offlineKitEntriesMissingExecutable(user.Entries, wantContract, capability) {
 		return agentsetup.Status{
 			State:      agentsetup.StateOutdated,

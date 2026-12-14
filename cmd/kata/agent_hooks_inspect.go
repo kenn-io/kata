@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"go.kenn.io/kit/agenthook"
 
@@ -29,6 +30,8 @@ type agentHookEntry struct {
 	AlternateCommand string
 	Fields           map[string]any
 	GroupFields      map[string]any
+	ManagedBy        string
+	ForeignKind      agentHookKind
 	Kind             agentHookKind
 	Contract         bool
 	Attention        bool
@@ -90,6 +93,9 @@ func parseAgentHookEntries(agent agenthook.Agent, data []byte) ([]agentHookEntry
 			}
 		}
 	}
+	if err := markForeignAgentHookEntries(agent, data, entries); err != nil {
+		return nil, err
+	}
 	return entries, nil
 }
 
@@ -126,10 +132,95 @@ func makeAgentHookEntry(agent agenthook.Agent, event string, groupIndex, handler
 	if entry.AlternateCommand == "" {
 		entry.AlternateCommand, _ = handler["powershell"].(string)
 	}
-	entry.Kind = classifyAgentHookHandler(agent, handler)
-	entry.Contract = entry.Kind == contractHook
-	entry.Attention = entry.Kind == attentionStartHook || entry.Kind == attentionEndHook
+	entry.setKind(classifyAgentHookHandler(agent, handler))
 	return entry
+}
+
+func (entry *agentHookEntry) setKind(kind agentHookKind) {
+	entry.Kind = kind
+	entry.Contract = kind == contractHook
+	entry.Attention = kind == attentionStartHook || kind == attentionEndHook
+}
+
+func claimForeignAgentHooks(entries []agentHookEntry) {
+	for i := range entries {
+		if entries[i].ForeignKind != "" {
+			entries[i].setKind(entries[i].ForeignKind)
+		}
+	}
+}
+
+// Ask Kit to resolve manager metadata. The shared marker covers all supported
+// Kata command names, and matching each occurrence in order preserves siblings.
+func markForeignAgentHookEntries(agent agenthook.Agent, data []byte, entries []agentHookEntry) error {
+	needsProbe := false
+	for i := range entries {
+		e := &entries[i]
+		if e.Kind == "" && strings.Contains(e.Command, "#") {
+			fields := maps.Clone(e.Fields)
+			for _, field := range agentHookCommandFields {
+				if v, ok := fields[field].(string); ok {
+					if prefix, _, found := strings.Cut(v, "#"); found {
+						fields[field] = strings.TrimSpace(prefix)
+					}
+				}
+			}
+			e.ForeignKind = classifyAgentHookHandler(agent, fields)
+		}
+		if e.Kind != "" || e.ForeignKind != "" {
+			_, handlerTag := e.Fields["_managedBy"]
+			_, groupTag := e.GroupFields["_managedBy"]
+			needsProbe = needsProbe || handlerTag || groupTag || strings.Contains(e.Command, "#") || strings.Contains(e.AlternateCommand, "#")
+		}
+	}
+	if !needsProbe {
+		return nil
+	}
+	stage, err := os.MkdirTemp("", "kata-hook-ownership-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(stage) }()
+	if agent == agenthook.AgentHermes {
+		data, err = cloneYAMLAgentHooksAlias(data)
+		if err != nil {
+			return err
+		}
+	}
+	path := filepath.Join(stage, "config")
+	if err = os.WriteFile(path, data, 0600); err != nil {
+		return err
+	}
+	result, err := agenthook.PlanUninstall(agent, agenthook.InstallOptions{ConfigPath: path, Marker: "-"})
+	if err != nil && !errors.Is(err, agenthook.ErrForeignHook) {
+		return err
+	}
+	// Kit reports matches in native order within each event. Match occurrences,
+	// including untagged ones, so identical tagged and untagged hooks stay distinct.
+	used := make([]bool, len(result.Foreign))
+	for i := range entries {
+		e := &entries[i]
+		for j, f := range result.Foreign {
+			if used[j] || f.Event != e.Event || f.Matcher != e.Matcher || (f.Command != e.Command && f.Command != agentHookKitMarkerText(e.Fields)) {
+				continue
+			}
+			used[j] = true
+			if f.ManagedBy != "" {
+				e.ManagedBy = f.ManagedBy
+				if e.Kind != "" {
+					e.ForeignKind = e.Kind
+				}
+				e.setKind("")
+			} else {
+				e.ForeignKind = ""
+			}
+			break
+		}
+		if e.ManagedBy == "" {
+			e.ForeignKind = ""
+		}
+	}
+	return nil
 }
 
 func ownedContractMatches(current, planned []agentHookEntry) bool {
