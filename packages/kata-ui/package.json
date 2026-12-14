@@ -39,7 +39,7 @@
   },
   "devDependencies": {
     "@eslint/js": "9.39.2",
-    "@sveltejs/vite-plugin-svelte": "7.1.2",
+    "@sveltejs/vite-plugin-svelte": "7.3.3",
     "@testing-library/svelte": "5.4.2",
     "@types/node": "24.10.0",
     "eslint": "9.39.2",
@@ -50,9 +50,9 @@
     "svelte-check": "4.6.0",
     "typescript": "5.9.3",
     "typescript-eslint": "8.54.0",
-    "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
-    "vite-plus": "1.8.0",
-    "vitest": "5.1.1"
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.0",
+    "vite-plus": "1.9.0",
+    "vitest": "5.1.2"
   },
   "peerDependencies": {
     "svelte": "^5.56.3"
