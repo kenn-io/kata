@@ -154,9 +154,9 @@ mutation and preserves unrelated hook entries.
 For Codex CLI workspaces, `kata init --with-codex-hooks` installs attention
 hooks and, when needed, contract `SessionStart` hooks in `.codex/hooks.json`.
 The contract hook injects the canonical marker-free agent briefing through
-`kata agent-contract-hook` on startup, resume, clear, and context compaction.
-The attention hook runs `kata attention-hook start` on startup, resume, and
-clear, but not compaction, using the same launcher-provided `KATA_REF` and
+`kata agent-contract-hook` on startup, resume, clear, fork, and context compaction.
+The attention hook runs `kata attention-hook start` on startup, resume, clear,
+and fork, but not compaction, using the same launcher-provided `KATA_REF` and
 command as the Claude Code wiring. Codex prompts you to trust project-layer
 hooks the first time it loads them, so expect one interactive confirmation on
 first run. Re-running the command is a no-op, and Kata refuses symlinked

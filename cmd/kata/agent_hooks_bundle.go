@@ -117,7 +117,7 @@ func kitAgentHookRegistration(opts nativeAgentHookOptions, kind agentHookKind) a
 				}
 			}
 		} else if agent == agenthook.AgentCodex && kind == attentionStartHook {
-			hook.Matcher = "startup|resume|clear"
+			hook.Matcher = codexSessionStartMatcher
 		}
 	}
 	marker := "contract"
@@ -188,6 +188,9 @@ func kitAgentHookMatcherCoversLifecycle(agent agenthook.Agent, entry agentHookEn
 		return false
 	}
 	sources := []string{"startup", "resume", "clear"}
+	if agent == agenthook.AgentCodex {
+		sources = append(sources, "fork")
+	}
 	if entry.Kind == contractHook {
 		sources = append(sources, "compact")
 	}

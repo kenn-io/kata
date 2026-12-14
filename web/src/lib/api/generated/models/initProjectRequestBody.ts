@@ -7,7 +7,7 @@ export interface InitProjectRequestBody {
   actor?: string
   /** client-derived alias metadata; only honored when start_path is empty */
   alias?: AliasInput
-  /** project name; required when start_path is empty */
+  /** project name; when start_path is empty it may be omitted only if a git alias is supplied */
   name?: string
   reassign?: boolean
   replace?: boolean

@@ -22,6 +22,8 @@ Install:
 - macOS: `brew install kata`
 - Linux: `curl -fsSL https://katatracker.com/install.sh | bash`
 - Windows: `irm https://katatracker.com/install.ps1 | iex`
+- PyPI (macOS, Linux, Windows): `uv tool install kenn-kata` or
+  `pip install kenn-kata` ([PyPI](https://pypi.org/project/kenn-kata/))
 
 One Go binary, no runtime dependencies. See
 [all install options](https://katatracker.com/docs/get-started/install/).

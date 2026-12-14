@@ -9,9 +9,9 @@ import (
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
-// Contract: schema 61 upgrades to 62 in place by adding api_tokens.access, and
+// Contract: schema 62 upgrades to 63 in place by adding api_tokens.access, and
 // every token minted before the upgrade keeps write access.
-func TestAPITokenAccessUpgradeVersion61InPlace(t *testing.T) {
+func TestAPITokenAccessUpgradeVersion62InPlace(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "kata.db")
 	d, err := sqlitestore.Open(ctx, path)
@@ -22,11 +22,11 @@ func TestAPITokenAccessUpgradeVersion61InPlace(t *testing.T) {
 	require.NoError(t, err)
 	_, err = d.ExecContext(ctx, `ALTER TABLE api_tokens DROP COLUMN access`)
 	require.NoError(t, err)
-	_, err = d.ExecContext(ctx, `UPDATE meta SET value='61' WHERE key='schema_version'`)
+	_, err = d.ExecContext(ctx, `UPDATE meta SET value='62' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 
-	require.True(t, sqlitestore.UpgradesInPlace(61))
+	require.True(t, sqlitestore.UpgradesInPlace(62))
 	require.NoError(t, sqlitestore.UpgradeInPlace(ctx, path))
 	d, err = sqlitestore.Open(ctx, path)
 	require.NoError(t, err)

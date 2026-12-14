@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-09
+last_edited: 2026-12-11
 ---
 
 # Agent workflows
@@ -286,7 +286,8 @@ kata agent-hook status pi --json
 A pi child leaves attention to its lead when both sessions run in the same
 working directory, use the same `KATA_REF`, and reach the same daemon (as
 reported by `kata daemon locate`). In that case, the child does not mark the
-lead's issue as needing a human. The refs must match exactly: `abc4` and
+lead's issue as needing a human. While the lead is alive, the child also skips
+the lead's contract and inbox on each prompt. The refs must match exactly: `abc4` and
 `spoke-project#abc4` count as different issues. Otherwise the child tracks its
 own attention, because a different directory can select a different project for
 a bare ref. Rerun `kata agent-hook install pi` and restart pi to pick up the
@@ -318,9 +319,11 @@ removal can recover safely, while edited or ambiguous artifacts stay untouched.
 A session OpenCode starts with a parent, such as a task-tool subagent, gets
 neither the contract nor the inbox; its lead keeps both. With v1 plugins,
 children still receive them when OpenCode's system-transform hook passes no
-session id or the session lookup fails; a v2 plugin adds neither when the
-lookup fails. Rerun `kata agent-hook install opencode` with the flags you
-installed it with and restart OpenCode to pick up this behavior.
+session id or the session lookup fails or takes longer than 10 seconds; a v2
+plugin adds neither when the lookup fails. A v1 plugin reuses a session's
+resolved parent, while a lookup that fails or times out keeps the contract and
+is tried again on the next call. Rerun `kata agent-hook install opencode` with
+the flags you installed it with and restart OpenCode to pick up this behavior.
 
 OpenClaw installs a native package along with its discovery and permission
 registration. Prompt and workspace capture must be authorized even for
@@ -563,9 +566,11 @@ launcher-provided `KATA_REF` and intentionally do nothing when it is absent.
 
 For Codex CLI workspaces, `kata init --with-codex-hooks` installs attention and,
 when needed, contract `SessionStart` hooks in `.codex/hooks.json`. The contract
-hook injects the canonical briefing on startup, resume, clear, and context
+hook injects the canonical briefing on startup, resume, clear, fork, and context
 compaction. The attention hook runs `kata attention-hook start` on startup,
-resume, and clear (not compaction), using the same launcher-provided `KATA_REF`.
+resume, clear, and fork (not compaction), using the same launcher-provided
+`KATA_REF`. To update an older user install that skips forks, rerun
+`kata agent-hook install codex` and review the updated hooks in Codex.
 The init command also installs `kata attention-hook end` on genuine SessionEnd.
 Older Codex runtimes without that event need launcher cleanup; see
 [agent orchestration](../operations/agent-orchestration.md#keep-attention-truthful-with-hooks)
@@ -763,8 +768,8 @@ and readers only see authorized comments and links.
 
 ```sh
 kata show abc4 --thread c:xbzxrq
-kata show abc4 --inbound coordinator
-kata show abc4 --inbound coordinator --kind refute
+kata show abc4 --inbound=coordinator
+kata show abc4 --inbound=coordinator --kind refute
 kata show abc4 --since c:xbzxrq
 ```
 
@@ -772,8 +777,9 @@ kata show abc4 --since c:xbzxrq
 project in chronological order. It is cycle-safe, caps output at 50 comments,
 and states when results are truncated. `--inbound [<actor>[/<teammate>]]` finds
 comments anywhere in the project that link to that author's comments on this
-issue. Combine either view with `--kind <reply|confirm|refute|supersede>` to
-filter by kind.
+issue. The actor is optional: use `--inbound` for your own actor, or attach
+an explicit actor with `=`, for example `--inbound=coordinator`. Combine
+either view with `--kind <reply|confirm|refute|supersede>` to filter by kind.
 
 `--since <cref>` reads comments after that handle in `(created_at, uid)` order.
 A late federated comment can sort before the handle, so use the inbox to learn
@@ -866,7 +872,7 @@ and the coordinator reads its exact inbox and inbound links:
 kata inbox --for coordinator
 kata wait abc4 --until reply --timeout 5m
 kata inbox --for coordinator
-kata show abc4 --inbound coordinator
+kata show abc4 --inbound=coordinator
 ```
 
 `wait --until reply` watches for changes to the waiter's notification slot after

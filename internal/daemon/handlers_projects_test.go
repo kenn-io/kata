@@ -1849,3 +1849,114 @@ func TestInit_MergedKataTomlNameResolvesToSurvivingProject(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(cfgBytes), `name = "beta"`)
 }
+
+func gitWorkspace(t *testing.T, originURL string) string {
+	t.Helper()
+	dir := testfix.InitGitRepo(t)
+	testfix.RunGit(t, dir, "remote", "add", "origin", originURL)
+	return dir
+}
+
+func initForProject(t *testing.T, ts *httptest.Server, request map[string]any) (int64, string) {
+	t.Helper()
+	request["actor"] = "user-a"
+	resp, bs := postJSON(t, ts, "/api/v1/projects", request)
+	require.Equal(t, 200, resp.StatusCode, string(bs))
+	var body struct {
+		Project struct {
+			ID   int64
+			Name string
+		} `json:"project"`
+	}
+	require.NoError(t, json.Unmarshal(bs, &body))
+	return body.Project.ID, body.Project.Name
+}
+
+func TestInit_SameRepoNameOnAnotherRemoteGetsItsOwnProject(t *testing.T) {
+	ts, h := startDefaultTestServer(t)
+
+	personalID, personal := initForProject(t, ts, map[string]any{
+		"start_path": gitWorkspace(t, "https://github.com/personal-co/api.git"),
+	})
+	workID, work := initForProject(t, ts, map[string]any{
+		"start_path": gitWorkspace(t, "https://github.com/work-co/api.git"),
+	})
+	assert.Equal(t, "api", personal)
+	assert.Equal(t, "work-co-api", work)
+	require.NotEqual(t, personalID, workID)
+
+	// Another clone of the second remote stays on its project.
+	againID, _ := initForProject(t, ts, map[string]any{
+		"start_path": gitWorkspace(t, "git@github.com:work-co/api.git"),
+	})
+	assert.Equal(t, workID, againID)
+	againID, _ = initForProject(t, ts, map[string]any{
+		"alias": map[string]any{"identity": "github.com/work-co/api", "kind": "git"},
+	})
+	assert.Equal(t, workID, againID)
+
+	// A typed name still joins the project that holds it.
+	typedID, _ := initForProject(t, ts, map[string]any{
+		"name":       "api",
+		"start_path": gitWorkspace(t, "https://github.com/typed-co/api.git"),
+	})
+	assert.Equal(t, personalID, typedID)
+
+	// A project with no alias yet takes the derived name's first remote.
+	empty, err := h.db.CreateProject(t.Context(), "tool")
+	require.NoError(t, err)
+	joinedID, _ := initForProject(t, ts, map[string]any{
+		"start_path": gitWorkspace(t, "https://github.com/work-co/tool.git"),
+	})
+	assert.Equal(t, empty.ID, joinedID)
+
+	// A remote does not join a same-named local repository's project.
+	localID, _ := initForProject(t, ts, map[string]any{
+		"name":       "notes",
+		"start_path": testfix.InitGitRepo(t),
+	})
+	remoteID, remote := initForProject(t, ts, map[string]any{
+		"start_path": gitWorkspace(t, "https://github.com/work-co/notes.git"),
+	})
+	assert.Equal(t, "work-co-notes", remote)
+	assert.NotEqual(t, localID, remoteID)
+
+	// The "run kata init" hint names the project init would use.
+	resp, bs := postJSON(t, ts, "/api/v1/projects/resolve",
+		map[string]any{"start_path": gitWorkspace(t, "https://github.com/other-co/api.git")})
+	envelope := assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
+	assert.Contains(t, envelope.Error.Hint, `"other-co-api"`)
+
+	// A longer remote path keeps its owner in the second project's name.
+	t.Run("Azure DevOps path", func(t *testing.T) {
+		ts, _ := startDefaultTestServer(t)
+		_, first := initForProject(t, ts, map[string]any{
+			"start_path": gitWorkspace(t, "https://dev.azure.com/org-a/shop/_git/api"),
+		})
+		_, second := initForProject(t, ts, map[string]any{
+			"start_path": gitWorkspace(t, "https://dev.azure.com/org-b/shop/_git/api"),
+		})
+		assert.Equal(t, "api", first)
+		assert.Equal(t, "org-b-shop-_git-api", second)
+	})
+}
+
+func TestInit_RestrictedCallerSkipsHiddenProjectName(t *testing.T) {
+	env := testenv.New(t)
+	f := newProjectAccessFixture(t, env.DB)
+	alias := map[string]any{"identity": "github.com/work-co/restricted-project", "kind": "git"}
+
+	status, _, body := f.request(t, http.MethodPost, "/api/v1/projects/resolve", "nonmember",
+		map[string]any{"alias": alias}, nil)
+	envelope := assertAPIError(t, status, body, http.StatusNotFound, "project_not_initialized")
+	assert.Contains(t, envelope.Error.Hint, `"work-co-restricted-project"`)
+
+	status, _, body = f.request(t, http.MethodPost, "/api/v1/projects", "nonmember",
+		map[string]any{"alias": alias}, nil)
+	require.Equal(t, http.StatusOK, status, string(body))
+	created, err := env.DB.ProjectByName(t.Context(), "work-co-restricted-project")
+	require.NoError(t, err)
+	bound, err := env.DB.AliasByIdentity(t.Context(), "github.com/work-co/restricted-project")
+	require.NoError(t, err)
+	assert.Equal(t, created.ID, bound.ProjectID)
+}

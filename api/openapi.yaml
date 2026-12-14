@@ -4649,7 +4649,7 @@ components:
           $ref: "#/components/schemas/AliasInput"
           description: client-derived alias metadata; only honored when start_path is empty
         name:
-          description: project name; required when start_path is empty
+          description: project name; when start_path is empty it may be omitted only if a git alias is supplied
           type: string
         reassign:
           type: boolean
@@ -9408,6 +9408,9 @@ components:
           type: string
         scope:
           $ref: "#/components/schemas/TokenScopeOut"
+        search_by_meaning:
+          description: Snapshot text search also lists tasks that match by meaning, from every project on this computer.
+          type: boolean
         token_audit_read:
           type: boolean
         updates:
@@ -10012,7 +10015,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.129.0
+  version: 0.133.0
 openapi: 3.1.0
 paths:
   /api/v1/audit/closes:

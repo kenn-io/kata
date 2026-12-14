@@ -45,6 +45,8 @@ func TestDiscoverExplicitUnixSelection(t *testing.T) {
 			discovered, ok := api.Discovered()
 			require.True(t, ok)
 			assert.True(t, discovered.Remote, "an explicit socket does not grant current-home filesystem assumptions")
+			assert.Equal(t, client.SourceConfigured, discovered.Source)
+			assert.Empty(t, discovered.Name)
 			initProject(t, api, "selected-project")
 			projects := listProjects(t, selected.Client(t))
 			require.Len(t, projects, 1)
@@ -72,4 +74,17 @@ func TestDiscoverExplicitUnixCredentialFailure(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "file is missing")
 	assert.NotContains(t, err.Error(), "missing-token")
+}
+
+func TestDiscoverNamedUnixCatalogEntryIsDaemonFlag(t *testing.T) {
+	home := isolateKataHome(t)
+	selected := katatest.New(t, katatest.WithUnixSocket())
+	writeDaemonCatalog(t, home, fmt.Sprintf("[[daemon]]\nname = \"sock\"\nurl = %q\n", selected.Endpoint))
+
+	api, err := client.Discover(t.Context(), client.DiscoverOptions{Daemon: "sock"})
+	require.NoError(t, err)
+
+	discovered, ok := api.Discovered()
+	require.True(t, ok)
+	assert.Equal(t, client.DiscoveredDaemon{Name: "sock", Source: client.SourceDaemonFlag, Remote: true}, discovered)
 }

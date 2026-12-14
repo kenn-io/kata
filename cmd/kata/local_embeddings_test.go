@@ -31,7 +31,7 @@ func TestApplySharedEmbeddingChoice(t *testing.T) {
 	require.NoError(t, err)
 	got, err = applySharedEmbeddingChoice(t.Context(), cfg.Embeddings, "kata.db")
 	require.NoError(t, err)
-	require.Equal(t, config.EmbeddingsConfig{Local: true, Model: "nomic-embed-text", Dims: 768}, got)
+	require.Equal(t, config.EmbeddingsConfig{Local: true, BuiltInDefault: true, Model: embedlocal.Granite30MModel, Dims: 384}, got)
 	got, err = applySharedEmbeddingChoice(t.Context(), config.EmbeddingsConfig{}, "postgres://example.invalid/kata")
 	require.NoError(t, err)
 	require.Equal(t, config.EmbeddingsConfig{}, got)
@@ -57,7 +57,7 @@ func TestUnreadableSharedEmbeddingServerChoice(t *testing.T) {
 	got, err := applySharedEmbeddingChoice(t.Context(), current, "kata.db")
 	require.ErrorContains(t, err, "decode embedding server")
 	require.True(t, got.UsesLocal())
-	require.Equal(t, "nomic-embed-text", got.Model)
+	require.Equal(t, embedlocal.Granite30MModel, got.Model)
 	startup, err := preflightDaemonStartup(t.Context(), "", false, false)
 	require.NoError(t, err)
 	require.ErrorContains(t, startup.ChoiceErr, "decode embedding server")
@@ -260,8 +260,10 @@ func TestLocalEmbeddingsDaemonDownloadConsent(t *testing.T) {
 		name     string
 		chosen   bool
 		postgres bool
+		stock    bool
+		fallback bool
 	}{
-		{name: "no choice"}, {name: "recorded choice", chosen: true}, {name: "postgres recorded choice", chosen: true, postgres: true},
+		{name: "no choice"}, {name: "recorded choice", chosen: true}, {name: "postgres recorded choice", chosen: true, postgres: true}, {name: "saved stock", stock: true}, {name: "postgres saved stock", stock: true, postgres: true}, {name: "built-in Nomic fallback without choice", fallback: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clearLocalEmbeddingsEnv(t)
@@ -276,14 +278,22 @@ func TestLocalEmbeddingsDaemonDownloadConsent(t *testing.T) {
 			}
 			localEmbeddingsInstall = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
 				approved, err := opts.Confirm(ctx, 290_000_000)
-				require.Equal(t, tc.chosen && !tc.postgres, approved)
+				require.Equal(t, tc.stock || tc.chosen && !tc.postgres, approved)
 				if err != nil {
 					return embedlocal.Installation{}, err
 				}
 				return embedlocal.Installation{}, errors.New("installation reached")
 			}
-			cfg, err := config.ParseSearchConfig([]byte("[search.embeddings]\nlocal = true\n"))
+			text := "[search.embeddings]\nlocal = true\nmodel = 'nomic-embed-text'\ndims = 768\n"
+			if !tc.stock {
+				text += "batch_size = 16\n"
+			}
+			cfg, err := config.ParseSearchConfig([]byte(text))
 			require.NoError(t, err)
+			if tc.fallback {
+				cfg.Embeddings.BuiltInDefault = true
+				cfg.Embeddings.Model = "nomic-embed-text"
+			}
 			dsn := filepath.Join(home, "kata.db")
 			if tc.postgres {
 				dsn = "postgres://example.invalid/kata"
@@ -291,7 +301,7 @@ func TestLocalEmbeddingsDaemonDownloadConsent(t *testing.T) {
 			client, _, err := preflightEmbeddingStartup(cfg.Embeddings, dsn)
 			require.NoError(t, err)
 			_, err = client.Embed(t.Context(), []string{"x"})
-			if tc.chosen && !tc.postgres {
+			if tc.stock || tc.chosen && !tc.postgres {
 				require.ErrorContains(t, err, "installation reached")
 			} else {
 				require.ErrorContains(t, err, "kata daemon local-embeddings")
@@ -308,7 +318,7 @@ func TestLocalEmbeddingsSwitchRecipe(t *testing.T) {
 	}{
 		{name: "Nomic", recipe: "model='nomic-embed-text'\ndims=768\ndocument_prefix='search_document: '\nquery_prefix='search_query: '\n", index: "kept"},
 		{name: "external revision", recipe: "model='nomic-embed-text'\ndims=768\nfingerprint_salt='changed-nomic-weights'\n", index: "rebuilt"},
-		{name: "symlink", recipe: "model='nomic-embed-text'\ndims=768\n", index: "kept", symlink: true},
+		{name: "symlink", recipe: "model='nomic-embed-text'\ndims=768\n", index: "rebuilt", symlink: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			home := setupKataEnv(t)

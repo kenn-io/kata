@@ -29,7 +29,7 @@ powershell -ExecutionPolicy ByPass -c "irm https://katatracker.com/install.ps1 |
 ```
 
 See [Install](install.md) for package upgrades and alternative installation
-methods.
+methods, including PyPI.
 
 Next, move into a workspace, bind it to a kata project, and create your first
 issue:

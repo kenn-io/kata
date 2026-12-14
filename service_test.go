@@ -307,6 +307,7 @@ func TestServiceRejectsInvalidEmbeddingConfig(t *testing.T) {
 	}{
 		{"partial", kata.EmbeddingsConfig{BaseURL: "http://127.0.0.1:1234"}, "kata: embeddings:"},
 		{"sqlite", kata.EmbeddingsConfig{BaseURL: "http://127.0.0.1:1234", Model: "test", Dims: 2}, "embeddings require Postgres"},
+		{"local default width", kata.EmbeddingsConfig{Local: true, Dims: 384}, "embeddings require Postgres"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "service.db")

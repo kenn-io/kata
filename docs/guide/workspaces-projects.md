@@ -19,11 +19,21 @@ kata init
 ```
 
 In a Git workspace, `kata init` derives the project name from the Git remote.
+If a different remote already holds that name, the new project takes a longer one,
+such as `work-co-api` instead of `api`.
 To choose the name yourself, pass `--project`:
 
 ```sh
 kata init --project product
 ```
+
+Repositories already sharing a project stay shared. To split one off, run
+`kata init --project <new-name> --replace --reassign` in it; existing tasks stay
+in the old project.
+
+Kata matches remote URLs by their text, so a clone of the same repository under
+another URL, such as Azure DevOps SSH instead of HTTPS, can get its own project;
+commit `.kata.toml` or pass `--project` to keep one.
 
 `kata init` writes `.kata.toml` and makes sure `.kata.local.toml` is ignored.
 You can use `.kata.local.toml` for per-machine settings such as a remote daemon

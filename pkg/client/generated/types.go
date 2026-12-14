@@ -4938,7 +4938,7 @@ type InitProjectRequestBody struct {
 	Actor *string     `json:"actor,omitempty"`
 	Alias *AliasInput `json:"alias,omitempty"`
 
-	// Name project name; required when start_path is empty
+	// Name project name; when start_path is empty it may be omitted only if a git alias is supplied
 	Name     *string `json:"name,omitempty"`
 	Reassign *bool   `json:"reassign,omitempty"`
 	Replace  *bool   `json:"replace,omitempty"`
@@ -9822,14 +9822,17 @@ type UICapabilities struct {
 	Attachments    *bool    `json:"attachments,omitempty"`
 
 	// AuthKind How this request authenticated; matches the instance auth kind. Never contains credentials.
-	AuthKind              *string               `json:"auth_kind,omitempty"`
-	CloseRequiresEvidence *bool                 `json:"close_requires_evidence,omitempty"`
-	DaemonSettings        *bool                 `json:"daemon_settings,omitempty"`
-	ExpiresAt             *time.Time            `json:"expires_at,omitempty"`
-	Scope                 *TokenScopeOut        `json:"scope,omitempty"`
-	TokenAuditRead        *bool                 `json:"token_audit_read,omitempty"`
-	Updates               UICapabilitiesUpdates `json:"updates" validate:"required"`
-	Writable              bool                  `json:"writable"`
+	AuthKind              *string        `json:"auth_kind,omitempty"`
+	CloseRequiresEvidence *bool          `json:"close_requires_evidence,omitempty"`
+	DaemonSettings        *bool          `json:"daemon_settings,omitempty"`
+	ExpiresAt             *time.Time     `json:"expires_at,omitempty"`
+	Scope                 *TokenScopeOut `json:"scope,omitempty"`
+
+	// SearchByMeaning Snapshot text search also lists tasks that match by meaning, from every project on this computer.
+	SearchByMeaning *bool                 `json:"search_by_meaning,omitempty"`
+	TokenAuditRead  *bool                 `json:"token_audit_read,omitempty"`
+	Updates         UICapabilitiesUpdates `json:"updates" validate:"required"`
+	Writable        bool                  `json:"writable"`
 }
 
 func (u UICapabilities) Validate() error {

@@ -81,16 +81,27 @@ Windows PowerShell:
 powershell -ExecutionPolicy ByPass -c "irm https://katatracker.com/install.ps1 | iex"
 ```
 
-The installer detects your OS and CPU architecture, downloads the latest GitHub
-release archive, and verifies it against `SHA256SUMS` before installing. Confirm
-the install with:
+Python ([PyPI](https://pypi.org/project/kenn-kata/)), on macOS, Linux, or
+Windows:
+
+```sh
+uv tool install kenn-kata   # or: pip install kenn-kata
+```
+
+The PyPI project is `kenn-kata` and the command it installs is `kata`. The
+project named `kata` on PyPI is unrelated.
+
+The install scripts detect your OS and CPU architecture, download the latest
+GitHub release archive, and verify it against `SHA256SUMS` before installing.
+Confirm the install with:
 
 ```sh
 kata version
 ```
 
 Release-archive builds update themselves with `kata update`. Homebrew installs
-use `brew upgrade kata`; Linux `.deb` and `.rpm` packages are published for
+use `brew upgrade kata`; PyPI installs use `uv tool upgrade kenn-kata` or
+`pip install --upgrade kenn-kata`; Linux `.deb` and `.rpm` packages are published for
 `amd64` and `arm64` and remain owned by the system package manager. Prefer to
 build from source? kata needs **Go 1.27.5 or later**:
 

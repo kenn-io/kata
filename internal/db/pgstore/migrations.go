@@ -110,7 +110,10 @@ var cronSummaryV2IndexesMigrationSQL string
 //go:embed migrations/000061_cron_access_tables.up.sql
 var cronAccessTablesMigrationSQL string
 
-//go:embed migrations/000062_api_token_access.up.sql
+//go:embed migrations/000062_close_idempotency_index.up.sql
+var closeIdempotencyIndexMigrationSQL string
+
+//go:embed migrations/000063_api_token_access.up.sql
 var apiTokenAccessMigrationSQL string
 
 // Migration is one immutable Postgres schema transition. Assets form an exact
@@ -185,7 +188,8 @@ var migrationAssets = []Migration{
 	{FromVersion: 58, ToVersion: 59, Name: "000059_cron_run_status_unchecked.up.sql", SQL: cronRunStatusUncheckedMigrationSQL},
 	{FromVersion: 59, ToVersion: 60, Name: "000060_cron_summary_v2_indexes.up.sql", SQL: cronSummaryV2IndexesMigrationSQL},
 	{FromVersion: 60, ToVersion: 61, Name: "000061_cron_access_tables.up.sql", SQL: cronAccessTablesMigrationSQL},
-	{FromVersion: 61, ToVersion: 62, Name: "000062_api_token_access.up.sql", SQL: apiTokenAccessMigrationSQL},
+	{FromVersion: 61, ToVersion: 62, Name: "000062_close_idempotency_index.up.sql", SQL: closeIdempotencyIndexMigrationSQL},
+	{FromVersion: 62, ToVersion: 63, Name: "000063_api_token_access.up.sql", SQL: apiTokenAccessMigrationSQL},
 }
 
 // Migrations returns forward migrations from previously released Postgres

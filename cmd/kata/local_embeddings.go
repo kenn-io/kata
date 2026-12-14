@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemonruntime"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/storeopen"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kit/embedconfig"
@@ -33,12 +34,12 @@ var localEmbeddingsEndpoint = embedlocal.Endpoint
 var localEmbeddingsInstall = embedlocal.Install
 var localEmbeddingsInspect = embedlocal.Inspect
 
-func resolveLocalEmbeddings(ctx context.Context, confirm func(context.Context, int64) (bool, error)) (string, error) {
-	return embedding.ResolveLocal(ctx, localEmbeddingsEndpoint, localEmbeddingsInstall, confirm)
+func resolveLocalEmbeddings(ctx context.Context, model string, confirm func(context.Context, int64) (bool, error)) (string, error) {
+	return embedding.ResolveLocal(ctx, model, localEmbeddingsEndpoint, localEmbeddingsInstall, confirm)
 }
 
-func installLocalEmbeddings(ctx context.Context, confirm func(context.Context, int64) (bool, error), progress func(int64, int64)) (embedlocal.Installation, error) {
-	return embedding.InstallLocal(ctx, localEmbeddingsInstall, confirm, progress)
+func installLocalEmbeddings(ctx context.Context, model string, confirm func(context.Context, int64) (bool, error), progress func(int64, int64)) (embedlocal.Installation, error) {
+	return embedding.InstallLocal(ctx, model, localEmbeddingsInstall, confirm, progress)
 }
 
 func daemonLocalEmbeddingsCmd() *cobra.Command {
@@ -165,7 +166,7 @@ func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string,
 		return yes, err
 	}
 	if next.Embeddings.UsesLocal() {
-		installed, err := installLocalEmbeddings(ctx, confirm, run.progress)
+		installed, err := installLocalEmbeddings(ctx, next.Embeddings.Model, confirm, run.progress)
 		if err != nil {
 			return "", err
 		}
@@ -235,9 +236,9 @@ func applySharedEmbeddingChoice(ctx context.Context, current config.EmbeddingsCo
 	}
 	next := current
 	next.Local = true
-	next.Model = "nomic-embed-text"
+	granite, _ := embedlocal.TextInfoFor(embedlocal.Granite30MModel)
+	next.Model, next.Dims, next.BuiltInDefault = embedlocal.Granite30MModel, granite.Dimensions, true
 	if localEmbeddingRecipeNeedsReset(current, current) {
-		next.Dims = 768
 		next.DocumentPrefix, next.DocumentSuffix = "", ""
 		next.QueryPrefix, next.QuerySuffix = "", ""
 		next.FingerprintSalt = ""
@@ -328,16 +329,24 @@ func localEmbeddingsConfig(data []byte, current config.EmbeddingsConfig, baseURL
 	previous := maps.Clone(fields)
 	delete(fields, "base_url")
 	delete(fields, "api")
-	// Environment overrides don't persist, so the written recipe must suit the built-in server.
+	// Environment overrides don't persist, so the written recipe must suit the selected server.
 	if localEmbeddingRecipeNeedsReset(written.Embeddings, current) {
 		for _, key := range []string{"model", "dims", "document_prefix", "document_suffix", "query_prefix", "query_suffix", "fingerprint_salt", "request_dimensions"} {
 			delete(fields, key)
 		}
-		fields["model"] = "nomic-embed-text"
-		fields["dims"] = 768
+		model := embedlocal.Granite30MModel
+		if baseURL != "" {
+			model = embedlocal.TextModel
+		}
+		info, _ := embedlocal.TextInfoFor(model)
+		fields["model"] = model
+		fields["dims"] = info.Dimensions
 	}
 	fields["local"] = true
 	if baseURL != "" {
+		if _, ok := fields["model"]; !ok {
+			fields["model"] = embedlocal.TextModel
+		}
 		delete(fields, "local")
 		fields["base_url"] = baseURL
 	}
@@ -467,7 +476,7 @@ func (s *localEmbeddingsSetup) Status(ctx context.Context) (api.LocalEmbeddingsS
 	}
 	// Only an unconfigured daemon depends on the shared installation files.
 	if status.Provider == "none" {
-		inspected, err := localEmbeddingsInspect(ctx, embedlocal.Options{})
+		inspected, err := localEmbeddingsInspect(ctx, embedlocal.Options{Model: embedlocal.Granite30MModel})
 		if err != nil {
 			return status, err
 		}
@@ -638,4 +647,58 @@ func localEmbeddingsIndex(current, next config.EmbeddingsConfig) (string, error)
 		return "kept", nil
 	}
 	return "rebuilt", nil
+}
+
+// sharedNomicFallback keeps receivers compatible with a root that has not moved yet.
+func sharedNomicFallback(ctx context.Context, store db.Storage, current config.EmbeddingsConfig, dsn string) (config.EmbeddingsConfig, *embedding.Client, string, bool, error) {
+	if !current.BuiltInDefault {
+		return current, nil, "", false, nil
+	}
+	nomic := current
+	nomic.Model, nomic.Dims = embedlocal.TextModel, 768
+	client, path, err := preflightEmbeddingStartup(nomic, dsn)
+	if err != nil {
+		return current, nil, "", false, err
+	}
+	if client == nil {
+		return current, nil, "", false, nil
+	}
+	recipe, err := client.ArtifactIdentity("", "", "")
+	if err != nil {
+		return current, nil, "", false, err
+	}
+	projects, err := store.ListProjects(ctx)
+	if err != nil {
+		return current, nil, "", false, err
+	}
+	needsNomic := false
+	for _, project := range projects {
+		pin, pinErr := store.RootAuthority(ctx, project.UID)
+		if pinErr != nil && !errors.Is(pinErr, db.ErrNotFound) {
+			return current, nil, "", false, pinErr
+		}
+		producer, err := db.ProjectEmbeddingProducerFromMetadata(project.Metadata)
+		if err != nil {
+			slog.Warn("could not read project embedding producer", "project_uid", project.UID, "err", err)
+			continue
+		}
+		localRoot := pin.AuthorityUID == store.InstanceUID()
+		if errors.Is(pinErr, db.ErrNotFound) {
+			binding, bindingErr := store.FederationBindingByProject(ctx, project.ID)
+			if bindingErr != nil && !errors.Is(bindingErr, db.ErrNotFound) {
+				return current, nil, "", false, bindingErr
+			}
+			localRoot = errors.Is(bindingErr, db.ErrNotFound) || binding.Role != db.FederationRoleSpoke
+		}
+		if localRoot && (producer == nil || producer.ProducerInstanceUID == store.InstanceUID()) {
+			return current, nil, "", false, nil
+		}
+		if producer != nil && producer.Recipe == recipe {
+			needsNomic = true
+		}
+	}
+	if needsNomic {
+		return nomic, client, path, true, nil
+	}
+	return current, nil, "", false, nil
 }
