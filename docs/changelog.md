@@ -9,6 +9,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Read an exact recipient inbox over HTTP and follow its changes on the event
+  stream. The generated Go client supports both (API `0.131.0`).
+
 - Built-in search now uses Granite with 384 dimensions. Stock Nomic setups
   move in the background while keyword search remains available. Shared-project
   receivers follow their producer after restarting. Customized recipes stay in place.

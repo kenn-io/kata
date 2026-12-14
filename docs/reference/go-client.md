@@ -232,6 +232,14 @@ loopback. `TargetAuth.TrustPrivateNetwork` allows literal private IPs, and
 [plain HTTP guardrails](../operations/remote-daemon.md#plain-http-guardrails).
 To set request timeouts, pass `client.WithTransportOptions`.
 
+## Read and watch an inbox
+
+Use the generated `ListInbox` method with `ListInboxRequestOptions` to page
+through `GET /api/v1/inbox`. Set `For` on `client.EventsOptions` to receive
+changes for the same exact recipient. Start the stream before reading the
+pages, follow every `next_cursor` even on empty pages, and read the inbox again
+after reconnecting or receiving a reset.
+
 ## Follow the event stream
 
 `api.Events` reads `/api/v1/events/stream` for you, framing the stream, joining

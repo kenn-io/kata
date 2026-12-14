@@ -109,3 +109,11 @@ func inboxEventReason(o Occurrence, args Arguments) string {
 	}
 	return ""
 }
+
+// InboxEventReason classifies an event for an exact recipient.
+func InboxEventReason(o Occurrence, recipient string) string {
+	return inboxEventReason(o, Arguments{For: recipient})
+}
+
+// IssueLifecycle reports whether an event changes issue lifecycle visibility.
+func IssueLifecycle(o Occurrence) bool { return issueLifecycle(o) }

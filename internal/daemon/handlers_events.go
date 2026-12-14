@@ -17,6 +17,8 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/mcpevents"
+	"go.kenn.io/kata/internal/notification"
 	"go.kenn.io/kata/internal/teammate"
 )
 
@@ -724,6 +726,9 @@ func registerEventsStream(humaAPI huma.API, cfg ServerConfig) {
 				Schema:      &huma.Schema{Type: huma.TypeInteger, Format: "int64"},
 			},
 			{
+				Name: "for", In: "query", Description: "Filter events affecting this exact recipient inbox.", Schema: &huma.Schema{Type: huma.TypeString},
+			},
+			{
 				Name:        "Last-Event-ID",
 				In:          "header",
 				Description: "Exclusive resume cursor from the last received SSE id. Mutually exclusive with after_id.",
@@ -756,6 +761,16 @@ func registerEventsStream(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
+		var recipient string
+		if values, present := in.query["for"]; present {
+			if len(values) != 1 {
+				return nil, api.NewError(400, "validation", "for must be specified once", "", nil)
+			}
+			recipient, err = notification.NormalizeRecipient(values[0])
+			if err != nil {
+				return nil, api.NewError(400, "validation", err.Error(), "", nil)
+			}
+		}
 		var projectIDs []int64
 		if projectID > 0 {
 			projectIDs = []int64{projectID}
@@ -778,7 +793,7 @@ func registerEventsStream(humaAPI huma.API, cfg ServerConfig) {
 
 		return &huma.StreamResponse{
 			Body: func(ctx huma.Context) {
-				runSSEStream(ctx, cfg, cursor, projectID, projectUID)
+				runSSEStream(ctx, cfg, cursor, projectID, projectUID, recipient)
 			},
 		}, nil
 	})
@@ -809,7 +824,7 @@ func registerEventsStreamMethodGuards(mux *http.ServeMux) {
 // Steps 4–6 are Subscribe-first / check-second so a purge that fires between
 // cursor parse and Subscribe lands on sub.Ch via the live channel; one
 // committed before parse is captured by PurgeResetCheck. See spec §5.3.
-func runSSEStream(hctx huma.Context, cfg ServerConfig, cursor, projectID int64, projectUID string) {
+func runSSEStream(hctx huma.Context, cfg ServerConfig, cursor, projectID int64, projectUID, recipient string) {
 	w, ok := hctx.BodyWriter().(http.ResponseWriter)
 	if !ok {
 		return
@@ -920,13 +935,20 @@ func runSSEStream(hctx huma.Context, cfg ServerConfig, cursor, projectID int64, 
 
 	lastSent := scannedTo
 	for _, ev := range rows {
+		match, err := inboxStreamEvent(ctx, cfg.DB, ev, recipient)
+		if err != nil {
+			return
+		}
+		if !match {
+			continue
+		}
 		if !writeRevalidatedEventFrame(ctx, cfg.DB, w, flusher, ev) {
 			return
 		}
 	}
 	advanceProjectAccessStreamCursor(ctx, lastSent)
 
-	runLivePhase(ctx, livePhaseDeps{w: w, flusher: flusher, cfg: cfg, ch: sub.Ch}, projectID, lastSent)
+	runLivePhase(ctx, livePhaseDeps{w: w, flusher: flusher, cfg: cfg, ch: sub.Ch, recipient: recipient}, projectID, lastSent)
 }
 
 // currentEventHead returns the highest durable cursor this store has issued,
@@ -1010,10 +1032,11 @@ func parseSSEProjectID(query map[string][]string) (int64, error) {
 // livePhaseDeps bundles the long-lived SSE writer state so runLivePhase stays
 // within the project's positional-parameter limit.
 type livePhaseDeps struct {
-	w       http.ResponseWriter
-	flusher http.Flusher
-	cfg     ServerConfig
-	ch      <-chan StreamMsg
+	w         http.ResponseWriter
+	flusher   http.Flusher
+	cfg       ServerConfig
+	ch        <-chan StreamMsg
+	recipient string
 }
 
 // runLivePhase delivers events from deps.ch in canonical DB order. Each event
@@ -1127,6 +1150,13 @@ func runLivePhase(base context.Context, deps livePhaseDeps, projectID, lastSent 
 						return
 					}
 					for _, ev := range rows {
+						match, err := inboxStreamEvent(ctx, deps.cfg.DB, ev, deps.recipient)
+						if err != nil {
+							return
+						}
+						if !match {
+							continue
+						}
 						if !writeRevalidatedEventFrame(ctx, deps.cfg.DB, deps.w, deps.flusher, ev) {
 							return
 						}
@@ -1385,4 +1415,22 @@ func refuseDeletedHistory(err, notFound error) error {
 		return notFound
 	}
 	return err
+}
+
+// inboxStreamEvent applies the same inbox classification used by MCP events.
+func inboxStreamEvent(ctx context.Context, store db.Storage, event db.Event, recipient string) (bool, error) {
+	if recipient == "" {
+		return true, nil
+	}
+	o := mcpevents.Occurrence{EventID: event.ID, EventUID: event.UID, Type: event.Type, ProjectUID: event.ProjectUID, IssueUID: db.EventIssueUID(event.IssueUID), Payload: []byte(event.Payload)}
+	if strings.HasPrefix(o.Type, "project.") || (issueScopeFromContext(ctx) != nil && mcpevents.ScopeChange(o)) {
+		return true, nil
+	}
+	if mcpevents.InboxEventReason(o, recipient) == "" {
+		return false, nil
+	}
+	if o.IssueUID != "" && mcpevents.IssueLifecycle(o) {
+		return issueHoldsInboxRequest(ctx, store, o.IssueUID, recipient)
+	}
+	return true, nil
 }

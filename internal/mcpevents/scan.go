@@ -547,3 +547,6 @@ func movedFrom(o Occurrence) string {
 	}
 	return move.From
 }
+
+// ScopeChange reports whether an event can change an issue subtree.
+func ScopeChange(o Occurrence) bool { return scopeChange(o) }

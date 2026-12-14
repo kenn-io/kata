@@ -37,6 +37,9 @@ type EventsOptions struct {
 	// ProjectID limits the stream to one project. Nil streams every project the
 	// caller can see.
 	ProjectID *int64
+	// For filters to events that can change this exact recipient inbox.
+	// Open the stream before reading all inbox pages; reread after reconnect or reset.
+	For string
 	// LastEventID resumes after that event id, sent as Last-Event-ID. Zero
 	// starts from the live end of the stream.
 	LastEventID int64
@@ -80,6 +83,9 @@ type ResetRequired struct {
 func (c *Client) Events(ctx context.Context, opts EventsOptions) iter.Seq2[Event, error] {
 	return func(yield func(Event, error) bool) {
 		query := &generated.StreamEventsQuery{ProjectID: opts.ProjectID}
+		if opts.For != "" {
+			query.For = &opts.For
+		}
 		resp, err := c.StreamEventsRaw(ctx, &generated.StreamEventsRequestOptions{Query: query},
 			func(_ context.Context, req *http.Request) error {
 				if opts.LastEventID > 0 {

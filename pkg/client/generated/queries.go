@@ -119,10 +119,27 @@ type StreamEventsQuery struct {
 
 	// ProjectID Optional project ID filter. Omit to stream all visible project events.
 	ProjectID *int64 `json:"project_id,omitempty"`
+
+	// For Filter events affecting this exact recipient inbox.
+	For *string `json:"for,omitempty"`
 }
 
 type GetFederationStatusQuery struct {
 	Include *string `json:"include,omitempty"`
+}
+
+type ListInboxQuery struct {
+	// For Exact recipient actor or actor/teammate
+	For *string `json:"for,omitempty"`
+
+	// ProjectID Restrict to one project
+	ProjectID *int64 `json:"project_id,omitempty"`
+
+	// Limit Candidate page size, default 20 and maximum 100
+	Limit *int64 `json:"limit,omitempty"`
+
+	// Cursor Follow next_cursor even on empty pages
+	Cursor *string `json:"cursor,omitempty"`
 }
 
 type ListAllIssuesQuery struct {

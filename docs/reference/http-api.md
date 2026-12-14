@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-10
+last_edited: 2026-12-14
 ---
 
 # HTTP API schema
@@ -14,6 +14,22 @@ To find the endpoint and transport with the same selection rules as the CLI, use
 [`kata daemon locate`](daemon-discovery.md). If you write in Go, you can use the
 generated [Go client](go-client.md), which includes discovery. For job and
 workflow resources, see [Cron](cron.md).
+
+## Inbox reads and events
+
+`GET /api/v1/inbox?for=coordinator/reviewer` lists open requests for the
+exact recipient. Add `project_id` to limit the read to one project. The default
+page size is 20 and the maximum is 100. Follow `next_cursor` until absent,
+even when a page contains no requests: inaccessible or malformed requests may
+be filtered out. `oversized` identifies candidate issues too large for the
+compact response. Requests include sender address, message, optional `re` and
+`kind`, and broadcast status. Reads obey project and issue scope.
+
+`GET /api/v1/events/stream?for=coordinator/reviewer` streams events that can
+change that inbox. Open the stream before reading all inbox pages, then reread
+the inbox after a reconnect or `sync.reset_required`. Project events and scoped
+visibility changes can also trigger a reread. Both features require API
+`0.131.0` or newer.
 
 ## Cron run usage
 
@@ -452,6 +468,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.131.0` | Adds exact-recipient inbox reads and an inbox filter on the event stream. |
 | `0.129.0` | `POST /api/v1/projects` accepts path-free init without `name` when a git alias is supplied: the daemon names the project from the remote, using a longer name when another remote holds the short one. |
 | `0.128.0` | Adds owner-only `GET` and `PUT /api/v1/projects/{project_id}/cron/access` for separate `define` and `observe` cron grants, and the `access` object on cron capabilities reports the caller's effective grants. Older daemons do not enforce or report these grants. |
 | `0.127.0` | Adds close-time claim verification (`confirmed`, `refuted`, `verify.required`), local file evidence (`file:<source>:<path>`), `GET /api/v1/projects/{project_id}/issues/{ref}/file-evidence`, and `verification`, `close_evidence`, and `close_event_uid` on issue `show`. |

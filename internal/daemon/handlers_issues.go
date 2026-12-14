@@ -365,119 +365,13 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 		OperationID: "listAllIssues",
 		Method:      "GET",
 		Path:        "/api/v1/issues",
-	}, func(ctx context.Context, in *api.ListAllIssuesRequest) (*api.ListAllIssuesResponse, error) {
-		if in.DeprecatedView != "" || in.DeprecatedArea != "" ||
-			in.DeprecatedOffset != "" || in.DeprecatedClientTZ != "" {
-			return nil, api.NewError(400, "removed_param",
-				"view, area, offset query params and the X-Kata-Client-TZ header were removed",
-				"assemble named views (today/upcoming/inbox/someday/anytime/logbook) client-side from /api/v1/issues and /api/v1/projects",
-				nil)
-		}
-		if in.ProjectID < 0 {
-			return nil, api.NewError(400, "validation",
-				"project_id must be a positive integer", "", nil)
-		}
-		if in.Unowned && in.Owner != "" {
-			return nil, api.NewError(400, "validation",
-				"--unowned and --owner are mutually exclusive", "", nil)
-		}
-		projectIDs := slices.Clone(in.ProjectIDs)
-		if in.ProjectID > 0 && len(projectIDs) > 0 {
-			return nil, api.NewError(400, "validation", "project_id and project_ids are mutually exclusive", "", nil)
-		}
-		for _, id := range projectIDs {
-			if id <= 0 {
-				return nil, api.NewError(400, "validation", "project_ids must contain positive integers", "", nil)
-			}
-		}
-		slices.Sort(projectIDs)
-		projectIDs = slices.Compact(projectIDs)
-		if in.ProjectID > 0 {
-			projectIDs = []int64{in.ProjectID}
-		}
+	}, listAllIssuesHandler(cfg))
 
-		ctx, err := authorizeHostProjectScope(ctx, projectIDs, nil, len(projectIDs) == 0)
-		if err != nil {
-			return nil, err
-		}
-		if in.ProjectID > 0 {
-			if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
-				return nil, err
-			}
-		}
-		priority, maxPriority, unset, err := listPriorities(in.Priority, in.MaxPriority)
-		if err != nil {
-			return nil, err
-		}
-
-		metaFilters, err := parseMetaFilters(in.Meta)
-		if err != nil {
-			return nil, err
-		}
-		probeLimit, err := pageProbeLimit(in.Limit)
-		if err != nil {
-			return nil, err
-		}
-		params := db.ListAllIssuesParams{
-			ProjectID:         in.ProjectID,
-			Status:            in.Status,
-			Priority:          priority,
-			MaxPriority:       maxPriority,
-			Limit:             probeLimit,
-			PriorityUnset:     unset,
-			CreatedFirst:      true,
-			AllowedProjectIDs: projectIDs,
-			OldestFirst:       in.Sort == "oldest",
-			Unowned:           in.Unowned,
-			Owner:             in.Owner,
-			Labels:            in.Labels,
-			ExcludeLabels:     in.ExcludeLabels,
-			Meta:              metaFilters,
-			IssueScope:        issueScopeFromContext(ctx),
-		}
-		hash := listPageHash(cfg, "global-list", params)
-		params.After, err = pagination.Decode(in.Cursor, hash)
-		if err != nil {
-			return nil, api.NewError(400, "validation", err.Error(), "", nil)
-		}
-		issues, err := cfg.DB.ListAllIssues(ctx, params)
-		if err != nil {
-			return nil, internalAPIError(err)
-		}
-
-		issues, page := pageBoundary(issues, in.Limit, hash, true)
-		if in.IncludeTotal {
-			count, countErr := cfg.DB.CountAllIssues(ctx, params)
-			if countErr != nil {
-				return nil, internalAPIError(countErr)
-			}
-			page.Total = &count
-		}
-
-		issueOuts, err := hydrateIssueOutsCrossProject(ctx, cfg.DB, cfg.defaultTimezone(), issues)
-		if err == nil && in.Compact {
-			err = compactIssueOuts(issueOuts, metaFilters)
-		}
-		if err != nil {
-			return nil, internalAPIError(err)
-		}
-		out := &api.ListAllIssuesResponse{}
-		out.Body.PageMetadata = page
-		out.Body.Issues = make([]api.ListGlobalIssueOut, len(issueOuts))
-		names := projectNames{store: cfg.DB, byID: map[int64]string{}}
-		for i, issueOut := range issueOuts {
-			projectName, err := names.name(ctx, issueOut.ProjectID)
-			if err != nil {
-				return nil, internalAPIError(err)
-			}
-			issueOut.WebURL = issueWebURL(cfg, issueOut.UID)
-			out.Body.Issues[i] = api.ListGlobalIssueOut{
-				IssueOut:    issueOut,
-				ProjectName: projectName,
-			}
-		}
-		return out, nil
-	})
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "listInbox",
+		Method:      "GET",
+		Path:        "/api/v1/inbox",
+	}, listInboxHandler(cfg))
 
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "showIssue",
@@ -1818,5 +1712,121 @@ func issueWebURL(cfg ServerConfig, uid string) string {
 func addIssueWebURLs(cfg ServerConfig, issues []api.IssueOut) {
 	for i := range issues {
 		issues[i].WebURL = issueWebURL(cfg, issues[i].UID)
+	}
+}
+
+func listAllIssuesHandler(cfg ServerConfig) func(context.Context, *api.ListAllIssuesRequest) (*api.ListAllIssuesResponse, error) {
+	return func(ctx context.Context, in *api.ListAllIssuesRequest) (*api.ListAllIssuesResponse, error) {
+		if in.DeprecatedView != "" || in.DeprecatedArea != "" ||
+			in.DeprecatedOffset != "" || in.DeprecatedClientTZ != "" {
+			return nil, api.NewError(400, "removed_param",
+				"view, area, offset query params and the X-Kata-Client-TZ header were removed",
+				"assemble named views (today/upcoming/inbox/someday/anytime/logbook) client-side from /api/v1/issues and /api/v1/projects",
+				nil)
+		}
+		if in.ProjectID < 0 {
+			return nil, api.NewError(400, "validation",
+				"project_id must be a positive integer", "", nil)
+		}
+		if in.Unowned && in.Owner != "" {
+			return nil, api.NewError(400, "validation",
+				"--unowned and --owner are mutually exclusive", "", nil)
+		}
+		projectIDs := slices.Clone(in.ProjectIDs)
+		if in.ProjectID > 0 && len(projectIDs) > 0 {
+			return nil, api.NewError(400, "validation", "project_id and project_ids are mutually exclusive", "", nil)
+		}
+		for _, id := range projectIDs {
+			if id <= 0 {
+				return nil, api.NewError(400, "validation", "project_ids must contain positive integers", "", nil)
+			}
+		}
+		slices.Sort(projectIDs)
+		projectIDs = slices.Compact(projectIDs)
+		if in.ProjectID > 0 {
+			projectIDs = []int64{in.ProjectID}
+		}
+
+		ctx, err := authorizeHostProjectScope(ctx, projectIDs, nil, len(projectIDs) == 0)
+		if err != nil {
+			return nil, err
+		}
+		if in.ProjectID > 0 {
+			if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+				return nil, err
+			}
+		}
+		priority, maxPriority, unset, err := listPriorities(in.Priority, in.MaxPriority)
+		if err != nil {
+			return nil, err
+		}
+
+		metaFilters, err := parseMetaFilters(in.Meta)
+		if err != nil {
+			return nil, err
+		}
+		probeLimit, err := pageProbeLimit(in.Limit)
+		if err != nil {
+			return nil, err
+		}
+		params := db.ListAllIssuesParams{
+			ProjectID:         in.ProjectID,
+			Status:            in.Status,
+			Priority:          priority,
+			MaxPriority:       maxPriority,
+			Limit:             probeLimit,
+			PriorityUnset:     unset,
+			CreatedFirst:      true,
+			AllowedProjectIDs: projectIDs,
+			OldestFirst:       in.Sort == "oldest",
+			Unowned:           in.Unowned,
+			Owner:             in.Owner,
+			Labels:            in.Labels,
+			ExcludeLabels:     in.ExcludeLabels,
+			Meta:              metaFilters,
+			IssueScope:        issueScopeFromContext(ctx),
+		}
+		hash := listPageHash(cfg, "global-list", params)
+		params.After, err = pagination.Decode(in.Cursor, hash)
+		if err != nil {
+			return nil, api.NewError(400, "validation", err.Error(), "", nil)
+		}
+		issues, err := cfg.DB.ListAllIssues(ctx, params)
+		if err != nil {
+			return nil, internalAPIError(err)
+		}
+
+		issues, page := pageBoundary(issues, in.Limit, hash, true)
+		if in.IncludeTotal {
+			count, countErr := cfg.DB.CountAllIssues(ctx, params)
+			if countErr != nil {
+				return nil, internalAPIError(countErr)
+			}
+			page.Total = &count
+		}
+
+		issueOuts, err := hydrateIssueOutsCrossProject(ctx, cfg.DB, cfg.defaultTimezone(), issues)
+		if err == nil && in.Compact {
+			err = compactIssueOuts(issueOuts, metaFilters)
+		}
+		if err != nil {
+			return nil, internalAPIError(err)
+		}
+		out := &api.ListAllIssuesResponse{}
+		out.Body.PageMetadata = page
+		out.Body.Issues = make([]api.ListGlobalIssueOut, len(issueOuts))
+		names := projectNames{store: cfg.DB, byID: map[int64]string{}}
+		for i, issueOut := range issueOuts {
+			projectName, err := names.name(ctx, issueOut.ProjectID)
+			if err != nil {
+				return nil, internalAPIError(err)
+			}
+			issueOut.WebURL = issueWebURL(cfg, issueOut.UID)
+			out.Body.Issues[i] = api.ListGlobalIssueOut{
+				IssueOut:    issueOut,
+				ProjectName: projectName,
+			}
+		}
+		return out, nil
 	}
 }
