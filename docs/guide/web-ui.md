@@ -147,6 +147,11 @@ Filter menu omits Project. The **Display** menu controls which columns appear
 and whether an issue opens beside or below the list. Collection, scope, filter,
 and selected-issue state stays in the URL, so you can bookmark the current view.
 
+With **Search by meaning** on, when the words you type in this computer's
+browser match no task, the search box lists tasks that match what you describe,
+up to 20 from each project on this computer. Typing there widens the list to all
+projects (the All open view).
+
 Each task appears on one compact line with its title, project, due date,
 updated time, priority, owner, and labels. The short ID appears on hover with a
 copy button; focus a row and press `C` to copy it. Select **Due** to sort by

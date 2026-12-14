@@ -391,11 +391,18 @@
   )
   let viewName = $derived(viewNameForRoute(route))
   let searchFilters = $derived(searchFiltersForRoute(route, viewName))
+  // Where the last search edit moved to, so the box follows the requested
+  // view while its snapshot is still loading.
+  type SearchPlace = { view: AppRoute['view'] | undefined; projectUID: string | undefined }
+  let searchTarget = $state<SearchPlace>()
   let filterRoute = $derived(
     requestedRoute &&
       requestedRoute.view !== 'settings' &&
-      viewNameForRoute(requestedRoute) === viewName &&
-      requestedRoute.projectUID === route.projectUID
+      ((viewNameForRoute(requestedRoute) === viewName &&
+        requestedRoute.projectUID === route.projectUID) ||
+        (searchTarget &&
+          requestedRoute.view === searchTarget.view &&
+          requestedRoute.projectUID === searchTarget.projectUID))
       ? requestedRoute
       : route,
   )
@@ -638,6 +645,8 @@
     changed: keyof KataTaskSearchFilters,
   ): void {
     const shareable = shareableFilters(filters, viewName, changed)
+    if (changed === 'query' && snapshot.capabilities.search_by_meaning && moveSearch(shareable))
+      return
     if (filters.scope.kind === 'project') {
       navigate({
         ...withResolvedView(filterRoute),
@@ -649,6 +658,20 @@
     const next = { ...filterRoute, filters: shareable }
     delete next.projectUID
     navigate(next)
+  }
+
+  // Search by meaning covers every project, so starting a search moves to all
+  // open work across projects.
+  function moveSearch(shareable: ShareableFilters): boolean {
+    if (filterRoute.filters.text || !shareable.text) return false
+    const next: AppRoute = { ...filterRoute, view: 'all-open', graph: false, filters: shareable }
+    delete next.projectUID
+    // Logbook lists closed tasks only until a status is chosen.
+    if (viewNameForRoute(filterRoute) === 'logbook' && shareable.status.length === 0)
+      next.filters = { ...shareable, status: ['all'] }
+    searchTarget = { view: next.view, projectUID: next.projectUID }
+    navigate(next)
+    return true
   }
 
   function selectIssue(issueUID: string): void {

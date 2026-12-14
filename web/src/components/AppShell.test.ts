@@ -56,6 +56,103 @@ describe('AppShell', () => {
     vi.useRealTimers()
   })
 
+  describe('search by meaning', () => {
+    const projectUID = '01J00000000000000000000002'
+    const filters = { status: [], owner: [], label: [], relationship: [] }
+
+    function renderSearch(route: AppRoute) {
+      const current = snapshot()
+      current.capabilities.search_by_meaning = true
+      const onNavigate = vi.fn<(route: AppRoute) => void>()
+      const props = {
+        route,
+        snapshot: current,
+        loading: false,
+        ...mutationProps(),
+        onNavigate,
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      }
+      const view = render(AppShell, { props })
+      // Types into the search box and leaves the requested snapshot pending.
+      const type = async (value: string) => {
+        const box = screen.getByRole<HTMLInputElement>('searchbox', { name: 'Search tasks' })
+        await fireEvent.input(box, { target: { value } })
+        const requestedRoute = onNavigate.mock.lastCall![0]
+        await view.rerender({ ...props, loading: true, requestedRoute })
+        expect(box.value).toBe(value)
+        return requestedRoute
+      }
+      return { type, onNavigate, props, view }
+    }
+
+    test('widens a project search to every project and stays there when cleared', async () => {
+      const route: AppRoute = { kind: 'kata', projectUID, graph: false, filters }
+      const { type } = renderSearch(route)
+      const widened = {
+        kind: 'kata',
+        view: 'all-open',
+        graph: false,
+        filters: { ...filters, text: 'st' },
+      }
+
+      await type('s')
+      expect(await type('st')).toEqual(widened)
+      expect(await type('')).toEqual({ ...widened, filters })
+    })
+
+    test('keeps the status it added from Logbook when cleared', async () => {
+      const route: AppRoute = { kind: 'kata', view: 'logbook', graph: false, filters }
+      const { type } = renderSearch(route)
+
+      expect(await type('s')).toMatchObject({
+        view: 'all-open',
+        filters: { status: ['all'], text: 's' },
+      })
+      expect((await type('')).filters.status).toEqual(['all'])
+    })
+
+    test('keeps an explicit All status when a search restored from history is cleared', async () => {
+      const chosen: AppRoute = {
+        kind: 'kata',
+        view: 'all-open',
+        graph: false,
+        filters: { ...filters, status: ['all'] },
+      }
+      const { type, props, view } = renderSearch(chosen)
+      const searched = await type('s')
+
+      const logbook: AppRoute = { kind: 'kata', view: 'logbook', graph: false, filters }
+      await view.rerender({ ...props, route: logbook, requestedRoute: undefined, loading: false })
+      await type('t')
+
+      // Back to the first search.
+      await view.rerender({ ...props, route: searched, requestedRoute: undefined, loading: false })
+      expect((await type('')).filters.status).toEqual(['all'])
+    })
+
+    test('keeps an explicit All status when a label changes after a Logbook search', async () => {
+      const route: AppRoute = { kind: 'kata', view: 'logbook', graph: false, filters }
+      const { type, onNavigate, props, view } = renderSearch(route)
+      await type('s')
+
+      // Back to an All open address that chose All itself.
+      const restored: AppRoute = {
+        kind: 'kata',
+        view: 'all-open',
+        graph: false,
+        filters: { ...filters, status: ['all'] },
+      }
+      await view.rerender({ ...props, route: restored, requestedRoute: undefined, loading: false })
+      await fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+      await fireEvent.input(screen.getByLabelText('Label'), { target: { value: 'bug' } })
+
+      expect(onNavigate.mock.lastCall![0].filters).toMatchObject({
+        status: ['all'],
+        label: ['bug'],
+      })
+    })
+  })
+
   describe('board layout', () => {
     const projectUID = '01J00000000000000000000002'
     const filters = { status: [], owner: [], label: [], relationship: [] }

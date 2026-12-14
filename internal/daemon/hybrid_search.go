@@ -272,24 +272,33 @@ func runVectorLeg(ctx context.Context, store db.Storage, idx *vector.Index, emb 
 		bounded = bounded || (deleted && len(hits) == fetchCap && len(candidates) < p.retrievalLimit())
 		return candidates, bounded, nil
 	}
-	if err := emb.MissingCredentialError(); err != nil {
-		return nil, false, err
-	}
-	if idx == nil {
-		if h := emb.CredentialHealth(); h.Credential != "ok" {
-			return nil, false, &embedding.CredentialError{Reason: h.CredentialReason}
-		}
-		return nil, false, errors.New("vector index unavailable")
-	}
-	key, ok, err := idx.ActiveGeneration(ctx)
+	key, query, err := embedSearchQuery(ctx, idx, emb, p.Query)
 	if err != nil {
 		return nil, false, err
 	}
+	return searchVectorIndex(ctx, store, idx, key, query, p, fetch)
+}
+
+// embedSearchQuery embeds text for a search of the returned active generation.
+func embedSearchQuery(ctx context.Context, idx *vector.Index, emb *embedding.Client, text string) (string, kitvec.Vector, error) {
+	if err := emb.MissingCredentialError(); err != nil {
+		return "", nil, err
+	}
+	if idx == nil {
+		if h := emb.CredentialHealth(); h.Credential != "ok" {
+			return "", nil, &embedding.CredentialError{Reason: h.CredentialReason}
+		}
+		return "", nil, errors.New("vector index unavailable")
+	}
+	key, ok, err := idx.ActiveGeneration(ctx)
+	if err != nil {
+		return "", nil, err
+	}
 	if !ok {
 		if h := emb.CredentialHealth(); h.Credential != "ok" {
-			return nil, false, &embedding.CredentialError{Reason: h.CredentialReason}
+			return "", nil, &embedding.CredentialError{Reason: h.CredentialReason}
 		}
-		return nil, false, errors.New("no active embedding generation (backfill in progress)")
+		return "", nil, errors.New("no active embedding generation (backfill in progress)")
 	}
 	// The active generation must match the configured embedder's fingerprint.
 	// After an embedding configuration change the old generation keeps its
@@ -298,21 +307,26 @@ func runVectorLeg(ctx context.Context, store db.Storage, idx *vector.Index, emb 
 	// error, so the leg is unavailable until cutover.
 	matches, err := emb.Space().Matches(key)
 	if err != nil {
-		return nil, false, err
+		return "", nil, err
 	}
 	if !matches || key != emb.Generation().Fingerprint() {
 		if h := emb.CredentialHealth(); h.Credential != "ok" {
-			return nil, false, &embedding.CredentialError{Reason: h.CredentialReason}
+			return "", nil, &embedding.CredentialError{Reason: h.CredentialReason}
 		}
-		return nil, false, errors.New("embedding configuration changed; new index is backfilling")
+		return "", nil, errors.New("embedding configuration changed; new index is backfilling")
 	}
 	ectx, cancel := context.WithTimeout(ctx, queryEmbedTimeout)
 	defer cancel()
-	vecs, err := emb.EmbedQuery(ectx, []string{p.Query})
+	vecs, err := emb.EmbedQuery(ectx, []string{text})
 	if err != nil {
-		return nil, false, err
+		return "", nil, err
 	}
-	query := kitvec.Vector(vecs[0])
+	return key, kitvec.Vector(vecs[0]), nil
+}
+
+// searchVectorIndex ranks the generation's chunks against query within the
+// projects ctx admits, then hydrates and filters them by p.
+func searchVectorIndex(ctx context.Context, store db.Storage, idx *vector.Index, key string, query kitvec.Vector, p hybridParams, fetch int) ([]db.SearchCandidate, bool, error) {
 	labels := newLabelFilter(p.Labels, p.ExcludeLabels)
 	window, err := idx.QueryWithProbe(ctx, key, query, fetchCap)
 	if err != nil {

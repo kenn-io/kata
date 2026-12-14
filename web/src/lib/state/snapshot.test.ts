@@ -378,7 +378,6 @@ describe('snapshotRequestIntent', () => {
         owners: ['user-a'],
         labels: [],
         relationships: [],
-        text: 'deploy',
         includeGraph: false,
         includeHistory: false,
         timeZone: 'UTC',
@@ -389,7 +388,6 @@ describe('snapshotRequestIntent', () => {
       owners: ['user-a'],
       labels: [],
       relationships: [],
-      text: 'deploy',
       includeGraph: false,
       includeHistory: false,
       timeZone: 'UTC',
@@ -410,6 +408,22 @@ describe('snapshotRequestIntent', () => {
       closedLimit: 30,
     }
     expect(snapshotRequestIntent(board)).toEqual(board)
+  })
+
+  it('keeps the project of a text search, so other projects cannot affect its matches', () => {
+    const search = {
+      view: 'all-open' as const,
+      projectUID: '01J00000000000000000000002',
+      statuses: ['open' as const],
+      owners: [],
+      labels: [],
+      relationships: [],
+      text: 'deploy',
+      includeGraph: false,
+      includeHistory: false,
+      timeZone: 'UTC',
+    }
+    expect(snapshotRequestIntent(search)).toEqual(search)
   })
 })
 

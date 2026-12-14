@@ -629,6 +629,26 @@ func RunUISnapshotViewScopeContract(t *testing.T, open func(*testing.T) db.Stora
 		require.Equal(t, []string{matching.UID}, uiIssueUIDs(snapshot.Issues))
 	})
 
+	t.Run("meaning matches pass the text filter only", func(t *testing.T) {
+		store := open(t)
+		uiStore := store.(db.UIStore)
+		ctx := t.Context()
+		project := createCursorProject(ctx, t, store)
+		word := createCursorIssue(ctx, t, store, project.ID, "Brute force notes")
+		meaning := createCursorIssue(ctx, t, store, project.ID, "Rate limit login attempts")
+		closedMeaning := createCursorIssue(ctx, t, store, project.ID, "Lock the account")
+		createCursorIssue(ctx, t, store, project.ID, "Buy a domain")
+		_, _, _, err := store.CloseIssue(ctx, closedMeaning.ID, "done", "coordinator", "Completed", nil)
+		require.NoError(t, err)
+
+		snapshot, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{
+			View: "all-open", Text: "brute force",
+			TextMatchIDs: []int64{meaning.ID, closedMeaning.ID},
+		})
+		require.NoError(t, err)
+		require.ElementsMatch(t, []string{word.UID, meaning.UID}, uiIssueUIDs(snapshot.Issues))
+	})
+
 	for _, test := range []struct {
 		name     string
 		view     string

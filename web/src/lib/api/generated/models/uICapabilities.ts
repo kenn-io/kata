@@ -16,6 +16,8 @@ export interface UICapabilities {
   daemon_settings?: boolean
   expires_at?: string
   scope?: TokenScopeOut
+  /** Snapshot text search also lists tasks that match by meaning, from every project on this computer. */
+  search_by_meaning?: boolean
   token_audit_read?: boolean
   updates: UICapabilitiesUpdates
   writable: boolean

@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/internal/uid"
+	kitvec "go.kenn.io/kit/vector"
 )
 
 const (
@@ -26,6 +27,8 @@ const (
 	uiSnapshotLimitMax       = 1000
 	uiReferencesLimitDefault = 100
 	uiReferencesLimitMax     = 200
+	// uiMeaningMatchLimit is `kata search`'s default --limit.
+	uiMeaningMatchLimit = 20
 )
 
 type normalizedUISnapshotIntent struct {
@@ -50,6 +53,9 @@ type normalizedUISnapshotIntent struct {
 	ProjectAccessUIDs  []string `json:"project_access_uids,omitempty"`
 	ScopeProjectUID    string   `json:"scope_project_uid,omitempty"`
 	ScopeRootIssueUID  string   `json:"scope_root_issue_uid,omitempty"`
+	// SearchByMeaning keeps results that hold meaning matches away from
+	// principals who only get word matches.
+	SearchByMeaning bool `json:"search_by_meaning,omitempty"`
 }
 
 func (in normalizedUISnapshotIntent) storeQuery() db.UISnapshotQuery {
@@ -195,8 +201,11 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 				policy.ProjectAccessActor = decision.Actor
 				policy.ProjectAccessEpoch = decision.PolicyRevision
 			}
+			intent.SearchByMeaning = intent.Text != "" && policy.Capabilities.SearchByMeaning
 			var observedCursor *int64
-			if in.IfNoneMatch != "" {
+			// Indexing changes which tasks match by meaning without moving the
+			// cursor, so those searches are never revalidated or cached.
+			if in.IfNoneMatch != "" && !intent.SearchByMeaning {
 				cursor, err := cfg.UIStore.UIEventCursor(ctx)
 				if err != nil {
 					return nil, internalAPIError(err)
@@ -300,6 +309,16 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 				cursor := cachedAuthority.Cursor
 				query.ReuseAuthorityCursor = &cursor
 			}
+			if intent.SearchByMeaning {
+				// A failed meaning search leaves this response with word
+				// matches only.
+				ids, err := uiMeaningMatches(ctx, cfg, query)
+				if err != nil {
+					cfg.logger().WarnContext(ctx, "meaning search failed; showing word matches", "err", err)
+				} else {
+					query.TextMatchIDs = ids
+				}
+			}
 			// The build records into its own registry so the cache can keep the
 			// exact dependency set beside the parts it stores.
 			buildCtx := db.WithExposedIssues(ctx)
@@ -328,10 +347,11 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 			if authorityReused {
 				dependencies = slices.Concat(dependencies, authorityDependencies)
 			}
-			if scopedIssueIDs == nil && !data.AuthorityReused {
+			cacheable := scopedIssueIDs == nil && !intent.SearchByMeaning
+			if cacheable && !data.AuthorityReused {
 				authorityCache.put(authorityKey, data, nil, dependencies)
 			}
-			if scopedIssueIDs == nil && uiSnapshotHasEnrichment(intent) && (out.Body.Selected == nil || data.SelectedIssue == nil || !intent.IncludeHistory || data.SelectedIssue.Status != "closed" || out.Body.Selected.EffectiveCloseEvent != nil) {
+			if cacheable && uiSnapshotHasEnrichment(intent) && (out.Body.Selected == nil || data.SelectedIssue == nil || !intent.IncludeHistory || data.SelectedIssue.Status != "closed" || out.Body.Selected.EffectiveCloseEvent != nil) {
 				var closeEvent *db.Event
 				if out.Body.Selected != nil {
 					closeEvent = out.Body.Selected.EffectiveCloseEvent
@@ -444,6 +464,77 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 			}
 			return referencesResponse(data, policy, validator), nil
 		})
+}
+
+// uiMeaningMatches returns issues matching the query's text by meaning when its
+// words match nothing in the view, limited per project. Projects that may not be
+// embedded, and projects shared directly from a hub, keep word matches only.
+func uiMeaningMatches(ctx context.Context, cfg ServerConfig, query db.UISnapshotQuery) ([]int64, error) {
+	text := query.Text
+	// Filter before limiting, so tasks outside the view take no places.
+	query.Limit, query.ClosedLimit = 0, 0
+	query.SelectedIssueUID, query.IncludeGraph, query.IncludeHistory = "", false, false
+	// These rows only choose candidates, so the response does not expose them.
+	readCtx := db.WithoutIssueRegistries(ctx)
+	view, err := cfg.UIStore.ReadUISnapshot(readCtx, query)
+	if err != nil || len(view.Issues) > 0 {
+		return nil, err
+	}
+	query.Text = ""
+	if view, err = cfg.UIStore.ReadUISnapshot(readCtx, query); err != nil {
+		return nil, err
+	}
+	candidates := make(map[int64][]int64)
+	for _, issue := range view.Issues {
+		candidates[issue.ProjectID] = append(candidates[issue.ProjectID], issue.ID)
+	}
+	projects, err := cfg.DB.ListProjects(ctx)
+	if err != nil {
+		return nil, err
+	}
+	bindings, err := cfg.DB.ListFederationBindings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	spokes := make(map[int64]bool, len(bindings))
+	for _, binding := range bindings {
+		if binding.IsDirectSpoke() {
+			spokes[binding.ProjectID] = true
+		}
+	}
+	var ids []int64
+	var key string
+	var embedded kitvec.Vector
+	for _, project := range projects {
+		if spokes[project.ID] || len(candidates[project.ID]) == 0 {
+			continue
+		}
+		if cfg.EmbeddingProjectAllowed != nil {
+			allowed, err := cfg.EmbeddingProjectAllowed(ctx, project.UID)
+			if err != nil {
+				return nil, err
+			}
+			if !allowed {
+				continue
+			}
+		}
+		if embedded == nil {
+			if key, embedded, err = embedSearchQuery(ctx, cfg.VectorIndex, cfg.Embedder, text); err != nil {
+				return nil, err
+			}
+		}
+		hits, _, err := searchVectorIndex(db.WithAuthorizedProjects(ctx, []string{project.UID}),
+			cfg.DB, cfg.VectorIndex, key, embedded,
+			hybridParams{ProjectID: project.ID, Limit: uiMeaningMatchLimit, AllowedIssueIDs: candidates[project.ID]},
+			uiMeaningMatchLimit)
+		if err != nil {
+			return nil, err
+		}
+		for _, hit := range hits {
+			ids = append(ids, hit.Issue.ID)
+		}
+	}
+	return ids, nil
 }
 
 // uiReferenceProjects selects the view scope by exact name or UID, rejecting a
@@ -876,6 +967,10 @@ func effectiveUIPolicy(ctx context.Context, cfg ServerConfig, anyEnabledSpoke bo
 			policy.Capabilities.Scope = tokenScopeOut(principal.Scope)
 			policy.Capabilities.AllowedActions = issueScopedAllowedActions(policy.Capabilities.Writable)
 		}
+		// Only this computer's own browser searches by meaning across projects.
+		policy.Capabilities.SearchByMeaning = principal.Kind == PrincipalWebLocal &&
+			policy.Capabilities.Writable && cfg.Embedder != nil && cfg.VectorIndex != nil &&
+			cfg.EmbeddingUnavailableReason == ""
 	}
 	return policy
 }
