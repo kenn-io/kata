@@ -23,8 +23,10 @@ func newClaimCmd() *cobra.Command {
 		Long: `Claim an issue. The daemon's authenticated actor takes precedence over
 the client-selected actor when present. Both kata whoami and kata status <ref>
 show your local actor. Check kata status for the current owner.
-On a direct spoke, the hub uses the enrollment actor for --ttl. Look for
-timed_claim_actor in kata status when it differs from your local actor.
+For --ttl, the root hub uses the direct enrollment actor. The spoke records
+this locally and kata status shows it as timed_claim_actor when it differs
+from your local actor. Through a relay, the root assigns the relay's upstream
+account. Check the claim response for the actual owner.
 Refuses when another actor owns it unless --force.
 --ttl releases the claim after 1m-24h. Renew it before it expires by claiming
 again with --ttl, without --if-unowned.

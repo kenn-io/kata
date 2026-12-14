@@ -902,11 +902,14 @@ behavior, see [Federation](../operations/federation.md#leases-and-write-gates).
 JSON output is a flat projection of these same fields; use `kata show` for the
 complete issue.
 
-On a push-enabled spoke, `kata status` also shows `timed_claim_actor` when
-the project's enrollment actor differs from your local `actor`. A direct
-hub uses that enrollment actor as the owner for `kata claim --ttl`, even
-when you pass `--as`. If the daemon cannot provide project federation
-status, Kata omits this field.
+On a push-enabled spoke, `kata status` shows `timed_claim_actor` when the
+project's locally recorded bound actor differs from your local `actor`.
+If you joined directly with the root hub using the output of
+`kata federation enroll`, this actor matches the enrollment the hub uses
+for `kata claim --ttl`, even with `--as`. Through a relay, the root assigns
+the relay's upstream account. Status does not verify the hub enrollment
+and omits the field when federation status is unavailable. Check the
+claim response for the actual owner.
 
 The revision advances when ownership or open/closed status changes. A dispatcher
 can read `status --json` and pass that revision to `meta set --if-match` to

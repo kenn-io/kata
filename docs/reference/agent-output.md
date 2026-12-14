@@ -323,11 +323,17 @@ authenticated the actor, and otherwise matches the client-side source from
 `kata whoami`, which also reports `source=daemon` and `auth` when the daemon
 supplies the actor.
 
-For a [timed claim](cli.md#issue-lifecycle) on a direct spoke, compare
-`owner` with `timed_claim_actor` when present. For example,
-`actor=bob` and `timed_claim_actor=alice` mean the local actor is Bob and
-the hub assigns the issue to Alice. If you need the body, comments, metadata,
-links, or lease violations, run `kata show <ref> --agent`.
+For a [timed claim](cli.md#issue-lifecycle), `timed_claim_actor` is the
+spoke's locally recorded bound actor. For example, `actor=bob` and
+`timed_claim_actor=alice` predict Alice as owner on a direct enrollment
+with the root hub. Status does not verify that enrollment. Through a relay,
+the root assigns the relay's upstream account. A missing field does not
+prove the local actor will own the issue because federation status may
+be unavailable. Use the claim response's `Owner` line (`issue.owner` in JSON)
+for the actual owner.
+
+For the body, comments, metadata, links, or lease violations, run
+`kata show <ref> --agent`.
 
 ### Events
 
