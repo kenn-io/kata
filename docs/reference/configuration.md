@@ -1,7 +1,7 @@
 ---
 title: Configuration
 description: Reference Kata environment variables, workspace files, daemon settings, authentication, and integrations.
-last_edited: 2026-12-12
+last_edited: 2026-12-14
 ---
 
 # Configuration
@@ -1195,6 +1195,19 @@ lookback and defaults to `"60s"`; use Go duration syntax such as `"30s"`,
 `"2m"`, or `"1h"`. When Kata refuses a sibling-burst close, the error message
 reports the resolved window.
 
+Normal CLI and API close paths still run the parent-completeness refusal,
+message-substance checks, and evidence checks. The TUI close path skips the
+message-substance and evidence checks only when the daemon accepts the request
+over an owner-local Unix socket or direct loopback TCP connection with no
+forwarding headers, because an interactive human confirms each close. Users of
+a forwarded or non-loopback TUI, including a TUI authenticated with an
+issue-scoped credential, see a completion form for the substantive message and
+typed evidence required by the normal close contract. The TUI discovers that
+requirement from `/instance` and does not trust its own `source=tui` marker to
+widen authority. Structural guards still apply to every transport.
+
+## File evidence
+
 Configure allowed local roots for file close evidence under
 `[file_evidence.sources.<alias>]` in `<KATA_HOME>/config.toml`:
 
@@ -1210,16 +1223,10 @@ closing with `file:<alias>:<relative-path>`. Kata reads files through the
 configured root, rejects symlinks and non-regular files, caps reads at 16 MiB,
 and fails capture if the file changes during the read.
 
-Normal CLI and API close paths still run the parent-completeness refusal,
-message-substance checks, and evidence checks. The TUI close path skips the
-message-substance and evidence checks only when the daemon accepts the request
-over an owner-local Unix socket or direct loopback TCP connection with no
-forwarding headers, because an interactive human confirms each close. Users of
-a forwarded or non-loopback TUI, including a TUI authenticated with an
-issue-scoped credential, see a completion form for the substantive message and
-typed evidence required by the normal close contract. The TUI discovers that
-requirement from `/instance` and does not trust its own `source=tui` marker to
-widen authority. Structural guards still apply to every transport.
+Choose a narrow directory whose contents you can share with issue readers.
+A user who can close an issue can cite a file under that root with
+`--file docs:runbooks/restore.md`. Readers with access to the evidence on the
+origin daemon can request the current contents with `kata evidence --content`.
 
 ## MCP Events
 

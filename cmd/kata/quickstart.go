@@ -44,7 +44,7 @@ Read exact requests with kata inbox --for <actor>[/<teammate>]; clear after hand
 Use kata inbox --for <actor>[/<teammate>] --all for the selected daemon's active projects; refs are qualified.
 An external harness polls idle inboxes and wakes the exact mapped runtime; quickstart does not install that integration.
 Close verified work: kata close <ref> --done --message "<scope and verification, 40+ characters>" --evidence commit:<sha> | pr:<url> | test:<cmd> | reviewed-paths:<path>.
-Evidence shortcuts: --commit, --pr, --test, --reviewed.
+Evidence shortcuts: --commit, --pr, --test, --reviewed, --file <source>:<relative-path>, --docbank <node-id|/path>.
 Retire duplicate or superseded work with --duplicate-of <ref> or --superseded-by <ref> (20+ characters); dropped work with --wontfix (60+ characters).
 Close each verified issue promptly; valid evidence keeps sibling close bursts admissible by default.
 Do not run delete or purge unless explicitly asked for that exact action and issue ref.

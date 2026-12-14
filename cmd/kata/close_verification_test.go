@@ -82,3 +82,35 @@ func TestCloseConfirmedAndFileEvidenceCLI(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(out), &evResp))
 	assert.Equal(t, "changed", evResp.Status)
 }
+
+func TestCloseFileFlag(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"restore, verify.md", "index.md"} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte("runbook"), 0o600))
+	}
+	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+		cfg.FileEvidence = config.FileEvidenceConfig{
+			Sources: map[string]config.FileEvidenceSource{"docs": {Root: root, SHA256: true}},
+		}
+	})
+	project, err := env.DB.CreateProject(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
+		ProjectID: project.ID, Title: "Write restore runbook", Author: "alice",
+	})
+	require.NoError(t, err)
+	closeArgs := []string{"close", issue.ShortID, "--done", "-m", "Documented restore steps and verified the runbook against a backup."}
+	closeWith := func(flags ...string) (string, error) {
+		return executeCloseAttachmentCLI(t, env.URL, append(closeArgs, flags...)...)
+	}
+	_, err = closeWith("--file", "docs:../outside.md")
+	require.ErrorContains(t, err, "canonical portable relative path")
+	_, err = closeWith("--file", "docs:index.md", "--evidence", "file:docs:index.md")
+	require.ErrorContains(t, err, "duplicate evidence")
+	out, err := closeWith("--file", "docs:restore, verify.md", "--file", "docs:index.md")
+	require.NoError(t, err, out)
+	out, err = executeCloseAttachmentCLI(t, env.URL, "show", issue.ShortID, "--agent")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "file[0] docs:restore, verify.md sha256:")
+	assert.Contains(t, out, "file[1] docs:index.md sha256:")
+}
