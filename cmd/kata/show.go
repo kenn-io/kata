@@ -25,6 +25,7 @@ import (
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
+	"go.kenn.io/kit/agenthook"
 	"go.kenn.io/kit/tui/markdownrender"
 )
 
@@ -77,6 +78,9 @@ type showView struct {
 	oneComment bool   // --comment: the selected comment, without the body
 	agent      agentOutputSettings
 	next       string // agent output: the command that continues a capped thread
+	// newest is the agent-output command that reads the newest comment; the
+	// comment index offers it with a handle in place of "last".
+	newest string
 }
 
 func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOptions) error {
@@ -219,11 +223,19 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 			if err != nil {
 				return err
 			}
-			view.next = commands.POSIX
-			if runtime.GOOS == "windows" {
-				view.next = commands.PowerShell
-			}
+			view.next = platformCommand(commands)
 		}
+		// The issue ref, daemon, project and workspace the user gave carry over;
+		// kata next has no ref of its own, so it names the one it picked.
+		newest := []string{"--comment", "last"}
+		if len(cmd.Flags().Args()) == 0 {
+			newest = append(newest, qualifiedIssueRef(b.Issue.ShortID, ref.ProjectName))
+		}
+		commands, err := retryCommand(cmd, "show", newest, nil)
+		if err != nil {
+			return err
+		}
+		view.newest = platformCommand(commands)
 		return printShowAgent(cmd.OutOrStdout(), b, ref.ProjectName, agentOperation, view)
 	}
 	out := cmd.OutOrStdout()
@@ -242,6 +254,24 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 	return renderAndPrintShowHuman(
 		cmd.Context(), rows.downsample(out), b, ref.ProjectName, renderer, width, view,
 	)
+}
+
+// platformCommand is the form of a printed command that this platform's shell
+// runs: PowerShell on Windows, POSIX sh elsewhere.
+func platformCommand(commands agenthook.Commands) string {
+	if runtime.GOOS == "windows" {
+		return commands.PowerShell
+	}
+	return commands.POSIX
+}
+
+// qualifiedIssueRef names an issue with its project, so a printed command
+// finds it from any workspace.
+func qualifiedIssueRef(shortID, project string) string {
+	if strings.Contains(shortID, "#") || project == "" {
+		return shortID
+	}
+	return project + "#" + shortID
 }
 
 // pickShowComment returns --comment's comment: the newest for "last", else the
@@ -601,9 +631,10 @@ func renderShowFields(
 	response showResponseForCLI,
 	renderer showMarkdownRenderer,
 	width int,
+	view showView,
 ) (renderedShowFields, error) {
 	fields := renderedShowFields{comments: make([][]string, len(response.Comments))}
-	if response.Issue.Body != "" {
+	if response.Issue.Body != "" && !view.oneComment {
 		rendered, err := renderer.Render(
 			ctx, markdownDescription, textsafe.Block(response.Issue.Body), width,
 		)
@@ -613,7 +644,7 @@ func renderShowFields(
 		fields.body = markdownrender.ANSIWrappedLines(rendered, width)
 	}
 	for i, comment := range response.Comments {
-		if comment.Body == "" {
+		if comment.Body == "" || view.comments == "index" || view.comments == "none" {
 			continue
 		}
 		prefix := showCommentPrefix(showCommentIdentity(comment, response.Issue.UID), comment.Author, db.CommentDisplayContribution(comment.AttributedTeammate, comment.Teammate))
@@ -638,7 +669,7 @@ func renderAndPrintShowHuman(
 	width int,
 	view showView,
 ) error {
-	rendered, err := renderShowFields(ctx, response, renderer, width)
+	rendered, err := renderShowFields(ctx, response, renderer, width, view)
 	if err != nil {
 		return err
 	}
@@ -864,7 +895,7 @@ func printShowAgent(out io.Writer, b showResponseForCLI, subjectProject, operati
 		return err
 	}
 	if index {
-		if err := writeAgentCommentIndex(out, b); err != nil {
+		if err := writeAgentCommentIndex(out, b, view.newest); err != nil {
 			return err
 		}
 	}
@@ -873,8 +904,9 @@ func printShowAgent(out io.Writer, b showResponseForCLI, subjectProject, operati
 }
 
 // writeAgentCommentIndex lists the comments one row each, without bodies, so
-// an agent whose harness cut a long record can fetch the one it needs.
-func writeAgentCommentIndex(w io.Writer, b showResponseForCLI) error {
+// an agent whose harness cut a long record can fetch the one it needs with
+// newest, the command that reads the newest comment.
+func writeAgentCommentIndex(w io.Writer, b showResponseForCLI, newest string) error {
 	if _, err := fmt.Fprintln(w, "Comment-Index:"); err != nil {
 		return err
 	}
@@ -896,7 +928,7 @@ func writeAgentCommentIndex(w io.Writer, b showResponseForCLI) error {
 			return err
 		}
 	}
-	_, err := fmt.Fprintf(w, "Hint: read one comment with kata show %s --comment <handle>, or the newest with --comment last\n", b.Issue.ShortID)
+	_, err := fmt.Fprintf(w, "Hint: %s prints the newest comment; put a handle from this index in place of last to read another\n", newest)
 	return err
 }
 

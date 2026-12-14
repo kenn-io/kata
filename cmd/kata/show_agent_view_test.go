@@ -69,9 +69,10 @@ func TestPrintShowAgentAddsIndexOnlyAboveThreshold(t *testing.T) {
 		"- handle=c:aaaaaa uid=01JCCCCCCCCCCCCCCCCCAAAAAA author=alice created_at=2026-12-14T10:00:00Z bytes=2008 excerpt=\"alice reports:" + strings.Repeat(" x", 33) + "\"\n" +
 		"- handle=c:bbbbbb uid=01JCCCCCCCCCCCCCCCCCBBBBBB author=bob created_at=2026-12-14T10:01:00Z bytes=2006 reply_kind=confirm reply_to=c:aaaaaa excerpt=\"bob reports:" + strings.Repeat(" x", 34) + "\"\n" +
 		"- handle=c:cccccc uid=01JCCCCCCCCCCCCCCCCCCCCCCC author=carol created_at=2026-12-14T10:02:00Z bytes=2008 excerpt=\"carol reports:" + strings.Repeat(" x", 33) + "\"\n" +
-		"Hint: read one comment with kata show abc4 --comment <handle>, or the newest with --comment last\n"
+		"Hint: kata show --comment last -- abc4 prints the newest comment; put a handle from this index in place of last to read another\n"
+	newest := "kata show --comment last -- abc4"
 
-	over := renderAgentView(t, b, showView{agent: agentOutputSettings{indexThreshold: 4096}})
+	over := renderAgentView(t, b, showView{newest: newest, agent: agentOutputSettings{indexThreshold: 4096}})
 	require.Contains(t, over, wantIndex)
 	assert.Less(t, strings.Index(over, "Body:\n"), strings.Index(over, "Comment-Index:\n"))
 	assert.Less(t, strings.Index(over, "Comment-Index:\n"), strings.Index(over, "Comments:\n"))
@@ -85,7 +86,7 @@ func TestPrintShowAgentAddsIndexOnlyAboveThreshold(t *testing.T) {
 	assert.NotContains(t, renderAgentView(t, b, showView{agent: agentOutputSettings{indexThreshold: size}}), "Comment-Index:")
 	assert.Contains(t, renderAgentView(t, b, showView{agent: agentOutputSettings{indexThreshold: size - 1}}), "Comment-Index:")
 
-	indexOnly := renderAgentView(t, b, showView{comments: "index", agent: agentOutputSettings{indexThreshold: 1 << 20}})
+	indexOnly := renderAgentView(t, b, showView{comments: "index", newest: newest, agent: agentOutputSettings{indexThreshold: 1 << 20}})
 	assert.Contains(t, indexOnly, wantIndex)
 	assert.NotContains(t, indexOnly, "Comments:\n")
 	assert.NotContains(t, indexOnly, "second line")

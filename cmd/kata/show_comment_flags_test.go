@@ -49,6 +49,16 @@ func TestShowCommentFlagReadsOneComment(t *testing.T) {
 	assert.Contains(t, second, "second comment")
 	assert.NotContains(t, second, "first comment")
 
+	// The index's hint is a command that runs as printed, with the workspace
+	// the read used, and prints the newest comment.
+	hint := regexp.MustCompile(`(?m)^Hint: (.+) prints the newest comment;`).FindStringSubmatch(index)
+	require.Len(t, hint, 2, index)
+	args := retryShellArgs(t, hint[1])
+	assert.Equal(t, []string{"show", "--comment", "last", "--workspace", dir, "--agent", "--", issue.ShortID}, args)
+	newest := runCLI(t, env, dir, args...)
+	assert.Contains(t, newest, "second comment")
+	assert.NotContains(t, newest, "first comment")
+
 	human := runCLI(t, env, dir, "show", issue.ShortID, "--comment", "last")
 	assert.Contains(t, human, "second comment")
 	assert.NotContains(t, human, "first comment")

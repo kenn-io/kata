@@ -113,7 +113,7 @@ func TestRenderShowFieldsScopesRendererToBodyAndComments(t *testing.T) {
     }`), &response))
 	renderer := &recordingShowMarkdownRenderer{}
 
-	_, err := renderShowFields(t.Context(), response, renderer, 80)
+	_, err := renderShowFields(t.Context(), response, renderer, 80, showView{})
 	require.NoError(t, err)
 	require.Len(t, renderer.calls, 3)
 	assert.Equal(t, markdownDescription, renderer.calls[0].kind)
@@ -124,6 +124,26 @@ func TestRenderShowFieldsScopesRendererToBodyAndComments(t *testing.T) {
 	assert.Equal(t, "## Second", renderer.calls[2].body)
 	assert.Less(t, renderer.calls[1].width, 80)
 	assert.Less(t, renderer.calls[2].width, 80)
+
+	// Fields the view leaves out are never rendered, so a slow or failing
+	// renderer on them cannot hold up or fail the read.
+	for _, tc := range []struct {
+		view  showView
+		kinds []markdownFieldKind
+	}{
+		{showView{comments: "index"}, []markdownFieldKind{markdownDescription}},
+		{showView{comments: "none"}, []markdownFieldKind{markdownDescription}},
+		{showView{oneComment: true}, []markdownFieldKind{markdownComment, markdownComment}},
+	} {
+		renderer := &recordingShowMarkdownRenderer{}
+		_, err := renderShowFields(t.Context(), response, renderer, 80, tc.view)
+		require.NoError(t, err)
+		var kinds []markdownFieldKind
+		for _, call := range renderer.calls {
+			kinds = append(kinds, call.kind)
+		}
+		assert.Equal(t, tc.kinds, kinds, "view %+v", tc.view)
+	}
 }
 
 func TestPrintShowHumanIndentsRenderedCommentWithANSIWidth(t *testing.T) {
