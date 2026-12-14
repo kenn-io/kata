@@ -454,7 +454,7 @@ func TestParentCloseCompleteness_AllowsWhenChildrenClosed(t *testing.T) {
 
 func TestParentCloseCompleteness_TruncatesLongChildList(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "example project")
+	pid := initLocalWorkspace(t, env, "-example project")
 	parent := createIssueViaHTTP(t, env, pid, "parent with many children")
 	// Create more children than the sample limit (10) so the suffix renders.
 	const totalChildren = 12
@@ -471,7 +471,7 @@ func TestParentCloseCompleteness_TruncatesLongChildList(t *testing.T) {
 	envErr := assertAPIError(t, resp.StatusCode, bs, http.StatusConflict, "parent_has_open_children")
 	parentRef := refForIssue(t, env, parent)
 	assert.Contains(t, envErr.Error.Message, "open children")
-	show := "kata show 'example project#" + parentRef + "' --json"
+	show := "kata show --json -- '-example project#" + parentRef + "'"
 	assert.Contains(t, envErr.Error.Message, show)
 	refs, suffix, ok := strings.Cut(envErr.Error.Hint, " (")
 	require.True(t, ok)

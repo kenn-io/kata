@@ -61,7 +61,7 @@ func CheckParentCloseCompleteness(
 	suffix := ""
 	if more := total - len(refs); more > 0 {
 		parentRef := renderer.qualifiedRef(ctx, parentProjectID, issueShortID)
-		suffix = fmt.Sprintf("(%d more, see all child links with `kata show %s --json`)", more, shellquote.Quote(parentRef))
+		suffix = fmt.Sprintf("(%d more, see all child links with `kata show --json -- %s`)", more, shellquote.Quote(parentRef))
 		lines = append(lines, "  ... "+suffix)
 	}
 	if len(refs) > 0 {
