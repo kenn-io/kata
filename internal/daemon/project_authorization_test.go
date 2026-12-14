@@ -2171,3 +2171,27 @@ func TestProjectAccessUnresolvedGraphEndpointsRequireProject(t *testing.T) {
 		assert.NotContains(t, string(encoded), missingUID)
 	})
 }
+
+func TestProjectAccessCloseEvidenceRequiresVisibleSuccessor(t *testing.T) {
+	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
+		f := newProjectAccessFixture(t, store)
+		path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/actions/close", f.public.ID, f.visible.ShortID)
+		body := map[string]any{
+			"reason": "superseded", "message": "Continued in the canonical plan in the other project.",
+			"evidence": []map[string]string{{"type": "superseded-by", "issue_ref": f.private.Name + "#" + f.issue.ShortID}},
+		}
+		status, _, response := f.request(t, http.MethodPost, path, "nonmember", body, nil)
+		assertAPIError(t, status, response, http.StatusBadRequest, "validation")
+		assert.NotContains(t, string(response), f.issue.UID)
+		assert.NotContains(t, string(response), projectAccessCanary)
+		current, err := store.IssueByID(t.Context(), f.visible.ID)
+		require.NoError(t, err)
+		require.Equal(t, "open", current.Status)
+
+		status, _, response = f.request(t, http.MethodPost, path, "member", body, nil)
+		require.Equal(t, http.StatusOK, status, string(response))
+		current, err = store.IssueByID(t.Context(), f.visible.ID)
+		require.NoError(t, err)
+		assert.Equal(t, "closed", current.Status)
+	})
+}
