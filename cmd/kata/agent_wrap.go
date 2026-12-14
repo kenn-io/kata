@@ -45,10 +45,14 @@ func wrapAgentText(s string, width int) (string, bool) {
 	}
 	prose := paragraphContentStarts(s, starts)
 	// Words too long for a soft wrap are split even in prose; joining those
-	// pieces back leaves only the soft breaks to compare.
-	if soft, softened := fitAgentLines(lines, prose, width, false); softened &&
-		renderedText(s) != renderedText(strings.ReplaceAll(soft, agentWrapMarker+"\n", "")) {
-		prose = nil
+	// pieces back, on both sides so the text's own " ⏎" lines match, leaves
+	// only the soft breaks to compare.
+	if soft, softened := fitAgentLines(lines, prose, width, false); softened {
+		before, okBefore := renderedText(strings.ReplaceAll(s, agentWrapMarker+"\n", ""))
+		after, okAfter := renderedText(strings.ReplaceAll(soft, agentWrapMarker+"\n", ""))
+		if !okBefore || !okAfter || before != after {
+			prose = nil
+		}
 	}
 	out, _ := fitAgentLines(lines, prose, width, true)
 	return out, true
@@ -80,13 +84,14 @@ func fitAgentLines(lines []string, prose map[int]int, width int, split bool) (st
 }
 
 // renderedText is s rendered to HTML with line endings read as spaces, which
-// is how a soft line break inside a paragraph reads.
-func renderedText(s string) string {
+// is how a soft line break inside a paragraph reads. It reports false when s
+// cannot be rendered.
+func renderedText(s string) (string, bool) {
 	var html bytes.Buffer
 	if err := agentWrapMarkdown.Convert([]byte(s), &html); err != nil {
-		return ""
+		return "", false
 	}
-	return strings.ReplaceAll(html.String(), "\n", " ")
+	return strings.ReplaceAll(html.String(), "\n", " "), true
 }
 
 // paragraphContentStarts maps each line that belongs to a paragraph to the
@@ -154,7 +159,8 @@ func softWrapLine(b *strings.Builder, prefix, rest string, width int) {
 
 // softBreak returns the index of the last single space within room where the
 // line cur+rest[:i] may end without changing how the paragraph renders: the
-// space stands alone (a run of spaces can be meaningful in a code span), the
+// space has no space or tab beside it (a continuation line loses its leading
+// tab, and a run of spaces can be meaningful in a code span), the
 // line does not end in a backslash (a Markdown hard break) or in what reads as
 // agentWrapMarker, and the next line cannot start a new block. It returns 0
 // when there is no such space.
