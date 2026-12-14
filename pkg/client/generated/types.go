@@ -9836,6 +9836,42 @@ func (u UICapabilities) Validate() error {
 	return errors
 }
 
+type UIDescendants struct {
+	// Issues Every readable descendant of a collection issue that is not itself in collection, whatever its status. An issue the principal cannot read hides its own descendants too.
+	Issues []UIIssue `json:"issues" validate:"required"`
+
+	// Links The parent link of each issue in issues: from_issue_uid is the descendant and to_issue_uid its parent, in collection or in issues.
+	Links []UILink `json:"links" validate:"required"`
+}
+
+func (u UIDescendants) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(u.Issues, "required"); err != nil {
+		errors = errors.Append("Issues", err)
+	}
+	for i, item := range u.Issues {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Issues[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(u.Links, "required"); err != nil {
+		errors = errors.Append("Links", err)
+	}
+	for i, item := range u.Links {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Links[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type UIFolder struct {
 	Name string `json:"name" validate:"required"`
 	Path string `json:"path" validate:"required"`
@@ -10316,6 +10352,7 @@ type UISnapshotResponseBody struct {
 	CollectionLinks []UILink             `json:"collection_links" validate:"required"`
 	ContractVersion string               `json:"contract_version" validate:"required"`
 	Cursor          int64                `json:"cursor"`
+	Descendants     *UIDescendants       `json:"descendants,omitempty"`
 	Graph           *UIGraph             `json:"graph,omitempty"`
 	Origin          string               `json:"origin" validate:"required"`
 	OriginStable    bool                 `json:"origin_stable"`
@@ -10361,6 +10398,13 @@ func (u UISnapshotResponseBody) Validate() error {
 	}
 	if err := typesValidator.Var(u.ContractVersion, "required"); err != nil {
 		errors = errors.Append("ContractVersion", err)
+	}
+	if u.Descendants != nil {
+		if v, ok := any(u.Descendants).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Descendants", err)
+			}
+		}
 	}
 	if u.Graph != nil {
 		if v, ok := any(u.Graph).(runtime.Validator); ok {

@@ -195,6 +195,13 @@ func TestUISnapshotChildLinkContract(t *testing.T) {
 	})
 }
 
+func TestUISnapshotDescendantsContract(t *testing.T) {
+	t.Parallel()
+	dbtest.RunUISnapshotDescendantsContract(t, func(t *testing.T) db.Storage {
+		return openUIStore(t)
+	})
+}
+
 func TestUISnapshotViewScopeContract(t *testing.T) {
 	t.Parallel()
 	dbtest.RunUISnapshotViewScopeContract(t, func(t *testing.T) db.Storage {

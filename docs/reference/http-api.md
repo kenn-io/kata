@@ -452,6 +452,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.131.0` | `GET /api/v1/ui/snapshot` accepts `include_descendants` and returns `descendants`, so a client can nest the collection's subtrees without reading each child. |
 | `0.129.0` | `POST /api/v1/projects` accepts path-free init without `name` when a git alias is supplied: the daemon names the project from the remote, using a longer name when another remote holds the short one. |
 | `0.128.0` | Adds owner-only `GET` and `PUT /api/v1/projects/{project_id}/cron/access` for separate `define` and `observe` cron grants, and the `access` object on cron capabilities reports the caller's effective grants. Older daemons do not enforce or report these grants. |
 | `0.127.0` | Adds close-time claim verification (`confirmed`, `refuted`, `verify.required`), local file evidence (`file:<source>:<path>`), `GET /api/v1/projects/{project_id}/issues/{ref}/file-evidence`, and `verification`, `close_evidence`, and `close_event_uid` on issue `show`. |
@@ -1084,6 +1085,13 @@ endpoint there:
   closed issues. The today, upcoming, deadlines, and delegated views reject
   `closed_limit` with a `validation` error. Each collection issue carries
   `comment_count`, omitted when the issue has no comments.
+  `include_descendants=true` adds `descendants`: `issues` holds every issue
+  below a collection issue through parent links, at any depth and in any
+  project the caller can read, and `links` holds the parent link of each one.
+  The view and filters, `limit` and `closed_limit` included, choose only the
+  collection; descendants of every status follow its returned issues. Issues
+  already in `collection` are left out, and an issue the caller cannot read
+  hides its descendants too.
 - `GET /api/v1/ui/references` returns bounded projects, owners, labels, and
   qualified issue references for pickers and typeahead. Passing `q` returns
   only issue references, with empty projects, owners, and labels. Repeating
