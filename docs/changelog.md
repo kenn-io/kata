@@ -1,13 +1,20 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-12
+last_edited: 2026-12-14
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
 0.5.0; earlier entries are a retroactive project history grouped by ISO week.
 
 ## Unreleased
+
+- `kata agent setup` now also detects oh-my-pi (`omp`) and OpenCode on PATH
+  and installs their Kata extensions. oh-my-pi gets a native extension that
+  adds the contract to the system prompt and tracks attention
+  (`kata agent-hook install omp`, `kata init --agent-hooks=omp`). `kata init`
+  names the agents it found when it suggests running setup. See
+  [Contract in every session](workflows/agents.md#contract-in-every-session).
 
 - Built-in search now uses Granite with 384 dimensions. Stock Nomic setups
   move in the background while keyword search remains available. Shared-project

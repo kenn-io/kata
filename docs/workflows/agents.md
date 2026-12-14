@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-11
+last_edited: 2026-12-14
 ---
 
 # Agent workflows
@@ -152,15 +152,16 @@ initialize a project, or configure embeddings.
 
 ## Contract in every session
 
-In Kata 0.24.0 and later, you can load Kata's contract in Claude Code and Codex
-sessions that start inside a Kata workspace on this machine. Setup selects
-whichever are installed:
+In Kata 0.24.0 and later, you can load Kata's contract in Claude Code, Codex,
+oh-my-pi, and OpenCode sessions that start inside a Kata workspace on this
+machine. Setup selects whichever are installed:
 
 ```sh
 kata agent setup
 ```
 
-Open Codex and run `/hooks` to trust its hooks. You can check readiness with
+Open Codex and run `/hooks` to trust its hooks, and restart oh-my-pi or OpenCode
+to load their extensions. You can check readiness with
 `kata agent setup --check`.
 
 To install hooks for other agents, run `kata agent-hook install` (to set up every
@@ -223,8 +224,8 @@ stays in place. Fix the error and rerun `init`; its
 completed project result separately from the hook failure.
 
 Most contract hooks use SessionStart, while Hermes uses first-turn
-`pre_llm_call` and Kimi Code uses UserPromptSubmit. Pi, Amp, OpenCode, and
-OpenClaw use native code extensions. The
+`pre_llm_call` and Kimi Code uses UserPromptSubmit. Pi, oh-my-pi, Amp, OpenCode,
+and OpenClaw use native code extensions. The
 contract loads only when the session starts inside a Kata workspace, which is a
 directory under a `.kata.toml` written by `kata init`. Sessions in other
 directories receive no Kata context, so agents are not told to track work in a
@@ -250,6 +251,7 @@ environment policy can still stop a configured hook from running.
 | `amp` | Yes | Yes | Launcher | User or project installations; simultaneous owned user/project configurations rejected |
 | `opencode` | Yes | Yes | Launcher | User/project; runtime version selects the matching v1/v2 API |
 | `pi` | Yes | Yes | Yes | User/project; Pi 0.99.1 or newer; graceful quit only |
+| `omp` | Yes | Yes | Yes | oh-my-pi; user/project; graceful exit only; `/new` and `/resume` keep the first session's attention |
 | `openclaw` | Yes | Yes | Yes | User/project; OpenClaw 2026.9.7 or newer; authorized workspace capture required; shared inbox is opt-in |
 | `kimi-code` | Yes | Yes | Yes | User only; UserPromptSubmit context |
 | `kimi` | No | Yes | Yes | Archived Kimi CLI; user only; use committed AGENTS.md for context |
@@ -296,6 +298,13 @@ This protection requires inheriting the lead's `KATA_ATTENTION_HOST` marker
 after its attention start succeeds; children launched earlier may still track
 the lead's issue. The PID check confirms liveness, though it cannot distinguish
 a reused PID from the original host.
+
+oh-my-pi loads `kata-omp.js` from `extensions/` under its agent directory
+(`~/.omp/agent`, or the active profile's) or under `.omp/` in the workspace, and
+appends the contract and inbox to the system prompt before each prompt in its
+main session; subagents get neither. The file name differs from Pi's `kata.js`,
+so a `PI_CODING_AGENT_DIR` shared by both keeps both adapters, and each ignores
+the other host. Restart oh-my-pi after installation.
 
 Pi uses its structured extension API; reload extensions or restart Pi and
 complete project trust. Amp hidden context requires plugin SDK

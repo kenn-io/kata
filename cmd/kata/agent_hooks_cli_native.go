@@ -63,7 +63,7 @@ func selectNativeAgentHookTargets(names []string, all bool, scope, config, dir s
 			return nil, err
 		}
 		if config != "" {
-			if capability.Name == "pi" || capability.Name == "amp" || (capability.Name == "opencode" && scope == "project") {
+			if capability.Name == "pi" || capability.Name == "omp" || capability.Name == "amp" || (capability.Name == "opencode" && scope == "project") {
 				return nil, agentHookUsage(fmt.Sprintf("%s uses auto-discovery; --config is unsupported for this scope", capability.Name))
 			}
 			target.path, err = filepath.Abs(config)
@@ -101,7 +101,7 @@ func nativeAgentHookConfigRoot(name, scope, path string) string {
 	}
 	root := filepath.Dir(path)
 	switch name {
-	case "pi", "amp", "opencode", "grok":
+	case "pi", "omp", "amp", "opencode", "grok":
 		root = filepath.Dir(root)
 	case "openclaw":
 		root = filepath.Dir(root)
@@ -121,6 +121,8 @@ func planNativeAgentHooks(opts nativeAgentHookOptions, remove bool) (nativeAgent
 		switch opts.Agent {
 		case "pi":
 			plan, err = planPiAgentHooks(opts, remove)
+		case "omp":
+			plan, err = planOmpAgentHooks(opts, remove)
 		case "amp":
 			plan, err = planAmpAgentHooks(opts, remove)
 		case "opencode":
@@ -231,7 +233,7 @@ func newNativeAgentHooksMutationCmdWithTerminalCheck(remove bool, isTerminal fun
 			if !remove && !target.capability.Contract && !attention {
 				return agentHookUsage(target.capability.Name + " supports attention only; select --attention and use committed AGENTS.md for the contract")
 			}
-			if !remove && cmd.Flags().Changed("source") && target.capability.Name != "pi" && target.capability.Name != "openclaw" && target.capability.Name != "amp" && target.capability.Name != "opencode" {
+			if !remove && cmd.Flags().Changed("source") && target.capability.Name != "pi" && target.capability.Name != "omp" && target.capability.Name != "openclaw" && target.capability.Name != "amp" && target.capability.Name != "opencode" {
 				return agentHookUsage("--source is supported only by owned native code adapters")
 			}
 		}

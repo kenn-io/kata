@@ -268,9 +268,9 @@ renew it, and close only when the work is verified. Close each verified issue
 promptly with valid evidence and a substantive message. [Agent workflows](docs/workflows/agents.md) is the same
 contract in long form.
 
-In Kata 0.24.0 and later, install the contract for Claude Code and Codex
-sessions that start inside a kata workspace on this machine. Setup selects
-whichever are installed:
+In Kata 0.24.0 and later, install the contract for Claude Code, Codex,
+oh-my-pi, and OpenCode sessions that start inside a kata workspace on this
+machine. Setup selects whichever are installed:
 
 ```sh
 kata agent setup
@@ -280,7 +280,7 @@ For Codex, open Codex and run `/hooks` to trust the hooks.
 
 `kata agent-hook` requires Kata 0.19.0 or later. See
 [Contract in every session](docs/workflows/agents.md#contract-in-every-session)
-for all 18 targets, runtime requirements, attention capabilities and additional
+for all 19 targets, runtime requirements, attention capabilities and additional
 Codex homes. Contract and available attention hooks are enabled by default;
 use `kata agent-hook install --contract-only` to opt out of attention, or
 `kata init --agent-hooks=codex,pi` for project setup.
