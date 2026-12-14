@@ -27,10 +27,6 @@ var ErrExportProjectNotFound = fmt.Errorf("export project: %w", db.ErrNotFound)
 // methods. Pre-current SQLite stores route through the version-aware legacy
 // exporter so read-only backups of old DBs do not depend on current columns.
 func Export(ctx context.Context, store db.Storage, w io.Writer, opts ExportOptions) error {
-	// Zero selects all projects. A negative ID must never widen the export.
-	if opts.ProjectID < 0 {
-		return ErrExportProjectNotFound
-	}
 	v, err := store.SchemaVersion(ctx)
 	if err != nil {
 		return err

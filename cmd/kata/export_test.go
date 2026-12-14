@@ -262,6 +262,7 @@ func TestExportProjectNotFound(t *testing.T) {
 	for _, tc := range []struct{ name, flag, value, version string }{
 		{"name", "--project", "nope", ""},
 		{"id", "--project-id", "9999", ""},
+		{"zero id", "--project-id", "0", ""},
 		{"negative id", "--project-id", "-1", ""},
 		{"legacy before UID lookup", "--project-id", "9999", "28"},
 		{"legacy with UID lookup", "--project-id", "9999", "33"},
@@ -283,6 +284,13 @@ func TestExportProjectNotFound(t *testing.T) {
 			assert.Equal(t, kindNotFound, ce.Kind)
 			assert.Contains(t, ce.Message, tc.value)
 			assert.NoFileExists(t, output)
+
+			require.NoError(t, os.WriteFile(output, []byte("previous backup"), 0o600))
+			_, err = runCmdOutput(t, nil, "export", tc.flag, tc.value, "--output", output)
+			requireCLIError(t, err, ExitNotFound)
+			data, err := os.ReadFile(output) //nolint:gosec // test fixture under TempDir
+			require.NoError(t, err)
+			assert.Equal(t, "previous backup", string(data))
 		})
 	}
 }
