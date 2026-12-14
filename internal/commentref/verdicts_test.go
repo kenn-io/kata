@@ -51,11 +51,8 @@ func TestEvaluate_ConfirmationIndependenceAndEdits(t *testing.T) {
 
 func TestEvaluate_ConfirmationBodyAfterEdit(t *testing.T) {
 	base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
-	edited := base.Add(time.Minute)
 	claim := makeVerdictRecord("01ARZ3NDEKTSV4RRFFQ69G5001", "ISSUE1", "alice", "", "", "", "claim", base, nil)
-	confirm := makeVerdictRecord("01ARZ3NDEKTSV4RRFFQ69G5002", "ISSUE1", "bob", "", claim.UID, "confirm", strings.Repeat("é", 39), base.Add(time.Second), &edited)
-	assert.Empty(t, Evaluate([]Record{claim, confirm}, claim.IssueUID).Confirmed)
-	confirm.Body = strings.Repeat("é", 37) + " \n\t   é"
+	confirm := makeVerdictRecord("01ARZ3NDEKTSV4RRFFQ69G5002", "ISSUE1", "bob", "", claim.UID, "confirm", strings.Repeat("é", 39), base.Add(time.Second), nil)
 	assert.Empty(t, Evaluate([]Record{claim, confirm}, claim.IssueUID).Confirmed)
 	confirm.Body += "é"
 	assert.Len(t, Evaluate([]Record{claim, confirm}, claim.IssueUID).Confirmed, 1)

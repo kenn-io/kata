@@ -24,12 +24,13 @@ func (e *DuplicateCommentReplyError) Error() string {
 	return "a reply of this kind already exists for this actor and teammate"
 }
 
-const minVerdictBodyRunes = 40
+// MinVerdictBodyRunes is the evidence minimum after whitespace normalization.
+const MinVerdictBodyRunes = 40
 
 // VerdictBodyQualifies applies the same evidence standard to new replies and
 // the current text of a confirmation or refutation after edits.
 func VerdictBodyQualifies(body string) bool {
-	return utf8.RuneCountInString(strings.Join(strings.Fields(body), " ")) >= minVerdictBodyRunes
+	return utf8.RuneCountInString(strings.Join(strings.Fields(body), " ")) >= MinVerdictBodyRunes
 }
 
 // ValidateLocalCommentReply applies local write contracts to rows read inside
@@ -55,7 +56,7 @@ func ValidateLocalCommentReply(commentUID string, p CreateCommentParams, source 
 		return ErrCommentReplyTarget
 	}
 	if (p.ReplyKind == "confirm" || p.ReplyKind == "refute") && !VerdictBodyQualifies(p.Body) {
-		return fmt.Errorf("%w: %s body needs at least %d characters after whitespace normalization", ErrCommentReplyInvalid, p.ReplyKind, minVerdictBodyRunes)
+		return fmt.Errorf("%w: %s body needs at least %d characters after whitespace normalization", ErrCommentReplyInvalid, p.ReplyKind, MinVerdictBodyRunes)
 	}
 	if duplicate != nil && !p.Force {
 		return &DuplicateCommentReplyError{Comment: *duplicate}
