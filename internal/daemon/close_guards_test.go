@@ -454,7 +454,7 @@ func TestParentCloseCompleteness_AllowsWhenChildrenClosed(t *testing.T) {
 
 func TestParentCloseCompleteness_TruncatesLongChildList(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
+	pid := initLocalWorkspace(t, env, "example project")
 	parent := createIssueViaHTTP(t, env, pid, "parent with many children")
 	// Create more children than the sample limit (10) so the suffix renders.
 	const totalChildren = 12
@@ -471,12 +471,13 @@ func TestParentCloseCompleteness_TruncatesLongChildList(t *testing.T) {
 	envErr := assertAPIError(t, resp.StatusCode, bs, http.StatusConflict, "parent_has_open_children")
 	parentRef := refForIssue(t, env, parent)
 	assert.Contains(t, envErr.Error.Message, "open children")
-	assert.Contains(t, envErr.Error.Message, "2 more, see `kata show "+parentRef+" --json`")
+	show := "kata show 'example project#" + parentRef + "' --json"
+	assert.Contains(t, envErr.Error.Message, show)
 	refs, suffix, ok := strings.Cut(envErr.Error.Hint, " (")
 	require.True(t, ok)
 	assert.Len(t, strings.Split(refs, ", "), 10)
 	assert.Contains(t, suffix, "2 more")
-	assert.Contains(t, suffix, "kata show kata#"+parentRef+" --json")
+	assert.Contains(t, suffix, show)
 }
 
 func TestCloseDuplicateOf_RejectsMissingTarget(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/shellquote"
 )
 
 // openChildrenSampleLimit caps the number of children listed inline in the
@@ -34,13 +35,8 @@ const repeatedMessageWindow = 30 * time.Minute
 // `parent_has_open_children`. The single-line hint lists the same refs
 // as the detailed refusal without including child titles.
 //
-// issueID is the parent's rowid (driving the OpenChildrenOf query);
-// issueShortID is the user-facing ref quoted in the "kata show ... --json"
-// hint so the suggested command is something the user can actually run.
-// parentProjectID scopes the child-ref rendering: links may span projects,
-// so a child outside the parent's project is listed qualified
-// ("project#short_id") — a bare short_id is ambiguous across projects and
-// not actionable from the parent project.
+// The detailed list uses bare refs within the parent's project. The hint
+// qualifies every ref so it also works from another workspace.
 func CheckParentCloseCompleteness(
 	ctx context.Context, d db.Storage, issueID int64, issueShortID string, parentProjectID int64,
 ) (hint string, refusal error) {
@@ -55,27 +51,29 @@ func CheckParentCloseCompleteness(
 	refs := make([]string, 0, len(children))
 	lines := make([]string, 0, len(children))
 	for _, c := range children {
-		ref := renderer.issueRef(ctx, c)
-		refs = append(refs, ref)
+		ref := renderer.qualifiedRef(ctx, c.ProjectID, c.ShortID)
+		refs = append(refs, shellquote.Quote(ref))
+		if c.ProjectID == parentProjectID {
+			ref = c.ShortID
+		}
 		lines = append(lines, fmt.Sprintf("  %s  %s", ref, c.Title))
+	}
+	suffix := ""
+	if more := total - len(refs); more > 0 {
+		parentRef := renderer.qualifiedRef(ctx, parentProjectID, issueShortID)
+		suffix = fmt.Sprintf("(%d more, see all child links with `kata show %s --json`)", more, shellquote.Quote(parentRef))
+		lines = append(lines, "  ... "+suffix)
 	}
 	if len(refs) > 0 {
 		hint = "Close open children first: " + strings.Join(refs, ", ")
-	}
-	suffix := ""
-	if total > openChildrenSampleLimit {
-		suffix = fmt.Sprintf("\n  ... (%d more, see `kata show %s --json`)",
-			total-openChildrenSampleLimit, issueShortID)
-		parentRef := issueShortID
-		if project, err := d.ProjectByID(ctx, parentProjectID); err == nil {
-			parentRef = qualifiedID(project.Name, issueShortID)
+		if suffix != "" {
+			hint += " " + suffix
 		}
-		hint += fmt.Sprintf(" (%d more, see all child links with `kata show %s --json`)", total-openChildrenSampleLimit, parentRef)
 	}
 	return hint, fmt.Errorf(
-		"refusing — issue has %d open children:\n%s%s\nClose children first, "+
+		"refusing — issue has %d open children:\n%s\nClose children first, "+
 			"or scope this issue differently",
-		total, strings.Join(lines, "\n"), suffix)
+		total, strings.Join(lines, "\n"))
 }
 
 // guardRefRenderer renders sibling/parent/prior refs for throttle refusal
@@ -101,16 +99,20 @@ func (r *guardRefRenderer) issueRef(ctx context.Context, iss db.Issue) string {
 	if iss.ProjectID == r.subjectPID {
 		return iss.ShortID
 	}
-	name, ok := r.names[iss.ProjectID]
+	return r.qualifiedRef(ctx, iss.ProjectID, iss.ShortID)
+}
+
+func (r *guardRefRenderer) qualifiedRef(ctx context.Context, projectID int64, shortID string) string {
+	name, ok := r.names[projectID]
 	if !ok {
-		project, err := r.d.ProjectByID(ctx, iss.ProjectID)
+		project, err := r.d.ProjectByID(ctx, projectID)
 		if err != nil {
-			return iss.ShortID
+			return shortID
 		}
 		name = project.Name
-		r.names[iss.ProjectID] = name
+		r.names[projectID] = name
 	}
-	return qualifiedID(name, iss.ShortID)
+	return qualifiedID(name, shortID)
 }
 
 // eventIssueRef renders the issue a close event points at. The event's

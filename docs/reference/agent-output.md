@@ -96,7 +96,7 @@ Hint: run "kata init --project <name>" in the workspace root, or pass --project 
 - When present, an optional second line, `Hint: <next step>`, suggests a
   command or flag that can resolve the error. It is always a single line.
 - When open children block `kata close`, the hint lists up to 10 open child
-  refs. Children in other projects use `project#short_id`. If more remain,
+  refs in shell-quoted `project#short_id` form. If more remain,
   the hint gives the remaining count and a `kata show` command for all child
   links. Scoped credentials receive only the general refusal.
 - If a top-level parse error happens before any subcommand runs, the command

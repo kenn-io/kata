@@ -58,12 +58,19 @@ func TestClose_AgentOpenChildren(t *testing.T) {
 	runCLI(t, env, dir, "close", closed, "--done", "--test", "true",
 		"-m", "Checked the packaging and verified the contents.")
 
-	stdout, stderr, err := executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL),
-		"--workspace", dir, "close", parent, "--done", "--test", "true",
-		"-m", "Checked the synthetic fixture and verified correct shipment.", "--agent")
+	other, _ := initLocalBoundWorkspace(t, env, "other")
+	args := []string{"--workspace", other, "close", "kata#" + parent, "--done", "--test", "true",
+		"-m", "Checked the synthetic fixture and verified correct shipment."}
+	ctx := contextWithBaseURL(t.Context(), env.URL)
+	stdout, stderr, err := executeRootCapture(t, ctx, append(args, "--agent")...)
 	require.Error(t, err)
 	assert.Empty(t, stdout)
-	assert.Equal(t, "ERR close conflict: refusing — issue has 1 open children:\nHint: Close open children first: "+open+"\n", stderr)
+	assert.Equal(t, "ERR close conflict: refusing — issue has 1 open children:\nHint: Close open children first: 'kata#"+open+"'\n", stderr)
+
+	_, stderr, err = executeRootCapture(t, ctx, args...)
+	require.Error(t, err)
+	assert.Contains(t, stderr, open+"  Check labels")
+	assert.NotContains(t, stderr, "hint:")
 }
 
 func TestClose_AgentOutputExternalEvidence(t *testing.T) {
