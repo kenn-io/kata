@@ -3,10 +3,12 @@ package mcpserver
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -30,99 +32,74 @@ func TestMCPClosureSuccessors(t *testing.T) {
 			_, _, changed, err := env.DB.CloseIssueWithEvents(ctx, old.ID, reason, "agent", "Replaced by the newer issue.", []db.Evidence{{Type: map[string]string{"duplicate": "duplicate-of", "superseded": "superseded-by"}[reason], IssueRef: replacement.UID}})
 			require.NoError(t, err)
 			require.True(t, changed)
+			check := func(session *sdkmcp.ClientSession, closed bool) {
+				t.Helper()
+				for _, call := range closureReadCalls(project.Name, old.ShortID, old.Title) {
+					issue := closureReadIssue(t, session, call, old.UID)
+					if closed {
+						require.Equal(t, reason, issue["closed_reason"], call.name)
+						successor := issue["successor"].(map[string]any)
+						require.Equal(t, project.Name+"#"+replacement.ShortID, successor["qualified_id"], call.name)
+					} else {
+						require.NotContains(t, issue, "closed_reason", call.name)
+						require.NotContains(t, issue, "successor", call.name)
+					}
+				}
+			}
 			for name, scope := range map[string]*Scope{"bound": bound, "all": NewAllScope()} {
 				t.Run(name, func(t *testing.T) {
 					session := connectTestServerWithOptions(t, Options{Client: client, Scope: scope, Actor: "agent", Version: "test"})
-					check := func(closed bool) {
-						t.Helper()
-						for _, call := range []struct {
-							name string
-							args map[string]any
-						}{
-							{"kata_show", map[string]any{"ref": project.Name + "#" + old.ShortID}},
-							{"kata_list", map[string]any{}},
-							{"kata_search", map[string]any{"query": old.Title, "mode": "lexical"}},
-						} {
-							result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: call.name, Arguments: call.args})
-							require.NoError(t, err)
-							require.False(t, result.IsError, "%s", mustJSON(t, result))
-							var output map[string]any
-							require.NoError(t, json.Unmarshal(mustJSON(t, result.StructuredContent), &output))
-							var issue map[string]any
-							switch call.name {
-							case "kata_show":
-								issue = output["issue"].(map[string]any)
-							case "kata_list":
-								for _, row := range output["issues"].([]any) {
-									candidate := row.(map[string]any)
-									if candidate["ref"] == old.ShortID {
-										issue = candidate
-										break
-									}
-								}
-							case "kata_search":
-								for _, hit := range output["results"].([]any) {
-									candidate := hit.(map[string]any)["issue"].(map[string]any)
-									if candidate["ref"] == old.ShortID {
-										issue = candidate
-										break
-									}
-								}
-							}
-							require.NotNil(t, issue, call.name)
-							if closed {
-								require.Equal(t, reason, issue["closed_reason"], call.name)
-								successor := issue["successor"].(map[string]any)
-								require.Equal(t, project.Name+"#"+replacement.ShortID, successor["qualified_id"], call.name)
-								require.Contains(t, string(mustJSON(t, result.Content)), replacement.ShortID)
-							} else {
-								require.NotContains(t, issue, "closed_reason", call.name)
-								require.NotContains(t, issue, "successor", call.name)
-							}
-						}
-					}
-					check(true)
+					check(session, true)
 				})
 			}
 			_, _, changed, err = env.DB.ReopenIssue(ctx, old.ID, "agent")
 			require.NoError(t, err)
 			require.True(t, changed)
 			session := connectTestServerWithOptions(t, Options{Client: client, Scope: bound, Actor: "agent", Version: "test"})
-			for _, call := range []struct {
-				name string
-				args map[string]any
-			}{{"kata_show", map[string]any{"ref": old.ShortID}}, {"kata_list", map[string]any{}}, {"kata_search", map[string]any{"query": old.Title, "mode": "lexical"}}} {
-				result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: call.name, Arguments: call.args})
-				require.NoError(t, err)
-				require.False(t, result.IsError, "%s", mustJSON(t, result))
-				// The reopened issue must have neither closure field in any returned row.
-				var output map[string]any
-				require.NoError(t, json.Unmarshal(mustJSON(t, result.StructuredContent), &output))
-				var issue map[string]any
-				switch call.name {
-				case "kata_show":
-					issue = output["issue"].(map[string]any)
-				case "kata_list":
-					for _, row := range output["issues"].([]any) {
-						c := row.(map[string]any)
-						if c["ref"] == old.ShortID {
-							issue = c
-						}
-					}
-				case "kata_search":
-					for _, hit := range output["results"].([]any) {
-						c := hit.(map[string]any)["issue"].(map[string]any)
-						if c["ref"] == old.ShortID {
-							issue = c
-						}
-					}
-				}
-				require.NotNil(t, issue)
-				require.NotContains(t, issue, "closed_reason")
-				require.NotContains(t, issue, "successor")
-			}
+			check(session, false)
 		})
 	}
+}
+
+type closureCall struct {
+	name string
+	args map[string]any
+}
+
+func closureReadCalls(project, ref, title string) []closureCall {
+	return []closureCall{
+		{"kata_show", map[string]any{"ref": project + "#" + ref}},
+		{"kata_list", map[string]any{}},
+		{"kata_list", map[string]any{"project": project}},
+		{"kata_search", map[string]any{"query": title, "mode": "lexical"}},
+	}
+}
+
+func closureReadIssue(t *testing.T, session *sdkmcp.ClientSession, call closureCall, uid string) map[string]any {
+	t.Helper()
+	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: call.name, Arguments: call.args})
+	require.NoError(t, err)
+	require.False(t, result.IsError, "%s", mustJSON(t, result))
+	var output map[string]any
+	require.NoError(t, json.Unmarshal(mustJSON(t, result.StructuredContent), &output))
+	if call.name == "kata_show" {
+		return output["issue"].(map[string]any)
+	}
+	key := "issues"
+	if call.name == "kata_search" {
+		key = "results"
+	}
+	for _, row := range output[key].([]any) {
+		candidate := row.(map[string]any)
+		if call.name == "kata_search" {
+			candidate = candidate["issue"].(map[string]any)
+		}
+		if candidate["uid"] == uid {
+			return candidate
+		}
+	}
+	t.Fatalf("%s did not return issue %s", call.name, uid)
+	return nil
 }
 
 // The daemon can withhold a successor even while returning a closed reason.
@@ -169,4 +146,46 @@ func TestMCPWithheldClosureSuccessor(t *testing.T) {
 		require.Equal(t, "superseded", issue["closed_reason"], call.name)
 		require.NotContains(t, issue, "successor", call.name)
 	}
+}
+
+// A successor follows its current project, not the daemon credential's wider access.
+func TestMCPClosureSuccessorFixedScope(t *testing.T) {
+	store, _, _, source, target, excluded, old := mcpFixedScopeFixture(t)
+	// Model a daemon that returns credential-visible successors without enforcing
+	// the newer project-scope request header.
+	d := daemon.NewServer(daemon.ServerConfig{DB: store})
+	t.Cleanup(func() { require.NoError(t, d.Close()) })
+	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Del("X-Kata-Project-Scope")
+		d.Handler().ServeHTTP(w, r)
+	}))
+	t.Cleanup(httpServer.Close)
+	client, err := kataclient.NewWithHTTPClient(httpServer.URL, httpServer.Client())
+	require.NoError(t, err)
+	allow, err := NewAllowlistScope([]ProjectIdentity{{ID: source.ID, UID: source.UID, Name: source.Name}, {ID: target.ID, UID: target.UID, Name: target.Name}})
+	require.NoError(t, err)
+	allowSession := connectTestServerWithOptions(t, Options{Client: client, Scope: allow, Actor: "worker", Version: "test"})
+	replacement, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: target.ID, Title: "replacement", Author: "worker"})
+	require.NoError(t, err)
+	_, _, _, err = store.CloseIssueWithEvents(t.Context(), old.ID, "superseded", "worker", "Replaced by the newer issue.", []db.Evidence{{Type: "superseded-by", IssueRef: replacement.UID}})
+	require.NoError(t, err)
+	bound, err := NewBoundScope(ProjectIdentity{ID: source.ID, UID: source.UID, Name: source.Name})
+	require.NoError(t, err)
+	boundSession := connectTestServerWithOptions(t, Options{Client: client, Scope: bound, Actor: "worker", Version: "test"})
+	check := func(session *sdkmcp.ClientSession, visible bool) {
+		t.Helper()
+		for _, call := range closureReadCalls(source.Name, old.ShortID, old.Title) {
+			issue := closureReadIssue(t, session, call, old.UID)
+			require.Equal(t, "superseded", issue["closed_reason"], call.name)
+			if visible {
+				require.Equal(t, replacement.UID, issue["successor"].(map[string]any)["uid"], call.name)
+			} else {
+				require.NotContains(t, issue, "successor", call.name)
+			}
+		}
+	}
+	check(allowSession, true)
+	check(boundSession, false)
+	mcpMoveOutside(t, store, target, excluded, replacement)
+	check(allowSession, false)
 }

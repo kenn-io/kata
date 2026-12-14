@@ -304,7 +304,9 @@ single-project lexical pagination described in
 
 `kata_show`, `kata_list`, and `kata_search` include `closed_reason` and
 `successor` when the daemon provides them for a closed issue. A withheld or
-unavailable successor is omitted. Reopened issues omit both.
+unavailable successor is omitted. Bound and allowlisted servers also omit a
+successor outside their active startup project scope, using its current project.
+Reopened issues omit both.
 
 ## Exhaustive issue discovery
 

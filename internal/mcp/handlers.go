@@ -167,6 +167,7 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 		for rank, hit := range response.Results {
 			summary := h.summaryFromIssue(projects[index], hit.Issue)
 			summary.WebURL = hit.WebURL
+			summary.ClosedReason = hit.Issue.ClosedReason
 			summary.Successor = hit.Successor
 			ranked = append(ranked, rankedHit{rank: rank, hit: SearchHit{
 				Issue:     summary,
@@ -204,6 +205,13 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	if len(results) > limit {
 		results = results[:limit]
 		truncated = true
+	}
+	filterSuccessor := h.successorScopeFilter(ctx)
+	for i := range results {
+		results[i].Issue.Successor, err = filterSuccessor(results[i].Issue.Successor)
+		if err != nil {
+			return nil, SearchOutput{}, err
+		}
 	}
 	var hints []searchhint.Hint
 	if len(searches) > 0 {
@@ -460,7 +468,16 @@ func (h toolHandlers) show(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 		}
 	}
 	summary := h.summaryFromIssue(project, issueFromShow(response.Issue))
-	summary.Successor = response.Issue.Successor
+	summary.ClosedReason = response.Issue.ClosedReason
+	if response.Issue.Successor != nil {
+		allowed, err := peerAllowed(generated.LinkPeer{UID: response.Issue.Successor.UID})
+		if err != nil {
+			return nil, ShowOutput{}, err
+		}
+		if allowed {
+			summary.Successor = response.Issue.Successor
+		}
+	}
 	summary.WebURL = response.WebURL
 	metadata := response.Issue.Metadata
 	if metadata == nil {
@@ -1298,7 +1315,6 @@ func (h toolHandlers) summaryFromIssue(project ProjectIdentity, issue generated.
 		QualifiedRef:        project.Name + "#" + issue.ShortID,
 		Title:               issue.Title,
 		Status:              issue.Status,
-		ClosedReason:        issue.ClosedReason,
 		Owner:               issue.Owner,
 		AssignmentExpiresOn: formatOptionalTime(issue.AssignmentExpiresOn),
 		Priority:            issue.Priority,
@@ -1335,7 +1351,6 @@ func (h toolHandlers) summaryFromIssueOut(project ProjectIdentity, issue generat
 		Title:               issue.Title,
 		Status:              issue.Status,
 		ClosedReason:        issue.ClosedReason,
-		Successor:           issue.Successor,
 		Owner:               issue.Owner,
 		AssignmentExpiresOn: formatOptionalTime(issue.AssignmentExpiresOn),
 		Priority:            issue.Priority,
@@ -1507,6 +1522,29 @@ func (h toolHandlers) linkPeerScopeFilter(ctx context.Context) (func(generated.L
 		resolved[peer.UID] = inProject
 		return inProject, nil
 	}, nil
+}
+
+// successorScopeFilter lazily shares the link peer filter across one response.
+// An absent successor never triggers a scope lookup.
+func (h toolHandlers) successorScopeFilter(ctx context.Context) func(*generated.IssueRef) (*generated.IssueRef, error) {
+	var allowed func(generated.LinkPeer) (bool, error)
+	return func(successor *generated.IssueRef) (*generated.IssueRef, error) {
+		if successor == nil || h.options.Scope.Mode() == ScopeAll {
+			return successor, nil
+		}
+		if allowed == nil {
+			var err error
+			allowed, err = h.linkPeerScopeFilter(ctx)
+			if err != nil {
+				return nil, err
+			}
+		}
+		ok, err := allowed(generated.LinkPeer{UID: successor.UID})
+		if !ok || err != nil {
+			return nil, err
+		}
+		return successor, nil
+	}
 }
 
 // scopedLinkChanges removes relationship-change peers outside the active
