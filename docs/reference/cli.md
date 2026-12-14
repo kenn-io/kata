@@ -1353,7 +1353,9 @@ short ID resolves in the project selected for the close command.
 
 Setting `verify.required` to JSON `true` (`kata meta set <ref> verify.required true --json-value`)
 requires at least one `--confirmed` citation on `--done`. Cite the claim
-comment itself, not the `confirm` or `refute` reply.
+comment itself, not the `confirm` or `refute` reply. A successful `--agent`
+close lists the visible evidence, including claim citations and file source
+aliases with relative paths.
 
 For a runbook that will keep changing, use `--file <source>:<relative-path>`
 (short for `--evidence file:<source>:<relative-path>`, daemon API 0.127.0 or

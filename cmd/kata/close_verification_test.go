@@ -114,3 +114,88 @@ func TestCloseFileFlag(t *testing.T) {
 	assert.Contains(t, out, "file[0] docs:restore, verify.md sha256:")
 	assert.Contains(t, out, "file[1] docs:index.md sha256:")
 }
+
+func TestCloseAgentEvidenceSummaries(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "gauge.txt"), []byte("synthetic log"), 0o600))
+	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+		cfg.FileEvidence = config.FileEvidenceConfig{Sources: map[string]config.FileEvidenceSource{"logs": {Root: root}}}
+	})
+	project, err := env.DB.CreateProject(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, verdict string
+		flags         []string
+		expected      []string
+	}{
+		{"confirmed", "confirm", []string{"--done", "--confirmed", "$claim"}, []string{"confirmed:$claim"}},
+		{"refuted", "refute", []string{"--wontfix", "--refuted", "$claim"}, []string{"refuted:$claim"}},
+		{"file", "", []string{"--done", "--file", "logs:gauge.txt"}, []string{"file:logs:gauge.txt"}},
+		{"mixed", "confirm", []string{"--done", "--confirmed", "$claim", "--file", "logs:gauge.txt", "--test", "true"}, []string{"confirmed:$claim", "test:true", "file:logs:gauge.txt"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Rain gauge mixed", Author: "alice"})
+			require.NoError(t, err)
+			var claim, claimUID string
+			if tc.verdict != "" {
+				out, err := executeCloseAttachmentCLI(t, env.URL, "--as", "alice", "comment", issue.ShortID, "-m", "The gauge readings match the log.", "--json")
+				require.NoError(t, err, out)
+				var response struct {
+					Comment struct {
+						UID string `json:"uid"`
+					} `json:"comment"`
+				}
+				require.NoError(t, json.Unmarshal([]byte(out), &response))
+				require.GreaterOrEqual(t, len(response.Comment.UID), 6)
+				claimUID = response.Comment.UID
+				claim = "c:" + strings.ToLower(claimUID[len(claimUID)-6:])
+				out, err = executeCloseAttachmentCLI(t, env.URL, "--as", "bob", "comment", issue.ShortID, "--"+tc.verdict, claim, "-m", "I checked all gauge readings and compared every row.")
+				require.NoError(t, err, out)
+			}
+			args := []string{"--as", "alice", "close", issue.ShortID}
+			for _, flag := range tc.flags {
+				args = append(args, strings.ReplaceAll(flag, "$claim", claim))
+			}
+			args = append(args, "--agent", "--message", "Compared the gauge readings to every entry in the synthetic daily log.")
+			out, err := executeCloseAttachmentCLI(t, env.URL, args...)
+			require.NoError(t, err, out)
+			shown, err := executeCloseAttachmentCLI(t, env.URL, "show", issue.ShortID, "--json")
+			require.NoError(t, err, shown)
+			var snapshot struct {
+				CloseEvidence []db.Evidence `json:"close_evidence"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(shown), &snapshot))
+			require.Len(t, snapshot.CloseEvidence, len(tc.expected))
+			for i, expected := range tc.expected {
+				expected = strings.ReplaceAll(expected, "$claim", claim)
+				ev := snapshot.CloseEvidence[i]
+				var value string
+				switch ev.Type {
+				case "confirmed", "refuted":
+					value = ev.Comment
+				case "file":
+					require.NotNil(t, ev.File)
+					value = ev.File.Source + ":" + ev.File.Path
+				case "test":
+					value = ev.Command
+				}
+				assert.Equal(t, expected, ev.Type+":"+value)
+				if claim != "" {
+					expected = strings.ReplaceAll(expected, claim, claimUID)
+				}
+				assert.Contains(t, out, "Evidence: "+expected)
+			}
+			assert.NotContains(t, out, root)
+			assert.NotContains(t, out, "synthetic log")
+		})
+	}
+}
+
+func TestAgentEvidenceSummariesUseVisibleEventOnly(t *testing.T) {
+	var m agentIssueMutation
+	require.Empty(t, agentEvidenceSummaries(m))
+	m.Event = &struct {
+		Payload string `json:"payload"`
+	}{Payload: `{"evidence":[{"type":"confirmed"},{"type":"refuted","comment":""},{"type":"file"},{"type":"file","file":{"source":"logs"}},{"type":"test","command":"true"}]}`}
+	require.Equal(t, []string{"test:true"}, agentEvidenceSummaries(m))
+}

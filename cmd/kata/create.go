@@ -857,7 +857,12 @@ func agentEvidenceSummaries(m agentIssueMutation) []string {
 	}
 	var payload struct {
 		Evidence []struct {
-			Type         string   `json:"type"`
+			Type    string `json:"type"`
+			Comment string `json:"comment,omitempty"`
+			File    *struct {
+				Source string `json:"source"`
+				Path   string `json:"path"`
+			} `json:"file,omitempty"`
 			AttachmentID string   `json:"attachment_id,omitempty"`
 			SHA          string   `json:"sha,omitempty"`
 			URL          string   `json:"url,omitempty"`
@@ -874,6 +879,14 @@ func agentEvidenceSummaries(m agentIssueMutation) []string {
 	out := make([]string, 0, len(payload.Evidence))
 	for _, ev := range payload.Evidence {
 		switch ev.Type {
+		case "confirmed", "refuted":
+			if ev.Comment != "" {
+				out = append(out, ev.Type+":"+ev.Comment)
+			}
+		case "file":
+			if ev.File != nil && ev.File.Source != "" && ev.File.Path != "" {
+				out = append(out, "file:"+ev.File.Source+":"+ev.File.Path)
+			}
 		case "attachment":
 			out = append(out, "attachment:"+ev.AttachmentID)
 		case "commit":
