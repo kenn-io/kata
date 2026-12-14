@@ -13,8 +13,8 @@ function host(api) {
 }
 const omp = host({zod: {}, async exec(exe, args, opts) {
   calls.push({exe, args, opts});
-  assert.equal(opts.cwd, cwd);
-  assert.equal(opts.timeout, args[0] === 'agent-hook' && args[3] === 'end' ? 1800 : 10000);
+  // The adapter swallows errors thrown here, so call shapes are asserted
+  // below from the recorded calls instead.
   if (args[3] === 'daemon') return {code: 1, stdout: '', stderr: 'daemon is not running', killed: false};
   if (args[0] === 'agent-contract-hook') {
     if (failContract) return {code: 1, stdout: '', stderr: 'failed', killed: false};
@@ -24,8 +24,8 @@ const omp = host({zod: {}, async exec(exe, args, opts) {
     assert.deepEqual(args, ['inbox', '--context', '--for', process.env.KATA_INBOX_USER]);
     return {code: 0, stdout: inbox, stderr: '', killed: false};
   }
-  assert.deepEqual(args, ['agent-hook', 'attention-native', 'omp', args[3], '--session', 'omp-session', '--host-pid', String(process.pid), '--ref', 'issue-ref', '--workspace', cwd]);
   return {code: 0, stdout: '', stderr: '', killed: false};
+
 }});
 
 // A Pi host shares PI_CODING_AGENT_DIR but has no zod; the adapter stays out.
@@ -49,6 +49,8 @@ assert.deepEqual(attentionModes(), [], 'a subagent started attention');
 await emit('session_start', {type: 'session_start'});
 await emit('session_start', {type: 'session_start'});
 assert.deepEqual(attentionModes(), ['start']);
+const attention = mode => ['agent-hook', 'attention-native', 'omp', mode, '--session', 'omp-session', '--host-pid', String(process.pid), '--ref', 'issue-ref', '--workspace', cwd];
+assert.deepEqual(calls.find(call => call.args[0] === 'agent-hook').args, attention('start'));
 
 const base = ['base prompt'];
 assert.deepEqual(await emit('before_agent_start', {type: 'before_agent_start', prompt: 'hi', systemPrompt: base}, sub), [], 'a subagent received Kata context');
@@ -69,8 +71,15 @@ const [failed] = await emit('before_agent_start', {type: 'before_agent_start', p
 assert.match(failed.systemPrompt[1], /Kata contract context is unavailable/);
 assert.equal(notifications.length, 1);
 
+// A subagent's shutdown must not end the main session's attention.
 await emit('session_shutdown', {type: 'session_shutdown'}, sub);
+assert.deepEqual(attentionModes(), ['start'], 'a subagent shutdown ended attention');
 await emit('session_shutdown', {type: 'session_shutdown'});
 await emit('session_shutdown', {type: 'session_shutdown'});
 assert.deepEqual(attentionModes(), ['start', 'end']);
+for (const call of calls) {
+  assert.equal(call.opts.cwd, cwd);
+  assert.equal(call.opts.timeout, call.args[0] === 'agent-hook' && call.args[3] === 'end' ? 1800 : 10000);
+}
+assert.deepEqual(calls.filter(call => call.args[0] === 'agent-hook').map(call => call.args), [attention('start'), attention('end')]);
 console.log('omp native fixture passed');

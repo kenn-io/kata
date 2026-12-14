@@ -307,6 +307,12 @@ main session; subagents get neither. The file name differs from Pi's `kata.js`,
 so a `PI_CODING_AGENT_DIR` shared by both keeps both adapters, and each ignores
 the other host. Restart oh-my-pi after installation.
 
+The third-party kata-plugin oh-my-pi plugin also supplies the contract and inbox
+and tracks attention itself. Installing both gives each session the contract
+twice and two attention owners. If you use the plugin, run
+`kata agent-hook uninstall omp`, and name the agents you want
+(`kata agent setup claude codex`) so setup does not reinstall it.
+
 Pi uses its structured extension API; reload extensions or restart Pi and
 complete project trust. Amp hidden context requires plugin SDK
 `0.0.0-20260526003443-g9106a62` (May 26, 2026) or newer, with no separately

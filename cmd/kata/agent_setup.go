@@ -136,6 +136,17 @@ func agentSetupItemsWithWarnings(name, workspace string, warn func(string)) ([]a
 					return err
 				}
 				if status.State == agentsetup.StateOK {
+					// An upgraded OpenCode runtime can outgrow an owned plugin that
+					// still reads as configured offline; reject it as direct
+					// installation does, leaving the files untouched.
+					if capability.Name == "opencode" {
+						opts, err := nativeAgentSetupOptions(capability, workspace)
+						if err != nil {
+							return err
+						}
+						_, _, err = resolveOwnedOpenCodeAPI(ctx, opts)
+						return err
+					}
 					return nil
 				}
 				warnings, err := installNativeAgentSetup(ctx, capability, workspace)
@@ -188,39 +199,56 @@ func agentSetupItemsWithWarnings(name, workspace string, warn func(string)) ([]a
 	return []agentsetup.Item{item}, nil
 }
 
+// nativeAgentSetupOptions selects what kata agent setup installs for an owned
+// user-scope adapter, matching kata agent-hook install: the contract unless
+// preferences disable it, plus every available attention direction.
+func nativeAgentSetupOptions(capability agentHookCapability, workspace string) (nativeAgentHookOptions, error) {
+	targets, err := selectNativeAgentHookTargets([]string{capability.Name}, false, "user", "", workspace)
+	if err != nil {
+		return nativeAgentHookOptions{}, err
+	}
+	if len(targets) == 0 {
+		return nativeAgentHookOptions{}, fmt.Errorf("no hook target for %s", capability.Name)
+	}
+	opts := targets[0].options
+	opts.Executable, _, err = resolveAgentHookExecutable("", defaultAgentHookExecutableEnv())
+	if err != nil {
+		return opts, err
+	}
+	prefs, err := config.ReadAgentHooksConfig()
+	if err != nil {
+		return opts, err
+	}
+	opts.Contract = capability.Contract && prefs.ContractEnabled(capability.Name)
+	opts.Attention = capability.AttentionStart || capability.AttentionEnd
+	return opts, nil
+}
+
+// resolveOwnedOpenCodeAPI picks the plugin API for setup: an owned
+// installation keeps its SDK choice, which the runtime must still match, and a
+// fresh one follows the installed runtime's version.
+func resolveOwnedOpenCodeAPI(ctx context.Context, opts nativeAgentHookOptions) (api, warning string, err error) {
+	opts.API = ""
+	installed, err := planNativeAgentHooks(opts, false)
+	if err != nil {
+		return "", "", err
+	}
+	return resolveOpenCodeRuntimeAPI(ctx, installed.CurrentAPI)
+}
+
 // installNativeAgentSetup installs an owned user-scope adapter with the same
 // selection as kata agent-hook install: the contract unless preferences
 // disable it, plus every available attention direction. It returns the
 // adapter's setup warnings.
 func installNativeAgentSetup(ctx context.Context, capability agentHookCapability, workspace string) ([]string, error) {
-	targets, err := selectNativeAgentHookTargets([]string{capability.Name}, false, "user", "", workspace)
+	opts, err := nativeAgentSetupOptions(capability, workspace)
 	if err != nil {
 		return nil, err
 	}
-	if len(targets) == 0 {
-		return nil, fmt.Errorf("no hook target for %s", capability.Name)
-	}
-	opts := targets[0].options
-	opts.Executable, _, err = resolveAgentHookExecutable("", defaultAgentHookExecutableEnv())
-	if err != nil {
-		return nil, err
-	}
-	prefs, err := config.ReadAgentHooksConfig()
-	if err != nil {
-		return nil, err
-	}
-	opts.Contract = capability.Contract && prefs.ContractEnabled(capability.Name)
-	opts.Attention = capability.AttentionStart || capability.AttentionEnd
 	var warnings []string
 	if opts.Agent == "opencode" {
-		// An owned installation keeps its SDK choice; a fresh one follows the
-		// installed runtime's version.
-		installed, err := planNativeAgentHooks(opts, false)
-		if err != nil {
-			return nil, err
-		}
 		var runtimeWarning string
-		opts.API, runtimeWarning, err = resolveOpenCodeRuntimeAPI(ctx, installed.CurrentAPI)
+		opts.API, runtimeWarning, err = resolveOwnedOpenCodeAPI(ctx, opts)
 		if err != nil {
 			return nil, err
 		}

@@ -223,6 +223,29 @@ func TestAgentSetupDetectsAndInstallsOpenCode(t *testing.T) {
 	require.True(t, meta.Attention)
 }
 
+func TestAgentSetupRejectsOpenCodeRuntimeThatOutgrewOwnedPlugin(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	installOpenCodeVersionFixture(t, `printf '%s\n' "$KATA_HOOK_TEST_VERSION"`)
+	t.Setenv("KATA_HOOK_TEST_VERSION", "1.0.154")
+	report, err := runAgentSetup(t, "opencode")
+	require.NoError(t, err, report.Rows)
+	path := filepath.Join(home, ".config", "opencode", "plugin", "kata-user.js")
+	before, err := os.ReadFile(path) //nolint:gosec // Path is under the isolated test home.
+	require.NoError(t, err)
+
+	// Upgrading OpenCode to v2 leaves a v1 plugin that reads as configured
+	// offline; setup must refuse it as direct installation does.
+	t.Setenv("KATA_HOOK_TEST_VERSION", "2.0.0")
+	report, err = runAgentSetup(t, "opencode")
+	require.Error(t, err)
+	require.Equal(t, "failed", report.Rows[0].State)
+	require.Contains(t, report.Rows[0].Reason, "conflicting")
+	after, err := os.ReadFile(path) //nolint:gosec // Path is under the isolated test home.
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	require.NoDirExists(t, filepath.Join(home, ".config", "opencode", "plugins"))
+}
+
 func TestAgentSetupOfflineAndUnknownAgentsDoNotInstall(t *testing.T) {
 	home := isolateAgentHookHomes(t)
 	report, err := runAgentSetup(t, "gemini", "unknown-agent")
