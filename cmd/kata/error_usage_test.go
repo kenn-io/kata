@@ -18,7 +18,7 @@ func TestErrorUsageCloseReasons(t *testing.T) {
 		exit    int
 		message string
 	}{
-		{"missing", nil, kindUsage, ExitUsage, "close needs a reason: --done (with --commit, --pr, --test, or --reviewed), --wontfix, --duplicate-of <ref>, --superseded-by <ref>, or --audit-no-change"},
+		{"missing", nil, kindUsage, ExitUsage, "close needs a reason: --done (with --commit, --pr, --test, --reviewed, --file, or --docbank), --wontfix, --duplicate-of <ref>, --superseded-by <ref>, or --audit-no-change"},
 		{"multiple sugar", []string{"--done", "--wontfix"}, kindUsage, ExitUsage, "multiple reason sugar flags"},
 		{"canonical and sugar", []string{"--reason", "done", "--done"}, kindUsage, ExitUsage, "corresponding sugar flag"},
 		{"duplicate evidence", []string{"--done", "--commit", "abc1234", "--evidence", "commit:abc1234"}, kindUsage, ExitUsage, "duplicate evidence item"},

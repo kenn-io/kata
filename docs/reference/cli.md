@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-12
+last_edited: 2026-12-14
 ---
 
 # CLI reference
@@ -1251,6 +1251,7 @@ kata close <ref> --done --message <text> \
   [--pr <url>] \
   [--test <command>] \
   [--reviewed <path>] \
+  [--file <source>:<relative-path>] \
   [--docbank <node-id|/path>] \
   [--evidence <type:value>] \
   [--idempotency-key <key>] \
@@ -1260,7 +1261,7 @@ kata close <ref> --done --message <text> \
 
 `kata close` removes the issue's `needs-review` label; reopening does not restore it.
 
-You can repeat `--commit`, `--pr`, `--test`, `--reviewed`, or `--evidence` to
+You can repeat `--commit`, `--pr`, `--test`, `--reviewed`, `--file`, or `--evidence` to
 record more than one item, for example when a fix landed in two pull requests.
 
 Pass `--evidence attachment:<id-or-unique-suffix>` to cite a live issue
@@ -1350,7 +1351,25 @@ Setting `verify.required` to JSON `true` (`kata meta set <ref> verify.required t
 requires at least one `--confirmed` citation on `--done`. Cite the claim
 comment itself, not the `confirm` or `refute` reply.
 
-Retrieve or check a retained file evidence reference against current bytes:
+For a runbook that will keep changing, use `--file <source>:<relative-path>`
+(short for `--evidence file:<source>:<relative-path>`, daemon API 0.127.0 or
+later). The daemon resolves the path under a [configured source](configuration.md#file-evidence),
+so the file must be visible to the daemon. For example, with a source named
+`docs` and `sha256 = true`:
+
+```sh
+kata close abc4 --done --file docs:runbooks/restore.md \
+  --message "Wrote and tested the restore runbook against a backup."
+kata evidence abc4
+```
+
+Kata records the path, origin, size and optional digest at close. Later,
+`kata evidence` compares the current file with that digest. Without a digest,
+a readable file reports `unverified`. Even with `--event`, `--content` returns
+current bytes. To preserve the original bytes, keep a version in a system
+such as Docbank and cite it with `--docbank`.
+
+Use `--event` to select a close event and `--index` to select a file (starting at zero).
 
 ```sh
 kata evidence <ref> [--event <uid>] [--index N] [--content]
