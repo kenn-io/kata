@@ -17,14 +17,15 @@ func TestLocalEmbeddingsConfig(t *testing.T) {
 	const invalidLocal = "search.embeddings: local requires a supported built-in model and its width (Nomic also supports smaller requested widths)"
 	for _, tt := range []struct {
 		name, text, wantError, wantModel, wantURL string
-		wantLocal                                 bool
+		wantLocal, wantBuiltIn                    bool
+		wantDims                                  int
 		env                                       map[string]string
 	}{
-		{name: "enabled", text: "local = true", wantModel: embedlocal.Granite30MModel, wantLocal: true},
+		{name: "enabled", text: "local = true", wantModel: embedlocal.Granite30MModel, wantLocal: true, wantBuiltIn: true, wantDims: 384},
 		{name: "configured server", text: "local = true", wantModel: "mxbai-embed-large", wantURL: "http://127.0.0.1:11434/v1", env: map[string]string{"KATA_SEARCH_EMBEDDINGS_BASE_URL": "http://127.0.0.1:11434/v1", "KATA_SEARCH_EMBEDDINGS_MODEL": "mxbai-embed-large"}},
 		{name: "wrong model", text: "local = true\nmodel = 'mxbai-embed-large'", wantError: invalidLocal},
 		{name: "too wide", text: "local = true\ndims = 769", wantError: invalidLocal},
-		{name: "smaller width requested", text: "local = true\ndims = 512\nrequest_dimensions = true", wantModel: "nomic-embed-text", wantLocal: true},
+		{name: "smaller width requested", text: "local = true\ndims = 512\nrequest_dimensions = true", wantModel: "nomic-embed-text", wantLocal: true, wantDims: 512},
 		{name: "smaller width omitted", text: "local = true\ndims = 512", wantError: invalidLocal},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -41,6 +42,8 @@ func TestLocalEmbeddingsConfig(t *testing.T) {
 			require.Equal(t, tt.wantLocal, cfg.Embeddings.UsesLocal())
 			require.Equal(t, tt.wantURL, cfg.Embeddings.BaseURL)
 			require.Equal(t, tt.wantModel, cfg.Embeddings.Model)
+			require.Equal(t, tt.wantDims, cfg.Embeddings.Dims)
+			require.Equal(t, tt.wantBuiltIn, cfg.Embeddings.BuiltInDefault)
 		})
 	}
 }
@@ -53,7 +56,6 @@ func TestLocalModelSelections(t *testing.T) {
 	}{
 		{name: "prefix", text: "document_prefix='custom'", model: "nomic-embed-text"},
 		{name: "salt", text: "fingerprint_salt='custom'", model: "nomic-embed-text"},
-		{name: "requested width", text: "dims=512\nrequest_dimensions=true", model: "nomic-embed-text", dims: 512},
 		{name: "context", text: "model_context_tokens=512", model: "nomic-embed-text"},
 		{name: "batch tokens", text: "max_batch_tokens=1000", model: "nomic-embed-text"},
 		{name: "batch size", text: "batch_size=16", model: "nomic-embed-text"},
