@@ -68,7 +68,7 @@ func TestLocalModelSelections(t *testing.T) {
 			t.Setenv("KATA_SEARCH_EMBEDDINGS_DIMS", tc.envDims)
 			cfg, err := config.ParseSearchConfig([]byte("[search.embeddings]\nlocal=true\n" + tc.text))
 			if tc.invalid {
-				require.Error(t, err)
+				require.EqualError(t, err, "search.embeddings: local requires a supported built-in model and its width (Nomic also supports smaller requested widths)")
 				return
 			}
 			require.NoError(t, err)
