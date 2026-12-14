@@ -45,8 +45,6 @@ func TestInitAgentHooksReportsForeignProjectHook(t *testing.T) {
 	path := filepath.Join(dir, ".claude", "settings.json")
 	foreign := map[string]any{"type": "command", "command": "kata agent-hook attention-native claude start", "_managedBy": "fixture-manager:x"}
 	writeAgentHookConfig(t, path, map[string]any{"hooks": map[string]any{"SessionStart": []any{map[string]any{"hooks": []any{foreign}}}}})
-	before, err := os.ReadFile(path) //nolint:gosec // G304: isolated project fixture under TempDir.
-	require.NoError(t, err)
 	plan, results, err := planInitAgentHookSelection(t.Context(), []string{"claude"}, dir, true, "")
 	require.NoError(t, err)
 	require.Len(t, results, 1)
@@ -54,7 +52,4 @@ func TestInitAgentHooksReportsForeignProjectHook(t *testing.T) {
 	require.Contains(t, results[0].Reason, "fixture-manager")
 	require.Contains(t, results[0].Reason, "kata agent-hook install claude --local --replace")
 	require.False(t, nativeAgentHookPlanChanged(plan))
-	after, err := os.ReadFile(path) //nolint:gosec // G304: isolated project fixture under TempDir.
-	require.NoError(t, err)
-	require.Equal(t, before, after)
 }

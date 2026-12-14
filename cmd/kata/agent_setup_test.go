@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -1036,49 +1037,61 @@ func TestAgentSetupForeignOfflineAppearsInDoctor(t *testing.T) {
 }
 
 func TestAgentSetupForeignDuplicateDoesNotBlockRepair(t *testing.T) {
-	home := isolateAgentHookHomes(t)
-	installClaudeAgentFixture(t)
-	_, err := runAgentSetup(t, "claude")
-	require.NoError(t, err)
-	path := filepath.Join(home, "claude", "settings.json")
-	doc := readAgentHookConfig(t, path)
-	hooks := doc["hooks"].(map[string]any)
-	groups := hooks["SessionStart"].([]any)
-	for _, raw := range groups {
-		group := raw.(map[string]any)
-		handlers := group["hooks"].([]any)
-		kept := []any{}
-		for _, rawHandler := range handlers {
-			handler := rawHandler.(map[string]any)
-			kind := classifyAgentHookHandler(agenthook.AgentClaude, handler)
-			if kind == contractHook {
-				continue
+	for _, stale := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stale=%t", stale), func(t *testing.T) {
+			home := isolateAgentHookHomes(t)
+			installClaudeAgentFixture(t)
+			_, err := runAgentSetup(t, "claude")
+			require.NoError(t, err)
+			path := filepath.Join(home, "claude", "settings.json")
+			doc := readAgentHookConfig(t, path)
+			groups := doc["hooks"].(map[string]any)["SessionStart"].([]any)
+			for _, raw := range groups {
+				group := raw.(map[string]any)
+				kept := []any{}
+				for _, rawHandler := range group["hooks"].([]any) {
+					handler := rawHandler.(map[string]any)
+					kind := classifyAgentHookHandler(agenthook.AgentClaude, handler)
+					if kind == contractHook && !stale {
+						continue
+					}
+					if kind == attentionStartHook && stale {
+						handler["command"] = filepath.Join(t.TempDir(), "kata") + " agent-hook attention-native claude start"
+					}
+					kept = append(kept, handler)
+					if kind == attentionStartHook {
+						duplicate := maps.Clone(handler)
+						duplicate["_managedBy"] = "fixture-manager:x"
+						kept = append(kept, duplicate)
+					}
+				}
+				group["hooks"] = kept
 			}
-			kept = append(kept, handler)
-			if kind == attentionStartHook {
-				duplicate := maps.Clone(handler)
-				duplicate["_managedBy"] = "fixture-manager:x"
-				kept = append(kept, duplicate)
+			writeAgentHookConfig(t, path, doc)
+			if stale {
+				report, err := runAgentSetup(t, "--check", "claude")
+				require.Error(t, err, report.Rows)
+				require.Equal(t, string(agentsetup.StateForeign), report.Rows[0].State)
+				require.Contains(t, report.Rows[0].NextStep, "--replace")
+				return
 			}
-		}
-		group["hooks"] = kept
+			report, err := runAgentSetup(t, "claude")
+			require.NoError(t, err, report.Rows)
+			entries, err := inspectAgentHookEntries(agenthook.AgentClaude, path)
+			require.NoError(t, err)
+			contract, start, end := kitAgentHookConfigured(agenthook.AgentClaude, entries)
+			require.True(t, contract && start && end)
+			found := false
+			for _, entry := range entries {
+				if entry.ForeignKind == attentionStartHook && entry.ManagedBy == "fixture-manager" {
+					found = true
+				}
+			}
+			require.True(t, found)
+			report, err = runAgentSetup(t, "claude", "--check")
+			require.NoError(t, err, report.Rows)
+		})
 	}
-	writeAgentHookConfig(t, path, doc)
-	report, err := runAgentSetup(t, "claude")
-	require.NoError(t, err, report.Rows)
-	entries, err := inspectAgentHookEntries(agenthook.AgentClaude, path)
-	require.NoError(t, err)
-	contract, start, end := kitAgentHookConfigured(agenthook.AgentClaude, entries)
-	require.True(t, contract && start && end)
-	found := false
-	for _, entry := range entries {
-		if entry.ForeignKind == attentionStartHook && entry.ManagedBy == "fixture-manager" {
-			found = true
-		}
-	}
-	require.True(t, found)
-	report, err = runAgentSetup(t, "claude", "--check")
-	require.NoError(t, err, report.Rows)
 }
 
 func TestAgentSetupForeignAdviceKeepsContractPreference(t *testing.T) {
@@ -1093,48 +1106,19 @@ func TestAgentSetupForeignAdviceKeepsContractPreference(t *testing.T) {
 	require.Contains(t, status.NextStep, "--contract=false --replace")
 }
 
-func TestAgentSetupForeignDuplicateHealth(t *testing.T) {
-	t.Run("offline ignores foreign missing executable", func(t *testing.T) {
-		isolateAgentHookHomes(t)
-		_, err := runHookSetup(t, "install", "gemini", "--executable", os.Args[0])
-		require.NoError(t, err)
-		path, err := agenthook.ConfigPath(agenthook.AgentGemini)
-		require.NoError(t, err)
-		doc := readAgentHookConfig(t, path)
-		hooks := doc["hooks"].(map[string]any)
-		groups := hooks["SessionStart"].([]any)
-		groups = append(groups, map[string]any{"hooks": []any{map[string]any{"type": "command", "command": filepath.Join(t.TempDir(), "kata") + " agent-hook attention-native gemini start", "_managedBy": "fixture-manager:x"}}})
-		hooks["SessionStart"] = groups
-		writeAgentHookConfig(t, path, doc)
-		report, err := runAgentSetup(t, "--check", "gemini")
-		require.NoError(t, err, report.Rows)
-		require.Equal(t, "ok", report.Rows[0].State)
-	})
-	t.Run("online detects stale owned duplicate", func(t *testing.T) {
-		home := isolateAgentHookHomes(t)
-		installClaudeAgentFixture(t)
-		_, err := runAgentSetup(t, "claude")
-		require.NoError(t, err)
-		path := filepath.Join(home, "claude", "settings.json")
-		doc := readAgentHookConfig(t, path)
-		groups := doc["hooks"].(map[string]any)["SessionStart"].([]any)
-		for _, raw := range groups {
-			group := raw.(map[string]any)
-			handlers := group["hooks"].([]any)
-			for _, rawHandler := range handlers {
-				handler := rawHandler.(map[string]any)
-				if classifyAgentHookHandler(agenthook.AgentClaude, handler) == attentionStartHook {
-					handler["command"] = filepath.Join(t.TempDir(), "kata") + " agent-hook attention-native claude start"
-					duplicate := maps.Clone(handler)
-					duplicate["_managedBy"] = "fixture-manager:x"
-					group["hooks"] = append(handlers, duplicate)
-					break
-				}
-			}
-		}
-		writeAgentHookConfig(t, path, doc)
-		report, err := runAgentSetup(t, "--check", "claude")
-		require.Error(t, err, report.Rows)
-		require.NotEqual(t, "ok", report.Rows[0].State)
-	})
+func TestAgentSetupForeignDuplicateOfflineIgnoresMissingExecutable(t *testing.T) {
+	isolateAgentHookHomes(t)
+	_, err := runHookSetup(t, "install", "gemini", "--executable", os.Args[0])
+	require.NoError(t, err)
+	path, err := agenthook.ConfigPath(agenthook.AgentGemini)
+	require.NoError(t, err)
+	doc := readAgentHookConfig(t, path)
+	hooks := doc["hooks"].(map[string]any)
+	groups := hooks["SessionStart"].([]any)
+	groups = append(groups, map[string]any{"hooks": []any{map[string]any{"type": "command", "command": filepath.Join(t.TempDir(), "kata") + " agent-hook attention-native gemini start", "_managedBy": "fixture-manager:x"}}})
+	hooks["SessionStart"] = groups
+	writeAgentHookConfig(t, path, doc)
+	report, err := runAgentSetup(t, "--check", "gemini")
+	require.NoError(t, err, report.Rows)
+	require.Equal(t, "ok", report.Rows[0].State)
 }

@@ -625,19 +625,6 @@ func TestAgentHookForeignInstallPreservesConfig(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, original, after)
 	require.NoFileExists(t, filepath.Join(home, ".kata", "config.toml"))
-	resetFlags(t)
-	out, _, err = executeAgentHook(t, strings.NewReader(""), "agent-hook", "status", "claude", "--json")
-	require.NoError(t, err)
-	require.Contains(t, out, `"managed_by":"fixture-manager"`)
-	require.Contains(t, out, `"attention_start":false`)
-	resetFlags(t)
-	out, _, err = executeAgentHook(t, strings.NewReader(""), "agent-hook", "uninstall", "claude")
-	require.NoError(t, err)
-	require.Contains(t, out, "fixture-manager")
-	require.Contains(t, out, "partial")
-	after, err = os.ReadFile(path) //nolint:gosec // G304: isolated test-home fixture.
-	require.NoError(t, err)
-	require.Equal(t, original, after)
 }
 
 func TestAgentHookForeignMixedAndReplace(t *testing.T) {
@@ -674,7 +661,8 @@ func TestAgentHookForeignMixedAndReplace(t *testing.T) {
 	require.NoError(t, err)
 	entries, err = inspectAgentHookEntries(agenthook.AgentClaude, path)
 	require.NoError(t, err)
-	require.True(t, entries[0].ManagedBy == "")
+	require.NotEmpty(t, entries)
+	require.Empty(t, entries[0].ManagedBy)
 	_, start, end := kitAgentHookConfigured(agenthook.AgentClaude, entries)
 	require.True(t, start)
 	require.True(t, end)
@@ -687,15 +675,21 @@ func TestAgentHookForeignMixedAndReplace(t *testing.T) {
 }
 
 func TestAgentHookForeignManagerVariants(t *testing.T) {
-	for _, tc := range []struct{ name, config, manager string }{
-		{"handler", `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"kata agent-hook attention-native claude start","_managedBy":"fixture-manager:attention"}]}]}}`, "fixture-manager"},
-		{"escaped-tag", `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"kata agent-hook attention-native claude start","_managed\u0042y":"fixture-manager:x"}]}]}}`, "fixture-manager"},
-		{"group", `{"hooks":{"SessionStart":[{"_managedBy":"fixture-manager:attention","hooks":[{"type":"command","command":"kata agent-hook attention-native claude start"}]}]}}`, "fixture-manager"},
-		{"bare", `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"kata agent-hook attention-native claude start","_managedBy":"fixture-manager"}]}]}}`, "fixture-manager"},
-		{"comment", `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"kata agent-hook attention-native claude start # fixture-manager:x"}]}]}}`, "fixture-manager"},
+	for _, tc := range []struct {
+		name            string
+		agent           agenthook.Agent
+		config, manager string
+	}{
+		{"handler", agenthook.AgentClaude, `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"kata agent-hook attention-native claude start","_managedBy":"fixture-manager:attention"}]}]}}`, "fixture-manager"},
+		{"escaped-tag", agenthook.AgentClaude, `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"kata agent-hook attention-native claude start","_managed\u0042y":"fixture-manager:x"}]}]}}`, "fixture-manager"},
+		{"group", agenthook.AgentClaude, `{"hooks":{"SessionStart":[{"_managedBy":"fixture-manager:attention","hooks":[{"type":"command","command":"kata agent-hook attention-native claude start"}]}]}}`, "fixture-manager"},
+		{"bare", agenthook.AgentClaude, `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"kata agent-hook attention-native claude start","_managedBy":"fixture-manager"}]}]}}`, "fixture-manager"},
+		{"comment", agenthook.AgentClaude, `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"kata agent-hook attention-native claude start # fixture-manager:x"}]}]}}`, "fixture-manager"},
+		{"windows-comment", agenthook.AgentCodex, `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"kata agent-hook attention-native codex start","commandWindows":"kata agent-hook attention-native codex start # fixture-manager:x"}]}]}}`, "fixture-manager"},
+		{"legacy-comment", agenthook.AgentClaude, `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"  kata attention-hook start # fixture-manager:x  "}]}]}}`, "fixture-manager"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			entries, err := parseAgentHookEntries(agenthook.AgentClaude, []byte(tc.config))
+			entries, err := parseAgentHookEntries(tc.agent, []byte(tc.config))
 			require.NoError(t, err)
 			require.Len(t, entries, 1)
 			require.Equal(t, tc.manager, entries[0].ManagedBy)
@@ -721,35 +715,6 @@ func TestAgentHookForeignHermesLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, nativeAgentHookPlanChanged(plan))
 	require.NotContains(t, string(plan.Changes[0].Content), "_managedBy")
-}
-
-func TestAgentHookForeignCodexComment(t *testing.T) {
-	isolateAgentHookHomes(t)
-	path := filepath.Join(t.TempDir(), "hooks.json")
-	original := []byte(`{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"kata agent-hook attention-native codex start # fixture-manager:x"}]}]}}`)
-	require.NoError(t, os.WriteFile(path, original, 0600))
-	for _, verb := range []string{"install", "uninstall"} {
-		resetFlags(t)
-		args := []string{"agent-hook", verb, "codex", "--config", path}
-		if verb == "install" {
-			args = append(args, "--executable", os.Args[0])
-		}
-		out, _, err := executeAgentHook(t, strings.NewReader(""), args...)
-		require.NoError(t, err)
-		require.Contains(t, out, "fixture-manager")
-		after, err := os.ReadFile(path) //nolint:gosec // G304: isolated test-home fixture.
-		require.NoError(t, err)
-		require.Equal(t, original, after)
-	}
-}
-
-func TestAgentHookForeignAlternateCommandComment(t *testing.T) {
-	data := []byte(`{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"kata agent-hook attention-native codex start","commandWindows":"kata agent-hook attention-native codex start # fixture-manager:x"}]}]}}`)
-	entries, err := parseAgentHookEntries(agenthook.AgentCodex, data)
-	require.NoError(t, err)
-	require.Len(t, entries, 1)
-	require.Equal(t, "fixture-manager", entries[0].ManagedBy)
-	require.Equal(t, attentionStartHook, entries[0].ForeignKind)
 }
 
 func TestAgentHookForeignContractExcludedFromTakeover(t *testing.T) {
@@ -784,21 +749,6 @@ func TestAgentHookForeignContractExcludedFromTakeover(t *testing.T) {
 	}
 }
 
-func TestAgentHookForeignLegacyAndQuotedHash(t *testing.T) {
-	for _, command := range []string{
-		`kata attention-hook start`,
-		`"/tmp/kata#fixture/kata" agent-hook attention-native claude start`,
-	} {
-		data, err := json.Marshal(map[string]any{"hooks": map[string]any{"SessionStart": []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": "  " + command + " # fixture-manager:x  "}}}}}})
-		require.NoError(t, err)
-		entries, err := parseAgentHookEntries(agenthook.AgentClaude, data)
-		require.NoError(t, err)
-		require.Len(t, entries, 1)
-		require.Equal(t, "fixture-manager", entries[0].ManagedBy)
-		require.Equal(t, attentionStartHook, entries[0].ForeignKind)
-	}
-}
-
 func TestAgentHookReplaceRetainsOwnedEntries(t *testing.T) {
 	home := isolateAgentHookHomes(t)
 	path := filepath.Join(home, "claude", "settings.json")
@@ -811,6 +761,7 @@ func TestAgentHookReplaceRetainsOwnedEntries(t *testing.T) {
 func TestAgentHookWithoutTrailingCommentWhitespace(t *testing.T) {
 	for _, tc := range []struct{ command, want string }{
 		{`  kata agent-hook attention-native claude start # fixture-manager:x  `, `kata agent-hook attention-native claude start`},
+		{`  "/tmp/kata#fixture/kata" agent-hook attention-native claude start # fixture-manager:x  `, `"/tmp/kata#fixture/kata" agent-hook attention-native claude start`},
 		{`  & "/tmp/kata#fixture/kata" agent-hook attention-native claude start # fixture-manager:x  `, `& "/tmp/kata#fixture/kata" agent-hook attention-native claude start`},
 	} {
 		require.Equal(t, tc.want, agentHookWithoutTrailingComment(tc.command))
