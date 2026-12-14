@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,7 +17,7 @@ func main() { os.Exit(run(os.Getenv("KATA_TEST_CODEX_AGENT"))) }
 // run answers the app-server requests agenthook.Check sends. Trust keys follow
 // Codex's group and handler indices so tests can observe index changes.
 func run(mode string) int {
-	if mode == "cold" {
+	if mode == "cold" || mode == "interactive-cold" {
 		marker := filepath.Join(os.Getenv("CODEX_HOME"), "cold-started")
 		if _, err := os.Stat(marker); os.IsNotExist(err) {
 			if err := os.WriteFile(marker, []byte("started"), 0600); err != nil {
@@ -70,16 +71,34 @@ func run(mode string) int {
 			hooks := []map[string]any{}
 			for event, groups := range config.Hooks {
 				for i, group := range groups {
-					for j := range group.Hooks {
+					for j, handler := range group.Hooks {
 						trust := os.Getenv("TEST_HOOK_TRUST")
 						if trust == "one-modified" {
 							trust = map[bool]string{true: "modified", false: "trusted"}[strings.EqualFold(event, "SessionEnd")]
 						}
-						hooks = append(hooks, map[string]any{"source": "user", "sourcePath": path, "key": fmt.Sprintf("%s:%s:%d:%d", path, strings.ToLower(event), i, j), "enabled": true, "trustStatus": trust})
+						hook := map[string]any{"source": "user", "sourcePath": path, "key": fmt.Sprintf("%s:%s:%d:%d", path, strings.ToLower(event), i, j), "enabled": true, "trustStatus": trust}
+						if mode == "interactive-cold" {
+							var parsed struct {
+								Command string `json:"command"`
+							}
+							if json.Unmarshal(handler, &parsed) != nil {
+								return 1
+							}
+							hash := fmt.Sprintf("%x", sha256.Sum256([]byte(parsed.Command)))
+							hook["command"], hook["currentHash"] = parsed.Command, hash
+							if _, err := os.Stat(filepath.Join(os.Getenv("CODEX_HOME"), "trust-written")); err == nil {
+								hook["trustStatus"] = "trusted"
+							}
+						}
+						hooks = append(hooks, hook)
 					}
 				}
 			}
 			result = map[string]any{"data": []any{map[string]any{"hooks": hooks, "errors": []any{}}}}
+		case "config/batchWrite":
+			if err := os.WriteFile(filepath.Join(os.Getenv("CODEX_HOME"), "trust-written"), nil, 0600); err != nil {
+				return 1
+			}
 		default:
 			return 1
 		}
