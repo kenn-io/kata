@@ -7,6 +7,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -129,17 +130,28 @@ func TestShowAgentIndexHintForAMovedIssueWhoseProjectCannotBeShown(t *testing.T)
 	proxied := *env
 	proxied.URL = server.URL
 
-	for _, read := range [][]string{
-		{"kata#" + issue.ShortID},
-		{issue.UID, "--project", "kata"},
+	for _, tc := range []struct {
+		name string
+		from string
+		read []string
+	}{
+		{"qualified short ID", dir, []string{"kata#" + issue.ShortID}},
+		{"UID with --project", dir, []string{issue.UID, "--project", "kata"}},
+		// The binding resolved the UID, so the hint has to name the project.
+		{"UID through the workspace", bound, []string{issue.UID}},
 	} {
-		t.Run(read[0], func(t *testing.T) {
-			out := runCLI(t, &proxied, dir, append([]string{"--agent", "show", "--comments", "index"}, read...)...)
+		t.Run(tc.name, func(t *testing.T) {
+			out := runCLI(t, &proxied, tc.from, append([]string{"--agent", "show", "--comments", "index"}, tc.read...)...)
 
 			hint := regexp.MustCompile(`(?m)^Hint: (.+) prints the issue's newest comment;`).FindStringSubmatch(out)
 			require.Len(t, hint, 2, out)
 			args := retryShellArgs(t, hint[1])
-			assert.Equal(t, read[0], args[len(args)-1])
+			assert.Equal(t, tc.read[0], args[len(args)-1])
+			if tc.read[0] == issue.UID {
+				project := slices.Index(args, "--project")
+				require.GreaterOrEqual(t, project, 0, "the hint names the project the read resolved through: %q", args)
+				assert.Equal(t, "kata", args[project+1])
+			}
 			newest := runCLI(t, env, dir, args...)
 			assert.Contains(t, newest, "second comment")
 		})

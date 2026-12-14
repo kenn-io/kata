@@ -417,9 +417,9 @@ cookie is refreshed in the same request.
 
 When the whole output would exceed the index threshold (16 KiB by default), a
 `Comment-Index:` section follows the description and comes before `Comments:`.
-It has one row per comment and ends with a hint whose command names the issue
-with its project and keeps the daemon, project and workspace of the read that
-printed it:
+It has one row per comment and ends with a hint whose command keeps the daemon,
+project and workspace of the read that printed it and names the issue so the
+command finds it from any directory:
 
 ```text
 Comment-Index:

@@ -232,7 +232,7 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 			}
 		}
 		// The daemon, project and workspace the user gave carry over, and the
-		// issue is named with its project so the command finds it from any
+		// issue is named with a project so the command finds it from any
 		// directory (kata next has no issue argument of its own).
 		set := []string{"--comment", "last"}
 		target := qualifiedIssueRef(b.Issue.ShortID, displayProject)
