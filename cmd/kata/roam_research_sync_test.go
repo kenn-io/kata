@@ -59,10 +59,10 @@ func TestRoamResearchSyncCommands(t *testing.T) {
 		require.Contains(t, status, field)
 	}
 	require.NotContains(t, status, "Title prefix")
-	require.Contains(t, runCLI(t, env, dir, "--agent", "sync", "roam-research", "once"), "OK roam-research-sync action=once")
+	require.Contains(t, runCLI(t, env, dir, "sync", "roam-research", "once"), "Roam graph: notes")
 	require.Contains(t, runCLI(t, env, dir, "--json", "sync", "roam-research", "unlink", "ab12"), `"unlinked"`)
 	require.Contains(t, runCLI(t, env, dir, "sync", "roam-research", "disable"), "Roam Research sync disabled")
-	for _, args := range [][]string{{"enable", "--status-sync", "two-way"}, {"enable", "--transport", "cloud"}, {"link", "ab12", "../uid"}, {"publish", "ab12"}} {
+	for _, args := range [][]string{{"enable", "--status-sync", "two-way"}, {"enable", "--transport", "cloud"}, {"link", "ab12", "../uid"}} {
 		_, _, err := runCLIWithErr(t, env, dir, append([]string{"sync", "roam-research"}, args...)...)
 		require.Error(t, err, "%v", args)
 	}

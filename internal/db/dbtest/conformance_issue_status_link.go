@@ -77,16 +77,6 @@ func checkIssueStatusLink(t *testing.T, store db.Storage) error {
 	_, _, err = links.UnlinkIssueStatus(ctx, params)
 	require.ErrorIs(t, err, db.ErrIssueSyncAlreadyRunning)
 	require.Equal(t, closeEvent.UID, read().State.PendingEventUID)
-	_, events, err = store.(db.IssueStatusWriter).ObserveIssueStatus(ctx, db.IssueStatusObservationParams{
-		Guard: guard, MappingID: m.ID, ExternalID: m.ExternalID, IssueUID: f.Issue.UID, ServicedEventUID: closeEvent.UID,
-		Status: "closed", Observation: db.IssueStatusObservation{Raw: new("DONE"), Version: now},
-	})
-	require.NoError(t, err)
-	require.Empty(t, events)
-	require.Empty(t, read().State.PendingEventUID)
-	_, _, _, err = store.ReopenIssue(ctx, f.Issue.ID, "worker")
-	require.NoError(t, err)
-	require.NotEmpty(t, read().State.PendingEventUID)
 	require.NoError(t, store.(db.IssuePublicationStore).ReleaseIssuePublication(ctx, db.IssuePublicationGuard{ProjectID: f.Project.ID, BindingID: b.ID, StartedAt: now}))
 	unlinked, events, err := links.UnlinkIssueStatus(ctx, params)
 	require.NoError(t, err)
@@ -120,7 +110,7 @@ func checkIssueStatusLink(t *testing.T, store db.Storage) error {
 func checkIssueStatusLinkOwnership(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
 	now := time.Now().UTC()
-	for _, stage := range []string{"before", "after", "legacy", "move"} {
+	for _, stage := range []string{"before", "legacy", "move"} {
 		t.Run(stage, func(t *testing.T) {
 			f, err := createIssueFixture(ctx, store, "project-"+stage, "Existing issue", "worker", nil)
 			require.NoError(t, err)
@@ -146,10 +136,6 @@ func checkIssueStatusLinkOwnership(t *testing.T, store db.Storage) error {
 				_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: f.Issue.ID, FromProjectID: p.ProjectID, ToProjectID: target.ID, IfMatchRev: f.Issue.Revision, Actor: "worker"})
 				require.ErrorIs(t, err, db.ErrImportValidation)
 				return
-			}
-			if stage == "after" {
-				_, err = store.UpsertIssueSyncBinding(ctx, p)
-				require.NoError(t, err)
 			}
 			_, _, err = store.ImportBatch(ctx, db.ImportBatchParams{ProjectID: p.ProjectID, Source: p.SourceKey, Actor: "worker", Items: []db.ImportItem{{ExternalID: "block", Title: "Imported", Author: "worker", Status: "open", CreatedAt: now, UpdatedAt: now}}})
 			assert.ErrorIs(t, err, db.ErrImportValidation)

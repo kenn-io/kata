@@ -24,16 +24,17 @@ hub. Running Desktop on a spoke alone cannot give the hub access to the graph.
 Each Kata project can have only one external issue sync binding, even when
 disabled. A daemon can target one Roam graph.
 
-1. Open the graph in Roam Desktop. For an encrypted graph, unlock it. Set
-   `KATA_ROAM_RESEARCH_TOKEN` in the daemon's service environment to a bearer
-   token for the selected listener with permission to read and update blocks.
+1. Open the graph in Roam Desktop. For an encrypted graph, unlock it.
 2. Choose one of the configurations below in `<KATA_HOME>/config.toml`.
+   Set the environment variable named by `token_env` in the daemon's service
+   environment. The selected listener must allow block reads and updates.
 3. Restart the daemon. If the daemon must stay active without connected
    clients, set `autostart_idle_timeout = "0"` at the top level.
 
 ### Desktop on the same host
 
-Use the Local API. These are the default transport, endpoint and token
+Use the Local API. Set `KATA_ROAM_RESEARCH_TOKEN` to the Desktop Local API
+token. These are the default transport, endpoint and token
 environment variable. Only `graph` is required. If Desktop uses a different
 port, specify it here. Kata does not read Desktop's local configuration file.
 The Local API client requests version `1.1.5`. If Desktop reports a version
@@ -49,9 +50,12 @@ token_env = "KATA_ROAM_RESEARCH_TOKEN"
 
 ### Desktop in a container
 
-Publish Roam's bearer-protected local MCP server on the host's loopback
-interface. Use its HTTP endpoint and token. Kata calls `datalog_query`
-to read the raw block string and `update_block` to write it.
+Roam's official local MCP server uses stdio. Run it behind a bridge that
+provides MCP Streamable HTTP and requires a bearer token. Publish the bridge
+only on the host's loopback interface. Set `EXAMPLE_MCP_TOKEN` in the daemon's
+environment to the bridge's own token. Keep the Desktop Local API token
+with the Roam server. Kata calls `datalog_query` to read the raw block string
+and `update_block` to write it.
 
 ```toml
 [roam_research_sync]

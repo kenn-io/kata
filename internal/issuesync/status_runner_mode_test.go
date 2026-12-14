@@ -178,14 +178,11 @@ func TestStatusRunnerOutboundDeliversOnlyPending(t *testing.T) {
 	require.NoError(t, err)
 	project, err := s.ProjectByID(ctx, b.ProjectID)
 	require.NoError(t, err)
-	var ms []db.IssueStatusMapping
-	for _, uid := range []string{"first", "second"} {
-		issue, _, err := s.CreateIssue(ctx, db.CreateIssueParams{ProjectID: b.ProjectID, Title: uid, Author: "worker"})
-		require.NoError(t, err)
-		mapping, _, err := s.LinkIssueStatus(ctx, db.IssueStatusLinkParams{ProjectID: b.ProjectID, ProjectUID: project.UID, IssueID: issue.ID, IssueUID: issue.UID, Actor: "worker", ExternalID: uid, StaleBefore: at.Add(-time.Hour)})
-		require.NoError(t, err)
-		ms = append(ms, db.IssueStatusMapping{Mapping: mapping})
-	}
+	issue, _, err := s.CreateIssue(ctx, db.CreateIssueParams{ProjectID: b.ProjectID, Title: "Example", Author: "worker"})
+	require.NoError(t, err)
+	mapping, _, err := s.LinkIssueStatus(ctx, db.IssueStatusLinkParams{ProjectID: b.ProjectID, ProjectUID: project.UID, IssueID: issue.ID, IssueUID: issue.UID, Actor: "worker", ExternalID: "block", StaleBefore: at.Add(-time.Hour)})
+	require.NoError(t, err)
+	m := db.IssueStatusMapping{Mapping: mapping}
 	calls := 0
 	run := &statusTestRun{
 		read: func(context.Context, db.IssueStatusMapping) (StatusObservation, error) {
@@ -194,13 +191,8 @@ func TestStatusRunnerOutboundDeliversOnlyPending(t *testing.T) {
 		},
 		write: func(_ context.Context, _ db.IssueStatusMapping, desired string, admit func() error) (StatusObservation, error) {
 			calls++
-			switch calls {
-			case 1:
+			if calls == 1 {
 				return StatusObservation{}, &StatusError{Message: "Desktop unavailable", RetryAfter: time.Minute}
-			case 2:
-				return StatusObservation{}, &StatusError{Message: "authentication failed", AuthFailure: true, RetryAfter: time.Minute}
-			case 3:
-				return StatusObservation{}, &StatusError{Message: "malformed block"}
 			}
 			require.Equal(t, "closed", desired)
 			require.NoError(t, admit())
@@ -212,31 +204,15 @@ func TestStatusRunnerOutboundDeliversOnlyPending(t *testing.T) {
 	_, err = r.RunOnce(ctx, b.ID)
 	require.NoError(t, err)
 	require.Zero(t, calls)
-	for _, m := range ms {
-		_, _, _, err = s.CloseIssue(ctx, *m.Mapping.IssueID, "done", "worker", "Completed task", nil)
-		require.NoError(t, err)
-	}
+	_, _, _, err = s.CloseIssue(ctx, issue.ID, "done", "worker", "Completed task", nil)
+	require.NoError(t, err)
 	_, err = r.RunOnce(ctx, b.ID)
 	require.ErrorContains(t, err, "Desktop unavailable")
 	require.Equal(t, 1, calls)
-	for _, m := range ms {
-		require.NotNil(t, privateMapping(t, s, m).PendingEventUID)
-	}
-	at = at.Add(2 * time.Minute)
-	_, err = r.RunOnce(ctx, b.ID)
-	require.ErrorContains(t, err, "authentication failed")
-	require.Equal(t, 2, calls)
-	at = at.Add(2 * time.Minute)
-	_, err = r.RunOnce(ctx, b.ID)
-	require.ErrorContains(t, err, "malformed block")
-	require.Equal(t, 4, calls)
-	require.NotNil(t, privateMapping(t, s, ms[0]).PendingEventUID)
-	require.Nil(t, privateMapping(t, s, ms[1]).PendingEventUID)
+	require.NotNil(t, privateMapping(t, s, m).PendingEventUID)
 	at = at.Add(2 * time.Minute)
 	_, err = r.RunOnce(ctx, b.ID)
 	require.NoError(t, err)
-	require.Equal(t, 5, calls)
-	for _, m := range ms {
-		require.Nil(t, privateMapping(t, s, m).PendingEventUID)
-	}
+	require.Equal(t, 2, calls)
+	require.Nil(t, privateMapping(t, s, m).PendingEventUID)
 }

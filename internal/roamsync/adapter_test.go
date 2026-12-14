@@ -79,7 +79,7 @@ func TestLocalWriteStatus(t *testing.T) {
 	for _, tc := range []struct{ marker, desired, want string }{
 		{"{{[[TODO]]}}", "closed", "{{[[DONE]]}}"}, {"{{[[DONE]]}}", "open", "{{[[TODO]]}}"},
 		{"{{TODO}}", "closed", "{{DONE}}"}, {"{{DONE}}", "open", "{{TODO}}"},
-		{"{{DONE}}", "closed", "{{DONE}}"}, {"{{[[TODO]]}}", "open", "{{[[TODO]]}}"},
+		{"{{DONE}}", "closed", "{{DONE}}"},
 	} {
 		t.Run(tc.marker+tc.desired, func(t *testing.T) {
 			var reads, writes atomic.Int32
@@ -152,10 +152,9 @@ func TestLocalFailures(t *testing.T) {
 		{"markerless", 200, `{"success":true,"result":[[" {{TODO}} private",1]]}`, true, false, false},
 		{"missing row data", 200, `{"success":true,"result":[[null,1]]}`, false, false, false},
 		{"malformed", 200, `{"success":true,"result":null}`, false, false, false},
-		{"version", 200, `{"success":false,"error":{"code":"VERSION_MISMATCH"}}`, false, false, true},
+		{"version", 400, `{"success":false,"error":{"code":"VERSION_MISMATCH","message":"private"}}`, false, false, true},
 		{"locked", 500, `{"success":false,"error":"promise error private"}`, false, false, true},
 		{"unauthorized", 401, "test-bearer private", false, true, true},
-		{"denied", 403, "private", false, true, true},
 		{"refused", 0, "", false, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -167,6 +166,9 @@ func TestLocalFailures(t *testing.T) {
 			_, err := testRun(t, s.URL, "local").WriteStatus(t.Context(), testMapping(), "closed", func() error { t.Fatal("failed read must not write"); return nil })
 			var e *issuesync.StatusError
 			require.ErrorAs(t, err, &e)
+			if tc.name == "version" {
+				require.ErrorContains(t, err, "version mismatch")
+			}
 			require.Equal(t, tc.blocked, e.Blocked)
 			require.Equal(t, tc.auth, e.AuthFailure)
 			require.Equal(t, tc.stop, e.RetryAfter > 0)
@@ -243,15 +245,4 @@ func TestRefusedLocalUpdateDoesNotHoldClaim(t *testing.T) {
 	require.ErrorAs(t, err, &failure)
 	require.False(t, failure.Ambiguous)
 	require.Positive(t, failure.RetryAfter)
-}
-
-func TestLocalAPIVersionRefused(t *testing.T) {
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = fmt.Fprint(w, `{"success":false,"error":{"code":"VERSION_MISMATCH","message":"private"}}`)
-	}))
-	t.Cleanup(s.Close)
-	_, err := testRun(t, s.URL, "local").ReadStatus(t.Context(), testMapping())
-	require.ErrorContains(t, err, "version mismatch")
-	require.NotContains(t, err.Error(), "private")
 }

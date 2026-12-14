@@ -17,7 +17,7 @@ import (
 )
 
 func TestMCPWriteStatus(t *testing.T) {
-	for _, scenario := range []string{"ok", "read error", "scope", "disconnect", "locked", "lost update", "invalid update"} {
+	for _, scenario := range []string{"ok", "read error", "scope", "disconnect", "locked", "lost update", "invalid update", "unknown update", "plain update"} {
 		t.Run(scenario, func(t *testing.T) {
 			var handshakes, reads, writes atomic.Int32
 			var admitted atomic.Bool
@@ -49,12 +49,19 @@ func TestMCPWriteStatus(t *testing.T) {
 						assert.True(t, admitted.Load())
 						assert.Equal(t, map[string]any{"graph": "notes", "uid": "ab_C-12", "string": "{{DONE}} ((ref))"}, args)
 						writes.Add(1)
-						if scenario == "lost update" || scenario == "invalid update" {
-							code := "CONNECTION_FAILED"
-							if scenario == "invalid update" {
-								code = "VALIDATION_ERROR"
-							}
-							return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: `{"error":{"code":"` + code + `","message":"private"}}`}}}, nil
+						var failure string
+						switch scenario {
+						case "lost update":
+							failure = `{"error":{"code":"CONNECTION_FAILED","message":"private"}}`
+						case "invalid update":
+							failure = `{"error":{"code":"VALIDATION_ERROR","message":"private"}}`
+						case "unknown update":
+							failure = `{"error":{"code":"UNKNOWN","message":"private"}}`
+						case "plain update":
+							failure = "private"
+						}
+						if failure != "" {
+							return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: failure}}}, nil
 						}
 					}
 					return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: payload}}}, nil
@@ -104,13 +111,14 @@ func TestMCPWriteStatus(t *testing.T) {
 				require.NotContains(t, err.Error(), "private")
 			case "read error":
 				require.ErrorAs(t, err, &failure)
-				require.False(t, failure.Blocked)
+				require.False(t, failure.Ambiguous)
 				require.Zero(t, failure.RetryAfter)
 				require.NotContains(t, err.Error(), "private")
 				require.Zero(t, writes.Load())
-			case "disconnect":
+			case "disconnect", "unknown update", "plain update":
 				require.ErrorAs(t, err, &failure)
 				require.True(t, failure.Ambiguous)
+				require.NotContains(t, err.Error(), "private")
 				require.EqualValues(t, 1, writes.Load())
 			default:
 				require.NoError(t, err)

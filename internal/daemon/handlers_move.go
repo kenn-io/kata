@@ -158,6 +158,10 @@ func moveIssueRuleAPIError(err error) *api.APIError {
 		return api.NewError(409, "recurring_parent_pinned",
 			parentErr.Error(), "the job and parent must stay in the same project", nil)
 	}
+	if errors.Is(err, db.ErrIssueStatusLinkRequired) {
+		return api.NewError(409, "issue_move_status_linked",
+			"issue is linked to a Roam block", "run kata sync roam-research unlink <issue-ref> before moving", nil)
+	}
 	if collision, ok := errors.AsType[*db.ProjectMergeImportMappingCollisionError](err); ok {
 		return api.NewError(409, "issue_move_import_mapping_collision",
 			"issue has import mappings that already exist in the target project",

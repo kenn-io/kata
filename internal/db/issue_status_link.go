@@ -9,11 +9,14 @@ import (
 	"time"
 )
 
+// ErrIssueStatusLinkRequired identifies mappings reserved for explicit links.
+var ErrIssueStatusLinkRequired = fmt.Errorf("%w: Roam block mappings require an explicit link in the destination project", ErrImportValidation)
+
 // Roam mappings confer permission to update a block. Generic imports and
 // project moves must never manufacture that permission.
 func rejectManualLinkSource(source string) error {
 	if strings.HasPrefix(source, "roam-research:") {
-		return fmt.Errorf("%w: Roam block mappings require an explicit link in the destination project", ErrImportValidation)
+		return ErrIssueStatusLinkRequired
 	}
 	return nil
 }

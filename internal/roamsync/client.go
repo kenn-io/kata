@@ -7,7 +7,6 @@ import (
 	"encoding/json/v2"
 	"io"
 	"net/http"
-	"net/http/httptrace"
 	"net/url"
 	"sync/atomic"
 	"time"
@@ -76,15 +75,12 @@ func requestFailure(status int, write bool) error {
 var direct = &http.Transport{IdleConnTimeout: 90 * time.Second}
 
 type bearerTransport struct {
-	token     string
-	status    atomic.Int64
-	connected atomic.Bool
+	token  string
+	status atomic.Int64
 }
 
 func (t *bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	// Distinguish a failed dial from a lost response after dispatch.
-	trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { t.connected.Store(true) }}
-	req = req.Clone(httptrace.WithClientTrace(req.Context(), trace))
+	req = req.Clone(req.Context())
 	req.Header.Set("Authorization", "Bearer "+t.token)
 	resp, err := direct.RoundTrip(req)
 	if err == nil {
@@ -108,7 +104,8 @@ func (c *client) call(ctx context.Context, action string, args []any, tool strin
 	if err != nil {
 		return nil, invalidReply(false)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(raw))
+	traced, sent := issuesync.TrackRequestWrite(ctx)
+	req, err := http.NewRequestWithContext(traced, http.MethodPost, endpoint, bytes.NewReader(raw))
 	if err != nil {
 		return nil, invalidReply(false)
 	}
@@ -120,7 +117,7 @@ func (c *client) call(ctx context.Context, action string, args []any, tool strin
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, requestFailure(0, admit != nil && transport.connected.Load())
+		return nil, requestFailure(0, admit != nil && sent())
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusBadRequest && (resp.StatusCode < 200 || resp.StatusCode >= 300) {
@@ -159,19 +156,19 @@ func (c *client) mcpCall(ctx context.Context, hc *http.Client, transport *bearer
 	defer func() { _ = session.Close() }()
 	// Only the tool call can have delivered the update.
 	transport.status.Store(0)
-	transport.connected.Store(false)
 	if admit != nil {
 		if err := admit(); err != nil {
 			return nil, err
 		}
 	}
-	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: params})
+	traced, sent := issuesync.TrackRequestWrite(ctx)
+	result, err := session.CallTool(traced, &mcp.CallToolParams{Name: tool, Arguments: params})
 	if err != nil {
 		status := int(transport.status.Load())
 		if status >= 200 && status < 300 {
 			return nil, invalidReply(admit != nil)
 		}
-		return nil, requestFailure(status, admit != nil && transport.connected.Load())
+		return nil, requestFailure(status, admit != nil && sent())
 	}
 	if result.IsError {
 		return nil, mcpToolFailure(result, admit != nil)
@@ -204,6 +201,8 @@ func mcpToolFailure(result *mcp.CallToolResult, write bool) error {
 				return requestFailure(http.StatusUnauthorized, false)
 			case "INSUFFICIENT_SCOPE", "SCOPE_EXCEEDS_PERMISSION", "USER_REJECTED", "GRAPH_BLOCKED":
 				return requestFailure(http.StatusForbidden, false)
+			case "VALIDATION_ERROR":
+				return &issuesync.StatusError{Message: "Roam MCP rejected the block arguments"}
 			case "CONNECTION_FAILED", "INTERNAL_ERROR", "TIMEOUT":
 				return requestFailure(0, write)
 			case "CONFIG_NOT_FOUND", "CONFIG_TOO_NEW", "GRAPH_NOT_CONFIGURED", "GRAPH_NOT_SELECTED", "TOKEN_FILE_CORRUPTED", "UNKNOWN_ACTION":
@@ -213,5 +212,5 @@ func mcpToolFailure(result *mcp.CallToolResult, write bool) error {
 			}
 		}
 	}
-	return &issuesync.StatusError{Message: "Roam MCP block operation failed"}
+	return &issuesync.StatusError{Message: "Roam MCP block operation failed", Ambiguous: write}
 }
