@@ -152,9 +152,10 @@ initialize a project, or configure embeddings.
 
 ## Contract in every session
 
-In Kata 0.24.0 and later, you can load Kata's contract in Claude Code, Codex,
-oh-my-pi, and OpenCode sessions that start inside a Kata workspace on this
-machine. Setup selects whichever are installed:
+In Kata 0.24.0 and later, you can load Kata's contract in Claude Code and Codex
+sessions that start inside a Kata workspace on this machine. In releases after
+0.26.0, setup also connects oh-my-pi and OpenCode. Setup selects whichever are
+installed:
 
 ```sh
 kata agent setup

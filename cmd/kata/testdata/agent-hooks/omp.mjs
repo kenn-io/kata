@@ -14,7 +14,7 @@ function host(api) {
 const omp = host({zod: {}, async exec(exe, args, opts) {
   calls.push({exe, args, opts});
   assert.equal(opts.cwd, cwd);
-  assert.equal(opts.timeout, 10000);
+  assert.equal(opts.timeout, args[0] === 'agent-hook' && args[3] === 'end' ? 1800 : 10000);
   if (args[3] === 'daemon') return {code: 1, stdout: '', stderr: 'daemon is not running', killed: false};
   if (args[0] === 'agent-contract-hook') {
     if (failContract) return {code: 1, stdout: '', stderr: 'failed', killed: false};

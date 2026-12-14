@@ -268,9 +268,10 @@ renew it, and close only when the work is verified. Close each verified issue
 promptly with valid evidence and a substantive message. [Agent workflows](docs/workflows/agents.md) is the same
 contract in long form.
 
-In Kata 0.24.0 and later, install the contract for Claude Code, Codex,
-oh-my-pi, and OpenCode sessions that start inside a kata workspace on this
-machine. Setup selects whichever are installed:
+In Kata 0.24.0 and later, install the contract for Claude Code and Codex
+sessions that start inside a kata workspace on this machine. Setup selects
+whichever are installed, and in releases after 0.26.0 also oh-my-pi and
+OpenCode:
 
 ```sh
 kata agent setup

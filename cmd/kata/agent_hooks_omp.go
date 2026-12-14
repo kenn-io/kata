@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 
 	"go.kenn.io/kit/agenthook"
@@ -22,6 +24,11 @@ var ompExtensionHost = extensionAgentHookHost{
 // PI_CONFIG_DIR, OMP_PROFILE, PI_PROFILE and PI_CODING_AGENT_DIR, from the
 // user's home directory.
 func ompAgentHookUserRoot(string) (string, error) {
+	// Kit resolves a relative override against this process's cwd, while omp
+	// resolves it against its own launch directory.
+	if override := os.Getenv("PI_CODING_AGENT_DIR"); override != "" && !filepath.IsAbs(override) {
+		return "", fmt.Errorf("PI_CODING_AGENT_DIR must resolve to an absolute path")
+	}
 	path, err := agenthook.ConfigPath(agenthook.AgentOmp)
 	if err != nil {
 		return "", err
@@ -72,15 +79,17 @@ export default function kataHooks(omp) {
     }
     return winnerKey === key;
   }
-  async function run(args, cwd) {
-    const result = await omp.exec(options.executable, args, { cwd, timeout: 10000 });
+  // omp gives session_shutdown handlers about two seconds, so the end request
+  // must finish sooner than the ten seconds other calls get.
+  async function run(args, cwd, timeout = 10000) {
+    const result = await omp.exec(options.executable, args, { cwd, timeout });
     if (result.code !== 0 || result.killed) throw new Error("command failed");
     return result.stdout;
   }
   async function attention(mode, host) {
     try {
       await run(["agent-hook", "attention-native", "omp", mode, "--session", host.id, "--host-pid", String(process.pid),
-        "--ref", host.ref, "--workspace", host.cwd], host.cwd);
+        "--ref", host.ref, "--workspace", host.cwd], host.cwd, mode === "end" ? 1800 : 10000);
       return true;
     } catch { return false; /* Attention is best effort and never emits model context. */ }
   }
@@ -94,8 +103,9 @@ export default function kataHooks(omp) {
   // The workspace still chooses the project for a bare ref.
   const attentionIdentity = (host, daemon) => JSON.stringify({ ref: host.ref, daemon, cwd: host.cwd });
   if (options.attention) {
-    // omp starts one main session per process; /new and /resume keep the
-    // process, so its first session owns attention until a graceful exit.
+    // The first main session in the process owns attention until a graceful
+    // exit; /new and /resume keep the process. Hosts that run several main
+    // sessions in one process (ACP, SDK) share that single claim.
     omp.on("session_start", async (_event, ctx) => {
       if (ctx.agent?.kind === "sub" || registry.host || !selected(ctx, "attention")) return;
       const id = ctx.sessionManager.getSessionId();

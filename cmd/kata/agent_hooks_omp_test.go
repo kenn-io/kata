@@ -88,3 +88,10 @@ func TestOmpNativePreservesAuthoredExtension(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, authored, after)
 }
+
+func TestOmpNativeRejectsRelativeAgentDir(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	t.Setenv("PI_CODING_AGENT_DIR", "relative-root")
+	_, err := planOmpAgentHooks(nativeAgentHookOptions{Agent: "omp", Scope: "user", Home: home, Executable: "kata", Contract: true}, false)
+	require.ErrorContains(t, err, "must resolve to an absolute path")
+}

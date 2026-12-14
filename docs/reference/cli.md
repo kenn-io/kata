@@ -276,9 +276,10 @@ this text in a harness-native response. To load it in every session, see
 ## Agent setup
 
 In Kata 0.24.0 and later, `kata agent setup [<harness>...]` installs user hooks
-for Claude Code and Codex, user extensions for oh-my-pi (`omp`) and OpenCode,
-and checks readiness for any agents you name. If you pass no names, it selects
-installed Claude Code, Codex, Antigravity CLI (`agy`), oh-my-pi, and OpenCode
+for Claude Code and Codex and checks readiness for any agents you name. In
+releases after 0.26.0 it also installs user extensions for oh-my-pi (`omp`) and
+OpenCode. If you pass no names, it selects installed Claude Code, Codex,
+Antigravity CLI (`agy`) and, in those later releases, oh-my-pi and OpenCode
 from PATH. To check readiness without installing anything, add `--check`. For
 other Kata hook harnesses such as Pi, `kata agent setup --check <harness>`
 inspects the owned user-scope artifacts offline using the same status check as
