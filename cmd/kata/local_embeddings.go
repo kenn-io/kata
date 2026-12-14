@@ -680,11 +680,11 @@ func sharedNomicFallback(ctx context.Context, store db.Storage, current config.E
 		}
 		localRoot := pin.AuthorityUID == store.InstanceUID()
 		if errors.Is(pinErr, db.ErrNotFound) {
-			_, bindingErr := store.FederationBindingByProject(ctx, project.ID)
+			binding, bindingErr := store.FederationBindingByProject(ctx, project.ID)
 			if bindingErr != nil && !errors.Is(bindingErr, db.ErrNotFound) {
 				return current, nil, "", false, bindingErr
 			}
-			localRoot = errors.Is(bindingErr, db.ErrNotFound)
+			localRoot = errors.Is(bindingErr, db.ErrNotFound) || binding.Role != db.FederationRoleSpoke
 		}
 		if localRoot && (producer == nil || producer.ProducerInstanceUID == store.InstanceUID()) {
 			return current, nil, "", false, nil
