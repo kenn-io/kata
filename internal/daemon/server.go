@@ -49,9 +49,9 @@ import (
 // mutation handlers can fan out events unconditionally.
 type ServerConfig struct {
 	// CronExecution is daemon-local replica execution policy.
-	CronExecution             config.CronConfig
-	EmbeddingProjectAllowed   func(context.Context, string) (bool, error)
-	AgentsView                *agentsview.Service
+	CronExecution           config.CronConfig
+	EmbeddingProjectAllowed func(context.Context, string) (bool, error)
+	AgentsView              *agentsview.Service
 	// CronRuntimes owns ephemeral advertisements for this server lifetime.
 	CronRuntimes              *CronRuntimeRegistry
 	FederationSigning         *federationsigning.Verifier
@@ -122,6 +122,9 @@ type ServerConfig struct {
 	NotionSyncFetcher        notionsync.Fetcher
 	NotionSyncProgress       *issuesync.ProgressTracker
 	NotionSyncWake           func()
+	RoamResearchSyncConfig   config.RoamResearchSyncConfig
+	RoamResearchSyncProgress *issuesync.ProgressTracker
+	RoamResearchSyncWake     func()
 	TickTickSyncConfig       config.TickTickSyncConfig
 	TickTickSyncFetcher      tickticksync.Fetcher
 	TickTickSyncProgress     *issuesync.ProgressTracker
@@ -372,6 +375,9 @@ func NewServer(cfg ServerConfig) *Server {
 	}
 	if cfg.TodoistSyncFetcher == nil {
 		cfg.TodoistSyncFetcher = todoistSyncFetcher(cfg)
+	}
+	if cfg.RoamResearchSyncProgress == nil {
+		cfg.RoamResearchSyncProgress = issuesync.NewProgressTracker()
 	}
 	if cfg.TickTickSyncProgress == nil {
 		cfg.TickTickSyncProgress = issuesync.NewProgressTracker()
@@ -833,6 +839,7 @@ func registerRoutes(humaAPI huma.API, mux *http.ServeMux, cfg ServerConfig) {
 	registerFederationHandlers(humaAPI, cfg)
 	registerIssueSyncHandlers(humaAPI, cfg)
 	registerIssuePublishHandlers(humaAPI, cfg)
+	registerIssueSyncLinkHandlers(humaAPI, cfg)
 	registerExternalRootHandlers(humaAPI, cfg)
 	registerClaimHandlers(humaAPI, cfg)
 	registerDigestHandlers(humaAPI, cfg)

@@ -249,6 +249,7 @@ The [docs site](docs/) is the definitive reference:
   [Twenty sync](docs/operations/twenty-sync.md) ·
   [Todoist sync](docs/operations/todoist-sync.md) ·
   [TickTick sync](docs/operations/ticktick-sync.md) ·
+  [Roam Research sync](docs/operations/roam-research-sync.md) ·
   [Forgejo connector](docs/operations/forgejo-connector.md) ·
   [Remote daemon](docs/operations/remote-daemon.md) ·
   [Federation](docs/operations/federation.md) ·

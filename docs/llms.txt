@@ -140,6 +140,8 @@ prompt context:
   scoped task import, status writeback, field ownership, and recovery
 - [TickTick sync](https://katatracker.com/docs/operations/ticktick-sync.md):
   import one task project and write completion back through the public API
+- [Roam Research sync](https://katatracker.com/docs/operations/roam-research-sync.md):
+  update linked todo blocks through Desktop's Local API or local MCP server
 - [Forgejo connector](https://katatracker.com/docs/operations/forgejo-connector.md):
   bind Forgejo issues through the built-in Go connector
 

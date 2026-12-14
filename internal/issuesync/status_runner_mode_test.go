@@ -161,3 +161,58 @@ func TestStatusRunnerSummarizesManyBlockedItems(t *testing.T) {
 	require.LessOrEqual(t, strings.Count(result.Status.LastError, "status read blocked"), 3)
 	require.Contains(t, result.Status.LastError, "17 more")
 }
+
+type outboundTestAdapter struct{ *statusTestAdapter }
+
+func (*outboundTestAdapter) Provider() string { return "roam-research" }
+
+func TestStatusRunnerOutboundDeliversOnlyPending(t *testing.T) {
+	ctx := t.Context()
+	s := testStore(t)
+	b := testBinding(t, s, "example-project", "roam-research")
+	at := time.Now().UTC().Truncate(time.Millisecond)
+	b, err := s.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{
+		ProjectID: b.ProjectID, Provider: b.Provider, SourceKey: b.SourceKey, RemoteID: b.RemoteID,
+		DisplayName: b.DisplayName, Config: []byte(`{"status_sync":"outbound"}`), IntervalSeconds: 60,
+	})
+	require.NoError(t, err)
+	project, err := s.ProjectByID(ctx, b.ProjectID)
+	require.NoError(t, err)
+	issue, _, err := s.CreateIssue(ctx, db.CreateIssueParams{ProjectID: b.ProjectID, Title: "Example", Author: "worker"})
+	require.NoError(t, err)
+	mapping, _, err := s.LinkIssueStatus(ctx, db.IssueStatusLinkParams{ProjectID: b.ProjectID, ProjectUID: project.UID, IssueID: issue.ID, IssueUID: issue.UID, Actor: "worker", ExternalID: "block", StaleBefore: at.Add(-time.Hour)})
+	require.NoError(t, err)
+	m := db.IssueStatusMapping{Mapping: mapping}
+	calls := 0
+	run := &statusTestRun{
+		read: func(context.Context, db.IssueStatusMapping) (StatusObservation, error) {
+			t.Fatal("outbound must never sweep or import a remote change")
+			return StatusObservation{}, nil
+		},
+		write: func(_ context.Context, _ db.IssueStatusMapping, desired string, admit func() error) (StatusObservation, error) {
+			calls++
+			if calls == 1 {
+				return StatusObservation{}, &StatusError{Message: "Desktop unavailable", RetryAfter: time.Minute}
+			}
+			require.Equal(t, "closed", desired)
+			require.NoError(t, admit())
+			return observed("closed", at), nil
+		},
+	}
+	a := &outboundTestAdapter{statusAdapter(b, run)}
+	r := NewRunner(RunnerConfig{Store: s, Adapter: a, Clock: func() time.Time { return at }})
+	_, err = r.RunOnce(ctx, b.ID)
+	require.NoError(t, err)
+	require.Zero(t, calls)
+	_, _, _, err = s.CloseIssue(ctx, issue.ID, "done", "worker", "Completed task", nil)
+	require.NoError(t, err)
+	_, err = r.RunOnce(ctx, b.ID)
+	require.ErrorContains(t, err, "Desktop unavailable")
+	require.Equal(t, 1, calls)
+	require.NotNil(t, privateMapping(t, s, m).PendingEventUID)
+	at = at.Add(2 * time.Minute)
+	_, err = r.RunOnce(ctx, b.ID)
+	require.NoError(t, err)
+	require.Equal(t, 2, calls)
+	require.Nil(t, privateMapping(t, s, m).PendingEventUID)
+}
