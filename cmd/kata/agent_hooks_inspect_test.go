@@ -144,7 +144,7 @@ func TestAgentHooksInstallKitManagedProfiles(t *testing.T) {
 			} else {
 				require.Equal(t, expectedTimeout, owned[timeoutKey])
 				if profile.Agent == agenthook.AgentCodex {
-					require.Equal(t, "startup|resume|clear|compact", owned["matcher"])
+					require.Equal(t, "startup|resume|clear|fork|compact", owned["matcher"])
 				} else {
 					// Lifecycle matchers are not portable regexes: Gemini compares
 					// exact sources. An omitted matcher covers every session source.

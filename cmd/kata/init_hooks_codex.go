@@ -79,8 +79,8 @@ func planInitCodexHooks(ctx context.Context, opts nativeAgentHookOptions) (nativ
 // Codex CLI workspace. Kit owns config parsing, hook ownership, and updates.
 
 const (
-	codexSessionStartMatcher         = "startup|resume|clear"
-	codexContractSessionStartMatcher = "startup|resume|clear|compact"
+	codexSessionStartMatcher         = "startup|resume|clear|fork"
+	codexContractSessionStartMatcher = codexSessionStartMatcher + "|compact"
 	codexDefaultContractTimeoutSecs  = 10
 )
 

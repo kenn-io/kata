@@ -565,9 +565,11 @@ launcher-provided `KATA_REF` and intentionally do nothing when it is absent.
 
 For Codex CLI workspaces, `kata init --with-codex-hooks` installs attention and,
 when needed, contract `SessionStart` hooks in `.codex/hooks.json`. The contract
-hook injects the canonical briefing on startup, resume, clear, and context
+hook injects the canonical briefing on startup, resume, clear, fork, and context
 compaction. The attention hook runs `kata attention-hook start` on startup,
-resume, and clear (not compaction), using the same launcher-provided `KATA_REF`.
+resume, clear, and fork (not compaction), using the same launcher-provided
+`KATA_REF`. To update an older user install that skips forks, rerun
+`kata agent-hook install codex` and review the updated hooks in Codex.
 The init command also installs `kata attention-hook end` on genuine SessionEnd.
 Older Codex runtimes without that event need launcher cleanup; see
 [agent orchestration](../operations/agent-orchestration.md#keep-attention-truthful-with-hooks)

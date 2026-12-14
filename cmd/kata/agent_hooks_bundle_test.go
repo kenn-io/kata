@@ -253,6 +253,28 @@ func TestKitAgentHookConfiguredRejectsConditionalHandlers(t *testing.T) {
 	})
 }
 
+func TestCodexForkMatcherCoverage(t *testing.T) {
+	for _, test := range []struct {
+		kind    agentHookKind
+		legacy  string
+		current string
+	}{
+		{attentionStartHook, "startup|resume|clear", codexSessionStartMatcher},
+		{contractHook, "startup|resume|clear|compact", codexContractSessionStartMatcher},
+	} {
+		t.Run(string(test.kind), func(t *testing.T) {
+			entry := agentHookEntry{Kind: test.kind, Matcher: test.legacy}
+			require.False(t, kitAgentHookMatcherCoversLifecycle(agenthook.AgentCodex, entry))
+			entry.Matcher = test.current
+			require.True(t, kitAgentHookMatcherCoversLifecycle(agenthook.AgentCodex, entry))
+			require.Regexp(t, entry.Matcher, "fork")
+			if test.kind == attentionStartHook {
+				require.NotRegexp(t, entry.Matcher, "compact")
+			}
+		})
+	}
+}
+
 func TestKitAgentHookConfiguredRejectsRestrictiveMatchers(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
 	require.NoError(t, os.WriteFile(path, []byte(`{"hooks":{"SessionStart":[{"matcher":"^never$","hooks":[{"command":"kata agent-hook contract claude"},{"command":"kata agent-hook attention-native claude start"}]}]}}`), 0600))
