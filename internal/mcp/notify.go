@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -77,6 +78,9 @@ func (h toolHandlers) notify(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	}
 	var replace *bool
 	if input.NoReplace {
+		if err := h.requireDaemonAPI(ctx, "0.78.0", "no_replace"); err != nil {
+			return nil, NotifyOutput{}, err
+		}
 		value := false
 		replace = &value
 	}
@@ -107,22 +111,26 @@ func (h toolHandlers) notify(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 // clearNotificationIfFrom compares the visible value and guards the write
 // against replacement between the read and patch.
 func (h toolHandlers) clearNotificationIfFrom(ctx context.Context, project ProjectIdentity, ref, to, from string) (*sdkmcp.CallToolResult, NotifyOutput, error) {
-	shown, err := h.options.Client.ShowIssue(ctx, &generated.ShowIssueRequestOptions{PathParams: &generated.ShowIssuePath{ProjectID: project.ID, Ref: ref}})
+	shown, err := h.options.Client.ShowIssueWithResponse(ctx, &generated.ShowIssueRequestOptions{PathParams: &generated.ShowIssuePath{ProjectID: project.ID, Ref: ref}})
 	if err != nil {
 		return nil, NotifyOutput{}, err
 	}
 	unchanged := func() (*sdkmcp.CallToolResult, NotifyOutput, error) {
-		result, mutation, err := h.mutationResult(ctx, project, issueFromShow(shown.Issue), false, nil, nil)
+		result, mutation, err := h.mutationResult(ctx, project, issueFromShow(shown.JSON200.Issue), false, nil, nil)
 		return result, NotifyOutput{MutationOutput: mutation, Recipients: []string{to}}, err
 	}
 	key := notification.MetadataKey(to)
-	value, ok := shown.Issue.Metadata[key]
+	var snapshot struct {
+		Issue struct {
+			Metadata map[string]jsontext.Value `json:"metadata"`
+		} `json:"issue"`
+	}
+	if err := json.Unmarshal(shown.Body, &snapshot); err != nil {
+		return nil, NotifyOutput{}, err
+	}
+	raw, ok := snapshot.Issue.Metadata[key]
 	if !ok {
 		return unchanged()
-	}
-	raw, err := json.Marshal(value)
-	if err != nil {
-		return nil, NotifyOutput{}, err
 	}
 	held, _, err := notification.DecodeValue(raw)
 	if err != nil || held.From != from {

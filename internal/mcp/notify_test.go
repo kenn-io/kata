@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"encoding/json"
+	"encoding/json/jsontext"
 	"maps"
 	"net/http"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/notification"
 )
 
@@ -48,6 +50,7 @@ func TestMCPNotifyValidation(t *testing.T) {
 		{"clear broadcast", "clear cannot", "", map[string]any{"ref": ref, "clear": true, "broadcast": true}},
 		{"clear invalid recipient", "recipient", "", map[string]any{"ref": ref, "to": "review\ner", "clear": true}},
 		{"if from without clear", "if_from requires", "", map[string]any{"ref": ref, "to": "reviewer", "message": "x", "if_from": "alice"}},
+		{"null if from", "string", "", map[string]any{"ref": ref, "to": "reviewer", "clear": true, "if_from": nil}},
 		{"blank if from", "if_from requires", "", map[string]any{"ref": ref, "to": "reviewer", "clear": true, "if_from": " "}},
 		{"no replace clear", "no_replace cannot", "", map[string]any{"ref": ref, "to": "reviewer", "clear": true, "no_replace": true}},
 		{"no replace broadcast", "no_replace cannot", "", map[string]any{"ref": ref, "broadcast": true, "message": "x", "no_replace": true}},
@@ -163,6 +166,8 @@ func TestMCPNotifyGuardConcurrentReplacement(t *testing.T) {
 func TestMCPNotifyGuardHiddenConflict(t *testing.T) {
 	client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/api/v1/health":
+			writeJSON(w, map[string]any{"api_schema_version": "0.78.0"})
 		case "/api/v1/projects":
 			writeJSON(w, map[string]any{"projects": []any{projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "spoke-project")}})
 		case "/api/v1/projects/1/issues/abc1/notifications":
@@ -179,4 +184,34 @@ func TestMCPNotifyGuardHiddenConflict(t *testing.T) {
 	content := string(mustJSON(t, result.Content))
 	require.Contains(t, content, "notification_held")
 	require.NotContains(t, content, "from")
+}
+
+func TestMCPNotifyGuardPreservesRawNumber(t *testing.T) {
+	session, store := newCoordinationSession(t)
+	project, err := store.ProjectByName(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Raw notification", Author: "importer"})
+	require.NoError(t, err)
+	_, err = store.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "importer", Patch: map[string]jsontext.Value{notification.MetadataKey("worker"): jsontext.Value(`{"from":"alice","message":"x","teammate":1.0}`)}})
+	require.NoError(t, err)
+	result := callAdministrationTool(t, session, "kata_notify", map[string]any{"ref": issue.ShortID, "to": "worker", "clear": true, "if_from": "alice"})
+	require.Equal(t, true, result["changed"])
+}
+
+func TestMCPNotifyNoReplaceRequiresDaemonVersion(t *testing.T) {
+	client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/health":
+			writeJSON(w, map[string]any{"api_schema_version": "0.77.0"})
+		case "/api/v1/projects":
+			writeJSON(w, map[string]any{"projects": []any{projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "spoke-project")}})
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	session := connectTestServerWithOptions(t, Options{Client: client, ProjectID: 1, ProjectName: "spoke-project", Actor: "worker", Version: "test"})
+	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_notify", Arguments: map[string]any{"ref": "abc1", "to": "worker", "message": "new", "no_replace": true}})
+	require.NoError(t, err)
+	require.True(t, result.IsError)
+	require.Contains(t, string(mustJSON(t, result.Content)), "requires daemon API 0.78.0")
 }
