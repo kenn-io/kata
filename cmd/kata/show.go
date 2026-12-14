@@ -199,7 +199,10 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 			return err
 		}
 	}
-	b.Issue.ShortID, err = issueRefForOutput(daemonAPI{ctx: ctx, baseURL: baseURL, client: client}, pid, ref.ProjectName,
+	// displayProject is "" when the issue's current project could not be shown
+	// and the ref fell back to the full UID.
+	var displayProject string
+	b.Issue.ShortID, displayProject, err = issueRefAndProjectForOutput(daemonAPI{ctx: ctx, baseURL: baseURL, client: client}, pid, ref.ProjectName,
 		issueIdentityForOutput{ProjectID: b.Issue.ProjectID, UID: b.Issue.UID, ShortID: b.Issue.ShortID})
 	if err != nil {
 		return err
@@ -228,10 +231,11 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 			}
 		}
 		// The daemon, project and workspace the user gave carry over, and the
-		// resolved issue is named with its project so the command finds it from
-		// any directory (kata next has no issue argument of its own).
+		// resolved issue is named with its current project so the command finds
+		// it from any directory (kata next has no issue argument of its own). A
+		// UID fallback stays unprefixed: the parser rejects project#<UID>.
 		commands, err := retryCommandArgs(cmd, "show", []string{"--comment", "last"}, nil,
-			[]string{qualifiedIssueRef(b.Issue.ShortID, ref.ProjectName)})
+			[]string{qualifiedIssueRef(b.Issue.ShortID, displayProject)})
 		if err != nil {
 			return err
 		}
@@ -260,7 +264,8 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 }
 
 // qualifiedIssueRef names an issue with its project, so a printed command
-// finds it from any workspace.
+// finds it from any workspace. A ref already qualified, or one whose project
+// is unknown, is returned as it is.
 func qualifiedIssueRef(shortID, project string) string {
 	if strings.Contains(shortID, "#") || project == "" {
 		return shortID

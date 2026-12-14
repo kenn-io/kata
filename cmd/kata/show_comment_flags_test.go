@@ -2,6 +2,10 @@ package main
 
 import (
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -87,6 +91,40 @@ func TestShowCommentFlagLeavesOutTheCommentsReplies(t *testing.T) {
 
 	assert.Contains(t, out, "question here")
 	assert.NotContains(t, out, "the reply")
+}
+
+func TestShowAgentIndexHintForAMovedIssueWhoseProjectCannotBeShown(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	team, err := env.DB.CreateProject(t.Context(), "team-project")
+	require.NoError(t, err)
+	issue, _ := createShowFlagsIssue(t, env, pid, "body", "first comment", "second comment")
+	runCLI(t, env, dir, "move", issue.ShortID, team.Name)
+	// The moved issue's current project cannot be shown, so its ref falls back
+	// to the full UID.
+	target, err := url.Parse(env.URL)
+	require.NoError(t, err)
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/projects/"+itoa(team.ID) {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		r.Host = target.Host
+		r.Header["X-Forwarded-For"] = nil
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	proxied := *env
+	proxied.URL = server.URL
+
+	out := runCLI(t, &proxied, dir, "--agent", "show", "kata#"+issue.ShortID, "--comments", "index")
+
+	hint := regexp.MustCompile(`(?m)^Hint: (.+) prints the issue's newest comment;`).FindStringSubmatch(out)
+	require.Len(t, hint, 2, out)
+	args := retryShellArgs(t, hint[1])
+	assert.Equal(t, issue.UID, args[len(args)-1])
+	newest := runCLI(t, env, dir, args...)
+	assert.Contains(t, newest, "second comment")
 }
 
 func TestShowCommentFlagReadsAnotherIssuesReplyFromTheIndex(t *testing.T) {
