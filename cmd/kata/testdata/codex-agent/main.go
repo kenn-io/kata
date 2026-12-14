@@ -17,7 +17,7 @@ func main() { os.Exit(run(os.Getenv("KATA_TEST_CODEX_AGENT"))) }
 // run answers the app-server requests agenthook.Check sends. Trust keys follow
 // Codex's group and handler indices so tests can observe index changes.
 func run(mode string) int {
-	if mode == "cold" {
+	if mode == "cold" || mode == "interactive-cold" {
 		marker := filepath.Join(os.Getenv("CODEX_HOME"), "cold-started")
 		if _, err := os.Stat(marker); os.IsNotExist(err) {
 			if err := os.WriteFile(marker, []byte("started"), 0600); err != nil {
@@ -62,15 +62,6 @@ func run(mode string) int {
 		case "config/read":
 			result = map[string]any{"config": map[string]any{"features": map[string]bool{"hooks": true}}}
 		case "hooks/list":
-			if mode == "interactive-cold" {
-				marker := filepath.Join(os.Getenv("CODEX_HOME"), "snapshot-started")
-				if _, err := os.Stat(marker); os.IsNotExist(err) {
-					if err := os.WriteFile(marker, []byte("started"), 0600); err != nil {
-						return 1
-					}
-					time.Sleep(15 * time.Second)
-				}
-			}
 			path := filepath.Join(os.Getenv("CODEX_HOME"), "hooks.json")
 			data, err := os.ReadFile(path) //nolint:gosec // Test fixture config path.
 			var config struct {
@@ -98,7 +89,7 @@ func run(mode string) int {
 								return 1
 							}
 							hash := fmt.Sprintf("%x", sha256.Sum256([]byte(parsed.Command)))
-							hook["eventName"], hook["command"], hook["currentHash"] = event, parsed.Command, hash
+							hook["command"], hook["currentHash"] = parsed.Command, hash
 							if stored, _ := os.ReadFile(filepath.Join(os.Getenv("CODEX_HOME"), "trust-edits.json")); strings.Contains(string(stored), hash) {
 								hook["trustStatus"] = "trusted"
 							}
@@ -109,9 +100,6 @@ func run(mode string) int {
 			}
 			result = map[string]any{"data": []any{map[string]any{"hooks": hooks, "errors": []any{}}}}
 		case "config/batchWrite":
-			if mode != "interactive-cold" {
-				return 1
-			}
 			edits, err := json.Marshal(req.Params.Edits)
 			if err != nil || os.WriteFile(filepath.Join(os.Getenv("CODEX_HOME"), "trust-edits.json"), edits, 0600) != nil {
 				return 1
