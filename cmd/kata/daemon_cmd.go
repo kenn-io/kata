@@ -1745,6 +1745,12 @@ func runDaemonProcess(
 	// sync, sweepers, hook pruner seeding, and backups) until onReady publishes
 	// the listener so their initial work does not contend with building the HTTP
 	// server or answering /api/v1/ping, and never starts on a failed startup.
+	if fallback, client, path, use, err := sharedNomicFallback(ctx, store, dcfg.Search.Embeddings, dbPath); err != nil {
+		return fmt.Errorf("select shared embedding model: %w", err)
+	} else if use {
+		dcfg.Search.Embeddings, startup.Embedder, startup.VectorsPath = fallback, client, path
+		daemonLog.Printf("using Nomic until the shared project's embedding producer moves to Granite")
+	}
 	workers.Hold()
 	workers.Go(func() { disp.SeedPruner(ctx) })
 	broadcaster := daemon.NewEventBroadcaster()
@@ -2465,10 +2471,13 @@ func preflightEmbeddingStartup(
 	cfg := embedding.ClientConfig(ec)
 	if ec.UsesLocal() {
 		cfg.Endpoint = func(ctx context.Context) (string, error) {
-			return resolveLocalEmbeddings(ctx, func(context.Context, int64) (bool, error) {
+			return resolveLocalEmbeddings(ctx, ec.Model, func(context.Context, int64) (bool, error) {
 				backend, err := storeopen.BackendForDSN(dbPath)
 				if err != nil {
 					return false, err
+				}
+				if ec.BuiltInDefault && ec.Model == embedlocal.Granite30MModel {
+					return true, nil
 				}
 				chosen := false
 				if backend == storeopen.BackendSQLite {

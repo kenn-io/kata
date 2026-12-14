@@ -85,7 +85,7 @@ func TestFederationEmbeddingRecipeUnconfiguredAndSharedChoice(t *testing.T) {
 	output.Reset()
 	require.NoError(t, os.WriteFile(filepath.Join(home, ".kenn", "embeddings", "search-by-meaning-server.json"), []byte(`{"future_access_rule":true}`), 0600))
 	require.NoError(t, cmd.Execute())
-	require.Contains(t, output.String(), "nomic-embed-text")
+	require.Contains(t, output.String(), embedlocal.Granite30MModel)
 	output.Reset()
 	require.NoError(t, os.Remove(filepath.Join(home, ".kenn", "embeddings", "search-by-meaning-server.json")))
 	require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: "http://127.0.0.1:12345/v1", Model: "shared-model", Dimensions: 4, Apps: []string{"kata"}}))

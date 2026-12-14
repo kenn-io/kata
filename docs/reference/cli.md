@@ -2516,11 +2516,11 @@ and use the current startup settings, run `kata daemon stop` followed by
 `KATA_HOME` and rejects `--daemon`. For a home without embeddings configured,
 the command uses a running Ollama without a download. To switch that home to the
 built-in server, run the command again. Otherwise, it shows the missing download
-size, about 295 MB on a fresh install, and asks before downloading files shared
+size, about 62 MB on a fresh install, and asks before downloading files shared
 by all Kenn apps. If you run the command without a terminal, pass `--yes`.
 
-The command keeps compatible Nomic vectors, config comments, and formatting
-outside the rewritten settings. It keeps widths below 768 only with
+The command rebuilds a stock Nomic index on Granite and keeps config comments
+and formatting outside the rewritten settings. It keeps widths below 768 only with
 `request_dimensions = true`. Other recipes show a rebuild warning. If this
 daemon shares embeddings, replicas need the same recipe before they can reuse
 its vectors. Running daemons must support restart before the command writes the

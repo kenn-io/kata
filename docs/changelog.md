@@ -9,6 +9,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Built-in search now uses Granite with 384 dimensions. Stock Nomic setups
+  move in the background while keyword search remains available. Shared-project
+  receivers follow their producer after restarting. Customized recipes stay in place.
+
 - `kata search` now says when `[search].default_status` hid every match: if
   the default leaves the first page empty and an issue with the other status
   matches the query, a hint gives a `--status all` retry. JSON output

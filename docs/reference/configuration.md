@@ -1364,18 +1364,23 @@ provider to the built-in server:
 local = true
 ```
 
-`local` uses `nomic-embed-text` with 768 dimensions by default. It accepts
-`nomic-embed-text`, `nomic-embed-text:latest`, and `nomic-embed-text:v1.5`,
-with widths up to 768; widths below 768 require `request_dimensions = true`. A
-`base_url` from any source, including `KATA_SEARCH_EMBEDDINGS_BASE_URL`, takes
+`local` defaults to Granite with 384 dimensions. Saved stock Nomic settings
+move to Granite without changing the file. Customized Nomic settings remain on
+Nomic; widths below 768 require `request_dimensions = true`. A shared-project
+receiver stays on stock Nomic until its root changes the pin, then switches on
+its next daemon start. A non-root pinned producer also stays on Nomic until its
+root changes the pin. A daemon that roots any project moves to Granite; other
+projects it receives from a root still on Nomic use keyword search until that
+root moves. A `base_url` from any source, including `KATA_SEARCH_EMBEDDINGS_BASE_URL`, takes
 precedence over `local = true`. Kata ignores API key settings only while the
 built-in server is selected. The setup command refuses to run while that
 environment variable is set and restores the config if a daemon refuses its
 restart. On SQLite, a recorded shared choice enables the built-in server when
 no provider is configured, while PostgreSQL requires explicit setup. The daemon
-reuses installed files. On SQLite, a recorded shared choice allows it to
-download missing built-in files; otherwise, run the setup command to approve
-the download. Older Kata releases reject the `local` key.
+reuses installed files. On SQLite, a saved stock built-in configuration or a
+recorded shared choice allows it to download missing built-in files; otherwise,
+run the setup command to approve the download. Older Kata releases reject the
+`local` key.
 
 With embeddings disabled, search matches words only. To use an external
 OpenAI-compatible provider, set `local = false` and configure its endpoint and
