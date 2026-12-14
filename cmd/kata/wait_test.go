@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -346,6 +347,54 @@ func TestWaitAllWaitsForEvery(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, stdout, ref1)
 	assert.Contains(t, stdout, ref2)
+}
+
+func TestWaitCanceledDuringPollSleep(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		time.AfterFunc(time.Second, cancel)
+		run := waitRun{poll: 5 * time.Second, deadline: time.Now().Add(10 * time.Second)}
+		err := waitPollLoop(ctx, http.DefaultClient, "http://daemon.example", run, waitStateTargets(targetPending), &waitReporter{})
+		require.ErrorIs(t, err, context.Canceled)
+		require.Equal(t, 130, exitCodeForErr(err, true))
+
+		var stderr bytes.Buffer
+		emitAgentError(&stderr, "wait", err)
+		assert.Equal(t, "ERR wait canceled: wait canceled\n", stderr.String())
+		stderr.Reset()
+		emitJSONError(&stderr, err, true)
+		assert.JSONEq(t, `{"error":{"kind":"canceled","code":"canceled","message":"wait canceled","exit_code":130}}`, stderr.String())
+	})
+}
+
+func TestWaitCanceledFetchAfterTransientFailures(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var gets atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/projects/resolve":
+			_, _ = io.WriteString(w, `{"project":{"id":1,"name":"kata"}}`)
+		case "/api/v1/projects/1/issues/abcd":
+			if gets.Add(1) <= 2 {
+				http.Error(w, "transient", http.StatusInternalServerError)
+				return
+			}
+			cancel()
+			<-r.Context().Done()
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	stdout, stderr, err := executeRootCapture(t, contextWithBaseURL(ctx, srv.URL),
+		"wait", "kata#abcd", "--timeout", "5s", "--poll-interval", "10ms", "--agent")
+	assert.Empty(t, stdout)
+	assert.Equal(t, "ERR wait canceled: wait canceled\n", stderr)
+	require.ErrorIs(t, err, context.Canceled)
+	_ = requireCLIError(t, err, 130)
 }
 
 func TestWaitTimeoutReportsPendingAndExitCode(t *testing.T) {

@@ -86,6 +86,11 @@ Kata writes errors to stderr in your selected output mode.
 | 6 | Confirmation required. |
 | 7 | Daemon unavailable, federation offline, claim pending, or server busy. |
 | 8 | Wait timeout. |
+| 130 | The caller canceled `kata wait`, for example with Ctrl-C. |
+
+If you cancel `kata wait`, `--agent` reports `ERR wait canceled` and `--json`
+sets both `error.kind` and `error.code` to `canceled`. A wait that reaches
+its own `--timeout` still exits with code 8 and lists the pending refs.
 
 CLI panics exit with code 1 as internal errors, while daemon and background task
 panics keep diagnostic traces.

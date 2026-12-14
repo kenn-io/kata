@@ -29,6 +29,9 @@ import (
 // the task scope is limited to this file.
 const ExitWaitTimeout = 8
 
+// ExitWaitCanceled signals caller cancellation, including Ctrl-C.
+const ExitWaitCanceled = 130
+
 // kindTimeout is the errKind carried by the timeout cliError so the --agent
 // and --json error surfaces classify a wait timeout as "timeout" rather than
 // a generic internal failure.
@@ -190,6 +193,7 @@ KATA_INBOX_USER selects an inbox; otherwise your actor and teammate select it.
 With multiple refs, --all (default) waits for every ref and --any returns as
 soon as the first fires. On --timeout expiry the still-pending refs are reported
 and the command exits with a dedicated exit code (` + fmt.Sprint(ExitWaitTimeout) + `).
+Ctrl-C cancels the wait with error kind "canceled" and exit code ` + fmt.Sprint(ExitWaitCanceled) + `.
 
 The --json output is a single object:
 
@@ -295,10 +299,7 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 	for _, arg := range args {
 		c, resolvedURL, pid, ref, rerr := resolveIssueRefForCommand(cmd, arg)
 		if rerr != nil {
-			if timedOut, timeoutErr := handleWaitTimeout(ctx, cmd, run, opts.timeout, args); timedOut {
-				return timeoutErr
-			}
-			return rerr
+			return waitSetupError(ctx, cmd, run, opts.timeout, args, rerr)
 		}
 		ctx = c //nolint:fatcontext // c derives from cmd.Context(), not from the previous iteration's ctx.
 		baseURL = resolvedURL
@@ -315,10 +316,7 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 			actor, _ := resolveActor(ctx, flags.As, nil)
 			var instance instanceStatusForCLI
 			if err := getInstanceStatus(ctx, client, baseURL, &instance); err != nil {
-				if timedOut, timeoutErr := handleWaitTimeout(ctx, cmd, run, opts.timeout, pendingRefs(targets)); timedOut {
-					return timeoutErr
-				}
-				return err
+				return waitSetupError(ctx, cmd, run, opts.timeout, pendingRefs(targets), err)
 			}
 			if flags.As == "" && instance.Auth.Actor != "" {
 				actor = instance.Auth.Actor
@@ -355,6 +353,9 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 	for _, t := range targets {
 		st, msg, ferr := waitFetchState(ctx, client, baseURL, t)
 		if ferr != nil {
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return waitCanceledError()
+			}
 			if classifyFetchErr(ferr) {
 				if firstFetchErr == nil {
 					firstFetchErr = ferr
@@ -447,29 +448,40 @@ func waitTimeoutError(timeout time.Duration, pending []string) *cliError {
 	}
 }
 
-// handleWaitTimeout attributes a cancelled request to the command's own wait
-// budget only when that wall-clock deadline has elapsed. Parent-context
-// cancellation remains the original request error. It is shared by ref
-// resolution and reply-recipient discovery so every setup request honors the
-// same --timeout contract as the poll loop.
-func handleWaitTimeout(
+func waitCanceledError() *cliError {
+	return &cliError{
+		Message:  "wait canceled",
+		Kind:     "canceled",
+		Code:     "canceled",
+		ExitCode: ExitWaitCanceled,
+		cause:    context.Canceled,
+	}
+}
+
+// waitSetupError handles caller cancellation and the wait's own
+// deadline during setup. A parent deadline leaves the request error intact.
+func waitSetupError(
 	ctx context.Context,
 	cmd *cobra.Command,
 	run waitRun,
 	timeout time.Duration,
 	pending []string,
-) (bool, error) {
+	requestErr error,
+) error {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return waitCanceledError()
+	}
 	if !errors.Is(ctx.Err(), context.DeadlineExceeded) || !run.expired() {
-		return false, nil
+		return requestErr
 	}
 	if err := emitWaitJSON(cmd, waitJSONOutput{
 		Results:  []waitResult{},
 		TimedOut: true,
 		Pending:  append([]string(nil), pending...),
 	}); err != nil {
-		return true, err
+		return err
 	}
-	return true, waitTimeoutError(timeout, pending)
+	return waitTimeoutError(timeout, pending)
 }
 
 // waitPollLoop polls the still-pending targets on run.poll cadence until the
@@ -502,6 +514,9 @@ func waitPollLoop(
 		if sleep > 0 {
 			select {
 			case <-ctx.Done():
+				if errors.Is(ctx.Err(), context.Canceled) {
+					return waitCanceledError()
+				}
 				if run.expired() {
 					return nil // timed out during the sleep
 				}
@@ -521,6 +536,9 @@ func waitPollLoop(
 			}
 			st, msg, err := waitFetchState(ctx, client, baseURL, t)
 			if err != nil {
+				if errors.Is(ctx.Err(), context.Canceled) {
+					return waitCanceledError()
+				}
 				// A fetch cut short by the wait deadline is a timeout, not a
 				// fetch failure: bail to the clean timeout result rather than
 				// counting it toward the consecutive-failure budget (which would
