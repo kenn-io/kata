@@ -133,7 +133,8 @@ kata daemon start
 ```
 
 If you omit `--output`, Kata writes a timestamped file in the current
-directory.
+directory. If a local profile is active, [set `KATA_DSN` for the export](../reference/cli.md#backup-and-import)
+to select the database explicitly.
 
 To take an online backup on the same host, run:
 

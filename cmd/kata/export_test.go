@@ -329,22 +329,131 @@ func TestExportRefusesRunningDaemonUnlessAllowed(t *testing.T) {
 	assert.Contains(t, ce.Message, "daemon is running")
 }
 
-func TestLocalProfileExportRejectsSelectedProfile(t *testing.T) {
-	resetFlags(t)
-	home := t.TempDir()
-	t.Setenv("KATA_HOME", home)
-	t.Setenv("KATA_SERVER", "")
-	profileHome := t.TempDir()
+func writeActiveExportProfile(t *testing.T, home, profileHome, uid string) {
+	t.Helper()
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(fmt.Sprintf(`active_daemon = "work"
 [[daemon]]
 name = "work"
 local = true
 home = %q
-instance_uid = "01HZZZZZZZZZZZZZZZZZZZZZ01"
-`, profileHome)), 0600))
-	err := requireHostLocalExport(t.Context())
+instance_uid = %q
+`, profileHome, uid)), 0600))
+}
+
+func TestExportActiveLocalProfile(t *testing.T) {
+	home := setupKataEnv(t)
+	t.Setenv("KATA_SERVER", "")
+	t.Chdir(t.TempDir())
+	profile := openKataTestDB(t, filepath.Join(home, "kata.db"))
+	_, err := profile.CreateProject(t.Context(), "profile-project")
+	require.NoError(t, err)
+	uid := profile.InstanceUID()
+	require.NoError(t, profile.Close())
+	writeActiveExportProfile(t, home, home, uid)
+
+	path := filepath.Join(t.TempDir(), "requested.db")
+	requested := openKataTestDB(t, path)
+	_, err = requested.CreateProject(t.Context(), "requested-project")
+	require.NoError(t, err)
+	require.NoError(t, requested.Close())
+
+	for _, key := range []string{"KATA_DSN", "KATA_DB"} {
+		t.Run(key, func(t *testing.T) {
+			t.Setenv("KATA_DSN", "")
+			t.Setenv(key, path)
+			output := filepath.Join(home, key+".jsonl")
+			_, err := runCmdOutput(t, nil, "export", "--allow-running-daemon", "--output", output)
+			require.NoError(t, err)
+			data, err := os.ReadFile(output) //nolint:gosec // test fixture under TempDir
+			require.NoError(t, err)
+			assert.Contains(t, string(data), "requested-project")
+			assert.NotContains(t, string(data), "profile-project")
+		})
+	}
+
+	t.Setenv("KATA_DB", "")
+	t.Setenv("KATA_DSN", "  ")
+	output := filepath.Join(home, "implicit.jsonl")
+	_, err = runCmdOutput(t, nil, "export", "--output", output)
+	ce := requireCLIError(t, err, ExitValidation)
+	assert.Contains(t, ce.Message, "KATA_DSN=/path/to/kata.db kata export")
+	help, err := runCmdOutput(t, nil, "export", "--help")
+	require.NoError(t, err)
+	assert.Contains(t, help, "KATA_DSN=/path/to/kata.db kata export")
+	assert.NoFileExists(t, output)
+
+	t.Setenv("KATA_DSN", filepath.Join(home, "missing.db"))
+	_, err = runCmdOutput(t, nil, "export", "--allow-running-daemon", "--output", output)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "KATA_HOME")
-	_, err = os.Stat(filepath.Join(home, "kata.db"))
-	assert.ErrorIs(t, err, os.ErrNotExist)
+	assert.NoFileExists(t, output)
+	assert.NoFileExists(t, filepath.Join(home, "missing.db"))
+
+	t.Setenv("KATA_DSN", path)
+	_, err = runCmdOutput(t, nil, "mcp", "serve", "--all", "--storage-root", t.TempDir(), "--storage-target", "invalid")
+	ce = requireCLIError(t, err, ExitValidation)
+	assert.Contains(t, ce.Message, "host-local")
+}
+
+func TestExportRejectsWorkspaceProfileWithExplicitDSN(t *testing.T) {
+	home, _, _, _ := stoppedProfileCLI(t)
+	t.Setenv("KATA_DSN", filepath.Join(home, "kata.db"))
+	output := filepath.Join(home, "workspace.jsonl")
+	_, err := runCmdOutput(t, nil, "export", "--output", output)
+	requireCLIError(t, err, ExitValidation)
+	assert.NoFileExists(t, output)
+}
+
+func TestExportRejectsActiveRemoteWithExplicitDSN(t *testing.T) {
+	home := setupKataEnv(t)
+	t.Chdir(t.TempDir())
+	t.Setenv("KATA_SERVER", "")
+	t.Setenv("KATA_DSN", filepath.Join(home, "kata.db"))
+	remote := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(remote.Close)
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(fmt.Sprintf(`active_daemon = "work"
+[[daemon]]
+name = "work"
+url = %q
+`, remote.URL)), 0600))
+	output := filepath.Join(home, "remote.jsonl")
+	_, err := runCmdOutput(t, nil, "export", "--allow-running-daemon", "--output", output)
+	ce := requireCLIError(t, err, ExitValidation)
+	assert.Contains(t, ce.Message, "remote daemon")
+	assert.NoFileExists(t, output)
+}
+
+func TestExportActiveProfileInAnotherHome(t *testing.T) {
+	home := setupKataEnv(t)
+	t.Setenv("KATA_SERVER", "")
+	t.Setenv("KATA_DB", "")
+	t.Setenv("KATA_DSN", "")
+	t.Chdir(t.TempDir())
+	profileHome := t.TempDir()
+	path := filepath.Join(profileHome, "kata.db")
+	d := openKataTestDB(t, path)
+	uid := d.InstanceUID()
+	require.NoError(t, d.Close())
+	writeActiveExportProfile(t, home, profileHome, uid)
+
+	output := filepath.Join(home, "export.jsonl")
+	_, err := runCmdOutput(t, nil, "export", "--output", output)
+	ce := requireCLIError(t, err, ExitValidation)
+	assert.Contains(t, ce.Message, "KATA_HOME")
+	assert.NoFileExists(t, filepath.Join(home, "kata.db"))
+	assert.NoFileExists(t, output)
+
+	t.Setenv("KATA_DSN", path)
+	t.Setenv("KATA_HOME", profileHome)
+	addr, cleanup := pipeServer(t)
+	t.Cleanup(cleanup)
+	require.NoError(t, writeRuntimeFor(profileHome, addr))
+	t.Setenv("KATA_HOME", home)
+	_, err = runCmdOutput(t, nil, "export", "--output", output)
+	ce = requireCLIError(t, err, ExitValidation)
+	assert.Contains(t, ce.Message, "--allow-running-daemon")
+	assert.NoFileExists(t, output)
+
+	_, err = runCmdOutput(t, nil, "export", "--allow-running-daemon", "--output", output)
+	require.NoError(t, err)
+	assert.FileExists(t, output)
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -18,6 +19,8 @@ import (
 	"go.kenn.io/kit/atomicfile"
 )
 
+const explicitExportExample = "KATA_DSN=/path/to/kata.db kata export --allow-running-daemon --output backup.jsonl"
+
 func newExportCmd() *cobra.Command {
 	var output string
 	var projectID int64
@@ -26,9 +29,14 @@ func newExportCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "export",
 		Short: "export the kata database as JSONL",
+		Long: `Export host-local storage as JSONL. With an active local profile, select
+the database explicitly with KATA_DSN or the legacy KATA_DB. Export does
+not accept --daemon, workspace profiles, or remote daemons.`,
+		Example: explicitExportExample,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			if err := requireHostLocalExport(ctx); err != nil {
+			profile, err := inspectHostLocalStorage(ctx, true)
+			if err != nil {
 				return err
 			}
 			// Only an omitted ID may use the exporter's zero value for all projects.
@@ -36,7 +44,7 @@ func newExportCmd() *cobra.Command {
 				return exportProjectIDNotFound(projectID)
 			}
 			if !allowRunningDaemon {
-				if err := refuseRunningDaemon(ctx); err != nil {
+				if err := refuseRunningDaemon(ctx, profile); err != nil {
 					return err
 				}
 			}
@@ -86,33 +94,38 @@ func newExportCmd() *cobra.Command {
 	return cmd
 }
 
-func requireHostLocalExport(ctx context.Context) error {
+func inspectHostLocalStorage(ctx context.Context, cliExport bool) (*client.LocalProfileIdentity, error) {
 	if flags.Daemon != "" {
-		return &cliError{
-			Message:  "export is a host-local storage operation and does not accept --daemon; run it on the daemon host with that daemon's storage configuration",
+		message := "export is a host-local storage operation and does not accept --daemon"
+		if cliExport {
+			message += "; on the daemon host, omit --daemon and run " + explicitExportExample
+		}
+		return nil, &cliError{
+			Message:  message,
 			Kind:     kindValidation,
 			ExitCode: ExitValidation,
 		}
 	}
 	selection, err := client.InspectSelection(ctx, workspaceStartForRemote(), "")
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if selection.Profile != nil {
-		return &cliError{Message: "export is a host-local storage operation; select the intended KATA_HOME and clear workspace/active profile selection", Kind: kindValidation, ExitCode: ExitValidation}
-	}
-	_, remote, err := client.ResolveRemote(ctx, workspaceStartForRemote())
-	if err != nil && !errors.Is(err, client.ErrRemoteUnavailable) {
-		return err
-	}
-	if remote || errors.Is(err, client.ErrRemoteUnavailable) {
-		return &cliError{
+	if selection.Resolved.ConfiguredRemote() {
+		return nil, &cliError{
 			Message:  "export is a host-local storage operation and does not read from a remote daemon; run it on the daemon host after removing the remote server selection",
 			Kind:     kindValidation,
 			ExitCode: ExitValidation,
 		}
 	}
-	return nil
+	if selection.Profile != nil {
+		if !cliExport || selection.Resolved.Source != client.DaemonSourceActiveDaemon {
+			return nil, &cliError{Message: "export is a host-local storage operation; select the intended KATA_HOME and clear workspace/active profile selection", Kind: kindValidation, ExitCode: ExitValidation}
+		}
+		if strings.TrimSpace(os.Getenv("KATA_DSN")) == "" && strings.TrimSpace(os.Getenv("KATA_DB")) == "" {
+			return nil, &cliError{Message: "export is a host-local storage operation; with an active local profile, select the intended KATA_HOME and run " + explicitExportExample, Kind: kindValidation, ExitCode: ExitValidation}
+		}
+	}
+	return selection.Resolved.LocalProfile, nil
 }
 
 func writeExportOutput(ctx context.Context, d db.Storage, output string, opts jsonl.ExportOptions) error {
@@ -180,9 +193,19 @@ func resolveExportProject(ctx context.Context, d db.Storage, projectID int64) (i
 	return p.ID, nil
 }
 
-func refuseRunningDaemon(ctx context.Context) error {
-	return refuseRunningDaemonWithMessage(ctx,
-		"daemon is running for this database; stop it or pass --allow-running-daemon")
+func refuseRunningDaemon(ctx context.Context, profile *client.LocalProfileIdentity) error {
+	const message = "daemon is running for this database; stop it or pass --allow-running-daemon"
+	ns, err := daemonruntime.NewNamespace()
+	if err != nil {
+		return err
+	}
+	// A profile can run the requested database under a different KATA_HOME.
+	if profile != nil && profile.StorageID == ns.DBHash && profile.DataDir != ns.DataDir {
+		if err := refuseRunningDaemonIn(ctx, profile.DataDir, message); err != nil {
+			return err
+		}
+	}
+	return refuseRunningDaemonIn(ctx, ns.DataDir, message)
 }
 
 func refuseRunningDaemonWithMessage(ctx context.Context, message string) error {
@@ -190,7 +213,11 @@ func refuseRunningDaemonWithMessage(ctx context.Context, message string) error {
 	if err != nil {
 		return err
 	}
-	_, ok, err := client.Discover(ctx, ns.DataDir)
+	return refuseRunningDaemonIn(ctx, ns.DataDir, message)
+}
+
+func refuseRunningDaemonIn(ctx context.Context, dataDir, message string) error {
+	_, ok, err := client.Discover(ctx, dataDir)
 	if err != nil {
 		return cliDaemonTargetError(err)
 	}

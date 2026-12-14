@@ -76,7 +76,7 @@ func newMCPServeCmd() *cobra.Command {
 			ctx := command.Context()
 			var storage *storageadmin.Admin
 			if strings.TrimSpace(storageRoot) != "" {
-				if err := requireHostLocalExport(ctx); err != nil {
+				if _, err := inspectHostLocalStorage(ctx, false); err != nil {
 					return fmt.Errorf("enable MCP storage: %w", err)
 				}
 				targets, err := parseMCPStorageTargets(storageTargets)
