@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -202,7 +203,6 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 	// displayProject is "" when the issue's current project could not be shown
 	// and the ref fell back to the full UID.
 	var displayProject string
-	shortID := b.Issue.ShortID
 	b.Issue.ShortID, displayProject, err = issueRefAndProjectForOutput(daemonAPI{ctx: ctx, baseURL: baseURL, client: client}, pid, ref.ProjectName,
 		issueIdentityForOutput{ProjectID: b.Issue.ProjectID, UID: b.Issue.UID, ShortID: b.Issue.ShortID})
 	if err != nil {
@@ -233,14 +233,23 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 		}
 		// The daemon, project and workspace the user gave carry over, and the
 		// issue is named with its project so the command finds it from any
-		// directory (kata next has no issue argument of its own). Without a
-		// current project to name, the project this read resolved through still
-		// finds the issue by its short ID; the parser rejects project#<UID>.
+		// directory (kata next has no issue argument of its own).
+		set := []string{"--comment", "last"}
 		target := qualifiedIssueRef(b.Issue.ShortID, displayProject)
 		if displayProject == "" {
-			target = qualifiedIssueRef(shortID, ref.ProjectName)
+			// No current project to name: repeat the ref this read resolved, in
+			// the project it resolved through. A move can change the short ID,
+			// so the current one may name another issue there; the parser
+			// rejects project#<UID>, so a UID takes --project instead.
+			target = qualifiedIssueRef(ref.RefForAPI, ref.ProjectName)
+			if parsed, err := shortid.Parse(ref.RefForAPI); err == nil && parsed.ULID != "" {
+				target = ref.RefForAPI
+				if !cmd.Flags().Changed("project") {
+					set = append(set, "--project", ref.ProjectName)
+				}
+			}
 		}
-		commands, err := retryCommandArgs(cmd, "show", []string{"--comment", "last"}, nil, []string{target})
+		commands, err := retryCommandArgs(cmd, "show", set, nil, []string{target})
 		if err != nil {
 			return err
 		}

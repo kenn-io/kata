@@ -98,7 +98,17 @@ func TestShowAgentIndexHintForAMovedIssueWhoseProjectCannotBeShown(t *testing.T)
 	team, err := env.DB.CreateProject(t.Context(), "team-project")
 	require.NoError(t, err)
 	issue, _ := createShowFlagsIssue(t, env, pid, "body", "first comment", "second comment")
+	// team-project already holds the issue's short ID, so the move gives the
+	// issue a longer one there.
+	_, _, err = env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
+		ProjectID: team.ID, Title: "Same suffix", Author: "tester",
+		UID: issue.UID[:10] + "ZZZZZZZZZZZZ" + issue.UID[22:],
+	})
+	require.NoError(t, err)
 	runCLI(t, env, bound, "move", issue.ShortID, team.Name)
+	moved, err := env.DB.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.NotEqual(t, issue.ShortID, moved.ShortID)
 	// The moved issue's current project cannot be shown, so its ref falls back
 	// to the full UID. The reads run from a folder bound to no project, so only
 	// the hint itself can name where the issue is.
@@ -119,14 +129,21 @@ func TestShowAgentIndexHintForAMovedIssueWhoseProjectCannotBeShown(t *testing.T)
 	proxied := *env
 	proxied.URL = server.URL
 
-	out := runCLI(t, &proxied, dir, "--agent", "show", "kata#"+issue.ShortID, "--comments", "index")
+	for _, read := range [][]string{
+		{"kata#" + issue.ShortID},
+		{issue.UID, "--project", "kata"},
+	} {
+		t.Run(read[0], func(t *testing.T) {
+			out := runCLI(t, &proxied, dir, append([]string{"--agent", "show", "--comments", "index"}, read...)...)
 
-	hint := regexp.MustCompile(`(?m)^Hint: (.+) prints the issue's newest comment;`).FindStringSubmatch(out)
-	require.Len(t, hint, 2, out)
-	args := retryShellArgs(t, hint[1])
-	assert.Equal(t, "kata#"+issue.ShortID, args[len(args)-1])
-	newest := runCLI(t, env, dir, args...)
-	assert.Contains(t, newest, "second comment")
+			hint := regexp.MustCompile(`(?m)^Hint: (.+) prints the issue's newest comment;`).FindStringSubmatch(out)
+			require.Len(t, hint, 2, out)
+			args := retryShellArgs(t, hint[1])
+			assert.Equal(t, read[0], args[len(args)-1])
+			newest := runCLI(t, env, dir, args...)
+			assert.Contains(t, newest, "second comment")
+		})
+	}
 }
 
 func TestShowCommentFlagReadsAnotherIssuesReplyFromTheIndex(t *testing.T) {
