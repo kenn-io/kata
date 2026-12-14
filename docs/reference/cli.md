@@ -202,10 +202,10 @@ the reported error and rerun `kata init` to finish hook setup.
 To install additive `SessionStart` and `SessionEnd` hooks in the workspace's
 `.codex/hooks.json`, pass `--with-codex-hooks`. The contract hook injects the
 same canonical briefing as `kata quickstart --format contract` through
-`kata agent-contract-hook` on startup, resume, clear, and context compaction.
+`kata agent-contract-hook` on startup, resume, clear, fork, and context compaction.
 The
 [attention harness](../operations/agent-orchestration.md#keep-attention-truthful-with-hooks)
-runs `kata attention-hook start` on startup, resume, and clear, but not
+runs `kata attention-hook start` on startup, resume, clear, and fork, but not
 compaction; it uses the launcher-provided `KATA_REF` and does nothing when that
 variable is absent. Genuine native `SessionEnd` runs `kata attention-hook end`,
 while older Codex runtimes without SessionEnd need launcher cleanup. Kata
@@ -220,7 +220,7 @@ instead of a workspace contract hook. This applies to `--agent-hooks=codex`,
 `--with-agent-hooks codex`, and `--with-codex-hooks`. Custom `--source` files,
 shell wrappers, conditional registrations, and extra handler arguments do not
 qualify. The hook's matcher must be absent, empty, `*`, or a regex matching all
-four sources: startup, resume, clear, and compact. A `commandWindows` override
+five sources: startup, resume, clear, fork, and compact. A `commandWindows` override
 alone does not qualify, nor does an explicit timeout below the workspace
 contract's 10 seconds.
 
