@@ -70,7 +70,7 @@ func (h toolHandlers) list(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 		return nil, IssueListOutput{}, err
 	}
 	project, outputProjects := outputProjectScope(projects)
-	out := IssueListOutput{Project: project, Projects: outputProjects, Issues: make([]IssueSummary, 0), Complete: true}
+	out := IssueListOutput{Project: project, Projects: outputProjects, Issues: make([]IssueReadSummary, 0), Complete: true}
 	if len(projects) == 0 {
 		if input.Cursor != "" {
 			return nil, IssueListOutput{}, errors.New("cursor scope changed; restart without a cursor")
@@ -91,9 +91,7 @@ func (h toolHandlers) list(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 		out.Total = response.Total
 		for _, issue := range response.Issues {
 			summary := h.summaryFromIssueOut(projects[0], issue)
-			summary.ClosedReason = issue.ClosedReason
-			summary.Successor = issue.Successor
-			out.Issues = append(out.Issues, summary)
+			out.Issues = append(out.Issues, IssueReadSummary{IssueSummary: summary, ClosedReason: issue.ClosedReason, Successor: issue.Successor})
 		}
 	} else {
 		var projectIDs []int64
@@ -117,7 +115,7 @@ func (h toolHandlers) list(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 		allowed := projectIDSet(projects)
 		for _, issue := range response.Issues {
 			if _, ok := allowed[issue.ProjectID]; ok {
-				out.Issues = append(out.Issues, summaryFromGlobalIssue(issue))
+				out.Issues = append(out.Issues, IssueReadSummary{IssueSummary: summaryFromGlobalIssue(issue), ClosedReason: issue.ClosedReason, Successor: issue.Successor})
 			}
 		}
 	}

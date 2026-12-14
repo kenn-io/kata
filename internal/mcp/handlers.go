@@ -167,10 +167,8 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 		for rank, hit := range response.Results {
 			summary := h.summaryFromIssue(projects[index], hit.Issue)
 			summary.WebURL = hit.WebURL
-			summary.ClosedReason = hit.Issue.ClosedReason
-			summary.Successor = hit.Successor
 			ranked = append(ranked, rankedHit{rank: rank, hit: SearchHit{
-				Issue:     summary,
+				Issue:     IssueReadSummary{IssueSummary: summary, ClosedReason: hit.Issue.ClosedReason, Successor: hit.Successor},
 				Score:     hit.Score,
 				MatchedIn: nonNilStrings(hit.MatchedIn),
 			}})
@@ -245,17 +243,17 @@ func searchUnavailable(err error, mode string) bool {
 	return (mode == "semantic" || mode == "hybrid") && isHTTPStatus(err, http.StatusBadRequest) && envelope.Status == http.StatusBadRequest && envelope.ErrorData.Code == "validation" && envelope.ErrorData.Message == fmt.Sprintf("mode %q is unavailable: embeddings are not configured", mode)
 }
 
-func (h toolHandlers) ready(ctx context.Context, _ *sdkmcp.CallToolRequest, input ReadyInput) (*sdkmcp.CallToolResult, IssueListOutput, error) {
+func (h toolHandlers) ready(ctx context.Context, _ *sdkmcp.CallToolRequest, input ReadyInput) (*sdkmcp.CallToolResult, ReadyOutput, error) {
 	limit, err := boundedLimit(input.Limit)
 	if err != nil {
-		return nil, IssueListOutput{}, err
+		return nil, ReadyOutput{}, err
 	}
 	if input.Unowned && strings.TrimSpace(input.Owner) != "" {
-		return nil, IssueListOutput{}, errors.New("owner and unowned are mutually exclusive")
+		return nil, ReadyOutput{}, errors.New("owner and unowned are mutually exclusive")
 	}
 	projects, err := h.readProjects(ctx, input.Project)
 	if err != nil {
-		return nil, IssueListOutput{}, err
+		return nil, ReadyOutput{}, err
 	}
 	limit64 := int64(limit + 1)
 	issues := make([]IssueSummary, 0)
@@ -270,7 +268,7 @@ func (h toolHandlers) ready(ctx context.Context, _ *sdkmcp.CallToolRequest, inpu
 				},
 			})
 			if readyErr != nil {
-				return nil, IssueListOutput{}, readyErr
+				return nil, ReadyOutput{}, readyErr
 			}
 			if len(response.Issues) > limit {
 				truncated = true
@@ -290,7 +288,7 @@ func (h toolHandlers) ready(ctx context.Context, _ *sdkmcp.CallToolRequest, inpu
 			},
 		})
 		if readyErr != nil {
-			return nil, IssueListOutput{}, readyErr
+			return nil, ReadyOutput{}, readyErr
 		}
 		truncated = len(response.Issues) > limit
 		for _, issue := range response.Issues {
@@ -304,7 +302,7 @@ func (h toolHandlers) ready(ctx context.Context, _ *sdkmcp.CallToolRequest, inpu
 			},
 		})
 		if readyErr != nil {
-			return nil, IssueListOutput{}, readyErr
+			return nil, ReadyOutput{}, readyErr
 		}
 		allowed := projectIDSet(projects)
 		for _, issue := range response.Issues {
@@ -318,7 +316,7 @@ func (h toolHandlers) ready(ctx context.Context, _ *sdkmcp.CallToolRequest, inpu
 		issues = issues[:limit]
 	}
 	project, outputProjects := outputProjectScope(projects)
-	return successResult(), IssueListOutput{
+	return successResult(), ReadyOutput{
 		Project:   project,
 		Projects:  outputProjects,
 		Issues:    issues,
@@ -461,8 +459,6 @@ func (h toolHandlers) show(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 		}
 	}
 	summary := h.summaryFromIssue(project, issueFromShow(response.Issue))
-	summary.ClosedReason = response.Issue.ClosedReason
-	summary.Successor = response.Issue.Successor
 	summary.WebURL = response.WebURL
 	metadata := response.Issue.Metadata
 	if metadata == nil {
@@ -480,13 +476,13 @@ func (h toolHandlers) show(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 		Verification:  response.Verification,
 		Project:       project,
 		Issue: IssueDetail{
-			IssueSummary: summary,
-			Labels:       labels,
-			Body:         response.Issue.Body,
-			Author:       authorname.Display(response.Issue.Author),
-			Metadata:     metadata,
-			Links:        links,
-			Comments:     commentSummaries,
+			IssueReadSummary: IssueReadSummary{IssueSummary: summary, ClosedReason: response.Issue.ClosedReason, Successor: response.Issue.Successor},
+			Labels:           labels,
+			Body:             response.Issue.Body,
+			Author:           authorname.Display(response.Issue.Author),
+			Metadata:         metadata,
+			Links:            links,
+			Comments:         commentSummaries,
 		},
 		CommentsTruncated: truncated,
 	}, nil
@@ -1368,7 +1364,6 @@ func summaryFromGlobalIssue(issue generated.ListGlobalIssueOut) IssueSummary {
 		WebURL:           issue.WebURL,
 		UID:              issue.UID, Ref: issue.ShortID, QualifiedRef: issue.QualifiedID,
 		Title: issue.Title, Status: issue.Status, Owner: issue.Owner,
-		ClosedReason: issue.ClosedReason, Successor: issue.Successor,
 		AssignmentExpiresOn: formatOptionalTime(issue.AssignmentExpiresOn), Priority: issue.Priority,
 		Labels: new(nonNilStrings(issue.Labels)), Blocked: issue.Blocked,
 		Revision: issue.Revision, UpdatedAt: formatTime(issue.UpdatedAt),
