@@ -1346,6 +1346,10 @@ kata close <ref> --audit-no-change \
   --reviewed <path>
 ```
 
+For `--duplicate-of` and `--superseded-by`, use `project#short_id` or a full
+issue ULID to point to a target you can access in another project. A bare
+short ID resolves in the project selected for the close command.
+
 Setting `verify.required` to JSON `true` (`kata meta set <ref> verify.required true --json-value`)
 requires at least one `--confirmed` citation on `--done`. Cite the claim
 comment itself, not the `confirm` or `refute` reply.

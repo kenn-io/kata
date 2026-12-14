@@ -165,3 +165,29 @@ func TestClosedSuccessorFormsEndToEnd(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, allAgent, "successor=other-project#"+foreign)
 }
+
+func TestCloseWithCrossProjectSuccessor(t *testing.T) {
+	env, dir, projectID := setupCLIWorkspace(t)
+	other, err := env.DB.CreateProject(t.Context(), "other-project")
+	require.NoError(t, err)
+	replacement, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
+		ProjectID: other.ID, Title: "Canonical plan", Author: "tester",
+	})
+	require.NoError(t, err)
+	qualified := other.Name + "#" + replacement.ShortID
+
+	for _, tc := range []struct {
+		flag, ref, status string
+	}{
+		{"--superseded-by", qualified, "superseded by"},
+		{"--duplicate-of", replacement.UID, "duplicate of"},
+	} {
+		t.Run(tc.flag, func(t *testing.T) {
+			issue := createIssue(t, env, projectID, "Old plan "+tc.flag)
+			runCLI(t, env, dir, "close", issue, tc.flag, tc.ref,
+				"--message", "Continued in the canonical plan in the other project.")
+			assert.Contains(t, runCLI(t, env, dir, "show", issue),
+				"[closed · "+tc.status+" "+qualified+"]")
+		})
+	}
+}
