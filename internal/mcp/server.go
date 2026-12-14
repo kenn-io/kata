@@ -946,13 +946,13 @@ type Evidence struct {
 	Comment      string              `json:"comment,omitempty" jsonschema:"Claim comment handle or UID for confirmed/refuted; cite the claim, not its verdict reply"`
 	AttachmentID string              `json:"attachment_id,omitempty" jsonschema:"Existing attachment ID for attachment evidence"`
 	Type         string              `json:"type" jsonschema:"Evidence type: file, attachment, commit, pr, test, reviewed-paths, external, no-change-audit, duplicate-of, superseded-by, confirmed, or refuted"`
-	SHA          string              `json:"sha,omitempty" jsonschema:"Commit SHA for commit evidence"`
-	URL          string              `json:"url,omitempty" jsonschema:"Pull request URL for pr evidence"`
-	Command      string              `json:"command,omitempty" jsonschema:"Executed command for test evidence"`
-	Paths        []string            `json:"paths,omitempty" jsonschema:"Reviewed paths for reviewed-paths evidence"`
-	Account      string              `json:"account,omitempty" jsonschema:"Free-text account of where and how externally completed work was done"`
-	Rationale    string              `json:"rationale,omitempty" jsonschema:"Rationale for no-change-audit evidence"`
-	IssueRef     string              `json:"issue_ref,omitempty" jsonschema:"Target issue for duplicate-of or superseded-by evidence"`
+	SHA          string   `json:"sha,omitempty" jsonschema:"Commit SHA for commit evidence"`
+	URL          string   `json:"url,omitempty" jsonschema:"Pull request URL for pr evidence"`
+	Command      string   `json:"command,omitempty" jsonschema:"Executed command for test evidence"`
+	Paths        []string `json:"paths,omitempty" jsonschema:"Reviewed paths for reviewed-paths evidence"`
+	Account      string   `json:"account,omitempty" jsonschema:"Free-text account of where and how externally completed work was done"`
+	Rationale    string   `json:"rationale,omitempty" jsonschema:"Rationale for no-change-audit evidence"`
+	IssueRef     string   `json:"issue_ref,omitempty" jsonschema:"Target issue for duplicate-of or superseded-by evidence"`
 }
 
 // CloseInput makes the completion assertion explicit.

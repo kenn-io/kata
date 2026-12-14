@@ -91,6 +91,7 @@ func (h toolHandlers) list(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 		out.Total = response.Total
 		for _, issue := range response.Issues {
 			summary := h.summaryFromIssueOut(projects[0], issue)
+			summary.ClosedReason = issue.ClosedReason
 			summary.Successor = issue.Successor
 			out.Issues = append(out.Issues, summary)
 		}
@@ -118,13 +119,6 @@ func (h toolHandlers) list(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 			if _, ok := allowed[issue.ProjectID]; ok {
 				out.Issues = append(out.Issues, summaryFromGlobalIssue(issue))
 			}
-		}
-	}
-	filterSuccessor := h.successorScopeFilter(ctx)
-	for i := range out.Issues {
-		out.Issues[i].Successor, err = filterSuccessor(out.Issues[i].Successor)
-		if err != nil {
-			return nil, IssueListOutput{}, err
 		}
 	}
 	out.Truncated = !out.Complete
