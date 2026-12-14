@@ -6,6 +6,7 @@ require (
 	charm.land/bubbles/v2 v2.1.1
 	charm.land/bubbletea/v2 v2.0.8
 	charm.land/lipgloss/v2 v2.1.1
+	cloud.google.com/go v0.123.0
 	cloud.google.com/go/auth v0.24.4
 	codeberg.org/mvdkleijn/forgejo-sdk/forgejo/v3 v3.0.1-0.20260831173858-2e954cd80166
 	github.com/BurntSushi/toml v1.6.0
@@ -59,7 +60,6 @@ require (
 )
 
 require (
-	cloud.google.com/go v0.123.0 // indirect
 	cloud.google.com/go/compute/metadata v0.10.0 // indirect
 	dario.cat/mergo v1.0.2 // indirect
 	github.com/42wim/httpsig v1.2.4 // indirect
