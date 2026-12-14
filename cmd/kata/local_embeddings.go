@@ -656,6 +656,9 @@ func sharedNomicFallback(ctx context.Context, store db.Storage, current config.E
 	if err != nil {
 		return current, nil, "", false, err
 	}
+	if client == nil {
+		return current, nil, "", false, nil
+	}
 	recipe, err := client.ArtifactIdentity("", "", "")
 	if err != nil {
 		return current, nil, "", false, err
