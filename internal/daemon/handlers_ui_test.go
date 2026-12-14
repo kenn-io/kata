@@ -54,6 +54,8 @@ func (s *countingUIStore) ReadUISnapshot(_ context.Context, query db.UISnapshotQ
 		data.Issues = nil
 		data.CollectionLinks = nil
 		data.ClosedTotal = nil
+		data.DescendantIssues = nil
+		data.DescendantLinks = nil
 		data.AuthorityReused = true
 	}
 	return data, nil
@@ -880,6 +882,82 @@ func TestUISnapshotClosedLimitProjectDoesNotReuseGlobalPage(t *testing.T) {
 
 	// A global page holds the newest closes across every project, so a
 	// project page must come from its own read.
+	require.Equal(t, 2, store.snapshotReads)
+	require.Equal(t, projectUID, store.lastSnapshot.ProjectUID)
+}
+
+func TestUISnapshotDescendantsSurviveAuthorityReuse(t *testing.T) {
+	epicUID, childUID := "01J00000000000000000000000", "01J00000000000000000000002"
+	store := &countingUIStore{
+		cursor: 5, snapshotCursor: 5,
+		snapshot: db.UISnapshotData{
+			Issues:           []db.UIIssue{{UID: epicUID, Title: "Epic"}},
+			DescendantIssues: []db.UIIssue{{UID: childUID, Title: "Child"}},
+			DescendantLinks:  []db.UILink{{FromIssueUID: childUID, ToIssueUID: epicUID, Type: "parent"}},
+			SelectedState:    "available",
+			SelectedIssue:    &db.UIIssue{UID: epicUID, Title: "Epic"},
+		},
+	}
+	ts := newUISnapshotServer(t, store, true)
+	type envelope struct {
+		Descendants *struct {
+			Issues []struct {
+				UID string `json:"uid"`
+			} `json:"issues"`
+			Links []struct {
+				FromIssueUID string `json:"from_issue_uid"`
+				ToIssueUID   string `json:"to_issue_uid"`
+			} `json:"links"`
+		} `json:"descendants"`
+	}
+	read := func(query url.Values) envelope {
+		t.Helper()
+		resp, body := getUISnapshot(t, ts, query, "")
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+		var out envelope
+		require.NoError(t, json.Unmarshal(body, &out))
+		return out
+	}
+	query := url.Values{"view": {"all-open"}}
+
+	require.Nil(t, read(query).Descendants)
+	require.False(t, store.lastSnapshot.IncludeDescendants)
+
+	// A different intent, so the authority cached without descendants must
+	// not answer it.
+	query.Set("include_descendants", "true")
+	requireDescendants := func(got envelope) {
+		t.Helper()
+		require.NotNil(t, got.Descendants)
+		require.Len(t, got.Descendants.Issues, 1)
+		require.Equal(t, childUID, got.Descendants.Issues[0].UID)
+		require.Len(t, got.Descendants.Links, 1)
+		require.Equal(t, childUID, got.Descendants.Links[0].FromIssueUID)
+		require.Equal(t, epicUID, got.Descendants.Links[0].ToIssueUID)
+	}
+	requireDescendants(read(query))
+	require.True(t, store.lastSnapshot.IncludeDescendants)
+	require.Nil(t, store.lastSnapshot.ReuseAuthorityCursor)
+
+	query.Set("selected_issue_uid", epicUID)
+	requireDescendants(read(query))
+	require.NotNil(t, store.lastSnapshot.ReuseAuthorityCursor)
+}
+
+func TestUISnapshotDescendantsProjectDoesNotReuseGlobalBuild(t *testing.T) {
+	projectUID := "01J00000000000000000000001"
+	store := &countingUIStore{cursor: 3, snapshotCursor: 3}
+	ts := newUISnapshotServer(t, store, true)
+	query := url.Values{"view": {"all-open"}, "include_descendants": {"true"}}
+
+	global, _ := getUISnapshot(t, ts, query, "")
+	require.Equal(t, http.StatusOK, global.StatusCode)
+	query.Set("project_uid", projectUID)
+	project, body := getUISnapshot(t, ts, query, "")
+	require.Equal(t, http.StatusOK, project.StatusCode, string(body))
+
+	// The global build's descendants hang below every project's issues, so a
+	// project's descendants must come from its own read.
 	require.Equal(t, 2, store.snapshotReads)
 	require.Equal(t, projectUID, store.lastSnapshot.ProjectUID)
 }

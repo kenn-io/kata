@@ -14,6 +14,10 @@ export type ReadUISnapshotParams = {
   selected_issue_uid?: string
   include_graph?: boolean
   include_history?: boolean
+  /**
+   * When true, descendants holds every issue below a collection issue through parent links, at any depth and in any project the principal can read, whatever the view and filters. Issues already in collection are left out.
+   */
+  include_descendants?: boolean
   local_date?: string
   time_zone?: string
   limit?: number
