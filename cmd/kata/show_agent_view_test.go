@@ -21,7 +21,7 @@ func agentViewFixture() showResponseForCLI {
 	for i, who := range []string{"alice", "bob", "carol"} {
 		suffix := strings.Repeat(string(rune('a'+i)), 6)
 		c := cliShowComment{
-			UID:       "01JCCCCCCCCCCCCCCCCCCC" + strings.ToUpper(strings.Repeat(string(rune('a'+i)), 4)),
+			UID:       "01JCCCCCCCCCCCCCCCCC" + strings.ToUpper(suffix),
 			Author:    who,
 			Handle:    "c:" + suffix,
 			IssueUID:  b.Issue.UID,
@@ -30,7 +30,7 @@ func agentViewFixture() showResponseForCLI {
 		}
 		b.Comments = append(b.Comments, c)
 	}
-	b.Comments[1].Reply = &commentref.Link{Kind: "answer", Handle: "c:aaaaaa"}
+	b.Comments[1].Reply = &commentref.Link{Kind: "confirm", UID: b.Comments[0].UID, Handle: "c:aaaaaa"}
 	return b
 }
 
@@ -66,8 +66,8 @@ func TestPrintShowAgentAddsIndexOnlyAboveThreshold(t *testing.T) {
 	b := agentViewFixture()
 	// Each excerpt is the first 80 bytes of the comment's first line.
 	wantIndex := "Comment-Index:\n" +
-		"- handle=c:aaaaaa uid=01JCCCCCCCCCCCCCCCCCCCAAAA author=alice created_at=2026-12-14T10:00:00Z bytes=2008 excerpt=\"alice reports:" + strings.Repeat(" x", 33) + "\"\n" +
-		"- handle=c:bbbbbb uid=01JCCCCCCCCCCCCCCCCCCCBBBB author=bob created_at=2026-12-14T10:01:00Z bytes=2006 reply_kind=answer reply_to=c:aaaaaa excerpt=\"bob reports:" + strings.Repeat(" x", 34) + "\"\n" +
+		"- handle=c:aaaaaa uid=01JCCCCCCCCCCCCCCCCCAAAAAA author=alice created_at=2026-12-14T10:00:00Z bytes=2008 excerpt=\"alice reports:" + strings.Repeat(" x", 33) + "\"\n" +
+		"- handle=c:bbbbbb uid=01JCCCCCCCCCCCCCCCCCBBBBBB author=bob created_at=2026-12-14T10:01:00Z bytes=2006 reply_kind=confirm reply_to=c:aaaaaa excerpt=\"bob reports:" + strings.Repeat(" x", 34) + "\"\n" +
 		"- handle=c:cccccc uid=01JCCCCCCCCCCCCCCCCCCCCCCC author=carol created_at=2026-12-14T10:02:00Z bytes=2008 excerpt=\"carol reports:" + strings.Repeat(" x", 33) + "\"\n" +
 		"Hint: read one comment with kata show abc4 --comment <handle>, or the newest with --comment last\n"
 
@@ -101,7 +101,7 @@ func TestPrintShowAgentCommentSelections(t *testing.T) {
 	one := renderAgentView(t, b, showView{oneComment: true, agent: agentOutputSettings{indexThreshold: 4096}})
 	assert.NotContains(t, one, "Body:")
 	assert.NotContains(t, one, "Comment-Index:")
-	assert.Contains(t, one, "Comments:\n- uid=01JCCCCCCCCCCCCCCCCCCCAAAA author=alice")
+	assert.Contains(t, one, "Comments:\n- uid=01JCCCCCCCCCCCCCCCCCAAAAAA author=alice")
 }
 
 func TestThreadNextSinceSkipsARootSortedLast(t *testing.T) {
@@ -109,13 +109,7 @@ func TestThreadNextSinceSkipsARootSortedLast(t *testing.T) {
 	// daemon then keeps it as the last comment of the capped page, and a
 	// --since at the root would skip the replies it left out.
 	b := agentViewFixture()
-	b.Comments[0].Reply = &commentref.Link{Kind: "reply", UID: b.Comments[2].UID}
-	b.Comments[1].Reply = &commentref.Link{Kind: "reply", UID: b.Comments[2].UID}
-	b.Comments[2].Reply = nil
 
-	assert.Equal(t, "c:bbbbbb", threadNextSince(b))
-
-	b.Comments[2].Reply = &commentref.Link{Kind: "reply", UID: b.Comments[0].UID}
-	b.Comments[0].Reply = nil
-	assert.Equal(t, "c:cccccc", threadNextSince(b))
+	assert.Equal(t, "c:bbbbbb", threadNextSince(b, "example-project", "c:cccccc"))
+	assert.Equal(t, "c:cccccc", threadNextSince(b, "example-project", "c:aaaaaa"))
 }

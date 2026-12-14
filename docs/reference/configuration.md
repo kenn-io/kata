@@ -619,7 +619,7 @@ Mistakes print a `warning:` line on stderr and the command still succeeds: a
 value out of range, or an environment value that is not a whole number, is
 skipped so the next source applies, and an `[agent_output]` section that cannot
 be read (a misspelled key, a value that is not a number) is skipped as a whole.
-`kata doctor` reports these mistakes. The daemon ignores `[agent_output]`, and
+`kata doctor` reports mistakes in the file. The daemon ignores `[agent_output]`, and
 the settings do not change `--json`, human output, or API responses.
 
 ## TUI preferences

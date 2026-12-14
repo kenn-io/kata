@@ -96,9 +96,13 @@ func TestWrapAgentTextNeverStartsABlockOnAWrappedLine(t *testing.T) {
 func TestWrapAgentTextDoesNotEndALineWithAMarkerLookalike(t *testing.T) {
 	// A soft break after a literal "⏎" would read as a split to be joined.
 	out, wrapped := wrapAgentText("press the key marked ⏎ to accept the change", 25)
-
 	assert.True(t, wrapped)
 	assert.Equal(t, "press the key marked\n⏎ to accept the change", out)
+
+	// The quote prefix counts: "> ⏎" alone would read as a split too.
+	out, wrapped = wrapAgentText("> ⏎ "+strings.Repeat("a", 40), 30)
+	assert.True(t, wrapped)
+	assert.Equal(t, "> ⏎ "+strings.Repeat("a", 20)+" ⏎\n"+strings.Repeat("a", 20), out)
 }
 
 func TestWrapAgentTextNeverSplitsInsideACharacter(t *testing.T) {
@@ -121,9 +125,11 @@ func TestWrapAgentTextAddsNoMarkdownBreaks(t *testing.T) {
 	assert.True(t, wrapped)
 	assert.Equal(t, "alpha beta gamma delta\nC:\\dir\\ next words here", out)
 
+	// Only a single space is a break point: a run of spaces can matter in a
+	// code span, and dropping part of it would change the text.
 	out, wrapped = wrapAgentText("alpha beta gamma delta  epsilon zeta", 25)
 	assert.True(t, wrapped)
-	assert.Equal(t, "alpha beta gamma delta\nepsilon zeta", out)
+	assert.Equal(t, "alpha beta gamma\ndelta  epsilon zeta", out)
 }
 
 func TestWrapAgentTextLeavesShortTextAlone(t *testing.T) {

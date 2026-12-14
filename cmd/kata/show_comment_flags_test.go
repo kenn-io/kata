@@ -57,6 +57,24 @@ func TestShowCommentFlagReadsOneComment(t *testing.T) {
 	_, err := runCLICapture(t, env, dir, "--agent", "show", issue.ShortID, "--comment", "c:zzzzzz")
 	cliErr := requireCLIError(t, err, ExitNotFound)
 	assert.Contains(t, cliErr.Message, `"c:zzzzzz"`)
+
+	_, err = runCLICapture(t, env, dir, "--agent", "show", issue.ShortID, "--comment", "zzzzzz")
+	cliErr = requireCLIError(t, err, ExitUsage)
+	assert.Contains(t, cliErr.Message, `"zzzzzz"`)
+}
+
+func TestShowCommentFlagLeavesOutTheCommentsReplies(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	issue, root := createShowFlagsIssue(t, env, pid, "body", "question here")
+	_, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{
+		IssueID: issue.ID, Author: "responder", Body: "the reply", ReplyToUID: root[0].UID, ReplyKind: "reply",
+	})
+	require.NoError(t, err)
+
+	out := runCLI(t, env, dir, "--agent", "show", issue.ShortID, "--comment", root[0].UID)
+
+	assert.Contains(t, out, "question here")
+	assert.NotContains(t, out, "the reply")
 }
 
 func TestShowCommentFlagReadsAnotherIssuesReplyFromTheIndex(t *testing.T) {

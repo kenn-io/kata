@@ -840,7 +840,7 @@ output.
 and the start of the text) instead of printing them, and `--comments none`
 leaves them out. `--comment` prints only the named comment, or the newest with
 `last`, without the description; it cannot be combined with `--thread`,
-`--inbound`, `--since` or `--comments`. Both work in human and agent output;
+`--inbound`, `--kind`, `--since` or `--comments`. Both work in human and agent output;
 `--json` rejects them because it always returns every comment. In agent output,
 long issues also get a comment index and, under omp, wrapped lines; see
 [Agent output format](agent-output.md#wrapped-text).

@@ -102,11 +102,11 @@ func softWrapLine(b *strings.Builder, prefix, rest string, width int) {
 	cur := prefix
 	for len(cur)+len(rest) > width {
 		room := width - len(cur)
-		if at := softBreak(rest, room); at > 0 {
+		if at := softBreak(cur, rest, room); at > 0 {
 			b.WriteString(cur)
 			b.WriteString(rest[:at])
 			b.WriteByte('\n')
-			rest = strings.TrimLeft(rest[at:], " ")
+			rest = rest[at+1:]
 			cur = string(cont)
 			continue
 		}
@@ -122,17 +122,21 @@ func softWrapLine(b *strings.Builder, prefix, rest string, width int) {
 	b.WriteString(rest)
 }
 
-// softBreak returns the last space within room where a line may end without
-// changing how the paragraph renders. The line must not end in a backslash or
-// a space (a Markdown hard break) or in what reads as agentWrapMarker, and the
-// next line must have text that cannot start a new block. It returns 0 when
-// there is no such space.
-func softBreak(rest string, room int) int {
-	for i := min(room, len(rest)-1); i > 0; i-- {
-		if rest[i] != ' ' || rest[i-1] == ' ' || rest[i-1] == '\\' || strings.HasSuffix(rest[:i], agentWrapMarker) {
+// softBreak returns the index of the last single space within room where the
+// line cur+rest[:i] may end without changing how the paragraph renders: the
+// space stands alone (a run of spaces can be meaningful in a code span), the
+// line does not end in a backslash (a Markdown hard break) or in what reads as
+// agentWrapMarker, and the next line cannot start a new block. It returns 0
+// when there is no such space.
+func softBreak(cur, rest string, room int) int {
+	for i := min(room, len(rest)-2); i > 0; i-- {
+		if rest[i] != ' ' || rest[i-1] == ' ' || rest[i+1] == ' ' || rest[i-1] == '\\' {
 			continue
 		}
-		if next := strings.TrimLeft(rest[i:], " "); next != "" && !startsMarkdownBlock(next) {
+		if strings.HasSuffix(rest[:i], agentWrapMarker) || i < len(agentWrapMarker) && strings.HasSuffix(cur+rest[:i], agentWrapMarker) {
+			continue
+		}
+		if !startsMarkdownBlock(rest[i+1:]) {
 			return i
 		}
 	}

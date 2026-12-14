@@ -57,7 +57,7 @@ Redirects and pipelines, including "| less -R", keep plain output.`,
 	cmd.MarkFlagsMutuallyExclusive("thread", "inbound")
 	cmd.Flags().StringVar(&comments, "comments", "", "print comments in full, as an index of one row each, or not at all (all|index|none; default all)")
 	cmd.Flags().StringVar(&comment, "comment", "", "show one comment without the description: a comment reference, or last for the newest")
-	for _, other := range []string{"thread", "inbound", "since", "comments"} {
+	for _, other := range []string{"thread", "inbound", "kind", "since", "comments"} {
 		cmd.MarkFlagsMutuallyExclusive("comment", other)
 	}
 	cmd.Flags().BoolVar(&render, "render", false, "render description and comment Markdown on a terminal")
@@ -102,8 +102,11 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 		return &cliError{Message: "--comments must be all, index or none", Kind: kindUsage, ExitCode: ExitUsage}
 	}
 	if opts.Comment != "" && opts.Comment != "last" {
-		// The daemon resolves every handle form show prints, other issues'
-		// thread replies included; the thread's root is the named comment.
+		if _, err := commentref.Parse(opts.Comment); err != nil {
+			return &cliError{Message: fmt.Sprintf("--comment %q: %v", opts.Comment, err), Kind: kindUsage, ExitCode: ExitUsage}
+		}
+		// A thread read resolves every handle form show prints, other issues'
+		// replies included, and always holds the comment it starts from.
 		opts.Selectors.Thread = opts.Comment
 	}
 	ctx, baseURL, pid, ref, err := resolveIssueRefForCommand(cmd, issueRef)
@@ -194,7 +197,7 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 	b.Recurrence = recurrence
 	view := showView{comments: opts.Comments, oneComment: opts.Comment != ""}
 	if view.oneComment {
-		c, err := pickShowComment(b, opts.Comment)
+		c, err := pickShowComment(b, ref.ProjectName, opts.Comment)
 		if err != nil {
 			return err
 		}
@@ -205,7 +208,7 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "warning: "+message)
 		})
 		if b.CommentsTruncated && len(b.Comments) > 0 {
-			commands, err := retryCommand(cmd, "show", []string{"--since", threadNextSince(b)}, []string{"thread", "kind", "comments"})
+			commands, err := retryCommand(cmd, "show", []string{"--since", threadNextSince(b, ref.ProjectName, opts.Selectors.Thread)}, []string{"thread", "kind", "comments"})
 			if err != nil {
 				return err
 			}
@@ -235,46 +238,45 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 }
 
 // pickShowComment returns --comment's comment: the newest for "last", else the
-// root of the thread the daemon read for the reference.
-func pickShowComment(b showResponseForCLI, input string) (cliShowComment, error) {
+// one the reference names in the thread the daemon read for it.
+func pickShowComment(b showResponseForCLI, project, input string) (cliShowComment, error) {
 	if input == "last" {
 		if len(b.Comments) == 0 {
 			return cliShowComment{}, &cliError{Message: b.Issue.ShortID + " has no comments", Kind: kindUsage, ExitCode: ExitUsage}
 		}
 		return b.Comments[len(b.Comments)-1], nil
 	}
-	root := threadRoot(b.Comments)
-	i := slices.IndexFunc(b.Comments, func(c cliShowComment) bool { return c.UID == root })
-	if i < 0 {
-		return cliShowComment{}, &cliError{Message: fmt.Sprintf("--comment %q: comment not found", input), Kind: kindNotFound, ExitCode: ExitNotFound}
+	if c, ok := shownComment(b, project, input); ok {
+		return c, nil
 	}
-	return b.Comments[i], nil
+	return cliShowComment{}, &cliError{Message: fmt.Sprintf("--comment %q: comment not found", input), Kind: kindNotFound, ExitCode: ExitNotFound}
 }
 
-// threadRoot returns the UID of the comment a --thread read starts from: the
-// one whose reply target is not in the thread. It is "" for no comments.
-func threadRoot(comments []cliShowComment) string {
-	in := make(map[string]bool, len(comments))
-	for _, c := range comments {
-		in[c.UID] = true
+// shownComment finds the comment a reference names among those the daemon
+// returned, by the rules the daemon resolved it with.
+func shownComment(b showResponseForCLI, project, input string) (cliShowComment, bool) {
+	records := make([]commentref.Record, len(b.Comments))
+	for i, c := range b.Comments {
+		records[i].UID = c.UID
+		records[i].IssueUID = cmp.Or(c.IssueUID, b.Issue.UID)
+		records[i].IssueShortID = c.IssueShortID
 	}
-	for _, c := range comments {
-		if c.Reply == nil || !in[c.Reply.UID] {
-			return c.UID
-		}
+	found, err := commentref.Resolve(records, b.Issue.UID, input, project)
+	if err != nil {
+		return cliShowComment{}, false
 	}
-	return ""
+	return b.Comments[slices.IndexFunc(b.Comments, func(c cliShowComment) bool { return c.UID == found.UID })], true
 }
 
 // threadNextSince is the --since reference that continues a capped thread:
-// the last comment shown other than the root, which the daemon keeps in the
-// page even when its timestamp sorts it after replies it left out.
-func threadNextSince(b showResponseForCLI) string {
-	root := threadRoot(b.Comments)
+// the last comment shown other than the thread's root, which the daemon keeps
+// in the page even when its timestamp sorts it after replies it left out.
+func threadNextSince(b showResponseForCLI, project, thread string) string {
+	root, _ := shownComment(b, project, thread)
 	last := b.Comments[len(b.Comments)-1]
-	for i := len(b.Comments) - 1; i >= 0; i-- {
-		if b.Comments[i].UID != root {
-			last = b.Comments[i]
+	for _, c := range slices.Backward(b.Comments) {
+		if c.UID != root.UID {
+			last = c
 			break
 		}
 	}

@@ -420,15 +420,15 @@ It has one row per comment and ends with a hint:
 ```text
 Comment-Index:
 - handle=c:7k2m9q uid=01JCCCCCCCCCCCCCCCCCCCAAAA author=alice created_at=2026-12-14T10:00:00Z bytes=5222 excerpt="Repro: the callback fires twice"
-- handle=c:x81bd4 uid=01JCCCCCCCCCCCCCCCCCCCBBBB author=bob created_at=2026-12-14T11:30:00Z bytes=120 reply_kind=answer reply_to=c:7k2m9q excerpt="Fixed in a1b2c3d"
-Hint: read one comment with --comment <handle>, or the newest with --comment last
+- handle=c:x81bd4 uid=01JCCCCCCCCCCCCCCCCCCCBBBB author=bob created_at=2026-12-14T11:30:00Z bytes=120 reply_kind=reply reply_to=c:7k2m9q excerpt="Fixed in a1b2c3d"
+Hint: read one comment with kata show abc4 --comment <handle>, or the newest with --comment last
 ```
 
 `bytes` is the comment's stored size and `excerpt` its first 80 bytes. Replies
 add `reply_kind` and `reply_to`. A harness that keeps only the start and end of
 a long output keeps the index at the start, unless the description alone fills
 that part, and the newest comments at the end. Read a comment it dropped with
-`kata show <ref> --comment <handle> --agent`; every handle in the index works
+`kata show <ref> --comment <handle> --agent`; every `handle=` in the index works
 there, including replies from other issues in a `--thread` read.
 
 `--comments index` prints this section instead of the comments whatever the
@@ -437,7 +437,7 @@ issue's fields and that one comment, without `Body:`.
 
 When `--thread` returns its 50-comment maximum, `Comments truncated: true` is
 followed by `Next:` with the command that continues the thread after the last
-comment shown.
+reply shown.
 
 ## Guarantees
 
