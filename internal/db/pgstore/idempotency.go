@@ -41,16 +41,37 @@ func (s *Store) LookupIssueMutationIdempotencyByIssue(
 	return s.lookupIssueMutationIdempotency(ctx, "e.issue_uid", issueUID, eventType, key, since)
 }
 
+// issueMutationIdempotencyQuery selects the newest keyed receipt of one event
+// type within a scope. scopeColumn is supplied only by the two fixed internal
+// wrappers above. The event type is written into the statement rather than
+// bound, so a generic prepared plan can still prove the partial-index
+// predicate. The project-scoped form reads idx_events_idempotency for
+// issue.created and idx_events_close_idempotency for issue.closed, so a new key
+// does not read the project's whole history. The close index holds the key's
+// first 256 characters, which bounds its entries whatever the key length
+// without depending on a digest function a FIPS build may disable; the full
+// equality keeps the match exact.
+func issueMutationIdempotencyQuery(scopeColumn, eventType string) (string, error) {
+	typeLiteral, err := db.IdempotentMutationTypeLiteral(eventType)
+	if err != nil {
+		return "", err
+	}
+	return eventSelect + ` WHERE e.type = ` + typeLiteral + `
+	      AND ` + scopeColumn + ` = $1
+	      AND left(e.payload::jsonb ->> 'idempotency_key', 256) = left($2::text, 256)
+	      AND e.payload::jsonb ->> 'idempotency_key' = $2
+	      AND e.created_at >= $3
+	      ORDER BY e.id DESC LIMIT 1`, nil
+}
+
 func (s *Store) lookupIssueMutationIdempotency(
 	ctx context.Context, scopeColumn string, scopeValue any, eventType, key string, since time.Time,
 ) (*db.IdempotencyMatch, error) {
-	// scopeColumn is supplied only by the two fixed internal wrappers above.
-	query := eventSelect + ` WHERE e.type = $1
-	      AND ` + scopeColumn + ` = $2
-	      AND e.payload::jsonb ->> 'idempotency_key' = $3
-	      AND e.created_at >= $4
-	      ORDER BY e.id DESC LIMIT 1`
-	event, err := scanEvent(s.QueryRowContext(ctx, query, eventType, scopeValue, key, formatStoredTime(since)))
+	query, err := issueMutationIdempotencyQuery(scopeColumn, eventType)
+	if err != nil {
+		return nil, err
+	}
+	event, err := scanEvent(s.QueryRowContext(ctx, query, scopeValue, key, formatStoredTime(since)))
 	if errors.Is(err, db.ErrNotFound) {
 		return nil, nil
 	}

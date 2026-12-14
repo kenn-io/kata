@@ -1,0 +1,46 @@
+package sqlitestore_test
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/db/sqlitestore"
+)
+
+// Contract: a keyed close checks its key across the project before it writes.
+// That lookup must find receipts through a partial index on keyed events of
+// that type rather than read every event in the project, which on a large
+// project outlasted the client's response timeout.
+func TestProjectIssueMutationIdempotencyLookupUsesPartialIndex(t *testing.T) {
+	ctx := t.Context()
+	store, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "kata.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	project, err := store.CreateProject(ctx, "close-key-plan")
+	require.NoError(t, err)
+	since := time.Now().Add(-time.Hour).UTC().Format("2006-01-02T15:04:05.000Z")
+	for eventType, index := range map[string]string{
+		"issue.created": "idx_events_idempotency",
+		"issue.closed":  "idx_events_close_idempotency",
+	} {
+		query, err := sqlitestore.ProjectIssueMutationIdempotencyQueryForTest(eventType)
+		require.NoError(t, err)
+		rows, err := store.QueryContext(ctx, "EXPLAIN QUERY PLAN "+query, project.ID, "retry-key", since)
+		require.NoError(t, err)
+		var plan []string
+		for rows.Next() {
+			var id, parent, unused int
+			var detail string
+			require.NoError(t, rows.Scan(&id, &parent, &unused, &detail))
+			plan = append(plan, detail)
+		}
+		require.NoError(t, rows.Err())
+		require.NoError(t, rows.Close())
+		require.Contains(t, strings.Join(plan, "\n"), "SEARCH e USING INDEX "+index, eventType)
+	}
+	_, err = sqlitestore.ProjectIssueMutationIdempotencyQueryForTest("issue.updated")
+	require.Error(t, err, "only receipt-bearing event types may reach the statement")
+}

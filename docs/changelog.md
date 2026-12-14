@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-12
+last_edited: 2026-12-14
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -13,6 +13,13 @@ All notable changes to kata, grouped by release. Versioned releases start with
   move in the background while keyword search remains available. Shared-project
   receivers follow their producer after restarting. Customized recipes stay in place.
 
+- A close with `--idempotency-key` no longer reads the project's whole event
+  history to check the key. On a large SQLite store on a small server that
+  check outlasted the CLI's 5 s response timeout, so the close failed with
+  "timed out while reading response headers" and the issue stayed open. Schema
+  62 adds `idx_events_close_idempotency`; SQLite upgrades in place and
+  PostgreSQL requires `kata storage postgres migrate`. See
+  [schema 62](development/postgres-migrations.md#schema-62-close-idempotency-index).
 - `kata search` now says when `[search].default_status` hid every match: if
   the default leaves the first page empty and an issue with the other status
   matches the query, a hint gives a `--status all` retry. JSON output

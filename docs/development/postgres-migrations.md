@@ -649,3 +649,33 @@ schema 61 binary. Validation-only runtime credentials cannot migrate. SQLite
 upgrades in place by adding the two empty tables and index. Older binaries
 cannot open schema 61; rollback requires the pre-upgrade backup and matching
 older binary.
+
+## Schema 62: close idempotency index
+
+A close with an idempotency key first checks whether another close in the
+project already used the key. Only `issue.created` had a partial index on keyed
+events, so for `issue.closed` that check read every event in the project. On a
+SQLite store of 2.6 GB with 260,000 events in one project, the check took about
+0.2 s on a laptop with the file cached and outlasted the client's 5 s response
+timeout on a small server that could not cache it. The 61→62 migration adds
+`idx_events_close_idempotency` on `events(project_id, left(payload::jsonb ->>
+'idempotency_key', 256), created_at)` for keyed `issue.closed` events, then
+runs `ANALYZE events`. The index holds the key's first 256 characters because
+keys have no length limit and a long key would not fit in a PostgreSQL B-tree
+entry; the lookup still compares the full key. A digest such as `md5` was not
+used because FIPS builds can disable it. Receipt lookups now write the event
+type into the statement instead of binding it, so cached generic plans can use
+the partial index too. SQLite indexes the key itself, since it moves long index
+keys onto overflow pages. On that
+SQLite store the index is 440 KiB, the check takes about 1 ms, and a keyed close
+returns in 0.02 s instead of 0.4 to 0.7 s. Fresh PostgreSQL and SQLite
+databases include the index.
+
+Stop serving daemons and imports, back up the database, and run
+`kata storage postgres migrate` with schema-owner credentials. Building the
+index reads `events` once and blocks writes to it while it runs, so allow an
+offline window that fits the table's size. Existing table grants remain
+sufficient, and runtime credentials cannot migrate. SQLite upgrades in place by
+building the index. Start the matching schema 62 binary after migration. Older
+binaries cannot open schema 62; rollback requires the pre-upgrade backup and
+matching older binary.
