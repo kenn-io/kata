@@ -494,10 +494,19 @@ func TestImportRefusesDaemon(t *testing.T) {
 	t.Cleanup(cleanup)
 	require.NoError(t, writeRuntimeFor(home, addr))
 
-	_, err := runCmdOutput(t, nil, "import", "--input", input, "--target", target)
+	args := []string{"import", "--input", input, "--target", target, "--agent"}
+	_, stderr, err := executeRootCapture(t, t.Context(), args...)
 	ce := requireCLIError(t, err, ExitValidation)
-	assert.Contains(t, ce.Message, "daemon is running")
+	assert.Contains(t, stderr, "ERR import validation: daemon is running in the current KATA_HOME")
+	assert.Contains(t, stderr, "separate idle KATA_HOME")
 	assert.NotContains(t, ce.Message, "--allow-running-daemon")
+	require.NoFileExists(t, target)
+
+	// The same fresh target can be restored without stopping the source.
+	t.Setenv("KATA_HOME", t.TempDir())
+	_, _, err = executeRootCapture(t, t.Context(), args...)
+	require.NoError(t, err)
+	assert.FileExists(t, target)
 }
 
 func writeExportFixture(t *testing.T, home string) string {

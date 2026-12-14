@@ -132,7 +132,7 @@ func runKataJSONLImport(cmd *cobra.Command, input, target string, force, newInst
 		return &cliError{Message: "import requires --target", Kind: kindValidation, ExitCode: ExitValidation}
 	}
 	if err := refuseRunningDaemonWithMessage(cmd.Context(),
-		"daemon is running for this database; stop it before importing"); err != nil {
+		"daemon is running in the current KATA_HOME; stop it before importing, or restore to a fresh SQLite path from a separate idle KATA_HOME"); err != nil {
 		return err
 	}
 	backend, err := storeopen.BackendForDSN(target)
