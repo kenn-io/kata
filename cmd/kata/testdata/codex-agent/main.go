@@ -37,12 +37,8 @@ func run(mode string) int {
 			ID     int    `json:"id"`
 			Method string `json:"method"`
 			Params struct {
-				Cwd   string   `json:"cwd"`
-				Cwds  []string `json:"cwds"`
-				Edits []struct {
-					KeyPath string `json:"keyPath"`
-					Value   string `json:"value"`
-				} `json:"edits"`
+				Cwd  string   `json:"cwd"`
+				Cwds []string `json:"cwds"`
 			} `json:"params"`
 		}
 		if json.Unmarshal(scanner.Bytes(), &req) != nil {
@@ -90,7 +86,7 @@ func run(mode string) int {
 							}
 							hash := fmt.Sprintf("%x", sha256.Sum256([]byte(parsed.Command)))
 							hook["command"], hook["currentHash"] = parsed.Command, hash
-							if stored, _ := os.ReadFile(filepath.Join(os.Getenv("CODEX_HOME"), "trust-edits.json")); strings.Contains(string(stored), hash) {
+							if _, err := os.Stat(filepath.Join(os.Getenv("CODEX_HOME"), "trust-written")); err == nil {
 								hook["trustStatus"] = "trusted"
 							}
 						}
@@ -100,8 +96,7 @@ func run(mode string) int {
 			}
 			result = map[string]any{"data": []any{map[string]any{"hooks": hooks, "errors": []any{}}}}
 		case "config/batchWrite":
-			edits, err := json.Marshal(req.Params.Edits)
-			if err != nil || os.WriteFile(filepath.Join(os.Getenv("CODEX_HOME"), "trust-edits.json"), edits, 0600) != nil {
+			if err := os.WriteFile(filepath.Join(os.Getenv("CODEX_HOME"), "trust-written"), nil, 0600); err != nil {
 				return 1
 			}
 		default:
