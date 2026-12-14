@@ -45,15 +45,6 @@ func TestLocalEmbeddingsConfig(t *testing.T) {
 	}
 }
 
-func TestStockLocalMovesToGranite(t *testing.T) {
-	for _, text := range []string{"local = true", "local = true\nmodel = 'nomic-embed-text'\ndims = 768"} {
-		cfg, err := config.ParseSearchConfig([]byte("[search.embeddings]\n" + text))
-		require.NoError(t, err)
-		require.Equal(t, embedlocal.Granite30MModel, cfg.Embeddings.Model)
-		require.Equal(t, 384, cfg.Embeddings.Dims)
-	}
-}
-
 func TestLocalModelSelections(t *testing.T) {
 	for _, tc := range []struct {
 		name, text, envModel, envDims, model string

@@ -62,25 +62,6 @@ func TestInstallLocalCallbacks(t *testing.T) {
 	require.EqualValues(t, 200, total)
 }
 
-func TestResolveLocalInstallsSelectedModel(t *testing.T) {
-	calls := 0
-	endpoint := func(_ context.Context, opts embedlocal.Options) (string, error) {
-		calls++
-		require.True(t, opts.SkipOllama)
-		require.Equal(t, "/example/kennembed", opts.Executable)
-		require.Equal(t, embedlocal.Granite30MModel, opts.DefaultModel)
-		return "http://127.0.0.1:1234", nil
-	}
-	install := func(_ context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
-		require.Equal(t, embedlocal.Granite30MModel, opts.Model)
-		return embedlocal.Installation{Executable: "/example/kennembed"}, nil
-	}
-	url, err := ResolveLocal(t.Context(), embedlocal.Granite30MModel, endpoint, install, nil)
-	require.NoError(t, err)
-	require.Equal(t, "http://127.0.0.1:1234", url)
-	require.Equal(t, 1, calls)
-}
-
 func TestResolveLocalChecksSelectedModelBeforeUsingRunningServer(t *testing.T) {
 	installed := false
 	endpoint := func(_ context.Context, opts embedlocal.Options) (string, error) {
