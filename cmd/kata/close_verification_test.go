@@ -6,10 +6,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
@@ -123,6 +125,7 @@ func TestCloseAgentEvidenceSummaries(t *testing.T) {
 	})
 	project, err := env.DB.CreateProject(t.Context(), "spoke-project")
 	require.NoError(t, err)
+	var commentUIDs []string
 	for _, tc := range []struct {
 		name, verdict string
 		flags         []string
@@ -146,15 +149,18 @@ func TestCloseAgentEvidenceSummaries(t *testing.T) {
 					} `json:"comment"`
 				}
 				require.NoError(t, json.Unmarshal([]byte(out), &response))
-				require.GreaterOrEqual(t, len(response.Comment.UID), 6)
 				claimUID = response.Comment.UID
-				claim = "c:" + strings.ToLower(claimUID[len(claimUID)-6:])
-				out, err = executeCloseAttachmentCLI(t, env.URL, "--as", "bob", "comment", issue.ShortID, "--"+tc.verdict, claim, "-m", "I checked all gauge readings and compared every row.")
+				commentUIDs = append(commentUIDs, claimUID)
+				claim = "c:" + commentref.Handles(commentUIDs)[claimUID]
+				out, err = executeCloseAttachmentCLI(t, env.URL, "--as", "bob", "comment", issue.ShortID, "--"+tc.verdict, claimUID, "-m", "I checked all gauge readings and compared every row.", "--json")
 				require.NoError(t, err, out)
+				require.NoError(t, json.Unmarshal([]byte(out), &response))
+				commentUIDs = append(commentUIDs, response.Comment.UID)
+				claim = "c:" + commentref.Handles(commentUIDs)[claimUID]
 			}
 			args := []string{"--as", "alice", "close", issue.ShortID}
 			for _, flag := range tc.flags {
-				args = append(args, strings.ReplaceAll(flag, "$claim", claim))
+				args = append(args, strings.ReplaceAll(flag, "$claim", claimUID))
 			}
 			args = append(args, "--agent", "--message", "Compared the gauge readings to every entry in the synthetic daily log.")
 			out, err := executeCloseAttachmentCLI(t, env.URL, args...)
@@ -166,6 +172,13 @@ func TestCloseAgentEvidenceSummaries(t *testing.T) {
 			}
 			require.NoError(t, json.Unmarshal([]byte(shown), &snapshot))
 			require.Len(t, snapshot.CloseEvidence, len(tc.expected))
+			var evidenceLines []string
+			for _, line := range strings.Split(out, "\n") {
+				if strings.HasPrefix(line, "Evidence: ") {
+					evidenceLines = append(evidenceLines, line)
+				}
+			}
+			var wantLines []string
 			for i, expected := range tc.expected {
 				expected = strings.ReplaceAll(expected, "$claim", claim)
 				ev := snapshot.CloseEvidence[i]
@@ -183,8 +196,9 @@ func TestCloseAgentEvidenceSummaries(t *testing.T) {
 				if claim != "" {
 					expected = strings.ReplaceAll(expected, claim, claimUID)
 				}
-				assert.Contains(t, out, "Evidence: "+expected)
+				wantLines = append(wantLines, "Evidence: "+expected)
 			}
+			assert.Equal(t, wantLines, evidenceLines)
 			assert.NotContains(t, out, root)
 			assert.NotContains(t, out, "synthetic log")
 		})
@@ -198,4 +212,35 @@ func TestAgentEvidenceSummariesUseVisibleEventOnly(t *testing.T) {
 		Payload string `json:"payload"`
 	}{Payload: `{"evidence":[{"type":"confirmed"},{"type":"refuted","comment":""},{"type":"file"},{"type":"file","file":{"source":"logs"}},{"type":"test","command":"true"}]}`}
 	require.Equal(t, []string{"test:true"}, agentEvidenceSummaries(m))
+}
+
+func TestCloseAgentEvidenceWithIssueScopedToken(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "gauge.txt"), []byte("synthetic log"), 0o600))
+	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity(), func(cfg *daemon.ServerConfig) {
+		cfg.FileEvidence = config.FileEvidenceConfig{Sources: map[string]config.FileEvidenceSource{"logs": {Root: root}}}
+	})
+	project, err := env.DB.CreateProject(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Scoped gauge", Author: "alice"})
+	require.NoError(t, err)
+	claim, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "alice", Body: "The gauge readings match the log."})
+	require.NoError(t, err)
+	_, _, err = env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "bob", Body: "Checked all gauge readings against every row.", ReplyToUID: claim.UID, ReplyKind: "confirm"})
+	require.NoError(t, err)
+	expiry := time.Now().UTC().Add(time.Hour)
+	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "worker-token", Actor: "worker", AdminActor: db.BootstrapActor, Scope: &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: project.UID, RootIssueUID: issue.UID}, ExpiresAt: &expiry})
+	require.NoError(t, err)
+	t.Setenv("KATA_AUTH_TOKEN", "worker-token")
+	out, err := executeCloseAttachmentCLI(t, env.URL, "close", issue.ShortID, "--done", "--confirmed", claim.UID, "--file", "logs:gauge.txt", "--test", "true", "--agent", "--message", "Compared all gauge readings against the synthetic daily log.")
+	require.NoError(t, err, out)
+	var lines []string
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "Evidence: ") {
+			lines = append(lines, line)
+		}
+	}
+	require.Equal(t, []string{"Evidence: confirmed:" + claim.UID, "Evidence: test:true", "Evidence: file:logs:gauge.txt"}, lines)
+	require.NotContains(t, out, root)
+	require.NotContains(t, out, "synthetic log")
 }
