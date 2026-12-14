@@ -913,7 +913,9 @@ func TestToolsUseBoundDaemonProjectAndActor(t *testing.T) {
 			text, ok := result.Content[0].(*sdkmcp.TextContent)
 			require.True(t, ok, "%T", result.Content[0])
 			var fromText map[string]any
-			require.NoError(t, json.Unmarshal([]byte(text.Text), &fromText))
+			decoder := json.NewDecoder(strings.NewReader(text.Text))
+			decoder.UseNumber()
+			require.NoError(t, decoder.Decode(&fromText))
 			require.Equal(t, structured, fromText)
 			project := structured["project"].(map[string]any)
 			require.Equal(t, "spoke-project", project["name"])
