@@ -610,3 +610,31 @@ func TestBuildRows_FoldsSelectionContextAndDisclosureIntoNavCell(t *testing.T) {
 		t.Fatalf(`unselected context child parent nav = %q, want " ~+"`, rows[2][0])
 	}
 }
+
+func TestListViews_LabelTruncatedIssueCounts(t *testing.T) {
+	useNoColor(t)
+	lm := listModel{
+		issues: []Issue{
+			{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "open issue", Status: "open"},
+			{UID: "01TEST-aaa2", ShortID: "aaa2", Title: "closed issue", Status: "closed"},
+		},
+		truncated: true,
+		status:    "resynced",
+	}
+	chrome := viewChrome{scope: scope{projectName: "kata"}}
+	for name, rendered := range map[string]string{
+		"full":  lm.View(100, 14, chrome),
+		"split": lm.ViewBody(65, 8, chrome),
+		"short": lm.View(100, 4, chrome),
+	} {
+		got := stripANSI(rendered)
+		if !strings.Contains(got, "loaded: 2 · open: 1 · closed: 1") || strings.Contains(got, "all: 2") {
+			t.Errorf("%s view should label counts as partial:\n%s", name, got)
+		}
+	}
+
+	lm.truncated = false
+	got := stripANSI(lm.View(100, 14, chrome))
+	assertContainsAll(t, got, "open: 1 · closed: 1 · all: 2")
+	assertStringsLack(t, got, "loaded: 2")
+}

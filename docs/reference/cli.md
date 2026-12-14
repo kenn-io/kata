@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-12
+last_edited: 2026-12-14
 ---
 
 # CLI reference
@@ -2383,8 +2383,9 @@ a note counts the rest; see
 
 By default, `kata tui` loads up to 2,000 issues into the list view. Pass
 `--limit N` for one run or set `[tui] limit` in `<KATA_HOME>/config.toml` to
-change the cap (`0` disables the limit). `kata tui` asks for confirmation when
-you press `q`. To quit immediately, set `[tui] confirm_quit = false`; see
+change the cap (`0` disables the limit). When the cap leaves issues out, the
+header labels the counts as **loaded**, not project totals. `kata tui` asks for
+confirmation when you press `q`. To quit immediately, set `[tui] confirm_quit = false`; see
 [TUI preferences](configuration.md#tui-preferences).
 
 ### Diagnosing setup

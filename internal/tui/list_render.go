@@ -277,12 +277,14 @@ func renderStatsLine(width int, c issueCounts, f ListFilter, input inputState, n
 }
 
 // statsCountsText reads the open/closed/all counts from issueCounts
-// and renders them as `open: N · closed: N · all: N`. Empty issues
-// renders as "no issues" so the line never goes blank when the user
-// has the empty-state hint visible.
+// and labels counts from a truncated working set as loaded. A complete
+// empty list renders as "no issues" instead of a blank stats line.
 func statsCountsText(c issueCounts) string {
 	if c.all == 0 {
 		return "no issues"
+	}
+	if c.truncated {
+		return fmt.Sprintf("loaded: %d · open: %d · closed: %d", c.all, c.open, c.closed)
 	}
 	return fmt.Sprintf("open: %d · closed: %d · all: %d", c.open, c.closed, c.all)
 }
@@ -440,10 +442,11 @@ func stripANSI(s string) string { return textsafe.StripANSI(s) }
 // lm.issues slice. Used by the title bar.
 type issueCounts struct {
 	open, closed, deleted, all int
+	truncated                  bool
 }
 
 func (lm listModel) issueCounts() issueCounts {
-	c := issueCounts{all: len(lm.issues)}
+	c := issueCounts{all: len(lm.issues), truncated: lm.truncated}
 	for _, iss := range lm.issues {
 		if iss.DeletedAt != nil {
 			c.deleted++
