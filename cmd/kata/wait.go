@@ -29,13 +29,14 @@ import (
 // the task scope is limited to this file.
 const ExitWaitTimeout = 8
 
-// ExitWaitCanceled signals caller cancellation, including Ctrl-C.
+// ExitWaitCanceled signals caller cancellation, including SIGINT and SIGTERM.
 const ExitWaitCanceled = 130
 
 // kindTimeout is the errKind carried by the timeout cliError so the --agent
 // and --json error surfaces classify a wait timeout as "timeout" rather than
 // a generic internal failure.
 const kindTimeout errKind = "timeout"
+const kindCanceled errKind = "canceled"
 
 const (
 	// defaultWaitPollInterval keeps the human default gentle; tests pass tiny
@@ -193,7 +194,8 @@ KATA_INBOX_USER selects an inbox; otherwise your actor and teammate select it.
 With multiple refs, --all (default) waits for every ref and --any returns as
 soon as the first fires. On --timeout expiry the still-pending refs are reported
 and the command exits with a dedicated exit code (` + fmt.Sprint(ExitWaitTimeout) + `).
-Ctrl-C cancels the wait with error kind "canceled" and exit code ` + fmt.Sprint(ExitWaitCanceled) + `.
+SIGINT (Ctrl-C) and SIGTERM cancel the wait with error kind "canceled"
+and exit code ` + fmt.Sprint(ExitWaitCanceled) + `.
 
 The --json output is a single object:
 
@@ -450,9 +452,9 @@ func waitTimeoutError(timeout time.Duration, pending []string) *cliError {
 
 func waitCanceledError() *cliError {
 	return &cliError{
-		Message:  "wait canceled",
-		Kind:     "canceled",
-		Code:     "canceled",
+		Message:  "interrupted by caller",
+		Kind:     kindCanceled,
+		Code:     string(kindCanceled),
 		ExitCode: ExitWaitCanceled,
 		cause:    context.Canceled,
 	}
@@ -484,6 +486,21 @@ func waitSetupError(
 	return waitTimeoutError(timeout, pending)
 }
 
+// pollStopped reports a wait timeout as (true, nil) so the caller can
+// report pending refs. If cancellation won the race, ctx.Err() stays
+// Canceled even when the poller resumes after the deadline.
+func (r waitRun) pollStopped(ctx context.Context) (bool, error) {
+	expired := r.expired()
+	err := ctx.Err()
+	if errors.Is(err, context.Canceled) {
+		return true, waitCanceledError()
+	}
+	if expired {
+		return true, nil
+	}
+	return err != nil, err
+}
+
 // waitPollLoop polls the still-pending targets on run.poll cadence until the
 // join condition is met, run's deadline passes, or the context is cancelled.
 // It returns an error only for a hard failure (context cancellation or a ref
@@ -502,9 +519,6 @@ func waitPollLoop(
 	reporter *waitReporter,
 ) error {
 	for !waitComplete(targets, run.join) {
-		if run.expired() {
-			return nil // timed out; caller detects via waitComplete
-		}
 		sleep := run.poll
 		if !run.deadline.IsZero() {
 			if rem := time.Until(run.deadline); rem < sleep {
@@ -514,21 +528,11 @@ func waitPollLoop(
 		if sleep > 0 {
 			select {
 			case <-ctx.Done():
-				if errors.Is(ctx.Err(), context.Canceled) {
-					return waitCanceledError()
-				}
-				if run.expired() {
-					return nil // timed out during the sleep
-				}
-				return ctx.Err()
 			case <-time.After(sleep):
 			}
 		}
-		// Re-check the deadline before fetching: the sleep above is clamped to
-		// land on the deadline, so without this a whole extra poll pass would
-		// fire after --timeout had already elapsed.
-		if run.expired() {
-			return nil // timed out during the sleep
+		if stopped, err := run.pollStopped(ctx); stopped {
+			return err
 		}
 		for _, t := range targets {
 			if t.state != targetPending {
@@ -536,15 +540,9 @@ func waitPollLoop(
 			}
 			st, msg, err := waitFetchState(ctx, client, baseURL, t)
 			if err != nil {
-				if errors.Is(ctx.Err(), context.Canceled) {
-					return waitCanceledError()
-				}
-				// A fetch cut short by the wait deadline is a timeout, not a
-				// fetch failure: bail to the clean timeout result rather than
-				// counting it toward the consecutive-failure budget (which would
-				// otherwise surface ExitInternal after prior transient errors).
-				if run.expired() {
-					return nil
+				// An interrupted fetch does not count toward the retry budget.
+				if stopped, stopErr := run.pollStopped(ctx); stopped {
+					return stopErr
 				}
 				if classifyFetchErr(err) {
 					// Permanent daemon error (e.g. a deleted issue's 404).

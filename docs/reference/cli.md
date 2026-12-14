@@ -86,7 +86,7 @@ Kata writes errors to stderr in your selected output mode.
 | 6 | Confirmation required. |
 | 7 | Daemon unavailable, federation offline, claim pending, or server busy. |
 | 8 | Wait timeout. |
-| 130 | The caller canceled `kata wait`, for example with Ctrl-C. |
+| 130 | The caller canceled `kata wait`, including via SIGINT (Ctrl-C) or SIGTERM. |
 
 If you cancel `kata wait`, `--agent` reports `ERR wait canceled` and `--json`
 sets both `error.kind` and `error.code` to `canceled`. A wait that reaches
