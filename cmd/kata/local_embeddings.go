@@ -670,15 +670,12 @@ func sharedNomicFallback(ctx context.Context, store db.Storage, current config.E
 		if pinErr != nil && !errors.Is(pinErr, db.ErrNotFound) {
 			return current, nil, "", false, pinErr
 		}
-		if pin.AuthorityUID == store.InstanceUID() {
-			return current, nil, "", false, nil
-		}
 		producer, err := db.ProjectEmbeddingProducerFromMetadata(project.Metadata)
 		if err != nil {
 			slog.Warn("could not read project embedding producer", "project_uid", project.UID, "err", err)
 			continue
 		}
-		if errors.Is(pinErr, db.ErrNotFound) && (producer == nil || producer.ProducerInstanceUID == store.InstanceUID()) {
+		if (pin.AuthorityUID == store.InstanceUID() || errors.Is(pinErr, db.ErrNotFound)) && (producer == nil || producer.ProducerInstanceUID == store.InstanceUID()) {
 			return current, nil, "", false, nil
 		}
 		if producer != nil && producer.Recipe == recipe {

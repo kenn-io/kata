@@ -139,4 +139,13 @@ func TestSharedNomicFallback(t *testing.T) {
 	_, _, _, use, err = sharedNomicFallback(ctx, store, current, filepath.Join(home, "kata.db"))
 	require.NoError(t, err)
 	require.False(t, use)
+	project = root
+	setProducer(other, recipe)
+	_, _, _, use, err = sharedNomicFallback(ctx, store, current, filepath.Join(home, "kata.db"))
+	require.NoError(t, err)
+	require.True(t, use, "a root follows its remote producer's stock Nomic recipe")
+	setProducer(store.InstanceUID(), recipe)
+	_, _, _, use, err = sharedNomicFallback(ctx, store, current, filepath.Join(home, "kata.db"))
+	require.NoError(t, err)
+	require.False(t, use, "a root producing its own vectors moves to Granite")
 }
