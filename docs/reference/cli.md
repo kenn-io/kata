@@ -814,6 +814,8 @@ kata list --all [--status open|closed|all] [--sort oldest|created] [--limit N]
 kata show <issue-ref> [--render]
 kata show <issue-ref> [--thread COMMENT | --inbound[=AUTHOR[/TEAMMATE]]]
                      [--kind reply|confirm|refute|supersede] [--since COMMENT]
+                     [--comments all|index|none]
+kata show <issue-ref> --comment COMMENT|last
 kata status <issue-ref>
 kata search <query> [--limit N] [--include-deleted]
 kata search <query> [--lexical [--cursor CURSOR] | --hybrid | --semantic]
@@ -833,6 +835,15 @@ You cannot combine `--render` with `--json` or `--agent`. Redirected output and
 pipelines, including `kata show <issue-ref> --render | less -R`, intentionally
 stay plain text. This version has no force-render option for non-terminal
 output.
+
+`--comments index` lists the comments one row each (handle, author, time, size
+and the start of the text) instead of printing them, and `--comments none`
+leaves them out. `--comment` prints only the named comment, or the newest with
+`last`, without the description; it cannot be combined with `--thread`,
+`--inbound`, `--since` or `--comments`. Both work in human and agent output;
+`--json` rejects them because it always returns every comment. In agent output,
+long issues also get a comment index and, under omp, wrapped lines; see
+[Agent output format](agent-output.md#wrapped-text).
 
 `kata show --json` returns `.issue.labels` as a string array, matching the shape
 of `.issues[].labels` from `kata list --json`. On `show`, the key is always

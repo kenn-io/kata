@@ -255,13 +255,13 @@ func TestAgentValue_Quoting(t *testing.T) {
 }
 
 func TestAgentFencedText_ExtendsFenceForBackticks(t *testing.T) {
-	got := agentFencedText("``` inside")
+	got := agentFencedText("``` inside", 0)
 	assert.Contains(t, got, "````text\n")
 	assert.True(t, strings.HasSuffix(got, "\n````\n"))
 }
 
 func TestAgentFencedText_ChoosesFenceAfterSanitizing(t *testing.T) {
-	got := agentFencedText("``\x00` inside")
+	got := agentFencedText("``\x00` inside", 0)
 	assert.Contains(t, got, "````text\n")
 	assert.Contains(t, got, "``` inside")
 	assert.True(t, strings.HasSuffix(got, "\n````\n"))

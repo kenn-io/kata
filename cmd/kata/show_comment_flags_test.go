@@ -1,0 +1,137 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/testenv"
+)
+
+func createShowFlagsIssue(t *testing.T, env *testenv.Env, pid int64, body string, comments ...string) (db.Issue, []db.Comment) {
+	t.Helper()
+	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
+		ProjectID: pid, Title: "Long discussion", Body: body, Author: "tester",
+	})
+	require.NoError(t, err)
+	created := make([]db.Comment, 0, len(comments))
+	for _, text := range comments {
+		c, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "tester", Body: text})
+		require.NoError(t, err)
+		created = append(created, c)
+	}
+	return issue, created
+}
+
+func TestShowCommentFlagReadsOneComment(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	issue, comments := createShowFlagsIssue(t, env, pid, "issue body text", "first comment", "second comment")
+
+	last := runCLI(t, env, dir, "--agent", "show", issue.ShortID, "--comment", "last")
+	assert.True(t, strings.HasPrefix(last, "OK show "+issue.ShortID+"\n"))
+	assert.Contains(t, last, "```text\nsecond comment\n```")
+	assert.NotContains(t, last, "first comment")
+	assert.NotContains(t, last, "issue body text")
+
+	first := runCLI(t, env, dir, "--agent", "show", issue.ShortID, "--comment", strings.ToLower(comments[0].UID))
+	assert.Contains(t, first, "first comment")
+	assert.NotContains(t, first, "second comment")
+
+	human := runCLI(t, env, dir, "show", issue.ShortID, "--comment", "last")
+	assert.Contains(t, human, "second comment")
+	assert.NotContains(t, human, "first comment")
+	assert.NotContains(t, human, "issue body text")
+
+	_, err := runCLICapture(t, env, dir, "--agent", "show", issue.ShortID, "--comment", "c:zzzzzz")
+	cliErr := requireCLIError(t, err, ExitUsage)
+	assert.Contains(t, cliErr.Message, `"c:zzzzzz"`)
+}
+
+func TestShowCommentFlagsRejectStructuredAndCombinedSelections(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	issue, comments := createShowFlagsIssue(t, env, pid, "body", "only comment")
+
+	for _, args := range [][]string{
+		{"--json", "show", issue.ShortID, "--comments", "index"},
+		{"--json", "show", issue.ShortID, "--comment", "last"},
+		{"show", issue.ShortID, "--comments", "some"},
+	} {
+		_, err := runCLICapture(t, env, dir, args...)
+		cliErr := requireCLIError(t, err, ExitUsage)
+		assert.Contains(t, cliErr.Message, "--comment", "args %v", args)
+	}
+
+	out, err := runCLICapture(t, env, dir, "show", issue.ShortID, "--comment", "last", "--thread", comments[0].UID)
+	require.Error(t, err)
+	assert.Contains(t, out+err.Error(), "comment")
+	assert.Contains(t, out+err.Error(), "thread")
+}
+
+func TestShowCommentsIndexInHumanOutput(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	issue, _ := createShowFlagsIssue(t, env, pid, "body", "a comment worth indexing\nwith a second line")
+
+	out := runCLI(t, env, dir, "show", issue.ShortID, "--comments", "index")
+
+	assert.Contains(t, out, "--- comment index ---")
+	assert.Regexp(t, `(?m)^c:[0-9a-z]{6,26}  tester  \S+  43 bytes  a comment worth indexing$`, out)
+	assert.NotContains(t, out, "with a second line")
+}
+
+func TestShowAgentThreadCapNextContinuesTheThread(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	issue, root := createShowFlagsIssue(t, env, pid, "body", "thread root")
+	for i := 1; i <= 51; i++ {
+		_, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{
+			IssueID: issue.ID, Author: "tester", Body: fmt.Sprintf("reply %02d", i),
+			ReplyToUID: root[0].UID, ReplyKind: "reply",
+		})
+		require.NoError(t, err)
+	}
+
+	out := runCLI(t, env, dir, "--agent", "show", issue.ShortID, "--thread", root[0].UID)
+
+	require.Contains(t, out, "\nComments truncated: true\nNext: ")
+	assert.Contains(t, out, "reply 49")
+	assert.NotContains(t, out, "reply 50")
+	next := out[strings.Index(out, "Next: ")+len("Next: "):]
+	next = next[:strings.IndexByte(next+"\n", '\n')]
+	args := retryShellArgs(t, next)
+	require.GreaterOrEqual(t, len(args), 3)
+	assert.Equal(t, []string{"show", "--since"}, args[:2])
+	assert.Equal(t, []string{"--agent", "--thread", root[0].UID, "--", issue.ShortID}, args[len(args)-5:])
+
+	rest := runCLI(t, env, dir, args...)
+	assert.Contains(t, rest, "reply 50")
+	assert.Contains(t, rest, "reply 51")
+	assert.NotContains(t, rest, "reply 49")
+}
+
+func TestShowAgentWrapsInOMPAndWarnsOnBadSettings(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	t.Setenv("KATA_HOME", t.TempDir())
+	paragraph := strings.TrimSpace(strings.Repeat("alpha beta gamma ", 400)) // 6,799 bytes on one line
+	issue, _ := createShowFlagsIssue(t, env, pid, paragraph, paragraph, paragraph, "short last comment")
+	t.Setenv("OMPCODE", "1")
+	t.Setenv("KATA_AGENT_INDEX_THRESHOLD", "100")
+
+	out, err := runCLICapture(t, env, dir, "--agent", "show", issue.ShortID)
+
+	require.NoError(t, err)
+	assert.Contains(t, out, `warning: ignoring KATA_AGENT_INDEX_THRESHOLD="100"`)
+	assert.Contains(t, out, "Comment-Index:\n")
+	assert.Contains(t, out, "Body-Wrapped: true\n")
+	assert.Contains(t, out, "short last comment")
+	words := 0
+	for line := range strings.SplitSeq(out, "\n") {
+		if strings.HasPrefix(line, "- ") { // field rows (and index excerpts) stay whole
+			continue
+		}
+		assert.LessOrEqual(t, len(line), 720, "line %q", line)
+		words += strings.Count(line, "alpha")
+	}
+	assert.Equal(t, 3*400, words, "every word of the body and both long comments is printed")
+}

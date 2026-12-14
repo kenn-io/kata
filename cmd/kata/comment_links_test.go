@@ -64,7 +64,7 @@ func TestPartialBacklinkEvidenceIsVisibleInHumanAndAgentOutput(t *testing.T) {
 	require.NoError(t, printCommentAnnotations(&human, response.Comments[0]))
 	require.Contains(t, human.String(), "More replies may be available")
 	var agent strings.Builder
-	require.NoError(t, printShowAgent(&agent, response, "example-project", "show"))
+	require.NoError(t, printShowAgent(&agent, response, "example-project", "show", showView{}))
 	require.Contains(t, agent.String(), "backlinks_truncated=true")
 }
 
@@ -179,6 +179,6 @@ func TestAgentCrossIssueThreadHandle(t *testing.T) {
 	b.Issue.UID = "root-issue"
 	b.Comments = []cliShowComment{{UID: "01BBBBBBBBBBBBBBBBBBBBBBBB", IssueUID: "other-issue", IssueShortID: "abcd", Handle: "c:bbbbbb", Author: "worker", Body: "Answer"}}
 	var out strings.Builder
-	require.NoError(t, printShowAgent(&out, b, "example-project", "show"))
+	require.NoError(t, printShowAgent(&out, b, "example-project", "show", showView{}))
 	require.Contains(t, out.String(), "abcd:bbbbbb", "thread comment's advertised handle must resolve from shown issue")
 }

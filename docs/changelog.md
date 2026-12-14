@@ -10,6 +10,15 @@ All notable changes to kata, grouped by release. Versioned releases start with
 ## Unreleased
 
 - Use model-specific query and document prefixes for named embedding servers known to Kit. Existing Nomic users following a named server will rebuild their index once after upgrading.
+- `kata show --agent` and `kata next --full --agent` fit agent harnesses that
+  cut long output: under omp, which cuts lines at 768 bytes, description and
+  comment lines wrap at 720 bytes with Markdown kept intact, and an output over
+  16 KiB lists every comment in a `Comment-Index:` after the description.
+  Elsewhere lines stay whole unless `[agent_output]` or `KATA_AGENT_LINE_WIDTH`
+  sets a width. `kata show --comment <handle|last>` reads one comment and
+  `--comments index|none` lists or skips them; `--json` is unchanged. A capped
+  `--thread` now prints a `Next:` command in agent output. See
+  [Agent output format](reference/agent-output.md#wrapped-text).
 
 - Follow Kata’s recorded shared embedding server with `kata daemon local-embeddings --server`, `--model`, and `--dimension`.
 

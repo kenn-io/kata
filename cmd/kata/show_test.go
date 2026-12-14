@@ -137,7 +137,7 @@ func TestPrintShowHumanIndentsRenderedCommentWithANSIWidth(t *testing.T) {
 	}
 	var out bytes.Buffer
 
-	require.NoError(t, printShowHuman(&out, response, "example-workspace", fields))
+	require.NoError(t, printShowHuman(&out, response, "example-workspace", fields, showView{}))
 	plain := textsafe.StripANSI(out.String())
 	prefix := "01COMMENT user-b: "
 	assert.Contains(t, plain, prefix+"first\n"+strings.Repeat(" ", ansi.StringWidth(prefix))+"second\n")
@@ -156,12 +156,12 @@ func TestShowCommentTeammatesRemainSeparateAndVisible(t *testing.T) {
     }`), &response))
 
 	var human bytes.Buffer
-	require.NoError(t, printShowHuman(&human, response, "example-workspace", nil))
+	require.NoError(t, printShowHuman(&human, response, "example-workspace", nil, showView{}))
 	assert.Contains(t, human.String(), "01COMMENT1 coordinator / teammate-1: first")
 	assert.Contains(t, human.String(), "01COMMENT2 coordinator / teammate-2: second")
 
 	var agent bytes.Buffer
-	require.NoError(t, printShowAgent(&agent, response, "example-workspace", "show"))
+	require.NoError(t, printShowAgent(&agent, response, "example-workspace", "show", showView{}))
 	assert.Contains(t, agent.String(), "author=coordinator teammate=teammate-1 created_at=2026-09-13T12:00:00Z")
 	assert.Contains(t, agent.String(), "author=coordinator teammate=teammate-2 created_at=2026-09-13T12:01:00Z")
 }
@@ -176,7 +176,7 @@ func TestRenderAndPrintShowHumanDoesNotPrintPartialRecord(t *testing.T) {
 	var out bytes.Buffer
 
 	err := renderAndPrintShowHuman(
-		t.Context(), &out, response, "example-workspace", renderer, 80,
+		t.Context(), &out, response, "example-workspace", renderer, 80, showView{},
 	)
 	require.Error(t, err)
 	assert.Empty(t, out.String())

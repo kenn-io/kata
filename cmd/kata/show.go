@@ -2,12 +2,17 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
+	"runtime"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,6 +31,7 @@ import (
 func newShowCmd() *cobra.Command {
 	var render, planningDates bool
 	var selectors commentref.Options
+	var comments, comment string
 	cmd := &cobra.Command{
 		Use:   "show <issue-ref>",
 		Short: "show issue + comments",
@@ -37,7 +43,9 @@ Redirects and pipelines, including "| less -R", keep plain output.`,
   kata show example-project#abc4 --json`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runShow(cmd, args[0], "show", showRunOptions{Render: render, PlanningDates: planningDates, Selectors: selectors})
+			return runShow(cmd, args[0], "show", showRunOptions{
+				Render: render, PlanningDates: planningDates, Selectors: selectors, Comments: comments, Comment: comment,
+			})
 		},
 	}
 	cmd.Flags().BoolVar(&planningDates, "planning-dates", false, "read native planning date values and resolved instants (requires --json)")
@@ -47,6 +55,11 @@ Redirects and pipelines, including "| less -R", keep plain output.`,
 	cmd.Flags().StringVar(&selectors.Kind, "kind", "", "filter thread or inbound by reply kind")
 	cmd.Flags().StringVar(&selectors.Since, "since", "", "show comments strictly after a comment reference")
 	cmd.MarkFlagsMutuallyExclusive("thread", "inbound")
+	cmd.Flags().StringVar(&comments, "comments", "", "print comments in full, as an index of one row each, or not at all (all|index|none; default all)")
+	cmd.Flags().StringVar(&comment, "comment", "", "show one comment without the description: a comment reference, or last for the newest")
+	for _, other := range []string{"thread", "inbound", "since", "comments"} {
+		cmd.MarkFlagsMutuallyExclusive("comment", other)
+	}
 	cmd.Flags().BoolVar(&render, "render", false, "render description and comment Markdown on a terminal")
 	return cmd
 }
@@ -55,6 +68,18 @@ type showRunOptions struct {
 	Render        bool
 	PlanningDates bool
 	Selectors     commentref.Options
+	// Comments is --comments: "", "all", "index" or "none".
+	Comments string
+	// Comment is --comment: a comment reference or "last".
+	Comment string
+}
+
+// showView is what a show prints beyond the issue's own fields.
+type showView struct {
+	comments   string // "", "all", "index" or "none"
+	oneComment bool   // --comment: the selected comment, without the body
+	agent      agentOutputSettings
+	next       string // agent output: the command that continues a capped thread
 }
 
 func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOptions) error {
@@ -67,6 +92,14 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 			Kind:     kindUsage,
 			ExitCode: ExitUsage,
 		}
+	}
+	if (opts.Comments != "" || opts.Comment != "") && currentOutputMode() == outputJSON {
+		return &cliError{Message: "--comments and --comment need human or agent output; --json always prints every comment", Kind: kindUsage, ExitCode: ExitUsage}
+	}
+	switch opts.Comments {
+	case "", "all", "index", "none":
+	default:
+		return &cliError{Message: "--comments must be all, index or none", Kind: kindUsage, ExitCode: ExitUsage}
 	}
 	ctx, baseURL, pid, ref, err := resolveIssueRefForCommand(cmd, issueRef)
 	if err != nil {
@@ -151,13 +184,36 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 		return err
 	}
 	b.Recurrence = recurrence
+	view := showView{comments: opts.Comments, oneComment: opts.Comment != ""}
+	if view.oneComment {
+		c, err := selectShowComment(b, ref.ProjectName, opts.Comment)
+		if err != nil {
+			return err
+		}
+		b.Comments, b.CommentsTruncated = []cliShowComment{c}, false
+	}
 	if mode == outputAgent {
-		return printShowAgent(cmd.OutOrStdout(), b, ref.ProjectName, agentOperation)
+		view.agent = resolveAgentOutput(func(message string) {
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "warning: "+message)
+		})
+		if b.CommentsTruncated && len(b.Comments) > 0 {
+			last := b.Comments[len(b.Comments)-1]
+			since := cmp.Or(commentref.HandleForIssue(last.Handle, last.IssueUID, last.IssueShortID, b.Issue.UID), last.UID)
+			commands, err := retryCommand(cmd, "show", []string{"--since", since}, []string{"thread", "kind", "comments"})
+			if err != nil {
+				return err
+			}
+			view.next = commands.POSIX
+			if runtime.GOOS == "windows" {
+				view.next = commands.PowerShell
+			}
+		}
+		return printShowAgent(cmd.OutOrStdout(), b, ref.ProjectName, agentOperation, view)
 	}
 	out := cmd.OutOrStdout()
 	terminal, shouldRender := outputTerminal(out)
 	if !opts.Render || !shouldRender {
-		return printShowHuman(out, b, ref.ProjectName, nil)
+		return printShowHuman(out, b, ref.ProjectName, nil, view)
 	}
 
 	display, err := config.ReadDisplayConfig()
@@ -168,8 +224,37 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 	width := terminalWidth(terminal)
 	renderer := configuredShowMarkdownRenderer(display, rows)
 	return renderAndPrintShowHuman(
-		cmd.Context(), rows.downsample(out), b, ref.ProjectName, renderer, width,
+		cmd.Context(), rows.downsample(out), b, ref.ProjectName, renderer, width, view,
 	)
+}
+
+// selectShowComment picks --comment's comment from the issue's comments: the
+// newest for "last", otherwise the one its reference names.
+func selectShowComment(b showResponseForCLI, project, input string) (cliShowComment, error) {
+	usage := func(message string) error { return &cliError{Message: message, Kind: kindUsage, ExitCode: ExitUsage} }
+	if input == "last" {
+		if len(b.Comments) == 0 {
+			return cliShowComment{}, usage(b.Issue.ShortID + " has no comments")
+		}
+		return b.Comments[len(b.Comments)-1], nil
+	}
+	records := make([]commentref.Record, len(b.Comments))
+	for i, c := range b.Comments {
+		records[i].UID = c.UID
+		records[i].IssueUID = cmp.Or(c.IssueUID, b.Issue.UID)
+		records[i].IssueShortID = c.IssueShortID
+	}
+	found, err := commentref.Resolve(records, b.Issue.UID, input, project)
+	switch {
+	case errors.Is(err, commentref.ErrNotFound):
+		return cliShowComment{}, usage(fmt.Sprintf("--comment %q matches no comment on %s", input, b.Issue.ShortID))
+	case errors.Is(err, commentref.ErrAmbiguous):
+		return cliShowComment{}, usage(fmt.Sprintf("--comment %q matches more than one comment on %s; use the full comment UID", input, b.Issue.ShortID))
+	case err != nil:
+		return cliShowComment{}, usage(fmt.Sprintf("--comment %q: %v", input, err))
+	}
+	i := slices.IndexFunc(b.Comments, func(c cliShowComment) bool { return c.UID == found.UID })
+	return b.Comments[i], nil
 }
 
 func printShowHuman(
@@ -177,6 +262,7 @@ func printShowHuman(
 	b showResponseForCLI,
 	subjectProject string,
 	rendered *renderedShowFields,
+	view showView,
 ) error {
 	status := b.Issue.Status
 	if status == "closed" {
@@ -216,7 +302,7 @@ func printShowHuman(
 			return err
 		}
 	}
-	if b.Issue.Body != "" {
+	if b.Issue.Body != "" && !view.oneComment {
 		if _, err := fmt.Fprintln(out); err != nil {
 			return err
 		}
@@ -232,7 +318,19 @@ func printShowHuman(
 			}
 		}
 	}
-	if len(b.Comments) > 0 {
+	if len(b.Comments) > 0 && view.comments == "index" {
+		if _, err := fmt.Fprintln(out, "\n--- comment index ---"); err != nil {
+			return err
+		}
+		for _, c := range b.Comments {
+			identity := cmp.Or(commentref.HandleForIssue(c.Handle, c.IssueUID, c.IssueShortID, b.Issue.UID), c.UID)
+			if _, err := fmt.Fprintf(out, "%s  %s  %s  %d bytes  %s\n", textsafe.Line(identity),
+				textsafe.Line(authorname.Display(c.Author)), textsafe.Line(c.CreatedAt), len(c.Body), commentExcerpt(c.Body)); err != nil {
+				return err
+			}
+		}
+	}
+	if len(b.Comments) > 0 && view.comments != "index" && view.comments != "none" {
 		if _, err := fmt.Fprintln(out, "\n--- comments ---"); err != nil {
 			return err
 		}
@@ -500,12 +598,13 @@ func renderAndPrintShowHuman(
 	subjectProject string,
 	renderer showMarkdownRenderer,
 	width int,
+	view showView,
 ) error {
 	rendered, err := renderShowFields(ctx, response, renderer, width)
 	if err != nil {
 		return err
 	}
-	return printShowHuman(out, response, subjectProject, &rendered)
+	return printShowHuman(out, response, subjectProject, &rendered, view)
 }
 
 func showCommentPrefix(uid, author, teammate string) string {
@@ -541,7 +640,12 @@ func commentAttribution(author, teammate string) string {
 	return author + " / " + teammate
 }
 
-func printShowAgent(w io.Writer, b showResponseForCLI, subjectProject, operation string) error {
+// printShowAgent writes the agent record. The fields and body go to head and
+// everything after them to tail, so the comment index can go between them
+// once the whole record's size is known.
+func printShowAgent(out io.Writer, b showResponseForCLI, subjectProject, operation string, view showView) error {
+	var head, tail bytes.Buffer
+	var w io.Writer = &head
 	if _, err := fmt.Fprintf(w, "OK %s %s\n", operation, agentValue(b.Issue.ShortID)); err != nil {
 		return err
 	}
@@ -628,10 +732,13 @@ func printShowAgent(w io.Writer, b showResponseForCLI, subjectProject, operation
 	if err := printShowAgentLeaseViolationLines(w, b.LeaseViolations); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprint(w, "Body:\n", agentFencedText(b.Issue.Body)); err != nil {
-		return err
+	if !view.oneComment {
+		if _, err := fmt.Fprint(w, "Body:\n", agentFencedText(b.Issue.Body, view.agent.lineWidth)); err != nil {
+			return err
+		}
 	}
-	if len(b.Comments) > 0 {
+	w = &tail
+	if len(b.Comments) > 0 && view.comments != "index" && view.comments != "none" {
 		if _, err := fmt.Fprintln(w, "Comments:"); err != nil {
 			return err
 		}
@@ -683,7 +790,7 @@ func printShowAgent(w io.Writer, b showResponseForCLI, subjectProject, operation
 					return err
 				}
 			}
-			if _, err := fmt.Fprint(w, agentFencedText(c.Body)); err != nil {
+			if _, err := fmt.Fprint(w, agentFencedText(c.Body, view.agent.lineWidth)); err != nil {
 				return err
 			}
 		}
@@ -691,6 +798,11 @@ func printShowAgent(w io.Writer, b showResponseForCLI, subjectProject, operation
 	if b.CommentsTruncated {
 		if err := writeAgentField(w, "Comments truncated", "true"); err != nil {
 			return err
+		}
+		if view.next != "" {
+			if err := writeAgentField(w, "Next", view.next); err != nil {
+				return err
+			}
 		}
 	}
 	if len(b.Links) > 0 {
@@ -707,7 +819,54 @@ func printShowAgent(w io.Writer, b showResponseForCLI, subjectProject, operation
 			}
 		}
 	}
-	return nil
+	threshold := view.agent.indexThreshold
+	index := len(b.Comments) > 0 && (view.comments == "index" ||
+		view.comments != "none" && threshold > 0 && head.Len()+tail.Len() > threshold)
+	if _, err := head.WriteTo(out); err != nil {
+		return err
+	}
+	if index {
+		if err := writeAgentCommentIndex(out, b); err != nil {
+			return err
+		}
+	}
+	_, err := tail.WriteTo(out)
+	return err
+}
+
+// writeAgentCommentIndex lists the comments one row each, without bodies, so
+// an agent whose harness cut a long record can fetch the one it needs.
+func writeAgentCommentIndex(w io.Writer, b showResponseForCLI) error {
+	if _, err := fmt.Fprintln(w, "Comment-Index:"); err != nil {
+		return err
+	}
+	for _, c := range b.Comments {
+		handle := commentref.HandleForIssue(c.Handle, c.IssueUID, c.IssueShortID, b.Issue.UID)
+		fields := []agentField{
+			agentOptionalRowField("handle", &handle),
+			agentRowField("uid", c.UID),
+			agentRowField("author", authorname.Display(c.Author)),
+			agentRowField("created_at", c.CreatedAt),
+			agentRowField("bytes", strconv.Itoa(len(c.Body))),
+		}
+		if c.Reply != nil {
+			fields = append(fields, agentRowField("reply_kind", c.Reply.Kind), agentOptionalRowField("reply_to", &c.Reply.Handle))
+		}
+		excerpt := commentExcerpt(c.Body)
+		fields = append(fields, agentOptionalRowField("excerpt", &excerpt))
+		if err := writeAgentKVRow(w, fields...); err != nil {
+			return err
+		}
+	}
+	_, err := fmt.Fprintln(w, "Hint: read one comment with --comment <handle>, or the newest with --comment last")
+	return err
+}
+
+// commentExcerpt is the first 80 bytes of a comment's first line.
+func commentExcerpt(body string) string {
+	line, _, _ := strings.Cut(textsafe.Block(body), "\n")
+	line = strings.TrimSpace(line)
+	return line[:runeFloor(line, 80)]
 }
 
 func assignmentExpiryTimeSuffix(expiresOn *time.Time) string {
