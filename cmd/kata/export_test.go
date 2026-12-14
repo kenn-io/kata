@@ -400,7 +400,8 @@ func TestExportRejectsWorkspaceProfileWithExplicitDSN(t *testing.T) {
 	t.Setenv("KATA_DSN", filepath.Join(home, "kata.db"))
 	output := filepath.Join(home, "workspace.jsonl")
 	_, err := runCmdOutput(t, nil, "export", "--output", output)
-	requireCLIError(t, err, ExitValidation)
+	ce := requireCLIError(t, err, ExitValidation)
+	assert.Contains(t, ce.Message, "workspace")
 	assert.NoFileExists(t, output)
 }
 
@@ -449,6 +450,9 @@ func TestExportActiveProfileInAnotherHome(t *testing.T) {
 	t.Cleanup(cleanup)
 	require.NoError(t, writeRuntimeFor(profileHome, addr))
 	t.Setenv("KATA_HOME", home)
+	// The running daemon still serves the original database until it restarts.
+	require.NoError(t, os.WriteFile(filepath.Join(profileHome, "config.toml"),
+		[]byte(fmt.Sprintf("[storage]\ndsn = %q\n", filepath.Join(profileHome, "next.db"))), 0o600))
 	_, err = runCmdOutput(t, nil, "export", "--output", output)
 	ce = requireCLIError(t, err, ExitValidation)
 	assert.Contains(t, ce.Message, "--allow-running-daemon")
@@ -457,4 +461,42 @@ func TestExportActiveProfileInAnotherHome(t *testing.T) {
 	_, err = runCmdOutput(t, nil, "export", "--allow-running-daemon", "--output", output)
 	require.NoError(t, err)
 	assert.FileExists(t, output)
+}
+
+func TestExportActiveProfileIgnoresMissingDaemonCredential(t *testing.T) {
+	home := setupKataEnv(t)
+	t.Chdir(t.TempDir())
+	t.Setenv("KATA_SERVER", "")
+	t.Setenv("EXAMPLE_DAEMON_TOKEN", "")
+	path := filepath.Join(home, "requested.db")
+	t.Setenv("KATA_DSN", path)
+	d := openKataTestDB(t, path)
+	require.NoError(t, d.Close())
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(fmt.Sprintf(`active_daemon = "work"
+[[daemon]]
+name = "work"
+local = true
+home = %q
+instance_uid = "01HZZZZZZZZZZZZZZZZZZZZZ01"
+token_env = "EXAMPLE_DAEMON_TOKEN"
+`, t.TempDir())), 0o600))
+	output := filepath.Join(home, "export.jsonl")
+	_, err := runCmdOutput(t, nil, "export", "--allow-running-daemon", "--output", output)
+	require.NoError(t, err)
+	assert.FileExists(t, output)
+}
+
+func TestExportActiveProfileRequiresExplicitPostgresSchema(t *testing.T) {
+	home := setupKataEnv(t)
+	t.Chdir(t.TempDir())
+	t.Setenv("KATA_SERVER", "")
+	t.Setenv("KATA_DSN", "postgresql://example@127.0.0.1:1/example")
+	t.Setenv("KATA_POSTGRES_SCHEMA", "  ")
+	writeActiveExportProfile(t, home, t.TempDir(), "01HZZZZZZZZZZZZZZZZZZZZZ01")
+	_, err := inspectHostLocalStorage(t.Context(), true)
+	ce := requireCLIError(t, err, ExitValidation)
+	assert.Contains(t, ce.Message, "KATA_POSTGRES_SCHEMA")
+	t.Setenv("KATA_POSTGRES_SCHEMA", "kata")
+	_, err = inspectHostLocalStorage(t.Context(), true)
+	require.NoError(t, err)
 }

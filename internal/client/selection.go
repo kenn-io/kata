@@ -45,20 +45,52 @@ func InspectTelemetryTarget(ctx context.Context, start, name string) string {
 	return TelemetryTargetKey(selection.Resolved)
 }
 
+type catalogSelection struct {
+	entry      config.CatalogDaemonConfig
+	source     DaemonSource
+	sourcePath string
+}
+
+// InspectStorageSelection returns the selected source and any local profile home
+// without resolving that profile's credentials or reading its storage settings.
+// Direct storage operations use the requested database's runtime namespace.
+func InspectStorageSelection(ctx context.Context, start string) (DaemonSource, string, error) {
+	target, err := selectCatalogEntry(ctx, start, "")
+	if err != nil {
+		return DaemonSourceUnknown, "", err
+	}
+	if target.entry.Home != "" {
+		return target.source, target.entry.Home, nil
+	}
+	selection, err := target.inspect(ctx, start, false)
+	if err != nil {
+		return DaemonSourceUnknown, "", err
+	}
+	return selection.Resolved.Source, "", nil
+}
+
 func inspectSelection(ctx context.Context, start, name string, keepActiveLocalCatalogCredential bool) (DaemonSelection, error) {
+	target, err := selectCatalogEntry(ctx, start, name)
+	if err != nil {
+		return DaemonSelection{}, err
+	}
+	return target.inspect(ctx, start, keepActiveLocalCatalogCredential)
+}
+
+func selectCatalogEntry(ctx context.Context, start, name string) (catalogSelection, error) {
 	source := DaemonSourceNamedCatalog
 	sourcePath := ""
 	name = strings.TrimSpace(name)
 	if name == "" && os.Getenv(remoteServerEnvVar) == "" {
 		root, path, ok, err := config.FindLocalConfig(ctx, start)
 		if err != nil {
-			return DaemonSelection{}, err
+			return catalogSelection{}, err
 		}
 		workspaceURL := false
 		if ok {
 			local, err := config.ReadLocalConfig(root)
 			if err != nil {
-				return DaemonSelection{}, err
+				return catalogSelection{}, err
 			}
 			workspaceURL = local.Server.URL != ""
 			if local.Server.Daemon != "" {
@@ -70,7 +102,7 @@ func inspectSelection(ctx context.Context, start, name string, keepActiveLocalCa
 		if name == "" && !workspaceURL {
 			cfg, err := config.ReadDaemonCatalogAndAuthPolicy()
 			if err != nil {
-				return DaemonSelection{}, err
+				return catalogSelection{}, err
 			}
 			name = cfg.ActiveDaemon
 			source = DaemonSourceActiveDaemon
@@ -82,17 +114,25 @@ func inspectSelection(ctx context.Context, start, name string, keepActiveLocalCa
 			var err error
 			sourcePath, err = config.DaemonConfigPath()
 			if err != nil {
-				return DaemonSelection{}, err
+				return catalogSelection{}, err
 			}
 		}
 		cfg, err := config.ReadDaemonCatalogAndAuthPolicy()
 		if err != nil {
-			return DaemonSelection{}, err
+			return catalogSelection{}, err
 		}
 		entry, ok := cfg.CatalogDaemon(name)
 		if !ok {
-			return DaemonSelection{}, fmt.Errorf("%w: %q", ErrNamedDaemonNotFound, name)
+			return catalogSelection{}, fmt.Errorf("%w: %q", ErrNamedDaemonNotFound, name)
 		}
+		return catalogSelection{entry: entry, source: source, sourcePath: sourcePath}, nil
+	}
+	return catalogSelection{}, nil
+}
+
+func (target catalogSelection) inspect(ctx context.Context, start string, keepActiveLocalCatalogCredential bool) (DaemonSelection, error) {
+	entry, source, sourcePath := target.entry, target.source, target.sourcePath
+	if name := entry.Name; name != "" {
 		if entry.Home == "" && entry.Local && source == DaemonSourceActiveDaemon && !keepActiveLocalCatalogCredential {
 			return DaemonSelection{Resolved: ResolvedDaemon{Source: DaemonSourceLocalRuntime}.withGlobalAuth()}, nil
 		}

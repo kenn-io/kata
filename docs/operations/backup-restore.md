@@ -13,9 +13,9 @@ targets such as `KATA_SERVER`. If a local profile is active,
 with `KATA_DSN` or the legacy `KATA_DB`.
 
 For PostgreSQL, export uses the caller's environment and `KATA_HOME`
-configuration. Set `KATA_POSTGRES_SCHEMA` alongside `KATA_DSN` when backing
-up a non-default schema. A profile in a different home may have different
-schema settings.
+configuration. With an active local profile, you must also set
+`KATA_POSTGRES_SCHEMA` to select the schema to back up. Use
+`KATA_POSTGRES_SCHEMA=kata` for the default schema.
 
 Use `kata import` to rebuild a database from a backup or add one scoped
 project snapshot to an existing database.
