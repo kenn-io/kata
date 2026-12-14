@@ -81,11 +81,11 @@ func checkCloseVerification(ctx context.Context, cfg ServerConfig, issue db.Issu
 		case e.Type == api.EvidenceConfirmed && len(verdict.OpenRefutations) > 0:
 			detail = fmt.Sprintf("%s has an open refutation %s", handle, verdict.OpenRefutations[0])
 		case e.Type == api.EvidenceConfirmed && len(verdict.Confirmations) == 0:
-			detail = fmt.Sprintf("%s has no confirmation from another teammate or author", handle)
+			detail = fmt.Sprintf("%s has no confirmation from another teammate or author that qualifies as evidence", handle)
 		case e.Type == api.EvidenceRefuted && len(verdict.Confirmations) > 0:
 			detail = fmt.Sprintf("%s has a counting confirmation; refuted evidence requires none", handle)
 		case e.Type == api.EvidenceRefuted && len(verdict.IndependentRefutations) == 0:
-			detail = fmt.Sprintf("%s has no open refutation from another teammate or author", handle)
+			detail = fmt.Sprintf("%s has no open refutation from another teammate or author that qualifies as evidence", handle)
 		}
 		if detail != "" {
 			return nil, api.NewError(400, "validation", detail, "", nil)

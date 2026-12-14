@@ -1239,6 +1239,13 @@ views show when a comment was edited and when its target changed after the reply
 was posted. Use `kata comment edit` for pre-federation content redaction; it
 does not rewrite historical events that have already been shared.
 
+You can redact a confirmation or refutation. If the edited body has fewer
+than 40 Unicode characters after whitespace normalization, it no longer
+supports `--confirmed` or `--refuted`. A shortened rebuttal no longer resolves
+a dispute. A redacted objection still blocks `--confirmed` until someone
+resolves or supersedes it. Restoring at least 40 normalized characters
+lets an otherwise eligible reply count again.
+
 Human views display attributed comments as `author / teammate`, while JSON and
 agent output keep the two fields separate. Comments without a teammate keep the
 existing author-only shape.
