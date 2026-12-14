@@ -2476,6 +2476,9 @@ func preflightEmbeddingStartup(
 				if err != nil {
 					return false, err
 				}
+				if backend == storeopen.BackendSQLite && ec.BuiltInDefault {
+					return true, nil
+				}
 				chosen := false
 				if backend == storeopen.BackendSQLite {
 					chosen, err = embedlocal.ChoiceRecorded()

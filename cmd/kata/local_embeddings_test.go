@@ -260,8 +260,9 @@ func TestLocalEmbeddingsDaemonDownloadConsent(t *testing.T) {
 		name     string
 		chosen   bool
 		postgres bool
+		stock    bool
 	}{
-		{name: "no choice"}, {name: "recorded choice", chosen: true}, {name: "postgres recorded choice", chosen: true, postgres: true},
+		{name: "no choice"}, {name: "recorded choice", chosen: true}, {name: "postgres recorded choice", chosen: true, postgres: true}, {name: "saved stock", stock: true}, {name: "postgres saved stock", stock: true, postgres: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clearLocalEmbeddingsEnv(t)
@@ -276,13 +277,17 @@ func TestLocalEmbeddingsDaemonDownloadConsent(t *testing.T) {
 			}
 			localEmbeddingsInstall = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
 				approved, err := opts.Confirm(ctx, 290_000_000)
-				require.Equal(t, tc.chosen && !tc.postgres, approved)
+				require.Equal(t, (tc.chosen || tc.stock) && !tc.postgres, approved)
 				if err != nil {
 					return embedlocal.Installation{}, err
 				}
 				return embedlocal.Installation{}, errors.New("installation reached")
 			}
-			cfg, err := config.ParseSearchConfig([]byte("[search.embeddings]\nlocal = true\n"))
+			text := "[search.embeddings]\nlocal = true\nmodel = 'nomic-embed-text'\ndims = 768\n"
+			if !tc.stock {
+				text += "batch_size = 16\n"
+			}
+			cfg, err := config.ParseSearchConfig([]byte(text))
 			require.NoError(t, err)
 			dsn := filepath.Join(home, "kata.db")
 			if tc.postgres {
@@ -291,7 +296,7 @@ func TestLocalEmbeddingsDaemonDownloadConsent(t *testing.T) {
 			client, _, err := preflightEmbeddingStartup(cfg.Embeddings, dsn)
 			require.NoError(t, err)
 			_, err = client.Embed(t.Context(), []string{"x"})
-			if tc.chosen && !tc.postgres {
+			if (tc.chosen || tc.stock) && !tc.postgres {
 				require.ErrorContains(t, err, "installation reached")
 			} else {
 				require.ErrorContains(t, err, "kata daemon local-embeddings")

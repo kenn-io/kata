@@ -357,6 +357,9 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 			return nil, fmt.Errorf("kata: default timezone %q is not a valid IANA timezone: %w", cfg.DefaultTimezone, err)
 		}
 	}
+	if cfg.Embeddings.UsesLocal() && strings.TrimSpace(cfg.Embeddings.Model) == "" {
+		cfg.Embeddings.Model = embedlocal.Granite30MModel
+	}
 	if err := config.ValidateEmbeddings(cfg.Embeddings); err != nil {
 		return nil, fmt.Errorf("kata: embeddings: %w", err)
 	}

@@ -65,6 +65,8 @@ func TestLocalModelSelections(t *testing.T) {
 		{name: "requested width", text: "dims=512\nrequest_dimensions=true", model: "nomic-embed-text", dims: 512},
 		{name: "context", text: "model_context_tokens=512", model: "nomic-embed-text"},
 		{name: "batch tokens", text: "max_batch_tokens=1000", model: "nomic-embed-text"},
+		{name: "batch size", text: "batch_size=16", model: "nomic-embed-text"},
+		{name: "timeout", text: "timeout_seconds=42", model: "nomic-embed-text"},
 		{name: "environment model", envModel: "nomic-embed-text", model: "nomic-embed-text"},
 		{name: "environment width", envDims: "768", model: "nomic-embed-text", dims: 768},
 		{name: "granite", text: "model='" + embedlocal.Granite30MModel + "'\ndims=384", model: embedlocal.Granite30MModel, dims: 384},

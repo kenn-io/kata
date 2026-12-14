@@ -236,7 +236,8 @@ func applySharedEmbeddingChoice(ctx context.Context, current config.EmbeddingsCo
 	}
 	next := current
 	next.Local = true
-	next.Model, next.Dims, next.BuiltInDefault = embedlocal.Granite30MModel, 384, true
+	granite, _ := embedlocal.TextInfoFor(embedlocal.Granite30MModel)
+	next.Model, next.Dims, next.BuiltInDefault = embedlocal.Granite30MModel, granite.Dimensions, true
 	if localEmbeddingRecipeNeedsReset(current, current) {
 		next.DocumentPrefix, next.DocumentSuffix = "", ""
 		next.QueryPrefix, next.QuerySuffix = "", ""
@@ -334,7 +335,8 @@ func localEmbeddingsConfig(data []byte, current config.EmbeddingsConfig, baseURL
 			delete(fields, key)
 		}
 		fields["model"] = embedlocal.Granite30MModel
-		fields["dims"] = 384
+		granite, _ := embedlocal.TextInfoFor(embedlocal.Granite30MModel)
+		fields["dims"] = granite.Dimensions
 	}
 	fields["local"] = true
 	if baseURL != "" {
@@ -664,9 +666,6 @@ func sharedNomicFallback(ctx context.Context, store db.Storage, current config.E
 	}
 	needsNomic := false
 	for _, project := range projects {
-		if project.DeletedAt != nil {
-			continue
-		}
 		pin, pinErr := store.RootAuthority(ctx, project.UID)
 		if pinErr != nil && !errors.Is(pinErr, db.ErrNotFound) {
 			return current, nil, "", false, pinErr
@@ -676,6 +675,7 @@ func sharedNomicFallback(ctx context.Context, store db.Storage, current config.E
 		}
 		producer, err := db.ProjectEmbeddingProducerFromMetadata(project.Metadata)
 		if err != nil {
+			slog.Warn("could not read project embedding producer", "project_uid", project.UID, "err", err)
 			continue
 		}
 		if producer != nil && producer.ProducerInstanceUID == store.InstanceUID() && errors.Is(pinErr, db.ErrNotFound) {

@@ -78,9 +78,9 @@ the model's `document_prefix` and `query_prefix`; see
 [Configuration](../reference/configuration.md#semantic-search).
 A provider configured in Kata takes precedence over both. PostgreSQL requires
 explicit setup in Kata. A saved built-in setting also starts with installed
-files; if those files are missing, SQLite accepts a shared choice to download
-them, and otherwise you can run `kata daemon local-embeddings` to approve the
-download.
+files. If those files are missing, SQLite downloads them for a saved stock
+configuration or a recorded shared choice. Otherwise, run
+`kata daemon local-embeddings` to approve the download.
 
 Kata records the shared choice after setup succeeds. If Kata cannot confirm
 that the choice was saved, setup still succeeds and Kata logs the failure,
@@ -111,9 +111,12 @@ The built-in default uses Granite with 384 dimensions. A saved stock Nomic
 configuration moves to Granite in the background. Automatic search returns
 keyword matches until the new index is ready. Explicit semantic or hybrid
 search is unavailable during the rebuild. Customized Nomic settings and other
-models stay in place. A shared-project receiver stays on Nomic while its
-producer uses the stock Nomic recipe, and switches after the producer moves
-and the receiver's daemon restarts.
+models stay in place. A shared-project receiver stays on Nomic while its root
+pins the stock Nomic recipe, and switches after the root changes the pin and the
+receiver's daemon restarts. A non-root pinned producer also stays on Nomic until
+its root changes the pin. A daemon that roots any project moves to Granite;
+other projects it receives from a root still on Nomic use keyword search until
+that root moves.
 
 The setup command preserves comments and formatting outside the rewritten
 settings. It checks that running daemons support restart before writing, then

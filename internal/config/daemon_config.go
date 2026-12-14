@@ -245,9 +245,10 @@ func (e EmbeddingsConfig) LocalRecipeCompatible() bool {
 func resolveBuiltInDefault(cfg *DaemonConfig) {
 	e := &cfg.Search.Embeddings
 	info, known := embedlocal.TextInfoFor(e.Model)
-	stock := e.UsesLocal() && known && info.Name == embedlocal.TextModel && (e.Dims == 0 || e.Dims == 768) && !e.RequestDimensions && e.DocumentPrefix == "" && e.DocumentSuffix == "" && e.QueryPrefix == "" && e.QuerySuffix == "" && e.FingerprintSalt == "" && e.ModelContextTokens == 0 && e.MaxBatchTokens == 0
+	stock := e.UsesLocal() && known && info.Name == embedlocal.TextModel && (e.Dims == 0 || e.Dims == 768) && !e.RequestDimensions && e.DocumentPrefix == "" && e.DocumentSuffix == "" && e.QueryPrefix == "" && e.QuerySuffix == "" && e.FingerprintSalt == "" && e.ModelContextTokens == 0 && e.MaxBatchTokens == 0 && e.BatchSize == 0 && e.TimeoutSeconds == 0
 	if stock && cfg.Sources["search_embeddings_model"] != "KATA_SEARCH_EMBEDDINGS_MODEL" && cfg.Sources["search_embeddings_dims"] != "KATA_SEARCH_EMBEDDINGS_DIMS" {
-		e.Model, e.Dims, e.BuiltInDefault = embedlocal.Granite30MModel, 384, true
+		granite, _ := embedlocal.TextInfoFor(embedlocal.Granite30MModel)
+		e.Model, e.Dims, e.BuiltInDefault = embedlocal.Granite30MModel, granite.Dimensions, true
 	} else if e.Model == "" && (e.UsesLocal() || e.Local && cfg.Sources["search_embeddings_base_url"] == "KATA_SEARCH_EMBEDDINGS_BASE_URL") {
 		e.Model = embedlocal.TextModel
 	}

@@ -35,23 +35,23 @@ func TestLocalEmbeddingsTOMLLayouts(t *testing.T) {
 	prefix := "title   = \"\"\"a fake header\n[search.embeddings]\n\"\"\"\nports = [\n  1,\n  2,\n]\n# before search\n"
 	suffix := "[display]\n# unrelated comment\n"
 	for _, tc := range []struct {
-		name, body, modelEnv, dimsEnv, wantSalt string
-		comments                                []string
-		wantDims                                int
+		name, body, modelEnv, dimsEnv, wantSalt, wantModel string
+		comments                                           []string
+		wantDims                                           int
 	}{
-		{name: "vertex", body: "[search.embeddings]\napi='vertex'\nbase_url='https://example.com/publishers/google/models'\nmodel='gemini-embedding-001'\n", comments: []string{"# api = \"vertex\"", "# base_url = \"https://example.com/publishers/google/models\""}, wantDims: 384},
-		{name: "external revision", body: "[search.embeddings]\nbase_url='http://127.0.0.1:11434/v1'\nmodel='nomic-embed-text'\ndims=768\nfingerprint_salt='changed-nomic-weights'\n", comments: []string{"# fingerprint_salt = \"changed-nomic-weights\""}, wantDims: 384},
-		{name: "temporary recipe override", body: "[search.embeddings]\nbase_url='http://127.0.0.1:11434/v1'\nmodel='mxbai-embed-large'\ndims=1024\n", modelEnv: "nomic-embed-text", dimsEnv: "768", comments: []string{"# base_url = \"http://127.0.0.1:11434/v1\"", "# model = \"mxbai-embed-large\"", "# dims = 1024"}, wantDims: 384},
-		{name: "local salt", body: "[search.embeddings]\nlocal=true\nfingerprint_salt='manual-reindex'\n", wantSalt: "manual-reindex"},
-		{name: "BOM", body: "\ufeff[search.embeddings]\nbase_url='http://127.0.0.1:11434/v1'\nmodel='nomic-embed-text'\n", comments: []string{"# base_url = \"http://127.0.0.1:11434/v1\""}},
-		{name: "credentials", body: "[search.embeddings]\nbase_url='http://127.0.0.1:11434/v1' # endpoint comment\nmodel='nomic-embed-text'\napi_key='example-key'\napi_key_file='/example/embedding.key'\napi_key_env='EXAMPLE_EMBEDDING_KEY'\n", comments: []string{"# base_url = \"http://127.0.0.1:11434/v1\"", "# endpoint comment"}},
-		{name: "spaced table", body: "[search . embeddings]\nbase_url='http://127.0.0.1:11434/v1'\nmodel='nomic-embed-text'\n", comments: []string{"# base_url = \"http://127.0.0.1:11434/v1\""}},
-		{name: "quoted table", body: "[search.\"embeddings\"]\nbase_url='http://127.0.0.1:11434/v1'\nmodel='nomic-embed-text'\n", comments: []string{"# base_url = \"http://127.0.0.1:11434/v1\""}},
-		{name: "inline table", body: "[search]\nembeddings={base_url='http://127.0.0.1:11434/v1',model='nomic-embed-text'}\n", comments: []string{"# base_url = \"http://127.0.0.1:11434/v1\""}},
-		{name: "multiline inline table", body: "[search]\nembeddings={\n # nested comment\n base_url='http://127.0.0.1:11434/v1',\n model='nomic-embed-text',\n}\n", comments: []string{"# base_url = \"http://127.0.0.1:11434/v1\"", "# nested comment"}},
-		{name: "dotted embeddings", body: "[search]\nembeddings.base_url='http://127.0.0.1:11434/v1'\nembeddings.model='nomic-embed-text'\n", comments: []string{"# base_url = \"http://127.0.0.1:11434/v1\""}},
-		{name: "dotted search", body: "search.embeddings.base_url='http://127.0.0.1:11434/v1'\nsearch.embeddings.model='nomic-embed-text'\n", comments: []string{"# base_url = \"http://127.0.0.1:11434/v1\""}},
-		{name: "inline search", body: "search={embeddings={base_url='http://127.0.0.1:11434/v1',model='nomic-embed-text'}}\n", comments: []string{"# base_url = \"http://127.0.0.1:11434/v1\""}},
+		{wantModel: embedlocal.Granite30MModel, name: "vertex", body: "[search.embeddings]\napi='vertex'\nbase_url='https://example.com/publishers/google/models'\nmodel='gemini-embedding-001'\n", comments: []string{"# api = \"vertex\"", "# base_url = \"https://example.com/publishers/google/models\""}, wantDims: 384},
+		{wantModel: embedlocal.Granite30MModel, name: "external revision", body: "[search.embeddings]\nbase_url='http://127.0.0.1:11434/v1'\nmodel='nomic-embed-text'\ndims=768\nfingerprint_salt='changed-nomic-weights'\n", comments: []string{"# fingerprint_salt = \"changed-nomic-weights\""}, wantDims: 384},
+		{wantModel: embedlocal.Granite30MModel, name: "temporary recipe override", body: "[search.embeddings]\nbase_url='http://127.0.0.1:11434/v1'\nmodel='mxbai-embed-large'\ndims=1024\n", modelEnv: "nomic-embed-text", dimsEnv: "768", comments: []string{"# base_url = \"http://127.0.0.1:11434/v1\"", "# model = \"mxbai-embed-large\"", "# dims = 1024"}, wantDims: 384},
+		{wantModel: "", name: "local salt", body: "[search.embeddings]\nlocal=true\nfingerprint_salt='manual-reindex'\n", wantSalt: "manual-reindex"},
+		{wantModel: "nomic-embed-text", name: "BOM", body: "\ufeff[search.embeddings]\nbase_url='http://127.0.0.1:11434/v1'\nmodel='nomic-embed-text'\n", comments: []string{"# base_url = \"http://127.0.0.1:11434/v1\""}},
+		{wantModel: "nomic-embed-text", name: "credentials", body: "[search.embeddings]\nbase_url='http://127.0.0.1:11434/v1' # endpoint comment\nmodel='nomic-embed-text'\napi_key='example-key'\napi_key_file='/example/embedding.key'\napi_key_env='EXAMPLE_EMBEDDING_KEY'\n", comments: []string{"# base_url = \"http://127.0.0.1:11434/v1\"", "# endpoint comment"}},
+		{wantModel: "nomic-embed-text", name: "spaced table", body: "[search . embeddings]\nbase_url='http://127.0.0.1:11434/v1'\nmodel='nomic-embed-text'\n", comments: []string{"# base_url = \"http://127.0.0.1:11434/v1\""}},
+		{wantModel: "nomic-embed-text", name: "quoted table", body: "[search.\"embeddings\"]\nbase_url='http://127.0.0.1:11434/v1'\nmodel='nomic-embed-text'\n", comments: []string{"# base_url = \"http://127.0.0.1:11434/v1\""}},
+		{wantModel: "nomic-embed-text", name: "inline table", body: "[search]\nembeddings={base_url='http://127.0.0.1:11434/v1',model='nomic-embed-text'}\n", comments: []string{"# base_url = \"http://127.0.0.1:11434/v1\""}},
+		{wantModel: "nomic-embed-text", name: "multiline inline table", body: "[search]\nembeddings={\n # nested comment\n base_url='http://127.0.0.1:11434/v1',\n model='nomic-embed-text',\n}\n", comments: []string{"# base_url = \"http://127.0.0.1:11434/v1\"", "# nested comment"}},
+		{wantModel: "nomic-embed-text", name: "dotted embeddings", body: "[search]\nembeddings.base_url='http://127.0.0.1:11434/v1'\nembeddings.model='nomic-embed-text'\n", comments: []string{"# base_url = \"http://127.0.0.1:11434/v1\""}},
+		{wantModel: "nomic-embed-text", name: "dotted search", body: "search.embeddings.base_url='http://127.0.0.1:11434/v1'\nsearch.embeddings.model='nomic-embed-text'\n", comments: []string{"# base_url = \"http://127.0.0.1:11434/v1\""}},
+		{wantModel: "nomic-embed-text", name: "inline search", body: "search={embeddings={base_url='http://127.0.0.1:11434/v1',model='nomic-embed-text'}}\n", comments: []string{"# base_url = \"http://127.0.0.1:11434/v1\""}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("KATA_SEARCH_EMBEDDINGS_MODEL", tc.modelEnv)
@@ -71,14 +71,7 @@ func TestLocalEmbeddingsTOMLLayouts(t *testing.T) {
 			require.Empty(t, next.Embeddings.BaseURL)
 			require.Empty(t, next.Embeddings.API)
 			require.Equal(t, tc.wantSalt, next.Embeddings.FingerprintSalt)
-			wantModel := "nomic-embed-text"
-			if tc.wantDims == 384 {
-				wantModel = embedlocal.Granite30MModel
-			}
-			if tc.name == "local salt" {
-				wantModel = ""
-			}
-			require.Equal(t, wantModel, next.Embeddings.Model)
+			require.Equal(t, tc.wantModel, next.Embeddings.Model)
 			require.Equal(t, tc.wantDims, next.Embeddings.Dims)
 			require.Equal(t, current.Embeddings.APIKey, next.Embeddings.APIKey)
 			require.Equal(t, current.Embeddings.APIKeyFile, next.Embeddings.APIKeyFile)
