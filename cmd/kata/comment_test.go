@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -153,4 +154,54 @@ func TestComment_IdempotencyKeyRetainsOneComment(t *testing.T) {
 	loaded := fetchIssueViaHTTPWithComments(t, env, pid, issue)
 	require.Len(t, loaded.Comments, 1)
 	require.Equal(t, "Confirmed result", loaded.Comments[0].Body)
+}
+
+func TestComment_ReplayOutput(t *testing.T) {
+	for _, mode := range []string{"human", "agent"} {
+		t.Run(mode, func(t *testing.T) {
+			env, dir, pid := setupCLIWorkspace(t)
+			issue := createIssue(t, env, pid, "Review task")
+			args := []string{"comment", issue, "-m", "Original note", "--idempotency-key", "note-1"}
+			if mode == "agent" {
+				args = append([]string{"--agent"}, args...)
+			}
+			first := runCLI(t, env, dir, args...)
+			if mode == "agent" {
+				assert.Regexp(t, `(?m)^OK comment \S+\n`, first)
+				assert.Contains(t, first, "Comment: appended")
+			} else {
+				assert.Equal(t, "comment appended", first)
+			}
+			loaded := fetchIssueViaHTTPWithComments(t, env, pid, issue)
+			require.Len(t, loaded.Comments, 1)
+			uid := loaded.Comments[0].UID
+			for _, edited := range []bool{false, true} {
+				if edited {
+					runCLI(t, env, dir, "comment", "edit", issue, uid, "-m", "Corrected note")
+				}
+				out := runCLI(t, env, dir, args...)
+				if mode == "agent" {
+					assert.Regexp(t, `(?m)^OK comment \S+ changed=false\n`, out)
+					assert.Contains(t, out, "Comment: existing comment reused")
+				} else {
+					assert.Equal(t, "existing comment reused", out)
+				}
+				var result struct {
+					Changed bool `json:"changed"`
+					Comment struct {
+						UID string `json:"uid"`
+					} `json:"comment"`
+					Event any `json:"event"`
+				}
+				jsonOut := runCLI(t, env, dir, "--json", "comment", issue, "-m", "Original note", "--idempotency-key", "note-1")
+				require.NoError(t, json.Unmarshal([]byte(jsonOut), &result))
+				assert.False(t, result.Changed)
+				assert.Equal(t, uid, result.Comment.UID)
+				assert.Nil(t, result.Event)
+			}
+			loaded = fetchIssueViaHTTPWithComments(t, env, pid, issue)
+			require.Len(t, loaded.Comments, 1)
+			assert.Equal(t, "Corrected note", loaded.Comments[0].Body)
+		})
+	}
 }
