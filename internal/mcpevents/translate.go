@@ -21,7 +21,7 @@ var inboxRequestTypes = map[string]bool{
 }
 
 // issueLifecycle reports an occurrence that changes whether an issue is open
-// or deleted. It removes or restores an inbox entry only for an issue that
+// or deleted, or changes a returned title. It affects an inbox only for an issue that
 // carries the recipient's request; Scan marks it for that check.
 func issueLifecycle(o Occurrence) bool {
 	switch o.Type {
@@ -32,7 +32,7 @@ func issueLifecycle(o Occurrence) bool {
 		if json.Unmarshal(o.Payload, &payload) != nil {
 			return false
 		}
-		for _, field := range []string{"status", "deleted_at", "closed_at"} {
+		for _, field := range []string{"status", "deleted_at", "closed_at", "title"} {
 			if _, ok := payload[field]; ok {
 				return true
 			}
@@ -101,7 +101,7 @@ func inboxEventReason(o Occurrence, args Arguments) string {
 			return "notification"
 		}
 	case "issue.updated":
-		for _, field := range []string{"status", "deleted_at", "closed_at"} {
+		for _, field := range []string{"status", "deleted_at", "closed_at", "title"} {
 			if _, ok := payload[field]; ok {
 				return "visibility"
 			}

@@ -33,6 +33,7 @@ func TestInboxHTTPExactRecipient(t *testing.T) {
 		{"/api/v1/inbox?for=coordinator", 200, 0},
 		{"/api/v1/inbox?for=%20", 400, 0},
 		{"/api/v1/inbox?for=coordinator&limit=101", 400, 0},
+		{"/api/v1/inbox?for=coordinator&project_id=0", 400, 0},
 	} {
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+tc.path, nil)
 		require.NoError(t, err)
@@ -138,7 +139,7 @@ func TestInboxGoClientLivePush(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	result, err := client.ListInbox(ctx, &generated.ListInboxRequestOptions{Query: &generated.ListInboxQuery{For: new("reader")}})
+	result, err := client.ListInbox(ctx, &generated.ListInboxRequestOptions{Query: &generated.ListInboxQuery{For: "reader"}})
 	require.NoError(t, err)
 	require.Len(t, result.Requests, 1)
 	require.Equal(t, "look", result.Requests[0].Message)
@@ -177,6 +178,57 @@ func TestInboxEmptyFilteredPageHasCursor(t *testing.T) {
 func TestInboxStreamRejectsBlankRecipient(t *testing.T) {
 	env := testenv.New(t)
 	resp := openSSE(t, env, "for=%20", nil)
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+}
+
+func TestInboxStreamTitleReplay(t *testing.T) {
+	env := testenv.New(t)
+	pid := mkProject(t, env, "", "inbox-title")
+	selected := mkIssue(t, env, pid, "Selected")
+	other := mkIssue(t, env, pid, "Other")
+	_, err := env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: selected.ID, Actor: "sender", Patch: map[string]jsontext.Value{notification.MetadataKey("reader"): jsontext.Value(`{"from":"sender","message":"look"}`)}})
+	require.NoError(t, err)
+	cursor, err := env.DB.MaxEventID(t.Context())
+	require.NoError(t, err)
+	for _, issue := range []db.Issue{other, selected} {
+		_, _, _, err := env.DB.EditIssue(t.Context(), db.EditIssueParams{IssueID: issue.ID, Actor: "sender", Title: new("Renamed")})
+		require.NoError(t, err)
+	}
+	resp := openSSE(t, env, fmt.Sprintf("after_id=%d&for=reader", cursor), nil)
+	defer func() { _ = resp.Body.Close() }()
+	frame, ok := newSSEFramer(resp.Body).Next(t, 2*time.Second)
+	require.True(t, ok)
+	require.Contains(t, frame.data, selected.UID)
+	require.Contains(t, frame.data, "Renamed")
+}
+
+func TestInboxProjectAndLifecycle(t *testing.T) {
+	env := testenv.New(t)
+	firstProject := mkProject(t, env, "", "inbox-one")
+	secondProject := mkProject(t, env, "", "inbox-two")
+	first := mkIssue(t, env, firstProject, "First")
+	second := mkIssue(t, env, secondProject, "Second")
+	for _, issue := range []db.Issue{first, second} {
+		_, err := env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "sender", Patch: map[string]jsontext.Value{notification.MetadataKey("reader"): jsontext.Value(`{"from":"sender","message":"look"}`)}})
+		require.NoError(t, err)
+	}
+	check := func(path string, present, absent string) {
+		t.Helper()
+		resp, body := envGetRaw(t, env, path)
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+		require.Contains(t, string(body), present)
+		require.NotContains(t, string(body), absent)
+	}
+	check(fmt.Sprintf("/api/v1/inbox?for=reader&project_id=%d", firstProject), first.UID, second.UID)
+	_, _, _, err := env.DB.CloseIssue(t.Context(), first.ID, "done", "sender", "Completed the requested work and verified the result.", nil)
+	require.NoError(t, err)
+	check("/api/v1/inbox?for=reader", second.UID, first.UID)
+}
+
+func TestInboxStreamRejectsRepeatedRecipient(t *testing.T) {
+	env := testenv.New(t)
+	resp := openSSE(t, env, "for=reader&for=other", nil)
 	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
 }

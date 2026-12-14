@@ -130,7 +130,7 @@ type GetFederationStatusQuery struct {
 
 type ListInboxQuery struct {
 	// For Exact recipient actor or actor/teammate
-	For *string `json:"for,omitempty"`
+	For string `json:"for" validate:"required"`
 
 	// ProjectID Restrict to one project
 	ProjectID *int64 `json:"project_id,omitempty"`
@@ -140,6 +140,10 @@ type ListInboxQuery struct {
 
 	// Cursor Follow next_cursor even on empty pages
 	Cursor *string `json:"cursor,omitempty"`
+}
+
+func (l ListInboxQuery) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(l))
 }
 
 type ListAllIssuesQuery struct {

@@ -11137,6 +11137,7 @@ paths:
           explode: false
           in: query
           name: for
+          required: true
           schema:
             description: Exact recipient actor or actor/teammate
             type: string

@@ -43,12 +43,12 @@ func TestMCPEventsScanDoesNotSkipAConcurrentPurge(t *testing.T) {
 				}
 				subscribeEvents(t, service, principal, mcpevents.Arguments{For: "example-user"})
 				// Give the scan something to read so it makes its purge check.
-				_, _, _, err := store.EditIssue(ctx, db.EditIssueParams{IssueID: f.publicIssue.ID, Title: new("Before"), Actor: "coordinator"})
+				_, _, _, err := store.EditIssue(ctx, db.EditIssueParams{IssueID: f.publicIssue.ID, Body: new("Before"), Actor: "coordinator"})
 				require.NoError(t, err)
 				interleaved.afterCheck = func() {
 					_, err := store.PurgeIssue(ctx, f.childIssue.ID, "admin", nil)
 					require.NoError(t, err)
-					_, _, _, err = store.EditIssue(ctx, db.EditIssueParams{IssueID: f.publicIssue.ID, Title: new("After"), Actor: "coordinator"})
+					_, _, _, err = store.EditIssue(ctx, db.EditIssueParams{IssueID: f.publicIssue.ID, Body: new("After"), Actor: "coordinator"})
 					require.NoError(t, err)
 				}
 				require.NoError(t, service.Drain(ctx))

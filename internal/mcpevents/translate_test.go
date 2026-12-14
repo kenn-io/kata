@@ -38,7 +38,7 @@ func TestTranslateOnlyExactInboxChanges(t *testing.T) {
 		{"comment", "issue.commented", `{"body":"notify example-user/worker"}`, ""},
 		{"assignment", "issue.assigned", `{"owner":"example-user/worker"}`, ""},
 		{"invalid notification", "issue.created", `{"metadata":{"` + key + `":{"from":"","message":"x"}}}`, ""},
-		{"title", "issue.updated", `{"title":"new title"}`, ""},
+		{"title", "issue.updated", `{"title":"new title"}`, "visibility"},
 		{"status", "issue.updated", `{"status":"closed"}`, "visibility"},
 		{"parent attached", "issue.linked", `{"type":"parent"}`, "visibility"},
 		{"parent detached", "issue.unlinked", `{"type":"parent"}`, "visibility"},

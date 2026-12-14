@@ -1,7 +1,7 @@
 ---
 title: MCP Events webhook delivery
 description: Run daemon-owned inbox subscriptions that survive restarts, and receive signed webhooks safely.
-last_edited: 2026-12-07
+last_edited: 2026-12-14
 ---
 
 # MCP Events webhook delivery
@@ -359,8 +359,8 @@ A ping carries no identifiers, titles, bodies, comments, or credentials. To read
 the inbox, load `kata_load_coordination`, follow `kata_inbox.next_cursor` until
 it is absent, deduplicate requests by project and issue UID, and use `kata_show`
 for details. HTTP clients can instead page `GET /api/v1/inbox?for=...`; see
-[Inbox reads and events](../reference/http-api.md#inbox-reads-and-events). See the [native cron MCP example](../reference/cron.md) for
-recurring inbox delivery.
+[Inbox reads and events](../reference/http-api.md#inbox-reads-and-events). See
+the [native cron MCP example](../reference/cron.md) for recurring inbox delivery.
 
 ### Retries and outcomes
 

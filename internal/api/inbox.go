@@ -1,8 +1,14 @@
 package api
 
+import (
+	"strconv"
+
+	"github.com/danielgtaylor/huma/v2"
+)
+
 // ListInboxRequest selects one exact recipient's open requests.
 type ListInboxRequest struct {
-	For       string `query:"for" doc:"Exact recipient actor or actor/teammate"`
+	For       string `query:"for" required:"true" doc:"Exact recipient actor or actor/teammate"`
 	ProjectID int64  `query:"project_id,omitempty" doc:"Restrict to one project"`
 	Limit     int    `query:"limit,omitempty" doc:"Candidate page size, default 20 and maximum 100"`
 	Cursor    string `query:"cursor,omitempty" doc:"Follow next_cursor even on empty pages"`
@@ -33,4 +39,19 @@ type ListInboxResponse struct {
 		Requests  []InboxRequest `json:"requests"`
 		Oversized []string       `json:"oversized,omitempty"`
 	}
+}
+
+// Resolve rejects an explicit project ID that would otherwise select all projects.
+func (in *ListInboxRequest) Resolve(ctx huma.Context) []error {
+	q, err := cronQueryValues(ctx)
+	if err != nil {
+		return []error{err}
+	}
+	for _, raw := range q["project_id"] {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id <= 0 {
+			return []error{NewError(400, "validation", "project_id must be a positive integer", "", nil)}
+		}
+	}
+	return nil
 }

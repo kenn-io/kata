@@ -1,7 +1,7 @@
 ---
 title: Go client
 description: Connect Go programs to a Kata daemon with the typed client, CLI-compatible daemon discovery, and an in-process test server.
-last_edited: 2026-12-11
+last_edited: 2026-12-14
 ---
 
 # Go client
@@ -236,9 +236,10 @@ To set request timeouts, pass `client.WithTransportOptions`.
 
 Use the generated `ListInbox` method with `ListInboxRequestOptions` to page
 through `GET /api/v1/inbox`. Set `For` on `client.EventsOptions` to receive
-changes for the same exact recipient. Start the stream before reading the
-pages, follow every `next_cursor` even on empty pages, and read the inbox again
-after reconnecting or receiving a reset.
+changes for the same exact recipient. Follow every `next_cursor` even on empty
+pages, and reread the inbox on matching events, after reconnecting, or on reset.
+Without a cursor, the stream replays history through the current head or sends
+a reset if the replay exceeds its cap. Frames contain complete authorized events.
 
 ## Follow the event stream
 

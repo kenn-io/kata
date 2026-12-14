@@ -23,12 +23,15 @@ page size is 20 and the maximum is 100. Follow `next_cursor` until absent,
 even when a page contains no requests: inaccessible or malformed requests may
 be filtered out. `oversized` identifies candidate issues too large for the
 compact response. Requests include sender address, message, optional `re` and
-`kind`, and broadcast status. Reads obey project and issue scope.
+`kind`, and broadcast status. `message` is the stored text; `re` is the stable
+comment UID when present. Reads obey project and issue scope.
 
 `GET /api/v1/events/stream?for=coordinator/reviewer` streams events that can
-change that inbox. Open the stream before reading all inbox pages, then reread
-the inbox after a reconnect or `sync.reset_required`. Project events and scoped
-visibility changes can also trigger a reread. Both features require API
+change that inbox. Frames contain complete authorized events, which may include
+other recipients’ data. Reread the inbox on matching events, after reconnect,
+or on `sync.reset_required`. With no cursor, the stream replays history through
+the current head or sends a reset if the replay exceeds its cap. Project events
+and scoped visibility changes can also trigger a reread. Both features require API
 `0.131.0` or newer.
 
 ## Cron run usage

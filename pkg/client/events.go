@@ -38,10 +38,11 @@ type EventsOptions struct {
 	// caller can see.
 	ProjectID *int64
 	// For filters to events that can change this exact recipient inbox.
-	// Open the stream before reading all inbox pages; reread after reconnect or reset.
+	// Reread the inbox on matching events, after reconnect, or after reset.
+	// Frames contain complete authorized events, not just inbox data.
 	For string
 	// LastEventID resumes after that event id, sent as Last-Event-ID. Zero
-	// starts from the live end of the stream.
+	// replays from the beginning, or sends a reset if history exceeds the cap.
 	LastEventID int64
 }
 
