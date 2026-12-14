@@ -30,6 +30,31 @@ func clearLocalEmbeddingsEnv(t *testing.T) string {
 	return home
 }
 
+func TestLocalEmbeddingsResetDisabledRecipe(t *testing.T) {
+	clearLocalEmbeddingsEnv(t)
+	original := []byte("[search.embeddings]\ndims=1024\n")
+	current, err := config.ParseSearchConfig(original)
+	require.NoError(t, err)
+	require.False(t, current.Embeddings.Enabled())
+	for _, tc := range []struct {
+		name, baseURL, model string
+		dims                 int
+	}{
+		{name: "built-in", model: embedlocal.Granite30MModel, dims: 384},
+		{name: "Ollama", baseURL: "http://127.0.0.1:11434/v1", model: embedlocal.TextModel, dims: 768},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := localEmbeddingsConfig(original, current.Embeddings, tc.baseURL)
+			require.NoError(t, err)
+			next, err := config.ParseSearchFile(result)
+			require.NoError(t, err)
+			require.Equal(t, tc.baseURL, next.Embeddings.BaseURL)
+			require.Equal(t, tc.model, next.Embeddings.Model)
+			require.Equal(t, tc.dims, next.Embeddings.Dims)
+		})
+	}
+}
+
 func TestLocalEmbeddingsTOMLLayouts(t *testing.T) {
 	clearLocalEmbeddingsEnv(t)
 	prefix := "title   = \"\"\"a fake header\n[search.embeddings]\n\"\"\"\nports = [\n  1,\n  2,\n]\n# before search\n"

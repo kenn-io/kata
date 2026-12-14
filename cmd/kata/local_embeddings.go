@@ -329,14 +329,18 @@ func localEmbeddingsConfig(data []byte, current config.EmbeddingsConfig, baseURL
 	previous := maps.Clone(fields)
 	delete(fields, "base_url")
 	delete(fields, "api")
-	// Environment overrides don't persist, so the written recipe must suit the built-in server.
+	// Environment overrides don't persist, so the written recipe must suit the selected server.
 	if localEmbeddingRecipeNeedsReset(written.Embeddings, current) {
 		for _, key := range []string{"model", "dims", "document_prefix", "document_suffix", "query_prefix", "query_suffix", "fingerprint_salt", "request_dimensions"} {
 			delete(fields, key)
 		}
-		fields["model"] = embedlocal.Granite30MModel
-		granite, _ := embedlocal.TextInfoFor(embedlocal.Granite30MModel)
-		fields["dims"] = granite.Dimensions
+		model := embedlocal.Granite30MModel
+		if baseURL != "" {
+			model = embedlocal.TextModel
+		}
+		info, _ := embedlocal.TextInfoFor(model)
+		fields["model"] = model
+		fields["dims"] = info.Dimensions
 	}
 	fields["local"] = true
 	if baseURL != "" {
