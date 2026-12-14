@@ -94,13 +94,15 @@ func TestShowCommentFlagLeavesOutTheCommentsReplies(t *testing.T) {
 }
 
 func TestShowAgentIndexHintForAMovedIssueWhoseProjectCannotBeShown(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
+	env, bound, pid := setupCLIWorkspace(t)
 	team, err := env.DB.CreateProject(t.Context(), "team-project")
 	require.NoError(t, err)
 	issue, _ := createShowFlagsIssue(t, env, pid, "body", "first comment", "second comment")
-	runCLI(t, env, dir, "move", issue.ShortID, team.Name)
+	runCLI(t, env, bound, "move", issue.ShortID, team.Name)
 	// The moved issue's current project cannot be shown, so its ref falls back
-	// to the full UID.
+	// to the full UID. The reads run from a folder bound to no project, so only
+	// the hint itself can name where the issue is.
+	dir := t.TempDir()
 	target, err := url.Parse(env.URL)
 	require.NoError(t, err)
 	proxy := httputil.NewSingleHostReverseProxy(target)
@@ -122,7 +124,7 @@ func TestShowAgentIndexHintForAMovedIssueWhoseProjectCannotBeShown(t *testing.T)
 	hint := regexp.MustCompile(`(?m)^Hint: (.+) prints the issue's newest comment;`).FindStringSubmatch(out)
 	require.Len(t, hint, 2, out)
 	args := retryShellArgs(t, hint[1])
-	assert.Equal(t, issue.UID, args[len(args)-1])
+	assert.Equal(t, "kata#"+issue.ShortID, args[len(args)-1])
 	newest := runCLI(t, env, dir, args...)
 	assert.Contains(t, newest, "second comment")
 }
