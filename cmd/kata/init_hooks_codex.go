@@ -100,6 +100,20 @@ func applyCodexHooks(ctx context.Context, dir string) (bool, []string, error) {
 		return false, nil, err
 	}
 	warnings := codexConfigHooksWarnings(root)
+	entries, err := inspectAgentHookEntries(agenthook.AgentCodex, configPath)
+	if err != nil {
+		return false, nil, err
+	}
+	var foreign []agentHookEntry
+	for _, entry := range entries {
+		if entry.ForeignKind != "" {
+			foreign = append(foreign, entry)
+		}
+	}
+	if len(foreign) > 0 {
+		warnings = append(warnings, foreignAgentHookReason(foreign, "kata agent-hook install codex --local --replace"))
+		return false, warnings, nil
+	}
 	if userPath != "" {
 		return applyCodexUserContract(ctx, dir, configPath, userPath, warnings)
 	}

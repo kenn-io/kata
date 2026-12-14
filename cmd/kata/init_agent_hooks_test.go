@@ -70,4 +70,11 @@ func TestInitCodexForeignHookPreservesWorkspaceContract(t *testing.T) {
 	after, err := os.ReadFile(path) //nolint:gosec // fixture under TempDir
 	require.NoError(t, err)
 	require.Equal(t, before, string(after))
+	changed, warnings, err := applyCodexHooks(t.Context(), dir)
+	require.NoError(t, err)
+	require.False(t, changed)
+	require.Contains(t, strings.Join(warnings, " "), "fixture-manager")
+	after, err = os.ReadFile(path) //nolint:gosec // fixture under TempDir
+	require.NoError(t, err)
+	require.Equal(t, before, string(after))
 }
