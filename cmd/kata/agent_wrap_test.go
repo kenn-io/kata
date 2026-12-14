@@ -125,6 +125,18 @@ func TestWrapAgentTextKeepsSoftWrapsBesideTextEndingInAMarker(t *testing.T) {
 	assert.Equal(t, "out ⏎\nmore\n\n"+words[:79]+"\n"+words[80:], out)
 }
 
+func TestWrapAgentTextKeepsALinesOwnMarkerOnIt(t *testing.T) {
+	// A quoted piece of earlier split output ends in its own " ⏎": no break
+	// moves that marker to a line of its own, and the body's other paragraphs
+	// still wrap at spaces.
+	words := strings.TrimSpace(strings.Repeat("word ", 200))
+
+	out, wrapped := wrapAgentText("> "+strings.Repeat("a", 716)+" ⏎\n> next\n\n"+words, 720)
+
+	assert.True(t, wrapped)
+	assert.Equal(t, "> "+strings.Repeat("a", 714)+" ⏎\naa ⏎\n> next\n\n"+words[:719]+"\n"+words[720:], out)
+}
+
 func TestWrapAgentTextDoesNotBreakBeforeATab(t *testing.T) {
 	// A continuation line's leading tab is dropped when Markdown joins the
 	// lines, which would change the text of a code span.

@@ -44,12 +44,11 @@ func wrapAgentText(s string, width int) (string, bool) {
 		starts[i] = offset
 	}
 	prose := paragraphContentStarts(s, starts)
-	// Words too long for a soft wrap are split even in prose; joining those
-	// pieces back, on both sides so the text's own " ⏎" lines match, leaves
-	// only the soft breaks to compare.
+	// The check pass writes only the soft breaks, leaving every split out, so
+	// the text it renders differs from s at the soft breaks alone.
 	if soft, softened := fitAgentLines(lines, prose, width, false); softened {
-		before, okBefore := renderedText(strings.ReplaceAll(s, agentWrapMarker+"\n", ""))
-		after, okAfter := renderedText(strings.ReplaceAll(soft, agentWrapMarker+"\n", ""))
+		before, okBefore := renderedText(s)
+		after, okAfter := renderedText(soft)
 		if !okBefore || !okAfter || before != after {
 			prose = nil
 		}
@@ -59,8 +58,9 @@ func wrapAgentText(s string, width int) (string, bool) {
 }
 
 // fitAgentLines writes lines, soft-wrapping each one longer than width whose
-// content offset prose holds. Other long lines are split when split is set and
-// kept whole otherwise. It reports whether any line was soft-wrapped.
+// content offset prose holds. When split is set, other long lines and words
+// too long to wrap are split with agentWrapMarker; otherwise they are written
+// whole. It reports whether any line was soft-wrapped.
 func fitAgentLines(lines []string, prose map[int]int, width int, split bool) (string, bool) {
 	var b strings.Builder
 	softened := false
@@ -72,7 +72,7 @@ func fitAgentLines(lines []string, prose map[int]int, width int, split bool) (st
 		case len(line) <= width:
 			b.WriteString(line)
 		case ok:
-			softWrapLine(&b, line[:start], line[start:], width)
+			softWrapLine(&b, line[:start], line[start:], width, split)
 			softened = true
 		case split:
 			hardSplitLine(&b, line, width)
@@ -122,8 +122,9 @@ func paragraphContentStarts(s string, starts []int) map[int]int {
 
 // softWrapLine breaks text at spaces, starting with prefix and continuing
 // with the same prefix minus its list markers. A word wider than the room
-// left is split with the marker.
-func softWrapLine(b *strings.Builder, prefix, rest string, width int) {
+// left is split with the marker when split is set and written whole
+// otherwise, with the same break positions either way.
+func softWrapLine(b *strings.Builder, prefix, rest string, width int, split bool) {
 	cont := []byte(prefix)
 	for i, c := range cont {
 		if c != '>' && c != ' ' && c != '\t' {
@@ -131,7 +132,11 @@ func softWrapLine(b *strings.Builder, prefix, rest string, width int) {
 		}
 	}
 	if width-len(prefix) < agentWrapMinRoom || width-len(cont) < agentWrapMinRoom {
-		hardSplitLine(b, prefix+rest, width)
+		if split {
+			hardSplitLine(b, prefix+rest, width)
+		} else {
+			b.WriteString(prefix + rest)
+		}
 		return
 	}
 	cur := prefix
@@ -148,8 +153,10 @@ func softWrapLine(b *strings.Builder, prefix, rest string, width int) {
 		n := runeFloor(rest, room-len(agentWrapMarker))
 		b.WriteString(cur)
 		b.WriteString(rest[:n])
-		b.WriteString(agentWrapMarker)
-		b.WriteByte('\n')
+		if split {
+			b.WriteString(agentWrapMarker)
+			b.WriteByte('\n')
+		}
 		rest = rest[n:]
 		cur = ""
 	}
@@ -169,7 +176,9 @@ func softBreak(cur, rest string, room int) int {
 		if rest[i] != ' ' || isSpaceOrTab(rest[i-1]) || isSpaceOrTab(rest[i+1]) || rest[i-1] == '\\' {
 			continue
 		}
-		if strings.HasSuffix(rest[:i], agentWrapMarker) || i < len(agentWrapMarker) && strings.HasSuffix(cur+rest[:i], agentWrapMarker) {
+		// Keep a line's own trailing " ⏎" on it, and never end a line in one.
+		if rest[i:] == agentWrapMarker || strings.HasSuffix(rest[:i], agentWrapMarker) ||
+			i < len(agentWrapMarker) && strings.HasSuffix(cur+rest[:i], agentWrapMarker) {
 			continue
 		}
 		if !startsMarkdownBlock(rest[i+1:]) {

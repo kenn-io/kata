@@ -57,9 +57,6 @@ Redirects and pipelines, including "| less -R", keep plain output.`,
 	cmd.MarkFlagsMutuallyExclusive("thread", "inbound")
 	cmd.Flags().StringVar(&comments, "comments", "", "print comments in full, as an index of one row each, or not at all (all|index|none; default all)")
 	cmd.Flags().StringVar(&comment, "comment", "", "show one comment without the description: a comment reference, or last for the newest")
-	for _, other := range []string{"thread", "inbound", "kind", "since", "comments"} {
-		cmd.MarkFlagsMutuallyExclusive("comment", other)
-	}
 	cmd.Flags().BoolVar(&render, "render", false, "render description and comment Markdown on a terminal")
 	return cmd
 }
@@ -100,6 +97,13 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 	case "", "all", "index", "none":
 	default:
 		return &cliError{Message: "--comments must be all, index or none", Kind: kindUsage, ExitCode: ExitUsage}
+	}
+	if opts.Comment != "" {
+		for _, other := range []string{"thread", "inbound", "kind", "since", "comments"} {
+			if cmd.Flags().Changed(other) {
+				return &cliError{Message: "--comment cannot be combined with --" + other, Kind: kindUsage, ExitCode: ExitUsage}
+			}
+		}
 	}
 	if opts.Comment != "" && opts.Comment != "last" {
 		if _, err := commentref.Parse(opts.Comment); err != nil {
