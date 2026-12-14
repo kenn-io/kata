@@ -187,7 +187,7 @@ func markForeignAgentHookEntries(agent agenthook.Agent, data []byte, entries []a
 		}
 	}
 	path := filepath.Join(stage, "config")
-	if err = os.WriteFile(path, data, 0600); err != nil {
+	if err = os.WriteFile(path, data, 0600); err != nil { //nolint:gosec // G703: OS-created temporary directory and fixed basename.
 		return err
 	}
 	result, err := agenthook.PlanUninstall(agent, agenthook.InstallOptions{ConfigPath: path, Marker: "hook"})
@@ -232,6 +232,7 @@ func markForeignAgentHookEntries(agent agenthook.Agent, data []byte, entries []a
 
 // Strip only a shell comment, leaving quoted hashes in executable paths intact.
 func agentHookWithoutTrailingComment(command string) string {
+	command = strings.TrimSpace(command)
 	prefix := strings.TrimPrefix(command, "& ")
 	parsed, err := syntax.NewParser(syntax.KeepComments(true)).Parse(strings.NewReader(prefix), "")
 	if err != nil {

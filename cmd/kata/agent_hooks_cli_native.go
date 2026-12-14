@@ -382,7 +382,7 @@ func newNativeAgentHooksMutationCmdWithTerminalCheck(remove bool, isTerminal fun
 			} else if result.Changed {
 				result.State = "installed"
 			}
-			if !remove && result.Reason != "" {
+			if result.Reason != "" && (!remove || len(plan.Foreign) > 0 && !replace) {
 				result.State = "partial"
 			}
 			if !remove && agentHookUsesKit(opts.Agent) {

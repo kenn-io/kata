@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1055,10 +1056,7 @@ func TestAgentSetupForeignDuplicateDoesNotBlockRepair(t *testing.T) {
 			}
 			kept = append(kept, handler)
 			if kind == attentionStartHook {
-				duplicate := make(map[string]any)
-				for k, v := range handler {
-					duplicate[k] = v
-				}
+				duplicate := maps.Clone(handler)
 				duplicate["_managedBy"] = "fixture-manager:x"
 				kept = append(kept, duplicate)
 			}

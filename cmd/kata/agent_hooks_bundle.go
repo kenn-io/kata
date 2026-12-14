@@ -55,7 +55,7 @@ func planKitAgentHooks(opts nativeAgentHookOptions, remove bool) (nativeAgentHoo
 	}
 	if opts.Replace {
 		for i := range current {
-			if (current[i].ForeignKind == contractHook && opts.Contract) || (current[i].ForeignKind != contractHook && opts.Attention) {
+			if selectedForeignAgentHook(opts, current[i].ForeignKind) {
 				current[i].setKind(current[i].ForeignKind)
 			}
 		}
@@ -96,7 +96,7 @@ func planKitAgentHooks(opts nativeAgentHookOptions, remove bool) (nativeAgentHoo
 			data, err = planHermesLifecycleSnapshot(data, kind, install, opts.Replace)
 		} else {
 			var next ownedAgentHookPlan
-			next, err = planOwnedAgentHookSnapshot(agent, opts.ConfigPath, data, dataExists, kind, install, opts.Replace && !(kind == contractHook && !opts.Contract))
+			next, err = planOwnedAgentHookSnapshot(agent, opts.ConfigPath, data, dataExists, kind, install, opts.Replace && (kind != contractHook || opts.Contract))
 			data = next.result.Data
 		}
 		if err != nil {
