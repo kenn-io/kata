@@ -30,9 +30,9 @@ const (
 const repeatedMessageWindow = 30 * time.Minute
 
 // CheckParentCloseCompleteness refuses a close on an issue with open
-// children. Implements spec §3.8: the close handler maps a non-nil return
-// to a 409 with code `parent_has_open_children`. Returns nil when the
-// issue has zero open children (closed children do not block parent close).
+// children. The handler maps a refusal to a 409 with code
+// `parent_has_open_children`. The single-line hint lists the same refs
+// as the detailed refusal without including child titles.
 //
 // issueID is the parent's rowid (driving the OpenChildrenOf query);
 // issueShortID is the user-facing ref quoted in the "kata show ... --json"
@@ -43,25 +43,36 @@ const repeatedMessageWindow = 30 * time.Minute
 // not actionable from the parent project.
 func CheckParentCloseCompleteness(
 	ctx context.Context, d db.Storage, issueID int64, issueShortID string, parentProjectID int64,
-) error {
+) (hint string, refusal error) {
 	children, total, err := d.OpenChildrenOf(ctx, issueID, openChildrenSampleLimit)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if total == 0 {
-		return nil
+		return "", nil
 	}
 	renderer := newGuardRefRenderer(d, parentProjectID)
+	refs := make([]string, 0, len(children))
 	lines := make([]string, 0, len(children))
 	for _, c := range children {
-		lines = append(lines, fmt.Sprintf("  %s  %s", renderer.issueRef(ctx, c), c.Title))
+		ref := renderer.issueRef(ctx, c)
+		refs = append(refs, ref)
+		lines = append(lines, fmt.Sprintf("  %s  %s", ref, c.Title))
+	}
+	if len(refs) > 0 {
+		hint = "Close open children first: " + strings.Join(refs, ", ")
 	}
 	suffix := ""
 	if total > openChildrenSampleLimit {
 		suffix = fmt.Sprintf("\n  ... (%d more, see `kata show %s --json`)",
 			total-openChildrenSampleLimit, issueShortID)
+		parentRef := issueShortID
+		if project, err := d.ProjectByID(ctx, parentProjectID); err == nil {
+			parentRef = qualifiedID(project.Name, issueShortID)
+		}
+		hint += fmt.Sprintf(" (%d more, see all child links with `kata show %s --json`)", total-openChildrenSampleLimit, parentRef)
 	}
-	return fmt.Errorf(
+	return hint, fmt.Errorf(
 		"refusing — issue has %d open children:\n%s%s\nClose children first, "+
 			"or scope this issue differently",
 		total, strings.Join(lines, "\n"), suffix)

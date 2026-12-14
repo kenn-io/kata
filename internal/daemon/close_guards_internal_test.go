@@ -36,8 +36,11 @@ func TestCheckParentCloseCompleteness_RendersForeignChildQualified(t *testing.T)
 		require.NoError(t, err)
 	}
 
-	err = CheckParentCloseCompleteness(ctx, store, parent.ID, parent.ShortID, alpha.ID)
+	hint, err := CheckParentCloseCompleteness(ctx, store, parent.ID, parent.ShortID, alpha.ID)
 	require.Error(t, err)
+	require.Contains(t, hint, "beta#"+foreignChild.ShortID)
+	require.Contains(t, hint, localChild.ShortID)
+	require.NotContains(t, hint, "alpha#")
 	msg := err.Error()
 	require.Contains(t, msg, "beta#"+foreignChild.ShortID,
 		"foreign child must render qualified as project#short_id")

@@ -48,6 +48,24 @@ func TestClose_AgentOutput(t *testing.T) {
 	assert.Contains(t, out, "Reminder:")
 }
 
+func TestClose_AgentOpenChildren(t *testing.T) {
+	env, dir, pid, parent := setupWorkspaceWithIssue(t, "Release bundle")
+	open := createIssue(t, env, pid, "Check labels")
+	closed := createIssue(t, env, pid, "Check packaging")
+	for _, child := range []string{open, closed} {
+		createLinkViaHTTP(t, env, pid, child, "parent", parent)
+	}
+	runCLI(t, env, dir, "close", closed, "--done", "--test", "true",
+		"-m", "Checked the packaging and verified the contents.")
+
+	stdout, stderr, err := executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL),
+		"--workspace", dir, "close", parent, "--done", "--test", "true",
+		"-m", "Checked the synthetic fixture and verified correct shipment.", "--agent")
+	require.Error(t, err)
+	assert.Empty(t, stdout)
+	assert.Equal(t, "ERR close conflict: refusing — issue has 1 open children:\nHint: Close open children first: "+open+"\n", stderr)
+}
+
 func TestClose_AgentOutputExternalEvidence(t *testing.T) {
 	env, dir, _, ref := setupWorkspaceWithIssue(t, "coordination task")
 	account := "arranged by email with the venue; calendar hold sent"
