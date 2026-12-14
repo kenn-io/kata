@@ -214,6 +214,8 @@ import type {
   ListCronWorkflowsPathParameters,
   ListCronWorkflowsResponseBody,
   ListFederationEnrollmentsBody,
+  ListInboxParams,
+  ListInboxResponseBody,
   ListIssuesParams,
   ListIssuesPathParameters,
   ListIssuesResponseBody,
@@ -2034,6 +2036,49 @@ export const health = async (
   options?: Parameters<typeof orvalFetch>[1],
 ): Promise<healthResponse> => {
   return orvalFetch<healthResponse>(getHealthUrl(), {
+    ...options,
+    method: 'GET',
+  })
+}
+
+export type listInboxResponse200 = {
+  data: ListInboxResponseBody
+  status: 200
+}
+
+export type listInboxResponseDefault = {
+  data: ErrorEnvelope
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type listInboxResponseSuccess = listInboxResponse200 & {
+  headers: Headers
+}
+export type listInboxResponseError = listInboxResponseDefault & {
+  headers: Headers
+}
+
+export type listInboxResponse = listInboxResponseSuccess | listInboxResponseError
+
+export const getListInboxUrl = (params: ListInboxParams) => {
+  const normalizedParams = new URLSearchParams()
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  })
+
+  const stringifiedParams = normalizedParams.toString()
+
+  return stringifiedParams.length > 0 ? `/api/v1/inbox?${stringifiedParams}` : `/api/v1/inbox`
+}
+
+export const listInbox = async (
+  params: ListInboxParams,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<listInboxResponse> => {
+  return orvalFetch<listInboxResponse>(getListInboxUrl(params), {
     ...options,
     method: 'GET',
   })
