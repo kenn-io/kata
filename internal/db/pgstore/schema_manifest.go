@@ -11,9 +11,9 @@ import (
 )
 
 const (
-	canonicalColumnFingerprint     = "53ce24528206f78bd1d2fc9381fe0fbe4e4431bf941c51b44583d5930c3a1467"
-	canonicalConstraintFingerprint = "48e44e50b048a99e105d6fa1724eb3d7cce06278e1f4ffc46cf4f7de5da82f04"
-	canonicalIndexFingerprint      = "9fff67de4d0d70ef34e939eb01985ca0bc2004988634dceda5ee5e62e4306a04"
+	canonicalColumnFingerprint     = "d7e30b0e2a16a96bcace31618683856f5dc8caaf70aa8ba944932a3948b6c8b0"
+	canonicalConstraintFingerprint = "c52894a13a6b750b89916fae8bbcc5773836618025f04e82ed40462443a5affe"
+	canonicalIndexFingerprint      = "922244450d7b1bbda1bd3eed8ac6263ebd45409216829c20b7e3e0c7b0cf75cb"
 	vectorColumnFingerprint        = "fee1ce70eef6dbbf6bb0bb4bc609d03ddbdedde3b7450b34968a146ff1a58502"
 	vectorConstraintFingerprint    = "f6b16cccad4298a1b9c6ee173c3795c08b2c1f9d92a6ede2f51da4ea53318bd7"
 	vectorIndexFingerprint         = "5c1dfd69d86bac3e4936fdf3ac3197ba3107684a2dff560649110c9b6df47f67"
@@ -39,6 +39,8 @@ var canonicalTableColumns = map[string]string{
 	"team_memberships":               "team_uid,actor",
 	"project_access_policies":        "project_uid,visibility,revision",
 	"project_access_teams":           "project_uid,team_uid", //nolint:gosec // Catalog column names, not credential values.
+	"cron_access_policies":           "project_uid,define_mode,observe_mode,revision",
+	"cron_access_teams":              "project_uid,grant_kind,team_uid",
 	"api_tokens":                     "id,token_hash,actor,name,scope_kind,scope_project_uid,scope_root_issue_uid,expires_at,created_at,last_used_at,revoked_at",
 	"comments":                       "id,uid,issue_id,author,body,created_at,teammate,reply_to_uid,reply_kind,edited_at",
 	"events":                         "id,uid,origin_instance_uid,project_id,project_name,issue_id,issue_uid,related_issue_id,related_issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash,created_at",
@@ -79,7 +81,7 @@ idx_cron_jobs_project_name idx_cron_workflows_project_name idx_cron_runs_project
 idx_embedding_artifacts_input idx_embedding_artifacts_staging
 idx_relay_outbox_pending idx_relay_inbox_prefix
 uniq_federation_root_active
-idx_team_memberships_actor idx_project_access_teams_team
+idx_team_memberships_actor idx_project_access_teams_team idx_cron_access_teams_team
 idx_projects_active idx_project_aliases_project recurrences_project
 idx_issues_project_status_updated idx_issues_project_updated idx_issues_owner idx_issues_assignment_expires_on
 idx_issues_project_created idx_issues_created idx_issues_uid_prefix idx_issues_project_uid_prefix
@@ -87,7 +89,7 @@ uniq_issues_project_short_id issues_recurrence_occurrence_uniq idx_comments_issu
 uniq_one_parent_per_child idx_links_from idx_links_to idx_links_from_uid idx_links_to_uid
 idx_issue_labels_label idx_events_project idx_events_issue idx_events_related
 idx_events_issue_uid idx_events_issue_uid_id idx_events_moved_from idx_events_moved_from_id idx_events_project_moves idx_events_reset_from idx_events_reply_to idx_events_related_issue_uid idx_events_origin_instance
-idx_events_origin_project_id idx_events_hlc idx_events_content_hash idx_events_idempotency
+idx_events_origin_project_id idx_events_hlc idx_events_content_hash idx_events_idempotency idx_events_close_idempotency
 idx_purge_log_reset idx_purge_log_project_reset idx_purge_log_issue idx_purge_log_issue_uid
 idx_purge_log_project_uid idx_purge_log_origin_instance idx_purge_log_short_id
 idx_project_purge_log_reset idx_project_purge_log_project_reset idx_federation_bindings_role_enabled

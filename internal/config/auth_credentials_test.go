@@ -132,6 +132,7 @@ func TestLocalProfileForwardsAuthCredentialReference(t *testing.T) {
 // A relative KATA_HOME must keep its persisted owner credential usable.
 func TestReadPersistedAuthTokenRelativeHome(t *testing.T) {
 	t.Chdir(t.TempDir())
+	require.NoError(t, os.Chmod(".", 0o700)) //nolint:gosec // G302: the key file rules refuse group-writable folders
 	home := filepath.Join(".", "data")
 	require.NoError(t, os.Mkdir(home, 0o700))
 	writePrivateCredentialFixture(t, filepath.Join(home, "auth-token"), []byte("example-secret\n"))
@@ -143,6 +144,7 @@ func TestReadPersistedAuthTokenRelativeHome(t *testing.T) {
 
 func writePrivateCredentialFixture(t *testing.T, path string, contents []byte) {
 	t.Helper()
+	require.NoError(t, os.Chmod(filepath.Dir(path), 0o700)) //nolint:gosec // G302: the key file rules refuse group-writable folders
 	file, err := safefileio.CreatePrivateFile(path)
 	require.NoError(t, err)
 	_, err = file.Write(contents)

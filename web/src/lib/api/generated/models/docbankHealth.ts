@@ -7,7 +7,7 @@ export interface DocbankHealth {
   credential: string
   /** Why the key source cannot supply a key. */
   credential_reason?: string
-  /** Key source that failed: file:<path> or env:<NAME>; never the key value. */
+  /** Key source that failed: file or env:<NAME>; never the key value. */
   credential_source?: string
   [key: string]: unknown
 }

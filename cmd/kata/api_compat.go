@@ -32,6 +32,7 @@ const (
 	apiVersionFederationProjectLookup   = "0.49.0"
 	apiVersionEffectiveCloseEventUID    = "0.40.0"
 	apiVersionFileEvidence              = "0.127.0"
+	apiVersionInitNameFromRemote        = "0.129.0"
 	apiVersionCommentLinks              = "0.28.0"
 	apiVersionNotifyGuards              = "0.78.0"
 	apiVersionNotifyFollowUp            = "0.120.0"
@@ -40,6 +41,7 @@ const (
 	apiVersionGlobalListFilters         = "0.9.0"
 	apiVersionDeleteReason              = "0.73.0"
 	apiVersionCronHistory               = "0.86.0"
+	apiVersionCronAccess                = "0.128.0"
 	apiVersionCronRunStatusFilter       = cron.APIVersionRunStatusFilter
 	apiVersionCronReap                  = "0.108.0"
 	apiVersionHeldWorkflowUIDs          = api.CronHeldWorkflowsAPIVersion

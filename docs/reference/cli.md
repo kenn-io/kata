@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-11
+last_edited: 2026-12-14
 ---
 
 # CLI reference
@@ -202,10 +202,10 @@ the reported error and rerun `kata init` to finish hook setup.
 To install additive `SessionStart` and `SessionEnd` hooks in the workspace's
 `.codex/hooks.json`, pass `--with-codex-hooks`. The contract hook injects the
 same canonical briefing as `kata quickstart --format contract` through
-`kata agent-contract-hook` on startup, resume, clear, and context compaction.
+`kata agent-contract-hook` on startup, resume, clear, fork, and context compaction.
 The
 [attention harness](../operations/agent-orchestration.md#keep-attention-truthful-with-hooks)
-runs `kata attention-hook start` on startup, resume, and clear, but not
+runs `kata attention-hook start` on startup, resume, clear, and fork, but not
 compaction; it uses the launcher-provided `KATA_REF` and does nothing when that
 variable is absent. Genuine native `SessionEnd` runs `kata attention-hook end`,
 while older Codex runtimes without SessionEnd need launcher cleanup. Kata
@@ -220,7 +220,7 @@ instead of a workspace contract hook. This applies to `--agent-hooks=codex`,
 `--with-agent-hooks codex`, and `--with-codex-hooks`. Custom `--source` files,
 shell wrappers, conditional registrations, and extra handler arguments do not
 qualify. The hook's matcher must be absent, empty, `*`, or a regex matching all
-four sources: startup, resume, clear, and compact. A `commandWindows` override
+five sources: startup, resume, clear, fork, and compact. A `commandWindows` override
 alone does not qualify, nor does an explicit timeout below the workspace
 contract's 10 seconds.
 
@@ -974,6 +974,17 @@ output adds a `hints` entry with code `every_word_required` and that message.
 see [Default status for search](configuration.md#default-status-for-search). A
 continuation command keeps the status that applied.
 
+If `[search].default_status` narrowed the search to `open` or `closed` and the
+first page is empty, Kata runs one search with the same filters for the other
+status: lexical, or semantic with `--semantic`. When it finds an issue with that
+status, it prints a hint to stderr, for example
+`Hint: no open issues match; [search].default_status hides closed matches; see kata search --status all -- login`.
+This hint replaces the every-word hint above. An explicit `--status` prints no
+such hint. `--quiet` suppresses it on stderr. JSON output, with or without
+`--quiet`, includes a `hints` entry with code `excluded_closed` or
+`excluded_open`, the message, and `next`, a retry command that keeps your
+scope, output, mode, limit, `--include-deleted` and label flags.
+
 When a local daemon has search by meaning turned off, the first page of
 `kata search` prints a setup hint to stderr, including with `--lexical`, naming
 **Settings** and `kata daemon local-embeddings`. `--quiet` and `--agent`
@@ -1240,6 +1251,7 @@ kata close <ref> --done --message <text> \
   [--pr <url>] \
   [--test <command>] \
   [--reviewed <path>] \
+  [--file <source>:<relative-path>] \
   [--docbank <node-id|/path>] \
   [--evidence <type:value>] \
   [--idempotency-key <key>] \
@@ -1249,7 +1261,7 @@ kata close <ref> --done --message <text> \
 
 `kata close` removes the issue's `needs-review` label; reopening does not restore it.
 
-You can repeat `--commit`, `--pr`, `--test`, `--reviewed`, or `--evidence` to
+You can repeat `--commit`, `--pr`, `--test`, `--reviewed`, `--file`, or `--evidence` to
 record more than one item, for example when a fix landed in two pull requests.
 
 Pass `--evidence attachment:<id-or-unique-suffix>` to cite a live issue
@@ -1335,11 +1347,33 @@ kata close <ref> --audit-no-change \
   --reviewed <path>
 ```
 
+For `--duplicate-of` and `--superseded-by`, use `project#short_id` or a full
+issue ULID to point to a target you can access in another project. A bare
+short ID resolves in the project selected for the close command.
+
 Setting `verify.required` to JSON `true` (`kata meta set <ref> verify.required true --json-value`)
 requires at least one `--confirmed` citation on `--done`. Cite the claim
 comment itself, not the `confirm` or `refute` reply.
 
-Retrieve or check a retained file evidence reference against current bytes:
+For a runbook that will keep changing, use `--file <source>:<relative-path>`
+(short for `--evidence file:<source>:<relative-path>`, daemon API 0.127.0 or
+later). The daemon resolves the path under a [configured source](configuration.md#file-evidence),
+so the file must be visible to the daemon. For example, with a source named
+`docs` and `sha256 = true`:
+
+```sh
+kata close abc4 --done --file docs:runbooks/restore.md \
+  --message "Wrote and tested the restore runbook against a backup."
+kata evidence abc4
+```
+
+Kata records the path, origin, size and optional digest at close. Later,
+`kata evidence` compares the current file with that digest. Without a digest,
+a readable file reports `unverified`. Even with `--event`, `--content` returns
+current bytes. To preserve the original bytes, keep a version in a system
+such as Docbank and cite it with `--docbank`.
+
+Use `--event` to select a close event and `--index` to select a file (starting at zero).
 
 ```sh
 kata evidence <ref> [--event <uid>] [--index N] [--content]
@@ -1467,7 +1501,9 @@ behavior as the metadata commands.
 
 Use `scheduled_on` to keep an issue out of `ready` and `next` until a date or
 time, or set `someday=true` to park it with no date. A deadline value is only a
-deadline and does not park the issue. When either date is reached, the daemon
+deadline and does not park the issue. When either date is reached (other than a
+`scheduled_on` last changed as `kata-web`, the web UI without sign-in; setting
+the same date again doesn't restore the reminder), the daemon
 writes an ordinary inbox request for the current owner, or for the author when
 the issue is unowned. If a request is already in that recipient's slot, it takes
 precedence, and the date remains eligible after that request is cleared:
@@ -1644,7 +1680,9 @@ OS account supplies a default recipient. Recipient filtering is not access
 control: the existing daemon trust boundary applies.
 
 The daemon also uses these same request slots when `scheduled_on` or
-`deadline_on` is reached. These requests come from `system`, keep the planning
+`deadline_on` is reached, except for a `scheduled_on` last changed as
+`kata-web`, the web UI's actor without sign-in; setting the same date again
+doesn't restore the reminder. These requests come from `system`, keep the planning
 field and its original value in the message, and work with the same inbox and
 clear commands. Clearing a generated request acknowledges that exact field value
 for that recipient, while changing the date or recipient makes the new
@@ -2368,8 +2406,9 @@ a note counts the rest; see
 
 By default, `kata tui` loads up to 2,000 issues into the list view. Pass
 `--limit N` for one run or set `[tui] limit` in `<KATA_HOME>/config.toml` to
-change the cap (`0` disables the limit). `kata tui` asks for confirmation when
-you press `q`. To quit immediately, set `[tui] confirm_quit = false`; see
+change the cap (`0` disables the limit). When the cap leaves issues out, the
+header labels the counts as **loaded**, not project totals. `kata tui` asks for
+confirmation when you press `q`. To quit immediately, set `[tui] confirm_quit = false`; see
 [TUI preferences](configuration.md#tui-preferences).
 
 ### Diagnosing setup
@@ -2501,11 +2540,11 @@ and use the current startup settings, run `kata daemon stop` followed by
 `KATA_HOME` and rejects `--daemon`. For a home without embeddings configured,
 the command uses a running Ollama without a download. To switch that home to the
 built-in server, run the command again. Otherwise, it shows the missing download
-size, about 295 MB on a fresh install, and asks before downloading files shared
+size, about 62 MB on a fresh install, and asks before downloading files shared
 by all Kenn apps. If you run the command without a terminal, pass `--yes`.
 
-The command keeps compatible Nomic vectors, config comments, and formatting
-outside the rewritten settings. It keeps widths below 768 only with
+The command rebuilds a stock Nomic index on Granite and keeps config comments
+and formatting outside the rewritten settings. It keeps widths below 768 only with
 `request_dimensions = true`. Other recipes show a rebuild warning. If this
 daemon shares embeddings, replicas need the same recipe before they can reuse
 its vectors. Running daemons must support restart before the command writes the
@@ -3117,6 +3156,7 @@ For common native child jobs and adapter prompt jobs, use
 You must supply explicit `--enabled`, `--catchup`, `--overlap`, schedule, and
 action choices. Advanced definitions and all updates still use the JSON file
 route.
+See [cron permissions](cron.md#permissions) for owner-managed define and observe grants.
 
 `kata cron guide` prints the embedded [authoring guide](../guide/cron-authoring.md)
 as Markdown without contacting a daemon. It matches the installed CLI version
@@ -3157,6 +3197,8 @@ kata cron capabilities --json
 kata cron guide
 kata cron runtime list --json
 kata cron runtime beat <runtime-uid> --json-input beat.json --json
+kata cron access show example-project --agent
+kata cron access set example-project --define teams --define-team authors --agent
 kata cron run observe <run-uid> --json-input observation.json --json
 kata cron run list [--all] [--limit 100] [--before-uid <uid>] [--job-uid <job-uid>] \
   [--status <status>[,<status>...]] [--reason <code>] [--issue-uid <uid>]... \
@@ -3469,13 +3511,14 @@ To point the daemon for the current `KATA_HOME` at a Docbank, run
 
 ```sh
 kata docbank setup [--folder PATH] [--yes]
-kata docbank setup --url URL --key-file PATH [--folder PATH] [--yes]
+kata docbank setup --url URL --key-file PATH [--trust-private-network] [--folder PATH] [--yes]
 ```
 
 Without `--url`, setup uses the Docbank on this machine. With `--url`, it uses
 a Docbank that runs elsewhere and reads its key from `--key-file`. Both forms
 ask once before writing and then restart running daemons; pass `--yes` to skip
-the question. Both forms reject `--daemon`.
+the question. Both forms reject `--daemon`. `--trust-private-network`, allowed
+only with `--url`, permits a plain-HTTP Docbank on a trusted private network.
 
 JSON output is `{"kata_api_version":1,"local":true,"folder":"/kata","changed":true}`
 for the local form and `{"kata_api_version":1,"local":false,"url":"https://docbank.example","folder":"/kata","key_file":"/abs/path","changed":true}`

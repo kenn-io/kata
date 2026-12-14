@@ -26,7 +26,7 @@ func TestAgentsViewCredentialSelectorsAreNotDisclosed(t *testing.T) {
 		kind, reason string
 	}{
 		{"missing env", AgentsViewConfig{TokenEnv: selector + "-missing"}, "token_env", "unset or empty"},
-		{"missing file", AgentsViewConfig{TokenFile: file + "-missing"}, "token_file", "cannot read"},
+		{"missing file", AgentsViewConfig{TokenFile: file + "-missing"}, "token_file", "file is missing"},
 		{"invalid env header", AgentsViewConfig{TokenEnv: selector}, "token_env", "credential"},
 		{"invalid file header", AgentsViewConfig{TokenFile: file}, "token_file", "credential"},
 	} {

@@ -1153,7 +1153,7 @@ type ConnectFederationBridgeRequestBody struct {
 	// SigningKeyEnv Daemon environment variable holding the signing secret.
 	SigningKeyEnv *string `json:"signing_key_env,omitempty"`
 
-	// SigningKeyFile Absolute path of an owner-only signing secret file on the daemon.
+	// SigningKeyFile Absolute or ~/ path of an owner-only signing secret file on the daemon.
 	SigningKeyFile *string `json:"signing_key_file,omitempty"`
 	SigningKeyID   *string `json:"signing_key_id,omitempty"`
 }
@@ -1516,7 +1516,38 @@ func (c CreateTokenResponseBody) Validate() error {
 	return errors
 }
 
+type CronAccess struct {
+	Define  bool `json:"define"`
+	Observe bool `json:"observe"`
+}
+
+type CronAccessResponseBody struct {
+	Event  *Event                  `json:"event,omitempty"`
+	Policy ProjectCronAccessPolicy `json:"policy"`
+}
+
+func (c CronAccessResponseBody) Validate() error {
+	var errors runtime.ValidationErrors
+	if c.Event != nil {
+		if v, ok := any(c.Event).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Event", err)
+			}
+		}
+	}
+	if v, ok := any(c.Policy).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Policy", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type CronCapabilitiesResponseBody struct {
+	Access          CronAccess                                 `json:"access"`
 	Controls        []string                                   `json:"controls,omitempty"`
 	EventFeatures   []string                                   `json:"event_features" validate:"required"`
 	Execution       *CronExecutionPolicy                       `json:"execution,omitempty"`
@@ -1528,6 +1559,11 @@ type CronCapabilitiesResponseBody struct {
 
 func (c CronCapabilitiesResponseBody) Validate() error {
 	var errors runtime.ValidationErrors
+	if v, ok := any(c.Access).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Access", err)
+		}
+	}
 	if err := typesValidator.Var(c.EventFeatures, "required"); err != nil {
 		errors = errors.Append("EventFeatures", err)
 	}
@@ -1730,6 +1766,24 @@ type CronFleetProject struct {
 }
 
 func (c CronFleetProject) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(c))
+}
+
+type CronGrant struct {
+	Mode     string   `json:"mode" validate:"required"`
+	TeamUids []string `json:"team_uids" validate:"required"`
+}
+
+func (c CronGrant) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(c))
+}
+
+type CronGrantResponse struct {
+	Mode     string   `json:"mode" validate:"required"`
+	TeamUids []string `json:"team_uids" validate:"required"`
+}
+
+func (c CronGrantResponse) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(c))
 }
 
@@ -3081,7 +3135,7 @@ type DocbankHealth struct {
 	// CredentialReason Why the key source cannot supply a key.
 	CredentialReason *string `json:"credential_reason,omitempty"`
 
-	// CredentialSource Key source that failed: file:<path> or env:<NAME>; never the key value.
+	// CredentialSource Key source that failed: file or env:<NAME>; never the key value.
 	CredentialSource *string `json:"credential_source,omitempty"`
 }
 
@@ -3378,7 +3432,7 @@ type EmbeddingsHealth struct {
 	// CredentialReason Readable missing or rejected credential reason, without provider response bodies.
 	CredentialReason *string `json:"credential_reason,omitempty"`
 
-	// CredentialSource Selected credential source: inline, file:<path>, env:<NAME>, or none; never the key value.
+	// CredentialSource Selected credential source: inline, file, env:<NAME>, or none; never the key value.
 	CredentialSource *string `json:"credential_source,omitempty"`
 	Embedded         int64   `json:"embedded"`
 	ErrorPresent     *bool   `json:"error_present,omitempty"`
@@ -4868,7 +4922,7 @@ type InitProjectRequestBody struct {
 	Actor *string     `json:"actor,omitempty"`
 	Alias *AliasInput `json:"alias,omitempty"`
 
-	// Name project name; required when start_path is empty
+	// Name project name; when start_path is empty it may be omitted only if a git alias is supplied
 	Name     *string `json:"name,omitempty"`
 	Reassign *bool   `json:"reassign,omitempty"`
 	Replace  *bool   `json:"replace,omitempty"`
@@ -6939,6 +6993,34 @@ func (p ProjectAlias) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(p))
 }
 
+type ProjectCronAccessPolicy struct {
+	Define     CronGrantResponse `json:"define"`
+	Observe    CronGrantResponse `json:"observe"`
+	ProjectUID string            `json:"project_uid" validate:"required"`
+	Revision   int64             `json:"revision"`
+}
+
+func (p ProjectCronAccessPolicy) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(p.Define).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Define", err)
+		}
+	}
+	if v, ok := any(p.Observe).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Observe", err)
+		}
+	}
+	if err := typesValidator.Var(p.ProjectUID, "required"); err != nil {
+		errors = errors.Append("ProjectUID", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type ProjectEmbeddingProducer struct {
 	ProducerInstanceUID string           `json:"producer_instance_uid" validate:"required"`
 	Recipe              ArtifactIdentity `json:"recipe"`
@@ -8888,6 +8970,33 @@ func (s SessionResponse) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(s))
 }
 
+type SetCronAccessRequestBody struct {
+	Define   CronGrant `json:"define"`
+	Observe  CronGrant `json:"observe"`
+	Revision int64     `json:"revision" validate:"gte=0"`
+}
+
+func (s SetCronAccessRequestBody) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(s.Define).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Define", err)
+		}
+	}
+	if v, ok := any(s.Observe).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Observe", err)
+		}
+	}
+	if err := typesValidator.Var(s.Revision, "gte=0"); err != nil {
+		errors = errors.Append("Revision", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type SetFederationSpokeNameRequestBody struct {
 	// Name Lowercase spoke name: a letter, then up to 31 lowercase letters, digits or hyphens.
 	Name string `json:"name" validate:"required,min=1"`
@@ -9691,14 +9800,17 @@ type UICapabilities struct {
 	Attachments    *bool    `json:"attachments,omitempty"`
 
 	// AuthKind How this request authenticated; matches the instance auth kind. Never contains credentials.
-	AuthKind              *string               `json:"auth_kind,omitempty"`
-	CloseRequiresEvidence *bool                 `json:"close_requires_evidence,omitempty"`
-	DaemonSettings        *bool                 `json:"daemon_settings,omitempty"`
-	ExpiresAt             *time.Time            `json:"expires_at,omitempty"`
-	Scope                 *TokenScopeOut        `json:"scope,omitempty"`
-	TokenAuditRead        *bool                 `json:"token_audit_read,omitempty"`
-	Updates               UICapabilitiesUpdates `json:"updates" validate:"required"`
-	Writable              bool                  `json:"writable"`
+	AuthKind              *string        `json:"auth_kind,omitempty"`
+	CloseRequiresEvidence *bool          `json:"close_requires_evidence,omitempty"`
+	DaemonSettings        *bool          `json:"daemon_settings,omitempty"`
+	ExpiresAt             *time.Time     `json:"expires_at,omitempty"`
+	Scope                 *TokenScopeOut `json:"scope,omitempty"`
+
+	// SearchByMeaning Snapshot text search also lists tasks that match by meaning, from every project on this computer.
+	SearchByMeaning *bool                 `json:"search_by_meaning,omitempty"`
+	TokenAuditRead  *bool                 `json:"token_audit_read,omitempty"`
+	Updates         UICapabilitiesUpdates `json:"updates" validate:"required"`
+	Writable        bool                  `json:"writable"`
 }
 
 func (u UICapabilities) Validate() error {
@@ -9716,6 +9828,42 @@ func (u UICapabilities) Validate() error {
 	if v, ok := any(u.Updates).(runtime.Validator); ok {
 		if err := v.Validate(); err != nil {
 			errors = errors.Append("Updates", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type UIDescendants struct {
+	// Issues Every readable descendant of a collection issue that is not itself in collection, whatever its status. An issue the principal cannot read hides its own descendants too.
+	Issues []UIIssue `json:"issues" validate:"required"`
+
+	// Links The parent link of each issue in issues: from_issue_uid is the descendant and to_issue_uid its parent, in collection or in issues.
+	Links []UILink `json:"links" validate:"required"`
+}
+
+func (u UIDescendants) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(u.Issues, "required"); err != nil {
+		errors = errors.Append("Issues", err)
+	}
+	for i, item := range u.Issues {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Issues[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(u.Links, "required"); err != nil {
+		errors = errors.Append("Links", err)
+	}
+	for i, item := range u.Links {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Links[%d]", i), err)
+			}
 		}
 	}
 	if len(errors) == 0 {
@@ -10204,6 +10352,7 @@ type UISnapshotResponseBody struct {
 	CollectionLinks []UILink             `json:"collection_links" validate:"required"`
 	ContractVersion string               `json:"contract_version" validate:"required"`
 	Cursor          int64                `json:"cursor"`
+	Descendants     *UIDescendants       `json:"descendants,omitempty"`
 	Graph           *UIGraph             `json:"graph,omitempty"`
 	Origin          string               `json:"origin" validate:"required"`
 	OriginStable    bool                 `json:"origin_stable"`
@@ -10249,6 +10398,13 @@ func (u UISnapshotResponseBody) Validate() error {
 	}
 	if err := typesValidator.Var(u.ContractVersion, "required"); err != nil {
 		errors = errors.Append("ContractVersion", err)
+	}
+	if u.Descendants != nil {
+		if v, ok := any(u.Descendants).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Descendants", err)
+			}
+		}
 	}
 	if u.Graph != nil {
 		if v, ok := any(u.Graph).(runtime.Validator); ok {

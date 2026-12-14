@@ -53,6 +53,7 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
   readonly #listeners = new Set<StateListener<TIntent, TSnapshot>>()
   #abort: AbortController | undefined
   #acceptedKey = ''
+  #latestLoad: Promise<boolean> | undefined
 
   state: SnapshotState<TIntent, TSnapshot> = {
     generation: 0,
@@ -82,7 +83,22 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
     return () => this.#listeners.delete(listener)
   }
 
-  async load(intent: TIntent, options: { full?: boolean } = {}): Promise<boolean> {
+  load(intent: TIntent, options: { full?: boolean } = {}): Promise<boolean> {
+    this.#latestLoad = this.#load(intent, options)
+    return this.#latestLoad
+  }
+
+  // Resolves once the newest load has finished, including any that replaced
+  // the one in flight when this was called.
+  async settled(): Promise<void> {
+    let awaited: Promise<boolean> | undefined
+    while (awaited !== this.#latestLoad) {
+      awaited = this.#latestLoad
+      await awaited
+    }
+  }
+
+  async #load(intent: TIntent, options: { full?: boolean }): Promise<boolean> {
     const generation = this.state.generation + 1
     const requestedKey = this.#key(intent)
     this.#abort?.abort()
@@ -300,11 +316,11 @@ export function snapshotIntentForRoute(
 
 // The daemon's list for one project is its list for every project filtered to
 // that project, so the browser requests every project and filters locally.
-// Moving between projects then needs no request. A paged board is the
-// exception: the daemon must page and count that project's closed issues, so
-// its request keeps the project.
+// Moving between projects then needs no request. Paged boards and text searches
+// keep the project: the daemon pages its closed issues, and another project's
+// word matches must not stop its meaning search.
 export function snapshotRequestIntent(intent: UISnapshotIntent): UISnapshotIntent {
-  if (intent.closedLimit !== undefined) return { ...intent }
+  if (intent.closedLimit !== undefined || intent.text) return { ...intent }
   const request = { ...intent }
   delete request.projectUID
   return request

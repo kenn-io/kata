@@ -393,15 +393,32 @@
   )
   let viewName = $derived(viewNameForRoute(route))
   let searchFilters = $derived(searchFiltersForRoute(route, viewName))
+  // Where the last search edit moved to, so the box follows the requested
+  // view while its snapshot is still loading.
+  type SearchPlace = { view: AppRoute['view'] | undefined; projectUID: string | undefined }
+  let searchTarget = $state<SearchPlace>()
   let filterRoute = $derived(
     requestedRoute &&
       requestedRoute.view !== 'settings' &&
-      viewNameForRoute(requestedRoute) === viewName &&
-      requestedRoute.projectUID === route.projectUID
+      ((viewNameForRoute(requestedRoute) === viewName &&
+        requestedRoute.projectUID === route.projectUID) ||
+        (searchTarget &&
+          requestedRoute.view === searchTarget.view &&
+          requestedRoute.projectUID === searchTarget.projectUID))
       ? requestedRoute
       : route,
   )
   let inputFilters = $derived(searchFiltersForRoute(filterRoute, viewName))
+  let filtered = $derived(
+    Boolean(
+      searchFilters.query.trim() ||
+      route.filters.owner.length ||
+      route.filters.label.length ||
+      route.filters.relationship.length ||
+      searchFilters.status !==
+        (route.board ? 'all' : defaultKataTaskSearchFilters(viewName).status),
+    ),
+  )
   let currentView = $derived(
     projectKataWorkspaceView({
       view: viewName,
@@ -630,6 +647,8 @@
     changed: keyof KataTaskSearchFilters,
   ): void {
     const shareable = shareableFilters(filters, viewName, changed)
+    if (changed === 'query' && snapshot.capabilities.search_by_meaning && moveSearch(shareable))
+      return
     if (filters.scope.kind === 'project') {
       navigate({
         ...withResolvedView(filterRoute),
@@ -641,6 +660,20 @@
     const next = { ...filterRoute, filters: shareable }
     delete next.projectUID
     navigate(next)
+  }
+
+  // Search by meaning covers every project, so starting a search moves to all
+  // open work across projects.
+  function moveSearch(shareable: ShareableFilters): boolean {
+    if (filterRoute.filters.text || !shareable.text) return false
+    const next: AppRoute = { ...filterRoute, view: 'all-open', graph: false, filters: shareable }
+    delete next.projectUID
+    // Logbook lists closed tasks only until a status is chosen.
+    if (viewNameForRoute(filterRoute) === 'logbook' && shareable.status.length === 0)
+      next.filters = { ...shareable, status: ['all'] }
+    searchTarget = { view: next.view, projectUID: next.projectUID }
+    navigate(next)
+    return true
   }
 
   function selectIssue(issueUID: string): void {
@@ -1048,13 +1081,18 @@
           />
           {#if workspaceEmpty}<p>Press Enter to save. You can sort it into a project later.</p>{/if}
         </section>
-        {#if workspaceEmpty && localDaemon}
+        {#if workspaceEmpty && (repositoryLinkAvailable || localDaemon)}
           <section class="first-run-path" aria-labelledby="first-run-repository-title">
             <h3 id="first-run-repository-title">Link a Git repository</h3>
-            <CopyCommand command="kata init" label="kata init" ariaLabel="Copy kata init" />
-            <p>
-              Run it in the repository's folder. Coding agents working there share its task list.
-            </p>
+            {#if repositoryLinkAvailable}
+              <div>{@render addRepositoryAction()}</div>
+              <p>Pick the repository's folder. Coding agents working there share its task list.</p>
+            {:else}
+              <CopyCommand command="kata init" label="kata init" ariaLabel="Copy kata init" />
+              <p>
+                Run it in the repository's folder. Coding agents working there share its task list.
+              </p>
+            {/if}
           </section>
         {/if}
       </div>
@@ -1138,23 +1176,25 @@
     Add repository
   </button>
 {/snippet}
+{#snippet addRepositoryAction()}
+  {#if projectCreationBlockedReason}
+    <Tooltip text={projectCreationBlockedReason}>
+      {@render addRepositoryButton()}
+    </Tooltip>
+  {:else}
+    {@render addRepositoryButton()}
+  {/if}
+{/snippet}
 {#snippet noProjects()}
   <EmptyState title="No projects yet" class="no-projects">
     {#if projectCreationBlockedReason}
       <Tooltip text={projectCreationBlockedReason}>
         {@render createProjectButton()}
       </Tooltip>
-      <span id={createProjectReasonID} class="kit-sr-only">{projectCreationBlockedReason}</span>
     {:else}
       {@render createProjectButton()}
     {/if}
-    {#if repositoryLinkAvailable && projectCreationBlockedReason}
-      <Tooltip text={projectCreationBlockedReason}>
-        {@render addRepositoryButton()}
-      </Tooltip>
-    {:else if repositoryLinkAvailable}
-      {@render addRepositoryButton()}
-    {/if}
+    {#if repositoryLinkAvailable}{@render addRepositoryAction()}{/if}
   </EmptyState>
 {/snippet}
 
@@ -1215,6 +1255,9 @@
 <section class="kata-feature" aria-label="Kata workspace">
   {#if newTaskBlockedReason}
     <span id={newTaskReasonID} class="kit-sr-only">{newTaskBlockedReason}</span>
+  {/if}
+  {#if projectCreationBlockedReason}
+    <span id={createProjectReasonID} class="kit-sr-only">{projectCreationBlockedReason}</span>
   {/if}
   {#if connectionStatus !== 'Connected'}
     <div class="active-connection" role="status" aria-label="Active connection">
@@ -1533,6 +1576,7 @@
         lead={firstRun ? firstTask : undefined}
         {viewer}
         toolbar={filtersToolbar}
+        {filtered}
         headerAccessory={projectRecurrences}
         layoutControl={viewName === 'all' ? layoutControl : undefined}
         now={connectionNow}
@@ -1668,6 +1712,7 @@
         {mutationMessage}
         {today}
         {openDependents}
+        evidenceOptional={snapshot.capabilities.auth_kind === 'web_local'}
         onClearFilters={clearCardFilters}
         collapsedColumns={preferences.collapsedBoardColumns}
         onToggleColumn={toggleBoardColumn}
@@ -1696,6 +1741,7 @@
   <div class="detail-column">
     {#if projection.selected_state === 'available' && projection.selected_detail}
       <IssueDetail
+        evidenceOptional={snapshot.capabilities.auth_kind === 'web_local'}
         issue={projection.selected_detail}
         {today}
         {selfActor}
@@ -1731,6 +1777,7 @@
         {onPatchMetadata}
         {onAddComment}
         mutationError={captureOpen ? undefined : mutationMessage}
+        onMarkHandled={canMutate ? onMoveBoardIssue : undefined}
         {selectedCommentUID}
         {returnComment}
         {onEditIssue}

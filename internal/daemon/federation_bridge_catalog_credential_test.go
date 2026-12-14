@@ -22,7 +22,7 @@ import (
 // paths, falling back to another credential, or contacting the hub.
 func TestFederationBridgeCatalogCredentialFailure(t *testing.T) {
 	for _, tc := range []struct{ name, reason string }{
-		{"missing", "cannot read credential file"},
+		{"missing", "file is missing"},
 		{"absent", "selected hub has no user credential"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

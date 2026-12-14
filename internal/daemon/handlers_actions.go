@@ -79,6 +79,10 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if principal, ok := PrincipalFromContext(ctx); ok && principal.Kind == PrincipalHost {
 			actorSubject = principal.Subject
 		}
+		// The owner's own browser session may close Done with no note or
+		// evidence. The session kind decides, never the request body.
+		principal, _ := PrincipalFromContext(ctx)
+		proofOptional := principal.Kind == PrincipalWebLocal && in.Body.Reason == "done"
 		idempotencyFingerprint := ""
 		includeDeleted := db.IncludeDeletedNo
 		if in.IdempotencyKey != "" {
@@ -145,7 +149,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 		if !tuiBypass {
-			if err := ValidateCloseInput(in.Body.Reason, in.Body.Message, in.Body.Evidence); err != nil {
+			if err := validateCloseInput(in.Body.Reason, in.Body.Message, in.Body.Evidence, proofOptional); err != nil {
 				return nil, api.NewError(400, "validation", err.Error(), "", nil)
 			}
 		}
@@ -680,11 +684,10 @@ func closeIdempotencyFingerprint(
 }
 
 // resolveEvidenceTargets resolves duplicate-of and superseded-by issue
-// refs in the same project and rejects targets that are missing or that
-// point at the issue being closed. ValidateCloseInput already checks that
-// the issue ref is non-empty; this is the database-backed half of the
-// check that the pure-function validator (used by unit tests) intentionally
-// omits.
+// refs and rejects targets that are unavailable or that point at the issue
+// being closed. Bare refs resolve in the request project, while qualified
+// refs and ULIDs may name an issue in another project. The pure validator
+// checks the ref shape; this check needs the database.
 //
 // Errors are plain so the caller can wrap them in the 400 validation
 // envelope alongside the other shape-check errors.
@@ -702,13 +705,12 @@ func resolveEvidenceTargets(
 		// closeIssue requires complete AllProjects host authority before
 		// dispatch, including targets reached through historical references.
 		// The issue/token boundary still needs the per-issue check below.
-		target, err := resolveIssueRef(ctx, store, projectID, e.IssueRef, db.IncludeDeletedNo)
-		if err != nil {
-			return nil, fmt.Errorf("evidence[%d] %s target %q does not exist in this project",
-				i, e.Type, e.IssueRef)
+		target, err := resolveLinkTargetRef(ctx, store, projectID, e.IssueRef, db.IncludeDeletedNo)
+		if err == nil && target.ProjectID != projectID {
+			_, err = activeProjectByID(ctx, store, target.ProjectID)
 		}
-		if err := authorizeIssueScopedIssue(ctx, store, target); err != nil {
-			return nil, fmt.Errorf("evidence[%d] %s target %q does not exist in this project",
+		if err != nil || authorizeIssueScopedIssue(ctx, store, target) != nil {
+			return nil, fmt.Errorf("evidence[%d] %s target %q does not exist or is unavailable",
 				i, e.Type, e.IssueRef)
 		}
 		if target.ID == closing.ID {

@@ -28,6 +28,9 @@ func ClientConfig(ec config.EmbeddingsConfig) Config {
 		TrustPrivateNetwork: ec.TrustPrivateNetwork,
 	}
 	if ec.UsesLocal() {
+		if info, ok := embedlocal.TextInfoFor(ec.Model); ok && cfg.Dims == 0 {
+			cfg.Dims = info.Dimensions
+		}
 		if cfg.BatchSize == 0 {
 			cfg.BatchSize = embedlocal.BatchItems
 		}

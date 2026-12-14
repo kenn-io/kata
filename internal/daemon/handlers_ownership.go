@@ -196,6 +196,11 @@ func registerOwnershipHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 
+		handoffActor, err := claimHandoffActor(ctx, cfg, issue.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+
 		var ttl time.Duration
 		if in.Body.TTLSeconds != nil {
 			ttl = time.Duration(*in.Body.TTLSeconds) * time.Second
@@ -224,7 +229,7 @@ func registerOwnershipHandlers(humaAPI huma.API, cfg ServerConfig) {
 			var err error
 			result, err = cfg.DB.ClaimOwner(ctx, db.ClaimOwnerParams{
 				IssueID: issue.ID, Actor: actor, Force: in.Body.Force, IfUnowned: in.Body.IfUnowned,
-				TTL: ttl, Now: time.Now().UTC(),
+				TTL: ttl, Now: time.Now().UTC(), HandoffActor: handoffActor,
 			})
 			return err
 		})
@@ -894,4 +899,26 @@ func assignmentClaimForwardError(err error) error {
 		}
 	}
 	return claimForwardError(err)
+}
+
+// claimHandoffActor names whose assignments a claim may take over: the task
+// page's, when the claim comes from this computer to a daemon that
+// authenticates no callers and the project is not shared with other computers.
+// Everywhere else an assigned owner keeps others out.
+func claimHandoffActor(ctx context.Context, cfg ServerConfig, projectID int64) (string, error) {
+	if cfg.Auth.Token != "" || cfg.HostAccess != nil || cfg.TrustCallerAuthentication ||
+		cfg.Auth.Proxy.TrustedActorHeader != "" || !ownerLocalTransport(ctx) {
+		return "", nil
+	}
+	binding, err := cfg.DB.FederationBindingByProject(ctx, projectID)
+	if errors.Is(err, db.ErrNotFound) {
+		return webLocalActor, nil
+	}
+	if err != nil {
+		return "", internalAPIError(err)
+	}
+	if binding.Enabled {
+		return "", nil
+	}
+	return webLocalActor, nil
 }

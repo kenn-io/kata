@@ -14,7 +14,7 @@ export interface ConnectFederationBridgeRequestBody {
   serve_downstream?: boolean
   /** Daemon environment variable holding the signing secret. */
   signing_key_env?: string
-  /** Absolute path of an owner-only signing secret file on the daemon. */
+  /** Absolute or ~/ path of an owner-only signing secret file on the daemon. */
   signing_key_file?: string
   signing_key_id?: string
 }

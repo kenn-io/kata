@@ -39,11 +39,16 @@ type UISnapshotQuery struct {
 	Labels           []string
 	Relationships    []string
 	Text             string
+	TextMatchIDs     []int64 // match Text by meaning; other filters still apply
 	SelectedIssueUID string
 	IncludeGraph     bool
 	IncludeHistory   bool
-	LocalDate        string
-	TimeZone         string
+	// IncludeDescendants adds every readable descendant of the returned
+	// collection issues, whatever the collection's filters, with each
+	// descendant's parent link. Issues already in the collection are left out.
+	IncludeDescendants bool
+	LocalDate          string
+	TimeZone           string
 	// ReadyAt is the daemon-selected time used by the synthetic ready status.
 	// It is part of the snapshot cache identity so timed readiness can change
 	// without a database event.
@@ -183,6 +188,8 @@ type UISnapshotData struct {
 	GraphLinks          []UILink               `json:"graph_links"`
 	GraphEdges          []UIGraphEdge          `json:"graph_edges"`
 	GraphUnresolvedRefs []UIGraphUnresolvedRef `json:"graph_unresolved_refs"`
+	DescendantIssues    []UIIssue              `json:"descendant_issues,omitempty"`
+	DescendantLinks     []UILink               `json:"descendant_links,omitempty"`
 	// AuthorityReused reports that catalog and collection rows were omitted
 	// because ReuseAuthorityCursor matched inside the consistent read.
 	AuthorityReused bool `json:"-"`

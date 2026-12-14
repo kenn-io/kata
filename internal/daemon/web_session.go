@@ -352,7 +352,8 @@ func browserAccessAdministrationRequest(r *http.Request) bool {
 	if parts[2] == "tokens" {
 		return r.Method == http.MethodPost && (len(parts) == 3 || (len(parts) == 6 && parts[4] == "actions" && parts[5] == "revoke"))
 	}
-	return len(parts) == 5 && parts[2] == "projects" && parts[4] == "access" && r.Method == http.MethodPut
+	return r.Method == http.MethodPut && parts[2] == "projects" &&
+		((len(parts) == 5 && parts[4] == "access") || (len(parts) == 6 && parts[4] == "cron" && parts[5] == "access"))
 }
 
 // escapedPathSegments splits the escaped path before unescaping each segment,
@@ -593,6 +594,7 @@ func browserSessionRequired(r *http.Request, policy ListenerPolicy, manager *Web
 		if strings.HasPrefix(r.URL.Path, "/api/v1/ui/") {
 			_, cookieErr := r.Cookie(manager.CookieName())
 			unmarked := r.Header.Get("Origin") == "" && r.Header.Get(webSessionHeader) == "" &&
+				r.Header.Get("Sec-Fetch-Site") == "" &&
 				errors.Is(cookieErr, http.ErrNoCookie)
 			if manager.auth.Token == "" && unmarked && directBackendRequest(r, policy,
 				manager.auth.AllowUnauthenticatedPrivateNetworkWrites) {

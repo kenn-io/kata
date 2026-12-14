@@ -270,6 +270,10 @@ type ClaimOwnerParams struct {
 	IfUnowned bool
 	TTL       time.Duration
 	Now       time.Time
+	// HandoffActor, when set, lets a claim replace an owner that this actor
+	// assigned to someone else, as long as no later event wrote the owner.
+	// PostgreSQL ignores it.
+	HandoffActor string
 }
 
 // ClaimResult contains the result of a ClaimOwner operation. Event is the
@@ -578,6 +582,10 @@ type MergeProjectsParams struct {
 	TargetProjectID int64
 	TargetName      *string
 	Actor           string
+	// Access is the caller's cron authority. When it enforces, the merge
+	// requires the target's grants for the source's executable definitions
+	// and run reports. The zero value checks nothing, as for other cron writes.
+	Access CronAccessCheck
 }
 
 // ShortIDExtension records a single source-side issue whose short_id was

@@ -62,6 +62,31 @@ installer places `kata` in `/usr/local/bin` or `~/.local/bin`, while the
 PowerShell installer places `kata.exe` in `%USERPROFILE%\.kata\bin` by default
 and adds that directory to your user `Path`.
 
+### Python (PyPI)
+
+Install the same release binary from
+[PyPI](https://pypi.org/project/kenn-kata/) with `uv` or `pip`:
+
+```sh
+uv tool install kenn-kata   # or: pip install kenn-kata
+```
+
+The PyPI project is `kenn-kata` and the command it installs is `kata`. The
+project named `kata` on PyPI is unrelated. To run Kata once without installing
+it, use `uvx --from kenn-kata kata version`.
+
+PyPI has wheels for macOS 14 or newer, glibc-based Linux, and Windows, each
+on x86-64 and ARM64. They need Python 3.9 or newer.
+
+Upgrade with the same tool. `kata update` would replace the binary without
+telling `uv` or `pip`.
+
+```sh
+uv tool upgrade kenn-kata   # or: pip install --upgrade kenn-kata
+```
+
+### Linux packages
+
 Kata also publishes Linux `.deb` and `.rpm` packages for `amd64` and `arm64`.
 Download the package for your distribution from
 [GitHub releases](https://github.com/kenn-io/kata/releases) and install it with

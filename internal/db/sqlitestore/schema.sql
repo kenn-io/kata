@@ -251,6 +251,9 @@ CREATE INDEX idx_events_content_hash ON events(content_hash);
 CREATE INDEX idx_events_idempotency
   ON events(project_id, json_extract(payload, '$.idempotency_key'), created_at)
   WHERE type = 'issue.created' AND json_extract(payload, '$.idempotency_key') IS NOT NULL;
+CREATE INDEX idx_events_close_idempotency
+  ON events(project_id, json_extract(payload, '$.idempotency_key'), created_at)
+  WHERE type = 'issue.closed' AND json_extract(payload, '$.idempotency_key') IS NOT NULL;
 
 CREATE TABLE api_tokens (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -773,6 +776,19 @@ CREATE TABLE project_access_teams (
  PRIMARY KEY(project_uid,team_uid)
 );
 CREATE INDEX idx_project_access_teams_team ON project_access_teams(team_uid,project_uid);
+CREATE TABLE cron_access_policies (
+ project_uid TEXT PRIMARY KEY REFERENCES projects(uid) ON DELETE CASCADE,
+ define_mode TEXT NOT NULL,
+ observe_mode TEXT NOT NULL,
+ revision INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE cron_access_teams (
+ project_uid TEXT NOT NULL REFERENCES cron_access_policies(project_uid) ON DELETE CASCADE,
+ grant_kind TEXT NOT NULL,
+ team_uid TEXT NOT NULL REFERENCES teams(uid) ON DELETE CASCADE,
+ PRIMARY KEY(project_uid,grant_kind,team_uid)
+);
+CREATE INDEX idx_cron_access_teams_team ON cron_access_teams(team_uid,project_uid,grant_kind);
 INSERT INTO meta(key,value) VALUES('project_access_revision','1');
 
 -- Root public-key pins and proofs are portable. Private signing material is not.

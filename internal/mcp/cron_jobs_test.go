@@ -402,7 +402,7 @@ func TestCronJobInputs(t *testing.T) {
 	require.Equal(t, "", inputs[0].(map[string]any)["value"])
 	require.Equal(t, "", inputs[1].(map[string]any)["value"])
 	require.Equal(t, true, inputs[2].(map[string]any)["value"])
-	require.Equal(t, float64(4), inputs[3].(map[string]any)["value"])
+	require.Equal(t, json.Number("4"), inputs[3].(map[string]any)["value"])
 	require.NotContains(t, inputs[4].(map[string]any), "value")
 }
 
@@ -545,7 +545,10 @@ func TestCronJobDispatchRoute(t *testing.T) {
 				require.Contains(t, schema.Required, "last_non_idle")
 				resolved, err := schema.Resolve(nil)
 				require.NoError(t, err)
-				require.NoError(t, resolved.Validate(result.StructuredContent))
+				// The schema validator expects native JSON numbers, not json.Number.
+				var instance any
+				require.NoError(t, json.Unmarshal(mustJSON(t, result.StructuredContent), &instance))
+				require.NoError(t, resolved.Validate(instance))
 			}
 		})
 	}

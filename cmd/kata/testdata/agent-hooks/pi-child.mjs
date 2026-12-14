@@ -9,6 +9,8 @@ const childCwd = path.join(cwd, childSubdir);
 const factory = (await import(pathToFileURL(extension))).default;
 const registryKey = Symbol.for('kata.pi.native.v1');
 const calls = [];
+const contextReads = [];
+process.env.KATA_INBOX_USER = 'lead';
 function host(adapter, pid, ref, daemon, directory = cwd) {
   Object.defineProperty(process, 'pid', {value: pid, configurable: true});
   process.env.KATA_REF = ref;
@@ -25,13 +27,21 @@ function host(adapter, pid, ref, daemon, directory = cwd) {
         return daemon ? {code: 0, killed: false, stdout: JSON.stringify({network: 'unix', address: daemon}), stderr: ''} :
           {code: 1, killed: false, stdout: '', stderr: 'daemon is not running'};
       }
+      if (args[0] === 'agent-contract-hook' || args[0] === 'inbox') {
+        contextReads.push([pid, args[0]]);
+        const stdout = args[0] === 'inbox' ? 'example inbox' :
+          JSON.stringify({hookSpecificOutput: {additionalContext: 'example contract'}});
+        return {code: 0, killed: false, stdout, stderr: ''};
+      }
       calls.push([pid, args[3], args[args.indexOf('--ref') + 1]]);
       return {code: 0, killed: false, stdout: '', stderr: ''};
     },
   });
   const ctx = {cwd: directory, sessionManager: {getSessionId: () => 'session-' + pid}};
   return async (name, reason) => {
-    for (const fn of handlers.get(name) || []) await fn({reason}, ctx);
+    const systemPromptOptions = {sections: {}, forceSystemPrompt: 'original'};
+    for (const fn of handlers.get(name) || []) await fn({reason, systemPromptOptions}, ctx);
+    return systemPromptOptions;
   };
 }
 delete process.env.KATA_ATTENTION_HOST;
@@ -46,9 +56,22 @@ delete globalThis[registryKey];
 const childFactory = (await import(pathToFileURL(extension) + '?child')).default;
 const child = host(childFactory, 202, childRef, childDaemon, childCwd);
 await child('session_start', 'startup');
+const sameIssue = leadDaemon !== '' && leadDaemon === childDaemon && leadRef === childRef && childCwd === cwd;
+const prompt = await child('before_agent_start');
+if (sameIssue) {
+  assert.deepEqual(contextReads, [], 'a child leaves the lead’s contract and inbox alone');
+  assert.deepEqual(prompt, {sections: {}, forceSystemPrompt: 'original'});
+  // The lead can exit between prompts; an inherited marker is not enough.
+  process.kill = () => { throw Object.assign(new Error('gone'), {code: 'ESRCH'}); };
+  const orphan = await child('before_agent_start');
+  assert.deepEqual(orphan.sections, {kata_contract: 'example contract', kata_inbox: 'example inbox'});
+  process.kill = () => true;
+} else {
+  assert.deepEqual(prompt.sections, {kata_contract: 'example contract', kata_inbox: 'example inbox'});
+}
+assert.deepEqual(contextReads, [[202, 'agent-contract-hook'], [202, 'inbox']]);
 await child('session_shutdown', 'quit');
 assert.equal(process.env.KATA_REF, childRef, 'child tracking preserves its issue ref');
-const sameIssue = leadDaemon !== '' && leadDaemon === childDaemon && leadRef === childRef && childCwd === cwd;
 const leadIdentity = JSON.stringify({ref: leadRef, daemon: leadDaemon, cwd: path.resolve(cwd)});
 assert.deepEqual(calls, sameIssue ? [[101, 'start', leadRef]] :
   [[101, 'start', leadRef], [202, 'start', childRef], [202, 'end', childRef]]);

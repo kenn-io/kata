@@ -14,12 +14,13 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kit/atomicfile"
 )
 
 const configureSigningPath = "/api/v1/federation/replicas/01HZNQ7VFPK1XGD8R5MABCD4EX/actions/configure-signing"
 
 func TestConfigureFederationSigningUsesDaemonStore(t *testing.T) {
-	for _, source := range []string{"env", "file"} {
+	for _, source := range []string{"env", "file", "home file"} {
 		t.Run(source, func(t *testing.T) {
 			credentials := newReplicaCredentialStore()
 			current := config.FederationCredential{
@@ -31,13 +32,21 @@ func TestConfigureFederationSigningUsesDaemonStore(t *testing.T) {
 			env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.FederationCredentials = credentials })
 			body := map[string]any{"key_id": "key-a"}
 			selected := signingpolicy.Source{KeyID: "key-a", HubURL: current.HubURL}
-			if source == "env" {
+			switch source {
+			case "env":
 				t.Setenv("TEST_DAEMON_SIGNING_KEY", strings.Repeat("k", 64))
 				body["key_env"] = "TEST_DAEMON_SIGNING_KEY"
 				selected.KeyEnv = "TEST_DAEMON_SIGNING_KEY"
-			} else {
-				keyPath := filepath.Join(t.TempDir(), "signing.key")
-				require.NoError(t, os.WriteFile(keyPath, []byte(strings.Repeat("k", 64)), 0600))
+			case "file", "home file":
+				dir := t.TempDir()
+				require.NoError(t, os.Chmod(dir, 0o700)) //nolint:gosec // G302: a directory needs its execute bit
+				keyPath := filepath.Join(dir, "signing.key")
+				require.NoError(t, atomicfile.WriteFile(keyPath, []byte(strings.Repeat("k", 64)), atomicfile.WithPrivate()))
+				if source == "home file" {
+					t.Setenv("HOME", dir)
+					t.Setenv("USERPROFILE", dir)
+					keyPath = "~/signing.key"
+				}
 				body["key_file"] = keyPath
 				body["hub_url"] = "https://HUB.EXAMPLE:443/new-mount"
 				selected.KeyFile, selected.HubURL = keyPath, "https://hub.example/new-mount"
@@ -70,7 +79,8 @@ func TestConfigureFederationSigningRejectsInvalidSourceAndInactiveCredentials(t 
 			t.Setenv("TEST_MISSING_SIGNING_KEY", "")
 			if tc.name == "relative file" {
 				t.Chdir(t.TempDir())
-				require.NoError(t, os.WriteFile("signing.key", []byte(strings.Repeat("k", 64)), 0600))
+				require.NoError(t, os.Chmod(".", 0o700)) //nolint:gosec // G302: a directory needs its execute bit
+				require.NoError(t, atomicfile.WriteFile("signing.key", []byte(strings.Repeat("k", 64)), atomicfile.WithPrivate()))
 			}
 			credentials := newReplicaCredentialStore()
 			current := config.FederationCredential{HubURL: "https://hub.example", Token: "keep-token", LeavePending: tc.leaving}

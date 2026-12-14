@@ -217,8 +217,8 @@ func daemonLocateCmd() *cobra.Command {
 
 func locateDaemon(ctx context.Context) (daemonLocateOutput, error) {
 	var target client.RunningDaemon
-	source := "configured"
-	selectedProfile := false
+	source := client.DiscoveryLabelLocalDefault
+	kind := "local"
 	if injected, ok := ctx.Value(client.BaseURLKey{}).(string); ok && injected != "" && flags.Daemon == "" {
 		target = client.RunningDaemon{BaseURL: injected, Address: injected, Network: "tcp", Scheme: "http"}
 	} else {
@@ -239,16 +239,12 @@ func locateDaemon(ctx context.Context) (daemonLocateOutput, error) {
 			return daemonLocateOutput{}, diagnosisError(diagnosis)
 		}
 		target = selection.Resolved.Running()
-		selectedProfile = selection.Profile != nil
-	}
-	if flags.Daemon != "" {
-		source = "daemon_flag"
-	}
-	kind := "remote"
-	if !target.ConfiguredRemote {
-		kind = "local"
-		if flags.Daemon == "" && !selectedProfile {
-			source = "local_default"
+		source = selection.Resolved.DiscoveryLabel()
+		if flags.Daemon != "" {
+			source = client.DiscoveryLabelDaemonFlag
+		}
+		if target.ConfiguredRemote {
+			kind = "remote"
 		}
 	}
 	requestBaseURL := target.BaseURL
@@ -1749,6 +1745,12 @@ func runDaemonProcess(
 	// sync, sweepers, hook pruner seeding, and backups) until onReady publishes
 	// the listener so their initial work does not contend with building the HTTP
 	// server or answering /api/v1/ping, and never starts on a failed startup.
+	if fallback, client, path, use, err := sharedNomicFallback(ctx, store, dcfg.Search.Embeddings, dbPath); err != nil {
+		return fmt.Errorf("select shared embedding model: %w", err)
+	} else if use {
+		dcfg.Search.Embeddings, startup.Embedder, startup.VectorsPath = fallback, client, path
+		daemonLog.Printf("using Nomic until the shared project's embedding producer moves to Granite")
+	}
 	workers.Hold()
 	workers.Go(func() { disp.SeedPruner(ctx) })
 	broadcaster := daemon.NewEventBroadcaster()
@@ -2469,10 +2471,13 @@ func preflightEmbeddingStartup(
 	cfg := embedding.ClientConfig(ec)
 	if ec.UsesLocal() {
 		cfg.Endpoint = func(ctx context.Context) (string, error) {
-			return resolveLocalEmbeddings(ctx, func(context.Context, int64) (bool, error) {
+			return resolveLocalEmbeddings(ctx, ec.Model, func(context.Context, int64) (bool, error) {
 				backend, err := storeopen.BackendForDSN(dbPath)
 				if err != nil {
 					return false, err
+				}
+				if ec.BuiltInDefault && ec.Model == embedlocal.Granite30MModel {
+					return true, nil
 				}
 				chosen := false
 				if backend == storeopen.BackendSQLite {

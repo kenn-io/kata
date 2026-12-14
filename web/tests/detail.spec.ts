@@ -60,8 +60,14 @@ test('detail editing and close reasons round-trip through live Kata authority', 
     'Updated description',
   )
 
+  // A local session completes a task with nothing filled in.
   await page.getByRole('button', { name: 'Complete…' }).click()
   const dialog = page.getByRole('dialog', { name: 'Complete task' })
+  await dialog.getByRole('button', { name: 'Complete' }).click()
+  await expect(page.getByRole('button', { name: 'Reopen' })).toBeVisible()
+  await page.getByRole('button', { name: 'Reopen' }).click()
+
+  await page.getByRole('button', { name: 'Complete…' }).click()
   await dialog
     .getByLabel('Completion note')
     .fill('Completed the example workflow and confirmed the browser behavior works as intended.')
@@ -76,6 +82,14 @@ test('detail editing and close reasons round-trip through live Kata authority', 
   await wontDo.getByRole('radio', { name: /Won't do/ }).click()
   await wontDo.getByRole('button', { name: 'Complete' }).click()
   await expect(page.getByRole('button', { name: 'Reopen' })).toBeVisible()
+
+  // A refusal shows in the form, over the page.
+  await page.getByRole('button', { name: 'Reopen' }).click()
+  await page.getByRole('button', { name: 'Complete…' }).click()
+  await dialog.getByLabel('Evidence type').selectOption('commit')
+  await dialog.getByLabel('Evidence value').fill('fixed')
+  await dialog.getByRole('button', { name: 'Complete' }).click()
+  await expect(dialog.getByRole('alert')).toContainText('commit')
 })
 
 test('comments, links, checklist, and history update without API fan-out', async ({

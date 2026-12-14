@@ -82,9 +82,11 @@ The sidebar lists **Inbox**, **Needs attention**, **Today**, **Scheduled**, **De
   task and press Enter to save it in an Inbox project, or choose **Show me
   around** to add a Getting started project. Until Kata has any tasks, an empty
   Inbox served by the daemon on this machine explains what Kata does and offers
-  three starting paths—adding a task, linking a Git repository with
-  `kata init`, or copying a setup prompt for your coding agent—along with
-  documentation links; the setup panel clears once the workspace has a task.
+  three starting paths—adding a task, linking a Git repository, or copying a
+  setup prompt for your coding agent—along with documentation links; the setup
+  panel clears once the workspace has a task. A direct local session links a
+  repository with **Add repository**, which opens the folder picker; other
+  local pages show `kata init` to run in the repository's folder.
   Choose **Bring in GitHub issues** and enter `owner/repo` to import open issues and keep them in sync. Kata uses a GitHub credential available to the daemon.
   This is separate from `kata inbox`,
   which reads
@@ -130,7 +132,9 @@ sort. Rows that need attention also carry a small badge in every list; its
 tooltip and the row's screen-reader text give the reasons, including the
 agent's `work.attention_msg` and each request's sender and message. Opening the
 task shows the same reasons in full in a **Needs attention** note under its
-title. See
+title. The note's **Mark handled** button clears the same signals as
+[moving a card out of Needs attention](#move-cards-and-handle-attention), and
+the task keeps its status and owner. See
 [Orchestration conventions](../reference/metadata.md#orchestration-conventions-work-keys)
 and [Teammate requests](../reference/metadata.md#teammate-requests-notify-keys).
 
@@ -142,6 +146,11 @@ remove individually. Project lists already have a fixed project, so their
 Filter menu omits Project. The **Display** menu controls which columns appear
 and whether an issue opens beside or below the list. Collection, scope, filter,
 and selected-issue state stays in the URL, so you can bookmark the current view.
+
+With **Search by meaning** on, when the words you type in this computer's
+browser match no task, the search box lists tasks that match what you describe,
+up to 20 from each project on this computer. Typing there widens the list to all
+projects (the All open view).
 
 Each task appears on one compact line with its title, project, due date,
 updated time, priority, owner, and labels. The short ID appears on hover with a
@@ -187,7 +196,7 @@ It adds no workflow vocabulary of its own, so there is nothing to configure:
 | Open | Open issues nobody has claimed, or whose claim has expired | Releases the owner |
 | In progress | Open issues with an owner whose claim has not expired | Claims the issue for you if nobody owns it |
 | Needs attention | Open issues waiting on a human: an agent's `stuck` or `needs-human` signal, a `kata notify` request, or the `needs-review` label, as in the [Needs attention](#needs-attention) view | Not a move target; see below |
-| Closed | Closed issues, newest first, each card naming its close reason; the daemon sends 30 at a time and **Show more** loads the next 30, up to the newest 1,000, after which **Open Logbook** lists the rest | Opens the **Complete task** form, which asks for a reason, note, and evidence before closing |
+| Closed | Closed issues, newest first, each card naming its close reason; the daemon sends 30 at a time and **Show more** loads the next 30, up to the newest 1,000, after which **Open Logbook** lists the rest | Opens the **Complete task** form, which asks for a reason, note, and evidence before closing; in a local session, the note and evidence are optional for Done |
 
 Open, In progress, and Needs attention show 50 cards at a time; **Show more**
 adds the next 50. A card you move into a column stays in view below the

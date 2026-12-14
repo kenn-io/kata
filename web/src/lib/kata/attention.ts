@@ -33,7 +33,7 @@ export interface AttentionViewer {
 
 export const needsReviewLabel = 'needs-review'
 
-/** The actor the browser writes as when the daemon does not derive one. */
+/** The actor the browser writes as when the daemon does not derive one. `notification.WebActor` in Go mirrors it. */
 export const webActor = 'kata-web'
 
 /**

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, cleanupTheme, initTheme, setThemeMode } from '@kenn-io/kit-ui'
+  import { Button, cleanupTheme, initTheme, setThemeMode, Spinner } from '@kenn-io/kit-ui'
   import { startBrowserTelemetry } from '@kenn-io/kit-ui/utils/browser-telemetry'
   import { onMount } from 'svelte'
 
@@ -722,7 +722,7 @@
       throw new Error(
         actionFailure(
           (detail) => detail.includes('no GitHub credentials for '),
-          'Install GitHub CLI and run gh auth login on the computer that runs Kata, then try again. If you just installed GitHub CLI, restart Kata first.',
+          'Install GitHub CLI and run gh auth login on the computer that runs Kata, then try again. If you just installed GitHub CLI and it still fails, restart Kata.',
           'Could not import GitHub issues.',
         ),
       )
@@ -1412,6 +1412,10 @@
 
   async function refreshMutationAuthority(): Promise<boolean> {
     const accepted = await refreshSnapshot(true)
+    // A live update can replace this reload or queue another behind it, which
+    // leaves authority withdrawn until the last one finishes.
+    do await snapshots.settled()
+    while (await invalidations.settled())
     return accepted && authority?.stale === false && authority.canMutate
   }
 
@@ -1920,7 +1924,7 @@
         {/if}
       </StatusPage>
     {:else}
-      <div role="status"><h1 class="loading-heading">Loading…</h1></div>
+      <Spinner label="Loading" />
     {/if}
   {:else if route.kind === 'route-error'}
     <RouteError

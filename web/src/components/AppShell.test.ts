@@ -56,6 +56,103 @@ describe('AppShell', () => {
     vi.useRealTimers()
   })
 
+  describe('search by meaning', () => {
+    const projectUID = '01J00000000000000000000002'
+    const filters = { status: [], owner: [], label: [], relationship: [] }
+
+    function renderSearch(route: AppRoute) {
+      const current = snapshot()
+      current.capabilities.search_by_meaning = true
+      const onNavigate = vi.fn<(route: AppRoute) => void>()
+      const props = {
+        route,
+        snapshot: current,
+        loading: false,
+        ...mutationProps(),
+        onNavigate,
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      }
+      const view = render(AppShell, { props })
+      // Types into the search box and leaves the requested snapshot pending.
+      const type = async (value: string) => {
+        const box = screen.getByRole<HTMLInputElement>('searchbox', { name: 'Search tasks' })
+        await fireEvent.input(box, { target: { value } })
+        const requestedRoute = onNavigate.mock.lastCall![0]
+        await view.rerender({ ...props, loading: true, requestedRoute })
+        expect(box.value).toBe(value)
+        return requestedRoute
+      }
+      return { type, onNavigate, props, view }
+    }
+
+    test('widens a project search to every project and stays there when cleared', async () => {
+      const route: AppRoute = { kind: 'kata', projectUID, graph: false, filters }
+      const { type } = renderSearch(route)
+      const widened = {
+        kind: 'kata',
+        view: 'all-open',
+        graph: false,
+        filters: { ...filters, text: 'st' },
+      }
+
+      await type('s')
+      expect(await type('st')).toEqual(widened)
+      expect(await type('')).toEqual({ ...widened, filters })
+    })
+
+    test('keeps the status it added from Logbook when cleared', async () => {
+      const route: AppRoute = { kind: 'kata', view: 'logbook', graph: false, filters }
+      const { type } = renderSearch(route)
+
+      expect(await type('s')).toMatchObject({
+        view: 'all-open',
+        filters: { status: ['all'], text: 's' },
+      })
+      expect((await type('')).filters.status).toEqual(['all'])
+    })
+
+    test('keeps an explicit All status when a search restored from history is cleared', async () => {
+      const chosen: AppRoute = {
+        kind: 'kata',
+        view: 'all-open',
+        graph: false,
+        filters: { ...filters, status: ['all'] },
+      }
+      const { type, props, view } = renderSearch(chosen)
+      const searched = await type('s')
+
+      const logbook: AppRoute = { kind: 'kata', view: 'logbook', graph: false, filters }
+      await view.rerender({ ...props, route: logbook, requestedRoute: undefined, loading: false })
+      await type('t')
+
+      // Back to the first search.
+      await view.rerender({ ...props, route: searched, requestedRoute: undefined, loading: false })
+      expect((await type('')).filters.status).toEqual(['all'])
+    })
+
+    test('keeps an explicit All status when a label changes after a Logbook search', async () => {
+      const route: AppRoute = { kind: 'kata', view: 'logbook', graph: false, filters }
+      const { type, onNavigate, props, view } = renderSearch(route)
+      await type('s')
+
+      // Back to an All open address that chose All itself.
+      const restored: AppRoute = {
+        kind: 'kata',
+        view: 'all-open',
+        graph: false,
+        filters: { ...filters, status: ['all'] },
+      }
+      await view.rerender({ ...props, route: restored, requestedRoute: undefined, loading: false })
+      await fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+      await fireEvent.input(screen.getByLabelText('Label'), { target: { value: 'bug' } })
+
+      expect(onNavigate.mock.lastCall![0].filters).toMatchObject({
+        status: ['all'],
+        label: ['bug'],
+      })
+    })
+  })
+
   describe('board layout', () => {
     const projectUID = '01J00000000000000000000002'
     const filters = { status: [], owner: [], label: [], relationship: [] }
@@ -86,6 +183,28 @@ describe('AppShell', () => {
         board: true,
         filters,
       })
+    })
+
+    test.each([
+      ['a closed status', { status: ['closed'] }],
+      ['two owners', { owner: ['nobody-a', 'nobody-b'] }],
+      ['two labels', { label: ['nolabel-a', 'nolabel-b'] }],
+      ['a relationship', { relationship: ['blocked'] }],
+    ])('says nothing matched when %s hides every task', (_name, filter) => {
+      const current = snapshot()
+      current.collection = []
+      render(AppShell, {
+        props: {
+          route: { kind: 'kata', projectUID, graph: false, filters: { ...filters, ...filter } },
+          snapshot: current,
+          loading: false,
+          ...mutationProps(),
+          onNavigate: vi.fn(),
+          onCreateProject: vi.fn(async () => ({ changed: true })),
+        },
+      })
+
+      expect(screen.getByText('No tasks match')).toBeTruthy()
     })
 
     test('offers the board only where it shows the same tasks', () => {
@@ -2500,6 +2619,38 @@ describe('AppShell', () => {
     expect(handle.getAttribute('aria-valuenow')).toBe('700')
   })
 
+  test.each([true, false])('offers Mark handled only to writers (writer: %s)', (canMutate) => {
+    const selected = snapshot()
+    selected.selected = {
+      state: 'available',
+      issue: { ...selected.collection[0]!, metadata: { 'work.attention': 'needs-human' } },
+      comments: [],
+      labels: [],
+      links: [],
+      recurrences: [],
+      history: [],
+    }
+
+    render(AppShell, {
+      props: {
+        route: {
+          kind: 'kata',
+          issueUID: '01J00000000000000000000001',
+          graph: false,
+          filters: { status: [], owner: [], label: [], relationship: [] },
+        },
+        snapshot: selected,
+        loading: false,
+        ...mutationProps({ canMutate, onMoveBoardIssue: vi.fn(async () => true) }),
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      },
+    })
+
+    const detail = within(screen.getByRole('region', { name: 'Task detail' }))
+    expect(detail.queryByRole('button', { name: 'Mark handled' }) !== null).toBe(canMutate)
+  })
+
   test('renders accepted selected authority and forwards detail edits', async () => {
     const selected = snapshot()
     selected.selected = {
@@ -3533,7 +3684,7 @@ describe('AppShell', () => {
       },
     })
     expect(screen.queryByRole('textbox', { name: 'Quick capture' })).toBeNull()
-    expect(screen.getByText('No tasks')).toBeTruthy()
+    expect(screen.getByText('No tasks match')).toBeTruthy()
   })
 
   test('distinguishes empty projects from empty tasks and keeps refused capture closed', async () => {
@@ -3574,6 +3725,52 @@ describe('AppShell', () => {
     expect(screen.queryByText('No projects yet')).toBeNull()
     await view.rerender({ snapshot: empty, loading: true })
     expect(screen.queryByText('No projects yet')).toBeNull()
+  })
+
+  test('opens the folder picker from the empty page on an owner-local session', async () => {
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    Object.assign(empty.capabilities, { auth_kind: 'web_local' })
+    const props = {
+      route: inboxRoute(),
+      snapshot: empty,
+      loading: false,
+      ...mutationProps(),
+      daemons: [
+        {
+          id: 'local',
+          url: '',
+          local: true,
+          default: true,
+          auth: 'none' as const,
+          health: 'connected' as const,
+        },
+      ],
+      activeDaemonID: 'local',
+      repositoryLinkingAllowed: true,
+      onNavigate: vi.fn(),
+      onCreateProject: vi.fn(async () => ({ changed: true })),
+      onListFolders: vi.fn(async () => ({ path: '/example', folders: [] })),
+      onLinkRepository: vi.fn(async () => ({ projectUID: 'project-linked' })),
+    }
+    const view = render(AppShell, { props })
+    const card = screen.getByRole('region', { name: 'Link a Git repository' })
+    expect(within(card).queryByRole('button', { name: 'Copy kata init' })).toBeNull()
+    await fireEvent.click(within(card).getByRole('button', { name: 'Add repository' }))
+    expect(screen.getByRole('dialog', { name: 'Add repository' })).not.toBeNull()
+    await waitFor(() => expect(props.onListFolders).toHaveBeenCalled())
+
+    await view.rerender({ mutationPending: true })
+    const blocked = within(screen.getByRole('region', { name: 'Link a Git repository' })).getByRole(
+      'button',
+      { name: 'Add repository' },
+    )
+    expect(blocked.getAttribute('aria-disabled')).toBe('true')
+    const reasonID = blocked.getAttribute('aria-describedby')!
+    expect(document.getElementById(reasonID)?.textContent).toBe(
+      'Wait for the current change to finish.',
+    )
   })
 
   test.each([

@@ -84,7 +84,7 @@ func TestMCPDiscoveryPagination(t *testing.T) {
 			result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_list", Arguments: map[string]any{"priority_unset": true, "project": p.Name, "include_total": true}})
 			require.NoError(t, err)
 			require.False(t, result.IsError, "%s", mustJSON(t, result))
-			require.Equal(t, float64(1), result.StructuredContent.(map[string]any)["total"])
+			require.Equal(t, json.Number("1"), result.StructuredContent.(map[string]any)["total"])
 			result, err = session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_list", Arguments: map[string]any{"priority_unset": true, "priority": 0}})
 			require.NoError(t, err)
 			require.True(t, result.IsError)

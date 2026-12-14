@@ -118,8 +118,10 @@ work.attention_msg, and add the needs-review label.`,
 		if idempotencyKey != "" {
 			options.Header = &generated.CreateCommentHeaders{IdempotencyKey: &idempotencyKey}
 		}
+		var created *generated.CreateCommentResp
 		bs, err := project.send(func() (*http.Response, []byte, error) {
 			response, callErr := apiClient.CreateCommentWithResponse(project.api.ctx, options)
+			created = response
 			if response == nil {
 				return nil, nil, callErr
 			}
@@ -137,18 +139,32 @@ work.attention_msg, and add the needs-review label.`,
 			_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
 			return err
 		case outputAgent:
-			return printAgentMutation(cmd, "comment", bs, project.name, func(w io.Writer, _ agentIssueMutation) error {
-				return writeAgentField(w, "Comment", "appended")
+			return printAgentMutation(cmd, "comment", bs, project.name, func(w io.Writer, m agentIssueMutation) error {
+				return writeAgentField(w, "Comment", commentMutationDescription(m.Changed))
 			})
 		}
 		if !flags.Quiet {
-			_, err = fmt.Fprintln(cmd.OutOrStdout(), "comment appended")
+			if created == nil || created.JSON200 == nil {
+				return fmt.Errorf("comment response missing success body")
+			}
+			description := "existing comment reused"
+			if created.JSON200.Changed {
+				description = "comment appended"
+			}
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), description)
 			return err
 		}
 		return nil
 	}
 	cmd.AddCommand(newCommentEditCmd())
 	return cmd
+}
+
+func commentMutationDescription(changed bool) string {
+	if changed {
+		return "appended"
+	}
+	return "existing comment reused"
 }
 
 func newCommentEditCmd() *cobra.Command {

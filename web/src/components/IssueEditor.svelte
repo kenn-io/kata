@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte'
-  import { Avatar, CopyValue, Markdown, Notice, overlayScrollbars } from '@kenn-io/kit-ui'
+  import { Avatar, Button, CopyValue, Markdown, Notice, overlayScrollbars } from '@kenn-io/kit-ui'
   import { CreationAttribution, IssueAttachments, projectIssueDetail } from '@kenn-io/kata-ui'
   import NetworkIcon from '@lucide/svelte/icons/network'
   import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert'
@@ -13,6 +13,7 @@
   import { fetchAttachmentBlob } from '../lib/api/client'
   import { deadlineDate, closedReasonLabel } from '../lib/kata/view'
   import { attentionReasons } from '../lib/kata/attention'
+  import { planMarkHandled } from '../lib/kata/board'
   import { formatDay, localDateString } from '../lib/kata/dates'
   import { describeResolution } from '../lib/history/format'
   import { closingAttachments } from '../lib/history/attachments'
@@ -53,6 +54,7 @@
     actionsDisabled = false,
     authorityBlocked = undefined,
     administrativeActionsAllowed = true,
+    evidenceOptional = false,
     draftResetGeneration = 0,
     draftFenceGeneration = 0,
     drafts,
@@ -77,17 +79,23 @@
     statusRequest = null,
     onStatusRequestConsumed = undefined,
     attentionViewer = undefined,
+    onMarkHandled = undefined,
   }: IssueEditorProps = $props()
 
   // What anyone is waiting on, shown in full: moving a board card out of
   // Needs attention clears these, and on touch screens or compact cards the
   // card cannot show them.
-  const attention = $derived(
-    attentionReasons(
-      { ...issue.issue, labels: issue.labels.map((label) => label.label) },
-      attentionViewer,
-    ),
-  )
+  const attentionSummary = $derived({
+    ...issue.issue,
+    labels: issue.labels.map((label) => label.label),
+  })
+  const attention = $derived(attentionReasons(attentionSummary, attentionViewer))
+  function markHandled(): void {
+    void onMarkHandled?.(
+      attentionSummary,
+      planMarkHandled(attentionSummary, { viewer: attentionViewer }),
+    )
+  }
 
   let editingTitle = $state(false)
   let editingBody = $state(false)
@@ -552,6 +560,8 @@
                 disabled={actionsDisabled || detailInert}
                 {onCloseIssue}
                 {onReopenIssue}
+                {evidenceOptional}
+                error={mutationError}
               />{/key}
           </div>
         </div>
@@ -580,11 +590,22 @@
         </h2>
         {#if attention.length > 0}
           <Notice tone="warning" live={false} title="Needs attention" class="detail-attention">
-            <ul class="attention-list">
-              {#each attention as reason (reason.key ?? reason.kind)}
-                <li>{reason.text}</li>
-              {/each}
-            </ul>
+            <div class="attention-row">
+              <ul class="attention-list">
+                {#each attention as reason (reason.key ?? reason.kind)}
+                  <li>{reason.text}</li>
+                {/each}
+              </ul>
+              {#if onMarkHandled && !authorityBlocked}
+                <Button
+                  size="sm"
+                  label="Mark handled"
+                  disabled={actionsDisabled}
+                  focusableWhenDisabled
+                  onclick={markHandled}
+                />
+              {/if}
+            </div>
           </Notice>
         {/if}
         {#if titleConflict}
@@ -863,6 +884,12 @@
   .detail-top :global(.detail-attention) {
     margin: 4px 0 8px;
   }
+  .attention-row {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
   .attention-list {
     margin: 0;
     padding-left: 1.1em;
@@ -907,7 +934,8 @@
     cursor: pointer;
   }
   /* Header actions are 28px controls, Complete… included. */
-  .detail-actions :global(.kit-button) {
+  .detail-actions :global(.kit-button),
+  .attention-row :global(.kit-button) {
     min-height: 28px;
     padding: 0 12px;
     font-size: var(--font-size-md);

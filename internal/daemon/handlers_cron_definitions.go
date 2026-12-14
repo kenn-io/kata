@@ -17,6 +17,7 @@ import (
 
 func registerCronDefinitionHandlers(h huma.API, cfg ServerConfig) {
 	registerCronValidationHandlers(h, cfg)
+	registerCronAccessHandlers(h, cfg)
 	registerCronJobHandlers(h, cfg)
 	registerCronWorkflowHandlers(h, cfg)
 	registerCronVersionHandlers(h, cfg)
@@ -31,6 +32,8 @@ func cronAPIError(ctx context.Context, cfg ServerConfig, err error, projectID in
 	switch {
 	case errors.Is(err, db.ErrUnsupportedEventFeatures):
 		return federationFeatureError(err)
+	case errors.Is(err, db.ErrCronPermissionDenied):
+		return cronPermissionAPIError(err, http.StatusForbidden)
 	case errors.Is(err, db.ErrNotFound):
 		return api.NewError(404, "not_found", "cron not found", "", nil)
 	case errors.Is(err, cron.ErrInvalid):
@@ -154,6 +157,11 @@ func cronJobWriteContext(ctx context.Context, cfg ServerConfig, projectID int64,
 		}
 		actor = fed.Actor
 	}
+	if principal.Enrollment {
+		ctx = context.WithValue(ctx, cronAccessContextKey{}, db.CronAccessCheck{Actor: fed.Actor, Enforce: true})
+	} else if principal.OwnerAuthority {
+		ctx = context.WithValue(ctx, cronAccessContextKey{}, db.CronAccessCheck{})
+	}
 	ctx = attachCronRootAttribution(ctx, cfg, principal)
 	ctx, actor, err = cronWriteContext(ctx, actor)
 	return ctx, actor, principal.Enrollment, err
@@ -276,7 +284,7 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 				}
 			}
 		}
-		value, events, err := cfg.DB.PutCronJob(ctx, db.PutCronJob{ProjectID: projectID, UID: id, ExpectedEventUID: body.ExpectedEventUID, Name: body.Name, Definition: body.Definition.Native(), Actor: body.Actor, Deleted: deleted})
+		value, events, err := cfg.DB.PutCronJob(ctx, db.PutCronJob{Access: cronRequestAccess(ctx), ProjectID: projectID, UID: id, ExpectedEventUID: body.ExpectedEventUID, Name: body.Name, Definition: body.Definition.Native(), Actor: body.Actor, Deleted: deleted})
 		if err != nil {
 			return nil, cronAPIError(ctx, cfg, err, projectID, id, true)
 		}
@@ -490,7 +498,7 @@ func registerCronWorkflowHandlers(h huma.API, cfg ServerConfig) {
 			}
 			defer release()
 		}
-		value, event, err := cfg.DB.PutCronWorkflow(ctx, db.PutCronWorkflow{ProjectID: projectID, UID: id, ExpectedEventUID: body.ExpectedEventUID, Name: body.Name, Definition: definition, Actor: actor, Deleted: deleted})
+		value, event, err := cfg.DB.PutCronWorkflow(ctx, db.PutCronWorkflow{Access: cronRequestAccess(ctx), ProjectID: projectID, UID: id, ExpectedEventUID: body.ExpectedEventUID, Name: body.Name, Definition: definition, Actor: actor, Deleted: deleted})
 		if err != nil {
 			return nil, cronAPIError(ctx, cfg, err, projectID, id, false)
 		}

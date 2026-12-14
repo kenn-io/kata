@@ -54,6 +54,32 @@ test('claims an Open card from the keyboard, and the daemon records the owner', 
     .toBeTruthy()
 })
 
+test('Mark handled on a task page clears the signals and leaves the task in place', async ({
+  page,
+  kata,
+}) => {
+  const credentials = await kata.launch(page)
+  const issue = await kata.seedIssue(page, credentials, {
+    title: 'Confirm the rollout window',
+    owner: 'agent-a',
+    labels: ['needs-review'],
+    metadata: { 'work.attention': 'needs-human' },
+  })
+  await page.goto(`${kata.origin}/kata?scope=${kata.projectUID}&issue=${issue.uid}`)
+  const note = page.getByRole('note').filter({ hasText: 'Needs attention' })
+
+  await note.getByRole('button', { name: 'Mark handled' }).click()
+
+  await expect(note).toHaveCount(0)
+  await expect
+    .poll(async () => (await issueState(page, kata, credentials, issue.uid)).labels ?? [])
+    .not.toContain('needs-review')
+  const state = await issueState(page, kata, credentials, issue.uid)
+  expect(state.status).toBe('open')
+  expect(state.owner).toBe('agent-a')
+  expect(state.metadata).toMatchObject({ 'work.attention': 'ok' })
+})
+
 test('moving a card out of Needs attention records that a person handled it', async ({
   page,
   kata,
@@ -114,10 +140,7 @@ test('Ask… sends the owner a kata notify request and leaves the card where it 
     .toMatchObject({ message: 'Is this ready for review?' })
 })
 
-test('Closed asks for the usual completion evidence before it closes a card', async ({
-  page,
-  kata,
-}) => {
+test('Closed closes a card with no note or evidence in a local session', async ({ page, kata }) => {
   const credentials = await kata.launch(page)
   const issue = await kata.seedIssue(page, credentials, { title: 'Write the board docs' })
   await openBoard(page, kata)
@@ -126,12 +149,6 @@ test('Closed asks for the usual completion evidence before it closes a card', as
   await page.getByRole('menuitem', { name: 'Move to Closed' }).click()
   const dialog = page.getByRole('dialog', { name: 'Complete task' })
   const complete = dialog.getByRole('button', { name: 'Complete' })
-  // A good note alone is not enough: closing still needs evidence.
-  await dialog
-    .getByRole('textbox', { name: /Completion note/ })
-    .fill('Documented the board columns and moves; the docs check passes.')
-  await expect(complete).toBeDisabled()
-  await dialog.getByRole('textbox', { name: 'Evidence value' }).fill('make docs-check')
   await expect(complete).toBeEnabled()
   await complete.click()
 

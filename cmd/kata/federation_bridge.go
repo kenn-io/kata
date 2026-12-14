@@ -96,7 +96,7 @@ enrollment ID. Retrying after a lost response reuses the pending enrollment.`,
 	cmd.Flags().BoolVar(&preflight, "preflight", false, "preview the selected account and project without enrollment")
 	cmd.Flags().BoolVar(&serveDownstream, "serve-downstream", false, "also relay the selected project to this daemon's own spokes")
 	cmd.Flags().StringVar(&signingKeyID, "signing-key-id", "", "public signing key ID the hub registers for this bridge")
-	cmd.Flags().StringVar(&signingKeyFile, "signing-key-file", "", "absolute path of an owner-only signing secret file on the daemon")
+	cmd.Flags().StringVar(&signingKeyFile, "signing-key-file", "", "absolute or ~/ path of an owner-only signing secret file on the daemon")
 	cmd.Flags().StringVar(&signingKeyEnv, "signing-key-env", "", "daemon environment variable holding the signing secret")
 	for _, flag := range []string{"hub-daemon", "hub-project"} {
 		if err := cmd.MarkFlagRequired(flag); err != nil {

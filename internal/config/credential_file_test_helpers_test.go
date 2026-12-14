@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"go.kenn.io/kit/safefileio"
@@ -8,6 +10,9 @@ import (
 
 func writePrivateCredentialFixture(t *testing.T, path string, contents []byte) {
 	t.Helper()
+	if err := os.Chmod(filepath.Dir(path), 0o700); err != nil { //nolint:gosec // G302: the key file rules refuse group-writable folders
+		t.Fatal(err)
+	}
 	file, err := safefileio.CreatePrivateFile(path)
 	if err != nil {
 		t.Fatal(err)

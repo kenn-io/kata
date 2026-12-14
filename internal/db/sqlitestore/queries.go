@@ -2397,6 +2397,31 @@ func ownerEqual(a, b *string) bool {
 	return *a == *b
 }
 
+// ownerHandedOffTx reports whether p.HandoffActor handed the issue to someone
+// else, going by the newest event that wrote the issue's owner.
+func ownerHandedOffTx(ctx context.Context, tx *sql.Tx, issue db.Issue, p db.ClaimOwnerParams) (bool, error) {
+	if issue.Owner == nil || p.HandoffActor == "" {
+		return false, nil
+	}
+	var eventType, actor, assignedOwner string
+	err := tx.QueryRowContext(ctx, `SELECT type, actor,
+		    COALESCE(json_extract(payload, '$.owner'), '')
+		FROM events
+		WHERE issue_id = ?
+		  AND (type IN ('issue.assigned', 'issue.assignment_renewed', 'issue.unassigned')
+		    OR (type = 'issue.updated' AND json_type(payload, '$.owner') IS NOT NULL))
+		ORDER BY id DESC LIMIT 1`, issue.ID).Scan(&eventType, &actor, &assignedOwner)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read last owner event: %w", err)
+	}
+	// The current owner can differ from the recorded one after an author rewrite.
+	return assignedOwner != "" && assignedOwner != p.HandoffActor &&
+		eventType == "issue.assigned" && actor == p.HandoffActor, nil
+}
+
 // ClaimOwner atomically acquires or renews an assignment. Expired assignments
 // are cleared and recorded before the new assignment is written.
 func (d *Store) ClaimOwner(ctx context.Context, p db.ClaimOwnerParams) (db.ClaimResult, error) {
@@ -2485,16 +2510,22 @@ func (d *Store) claimOwner(ctx context.Context, p db.ClaimOwnerParams) (db.Claim
 		issue.AssignmentExpiresOn = nil
 	}
 
-	if p.IfUnowned && issue.Owner != nil {
+	handedOff, err := ownerHandedOffTx(ctx, tx, issue, p)
+	if err != nil {
+		return db.ClaimResult{}, err
+	}
+	// A handed-off owner is open to any claimant, so none of the checks against
+	// the current owner apply.
+	if p.IfUnowned && issue.Owner != nil && !handedOff {
 		return db.ClaimResult{Issue: issue, CurrentOwner: issue.Owner}, db.ErrAlreadyAssigned
 	}
-	if issue.Owner != nil && *issue.Owner == p.Actor && p.TTL == 0 {
+	if issue.Owner != nil && *issue.Owner == p.Actor && p.TTL == 0 && !handedOff {
 		if err := tx.Commit(); err != nil {
 			return db.ClaimResult{}, err
 		}
 		return db.ClaimResult{Issue: issue}, nil
 	}
-	if issue.Owner != nil && *issue.Owner != p.Actor && !p.Force {
+	if issue.Owner != nil && *issue.Owner != p.Actor && !p.Force && !handedOff {
 		return db.ClaimResult{Issue: issue, CurrentOwner: issue.Owner}, db.ErrAlreadyAssigned
 	}
 

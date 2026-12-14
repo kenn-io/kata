@@ -44,7 +44,7 @@ func TestEmbeddingCredentialStartupAndReload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h := c.CredentialHealth(); h.Credential != "missing" || h.CredentialSource != "file:"+path {
+	if h := c.CredentialHealth(); h.Credential != "missing" || h.CredentialSource != "file" {
 		t.Fatalf("unexpected startup health %+v", h)
 	}
 	if calls.Load() != 0 {

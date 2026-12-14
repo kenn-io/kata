@@ -376,7 +376,8 @@ func TestInitOfferOtherLookups(t *testing.T) {
 
 		require.NoError(t, err, stderr)
 		assert.Contains(t, stderr, initOfferPrompt)
-		project, err := f.env.DB.ProjectByName(t.Context(), "spoke-project")
+		// The fixture's spoke-project belongs to another remote.
+		project, err := f.env.DB.ProjectByName(t.Context(), "example-org-spoke-project")
 		require.NoError(t, err)
 		binding, err := f.env.DB.IssueSyncBindingByProject(t.Context(), project.ID)
 		require.NoError(t, err)

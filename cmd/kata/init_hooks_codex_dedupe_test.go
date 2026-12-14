@@ -280,7 +280,8 @@ func TestApplyCodexHooks_UserContractMatcherCoverage(t *testing.T) {
 	}{
 		{"startup", false},
 		{"startup|resume|clear", false},
-		{"^(compact|clear|resume|startup)$", true},
+		{"^(compact|clear|resume|startup)$", false},
+		{"^(fork|compact|clear|resume|startup)$", true},
 		{"*", true},
 		{"", true},
 		{"[", false},

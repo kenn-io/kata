@@ -34,6 +34,9 @@ powershell -ExecutionPolicy ByPass -c "irm https://katatracker.com/install.ps1 |
 ```
 </section>
 
+Or install from [PyPI](https://pypi.org/project/kenn-kata/) with
+`uv tool install kenn-kata` or `pip install kenn-kata`.
+
 ## New in 0.25.0
 
 The web UI adds a [**Board** view](guide/web-ui.md#work-on-a-board) for
