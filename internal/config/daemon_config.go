@@ -17,6 +17,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"go.kenn.io/kit/embedconfig"
+	"go.kenn.io/kit/embedlocal"
 )
 
 // DaemonConfig is the parsed contents of <KATA_HOME>/config.toml. The
@@ -181,8 +182,9 @@ type SearchConfig struct {
 type EmbeddingsConfig struct {
 	// API selects the embedding protocol. Empty selects OpenAI-compatible.
 	API embedconfig.API `toml:"api"`
-	// Local uses the shared built-in Nomic embeddings server.
-	Local bool `toml:"local"`
+	// Local uses the shared built-in embeddings server.
+	Local          bool `toml:"local"`
+	BuiltInDefault bool `toml:"-"`
 	// BaseURL is the OpenAI-compatible endpoint base, e.g.
 	// "http://localhost:11434/v1". The client appends "/embeddings".
 	BaseURL string `toml:"base_url"`
@@ -236,8 +238,19 @@ func (e EmbeddingsConfig) UsesLocal() bool {
 
 // LocalRecipeCompatible reports whether the built-in server supports this model and width.
 func (e EmbeddingsConfig) LocalRecipeCompatible() bool {
-	return (e.Model == "nomic-embed-text" || e.Model == "nomic-embed-text:latest" || e.Model == "nomic-embed-text:v1.5") &&
-		(e.Dims == 0 || e.Dims == 768 || e.Dims > 0 && e.Dims < 768 && e.RequestDimensions)
+	info, ok := embedlocal.TextInfoFor(e.Model)
+	return ok && (e.Dims == 0 || e.Dims == info.Dimensions || info.Name == embedlocal.TextModel && e.Dims > 0 && e.Dims < info.Dimensions && e.RequestDimensions)
+}
+
+func resolveBuiltInDefault(cfg *DaemonConfig) {
+	e := &cfg.Search.Embeddings
+	info, known := embedlocal.TextInfoFor(e.Model)
+	stock := e.UsesLocal() && known && info.Name == embedlocal.TextModel && (e.Dims == 0 || e.Dims == 768) && !e.RequestDimensions && e.DocumentPrefix == "" && e.DocumentSuffix == "" && e.QueryPrefix == "" && e.QuerySuffix == "" && e.FingerprintSalt == "" && e.ModelContextTokens == 0 && e.MaxBatchTokens == 0
+	if stock && cfg.Sources["search_embeddings_model"] != "KATA_SEARCH_EMBEDDINGS_MODEL" && cfg.Sources["search_embeddings_dims"] != "KATA_SEARCH_EMBEDDINGS_DIMS" {
+		e.Model, e.Dims, e.BuiltInDefault = embedlocal.Granite30MModel, 384, true
+	} else if e.Model == "" && (e.UsesLocal() || e.Local && cfg.Sources["search_embeddings_base_url"] == "KATA_SEARCH_EMBEDDINGS_BASE_URL") {
+		e.Model = embedlocal.TextModel
+	}
 }
 
 // StorageConfig is the [storage] block of <KATA_HOME>/config.toml. An empty
@@ -643,6 +656,7 @@ func readDaemonConfig(path string, mergeEnv, skipSupervisedAuth bool) (*DaemonCo
 	if err := normalizeDocbank(&cfg.Docbank); err != nil {
 		return nil, err
 	}
+	resolveBuiltInDefault(&cfg)
 	if err := ValidateEmbeddings(cfg.Search.Embeddings); err != nil {
 		return nil, err
 	}
@@ -780,6 +794,7 @@ func resolveSearchConfig(search SearchConfig) (SearchConfig, error) {
 	if err := applyDeploymentEnv(&cfg); err != nil {
 		return SearchConfig{}, err
 	}
+	resolveBuiltInDefault(&cfg)
 	if err := ValidateEmbeddings(cfg.Search.Embeddings); err != nil {
 		return SearchConfig{}, err
 	}
@@ -972,9 +987,6 @@ func trimSearchEmbeddings(cfg *DaemonConfig) {
 	e.API = embedconfig.API(strings.TrimSpace(string(e.API)))
 	e.BaseURL = strings.TrimSpace(e.BaseURL)
 	e.Model = strings.TrimSpace(e.Model)
-	if e.UsesLocal() && e.Model == "" {
-		e.Model = "nomic-embed-text"
-	}
 	e.APIKey = strings.TrimSpace(e.APIKey)
 	e.APIKeyEnv = strings.TrimSpace(e.APIKeyEnv)
 	e.APIKeyFile = strings.TrimSpace(e.APIKeyFile)
@@ -1094,9 +1106,9 @@ func ValidateEmbeddings(e EmbeddingsConfig) error {
 		return errors.New("search.embeddings: vertex requires base_url and model")
 	}
 	if e.UsesLocal() {
-		// Kit embedserver/handler.go defines the built-in model aliases and widths.
+		// Kit provides the built-in model aliases and widths.
 		if !e.LocalRecipeCompatible() {
-			return errors.New("search.embeddings: local requires a nomic-embed-text model and dims 768, or request_dimensions for a smaller width")
+			return errors.New("search.embeddings: local requires a supported built-in model and its width (Nomic also supports smaller requested widths)")
 		}
 	} else if hasBase != hasModel {
 		return errors.New(

@@ -7,6 +7,7 @@ import (
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/embedding"
+	"go.kenn.io/kit/embedlocal"
 )
 
 // reloadEmbeddingCredentials changes only credentials on the running provider.
@@ -42,9 +43,11 @@ func embeddingProviderIdentity(ec config.EmbeddingsConfig) config.EmbeddingsConf
 	ec.APIKey = ""
 	ec.APIKeyFile = ""
 	ec.APIKeyEnv = ""
-	if ec.UsesLocal() {
-		if ec.Dims == 0 {
-			ec.Dims = 768
+	if ec.BuiltInDefault {
+		ec.Model, ec.Dims = "", 0
+	} else if ec.UsesLocal() && ec.Dims == 0 {
+		if info, ok := embedlocal.TextInfoFor(ec.Model); ok {
+			ec.Dims = info.Dimensions
 		}
 	}
 	return ec

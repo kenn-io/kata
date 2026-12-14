@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kit/embedlocal"
 )
 
 func TestEmbeddingDefaults(t *testing.T) {
@@ -35,4 +36,9 @@ func TestEmbeddingDefaults(t *testing.T) {
 			require.Equal(t, tc.timeout, cfg.Timeout)
 		})
 	}
+}
+
+func TestGraniteLocalDefaultWidth(t *testing.T) {
+	cfg := ClientConfig(config.EmbeddingsConfig{Local: true, Model: embedlocal.Granite30MModel})
+	require.Equal(t, 384, cfg.Dims)
 }

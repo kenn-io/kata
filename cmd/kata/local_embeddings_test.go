@@ -31,7 +31,7 @@ func TestApplySharedEmbeddingChoice(t *testing.T) {
 	require.NoError(t, err)
 	got, err = applySharedEmbeddingChoice(t.Context(), cfg.Embeddings, "kata.db")
 	require.NoError(t, err)
-	require.Equal(t, config.EmbeddingsConfig{Local: true, Model: "nomic-embed-text", Dims: 768}, got)
+	require.Equal(t, config.EmbeddingsConfig{Local: true, BuiltInDefault: true, Model: embedlocal.Granite30MModel, Dims: 384}, got)
 	got, err = applySharedEmbeddingChoice(t.Context(), config.EmbeddingsConfig{}, "postgres://example.invalid/kata")
 	require.NoError(t, err)
 	require.Equal(t, config.EmbeddingsConfig{}, got)
@@ -308,7 +308,7 @@ func TestLocalEmbeddingsSwitchRecipe(t *testing.T) {
 	}{
 		{name: "Nomic", recipe: "model='nomic-embed-text'\ndims=768\ndocument_prefix='search_document: '\nquery_prefix='search_query: '\n", index: "kept"},
 		{name: "external revision", recipe: "model='nomic-embed-text'\ndims=768\nfingerprint_salt='changed-nomic-weights'\n", index: "rebuilt"},
-		{name: "symlink", recipe: "model='nomic-embed-text'\ndims=768\n", index: "kept", symlink: true},
+		{name: "symlink", recipe: "model='nomic-embed-text'\ndims=768\n", index: "rebuilt", symlink: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			home := setupKataEnv(t)

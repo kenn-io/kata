@@ -39,9 +39,9 @@ func TestLocalEmbeddingsTOMLLayouts(t *testing.T) {
 		comments                                []string
 		wantDims                                int
 	}{
-		{name: "vertex", body: "[search.embeddings]\napi='vertex'\nbase_url='https://example.com/publishers/google/models'\nmodel='gemini-embedding-001'\n", comments: []string{"# api = \"vertex\"", "# base_url = \"https://example.com/publishers/google/models\""}, wantDims: 768},
-		{name: "external revision", body: "[search.embeddings]\nbase_url='http://127.0.0.1:11434/v1'\nmodel='nomic-embed-text'\ndims=768\nfingerprint_salt='changed-nomic-weights'\n", comments: []string{"# fingerprint_salt = \"changed-nomic-weights\""}, wantDims: 768},
-		{name: "temporary recipe override", body: "[search.embeddings]\nbase_url='http://127.0.0.1:11434/v1'\nmodel='mxbai-embed-large'\ndims=1024\n", modelEnv: "nomic-embed-text", dimsEnv: "768", comments: []string{"# base_url = \"http://127.0.0.1:11434/v1\"", "# model = \"mxbai-embed-large\"", "# dims = 1024"}, wantDims: 768},
+		{name: "vertex", body: "[search.embeddings]\napi='vertex'\nbase_url='https://example.com/publishers/google/models'\nmodel='gemini-embedding-001'\n", comments: []string{"# api = \"vertex\"", "# base_url = \"https://example.com/publishers/google/models\""}, wantDims: 384},
+		{name: "external revision", body: "[search.embeddings]\nbase_url='http://127.0.0.1:11434/v1'\nmodel='nomic-embed-text'\ndims=768\nfingerprint_salt='changed-nomic-weights'\n", comments: []string{"# fingerprint_salt = \"changed-nomic-weights\""}, wantDims: 384},
+		{name: "temporary recipe override", body: "[search.embeddings]\nbase_url='http://127.0.0.1:11434/v1'\nmodel='mxbai-embed-large'\ndims=1024\n", modelEnv: "nomic-embed-text", dimsEnv: "768", comments: []string{"# base_url = \"http://127.0.0.1:11434/v1\"", "# model = \"mxbai-embed-large\"", "# dims = 1024"}, wantDims: 384},
 		{name: "local salt", body: "[search.embeddings]\nlocal=true\nfingerprint_salt='manual-reindex'\n", wantSalt: "manual-reindex"},
 		{name: "BOM", body: "\ufeff[search.embeddings]\nbase_url='http://127.0.0.1:11434/v1'\nmodel='nomic-embed-text'\n", comments: []string{"# base_url = \"http://127.0.0.1:11434/v1\""}},
 		{name: "credentials", body: "[search.embeddings]\nbase_url='http://127.0.0.1:11434/v1' # endpoint comment\nmodel='nomic-embed-text'\napi_key='example-key'\napi_key_file='/example/embedding.key'\napi_key_env='EXAMPLE_EMBEDDING_KEY'\n", comments: []string{"# base_url = \"http://127.0.0.1:11434/v1\"", "# endpoint comment"}},
@@ -71,7 +71,14 @@ func TestLocalEmbeddingsTOMLLayouts(t *testing.T) {
 			require.Empty(t, next.Embeddings.BaseURL)
 			require.Empty(t, next.Embeddings.API)
 			require.Equal(t, tc.wantSalt, next.Embeddings.FingerprintSalt)
-			require.Equal(t, "nomic-embed-text", next.Embeddings.Model)
+			wantModel := "nomic-embed-text"
+			if tc.wantDims == 384 {
+				wantModel = embedlocal.Granite30MModel
+			}
+			if tc.name == "local salt" {
+				wantModel = ""
+			}
+			require.Equal(t, wantModel, next.Embeddings.Model)
 			require.Equal(t, tc.wantDims, next.Embeddings.Dims)
 			require.Equal(t, current.Embeddings.APIKey, next.Embeddings.APIKey)
 			require.Equal(t, current.Embeddings.APIKeyFile, next.Embeddings.APIKeyFile)

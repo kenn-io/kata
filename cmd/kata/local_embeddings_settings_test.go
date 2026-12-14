@@ -33,14 +33,7 @@ import (
 	kitdaemon "go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/embedlocal"
-	"go.kenn.io/kit/embedserver"
 )
-
-type recordingEmbeddingBackend func(context.Context, int, []embedclient.Input) ([][]float32, error)
-
-func (f recordingEmbeddingBackend) Encode(ctx context.Context, dims int, inputs []embedclient.Input) ([][]float32, error) {
-	return f(ctx, dims, inputs)
-}
 
 func TestLocalEmbeddingsSetupStatus(t *testing.T) {
 	home := clearLocalEmbeddingsEnv(t)
@@ -208,7 +201,7 @@ func TestLocalEmbeddingsSetupSavesUntilManualRestart(t *testing.T) {
 			newTelemetryReporter = func(telemetry.Options) telemetry.Client { return &fakeTelemetryReporter{} }
 			t.Cleanup(func() { newTelemetryReporter = oldTelemetry })
 			provider := testenv.NewEmbeddingServer(t, func(string) []float32 {
-				v := make([]float32, 768)
+				v := make([]float32, 384)
 				v[0] = 1
 				return v
 			})
@@ -429,7 +422,7 @@ func TestSharedChoiceDaemonStartup(t *testing.T) {
 			}
 			if scenario == "enabled" {
 				provider := testenv.NewEmbeddingServer(t, func(string) []float32 {
-					v := make([]float32, 768)
+					v := make([]float32, 384)
 					v[0] = 1
 					return v
 				})
@@ -441,7 +434,7 @@ func TestSharedChoiceDaemonStartup(t *testing.T) {
 			status := getJSON[api.LocalEmbeddingsStatus](t, baseURL+"/api/v1/embeddings/local")
 			if scenario == "enabled" {
 				require.Equal(t, "built_in", status.Provider)
-				require.Equal(t, "nomic-embed-text", status.Model)
+				require.Equal(t, embedlocal.Granite30MModel, status.Model)
 			} else {
 				require.Equal(t, "none", status.Provider)
 			}
@@ -503,19 +496,23 @@ func TestSharedServerDaemonStartup(t *testing.T) {
 			}
 			documentSeen := make(chan struct{})
 			var documentOnce sync.Once
-			provider := httptest.NewServer(embedserver.Handler(recordingEmbeddingBackend(func(_ context.Context, dims int, inputs []embedclient.Input) ([][]float32, error) {
-				if dims != 2 {
-					return nil, embedclient.ErrInvalidDimensions
+			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var request struct {
+					Inputs []embedclient.Input `json:"inputs"`
 				}
-				vectors := make([][]float32, len(inputs))
-				for i, input := range inputs {
+				if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
+				data := make([]map[string]any, len(request.Inputs))
+				for i, input := range request.Inputs {
 					if input.Role == "document" && strings.Contains(input.Text, "Repair bicycle") {
 						documentOnce.Do(func() { close(documentSeen) })
 					}
-					vectors[i] = []float32{1, 0}
+					data[i] = map[string]any{"index": i, "embedding": []float32{1, 0}}
 				}
-				return vectors, nil
-			}), []string{"shared-model"}))
+				_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+			}))
 			t.Cleanup(provider.Close)
 			apps := []string{"other"}
 			if listed {

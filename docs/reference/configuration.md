@@ -1364,10 +1364,11 @@ provider to the built-in server:
 local = true
 ```
 
-`local` uses `nomic-embed-text` with 768 dimensions by default. It accepts
-`nomic-embed-text`, `nomic-embed-text:latest`, and `nomic-embed-text:v1.5`,
-with widths up to 768; widths below 768 require `request_dimensions = true`. A
-`base_url` from any source, including `KATA_SEARCH_EMBEDDINGS_BASE_URL`, takes
+`local` defaults to Granite with 384 dimensions. Saved stock Nomic settings
+move to Granite without changing the file. Customized Nomic settings remain on
+Nomic; widths below 768 require `request_dimensions = true`. A shared-project
+receiver stays on stock Nomic until its producer moves, then switches on its
+next daemon start. A `base_url` from any source, including `KATA_SEARCH_EMBEDDINGS_BASE_URL`, takes
 precedence over `local = true`. Kata ignores API key settings only while the
 built-in server is selected. The setup command refuses to run while that
 environment variable is set and restores the config if a daemon refuses its

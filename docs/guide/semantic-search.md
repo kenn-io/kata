@@ -96,7 +96,7 @@ kata daemon local-embeddings
 
 For a home without embeddings configured, the command uses a running Ollama
 without downloading anything. Otherwise, it shows the missing download size,
-about 295 MB on a fresh install, and asks before downloading the built-in
+about 62 MB for the model, plus the server on a fresh install, and asks before downloading the built-in
 server. All Kenn apps share those files. Pass `--yes` for unattended setup. The
 command restarts a running daemon, which embeds existing issues in the
 background, while a stopped daemon picks up the setting on its next start. You
@@ -107,13 +107,13 @@ server. It asks before starting the server, even when the shared files are
 already installed. If no Ollama is running and the shared files are installed,
 a fresh home enables the built-in server without a prompt.
 
-Switching from Ollama's 768-dimensional `nomic-embed-text` keeps your index and
-federation recipe. Smaller widths are kept only with
-`request_dimensions = true`. If an external provider had a nonempty
-`fingerprint_salt`, switching forces a rebuild with the built-in model's
-weights and clears `fingerprint_salt`. Other recipes rebuild the index after a
-warning. If this daemon shares embeddings, replicas need the same recipe before
-they can reuse its vectors.
+The built-in default uses Granite with 384 dimensions. A saved stock Nomic
+configuration moves to Granite in the background. Automatic search returns
+keyword matches until the new index is ready. Explicit semantic or hybrid
+search is unavailable during the rebuild. Customized Nomic settings and other
+models stay in place. A shared-project receiver stays on Nomic while its
+producer uses the stock Nomic recipe, and switches after the producer moves
+and the receiver's daemon restarts.
 
 The setup command preserves comments and formatting outside the rewritten
 settings. It checks that running daemons support restart before writing, then

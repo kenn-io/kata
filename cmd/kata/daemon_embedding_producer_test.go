@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"io"
 	"log"
 	"net/http"
@@ -16,6 +18,8 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/embedding"
+	"go.kenn.io/kit/embedlocal"
 )
 
 // R7/runtime: daemon startup publishes its root producer assignment through the
@@ -76,4 +80,60 @@ func TestStartEmbeddingReconcilerPublishesProducerSelection(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("root producer assignment missing from live publisher")
 	}
+}
+
+func TestSharedNomicFallback(t *testing.T) {
+	home := setupKataEnv(t)
+	ctx := t.Context()
+	store := openKataTestDB(t, filepath.Join(home, "kata.db"))
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	current := config.EmbeddingsConfig{Local: true, BuiltInDefault: true, Model: embedlocal.Granite30MModel, Dims: 384}
+	nomic := current
+	nomic.Model, nomic.Dims = embedlocal.TextModel, 768
+	client, _, err := preflightEmbeddingStartup(nomic, filepath.Join(home, "kata.db"))
+	require.NoError(t, err)
+	recipe, err := client.ArtifactIdentity("", "", "")
+	require.NoError(t, err)
+	project, err := store.CreateProject(ctx, "receiver")
+	require.NoError(t, err)
+	public, _, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	other := "01HZNQ7VFPK1XGD8R5MABCD4EA"
+	require.NoError(t, store.PinRootAuthority(ctx, db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: other, KeyID: db.RootPublicKeyID(public), PublicKey: public}))
+	setProducer := func(producerID string, identity embedding.ArtifactIdentity) {
+		project, err = store.ProjectByID(ctx, project.ID)
+		require.NoError(t, err)
+		raw, err := json.Marshal(db.ProjectEmbeddingProducer{ProducerInstanceUID: producerID, Recipe: identity})
+		require.NoError(t, err)
+		_, err = store.PatchProjectMetadata(ctx, db.PatchProjectMetadataIn{ProjectID: project.ID, Actor: "test", IfMatchRev: &project.Revision, Patch: map[string]jsontext.Value{db.ProjectEmbeddingMetadataKey: raw}})
+		require.NoError(t, err)
+	}
+	_, _, _, use, err := sharedNomicFallback(ctx, store, current, filepath.Join(home, "kata.db"))
+	require.NoError(t, err)
+	require.False(t, use)
+	setProducer(other, recipe)
+	fallback, _, _, use, err := sharedNomicFallback(ctx, store, current, filepath.Join(home, "kata.db"))
+	require.NoError(t, err)
+	require.True(t, use)
+	require.Equal(t, embedlocal.TextModel, fallback.Model)
+	require.Equal(t, embeddingProviderIdentity(current), embeddingProviderIdentity(fallback))
+	setProducer(store.InstanceUID(), recipe)
+	_, _, _, use, err = sharedNomicFallback(ctx, store, current, filepath.Join(home, "kata.db"))
+	require.NoError(t, err)
+	require.True(t, use, "a non-root relay follows its root's producer pin")
+	granite, _, err := preflightEmbeddingStartup(current, filepath.Join(home, "kata.db"))
+	require.NoError(t, err)
+	graniteRecipe, err := granite.ArtifactIdentity("", "", "")
+	require.NoError(t, err)
+	setProducer(other, graniteRecipe)
+	_, _, _, use, err = sharedNomicFallback(ctx, store, current, filepath.Join(home, "kata.db"))
+	require.NoError(t, err)
+	require.False(t, use)
+	setProducer(other, recipe)
+	root, err := store.CreateProject(ctx, "root")
+	require.NoError(t, err)
+	require.NoError(t, store.PinRootAuthority(ctx, db.RootKeyPin{ProjectUID: root.UID, AuthorityUID: store.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}))
+	_, _, _, use, err = sharedNomicFallback(ctx, store, current, filepath.Join(home, "kata.db"))
+	require.NoError(t, err)
+	require.False(t, use)
 }
