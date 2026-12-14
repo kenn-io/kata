@@ -31,6 +31,10 @@ func newExportCmd() *cobra.Command {
 			if err := requireHostLocalExport(ctx); err != nil {
 				return err
 			}
+			// Only an omitted ID may use the exporter's zero value for all projects.
+			if cmd.Flags().Changed("project-id") && projectID <= 0 {
+				return exportProjectIDNotFound(projectID)
+			}
 			if !allowRunningDaemon {
 				if err := refuseRunningDaemon(ctx); err != nil {
 					return err
@@ -120,6 +124,9 @@ func writeExportOutput(ctx context.Context, d db.Storage, output string, opts js
 
 	bw := bufio.NewWriter(f)
 	if err := jsonl.Export(ctx, d, bw, opts); err != nil {
+		if errors.Is(err, jsonl.ErrExportProjectNotFound) {
+			return exportProjectIDNotFound(opts.ProjectID)
+		}
 		return err
 	}
 	if err := bw.Flush(); err != nil {
@@ -132,6 +139,14 @@ func writeExportOutput(ctx context.Context, d db.Storage, output string, opts js
 		return fmt.Errorf("replace export output: %w", err)
 	}
 	return nil
+}
+
+func exportProjectIDNotFound(id int64) *cliError {
+	return &cliError{
+		Message:  fmt.Sprintf("project ID %d not found", id),
+		Kind:     kindNotFound,
+		ExitCode: ExitNotFound,
+	}
 }
 
 // resolveExportProject reconciles the global --project NAME flag with the
