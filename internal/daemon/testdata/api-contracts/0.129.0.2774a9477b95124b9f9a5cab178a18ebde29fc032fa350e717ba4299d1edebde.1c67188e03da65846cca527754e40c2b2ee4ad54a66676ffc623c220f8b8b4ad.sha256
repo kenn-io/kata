@@ -1,0 +1,1 @@
+Allows path-free project init to omit `name` for a git alias; the daemon names the project from the remote.

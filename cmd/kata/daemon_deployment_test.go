@@ -20,6 +20,8 @@ import (
 func deploymentHome(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
+	// umask 002 makes temp dirs group-writable, which the key file rules refuse.
+	require.NoError(t, os.Chmod(home, 0o700)) //nolint:gosec // G302: a directory needs its execute bit
 	t.Setenv("KATA_HOME", home)
 	t.Setenv("KATA_DB", filepath.Join(home, "kata.db"))
 	for _, name := range []string{"KATA_DSN", "KATA_SERVER", "KATA_AUTH_TOKEN", "KATA_AUTH_TOKEN_FILE", "KATA_AUTOSTART", "KATA_LISTEN", "KATA_WEB_LISTEN", "KATA_WEB_PUBLIC_ORIGIN", "KATA_MCP_ENABLED", "KATA_MCP_ACTOR", "KATA_MCP_PROJECTS", "KATA_MCP_STARTUP_SECTIONS", "KATA_MCP_TOKEN_FILE", "PORT", "KATA_ALLOW_UNAUTHENTICATED_PRIVATE_NETWORK_WRITES"} {

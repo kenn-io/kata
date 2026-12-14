@@ -76,7 +76,7 @@ the import to issues updated after a date; --since= clears it.
 			}
 			body.Config["project_path"] = path
 		}
-		a, projectID, err := githubSyncProjectAPI(cmd.Context())
+		a, projectID, err := githubSyncProjectAPI(cmd, true)
 		if err != nil {
 			return err
 		}

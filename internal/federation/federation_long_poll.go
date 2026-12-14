@@ -505,8 +505,8 @@ func (p *hubLongPolls) watch(ctx context.Context, projectID int64, poll *hubLong
 					held.again = true
 				}
 			} else if hubCapacityUnavailable(held.err) && !errors.Is(requestCtx.Err(), context.Canceled) {
-				_, _, retryAfter := classifySyncRetry(held.err)
-				hubWait := p.retries.recordHubUnavailable(credential.HubURL, probe.version, retryAfter, p.interval, p.now())
+				_, status, retryAfter := classifySyncRetry(held.err)
+				hubWait := p.retries.recordHubUnavailable(credential.HubURL, probe.version, status, retryAfter, p.interval, p.now())
 				held.sleep = max(p.jitteredDelay(backoff), hubWait)
 			}
 			releaseProbe()
@@ -531,7 +531,7 @@ func (p *hubLongPolls) watch(ctx context.Context, projectID int64, poll *hubLong
 				p.signal(projectID)
 			}
 			var sleep time.Duration
-			reason, _, retryAfter := classifySyncRetry(err)
+			reason, status, retryAfter := classifySyncRetry(err)
 			if reason == syncRetryRefused {
 				p.signal(projectID)
 			}
@@ -540,7 +540,7 @@ func (p *hubLongPolls) watch(ctx context.Context, projectID int64, poll *hubLong
 				if held.sleep > 0 {
 					sleep = held.sleep
 				} else if hubCapacityUnavailable(err) {
-					hubWait := p.retries.recordHubUnavailable(credential.HubURL, 0, retryAfter, p.interval, p.now())
+					hubWait := p.retries.recordHubUnavailable(credential.HubURL, 0, status, retryAfter, p.interval, p.now())
 					sleep = max(p.jitteredDelay(backoff), hubWait)
 				} else {
 					sleep = max(p.jitteredDelay(backoff), min(retryAfter, maxHonoredRetryAfter))

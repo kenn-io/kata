@@ -24,7 +24,7 @@ func newRestoreCmd() *cobra.Command {
 		Example: `  kata restore abc4 --agent`,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx, baseURL, pid, issue, err := resolveIssueRefForCommand(cmd, args[0])
+			ctx, baseURL, pid, issue, err := resolveIssueRefForWrite(cmd, args[0], false)
 			if err != nil {
 				return err
 			}

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/commentref"
 )
 
 // isHexSHA reports whether s is 7-40 lowercase or uppercase hex characters,
@@ -35,7 +36,22 @@ func isHexSHA(s string) bool {
 // types — without this, payloads like {"type":"commit"} (empty SHA) or
 // {"type":"duplicate-of","issue":0} would slip through.
 func validateEvidenceShape(index int, e api.Evidence) error {
+	if e.Type != api.EvidenceFile && e.File != nil {
+		return fmt.Errorf("evidence[%d] file payload requires file type", index)
+	}
 	switch e.Type {
+	case api.EvidenceFile:
+		if e.File == nil {
+			return fmt.Errorf("evidence[%d] file requires file reference", index)
+		}
+		if e.Comment != "" || e.AttachmentID != "" || e.SHA != "" || e.URL != "" || e.Command != "" || len(e.Paths) != 0 || e.Account != "" || e.Rationale != "" || e.IssueRef != "" {
+			return fmt.Errorf("evidence[%d] file accepts only file reference", index)
+		}
+		return e.File.ValidateRequest()
+	case api.EvidenceConfirmed, api.EvidenceRefuted:
+		if _, err := commentref.Parse(e.Comment); err != nil {
+			return fmt.Errorf("evidence[%d] %s requires a comment handle or UID: %w", index, e.Type, err)
+		}
 	case api.EvidenceAttachment:
 		if strings.TrimSpace(e.AttachmentID) == "" {
 			return fmt.Errorf("evidence[%d] attachment requires non-empty attachment_id", index)
@@ -137,13 +153,20 @@ func NormalizeMessage(s string) string {
 // it requires database access, while this function stays pure. The daemon
 // handler resolves the target alongside the existing close path.
 func ValidateCloseInput(reason, message string, evidence []api.Evidence) error {
+	return validateCloseInput(reason, message, evidence, false)
+}
+
+// validateCloseInput is ValidateCloseInput with proofOptional, which skips the
+// message substance checks and the "evidence required" check for done. Any
+// evidence sent is still checked for shape and allowed type.
+func validateCloseInput(reason, message string, evidence []api.Evidence, proofOptional bool) error {
 	norm := NormalizeMessage(message)
-	if _, isTrivial := TrivialMessages[norm]; isTrivial {
+	if _, isTrivial := TrivialMessages[norm]; isTrivial && !proofOptional {
 		return fmt.Errorf("message rejected as trivial (%q). "+
 			"If the work is not actually complete, do not close — leave it open, "+
 			"update work.attention and work.attention_msg, and add the needs-review label", norm)
 	}
-	if len(norm) < messageFloor(reason) {
+	if !proofOptional && len(norm) < messageFloor(reason) {
 		return fmt.Errorf("message too short for reason=%s (need >=%d chars after normalization, got %d)",
 			reason, messageFloor(reason), len(norm))
 	}
@@ -174,42 +197,45 @@ func ValidateCloseInput(reason, message string, evidence []api.Evidence) error {
 
 	switch reason {
 	case "done":
+		if has(api.EvidenceRefuted) {
+			return fmt.Errorf("--refuted is only valid with wontfix, duplicate, or superseded")
+		}
 		if err := onlyAllow(api.EvidenceCommit, api.EvidencePR,
-			api.EvidenceTest, api.EvidenceReviewedPaths, api.EvidenceExternal, api.EvidenceAttachment); err != nil {
+			api.EvidenceTest, api.EvidenceReviewedPaths, api.EvidenceExternal, api.EvidenceConfirmed, api.EvidenceAttachment, api.EvidenceFile); err != nil {
 			return err
 		}
-		if !has(api.EvidenceCommit) && !has(api.EvidencePR) &&
+		if !proofOptional && !has(api.EvidenceCommit) && !has(api.EvidencePR) &&
 			!has(api.EvidenceTest) && !has(api.EvidenceReviewedPaths) &&
-			!has(api.EvidenceExternal) && !has(api.EvidenceAttachment) {
+			!has(api.EvidenceExternal) && !has(api.EvidenceConfirmed) && !has(api.EvidenceAttachment) && !has(api.EvidenceFile) {
 			return fmt.Errorf("evidence required for reason=done. " +
 				"Accepted: commit:<sha>, pr:<url>, test:<cmd>, reviewed-paths:<path>, " +
-				"external:<account>, attachment:<id>. " +
+				"external:<account>, confirmed:c:<comment>, attachment:<id>, file:<source>:<path>. " +
 				"If the work is not actually complete, do not close — leave it open, " +
 				"update work.attention and work.attention_msg, and add the needs-review label")
 		}
 	case "wontfix":
-		if len(evidence) > 0 {
-			return fmt.Errorf("evidence not allowed for reason=wontfix")
+		if err := onlyAllow(api.EvidenceRefuted); err != nil {
+			return err
 		}
 	case "duplicate":
 		if counts[api.EvidenceDuplicateOf] != 1 {
 			return fmt.Errorf("reason=duplicate requires exactly one duplicate-of evidence item")
 		}
-		if err := onlyAllow(api.EvidenceDuplicateOf); err != nil {
+		if err := onlyAllow(api.EvidenceDuplicateOf, api.EvidenceRefuted); err != nil {
 			return err
 		}
 	case "superseded":
 		if counts[api.EvidenceSupersededBy] != 1 {
 			return fmt.Errorf("reason=superseded requires exactly one superseded-by evidence item")
 		}
-		if err := onlyAllow(api.EvidenceSupersededBy); err != nil {
+		if err := onlyAllow(api.EvidenceSupersededBy, api.EvidenceRefuted); err != nil {
 			return err
 		}
 	case "audit-no-change":
 		if counts[api.EvidenceNoChangeAudit] != 1 {
 			return fmt.Errorf("reason=audit-no-change requires exactly one no-change-audit evidence item")
 		}
-		if err := onlyAllow(api.EvidenceNoChangeAudit, api.EvidenceReviewedPaths); err != nil {
+		if err := onlyAllow(api.EvidenceNoChangeAudit, api.EvidenceReviewedPaths, api.EvidenceFile); err != nil {
 			return err
 		}
 	default:

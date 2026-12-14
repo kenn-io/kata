@@ -9,15 +9,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 
 	"go.kenn.io/kata/internal/credentialfile"
 	"go.kenn.io/kata/internal/httpurl"
+	"go.kenn.io/kit/safefileio"
 )
 
 // Policy validation and request admission share these errors. They never
@@ -28,6 +31,8 @@ var (
 	ErrKeyRejected  = errors.New("federation signing key rejected")
 	ErrSharedSecret = errors.New("federation signing keys share one secret")
 )
+
+const maxKeyFileBytes = 64 << 10
 
 // Source references a separate secret; it never contains the secret itself.
 // HubURL pins spoke credentials to the exact configured base, including prefix.
@@ -60,25 +65,74 @@ func (s Source) Load() ([]byte, error) {
 		}
 		b = []byte(value)
 	} else {
-		f, err := credentialfile.Open(s.KeyFile)
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				return nil, ErrKeyRejected
-			}
-			return nil, ErrKey
-		}
-		defer func() { _ = f.Close() }()
-		info, err := f.Stat()
-		if err != nil || !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0) {
-			return nil, ErrKey
-		}
-		b, err = io.ReadAll(io.LimitReader(f, 4097))
-		if err != nil {
-			return nil, ErrKey
+		var err error
+		if b, err = readKeyFile(s.KeyFile); err != nil {
+			return nil, err
 		}
 	}
 	b = bytes.TrimSpace(b)
 	if len(b) < 64 || len(b) > 4096 {
+		return nil, ErrKey
+	}
+	return b, nil
+}
+
+// AbsKeyFile expands ~/ with this process's home and makes a relative path
+// absolute against its working directory. On Unix it keeps ".." components:
+// cleaning "link/.." before the OS follows link would name another file.
+// Windows drops ".." lexically, so filepath.Abs matches it there.
+func AbsKeyFile(name string) (string, error) {
+	if name == "~" || strings.HasPrefix(name, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		// Joining would clean ".." before the path checks see it.
+		name = home + name[1:]
+	}
+	if filepath.IsAbs(name) {
+		return name, nil
+	}
+	if runtime.GOOS == "windows" {
+		return filepath.Abs(name)
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	return wd + string(os.PathSeparator) + name, nil
+}
+
+// readKeyFile returns the file's exact bytes: a signing key may be binary, so
+// it cannot go through secretref, which refuses NUL bytes. Errors never name
+// the path.
+func readKeyFile(name string) ([]byte, error) {
+	// Relative paths are resolved against the daemon's working directory.
+	name, err := AbsKeyFile(name)
+	if err != nil {
+		return nil, ErrKey
+	}
+	f, err := safefileio.OpenSecretFile(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, ErrKeyRejected
+	}
+	if err != nil {
+		// The open error can name the path, so report a fixed reason.
+		reason := "file must be a regular file with trusted ownership, permissions and parents"
+		switch {
+		case errors.Is(err, fs.ErrPermission):
+			reason = "file is unreadable"
+		case errors.Is(err, safefileio.ErrWritableParent):
+			reason = "parent directory is writable by group or others"
+		}
+		return nil, fmt.Errorf("%w: %s", ErrKey, reason)
+	}
+	defer func() { _ = f.Close() }()
+	if err := credentialfile.CheckRootExposure(f, name); err != nil {
+		return nil, fmt.Errorf("%w: %s", ErrKey, err)
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxKeyFileBytes+1))
+	if err != nil || len(b) > maxKeyFileBytes {
 		return nil, ErrKey
 	}
 	return b, nil

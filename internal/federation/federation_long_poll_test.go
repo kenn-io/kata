@@ -535,7 +535,7 @@ func TestHeldPollUnavailableRecordsRetry(t *testing.T) {
 	h.startConfiguredRunner(t, &Runner{DB: h.spokeDB, Interval: time.Second, Retries: retries})
 	//nolint:kennlint // sleeptest: the held poll runs over HTTP.
 	require.Eventually(t, func() bool {
-		retry, ok := retries.FederationSyncRetry(h.spokeProject.ID)
+		retry, ok := retries.FederationSyncRetry(h.spokeProject.ID, "")
 		return ok && retry.Reason == syncRetryUnavailable && retry.HTTPStatus == http.StatusInternalServerError
 	}, 5*time.Second, 20*time.Millisecond)
 }
@@ -571,7 +571,7 @@ func TestHeldPollThrottleDelaysIntervalSync(t *testing.T) {
 			}
 			//nolint:kennlint // sleeptest: the response crosses a real HTTP connection.
 			require.Eventually(t, func() bool {
-				_, ok := retries.FederationSyncRetry(h.spokeProject.ID)
+				_, ok := retries.FederationSyncRetry(h.spokeProject.ID, "")
 				return ok
 			}, 5*time.Second, 20*time.Millisecond, "the hub's delay was not shared with the runner")
 			before := interval.Load()
@@ -584,7 +584,7 @@ func TestHeldPollThrottleDelaysIntervalSync(t *testing.T) {
 			h.wake.WakeAll()
 			//nolint:kennlint // sleeptest: the runner reads the changed binding after a wake.
 			require.Eventually(t, func() bool {
-				_, ok := retries.FederationSyncRetry(h.spokeProject.ID)
+				_, ok := retries.FederationSyncRetry(h.spokeProject.ID, "")
 				return !ok
 			}, 5*time.Second, 20*time.Millisecond, "the changed endpoint did not clear the delay")
 		})

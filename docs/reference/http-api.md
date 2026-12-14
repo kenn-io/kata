@@ -452,7 +452,11 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
-| `0.126.0` | Issue create accepts `lookalike_body: "ignore"`, which compares titles only, and `lookalike_exclude_labels`, which leaves issues with those labels out of the look-alike check. An existing issue with the same title, as the linked reference defines it, now matches whatever the bodies say, with its `score` the weighted overlap instead of 1 when a body is empty, and an identical title with a single word no longer matches without body overlap unless `lookalike_body` is `ignore`. A `duplicate_candidates` conflict lists its `candidates` by score, then last update, and each one adds `exact_title`, `status`, `closed_reason`, `owner`, `metadata`, `labels`, `holder`, and `close_message`. With `lookalikes: "report"` the create succeeds and returns the same list as `lookalikes`; combining it with `force_new` is a `validation` error. See [issue lifecycle](cli.md#issue-lifecycle) for the rule, including what counts as a word, and the fields. |
+| `0.132.0` | Issue create accepts `lookalike_body: "ignore"`, which compares titles only, and `lookalike_exclude_labels`, which leaves issues with those labels out of the look-alike check. An existing issue with the same title, as the linked reference defines it, now matches whatever the bodies say, with its `score` the weighted overlap instead of 1 when a body is empty, and an identical title with a single word no longer matches without body overlap unless `lookalike_body` is `ignore`. A `duplicate_candidates` conflict lists its `candidates` by score, then last update, and each one adds `exact_title`, `status`, `closed_reason`, `owner`, `metadata`, `labels`, `holder`, and `close_message`. With `lookalikes: "report"` the create succeeds and returns the same list as `lookalikes`; combining it with `force_new` is a `validation` error. See [issue lifecycle](cli.md#issue-lifecycle) for the rule, including what counts as a word, and the fields. |
+| `0.129.0` | `POST /api/v1/projects` accepts path-free init without `name` when a git alias is supplied: the daemon names the project from the remote, using a longer name when another remote holds the short one. |
+| `0.128.0` | Adds owner-only `GET` and `PUT /api/v1/projects/{project_id}/cron/access` for separate `define` and `observe` cron grants, and the `access` object on cron capabilities reports the caller's effective grants. Older daemons do not enforce or report these grants. |
+| `0.127.0` | Adds close-time claim verification (`confirmed`, `refuted`, `verify.required`), local file evidence (`file:<source>:<path>`), `GET /api/v1/projects/{project_id}/issues/{ref}/file-evidence`, and `verification`, `close_evidence`, and `close_event_uid` on issue `show`. |
+| `0.126.0` | Federation `sync_retry` also reports downloads held by a hub-wide pause after a `429` or `503`, with `failures` 0 when the project made no attempt of its own. Every daemon on a shared PostgreSQL database reports the runner leader's `sync_retry` until the runner retries or the leader stops. |
 | `0.125.0` | Daemon settings report the Docbank connection in `docbank`, and `connect_docbank` connects the Docbank on the daemon's machine and restarts the daemon. A relayed attachment request whose hub has no Docbank returns `docbank_hub_not_configured` in place of `docbank_not_configured`, so clients can tell which daemon to set up. |
 | `0.124.0` | Saving daemon settings accepts `require_token_identity`, which switches the server to per-person tokens and restarts it. Send it without other settings. The server returns a `validation` error and tries to restore the old setting when its startup check fails with the setting. After the save returns, if the restart can't begin, the server tries to set `require_token_identity` back to `false` in `config.toml` and leaves other edits. If the restarted server fails to start, for example because its database is unreachable, the setting can stay `true`, and the next start uses per-person tokens. |
 | `0.123.0` | Adds `POST /projects/{project_id}/issue-sync/{provider}/publish`, which creates an upstream object for an open native issue and attaches its mapping. `adopt` attaches a confirmed remote object instead, and `attempt` with `resolve_not_created` settles an inspected uncertain attempt. Issue sync status reports a retained attempt in `pending_publication`. |
@@ -607,7 +611,7 @@ live connectivity):
 | Field | Meaning |
 | --- | --- |
 | `credential` | `ok` when the key resolves, otherwise `missing`. |
-| `credential_source` | The source that failed, `file:<path>` or `env:<NAME>`; absent when `ok`. |
+| `credential_source` | The source that failed, `file` or `env:<NAME>`; absent when `ok`. |
 | `credential_reason` | Why that source cannot supply a key; absent when `ok`. |
 
 `GET /api/v1/federation/status` adds `root_signing_key` (`available` or
@@ -1430,6 +1434,17 @@ Federation transport uses these routes under `/api/v1/projects/{project_id}/fede
 - `GET /versions/{version_id}/content` streams content from the origin.
 
 An attachment upload or link checks the route's capabilities before forwarding; a read requests content directly. References without an origin resolve in the local vault, including when a standalone project later becomes a hub. The UI attachment capability is enabled when the daemon has a local vault or any enabled spoke. A project without an available route can still show attachment controls; individual requests report route errors.
+
+## File Evidence Endpoint
+
+`GET /api/v1/projects/{project_id}/issues/{ref}/file-evidence` verifies or
+reads a file evidence reference recorded on a visible close event (API 0.127.0).
+Query parameters select `event_uid` (defaults to the issue's effective close
+event), `index` (zero-based index among file evidence items), and `content`
+(`true` includes complete base64-encoded bytes). Responses report `status`
+(`unchanged`, `changed`, `unverified`, `missing`, `invalid-file`, `too-large`,
+`changed-during-read`, `unreachable`, `foreign-origin`, or `invalid`) alongside
+the frozen `reference`.
 
 ## Project Hygiene Endpoints
 

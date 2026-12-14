@@ -184,6 +184,29 @@ func checkDueNotifications(t *testing.T, store db.Storage) error {
 	assert.False(t, out.Changed)
 	assert.Nil(t, out.Event)
 
+	planned, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: project.ID, Title: "Planned in the page", Author: "coordinator",
+	})
+	require.NoError(t, err)
+	for _, step := range []struct {
+		actor, date string
+		wantRequest bool
+	}{
+		{notification.WebActor, `"2026-09-15"`, false},
+		{"coordinator", `"2026-09-16"`, true},
+	} {
+		_, err = store.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{
+			IssueID: planned.ID, Actor: step.actor,
+			Patch: map[string]jsontext.Value{"scheduled_on": jsontext.Value(step.date)},
+		})
+		require.NoError(t, err)
+		out, err = store.ReconcileDueNotification(ctx, db.ReconcileDueNotificationIn{
+			IssueID: planned.ID, Now: now, DefaultTimezone: "UTC",
+		})
+		require.NoError(t, err)
+		assert.Equal(t, step.wantRequest, out.Changed, "scheduled_on set by %s", step.actor)
+	}
+
 	key := notification.MetadataKey("coordinator")
 	stale, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
 		ProjectID: project.ID, Title: "Rescheduled work", Author: "coordinator",

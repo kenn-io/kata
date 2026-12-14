@@ -114,6 +114,27 @@ describe('IssueDetail', () => {
     vi.useRealTimers()
   })
 
+  it('keeps Mark handled focused and inactive while a save is pending', async () => {
+    const onMarkHandled = vi.fn(async () => false)
+    const issue = makeIssue({ metadata: { 'work.attention': 'needs-human' } })
+    const view = renderDetail({ issue, onMarkHandled, authorityBlocked: false })
+    const action = screen.getByRole('button', { name: 'Mark handled' })
+    action.focus()
+
+    await view.rerender({ actionsDisabled: true })
+    await fireEvent.click(action)
+
+    expect(screen.getByRole('button', { name: 'Mark handled' })).toBe(action)
+    expect(document.activeElement).toBe(action)
+    expect(action.getAttribute('aria-disabled')).toBe('true')
+    expect(onMarkHandled).not.toHaveBeenCalled()
+
+    await view.rerender({ actionsDisabled: false })
+    await fireEvent.click(action)
+
+    expect(onMarkHandled).toHaveBeenCalledOnce()
+  })
+
   it('copies the task ID from the detail header', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
@@ -606,7 +627,7 @@ describe('IssueDetail drafts kept while away', () => {
   beforeEach(cleanup)
   afterEach(cleanup)
 
-  it.each(['visiting another task', 'closing and reopening the task'])(
+  it.each(['visiting another task', 'closing and reopening the task', 'a reload'])(
     'brings an unsaved description back after %s',
     async (how) => {
       const drafts = new TaskDrafts()
@@ -618,11 +639,31 @@ describe('IssueDetail drafts kept while away', () => {
         await view.rerender({ issue: taskA() })
       } else {
         view.unmount()
-        renderDetail({ issue: taskA(), drafts })
+        renderDetail({ issue: taskA(), drafts: how === 'a reload' ? new TaskDrafts() : drafts })
       }
       expect(editor()?.value).toBe('Two paragraphs\n\nof text')
     },
   )
+
+  it('warns after a reload when the task changed meanwhile', async () => {
+    const onEditIssue = vi.fn(async () => true)
+    const first = renderDetail({ issue: taskA(), drafts: new TaskDrafts() })
+    await typeBody('My edit')
+    first.unmount()
+    renderDetail({
+      issue: taskA({ body: 'Someone else edited this', content_revision: 2 }),
+      drafts: new TaskDrafts(),
+      onEditIssue,
+    })
+    await settle()
+    expect(editor()?.value).toBe('My edit')
+    expect(screen.getAllByText(/Someone changed this task/).length).toBeGreaterThan(0)
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(onEditIssue).toHaveBeenLastCalledWith('issue-1', {
+      body: 'My edit',
+      expected_content_revision: 2,
+    })
+  })
 
   it.each(['Cancel', 'Escape'])('forgets a description closed with %s', async (how) => {
     const drafts = new TaskDrafts()
@@ -632,6 +673,9 @@ describe('IssueDetail drafts kept while away', () => {
     else await fireEvent.keyDown(screen.getByLabelText('Edit description'), { key: 'Escape' })
     await view.rerender({ issue: taskB() })
     await view.rerender({ issue: taskA() })
+    expect(editor()).toBeNull()
+    view.unmount()
+    renderDetail({ issue: taskA(), drafts: new TaskDrafts() })
     expect(editor()).toBeNull()
   })
 
@@ -769,7 +813,7 @@ describe('IssueDetail drafts kept while away', () => {
     })
   })
 
-  it('keeps text typed after a save through the refresh, unless it was canceled first', async () => {
+  it('keeps text typed after a save through the refresh', async () => {
     const open = renderDetail({ issue: taskA(), draftResetGeneration: 0 })
     await typeBody('Saved text')
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
@@ -782,7 +826,9 @@ describe('IssueDetail drafts kept while away', () => {
       draftResetGeneration: 1,
     })
     expect(editor()?.value).toBe('Saved text and more')
-    cleanup()
+  })
+
+  it('discards text canceled after a save through the refresh', async () => {
     const view = renderDetail({ issue: taskA(), draftResetGeneration: 0 })
     await typeBody('Saved text')
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }))

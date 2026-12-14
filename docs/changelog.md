@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-12
+last_edited: 2026-12-14
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -9,6 +9,30 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Built-in search now uses Granite with 384 dimensions. Stock Nomic setups
+  move in the background while keyword search remains available. Shared-project
+  receivers follow their producer after restarting. Customized recipes stay in place.
+
+- A close with `--idempotency-key` no longer reads the project's whole event
+  history to check the key. On a large SQLite store on a small server that
+  check outlasted the CLI's 5 s response timeout, so the close failed with
+  "timed out while reading response headers" and the issue stayed open. Schema
+  62 adds `idx_events_close_idempotency`; SQLite upgrades in place and
+  PostgreSQL requires `kata storage postgres migrate`. See
+  [schema 62](development/postgres-migrations.md#schema-62-close-idempotency-index).
+- `kata search` now says when `[search].default_status` hid every match: if
+  the default leaves the first page empty and an issue with the other status
+  matches the query, a hint gives a `--status all` retry. JSON output
+  carries it as an `excluded_closed` or `excluded_open` entry in `hints`. An
+  explicit `--status` or a `--cursor` page gets no hint, and `--quiet` hides it
+  outside JSON output. See
+  [Default status for search](reference/configuration.md#default-status-for-search).
+- Scheduling a task in the web UI without sign-in no longer puts it in
+  **Needs attention** when the date arrives. It shows under **Today**, and
+  reminders already raised this way are withdrawn. Deadlines, dates set by
+  agents, and signed-in accounts keep their requests.
+- **Settings** in the web UI lists its categories as pills above the section
+  instead of underlined tabs. On narrow screens the pills wrap onto new lines.
 - Catch a duplicate that shares a title when you run `kata create`. When the
   look-alike search finds an existing issue with the same title, such as
   `Fix login race` for a new `fix login race`, it now blocks the create
@@ -21,7 +45,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
   in code can pass `--boilerplate-body` to compare titles only,
   `--lookalike-exclude-label` to leave their own issues out, or
   `--lookalikes report` to create anyway and get the matches back; these need
-  daemon API `0.126.0` or newer. Matches come sorted by score, each with its
+  daemon API `0.132.0` or newer. Matches come sorted by score, each with its
   status, owner, labels, metadata, lease holder, and close message. See
   [issue lifecycle](reference/cli.md#issue-lifecycle) for the exact rule, what
   counts as a word, and the limits of the search.
@@ -31,6 +55,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   tasks. Per-person mode now ignores the `[mcp]` token settings instead of
   refusing to start. Requires daemon API `0.124.0` or newer. See
   [Switch to per-person tokens](guide/web-ui.md#switch-to-per-person-tokens).
+- Go client: `DiscoveredDaemon` now reports the selecting catalog `Name` and a
+  `Source` matching `kata daemon locate` for a non-blank name (a blank
+  `DiscoverOptions.Daemon` counts as no name), and `CatalogDaemon` adds `URL`,
+  `Home`, `InstanceUID`, `AllowInsecure` and `TokenSource`, none of which
+  carry credentials. See
+  [Go client](reference/go-client.md#check-which-daemon-discover-selected).
 - Publish an open native issue to GitHub, Notion, Linear, Plane, TickTick,
   Todoist, or Twenty with `kata sync <provider> publish <issue-ref>` (API
   `0.123.0`). The title and body become an upstream object linked to the same
@@ -109,7 +139,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
 - Keep OpenCode subagents focused: a session started with a parent, such as a
   task-tool subagent, no longer gets the Kata contract or the lead's inbox in
   either generated plugin; the lead keeps both. With v1 plugins, children still
-  get them when OpenCode passes no session id or the lookup fails. Rerun
+  get them when OpenCode passes no session id, or when the parent lookup
+  fails or takes longer than 10 seconds; that lookup is tried again on the
+  next call, while a resolved session's parent is reused. Rerun
   `kata agent-hook install opencode` with your original flags and restart
   OpenCode. See
   [Native extension setup](workflows/agents.md#native-extension-setup).
@@ -152,6 +184,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `--status` is omitted. `--status all` searches open and closed issues again,
   and `kata doctor` reports an invalid value. See
   [Default status for search](reference/configuration.md#default-status-for-search).
+- Let the daemon owner limit who may define cron execution jobs and who may
+  report run evidence with separate team grants, managed by `kata cron access`
+  and owner-only `GET` and `PUT /api/v1/projects/{project_id}/cron/access`.
+  Cron capabilities report the caller's effective grants. Existing projects
+  allow both until the owner sets a policy. Requires daemon API `0.128.0`. See
+  [cron permissions](reference/cron.md#permissions).
 
 **Bug fixes**
 
@@ -173,6 +211,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `http://` URL, as a configuration error that names the field and its https
   rule instead of `invalid federation request signature`, and do the same for
   `kata federation join --hub-url` with signing flags.
+- `kata docbank setup --url` can now configure a plain-HTTP Docbank on a
+  trusted private network: pass `--trust-private-network` and setup writes
+  `trust_private_network = true` with the rest of `[docbank]`. When the flag
+  would admit a refused plain-HTTP URL, setup's refusal names it.
 
 ## 0.26.0
 <small>2026-12-08</small>

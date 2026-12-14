@@ -151,6 +151,14 @@ type DetachProjectAliasPath struct {
 	AliasID   int64 `json:"alias_id"`
 }
 
+type GetCronAccessPath struct {
+	ProjectID int64 `json:"project_id"`
+}
+
+type SetCronAccessPath struct {
+	ProjectID int64 `json:"project_id"`
+}
+
 type GetCronCapabilitiesPath struct {
 	ProjectID int64 `json:"project_id"`
 }
@@ -795,6 +803,15 @@ type EditCommentPath struct {
 
 func (e EditCommentPath) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(e))
+}
+
+type ReadFileEvidencePath struct {
+	ProjectID int64  `json:"project_id"`
+	Ref       string `json:"ref" validate:"required"`
+}
+
+func (r ReadFileEvidencePath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(r))
 }
 
 type ReachableIssueGraphPath struct {

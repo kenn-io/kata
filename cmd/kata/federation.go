@@ -118,7 +118,7 @@ func federationEnableCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			project, err := resolveFederationProject(a, args, false, "")
+			project, err := resolveFederationProject(cmd, a, args, false, "")
 			if err != nil {
 				return err
 			}
@@ -195,7 +195,7 @@ func federationEnrollCmd() *cobra.Command {
 			if requestActor == "" {
 				requestActor, _ = resolveActor(ctx, flags.As, nil)
 			}
-			project, err := resolveFederationProject(hub, args, true, requestActor)
+			project, err := resolveFederationProject(nil, hub, args, true, requestActor)
 			if err != nil {
 				return federationEnrollHTTPClientError(err)
 			}
@@ -374,7 +374,7 @@ func federationSpokeProbeExplicit(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return selection.Profile != nil || selection.Resolved.Source != clientpkg.DaemonSourceLocalRuntime, nil
+	return selection.Profile != nil || selection.Resolved.Source != clientpkg.DaemonSourceLocalRuntime || selection.Resolved.Name != "", nil
 }
 
 func federationSpokeProbePreflight(ctx context.Context, spokeInstance string) error {
@@ -864,7 +864,7 @@ func federationJoinCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&signingID, "signing-key-id", "", "public signing key ID")
-	cmd.Flags().StringVar(&signingFile, "signing-key-file", "", "owner-only signing secret file on the spoke")
+	cmd.Flags().StringVar(&signingFile, "signing-key-file", "", "owner-only signing secret file on the spoke (absolute, relative, or ~/ path)")
 	cmd.Flags().StringVar(&signingEnv, "signing-key-env", "", "signing secret environment variable on the spoke")
 	cmd.Flags().StringVar(&bundle.HubURL, "hub-url", "", "hub URL")
 	cmd.Flags().Int64Var(&bundle.HubProjectID, "hub-project-id", 0, "hub project ID")
@@ -890,14 +890,14 @@ func federationJoinCmd() *cobra.Command {
 // runs the normal bound path (idempotent hub revoke + teardown). The cwd
 // workspace form keeps active-only resolution: its alias surface treats
 // archived projects as gone.
-func resolveLeaveProject(a daemonAPI, args []string) (projectRef, error) {
+func resolveLeaveProject(cmd *cobra.Command, a daemonAPI, args []string) (projectRef, error) {
 	if len(args) > 0 {
 		return resolveProjectSelectorIncludingArchived(a, args[0])
 	}
 	if projectName := strings.TrimSpace(flags.Project); projectName != "" {
 		return resolveProjectSelectorIncludingArchived(a, projectName)
 	}
-	return resolveFederationProject(a, args, false, "")
+	return resolveFederationProject(cmd, a, args, false, "")
 }
 
 // spokeLeaveTarget captures the resolved local spoke a leave will tear down.
@@ -952,7 +952,7 @@ func federationLeaveCmd() *cobra.Command {
 					releasePrepared()
 				}
 			}()
-			target, err := resolveSpokeForLeave(a, args)
+			target, err := resolveSpokeForLeave(cmd, a, args)
 			if err != nil {
 				return err
 			}
@@ -1123,8 +1123,8 @@ func federationLeaveCmd() *cobra.Command {
 //     resume for plain leave; archive-only path for --delete).
 //   - hub binding    → hard error "not_a_spoke" (this command does not disband
 //     hubs).
-func resolveSpokeForLeave(a daemonAPI, args []string) (spokeLeaveTarget, error) {
-	project, err := resolveLeaveProject(a, args)
+func resolveSpokeForLeave(cmd *cobra.Command, a daemonAPI, args []string) (spokeLeaveTarget, error) {
+	project, err := resolveLeaveProject(cmd, a, args)
 	if err != nil {
 		return spokeLeaveTarget{}, err
 	}
@@ -1569,7 +1569,10 @@ func hydrateFederationJoinMetadata(ctx context.Context, bundle *federationJoinBu
 	return nil
 }
 
+// resolveFederationProject offers kata init for a workspace with no project
+// when cmd is set.
 func resolveFederationProject(
+	cmd *cobra.Command,
 	a daemonAPI,
 	args []string,
 	createMissing bool,
@@ -1590,11 +1593,10 @@ func resolveFederationProject(
 	if err != nil {
 		return projectRef{}, err
 	}
-	id, name, err := resolveProjectIDAndNameWithClient(a, start)
-	if err != nil {
-		return projectRef{}, err
-	}
-	return projectRef{ID: id, Name: name}, nil
+	return offerInit(cmd, a, start, cmd != nil, func() (projectRef, error) {
+		id, name, err := resolveProjectIDAndNameWithClient(a, start)
+		return projectRef{ID: id, Name: name}, err
+	})
 }
 
 func resolveFederationProjectByName(a daemonAPI, name string) (projectRef, error) {
@@ -2487,8 +2489,15 @@ func formatFederationSyncRetry(retry api.FederationSyncRetry, providerManaged bo
 	if retry.HTTPStatus != 0 {
 		reason = fmt.Sprintf("%s (%d)", reason, retry.HTTPStatus)
 	}
-	line := fmt.Sprintf("%s on %d %s; next attempt %s",
-		reason, retry.Failures, attempts, retry.NextAttemptAt.UTC().Format(time.RFC3339))
+	// A project held only by its hub's cooldown has made no attempt of its
+	// own, and that cooldown holds only its downloads.
+	next := "next attempt"
+	if retry.Failures > 0 {
+		reason = fmt.Sprintf("%s on %d %s", reason, retry.Failures, attempts)
+	} else {
+		next = "next download attempt"
+	}
+	line := fmt.Sprintf("%s; %s %s", reason, next, retry.NextAttemptAt.UTC().Format(time.RFC3339))
 	if retry.Reason == "refused" && !providerManaged {
 		// A new credential resets the schedule; a hub-side grant waits for
 		// the next attempt.

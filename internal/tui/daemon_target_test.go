@@ -21,9 +21,56 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db/sqlitestore"
+	"go.kenn.io/kata/internal/testfix"
 	"go.kenn.io/kata/internal/version"
 	kitdaemon "go.kenn.io/kit/daemon"
 )
+
+func TestWorkspaceLocalTCPRestoresRenamedProject(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("KATA_HOME", home)
+	t.Setenv("KATA_SERVER", "")
+	t.Setenv("KATA_AUTH_TOKEN", "")
+	workspace := testfix.InitGitRepo(t)
+	require.NoError(t, config.WriteProjectConfig(workspace, "old-name"))
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.local.toml"), []byte("version=1\n[server]\ndaemon=\"local\"\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[[daemon]]\nname=\"local\"\nlocal=true\n"), 0600))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/projects/resolve":
+			var body map[string]any
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+			if _, ok := body["alias"]; !ok {
+				projectNotInitializedHandler(w, r)
+				return
+			}
+			_, _ = w.Write([]byte(`{"project":{"id":42,"name":"new-name"}}`))
+		case "/api/v1/projects":
+			_, _ = w.Write([]byte(`{"projects":[{"id":42,"name":"new-name"}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	selection, err := clientpkg.InspectSelection(t.Context(), workspace, "")
+	require.NoError(t, err)
+	oldEnsure := ensureResolvedForTUI
+	t.Cleanup(func() { ensureResolvedForTUI = oldEnsure })
+	ensureResolvedForTUI = func(context.Context, string) (clientpkg.ResolvedDaemon, error) {
+		return selection.Resolved.WithRunning(clientpkg.RunningDaemon{BaseURL: srv.URL}), nil
+	}
+	conn, err := connectImplicitDaemonTarget(t.Context(), workspace, false)
+	require.NoError(t, err)
+	assert.Equal(t, viewList, conn.init.view)
+	assert.Equal(t, "new-name", conn.init.scope.projectName)
+	cfg, _, err := config.FindProjectConfig(workspace)
+	require.NoError(t, err)
+	assert.Equal(t, "new-name", cfg.Project.Name)
+	assert.True(t, conn.target.Local)
+	assert.Equal(t, "local", conn.target.Name)
+	assert.Empty(t, conn.target.URL)
+}
 
 func TestDaemonTargetsFromConfigIncludesConfiguredEntries(t *testing.T) {
 	token := t.Name()

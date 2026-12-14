@@ -79,6 +79,10 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if principal, ok := PrincipalFromContext(ctx); ok && principal.Kind == PrincipalHost {
 			actorSubject = principal.Subject
 		}
+		// The owner's own browser session may close Done with no note or
+		// evidence. The session kind decides, never the request body.
+		principal, _ := PrincipalFromContext(ctx)
+		proofOptional := principal.Kind == PrincipalWebLocal && in.Body.Reason == "done"
 		idempotencyFingerprint := ""
 		includeDeleted := db.IncludeDeletedNo
 		if in.IdempotencyKey != "" {
@@ -145,7 +149,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 		if !tuiBypass {
-			if err := ValidateCloseInput(in.Body.Reason, in.Body.Message, in.Body.Evidence); err != nil {
+			if err := validateCloseInput(in.Body.Reason, in.Body.Message, in.Body.Evidence, proofOptional); err != nil {
 				return nil, api.NewError(400, "validation", err.Error(), "", nil)
 			}
 		}
@@ -154,6 +158,10 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		dbEvidence, err := resolveEvidenceTargets(ctx, cfg.DB, in.ProjectID, issue, in.Body.Evidence)
 		if err != nil {
 			return nil, api.NewError(400, "validation", err.Error(), "", nil)
+		}
+		verificationFenceID, err := checkCloseVerification(ctx, cfg, issue, in.Body, dbEvidence)
+		if err != nil {
+			return nil, err
 		}
 		if err := CheckParentCloseCompleteness(ctx, cfg.DB, issue.ID, issue.ShortID, issue.ProjectID); err != nil {
 			return nil, api.NewError(409, "parent_has_open_children",
@@ -201,6 +209,9 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 					scopedCloseRefusal(ctx, refusal.Error(), "close temporarily refused by repeated-message policy"), "", nil)
 			}
 		}
+		if err := captureFileEvidence(ctx, cfg, dbEvidence); err != nil {
+			return nil, api.NewError(400, "file_evidence_unavailable", err.Error(), "", nil)
+		}
 		// Dry-run: report what would happen after all guards run, but
 		// skip the DB mutation. Validation, evidence-target resolution,
 		// parent completeness, sibling-throttle, and repeated-message
@@ -227,8 +238,10 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				IssueID: issue.ID, ExpectedProjectID: issue.ProjectID,
 				Reason: in.Body.Reason, Actor: actor, ActorSubject: actorSubject,
 				Message: in.Body.Message, Evidence: dbEvidence, IfMatchRev: ifMatchRev,
-				Transcript:     recordedTranscript,
-				IdempotencyKey: in.IdempotencyKey, IdempotencyFingerprint: idempotencyFingerprint,
+				Transcript:                recordedTranscript,
+				IdempotencyKey:            in.IdempotencyKey,
+				IdempotencyFingerprint:    idempotencyFingerprint,
+				VerificationFenceEventID:  verificationFenceID,
 				DisallowRecurrenceEffects: issueScopeFromContext(ctx) != nil,
 			})
 			if len(events) > 0 {
@@ -291,6 +304,17 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			}
 			if errors.Is(err, db.ErrFederatedReadOnly) {
 				return nil, federationReadOnlyError(err)
+			}
+			if errors.Is(err, db.ErrConfirmationRequired) {
+				return nil, api.NewError(409, "confirmation_required",
+					"verify.required=true requires confirmed evidence citing a claim verified by another teammate or author",
+					fmt.Sprintf("Post a claim comment on %s, ask another teammate or author to confirm it, then close --done with --confirmed c:<claim>.", issue.ShortID),
+					nil)
+			}
+			if errors.Is(err, db.ErrVerificationStale) {
+				return nil, api.NewError(409, "verification_stale",
+					"comments or verification state changed before the close committed",
+					"recheck verification status and retry", nil)
 			}
 			if errors.Is(err, db.ErrEvidenceTargetUnavailable) {
 				return nil, api.NewError(400, "validation", "evidence target issue was deleted before the close committed", "", nil)
@@ -660,11 +684,10 @@ func closeIdempotencyFingerprint(
 }
 
 // resolveEvidenceTargets resolves duplicate-of and superseded-by issue
-// refs in the same project and rejects targets that are missing or that
-// point at the issue being closed. ValidateCloseInput already checks that
-// the issue ref is non-empty; this is the database-backed half of the
-// check that the pure-function validator (used by unit tests) intentionally
-// omits.
+// refs and rejects targets that are unavailable or that point at the issue
+// being closed. Bare refs resolve in the request project, while qualified
+// refs and ULIDs may name an issue in another project. The pure validator
+// checks the ref shape; this check needs the database.
 //
 // Errors are plain so the caller can wrap them in the 400 validation
 // envelope alongside the other shape-check errors.
@@ -682,13 +705,12 @@ func resolveEvidenceTargets(
 		// closeIssue requires complete AllProjects host authority before
 		// dispatch, including targets reached through historical references.
 		// The issue/token boundary still needs the per-issue check below.
-		target, err := resolveIssueRef(ctx, store, projectID, e.IssueRef, db.IncludeDeletedNo)
-		if err != nil {
-			return nil, fmt.Errorf("evidence[%d] %s target %q does not exist in this project",
-				i, e.Type, e.IssueRef)
+		target, err := resolveLinkTargetRef(ctx, store, projectID, e.IssueRef, db.IncludeDeletedNo)
+		if err == nil && target.ProjectID != projectID {
+			_, err = activeProjectByID(ctx, store, target.ProjectID)
 		}
-		if err := authorizeIssueScopedIssue(ctx, store, target); err != nil {
-			return nil, fmt.Errorf("evidence[%d] %s target %q does not exist in this project",
+		if err != nil || authorizeIssueScopedIssue(ctx, store, target) != nil {
+			return nil, fmt.Errorf("evidence[%d] %s target %q does not exist or is unavailable",
 				i, e.Type, e.IssueRef)
 		}
 		if target.ID == closing.ID {
@@ -712,6 +734,8 @@ func evidenceToDB(in []api.Evidence) []db.Evidence {
 	for i, e := range in {
 		out[i] = db.Evidence{
 			Type:         string(e.Type),
+			File:         e.File,
+			Comment:      e.Comment,
 			SHA:          e.SHA,
 			URL:          e.URL,
 			Command:      e.Command,

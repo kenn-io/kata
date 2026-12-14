@@ -10,6 +10,7 @@ export class InvalidationController {
   #fullGeneration = 0
   #dirty = false
   #running = false
+  #current: Promise<unknown> = Promise.resolve()
   #stopped = false
   #retryDelay = 1000
 
@@ -47,6 +48,17 @@ export class InvalidationController {
     this.#schedule()
   }
 
+  // Waits for the full reload in progress and any queued behind it, but not for
+  // a delayed retry. Reports whether there was one to wait for.
+  async settled(): Promise<boolean> {
+    let waited = false
+    while (this.#running && this.#full) {
+      waited = true
+      await this.#current.catch(() => undefined)
+    }
+    return waited
+  }
+
   async resume(): Promise<boolean> {
     this.#stopped = false
     const full = this.#full
@@ -80,7 +92,9 @@ export class InvalidationController {
         const fullGeneration = this.#fullGeneration
         let accepted = false
         try {
-          accepted = await this.#refresh(full)
+          const current = Promise.resolve(this.#refresh(full))
+          this.#current = current
+          accepted = await current
         } catch {
           // A bounded retry preserves event authority after transient failure.
         }

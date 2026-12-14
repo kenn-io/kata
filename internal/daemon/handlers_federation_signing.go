@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/kata/internal/api"
@@ -61,9 +62,9 @@ func registerFederationSigningHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, api.NewError(http.StatusBadRequest, "validation", "invalid signing hub URL", "", nil)
 		}
-		if in.Body.KeyFile != "" && !filepath.IsAbs(in.Body.KeyFile) {
+		if in.Body.KeyFile != "" && !daemonKeyPath(in.Body.KeyFile) {
 			return nil, api.NewError(http.StatusBadRequest, "validation",
-				"key_file must be an absolute path on the daemon", "", nil)
+				"key_file must be an absolute or ~/ path on the daemon", "", nil)
 		}
 		source := signingpolicy.Source{
 			KeyID: in.Body.KeyID, KeyFile: in.Body.KeyFile, KeyEnv: in.Body.KeyEnv, HubURL: canonical,
@@ -94,4 +95,10 @@ func registerFederationSigningHandlers(humaAPI huma.API, cfg ServerConfig) {
 		}
 		return nil, nil
 	})
+}
+
+// daemonKeyPath reports whether a request names a key file independently of
+// the daemon's working directory. ~/ is the daemon user's home.
+func daemonKeyPath(path string) bool {
+	return path == "~" || strings.HasPrefix(path, "~/") || filepath.IsAbs(path)
 }

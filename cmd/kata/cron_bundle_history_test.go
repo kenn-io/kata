@@ -122,7 +122,7 @@ func TestCronBundleProjectLoadsResolvedProjectDirectly(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	project, err := cronBundleProject(t.Context(), daemonAPI{ctx: t.Context(), baseURL: server.URL, client: server.Client()})
+	project, err := cronBundleProject(t.Context(), nil, daemonAPI{ctx: t.Context(), baseURL: server.URL, client: server.Client()}, false)
 	require.NoError(t, err)
 	require.Equal(t, "01ARZ3NDEKTSV4RRFFQ69G5FAV", project.UID)
 }

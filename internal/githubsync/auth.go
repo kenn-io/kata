@@ -18,8 +18,12 @@ import (
 
 	ghinstallation "github.com/bradleyfalzon/ghinstallation/v2"
 	"github.com/golang-jwt/jwt/v4"
+	"go.kenn.io/kit/safefileio"
+	"go.kenn.io/kit/secretref"
 
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/credentialfile"
+	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 )
 
 // CredentialKind identifies the credential source selected for a GitHub sync
@@ -140,15 +144,37 @@ func (s keyFileSigner) Sign(claims jwt.Claims) (string, error) {
 }
 
 func (s keyFileSigner) readKey() (*rsa.PrivateKey, error) {
-	pemBytes, err := os.ReadFile(s.path)
+	if err := s.checkExposure(); err != nil {
+		return nil, fmt.Errorf("read GitHub App private key: %w", err)
+	}
+	secret, err := secretref.Ref{File: s.path}.Resolve()
+	if sourceErr, ok := errors.AsType[*secretref.SourceError](err); ok {
+		// The source error names the key's path, so report only the reason.
+		return nil, fmt.Errorf("read GitHub App private key: %s", sourceErr.Reason)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("read GitHub App private key: %w", err)
 	}
-	key, err := jwt.ParseRSAPrivateKeyFromPEM(pemBytes)
+	key, err := jwt.ParseRSAPrivateKeyFromPEM([]byte(secret.Value))
 	if err != nil {
 		return nil, fmt.Errorf("parse GitHub App private key: %w", err)
 	}
 	return key, nil
+}
+
+// checkExposure applies the root-owned readability rule, which secretref does
+// not. A file that cannot be opened is left for secretref to report.
+func (s keyFileSigner) checkExposure() error {
+	name, err := signingpolicy.AbsKeyFile(strings.TrimSpace(s.path))
+	if err != nil {
+		return nil
+	}
+	f, err := safefileio.OpenSecretFile(name)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = f.Close() }()
+	return credentialfile.CheckRootExposure(f, name)
 }
 
 // evictOnUnauthorizedTransport drops a cached App transport when GitHub answers

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -54,6 +55,9 @@ per match.`,
 			if strings.TrimSpace(query) == "" {
 				return &cliError{Message: "query must be non-empty", Kind: kindValidation, ExitCode: ExitValidation}
 			}
+			// defaulted is the status [search].default_status applied, when
+			// --status was omitted.
+			defaulted := ""
 			if cmd.Flags().Changed("status") {
 				if issueStatus != "open" && issueStatus != "closed" && issueStatus != "all" {
 					return &cliError{Message: "--status must be open, closed or all", Kind: kindValidation, ExitCode: ExitValidation}
@@ -67,6 +71,7 @@ per match.`,
 					return &cliError{Message: err.Error(), Kind: kindValidation, ExitCode: ExitValidation}
 				}
 				if configured != "" {
+					defaulted = configured
 					// Marking the flag changed lets continuation commands keep the
 					// effective status.
 					if err := cmd.Flags().Set("status", configured); err != nil {
@@ -167,10 +172,21 @@ per match.`,
 			}
 			bs := response.Body
 			if r := response.JSON200; r != nil {
-				for _, hint := range searchhint.EmptyLexical(r.Query, r.Mode, len(r.Results), cursor == "") {
-					if bs, err = reportHint(cmd, bs, cliHint{Code: hint.Code, Message: hint.Message}); err != nil {
-						return err
+				hints, err := defaultStatusHint(ctx, cmd, apiClient, pid, *params, defaulted, len(r.Results) == 0 && cursor == "")
+				if err != nil {
+					return err
+				}
+				// A lexical hidden match proves some issue contains every word,
+				// so the every-word advice would be wrong beside it. EmptyLexical
+				// never fires for a semantic search, the one mode probed
+				// semantically.
+				if hints == nil {
+					for _, hint := range searchhint.EmptyLexical(r.Query, r.Mode, len(r.Results), cursor == "") {
+						hints = append(hints, cliHint{Code: hint.Code, Message: hint.Message})
 					}
+				}
+				if bs, err = reportHint(cmd, bs, hints...); err != nil {
+					return err
 				}
 			}
 			if err := printSearchResults(cmd, bs, projectName); err != nil {
@@ -199,6 +215,40 @@ per match.`,
 	cmd.Flags().StringSliceVar(&labels, "label", nil, "only issues with this label (repeatable, AND logic)")
 	cmd.Flags().StringSliceVar(&noLabels, "no-label", nil, "exclude issues with this label (repeatable)")
 	return cmd
+}
+
+// defaultStatusHint returns an excluded_<status> hint when an empty first page
+// was narrowed by [search].default_status and the probe finds an issue with the
+// other status. The probe is lexical because a semantic leg can return near
+// neighbours that contain none of the words; a hybrid or auto retry still shows
+// a closed match through its lexical leg. An explicit --semantic search probes
+// semantically, since its retry shows only semantic hits. A failed probe
+// returns no hint.
+func defaultStatusHint(ctx context.Context, cmd *cobra.Command, apiClient *kataclient.Client, pid int64, params generated.SearchIssuesQuery, defaulted string, emptyFirstPage bool) ([]cliHint, error) {
+	hidden := map[string]string{"open": "closed", "closed": "open"}[defaulted]
+	if hidden == "" || !emptyFirstPage || (flags.Quiet && currentOutputMode() != outputJSON) {
+		return nil, nil
+	}
+	if params.Mode == nil || *params.Mode != generated.Semantic {
+		params.Mode = new(generated.Lexical)
+	}
+	params.Status, params.Limit = new(generated.SearchIssuesQueryStatus(hidden)), new(int64(1))
+	probe, err := apiClient.SearchIssuesWithResponse(ctx, &generated.SearchIssuesRequestOptions{
+		PathParams: &generated.SearchIssuesPath{ProjectID: pid}, Query: &params,
+	})
+	if err != nil || probe.JSON200 == nil || len(probe.JSON200.Results) == 0 {
+		return nil, nil
+	}
+	commands, err := retryCommand(cmd, "search", []string{"--status", "all"}, []string{"limit", "include-deleted", "lexical", "hybrid", "semantic", "label", "no-label"})
+	if err != nil {
+		return nil, err
+	}
+	next := commands.POSIX
+	if runtime.GOOS == "windows" {
+		next = commands.PowerShell
+	}
+	message := fmt.Sprintf("no %s issues match; [search].default_status hides %s matches; see %s", defaulted, hidden, next)
+	return []cliHint{{Code: "excluded_" + hidden, Message: message, Next: next}}, nil
 }
 
 // searchByMeaningOffHint names the searched profile's home, since Settings and

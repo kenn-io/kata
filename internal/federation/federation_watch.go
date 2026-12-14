@@ -509,8 +509,8 @@ func (g *hubWatchGroup) deliver(answer watchAnswer, members map[*watchMember]boo
 		errorSleep = g.polls.jitteredDelay(g.errBackoff)
 		if hubCapacityUnavailable(answer.err) {
 			now := g.polls.now()
-			_, _, retryAfter := classifySyncRetry(answer.err)
-			hubWait := g.polls.retries.recordHubUnavailable(g.baseURL, flight.probe.version, retryAfter, g.polls.interval, now)
+			_, status, retryAfter := classifySyncRetry(answer.err)
+			hubWait := g.polls.retries.recordHubUnavailable(g.baseURL, flight.probe.version, status, retryAfter, g.polls.interval, now)
 			errorSleep = max(errorSleep, hubWait)
 			if flight.requestedWait > 0 {
 				// Back off requesting held waits after a 429/503 on a held watch

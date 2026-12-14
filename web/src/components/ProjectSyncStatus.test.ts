@@ -46,10 +46,11 @@ function heldBody(
   reason = 'refused',
   httpStatus = 401,
   at = nextAttempt,
+  failures = 2,
 ) {
   const body = statusBody(7, projectUID, pending, failed)
   Object.assign(body.statuses[0]!, {
-    sync_retry: { reason, http_status: httpStatus, failures: 2, next_attempt_at: at },
+    sync_retry: { reason, http_status: httpStatus, failures, next_attempt_at: at },
   })
   return body
 }
@@ -118,6 +119,23 @@ describe('ProjectSyncStatus', () => {
     const date = screen.getByText(/next attempt/).textContent.split('next attempt ')[1]!
     expect(date).toContain('\u00a0')
     expect(date).not.toContain(' ')
+  })
+
+  it('says a sync held only by its hub cooldown retries downloads', async () => {
+    setGeneratedFetch(
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          Response.json(heldBody(2, false, 'unavailable', 429, nextAttempt, 0)),
+        ),
+    )
+    render(ProjectSyncStatus, { props: { projectID: 7, projectUID } })
+    await openSync(/^2 to sync$/)
+    expect(
+      screen.getByText(
+        `Hub busy or unavailable, next download attempt ${formatTimestamp(nextAttempt)}`,
+      ),
+    ).not.toBeNull()
   })
 
   it('marks a held sync whose attempt time has passed as retry due', async () => {

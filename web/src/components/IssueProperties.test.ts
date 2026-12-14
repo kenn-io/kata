@@ -414,6 +414,19 @@ describe('IssueProperties', () => {
     expect(onClaimAssignment).toHaveBeenCalledWith('issue-1', 3600)
   })
 
+  it('assigns the current owner of a timed assignment when picked again', async () => {
+    const onAssignOwner = vi.fn(async () => true)
+    renderProperties({
+      issue: makeIssue({ owner: 'user-a', assignment_expires_on: '2026-06-01T13:00:00Z' }),
+      onAssignOwner,
+    })
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Owner: user-a' }))
+    await fireEvent.mouseDown(screen.getByRole('option', { name: /user-a/ }))
+
+    expect(onAssignOwner).toHaveBeenCalledWith('issue-1', 'user-a')
+  })
+
   it('keeps custom owner text visible when owner assignment fails', async () => {
     renderProperties({
       onAssignOwner: vi.fn(async () => false),

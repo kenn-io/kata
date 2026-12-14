@@ -39,6 +39,7 @@ type UISnapshotQuery struct {
 	Labels           []string
 	Relationships    []string
 	Text             string
+	TextMatchIDs     []int64 // match Text by meaning; other filters still apply
 	SelectedIssueUID string
 	IncludeGraph     bool
 	IncludeHistory   bool

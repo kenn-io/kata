@@ -25,6 +25,7 @@ var issueScopedRoutes = sync.OnceValue(func() []scopedRouteRule {
 	return []scopedRouteRule{
 		scopedRoute(http.MethodGet, `/api/v1/embeddings/local`),
 		scopedRoute(http.MethodGet, `/api/v1/projects/[^/]+/issues/[^/]+/attachments/[^/]+/content`),
+		scopedRoute(http.MethodGet, `/api/v1/projects/[^/]+/issues/[^/]+/file-evidence`),
 		scopedRoute(http.MethodPost, `/api/v1/ui/telemetry`),
 		scopedRoute(http.MethodGet, `/api/v1/instance`),
 		scopedRoute(http.MethodGet, `/api/v1/health`),

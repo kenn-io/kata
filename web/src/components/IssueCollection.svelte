@@ -26,9 +26,12 @@
     Avatar,
     Chip,
     CopyValue,
+    EmptyState,
     PageHeader,
     SplitResizeHandle,
+    Setting,
     copyToClipboard,
+    jsonCodec,
     overlayScrollbars,
     showFlash,
     type SplitResizeEvent,
@@ -86,6 +89,8 @@
     empty?: Snippet | undefined
     /** Whose attention the badges read; see AttentionViewer. */
     viewer?: AttentionViewer | undefined
+    /** A search or filter is narrowing the list. */
+    filtered?: boolean
   }
 
   const EMPTY_READY_ISSUE_UIDS: ReadonlySet<string> = new Set()
@@ -117,12 +122,14 @@
     onOpenGraph = undefined,
     empty = undefined,
     viewer = undefined,
+    filtered = false,
   }: Props = $props()
 
   const SORT_STORAGE_KEY = 'kata:issue-sort/v1'
   const restoredColumnVisibility = loadKataTaskColumnVisibility()
   const restoredColumnWidths = loadKataTaskColumnWidths()
-  const restoredSort = loadSort()
+  const sortPreference = sortSetting()
+  const restoredSort = sortPreference.value
   const initialSort =
     restoredSort.key === 'id' ||
     (restoredSort.key === 'due' &&
@@ -499,33 +506,25 @@
     showRows(pinnedRows)
   })
 
-  function loadSort(): KataTaskSort {
-    if (typeof window === 'undefined') return DEFAULT_KATA_TASK_SORT
-    try {
-      const raw = window.localStorage.getItem(SORT_STORAGE_KEY)
-      if (!raw) return DEFAULT_KATA_TASK_SORT
-      const parsed = JSON.parse(raw) as Partial<KataTaskSort>
-      const validKeys: KataTaskSortKey[] = ['priority', 'title', 'updated', 'owner', 'id', 'due']
-      if (
-        parsed.key &&
-        validKeys.includes(parsed.key) &&
-        (parsed.direction === 'asc' || parsed.direction === 'desc')
-      ) {
-        return { key: parsed.key, direction: parsed.direction }
-      }
-    } catch {
-      // Corrupt — fall back to defaults silently.
-    }
-    return DEFAULT_KATA_TASK_SORT
+  function sortSetting(): Setting<KataTaskSort> {
+    const validKeys: KataTaskSortKey[] = ['priority', 'title', 'updated', 'owner', 'id', 'due']
+    return new Setting(
+      SORT_STORAGE_KEY,
+      DEFAULT_KATA_TASK_SORT,
+      jsonCodec((value): value is KataTaskSort => {
+        if (!value || typeof value !== 'object') return false
+        const candidate = value as Partial<KataTaskSort>
+        return (
+          !!candidate.key &&
+          validKeys.includes(candidate.key) &&
+          (candidate.direction === 'asc' || candidate.direction === 'desc')
+        )
+      }),
+    )
   }
 
   function persistSort(next: KataTaskSort) {
-    if (typeof window === 'undefined') return
-    try {
-      window.localStorage.setItem(SORT_STORAGE_KEY, JSON.stringify(next))
-    } catch {
-      // Storage unavailable — best-effort.
-    }
+    sortPreference.set(next)
   }
 
   function handleSortClick(key: KataTaskSortKey) {
@@ -1371,7 +1370,12 @@
           onfocusout={handleRowsFocusOut}
         >
           {#if visibleRootIssues.length === 0}
-            <div class="empty">No tasks</div>
+            <EmptyState
+              align="top"
+              role="status"
+              title={filtered ? 'No tasks match' : 'No tasks'}
+              description={filtered ? 'Adjust the search or clear filters.' : ''}
+            />
           {/if}
 
           {#if hasTemporaryReveal || isProjectScoped || shouldFlatten || currentView.name === 'inbox'}
@@ -1856,13 +1860,6 @@
     flex: 1;
     overflow: auto;
     padding: 0 0 12px;
-  }
-
-  .empty {
-    padding: 48px 12px;
-    color: var(--text-muted);
-    font-size: var(--font-size-md);
-    text-align: center;
   }
 
   .group {

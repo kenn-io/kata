@@ -9,6 +9,7 @@ vi.mock('../lib/kata/projection', async (importOriginal) => {
 import { setGeneratedFetch } from '../lib/api/client'
 import { clearSessionCredentials, sessionStorageKey } from '../lib/auth/session'
 import { normalizeKataUISnapshot } from '../lib/kata/projection'
+import { TaskDrafts } from '../lib/kata/taskDrafts'
 import type { MutationContext, MutationResult } from '../lib/mutations/controller'
 import type { KataRoute, SettingsSection, ShareableFilters } from '../lib/router'
 import { defaultPreferences, type Preferences } from '../lib/state/preferences'
@@ -50,10 +51,106 @@ function syncedProjectFetch(
 describe('AppShell', () => {
   afterEach(() => {
     cleanup()
-    sessionStorage.clear()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
     vi.useRealTimers()
+  })
+
+  describe('search by meaning', () => {
+    const projectUID = '01J00000000000000000000002'
+    const filters = { status: [], owner: [], label: [], relationship: [] }
+
+    function renderSearch(route: AppRoute) {
+      const current = snapshot()
+      current.capabilities.search_by_meaning = true
+      const onNavigate = vi.fn<(route: AppRoute) => void>()
+      const props = {
+        route,
+        snapshot: current,
+        loading: false,
+        ...mutationProps(),
+        onNavigate,
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      }
+      const view = render(AppShell, { props })
+      // Types into the search box and leaves the requested snapshot pending.
+      const type = async (value: string) => {
+        const box = screen.getByRole<HTMLInputElement>('searchbox', { name: 'Search tasks' })
+        await fireEvent.input(box, { target: { value } })
+        const requestedRoute = onNavigate.mock.lastCall![0]
+        await view.rerender({ ...props, loading: true, requestedRoute })
+        expect(box.value).toBe(value)
+        return requestedRoute
+      }
+      return { type, onNavigate, props, view }
+    }
+
+    test('widens a project search to every project and stays there when cleared', async () => {
+      const route: AppRoute = { kind: 'kata', projectUID, graph: false, filters }
+      const { type } = renderSearch(route)
+      const widened = {
+        kind: 'kata',
+        view: 'all-open',
+        graph: false,
+        filters: { ...filters, text: 'st' },
+      }
+
+      await type('s')
+      expect(await type('st')).toEqual(widened)
+      expect(await type('')).toEqual({ ...widened, filters })
+    })
+
+    test('keeps the status it added from Logbook when cleared', async () => {
+      const route: AppRoute = { kind: 'kata', view: 'logbook', graph: false, filters }
+      const { type } = renderSearch(route)
+
+      expect(await type('s')).toMatchObject({
+        view: 'all-open',
+        filters: { status: ['all'], text: 's' },
+      })
+      expect((await type('')).filters.status).toEqual(['all'])
+    })
+
+    test('keeps an explicit All status when a search restored from history is cleared', async () => {
+      const chosen: AppRoute = {
+        kind: 'kata',
+        view: 'all-open',
+        graph: false,
+        filters: { ...filters, status: ['all'] },
+      }
+      const { type, props, view } = renderSearch(chosen)
+      const searched = await type('s')
+
+      const logbook: AppRoute = { kind: 'kata', view: 'logbook', graph: false, filters }
+      await view.rerender({ ...props, route: logbook, requestedRoute: undefined, loading: false })
+      await type('t')
+
+      // Back to the first search.
+      await view.rerender({ ...props, route: searched, requestedRoute: undefined, loading: false })
+      expect((await type('')).filters.status).toEqual(['all'])
+    })
+
+    test('keeps an explicit All status when a label changes after a Logbook search', async () => {
+      const route: AppRoute = { kind: 'kata', view: 'logbook', graph: false, filters }
+      const { type, onNavigate, props, view } = renderSearch(route)
+      await type('s')
+
+      // Back to an All open address that chose All itself.
+      const restored: AppRoute = {
+        kind: 'kata',
+        view: 'all-open',
+        graph: false,
+        filters: { ...filters, status: ['all'] },
+      }
+      await view.rerender({ ...props, route: restored, requestedRoute: undefined, loading: false })
+      await fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+      await fireEvent.input(screen.getByLabelText('Label'), { target: { value: 'bug' } })
+
+      expect(onNavigate.mock.lastCall![0].filters).toMatchObject({
+        status: ['all'],
+        label: ['bug'],
+      })
+    })
   })
 
   describe('board layout', () => {
@@ -86,6 +183,28 @@ describe('AppShell', () => {
         board: true,
         filters,
       })
+    })
+
+    test.each([
+      ['a closed status', { status: ['closed'] }],
+      ['two owners', { owner: ['nobody-a', 'nobody-b'] }],
+      ['two labels', { label: ['nolabel-a', 'nolabel-b'] }],
+      ['a relationship', { relationship: ['blocked'] }],
+    ])('says nothing matched when %s hides every task', (_name, filter) => {
+      const current = snapshot()
+      current.collection = []
+      render(AppShell, {
+        props: {
+          route: { kind: 'kata', projectUID, graph: false, filters: { ...filters, ...filter } },
+          snapshot: current,
+          loading: false,
+          ...mutationProps(),
+          onNavigate: vi.fn(),
+          onCreateProject: vi.fn(async () => ({ changed: true })),
+        },
+      })
+
+      expect(screen.getByText('No tasks match')).toBeTruthy()
     })
 
     test('offers the board only where it shows the same tasks', () => {
@@ -1358,7 +1477,7 @@ describe('AppShell', () => {
     })
     expect(screen.getByRole('heading', { name: 'Teams' })).not.toBeNull()
     expect(screen.getByRole('heading', { name: 'Project visibility' })).not.toBeNull()
-    expect(screen.getByRole('tab', { name: 'Access' })).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Access' })).not.toBeNull()
   })
 
   test('creates a team through the existing mutation authority and refreshes the list', async () => {
@@ -1766,7 +1885,7 @@ describe('AppShell', () => {
     const allowed = kind === 'admin'
     expect(screen.queryByRole('heading', { name: 'Teams' }) !== null).toBe(allowed)
     expect(screen.queryByRole('button', { name: 'New token' }) !== null).toBe(allowed)
-    if (kind === 'nonadmin') expect(screen.queryByRole('tab', { name: 'Access' })).toBeNull()
+    if (kind === 'nonadmin') expect(screen.queryByRole('button', { name: 'Access' })).toBeNull()
     else expect(screen.getByRole('group', { name: 'Credential filters' })).toBeTruthy()
   })
 
@@ -1786,7 +1905,7 @@ describe('AppShell', () => {
       },
     })
 
-    await fireEvent.click(screen.getByRole('tab', { name: 'Access' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Access' }))
     expect(onNavigate).toHaveBeenCalledWith({
       kind: 'kata',
       view: 'settings',
@@ -1797,7 +1916,7 @@ describe('AppShell', () => {
 
     const unauthorized = snapshot()
     await view.rerender({ snapshot: unauthorized })
-    expect(screen.queryByRole('tab', { name: 'Access' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Access' })).toBeNull()
   })
 
   test('keeps the accepted Settings section when access becomes unavailable', async () => {
@@ -1812,10 +1931,14 @@ describe('AppShell', () => {
       onCreateProject: vi.fn(async () => ({ changed: true })),
     }
     const view = render(AppShell, { props })
-    await fireEvent.click(screen.getByRole('tab', { name: 'Access' }))
-    expect(screen.getByRole('tab', { name: 'General' }).getAttribute('aria-selected')).toBe('true')
+    await fireEvent.click(screen.getByRole('button', { name: 'Access' }))
+    expect(screen.getByRole('button', { name: 'General' }).getAttribute('aria-current')).toBe(
+      'true',
+    )
     await view.rerender({ ...props, stale: true })
-    expect(screen.getByRole('tab', { name: 'General' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('button', { name: 'General' }).getAttribute('aria-current')).toBe(
+      'true',
+    )
     expect(screen.getByRole('heading', { name: 'General' })).not.toBeNull()
   })
 
@@ -1855,7 +1978,7 @@ describe('AppShell', () => {
     expect(screen.getByRole('heading', { name: 'Tokens' })).not.toBeNull()
     expect(screen.getByText('Worker')).not.toBeNull()
     expect(screen.queryByLabelText('Search tasks')).toBeNull()
-    expect(screen.getByRole('tab', { name: 'Access' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('button', { name: 'Access' }).getAttribute('aria-current')).toBe('true')
     expect(screen.getByRole('button', { name: 'Settings' }).classList).toContain('active')
     expect(screen.getByRole('button', { name: 'Today' }).classList).not.toContain('active')
     expect(screen.queryByRole('button', { name: 'Back to issues' })).toBeNull()
@@ -1937,7 +2060,7 @@ describe('AppShell', () => {
     expect(await screen.findByText(/kata\.example\.com/)).not.toBeNull()
     expect(screen.getByRole('heading', { name: 'Search by meaning' })).not.toBeNull()
     expect(
-      screen.getByRole('tab', { name: 'Search by meaning' }).getAttribute('aria-selected'),
+      screen.getByRole('button', { name: 'Search by meaning' }).getAttribute('aria-current'),
     ).toBe('true')
     expect(screen.queryByRole('button', { name: /layout/ })).toBeNull()
   })
@@ -2051,7 +2174,7 @@ describe('AppShell', () => {
         access_admin: false,
       })
       expect(screen.getByRole('heading', { name: 'General' })).not.toBeNull()
-      await fireEvent.click(screen.getByRole('tab', { name: 'General' }))
+      await fireEvent.click(screen.getByRole('button', { name: 'General' }))
 
       expect(onNavigate).toHaveBeenCalledWith(settingsRoute('appearance'))
     })
@@ -2096,7 +2219,7 @@ describe('AppShell', () => {
 
     await view.rerender({ ...props, draftFenceGeneration: 1, daemonSettingsSelected: false })
     expect(screen.queryByLabelText('Folder')).toBeNull()
-    expect(screen.queryByRole('tab', { name: 'Backups' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Backups' })).toBeNull()
   })
 
   test('shows task creation errors on Settings', () => {
@@ -2475,6 +2598,38 @@ describe('AppShell', () => {
     })
     expect(handle.isConnected).toBe(true)
     expect(handle.getAttribute('aria-valuenow')).toBe('700')
+  })
+
+  test.each([true, false])('offers Mark handled only to writers (writer: %s)', (canMutate) => {
+    const selected = snapshot()
+    selected.selected = {
+      state: 'available',
+      issue: { ...selected.collection[0]!, metadata: { 'work.attention': 'needs-human' } },
+      comments: [],
+      labels: [],
+      links: [],
+      recurrences: [],
+      history: [],
+    }
+
+    render(AppShell, {
+      props: {
+        route: {
+          kind: 'kata',
+          issueUID: '01J00000000000000000000001',
+          graph: false,
+          filters: { status: [], owner: [], label: [], relationship: [] },
+        },
+        snapshot: selected,
+        loading: false,
+        ...mutationProps({ canMutate, onMoveBoardIssue: vi.fn(async () => true) }),
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      },
+    })
+
+    const detail = within(screen.getByRole('region', { name: 'Task detail' }))
+    expect(detail.queryByRole('button', { name: 'Mark handled' }) !== null).toBe(canMutate)
   })
 
   test('renders accepted selected authority and forwards detail edits', async () => {
@@ -3510,7 +3665,7 @@ describe('AppShell', () => {
       },
     })
     expect(screen.queryByRole('textbox', { name: 'Quick capture' })).toBeNull()
-    expect(screen.getByText('No tasks')).toBeTruthy()
+    expect(screen.getByText('No tasks match')).toBeTruthy()
   })
 
   test('distinguishes empty projects from empty tasks and keeps refused capture closed', async () => {
@@ -3551,6 +3706,52 @@ describe('AppShell', () => {
     expect(screen.queryByText('No projects yet')).toBeNull()
     await view.rerender({ snapshot: empty, loading: true })
     expect(screen.queryByText('No projects yet')).toBeNull()
+  })
+
+  test('opens the folder picker from the empty page on an owner-local session', async () => {
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    Object.assign(empty.capabilities, { auth_kind: 'web_local' })
+    const props = {
+      route: inboxRoute(),
+      snapshot: empty,
+      loading: false,
+      ...mutationProps(),
+      daemons: [
+        {
+          id: 'local',
+          url: '',
+          local: true,
+          default: true,
+          auth: 'none' as const,
+          health: 'connected' as const,
+        },
+      ],
+      activeDaemonID: 'local',
+      repositoryLinkingAllowed: true,
+      onNavigate: vi.fn(),
+      onCreateProject: vi.fn(async () => ({ changed: true })),
+      onListFolders: vi.fn(async () => ({ path: '/example', folders: [] })),
+      onLinkRepository: vi.fn(async () => ({ projectUID: 'project-linked' })),
+    }
+    const view = render(AppShell, { props })
+    const card = screen.getByRole('region', { name: 'Link a Git repository' })
+    expect(within(card).queryByRole('button', { name: 'Copy kata init' })).toBeNull()
+    await fireEvent.click(within(card).getByRole('button', { name: 'Add repository' }))
+    expect(screen.getByRole('dialog', { name: 'Add repository' })).not.toBeNull()
+    await waitFor(() => expect(props.onListFolders).toHaveBeenCalled())
+
+    await view.rerender({ mutationPending: true })
+    const blocked = within(screen.getByRole('region', { name: 'Link a Git repository' })).getByRole(
+      'button',
+      { name: 'Add repository' },
+    )
+    expect(blocked.getAttribute('aria-disabled')).toBe('true')
+    const reasonID = blocked.getAttribute('aria-describedby')!
+    expect(document.getElementById(reasonID)?.textContent).toBe(
+      'Wait for the current change to finish.',
+    )
   })
 
   test.each([
@@ -4402,6 +4603,8 @@ describe('AppShell task selection', () => {
     expect(description()?.value).toBe('Half typed')
 
     await openSecond()
+    // App advances the stored draft epoch before passing the new fence to the shell.
+    new TaskDrafts().renewed()
     await rerender({ draftFenceGeneration: 1 })
     await rerender({ ...props, draftFenceGeneration: 1 })
     expect(description()).toBeNull()

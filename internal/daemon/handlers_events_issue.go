@@ -194,6 +194,12 @@ func effectiveIssueCloseEvent(ctx context.Context, store db.Storage, issue db.Is
 	if !ok {
 		return nil, nil
 	}
+	if event.ProjectUID != "" && event.ProjectUID != issue.ProjectUID {
+		allowed, err := hostAccessAllowsProjectUID(ctx, event.ProjectUID)
+		if err != nil || !allowed {
+			return nil, err
+		}
+	}
 	return &event, nil
 }
 

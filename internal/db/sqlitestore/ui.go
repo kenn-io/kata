@@ -641,9 +641,15 @@ func readUIIssues(
 		}
 	}
 	if query.Text != "" {
-		statement += ` AND (LOWER(i.title) LIKE ? OR LOWER(i.body) LIKE ? OR LOWER(i.short_id) LIKE ?)`
+		predicate := `LOWER(i.title) LIKE ? OR LOWER(i.body) LIKE ? OR LOWER(i.short_id) LIKE ?`
 		needle := "%" + strings.ToLower(query.Text) + "%"
 		args = append(args, needle, needle, needle)
+		if len(query.TextMatchIDs) > 0 {
+			matchPredicate, matchArgs := uiSQLiteIssueAllowlist(`i.id`, query.TextMatchIDs)
+			predicate += ` OR ` + matchPredicate
+			args = append(args, matchArgs...)
+		}
+		statement += ` AND (` + predicate + `)`
 	}
 	if len(query.Relationships) > 0 {
 		predicates := uiSQLiteRelationshipPredicates(ctx, query.Relationships, &args)

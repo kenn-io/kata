@@ -1,7 +1,7 @@
 <script lang="ts">
   // The completion form shared by the issue detail and the board. Closing
-  // asserts the work is complete, so every close carries a reason, a note,
-  // and the evidence that reason needs.
+  // asserts the work is complete, so every close carries a reason, plus the
+  // note and evidence that reason needs.
   import { Button, Card, RadioGroup } from '@kenn-io/kit-ui'
   import type { KataTaskCloseRequest } from '../lib/kata/types'
   import Modal from './Modal.svelte'
@@ -16,6 +16,8 @@
     error?: string | undefined
     /** Completing cannot succeed as things stand; the draft stays for reference. */
     disabled?: boolean | undefined
+    /** Done needs no note or evidence, as in the owner's local session. */
+    evidenceOptional?: boolean | undefined
     onComplete: (request: KataTaskCloseRequest) => boolean | Promise<boolean>
     onCancel: () => void
   }
@@ -27,6 +29,7 @@
     blockedPreview = 0,
     error = undefined,
     disabled = false,
+    evidenceOptional = false,
     onComplete,
     onCancel,
   }: Props = $props()
@@ -116,12 +119,16 @@
     return 40
   }
 
+  const proofOptional = $derived(evidenceOptional && completeReason === 'done')
+
   function messageHint(): string {
+    if (proofOptional) return 'optional'
     const minimum = `at least ${messageMinimum()} characters`
     return completeReason === 'wontfix' ? `optional; ${minimum} if written` : minimum
   }
 
   function missingReason(): string | undefined {
+    if (proofOptional) return undefined
     const length = completeMessage.trim().length
     if (completeReason === 'done' && evidenceValue.trim().length === 0) {
       return 'Add the evidence value for the selected type.'
@@ -181,7 +188,8 @@
                       .filter(Boolean),
                   }
                 : { type: 'test', command: value }
-      return { reason: completeReason, message, evidence: [evidence] }
+      // A blank value only gets here when evidence is optional.
+      return { reason: completeReason, message, evidence: value ? [evidence] : [] }
     }
     return { reason: completeReason, message: message || defaultWontDoMessage, evidence: [] }
   }
@@ -223,10 +231,10 @@
           </select>
         </label>
         <label>
-          <span>Evidence value <small>(required)</small></span>
+          <span>Evidence value <small>({proofOptional ? 'optional' : 'required'})</small></span>
           <input
             aria-label="Evidence value"
-            required
+            required={!proofOptional}
             bind:value={evidenceValue}
             placeholder={evidenceType === 'reviewed-paths'
               ? 'path/one, path/two'

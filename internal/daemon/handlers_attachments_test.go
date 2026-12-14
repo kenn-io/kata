@@ -349,7 +349,7 @@ func TestAttachmentReportsUnresolvableKeyWithoutContactingDocbank(t *testing.T) 
 	code, raw := attachmentUpload(t, env, endpoint, "shot.png", strings.NewReader("image bytes"))
 
 	envelope := assertAPIError(t, code, raw, http.StatusServiceUnavailable, "docbank_key_unavailable")
-	require.Contains(t, envelope.Error.Message, "cannot read credential file")
+	require.Contains(t, envelope.Error.Message, "file is missing")
 	require.NotContains(t, string(raw), keyFile, "daemon-host paths stay in health and the daemon log")
 	require.Empty(t, f.Requests())
 }

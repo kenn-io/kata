@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/diagnostics"
+	"go.kenn.io/kit/atomicfile"
 )
 
 func doctorFinding(t *testing.T, r diagnostics.Report, id string) diagnostics.Check {
@@ -155,8 +156,9 @@ func TestDoctorValidatesClosestLocalOverride(t *testing.T) {
 func TestDoctorReportsSharedFederationSigningSecret(t *testing.T) {
 	home, workspace := doctorTestEnv(t)
 	secret := strings.Repeat("k", 64)
+	require.NoError(t, os.Chmod(home, 0o700)) //nolint:gosec // G302: the key file rules refuse group-writable folders
 	keyFile := filepath.Join(home, "signing.key")
-	require.NoError(t, os.WriteFile(keyFile, []byte(secret), 0600))
+	require.NoError(t, atomicfile.WriteFile(keyFile, []byte(secret), atomicfile.WithPrivate()))
 	body := fmt.Sprintf(`[federation.signing]
 external_url = "https://hub.example"
 [[federation.signing.key]]

@@ -52,6 +52,7 @@ type Store struct {
 	exportQ                      exportQueryer
 	rotationStage                func(context.Context) error
 	uiReadStage                  func(context.Context) error
+	closeAfterLockStage          func(context.Context) error
 	uiProjectStatsRead           func()
 	uiLinkDetailRead             func()
 	externalRootNow              func() time.Time
@@ -100,6 +101,14 @@ func (s *Store) Close() error {
 		pollWakeErr,
 		s.DB.Close(),
 	)
+}
+
+// exportQueryFunc adapts exportQueryContext, which reads through the export
+// snapshot when one is pinned, to a query surface for shared export helpers.
+type exportQueryFunc func(context.Context, string, ...any) (*sql.Rows, error)
+
+func (f exportQueryFunc) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	return f(ctx, query, args...)
 }
 
 type exportQueryer interface {

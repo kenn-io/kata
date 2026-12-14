@@ -1,3 +1,5 @@
+import { Setting } from '@kenn-io/kit-ui'
+
 import type { KataOpenBlocker } from './types'
 
 export const KATA_TASK_COLUMNS_STORAGE_KEY = 'kata:issue-columns/v2'
@@ -55,8 +57,6 @@ export function summarizeBlockedBy(
   }
 }
 
-type ColumnStorage = Pick<Storage, 'getItem' | 'setItem'>
-
 const knownColumns = new Set<string>(KATA_OPTIONAL_TASK_COLUMNS.map((column) => column.id))
 const widthColumns = new Set([...knownColumns, 'date', 'closed'])
 
@@ -73,31 +73,21 @@ export function defaultKataTaskColumnVisibility(): KataTaskColumnVisibility {
   }
 }
 
-function browserStorage(): ColumnStorage | null {
-  if (typeof window === 'undefined') return null
-  try {
-    return window.localStorage
-  } catch {
-    return null
-  }
+function storedText(key: string): Setting<string | undefined> {
+  return new Setting<string | undefined>(key, undefined, { parse: (text) => text })
 }
 
-export function loadKataTaskColumnVisibility(
-  storage: ColumnStorage | null = browserStorage(),
-): KataTaskColumnVisibility {
-  if (!storage) return defaultKataTaskColumnVisibility()
+export function loadKataTaskColumnVisibility(): KataTaskColumnVisibility {
+  const current = storedText(KATA_TASK_COLUMNS_STORAGE_KEY).value
+  const raw = current ?? storedText('kata:issue-columns/v1').value
+  if (raw === undefined) return defaultKataTaskColumnVisibility()
   try {
-    const current = storage.getItem(KATA_TASK_COLUMNS_STORAGE_KEY)
-    const raw = current ?? storage.getItem('kata:issue-columns/v1')
-    if (raw === null) return defaultKataTaskColumnVisibility()
     const parsed: unknown = JSON.parse(raw)
     if (!Array.isArray(parsed) || !parsed.every((value) => typeof value === 'string')) {
       return defaultKataTaskColumnVisibility()
     }
     const visible = new Set(parsed.filter((value) => knownColumns.has(value)))
-    if (current === null) {
-      visible.add('project')
-    }
+    if (current === undefined) visible.add('project')
     return Object.fromEntries(
       KATA_OPTIONAL_TASK_COLUMNS.map((column) => [column.id, visible.has(column.id)]),
     ) as KataTaskColumnVisibility
@@ -106,32 +96,21 @@ export function loadKataTaskColumnVisibility(
   }
 }
 
-export function persistKataTaskColumnVisibility(
-  visibility: KataTaskColumnVisibility,
-  storage: ColumnStorage | null = browserStorage(),
-): void {
-  if (!storage) return
-  try {
-    const visible = KATA_OPTIONAL_TASK_COLUMNS.filter((column) => visibility[column.id]).map(
-      (column) => column.id,
-    )
-    storage.setItem(KATA_TASK_COLUMNS_STORAGE_KEY, JSON.stringify(visible))
-  } catch {
-    // Browser storage is best-effort. Keep the in-memory preference usable.
-  }
+export function persistKataTaskColumnVisibility(visibility: KataTaskColumnVisibility): void {
+  const visible = KATA_OPTIONAL_TASK_COLUMNS.filter((column) => visibility[column.id]).map(
+    (column) => column.id,
+  )
+  storedText(KATA_TASK_COLUMNS_STORAGE_KEY).set(JSON.stringify(visible))
 }
 
 export function clampColumnWidth(width: number): number {
   return Math.round(Math.max(48, Math.min(480, width)))
 }
 
-export function loadKataTaskColumnWidths(
-  storage: ColumnStorage | null = browserStorage(),
-): KataTaskColumnWidths {
-  if (!storage) return {}
+export function loadKataTaskColumnWidths(): KataTaskColumnWidths {
+  const raw = storedText(KATA_TASK_COLUMN_WIDTHS_STORAGE_KEY).value
+  if (raw === undefined) return {}
   try {
-    const raw = storage.getItem(KATA_TASK_COLUMN_WIDTHS_STORAGE_KEY)
-    if (raw === null) return {}
     const parsed: unknown = JSON.parse(raw)
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
     return Object.fromEntries(
@@ -146,14 +125,6 @@ export function loadKataTaskColumnWidths(
   }
 }
 
-export function persistKataTaskColumnWidths(
-  widths: KataTaskColumnWidths,
-  storage: ColumnStorage | null = browserStorage(),
-): void {
-  if (!storage) return
-  try {
-    storage.setItem(KATA_TASK_COLUMN_WIDTHS_STORAGE_KEY, JSON.stringify(widths))
-  } catch {
-    // Browser storage is best-effort. Keep the in-memory preference usable.
-  }
+export function persistKataTaskColumnWidths(widths: KataTaskColumnWidths): void {
+  storedText(KATA_TASK_COLUMN_WIDTHS_STORAGE_KEY).set(JSON.stringify(widths))
 }

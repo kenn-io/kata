@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -64,6 +66,35 @@ func setupHookRegistration(opts nativeAgentHookOptions, kind agentHookKind, work
 	registration := kitAgentHookRegistration(opts, kind)
 	registration.WorkspaceDir = workspace
 	return registration
+}
+
+// portableAgentSetupExecutables keeps the spelling of existing portable hooks
+// when the invoking process resolves them to this Kata binary. Kit still
+// validates their registration, ownership, and runtime trust.
+func portableAgentSetupExecutables(opts nativeAgentHookOptions) map[agentHookKind]string {
+	agent := agenthook.Agent(opts.Agent)
+	entries, err := inspectAgentHookEntries(agent, opts.ConfigPath)
+	if err != nil {
+		return nil // Kit reports invalid or inaccessible config in the check.
+	}
+	portable := make(map[agentHookKind]string)
+	for _, entry := range entries {
+		if entry.Kind == "" {
+			continue
+		}
+		cmd, powershell := agentHookCommandForPlatform(agent, entry, runtime.GOOS)
+		name, err := agentHookCommandExecutable(cmd, runtime.GOOS, powershell)
+		if executable, _, execForm, _ := agentHookExecForm(agent, entry.Fields); execForm {
+			name, err = executable, nil
+		}
+		if err != nil || (name != "kata" && name != "kata.exe") {
+			continue
+		}
+		if path, err := exec.LookPath(name); err == nil && sameAgentHookFile(path, opts.Executable) {
+			portable[entry.Kind] = name
+		}
+	}
+	return portable
 }
 
 func agentSetupItems(name, workspace string) ([]agentsetup.Item, error) {
@@ -151,6 +182,7 @@ func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opt
 	status := agentsetup.Status{State: agentsetup.StateOK}
 	var missingKinds, outdatedKinds []agentHookKind
 	var missingReason string
+	portable := portableAgentSetupExecutables(opts)
 	for _, kind := range kinds {
 		probe := ctx
 		cancel := func() {}
@@ -158,7 +190,11 @@ func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opt
 		if agenthook.Agent(name) != agenthook.AgentCodex {
 			probe, cancel = context.WithTimeout(ctx, 5*time.Second)
 		}
-		result, err := agenthook.Check(probe, agenthook.Agent(name), setupHookRegistration(opts, kind, workspace))
+		checkOpts := opts
+		if executable, ok := portable[kind]; ok {
+			checkOpts.Executable = executable
+		}
+		result, err := agenthook.Check(probe, agenthook.Agent(name), setupHookRegistration(checkOpts, kind, workspace))
 		cancel()
 		if err != nil {
 			return agentsetup.Status{}, err

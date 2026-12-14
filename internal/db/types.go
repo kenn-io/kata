@@ -626,9 +626,11 @@ type CommentIdempotencyMatch struct {
 // the close transaction before persisting the event JSON.
 type Evidence struct {
 	Type         string               `json:"type"`
+	File         *FileEvidenceRef     `json:"file,omitempty"`
 	AttachmentID string               `json:"attachment_id,omitempty"`
 	Attachment   *metadata.Attachment `json:"attachment,omitempty"`
 
+	Comment   string   `json:"comment,omitempty"`   // confirmed, refuted
 	SHA       string   `json:"sha,omitempty"`       // commit
 	URL       string   `json:"url,omitempty"`       // pr
 	Command   string   `json:"command,omitempty"`   // test

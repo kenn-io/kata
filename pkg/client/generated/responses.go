@@ -249,6 +249,14 @@ type DetachProjectAliasResponse = DetachProjectAliasResponseBody
 
 type DetachProjectAliasErrorResponse = ErrorEnvelope
 
+type GetCronAccessResponse = CronAccessResponseBody
+
+type GetCronAccessErrorResponse = ErrorEnvelope
+
+type SetCronAccessResponse = CronAccessResponseBody
+
+type SetCronAccessErrorResponse = ErrorEnvelope
+
 type GetCronCapabilitiesResponse = CronCapabilitiesResponseBody
 
 type GetCronCapabilitiesErrorResponse = ErrorEnvelope
@@ -620,6 +628,10 @@ type CreateCommentErrorResponse = ErrorEnvelope
 type EditCommentResponse = CommentResponseBody
 
 type EditCommentErrorResponse = ErrorEnvelope
+
+type ReadFileEvidenceResponse = FileEvidenceBody
+
+type ReadFileEvidenceErrorResponse = ErrorEnvelope
 
 type ReachableIssueGraphResponse = ReachableGraphResponseBody
 
@@ -1261,6 +1273,22 @@ type DetachProjectAliasResp struct {
 	StatusCode   int
 	JSON200      *DetachProjectAliasResponse
 	JSONDefault  *DetachProjectAliasErrorResponse
+}
+
+type GetCronAccessResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *GetCronAccessResponse
+	JSONDefault  *GetCronAccessErrorResponse
+}
+
+type SetCronAccessResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *SetCronAccessResponse
+	JSONDefault  *SetCronAccessErrorResponse
 }
 
 type GetCronCapabilitiesResp200Headers struct {
@@ -2102,6 +2130,14 @@ type EditCommentResp struct {
 	JSON200      *EditCommentResponse
 	Headers200   *EditCommentResp200Headers
 	JSONDefault  *EditCommentErrorResponse
+}
+
+type ReadFileEvidenceResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ReadFileEvidenceResponse
+	JSONDefault  *ReadFileEvidenceErrorResponse
 }
 
 type ReachableIssueGraphResp struct {

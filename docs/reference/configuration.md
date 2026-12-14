@@ -1,7 +1,7 @@
 ---
 title: Configuration
 description: Reference Kata environment variables, workspace files, daemon settings, authentication, and integrations.
-last_edited: 2026-12-10
+last_edited: 2026-12-14
 ---
 
 # Configuration
@@ -413,8 +413,8 @@ instance_uid = "01J00000000000000000000001"
 
 Use the existing home's observed UID rather than the example UID. `home` and
 `instance_uid` are paired, local-only fields, and `home` must be absolute or
-start with `~/`. A workspace `server.daemon` accepts only such a profile and
-cannot coexist with `server.url`. Profile startup reads the selected home's
+start with `~/`. A workspace `server.daemon` accepts any configured daemon name
+and cannot coexist with `server.url`. Profile startup reads the selected home's
 config and checks its existing database identity and schema before starting a
 process. Legacy `local = true` entries without `home` retain current-home
 behavior. See [Local daemon profiles](../operations/local-daemon-profiles.md)
@@ -433,10 +433,9 @@ url = "https://hub.example"
 token_file = "~/.config/kata/tokens/team-hub"
 ```
 
-The file must use an absolute or `~/` path, be a regular file owned by the user
-running Kata, and have no group or world permissions (`chmod 600`). On Windows,
-it must be a private current-user file. The file must be at most 64 KiB, and
-its trimmed contents must be nonempty. For containers or service managers that
+The file must use an absolute or `~/` path and follow the
+[key file rules](#credentials-and-batching): private, at most 64 KiB, and
+nonempty after trimming. For containers or service managers that
 already inject secrets, use `token_env`.
 
 Loading or listing the catalog does not read its credentials, though selection,
@@ -556,6 +555,11 @@ daemon. It uses the invoking client's config even when connecting to a remote
 or named daemon, and it applies only to `kata search`. When `--status` is
 omitted, an invalid value makes `kata search` fail before it contacts the
 daemon. The daemon ignores `default_status`, and `kata doctor` checks it.
+
+When the default leaves the first page of a search empty but an issue with the
+other status matches the query, `kata search` prints a hint with a
+`--status all` retry. An explicit `--status` never prints it, and `--quiet`
+hides it outside JSON output.
 
 ## Agent hook preferences
 
@@ -926,7 +930,8 @@ from configuration.
 `[federation.signing]` configures hub-controlled `required`, the fixed HTTPS
 `external_url` (including a prefix), `replay_state_file`, and
 `[[federation.signing.key]]` entries. Each key entry binds `key_id`,
-`enrollment_id`, and exactly one of `key_env` or `key_file`; an optional Unix
+`enrollment_id`, and exactly one of `key_env` or `key_file` (which follows the
+[key file rules](#credentials-and-batching)); an optional Unix
 `not_after` bounds retirement overlap.
 
 `[federation.ingress]` enables an independent allowlisted listener with
@@ -1201,6 +1206,28 @@ typed evidence required by the normal close contract. The TUI discovers that
 requirement from `/instance` and does not trust its own `source=tui` marker to
 widen authority. Structural guards still apply to every transport.
 
+## File evidence
+
+Configure allowed local roots for file close evidence under
+`[file_evidence.sources.<alias>]` in `<KATA_HOME>/config.toml`:
+
+```toml
+[file_evidence.sources.docs]
+root = "/var/lib/example-workspace/docs"
+sha256 = true
+```
+
+Each alias must match `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$` and point to an
+absolute directory path. Setting `sha256 = true` captures a SHA-256 digest when
+closing with `file:<alias>:<relative-path>`. Kata reads files through the
+configured root, rejects symlinks and non-regular files, caps reads at 16 MiB,
+and fails capture if the file changes during the read.
+
+Choose a narrow directory whose contents you can share with issue readers.
+A user who can close an issue can cite a file under that root with
+`--file docs:runbooks/restore.md`. Readers with access to the evidence on the
+origin daemon can request the current contents with `kata evidence --content`.
+
 ## MCP Events
 
 `[mcp_events]` turns on daemon-owned MCP Events. While the daemon runs, it
@@ -1344,18 +1371,23 @@ provider to the built-in server:
 local = true
 ```
 
-`local` uses `nomic-embed-text` with 768 dimensions by default. It accepts
-`nomic-embed-text`, `nomic-embed-text:latest`, and `nomic-embed-text:v1.5`,
-with widths up to 768; widths below 768 require `request_dimensions = true`. A
-`base_url` from any source, including `KATA_SEARCH_EMBEDDINGS_BASE_URL`, takes
+`local` defaults to Granite with 384 dimensions. Saved stock Nomic settings
+move to Granite without changing the file. Customized Nomic settings remain on
+Nomic; widths below 768 require `request_dimensions = true`. A shared-project
+receiver stays on stock Nomic until its root changes the pin, then switches on
+its next daemon start. A non-root pinned producer also stays on Nomic until its
+root changes the pin. A daemon that roots any project moves to Granite; other
+projects it receives from a root still on Nomic use keyword search until that
+root moves. A `base_url` from any source, including `KATA_SEARCH_EMBEDDINGS_BASE_URL`, takes
 precedence over `local = true`. Kata ignores API key settings only while the
 built-in server is selected. The setup command refuses to run while that
 environment variable is set and restores the config if a daemon refuses its
 restart. On SQLite, a recorded shared choice enables the built-in server when
 no provider is configured, while PostgreSQL requires explicit setup. The daemon
-reuses installed files. On SQLite, a recorded shared choice allows it to
-download missing built-in files; otherwise, run the setup command to approve
-the download. Older Kata releases reject the `local` key.
+reuses installed files. On SQLite, a saved stock built-in configuration or a
+recorded shared choice allows it to download missing built-in files; otherwise,
+run the setup command to approve the download. Older Kata releases reject the
+`local` key.
 
 With embeddings disabled, search matches words only. To use an external
 OpenAI-compatible provider, set `local = false` and configure its endpoint and
@@ -1476,17 +1508,35 @@ back to a lower-priority source.
 
 Key files must use an absolute path or start with `~/`, which expands to the
 daemon user's home directory rather than `KATA_HOME`. Other relative paths are
-rejected. Symlinks are accepted, and there is no parent-directory ownership or
-permission policy. Kata validates the opened file: it must be regular and owned
-by the daemon's effective user. On Unix, group and world permissions are
-rejected (`chmod 600`). On Windows, the file must not inherit permissions from
-its folder, and it may grant access only to the current user, SYSTEM, and
-Administrators. A file created in a user profile inherits its folder's
-permissions and is rejected even when they list only those accounts. To fix it,
-run this in PowerShell as the daemon user:
-`icacls <file> /inheritance:r /grant:r "${env:USERNAME}:R"`. Kata refuses files
-larger than 64 KiB and bounds reads to enforce that limit. File contents are
-trimmed, including a trailing newline.
+rejected. The same rules
+cover daemon catalog `token_file`, AgentsView and MCP token files, embedding and
+Docbank `api_key_file`, the generated `auth-token`, federation signing
+`key_file`, and GitHub App `private_key_path`. The last two also accept other
+relative paths. These path rules do not cover `federation-root.key`,
+`previous_key_file`, or the MCP Events key.
+
+- The file must be regular. On Unix, a file owned by the daemon's effective user
+  must have mode `0600` or `0400` (`chmod 600`). A root-owned file that only
+  root can write, such as a mounted container secret, is also accepted. If
+  group or others can read that root-owned file, it is accepted only in a folder
+  they cannot access.
+- On Unix, every folder and symlink on the path must belong to root or the
+  daemon user. A folder that group or others can write is rejected unless it has
+  the sticky bit.
+- On Linux and macOS, a file or parent folder on a network or FUSE file system
+  is rejected, as is one with an extra access list.
+- On Windows, the file must be owned by the current user and must not inherit
+  permissions from its folder. It may grant access only to the current user,
+  SYSTEM, and Administrators. A file created in a user profile inherits its
+  folder's permissions and is rejected even when they list only those accounts.
+  To fix it, run this in PowerShell as the daemon user:
+  `icacls <file> /inheritance:r /grant:r "${env:USERNAME}:R"`. Folder
+  permissions are not checked.
+- Kata refuses files larger than 64 KiB and bounds reads to enforce that limit.
+
+Error messages for these settings never include the file's path or contents.
+Token, API key, and signing key file contents are trimmed, including a trailing
+newline.
 
 Kata resolves the selected credential once at startup and once per
 `kata daemon reload`. Reloading wakes the embedding backlog, while changes to
@@ -1668,7 +1718,7 @@ the shared-vault trust boundary. Shared projects use the root daemon's configura
 | `api_key_env` | empty | Name of the environment variable containing the key. |
 | `folder` | `/kata` | Clean absolute Docbank folder; uploads go under a project-UID subfolder. |
 | `local` | `false` | Use the Docbank running on this machine, found through its runtime record. |
-| `trust_private_network` | `false` | Allow plain HTTP `url` to a private, link-local, or carrier-grade NAT address, or to a host name such as a container name (`http://docbank:8485`). Public IP literals stay refused; host names are not resolved to check their addresses. |
+| `trust_private_network` | `false` | Allow plain HTTP `url` to a private, link-local, or carrier-grade NAT address, or to a host name such as a container name (`http://docbank:8485`). Public IP literals stay refused; host names are not resolved to check their addresses. `kata docbank setup --trust-private-network` writes it. |
 
 A configured URL requires a key source. If the selected source cannot supply a
 key, Kata does not fall back to another source and sends nothing to Docbank;

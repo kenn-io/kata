@@ -56,6 +56,9 @@ func admitCronRequest(ctx context.Context, cfg ServerConfig, pid int64, target, 
 
 func registerCronRequestHandlers(h huma.API, cfg ServerConfig) {
 	base := "/api/v1/projects/{project_id}/cron"
+	// Immediate run and cancel requests use ordinary project write authority;
+	// they do not modify definitions or report run evidence, so cron define
+	// and observe team grants intentionally do not gate them.
 	huma.Register(h, huma.Operation{OperationID: "requestCronJobRun", Method: http.MethodPost, Path: base + "/jobs/{cron_uid}/requests"}, func(ctx context.Context, in *api.CronJobRequestRun) (*api.CronRequestResponse, error) {
 		return admitCronRequest(ctx, cfg, in.ProjectID, in.UID, db.CronRequestKindRun, in.Body)
 	})

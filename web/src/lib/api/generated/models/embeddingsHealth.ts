@@ -10,7 +10,7 @@ export interface EmbeddingsHealth {
   credential?: EmbeddingsHealthCredential
   /** Readable missing or rejected credential reason, without provider response bodies. */
   credential_reason?: string
-  /** Selected credential source: inline, file:<path>, env:<NAME>, or none; never the key value. */
+  /** Selected credential source: inline, file, env:<NAME>, or none; never the key value. */
   credential_source?: string
   embedded: number
   error_present?: boolean

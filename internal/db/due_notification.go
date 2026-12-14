@@ -142,6 +142,12 @@ func PlanDueNotification(
 		if err != nil {
 			return nil, fmt.Errorf("evaluate %s: %w", kind, err)
 		}
+		// The web user sees a date they set in Today, so it asks nothing.
+		if kind == notification.Scheduled && due {
+			if setBy, _ := scheduledValueSet(history, value); setBy == notification.WebActor {
+				due = false
+			}
+		}
 		sources = append(sources, dueNotificationSource{kind: kind, value: value, present: present, due: due})
 	}
 

@@ -10,6 +10,7 @@ import {
   isEpic,
   moveTargets,
   planBoardMove,
+  planMarkHandled,
 } from './board'
 import type { KataTaskSummary } from './types'
 
@@ -209,6 +210,19 @@ describe('buildBoard', () => {
   it('shows a pending move in its target column', () => {
     const board = buildBoard([issue('a')], { now, pending: new Map([['a', 'in-progress']]) })
     expect(board.columns[1]!.issues.map((i) => i.uid)).toEqual(['a'])
+  })
+})
+
+describe('planMarkHandled', () => {
+  const metadata = { 'work.attention': 'needs-human' }
+
+  it.each([
+    ['claimed', { owner: 'agent-a' }, 'ok'],
+    ['unclaimed', {}, null],
+    ['expired', { owner: 'agent-a', assignment_expires_on: '2026-11-10T11:00:00Z' }, null],
+  ])('sets the flag of a %s task to %3$s', (_name, claim, flag) => {
+    const plan = planMarkHandled(issue('a', { metadata, ...claim }), { now })
+    expect(plan.clearAttention?.metadata['work.attention']).toBe(flag)
   })
 })
 

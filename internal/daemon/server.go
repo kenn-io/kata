@@ -154,6 +154,8 @@ type ServerConfig struct {
 	// CloseThrottle controls whether the opt-in sibling-burst and repeated-
 	// message guards run on close. Zero-value means "guards off".
 	CloseThrottle CloseThrottlePolicy
+	// FileEvidence configures local roots allowed for file close evidence.
+	FileEvidence config.FileEvidenceConfig
 
 	// Auth carries the bearer-token policy resolved at daemon start.
 	// Token == "" disables bearer auth (appropriate for Unix-socket and
@@ -232,8 +234,10 @@ type ServerConfig struct {
 	FederationConfigProjectStatus func(projectName string) (api.FederationConfigReconciliationStatus, bool)
 
 	// FederationSyncRetry reports a spoke binding's automatic retry schedule
-	// for federation status. Nil means this server has no federation runner.
-	FederationSyncRetry func(projectID int64) (api.FederationSyncRetry, bool)
+	// for federation status. hubURL is the hub whose pause may hold its
+	// downloads, "" for a relay binding. Nil means this server has no federation
+	// runner.
+	FederationSyncRetry func(projectID int64, hubURL string) (api.FederationSyncRetry, bool)
 
 	// HostAccess enables in-process authentication and authorization supplied
 	// by a mounting application. It is nil for the standalone daemon.
@@ -822,6 +826,7 @@ func registerRoutes(humaAPI huma.API, mux *http.ServeMux, cfg ServerConfig) {
 	registerRecurrences(humaAPI, cfg)
 	registerMetadata(humaAPI, cfg)
 	registerAttachmentHandlers(humaAPI, cfg)
+	registerFileEvidenceHandlers(humaAPI, cfg)
 	registerMove(humaAPI, cfg)
 	registerEventsHandlers(humaAPI, mux, cfg)
 	registerMCPEventsHandlers(humaAPI, cfg)

@@ -408,7 +408,7 @@ func TestAgentHooksInstallKeepsCanonicalContractInMixedGroup(t *testing.T) {
 	commands, err := agenthook.BuildCommand(os.Args[0], "agent-hook", "contract", "codex", "--source", "kata-agent-contract-hook")
 	require.NoError(t, err)
 	raw, err := json.Marshal(map[string]any{"hooks": map[string]any{"SessionStart": []any{map[string]any{
-		"matcher": "startup|resume|clear|compact", "note": "keep registration metadata",
+		"matcher": "startup|resume|clear|fork|compact", "note": "keep registration metadata",
 		"hooks": []any{map[string]any{"command": "echo foreign"}, map[string]any{"type": "command", "command": commands.POSIX, "commandWindows": commands.PowerShell, "timeout": 10}},
 	}}}})
 	require.NoError(t, err)

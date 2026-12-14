@@ -3,6 +3,7 @@ import type { Snippet } from 'svelte'
 
 import type { UIIssueReference } from '../lib/api/generated'
 import type { AttentionViewer } from '../lib/kata/attention'
+import type { BoardMovePlan } from '../lib/kata/board'
 import type { KataLinkFilters } from '../lib/kata/linkFilters'
 import type { TaskDrafts } from '../lib/kata/taskDrafts'
 import type {
@@ -37,6 +38,10 @@ export interface IssueEditorProps {
   mutationError?: string | undefined
   /** Whose attention the note reads; see AttentionViewer. */
   attentionViewer?: AttentionViewer | undefined
+  /** Clears what put the task in Needs attention; false when refused. */
+  onMarkHandled?:
+    | ((issue: KataTaskSummary, plan: BoardMovePlan) => boolean | Promise<boolean>)
+    | undefined
   issue: KataTaskDetail
   today?: string | undefined
   events?: readonly KataTaskEvent[] | undefined
@@ -50,6 +55,8 @@ export interface IssueEditorProps {
   actionsDisabled?: boolean | undefined
   authorityBlocked?: boolean | undefined
   administrativeActionsAllowed?: boolean | undefined
+  /** Done closes need no note or evidence, as in the owner's local session. */
+  evidenceOptional?: boolean | undefined
   draftResetGeneration?: number | undefined
   draftFenceGeneration?: number | undefined
   // Unsaved description and comment text, kept while the user is on another task.

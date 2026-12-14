@@ -58,7 +58,7 @@ definitions remain exportable.
 		if err != nil {
 			return err
 		}
-		project, err := cronBundleProject(a.ctx, a)
+		project, err := cronBundleProject(a.ctx, cmd, a, false)
 		if err != nil {
 			return err
 		}
@@ -85,9 +85,9 @@ definitions remain exportable.
 
 // Workspace resolution normally needs only the numeric ID. Bundles also carry
 // the immutable project UID, loaded through the ordinary project read.
-func cronBundleProject(ctx context.Context, a daemonAPI) (projectRef, error) {
+func cronBundleProject(ctx context.Context, cmd *cobra.Command, a daemonAPI, write bool) (projectRef, error) {
 	a.ctx = ctx
-	project, err := resolveProjectArgFlagOrWorkspace(a, nil)
+	project, err := resolveProjectArgFlagOrWorkspace(cmd, a, nil, write)
 	if err != nil {
 		return project, err
 	}

@@ -64,6 +64,7 @@ import type {
   CreateTeamRequestBody,
   CreateTokenRequestBody,
   CreateTokenResponseBody,
+  CronAccessResponseBody,
   CronCapabilitiesResponseBody,
   CronDefinitionActionBody,
   CronDispatchExplanation,
@@ -142,8 +143,10 @@ import type {
   FederationStatusBody,
   FederationWatchEventsBody,
   FederationWatchEventsRequestBody,
+  FileEvidenceBody,
   ForceReleaseIssueLeasePathParameters,
   GetConnectorStatusPathParameters,
+  GetCronAccessPathParameters,
   GetCronCapabilitiesPathParameters,
   GetCronJobInputsPathParameters,
   GetCronRunStatsParams,
@@ -286,6 +289,8 @@ import type {
   ReachableGraphResponseBody,
   ReachableIssueGraphParams,
   ReachableIssueGraphPathParameters,
+  ReadFileEvidenceParams,
+  ReadFileEvidencePathParameters,
   ReadProjectByNameParams,
   ReadUILaunchTargetParams,
   ReadUIReferencesParams,
@@ -364,6 +369,8 @@ import type {
   SearchIssuesParams,
   SearchIssuesPathParameters,
   SearchResponseBody,
+  SetCronAccessPathParameters,
+  SetCronAccessRequestBody,
   SetFederationSpokeNamePathParameters,
   SetFederationSpokeNameRequestBody,
   SetIssuePriorityPathParameters,
@@ -2888,6 +2895,83 @@ export const detachProjectAlias = async (
       method: 'DELETE',
     },
   )
+}
+
+export type getCronAccessResponse200 = {
+  data: CronAccessResponseBody
+  status: 200
+}
+
+export type getCronAccessResponseDefault = {
+  data: ErrorEnvelope
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type getCronAccessResponseSuccess = getCronAccessResponse200 & {
+  headers: Headers
+}
+export type getCronAccessResponseError = getCronAccessResponseDefault & {
+  headers: Headers
+}
+
+export type getCronAccessResponse = getCronAccessResponseSuccess | getCronAccessResponseError
+
+export const getGetCronAccessUrl = ({ projectId }: GetCronAccessPathParameters) => {
+  return `/api/v1/projects/${encodeURIComponent(String(projectId))}/cron/access`
+}
+
+export const getCronAccess = async (
+  { projectId }: GetCronAccessPathParameters,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<getCronAccessResponse> => {
+  return orvalFetch<getCronAccessResponse>(getGetCronAccessUrl({ projectId }), {
+    ...options,
+    method: 'GET',
+  })
+}
+
+export type setCronAccessResponse200 = {
+  data: CronAccessResponseBody
+  status: 200
+}
+
+export type setCronAccessResponseDefault = {
+  data: ErrorEnvelope
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type setCronAccessResponseSuccess = setCronAccessResponse200 & {
+  headers: Headers
+}
+export type setCronAccessResponseError = setCronAccessResponseDefault & {
+  headers: Headers
+}
+
+export type setCronAccessResponse = setCronAccessResponseSuccess | setCronAccessResponseError
+
+export const getSetCronAccessUrl = ({ projectId }: SetCronAccessPathParameters) => {
+  return `/api/v1/projects/${encodeURIComponent(String(projectId))}/cron/access`
+}
+
+export const setCronAccess = async (
+  { projectId }: SetCronAccessPathParameters,
+  setCronAccessRequestBody: SetCronAccessRequestBody,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<setCronAccessResponse> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit['headers']>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {}
+    if (h instanceof Headers) return Object.fromEntries(h.entries())
+    if (Array.isArray(h)) return Object.fromEntries(h)
+    return h
+  }
+  return orvalFetch<setCronAccessResponse>(getSetCronAccessUrl({ projectId }), {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(setCronAccessRequestBody),
+  })
 }
 
 export type getCronCapabilitiesResponse200 = {
@@ -7289,6 +7373,57 @@ export const editComment = async (
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(editCommentRequestBody),
+  })
+}
+
+export type readFileEvidenceResponse200 = {
+  data: FileEvidenceBody
+  status: 200
+}
+
+export type readFileEvidenceResponseDefault = {
+  data: ErrorEnvelope
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type readFileEvidenceResponseSuccess = readFileEvidenceResponse200 & {
+  headers: Headers
+}
+export type readFileEvidenceResponseError = readFileEvidenceResponseDefault & {
+  headers: Headers
+}
+
+export type readFileEvidenceResponse =
+  | readFileEvidenceResponseSuccess
+  | readFileEvidenceResponseError
+
+export const getReadFileEvidenceUrl = (
+  { projectId, ref }: ReadFileEvidencePathParameters,
+  params?: ReadFileEvidenceParams,
+) => {
+  const normalizedParams = new URLSearchParams()
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  })
+
+  const stringifiedParams = normalizedParams.toString()
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/projects/${encodeURIComponent(String(projectId))}/issues/${encodeURIComponent(String(ref))}/file-evidence?${stringifiedParams}`
+    : `/api/v1/projects/${encodeURIComponent(String(projectId))}/issues/${encodeURIComponent(String(ref))}/file-evidence`
+}
+
+export const readFileEvidence = async (
+  { projectId, ref }: ReadFileEvidencePathParameters,
+  params?: ReadFileEvidenceParams,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<readFileEvidenceResponse> => {
+  return orvalFetch<readFileEvidenceResponse>(getReadFileEvidenceUrl({ projectId, ref }, params), {
+    ...options,
+    method: 'GET',
   })
 }
 

@@ -10,13 +10,26 @@ vi.mock('./lib/kata/projection', async (importOriginal) => {
 })
 
 import App from './App.svelte'
+import { TaskDrafts } from './lib/kata/taskDrafts'
 import { normalizeKataUISnapshot } from './lib/kata/projection'
 import { preferencesStorageKey } from './lib/state/preferences'
 import { isRecord, jsonRecord, requestJSON, requestURL } from './test/fetch'
 
+// The app sidebar's footer is also a navigation named Settings; the categories are the one `SettingsLayout` renders.
+function settingsCategories() {
+  const nav = screen
+    .getAllByRole('navigation', { name: 'Settings' })
+    .find((element) => element.classList.contains('kit-settings__nav'))
+  if (!nav) throw new Error('Settings categories are not shown')
+  return within(nav)
+}
+
+async function settingsCategory(name: string) {
+  return waitFor(() => settingsCategories().getByRole('button', { name }))
+}
+
 describe('App', () => {
   beforeEach(() => {
-    sessionStorage.clear()
     localStorage.clear()
     document.documentElement.classList.remove('dark')
     history.replaceState(null, '', '/kata')
@@ -603,19 +616,19 @@ describe('App', () => {
       const outcomes = () =>
         telemetry.filter(({ event }) => event === 'search_empty' || event === 'error_shown')
       await fireEvent.input(input, { target: { value: 'missing' } })
-      await screen.findByText('No tasks')
+      await screen.findByText('No tasks match')
       await fireEvent.keyDown(input, { key: 'Enter' })
       await tick()
       if (!disabled) await waitFor(() => expect(outcomes()).toHaveLength(1))
       await fireEvent.click(screen.getByRole('combobox', { name: 'Status: Open' }))
       await fireEvent.click(screen.getByRole('option', { name: 'All' }))
-      await screen.findByText('No tasks')
+      await screen.findByText('No tasks match')
       await fireEvent.keyDown(input, { key: 'Enter' })
       await tick()
       expect(outcomes()).toHaveLength(disabled ? 0 : 1)
       for (const [index, query] of ['missing2', 'missing'].entries()) {
         await fireEvent.input(input, { target: { value: query } })
-        await screen.findByText('No tasks')
+        await screen.findByText('No tasks match')
         await fireEvent.keyDown(input, { key: 'Enter' })
         await tick()
         if (!disabled) await waitFor(() => expect(outcomes()).toHaveLength(index + 2))
@@ -623,7 +636,7 @@ describe('App', () => {
       await fireEvent.input(input, { target: { value: 'missingx' } })
       await tick()
       await fireEvent.input(input, { target: { value: 'missing' } })
-      await screen.findByText('No tasks')
+      await screen.findByText('No tasks match')
       await fireEvent.keyDown(input, { key: 'Enter' })
       await tick()
       if (!disabled) await waitFor(() => expect(outcomes()).toHaveLength(4))
@@ -663,7 +676,7 @@ describe('App', () => {
     const input = await screen.findByLabelText('Search tasks')
     await fireEvent.input(input, { target: { value: 'missing' } })
     await waitFor(() => expect(searches).toContain('missing'))
-    await screen.findByText('No tasks')
+    await screen.findByText('No tasks match')
     await fireEvent.keyDown(input, { key: 'Enter' })
     await tick()
     expect(telemetry).toEqual([])
@@ -783,8 +796,8 @@ describe('App', () => {
     render(App)
 
     expect(screen.getByRole('main', { name: 'Kata' })).not.toBeNull()
-    expect(screen.getByRole('heading', { name: 'Loading…', level: 1 })).not.toBeNull()
-    expect(screen.getByRole('status').textContent).toBe('Loading…')
+    expect(screen.getByRole('status', { name: 'Loading' })).not.toBeNull()
+    expect(screen.queryByText('Loading…')).toBeNull()
   })
 
   it('opens a direct local tab with a transparent browser session', async () => {
@@ -1665,6 +1678,53 @@ describe('App', () => {
     )
   })
 
+  it('fences stored task drafts before renewed workspace loading completes', async () => {
+    sessionStorage.setItem('kata.web.login-id.v1', 'login')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'expired', csrf: 'old' }),
+    )
+    const drafts = new TaskDrafts(
+      () => ['example-local'],
+      () => 'login',
+    )
+    drafts.sync('comment', 'task', { text: 'old comment', stale: false })
+    let expired = true
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(requestURL(input), window.location.origin).pathname
+        if (path === '/api/v1/ui/daemons') return Response.json(daemonRoster())
+        if (path === '/api/v1/ui/session/local')
+          return Response.json({
+            session: 'renewed',
+            csrf: 'new',
+            return_path: '/kata',
+            writable: true,
+            updates: 'poll',
+            actor_policy: 'request',
+          })
+        if (path.endsWith('/api/v1/ui/references'))
+          return Response.json({ issues: [], labels: [], owners: [], projects: [] })
+        if (expired) {
+          expired = false
+          return new Response('', {
+            status: 401,
+            headers: { 'X-Kata-Web-Authentication': 'loopback' },
+          })
+        }
+        return new Promise<Response>(() => {})
+      }),
+    )
+    render(App)
+    await waitFor(() => expect(sessionStorage.getItem('kata.web.session.v1')).toContain('renewed'))
+    const restored = new TaskDrafts(
+      () => ['example-local'],
+      () => 'login',
+    )
+    expect(restored.comments.take('task', () => false)?.fence).toBe(-1)
+  })
+
   it('ignores a delayed expired-session 401 while renewed authority is loading', async () => {
     sessionStorage.setItem(
       'kata.web.session.v1',
@@ -2464,7 +2524,7 @@ describe('App', () => {
     render(App)
     expect(await screen.findByRole('region', { name: 'Kata workspace' })).not.toBeNull()
     await fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
-    await fireEvent.click(await screen.findByRole('tab', { name: 'Access' }))
+    await fireEvent.click(await settingsCategory('Access'))
 
     expect(await screen.findByText('Build worker')).not.toBeNull()
     expect(snapshotViews.length).toBeGreaterThan(0)
@@ -2780,7 +2840,7 @@ describe('App', () => {
       } else {
         await screen.findByRole('heading', { name: 'General' })
         expect(screen.queryByText('example-secret')).toBeNull()
-        expect(screen.queryByRole('tab', { name: 'Access' })).toBeNull()
+        expect(settingsCategories().queryByRole('button', { name: 'Access' })).toBeNull()
         expireNextSnapshot = true
         window.dispatchEvent(new Event('pagehide'))
         window.dispatchEvent(new Event('focus'))
@@ -2788,7 +2848,7 @@ describe('App', () => {
         principal = 'bootstrap'
         await fireEvent.input(screen.getByLabelText('Token'), { target: { value: 'admin-token' } })
         await fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
-        await fireEvent.click(await screen.findByRole('tab', { name: 'Access' }))
+        await fireEvent.click(await settingsCategory('Access'))
         await screen.findByRole('heading', { name: 'Tokens' })
         expect(screen.queryByText('example-secret')).toBeNull()
       }
@@ -3070,7 +3130,7 @@ describe('App', () => {
     now = 120_000
     await fireEvent.click(screen.getByRole('button', { name: 'Switch Kata daemon: example-local' }))
     await fireEvent.click(screen.getByRole('menuitemradio', { name: /example-remote/ }))
-    expect(await screen.findByText('Loading…')).not.toBeNull()
+    expect(await screen.findByRole('status', { name: 'Loading' })).not.toBeNull()
     await waitFor(() => expect(document.title).toBe('Kata'))
     expect(localReference.signal.aborted).toBe(true)
     releaseRemote()
@@ -4321,7 +4381,7 @@ describe('App', () => {
     render(App)
     await screen.findByRole('region', { name: 'Kata workspace' })
     await fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
-    await fireEvent.click(await screen.findByRole('tab', { name: 'General' }))
+    await fireEvent.click(await settingsCategory('General'))
     await fireEvent.click(await screen.findByRole('button', { name: 'Time zone: Not set' }))
     await fireEvent.input(screen.getByRole('combobox', { name: 'Time zone' }), {
       target: { value: 'Europe/Paris' },
@@ -4612,7 +4672,7 @@ describe('App', () => {
   it.each([
     [
       missingGitHubCredentials,
-      'Install GitHub CLI and run gh auth login on the computer that runs Kata, then try again. If you just installed GitHub CLI, restart Kata first.',
+      'Install GitHub CLI and run gh auth login on the computer that runs Kata, then try again. If you just installed GitHub CLI and it still fails, restart Kata.',
     ],
     ['repository not found: dana/site', 'validation: repository not found: dana/site'],
   ])('shows a failed GitHub import once, under the form (%s)', async (detail, shown) => {
@@ -4800,6 +4860,102 @@ describe('App', () => {
     expect(await screen.findByText('Renew passport')).toBeTruthy()
   })
 
+  it('writes the first task when a live reload replaces the reload after creating the Inbox', async () => {
+    const { writes } = stubFirstRunWrites()
+    const respond = globalThis.fetch
+    const held: (() => void)[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        if (
+          new URL(request.url).pathname === '/api/v1/ui/snapshot' &&
+          writes.length === 2 &&
+          held.length < 2
+        ) {
+          await new Promise<void>((resolve, reject) => {
+            held.push(resolve)
+            request.signal.addEventListener('abort', () =>
+              reject(new DOMException('Aborted', 'AbortError')),
+            )
+          })
+        }
+        return respond(input, init)
+      }),
+    )
+    render(App)
+    const input = await screen.findByRole('textbox', { name: 'Quick capture' })
+    await fireEvent.input(input, { target: { value: 'Renew passport' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(held).toHaveLength(1))
+    await fireEvent.focus(window)
+    await waitFor(() => expect(held).toHaveLength(2))
+    // Give the replaced reload's caller time to decide before the newer one lands.
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    held[1]!()
+
+    await waitFor(() => expect(writes).toHaveLength(3))
+    expect(writes[2]!.path).toBe('/api/v1/projects/7/issues')
+    expect(writes[2]!.body.title).toBe('Renew passport')
+    expect(await screen.findByText('Renew passport')).toBeTruthy()
+  })
+
+  it('writes the first task when a reconnect queues a second reload after creating the Inbox', async () => {
+    const { writes } = stubFirstRunWrites()
+    const respond = globalThis.fetch
+    const held: (() => void)[] = []
+    const streams: ReadableStreamDefaultController<Uint8Array>[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        const path = new URL(request.url).pathname
+        if (path === '/api/v1/events/stream')
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                streams.push(controller)
+              },
+            }),
+            { headers: { 'Content-Type': 'text/event-stream' } },
+          )
+        if (path !== '/api/v1/ui/snapshot') return respond(input, init)
+        if (writes.length === 2 && held.length < 3) {
+          await new Promise<void>((resolve, reject) => {
+            held.push(resolve)
+            request.signal.addEventListener('abort', () =>
+              reject(new DOMException('Aborted', 'AbortError')),
+            )
+          })
+        }
+        const response = await respond(input, init)
+        const body = (await response.json()) as ReturnType<typeof snapshot>
+        body.capabilities.updates = 'sse'
+        return Response.json(body, { headers: response.headers })
+      }),
+    )
+    render(App)
+    const input = await screen.findByRole('textbox', { name: 'Quick capture' })
+    await waitFor(() => expect(streams).toHaveLength(1))
+    await fireEvent.input(input, { target: { value: 'Renew passport' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(held).toHaveLength(1))
+    // The stream drops and comes back, which asks for a full reload each time.
+    streams[0]!.close()
+    await waitFor(() => expect(held).toHaveLength(2))
+    await waitFor(() => expect(streams).toHaveLength(2), { timeout: 5000 })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    held[1]!()
+    await waitFor(() => expect(held).toHaveLength(3))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    held[2]!()
+
+    await waitFor(() => expect(writes).toHaveLength(3))
+    expect(writes[2]!.path).toBe('/api/v1/projects/7/issues')
+    expect(writes[2]!.body.title).toBe('Renew passport')
+    expect(await screen.findByText('Renew passport')).toBeTruthy()
+  }, 15_000)
+
   it('retries getting started from the empty Inbox after reopening', async () => {
     const { writes, importWasRefused } = stubFirstRunWrites()
     render(App)
@@ -4915,7 +5071,7 @@ describe('App', () => {
 
     expect(document.documentElement.classList.contains('dark')).toBe(true)
     await fireEvent.click(await screen.findByRole('button', { name: 'Settings' }))
-    await fireEvent.click(await screen.findByRole('tab', { name: 'General' }))
+    await fireEvent.click(await settingsCategory('General'))
     await fireEvent.click(await screen.findByRole('radio', { name: 'System' }))
     expect(JSON.parse(localStorage.getItem(preferencesStorageKey) ?? '{}')).toEqual(
       expect.objectContaining({ theme: 'system', splitDirection: 'horizontal', splitSize: 520 }),
@@ -5566,8 +5722,8 @@ describe('App', () => {
       expect(screen.queryByRole('status', { name: 'Active connection' })).toBeNull(),
     )
     await fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
-    expect(await screen.findByRole('tab', { name: 'Access' })).not.toBeNull()
-    await fireEvent.click(await screen.findByRole('tab', { name: 'Access' }))
+    expect(await settingsCategory('Access')).not.toBeNull()
+    await fireEvent.click(await settingsCategory('Access'))
     expect(await screen.findByRole('heading', { name: 'Teams' })).not.toBeNull()
   }, 15_000)
 
@@ -5620,7 +5776,7 @@ describe('App', () => {
     expect(await screen.findByRole('heading', { name: 'Tokens' })).not.toBeNull()
     await waitFor(() => expect(snapshotRequests.length).toBeGreaterThanOrEqual(2))
     await waitFor(() => expect(streamRequests).toBeGreaterThanOrEqual(2))
-    expect(await screen.findByRole('tab', { name: 'Access' })).not.toBeNull()
+    expect(await settingsCategory('Access')).not.toBeNull()
   })
 
   it('refreshes authority when the initial SSE connection opens', async () => {
@@ -6452,7 +6608,13 @@ describe('App', () => {
         }
         await waitFor(() => expect(writes).toBe(1))
         if (refused) {
-          expect(await screen.findAllByText('validation: Action refused')).toHaveLength(1)
+          // The new-task form silences the page banner. The completion form
+          // leaves it behind the form, as a refused close from the board does.
+          const copies = action === 'create' ? 1 : 2
+          await waitFor(() =>
+            expect(screen.getAllByText('validation: Action refused')).toHaveLength(copies),
+          )
+          within(screen.getByRole('dialog')).getByText('validation: Action refused')
           await waitFor(() =>
             expect(shownErrors).toEqual([
               {
@@ -6465,7 +6627,7 @@ describe('App', () => {
             ]),
           )
           await tick()
-          expect(screen.getAllByText('validation: Action refused')).toHaveLength(1)
+          expect(screen.getAllByText('validation: Action refused')).toHaveLength(copies)
         } else {
           await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
           expect(shownErrors).toEqual([])

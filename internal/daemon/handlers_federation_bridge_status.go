@@ -80,6 +80,9 @@ func registerFederationBridgeStatus(humaAPI huma.API, cfg ServerConfig) {
 		case !found || credential.Token == "" || credential.LeavePending || failing:
 			state = "offline"
 		}
+		retryStatuses := []api.FederationProjectStatus{status}
+		addFederationSyncRetryStatus(ctx, cfg, retryStatuses)
+		status = retryStatuses[0]
 		direction := "bidirectional"
 		if !binding.PushEnabled || !federationCapabilitiesContain(credential.Capabilities, "push") {
 			direction = "pull_only"

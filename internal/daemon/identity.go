@@ -160,6 +160,10 @@ func tokenAdminAuditActor(ctx context.Context, fallback string) string {
 	return fallback
 }
 
+// webLocalActor is the actor the task page writes as on a local daemon without
+// accounts.
+const webLocalActor = "kata-web"
+
 type ownerLocalTransportContextKey struct{}
 
 func tuiBypassAllowed(ctx context.Context, source, reason string) bool {

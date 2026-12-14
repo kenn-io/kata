@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/kata/pkg/client/generated"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/db"
 )
 
 func newCloseCmd() *cobra.Command {
@@ -29,10 +30,13 @@ func newCloseCmd() *cobra.Command {
 		sugarAuditNoChange bool
 		sugarDuplicateOf   string
 		sugarSupersededBy  string
+		sugarConfirmed     []string
+		sugarRefuted       []string
 		sugarCommit        []string
 		sugarPR            []string
 		sugarTest          []string
 		sugarReviewed      []string
+		sugarFile          []string
 		sugarDocbank       []string
 	)
 	cmd := &cobra.Command{
@@ -55,12 +59,20 @@ not merged, do not close it. Instead, leave it open, update work.attention
 and work.attention_msg with what remains, and add the needs-review label.
 Closing removes the needs-review label.
 
+Post a completion claim comment, then ask another teammate or author to
+confirm or refute it. --confirmed c:<claim> is valid only with --done.
+--refuted c:<claim> is valid only with --wontfix, --duplicate-of, or
+--superseded-by. Cite the claim, not the verdict reply. Contested claims
+support neither type. verify.required=true requires an explicit --confirmed
+citation on --done.
+
 The close message has a minimum length that depends on the reason:
     --done, --audit-no-change           at least 40 characters
     --duplicate-of, --superseded-by     at least 20 characters
     --wontfix                           at least 60 characters`,
 		Example: `  kata close abc4 --done -m "Fixed Safari double-submit; go test ./auth passes." --commit <sha> --agent
   kata close abc4 --done -m "Docs updated and link check passes for the guide." --pr <url> --test "make docs-check" --agent
+  kata close abc4 --done -m "Wrote and tested the restore runbook against a backup." --file docs:restore.md --agent
   kata close abc4 --duplicate-of d4ex -m "Same Safari race as d4ex." --agent`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -111,10 +123,16 @@ The close message has a minimum length that depends on the reason:
 			}
 			if reason == "" {
 				return &cliError{Kind: kindUsage, ExitCode: ExitUsage,
-					Message: "close needs a reason: --done (with --commit, --pr, --test, or --reviewed), --wontfix, --duplicate-of <ref>, --superseded-by <ref>, or --audit-no-change"}
+					Message: "close needs a reason: --done (with --commit, --pr, --test, --reviewed, --file, or --docbank), --wontfix, --duplicate-of <ref>, --superseded-by <ref>, or --audit-no-change"}
 			}
 
 			// Resolve sugar -> evidence (appended to user-supplied --evidence values).
+			for _, handle := range sugarConfirmed {
+				evidence = append(evidence, "confirmed:"+handle)
+			}
+			for _, handle := range sugarRefuted {
+				evidence = append(evidence, "refuted:"+handle)
+			}
 			for _, sha := range sugarCommit {
 				evidence = append(evidence, "commit:"+sha)
 			}
@@ -126,6 +144,9 @@ The close message has a minimum length that depends on the reason:
 			}
 			for _, p := range sugarReviewed {
 				evidence = append(evidence, "reviewed-paths:"+p)
+			}
+			for _, file := range sugarFile {
+				evidence = append(evidence, "file:"+file)
 			}
 			if sugarDuplicateOf != "" {
 				evidence = append(evidence, "duplicate-of:"+sugarDuplicateOf)
@@ -184,7 +205,8 @@ The close message has a minimum length that depends on the reason:
 	cmd.Flags().StringArrayVar(&evidence, "evidence", nil,
 		"typed evidence, repeatable: commit:<sha>, pr:<url>, test:<cmd>, "+
 			"reviewed-paths:<path>, external:<account>, no-change-audit:<text>, "+
-			"duplicate-of:<N>, superseded-by:<N>, attachment:<id-or-suffix>")
+			"duplicate-of:<N>, superseded-by:<N>, confirmed:c:<claim>, refuted:c:<claim>, "+
+			"attachment:<id-or-suffix>, file:<source>:<path>")
 	cmd.Flags().BoolVar(&dryRun, "dry", false,
 		"validate without mutating; reports the would-be close event")
 	cmd.Flags().StringVar(&idempotencyKey, "idempotency-key", "",
@@ -197,10 +219,13 @@ The close message has a minimum length that depends on the reason:
 	cmd.Flags().BoolVar(&sugarAuditNoChange, "audit-no-change", false, "sugar for --reason audit-no-change")
 	cmd.Flags().StringVar(&sugarDuplicateOf, "duplicate-of", "", "sugar for --reason duplicate --evidence duplicate-of:<ref>")
 	cmd.Flags().StringVar(&sugarSupersededBy, "superseded-by", "", "sugar for --reason superseded --evidence superseded-by:<ref>")
+	cmd.Flags().StringArrayVar(&sugarConfirmed, "confirmed", nil, "cite an independently confirmed claim comment, repeatable")
+	cmd.Flags().StringArrayVar(&sugarRefuted, "refuted", nil, "cite an independently refuted claim for wontfix, duplicate, or superseded, repeatable")
 	cmd.Flags().StringArrayVar(&sugarCommit, "commit", nil, "sugar for --evidence commit:<sha>, repeatable")
 	cmd.Flags().StringArrayVar(&sugarPR, "pr", nil, "sugar for --evidence pr:<url>, repeatable")
 	cmd.Flags().StringArrayVar(&sugarTest, "test", nil, "sugar for --evidence test:<command>, repeatable")
 	cmd.Flags().StringArrayVar(&sugarReviewed, "reviewed", nil, "sugar for --evidence reviewed-paths:<path>, repeatable")
+	cmd.Flags().StringArrayVar(&sugarFile, "file", nil, "cite a file under a configured daemon root as <source>:<relative-path>, repeatable")
 	cmd.Flags().StringArrayVar(&sugarDocbank, "docbank", nil, "link a Docbank node id or absolute path as done evidence, repeatable")
 	addCommentFlag(cmd)
 	cmd.Flags().SetNormalizeFunc(normalizeCloseBodyFlag)
@@ -221,6 +246,18 @@ func parseEvidenceFlags(raw []string) ([]api.Evidence, error) {
 		}
 		kind, value := api.EvidenceType(before), after
 		switch kind {
+		case api.EvidenceFile:
+			source, path, ok := strings.Cut(value, ":")
+			if !ok {
+				return nil, evidenceValueError("file evidence requires source:path")
+			}
+			ref := db.FileEvidenceRef{Source: source, Path: path}
+			if err := ref.ValidateRequest(); err != nil {
+				return nil, evidenceValueError("%s", err)
+			}
+			out = append(out, api.Evidence{Type: api.EvidenceFile, File: &ref})
+		case api.EvidenceConfirmed, api.EvidenceRefuted:
+			out = append(out, api.Evidence{Type: kind, Comment: value})
 		case api.EvidenceAttachment:
 			if strings.TrimSpace(value) == "" {
 				return nil, evidenceValueError("attachment requires an id or unique suffix")
@@ -286,7 +323,7 @@ func runActionWithHeaders(
 	if err != nil {
 		return err
 	}
-	ctx, baseURL, pid, issue, err := resolveIssueRefForCommand(cmd, raw)
+	ctx, baseURL, pid, issue, err := resolveIssueRefForWrite(cmd, raw, extra["dry_run"] == true)
 	if err != nil {
 		return err
 	}
@@ -447,6 +484,12 @@ func findDuplicateEvidence(items []api.Evidence) string {
 
 func evidencePayloadKey(e api.Evidence) string {
 	switch e.Type {
+	case api.EvidenceFile:
+		if e.File != nil {
+			return e.File.Source + ":" + e.File.Path
+		}
+	case api.EvidenceConfirmed, api.EvidenceRefuted:
+		return e.Comment
 	case api.EvidenceAttachment:
 		return e.AttachmentID
 	case api.EvidenceCommit:

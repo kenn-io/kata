@@ -5,6 +5,7 @@ import (
 	"database/sql/driver"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -175,6 +176,11 @@ func TestSelectedCommentGraphUsesLookupIndexes(t *testing.T) {
 			indexes: []string{"idx_comments_reply_to", "idx_comments_uid_handle", "idx_events_issue_uid_id"},
 		},
 		{
+			name:    "selected issue with verdict closure",
+			query:   CommentGraphQuery{ProjectID: 1, SelectedIssueID: 1, VerdictClosure: true},
+			indexes: []string{"idx_comments_reply_to", "idx_comments_uid_handle", "idx_events_issue_uid_id"},
+		},
+		{
 			name:    "full UID reference",
 			query:   CommentGraphQuery{ProjectID: 1, Reference: &CommentGraphReference{UID: strings.ToUpper(targetUID)}},
 			indexes: []string{"idx_comments_uid_handle"},
@@ -220,7 +226,20 @@ func TestSelectedCommentGraphUsesLookupIndexes(t *testing.T) {
 				}
 				require.NoError(t, rows.Err())
 				require.NoError(t, rows.Close())
+				if tc.query.VerdictClosure && index < 2 {
+					start := slices.Index(plan, "RECURSIVE STEP")
+					require.NotEqual(t, -1, start)
+					end := slices.Index(plan[start+1:], "SCAN selected")
+					if index == 1 {
+						end = slices.Index(plan[start+1:], "SCAN chain")
+					}
+					require.NotEqual(t, -1, end)
+					require.Contains(t, strings.Join(plan[start+1:start+1+end], "\n"), "USING INDEX idx_comments_reply_to (reply_to_uid=?)")
+				}
 				require.Contains(t, strings.Join(plan, "\n"), "INDEX "+tc.indexes[index])
+				if tc.query.VerdictClosure && index == 0 {
+					require.NotContains(t, strings.Join(plan, "\n"), "idx_issues_project_updated")
+				}
 				if tc.query.Reference != nil {
 					require.NotContains(t, strings.Join(plan, "\n"), "idx_comments_issue")
 				}

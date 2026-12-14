@@ -1241,6 +1241,28 @@ describe('IssueCollection', () => {
     expect(within(header).queryByText('Labels')).toBeNull()
   })
 
+  it.each(['not-json', JSON.stringify({ key: 'future', direction: 'asc' })])(
+    'uses the default sort for a bad saved value: %s',
+    (saved) => {
+      localStorage.setItem('kata:issue-sort/v1', saved)
+      render(IssueCollection, {
+        props: { currentView: viewWithIssues(baseIssues), onSelect: () => {} },
+      })
+      expect(
+        screen.getByRole('button', { name: 'Sort by Updated, currently descending' }),
+      ).toBeTruthy()
+    },
+  )
+
+  it('reads the latest saved sort when the list is reopened', () => {
+    const props = { currentView: viewWithIssues(baseIssues), onSelect: () => {} }
+    const first = render(IssueCollection, { props })
+    first.unmount()
+    localStorage.setItem('kata:issue-sort/v1', JSON.stringify({ key: 'owner', direction: 'asc' }))
+    render(IssueCollection, { props })
+    expect(screen.getByRole('button', { name: 'Sort by Owner, currently ascending' })).toBeTruthy()
+  })
+
   it('reconciles a restored sort whose optional column is disabled', () => {
     localStorage.setItem(
       KATA_TASK_COLUMNS_STORAGE_KEY,
@@ -1719,6 +1741,23 @@ describe('IssueCollection', () => {
       expect(childRow.classList.contains('row--child')).toBe(true)
     },
   )
+
+  it('says nothing matched only while a search or filter is on', () => {
+    const props = {
+      currentView: viewWithIssues([]),
+      selectedIssueUID: null,
+      loading: false,
+      onSelect: () => {},
+    }
+    const { unmount } = render(IssueCollection, { props })
+    expect(screen.getByText('No tasks')).toBeTruthy()
+    expect(screen.queryByText('Adjust the search or clear filters.')).toBeNull()
+    unmount()
+
+    render(IssueCollection, { props: { ...props, filtered: true } })
+    expect(screen.getByText('No tasks match')).toBeTruthy()
+    expect(screen.getByText('Adjust the search or clear filters.')).toBeTruthy()
+  })
 
   it('renders a matched child as a top-level row when its parent is absent', async () => {
     // A search or filter can surface a child whose parent is not in the

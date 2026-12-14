@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-12
+last_edited: 2026-12-14
 ---
 
 # Data model and durability
@@ -257,7 +257,9 @@ version in place on SQLite, without changing tables or indexes. Schema 57 adds
 `accepted_upstream` to `pending_claim_requests`, schema 58 sets aside pending
 claims at upgrade, and schema 59 rebuilds `cron_runs` without its status check
 constraint and adds `idx_cron_runs_project_skipped`. Schema 60 adds the
-partial indexes `idx_events_cron_summary_v2` and `idx_cron_runs_summary_v2`.
+partial indexes `idx_events_cron_summary_v2` and `idx_cron_runs_summary_v2`,
+schema 61 adds the empty `cron_access_policies` and `cron_access_teams` tables,
+and schema 62 adds the partial index `idx_events_close_idempotency`.
 
 Changes to existing tables, triggers, or FTS use JSONL cutover. Kata exports the current
 database to JSONL exactly as stored, imports that JSONL

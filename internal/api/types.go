@@ -104,7 +104,7 @@ type DocbankHealth struct {
 	// Not an enum: a generated DocbankHealthCredential would take the Missing/Ok
 	// constant names from EmbeddingsHealthCredential in pkg/client.
 	Credential       string `json:"credential" doc:"Docbank API key state, ok or missing; an advisory warning that does not change health.ok."`
-	CredentialSource string `json:"credential_source,omitempty" doc:"Key source that failed: file:<path> or env:<NAME>; never the key value."`
+	CredentialSource string `json:"credential_source,omitempty" doc:"Key source that failed: file or env:<NAME>; never the key value."`
 	CredentialReason string `json:"credential_reason,omitempty" doc:"Why the key source cannot supply a key."`
 }
 
@@ -128,7 +128,7 @@ type DocbankProbe struct {
 type EmbeddingsHealth struct {
 	ErrorPresent     bool       `json:"error_present,omitempty,omitzero"`
 	Credential       string     `json:"credential,omitempty" enum:"missing,rejected,ok" doc:"Embedding credential state; an advisory warning that does not change health.ok."`
-	CredentialSource string     `json:"credential_source,omitempty" doc:"Selected credential source: inline, file:<path>, env:<NAME>, or none; never the key value."`
+	CredentialSource string     `json:"credential_source,omitempty" doc:"Selected credential source: inline, file, env:<NAME>, or none; never the key value."`
 	CredentialReason string     `json:"credential_reason,omitempty" doc:"Readable missing or rejected credential reason, without provider response bodies."`
 	LastError        string     `json:"last_error,omitempty" doc:"Sanitized credential rejection or built-in server setup failure; cleared after the next successful embedding call."`
 	LastErrorAt      *time.Time `json:"last_error_at,omitempty" doc:"Time of the credential rejection or built-in server setup failure; cleared after the next successful embedding call."`
@@ -390,7 +390,7 @@ type AliasInput struct {
 type InitProjectRequest struct {
 	Body struct {
 		StartPath string      `json:"start_path,omitempty" doc:"absolute path on the daemon's filesystem; omit for path-free init"`
-		Name      string      `json:"name,omitempty" doc:"project name; required when start_path is empty"`
+		Name      string      `json:"name,omitempty" doc:"project name; when start_path is empty it may be omitted only if a git alias is supplied"`
 		Replace   bool        `json:"replace,omitempty,omitzero"`
 		Reassign  bool        `json:"reassign,omitempty,omitzero"`
 		Alias     *AliasInput `json:"alias,omitempty" doc:"client-derived alias metadata; only honored when start_path is empty"`
@@ -879,6 +879,9 @@ type ShowIssueResponse struct {
 // this component as "ShowIssueResponseBody", so renaming the Go type renames
 // the published component and breaks every generated client.
 type ShowIssueResponseBody struct {
+	CloseEvidence       []RetainedEvidence  `json:"close_evidence,omitzero"`
+	CloseEventUID       string              `json:"close_event_uid,omitempty"`
+	Verification        *db.Verification    `json:"verification,omitempty"`
 	WebURL              string              `json:"web_url,omitempty" doc:"Browser URL for this issue in the owning daemon."`
 	Issue               ShowIssueOut        `json:"issue"`
 	Comments            []CommentOut        `json:"comments"`

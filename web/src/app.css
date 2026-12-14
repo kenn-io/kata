@@ -103,11 +103,6 @@ a:hover {
   text-align: left;
 }
 
-.loading-heading {
-  font-size: var(--font-size-md);
-  font-weight: 400;
-}
-
 /* Drawer and banner close buttons get a full 44×44 touch target on phones and touch
    screens; kit-ui sizes them for a mouse pointer. */
 @media (max-width: 640px), (pointer: coarse) {
