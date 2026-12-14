@@ -132,8 +132,8 @@ func (d *Store) LookupIdempotency(ctx context.Context, projectID int64, key stri
 }
 
 // LookupIssueMutationIdempotency finds the newest recent issue event of the
-// requested type carrying key. Event types are bound query values so callers
-// can use the same retry contract for additional issue mutations.
+// requested type carrying key. It accepts only the event types that
+// db.IdempotentMutationTypeLiteral lists.
 func (d *Store) LookupIssueMutationIdempotency(
 	ctx context.Context, projectID int64, eventType, key string, since time.Time,
 ) (*db.IdempotencyMatch, error) {
