@@ -11,11 +11,8 @@ import (
 func TestProjectRequiredInToolSchemas(t *testing.T) {
 	projects := []ProjectIdentity{
 		{ID: 1, UID: "01HAAAAAAAAAAAAAAAAAAAAAAA", Name: "spoke-project"},
-		{ID: 2, UID: "01HBBBBBBBBBBBBBBBBBBBBBBB", Name: "hub-project"},
 	}
-	one, err := NewAllowlistScope(projects[:1])
-	require.NoError(t, err)
-	two, err := NewAllowlistScope(projects)
+	one, err := NewAllowlistScope(projects)
 	require.NoError(t, err)
 	admin, err := storageadmin.New(storageadmin.Config{Root: t.TempDir(), SourceDSN: "source.db"})
 	require.NoError(t, err)
@@ -28,12 +25,15 @@ func TestProjectRequiredInToolSchemas(t *testing.T) {
 		wantRequired bool
 	}{
 		{"bound", nil, false, false},
-		{"one project allowlist", one, false, true},
-		{"two project allowlist", two, true, true},
+		{"one project allowlist", one, true, true},
 		{"all projects", NewAllScope(), true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			options := Options{Client: inertTestClient(t), ProjectID: 42, ProjectName: "spoke-project", Scope: tc.scope, Actor: "example-agent", Version: "test", StorageAdmin: admin, EnableTokenAdmin: true}
+			options := Options{Client: inertTestClient(t), Scope: tc.scope, Actor: "example-agent", Version: "test", StorageAdmin: admin, EnableTokenAdmin: true}
+			if tc.scope == nil {
+				options.ProjectID = 42
+				options.ProjectName = "spoke-project"
+			}
 			if tc.allSections {
 				for _, section := range toolSections(true, true) {
 					if tc.scope.Mode() != ScopeAll && (section.section == "teams" || section.section == "tokens") {
@@ -69,7 +69,7 @@ func TestProjectRequiredInToolSchemas(t *testing.T) {
 			if tc.allSections {
 				require.ElementsMatch(t, optional, optionalFound)
 			}
-			if tc.scope == two {
+			if tc.scope.Mode() == ScopeAll {
 				result := searchToolSession(t, session, "kata_create", 1)
 				require.Equal(t, "kata_create", result.Results[0].Name)
 				require.Contains(t, result.Results[0].Inputs, discoveredInput{Name: "project", Types: []string{"string"}, Required: true})
