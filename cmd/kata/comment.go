@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"net/http"
@@ -137,18 +138,35 @@ work.attention_msg, and add the needs-review label.`,
 			_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
 			return err
 		case outputAgent:
-			return printAgentMutation(cmd, "comment", bs, project.name, func(w io.Writer, _ agentIssueMutation) error {
-				return writeAgentField(w, "Comment", "appended")
+			return printAgentMutation(cmd, "comment", bs, project.name, func(w io.Writer, m agentIssueMutation) error {
+				return writeAgentField(w, "Comment", commentMutationDescription(m.Changed))
 			})
 		}
 		if !flags.Quiet {
-			_, err = fmt.Fprintln(cmd.OutOrStdout(), "comment appended")
+			var result struct {
+				Changed bool `json:"changed"`
+			}
+			if err := json.Unmarshal(bs, &result); err != nil {
+				return err
+			}
+			description := commentMutationDescription(result.Changed)
+			if result.Changed {
+				description = "comment " + description
+			}
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), description)
 			return err
 		}
 		return nil
 	}
 	cmd.AddCommand(newCommentEditCmd())
 	return cmd
+}
+
+func commentMutationDescription(changed bool) string {
+	if changed {
+		return "appended"
+	}
+	return "existing comment reused"
 }
 
 func newCommentEditCmd() *cobra.Command {
