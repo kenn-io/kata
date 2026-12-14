@@ -287,7 +287,8 @@ func TestExportProjectNotFound(t *testing.T) {
 
 			require.NoError(t, os.WriteFile(output, []byte("previous backup"), 0o600))
 			_, err = runCmdOutput(t, nil, "export", tc.flag, tc.value, "--output", output)
-			requireCLIError(t, err, ExitNotFound)
+			ce = requireCLIError(t, err, ExitNotFound)
+			assert.Equal(t, kindNotFound, ce.Kind)
 			data, err := os.ReadFile(output) //nolint:gosec // test fixture under TempDir
 			require.NoError(t, err)
 			assert.Equal(t, "previous backup", string(data))
