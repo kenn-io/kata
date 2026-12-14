@@ -27,20 +27,16 @@ var initialReconnectBackoff = time.Second
 
 // startSSE is the long-lived consumer goroutine. Loops over
 // readSSEStream, reconnects with exponential backoff (1s → 30s, capped),
-// and resumes via Last-Event-ID once at least one frame was emitted on
-// the prior connection.
+// and resumes via the Last-Event-ID of the latest durable event.
 //
-// We deliberately do NOT push sseConnected before readSSEStream returns
-// its first frame — readSSEStream emits sseConnected itself once a frame
-// arrives. Pushing optimistically here would flicker connected ↔
-// reconnecting on a flapping daemon: the user would see "connected" the
-// moment we issue the request, "reconnecting" on the inevitable error,
-// and so on per loop turn even though no frame ever made it through.
+// readSSEStream emits sseConnected after the daemon handshake or first
+// event arrives, never as soon as we issue the request. An idle stream
+// has no events, but its handshake is enough to cancel the grace timer.
 //
 // sseReconnecting is debounced by reconnectStatusGrace: armed on the
-// first disconnect of an outage, fired only if the reconnect hasn't
-// produced a frame within the grace window, and cancelled when the next
-// successful read produces its first frame (or on goroutine exit).
+// first disconnect of an outage, fired only if recovery takes longer than
+// the grace window, and cancelled when the next stream connects (or on
+// goroutine exit).
 //
 // publishConnected and the AfterFunc callback share a mutex so the two
 // state transitions cannot interleave: once a callback observes
@@ -140,20 +136,12 @@ func notifyStatus(ctx context.Context, sseCh chan<- tea.Msg, st sseConnState, ge
 
 // readSSEStream follows /api/v1/events/stream through the client's Events
 // iterator until disconnect. lastID rides Last-Event-ID for resume when >0.
-// connected is true once at least one frame was emitted so callers
-// reset their backoff only on a productive connection. A stream the
-// daemon closes returns kataclient.ErrEventStreamEnded.
+// A complete handshake or event establishes the stream and reports connected;
+// a response that closes without either leaves connected false. A stream
+// the daemon closes returns kataclient.ErrEventStreamEnded.
 //
-// sseConnected is pushed exactly once per connection, on the first
-// successful frame — never optimistically before a frame lands. A
-// connection that fails before any frame arrives produces no connected
-// status, only the reconnecting status the caller emits on disconnect.
-//
-// onConnect, when non-nil, is invoked on the first-frame transition and
-// owns the sseConnected publication (it is responsible for serializing
-// the send with any concurrent reconnect-status timer). When onConnect
-// is nil readSSEStream emits sseConnected directly — the path tests
-// take when driving readSSEStream without the startSSE wrapper.
+// On connection, onConnect owns publication of sseConnected (and ordering
+// against the reconnect timer). If nil, send the status directly.
 func readSSEStream(
 	ctx context.Context, hc *http.Client, base string, projectID *int64,
 	lastID int64, sseCh chan<- tea.Msg, updateLastID *int64, onConnect func(), gen ...uint64,
@@ -163,17 +151,18 @@ func readSSEStream(
 		return false, err
 	}
 	connected := false
-	for e, err := range apiClient.Events(ctx, kataclient.EventsOptions{ProjectID: projectID, LastEventID: lastID}) {
+	reportConnected := func() {
+		connected = true
+		if onConnect != nil {
+			onConnect()
+		} else {
+			notifyStatus(ctx, sseCh, sseConnected, firstGen(gen))
+		}
+	}
+	opts := kataclient.EventsOptions{ProjectID: projectID, LastEventID: lastID}
+	for e, err := range apiClient.EventsWithConnect(ctx, opts, reportConnected) {
 		if err != nil {
 			return connected, err
-		}
-		if !connected {
-			if onConnect != nil {
-				onConnect()
-			} else {
-				notifyStatus(ctx, sseCh, sseConnected, firstGen(gen))
-			}
-			connected = true
 		}
 		*updateLastID = e.ID
 		if !forwardFrame(ctx, sseCh, e, firstGen(gen)) {

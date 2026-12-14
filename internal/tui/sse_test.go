@@ -572,3 +572,73 @@ func newSSEMockServer(t *testing.T, handler http.HandlerFunc) *httptest.Server {
 	t.Cleanup(srv.Close)
 	return srv
 }
+
+// After a reset the daemon can accept the replay cursor and stay idle.
+// The handshake alone must clear the reconnecting badge without a new event.
+func TestSSE_IdleHandshakeClearsReconnectingAfterReset(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var ready atomic.Bool
+		projectID := int64(7)
+		const gen = uint64(5)
+		hc := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			switch r.Header.Get("Last-Event-ID") {
+			case "":
+				frame := formatSSEFrame(42, "sync.reset_required", `{"reset_after_id":42}`)
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(frame))}, nil
+			case "42":
+				if !ready.Load() {
+					return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+				}
+			default:
+				t.Errorf("Last-Event-ID on reconnect = %q, want 42", r.Header.Get("Last-Event-ID"))
+				return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+			}
+			reader, writer := io.Pipe()
+			go func() {
+				defer func() { _ = writer.Close() }()
+				_, _ = io.WriteString(writer, ": connected\n\n: keepalive\n\n")
+				<-r.Context().Done()
+			}()
+			return &http.Response{StatusCode: http.StatusOK, Body: reader}, nil
+		})}
+
+		ctx, cancel := context.WithCancel(t.Context())
+		ch := make(chan tea.Msg, 8)
+		done := make(chan struct{})
+		go func() {
+			startSSEForConnection(ctx, hc, "http://kata.invalid", &projectID, ch, gen)
+			close(done)
+		}()
+		defer func() {
+			cancel()
+			<-done
+		}()
+
+		for _, want := range []tea.Msg{
+			sseStatusMsg{gen: gen, state: sseConnected},
+			resetRequiredMsg{gen: gen},
+			sseStatusMsg{gen: gen, state: sseReconnecting},
+		} {
+			if got := drainOne(t, ch); got != want {
+				t.Fatalf("message = %#v, want %#v", got, want)
+			}
+		}
+
+		ready.Store(true)
+		want := sseStatusMsg{gen: gen, state: sseConnected}
+		select {
+		case got := <-ch:
+			if got != want {
+				t.Fatalf("message after idle handshake = %#v, want %#v", got, want)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("healthy idle stream did not clear reconnecting")
+		}
+		synctest.Wait()
+		select {
+		case got := <-ch:
+			t.Fatalf("handshake/keepalive produced unexpected message %#v", got)
+		default:
+		}
+	})
+}
