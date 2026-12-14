@@ -7,7 +7,8 @@ last_edited: 2026-12-14
 All notable changes to kata, grouped by release. Versioned releases start with
 0.5.0; earlier entries are a retroactive project history grouped by ISO week.
 
-## Unreleased
+## 0.27.0
+<small>2026-12-14</small>
 
 - Built-in search now uses Granite with 384 dimensions. Stock Nomic setups
   move in the background while keyword search remains available. Shared-project
