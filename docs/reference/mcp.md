@@ -732,12 +732,16 @@ Send `{ref, to, message}` to one exact `actor` or `actor/teammate` inbox.
 Messages must be nonblank and at most 1024 UTF-8 bytes. Optional `re` links a
 comment handle or UID that needs an answer. The daemon resolves that reference
 and fixes the sender's actor; `teammate` overrides the startup teammate, with
-an empty string suppressing it. Targeted identical retries make no change.
+an empty string suppressing it. Targeted identical retries make no change. Set `no_replace: true` on a direct
+send to preserve a held request and receive a conflict instead. The conflict
+names the held sender and message only when they are visible to the caller.
 `kata_notify` does not take a follow-up date; set one with a separate
 `kata_set_schedule` call.
 
 After handling a request, call `{ref, to, clear: true}` to remove only that
-recipient's slot. Clear cannot include `message`, `re`, `broadcast`, or
+recipient's slot. Add `if_from` with the sender actor you saw to clear only
+if that sender still holds the slot; a changed or invisible request is left
+unchanged. Clear cannot include `message`, `re`, `broadcast`, or
 `teammates`. To request attention from the daemon's bounded participant
 audience, use `broadcast: true` instead of `to`; optional `teammates: true`
 includes teammate inboxes. Broadcast retries remain rate limited.
