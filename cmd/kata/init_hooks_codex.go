@@ -43,7 +43,7 @@ func planInitCodexHooks(ctx context.Context, opts nativeAgentHookOptions) (nativ
 	}
 	defer func() { _ = root.Close() }()
 	plan.Warnings = append(plan.Warnings, codexConfigHooksWarnings(root)...)
-	if userPath == "" {
+	if userPath == "" || len(plan.Foreign) > 0 {
 		return plan, nil
 	}
 	if tracked {

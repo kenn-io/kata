@@ -53,3 +53,23 @@ func TestInitAgentHooksReportsForeignProjectHook(t *testing.T) {
 	require.Contains(t, results[0].Reason, "kata agent-hook install claude --local --replace")
 	require.False(t, nativeAgentHookPlanChanged(plan))
 }
+
+func TestInitCodexForeignHookPreservesWorkspaceContract(t *testing.T) {
+	isolateAgentHookHomes(t)
+	userCodexContractFixture(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".codex", "hooks.json")
+	before := `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"kata agent-contract-hook"}]},{"hooks":[{"type":"command","command":"kata agent-hook attention-native codex start","_managedBy":"fixture-manager:x"}]}]}}`
+	writeCodexFixture(t, path, before)
+	plan, results, err := planInitAgentHookSelection(t.Context(), []string{"codex"}, dir, true, "")
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Equal(t, "partial", results[0].State)
+	require.Contains(t, results[0].Reason, "fixture-manager")
+	changed, err := publishNativeAgentHookPlan(plan)
+	require.NoError(t, err)
+	require.False(t, changed)
+	after, err := os.ReadFile(path) //nolint:gosec // fixture under TempDir
+	require.NoError(t, err)
+	require.Equal(t, before, string(after))
+}
