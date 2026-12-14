@@ -1863,8 +1863,7 @@ func lookalikeCandidates(ctx context.Context, cfg ServerConfig, projectID int64,
 		}
 	}
 	// Close prose is history content. A caller with restricted reads may not
-	// see every event of an issue, so it gets no close message, as it gets no
-	// successor.
+	// see every event of an issue, so it gets no close message.
 	var closeMessages map[string]string
 	if len(closedUIDs) > 0 && !notificationReadRestricted(ctx) {
 		if closeMessages, err = cfg.DB.EffectiveCloseMessages(ctx, projectID, closedUIDs); err != nil {
