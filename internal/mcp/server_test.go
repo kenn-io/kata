@@ -92,9 +92,9 @@ func TestServerPublishesStartupSectionsInitially(t *testing.T) {
 		})
 	}
 	t.Run("serve startup tools", func(t *testing.T) {
-		toolNames := func(serve bool) []string {
+		toolNames := func(serve bool, scope *Scope) []string {
 			session := connectRawTestServerWithOptions(t, Options{
-				Client: inertTestClient(t), Scope: NewAllScope(), Actor: "example-agent", Version: "test-version",
+				Client: inertTestClient(t), Scope: scope, Actor: "example-agent", Version: "test-version",
 				StartupSections: ServeStartupSections(), ServeStartup: serve,
 			})
 			result, err := session.ListTools(t.Context(), nil)
@@ -105,14 +105,19 @@ func TestServerPublishesStartupSectionsInitially(t *testing.T) {
 			}
 			return names
 		}
-		served := toolNames(true)
+		served := toolNames(true, NewAllScope())
 		require.Contains(t, served, "kata_close")
 		require.Contains(t, served, "kata_projects")
+		require.Contains(t, served, "kata_project_create")
 		require.NotContains(t, served, "kata_reopen")
 		require.NotContains(t, served, "kata_project_show")
-		plain := toolNames(false)
+		plain := toolNames(false, NewAllScope())
 		require.NotContains(t, plain, "kata_close")
 		require.NotContains(t, plain, "kata_projects")
+		require.NotContains(t, plain, "kata_project_create")
+		bound, err := NewBoundScope(ProjectIdentity{ID: 42, Name: "spoke-project"})
+		require.NoError(t, err)
+		require.NotContains(t, toolNames(true, bound), "kata_project_create")
 	})
 	t.Run("combined sections", func(t *testing.T) {
 		session := connectRawTestServerWithOptions(t, Options{
@@ -165,16 +170,15 @@ func TestServerRejectsInvalidStartupSections(t *testing.T) {
 	}
 }
 
-func TestServeStartupCloseTaskAndListProjectsWithoutRefresh(t *testing.T) {
+func TestServeStartupCreateProjectCloseTaskAndListProjectsWithoutRefresh(t *testing.T) {
 	env := testenv.New(t)
-	_, err := env.DB.CreateProject(t.Context(), "example-project")
-	require.NoError(t, err)
 	client, err := kataclient.NewWithHTTPClient(env.URL, env.HTTP)
 	require.NoError(t, err)
 	session := connectRawTestServerWithOptions(t, Options{
 		Client: client, Scope: NewAllScope(), Actor: "example-agent", Version: "test",
 		StartupSections: ServeStartupSections(), ServeStartup: true,
 	})
+	callWorkflowTool(t, session, "kata_project_create", map[string]any{"name": "example-project"})
 	created := callWorkflowTool(t, session, "kata_create", map[string]any{
 		"project": "example-project", "title": "Fix the README", "idempotency_key": "fix-readme",
 	})
