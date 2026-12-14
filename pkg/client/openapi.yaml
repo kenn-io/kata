@@ -10385,11 +10385,6 @@ paths:
           schema:
             format: int64
             type: integer
-        - description: Filter events affecting this exact recipient inbox.
-          in: query
-          name: for
-          schema:
-            type: string
         - description: Exclusive resume cursor from the last received SSE id. Mutually exclusive with after_id.
           in: header
           name: Last-Event-ID

@@ -119,9 +119,6 @@ type StreamEventsQuery struct {
 
 	// ProjectID Optional project ID filter. Omit to stream all visible project events.
 	ProjectID *int64 `json:"project_id,omitempty"`
-
-	// For Filter events affecting this exact recipient inbox.
-	For *string `json:"for,omitempty"`
 }
 
 type GetFederationStatusQuery struct {

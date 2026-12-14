@@ -37,10 +37,6 @@ type EventsOptions struct {
 	// ProjectID limits the stream to one project. Nil streams every project the
 	// caller can see.
 	ProjectID *int64
-	// For filters to events that can change this exact recipient inbox.
-	// Reread the inbox on matching events, after reconnect, or after reset.
-	// Frames contain complete authorized events, not just inbox data.
-	For string
 	// LastEventID resumes after that event id, sent as Last-Event-ID. Zero
 	// replays from the beginning, or sends a reset if history exceeds the cap.
 	LastEventID int64
@@ -83,17 +79,7 @@ type ResetRequired struct {
 // connection should resume from Reset.ResetAfterID.
 func (c *Client) Events(ctx context.Context, opts EventsOptions) iter.Seq2[Event, error] {
 	return func(yield func(Event, error) bool) {
-		query := &generated.StreamEventsQuery{ProjectID: opts.ProjectID}
-		if opts.For != "" {
-			query.For = &opts.For
-		}
-		resp, err := c.StreamEventsRaw(ctx, &generated.StreamEventsRequestOptions{Query: query},
-			func(_ context.Context, req *http.Request) error {
-				if opts.LastEventID > 0 {
-					req.Header.Set("Last-Event-ID", strconv.FormatInt(opts.LastEventID, 10))
-				}
-				return nil
-			})
+		resp, err := c.openEvents(ctx, opts)
 		if err != nil {
 			yield(Event{}, err)
 			return
@@ -115,6 +101,16 @@ func (c *Client) Events(ctx context.Context, opts EventsOptions) iter.Seq2[Event
 			}
 		}
 	}
+}
+
+func (c *Client) openEvents(ctx context.Context, opts EventsOptions) (*http.Response, error) {
+	return c.StreamEventsRaw(ctx, &generated.StreamEventsRequestOptions{Query: &generated.StreamEventsQuery{ProjectID: opts.ProjectID}},
+		func(_ context.Context, req *http.Request) error {
+			if opts.LastEventID > 0 {
+				req.Header.Set("Last-Event-ID", strconv.FormatInt(opts.LastEventID, 10))
+			}
+			return nil
+		})
 }
 
 type frameReader struct {

@@ -371,11 +371,7 @@ func (a *mcpEventsAuthorized) LifecycleMayChangeInbox(ctx context.Context, issue
 	if issueScopeFromContext(ctx) != nil {
 		return true, nil
 	}
-	return issueHoldsInboxRequest(ctx, a.store, issueUID, recipient)
-}
-
-func issueHoldsInboxRequest(ctx context.Context, store db.Storage, issueUID, recipient string) (bool, error) {
-	issue, err := store.IssueByUID(ctx, issueUID, db.IncludeDeletedYes)
+	issue, err := a.store.IssueByUID(ctx, issueUID, db.IncludeDeletedYes)
 	if errors.Is(err, db.ErrNotFound) {
 		return false, nil
 	}

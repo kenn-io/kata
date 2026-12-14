@@ -234,12 +234,20 @@ To set request timeouts, pass `client.WithTransportOptions`.
 
 ## Read and watch an inbox
 
-Use the generated `ListInbox` method with `ListInboxRequestOptions` to page
-through `GET /api/v1/inbox`. Set `For` on `client.EventsOptions` to receive
-changes for the same exact recipient. Follow every `next_cursor` even on empty
-pages, and reread the inbox on matching events, after reconnecting, or on reset.
-Without a cursor, the stream replays history through the current head or sends
-a reset if the replay exceeds its cap. Frames contain complete authorized events.
+Use the generated `ListInbox` method to page through the exact recipient's
+inbox, following `next_cursor` even on empty pages. `WatchInbox` connects to
+the event stream and yields the initial inbox and later changed snapshots:
+
+```go
+for inbox, err := range api.WatchInbox(ctx, client.WatchInboxOptions{For: "coordinator/reviewer"}) {
+    if err != nil { return err }
+    _ = inbox // Requests plus identifiers of Oversized candidates
+}
+```
+
+The stream coalesces wakeups, so intermediate states can be missed. A change
+stored by a federation spoke before materialization can be missed until another
+frame or reconnect. Stream failures end the watch; start it again to reread.
 
 ## Follow the event stream
 

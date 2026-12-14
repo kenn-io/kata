@@ -99,12 +99,11 @@ func TestEventsSendsCursorAndProjectScope(t *testing.T) {
 	api, requests := eventsServer(t, "")
 	projectID := int64(7)
 
-	_, _ = collectEvents(t, api, EventsOptions{ProjectID: &projectID, LastEventID: 9, For: "coordinator/reviewer"})
+	_, _ = collectEvents(t, api, EventsOptions{ProjectID: &projectID, LastEventID: 9})
 
 	req := <-requests
 	assert.Equal(t, "9", req.Header.Get("Last-Event-ID"))
 	assert.Equal(t, "7", req.URL.Query().Get("project_id"))
-	assert.Equal(t, "coordinator/reviewer", req.URL.Query().Get("for"))
 	assert.Equal(t, "text/event-stream", req.Header.Get("Accept"))
 }
 

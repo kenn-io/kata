@@ -15,7 +15,6 @@ import (
 	"go.kenn.io/kata/internal/notification"
 	"go.kenn.io/kata/internal/testenv"
 	kataclient "go.kenn.io/kata/pkg/client"
-	"go.kenn.io/kata/pkg/client/generated"
 )
 
 // An inbox addresses exactly one recipient and contains only valid requests.
@@ -34,6 +33,9 @@ func TestInboxHTTPExactRecipient(t *testing.T) {
 		{"/api/v1/inbox?for=%20", 400, 0},
 		{"/api/v1/inbox?for=coordinator&limit=101", 400, 0},
 		{"/api/v1/inbox?for=coordinator&project_id=0", 400, 0},
+		{"/api/v1/inbox?for=coordinator&project_id=", 400, 0},
+		{"/api/v1/inbox?for=coordinator&project_id=-1", 400, 0},
+		{"/api/v1/inbox", 400, 0},
 	} {
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+tc.path, nil)
 		require.NoError(t, err)
@@ -53,27 +55,6 @@ func TestInboxHTTPExactRecipient(t *testing.T) {
 	}
 }
 
-// A filtered stream replays the recipient's notification and ignores others.
-func TestInboxStreamReplay(t *testing.T) {
-	env := testenv.New(t)
-	pid := mkProject(t, env, "", "inbox-stream")
-	issue := mkIssue(t, env, pid, "Request")
-	cursor, err := env.DB.MaxEventID(t.Context())
-	require.NoError(t, err)
-	path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/notifications", pid, issue.ShortID)
-	for _, recipient := range []string{"other", "reader"} {
-		resp, body := envDoRaw(t, env, http.MethodPost, path, map[string]any{"to": recipient, "message": "look", "actor": "sender"}, nil)
-		require.Equal(t, 200, resp.StatusCode, string(body))
-	}
-	resp := openSSE(t, env, fmt.Sprintf("after_id=%d&for=reader", cursor), nil)
-	t.Cleanup(func() { _ = resp.Body.Close() })
-	require.Equal(t, 200, resp.StatusCode)
-	frame, ok := newSSEFramer(resp.Body).Next(t, 2*time.Second)
-	require.True(t, ok)
-	require.Contains(t, frame.data, notification.MetadataKey("reader"))
-	require.NotContains(t, frame.data, notification.MetadataKey("other"))
-}
-
 func TestInboxScopedHiddenReference(t *testing.T) {
 	env, _, issue, hidden, _ := scopedReplyFixture(t, true)
 	raw, err := json.Marshal(map[string]string{"from": "sender", "message": "inspect", "re": hidden.UID})
@@ -85,64 +66,6 @@ func TestInboxScopedHiddenReference(t *testing.T) {
 	require.Equal(t, 200, resp.StatusCode, string(body))
 	require.NotContains(t, string(body), hidden.UID)
 	require.Contains(t, string(body), `"requests":[]`)
-}
-
-type inboxReadyTransport struct {
-	base  http.RoundTripper
-	ready chan struct{}
-}
-
-func (tr inboxReadyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	resp, err := tr.base.RoundTrip(req)
-	if err == nil && req.URL.Path == "/api/v1/events/stream" {
-		close(tr.ready)
-	}
-	return resp, err
-}
-
-// Exercise a real Go client connection and an HTTP notification on fixture data.
-func TestInboxGoClientLivePush(t *testing.T) {
-	env := testenv.New(t)
-	pid := mkProject(t, env, "", "inbox-client")
-	issue := mkIssue(t, env, pid, "Request")
-	cursor, err := env.DB.MaxEventID(t.Context())
-	require.NoError(t, err)
-	ready := make(chan struct{})
-	httpClient := &http.Client{Transport: inboxReadyTransport{base: http.DefaultTransport, ready: ready}}
-	client, err := kataclient.NewWithHTTPClient(env.URL, httpClient)
-	require.NoError(t, err)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	events := make(chan kataclient.Event, 1)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for event, err := range client.Events(ctx, kataclient.EventsOptions{For: "reader", LastEventID: cursor}) {
-			if err == nil {
-				events <- event
-			}
-			return
-		}
-	}()
-	defer func() { cancel(); <-done }()
-	select {
-	case <-ready:
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
-	path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/notifications", pid, issue.ShortID)
-	resp, body := envDoRaw(t, env, http.MethodPost, path, map[string]any{"to": "reader", "message": "look", "actor": "sender"}, nil)
-	require.Equal(t, 200, resp.StatusCode, string(body))
-	select {
-	case event := <-events:
-		require.Equal(t, "issue.metadata_updated", event.Type)
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
-	result, err := client.ListInbox(ctx, &generated.ListInboxRequestOptions{Query: &generated.ListInboxQuery{For: "reader"}})
-	require.NoError(t, err)
-	require.Len(t, result.Requests, 1)
-	require.Equal(t, "look", result.Requests[0].Message)
 }
 
 func TestInboxEmptyFilteredPageHasCursor(t *testing.T) {
@@ -175,34 +98,6 @@ func TestInboxEmptyFilteredPageHasCursor(t *testing.T) {
 	require.Contains(t, string(page.Requests[0]), `"broadcast":true`)
 }
 
-func TestInboxStreamRejectsBlankRecipient(t *testing.T) {
-	env := testenv.New(t)
-	resp := openSSE(t, env, "for=%20", nil)
-	defer func() { _ = resp.Body.Close() }()
-	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
-}
-
-func TestInboxStreamTitleReplay(t *testing.T) {
-	env := testenv.New(t)
-	pid := mkProject(t, env, "", "inbox-title")
-	selected := mkIssue(t, env, pid, "Selected")
-	other := mkIssue(t, env, pid, "Other")
-	_, err := env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: selected.ID, Actor: "sender", Patch: map[string]jsontext.Value{notification.MetadataKey("reader"): jsontext.Value(`{"from":"sender","message":"look"}`)}})
-	require.NoError(t, err)
-	cursor, err := env.DB.MaxEventID(t.Context())
-	require.NoError(t, err)
-	for _, issue := range []db.Issue{other, selected} {
-		_, _, _, err := env.DB.EditIssue(t.Context(), db.EditIssueParams{IssueID: issue.ID, Actor: "sender", Title: new("Renamed")})
-		require.NoError(t, err)
-	}
-	resp := openSSE(t, env, fmt.Sprintf("after_id=%d&for=reader", cursor), nil)
-	defer func() { _ = resp.Body.Close() }()
-	frame, ok := newSSEFramer(resp.Body).Next(t, 2*time.Second)
-	require.True(t, ok)
-	require.Contains(t, frame.data, selected.UID)
-	require.Contains(t, frame.data, "Renamed")
-}
-
 func TestInboxProjectAndLifecycle(t *testing.T) {
 	env := testenv.New(t)
 	firstProject := mkProject(t, env, "", "inbox-one")
@@ -226,9 +121,110 @@ func TestInboxProjectAndLifecycle(t *testing.T) {
 	check("/api/v1/inbox?for=reader", second.UID, first.UID)
 }
 
-func TestInboxStreamRejectsRepeatedRecipient(t *testing.T) {
+// The initial snapshot establishes readiness before a real HTTP notification.
+func TestInboxGoClientLivePush(t *testing.T) {
 	env := testenv.New(t)
-	resp := openSSE(t, env, "for=reader&for=other", nil)
-	defer func() { _ = resp.Body.Close() }()
-	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	pid := mkProject(t, env, "", "inbox-client")
+	issue := mkIssue(t, env, pid, "Request")
+	client, err := kataclient.NewWithHTTPClient(env.URL, http.DefaultClient)
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	snapshots := make(chan kataclient.Inbox)
+	errs := make(chan error, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for inbox, err := range client.WatchInbox(ctx, kataclient.WatchInboxOptions{For: "reader"}) {
+			if err != nil {
+				errs <- err
+				return
+			}
+			select {
+			case snapshots <- inbox:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	defer func() { cancel(); <-done }()
+	next := func() kataclient.Inbox {
+		t.Helper()
+		select {
+		case inbox := <-snapshots:
+			return inbox
+		case err := <-errs:
+			t.Fatal(err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		return kataclient.Inbox{}
+	}
+	require.Empty(t, next().Requests)
+	path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/notifications", pid, issue.ShortID)
+	resp, body := envDoRaw(t, env, http.MethodPost, path, map[string]any{"to": "reader", "message": "look", "actor": "sender"}, nil)
+	require.Equal(t, 200, resp.StatusCode, string(body))
+	inbox := next()
+	require.Len(t, inbox.Requests, 1)
+	require.Equal(t, "look", inbox.Requests[0].Message)
+	resp, body = envDoRaw(t, env, http.MethodPatch, fmt.Sprintf("/api/v1/projects/%d/issues/%s", pid, issue.ShortID), map[string]any{"title": "Renamed", "actor": "sender"}, nil)
+	require.Equal(t, 200, resp.StatusCode, string(body))
+	renamed := next()
+	require.Len(t, renamed.Requests, 1)
+	require.Equal(t, "Renamed", renamed.Requests[0].Title)
+}
+
+func TestInboxWatchScopedReplacement(t *testing.T) {
+	env, project, issue, hidden, visible := scopedReplyFixture(t, true)
+	_, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "writer-token", Actor: "writer", AdminActor: db.BootstrapActor})
+	require.NoError(t, err)
+	path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/notifications", project.ID, issue.ShortID)
+	write := func(ref string) {
+		t.Helper()
+		resp, body := envDoRaw(t, env, http.MethodPost, path, map[string]any{"to": "reader", "re": ref, "message": "look"}, map[string]string{"Authorization": "Bearer writer-token"})
+		require.Equal(t, 200, resp.StatusCode, string(body))
+	}
+	write(visible.UID)
+	client, err := kataclient.NewWithHTTPClient(env.URL, http.DefaultClient, kataclient.WithRequestEditor(func(_ context.Context, req *http.Request) error {
+		req.Header.Set("Authorization", "Bearer worker-token")
+		return nil
+	}))
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	snapshots := make(chan kataclient.Inbox)
+	errs := make(chan error, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for inbox, err := range client.WatchInbox(ctx, kataclient.WatchInboxOptions{For: "reader"}) {
+			if err != nil {
+				errs <- err
+				return
+			}
+			select {
+			case snapshots <- inbox:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	defer func() { cancel(); <-done }()
+	next := func() kataclient.Inbox {
+		t.Helper()
+		select {
+		case inbox := <-snapshots:
+			return inbox
+		case err := <-errs:
+			t.Fatal(err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		return kataclient.Inbox{}
+	}
+	require.Len(t, next().Requests, 1)
+	write(hidden.UID)
+	require.Empty(t, next().Requests)
+	write(visible.UID)
+	require.Len(t, next().Requests, 1)
 }
