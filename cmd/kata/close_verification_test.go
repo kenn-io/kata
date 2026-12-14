@@ -152,7 +152,7 @@ func TestCloseAgentEvidenceSummaries(t *testing.T) {
 				claimUID = response.Comment.UID
 				commentUIDs = append(commentUIDs, claimUID)
 				claim = "c:" + commentref.Handles(commentUIDs)[claimUID]
-				out, err = executeCloseAttachmentCLI(t, env.URL, "--as", "bob", "comment", issue.ShortID, "--"+tc.verdict, claimUID, "-m", "I checked all gauge readings and compared every row.", "--json")
+				out, err = executeCloseAttachmentCLI(t, env.URL, "--as", "bob", "comment", issue.ShortID, "--"+tc.verdict, claim, "-m", "I checked all gauge readings and compared every row.", "--json")
 				require.NoError(t, err, out)
 				require.NoError(t, json.Unmarshal([]byte(out), &response))
 				commentUIDs = append(commentUIDs, response.Comment.UID)
@@ -160,7 +160,7 @@ func TestCloseAgentEvidenceSummaries(t *testing.T) {
 			}
 			args := []string{"--as", "alice", "close", issue.ShortID}
 			for _, flag := range tc.flags {
-				args = append(args, strings.ReplaceAll(flag, "$claim", claimUID))
+				args = append(args, strings.ReplaceAll(flag, "$claim", claim))
 			}
 			args = append(args, "--agent", "--message", "Compared the gauge readings to every entry in the synthetic daily log.")
 			out, err := executeCloseAttachmentCLI(t, env.URL, args...)
@@ -172,12 +172,6 @@ func TestCloseAgentEvidenceSummaries(t *testing.T) {
 			}
 			require.NoError(t, json.Unmarshal([]byte(shown), &snapshot))
 			require.Len(t, snapshot.CloseEvidence, len(tc.expected))
-			var evidenceLines []string
-			for _, line := range strings.Split(out, "\n") {
-				if strings.HasPrefix(line, "Evidence: ") {
-					evidenceLines = append(evidenceLines, line)
-				}
-			}
 			var wantLines []string
 			for i, expected := range tc.expected {
 				expected = strings.ReplaceAll(expected, "$claim", claim)
@@ -198,7 +192,7 @@ func TestCloseAgentEvidenceSummaries(t *testing.T) {
 				}
 				wantLines = append(wantLines, "Evidence: "+expected)
 			}
-			assert.Equal(t, wantLines, evidenceLines)
+			assert.Equal(t, wantLines, closeEvidenceLines(out))
 			assert.NotContains(t, out, root)
 			assert.NotContains(t, out, "synthetic log")
 		})
@@ -234,13 +228,17 @@ func TestCloseAgentEvidenceWithIssueScopedToken(t *testing.T) {
 	t.Setenv("KATA_AUTH_TOKEN", "worker-token")
 	out, err := executeCloseAttachmentCLI(t, env.URL, "close", issue.ShortID, "--done", "--confirmed", claim.UID, "--file", "logs:gauge.txt", "--test", "true", "--agent", "--message", "Compared all gauge readings against the synthetic daily log.")
 	require.NoError(t, err, out)
+	require.Equal(t, []string{"Evidence: confirmed:" + claim.UID, "Evidence: test:true", "Evidence: file:logs:gauge.txt"}, closeEvidenceLines(out))
+	require.NotContains(t, out, root)
+	require.NotContains(t, out, "synthetic log")
+}
+
+func closeEvidenceLines(out string) []string {
 	var lines []string
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		if strings.HasPrefix(line, "Evidence: ") {
 			lines = append(lines, line)
 		}
 	}
-	require.Equal(t, []string{"Evidence: confirmed:" + claim.UID, "Evidence: test:true", "Evidence: file:logs:gauge.txt"}, lines)
-	require.NotContains(t, out, root)
-	require.NotContains(t, out, "synthetic log")
+	return lines
 }
