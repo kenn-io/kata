@@ -1,0 +1,1 @@
+Add idx_events_close_idempotency so a keyed close checks its key without reading the project's whole event history.

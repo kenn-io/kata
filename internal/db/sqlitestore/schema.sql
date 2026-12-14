@@ -251,6 +251,9 @@ CREATE INDEX idx_events_content_hash ON events(content_hash);
 CREATE INDEX idx_events_idempotency
   ON events(project_id, json_extract(payload, '$.idempotency_key'), created_at)
   WHERE type = 'issue.created' AND json_extract(payload, '$.idempotency_key') IS NOT NULL;
+CREATE INDEX idx_events_close_idempotency
+  ON events(project_id, json_extract(payload, '$.idempotency_key'), created_at)
+  WHERE type = 'issue.closed' AND json_extract(payload, '$.idempotency_key') IS NOT NULL;
 
 CREATE TABLE api_tokens (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,
