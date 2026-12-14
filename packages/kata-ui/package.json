@@ -38,18 +38,18 @@
     "@kenn-io/kit-ui": "github:kenn-io/kit-ui#d3487817a854e13ed7d17a8b5d9e9125f7fadf0d"
   },
   "devDependencies": {
-    "@eslint/js": "9.39.2",
+    "@eslint/js": "9.39.5",
     "@sveltejs/vite-plugin-svelte": "7.1.2",
     "@testing-library/svelte": "5.4.2",
-    "@types/node": "24.10.0",
-    "eslint": "9.39.2",
-    "eslint-plugin-svelte": "3.15.0",
+    "@types/node": "24.19.4",
+    "eslint": "9.39.5",
+    "eslint-plugin-svelte": "3.24.1",
     "globals": "16.5.0",
     "jsdom": "29.1.1",
-    "svelte": "5.56.3",
-    "svelte-check": "4.6.0",
+    "svelte": "5.60.2",
+    "svelte-check": "4.7.9",
     "typescript": "5.9.3",
-    "typescript-eslint": "8.54.0",
+    "typescript-eslint": "8.74.0",
     "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
     "vite-plus": "1.8.0",
     "vitest": "5.1.1"
@@ -57,5 +57,5 @@
   "peerDependencies": {
     "svelte": "^5.56.3"
   },
-  "packageManager": "bun@1.4.4"
+  "packageManager": "bun@1.4.5"
 }
