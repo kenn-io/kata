@@ -1273,8 +1273,6 @@
       {#if connectionStatus === 'Connection unavailable' || (stale && connectionStatus === 'Reconnecting')}
         <Button
           size="sm"
-          tone="info"
-          surface="solid"
           label="Retry"
           disabled={loading}
           onclick={() => void onRetryConnection()}

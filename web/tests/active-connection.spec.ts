@@ -51,7 +51,7 @@ test('read-only notices remain visible', async ({ page, kata }) => {
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
 
-  test('the banner Retry button is easy to see and tap', async ({ page, kata }) => {
+  test('the banner Retry button is easy to read and tap', async ({ page, kata }) => {
     await kata.launch(page)
     await page.route('**/api/v1/**', (route) => route.abort())
     await page.evaluate(() => window.dispatchEvent(new Event('focus')))
@@ -75,15 +75,15 @@ test.describe('on a phone', () => {
         return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!
       }
       const buttonBox = button.getBoundingClientRect()
-      const bannerFill = getComputedStyle(banner).backgroundColor
+      const label = getComputedStyle(button).color
       const buttonFill = getComputedStyle(button).backgroundColor
-      const [light, dark] = [luminance(bannerFill), luminance(buttonFill)].sort((a, b) => b - a)
+      const [light, dark] = [luminance(label), luminance(buttonFill)].sort((a, b) => b - a)
       return {
         height: buttonBox.height,
         contrast: (light! + 0.05) / (dark! + 0.05),
       }
     })
     expect(layout.height).toBeGreaterThanOrEqual(44)
-    expect(layout.contrast).toBeGreaterThanOrEqual(3)
+    expect(layout.contrast).toBeGreaterThanOrEqual(4.5)
   })
 })
