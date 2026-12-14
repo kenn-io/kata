@@ -50,7 +50,9 @@ func newStatusCmd() *cobra.Command {
 		Long: `Print the issue's identity, current owner, your local actor, and its
 ownership hold: closed, active, expired, pending, assigned, or unassigned.
 On a push-enabled spoke, timed_claim_actor shows the enrollment actor used
-for claim --ttl when it differs from your local actor.
+for claim --ttl when it differs from your local actor. Kata omits this field
+when federation status is unavailable. Seeing it does not guarantee permission
+to claim.
 Use it before claim or unassign; kata show's "by <name>" line is the author,
 not the owner. Schedules, someday, and blockers appear in kata show.`,
 		Example: `  kata status abc4 --agent`,

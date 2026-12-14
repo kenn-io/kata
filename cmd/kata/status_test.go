@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -169,6 +170,18 @@ func TestStatusForwardedTimedClaimActor(t *testing.T) {
 	assert.Equal(t, "bob", got["actor"])
 	assert.Equal(t, "alice", got["timed_claim_actor"])
 	assert.NotContains(t, runCLIAs(t, env, dir, "alice", "status", ref, "--agent"), "timed_claim_actor")
+
+	env.URL = interceptingProxy(t, env, func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != "/api/v1/projects/"+itoa(project.ID)+"/federation/status" {
+			return false
+		}
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return true
+	})
+	restricted := runCLIAs(t, env, dir, "bob", "status", ref, "--agent")
+	assert.Contains(t, restricted, "actor=bob actor_source=flag auth=none")
+	assert.Contains(t, restricted, "hold=unassigned")
+	assert.NotContains(t, restricted, "timed_claim_actor")
 }
 
 func TestStatusDirectHubTimedClaimActor(t *testing.T) {
