@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
+	"go.kenn.io/kata/pkg/client/generated"
 )
 
 type issueStatusProjection struct {
@@ -23,6 +24,7 @@ type issueStatusProjection struct {
 	ActorSource         string     `json:"actor_source"`
 	Auth                string     `json:"auth"`
 	Instance            string     `json:"instance"`
+	TimedClaimActor     string     `json:"timed_claim_actor,omitempty"`
 	Owner               *string    `json:"owner,omitempty"`
 	AssignmentExpiresOn *time.Time `json:"assignment_expires_on,omitempty"`
 	Hold                string     `json:"hold"`
@@ -45,8 +47,10 @@ func newStatusCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "status <issue-ref>",
 		Short: "show owner, your actor, and claim hold for one issue",
-		Long: `Print the issue's identity, current owner, your effective actor, and its
+		Long: `Print the issue's identity, current owner, your local actor, and its
 ownership hold: closed, active, expired, pending, assigned, or unassigned.
+On a push-enabled spoke, timed_claim_actor shows the enrollment actor used
+for claim --ttl when it differs from your local actor.
 Use it before claim or unassign; kata show's "by <name>" line is the author,
 not the owner. Schedules, someday, and blockers appear in kata show.`,
 		Example: `  kata status abc4 --agent`,
@@ -118,6 +122,9 @@ func runIssueStatus(cmd *cobra.Command, issueRef string) error {
 			show.Lease, show.PendingLeases, now),
 		PendingLeaseCount: len(show.PendingLeases),
 	}
+	if bound := forwardedTimedClaimActor(ctx, client, baseURL, show.Issue.ProjectID); bound != actor {
+		projection.TimedClaimActor = bound
+	}
 	if show.Lease != nil {
 		projection.Holder = show.Lease.Holder
 		projection.HolderInstance = show.Lease.HolderInstanceUID
@@ -125,6 +132,28 @@ func runIssueStatus(cmd *cobra.Command, issueRef string) error {
 		projection.ExpiresAt = show.Lease.ExpiresAt
 	}
 	return printIssueStatus(cmd, projection)
+}
+
+// Federation status is optional: a scoped caller may be able to read the
+// issue without access to its project's federation settings.
+func forwardedTimedClaimActor(ctx context.Context, client *http.Client, baseURL string, projectID int64) string {
+	apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
+	if err != nil {
+		return ""
+	}
+	body, err := apiClient.GetProjectFederationStatus(ctx, &generated.GetProjectFederationStatusRequestOptions{
+		PathParams: &generated.GetProjectFederationStatusPath{ProjectID: projectID},
+		Query:      &generated.GetProjectFederationStatusQuery{Compact: new(true), OmitErrors: new(true)},
+	})
+	if err != nil || body == nil {
+		return ""
+	}
+	for _, status := range body.Statuses {
+		if status.ProjectID == projectID && status.Role == "spoke" && status.Enabled && status.PushEnabled && status.BoundActor != nil {
+			return *status.BoundActor
+		}
+	}
+	return ""
 }
 
 func getInstanceStatus(ctx context.Context, client *http.Client, baseURL string, out any) error {
@@ -197,6 +226,7 @@ func printIssueStatusAgent(out io.Writer, status issueStatusProjection) error {
 		agentRowField("actor_source", status.ActorSource),
 		agentRowField("auth", status.Auth),
 		agentRowField("instance", status.Instance),
+		agentOptionalRowField("timed_claim_actor", optionalStatusString(status.TimedClaimActor)),
 		agentOptionalRowField("owner", status.Owner),
 	}
 	if status.AssignmentExpiresOn != nil {
@@ -247,6 +277,11 @@ func printIssueStatusHuman(out io.Writer, status issueStatusProjection) error {
 		textsafe.Line(status.Actor), textsafe.Line(status.ActorSource),
 		textsafe.Line(status.Auth), textsafe.Line(status.Instance)); err != nil {
 		return err
+	}
+	if status.TimedClaimActor != "" {
+		if _, err := fmt.Fprintln(out, "timed claim actor:", textsafe.Line(status.TimedClaimActor)); err != nil {
+			return err
+		}
 	}
 	if status.Owner != nil && *status.Owner != "" {
 		if _, err := fmt.Fprintln(out, "owner:", textsafe.Line(*status.Owner)); err != nil {

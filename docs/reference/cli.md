@@ -890,7 +890,7 @@ evidence keeps the newest 50 replies per kind, marks incomplete results with
 `backlinks_truncated` in JSON and agent output, and notes in human output that
 more replies may be available.
 
-`kata status` reports the issue status and revision, daemon identity, effective
+`kata status` reports the issue status and revision, daemon identity, local
 actor, issue owner, and federation lease. Its `hold` value is `active`,
 `expired`, `pending`, `assigned`, `unassigned`, or `closed`. A value of
 `assigned` means the open issue has an owner without a live or pending lease,
@@ -901,6 +901,12 @@ leases; the lease-status API returns authoritative lease state. For expiry
 behavior, see [Federation](../operations/federation.md#leases-and-write-gates).
 JSON output is a flat projection of these same fields; use `kata show` for the
 complete issue.
+
+On a push-enabled spoke, `kata status` also shows `timed_claim_actor` when
+the project's enrollment actor differs from your local `actor`. A direct
+hub uses that enrollment actor as the owner for `kata claim --ttl`, even
+when you pass `--as`. If the daemon cannot provide project federation
+status, Kata omits this field.
 
 The revision advances when ownership or open/closed status changes. A dispatcher
 can read `status --json` and pass that revision to `meta set --if-match` to
