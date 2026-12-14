@@ -8,6 +8,7 @@ import (
 	"iter"
 	"reflect"
 	"slices"
+	"time"
 
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -29,13 +30,15 @@ type WatchInboxOptions struct {
 // differs. Frames coalesce, so intermediate states can be missed. A federated
 // change stored before materialization can be missed until another frame or a
 // reconnect. Oversized requests appear only as identifiers. Break or cancel to
-// stop; stream and read errors are yielded as the final error.
+// stop; stream and read errors are yielded as the final error. Repeated resets
+// at the same position reconnect with bounded, cancellable backoff.
 func (c *Client) WatchInbox(ctx context.Context, opts WatchInboxOptions) iter.Seq2[Inbox, error] {
 	return func(yield func(Inbox, error) bool) {
 		var previous Inbox
 		havePrevious := false
 		var cursor int64
 		var lastReset *int64
+		var resetDelay time.Duration
 		for {
 			reconnect := func() bool {
 				streamCtx, cancel := context.WithCancel(ctx)
@@ -125,8 +128,13 @@ func (c *Client) WatchInbox(ctx context.Context, opts WatchInboxOptions) iter.Se
 							return false
 						}
 						if lastReset != nil && *lastReset == reset.ResetAfterID {
-							yield(Inbox{}, fmt.Errorf("inbox stream repeatedly reset to %d", reset.ResetAfterID))
-							return false
+							if resetDelay == 0 {
+								resetDelay = 100 * time.Millisecond
+							} else {
+								resetDelay = min(resetDelay*2, time.Second)
+							}
+						} else {
+							resetDelay = 0
 						}
 						cursor = reset.ResetAfterID
 						lastReset = &cursor
@@ -136,6 +144,16 @@ func (c *Client) WatchInbox(ctx context.Context, opts WatchInboxOptions) iter.Se
 			}()
 			if !reconnect {
 				return
+			}
+			if resetDelay > 0 {
+				timer := time.NewTimer(resetDelay)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					yield(Inbox{}, ctx.Err())
+					return
+				case <-timer.C:
+				}
 			}
 		}
 	}

@@ -82,14 +82,18 @@ func TestWatchInboxConsumerPanicClosesStream(t *testing.T) {
 
 func TestWatchInboxResetAndPages(t *testing.T) {
 	var streams atomic.Int32
-	pagesDone := make(chan struct{}, 2)
-	cursors := make(chan string, 2)
+	pagesDone := make(chan struct{}, 3)
+	cursors := make(chan string, 3)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/events/stream" {
-			streams.Add(1)
+			connection := streams.Add(1)
 			cursors <- r.Header.Get("Last-Event-ID")
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.(http.Flusher).Flush()
+			if connection == 3 {
+				<-r.Context().Done()
+				return
+			}
 			// Wait for the first page on each connection, so the reset cannot race
 			// ahead of the initial snapshot.
 			select {
@@ -106,7 +110,11 @@ func TestWatchInboxResetAndPages(t *testing.T) {
 			_, _ = io.WriteString(w, `{"recipient":"reader","requests":[{"issue_uid":"one"}],"complete":false,"truncated":true,"next_cursor":"next"}`)
 			return
 		}
-		_, _ = io.WriteString(w, `{"recipient":"reader","requests":[{"issue_uid":"two"}],"oversized":["p#large"],"complete":true,"truncated":false}`)
+		if streams.Load() >= 3 {
+			_, _ = io.WriteString(w, `{"recipient":"reader","requests":[{"issue_uid":"changed"}],"oversized":["p#large"],"complete":true,"truncated":false}`)
+		} else {
+			_, _ = io.WriteString(w, `{"recipient":"reader","requests":[{"issue_uid":"two"}],"oversized":["p#large"],"complete":true,"truncated":false}`)
+		}
 		pagesDone <- struct{}{}
 	}))
 	t.Cleanup(server.Close)
@@ -114,18 +122,72 @@ func TestWatchInboxResetAndPages(t *testing.T) {
 	require.NoError(t, err)
 	var snapshots []Inbox
 	for inbox, err := range c.WatchInbox(t.Context(), WatchInboxOptions{For: "reader"}) {
-		if err != nil {
-			require.ErrorContains(t, err, "repeatedly reset")
+		require.NoError(t, err)
+		snapshots = append(snapshots, inbox)
+		if len(snapshots) == 2 {
 			break
 		}
-		snapshots = append(snapshots, inbox)
 	}
-	require.Len(t, snapshots, 1)
+	require.Len(t, snapshots, 2)
 	require.Len(t, snapshots[0].Requests, 2)
 	require.Equal(t, []string{"p#large"}, snapshots[0].Oversized)
-	require.EqualValues(t, 2, streams.Load())
+	require.Equal(t, "changed", snapshots[1].Requests[1].IssueUID)
+	require.EqualValues(t, 3, streams.Load())
 	require.Empty(t, <-cursors)
 	require.Equal(t, "42", <-cursors)
+	require.Equal(t, "42", <-cursors)
+}
+
+func TestWatchInboxCancelDuringResetBackoff(t *testing.T) {
+	var streams atomic.Int32
+	disconnected := make(chan struct{}, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/events/stream" {
+			streams.Add(1)
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "id: 42\nevent: sync.reset_required\ndata: {\"reset_after_id\":42}\n\n")
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+			disconnected <- struct{}{}
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"recipient":"reader","requests":[],"complete":true,"truncated":false}`)
+	}))
+	t.Cleanup(server.Close)
+	c, err := NewWithHTTPClient(server.URL, server.Client())
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	finished := make(chan error, 1)
+	go func() {
+		for _, err := range c.WatchInbox(ctx, WatchInboxOptions{For: "reader"}) {
+			if err != nil {
+				finished <- err
+				return
+			}
+		}
+	}()
+	for range 2 {
+		select {
+		case <-disconnected:
+		case <-time.After(10 * time.Second):
+			t.Fatal("stream was not released")
+		}
+	}
+	select {
+	case err := <-finished:
+		t.Fatalf("watch stopped before cancellation: %v", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+	require.EqualValues(t, 2, streams.Load(), "reconnect must be delayed")
+	cancel()
+	select {
+	case err := <-finished:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(10 * time.Second):
+		t.Fatal("cancellation did not interrupt backoff")
+	}
 }
 
 func TestWatchInboxReportsStreamEnd(t *testing.T) {
