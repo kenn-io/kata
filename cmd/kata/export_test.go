@@ -445,6 +445,12 @@ func TestExportActiveProfileInAnotherHome(t *testing.T) {
 	assert.NoFileExists(t, output)
 
 	t.Setenv("KATA_DSN", path)
+	runtimeDir := filepath.Join(profileHome, "runtime")
+	require.NoDirExists(t, runtimeDir)
+	_, err = runCmdOutput(t, nil, "export", "--output", filepath.Join(home, "offline.jsonl"))
+	require.NoError(t, err)
+	assert.NoDirExists(t, runtimeDir)
+
 	t.Setenv("KATA_HOME", profileHome)
 	addr, cleanup := pipeServer(t)
 	t.Cleanup(cleanup)

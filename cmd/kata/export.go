@@ -230,7 +230,9 @@ func refuseRunningDaemon(ctx context.Context, profileHome string) error {
 	if profileNS.DataDir == ns.DataDir {
 		return nil
 	}
-	return refuseRunningDaemonIn(ctx, profileNS.DataDir, message)
+	// Probing another home must not create or repair its runtime metadata.
+	_, running, err := client.DiscoverResolvedReadOnly(ctx, profileNS.DataDir)
+	return runningDaemonError(running, err, message)
 }
 
 func refuseRunningDaemonWithMessage(ctx context.Context, message string) error {
@@ -242,11 +244,15 @@ func refuseRunningDaemonWithMessage(ctx context.Context, message string) error {
 }
 
 func refuseRunningDaemonIn(ctx context.Context, dataDir, message string) error {
-	_, ok, err := client.Discover(ctx, dataDir)
+	_, running, err := client.Discover(ctx, dataDir)
+	return runningDaemonError(running, err, message)
+}
+
+func runningDaemonError(running bool, err error, message string) error {
 	if err != nil {
 		return cliDaemonTargetError(err)
 	}
-	if ok {
+	if running {
 		return &cliError{
 			Message:  message,
 			Kind:     kindValidation,
