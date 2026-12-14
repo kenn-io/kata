@@ -624,6 +624,10 @@ func TestWaitBatchIdentifiesBadRefs(t *testing.T) {
 	assert.JSONEq(t, `{"error":{"kind":"not_found","code":"issue_not_found","message":"zzzz: issue not found","exit_code":4}}`, run("zzzz", "--json"))
 	assert.Equal(t, "ERR wait not_found: \"kata\\n#zzzz\": issue not found\n", run("kata\n#zzzz", "--agent"))
 	assert.Equal(t, "ERR wait not_found: cannot resolve refs: \"kata\\n#zzzz\", zzzy\n", run("kata\n#zzzz", "zzzy", "--agent"))
+	assert.JSONEq(t, `{"error":{"kind":"not_found","code":"issue_not_found","message":"kata\r#zzzz: issue not found","exit_code":4}}`,
+		run("kata\r#zzzz", "--json"))
+	assert.JSONEq(t, `{"error":{"kind":"not_found","message":"cannot resolve refs: kata\r#zzzz, zzzy","exit_code":4}}`,
+		run("kata\r#zzzz", "zzzy", "--json"))
 }
 
 func TestWaitAnySucceedsWhenOtherRefAlreadySatisfiedBadRefLast(t *testing.T) {
