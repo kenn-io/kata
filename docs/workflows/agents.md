@@ -765,8 +765,8 @@ and readers only see authorized comments and links.
 
 ```sh
 kata show abc4 --thread c:xbzxrq
-kata show abc4 --inbound coordinator
-kata show abc4 --inbound coordinator --kind refute
+kata show abc4 --inbound=coordinator
+kata show abc4 --inbound=coordinator --kind refute
 kata show abc4 --since c:xbzxrq
 ```
 
@@ -774,8 +774,9 @@ kata show abc4 --since c:xbzxrq
 project in chronological order. It is cycle-safe, caps output at 50 comments,
 and states when results are truncated. `--inbound [<actor>[/<teammate>]]` finds
 comments anywhere in the project that link to that author's comments on this
-issue. Combine either view with `--kind <reply|confirm|refute|supersede>` to
-filter by kind.
+issue. The actor is optional: use `--inbound` for your own actor, or attach
+an explicit actor with `=`, for example `--inbound=coordinator`. Combine
+either view with `--kind <reply|confirm|refute|supersede>` to filter by kind.
 
 `--since <cref>` reads comments after that handle in `(created_at, uid)` order.
 A late federated comment can sort before the handle, so use the inbox to learn
@@ -868,7 +869,7 @@ and the coordinator reads its exact inbox and inbound links:
 kata inbox --for coordinator
 kata wait abc4 --until reply --timeout 5m
 kata inbox --for coordinator
-kata show abc4 --inbound coordinator
+kata show abc4 --inbound=coordinator
 ```
 
 `wait --until reply` watches for changes to the waiter's notification slot after
