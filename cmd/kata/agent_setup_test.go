@@ -146,6 +146,42 @@ func TestAgentSetupAndAgentHookInstallKeepCodexHooks(t *testing.T) {
 	require.Contains(t, out, "unchanged")
 }
 
+func TestAgentSetupAcceptsPortableCodexHooks(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	installCodexAgentFixture(t, "trusted")
+	dir := t.TempDir()
+	running, err := os.Executable()
+	require.NoError(t, err)
+	name := executableName("kata")
+	if err := os.Symlink(running, filepath.Join(dir, name)); err != nil {
+		t.Skipf("stable executable alias is unavailable: %v", err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("TEST_HOOK_TRUST", "trusted")
+	_, err = runHookSetup(t, "install", "codex", "--executable", name)
+	require.NoError(t, err)
+	path := filepath.Join(home, "codex", "hooks.json")
+	// Simulate the same config synced to this machine without Kit's local
+	// ownership record, as happens when a separate configurator writes it.
+	if err := os.Remove(filepath.Join(filepath.Dir(path), ".hooks.json.agenthook")); !os.IsNotExist(err) {
+		require.NoError(t, err)
+	}
+	before, err := os.ReadFile(path) //nolint:gosec // Hook fixture under TempDir.
+	require.NoError(t, err)
+
+	report, err := runAgentSetup(t, "codex", "--check")
+	require.NoError(t, err, report.Rows)
+	require.Equal(t, "ok", report.Rows[0].State)
+	check := doctorAgent(t.Context(), "codex")
+	require.Equal(t, "ok", string(check.Status), check.Summary)
+
+	report, err = runAgentSetup(t, "codex")
+	require.NoError(t, err, report.Rows)
+	after, err := os.ReadFile(path) //nolint:gosec // Hook fixture under TempDir.
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+}
+
 func TestAgentSetupCheckDoesNotInstall(t *testing.T) {
 	home := isolateAgentHookHomes(t)
 	path := filepath.Join(home, "claude", "settings.json")
