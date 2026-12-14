@@ -26,7 +26,7 @@ func TestResolveLocalDoesNotDownloadWithoutConfirmation(t *testing.T) {
 	require.Error(t, err)
 	require.False(t, errors.Is(err, embedlocal.ErrNotFound))
 	require.ErrorContains(t, err, "provide Confirm")
-	require.Equal(t, 1, endpointCalls)
+	require.Zero(t, endpointCalls)
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	for _, entry := range entries {
@@ -67,10 +67,8 @@ func TestResolveLocalInstallsSelectedModel(t *testing.T) {
 	endpoint := func(_ context.Context, opts embedlocal.Options) (string, error) {
 		calls++
 		require.True(t, opts.SkipOllama)
-		if calls == 1 {
-			return "", embedlocal.ErrNotFound
-		}
 		require.Equal(t, "/example/kennembed", opts.Executable)
+		require.Equal(t, embedlocal.Granite30MModel, opts.DefaultModel)
 		return "http://127.0.0.1:1234", nil
 	}
 	install := func(_ context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
@@ -80,5 +78,24 @@ func TestResolveLocalInstallsSelectedModel(t *testing.T) {
 	url, err := ResolveLocal(t.Context(), embedlocal.Granite30MModel, endpoint, install, nil)
 	require.NoError(t, err)
 	require.Equal(t, "http://127.0.0.1:1234", url)
-	require.Equal(t, 2, calls)
+	require.Equal(t, 1, calls)
+}
+
+func TestResolveLocalChecksSelectedModelBeforeUsingRunningServer(t *testing.T) {
+	installed := false
+	endpoint := func(_ context.Context, opts embedlocal.Options) (string, error) {
+		require.True(t, installed)
+		require.True(t, opts.SkipOllama)
+		require.Equal(t, "/example/kennembed", opts.Executable)
+		require.Equal(t, embedlocal.Granite30MModel, opts.DefaultModel)
+		return "http://127.0.0.1:1234", nil
+	}
+	install := func(_ context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+		require.Equal(t, embedlocal.Granite30MModel, opts.Model)
+		installed = true
+		return embedlocal.Installation{Executable: "/example/kennembed"}, nil
+	}
+	url, err := ResolveLocal(t.Context(), embedlocal.Granite30MModel, endpoint, install, nil)
+	require.NoError(t, err)
+	require.Equal(t, "http://127.0.0.1:1234", url)
 }
