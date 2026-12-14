@@ -93,6 +93,36 @@ func TestWrapAgentTextNeverStartsABlockOnAWrappedLine(t *testing.T) {
 	}
 }
 
+func TestWrapAgentTextSplitsWhenAWrapWouldChangeTheRendering(t *testing.T) {
+	// A link destination in angle brackets cannot hold a line ending, so a
+	// soft break inside it would turn the link into text; the line is split
+	// with the marker instead.
+	in := "aaaa bbbb cccc dddd [x](<a b.md>)"
+
+	out, wrapped := wrapAgentText(in, 30)
+
+	assert.True(t, wrapped)
+	assert.Equal(t, "aaaa bbbb cccc dddd [x](<a ⏎\n b.md>)", out)
+}
+
+func TestWrapAgentTextWrapsProseAndSplitsCodeInOneBody(t *testing.T) {
+	in := "The quick brown fox jumps over the lazy dog and keeps running far away.\n\n```\necho one two three four five six seven eight nine ten eleven\n```"
+
+	out, wrapped := wrapAgentText(in, 40)
+
+	assert.True(t, wrapped)
+	assert.Equal(t, "The quick brown fox jumps over the lazy\ndog and keeps running far away.\n\n```\necho one two three four five six sev ⏎\nen eight nine ten eleven\n```", out)
+}
+
+func TestWrapAgentTextDoesNotBreakBeforeATab(t *testing.T) {
+	// A continuation line's leading tab is dropped when Markdown joins the
+	// lines, which would change the text of a code span.
+	out, wrapped := wrapAgentText("aaaa bbbb cccc dddd eeee ffff \tgggg hhhh", 30)
+
+	assert.True(t, wrapped)
+	assert.Equal(t, "aaaa bbbb cccc dddd eeee\nffff \tgggg hhhh", out)
+}
+
 func TestWrapAgentTextDoesNotEndALineWithAMarkerLookalike(t *testing.T) {
 	// A soft break after a literal "⏎" would read as a split to be joined.
 	out, wrapped := wrapAgentText("press the key marked ⏎ to accept the change", 25)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -26,7 +27,9 @@ var agentWrapMarkdown = goldmark.New(goldmark.WithExtensions(extension.Table))
 // harnesses that cut long lines. Paragraph lines, including those inside list
 // items and blockquotes, wrap at spaces, so the text renders the same. Every
 // other line (code, table rows, headings, HTML, link definitions) is split
-// with agentWrapMarker. It reports whether anything changed.
+// with agentWrapMarker. When the wrapped text would render differently after
+// all, every long line is split with the marker instead. It reports whether
+// anything changed.
 func wrapAgentText(s string, width int) (string, bool) {
 	if width <= 0 || len(s) <= width && !strings.Contains(s, "\n") {
 		return s, false
@@ -41,8 +44,22 @@ func wrapAgentText(s string, width int) (string, bool) {
 		starts[i] = offset
 	}
 	prose := paragraphContentStarts(s, starts)
+	// Words too long for a soft wrap are split even in prose; joining those
+	// pieces back leaves only the soft breaks to compare.
+	if soft, softened := fitAgentLines(lines, prose, width, false); softened &&
+		renderedText(s) != renderedText(strings.ReplaceAll(soft, agentWrapMarker+"\n", "")) {
+		prose = nil
+	}
+	out, _ := fitAgentLines(lines, prose, width, true)
+	return out, true
+}
+
+// fitAgentLines writes lines, soft-wrapping each one longer than width whose
+// content offset prose holds. Other long lines are split when split is set and
+// kept whole otherwise. It reports whether any line was soft-wrapped.
+func fitAgentLines(lines []string, prose map[int]int, width int, split bool) (string, bool) {
 	var b strings.Builder
-	b.Grow(len(s) + len(s)/width*(len(agentWrapMarker)+1))
+	softened := false
 	for i, line := range lines {
 		if i > 0 {
 			b.WriteByte('\n')
@@ -52,11 +69,24 @@ func wrapAgentText(s string, width int) (string, bool) {
 			b.WriteString(line)
 		case ok:
 			softWrapLine(&b, line[:start], line[start:], width)
-		default:
+			softened = true
+		case split:
 			hardSplitLine(&b, line, width)
+		default:
+			b.WriteString(line)
 		}
 	}
-	return b.String(), true
+	return b.String(), softened
+}
+
+// renderedText is s rendered to HTML with line endings read as spaces, which
+// is how a soft line break inside a paragraph reads.
+func renderedText(s string) string {
+	var html bytes.Buffer
+	if err := agentWrapMarkdown.Convert([]byte(s), &html); err != nil {
+		return ""
+	}
+	return strings.ReplaceAll(html.String(), "\n", " ")
 }
 
 // paragraphContentStarts maps each line that belongs to a paragraph to the
@@ -130,7 +160,7 @@ func softWrapLine(b *strings.Builder, prefix, rest string, width int) {
 // when there is no such space.
 func softBreak(cur, rest string, room int) int {
 	for i := min(room, len(rest)-2); i > 0; i-- {
-		if rest[i] != ' ' || rest[i-1] == ' ' || rest[i+1] == ' ' || rest[i-1] == '\\' {
+		if rest[i] != ' ' || isSpaceOrTab(rest[i-1]) || isSpaceOrTab(rest[i+1]) || rest[i-1] == '\\' {
 			continue
 		}
 		if strings.HasSuffix(rest[:i], agentWrapMarker) || i < len(agentWrapMarker) && strings.HasSuffix(cur+rest[:i], agentWrapMarker) {
@@ -142,6 +172,8 @@ func softBreak(cur, rest string, room int) int {
 	}
 	return 0
 }
+
+func isSpaceOrTab(c byte) bool { return c == ' ' || c == '\t' }
 
 // startsMarkdownBlock reports whether a line beginning with s could end the
 // paragraph above it: a list item, quote, heading, fence, HTML block, table

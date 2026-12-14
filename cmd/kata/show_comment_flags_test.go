@@ -110,10 +110,11 @@ func TestShowCommentFlagsRejectStructuredAndCombinedSelections(t *testing.T) {
 		assert.Contains(t, cliErr.Message, "--comment", "args %v", args)
 	}
 
-	out, err := runCLICapture(t, env, dir, "show", issue.ShortID, "--comment", "last", "--thread", comments[0].UID)
-	require.Error(t, err)
-	assert.Contains(t, out+err.Error(), "comment")
-	assert.Contains(t, out+err.Error(), "thread")
+	for _, other := range [][]string{{"--thread", comments[0].UID}, {"--kind", "reply"}} {
+		out, err := runCLICapture(t, env, dir, append([]string{"show", issue.ShortID, "--comment", "last"}, other...)...)
+		require.Error(t, err)
+		assert.Contains(t, out+err.Error(), "[comment "+strings.TrimPrefix(other[0], "--")+"]")
+	}
 }
 
 func TestShowCommentsIndexInHumanOutput(t *testing.T) {

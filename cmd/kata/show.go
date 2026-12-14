@@ -253,8 +253,13 @@ func pickShowComment(b showResponseForCLI, project, input string) (cliShowCommen
 }
 
 // shownComment finds the comment a reference names among those the daemon
-// returned, by the rules the daemon resolved it with.
+// returned, by the rules the daemon resolved it with. A reference qualified
+// with a project already passed the daemon's project check, which compares it
+// with the issue's current project, not the one the issue ref named.
 func shownComment(b showResponseForCLI, project, input string) (cliShowComment, bool) {
+	if parsed, err := commentref.Parse(input); err == nil && parsed.Project != "" {
+		project = parsed.Project
+	}
 	records := make([]commentref.Record, len(b.Comments))
 	for i, c := range b.Comments {
 		records[i].UID = c.UID

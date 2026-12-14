@@ -80,6 +80,10 @@ func TestPrintShowAgentAddsIndexOnlyAboveThreshold(t *testing.T) {
 	for _, threshold := range []int{0, 1 << 20} {
 		assert.NotContains(t, renderAgentView(t, b, showView{agent: agentOutputSettings{indexThreshold: threshold}}), "Comment-Index:")
 	}
+	// The threshold is the largest record that gets no index.
+	size := len(renderAgentView(t, b, showView{}))
+	assert.NotContains(t, renderAgentView(t, b, showView{agent: agentOutputSettings{indexThreshold: size}}), "Comment-Index:")
+	assert.Contains(t, renderAgentView(t, b, showView{agent: agentOutputSettings{indexThreshold: size - 1}}), "Comment-Index:")
 
 	indexOnly := renderAgentView(t, b, showView{comments: "index", agent: agentOutputSettings{indexThreshold: 1 << 20}})
 	assert.Contains(t, indexOnly, wantIndex)
@@ -112,4 +116,10 @@ func TestThreadNextSinceSkipsARootSortedLast(t *testing.T) {
 
 	assert.Equal(t, "c:bbbbbb", threadNextSince(b, "example-project", "c:cccccc"))
 	assert.Equal(t, "c:cccccc", threadNextSince(b, "example-project", "c:aaaaaa"))
+
+	// A moved issue: the ref named its old project, the thread its current one.
+	for i := range b.Comments {
+		b.Comments[i].IssueShortID = "abc4"
+	}
+	assert.Equal(t, "c:bbbbbb", threadNextSince(b, "old-project", "new-project#abc4:cccccc"))
 }

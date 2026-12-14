@@ -400,10 +400,12 @@ cookie is refreshed in the same request.
 ````
 
 - Paragraph lines, including those in list items and blockquotes, wrap at
-  spaces. A list item's continuation is indented to its text and a quote's
-  repeats `> `, so the Markdown renders the same.
+  single spaces. A list item's continuation is indented to its text and a
+  quote's repeats `> `, so the Markdown renders the same.
 - A wrapped line never starts with text that would begin a new block (a list
-  marker, `>`, `#`, a fence) and never ends in a backslash or a space.
+  marker, `>`, `#`, a fence) and never ends in a backslash or a space. If the
+  wrapped text would still render differently, Kata splits the long lines as
+  below instead of wrapping them.
 - Other lines that are too long (code, table rows, headings, HTML) and words
   longer than the width are split, and each piece ends with ` ⏎`. Joining the
   next line onto a line that ends in ` ⏎` restores it. A soft wrap never ends a
