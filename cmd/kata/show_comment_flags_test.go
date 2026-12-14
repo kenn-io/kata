@@ -78,6 +78,12 @@ func TestShowCommentFlagReadsOneComment(t *testing.T) {
 	_, err = runCLICapture(t, env, dir, "--agent", "show", issue.ShortID, "--comment", "zzzzzz")
 	cliErr = requireCLIError(t, err, ExitUsage)
 	assert.Contains(t, cliErr.Message, `"zzzzzz"`)
+
+	// A well-formed read that finds nothing is not found, like an unknown handle.
+	quiet, _ := createShowFlagsIssue(t, env, pid, "no discussion yet")
+	_, err = runCLICapture(t, env, dir, "--agent", "show", quiet.ShortID, "--comment", "last")
+	cliErr = requireCLIError(t, err, ExitNotFound)
+	assert.Contains(t, cliErr.Message, "has no comments")
 }
 
 func TestShowCommentFlagLeavesOutTheCommentsReplies(t *testing.T) {

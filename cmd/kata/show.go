@@ -292,7 +292,7 @@ func qualifiedIssueRef(shortID, project string) string {
 func pickShowComment(b showResponseForCLI, project, input string) (cliShowComment, error) {
 	if input == "last" {
 		if len(b.Comments) == 0 {
-			return cliShowComment{}, &cliError{Message: b.Issue.ShortID + " has no comments", Kind: kindUsage, ExitCode: ExitUsage}
+			return cliShowComment{}, &cliError{Message: b.Issue.ShortID + " has no comments", Kind: kindNotFound, ExitCode: ExitNotFound}
 		}
 		return b.Comments[len(b.Comments)-1], nil
 	}
