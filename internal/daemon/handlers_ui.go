@@ -42,6 +42,7 @@ type normalizedUISnapshotIntent struct {
 	SelectedIssueUID   string   `json:"selected_issue_uid,omitempty"`
 	IncludeGraph       bool     `json:"include_graph"`
 	IncludeHistory     bool     `json:"include_history"`
+	IncludeDescendants bool     `json:"include_descendants,omitzero"`
 	LocalDate          string   `json:"local_date,omitempty"`
 	TimeZone           string   `json:"time_zone,omitempty"`
 	ReadyAt            string   `json:"ready_at,omitempty"`
@@ -67,7 +68,8 @@ func (in normalizedUISnapshotIntent) storeQuery() db.UISnapshotQuery {
 		Relationships: append([]string(nil), in.Relationships...),
 		Text:          in.Text, SelectedIssueUID: in.SelectedIssueUID,
 		IncludeGraph: in.IncludeGraph, IncludeHistory: in.IncludeHistory,
-		LocalDate: in.LocalDate, TimeZone: in.TimeZone, ReadyAt: in.ReadyAt,
+		IncludeDescendants: in.IncludeDescendants,
+		LocalDate:          in.LocalDate, TimeZone: in.TimeZone, ReadyAt: in.ReadyAt,
 		DefaultTimezone: in.DefaultTimezone, Limit: in.Limit, ClosedLimit: in.ClosedLimit,
 	}
 	if len(in.Statuses) == 1 {
@@ -240,8 +242,10 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 			}
 			// A limited global build holds the newest rows across every project,
 			// so only an unlimited one can stand in for a project's collection.
+			// Its descendants hang below every project's rows, so a build with
+			// descendants cannot either.
 			if scopedIssueIDs == nil && !authorityCached && intent.ProjectUID != "" &&
-				intent.Limit == 0 && intent.ClosedLimit == 0 {
+				intent.Limit == 0 && intent.ClosedLimit == 0 && !intent.IncludeDescendants {
 				globalIntent := intent
 				globalIntent.ProjectUID = ""
 				globalKey, keyErr := uiSnapshotAuthorityKey(globalIntent)
@@ -676,6 +680,8 @@ func filterScopedUISnapshot(
 		return out
 	}
 	data.CollectionLinks = filterLinks(data.CollectionLinks)
+	data.DescendantIssues = filterIssues(data.DescendantIssues)
+	data.DescendantLinks = filterLinks(data.DescendantLinks)
 	data.SelectedLinks = filterLinks(data.SelectedLinks)
 	data.GraphLinks = filterLinks(data.GraphLinks)
 	edges := make([]db.UIGraphEdge, 0, len(data.GraphEdges))
@@ -788,7 +794,8 @@ func normalizeUISnapshotIntent(in *api.UISnapshotRequest) (normalizedUISnapshotI
 		Relationships: normalizedUIValues(in.Relationship, true),
 		Text:          strings.TrimSpace(in.Text), SelectedIssueUID: selectedUID,
 		IncludeGraph: in.IncludeGraph, IncludeHistory: in.IncludeHistory,
-		LocalDate: localDate, TimeZone: timeZone, Limit: limit, ClosedLimit: closedLimit,
+		IncludeDescendants: in.IncludeDescendants,
+		LocalDate:          localDate, TimeZone: timeZone, Limit: limit, ClosedLimit: closedLimit,
 	}, nil
 }
 
@@ -1072,6 +1079,11 @@ func snapshotResponse(ctx context.Context, data db.UISnapshotData, intent normal
 		}
 		recordCommentResponseScope(ctx, records, selected.Comments)
 		out.Body.Selected.Comments = selected.Comments
+	}
+	if intent.IncludeDescendants {
+		out.Body.Descendants = &api.UIDescendants{
+			Issues: nonNil(data.DescendantIssues), Links: nonNil(data.DescendantLinks),
+		}
 	}
 	if intent.IncludeGraph {
 		out.Body.Graph = &api.UIGraph{

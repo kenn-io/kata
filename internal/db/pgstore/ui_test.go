@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json/jsontext"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -51,9 +52,13 @@ func TestUIIssueSetReadersBindIssueSetAsOneArray(t *testing.T) {
 	}
 	first, last := selected[0], selected[len(selected)-1]
 	excluded := create("Excluded issue")
-	for _, link := range [][2]int64{{first.ID, last.ID}, {last.ID, excluded.ID}} {
+	child := create("Child issue")
+	for _, link := range []struct {
+		from, to int64
+		kind     string
+	}{{first.ID, last.ID, "blocks"}, {last.ID, excluded.ID, "blocks"}, {child.ID, first.ID, "parent"}} {
 		_, err := store.CreateLink(t.Context(), db.CreateLinkParams{
-			FromIssueID: link[0], ToIssueID: link[1], Type: "blocks", Author: "user-a",
+			FromIssueID: link.from, ToIssueID: link.to, Type: link.kind, Author: "user-a",
 		})
 		require.NoError(t, err)
 	}
@@ -89,6 +94,13 @@ func TestUIIssueSetReadersBindIssueSetAsOneArray(t *testing.T) {
 	}
 	_, _, err = readUIGraphUnresolved(ctx, tx, issues)
 	require.NoError(t, err)
+	descendants, descendantLinks, err := readUIDescendants(ctx, tx,
+		db.UISnapshotQuery{AllowedIssueIDs: slices.Concat(ids, []int64{child.ID})}, nil, issues)
+	require.NoError(t, err)
+	require.Len(t, descendants, 1)
+	assert.Equal(t, child.UID, descendants[0].UID)
+	require.Len(t, descendantLinks, 1)
+	assert.Equal(t, first.UID, descendantLinks[0].ToIssueUID)
 	require.NoError(t, readUILabelsForIssues(ctx, tx, issues))
 	require.NoError(t, readUICommentCounts(ctx, tx, issues))
 	assert.Equal(t, []string{"ready"}, issues[0].Labels)
@@ -239,6 +251,13 @@ func TestUISnapshotCommentCountContract(t *testing.T) {
 func TestUISnapshotChildLinkContract(t *testing.T) {
 	ParallelTestSlot(t)
 	dbtest.RunUISnapshotChildLinkContract(t, func(t *testing.T) db.Storage {
+		return openUIStore(t)
+	})
+}
+
+func TestUISnapshotDescendantsContract(t *testing.T) {
+	ParallelTestSlot(t)
+	dbtest.RunUISnapshotDescendantsContract(t, func(t *testing.T) db.Storage {
 		return openUIStore(t)
 	})
 }

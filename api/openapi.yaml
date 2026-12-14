@@ -9425,6 +9425,23 @@ components:
         - updates
         - actor_policy
       type: object
+    UIDescendants:
+      additionalProperties: true
+      properties:
+        issues:
+          description: Every readable descendant of a collection issue that is not itself in collection, whatever its status. An issue the principal cannot read hides its own descendants too.
+          items:
+            $ref: "#/components/schemas/UIIssue"
+          type: array
+        links:
+          description: "The parent link of each issue in issues: from_issue_uid is the descendant and to_issue_uid its parent, in collection or in issues."
+          items:
+            $ref: "#/components/schemas/UILink"
+          type: array
+      required:
+        - issues
+        - links
+      type: object
     UIFolder:
       additionalProperties: true
       properties:
@@ -9894,6 +9911,9 @@ components:
         cursor:
           format: int64
           type: integer
+        descendants:
+          $ref: "#/components/schemas/UIDescendants"
+          description: Present only when include_descendants is true.
         graph:
           $ref: "#/components/schemas/UIGraph"
         origin:
@@ -17121,6 +17141,13 @@ paths:
           in: query
           name: include_history
           schema:
+            type: boolean
+        - description: When true, descendants holds every issue below a collection issue through parent links, at any depth and in any project the principal can read, whatever the view and filters. Issues already in collection are left out.
+          explode: false
+          in: query
+          name: include_descendants
+          schema:
+            description: When true, descendants holds every issue below a collection issue through parent links, at any depth and in any project the principal can read, whatever the view and filters. Issues already in collection are left out.
             type: boolean
         - explode: false
           in: query
