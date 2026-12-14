@@ -380,6 +380,7 @@ func TestExportActiveLocalProfile(t *testing.T) {
 	help, err := runCmdOutput(t, nil, "export", "--help")
 	require.NoError(t, err)
 	assert.Contains(t, help, "KATA_DSN=/path/to/kata.db kata export")
+	assert.Contains(t, help, "KATA_POSTGRES_SCHEMA")
 	assert.NoFileExists(t, output)
 
 	t.Setenv("KATA_DSN", filepath.Join(home, "missing.db"))

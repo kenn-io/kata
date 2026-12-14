@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -30,8 +29,11 @@ func newExportCmd() *cobra.Command {
 		Use:   "export",
 		Short: "export the kata database as JSONL",
 		Long: `Export host-local storage as JSONL. With an active local profile, select
-the database explicitly with KATA_DSN or the legacy KATA_DB. Export does
-not accept --daemon, workspace profiles, or remote daemons.`,
+the database explicitly with KATA_DSN or the legacy KATA_DB. Export uses
+the caller's KATA_HOME configuration. For a non-default PostgreSQL schema,
+also set KATA_POSTGRES_SCHEMA.
+
+Export refuses --daemon, workspace profiles, and remote daemon targets.`,
 		Example: explicitExportExample,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
@@ -121,7 +123,7 @@ func inspectHostLocalStorage(ctx context.Context, cliExport bool) (*client.Local
 		if !cliExport || selection.Resolved.Source != client.DaemonSourceActiveDaemon {
 			return nil, &cliError{Message: "export is a host-local storage operation; select the intended KATA_HOME and clear workspace/active profile selection", Kind: kindValidation, ExitCode: ExitValidation}
 		}
-		if strings.TrimSpace(os.Getenv("KATA_DSN")) == "" && strings.TrimSpace(os.Getenv("KATA_DB")) == "" {
+		if !config.HasExplicitKataDSN() {
 			return nil, &cliError{Message: "export is a host-local storage operation; with an active local profile, select the intended KATA_HOME and run " + explicitExportExample, Kind: kindValidation, ExitCode: ExitValidation}
 		}
 	}

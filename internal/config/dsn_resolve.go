@@ -31,13 +31,7 @@ import (
 // not dispatch on it.
 func KataDSN(ctx context.Context) (string, error) {
 	_ = ctx
-	if v := strings.TrimSpace(os.Getenv("KATA_DSN")); v != "" {
-		if err := validateDSN(v); err != nil {
-			return "", err
-		}
-		return v, nil
-	}
-	if v := strings.TrimSpace(os.Getenv("KATA_DB")); v != "" {
+	if v := kataDSNFromEnv(); v != "" {
 		if err := validateDSN(v); err != nil {
 			return "", err
 		}
@@ -58,6 +52,19 @@ func KataDSN(ctx context.Context) (string, error) {
 		return "", err
 	}
 	return filepath.Join(home, "kata.db"), nil
+}
+
+// HasExplicitKataDSN reports whether the environment selects storage directly.
+// KataDSN validates the selected value before use.
+func HasExplicitKataDSN() bool {
+	return kataDSNFromEnv() != ""
+}
+
+func kataDSNFromEnv() string {
+	if v := strings.TrimSpace(os.Getenv("KATA_DSN")); v != "" {
+		return v
+	}
+	return strings.TrimSpace(os.Getenv("KATA_DB"))
 }
 
 // KataPostgresStorageConfig returns the Postgres-specific [storage.postgres]

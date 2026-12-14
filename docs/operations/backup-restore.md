@@ -6,13 +6,19 @@ last_edited: 2026-12-14
 
 # Backup and restore
 
-`kata export` writes your host-local database to JSONL. Because it is an
-offline storage operation rather than a remote-daemon API, passing
-`KATA_SERVER`, a remote workspace target, or `--daemon` makes it fail before
-opening any local database. Run exports on the daemon host with that daemon's
-storage configuration. Use `kata import` to rebuild a database from that file
-or add one scoped project snapshot to an existing database. These commands
-cover backups, selective project restores, machine moves, and schema cutovers.
+Run `kata export` on the daemon host to write a JSONL backup. Export reads
+storage directly and refuses `--daemon`, workspace profiles, and remote
+targets such as `KATA_SERVER`. If a local profile is active,
+[select the database explicitly](../reference/cli.md#backup-and-import)
+with `KATA_DSN` or the legacy `KATA_DB`.
+
+For PostgreSQL, export uses the caller's environment and `KATA_HOME`
+configuration. Set `KATA_POSTGRES_SCHEMA` alongside `KATA_DSN` when backing
+up a non-default schema. A profile in a different home may have different
+schema settings.
+
+Use `kata import` to rebuild a database from a backup or add one scoped
+project snapshot to an existing database.
 
 ## Use JSONL exports
 
@@ -133,8 +139,7 @@ kata daemon start
 ```
 
 If you omit `--output`, Kata writes a timestamped file in the current
-directory. If a local profile is active, [set `KATA_DSN` for the export](../reference/cli.md#backup-and-import)
-to select the database explicitly.
+directory.
 
 To take an online backup on the same host, run:
 

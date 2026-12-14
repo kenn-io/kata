@@ -3030,8 +3030,10 @@ Run `kata export` on the daemon host. It reads storage directly and refuses
 `--daemon`, workspace profile selections, and remote daemon targets.
 
 If `active_daemon` selects a local profile, specify the database with
-`KATA_DSN` or the legacy `KATA_DB`. Export reads only that database, even
-when the profile uses a different home.
+`KATA_DSN` or the legacy `KATA_DB`. Export uses the caller's environment and
+`KATA_HOME` configuration. For PostgreSQL, the schema is a separate setting
+that defaults to `kata`. Set `KATA_POSTGRES_SCHEMA` alongside `KATA_DSN` to
+select a non-default schema.
 
 ```sh
 KATA_DSN=/path/to/kata.db kata export --allow-running-daemon --output backup.jsonl
