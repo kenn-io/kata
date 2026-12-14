@@ -359,7 +359,7 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 				if firstFetchErr == nil {
 					firstFetchErr = ferr
 				}
-				badRefs = append(badRefs, t.arg)
+				badRefs = append(badRefs, agentValue(t.arg))
 			} else {
 				t.fails = 1
 			}
