@@ -388,6 +388,7 @@ func TestLocalEmbeddingsTurnOnFailures(t *testing.T) {
 			}
 			oldEndpoint, oldInstall := localEmbeddingsEndpoint, localEmbeddingsInstall
 			t.Cleanup(func() { localEmbeddingsEndpoint, localEmbeddingsInstall = oldEndpoint, oldInstall })
+			stubLocalEmbeddingsInstall(t)
 			var run func(context.Context)
 			setup := &localEmbeddingsSetup{start: func(work func(context.Context)) bool { run = work; return true }}
 			if tc.prepare != nil {
@@ -421,6 +422,7 @@ func TestSharedChoiceDaemonStartup(t *testing.T) {
 				require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[search.embeddings]\nmodel_context_tokens=32000\nmax_batch_tokens=31999\n"), 0o600))
 			}
 			if scenario == "enabled" {
+				stubLocalEmbeddingsInstall(t)
 				provider := testenv.NewEmbeddingServer(t, func(string) []float32 {
 					v := make([]float32, 384)
 					v[0] = 1
