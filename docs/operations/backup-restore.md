@@ -1,7 +1,7 @@
 ---
 title: Backup and restore
 description: Back up, restore, and move Kata data safely with JSONL export and import workflows.
-last_edited: 2026-12-10
+last_edited: 2026-12-14
 ---
 
 # Backup and restore
@@ -239,6 +239,15 @@ To restore into a fresh SQLite database file, run:
 kata import --input backups/kata-20260531.jsonl --target ~/.kata/restored.db
 ```
 
+Import checks for a running daemon in the current `KATA_HOME` before it
+checks `--target`. If the source daemon needs to stay up, use a separate
+idle home and a fresh SQLite path:
+
+```sh
+KATA_HOME="$HOME/.kata-restore" kata import --input backups/kata-20260531.jsonl --target "$PWD/restored.db"
+```
+
+Do not use another home to replace a database that is in use.
 The target must not exist unless you pass `--force`. To switch to the restored
 database, stop the daemon, point `KATA_DSN` or `KATA_DB` at the restored file
 or move it into `KATA_HOME` as `kata.db`, and then restart.
