@@ -21,7 +21,7 @@ func TestWatchInboxInitialSnapshot(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"recipient":"reader","requests":[]}`))
+		_, _ = w.Write([]byte(`{"recipient":"reader","requests":[],"complete":true,"truncated":false}`))
 	}))
 	t.Cleanup(server.Close)
 	c, err := NewWithHTTPClient(server.URL, server.Client())
@@ -56,10 +56,10 @@ func TestWatchInboxResetAndDuplicatePages(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Query().Get("cursor") == "" {
-			_, _ = io.WriteString(w, `{"recipient":"reader","requests":[{"issue_uid":"one"}],"next_cursor":"next"}`)
+			_, _ = io.WriteString(w, `{"recipient":"reader","requests":[{"issue_uid":"one"}],"complete":false,"truncated":true,"next_cursor":"next"}`)
 			return
 		}
-		_, _ = io.WriteString(w, `{"recipient":"reader","requests":[{"issue_uid":"one"}],"oversized":["p#large"]}`)
+		_, _ = io.WriteString(w, `{"recipient":"reader","requests":[{"issue_uid":"one"}],"oversized":["p#large"],"complete":true,"truncated":false}`)
 		pagesDone <- struct{}{}
 	}))
 	t.Cleanup(server.Close)
@@ -89,7 +89,7 @@ func TestWatchInboxReportsStreamEnd(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"recipient":"reader","requests":[]}`)
+		_, _ = io.WriteString(w, `{"recipient":"reader","requests":[],"complete":true,"truncated":false}`)
 	}))
 	t.Cleanup(server.Close)
 	c, err := NewWithHTTPClient(server.URL, server.Client())
@@ -135,7 +135,7 @@ func TestWatchInboxCancellation(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"recipient":"reader","requests":[]}`)
+		_, _ = io.WriteString(w, `{"recipient":"reader","requests":[],"complete":true,"truncated":false}`)
 	}))
 	t.Cleanup(server.Close)
 	c, err := NewWithHTTPClient(server.URL, server.Client())
@@ -174,10 +174,10 @@ func TestWatchInboxOversizedFrameWakesRead(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		if reads.Add(1) == 1 {
-			_, _ = io.WriteString(w, `{"recipient":"reader","requests":[]}`)
+			_, _ = io.WriteString(w, `{"recipient":"reader","requests":[],"complete":true,"truncated":false}`)
 			return
 		}
-		_, _ = io.WriteString(w, `{"recipient":"reader","requests":[{"issue_uid":"one"}]}`)
+		_, _ = io.WriteString(w, `{"recipient":"reader","requests":[{"issue_uid":"one"}],"complete":true,"truncated":false}`)
 	}))
 	t.Cleanup(server.Close)
 	c, err := NewWithHTTPClient(server.URL, server.Client())
@@ -195,4 +195,51 @@ func TestWatchInboxOversizedFrameWakesRead(t *testing.T) {
 		break
 	}
 	require.Equal(t, 2, count)
+}
+
+func TestReadInboxRejectsInvalidPagination(t *testing.T) {
+	cases := []struct {
+		name string
+		page string
+	}{
+		{"incomplete without cursor", `{"complete":false,"truncated":true}`},
+		{"incomplete without truncation", `{"complete":false,"truncated":false,"next_cursor":"next"}`},
+		{"complete with truncation", `{"complete":true,"truncated":true}`},
+		{"complete with cursor", `{"complete":true,"truncated":false,"next_cursor":"next"}`},
+		{"repeated cursor", `{"complete":false,"truncated":true,"next_cursor":"next"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				w.Header().Set("Content-Type", "application/json")
+				if calls > 2 {
+					_, _ = io.WriteString(w, `{"recipient":"reader","requests":[],"complete":true,"truncated":false}`)
+					return
+				}
+				_, _ = io.WriteString(w, strings.TrimSuffix(tc.page, "}")+`,"recipient":"reader","requests":[]}`)
+			}))
+			t.Cleanup(server.Close)
+			c, err := NewWithHTTPClient(server.URL, server.Client())
+			require.NoError(t, err)
+			_, err = c.readInbox(t.Context(), WatchInboxOptions{For: "reader"})
+			require.ErrorContains(t, err, "check daemon compatibility")
+		})
+	}
+}
+
+func TestReadInboxUsesMaximumPageSize(t *testing.T) {
+	limits := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		limits <- r.URL.Query().Get("limit")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"recipient":"reader","requests":[],"complete":true,"truncated":false}`)
+	}))
+	t.Cleanup(server.Close)
+	c, err := NewWithHTTPClient(server.URL, server.Client())
+	require.NoError(t, err)
+	_, err = c.readInbox(t.Context(), WatchInboxOptions{For: "reader"})
+	require.NoError(t, err)
+	require.Equal(t, "100", <-limits)
 }

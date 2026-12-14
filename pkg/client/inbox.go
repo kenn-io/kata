@@ -143,7 +143,8 @@ func (c *Client) WatchInbox(ctx context.Context, opts WatchInboxOptions) iter.Se
 func (c *Client) readInbox(ctx context.Context, opts WatchInboxOptions) (Inbox, error) {
 	result := Inbox{Requests: []generated.InboxRequest{}}
 	seen := make(map[string]bool)
-	query := &generated.ListInboxQuery{For: opts.For, ProjectID: opts.ProjectID}
+	limit := int64(100)
+	query := &generated.ListInboxQuery{For: opts.For, ProjectID: opts.ProjectID, Limit: &limit}
 	for {
 		page, err := c.ListInbox(ctx, &generated.ListInboxRequestOptions{Query: query})
 		if err != nil {
@@ -157,8 +158,12 @@ func (c *Client) readInbox(ctx context.Context, opts WatchInboxOptions) (Inbox, 
 			}
 		}
 		result.Oversized = append(result.Oversized, page.Oversized...)
-		if page.NextCursor == nil || *page.NextCursor == "" {
+		hasCursor := page.NextCursor != nil && *page.NextCursor != ""
+		if page.Complete && !page.Truncated && !hasCursor {
 			return result, nil
+		}
+		if page.Complete || !page.Truncated || !hasCursor || (query.Cursor != nil && *query.Cursor == *page.NextCursor) {
+			return Inbox{}, fmt.Errorf("inconsistent inbox pagination; check daemon compatibility")
 		}
 		query.Cursor = page.NextCursor
 	}
