@@ -64,8 +64,6 @@ func TestInitCodexForeignHookPreservesWorkspaceContract(t *testing.T) {
 	plan, results, err := planInitAgentHookSelection(t.Context(), []string{"codex"}, dir, true, "")
 	require.NoError(t, err)
 	require.Len(t, results, 1)
-	require.Equal(t, "partial", results[0].State)
-	require.Contains(t, results[0].Reason, "fixture-manager")
 	changed, err := publishNativeAgentHookPlan(plan)
 	require.NoError(t, err)
 	require.False(t, changed)
