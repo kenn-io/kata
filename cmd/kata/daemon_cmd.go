@@ -2476,7 +2476,7 @@ func preflightEmbeddingStartup(
 				if err != nil {
 					return false, err
 				}
-				if ec.BuiltInDefault {
+				if ec.BuiltInDefault && ec.Model == embedlocal.Granite30MModel {
 					return true, nil
 				}
 				chosen := false

@@ -261,8 +261,9 @@ func TestLocalEmbeddingsDaemonDownloadConsent(t *testing.T) {
 		chosen   bool
 		postgres bool
 		stock    bool
+		fallback bool
 	}{
-		{name: "no choice"}, {name: "recorded choice", chosen: true}, {name: "postgres recorded choice", chosen: true, postgres: true}, {name: "saved stock", stock: true}, {name: "postgres saved stock", stock: true, postgres: true},
+		{name: "no choice"}, {name: "recorded choice", chosen: true}, {name: "postgres recorded choice", chosen: true, postgres: true}, {name: "saved stock", stock: true}, {name: "postgres saved stock", stock: true, postgres: true}, {name: "built-in Nomic fallback without choice", fallback: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clearLocalEmbeddingsEnv(t)
@@ -289,6 +290,10 @@ func TestLocalEmbeddingsDaemonDownloadConsent(t *testing.T) {
 			}
 			cfg, err := config.ParseSearchConfig([]byte(text))
 			require.NoError(t, err)
+			if tc.fallback {
+				cfg.Embeddings.BuiltInDefault = true
+				cfg.Embeddings.Model = "nomic-embed-text"
+			}
 			dsn := filepath.Join(home, "kata.db")
 			if tc.postgres {
 				dsn = "postgres://example.invalid/kata"
