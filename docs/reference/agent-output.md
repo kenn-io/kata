@@ -417,14 +417,15 @@ cookie is refreshed in the same request.
 
 When the whole output would exceed the index threshold (16 KiB by default), a
 `Comment-Index:` section follows the description and comes before `Comments:`.
-It has one row per comment and ends with a hint whose command keeps the issue
-reference, daemon, project and workspace of the read that printed it:
+It has one row per comment and ends with a hint whose command names the issue
+with its project and keeps the daemon, project and workspace of the read that
+printed it:
 
 ```text
 Comment-Index:
 - handle=c:7k2m9q uid=01JCCCCCCCCCCCCCCCCCCCAAAA author=alice created_at=2026-12-14T10:00:00Z bytes=5222 excerpt="Repro: the callback fires twice"
 - handle=c:x81bd4 uid=01JCCCCCCCCCCCCCCCCCCCBBBB author=bob created_at=2026-12-14T11:30:00Z bytes=120 reply_kind=reply reply_to=c:7k2m9q excerpt="Fixed in a1b2c3d"
-Hint: kata show --comment last --agent -- abc4 prints the newest comment; put a handle from this index in place of last to read another
+Hint: kata show --comment last --agent -- example-project#abc4 prints the issue's newest comment; put a handle from this index in place of last to read another
 ```
 
 `bytes` is the comment's stored size and `excerpt` its first 80 bytes. Replies

@@ -69,7 +69,7 @@ func TestPrintShowAgentAddsIndexOnlyAboveThreshold(t *testing.T) {
 		"- handle=c:aaaaaa uid=01JCCCCCCCCCCCCCCCCCAAAAAA author=alice created_at=2026-12-14T10:00:00Z bytes=2008 excerpt=\"alice reports:" + strings.Repeat(" x", 33) + "\"\n" +
 		"- handle=c:bbbbbb uid=01JCCCCCCCCCCCCCCCCCBBBBBB author=bob created_at=2026-12-14T10:01:00Z bytes=2006 reply_kind=confirm reply_to=c:aaaaaa excerpt=\"bob reports:" + strings.Repeat(" x", 34) + "\"\n" +
 		"- handle=c:cccccc uid=01JCCCCCCCCCCCCCCCCCCCCCCC author=carol created_at=2026-12-14T10:02:00Z bytes=2008 excerpt=\"carol reports:" + strings.Repeat(" x", 33) + "\"\n" +
-		"Hint: kata show --comment last -- abc4 prints the newest comment; put a handle from this index in place of last to read another\n"
+		"Hint: kata show --comment last -- abc4 prints the issue's newest comment; put a handle from this index in place of last to read another\n"
 	newest := "kata show --comment last -- abc4"
 
 	over := renderAgentView(t, b, showView{newest: newest, agent: agentOutputSettings{indexThreshold: 4096}})

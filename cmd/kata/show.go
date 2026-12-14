@@ -25,7 +25,6 @@ import (
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
-	"go.kenn.io/kit/agenthook"
 	"go.kenn.io/kit/tui/markdownrender"
 )
 
@@ -223,19 +222,23 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 			if err != nil {
 				return err
 			}
-			view.next = platformCommand(commands)
+			view.next = commands.POSIX
+			if runtime.GOOS == "windows" {
+				view.next = commands.PowerShell
+			}
 		}
-		// The issue ref, daemon, project and workspace the user gave carry over;
-		// kata next has no ref of its own, so it names the one it picked.
-		newest := []string{"--comment", "last"}
-		if len(cmd.Flags().Args()) == 0 {
-			newest = append(newest, qualifiedIssueRef(b.Issue.ShortID, ref.ProjectName))
-		}
-		commands, err := retryCommand(cmd, "show", newest, nil)
+		// The daemon, project and workspace the user gave carry over, and the
+		// resolved issue is named with its project so the command finds it from
+		// any directory (kata next has no issue argument of its own).
+		commands, err := retryCommandArgs(cmd, "show", []string{"--comment", "last"}, nil,
+			[]string{qualifiedIssueRef(b.Issue.ShortID, ref.ProjectName)})
 		if err != nil {
 			return err
 		}
-		view.newest = platformCommand(commands)
+		view.newest = commands.POSIX
+		if runtime.GOOS == "windows" {
+			view.newest = commands.PowerShell
+		}
 		return printShowAgent(cmd.OutOrStdout(), b, ref.ProjectName, agentOperation, view)
 	}
 	out := cmd.OutOrStdout()
@@ -254,15 +257,6 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 	return renderAndPrintShowHuman(
 		cmd.Context(), rows.downsample(out), b, ref.ProjectName, renderer, width, view,
 	)
-}
-
-// platformCommand is the form of a printed command that this platform's shell
-// runs: PowerShell on Windows, POSIX sh elsewhere.
-func platformCommand(commands agenthook.Commands) string {
-	if runtime.GOOS == "windows" {
-		return commands.PowerShell
-	}
-	return commands.POSIX
 }
 
 // qualifiedIssueRef names an issue with its project, so a printed command
@@ -928,7 +922,7 @@ func writeAgentCommentIndex(w io.Writer, b showResponseForCLI, newest string) er
 			return err
 		}
 	}
-	_, err := fmt.Fprintf(w, "Hint: %s prints the newest comment; put a handle from this index in place of last to read another\n", newest)
+	_, err := fmt.Fprintf(w, "Hint: %s prints the issue's newest comment; put a handle from this index in place of last to read another\n", newest)
 	return err
 }
 
