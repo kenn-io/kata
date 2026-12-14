@@ -286,7 +286,8 @@ kata agent-hook status pi --json
 A pi child leaves attention to its lead when both sessions run in the same
 working directory, use the same `KATA_REF`, and reach the same daemon (as
 reported by `kata daemon locate`). In that case, the child does not mark the
-lead's issue as needing a human. The refs must match exactly: `abc4` and
+lead's issue as needing a human. While the lead is alive, the child also skips
+the lead's contract and inbox on each prompt. The refs must match exactly: `abc4` and
 `spoke-project#abc4` count as different issues. Otherwise the child tracks its
 own attention, because a different directory can select a different project for
 a bare ref. Rerun `kata agent-hook install pi` and restart pi to pick up the
