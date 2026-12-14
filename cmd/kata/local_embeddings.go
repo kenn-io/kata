@@ -678,7 +678,7 @@ func sharedNomicFallback(ctx context.Context, store db.Storage, current config.E
 			slog.Warn("could not read project embedding producer", "project_uid", project.UID, "err", err)
 			continue
 		}
-		if producer != nil && producer.ProducerInstanceUID == store.InstanceUID() && errors.Is(pinErr, db.ErrNotFound) {
+		if errors.Is(pinErr, db.ErrNotFound) && (producer == nil || producer.ProducerInstanceUID == store.InstanceUID()) {
 			return current, nil, "", false, nil
 		}
 		if producer != nil && producer.Recipe == recipe {

@@ -277,7 +277,7 @@ func TestLocalEmbeddingsDaemonDownloadConsent(t *testing.T) {
 			}
 			localEmbeddingsInstall = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
 				approved, err := opts.Confirm(ctx, 290_000_000)
-				require.Equal(t, (tc.chosen || tc.stock) && !tc.postgres, approved)
+				require.Equal(t, tc.stock || tc.chosen && !tc.postgres, approved)
 				if err != nil {
 					return embedlocal.Installation{}, err
 				}
@@ -296,7 +296,7 @@ func TestLocalEmbeddingsDaemonDownloadConsent(t *testing.T) {
 			client, _, err := preflightEmbeddingStartup(cfg.Embeddings, dsn)
 			require.NoError(t, err)
 			_, err = client.Embed(t.Context(), []string{"x"})
-			if (tc.chosen || tc.stock) && !tc.postgres {
+			if tc.stock || tc.chosen && !tc.postgres {
 				require.ErrorContains(t, err, "installation reached")
 			} else {
 				require.ErrorContains(t, err, "kata daemon local-embeddings")

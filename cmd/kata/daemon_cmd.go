@@ -2476,7 +2476,7 @@ func preflightEmbeddingStartup(
 				if err != nil {
 					return false, err
 				}
-				if backend == storeopen.BackendSQLite && ec.BuiltInDefault {
+				if ec.BuiltInDefault {
 					return true, nil
 				}
 				chosen := false
