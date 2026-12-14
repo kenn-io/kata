@@ -14,12 +14,12 @@ import (
 // Provider identifies the status-only Roam binding.
 const Provider = "roam-research"
 
-var blockUID = lazyre.New(`^[A-Za-z0-9_-]{1,64}$`)
+var blockUID = lazyre.New(`^[A-Za-z0-9_.-]{1,64}$`)
 
 // ValidateUID accepts only a bare Roam block UID.
 func ValidateUID(uid string) error {
 	if !blockUID.MatchString(uid) {
-		return errors.New("provide a bare Roam block UID of 1 to 64 letters, digits, underscores or hyphens")
+		return errors.New("provide a bare Roam block UID of 1 to 64 letters, digits, dots, underscores or hyphens")
 	}
 	return nil
 }
@@ -43,10 +43,24 @@ func (c Config) SourceKey() string { return Provider + ":" + c.Graph }
 // Encode encodes only the public fields of the binding.
 func (c Config) Encode() (jsontext.Value, error) { return json.Marshal(c) }
 
+// DecodeConfig refuses public settings this daemon cannot preserve on re-enable.
+func DecodeConfig(raw jsontext.Value) (Config, error) {
+	public, err := db.PublicIssueSyncConfig(raw)
+	if err != nil {
+		return Config{}, err
+	}
+	var stored Config
+	if err := json.Unmarshal(public, &stored, json.RejectUnknownMembers(true)); err != nil {
+		return Config{}, err
+	}
+	if stored.Graph == "" || stored.Endpoint == "" || (stored.Transport != "local" && stored.Transport != "mcp") || stored.StatusSync != "outbound" {
+		return Config{}, errors.New("invalid Roam binding")
+	}
+	return stored, nil
+}
+
 // Matches checks all copies of the destination before looking up credentials.
 func (c Config) Matches(b db.IssueSyncBinding) bool {
-	public, err := db.PublicIssueSyncConfig(b.Config)
-	var stored Config
-	return err == nil && c.Graph != "" && b.Provider == Provider && b.SourceKey == c.SourceKey() && b.RemoteID == c.Graph &&
-		json.Unmarshal(public, &stored, json.RejectUnknownMembers(true)) == nil && stored == c
+	stored, err := DecodeConfig(b.Config)
+	return err == nil && b.Provider == Provider && b.SourceKey == c.SourceKey() && b.RemoteID == c.Graph && stored == c
 }

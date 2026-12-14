@@ -42,7 +42,7 @@ func TestRoamResearchSyncOperatorLifecycle(t *testing.T) {
 		switch body.Action {
 		case "q":
 			assert.JSONEq(t, `"ab_C-12"`, string(body.Args[1]))
-			fmt.Fprintf(w, `{"success":true,"result":[[%q,10]]}`, block.Load())
+			_, _ = fmt.Fprintf(w, `{"success":true,"result":[[%q,10]]}`, block.Load())
 		case "data.block.update":
 			// The admitted remote write is still in flight. Reassignment must be refused.
 			res, raw := postJSON(t, server, path("unlink"), unlink)
@@ -53,7 +53,7 @@ func TestRoamResearchSyncOperatorLifecycle(t *testing.T) {
 			assert.Equal(t, "ab_C-12", update.Block.UID)
 			writes.Add(1)
 			block.Store(update.Block.String)
-			fmt.Fprint(w, `{"success":true}`)
+			_, _ = fmt.Fprint(w, `{"success":true}`)
 		default:
 			t.Errorf("unexpected action %q", body.Action)
 		}
@@ -136,4 +136,26 @@ func TestRoamResearchSyncWithoutPin(t *testing.T) {
 	assertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "roam_research_not_configured")
 	resp, raw = postJSON(t, server, issueSyncEndpoint(p.ID, "github", "link"), map[string]any{"issue_ref": "abc4", "external_id": "ab_C-12", "actor": "operator"})
 	assertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "link_unsupported")
+}
+
+func TestRoamResearchEnableValidatesPublicConfig(t *testing.T) {
+	ctx := t.Context()
+	d := openTestDB(t)
+	p, err := d.db.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	server := startTestServer(t, daemon.ServerConfig{DB: d.db, StartedAt: d.now, RoamResearchSyncConfig: config.RoamResearchSyncConfig{Graph: "notes", Transport: "mcp", Endpoint: "http://127.0.0.1/mcp"}})
+	path := issueSyncEndpoint(p.ID, "roam-research", "enable")
+	_, raw := getStatusBody(t, server, issueSyncEndpoint(p.ID, "roam-research", "status"))
+	assert.Contains(t, string(raw), `"status_sync":"outbound"`)
+	resp, raw := postJSON(t, server, path, map[string]any{"config": map[string]string{"endpoint": "http://127.0.0.1:80/mcp/"}})
+	assert.Equal(t, 200, resp.StatusCode, string(raw))
+	resp, raw = postJSON(t, server, path, map[string]any{"config": map[string]string{"endpoint": "http://127.0.0.1:/mcp"}})
+	assert.Equal(t, 400, resp.StatusCode, string(raw))
+	_, err = d.db.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: p.ID, Provider: "roam-research", SourceKey: "roam-research:notes", RemoteID: "notes", DisplayName: "Notes", Config: []byte(`{"graph":"notes","transport":"mcp","endpoint":"http://127.0.0.1/mcp","status_sync":"outbound","future_setting":true}`), IntervalSeconds: 60})
+	require.NoError(t, err)
+	resp, raw = postJSON(t, server, path, map[string]any{})
+	assert.Equal(t, 400, resp.StatusCode, string(raw))
+	b, err := d.db.IssueSyncBindingByProject(ctx, p.ID)
+	require.NoError(t, err)
+	require.Contains(t, string(b.Config), "future_setting")
 }

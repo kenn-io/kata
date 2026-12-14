@@ -138,10 +138,17 @@ func newRoamResearchLinkCmd(unlink bool) *cobra.Command {
 		if err := json.Unmarshal(raw, &out); err != nil {
 			return err
 		}
+		var hint string
+		if !unlink {
+			hint = " (block unchanged until the next close or reopen)"
+			if currentOutputMode() == outputAgent {
+				hint = " initial_sync=false"
+			}
+		}
 		if currentOutputMode() == outputAgent {
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "OK roam-research-sync result=%s issue_ref=%s external_id=%s\n", agentValue(out.Result), agentValue(out.IssueRef), agentValue(out.ExternalID))
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "OK roam-research-sync result=%s issue_ref=%s external_id=%s%s\n", agentValue(out.Result), agentValue(out.IssueRef), agentValue(out.ExternalID), hint)
 		} else {
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s %s Roam block %s\n", textsafe.Line(out.IssueRef), textsafe.Line(out.Result), textsafe.Line(out.ExternalID))
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s %s Roam block %s%s\n", textsafe.Line(out.IssueRef), textsafe.Line(out.Result), textsafe.Line(out.ExternalID), hint)
 		}
 		return err
 	}

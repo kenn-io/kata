@@ -50,7 +50,10 @@ func TestRoamResearchSyncCommands(t *testing.T) {
 		assert.NoError(t, json.NewEncoder(w).Encode(out))
 	})
 	require.Contains(t, runCLI(t, env, dir, "sync", "roam-research", "enable", "--graph", "notes", "--transport", "mcp", "--endpoint", endpoint, "--status-sync", "outbound", "--interval", "2m"), "Roam Research sync enabled")
-	require.Contains(t, runCLI(t, env, dir, "sync", "roam-research", "link", "ab12", "ab_C-d"), "ab_C-d")
+	linked := runCLI(t, env, dir, "sync", "roam-research", "link", "ab12", "ab_C-d")
+	require.Contains(t, linked, "ab_C-d")
+	require.Contains(t, linked, "next close or reopen")
+	require.Contains(t, runCLI(t, env, dir, "--agent", "sync", "roam-research", "link", "ab12", "ab_C-d"), "initial_sync=false")
 	status := runCLI(t, env, dir, "sync", "roam-research", "status")
 	for _, field := range []string{"Roam graph: notes", "Transport: mcp", "Endpoint: " + endpoint, "Status sync: outbound", "block missing"} {
 		require.Contains(t, status, field)

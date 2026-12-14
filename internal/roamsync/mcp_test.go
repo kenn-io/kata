@@ -17,7 +17,7 @@ import (
 )
 
 func TestMCPWriteStatus(t *testing.T) {
-	for _, scenario := range []string{"ok", "read error", "scope", "disconnect"} {
+	for _, scenario := range []string{"ok", "read error", "scope", "disconnect", "locked", "lost update", "invalid update"} {
 		t.Run(scenario, func(t *testing.T) {
 			var handshakes, reads, writes atomic.Int32
 			var admitted atomic.Bool
@@ -32,6 +32,9 @@ func TestMCPWriteStatus(t *testing.T) {
 						reads.Add(1)
 						assert.Equal(t, []any{"ab_C-12"}, args["inputs"])
 						assert.Contains(t, args["query"], ":block/string")
+						if scenario == "locked" {
+							return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: `{"error":{"code":"INTERNAL_ERROR","message":"private"}}`}}}, nil
+						}
 						if scenario == "scope" {
 							return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: `{"error":{"code":"INSUFFICIENT_SCOPE","message":"private"}}`}}}, nil
 						}
@@ -46,6 +49,13 @@ func TestMCPWriteStatus(t *testing.T) {
 						assert.True(t, admitted.Load())
 						assert.Equal(t, map[string]any{"graph": "notes", "uid": "ab_C-12", "string": "{{DONE}} ((ref))"}, args)
 						writes.Add(1)
+						if scenario == "lost update" || scenario == "invalid update" {
+							code := "CONNECTION_FAILED"
+							if scenario == "invalid update" {
+								code = "VALIDATION_ERROR"
+							}
+							return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: `{"error":{"code":"` + code + `","message":"private"}}`}}}, nil
+						}
 					}
 					return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: payload}}}, nil
 				})
@@ -82,6 +92,11 @@ func TestMCPWriteStatus(t *testing.T) {
 			})
 			var failure *issuesync.StatusError
 			switch scenario {
+			case "locked", "lost update", "invalid update":
+				require.ErrorAs(t, err, &failure)
+				require.Equal(t, scenario == "lost update", failure.Ambiguous)
+				require.Equal(t, scenario != "invalid update", failure.RetryAfter > 0)
+				require.NotContains(t, err.Error(), "private")
 			case "scope":
 				require.ErrorAs(t, err, &failure)
 				require.True(t, failure.AuthFailure)
@@ -106,4 +121,15 @@ func TestMCPWriteStatus(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMCPHandshakeDiagnostic(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"private"}}`)
+	}))
+	t.Cleanup(s.Close)
+	_, err := testRun(t, s.URL+"/mcp", "mcp").ReadStatus(t.Context(), testMapping())
+	require.ErrorContains(t, err, "MCP")
+	require.NotContains(t, err.Error(), "private")
 }

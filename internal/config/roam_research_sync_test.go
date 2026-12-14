@@ -28,3 +28,10 @@ func TestRoamResearchSyncConfig(t *testing.T) {
 		require.Error(t, err, body)
 	}
 }
+
+func TestRoamResearchRejectsEmptyPort(t *testing.T) {
+	for _, cfg := range []config.RoamResearchSyncConfig{{Endpoint: "http://127.0.0.1:/"}, {Transport: "mcp", Endpoint: "http://[::1]:/mcp"}} {
+		_, err := config.NormalizeRoamResearchSyncConfig(cfg)
+		require.Error(t, err)
+	}
+}

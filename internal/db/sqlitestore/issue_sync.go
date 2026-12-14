@@ -114,6 +114,9 @@ func (d *Store) UpsertIssueSyncBinding(ctx context.Context, p db.UpsertIssueSync
 			return db.IssueSyncBinding{}, err
 		}
 
+		if err := db.CheckNewIssueStatusSource(ctx, tx, p); err != nil {
+			return db.IssueSyncBinding{}, err
+		}
 		insertConfig, err := db.PublicIssueSyncConfig(p.Config)
 		if err != nil {
 			return db.IssueSyncBinding{}, err

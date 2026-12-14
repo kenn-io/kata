@@ -9,6 +9,31 @@ import (
 	"time"
 )
 
+// Roam mappings confer permission to update a block. Generic imports and
+// project moves must never manufacture that permission.
+func rejectManualLinkSource(source string) error {
+	if strings.HasPrefix(source, "roam-research:") {
+		return fmt.Errorf("%w: Roam block mappings require an explicit link in the destination project", ErrImportValidation)
+	}
+	return nil
+}
+
+// CheckNewIssueStatusSource refuses to adopt mappings imported before the
+// provider reserved its namespace. Run only on first enable, under the project lock.
+func CheckNewIssueStatusSource(ctx context.Context, tx Transaction, p UpsertIssueSyncBindingParams) error {
+	if p.Provider != "roam-research" {
+		return nil
+	}
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM import_mappings WHERE project_id=$1 AND source=$2 AND object_type='issue')`, p.ProjectID, p.SourceKey).Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		return fmt.Errorf("%w: existing imports conflict with the requested Roam source", ErrImportValidation)
+	}
+	return nil
+}
+
 // IssueStatusLinkParams identifies both sides of a manual status link. Unlink
 // resolves the external identity from the issue under the project lock.
 type IssueStatusLinkParams struct {

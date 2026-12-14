@@ -113,7 +113,7 @@ func TestLocalWriteStatus(t *testing.T) {
 					assert.True(t, admitted.Load())
 					writes.Add(1)
 					assert.Equal(t, []any{map[string]any{"block": map[string]any{"uid": "ab_C-12", "string": tc.want + suffix}}}, body.Args)
-					fmt.Fprint(w, `{"success":true}`)
+					_, _ = fmt.Fprint(w, `{"success":true}`)
 				default:
 					t.Errorf("unexpected action %q", body.Action)
 				}
@@ -159,7 +159,7 @@ func TestLocalFailures(t *testing.T) {
 		{"refused", 0, "", false, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(tc.code); fmt.Fprint(w, tc.body) }))
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(tc.code); _, _ = fmt.Fprint(w, tc.body) }))
 			t.Cleanup(s.Close)
 			if tc.code == 0 {
 				s.Close()
@@ -178,14 +178,14 @@ func TestLocalFailures(t *testing.T) {
 
 func TestLocalAdmissionAndReadback(t *testing.T) {
 	var calls atomic.Int32
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		switch calls.Add(1) {
 		case 1, 2:
-			fmt.Fprint(w, `{"success":true,"result":[["{{TODO}} text",0]]}`)
+			_, _ = fmt.Fprint(w, `{"success":true,"result":[["{{TODO}} text",0]]}`)
 		case 3:
-			fmt.Fprint(w, `{"success":true}`)
+			_, _ = fmt.Fprint(w, `{"success":true}`)
 		case 4:
-			fmt.Fprint(w, `{"success":true,"result":[["{{DONE}} edited",1]]}`)
+			_, _ = fmt.Fprint(w, `{"success":true,"result":[["{{DONE}} edited",1]]}`)
 		default:
 			t.Error("unexpected retry")
 		}
@@ -222,4 +222,36 @@ func TestRefusesRedirects(t *testing.T) {
 		_, err := run.ReadStatus(t.Context(), testMapping())
 		require.Error(t, err)
 	}
+}
+
+func TestCustomBlockUID(t *testing.T) {
+	require.NoError(t, ValidateUID("task.01"))
+	for _, uid := range []string{"((task.01))", "../uid", "task\n", "task\x00", "task\x1b[0m"} {
+		require.Error(t, ValidateUID(uid))
+	}
+}
+
+func TestRefusedLocalUpdateDoesNotHoldClaim(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		// Force a fresh dial for the update instead of racing a pooled socket.
+		w.Header().Set("Connection", "close")
+		_, _ = fmt.Fprint(w, `{"success":true,"result":[["{{TODO}} example",123]]}`)
+	}))
+	t.Cleanup(s.Close)
+	_, err := testRun(t, s.URL, "local").WriteStatus(t.Context(), testMapping(), "closed", func() error { s.Close(); return nil })
+	var failure *issuesync.StatusError
+	require.ErrorAs(t, err, &failure)
+	require.False(t, failure.Ambiguous)
+	require.Positive(t, failure.RetryAfter)
+}
+
+func TestLocalAPIVersionRefused(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = fmt.Fprint(w, `{"success":false,"error":{"code":"VERSION_MISMATCH","message":"private"}}`)
+	}))
+	t.Cleanup(s.Close)
+	_, err := testRun(t, s.URL, "local").ReadStatus(t.Context(), testMapping())
+	require.ErrorContains(t, err, "version mismatch")
+	require.NotContains(t, err.Error(), "private")
 }

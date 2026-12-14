@@ -168,19 +168,31 @@ func (*outboundTestAdapter) Provider() string { return "roam-research" }
 
 func TestStatusRunnerOutboundDeliversOnlyPending(t *testing.T) {
 	ctx := t.Context()
-	s, b, ms, at := statusProviderFixture(t, 2, "roam-research")
+	s := testStore(t)
+	b := testBinding(t, s, "example-project", "roam-research")
+	at := time.Now().UTC().Truncate(time.Millisecond)
 	b, err := s.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{
 		ProjectID: b.ProjectID, Provider: b.Provider, SourceKey: b.SourceKey, RemoteID: b.RemoteID,
 		DisplayName: b.DisplayName, Config: []byte(`{"status_sync":"outbound"}`), IntervalSeconds: 60,
 	})
 	require.NoError(t, err)
+	project, err := s.ProjectByID(ctx, b.ProjectID)
+	require.NoError(t, err)
+	var ms []db.IssueStatusMapping
+	for _, uid := range []string{"first", "second"} {
+		issue, _, err := s.CreateIssue(ctx, db.CreateIssueParams{ProjectID: b.ProjectID, Title: uid, Author: "worker"})
+		require.NoError(t, err)
+		mapping, _, err := s.LinkIssueStatus(ctx, db.IssueStatusLinkParams{ProjectID: b.ProjectID, ProjectUID: project.UID, IssueID: issue.ID, IssueUID: issue.UID, Actor: "worker", ExternalID: uid, StaleBefore: at.Add(-time.Hour)})
+		require.NoError(t, err)
+		ms = append(ms, db.IssueStatusMapping{Mapping: mapping})
+	}
 	calls := 0
 	run := &statusTestRun{
 		read: func(context.Context, db.IssueStatusMapping) (StatusObservation, error) {
 			t.Fatal("outbound must never sweep or import a remote change")
 			return StatusObservation{}, nil
 		},
-		write: func(_ context.Context, m db.IssueStatusMapping, desired string, admit func() error) (StatusObservation, error) {
+		write: func(_ context.Context, _ db.IssueStatusMapping, desired string, admit func() error) (StatusObservation, error) {
 			calls++
 			switch calls {
 			case 1:

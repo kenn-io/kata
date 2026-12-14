@@ -95,11 +95,11 @@ func (d *Store) ReleaseIssuePublication(ctx context.Context, g db.IssuePublicati
 }
 
 // LinkIssueStatus attaches an existing block to a native issue.
-func (s *Store) LinkIssueStatus(ctx context.Context, p db.IssueStatusLinkParams) (db.ImportMapping, []db.Event, error) {
-	return s.publicationSQL().LinkIssueStatus(ctx, p)
+func (d *Store) LinkIssueStatus(ctx context.Context, p db.IssueStatusLinkParams) (db.ImportMapping, []db.Event, error) {
+	return d.publicationSQL().LinkIssueStatus(ctx, p)
 }
 
 // UnlinkIssueStatus removes an issue’s block mapping and pending intent.
-func (s *Store) UnlinkIssueStatus(ctx context.Context, p db.IssueStatusLinkParams) (db.ImportMapping, []db.Event, error) {
-	return s.publicationSQL().UnlinkIssueStatus(ctx, p)
+func (d *Store) UnlinkIssueStatus(ctx context.Context, p db.IssueStatusLinkParams) (db.ImportMapping, []db.Event, error) {
+	return d.publicationSQL().UnlinkIssueStatus(ctx, p)
 }

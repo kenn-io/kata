@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"sync/atomic"
 	"time"
@@ -75,16 +76,19 @@ func requestFailure(status int, write bool) error {
 var direct = &http.Transport{IdleConnTimeout: 90 * time.Second}
 
 type bearerTransport struct {
-	token  string
-	failed atomic.Int64
+	token     string
+	status    atomic.Int64
+	connected atomic.Bool
 }
 
 func (t *bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	req = req.Clone(req.Context())
+	// Distinguish a failed dial from a lost response after dispatch.
+	trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { t.connected.Store(true) }}
+	req = req.Clone(httptrace.WithClientTrace(req.Context(), trace))
 	req.Header.Set("Authorization", "Bearer "+t.token)
 	resp, err := direct.RoundTrip(req)
-	if err == nil && resp.StatusCode >= 300 {
-		t.failed.Store(int64(resp.StatusCode))
+	if err == nil {
+		t.status.Store(int64(resp.StatusCode))
 	}
 	return resp, err
 }
@@ -116,10 +120,10 @@ func (c *client) call(ctx context.Context, action string, args []any, tool strin
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, requestFailure(0, admit != nil)
+		return nil, requestFailure(0, admit != nil && transport.connected.Load())
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusBadRequest && (resp.StatusCode < 200 || resp.StatusCode >= 300) {
 		return nil, requestFailure(resp.StatusCode, admit != nil)
 	}
 	var body struct {
@@ -130,14 +134,14 @@ func (c *client) call(ctx context.Context, action string, args []any, tool strin
 	if err := json.UnmarshalRead(io.LimitReader(resp.Body, 8<<20), &body); err != nil {
 		return nil, invalidReply(admit != nil)
 	}
-	if !body.Success {
+	if !body.Success || resp.StatusCode == http.StatusBadRequest {
 		var detail struct {
 			Code string `json:"code"`
 		}
 		if json.Unmarshal(body.Error, &detail) == nil && detail.Code == "VERSION_MISMATCH" {
 			return nil, &issuesync.StatusError{Message: "Roam Local API version mismatch", RetryAfter: time.Minute}
 		}
-		return nil, invalidReply(admit != nil)
+		return nil, invalidReply(admit != nil && resp.StatusCode != http.StatusBadRequest)
 	}
 	return body.Result, nil
 }
@@ -146,9 +150,16 @@ func (c *client) mcpCall(ctx context.Context, hc *http.Client, transport *bearer
 	peer := mcp.NewClient(&mcp.Implementation{Name: "kata", Version: "1"}, nil)
 	session, err := peer.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: c.target.Endpoint, HTTPClient: hc, DisableStandaloneSSE: true, MaxRetries: -1}, &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
 	if err != nil {
-		return nil, requestFailure(int(transport.failed.Load()), false)
+		status := int(transport.status.Load())
+		if status != 0 && status < 500 && status != 401 && status != 403 && status != 429 {
+			return nil, &issuesync.StatusError{Message: "Roam MCP handshake failed, check the endpoint and protocol version", HTTPStatus: status, RetryAfter: time.Minute}
+		}
+		return nil, requestFailure(status, false)
 	}
-	defer session.Close()
+	defer func() { _ = session.Close() }()
+	// Only the tool call can have delivered the update.
+	transport.status.Store(0)
+	transport.connected.Store(false)
 	if admit != nil {
 		if err := admit(); err != nil {
 			return nil, err
@@ -156,10 +167,14 @@ func (c *client) mcpCall(ctx context.Context, hc *http.Client, transport *bearer
 	}
 	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: params})
 	if err != nil {
-		return nil, requestFailure(int(transport.failed.Load()), admit != nil)
+		status := int(transport.status.Load())
+		if status >= 200 && status < 300 {
+			return nil, invalidReply(admit != nil)
+		}
+		return nil, requestFailure(status, admit != nil && transport.connected.Load())
 	}
 	if result.IsError {
-		return nil, mcpToolFailure(result)
+		return nil, mcpToolFailure(result, admit != nil)
 	}
 	if admit != nil {
 		return nil, nil
@@ -176,7 +191,7 @@ func (c *client) mcpCall(ctx context.Context, hc *http.Client, transport *bearer
 
 // Roam wraps some listener-wide failures in a successful tools/call reply.
 // Only use its typed codes. The message can contain sensitive graph data.
-func mcpToolFailure(result *mcp.CallToolResult) error {
+func mcpToolFailure(result *mcp.CallToolResult, write bool) error {
 	var detail struct {
 		Error struct {
 			Code string `json:"code"`
@@ -189,6 +204,10 @@ func mcpToolFailure(result *mcp.CallToolResult) error {
 				return requestFailure(http.StatusUnauthorized, false)
 			case "INSUFFICIENT_SCOPE", "SCOPE_EXCEEDS_PERMISSION", "USER_REJECTED", "GRAPH_BLOCKED":
 				return requestFailure(http.StatusForbidden, false)
+			case "CONNECTION_FAILED", "INTERNAL_ERROR", "TIMEOUT":
+				return requestFailure(0, write)
+			case "CONFIG_NOT_FOUND", "CONFIG_TOO_NEW", "GRAPH_NOT_CONFIGURED", "GRAPH_NOT_SELECTED", "TOKEN_FILE_CORRUPTED", "UNKNOWN_ACTION":
+				return &issuesync.StatusError{Message: "Check Roam MCP configuration and graph access", RetryAfter: time.Minute}
 			case "VERSION_MISMATCH":
 				return &issuesync.StatusError{Message: "Roam Local API version mismatch", RetryAfter: time.Minute}
 			}

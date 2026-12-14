@@ -1,9 +1,12 @@
 package dbtest
 
 import (
+	"context"
+	"database/sql"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 )
@@ -112,4 +115,56 @@ func checkIssueStatusLink(t *testing.T, store db.Storage) error {
 	_, _, err = links.LinkIssueStatus(ctx, params)
 	require.ErrorIs(t, err, db.ErrIssueSyncFederationBinding)
 	return nil
+}
+
+func checkIssueStatusLinkOwnership(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	now := time.Now().UTC()
+	for _, stage := range []string{"before", "after", "legacy", "move"} {
+		t.Run(stage, func(t *testing.T) {
+			f, err := createIssueFixture(ctx, store, "project-"+stage, "Existing issue", "worker", nil)
+			require.NoError(t, err)
+			p := db.UpsertIssueSyncBindingParams{ProjectID: f.Project.ID, Provider: "roam-research", SourceKey: "roam-research:notes", RemoteID: "notes", DisplayName: "Notes", Config: []byte(`{"status_sync":"outbound"}`), IntervalSeconds: 60}
+			if stage == "legacy" {
+				// An import made before this source was reserved must not grant write access.
+				sqlStore := store.(interface {
+					ExecContext(context.Context, string, ...any) (sql.Result, error)
+				})
+				_, err = sqlStore.ExecContext(ctx, `INSERT INTO import_mappings(source,external_id,object_type,project_id,issue_id) VALUES($1,'block','issue',$2,$3)`, p.SourceKey, p.ProjectID, f.Issue.ID)
+				require.NoError(t, err)
+				_, err = store.UpsertIssueSyncBinding(ctx, p)
+				require.ErrorIs(t, err, db.ErrImportValidation)
+				return
+			}
+			if stage == "move" {
+				b, err := store.UpsertIssueSyncBinding(ctx, p)
+				require.NoError(t, err)
+				_, err = createStatusMapping(ctx, store, f, b, "block")
+				require.NoError(t, err)
+				target, err := store.CreateProject(ctx, "target-project")
+				require.NoError(t, err)
+				_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: f.Issue.ID, FromProjectID: p.ProjectID, ToProjectID: target.ID, IfMatchRev: f.Issue.Revision, Actor: "worker"})
+				require.ErrorIs(t, err, db.ErrImportValidation)
+				return
+			}
+			if stage == "after" {
+				_, err = store.UpsertIssueSyncBinding(ctx, p)
+				require.NoError(t, err)
+			}
+			_, _, err = store.ImportBatch(ctx, db.ImportBatchParams{ProjectID: p.ProjectID, Source: p.SourceKey, Actor: "worker", Items: []db.ImportItem{{ExternalID: "block", Title: "Imported", Author: "worker", Status: "open", CreatedAt: now, UpdatedAt: now}}})
+			assert.ErrorIs(t, err, db.ErrImportValidation)
+			_, err = store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: p.ProjectID, Source: p.SourceKey, ExternalID: "other", ObjectType: "issue", IssueID: &f.Issue.ID})
+			assert.ErrorIs(t, err, db.ErrImportValidation)
+		})
+	}
+	return nil
+}
+
+// Roam mappings can only be created through an explicit link.
+func createStatusMapping(ctx context.Context, store db.Storage, f issueFixture, b db.IssueSyncBinding, externalID string) (db.ImportMapping, error) {
+	if b.Provider == "roam-research" {
+		mapping, _, err := store.(db.IssueStatusLinkStore).LinkIssueStatus(ctx, db.IssueStatusLinkParams{ProjectID: f.Project.ID, ProjectUID: f.Project.UID, IssueID: f.Issue.ID, IssueUID: f.Issue.UID, Actor: "worker", ExternalID: externalID, StaleBefore: time.Now().Add(-time.Hour)})
+		return mapping, err
+	}
+	return store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: f.Project.ID, Source: b.SourceKey, ExternalID: externalID, ObjectType: "issue", IssueID: &f.Issue.ID})
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
@@ -15,7 +16,7 @@ import (
 func roamDestination(cfg ServerConfig) (roamsync.Config, error) {
 	pin, err := config.NormalizeRoamResearchSyncConfig(cfg.RoamResearchSyncConfig)
 	if err != nil || pin.Graph == "" {
-		return roamsync.Config{}, api.NewError(http.StatusBadRequest, "roam_research_not_configured", "Roam Research sync requires a configured graph on the daemon", "Configure [roam_research_sync] and restart the daemon.", nil)
+		return roamsync.Config{}, api.NewError(http.StatusBadRequest, "roam_research_not_configured", "Roam Research sync requires a configured graph on the daemon", "Configure [roam_research_sync] and restart the standalone daemon. Embedded hosts do not support Roam sync.", nil)
 	}
 	return roamsync.Destination(pin), nil
 }
@@ -38,6 +39,19 @@ func roamResearchSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api
 	}
 	allowed := map[string]string{"graph": target.Graph, "transport": target.Transport, "endpoint": target.Endpoint}
 	for key, value := range in.Body.Config {
+		if key == "endpoint" {
+			endpoint, ok := value.(string)
+			if !ok || strings.TrimSpace(endpoint) == "" {
+				return empty, roamDestinationMismatch()
+			}
+			requested := cfg.RoamResearchSyncConfig
+			requested.Endpoint = endpoint
+			normalized, err := config.NormalizeRoamResearchSyncConfig(requested)
+			if err != nil {
+				return empty, roamDestinationMismatch()
+			}
+			value = normalized.Endpoint
+		}
 		if expected, ok := allowed[key]; !ok || value != expected {
 			return empty, roamDestinationMismatch()
 		}
@@ -48,6 +62,10 @@ func roamResearchSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api
 	if err == nil {
 		if existing.Provider != roamsync.Provider || existing.SourceKey != target.SourceKey() || existing.RemoteID != target.Graph {
 			return empty, issueSyncStorageError(db.ErrIssueSyncProjectAlreadyBound, roamsync.Provider)
+		}
+		stored, decodeErr := roamsync.DecodeConfig(existing.Config)
+		if decodeErr != nil || stored.Graph != target.Graph {
+			return empty, api.NewError(http.StatusBadRequest, "validation", "cannot replace an unrecognized Roam binding configuration", "Check the daemon version and the stored graph.", nil)
 		}
 		interval = existing.IntervalSeconds
 		expected = &db.IssueSyncBindingPrecondition{ID: existing.ID, Config: existing.Config, IntervalSeconds: interval}

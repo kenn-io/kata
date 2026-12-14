@@ -115,6 +115,9 @@ VALUES($1,$2) ON CONFLICT(binding_id) DO NOTHING`, existing.ID, existing.Project
 		if !errors.Is(err, db.ErrNotFound) {
 			return err
 		}
+		if err := db.CheckNewIssueStatusSource(ctx, tx, params); err != nil {
+			return err
+		}
 		insertConfig, err := db.PublicIssueSyncConfig(params.Config)
 		if err != nil {
 			return err

@@ -15,6 +15,11 @@ func ValidateImportBatch(params ImportBatchParams) error {
 	if strings.TrimSpace(params.Source) == "" || strings.TrimSpace(params.Actor) == "" {
 		return fmt.Errorf("%w: source and actor are required", ErrImportValidation)
 	}
+	if len(params.Items) > 0 {
+		if err := rejectManualLinkSource(params.Source); err != nil {
+			return err
+		}
+	}
 	seenItems := map[string]struct{}{}
 	seenComments := map[string]struct{}{}
 	for _, item := range params.Items {

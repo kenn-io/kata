@@ -7,13 +7,15 @@ last_edited: 2026-12-14
 # Roam Research sync
 
 Close a linked issue in Kata and the daemon changes the leading `{{[[TODO]]}}`
-on its Roam block to `{{[[DONE]]}}`. Reopen the issue to reverse the change.
+on its Roam block to `{{[[DONE]]}}`. Every close reason marks the block DONE,
+including `wontfix` and `duplicate`. Reopen the issue to reverse the change.
 The shorter `{{TODO}}` and `{{DONE}}` forms keep their spelling too.
 
 Sync is outbound only. Kata reads individual blocks to verify writes. It never
 scans the graph, creates a block, imports content, or changes an issue because
 someone ticked a block in Roam. Both the CLI and daemon need a build with
-Roam Research sync (HTTP API schema 0.131.0 or later).
+Roam Research sync (HTTP API schema 0.131.0 or later). Use the standalone
+daemon. Embedded hosts running `kata.Run` cannot configure this integration.
 
 ## Configure the daemon
 
@@ -34,6 +36,8 @@ disabled. A daemon can target one Roam graph.
 Use the Local API. These are the default transport, endpoint and token
 environment variable. Only `graph` is required. If Desktop uses a different
 port, specify it here. Kata does not read Desktop's local configuration file.
+The Local API client requests version `1.1.5`. If Desktop reports a version
+mismatch, install compatible Kata and Desktop releases before retrying.
 
 ```toml
 [roam_research_sync]
@@ -73,7 +77,10 @@ kata sync roam-research once
 Pass the block UID without the surrounding `((` and `))`. Linking is local
 and works when Desktop is closed. It leaves both sides unchanged until the
 next explicit close or reopen. Repeating the same link is safe. To change
-the block, unlink the issue first.
+the block or move the issue to another project, unlink the issue first.
+Only `link` can create a Roam mapping. The `roam-research:` source prefix is
+reserved. A project with existing imports under the same source cannot
+enable Roam sync over them.
 
 The daemon checks pending changes every minute by default. Use
 `enable --interval 2m` to change the interval, or `once` to try now.
@@ -84,7 +91,11 @@ daemon configuration. The project's graph cannot change on re-enable.
 
 `status` shows the number of pending changes and the latest error. If
 Desktop is unavailable, the graph is locked, or the token lacks permission,
-the daemon keeps the latest change for each block and retries on a later run.
+the daemon stops the current run and keeps the latest change for each block.
+It checks for due projects every 30 seconds. The next automatic attempt is
+due one configured interval after the last attempt began. The delay stays
+fixed across repeated failures. A failure specific to one block lets the
+daemon continue with the others.
 Open and unlock the graph or fix the daemon's token, then run `once`.
 
 A missing block or a block without a leading marker stays pending with a

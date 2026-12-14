@@ -52,8 +52,8 @@ func NormalizeRoamResearchSyncConfig(c RoamResearchSyncConfig) (RoamResearchSync
 		return c, errors.New("roam_research_sync.transport must be local or mcp")
 	}
 	canonical, err := httpurl.CanonicalHTTPBaseURL(c.Endpoint)
-	u, parseErr := url.Parse(canonical)
-	if err != nil || parseErr != nil || u.Scheme != "http" || !net.ParseIP(u.Hostname()).IsLoopback() || u.EscapedPath() != expectedPath || strings.HasSuffix(c.Endpoint, ":") {
+	u, parseErr := url.Parse(c.Endpoint)
+	if err != nil || parseErr != nil || u.Scheme != "http" || !net.ParseIP(u.Hostname()).IsLoopback() || strings.TrimRight(u.EscapedPath(), "/") != expectedPath || strings.HasSuffix(u.Host, ":") {
 		return c, errors.New("roam_research_sync.endpoint must be a literal loopback HTTP origin for local or a loopback HTTP URL ending in /mcp for mcp")
 	}
 	c.Endpoint = canonical

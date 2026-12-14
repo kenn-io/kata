@@ -183,11 +183,15 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 		}
 		binding, err := issueSyncBindingByProjectProvider(ctx, cfg.DB, in.ProjectID, provider)
 		if errors.Is(err, db.ErrNotFound) {
+			mode := "one-way"
+			if provider == roamsync.Provider {
+				mode = "outbound"
+			}
 			return &api.IssueSyncResponse{Body: api.IssueSyncBody{
 				Status: api.IssueSyncStatusOut{
 					ProjectID:  in.ProjectID,
 					Provider:   provider,
-					StatusSync: "one-way",
+					StatusSync: mode,
 					Enabled:    false,
 					State:      "not_enabled",
 				},

@@ -38,12 +38,12 @@ func checkIssueStatusNativeIntent(t *testing.T, store db.Storage, backend Backen
 			}
 			binding, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: fixture.Project.ID, Provider: provider, SourceKey: provider + ":example-source", RemoteID: "example-source", DisplayName: "Example tasks", Config: jsontext.Value(config), IntervalSeconds: 60})
 			require.NoError(t, err)
+			mapping, err := createStatusMapping(ctx, store, fixture, binding, fixture.Issue.UID)
+			require.NoError(t, err)
 			if mode == "paused" {
 				_, err = store.DisableIssueSyncBinding(ctx, fixture.Project.ID)
 				require.NoError(t, err)
 			}
-			mapping, err := store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: fixture.Project.ID, Source: binding.SourceKey, ExternalID: fixture.Issue.UID, ObjectType: "issue", IssueID: &fixture.Issue.ID})
-			require.NoError(t, err)
 			_, err = sqlStore.ExecContext(ctx, `UPDATE import_mappings SET observed_status=$1, observed_status_at=$2, remote_locator=$3 WHERE id=$4`, "status-option", "2026-09-29T12:00:00Z", "remote-17", mapping.ID)
 			require.NoError(t, err)
 			read := func() string {
