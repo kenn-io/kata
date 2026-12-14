@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"fmt"
 	"io"
 	"net/http"
@@ -119,8 +118,10 @@ work.attention_msg, and add the needs-review label.`,
 		if idempotencyKey != "" {
 			options.Header = &generated.CreateCommentHeaders{IdempotencyKey: &idempotencyKey}
 		}
+		var created *generated.CreateCommentResp
 		bs, err := project.send(func() (*http.Response, []byte, error) {
 			response, callErr := apiClient.CreateCommentWithResponse(project.api.ctx, options)
+			created = response
 			if response == nil {
 				return nil, nil, callErr
 			}
@@ -143,15 +144,12 @@ work.attention_msg, and add the needs-review label.`,
 			})
 		}
 		if !flags.Quiet {
-			var result struct {
-				Changed bool `json:"changed"`
+			if created == nil || created.JSON200 == nil {
+				return fmt.Errorf("comment response missing success body")
 			}
-			if err := json.Unmarshal(bs, &result); err != nil {
-				return err
-			}
-			description := commentMutationDescription(result.Changed)
-			if result.Changed {
-				description = "comment " + description
+			description := "existing comment reused"
+			if created.JSON200.Changed {
+				description = "comment appended"
 			}
 			_, err = fmt.Fprintln(cmd.OutOrStdout(), description)
 			return err
