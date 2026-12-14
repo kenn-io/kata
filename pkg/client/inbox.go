@@ -124,6 +124,13 @@ func (c *Client) WatchInbox(ctx context.Context, opts WatchInboxOptions) iter.Se
 							return false
 						}
 						if reset == nil {
+							select {
+							case <-wake:
+								if !read() {
+									return false
+								}
+							default:
+							}
 							yield(Inbox{}, terminalErr)
 							return false
 						}
