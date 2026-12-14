@@ -411,6 +411,17 @@ func (e *ProjectFederatedError) Error() string {
 	return fmt.Sprintf("project is federated (role=%s)", e.Role)
 }
 
+// ProjectMergeUIDCollisionError identifies the existing object that prevents
+// a project snapshot from being merged into the target.
+type ProjectMergeUIDCollisionError struct {
+	Kind string
+	UID  string
+}
+
+func (e *ProjectMergeUIDCollisionError) Error() string {
+	return fmt.Sprintf("project merge refused: %s UID %q already exists", e.Kind, e.UID)
+}
+
 // ProjectMergeImportMappingCollision identifies one import mapping identity
 // that already exists on the target project.
 type ProjectMergeImportMappingCollision struct {

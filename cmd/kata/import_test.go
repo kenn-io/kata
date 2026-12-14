@@ -2,16 +2,19 @@ package main
 
 import (
 	"bytes"
+	"encoding/json/v2"
 	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/storeopen"
 	"go.kenn.io/kata/internal/jsonl"
 )
 
@@ -296,16 +299,54 @@ func TestImportMergeAfterPurgeAddsOneProjectWithoutChangingExistingProject(t *te
 		"a post-merge issue must not reuse the imported tombstone's numeric ID")
 	require.NoError(t, merged.Close())
 
-	_, err = runCmdOutput(t, nil,
-		"import", "--merge", "--input", input, "--target", target)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "project UID")
-	assert.Contains(t, err.Error(), "already exists")
+	requireProjectMergeUIDConflict(t, input, target, importedProject.UID)
+}
 
-	unchanged := openKataTestDB(t, target)
-	t.Cleanup(func() { _ = unchanged.Close() })
-	_, err = unchanged.IssueByUID(ctx, existingIssue.UID, db.IncludeDeletedNo)
+func mergeTargetRows(t *testing.T, target string) []jsonl.Envelope {
+	t.Helper()
+	ctx := t.Context()
+	store, err := storeopen.OpenReadOnly(ctx, target)
 	require.NoError(t, err)
+	var snapshot bytes.Buffer
+	err = jsonl.Export(ctx, store, &snapshot, jsonl.ExportOptions{IncludeDeleted: true})
+	require.NoError(t, store.Close())
+	require.NoError(t, err)
+	rows, err := jsonl.NewDecoder(&snapshot).ReadAll(ctx)
+	require.NoError(t, err)
+	// A normal writable open reserves a projects ID when ensuring the
+	// system project, even when no merge is attempted on either backend.
+	return slices.DeleteFunc(rows, func(row jsonl.Envelope) bool {
+		if row.Kind != jsonl.KindSQLiteSequence {
+			return false
+		}
+		var seq db.SequenceExport
+		require.NoError(t, json.Unmarshal(row.Data, &seq))
+		return seq.Name == "projects"
+	})
+}
+
+func requireProjectMergeUIDConflict(t *testing.T, input, target, uid string) {
+	t.Helper()
+	before := mergeTargetRows(t, target)
+	_, stderr, err := executeRootCapture(t, t.Context(),
+		"import", "--merge", "--input", input, "--target", target, "--json")
+	ce := requireCLIError(t, err, ExitConflict)
+	assert.Equal(t, "project_merge_uid_conflict", ce.Code)
+	var result struct {
+		Error struct {
+			Kind     string `json:"kind"`
+			Code     string `json:"code"`
+			ExitCode int    `json:"exit_code"`
+			Message  string `json:"message"`
+		} `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stderr), &result))
+	assert.Equal(t, "conflict", result.Error.Kind)
+	assert.Equal(t, "project_merge_uid_conflict", result.Error.Code)
+	assert.Equal(t, ExitConflict, result.Error.ExitCode)
+	assert.Contains(t, result.Error.Message, uid)
+	assert.Contains(t, result.Error.Message, "already exists")
+	assert.Equal(t, before, mergeTargetRows(t, target))
 }
 
 func TestImportMergeRefusesMultiProjectSnapshotWithoutMutation(t *testing.T) {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/storeopen"
 	"go.kenn.io/kata/internal/jsonl"
@@ -209,6 +210,19 @@ func runKataJSONLImport(cmd *cobra.Command, input, target string, force, newInst
 	return writeImportSuccess(cmd, target)
 }
 
+func projectMergeError(err error) error {
+	if _, ok := errors.AsType[*db.ProjectMergeUIDCollisionError](err); !ok {
+		return err
+	}
+	return &cliError{
+		Message:  err.Error(),
+		Kind:     kindConflict,
+		Code:     "project_merge_uid_conflict",
+		ExitCode: ExitConflict,
+		cause:    err,
+	}
+}
+
 func runSQLiteJSONLMerge(cmd *cobra.Command, input, target string) error {
 	if _, err := os.Stat(target); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -234,7 +248,7 @@ func runSQLiteJSONLMerge(cmd *cobra.Command, input, target string) error {
 	}
 	if err := jsonl.ImportWithOptions(cmd.Context(), in, store, jsonl.ImportOptions{MergeProject: true}); err != nil {
 		_ = store.Close()
-		return err
+		return projectMergeError(err)
 	}
 	if err := store.Close(); err != nil {
 		return fmt.Errorf("close merge target: %w", err)
@@ -269,7 +283,7 @@ func runPostgresJSONLMerge(cmd *cobra.Command, input, target string) error {
 	}
 	if err := jsonl.ImportWithOptions(cmd.Context(), in, store, jsonl.ImportOptions{MergeProject: true}); err != nil {
 		_ = store.Close()
-		return err
+		return projectMergeError(err)
 	}
 	if err := store.Close(); err != nil {
 		return fmt.Errorf("close merge target: %w", err)

@@ -1,7 +1,7 @@
 ---
 title: Backup and restore
 description: Back up, restore, and move Kata data safely with JSONL export and import workflows.
-last_edited: 2026-12-10
+last_edited: 2026-12-14
 ---
 
 # Backup and restore
@@ -450,9 +450,11 @@ If another project already uses the imported name, Kata assigns the next
 available suffix, such as `example-project-2`.
 
 If an imported project or object UID already exists, Kata refuses the import
-without modifying the target. As a result, re-importing the same snapshot is
-not an incremental refresh. When restoring several projects, run one merge per
-scoped snapshot.
+without modifying the target. The error names the colliding UID and exits
+with status 5 (conflict). With `--json`, the error code is
+`project_merge_uid_conflict`. Re-importing the same snapshot is not an
+incremental refresh. When restoring several projects, run one merge per scoped
+snapshot.
 
 ### Links between merged projects
 
