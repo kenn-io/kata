@@ -1,7 +1,7 @@
 ---
 title: Go client
 description: Connect Go programs to a Kata daemon with the typed client, CLI-compatible daemon discovery, and an in-process test server.
-last_edited: 2026-12-11
+last_edited: 2026-12-14
 ---
 
 # Go client
@@ -231,6 +231,27 @@ loopback. `TargetAuth.TrustPrivateNetwork` allows literal private IPs, and
 `TargetAuth.AllowInsecure` allows any host; see
 [plain HTTP guardrails](../operations/remote-daemon.md#plain-http-guardrails).
 To set request timeouts, pass `client.WithTransportOptions`.
+
+## Read and watch an inbox
+
+Use the generated `ListInbox` method to page through the exact recipient's
+inbox, following `next_cursor` even on empty pages. `WatchInbox` connects to
+the event stream and yields the initial inbox and later changed snapshots:
+
+```go
+for inbox, err := range api.WatchInbox(ctx, client.WatchInboxOptions{For: "coordinator/reviewer"}) {
+    if err != nil { return err }
+    _ = inbox // Requests plus identifiers of Oversized candidates
+}
+```
+
+Each visible event wakes an unscoped watch to reread the whole inbox; wakeups
+coalesce while reads run one at a time. Set `ProjectID` to limit wakes to one
+project. Intermediate states can be missed. A change stored by a federation
+spoke before materialization can be missed until another frame or reconnect. On a federation spoke, use a slow periodic reread or the
+`kata.inbox.changed` webhook as a backstop. On a reset, the watch reconnects
+and rereads. Repeated resets at the same position use a delay that cancellation
+interrupts. Other stream failures end the watch; start it again to reread.
 
 ## Follow the event stream
 

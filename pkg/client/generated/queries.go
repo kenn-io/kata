@@ -125,6 +125,24 @@ type GetFederationStatusQuery struct {
 	Include *string `json:"include,omitempty"`
 }
 
+type ListInboxQuery struct {
+	// For Exact recipient actor or actor/teammate
+	For string `json:"for" validate:"required"`
+
+	// ProjectID Restrict to one project
+	ProjectID *int64 `json:"project_id,omitempty" validate:"omitempty,gte=1"`
+
+	// Limit Candidate page size, default 20 and maximum 100
+	Limit *int64 `json:"limit,omitempty" validate:"omitempty,gte=1,lte=100"`
+
+	// Cursor Follow next_cursor even on empty pages
+	Cursor *string `json:"cursor,omitempty"`
+}
+
+func (l ListInboxQuery) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(l))
+}
+
 type ListAllIssuesQuery struct {
 	// ProjectIds Restrict to these positive project IDs; mutually exclusive with project_id
 	ProjectIds []int64 `json:"project_ids,omitempty"`

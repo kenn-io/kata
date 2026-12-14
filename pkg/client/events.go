@@ -38,7 +38,7 @@ type EventsOptions struct {
 	// caller can see.
 	ProjectID *int64
 	// LastEventID resumes after that event id, sent as Last-Event-ID. Zero
-	// starts from the live end of the stream.
+	// replays from the beginning, or sends a reset if history exceeds the cap.
 	LastEventID int64
 }
 
@@ -79,14 +79,7 @@ type ResetRequired struct {
 // connection should resume from Reset.ResetAfterID.
 func (c *Client) Events(ctx context.Context, opts EventsOptions) iter.Seq2[Event, error] {
 	return func(yield func(Event, error) bool) {
-		query := &generated.StreamEventsQuery{ProjectID: opts.ProjectID}
-		resp, err := c.StreamEventsRaw(ctx, &generated.StreamEventsRequestOptions{Query: query},
-			func(_ context.Context, req *http.Request) error {
-				if opts.LastEventID > 0 {
-					req.Header.Set("Last-Event-ID", strconv.FormatInt(opts.LastEventID, 10))
-				}
-				return nil
-			})
+		resp, err := c.openEvents(ctx, opts)
 		if err != nil {
 			yield(Event{}, err)
 			return
@@ -108,6 +101,16 @@ func (c *Client) Events(ctx context.Context, opts EventsOptions) iter.Seq2[Event
 			}
 		}
 	}
+}
+
+func (c *Client) openEvents(ctx context.Context, opts EventsOptions) (*http.Response, error) {
+	return c.StreamEventsRaw(ctx, &generated.StreamEventsRequestOptions{Query: &generated.StreamEventsQuery{ProjectID: opts.ProjectID}},
+		func(_ context.Context, req *http.Request) error {
+			if opts.LastEventID > 0 {
+				req.Header.Set("Last-Event-ID", strconv.FormatInt(opts.LastEventID, 10))
+			}
+			return nil
+		})
 }
 
 type frameReader struct {

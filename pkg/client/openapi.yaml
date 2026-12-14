@@ -4480,6 +4480,44 @@ components:
         - source
         - items
       type: object
+    InboxRequest:
+      properties:
+        broadcast:
+          type: boolean
+        from:
+          type: string
+        from_address:
+          type: string
+        issue_uid:
+          type: string
+        kind:
+          type: string
+        message:
+          type: string
+        project_uid:
+          type: string
+        qualified_ref:
+          type: string
+        re:
+          type: string
+        ref:
+          type: string
+        teammate:
+          type: string
+        title:
+          type: string
+        web_url:
+          type: string
+      required:
+        - issue_uid
+        - project_uid
+        - ref
+        - qualified_ref
+        - title
+        - from
+        - from_address
+        - message
+      type: object
     InitProjectRequestBody:
       additionalProperties: false
       properties:
@@ -5553,6 +5591,33 @@ components:
         - content_revision
         - created_at
         - updated_at
+      type: object
+    ListInboxResponseBody:
+      properties:
+        complete:
+          type: boolean
+        next_cursor:
+          type: string
+        oversized:
+          items:
+            type: string
+          type: array
+        recipient:
+          type: string
+        requests:
+          items:
+            $ref: "#/components/schemas/InboxRequest"
+          type: array
+        total:
+          format: int64
+          type: integer
+        truncated:
+          type: boolean
+      required:
+        - recipient
+        - requests
+        - complete
+        - truncated
       type: object
     ListIssuesResponseBody:
       properties:
@@ -9670,7 +9735,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.130.0
+  version: 0.131.0
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:
@@ -10721,6 +10786,58 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthResponseBody"
+          description: OK
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Error
+  /api/v1/inbox:
+    get:
+      operationId: listInbox
+      parameters:
+        - description: Exact recipient actor or actor/teammate
+          explode: false
+          in: query
+          name: for
+          required: true
+          schema:
+            description: Exact recipient actor or actor/teammate
+            type: string
+        - description: Restrict to one project
+          explode: false
+          in: query
+          name: project_id
+          schema:
+            description: Restrict to one project
+            format: int64
+            minimum: 1
+            type: integer
+        - description: Candidate page size, default 20 and maximum 100
+          explode: false
+          in: query
+          name: limit
+          schema:
+            default: 20
+            description: Candidate page size, default 20 and maximum 100
+            format: int64
+            maximum: 100
+            minimum: 1
+            type: integer
+        - description: Follow next_cursor even on empty pages
+          explode: false
+          in: query
+          name: cursor
+          schema:
+            description: Follow next_cursor even on empty pages
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListInboxResponseBody"
           description: OK
         default:
           content:

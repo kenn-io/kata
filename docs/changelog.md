@@ -1,13 +1,16 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-12
+last_edited: 2026-12-14
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
 0.5.0; earlier entries are a retroactive project history grouped by ISO week.
 
 ## Unreleased
+
+- Read an exact recipient inbox over HTTP and watch its current state with the
+  Go client (API `0.131.0`).
 
 - Built-in search now uses Granite with 384 dimensions. Stock Nomic setups
   move in the background while keyword search remains available. Shared-project

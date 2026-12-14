@@ -4918,6 +4918,26 @@ func (i ImportRequestBody) Validate() error {
 	return errors
 }
 
+type InboxRequest struct {
+	Broadcast    *bool   `json:"broadcast,omitempty"`
+	From         string  `json:"from" validate:"required"`
+	FromAddress  string  `json:"from_address" validate:"required"`
+	IssueUID     string  `json:"issue_uid" validate:"required"`
+	Kind         *string `json:"kind,omitempty"`
+	Message      string  `json:"message" validate:"required"`
+	ProjectUID   string  `json:"project_uid" validate:"required"`
+	QualifiedRef string  `json:"qualified_ref" validate:"required"`
+	Re           *string `json:"re,omitempty"`
+	Ref          string  `json:"ref" validate:"required"`
+	Teammate     *string `json:"teammate,omitempty"`
+	Title        string  `json:"title" validate:"required"`
+	WebURL       *string `json:"web_url,omitempty"`
+}
+
+func (i InboxRequest) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(i))
+}
+
 type InitProjectRequestBody struct {
 	Actor *string     `json:"actor,omitempty"`
 	Alias *AliasInput `json:"alias,omitempty"`
@@ -6004,6 +6024,37 @@ func (l ListGlobalIssueOut) Validate() error {
 		if v, ok := any(l.Verification).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("Verification", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type ListInboxResponseBody struct {
+	Complete   bool           `json:"complete"`
+	NextCursor *string        `json:"next_cursor,omitempty"`
+	Oversized  []string       `json:"oversized,omitempty"`
+	Recipient  string         `json:"recipient" validate:"required"`
+	Requests   []InboxRequest `json:"requests" validate:"required"`
+	Total      *int64         `json:"total,omitempty"`
+	Truncated  bool           `json:"truncated"`
+}
+
+func (l ListInboxResponseBody) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(l.Recipient, "required"); err != nil {
+		errors = errors.Append("Recipient", err)
+	}
+	if err := typesValidator.Var(l.Requests, "required"); err != nil {
+		errors = errors.Append("Requests", err)
+	}
+	for i, item := range l.Requests {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Requests[%d]", i), err)
 			}
 		}
 	}

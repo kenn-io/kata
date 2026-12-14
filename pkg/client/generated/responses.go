@@ -169,6 +169,10 @@ type HealthResponse = HealthResponseBody
 
 type HealthErrorResponse = ErrorEnvelope
 
+type ListInboxResponse = ListInboxResponseBody
+
+type ListInboxErrorResponse = ErrorEnvelope
+
 type InstanceResponse = InstanceResponseBody
 
 type InstanceErrorResponse = ErrorEnvelope
@@ -1113,6 +1117,14 @@ type HealthResp struct {
 	StatusCode   int
 	JSON200      *HealthResponse
 	JSONDefault  *HealthErrorResponse
+}
+
+type ListInboxResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ListInboxResponse
+	JSONDefault  *ListInboxErrorResponse
 }
 
 type InstanceResp struct {
