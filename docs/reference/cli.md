@@ -1765,6 +1765,10 @@ kata wait <ref> [<ref>...] [--until closed|attention|needs-human|stuck|reply] \
 completes the wait. A timeout covers the whole command, including project/ref
 resolution and polling, and exits with a dedicated nonzero code.
 
+When you wait on several issues, an initial lookup error names the missing
+refs. With `--any`, the wait succeeds if another issue already meets the
+condition during that first check.
+
 `--until reply` waits for your notification slot to change after the first
 successful poll, using any existing request as the baseline. `KATA_INBOX_USER`
 selects the inbox address; otherwise, Kata uses your actor and teammate.

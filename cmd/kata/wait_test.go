@@ -607,6 +607,23 @@ func TestWaitBadRefFailsFast(t *testing.T) {
 	_ = requireCLIError(t, err, ExitNotFound)
 }
 
+func TestWaitBatchIdentifiesSingleBadRef(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	first := createIssue(t, env, pid, "Pack crates")
+	last := createIssue(t, env, pid, "Print labels")
+	run := func(flags ...string) string {
+		t.Helper()
+		args := []string{"--workspace", dir, "wait", first, "zzzz", last, "--all", "--timeout", "1s"}
+		_, stderr, err := executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL), append(args, flags...)...)
+		_ = requireCLIError(t, err, ExitNotFound)
+		return stderr
+	}
+
+	assert.Contains(t, run(), "kata: zzzz: issue not found")
+	assert.Contains(t, run("--agent"), "ERR wait not_found: zzzz: issue not found")
+	assert.JSONEq(t, `{"error":{"kind":"not_found","code":"issue_not_found","message":"zzzz: issue not found","exit_code":4}}`, run("--json"))
+}
+
 func TestWaitAnySucceedsWhenOtherRefAlreadySatisfiedBadRefLast(t *testing.T) {
 	env, dir, pid := setupCLIWorkspace(t)
 	ref := createIssue(t, env, pid, "already closed, bad ref last")
