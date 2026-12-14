@@ -1019,29 +1019,24 @@ type IssueReadSummary struct {
 	Successor    *generated.IssueRef `json:"successor,omitempty"`
 }
 
-// IssueListOutput is a bounded collection without issue bodies or comments.
-type IssueListOutput struct {
+// issueListOutput is the shared envelope for bounded issue collections.
+type issueListOutput[T any] struct {
 	Total *int64 `json:"total,omitempty"`
 
 	Complete   bool    `json:"complete"`
 	NextCursor *string `json:"next_cursor,omitempty"`
 
-	Project   *ProjectIdentity   `json:"project,omitempty"`
-	Projects  []ProjectIdentity  `json:"projects,omitempty"`
-	Issues    []IssueReadSummary `json:"issues"`
-	Truncated bool               `json:"truncated"`
+	Project   *ProjectIdentity  `json:"project,omitempty"`
+	Projects  []ProjectIdentity `json:"projects,omitempty"`
+	Issues    []T               `json:"issues"`
+	Truncated bool              `json:"truncated"`
 }
 
+// IssueListOutput is a bounded collection without issue bodies or comments.
+type IssueListOutput = issueListOutput[IssueReadSummary]
+
 // ReadyOutput is a bounded collection of ready issues.
-type ReadyOutput struct {
-	Total      *int64            `json:"total,omitempty"`
-	Complete   bool              `json:"complete"`
-	NextCursor *string           `json:"next_cursor,omitempty"`
-	Project    *ProjectIdentity  `json:"project,omitempty"`
-	Projects   []ProjectIdentity `json:"projects,omitempty"`
-	Issues     []IssueSummary    `json:"issues"`
-	Truncated  bool              `json:"truncated"`
-}
+type ReadyOutput = issueListOutput[IssueSummary]
 
 // SearchHit adds relevance information to a compact issue.
 type SearchHit struct {
