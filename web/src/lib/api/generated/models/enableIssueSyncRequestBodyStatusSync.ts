@@ -8,4 +8,5 @@ export type EnableIssueSyncRequestBodyStatusSync =
 export const EnableIssueSyncRequestBodyStatusSync = {
   'one-way': 'one-way',
   'two-way': 'two-way',
+  outbound: 'outbound',
 } as const
