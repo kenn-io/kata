@@ -137,6 +137,18 @@ func TestWrapAgentTextKeepsALinesOwnMarkerOnIt(t *testing.T) {
 	assert.Equal(t, "> "+strings.Repeat("a", 714)+" ⏎\naa ⏎\n> next\n\n"+words[:719]+"\n"+words[720:], out)
 }
 
+func TestWrapAgentTextSplitsADeeplyNestedLineAndStillWrapsProse(t *testing.T) {
+	// A prefix that leaves less than 20 bytes of room gets marker splits; that
+	// alone must not stop the rest of the body from wrapping at spaces.
+	deep := strings.Repeat("> ", 31) + strings.Repeat("x", 40)
+	words := strings.TrimSpace(strings.Repeat("word ", 30))
+
+	out, wrapped := wrapAgentText(deep+"\n\n"+words, 80)
+
+	assert.True(t, wrapped)
+	assert.Equal(t, deep[:76]+" ⏎\n"+deep[76:]+"\n\n"+words[:79]+"\n"+words[80:], out)
+}
+
 func TestWrapAgentTextDoesNotBreakBeforeATab(t *testing.T) {
 	// A continuation line's leading tab is dropped when Markdown joins the
 	// lines, which would change the text of a code span.

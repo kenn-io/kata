@@ -98,6 +98,9 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 	default:
 		return &cliError{Message: "--comments must be all, index or none", Kind: kindUsage, ExitCode: ExitUsage}
 	}
+	if opts.Comment == "" && cmd.Flags().Changed("comment") {
+		return &cliError{Message: "--comment needs a comment reference, or last for the newest", Kind: kindUsage, ExitCode: ExitUsage}
+	}
 	if opts.Comment != "" {
 		for _, other := range []string{"thread", "inbound", "kind", "since", "comments"} {
 			if cmd.Flags().Changed(other) {

@@ -58,9 +58,10 @@ func wrapAgentText(s string, width int) (string, bool) {
 }
 
 // fitAgentLines writes lines, soft-wrapping each one longer than width whose
-// content offset prose holds. When split is set, other long lines and words
-// too long to wrap are split with agentWrapMarker; otherwise they are written
-// whole. It reports whether any line was soft-wrapped.
+// content offset prose holds. When split is set, other long lines, words too
+// long to wrap and lines whose prefix leaves too little room are split with
+// agentWrapMarker; otherwise they are written whole. It reports whether any
+// line was soft-wrapped.
 func fitAgentLines(lines []string, prose map[int]int, width int, split bool) (string, bool) {
 	var b strings.Builder
 	softened := false
@@ -122,8 +123,9 @@ func paragraphContentStarts(s string, starts []int) map[int]int {
 
 // softWrapLine breaks text at spaces, starting with prefix and continuing
 // with the same prefix minus its list markers. A word wider than the room
-// left is split with the marker when split is set and written whole
-// otherwise, with the same break positions either way.
+// left, or a whole line whose prefix leaves too little room, is split with
+// the marker when split is set and written whole otherwise, with the same
+// break positions either way.
 func softWrapLine(b *strings.Builder, prefix, rest string, width int, split bool) {
 	cont := []byte(prefix)
 	for i, c := range cont {
@@ -167,9 +169,10 @@ func softWrapLine(b *strings.Builder, prefix, rest string, width int, split bool
 // softBreak returns the index of the last single space within room where the
 // line cur+rest[:i] may end without changing how the paragraph renders: the
 // space has no space or tab beside it (a continuation line loses its leading
-// tab, and a run of spaces can be meaningful in a code span), the
-// line does not end in a backslash (a Markdown hard break) or in what reads as
-// agentWrapMarker, and the next line cannot start a new block. It returns 0
+// tab, and a run of spaces can be meaningful in a code span), the line does
+// not end in a backslash (a Markdown hard break) or in what reads as
+// agentWrapMarker, a line's own trailing " ⏎" is not moved off it, and the
+// next line cannot start a new block. It returns 0
 // when there is no such space.
 func softBreak(cur, rest string, room int) int {
 	for i := min(room, len(rest)-2); i > 0; i-- {

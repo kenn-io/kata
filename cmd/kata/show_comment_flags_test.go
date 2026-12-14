@@ -110,11 +110,20 @@ func TestShowCommentFlagsRejectStructuredAndCombinedSelections(t *testing.T) {
 		assert.Contains(t, cliErr.Message, "--comment", "args %v", args)
 	}
 
-	for _, other := range [][]string{{"--thread", comments[0].UID}, {"--kind", "reply"}} {
+	for _, other := range [][]string{
+		{"--thread", comments[0].UID}, {"--inbound=tester"}, {"--kind", "reply"},
+		{"--since", comments[0].UID}, {"--comments", "index"},
+	} {
 		_, err := runCLICapture(t, env, dir, append([]string{"show", issue.ShortID, "--comment", "last"}, other...)...)
 		cliErr := requireCLIError(t, err, ExitUsage)
-		assert.Equal(t, "--comment cannot be combined with "+other[0], cliErr.Message)
+		assert.Equal(t, "--comment cannot be combined with "+strings.SplitN(other[0], "=", 2)[0], cliErr.Message)
 	}
+
+	// An empty reference (say, an unset shell variable) is refused rather
+	// than read as no --comment at all.
+	_, err := runCLICapture(t, env, dir, "show", issue.ShortID, "--comment", "", "--comments", "index")
+	cliErr := requireCLIError(t, err, ExitUsage)
+	assert.Contains(t, cliErr.Message, "--comment needs a comment reference")
 }
 
 func TestShowCommentsIndexInHumanOutput(t *testing.T) {
