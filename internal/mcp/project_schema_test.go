@@ -1,7 +1,6 @@
 package mcpserver
 
 import (
-	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -71,18 +70,9 @@ func TestProjectRequiredInToolSchemas(t *testing.T) {
 				require.ElementsMatch(t, optional, optionalFound)
 			}
 			if tc.scope == two {
-				result := searchToolSession(t, session, "kata_create", 10)
-				found := false
-				for _, tool := range result.Results {
-					if tool.Name != "kata_create" {
-						continue
-					}
-					found = true
-					idx := slices.IndexFunc(tool.Inputs, func(input discoveredInput) bool { return input.Name == "project" })
-					require.NotEqual(t, -1, idx)
-					require.True(t, tool.Inputs[idx].Required)
-				}
-				require.True(t, found)
+				result := searchToolSession(t, session, "kata_create", 1)
+				require.Equal(t, "kata_create", result.Results[0].Name)
+				require.Contains(t, result.Results[0].Inputs, discoveredInput{Name: "project", Types: []string{"string"}, Required: true})
 			}
 		})
 	}
