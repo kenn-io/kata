@@ -130,10 +130,10 @@ type ListInboxQuery struct {
 	For string `json:"for" validate:"required"`
 
 	// ProjectID Restrict to one project
-	ProjectID *int64 `json:"project_id,omitempty"`
+	ProjectID *int64 `json:"project_id,omitempty" validate:"omitempty,gte=1"`
 
 	// Limit Candidate page size, default 20 and maximum 100
-	Limit *int64 `json:"limit,omitempty"`
+	Limit *int64 `json:"limit,omitempty" validate:"omitempty,gte=1,lte=100"`
 
 	// Cursor Follow next_cursor even on empty pages
 	Cursor *string `json:"cursor,omitempty"`

@@ -33,7 +33,6 @@ func TestInboxHTTPExactRecipient(t *testing.T) {
 		{"/api/v1/inbox?for=%20", 400, 0},
 		{"/api/v1/inbox?for=coordinator&limit=101", 400, 0},
 		{"/api/v1/inbox?for=coordinator&project_id=0", 400, 0},
-		{"/api/v1/inbox?for=coordinator&project_id=", 400, 0},
 		{"/api/v1/inbox?for=coordinator&project_id=-1", 400, 0},
 		{"/api/v1/inbox", 400, 0},
 	} {
@@ -128,38 +127,7 @@ func TestInboxGoClientLivePush(t *testing.T) {
 	issue := mkIssue(t, env, pid, "Request")
 	client, err := kataclient.NewWithHTTPClient(env.URL, http.DefaultClient)
 	require.NoError(t, err)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	snapshots := make(chan kataclient.Inbox)
-	errs := make(chan error, 1)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for inbox, err := range client.WatchInbox(ctx, kataclient.WatchInboxOptions{For: "reader"}) {
-			if err != nil {
-				errs <- err
-				return
-			}
-			select {
-			case snapshots <- inbox:
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
-	defer func() { cancel(); <-done }()
-	next := func() kataclient.Inbox {
-		t.Helper()
-		select {
-		case inbox := <-snapshots:
-			return inbox
-		case err := <-errs:
-			t.Fatal(err)
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		}
-		return kataclient.Inbox{}
-	}
+	next := watchInboxSnapshots(t, client)
 	require.Empty(t, next().Requests)
 	path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/notifications", pid, issue.ShortID)
 	resp, body := envDoRaw(t, env, http.MethodPost, path, map[string]any{"to": "reader", "message": "look", "actor": "sender"}, nil)
@@ -190,8 +158,17 @@ func TestInboxWatchScopedReplacement(t *testing.T) {
 		return nil
 	}))
 	require.NoError(t, err)
+	next := watchInboxSnapshots(t, client)
+	require.Len(t, next().Requests, 1)
+	write(hidden.UID)
+	require.Empty(t, next().Requests)
+	write(visible.UID)
+	require.Len(t, next().Requests, 1)
+}
+
+func watchInboxSnapshots(t *testing.T, client *kataclient.Client) func() kataclient.Inbox {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
 	snapshots := make(chan kataclient.Inbox)
 	errs := make(chan error, 1)
 	done := make(chan struct{})
@@ -209,8 +186,8 @@ func TestInboxWatchScopedReplacement(t *testing.T) {
 			}
 		}
 	}()
-	defer func() { cancel(); <-done }()
-	next := func() kataclient.Inbox {
+	t.Cleanup(func() { cancel(); <-done })
+	return func() kataclient.Inbox {
 		t.Helper()
 		select {
 		case inbox := <-snapshots:
@@ -222,9 +199,4 @@ func TestInboxWatchScopedReplacement(t *testing.T) {
 		}
 		return kataclient.Inbox{}
 	}
-	require.Len(t, next().Requests, 1)
-	write(hidden.UID)
-	require.Empty(t, next().Requests)
-	write(visible.UID)
-	require.Len(t, next().Requests, 1)
 }

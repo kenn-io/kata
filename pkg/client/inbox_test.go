@@ -8,11 +8,13 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
 
-func TestWatchInboxInitialSnapshot(t *testing.T) {
+func TestWatchInboxRetriesBoundedPages(t *testing.T) {
+	var queries []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/events/stream" {
 			w.Header().Set("Content-Type", "text/event-stream")
@@ -20,20 +22,65 @@ func TestWatchInboxInitialSnapshot(t *testing.T) {
 			<-r.Context().Done()
 			return
 		}
+		queries = append(queries, r.URL.RawQuery)
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"recipient":"reader","requests":[],"complete":true,"truncated":false}`))
+		cursor := r.URL.Query().Get("cursor")
+		limit := r.URL.Query().Get("limit")
+		if (cursor == "" && limit != "25") || (cursor != "" && limit != "12") {
+			_, _ = io.WriteString(w, `{"padding":"`+strings.Repeat("x", 512)+`"}`)
+			return
+		}
+		if cursor == "" {
+			_, _ = io.WriteString(w, `{"recipient":"reader","requests":[{"issue_uid":"one"}],"complete":false,"truncated":true,"next_cursor":"next"}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"recipient":"reader","requests":[{"issue_uid":"two"}],"complete":true,"truncated":false}`)
 	}))
 	t.Cleanup(server.Close)
 	c, err := NewWithHTTPClient(server.URL, server.Client())
 	require.NoError(t, err)
-	for inbox, err := range c.WatchInbox(t.Context(), WatchInboxOptions{For: "reader"}) {
+	for inbox, err := range c.WithResponseLimit(256).WatchInbox(t.Context(), WatchInboxOptions{For: "reader"}) {
 		require.NoError(t, err)
-		require.Equal(t, "reader", inbox.Recipient)
+		require.Len(t, inbox.Requests, 2)
 		break
+	}
+	require.Len(t, queries, 5)
+	require.Contains(t, queries[0], "limit=100")
+	require.Contains(t, queries[3], "cursor=next")
+	require.Contains(t, queries[4], "cursor=next")
+}
+
+func TestWatchInboxConsumerPanicClosesStream(t *testing.T) {
+	disconnected := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/events/stream" {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+			close(disconnected)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"recipient":"reader","requests":[],"complete":true,"truncated":false}`)
+	}))
+	t.Cleanup(server.Close)
+	c, err := NewWithHTTPClient(server.URL, server.Client())
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	require.Panics(t, func() {
+		for range c.WatchInbox(ctx, WatchInboxOptions{For: "reader"}) {
+			panic("consumer panic")
+		}
+	})
+	select {
+	case <-disconnected:
+	case <-time.After(10 * time.Second):
+		t.Fatal("consumer panic leaked stream")
 	}
 }
 
-func TestWatchInboxResetAndDuplicatePages(t *testing.T) {
+func TestWatchInboxResetAndPages(t *testing.T) {
 	var streams atomic.Int32
 	pagesDone := make(chan struct{}, 2)
 	cursors := make(chan string, 2)
@@ -59,7 +106,7 @@ func TestWatchInboxResetAndDuplicatePages(t *testing.T) {
 			_, _ = io.WriteString(w, `{"recipient":"reader","requests":[{"issue_uid":"one"}],"complete":false,"truncated":true,"next_cursor":"next"}`)
 			return
 		}
-		_, _ = io.WriteString(w, `{"recipient":"reader","requests":[{"issue_uid":"one"}],"oversized":["p#large"],"complete":true,"truncated":false}`)
+		_, _ = io.WriteString(w, `{"recipient":"reader","requests":[{"issue_uid":"two"}],"oversized":["p#large"],"complete":true,"truncated":false}`)
 		pagesDone <- struct{}{}
 	}))
 	t.Cleanup(server.Close)
@@ -74,7 +121,7 @@ func TestWatchInboxResetAndDuplicatePages(t *testing.T) {
 		snapshots = append(snapshots, inbox)
 	}
 	require.Len(t, snapshots, 1)
-	require.Len(t, snapshots[0].Requests, 1)
+	require.Len(t, snapshots[0].Requests, 2)
 	require.Equal(t, []string{"p#large"}, snapshots[0].Oversized)
 	require.EqualValues(t, 2, streams.Load())
 	require.Empty(t, <-cursors)
@@ -118,10 +165,13 @@ func TestWatchInboxReportsReadError(t *testing.T) {
 	t.Cleanup(server.Close)
 	c, err := NewWithHTTPClient(server.URL, server.Client())
 	require.NoError(t, err)
+	count := 0
 	for _, err := range c.WatchInbox(t.Context(), WatchInboxOptions{For: "reader"}) {
 		require.Error(t, err)
 		require.Equal(t, http.StatusForbidden, StatusCode(err))
+		count++
 	}
+	require.Equal(t, 1, count)
 }
 
 func TestWatchInboxCancellation(t *testing.T) {
@@ -204,14 +254,14 @@ func TestReadInboxRejectsInvalidPagination(t *testing.T) {
 	}{
 		{"incomplete without cursor", `{"complete":false,"truncated":true}`},
 		{"incomplete without truncation", `{"complete":false,"truncated":false,"next_cursor":"next"}`},
-		{"complete with truncation", `{"complete":true,"truncated":true}`},
+		{"complete with truncation", `{"complete":true,"truncated":true,"next_cursor":"next"}`},
 		{"complete with cursor", `{"complete":true,"truncated":false,"next_cursor":"next"}`},
 		{"repeated cursor", `{"complete":false,"truncated":true,"next_cursor":"next"}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				calls++
 				w.Header().Set("Content-Type", "application/json")
 				if calls > 2 {
@@ -227,19 +277,4 @@ func TestReadInboxRejectsInvalidPagination(t *testing.T) {
 			require.ErrorContains(t, err, "check daemon compatibility")
 		})
 	}
-}
-
-func TestReadInboxUsesMaximumPageSize(t *testing.T) {
-	limits := make(chan string, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		limits <- r.URL.Query().Get("limit")
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"recipient":"reader","requests":[],"complete":true,"truncated":false}`)
-	}))
-	t.Cleanup(server.Close)
-	c, err := NewWithHTTPClient(server.URL, server.Client())
-	require.NoError(t, err)
-	_, err = c.readInbox(t.Context(), WatchInboxOptions{For: "reader"})
-	require.NoError(t, err)
-	require.Equal(t, "100", <-limits)
 }

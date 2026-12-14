@@ -3,6 +3,7 @@ package client
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"iter"
 	"reflect"
@@ -36,105 +37,105 @@ func (c *Client) WatchInbox(ctx context.Context, opts WatchInboxOptions) iter.Se
 		var cursor int64
 		var lastReset *int64
 		for {
-			streamCtx, cancel := context.WithCancel(ctx)
-			resp, err := c.openEvents(streamCtx, EventsOptions{ProjectID: opts.ProjectID, LastEventID: cursor})
-			if err != nil {
-				cancel()
-				yield(Inbox{}, err)
-				return
-			}
-			wake := make(chan struct{}, 1)
-			done := make(chan struct{})
-			var terminalErr error
-			var reset *ResetRequired
-			go func() {
-				defer close(done)
-				reader := frameReader{br: bufio.NewReader(resp.Body)}
-				for {
-					ev, err := reader.next()
-					if err != nil {
-						terminalErr = err
-						return
-					}
-					if ev.Reset != nil {
-						reset = ev.Reset
-						return
-					}
-					select {
-					case wake <- struct{}{}:
-					default:
-					}
-				}
-			}()
-			stop := func() { cancel(); _ = resp.Body.Close(); <-done }
-			read := func() bool {
-				current, err := c.readInbox(ctx, opts)
+			reconnect := func() bool {
+				streamCtx, cancel := context.WithCancel(ctx)
+				resp, err := c.openEvents(streamCtx, EventsOptions{ProjectID: opts.ProjectID, LastEventID: cursor})
 				if err != nil {
+					cancel()
 					yield(Inbox{}, err)
 					return false
 				}
-				if !havePrevious || !reflect.DeepEqual(previous, current) {
-					previous, havePrevious = current, true
-					previous.Requests = slices.Clone(current.Requests)
-					for i := range previous.Requests {
-						r := &previous.Requests[i]
-						if r.Broadcast != nil {
-							r.Broadcast = new(*r.Broadcast)
+				wake := make(chan struct{}, 1)
+				done := make(chan struct{})
+				var terminalErr error
+				var reset *ResetRequired
+				go func() {
+					defer close(done)
+					reader := frameReader{br: bufio.NewReader(resp.Body)}
+					for {
+						ev, err := reader.next()
+						if err != nil {
+							terminalErr = err
+							return
 						}
-						if r.Kind != nil {
-							r.Kind = new(*r.Kind)
+						if ev.Reset != nil {
+							reset = ev.Reset
+							return
 						}
-						if r.Re != nil {
-							r.Re = new(*r.Re)
-						}
-						if r.Teammate != nil {
-							r.Teammate = new(*r.Teammate)
-						}
-						if r.WebURL != nil {
-							r.WebURL = new(*r.WebURL)
+						select {
+						case wake <- struct{}{}:
+						default:
 						}
 					}
-					previous.Oversized = slices.Clone(current.Oversized)
-					if !yield(current, nil) {
+				}()
+				defer func() { cancel(); _ = resp.Body.Close(); <-done }()
+				read := func() bool {
+					current, err := c.readInbox(ctx, opts)
+					if err != nil {
+						yield(Inbox{}, err)
 						return false
 					}
-				}
-				return true
-			}
-			if !read() {
-				stop()
-				return
-			}
-			reconnect := false
-			for !reconnect {
-				select {
-				case <-ctx.Done():
-					stop()
-					yield(Inbox{}, ctx.Err())
-					return
-				case <-wake:
-					if !read() {
-						stop()
-						return
+					if !havePrevious || !reflect.DeepEqual(previous, current) {
+						previous, havePrevious = current, true
+						previous.Requests = slices.Clone(current.Requests)
+						for i := range previous.Requests {
+							r := &previous.Requests[i]
+							if r.Broadcast != nil {
+								r.Broadcast = new(*r.Broadcast)
+							}
+							if r.Kind != nil {
+								r.Kind = new(*r.Kind)
+							}
+							if r.Re != nil {
+								r.Re = new(*r.Re)
+							}
+							if r.Teammate != nil {
+								r.Teammate = new(*r.Teammate)
+							}
+							if r.WebURL != nil {
+								r.WebURL = new(*r.WebURL)
+							}
+						}
+						previous.Oversized = slices.Clone(current.Oversized)
+						if !yield(current, nil) {
+							return false
+						}
 					}
-				case <-done:
-					stop()
-					if ctx.Err() != nil {
+					return true
+				}
+				if !read() {
+					return false
+				}
+				for {
+					select {
+					case <-ctx.Done():
 						yield(Inbox{}, ctx.Err())
-						return
+						return false
+					case <-wake:
+						if !read() {
+							return false
+						}
+					case <-done:
+						if ctx.Err() != nil {
+							yield(Inbox{}, ctx.Err())
+							return false
+						}
+						if reset == nil {
+							yield(Inbox{}, terminalErr)
+							return false
+						}
+						if lastReset != nil && *lastReset == reset.ResetAfterID {
+							yield(Inbox{}, fmt.Errorf("inbox stream repeatedly reset to %d", reset.ResetAfterID))
+							return false
+						}
+						cursor = reset.ResetAfterID
+						lastReset = &cursor
+						return true
 					}
-					if reset == nil {
-						yield(Inbox{}, terminalErr)
-						return
-					}
-					if lastReset != nil && *lastReset == reset.ResetAfterID {
-						yield(Inbox{}, fmt.Errorf("inbox stream repeatedly reset to %d", reset.ResetAfterID))
-						return
-					}
-					cursor = reset.ResetAfterID
-					lastReset = &cursor
-					reconnect = true
 				}
+			}()
+			if !reconnect {
+				return
 			}
 		}
 	}
@@ -142,21 +143,20 @@ func (c *Client) WatchInbox(ctx context.Context, opts WatchInboxOptions) iter.Se
 
 func (c *Client) readInbox(ctx context.Context, opts WatchInboxOptions) (Inbox, error) {
 	result := Inbox{Requests: []generated.InboxRequest{}}
-	seen := make(map[string]bool)
 	limit := int64(100)
 	query := &generated.ListInboxQuery{For: opts.For, ProjectID: opts.ProjectID, Limit: &limit}
 	for {
 		page, err := c.ListInbox(ctx, &generated.ListInboxRequestOptions{Query: query})
 		if err != nil {
+			var tooLarge *ResponseTooLargeError
+			if errors.As(err, &tooLarge) && tooLarge.StatusCode >= 200 && tooLarge.StatusCode < 300 && limit > 1 {
+				limit = max(1, limit/2)
+				continue
+			}
 			return Inbox{}, err
 		}
 		result.Recipient = page.Recipient
-		for _, request := range page.Requests {
-			if !seen[request.IssueUID] {
-				result.Requests = append(result.Requests, request)
-				seen[request.IssueUID] = true
-			}
-		}
+		result.Requests = append(result.Requests, page.Requests...)
 		result.Oversized = append(result.Oversized, page.Oversized...)
 		hasCursor := page.NextCursor != nil && *page.NextCursor != ""
 		if page.Complete && !page.Truncated && !hasCursor {

@@ -11143,14 +11143,18 @@ paths:
           schema:
             description: Restrict to one project
             format: int64
+            minimum: 1
             type: integer
         - description: Candidate page size, default 20 and maximum 100
           explode: false
           in: query
           name: limit
           schema:
+            default: 20
             description: Candidate page size, default 20 and maximum 100
             format: int64
+            maximum: 100
+            minimum: 1
             type: integer
         - description: Follow next_cursor even on empty pages
           explode: false

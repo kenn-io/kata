@@ -14,15 +14,8 @@ func listInboxHandler(cfg ServerConfig) func(context.Context, *api.ListInboxRequ
 		if err != nil {
 			return nil, api.NewError(400, "validation", err.Error(), "", nil)
 		}
-		limit := in.Limit
-		if limit == 0 {
-			limit = 20
-		}
-		if limit < 0 || limit > 100 {
-			return nil, api.NewError(400, "validation", "limit must be between 1 and 100", "", nil)
-		}
 		key := notification.MetadataKey(recipient)
-		listed, err := listAllIssuesHandler(cfg)(ctx, &api.ListAllIssuesRequest{ProjectID: in.ProjectID, Status: "open", Meta: []string{key}, Limit: limit, Cursor: in.Cursor, Compact: true, Sort: "oldest"})
+		listed, err := listAllIssuesHandler(cfg)(ctx, &api.ListAllIssuesRequest{ProjectID: in.ProjectID, Status: "open", Meta: []string{key}, Limit: in.Limit, Cursor: in.Cursor, Compact: true, Sort: "oldest"})
 		if err != nil {
 			return nil, err
 		}
