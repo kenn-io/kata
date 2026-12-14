@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-12-10
+last_edited: 2026-12-14
 ---
 
 # Model Context Protocol server
@@ -301,6 +301,10 @@ searching and returns a tool error against an older daemon. Searches without a
 status filter keep their existing compatibility floor, except for the explicit
 single-project lexical pagination described in
 [Exhaustive issue discovery](#exhaustive-issue-discovery).
+
+`kata_show`, `kata_list`, and `kata_search` include `closed_reason` and
+`successor` when the daemon provides them for a closed issue. A withheld or
+unavailable successor is omitted. Reopened issues omit both.
 
 ## Exhaustive issue discovery
 

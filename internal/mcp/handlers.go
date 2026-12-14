@@ -167,6 +167,7 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 		for rank, hit := range response.Results {
 			summary := h.summaryFromIssue(projects[index], hit.Issue)
 			summary.WebURL = hit.WebURL
+			summary.Successor = hit.Successor
 			ranked = append(ranked, rankedHit{rank: rank, hit: SearchHit{
 				Issue:     summary,
 				Score:     hit.Score,
@@ -459,6 +460,7 @@ func (h toolHandlers) show(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 		}
 	}
 	summary := h.summaryFromIssue(project, issueFromShow(response.Issue))
+	summary.Successor = response.Issue.Successor
 	summary.WebURL = response.WebURL
 	metadata := response.Issue.Metadata
 	if metadata == nil {
@@ -1296,6 +1298,7 @@ func (h toolHandlers) summaryFromIssue(project ProjectIdentity, issue generated.
 		QualifiedRef:        project.Name + "#" + issue.ShortID,
 		Title:               issue.Title,
 		Status:              issue.Status,
+		ClosedReason:        issue.ClosedReason,
 		Owner:               issue.Owner,
 		AssignmentExpiresOn: formatOptionalTime(issue.AssignmentExpiresOn),
 		Priority:            issue.Priority,
@@ -1331,6 +1334,8 @@ func (h toolHandlers) summaryFromIssueOut(project ProjectIdentity, issue generat
 		QualifiedRef:        qualified,
 		Title:               issue.Title,
 		Status:              issue.Status,
+		ClosedReason:        issue.ClosedReason,
+		Successor:           issue.Successor,
 		Owner:               issue.Owner,
 		AssignmentExpiresOn: formatOptionalTime(issue.AssignmentExpiresOn),
 		Priority:            issue.Priority,
@@ -1364,6 +1369,7 @@ func summaryFromGlobalIssue(issue generated.ListGlobalIssueOut) IssueSummary {
 		WebURL:           issue.WebURL,
 		UID:              issue.UID, Ref: issue.ShortID, QualifiedRef: issue.QualifiedID,
 		Title: issue.Title, Status: issue.Status, Owner: issue.Owner,
+		ClosedReason: issue.ClosedReason, Successor: issue.Successor,
 		AssignmentExpiresOn: formatOptionalTime(issue.AssignmentExpiresOn), Priority: issue.Priority,
 		Labels: new(nonNilStrings(issue.Labels)), Blocked: issue.Blocked,
 		Revision: issue.Revision, UpdatedAt: formatTime(issue.UpdatedAt),

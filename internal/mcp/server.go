@@ -946,13 +946,13 @@ type Evidence struct {
 	Comment      string              `json:"comment,omitempty" jsonschema:"Claim comment handle or UID for confirmed/refuted; cite the claim, not its verdict reply"`
 	AttachmentID string              `json:"attachment_id,omitempty" jsonschema:"Existing attachment ID for attachment evidence"`
 	Type         string              `json:"type" jsonschema:"Evidence type: file, attachment, commit, pr, test, reviewed-paths, external, no-change-audit, duplicate-of, superseded-by, confirmed, or refuted"`
-	SHA          string   `json:"sha,omitempty" jsonschema:"Commit SHA for commit evidence"`
-	URL          string   `json:"url,omitempty" jsonschema:"Pull request URL for pr evidence"`
-	Command      string   `json:"command,omitempty" jsonschema:"Executed command for test evidence"`
-	Paths        []string `json:"paths,omitempty" jsonschema:"Reviewed paths for reviewed-paths evidence"`
-	Account      string   `json:"account,omitempty" jsonschema:"Free-text account of where and how externally completed work was done"`
-	Rationale    string   `json:"rationale,omitempty" jsonschema:"Rationale for no-change-audit evidence"`
-	IssueRef     string   `json:"issue_ref,omitempty" jsonschema:"Target issue for duplicate-of or superseded-by evidence"`
+	SHA          string              `json:"sha,omitempty" jsonschema:"Commit SHA for commit evidence"`
+	URL          string              `json:"url,omitempty" jsonschema:"Pull request URL for pr evidence"`
+	Command      string              `json:"command,omitempty" jsonschema:"Executed command for test evidence"`
+	Paths        []string            `json:"paths,omitempty" jsonschema:"Reviewed paths for reviewed-paths evidence"`
+	Account      string              `json:"account,omitempty" jsonschema:"Free-text account of where and how externally completed work was done"`
+	Rationale    string              `json:"rationale,omitempty" jsonschema:"Rationale for no-change-audit evidence"`
+	IssueRef     string              `json:"issue_ref,omitempty" jsonschema:"Target issue for duplicate-of or superseded-by evidence"`
 }
 
 // CloseInput makes the completion assertion explicit.
@@ -983,29 +983,31 @@ type ProjectIdentity struct {
 // IssueSummary is the compact issue form used by list-like tools.
 type IssueSummary struct {
 	projectUID          string
-	Author              string    `json:"author,omitempty"`
-	AccountableActor    *string   `json:"accountable_actor,omitempty"`
-	SourceActor         *string   `json:"source_actor,omitempty"`
-	AuthorityUID        *string   `json:"authority_uid,omitempty"`
-	Teammate            *string   `json:"teammate,omitempty"`
-	Verification        *string   `json:"verification,omitempty"`
-	WebURL              *string   `json:"web_url,omitempty" jsonschema:"Browser URL for this issue; use this URL when linking to it."`
-	UID                 string    `json:"uid"`
-	Ref                 string    `json:"ref"`
-	QualifiedRef        string    `json:"qualified_ref"`
-	Title               string    `json:"title"`
-	Status              string    `json:"status"`
-	Owner               *string   `json:"owner,omitempty"`
-	AssignmentExpiresOn *string   `json:"assignment_expires_on,omitempty" jsonschema:"Absolute UTC deadline when a temporary assignment expires"`
-	Priority            *int64    `json:"priority,omitempty"`
-	Labels              *[]string `json:"labels,omitempty"`
-	Blocked             *bool     `json:"blocked,omitempty"`
-	Revision            int64     `json:"revision"`
-	UpdatedAt           string    `json:"updated_at"`
-	ScheduledOn         *string   `json:"scheduled_on,omitempty"`
-	Timezone            *string   `json:"timezone,omitempty"`
-	ScheduledOnDate     *string   `json:"scheduled_on_date,omitempty" jsonschema:"scheduled_on as a YYYY-MM-DD calendar date; date-only values keep their written date; other values use their saved zone, then the issue timezone, then (for a recurring occurrence without one) the recurrence timezone, then the daemon timezone, then UTC; omitted when scheduled_on is absent or unreadable or the daemon predates API 0.36.0"`
-	DeadlineOnDate      *string   `json:"deadline_on_date,omitempty" jsonschema:"deadline_on as a YYYY-MM-DD calendar date; date-only values keep their written date; other values use their saved zone, then the issue timezone, then the daemon timezone, then UTC; omitted when deadline_on is absent or unreadable or the daemon predates API 0.36.0"`
+	Author              string              `json:"author,omitempty"`
+	AccountableActor    *string             `json:"accountable_actor,omitempty"`
+	SourceActor         *string             `json:"source_actor,omitempty"`
+	AuthorityUID        *string             `json:"authority_uid,omitempty"`
+	Teammate            *string             `json:"teammate,omitempty"`
+	Verification        *string             `json:"verification,omitempty"`
+	WebURL              *string             `json:"web_url,omitempty" jsonschema:"Browser URL for this issue; use this URL when linking to it."`
+	UID                 string              `json:"uid"`
+	Ref                 string              `json:"ref"`
+	QualifiedRef        string              `json:"qualified_ref"`
+	Title               string              `json:"title"`
+	Status              string              `json:"status"`
+	ClosedReason        *string             `json:"closed_reason,omitempty"`
+	Successor           *generated.IssueRef `json:"successor,omitempty"`
+	Owner               *string             `json:"owner,omitempty"`
+	AssignmentExpiresOn *string             `json:"assignment_expires_on,omitempty" jsonschema:"Absolute UTC deadline when a temporary assignment expires"`
+	Priority            *int64              `json:"priority,omitempty"`
+	Labels              *[]string           `json:"labels,omitempty"`
+	Blocked             *bool               `json:"blocked,omitempty"`
+	Revision            int64               `json:"revision"`
+	UpdatedAt           string              `json:"updated_at"`
+	ScheduledOn         *string             `json:"scheduled_on,omitempty"`
+	Timezone            *string             `json:"timezone,omitempty"`
+	ScheduledOnDate     *string             `json:"scheduled_on_date,omitempty" jsonschema:"scheduled_on as a YYYY-MM-DD calendar date; date-only values keep their written date; other values use their saved zone, then the issue timezone, then (for a recurring occurrence without one) the recurrence timezone, then the daemon timezone, then UTC; omitted when scheduled_on is absent or unreadable or the daemon predates API 0.36.0"`
+	DeadlineOnDate      *string             `json:"deadline_on_date,omitempty" jsonschema:"deadline_on as a YYYY-MM-DD calendar date; date-only values keep their written date; other values use their saved zone, then the issue timezone, then the daemon timezone, then UTC; omitted when deadline_on is absent or unreadable or the daemon predates API 0.36.0"`
 	updatedAt           time.Time
 	metadata            map[string]any
 	// oversized marks a compact row the daemon sent as identity only.
