@@ -19,11 +19,18 @@ type exportSnapshotter interface {
 	BeginExportSnapshot(ctx context.Context) (db.Storage, func() error, error)
 }
 
+// ErrExportProjectNotFound means the requested project is absent from the export snapshot.
+var ErrExportProjectNotFound = fmt.Errorf("export project: %w", db.ErrNotFound)
+
 // Export writes a deterministic JSONL export of store to w. Current-schema
 // exports are backend-neutral and route reads through db.Storage iterator
 // methods. Pre-current SQLite stores route through the version-aware legacy
 // exporter so read-only backups of old DBs do not depend on current columns.
 func Export(ctx context.Context, store db.Storage, w io.Writer, opts ExportOptions) error {
+	// Zero selects all projects. A negative ID must never widen the export.
+	if opts.ProjectID < 0 {
+		return ErrExportProjectNotFound
+	}
 	v, err := store.SchemaVersion(ctx)
 	if err != nil {
 		return err
@@ -206,11 +213,11 @@ func selectedExportProjectUID(ctx context.Context, store db.Storage, filter db.E
 			return "", err
 		}
 		if project.Name == db.SystemProjectName || project.UID == db.SystemProjectUID {
-			return "", db.ErrNotFound
+			return "", ErrExportProjectNotFound
 		}
 		return project.UID, nil
 	}
-	return "", db.ErrNotFound
+	return "", ErrExportProjectNotFound
 }
 
 // streamExport ranges seq and writes each row as a kind-tagged envelope to enc.

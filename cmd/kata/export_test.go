@@ -155,8 +155,9 @@ func TestExportDoesNotReplaceExistingOutputOnFailure(t *testing.T) {
 
 	outPath := filepath.Join(home, "export.jsonl")
 	require.NoError(t, os.WriteFile(outPath, []byte("previous backup\n"), 0o600))
-	_, err = runCmdOutput(t, nil, "export", "--output", outPath)
+	_, err = runCmdOutput(t, nil, "export", "--project-id", fmt.Sprint(p.ID), "--output", outPath)
 	require.Error(t, err)
+	assert.Equal(t, kindInternal, cliErrorForErr(err, true).Kind)
 
 	bs, readErr := os.ReadFile(outPath) //nolint:gosec // test fixture under TempDir
 	require.NoError(t, readErr)
@@ -257,17 +258,33 @@ func TestExportScopesByProjectName(t *testing.T) {
 	assert.NotContains(t, string(bs), "beta-only")
 }
 
-func TestExportProjectNameNotFound(t *testing.T) {
-	home := setupKataEnv(t)
-	dbPath := filepath.Join(home, "kata.db")
-	d := openKataTestDB(t, dbPath)
-	_, err := d.CreateProject(t.Context(), "alpha")
-	require.NoError(t, err)
-	require.NoError(t, d.Close())
+func TestExportProjectNotFound(t *testing.T) {
+	for _, tc := range []struct{ name, flag, value, version string }{
+		{"name", "--project", "nope", ""},
+		{"id", "--project-id", "9999", ""},
+		{"negative id", "--project-id", "-1", ""},
+		{"legacy before UID lookup", "--project-id", "9999", "28"},
+		{"legacy with UID lookup", "--project-id", "9999", "33"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := setupKataEnv(t)
+			d := openKataTestDB(t, filepath.Join(home, "kata.db"))
+			_, err := d.CreateProject(t.Context(), "alpha")
+			require.NoError(t, err)
+			if tc.version != "" {
+				_, err = d.ExecContext(t.Context(), `UPDATE meta SET value = ? WHERE key = 'schema_version'`, tc.version)
+				require.NoError(t, err)
+			}
+			require.NoError(t, d.Close())
 
-	_, err = runCmdOutput(t, nil, "--project", "nope", "export", "--output", filepath.Join(home, "x.jsonl"))
-	ce := requireCLIError(t, err, ExitNotFound)
-	assert.Contains(t, ce.Message, `project "nope" not found`)
+			output := filepath.Join(home, "x.jsonl")
+			_, err = runCmdOutput(t, nil, "export", tc.flag, tc.value, "--output", output, "--json")
+			ce := requireCLIError(t, err, ExitNotFound)
+			assert.Equal(t, kindNotFound, ce.Kind)
+			assert.Contains(t, ce.Message, tc.value)
+			assert.NoFileExists(t, output)
+		})
+	}
 }
 
 func TestExportProjectFlagConflict(t *testing.T) {

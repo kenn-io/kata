@@ -120,6 +120,13 @@ func writeExportOutput(ctx context.Context, d db.Storage, output string, opts js
 
 	bw := bufio.NewWriter(f)
 	if err := jsonl.Export(ctx, d, bw, opts); err != nil {
+		if errors.Is(err, jsonl.ErrExportProjectNotFound) {
+			return &cliError{
+				Message:  fmt.Sprintf("project ID %d not found", opts.ProjectID),
+				Kind:     kindNotFound,
+				ExitCode: ExitNotFound,
+			}
+		}
 		return err
 	}
 	if err := bw.Flush(); err != nil {
