@@ -38,3 +38,23 @@ func TestInitNativeProjectHookRejectsUnsupportedBeforeWrites(t *testing.T) {
 	_, err = os.Stat(filepath.Join(dir, ".kata.toml"))
 	require.True(t, os.IsNotExist(err))
 }
+
+func TestInitAgentHooksReportsForeignProjectHook(t *testing.T) {
+	isolateAgentHookHomes(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".claude", "settings.json")
+	foreign := map[string]any{"type": "command", "command": "kata agent-hook attention-native claude start", "_managedBy": "fixture-manager:x"}
+	writeAgentHookConfig(t, path, map[string]any{"hooks": map[string]any{"SessionStart": []any{map[string]any{"hooks": []any{foreign}}}}})
+	before, err := os.ReadFile(path)
+	require.NoError(t, err)
+	plan, results, err := planInitAgentHookSelection(t.Context(), []string{"claude"}, dir, true, "")
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Equal(t, "partial", results[0].State)
+	require.Contains(t, results[0].Reason, "fixture-manager")
+	require.Contains(t, results[0].Reason, "kata agent-hook install claude --local --replace")
+	require.False(t, nativeAgentHookPlanChanged(plan))
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+}

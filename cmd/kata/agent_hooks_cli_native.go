@@ -337,11 +337,7 @@ func newNativeAgentHooksMutationCmdWithTerminalCheck(remove bool, isTerminal fun
 				return fmt.Errorf("plan %s (%s) config %q: %w", opts.Agent, scope, target.path, err)
 			}
 			if len(plan.Foreign) > 0 && !replace {
-				var descriptions []string
-				for _, foreign := range plan.Foreign {
-					descriptions = append(descriptions, fmt.Sprintf("%s hook managed by %s", foreign.Event, foreign.ManagedBy))
-				}
-				result.Reason = strings.Join(descriptions, "; ") + " left in place; --replace takes it over"
+				result.Reason = foreignAgentHookReason(plan.Foreign, "--replace")
 			}
 			result.ConfigPath = plan.Path
 			if dryRun {
@@ -463,7 +459,7 @@ func newNativeAgentHooksMutationCmdWithTerminalCheck(remove bool, isTerminal fun
 		}
 		return printAgentHookMutations(cmd, verb, dryRun, results)
 	}
-	cmd.Flags().BoolVar(&replace, "replace", false, "take over foreign hooks for Kit-backed agents")
+	cmd.Flags().BoolVar(&replace, "replace", false, "take over selected foreign hooks for Kit-backed agents")
 	cmd.Flags().BoolVar(&dryRun, "dry", false, "preview without writing; install may probe opencode --version")
 	cmd.Flags().BoolVar(&all, "all", false, "discover configured harnesses")
 	cmd.Flags().BoolVar(&local, "local", false, "use project scope in the selected workspace")

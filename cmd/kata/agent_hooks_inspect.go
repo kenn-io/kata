@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"go.kenn.io/kit/agenthook"
+	"mvdan.cc/sh/v3/syntax"
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/jsonutil"
@@ -156,13 +157,11 @@ func markForeignAgentHookEntries(agent agenthook.Agent, data []byte, entries []a
 	needsProbe := false
 	for i := range entries {
 		e := &entries[i]
-		if e.Kind == "" && strings.Contains(e.Command, "#") {
+		if e.Kind == "" && (strings.Contains(e.Command, "#") || strings.Contains(e.AlternateCommand, "#")) {
 			fields := maps.Clone(e.Fields)
 			for _, field := range agentHookCommandFields {
 				if v, ok := fields[field].(string); ok {
-					if prefix, _, found := strings.Cut(v, "#"); found {
-						fields[field] = strings.TrimSpace(prefix)
-					}
+					fields[field] = agentHookWithoutTrailingComment(v)
 				}
 			}
 			e.ForeignKind = classifyAgentHookHandler(agent, fields)
@@ -191,7 +190,7 @@ func markForeignAgentHookEntries(agent agenthook.Agent, data []byte, entries []a
 	if err = os.WriteFile(path, data, 0600); err != nil {
 		return err
 	}
-	result, err := agenthook.PlanUninstall(agent, agenthook.InstallOptions{ConfigPath: path, Marker: "-"})
+	result, err := agenthook.PlanUninstall(agent, agenthook.InstallOptions{ConfigPath: path, Marker: "hook"})
 	if err != nil && !errors.Is(err, agenthook.ErrForeignHook) {
 		return err
 	}
@@ -200,11 +199,14 @@ func markForeignAgentHookEntries(agent agenthook.Agent, data []byte, entries []a
 	used := make([]bool, len(result.Foreign))
 	for i := range entries {
 		e := &entries[i]
+		candidate := e.Kind != "" || e.ForeignKind != ""
+		matched := false
 		for j, f := range result.Foreign {
 			if used[j] || f.Event != e.Event || f.Matcher != e.Matcher || (f.Command != e.Command && f.Command != agentHookKitMarkerText(e.Fields)) {
 				continue
 			}
 			used[j] = true
+			matched = true
 			if f.ManagedBy != "" {
 				e.ManagedBy = f.ManagedBy
 				if e.Kind != "" {
@@ -219,8 +221,29 @@ func markForeignAgentHookEntries(agent agenthook.Agent, data []byte, entries []a
 		if e.ManagedBy == "" {
 			e.ForeignKind = ""
 		}
+		_, handlerTag := e.Fields["_managedBy"]
+		_, groupTag := e.GroupFields["_managedBy"]
+		if candidate && (handlerTag || groupTag || strings.Contains(e.Command, "#") || strings.Contains(e.AlternateCommand, "#")) && !matched {
+			return fmt.Errorf("cannot determine hook ownership for %s", e.Event)
+		}
 	}
 	return nil
+}
+
+// Strip only a shell comment, leaving quoted hashes in executable paths intact.
+func agentHookWithoutTrailingComment(command string) string {
+	prefix := strings.TrimPrefix(command, "& ")
+	parsed, err := syntax.NewParser(syntax.KeepComments(true)).Parse(strings.NewReader(prefix), "")
+	if err != nil {
+		return command
+	}
+	syntax.Walk(parsed, func(node syntax.Node) bool {
+		if comment, ok := node.(*syntax.Comment); ok && int(comment.End().Offset()) == len(prefix) {
+			command = strings.TrimSpace(command[:len(command)-len(prefix)+int(comment.Pos().Offset())])
+		}
+		return true
+	})
+	return command
 }
 
 func ownedContractMatches(current, planned []agentHookEntry) bool {

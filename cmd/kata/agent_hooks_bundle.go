@@ -15,6 +15,28 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+func foreignAgentHookReason(entries []agentHookEntry, command string) string {
+	descriptions := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		descriptions = append(descriptions, fmt.Sprintf("%s hook managed by %s", entry.Event, entry.ManagedBy))
+	}
+	return strings.Join(descriptions, "; ") + " left in place; " + command + " takes it over"
+}
+
+// With no selected components, inspection reports all foreign kinds.
+func selectedForeignAgentHook(opts nativeAgentHookOptions, kind agentHookKind) bool {
+	if kind == "" || opts.SkipKinds[kind] {
+		return false
+	}
+	if !opts.Contract && !opts.Attention && !opts.RemoveContract {
+		return true
+	}
+	if kind == contractHook {
+		return opts.Contract
+	}
+	return opts.Attention
+}
+
 func planKitAgentHooks(opts nativeAgentHookOptions, remove bool) (nativeAgentHookPlan, error) {
 	agent := agenthook.Agent(opts.Agent)
 	plan := nativeAgentHookPlan{Path: opts.ConfigPath, Warnings: []string{}}
@@ -27,12 +49,16 @@ func planKitAgentHooks(opts nativeAgentHookOptions, remove bool) (nativeAgentHoo
 		return plan, err
 	}
 	for _, entry := range current {
-		if entry.ForeignKind != "" && ((!opts.Contract && !opts.Attention && !opts.RemoveContract) || (entry.ForeignKind == contractHook && (opts.Contract || opts.RemoveContract)) || (entry.ForeignKind != contractHook && opts.Attention)) {
+		if selectedForeignAgentHook(opts, entry.ForeignKind) {
 			plan.Foreign = append(plan.Foreign, entry)
 		}
 	}
 	if opts.Replace {
-		claimForeignAgentHooks(current)
+		for i := range current {
+			if (current[i].ForeignKind == contractHook && opts.Contract) || (current[i].ForeignKind != contractHook && opts.Attention) {
+				current[i].setKind(current[i].ForeignKind)
+			}
+		}
 	}
 	opts.OwnershipMarkers = agentHookOwnershipMarkers(agent, opts.ConfigPath, opts.Executable, current)
 	plan.CurrentContract, plan.CurrentAttentionStart, plan.CurrentAttentionEnd = kitAgentHookConfigured(agent, current)
@@ -45,6 +71,9 @@ func planKitAgentHooks(opts nativeAgentHookOptions, remove bool) (nativeAgentHoo
 	for _, kind := range []agentHookKind{contractHook, attentionStartHook, attentionEndHook} {
 		if !remove && !opts.Replace && len(plan.Foreign) > 0 {
 			break
+		}
+		if opts.SkipKinds[kind] {
+			continue
 		}
 		selected := opts.Contract
 		removeKind := remove
@@ -67,7 +96,7 @@ func planKitAgentHooks(opts nativeAgentHookOptions, remove bool) (nativeAgentHoo
 			data, err = planHermesLifecycleSnapshot(data, kind, install, opts.Replace)
 		} else {
 			var next ownedAgentHookPlan
-			next, err = planOwnedAgentHookSnapshot(agent, opts.ConfigPath, data, dataExists, kind, install, opts.Replace)
+			next, err = planOwnedAgentHookSnapshot(agent, opts.ConfigPath, data, dataExists, kind, install, opts.Replace && !(kind == contractHook && !opts.Contract))
 			data = next.result.Data
 		}
 		if err != nil {

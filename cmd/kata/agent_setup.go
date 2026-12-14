@@ -55,6 +55,14 @@ func agentSetupOptionsInWorkspace(name, workspace string) (nativeAgentHookOption
 	return opts, nil
 }
 
+func agentSetupInstallCommand(name string, contract bool) string {
+	cmd := "kata agent-hook install " + name
+	if !contract {
+		cmd += " --contract=false"
+	}
+	return cmd
+}
+
 func agentSetupRequiredKinds(opts nativeAgentHookOptions) []agentHookKind {
 	if opts.Contract {
 		return []agentHookKind{contractHook, attentionStartHook, attentionEndHook}
@@ -135,12 +143,25 @@ func agentSetupItemsWithWarnings(name, workspace string, warn func(string)) ([]a
 		if status.State == agentsetup.StateOK || status.State == agentsetup.StateUntrusted {
 			return nil
 		}
-		plan, err := planKitAgentHooks(opts, false)
+		entries, err := inspectAgentHookEntries(agenthook.Agent(name), opts.ConfigPath)
+		if err != nil {
+			return err
+		}
+		contract, start, end := kitAgentHookConfigured(agenthook.Agent(name), entries)
+		configured := map[agentHookKind]bool{contractHook: contract, attentionStartHook: start, attentionEndHook: end}
+		repairOpts := opts
+		repairOpts.SkipKinds = make(map[agentHookKind]bool)
+		for _, entry := range entries {
+			if entry.ForeignKind != "" && configured[entry.ForeignKind] {
+				repairOpts.SkipKinds[entry.ForeignKind] = true
+			}
+		}
+		plan, err := planKitAgentHooks(repairOpts, false)
 		if err != nil {
 			return err
 		}
 		if len(plan.Foreign) > 0 {
-			return fmt.Errorf("%w: hook managed by %s; use kata agent-hook install %s --replace", agenthook.ErrForeignHook, plan.Foreign[0].ManagedBy, name)
+			return fmt.Errorf("%w: hook managed by %s; use %s --replace", agenthook.ErrForeignHook, plan.Foreign[0].ManagedBy, agentSetupInstallCommand(name, opts.Contract))
 		}
 		if _, err := publishNativeAgentHookPlan(plan); err != nil {
 			return err
@@ -182,14 +203,8 @@ func checkAgentSetupInWorkspace(ctx context.Context, name, workspace string) (ag
 }
 
 func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opts nativeAgentHookOptions, kinds []agentHookKind) (agentsetup.Status, error) {
-	entries, _ := inspectAgentHookEntries(agenthook.Agent(name), opts.ConfigPath)
-	for _, entry := range entries {
-		if entry.ForeignKind != "" && slices.Contains(kinds, entry.ForeignKind) {
-			return agentsetup.Status{State: agentsetup.StateForeign, Reason: fmt.Sprintf("%s hook managed by %s", entry.Event, entry.ManagedBy), NextStep: "kata agent-hook install " + name + " --replace", ConfigPath: opts.ConfigPath}, nil
-		}
-	}
 	status := agentsetup.Status{State: agentsetup.StateOK}
-	var missingKinds, outdatedKinds []agentHookKind
+	var missingKinds, outdatedKinds, foreignKinds []agentHookKind
 	var missingReason string
 	portable := portableAgentSetupExecutables(opts)
 	for _, kind := range kinds {
@@ -210,6 +225,7 @@ func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opt
 		}
 		state := agentsetup.State(result.State)
 		if result.State == agenthook.CheckForeign {
+			foreignKinds = append(foreignKinds, kind)
 			state = agentsetup.StateOutdated
 		}
 		if state == agentsetup.StateUntrusted {
@@ -243,8 +259,10 @@ func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opt
 		}
 	}
 	var absentKinds []agentHookKind
-	if status.ConfigPath != "" && (status.HookCount > 0 || len(missingKinds) > 0) {
-		entries, err := inspectAgentHookEntries(agenthook.Agent(name), status.ConfigPath)
+	var entries []agentHookEntry
+	if status.ConfigPath != "" && (status.HookCount > 0 || len(missingKinds) > 0 || len(foreignKinds) > 0) {
+		var err error
+		entries, err = inspectAgentHookEntries(agenthook.Agent(name), status.ConfigPath)
 		if err != nil {
 			return agentsetup.Status{}, err
 		}
@@ -260,6 +278,14 @@ func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opt
 			attentionStartHook: start,
 			attentionEndHook:   end,
 		}
+		// Kit can report a tagged duplicate instead of the owned hook covering it.
+		foreign := make(map[agentHookKind]bool)
+		for _, entry := range entries {
+			foreign[entry.ForeignKind] = entry.ForeignKind != ""
+		}
+		healthyDuplicate := func(kind agentHookKind) bool { return foreign[kind] && configured[kind] }
+		outdatedKinds = slices.DeleteFunc(outdatedKinds, healthyDuplicate)
+		missingKinds = slices.DeleteFunc(missingKinds, healthyDuplicate)
 		for _, kind := range kinds {
 			if slices.Contains(missingKinds, kind) {
 				if owned[kind] {
@@ -275,6 +301,12 @@ func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opt
 		}
 	} else {
 		absentKinds = missingKinds
+	}
+	for _, entry := range entries {
+		if entry.ForeignKind != "" && (slices.Contains(absentKinds, entry.ForeignKind) || slices.Contains(outdatedKinds, entry.ForeignKind)) {
+			cmd := agentSetupInstallCommand(name, opts.Contract) + " --replace"
+			return agentsetup.Status{State: agentsetup.StateForeign, Reason: fmt.Sprintf("%s hook managed by %s", entry.Event, entry.ManagedBy), NextStep: cmd, ConfigPath: opts.ConfigPath}, nil
+		}
 	}
 	if len(outdatedKinds) > 0 {
 		return agentsetup.Status{

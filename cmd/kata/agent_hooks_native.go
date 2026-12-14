@@ -23,6 +23,7 @@ type nativeAgentHookOptions struct {
 	ManagedAttention                                        bool
 	SourceSet, Contract, Attention, RemoveContract          bool
 	OwnershipMarkers                                        map[agentHookKind]agentHookOwnership
+	SkipKinds                                               map[agentHookKind]bool
 	ConfigPathExplicit                                      bool
 	ShareInbox, ShareInboxSet                               bool
 	Replace                                                 bool

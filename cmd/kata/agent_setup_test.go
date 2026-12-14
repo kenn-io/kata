@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kit/agenthook"
+	"go.kenn.io/kit/agentsetup"
 )
 
 type agentSetupReport struct {
@@ -1031,4 +1032,65 @@ func TestAgentSetupForeignOfflineAppearsInDoctor(t *testing.T) {
 		}
 	}
 	require.True(t, found)
+}
+
+func TestAgentSetupForeignDuplicateDoesNotBlockRepair(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	installClaudeAgentFixture(t)
+	_, err := runAgentSetup(t, "claude")
+	require.NoError(t, err)
+	path := filepath.Join(home, "claude", "settings.json")
+	doc := readAgentHookConfig(t, path)
+	hooks := doc["hooks"].(map[string]any)
+	groups := hooks["SessionStart"].([]any)
+	for _, raw := range groups {
+		group := raw.(map[string]any)
+		handlers := group["hooks"].([]any)
+		kept := []any{}
+		for _, rawHandler := range handlers {
+			handler := rawHandler.(map[string]any)
+			kind := classifyAgentHookHandler(agenthook.AgentClaude, handler)
+			if kind == contractHook {
+				continue
+			}
+			kept = append(kept, handler)
+			if kind == attentionStartHook {
+				duplicate := make(map[string]any)
+				for k, v := range handler {
+					duplicate[k] = v
+				}
+				duplicate["_managedBy"] = "fixture-manager:x"
+				kept = append(kept, duplicate)
+			}
+		}
+		group["hooks"] = kept
+	}
+	writeAgentHookConfig(t, path, doc)
+	report, err := runAgentSetup(t, "claude")
+	require.NoError(t, err, report.Rows)
+	entries, err := inspectAgentHookEntries(agenthook.AgentClaude, path)
+	require.NoError(t, err)
+	contract, start, end := kitAgentHookConfigured(agenthook.AgentClaude, entries)
+	require.True(t, contract && start && end)
+	found := false
+	for _, entry := range entries {
+		if entry.ForeignKind == attentionStartHook && entry.ManagedBy == "fixture-manager" {
+			found = true
+		}
+	}
+	require.True(t, found)
+	report, err = runAgentSetup(t, "claude", "--check")
+	require.NoError(t, err, report.Rows)
+}
+
+func TestAgentSetupForeignAdviceKeepsContractPreference(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	installClaudeAgentFixture(t)
+	path := filepath.Join(home, "claude", "settings.json")
+	writeAgentHookConfig(t, path, map[string]any{"hooks": map[string]any{"SessionStart": []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": "kata agent-hook attention-native claude start", "_managedBy": "fixture-manager:x"}}}}}})
+	opts := nativeAgentHookOptions{Agent: "claude", ConfigPath: path, Executable: os.Args[0], Attention: true}
+	status, err := checkAgentSetupWithOptions(t.Context(), "claude", t.TempDir(), opts, agentSetupRequiredKinds(opts))
+	require.NoError(t, err)
+	require.Equal(t, agentsetup.StateForeign, status.State)
+	require.Contains(t, status.NextStep, "--contract=false --replace")
 }

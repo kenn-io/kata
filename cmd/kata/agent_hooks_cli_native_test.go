@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kit/agenthook"
 )
 
@@ -737,5 +738,61 @@ func TestAgentHookForeignCodexComment(t *testing.T) {
 		after, err := os.ReadFile(path)
 		require.NoError(t, err)
 		require.Equal(t, original, after)
+	}
+}
+
+func TestAgentHookForeignAlternateCommandComment(t *testing.T) {
+	data := []byte(`{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"kata agent-hook attention-native codex start","commandWindows":"kata agent-hook attention-native codex start # fixture-manager:x"}]}]}}`)
+	entries, err := parseAgentHookEntries(agenthook.AgentCodex, data)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	require.Equal(t, "fixture-manager", entries[0].ManagedBy)
+	require.Equal(t, attentionStartHook, entries[0].ForeignKind)
+}
+
+func TestAgentHookForeignContractExcludedFromTakeover(t *testing.T) {
+	for _, replace := range []bool{false, true} {
+		t.Run(fmt.Sprint(replace), func(t *testing.T) {
+			home := isolateAgentHookHomes(t)
+			path := filepath.Join(home, "claude", "settings.json")
+			foreign := map[string]any{"type": "command", "command": "kata agent-hook contract claude", "_managedBy": "fixture-manager:contract"}
+			writeAgentHookConfig(t, path, map[string]any{"hooks": map[string]any{"SessionStart": []any{map[string]any{"hooks": []any{foreign}}}}})
+			resetFlags(t)
+			args := []string{"agent-hook", "install", "claude", "--contract=false", "--executable", os.Args[0]}
+			if replace {
+				args = append(args, "--replace")
+			}
+			_, _, err := executeAgentHook(t, strings.NewReader(""), args...)
+			require.NoError(t, err)
+			entries, err := inspectAgentHookEntries(agenthook.AgentClaude, path)
+			require.NoError(t, err)
+			_, start, end := kitAgentHookConfigured(agenthook.AgentClaude, entries)
+			require.True(t, start && end)
+			found := false
+			for _, entry := range entries {
+				if entry.ForeignKind == contractHook && entry.ManagedBy == "fixture-manager" {
+					found = true
+				}
+			}
+			require.True(t, found)
+			prefs, err := config.ReadAgentHooksConfig()
+			require.NoError(t, err)
+			require.False(t, prefs.ContractEnabled("claude"))
+		})
+	}
+}
+
+func TestAgentHookForeignLegacyAndQuotedHash(t *testing.T) {
+	for _, command := range []string{
+		`kata attention-hook start`,
+		`"/tmp/kata#fixture/kata" agent-hook attention-native claude start`,
+	} {
+		data, err := json.Marshal(map[string]any{"hooks": map[string]any{"SessionStart": []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": command + " # fixture-manager:x"}}}}}})
+		require.NoError(t, err)
+		entries, err := parseAgentHookEntries(agenthook.AgentClaude, data)
+		require.NoError(t, err)
+		require.Len(t, entries, 1)
+		require.Equal(t, "fixture-manager", entries[0].ManagedBy)
+		require.Equal(t, attentionStartHook, entries[0].ForeignKind)
 	}
 }
