@@ -108,7 +108,7 @@
       <FolderBrowser
         path={listing?.path ?? ''}
         parent={listing?.parent ?? ''}
-        folders={listing?.folders ?? []}
+        folders={loading ? [] : (listing?.folders ?? [])}
         emptyLabel={loading || !listing
           ? ''
           : listing.folders.length

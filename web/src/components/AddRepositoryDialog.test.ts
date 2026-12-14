@@ -209,4 +209,19 @@ describe('AddRepositoryDialog', () => {
     expect(await screen.findByText('No folders here.')).toBeTruthy()
     expect(onListFolders).toHaveBeenLastCalledWith('/example/typed')
   })
+
+  it('hides the previous folders while retrying a failed folder', async () => {
+    let attempts = 0
+    const onListFolders = vi.fn((path?: string): Promise<UIFoldersResponseBody> => {
+      if (path === undefined) return Promise.resolve(folders['/example/workspace']!)
+      if (++attempts === 1) return Promise.reject(new Error('Folder is unavailable.'))
+      return new Promise(() => {})
+    })
+    setup(undefined, onListFolders)
+    await fireEvent.click(await screen.findByRole('button', { name: 'example-repo' }))
+    await screen.findByText('Folder is unavailable.')
+    await fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(onListFolders).toHaveBeenCalledTimes(3)
+    expect(screen.queryByRole('button', { name: 'example-repo' })).toBeNull()
+  })
 })
