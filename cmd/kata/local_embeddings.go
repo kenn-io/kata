@@ -711,14 +711,7 @@ func (s *localEmbeddingsSetup) TurnOn(_ context.Context) error {
 		if release != nil {
 			defer release()
 		}
-		var err error
-		databaseFailed := false
-		if s.vectorReady != nil {
-			err = s.vectorReady(ctx)
-			if err != nil {
-				databaseFailed = true
-			}
-		}
+		databaseFailed, err := s.checkVector(ctx)
 		if err == nil {
 			_, err = enableLocalEmbeddings(ctx, localEmbeddingsRun{
 				confirm:      func(context.Context, int64) (bool, error) { return true, nil },
@@ -755,6 +748,19 @@ func (s *localEmbeddingsSetup) TurnOn(_ context.Context) error {
 		return errors.New("daemon is shutting down")
 	}
 	return nil
+}
+
+// checkVector verifies the local pgvector install, which a direct spoke doesn't
+// need because it restores hub search. databaseFailed marks a pgvector failure.
+func (s *localEmbeddingsSetup) checkVector(ctx context.Context) (databaseFailed bool, err error) {
+	if s.vectorReady == nil {
+		return false, nil
+	}
+	if spoke, err := hasDirectSpoke(ctx, s.bindings); err != nil || spoke {
+		return false, err
+	}
+	err = s.vectorReady(ctx)
+	return err != nil, err
 }
 
 func localEmbeddingsFailureMessage(err error, databaseFailed bool) string {
