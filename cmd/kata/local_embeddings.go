@@ -119,6 +119,41 @@ type localEmbeddingsRun struct {
 	// keepProvider leaves an already configured external provider in place
 	// rather than switching it to the built-in server.
 	keepProvider bool
+	// bindings lists federation bindings; a direct spoke restores hub search.
+	bindings func(context.Context) ([]db.FederationBinding, error)
+}
+
+// localEmbeddingsRestorable reports whether turning search on again restores a
+// saved choice instead of installing the built-in model.
+func localEmbeddingsRestorable(ctx context.Context, saved config.EmbeddingsConfig, run localEmbeddingsRun) (bool, error) {
+	if saved.Enabled() || strings.TrimSpace(os.Getenv("KATA_SEARCH_EMBEDDINGS_BASE_URL")) != "" {
+		return true, nil
+	}
+	if spoke, err := hasDirectSpoke(ctx, run.bindings); err != nil || spoke {
+		return spoke, err
+	}
+	_, listed, serverErr := embedlocal.ServerFor(sharedServerApp)
+	chosen, choiceErr := embedlocal.ChoiceRecorded()
+	if !listed && !chosen && (serverErr != nil || choiceErr != nil) {
+		return false, errors.Join(serverErr, choiceErr)
+	}
+	return listed || chosen, nil
+}
+
+func hasDirectSpoke(ctx context.Context, list func(context.Context) ([]db.FederationBinding, error)) (bool, error) {
+	if list == nil {
+		return false, nil
+	}
+	bindings, err := list(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, binding := range bindings {
+		if binding.IsDirectSpoke() {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 type searchConfigError struct{ error }
@@ -141,14 +176,11 @@ func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string,
 	if err != nil {
 		return "", err
 	}
-	restore := saved.Embeddings.Enabled() || strings.TrimSpace(os.Getenv("KATA_SEARCH_EMBEDDINGS_BASE_URL")) != ""
-	if saved.Embeddings.Off && !restore {
-		_, listed, serverErr := embedlocal.ServerFor(sharedServerApp)
-		chosen, choiceErr := embedlocal.ChoiceRecorded()
-		if !listed && !chosen && (serverErr != nil || choiceErr != nil) {
-			return "", errors.Join(serverErr, choiceErr)
+	restore := false
+	if saved.Embeddings.Off {
+		if restore, err = localEmbeddingsRestorable(ctx, saved.Embeddings, run); err != nil {
+			return "", err
 		}
-		restore = listed || chosen
 	}
 	if saved.Embeddings.Off && restore {
 		original := data
@@ -546,19 +578,7 @@ func (s *localEmbeddingsSetup) canTurnOff(ctx context.Context) (bool, error) {
 	if s.embeddings.Enabled() {
 		return true, nil
 	}
-	if s.bindings == nil {
-		return false, nil
-	}
-	bindings, err := s.bindings(ctx)
-	if err != nil {
-		return false, err
-	}
-	for _, binding := range bindings {
-		if binding.IsDirectSpoke() {
-			return true, nil
-		}
-	}
-	return false, nil
+	return hasDirectSpoke(ctx, s.bindings)
 }
 
 func (s *localEmbeddingsSetup) Status(ctx context.Context) (api.LocalEmbeddingsStatus, error) {
@@ -707,6 +727,7 @@ func (s *localEmbeddingsSetup) TurnOn(_ context.Context) error {
 				confirm:      func(context.Context, int64) (bool, error) { return true, nil },
 				notice:       func(string) error { return nil },
 				keepProvider: true,
+				bindings:     s.bindings,
 				progress: func(downloaded, total int64) {
 					s.mu.Lock()
 					s.job.Downloaded, s.job.Total = downloaded, total
