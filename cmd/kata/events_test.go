@@ -520,7 +520,7 @@ func TestEventsFederatedActorDisplay(t *testing.T) {
 		var out bytes.Buffer
 		cmd := &cobra.Command{}
 		cmd.SetOut(&out)
-		require.NoError(t, printEventsHuman(cmd, wire))
+		require.NoError(t, printEventsHuman(cmd, wire, eventsPollOptions{}))
 		assert.Contains(t, out.String(), "by Ana  2026-01-02T03:04:05Z")
 		assert.NotContains(t, out.String(), "member:")
 	})
@@ -804,4 +804,72 @@ func TestEventsTypeFiltersRequireSupport(t *testing.T) {
 		_, _, err := executeRootCapture(t, ctx, "events", "--all", flag)
 		require.ErrorContains(t, err, "nonempty")
 	}
+}
+
+func TestEventsRejectsPositionalPrefix(t *testing.T) {
+	f := newCLIFixture(t)
+	err := f.execute("events", "--type", "issue.", "project.")
+	require.ErrorContains(t, err, "project.")
+	require.Equal(t, ExitUsage, exitCodeForErr(err, runEEntered))
+}
+
+func TestEventsFilteredHumanCursor(t *testing.T) {
+	for _, tc := range []struct {
+		name, body         string
+		filtered, wantHint bool
+	}{
+		{"empty page", `{"events":[],"next_after_id":9}`, true, true},
+		{"excluded suffix", `{"events":[{"event_id":8,"type":"issue.created"}],"next_after_id":9}`, true, true},
+		{"visible cursor", `{"events":[{"event_id":9,"type":"issue.created"}],"next_after_id":9}`, true, false},
+		{"no progress", `{"events":[],"next_after_id":7}`, true, false},
+		{"unfiltered", `{"events":[],"next_after_id":9}`, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if !serveMCPTestHealth(w, r) {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(tc.body))
+				}
+			}))
+			t.Cleanup(server.Close)
+			args := []string{"events", "--all", "--after", "7"}
+			if tc.filtered {
+				args = append(args, "--exclude-type", "cron.run.")
+			}
+			out, stderr, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), args...)
+			require.NoError(t, err, stderr)
+			if tc.wantHint {
+				require.Contains(t, out, "--after 9")
+			} else {
+				require.NotContains(t, out, "--after")
+			}
+		})
+	}
+}
+
+func TestEventsFilteredTailRejectsDowngrade(t *testing.T) {
+	var streams atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/health" {
+			if streams.Load() == 0 {
+				serveMCPTestHealth(w, r)
+			} else {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.132.0"}`))
+			}
+			return
+		}
+		if streams.Add(1) > 1 {
+			http.Error(w, "unexpected reconnect", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("id: 7\nevent: sync.reset_required\ndata: {\"reset_after_id\":7}\n\n"))
+	}))
+	t.Cleanup(server.Close)
+	ctx, cancel := context.WithTimeout(contextWithBaseURL(t.Context(), server.URL), 5*time.Second)
+	defer cancel()
+	_, _, err := executeRootCapture(t, ctx, "events", "--all", "--tail", "--exclude-type", "cron.run.")
+	require.ErrorContains(t, err, "requires daemon API")
+	require.Equal(t, int32(1), streams.Load())
 }

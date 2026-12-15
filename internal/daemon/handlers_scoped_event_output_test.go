@@ -88,7 +88,7 @@ type scopedEnvelope struct {
 
 func TestIssueScopedEventsResetForHiddenInitialLinks(t *testing.T) {
 	for _, incoming := range []bool{false, true} {
-		t.Run(fmt.Sprintf("incoming=%t", incoming), func(t *testing.T) {
+		check := func(t *testing.T, filter string) {
 			env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 			project, err := env.DB.CreateProject(t.Context(), "example-project")
 			require.NoError(t, err)
@@ -98,7 +98,8 @@ func TestIssueScopedEventsResetForHiddenInitialLinks(t *testing.T) {
 			newScopedTokens(t, env, project, root)
 			afterID, err := env.DB.MaxEventID(t.Context())
 			require.NoError(t, err)
-			stream := openSSE(t, env, "exclude_type=issue.&after_id="+strconv.FormatInt(afterID, 10),
+			query := filter + "after_id=" + strconv.FormatInt(afterID, 10)
+			stream := openSSE(t, env, query,
 				http.Header{"Authorization": {"Bearer worker-token"}})
 			defer func() { _ = stream.Body.Close() }()
 			framer := newSSEFramer(stream.Body)
@@ -115,7 +116,7 @@ func TestIssueScopedEventsResetForHiddenInitialLinks(t *testing.T) {
 			}
 			require.NoError(t, json.Unmarshal(body, &created))
 			for _, path := range []string{"/api/v1/events", scopedProjectPath(project.ID, "events")} {
-				resp, body = envDoRaw(t, env, http.MethodGet, path+"?exclude_type=issue.&after_id="+strconv.FormatInt(afterID, 10), nil,
+				resp, body = envDoRaw(t, env, http.MethodGet, path+"?"+query, nil,
 					map[string]string{"Authorization": "Bearer worker-token"})
 				require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 				var polled api.PollEventsResponse
@@ -130,7 +131,12 @@ func TestIssueScopedEventsResetForHiddenInitialLinks(t *testing.T) {
 			require.True(t, ok, "live stream must reset for the initial link")
 			require.Equal(t, "sync.reset_required", frame.event)
 			require.NotContains(t, frame.data, created.Issue.UID)
-		})
+		}
+		for _, filter := range []string{"", "exclude_type=issue.&"} {
+			t.Run(fmt.Sprintf("incoming=%t/filtered=%t", incoming, filter != ""), func(t *testing.T) {
+				check(t, filter)
+			})
+		}
 	}
 }
 

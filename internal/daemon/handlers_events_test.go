@@ -437,6 +437,33 @@ func TestPollEvents_ResetRequiredAfterPurge(t *testing.T) {
 	}
 }
 
+func TestPollEvents_TypeFilterDoesNotSkipConcurrentPurge(t *testing.T) {
+	store := &purgeDuringResetCheckStore{}
+	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+		store.Storage, cfg.DB = cfg.DB, store
+	})
+	pid := mkProject(t, env, "", "example-project")
+	issue, event := mkIssueWithEvent(t, env, pid, "Removed")
+	store.afterCheck = func() {
+		_, err := env.DB.PurgeIssue(t.Context(), issue.ID, "tester", nil)
+		assert.NoError(t, err)
+		// This excluded event moves the head past the reserved reset ID.
+		_, err = env.DB.CreateProject(t.Context(), "other-project")
+		assert.NoError(t, err)
+	}
+	poll := func(after int64) api.PollEventsBody {
+		var page api.PollEventsBody
+		envGetJSON(t, env, fmt.Sprintf("/api/v1/events?after_id=%d&type=issue.", after), &page)
+		return page
+	}
+	page := poll(event.ID)
+	require.Empty(t, page.Events)
+	require.Equal(t, event.ID, page.NextAfterID)
+	next := poll(page.NextAfterID)
+	require.True(t, next.ResetRequired)
+	require.Greater(t, next.ResetAfterID, event.ID)
+}
+
 func TestPollEvents_CursorAheadOfHeadRequiresReset(t *testing.T) {
 	env := testenv.New(t)
 	pid := mkProject(t, env, "github.com/test/a", "a")
@@ -1253,7 +1280,7 @@ func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 func TestEventTypeFiltersRejectInvalidPrefixes(t *testing.T) {
 	env := testenv.New(t)
 	pid := mkProject(t, env, "", "example-project")
-	for _, query := range []string{"type=", "exclude_type=", "type=issue.&type=", "exclude_type=&exclude_type=cron.", "type=%20", "exclude_type=%00", "type=%FF"} {
+	for _, query := range []string{"type=", "exclude_type=", "type=issue.&type=", "exclude_type=&exclude_type=cron.", "type=%20", "exclude_type=%00", "type=%FF", "type=%ZZ"} {
 		for _, path := range []string{"/api/v1/events", projectPath(pid) + "/events", "/api/v1/events/stream"} {
 			t.Run(path+"?"+query, func(t *testing.T) {
 				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, env.URL+path+"?"+query, nil)

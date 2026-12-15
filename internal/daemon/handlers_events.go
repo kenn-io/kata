@@ -121,6 +121,12 @@ func doPollEvents(
 		return nil, err
 	}
 
+	// A filtered page can advance to this head. Capture it before checking
+	// resets so a later purge reserves a cursor beyond the page.
+	hwm, err := cfg.DB.MaxEventID(ctx)
+	if err != nil {
+		return nil, internalAPIError(err)
+	}
 	resetProjectID := projectID
 	if issueScopeFromContext(ctx) != nil {
 		resetProjectID = 0
@@ -136,10 +142,6 @@ func doPollEvents(
 		out.Body.Events = []api.EventEnvelope{}
 		out.Body.NextAfterID = resetTo
 		return out, nil
-	}
-	hwm, err := cfg.DB.MaxEventID(ctx)
-	if err != nil {
-		return nil, internalAPIError(err)
 	}
 	if afterID > hwm {
 		head, err := currentEventHead(ctx, cfg, hwm)

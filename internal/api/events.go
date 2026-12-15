@@ -6,7 +6,6 @@ package api //nolint:revive // package name "api" is fixed by Plan 1 §4 wire-ty
 
 import (
 	"encoding/json/jsontext"
-	"net/url"
 	"reflect"
 	"time"
 
@@ -85,9 +84,9 @@ type EventTypeQuery struct {
 
 // Resolve reads all repeated values, including blanks skipped by Huma.
 func (in *EventTypeQuery) Resolve(ctx huma.Context) []error {
-	q, err := url.ParseQuery(ctx.URL().RawQuery)
+	q, err := cronQueryValues(ctx)
 	if err != nil {
-		return []error{NewError(400, "validation", "invalid query encoding", "", nil)}
+		return []error{err}
 	}
 	in.Types, in.ExcludeTypes = q["type"], q["exclude_type"]
 	if !in.TypeFilter().Valid() {

@@ -2230,6 +2230,10 @@ For example, `kata events --tail --type issue. --type project.` follows
 either family. Exclusions take precedence. See
 [event type filters](http-api.md#event-type-filters) for cursor behavior.
 
+When a filtered poll scans past the last displayed event, human output prints
+`resume with --after N`. Use that cursor with the same filters, even if the
+page showed no events.
+
 When `--after` predates a purge or scope reset, or sits past the daemon's
 current head, one-shot `kata events` sets `reset_required`, returns no events,
 and advances `next_after_id` to `reset_after_id`. Reload current state, then run the follow-up command with
