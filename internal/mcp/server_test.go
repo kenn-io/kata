@@ -1576,3 +1576,64 @@ func TestConvertEvidenceAttachmentPreservesID(t *testing.T) {
 	_, err = (toolHandlers{}).convertEvidence(t.Context(), ProjectIdentity{}, Evidence{Type: "attachment"})
 	require.Error(t, err)
 }
+
+func TestEditContentPrecondition(t *testing.T) {
+	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata_db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	project, err := store.CreateProject(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	daemonServer := daemon.NewServer(daemon.ServerConfig{DB: store, StartedAt: time.Now().UTC()})
+	t.Cleanup(func() { require.NoError(t, daemonServer.Close()) })
+	httpServer := httptest.NewServer(daemonServer.Handler())
+	t.Cleanup(httpServer.Close)
+	apiClient, err := kataclient.NewWithHTTPClient(httpServer.URL, httpServer.Client())
+	require.NoError(t, err)
+	session := connectTestServerWithOptions(t, Options{Client: apiClient, ProjectID: project.ID, ProjectName: project.Name, Actor: "agent", Version: "test"})
+	call := func(name string, args map[string]any) *sdkmcp.CallToolResult {
+		result, callErr := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: name, Arguments: args})
+		require.NoError(t, callErr)
+		return result
+	}
+	created := call("kata_create", map[string]any{"title": "subject", "idempotency_key": "content-test"})
+	require.False(t, created.IsError)
+	ref := created.StructuredContent.(map[string]any)["issue"].(map[string]any)["ref"].(string)
+	shown := call("kata_show", map[string]any{"ref": ref})
+	require.Equal(t, "0", fmt.Sprint(shown.StructuredContent.(map[string]any)["issue"].(map[string]any)["content_revision"]))
+	fresh := call("kata_edit", map[string]any{"ref": ref, "body": "alice", "expected_content_revision": 0})
+	require.False(t, fresh.IsError, fresh.Content)
+	stale := call("kata_edit", map[string]any{"ref": ref, "body": "bob", "owner": "bob", "expected_content_revision": 0})
+	require.True(t, stale.IsError)
+	shown = call("kata_show", map[string]any{"ref": ref})
+	issue := shown.StructuredContent.(map[string]any)["issue"].(map[string]any)
+	require.Equal(t, "1", fmt.Sprint(issue["content_revision"]))
+	require.NotContains(t, issue, "owner")
+	require.Equal(t, "alice", issue["body"])
+	require.False(t, call("kata_edit", map[string]any{"ref": ref, "body": "reconciled", "expected_content_revision": 1}).IsError)
+	require.False(t, call("kata_edit", map[string]any{"ref": ref, "body": "unconditional"}).IsError)
+	require.True(t, call("kata_edit", map[string]any{"ref": ref, "metadata": map[string]any{"x": "y"}, "expected_content_revision": 0}).IsError)
+}
+
+func TestEditContentPreconditionOldDaemon(t *testing.T) {
+	var patches atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/health" {
+			writeJSON(w, map[string]any{"ok": true, "api_schema_version": "0.52.0"})
+			return
+		}
+		if r.Method == http.MethodPatch {
+			patches.Add(1)
+		}
+		_, _ = w.Write(daemonResponse(r))
+	}))
+	t.Cleanup(server.Close)
+	client, err := kataclient.NewWithHTTPClient(server.URL, server.Client())
+	require.NoError(t, err)
+	session := connectTestServerWithClient(t, client)
+	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_edit", Arguments: map[string]any{"ref": "abc1", "body": "unsafe", "expected_content_revision": 0}})
+	require.NoError(t, err)
+	require.True(t, result.IsError)
+	require.Contains(t, string(mustJSON(t, result)), "requires daemon API 0.53.0")
+	require.Zero(t, patches.Load())
+}

@@ -1053,6 +1053,7 @@ Edit:
 kata edit <issue-ref> \
   [--title TEXT] \
   [--body TEXT | --body-file PATH | --body-stdin] \
+  [--expected-content-revision N] \
   [--owner NAME] \
   [--priority 0..4 | --priority -] \
   [--parent <ref>] \
@@ -1068,6 +1069,8 @@ kata edit <issue-ref> \
 
 `--body`, `--body-file`, and `--body-stdin` are mutually exclusive; pass at
 most one. An empty file or stdin is rejected; pass `--body ""` to clear the body.
+
+Use `--expected-content-revision N` with the `content_revision` from `kata show --json` to prevent overwriting a newer title or body. Zero is valid. A stale revision rejects the entire edit; omitting the flag leaves the edit unconditional. This guard requires daemon API 0.53.0 or newer.
 
 Link flags (`--parent`, `--blocks`, `--blocked-by`, `--related`, and their
 `--remove-*` counterparts) accept a same-project `short_id`, a
