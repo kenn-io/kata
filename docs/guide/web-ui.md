@@ -125,7 +125,7 @@ grouped by urgency:
   still shows.
 - **Needs review**: the task carries the `needs-review` label, which the
   default agent contract asks agents to add when they stop before the work is
-  done.
+  done. The agent's `work.attention_msg` appears with the reason when present.
 
 A task appears once, in its most urgent group, and each group keeps its own
 sort. Rows that need attention also carry a small badge in every list; its
@@ -397,6 +397,11 @@ read-only, unavailable, connecting, reconnecting, or disconnected. The summary
 keeps project context and adds the status and hub. The account
 appears only for read-only connections; every other attention state shows a
 dash, including Reconnecting and Disconnected.
+
+When the web connection is unavailable, or the workspace may be out of date
+while reconnecting, select **Retry** in the summary to reload the workspace.
+If the server isn't set up for browser sign-in, fix its setup and select
+**Check again** to reload the sign-in page.
 
 Account-bound credentials show their canonical actor, and a connection without
 an account identity shows how it authenticated instead. The web summary uses

@@ -9,6 +9,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- `kata mcp serve --all` lists `kata_project_create` at startup, so clients that keep the first tool list, such as Codex, can create a project.
 - `kata agent setup` now also detects oh-my-pi (`omp`) and OpenCode on PATH
   and installs their Kata extensions. oh-my-pi gets a native extension that
   adds the contract to the system prompt and tracks attention
@@ -16,10 +17,20 @@ All notable changes to kata, grouped by release. Versioned releases start with
   names the agents it found when it suggests running setup. See
   [Contract in every session](workflows/agents.md#contract-in-every-session).
 
+## 0.27.0
+<small>2026-12-14</small>
+
 - Built-in search now uses Granite with 384 dimensions. Stock Nomic setups
   move in the background while keyword search remains available. Shared-project
   receivers follow their producer after restarting. Customized recipes stay in place.
 
+- A close with `--idempotency-key` no longer reads the project's whole event
+  history to check the key. On a large SQLite store on a small server that
+  check outlasted the CLI's 5 s response timeout, so the close failed with
+  "timed out while reading response headers" and the issue stayed open. Schema
+  62 adds `idx_events_close_idempotency`; SQLite upgrades in place and
+  PostgreSQL requires `kata storage postgres migrate`. See
+  [schema 62](development/postgres-migrations.md#schema-62-close-idempotency-index).
 - `kata search` now says when `[search].default_status` hid every match: if
   the default leaves the first page empty and an issue with the other status
   matches the query, a hint gives a `--status all` retry. JSON output
@@ -27,6 +38,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   explicit `--status` or a `--cursor` page gets no hint, and `--quiet` hides it
   outside JSON output. See
   [Default status for search](reference/configuration.md#default-status-for-search).
+- `GET /api/v1/ui/snapshot?include_descendants=true` returns the subtrees under
+  the collection's issues in one read, across projects and whatever the view's
+  filters, so a client can nest a filtered list such as `label=epic` under its
+  parents. Without the parameter the snapshot is unchanged. Requires daemon API
+  `0.131.0` or newer. See
+  [browser endpoints](reference/http-api.md#browser-ui-endpoints).
 - Scheduling a task in the web UI without sign-in no longer puts it in
   **Needs attention** when the date arrives. It shows under **Today**, and
   reminders already raised this way are withdrawn. Deadlines, dates set by
@@ -195,6 +212,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `http://` URL, as a configuration error that names the field and its https
   rule instead of `invalid federation request signature`, and do the same for
   `kata federation join --hub-url` with signing flags.
+- `kata docbank setup --url` can now configure a plain-HTTP Docbank on a
+  trusted private network: pass `--trust-private-network` and setup writes
+  `trust_private_network = true` with the rest of `[docbank]`. When the flag
+  would admit a refused plain-HTTP URL, setup's refusal names it.
 
 ## 0.26.0
 <small>2026-12-08</small>

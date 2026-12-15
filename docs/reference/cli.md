@@ -202,10 +202,10 @@ the reported error and rerun `kata init` to finish hook setup.
 To install additive `SessionStart` and `SessionEnd` hooks in the workspace's
 `.codex/hooks.json`, pass `--with-codex-hooks`. The contract hook injects the
 same canonical briefing as `kata quickstart --format contract` through
-`kata agent-contract-hook` on startup, resume, clear, and context compaction.
+`kata agent-contract-hook` on startup, resume, clear, fork, and context compaction.
 The
 [attention harness](../operations/agent-orchestration.md#keep-attention-truthful-with-hooks)
-runs `kata attention-hook start` on startup, resume, and clear, but not
+runs `kata attention-hook start` on startup, resume, clear, and fork, but not
 compaction; it uses the launcher-provided `KATA_REF` and does nothing when that
 variable is absent. Genuine native `SessionEnd` runs `kata attention-hook end`,
 while older Codex runtimes without SessionEnd need launcher cleanup. Kata
@@ -220,7 +220,7 @@ instead of a workspace contract hook. This applies to `--agent-hooks=codex`,
 `--with-agent-hooks codex`, and `--with-codex-hooks`. Custom `--source` files,
 shell wrappers, conditional registrations, and extra handler arguments do not
 qualify. The hook's matcher must be absent, empty, `*`, or a regex matching all
-four sources: startup, resume, clear, and compact. A `commandWindows` override
+five sources: startup, resume, clear, fork, and compact. A `commandWindows` override
 alone does not qualify, nor does an explicit timeout below the workspace
 contract's 10 seconds.
 
@@ -277,7 +277,7 @@ this text in a harness-native response. To load it in every session, see
 
 In Kata 0.24.0 and later, `kata agent setup [<harness>...]` installs user hooks
 for Claude Code and Codex and checks readiness for any agents you name. In
-releases after 0.26.0 it also installs user extensions for oh-my-pi (`omp`) and
+releases after 0.27.0 it also installs user extensions for oh-my-pi (`omp`) and
 OpenCode. If you pass no names, it selects installed Claude Code, Codex,
 Antigravity CLI (`agy`) and, in those later releases, oh-my-pi and OpenCode
 from PATH. To check readiness without installing anything, add `--check`. For
@@ -739,7 +739,7 @@ project, `--projects` to fix an allowlist of project names pinned by immutable
 project UID, or `--all` to follow every project in the selected daemon catalog.
 The startup scope and actor apply to every tool call. The initial catalog
 contains issue discovery and mutation tools, `kata_close`, `kata_projects`, and
-section loaders for other tools.
+section loaders for other tools. With `--all`, it also contains `kata_project_create`.
 Optional `--storage-root` and repeatable `--storage-target alias=path-or-DSN`
 enable the host-local JSONL tools, which are otherwise absent. Daemon-wide token
 tools stay absent unless you explicitly pass `--enable-token-admin`. For
@@ -1253,6 +1253,7 @@ kata close <ref> --done --message <text> \
   [--pr <url>] \
   [--test <command>] \
   [--reviewed <path>] \
+  [--file <source>:<relative-path>] \
   [--docbank <node-id|/path>] \
   [--evidence <type:value>] \
   [--idempotency-key <key>] \
@@ -1262,7 +1263,7 @@ kata close <ref> --done --message <text> \
 
 `kata close` removes the issue's `needs-review` label; reopening does not restore it.
 
-You can repeat `--commit`, `--pr`, `--test`, `--reviewed`, or `--evidence` to
+You can repeat `--commit`, `--pr`, `--test`, `--reviewed`, `--file`, or `--evidence` to
 record more than one item, for example when a fix landed in two pull requests.
 
 Pass `--evidence attachment:<id-or-unique-suffix>` to cite a live issue
@@ -1348,11 +1349,33 @@ kata close <ref> --audit-no-change \
   --reviewed <path>
 ```
 
+For `--duplicate-of` and `--superseded-by`, use `project#short_id` or a full
+issue ULID to point to a target you can access in another project. A bare
+short ID resolves in the project selected for the close command.
+
 Setting `verify.required` to JSON `true` (`kata meta set <ref> verify.required true --json-value`)
 requires at least one `--confirmed` citation on `--done`. Cite the claim
 comment itself, not the `confirm` or `refute` reply.
 
-Retrieve or check a retained file evidence reference against current bytes:
+For a runbook that will keep changing, use `--file <source>:<relative-path>`
+(short for `--evidence file:<source>:<relative-path>`, daemon API 0.127.0 or
+later). The daemon resolves the path under a [configured source](configuration.md#file-evidence),
+so the file must be visible to the daemon. For example, with a source named
+`docs` and `sha256 = true`:
+
+```sh
+kata close abc4 --done --file docs:runbooks/restore.md \
+  --message "Wrote and tested the restore runbook against a backup."
+kata evidence abc4
+```
+
+Kata records the path, origin, size and optional digest at close. Later,
+`kata evidence` compares the current file with that digest. Without a digest,
+a readable file reports `unverified`. Even with `--event`, `--content` returns
+current bytes. To preserve the original bytes, keep a version in a system
+such as Docbank and cite it with `--docbank`.
+
+Use `--event` to select a close event and `--index` to select a file (starting at zero).
 
 ```sh
 kata evidence <ref> [--event <uid>] [--index N] [--content]
@@ -2385,8 +2408,9 @@ a note counts the rest; see
 
 By default, `kata tui` loads up to 2,000 issues into the list view. Pass
 `--limit N` for one run or set `[tui] limit` in `<KATA_HOME>/config.toml` to
-change the cap (`0` disables the limit). `kata tui` asks for confirmation when
-you press `q`. To quit immediately, set `[tui] confirm_quit = false`; see
+change the cap (`0` disables the limit). When the cap leaves issues out, the
+header labels the counts as **loaded**, not project totals. `kata tui` asks for
+confirmation when you press `q`. To quit immediately, set `[tui] confirm_quit = false`; see
 [TUI preferences](configuration.md#tui-preferences).
 
 ### Diagnosing setup
@@ -3489,13 +3513,14 @@ To point the daemon for the current `KATA_HOME` at a Docbank, run
 
 ```sh
 kata docbank setup [--folder PATH] [--yes]
-kata docbank setup --url URL --key-file PATH [--folder PATH] [--yes]
+kata docbank setup --url URL --key-file PATH [--trust-private-network] [--folder PATH] [--yes]
 ```
 
 Without `--url`, setup uses the Docbank on this machine. With `--url`, it uses
 a Docbank that runs elsewhere and reads its key from `--key-file`. Both forms
 ask once before writing and then restart running daemons; pass `--yes` to skip
-the question. Both forms reject `--daemon`.
+the question. Both forms reject `--daemon`. `--trust-private-network`, allowed
+only with `--url`, permits a plain-HTTP Docbank on a trusted private network.
 
 JSON output is `{"kata_api_version":1,"local":true,"folder":"/kata","changed":true}`
 for the local form and `{"kata_api_version":1,"local":false,"url":"https://docbank.example","folder":"/kata","key_file":"/abs/path","changed":true}`

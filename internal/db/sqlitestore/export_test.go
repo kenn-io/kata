@@ -74,3 +74,9 @@ func SetLookalikeLargeStoreThresholdForTest(store *Store, threshold int) {
 func SetLabelsByIssuesChunkSizeForTest(store *Store, chunkSize int) {
 	store.labelsByIssuesChunkSize = chunkSize
 }
+
+// ProjectIssueMutationIdempotencyQueryForTest exposes the project-scoped
+// receipt lookup so plan tests explain the exact statement the store runs.
+func ProjectIssueMutationIdempotencyQueryForTest(eventType string) (string, error) {
+	return issueMutationIdempotencyQuery("e.project_id", eventType)
+}

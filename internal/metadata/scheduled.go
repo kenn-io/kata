@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"cloud.google.com/go/civil"
+	"go.kenn.io/kit/civiltime"
 )
 
 type scheduledOnKind int
@@ -121,7 +124,8 @@ func ScheduleFieldInstant(raw, field, defaultTimezone string) (value, timezone s
 	}
 	timezone = location.String()
 	if kind == scheduledOnDate {
-		wall, layout = wall+"T00:00", localMinuteLayout
+		at = scheduleDateBoundary(wall, location).UTC()
+		return
 	}
 	at, err = resolveLocalSchedule(wall, layout, location)
 	at = at.UTC()
@@ -144,7 +148,7 @@ func scheduleValueDue(value, issueTimezone string, now time.Time, defaultTimezon
 			return false, err
 		}
 		if kind == scheduledOnDate {
-			return value <= now.In(location).Format(layout), nil
+			return !now.Before(scheduleDateBoundary(value, location)), nil
 		}
 		resolved, err := resolveLocalSchedule(value, layout, location)
 		if err != nil {
@@ -285,6 +289,14 @@ func loadScheduleLocation(issueTimezone, defaultTimezone string) (*time.Location
 		return nil, fmt.Errorf("load schedule timezone %q: %w", zone, err)
 	}
 	return location, nil
+}
+
+// A skipped date opens at the next existing day's start. Once a day has
+// started, rolling back across midnight must not close its gate again.
+func scheduleDateBoundary(value string, location *time.Location) time.Time {
+	date, _ := civil.ParseDate(value) // classifyScheduledOn already validated the date.
+	start, _, _ := civiltime.DayBounds(date, location)
+	return start
 }
 
 // resolveLocalSchedule maps a civil date-time to one instant. During a

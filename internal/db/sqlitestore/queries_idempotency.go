@@ -132,8 +132,8 @@ func (d *Store) LookupIdempotency(ctx context.Context, projectID int64, key stri
 }
 
 // LookupIssueMutationIdempotency finds the newest recent issue event of the
-// requested type carrying key. Event types are bound query values so callers
-// can use the same retry contract for additional issue mutations.
+// requested type carrying key. It accepts only the event types that
+// db.IdempotentMutationTypeLiteral lists.
 func (d *Store) LookupIssueMutationIdempotency(
 	ctx context.Context, projectID int64, eventType, key string, since time.Time,
 ) (*db.IdempotencyMatch, error) {
@@ -148,11 +148,19 @@ func (d *Store) LookupIssueMutationIdempotencyByIssue(
 	return d.lookupIssueMutationIdempotency(ctx, "e.issue_uid", issueUID, eventType, key, since)
 }
 
-func (d *Store) lookupIssueMutationIdempotency(
-	ctx context.Context, scopeColumn string, scopeValue any, eventType, key string, since time.Time,
-) (*db.IdempotencyMatch, error) {
-	// scopeColumn is supplied only by the two fixed internal wrappers above.
-	q := `
+// issueMutationIdempotencyQuery selects the newest keyed receipt of one event
+// type within a scope. scopeColumn is supplied only by the two fixed internal
+// wrappers above. The event type is written into the statement rather than
+// bound, so the planner can prove the partial-index predicate: the
+// project-scoped form reads idx_events_idempotency for issue.created and
+// idx_events_close_idempotency for issue.closed, and a new key does not read
+// the project's whole history.
+func issueMutationIdempotencyQuery(scopeColumn, eventType string) (string, error) {
+	typeLiteral, err := db.IdempotentMutationTypeLiteral(eventType)
+	if err != nil {
+		return "", err
+	}
+	return `
 		SELECT e.id, e.uid, e.origin_instance_uid, e.project_id, p.uid, e.project_name,
 		       e.issue_id, e.issue_uid,
 		       e.related_issue_id, e.related_issue_uid, e.type, e.actor, e.payload,
@@ -160,19 +168,28 @@ func (d *Store) lookupIssueMutationIdempotency(
 		       json_extract(e.payload, '$.idempotency_fingerprint')
 		FROM events e
 		JOIN projects p ON p.id = e.project_id
-		WHERE e.type = ?
+		WHERE e.type = ` + typeLiteral + `
 		  AND ` + scopeColumn + ` = ?
 		  AND json_extract(e.payload, '$.idempotency_key') = ?
 		  AND e.created_at >= ?
 		ORDER BY e.id DESC
-		LIMIT 1`
-	row := d.QueryRowContext(ctx, q, eventType, scopeValue, key, since.UTC().Format(sqliteTimeFormat))
+		LIMIT 1`, nil
+}
+
+func (d *Store) lookupIssueMutationIdempotency(
+	ctx context.Context, scopeColumn string, scopeValue any, eventType, key string, since time.Time,
+) (*db.IdempotencyMatch, error) {
+	q, err := issueMutationIdempotencyQuery(scopeColumn, eventType)
+	if err != nil {
+		return nil, err
+	}
+	row := d.QueryRowContext(ctx, q, scopeValue, key, since.UTC().Format(sqliteTimeFormat))
 
 	var (
 		evt db.Event
 		fp  sql.NullString
 	)
-	err := row.Scan(&evt.ID, &evt.UID, &evt.OriginInstanceUID, &evt.ProjectID, &evt.ProjectUID, &evt.ProjectName,
+	err = row.Scan(&evt.ID, &evt.UID, &evt.OriginInstanceUID, &evt.ProjectID, &evt.ProjectUID, &evt.ProjectName,
 		&evt.IssueID, &evt.IssueUID, &evt.RelatedIssueID, &evt.RelatedIssueUID, &evt.Type, &evt.Actor,
 		&evt.Payload, &evt.HLCPhysicalMS, &evt.HLCCounter, &evt.ContentHash, &evt.CreatedAt, &fp)
 	if errors.Is(err, sql.ErrNoRows) {

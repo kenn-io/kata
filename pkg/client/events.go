@@ -78,6 +78,13 @@ type ResetRequired struct {
 // event. After a reset frame the daemon ends the stream, and the next
 // connection should resume from Reset.ResetAfterID.
 func (c *Client) Events(ctx context.Context, opts EventsOptions) iter.Seq2[Event, error] {
+	return c.EventsWithConnect(ctx, opts, nil)
+}
+
+// EventsWithConnect streams like Events and calls onConnect once, when the
+// daemon's handshake or the first complete event arrives. The handshake does
+// not yield an event or change the resume cursor.
+func (c *Client) EventsWithConnect(ctx context.Context, opts EventsOptions, onConnect func()) iter.Seq2[Event, error] {
 	return func(yield func(Event, error) bool) {
 		query := &generated.StreamEventsQuery{ProjectID: opts.ProjectID}
 		resp, err := c.StreamEventsRaw(ctx, &generated.StreamEventsRequestOptions{Query: query},
@@ -93,7 +100,14 @@ func (c *Client) Events(ctx context.Context, opts EventsOptions) iter.Seq2[Event
 		}
 		defer func() { _ = resp.Body.Close() }()
 
-		reader := frameReader{br: bufio.NewReader(resp.Body)}
+		pendingConnect := onConnect
+		markConnected := func() {
+			if pendingConnect != nil {
+				pendingConnect()
+				pendingConnect = nil
+			}
+		}
+		reader := frameReader{br: bufio.NewReader(resp.Body), onHandshake: markConnected}
 		for {
 			event, err := reader.next()
 			if err != nil {
@@ -103,6 +117,7 @@ func (c *Client) Events(ctx context.Context, opts EventsOptions) iter.Seq2[Event
 				yield(Event{}, err)
 				return
 			}
+			markConnected()
 			if !yield(event, nil) {
 				return
 			}
@@ -111,7 +126,8 @@ func (c *Client) Events(ctx context.Context, opts EventsOptions) iter.Seq2[Event
 }
 
 type frameReader struct {
-	br *bufio.Reader
+	br          *bufio.Reader
+	onHandshake func()
 }
 
 // next reads up to the next complete frame. A frame cut off by the end of the
@@ -120,6 +136,7 @@ func (r *frameReader) next() (Event, error) {
 	var (
 		event            Event
 		hasType, hasData bool
+		hasHandshake     bool
 		data             []byte
 		size             int
 		oversized        bool
@@ -138,7 +155,10 @@ func (r *frameReader) next() (Event, error) {
 				return Event{ID: event.ID, Oversized: true}, nil
 			}
 			if !hasType || !hasData {
-				event, hasType, hasData, data, size = Event{}, false, false, nil, 0
+				if hasHandshake && r.onHandshake != nil {
+					r.onHandshake()
+				}
+				event, hasType, hasData, hasHandshake, data, size = Event{}, false, false, false, nil, 0
 				continue
 			}
 			event.Data = data
@@ -150,7 +170,13 @@ func (r *frameReader) next() (Event, error) {
 			}
 			return event, nil
 		}
-		if line[0] == ':' || oversized {
+		if oversized {
+			continue
+		}
+		if line[0] == ':' {
+			// Kata sends a comment-only handshake on an established stream,
+			// even if there is no durable event to replay.
+			hasHandshake = hasHandshake || bytes.Equal(line, []byte(": connected"))
 			continue
 		}
 		name, value, _ := bytes.Cut(line, []byte{':'})

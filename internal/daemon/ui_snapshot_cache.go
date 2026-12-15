@@ -184,11 +184,13 @@ func uiSnapshotHasEnrichment(intent normalizedUISnapshotIntent) bool {
 
 func cloneUISnapshotAuthority(data db.UISnapshotData) db.UISnapshotData {
 	return db.UISnapshotData{
-		Cursor:          data.Cursor,
-		Projects:        slices.Clone(data.Projects),
-		Issues:          slices.Clone(data.Issues),
-		ClosedTotal:     data.ClosedTotal,
-		CollectionLinks: slices.Clone(data.CollectionLinks),
+		Cursor:           data.Cursor,
+		Projects:         slices.Clone(data.Projects),
+		Issues:           slices.Clone(data.Issues),
+		ClosedTotal:      data.ClosedTotal,
+		CollectionLinks:  slices.Clone(data.CollectionLinks),
+		DescendantIssues: slices.Clone(data.DescendantIssues),
+		DescendantLinks:  slices.Clone(data.DescendantLinks),
 	}
 }
 
@@ -197,6 +199,8 @@ func mergeUISnapshotAuthority(data *db.UISnapshotData, authority db.UISnapshotDa
 	data.Issues = authority.Issues
 	data.ClosedTotal = authority.ClosedTotal
 	data.CollectionLinks = authority.CollectionLinks
+	data.DescendantIssues = authority.DescendantIssues
+	data.DescendantLinks = authority.DescendantLinks
 	data.AuthorityReused = false
 }
 

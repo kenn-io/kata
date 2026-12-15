@@ -160,7 +160,7 @@ func TestCronJobHistoryDiff(t *testing.T) {
 	args["expected_event_uid"], args["name"] = unchanged["definition_event_uid"], "New"
 	definition["options"] = json.RawMessage(`{"integer":9007199254740994,"lexical":1e0,"nullable":null}`)
 	cronRecord(t, f.session, "cron_job_update", args, "job")
-	// Observe history JSON before the SDK client decodes numbers into float64.
+	// Observe history JSON before the SDK client decodes it to check number spelling.
 	server, err := New(Options{Client: f.client, ProjectID: f.project.ID, ProjectName: f.project.Name, Actor: "example-agent", Version: "test"})
 	require.NoError(t, err)
 	structured := make(chan string, 1)
@@ -233,7 +233,10 @@ func TestCronJobHistoryDiff(t *testing.T) {
 	require.Contains(t, schema.Properties, "versions")
 	resolved, err := schema.Resolve(nil)
 	require.NoError(t, err)
-	require.NoError(t, resolved.Validate(result.StructuredContent))
+	// The schema validator expects native JSON numbers, not json.Number.
+	var instance any
+	require.NoError(t, json.Unmarshal(mustJSON(t, result.StructuredContent), &instance))
+	require.NoError(t, resolved.Validate(instance))
 	properties := schema.Properties["versions"].Items.Properties
 	require.ElementsMatch(t, []string{"null", "object"}, properties["definition"].Types)
 	require.ElementsMatch(t, []string{"null", "array"}, properties["changes"].Types)

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -71,8 +72,8 @@ type Options struct {
 	EnableTokenAdmin  bool
 	// StartupSections preloads section IDs; empty keeps the loader-only catalog.
 	StartupSections []string
-	// ServeStartup also lists kata_close and kata_projects at startup, so
-	// clients that keep the first tool list can close tasks and list projects.
+	// ServeStartup lists kata_close and kata_projects at startup, plus
+	// kata_project_create in daemon-wide scope, for clients that keep the first list.
 	ServeStartup bool
 	// ObserveToolCall must return immediately; nil disables activity reporting.
 	ObserveToolCall func()
@@ -159,6 +160,7 @@ func New(options Options) (*sdkmcp.Server, error) {
 		options.ObserveToolCall,
 	))
 	server.AddReceivingMiddleware(cacheHintsMiddleware)
+	server.AddReceivingMiddleware(projectSchemaMiddleware(options.Scope.Mode()))
 	if options.Events {
 		if err := registerNativeEvents(server, options.Client, options.LongRunningClient, options.Scope); err != nil {
 			return nil, err
@@ -170,6 +172,42 @@ func New(options Options) (*sdkmcp.Server, error) {
 	registerSkillsTool(server)
 	registerToolSearch(server, options)
 	return server, nil
+}
+
+// These tools can operate across the startup scope without a project argument.
+var optionalProjectTools = []string{
+	"kata_search", "kata_list", "kata_ready", "kata_next", "kata_labels",
+	"kata_digest", "kata_events", "kata_inbox", "kata_projects", "kata_storage_export",
+	"kata_cron_jobs", "kata_cron_runs", "kata_cron_new_uid",
+}
+
+func projectSchemaMiddleware(mode ScopeMode) sdkmcp.Middleware {
+	return func(next sdkmcp.MethodHandler) sdkmcp.MethodHandler {
+		return func(ctx context.Context, method string, request sdkmcp.Request) (sdkmcp.Result, error) {
+			result, err := next(ctx, method, request)
+			if err != nil || mode == ScopeBound {
+				return result, err
+			}
+			listed, ok := result.(*sdkmcp.ListToolsResult)
+			if !ok {
+				return result, nil
+			}
+			copyResult := *listed
+			copyResult.Tools = slices.Clone(listed.Tools)
+			for i, tool := range listed.Tools {
+				schema, ok := tool.InputSchema.(*jsonschema.Schema)
+				if !ok || schema.Properties["project"] == nil || slices.Contains(optionalProjectTools, tool.Name) || slices.Contains(schema.Required, "project") {
+					continue
+				}
+				copyTool := *tool
+				copySchema := *schema
+				copySchema.Required = append(slices.Clone(schema.Required), "project")
+				copyTool.InputSchema = &copySchema
+				copyResult.Tools[i] = &copyTool
+			}
+			return &copyResult, nil
+		}
+	}
 }
 
 func publicToolName(name string) string {

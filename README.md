@@ -270,7 +270,7 @@ contract in long form.
 
 In Kata 0.24.0 and later, install the contract for Claude Code and Codex
 sessions that start inside a kata workspace on this machine. Setup selects
-whichever are installed, and in releases after 0.26.0 also oh-my-pi and
+whichever are installed, and in releases after 0.27.0 also oh-my-pi and
 OpenCode:
 
 ```sh

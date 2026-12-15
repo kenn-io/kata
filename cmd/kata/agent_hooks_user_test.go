@@ -42,7 +42,7 @@ func TestAgentHooksKitContractRegistration(t *testing.T) {
 		} else {
 			require.Equal(t, agenthook.EventSessionStart, hook.Event)
 			if profile.Agent == agenthook.AgentCodex {
-				require.Equal(t, "startup|resume|clear|compact", hook.Matcher)
+				require.Equal(t, "startup|resume|clear|fork|compact", hook.Matcher)
 			} else {
 				require.Empty(t, hook.Matcher)
 			}

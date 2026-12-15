@@ -12894,16 +12894,17 @@ func (c *Client) ReadUISnapshot(ctx context.Context, options *ReadUISnapshotRequ
 	var err error
 
 	queryEncoding := map[string]runtime.QueryEncoding{
-		"closed_limit":       {Style: "form", Explode: &[]bool{false}[0]},
-		"include_graph":      {Style: "form", Explode: &[]bool{false}[0]},
-		"include_history":    {Style: "form", Explode: &[]bool{false}[0]},
-		"limit":              {Style: "form", Explode: &[]bool{false}[0]},
-		"local_date":         {Style: "form", Explode: &[]bool{false}[0]},
-		"project_uid":        {Style: "form", Explode: &[]bool{false}[0]},
-		"selected_issue_uid": {Style: "form", Explode: &[]bool{false}[0]},
-		"text":               {Style: "form", Explode: &[]bool{false}[0]},
-		"time_zone":          {Style: "form", Explode: &[]bool{false}[0]},
-		"view":               {Style: "form", Explode: &[]bool{false}[0]},
+		"closed_limit":        {Style: "form", Explode: &[]bool{false}[0]},
+		"include_descendants": {Style: "form", Explode: &[]bool{false}[0]},
+		"include_graph":       {Style: "form", Explode: &[]bool{false}[0]},
+		"include_history":     {Style: "form", Explode: &[]bool{false}[0]},
+		"limit":               {Style: "form", Explode: &[]bool{false}[0]},
+		"local_date":          {Style: "form", Explode: &[]bool{false}[0]},
+		"project_uid":         {Style: "form", Explode: &[]bool{false}[0]},
+		"selected_issue_uid":  {Style: "form", Explode: &[]bool{false}[0]},
+		"text":                {Style: "form", Explode: &[]bool{false}[0]},
+		"time_zone":           {Style: "form", Explode: &[]bool{false}[0]},
+		"view":                {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/api/v1/ui/snapshot",

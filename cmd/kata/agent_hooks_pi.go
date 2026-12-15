@@ -269,8 +269,9 @@ export default function kataHooks(pi) {
         // A nested session tracking its live parent's issue leaves attention
         // to the parent. Only an inherited marker can make it skip.
         const daemon = process.env.KATA_ATTENTION_HOST ? await daemonAddress(baseline) : "";
-        if (registry.active.get(baseline.cwd) !== baseline ||
-            (daemon && kataAttentionHostSkip(attentionIdentity(baseline, daemon)))) {
+        const identity = daemon && attentionIdentity(baseline, daemon);
+        baseline.leadIdentity = identity && kataAttentionHostSkip(identity) ? identity : undefined;
+        if (registry.active.get(baseline.cwd) !== baseline || baseline.leadIdentity) {
           if (baseline.pending === pending) delete baseline.pending;
           return;
         }
@@ -327,6 +328,11 @@ export default function kataHooks(pi) {
   }
   if (options.contract) pi.on("before_agent_start", async (event, ctx) => {
     if (!selected(ctx, "contract")) return;
+    // Only the session that yielded attention can omit the lead's context.
+    // Recheck liveness on every prompt without repeating the daemon lookup.
+    const baseline = registry.active.get(path.resolve(ctx.cwd));
+    if (baseline?.leadIdentity && baseline.id === ctx.sessionManager.getSessionId() &&
+        kataAttentionHostSkip(baseline.leadIdentity)) return;
     const target = event.systemPromptOptions;
     if (!target || !target.sections) {
       ctx.ui?.notify("Kata context unavailable: Pi 0.99.1 structured prompt API is required.", "warning");
