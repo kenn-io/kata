@@ -541,6 +541,34 @@ func TestInit_RemoteClient_SendsAliasInfo(t *testing.T) {
 
 	_, req = initClone("0.127.0")
 	assert.Equal(t, "kata", req["name"])
+
+	initLocal := func(version string) (string, map[string]any) {
+		dir := filepath.Join(t.TempDir(), "api")
+		require.NoError(t, os.MkdirAll(dir, 0o750))
+		runGit(t, dir, "init", "--quiet")
+		stub := newFakeDaemon(t)
+		stub.apiVersion = version
+		_, err := callInit(t.Context(), stub.srv.URL, dir, callInitOpts{})
+		require.NoError(t, err)
+		return dir, stub.request()
+	}
+	dir, req = initLocal("")
+	alias, ok = req["alias"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "local", alias["kind"])
+	candidates, ok := req["name_candidates"].([]any)
+	require.True(t, ok)
+	require.NotEmpty(t, candidates)
+	assert.Equal(t, "api", candidates[0])
+	assert.NotContains(t, req, "name")
+	assert.NotContains(t, req, "start_path")
+	assert.FileExists(t, filepath.Join(dir, ".kata.toml"))
+
+	dir, req = initLocal("0.132.0")
+	assert.Equal(t, "api", req["name"])
+	cfg, err := config.ReadProjectConfig(dir)
+	require.NoError(t, err)
+	assert.Equal(t, "api", cfg.Project.Name)
 }
 
 func TestInit_GitignoreAppendsToExisting(t *testing.T) {
@@ -1230,16 +1258,4 @@ func TestInit_SameFolderNameWithoutRemoteWritesLongerName(t *testing.T) {
 	}
 	assert.Equal(t, "api", initRepo("work"))
 	assert.Equal(t, "personal-api", initRepo("personal"))
-
-	stub := newFakeDaemon(t)
-	stub.apiVersion = "0.132.0"
-	dir := filepath.Join(root, "old", "api")
-	require.NoError(t, os.MkdirAll(dir, 0o750))
-	runGit(t, dir, "init", "--quiet")
-	_, err := callInit(t.Context(), stub.srv.URL, dir, callInitOpts{})
-	require.NoError(t, err)
-	assert.Equal(t, "api", stub.request()["name"])
-	cfg, err := config.ReadProjectConfig(dir)
-	require.NoError(t, err)
-	assert.Equal(t, "api", cfg.Project.Name)
 }

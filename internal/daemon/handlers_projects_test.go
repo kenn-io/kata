@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"testing"
 
@@ -1984,21 +1983,6 @@ func TestInit_LocalExplicitNameAndEmptyProject(t *testing.T) {
 	require.NoError(t, err)
 	joinedID, _ := initForProject(t, ts, localInitRequest("local:///other/tool", "tool", "other-tool"))
 	assert.Equal(t, empty.ID, joinedID)
-}
-
-func TestInit_UnixBackslashFolderKeepsItsName(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("a backslash separates folders on Windows")
-	}
-	ts, h := startDefaultTestServer(t)
-	api, err := h.db.CreateProject(t.Context(), "api")
-	require.NoError(t, err)
-	dir := filepath.Join(t.TempDir(), `service\api`)
-	require.NoError(t, os.MkdirAll(dir, 0o750))
-	testfix.RunGit(t, dir, "init", "--quiet")
-	id, name := initForProject(t, ts, map[string]any{"start_path": dir})
-	assert.Equal(t, `service\api`, name)
-	assert.NotEqual(t, api.ID, id)
 }
 
 func TestInit_LocalNameSkipsArchivedProjects(t *testing.T) {

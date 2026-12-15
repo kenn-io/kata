@@ -308,6 +308,15 @@ func TestPickInitName_FromGitRoot(t *testing.T) {
 	got, err := config.PickInitName(t.Context(), config.DiscoveredPaths{GitRoot: dir}, nil, "", false)
 	require.NoError(t, err)
 	assert.Equal(t, "kata", got.Name)
+
+	if runtime.GOOS != "windows" {
+		root := filepath.Join(t.TempDir(), " api ")
+		require.NoError(t, os.MkdirAll(root, 0o755)) //nolint:gosec // test fixture under TempDir.
+		testfix.RunGit(t, root, "init", "--quiet")
+		got, err = config.PickInitName(t.Context(), config.DiscoveredPaths{GitRoot: root}, nil, "", false)
+		require.NoError(t, err)
+		assert.Equal(t, "api", got.Name)
+	}
 }
 
 func TestPickInitName_FromLocalWorkspace(t *testing.T) {
@@ -316,6 +325,14 @@ func TestPickInitName_FromLocalWorkspace(t *testing.T) {
 	got, err := config.PickInitName(t.Context(), config.DiscoveredPaths{WorkspaceRoot: dir}, nil, "", false)
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Base(dir), got.Name)
+
+	if runtime.GOOS != "windows" {
+		root := filepath.Join(t.TempDir(), " api ")
+		require.NoError(t, os.MkdirAll(root, 0o755)) //nolint:gosec // test fixture under TempDir.
+		got, err = config.PickInitName(t.Context(), config.DiscoveredPaths{WorkspaceRoot: root}, nil, "", false)
+		require.NoError(t, err)
+		assert.Equal(t, "api", got.Name)
+	}
 }
 
 func TestPickInitName_NoSource(t *testing.T) {
@@ -407,17 +424,12 @@ func TestValidateAliasInfo(t *testing.T) {
 	}
 }
 
-func TestLocalProjectNamesTrimFolderWhitespace(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows cannot create directories with trailing spaces")
+func TestLocalNameCandidates(t *testing.T) {
+	root := filepath.Join(string(filepath.Separator), "t", "work", "api")
+	assert.Equal(t, []string{"api", "work-api", "t-work-api"}, config.LocalNameCandidates(root))
+
+	if runtime.GOOS != "windows" {
+		assert.Equal(t, []string{"service\\api", "t-service\\api"}, config.LocalNameCandidates(`/t/service\api`))
+		assert.Equal(t, []string{"api", "work-api", "t-work-api"}, config.LocalNameCandidates("/t/ work / api "))
 	}
-	root := filepath.Join(t.TempDir(), " work ", " api ")
-	require.NoError(t, os.MkdirAll(root, 0o755)) //nolint:gosec // test fixture under TempDir.
-	testfix.RunGit(t, root, "init", "--quiet")
-	for _, paths := range []config.DiscoveredPaths{{GitRoot: root}, {WorkspaceRoot: root}} {
-		name, err := config.DeriveProjectName(t.Context(), paths)
-		require.NoError(t, err)
-		assert.Equal(t, "api", name)
-	}
-	assert.Equal(t, []string{"api", "work-api"}, config.LocalNameCandidates(root)[:2])
 }
