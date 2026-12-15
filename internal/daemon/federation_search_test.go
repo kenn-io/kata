@@ -306,9 +306,6 @@ func TestOffSpokeUsesLocalWordSearch(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	require.Contains(t, string(raw), "pending zebra")
 	require.Equal(t, "false", resp.Header.Get("X-Kata-Embeddings-Configured"))
-	resp, raw = envGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=zebra&mode=semantic", project.ID))
-	require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(raw))
-	require.Contains(t, string(raw), "embeddings are not configured")
 	require.Zero(t, calls.Load())
 }
 

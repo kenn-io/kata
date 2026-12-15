@@ -110,7 +110,7 @@ test('Settings keeps status colors, spacing, and title alignment consistent', as
   for (const gap of gaps) expect.soft(gap).toBeCloseTo(8, 0)
 })
 
-test('Turn off saves the choice and leads to the restart step', async ({ page, kata }) => {
+test('Turn off leads to the restart step', async ({ page, kata }) => {
   const on = {
     provider: 'built_in',
     download_bytes: 0,
@@ -127,7 +127,7 @@ test('Turn off saves the choice and leads to the restart step', async ({ page, k
         ...on,
         can_turn_off: false,
         can_restart: true,
-        job: { state: 'restart', downloaded: 0, total: 0 },
+        job: { state: 'restart', downloaded: 0, total: 0, turning_off: true },
       }
       return route.fulfill({ status: 202, json: current })
     }

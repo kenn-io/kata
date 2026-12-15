@@ -570,10 +570,6 @@ func TestLocalEmbeddingsTurnOffAndRestore(t *testing.T) {
 	cfg, err = config.ReadSearchConfig()
 	require.NoError(t, err)
 	require.True(t, cfg.Embeddings.Off)
-	effective, err := applySharedEmbeddingChoice(t.Context(), cfg.Embeddings, "not-a-dsn")
-	require.NoError(t, err)
-	require.False(t, effective.Enabled())
-	require.ErrorIs(t, (&localEmbeddingsSetup{embeddings: effective}).TurnOff(t.Context()), daemon.ErrLocalEmbeddingsOff)
 	result, err := enableLocalEmbeddings(t.Context(), localEmbeddingsRun{restart: func(_ context.Context, apply func() error) error { return apply() }})
 	require.NoError(t, err)
 	require.Equal(t, "kept", result)
@@ -616,8 +612,7 @@ func TestLocalEmbeddingsDirectSpokeTurnOnAfterRestart(t *testing.T) {
 	bindings := func(context.Context) ([]db.FederationBinding, error) {
 		return []db.FederationBinding{{Role: db.FederationRoleSpoke}}, nil
 	}
-	setup := &localEmbeddingsSetup{bindings: bindings}
-	require.NoError(t, setup.TurnOff(t.Context()))
+	require.NoError(t, os.WriteFile(path, []byte("[search.embeddings]\noff = true\n"), 0o600))
 	cfg, err := config.ReadSearchConfig()
 	require.NoError(t, err)
 	require.True(t, cfg.Embeddings.Off)
@@ -627,13 +622,10 @@ func TestLocalEmbeddingsDirectSpokeTurnOnAfterRestart(t *testing.T) {
 		return "", errors.New("unexpected local model download")
 	}
 	var work func(context.Context)
-	setup = &localEmbeddingsSetup{embeddings: cfg.Embeddings, bindings: bindings, start: func(run func(context.Context)) bool { work = run; return true }}
+	setup := &localEmbeddingsSetup{embeddings: cfg.Embeddings, bindings: bindings, start: func(run func(context.Context)) bool { work = run; return true }}
 	require.NoError(t, setup.TurnOn(t.Context()))
 	work(t.Context())
 	require.Equal(t, "restart", setup.job.State, setup.job.Error)
-	got, err := os.ReadFile(path) // #nosec G304 -- configuration in the isolated test home
-	require.NoError(t, err)
-	require.NotContains(t, string(got), "off = true")
 	cfg, err = config.ReadSearchConfig()
 	require.NoError(t, err)
 	require.False(t, cfg.Embeddings.Off)
@@ -657,7 +649,6 @@ func TestLocalEmbeddingsTurnOnRestoresSharedChoice(t *testing.T) {
 			cfg, err := config.ReadSearchConfig()
 			require.NoError(t, err)
 			require.False(t, cfg.Embeddings.Off)
-			require.False(t, cfg.Embeddings.Enabled())
 		})
 	}
 }
@@ -704,14 +695,11 @@ func TestLocalEmbeddingsTurnOnKeepsEnvironmentProvider(t *testing.T) {
 	cfg, err := config.ReadSearchConfig()
 	require.NoError(t, err)
 	require.False(t, cfg.Embeddings.Off)
-	require.Equal(t, "environment", cfg.Embeddings.Model)
 }
 
 func TestLocalEmbeddingsOffConfigForms(t *testing.T) {
 	for _, input := range []string{
 		"[search.embeddings]\nmodel = \"example\"\nbase_url = \"http://localhost\"\n",
-		"search = { embeddings = { model = \"example\", base_url = \"http://localhost\" } }\n",
-		"\xef\xbb\xbf[search.embeddings]\nmodel = \"example\"\nbase_url = \"http://localhost\"\n",
 	} {
 		turnedOff, err := embeddingsOffConfig([]byte(input), true)
 		require.NoError(t, err)

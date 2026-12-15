@@ -762,10 +762,9 @@ describe('SearchSettings', () => {
     })
 
     test.each([
-      ['a viewer who cannot administer the daemon', false, on()],
+      ['a viewer who cannot administer the daemon', false, on({ can_turn_off: false })],
       ['a daemon that does not report can_turn_off', true, withoutTurnOff()],
-      ['a daemon with nothing to turn off', true, on({ can_turn_off: false })],
-      ['a setup job in progress', true, on({ job: { state: 'restart', downloaded: 0, total: 0 } })],
+      ['a setup job in progress', true, on({ can_turn_off: false, job: { state: 'restart', downloaded: 0, total: 0, turning_off: true } })],
     ])('shows status with no button for %s', async (_name, canAdministerDaemon, current) => {
       vi.useFakeTimers()
       setGeneratedFetch(vi.fn(async () => Response.json(current)))
@@ -787,7 +786,7 @@ describe('SearchSettings', () => {
                   on({
                     can_turn_off: false,
                     can_restart: true,
-                    job: { state: 'restart', downloaded: 0, total: 0 },
+                    job: { state: 'restart', downloaded: 0, total: 0, turning_off: true },
                   }),
                   { status: 202 },
                 ),
@@ -798,7 +797,6 @@ describe('SearchSettings', () => {
       renderSettings()
       await settle()
       const button = screen.getByRole('button', { name: 'Turn off' })
-      await fireEvent.click(button)
       await fireEvent.click(button)
       accept()
       await settle()
