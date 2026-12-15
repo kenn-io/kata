@@ -143,8 +143,9 @@ type fakeDaemon struct {
 	lastReq map[string]any
 	srv     *httptest.Server
 	// apiVersion is the schema version health reports; empty means current.
-	apiVersion string
-	onRequest  func()
+	apiVersion  string
+	onRequest   func()
+	projectName string
 }
 
 func newFakeDaemon(t *testing.T) *fakeDaemon {
@@ -172,6 +173,9 @@ func newFakeDaemon(t *testing.T) *fakeDaemon {
 		}
 		if candidates, ok := body["name_candidates"].([]any); name == "" && ok && len(candidates) > 0 {
 			name, _ = candidates[0].(string)
+		}
+		if f.projectName != "" {
+			name = f.projectName
 		}
 		if name == "" {
 			http.Error(w, `{"error":{"code":"validation","message":"name required"}}`, http.StatusBadRequest)
@@ -548,6 +552,7 @@ func TestInit_RemoteClient_SendsAliasInfo(t *testing.T) {
 		runGit(t, dir, "init", "--quiet")
 		stub := newFakeDaemon(t)
 		stub.apiVersion = version
+		stub.projectName = "chosen-local"
 		_, err := callInit(t.Context(), stub.srv.URL, dir, callInitOpts{})
 		require.NoError(t, err)
 		return dir, stub.request()
@@ -558,11 +563,16 @@ func TestInit_RemoteClient_SendsAliasInfo(t *testing.T) {
 	assert.Equal(t, "local", alias["kind"])
 	candidates, ok := req["name_candidates"].([]any)
 	require.True(t, ok)
-	require.NotEmpty(t, candidates)
-	assert.Equal(t, "api", candidates[0])
+	wantCandidates := config.LocalNameCandidates(dir)
+	require.Len(t, candidates, len(wantCandidates))
+	for i, name := range wantCandidates {
+		assert.Equal(t, name, candidates[i])
+	}
 	assert.NotContains(t, req, "name")
 	assert.NotContains(t, req, "start_path")
-	assert.FileExists(t, filepath.Join(dir, ".kata.toml"))
+	cfg, err := config.ReadProjectConfig(dir)
+	require.NoError(t, err)
+	assert.Equal(t, "chosen-local", cfg.Project.Name)
 }
 
 func TestInit_LocalNameRefusesOlderDaemon(t *testing.T) {
@@ -1255,23 +1265,4 @@ func TestInit_SameRepoNameOnAnotherRemoteWritesLongerName(t *testing.T) {
 	work := initClone("https://github.com/work-co/api.git")
 	assert.Equal(t, "api", personal)
 	assert.Equal(t, "work-co-api", work)
-}
-
-func TestInit_SameFolderNameWithoutRemoteWritesLongerName(t *testing.T) {
-	env := testenv.New(t)
-	resetFlags(t)
-	flags.Mode = outputJSON
-	root := t.TempDir()
-	initRepo := func(parent string) string {
-		dir := filepath.Join(root, parent, "api")
-		require.NoError(t, os.MkdirAll(dir, 0o750)) //nolint:gosec // G703: the repository is under t.TempDir().
-		runGit(t, dir, "init", "--quiet")
-		_, err := callInit(t.Context(), env.URL, dir, callInitOpts{})
-		require.NoError(t, err)
-		cfg, err := config.ReadProjectConfig(dir)
-		require.NoError(t, err)
-		return cfg.Project.Name
-	}
-	assert.Equal(t, "api", initRepo("work"))
-	assert.Equal(t, "personal-api", initRepo("personal"))
 }

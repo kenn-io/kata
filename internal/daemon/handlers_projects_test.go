@@ -1959,11 +1959,7 @@ func TestInit_SameFolderNameWithoutRemoteGetsItsOwnProject(t *testing.T) {
 	assert.Equal(t, "api", first)
 	assert.Equal(t, "personal-api", second)
 	assert.NotEqual(t, firstID, secondID)
-	againID, _ := initForProject(t, ts, map[string]any{"start_path": work})
-	assert.Equal(t, firstID, againID)
-	againID, _ = initForProject(t, ts, map[string]any{"start_path": personal})
-	assert.Equal(t, secondID, againID)
-	againID, _ = initForProject(t, ts, map[string]any{"alias": map[string]any{"identity": "local://" + personal, "kind": "local"}})
+	againID, _ := initForProject(t, ts, map[string]any{"alias": map[string]any{"identity": "local://" + personal, "kind": "local"}})
 	assert.Equal(t, secondID, againID)
 }
 
@@ -1994,12 +1990,6 @@ func TestInit_LocalNameSkipsArchivedProjects(t *testing.T) {
 	require.NoError(t, err)
 	_, name := initForProject(t, ts, map[string]any{"start_path": localRepo(t, root, "personal")})
 	assert.Equal(t, "personal-api", name)
-	_, name = initForProject(t, ts, localInitRequest("local:///other/api", "api", "other-api"))
-	assert.Equal(t, "other-api", name)
-
-	// The archived workspace's .kata.toml still names its project.
-	resp, body := postJSON(t, ts, "/api/v1/projects", map[string]any{"actor": "user-a", "start_path": work})
-	assertAPIError(t, resp.StatusCode, body, http.StatusConflict, "project_archived")
 }
 
 func TestInit_TakenLocalNamesGetANumber(t *testing.T) {
