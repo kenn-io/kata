@@ -148,7 +148,7 @@ func newMCPServeCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("resolve MCP project scope: %w", err)
 			}
-			resolveCreate := mcpCreateProjectHook(scope, projects, httpAddress, daemonAPI{client: httpClient, baseURL: baseURL})
+			resolveCreate := mcpCreateProjectHook(scope, httpAddress, daemonAPI{client: httpClient, baseURL: baseURL})
 			observe, stopReporting := startMCPAgentUseReporter(ctx, apiClient, resolved, false)
 			defer stopReporting()
 			// Events forwards to the daemon, which owns every subscription, and is
@@ -387,7 +387,7 @@ func asReadCloser(reader io.Reader) io.ReadCloser {
 }
 
 // mcpCreateProjectHook resolves the startup workspace for local stdio creates.
-func mcpCreateProjectHook(scope *mcpserver.Scope, projects []string, httpAddress string, a daemonAPI) func(context.Context) (int64, error) {
+func mcpCreateProjectHook(scope *mcpserver.Scope, httpAddress string, a daemonAPI) func(context.Context) (int64, error) {
 	start, err := resolveStartPath("")
 	if err != nil || scope.Mode() == mcpserver.ScopeBound || strings.TrimSpace(httpAddress) != "" {
 		return nil
@@ -408,8 +408,8 @@ func mcpCreateProjectHook(scope *mcpserver.Scope, projects []string, httpAddress
 				return 0, err
 			}
 			name, _ := body["name"].(string)
-			if name != "" && !slices.ContainsFunc(projects, func(project string) bool { return strings.TrimSpace(project) == name }) && !slices.ContainsFunc(current, func(project mcpserver.ProjectIdentity) bool { return project.Name == name }) {
-				return 0, errors.New("workspace project is outside the allowed projects")
+			if name != "" && !slices.ContainsFunc(current, func(project mcpserver.ProjectIdentity) bool { return project.Name == name }) {
+				delete(body, "name")
 			}
 		}
 		id, _, err := resolveProjectRequest(daemonAPI{ctx: ctx, client: a.client, baseURL: a.baseURL}, body, nil, nil)

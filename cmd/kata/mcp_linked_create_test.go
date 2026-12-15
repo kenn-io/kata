@@ -144,6 +144,38 @@ func TestMCPAllowlistCreateAfterWorkspaceRepair(t *testing.T) {
 	require.Equal(t, "renamed-project", result["structuredContent"].(map[string]any)["project"].(map[string]any)["name"])
 }
 
+func TestMCPAllowlistDiscoveryAfterNameReuse(t *testing.T) {
+	setupKataEnv(t)
+	env := testenv.New(t)
+	project, err := env.DB.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	t.Chdir(linkedCreateWorkspace(t, project.Name))
+	send := linkedCreateSession(t, env.URL, "--projects", project.Name)
+	_, err = env.DB.RenameProject(t.Context(), project.ID, "renamed-project")
+	require.NoError(t, err)
+	_, err = env.DB.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	send(2, "tools/list", map[string]any{})
+	_, err = env.DB.AliasByIdentity(t.Context(), "github.com/example/repo")
+	require.ErrorIs(t, err, db.ErrNotFound)
+}
+
+func TestMCPAllowlistCreateAfterRenameBeforeSession(t *testing.T) {
+	setupKataEnv(t)
+	env := testenv.New(t)
+	project, err := env.DB.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	workspace := linkedCreateWorkspace(t, project.Name)
+	t.Chdir(workspace)
+	_, _, err = resolveProjectIDAndName(t.Context(), env.URL, workspace)
+	require.NoError(t, err)
+	_, err = env.DB.RenameProject(t.Context(), project.ID, "renamed-project")
+	require.NoError(t, err)
+	result := linkedCreateCall(linkedCreateSession(t, env.URL, "--projects", "renamed-project"), 2, "renamed")
+	require.NotEqual(t, true, result["isError"], "%v", result)
+	require.Equal(t, "renamed-project", result["structuredContent"].(map[string]any)["project"].(map[string]any)["name"])
+}
+
 func TestMCPDiscoveryDoesNotRepairExcludedProject(t *testing.T) {
 	setupKataEnv(t)
 	env := testenv.New(t)
