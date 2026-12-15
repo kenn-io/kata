@@ -85,10 +85,10 @@ func DeriveProjectName(ctx context.Context, d DiscoveredPaths) (string, error) {
 			}
 			return lastSegment(id), nil
 		}
-		return filepath.Base(d.GitRoot), nil
+		return strings.TrimSpace(filepath.Base(d.GitRoot)), nil
 	}
 	if d.WorkspaceRoot != "" {
-		return filepath.Base(d.WorkspaceRoot), nil
+		return strings.TrimSpace(filepath.Base(d.WorkspaceRoot)), nil
 	}
 	return "", ErrNoNameSource
 }
@@ -99,7 +99,7 @@ func DeriveProjectName(ctx context.Context, d DiscoveredPaths) (string, error) {
 func LocalNameCandidates(root string) []string {
 	var parts, candidates []string
 	for dir := filepath.Clean(root); filepath.Dir(dir) != dir; dir = filepath.Dir(dir) {
-		parts = append([]string{filepath.Base(dir)}, parts...)
+		parts = append([]string{strings.TrimSpace(filepath.Base(dir))}, parts...)
 		candidates = append(candidates, strings.Join(parts, "-"))
 	}
 	return candidates

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -413,4 +414,19 @@ func TestLocalNameCandidates(t *testing.T) {
 	}
 	assert.Equal(t, []string{"api", "work-api"}, config.LocalNameCandidates(root))
 	assert.Empty(t, config.LocalNameCandidates(filepath.Dir(filepath.Dir(root))))
+}
+
+func TestLocalProjectNamesTrimFolderWhitespace(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows cannot create directories with trailing spaces")
+	}
+	root := filepath.Join(t.TempDir(), " work ", " api ")
+	require.NoError(t, os.MkdirAll(root, 0o755)) //nolint:gosec // test fixture under TempDir.
+	testfix.RunGit(t, root, "init", "--quiet")
+	for _, paths := range []config.DiscoveredPaths{{GitRoot: root}, {WorkspaceRoot: root}} {
+		name, err := config.DeriveProjectName(t.Context(), paths)
+		require.NoError(t, err)
+		assert.Equal(t, "api", name)
+	}
+	assert.Equal(t, []string{"api", "work-api"}, config.LocalNameCandidates(root)[:2])
 }
