@@ -3663,26 +3663,12 @@ describe('App', () => {
     )
     const accepted = snapshot()
     const requests: Request[] = []
-    let creates = 0
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const request = requestOf(input, init)
         requests.push(request)
         if (request.method === 'POST' && request.url.endsWith('/api/v1/projects/7/issues')) {
-          creates++
-          if (creates === 2) {
-            return Response.json(
-              {
-                error: {
-                  code: 'duplicate_candidates',
-                  detail: '1 existing issue matches',
-                  data: { candidates: [{ uid: 'u1', short_id: 'k-1', title: 'Buy milk' }] },
-                },
-              },
-              { status: 409 },
-            )
-          }
           return new Response(JSON.stringify({ issue: accepted.collection[0], changed: true }), {
             status: 200,
             headers: { 'Content-Type': 'application/json' },
@@ -3712,13 +3698,48 @@ describe('App', () => {
     // Identity-mode authority attributes the write itself, so no actor is sent.
     expect(await create.json()).toEqual({ title: 'Write the board docs' })
     expect(create.headers.get('Idempotency-Key')).toBeTruthy()
+  })
 
-    await waitFor(() =>
-      expect(
-        screen.getByRole('button', { name: 'New task' }).getAttribute('aria-disabled'),
-      ).not.toBe('true'),
+  it('retries a refused duplicate with force_new under the same key', async () => {
+    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
     )
-    await fireEvent.click(screen.getByRole('button', { name: 'New task' }))
+    const accepted = snapshot()
+    const requests: Request[] = []
+    let creates = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        requests.push(request)
+        if (request.method === 'POST' && request.url.endsWith('/api/v1/projects/7/issues')) {
+          if (++creates === 1) {
+            return Response.json(
+              {
+                error: {
+                  code: 'duplicate_candidates',
+                  detail: '1 existing issue matches',
+                  data: { candidates: [{ uid: 'u1', short_id: 'k-1', title: 'Buy milk' }] },
+                },
+              },
+              { status: 409 },
+            )
+          }
+          return new Response(JSON.stringify({ issue: accepted.collection[0], changed: true }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        return new Response(JSON.stringify(accepted), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: `"snapshot-${requests.length}"` },
+        })
+      }),
+    )
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'New task' }))
     const dialog = screen.getByRole('dialog', { name: 'New task' })
     await fireEvent.input(within(dialog).getByRole('textbox', { name: 'Quick capture' }), {
       target: { value: 'Buy milk' },
@@ -3730,8 +3751,8 @@ describe('App', () => {
       const found = requests.filter(
         (request) => request.method === 'POST' && request.url.endsWith('/api/v1/projects/7/issues'),
       )
-      expect(found).toHaveLength(3)
-      return found.slice(1)
+      expect(found).toHaveLength(2)
+      return found
     })
     expect(await retries[0]!.json()).toEqual({ title: 'Buy milk' })
     expect(await retries[1]!.json()).toEqual({ title: 'Buy milk', force_new: true })
