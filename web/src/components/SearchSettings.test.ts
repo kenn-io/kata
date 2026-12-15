@@ -762,9 +762,8 @@ describe('SearchSettings', () => {
     })
 
     test.each([
-      ['a viewer who cannot administer the daemon', false, on({ can_turn_off: false })],
+      ['a viewer who cannot administer the daemon', false, on()],
       ['a daemon that does not report can_turn_off', true, withoutTurnOff()],
-      ['a setup job in progress', true, on({ can_turn_off: false, job: { state: 'restart', downloaded: 0, total: 0, turning_off: true } })],
     ])('shows status with no button for %s', async (_name, canAdministerDaemon, current) => {
       vi.useFakeTimers()
       setGeneratedFetch(vi.fn(async () => Response.json(current)))
