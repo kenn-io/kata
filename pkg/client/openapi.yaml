@@ -4491,6 +4491,11 @@ components:
         name:
           description: project name; when start_path is empty it may be omitted only if alias metadata is supplied
           type: string
+        name_candidates:
+          description: client-derived project names for a local alias, shortest first; path-free init without name takes the first available one
+          items:
+            type: string
+          type: array
         reassign:
           type: boolean
         replace:

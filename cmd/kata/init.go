@@ -447,6 +447,9 @@ func runNameInit(ctx context.Context, baseURL string, in localInit, opts callIni
 			reqBody["name"] = in.Choice.Name
 		} else if err != nil {
 			return "", err
+		} else if in.Alias.Kind == "local" {
+			// Only this machine knows its path rules, so it lists the names.
+			reqBody["name_candidates"] = config.LocalNameCandidates(strings.TrimPrefix(in.Alias.Identity, "local://"))
 		}
 	} else {
 		reqBody["name"] = in.Choice.Name

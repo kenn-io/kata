@@ -37,3 +37,7 @@ func TestDiscoverPaths_TraversesJunctionAboveRepo(t *testing.T) {
 	assert.Equal(t, filepath.Join(link, "repo"), d.GitRoot)
 	assert.Equal(t, filepath.Join(link, "repo", "workspace"), config.WriteDestination(d, filepath.Join(link, "repo", "workspace")))
 }
+
+func TestLocalNameCandidates_WindowsPath(t *testing.T) {
+	assert.Equal(t, []string{"api", "me-api", "Users-me-api"}, config.LocalNameCandidates(`C:\Users\me\api`))
+}

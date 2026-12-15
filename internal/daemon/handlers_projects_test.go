@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"testing"
 
@@ -1946,7 +1947,7 @@ func TestInit_SameFolderNameWithoutRemoteGetsItsOwnProject(t *testing.T) {
 	root := t.TempDir()
 	repo := func(parent string) string {
 		dir := filepath.Join(root, parent, "api")
-		require.NoError(t, os.MkdirAll(dir, 0o755))
+		require.NoError(t, os.MkdirAll(dir, 0o750))
 		testfix.RunGit(t, dir, "init", "--quiet")
 		return dir
 	}
@@ -1964,90 +1965,78 @@ func TestInit_SameFolderNameWithoutRemoteGetsItsOwnProject(t *testing.T) {
 	assert.Equal(t, secondID, againID)
 }
 
+func localInitRequest(identity string, candidates ...string) map[string]any {
+	return map[string]any{
+		"alias":           map[string]any{"identity": identity, "kind": "local"},
+		"name_candidates": candidates,
+	}
+}
+
 func TestInit_LocalExplicitNameAndEmptyProject(t *testing.T) {
 	ts, h := startDefaultTestServer(t)
-	firstID, _ := initForProject(t, ts, map[string]any{"alias": map[string]any{"identity": "local:///work/api", "kind": "local"}})
+	firstID, _ := initForProject(t, ts, localInitRequest("local:///work/api", "api", "work-api"))
 	typedID, _ := initForProject(t, ts, map[string]any{"name": "api", "start_path": testfix.InitGitRepo(t)})
 	assert.Equal(t, firstID, typedID)
 	empty, err := h.db.CreateProject(t.Context(), "tool")
 	require.NoError(t, err)
-	joinedID, _ := initForProject(t, ts, map[string]any{"alias": map[string]any{"identity": "local:///other/tool", "kind": "local"}})
+	joinedID, _ := initForProject(t, ts, localInitRequest("local:///other/tool", "tool", "other-tool"))
 	assert.Equal(t, empty.ID, joinedID)
 }
 
-func TestInit_LocalPathFormats(t *testing.T) {
-	ts, _ := startDefaultTestServer(t)
-	initForProject(t, ts, map[string]any{"alias": map[string]any{"identity": "local:///work/api", "kind": "local"}})
-	_, windows := initForProject(t, ts, map[string]any{"alias": map[string]any{"identity": `local://C:\Users\a\api`, "kind": "local"}})
-	assert.Equal(t, "a-api", windows)
-	root := t.TempDir()
-	padded := filepath.Join(root, " padded ")
-	require.NoError(t, os.MkdirAll(padded, 0o755))
-	testfix.RunGit(t, padded, "init", "--quiet")
-	paddedID, name := initForProject(t, ts, map[string]any{"start_path": padded})
-	assert.Equal(t, "padded", name)
-	againID, _ := initForProject(t, ts, map[string]any{"start_path": padded})
-	assert.Equal(t, paddedID, againID)
-	_, name = initForProject(t, ts, map[string]any{"alias": map[string]any{"identity": `local:///x/team\api`, "kind": "local"}})
-	assert.Equal(t, "team-api", name)
-}
-
-func TestResolve_LocalAliasSuggestsDerivedName(t *testing.T) {
-	ts, _ := startDefaultTestServer(t)
-	initForProject(t, ts, map[string]any{"alias": map[string]any{"identity": "local:///work/api", "kind": "local"}})
-	resp, body := postJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
-		"alias": map[string]any{"identity": "local:///other/api", "kind": "local"},
-	})
-	envelope := assertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "project_not_initialized")
-	assert.Contains(t, envelope.Error.Hint, `"other-api"`)
-}
-
-func TestInit_LocalDriveNamesAndInvalidAncestors(t *testing.T) {
-	ts, h := startDefaultTestServer(t)
-	for _, drive := range []string{"C", "D", "E", "F"} {
-		_, name := initForProject(t, ts, map[string]any{"alias": map[string]any{
-			"identity": `local://` + drive + `:\Users\me\api`, "kind": "local",
-		}})
-		if drive == "F" {
-			assert.Equal(t, "F-Users-me-api", name)
-		}
+func TestInit_UnixBackslashFolderKeepsItsName(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a backslash separates folders on Windows")
 	}
-	identity := "local:///group/bad\nparent/api"
-	resp, body := postJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
-		"alias": map[string]any{"identity": identity, "kind": "local"},
-	})
-	envelope := assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
-	assert.Contains(t, envelope.Error.Message, "every project name derived")
-	resp, body = postJSON(t, ts, "/api/v1/projects", map[string]any{
-		"actor": "user-a",
-		"alias": map[string]any{"identity": identity, "kind": "local"},
-	})
-	envelope = assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
-	assert.Contains(t, envelope.Error.Message, "every project name derived")
-	_, err := h.db.AliasByIdentity(t.Context(), identity)
-	assert.ErrorIs(t, err, db.ErrNotFound)
-	_, err = h.db.ProjectByName(t.Context(), "bad\nparent-api")
-	assert.ErrorIs(t, err, db.ErrNotFound)
+	ts, h := startDefaultTestServer(t)
+	api, err := h.db.CreateProject(t.Context(), "api")
+	require.NoError(t, err)
+	dir := filepath.Join(t.TempDir(), `service\api`)
+	require.NoError(t, os.MkdirAll(dir, 0o750))
+	testfix.RunGit(t, dir, "init", "--quiet")
+	id, name := initForProject(t, ts, map[string]any{"start_path": dir})
+	assert.Equal(t, `service\api`, name)
+	assert.NotEqual(t, api.ID, id)
 }
 
-func TestInit_LocalAliasWithoutPathSegment(t *testing.T) {
+func TestInit_LocalNameSkipsArchivedProjects(t *testing.T) {
+	ts, h := startDefaultTestServer(t)
+	root := t.TempDir()
+	repo := func(parent string) string {
+		dir := filepath.Join(root, parent, "api")
+		require.NoError(t, os.MkdirAll(dir, 0o750))
+		testfix.RunGit(t, dir, "init", "--quiet")
+		return dir
+	}
+	work := repo("work")
+	archivedID, _ := initForProject(t, ts, map[string]any{"start_path": work})
+	_, _, err := h.db.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: archivedID, Actor: "admin", Force: true})
+	require.NoError(t, err)
+	_, name := initForProject(t, ts, map[string]any{"start_path": repo("personal")})
+	assert.Equal(t, "personal-api", name)
+	_, name = initForProject(t, ts, localInitRequest("local:///other/api", "api", "other-api"))
+	assert.Equal(t, "other-api", name)
+
+	// The archived workspace's .kata.toml still names its project.
+	resp, body := postJSON(t, ts, "/api/v1/projects", map[string]any{"actor": "user-a", "start_path": work})
+	assertAPIError(t, resp.StatusCode, body, http.StatusConflict, "project_archived")
+}
+
+func TestInit_TakenLocalNamesGetANumber(t *testing.T) {
+	ts, _ := startDefaultTestServer(t)
+	initForProject(t, ts, localInitRequest("local:///a/api", "api", "a-api"))
+	initForProject(t, ts, localInitRequest("local:///b/api", "a-api"))
+	initForProject(t, ts, localInitRequest("local:///c/api", "api-2"))
+	_, name := initForProject(t, ts, localInitRequest("local:///d/api", "api", "bad\nd-api", "a-api"))
+	assert.Equal(t, "api-3", name)
+}
+
+func TestInit_LocalAliasWithoutNameCandidates(t *testing.T) {
 	ts, _ := startDefaultTestServer(t)
 	resp, body := postJSON(t, ts, "/api/v1/projects", map[string]any{
 		"actor": "user-a",
-		"alias": map[string]any{"identity": "local:///", "kind": "local"},
+		"alias": map[string]any{"identity": "local:///work/api", "kind": "local"},
 	})
-	envelope := assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
-	assert.Contains(t, envelope.Error.Message, "every project name derived")
-}
-
-func TestInit_LocalPathWhitespaceAndDriveRoot(t *testing.T) {
-	ts, _ := startDefaultTestServer(t)
-	_, name := initForProject(t, ts, map[string]any{"alias": map[string]any{"identity": "local:///work/api\n", "kind": "local"}})
-	assert.Equal(t, "api", name)
-	_, name = initForProject(t, ts, map[string]any{"alias": map[string]any{"identity": "local:///\nparent/api", "kind": "local"}})
-	assert.Equal(t, "parent-api", name)
-	_, name = initForProject(t, ts, map[string]any{"alias": map[string]any{"identity": "local://C:", "kind": "local"}})
-	assert.Equal(t, "C", name)
+	assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
 }
 
 func TestInit_RestrictedCallerSkipsHiddenProjectName(t *testing.T) {

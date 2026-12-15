@@ -170,6 +170,9 @@ func newFakeDaemon(t *testing.T) *fakeDaemon {
 			identity, _ := alias["identity"].(string)
 			name = path.Base(identity)
 		}
+		if candidates, ok := body["name_candidates"].([]any); name == "" && ok && len(candidates) > 0 {
+			name, _ = candidates[0].(string)
+		}
 		if name == "" {
 			http.Error(w, `{"error":{"code":"validation","message":"name required"}}`, http.StatusBadRequest)
 			return
@@ -1217,7 +1220,7 @@ func TestInit_SameFolderNameWithoutRemoteWritesLongerName(t *testing.T) {
 	root := t.TempDir()
 	initRepo := func(parent string) string {
 		dir := filepath.Join(root, parent, "api")
-		require.NoError(t, os.MkdirAll(dir, 0o755))
+		require.NoError(t, os.MkdirAll(dir, 0o750)) //nolint:gosec // G703: the repository is under t.TempDir().
 		runGit(t, dir, "init", "--quiet")
 		_, err := callInit(t.Context(), env.URL, dir, callInitOpts{})
 		require.NoError(t, err)
@@ -1228,12 +1231,22 @@ func TestInit_SameFolderNameWithoutRemoteWritesLongerName(t *testing.T) {
 	assert.Equal(t, "api", initRepo("work"))
 	assert.Equal(t, "personal-api", initRepo("personal"))
 
+	current := newFakeDaemon(t)
+	current.apiVersion = "0.133.0"
+	dir := filepath.Join(root, "new", "api")
+	require.NoError(t, os.MkdirAll(dir, 0o750))
+	runGit(t, dir, "init", "--quiet")
+	_, err := callInit(t.Context(), current.srv.URL, dir, callInitOpts{})
+	require.NoError(t, err)
+	assert.NotContains(t, current.request(), "name")
+	assert.Subset(t, current.request()["name_candidates"], []any{"api", "new-api"})
+
 	stub := newFakeDaemon(t)
 	stub.apiVersion = "0.132.0"
-	dir := filepath.Join(root, "old", "api")
-	require.NoError(t, os.MkdirAll(dir, 0o755))
+	dir = filepath.Join(root, "old", "api")
+	require.NoError(t, os.MkdirAll(dir, 0o750))
 	runGit(t, dir, "init", "--quiet")
-	_, err := callInit(t.Context(), stub.srv.URL, dir, callInitOpts{})
+	_, err = callInit(t.Context(), stub.srv.URL, dir, callInitOpts{})
 	require.NoError(t, err)
 	assert.Equal(t, "api", stub.request()["name"])
 	cfg, err := config.ReadProjectConfig(dir)
