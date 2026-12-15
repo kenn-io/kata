@@ -1,6 +1,6 @@
 import { expect, test } from './fixtures'
 
-test('New task lists matching tasks and adds a duplicate of a closed one anyway', async ({
+test('New task warns about matching tasks and adds a duplicate of a closed one on a second Add', async ({
   page,
   kata,
 }) => {
@@ -21,11 +21,12 @@ test('New task lists matching tasks and adds a duplicate of a closed one anyway'
   await dialog.getByRole('combobox', { name: /^Project:/ }).click()
   await page.getByRole('option', { name: 'example-project' }).click()
   await dialog.getByRole('button', { name: 'Add', exact: true }).click()
-  await expect(dialog.getByRole('status')).toHaveText('Matches 1 existing task')
+  await expect(dialog.getByRole('status')).toContainText('Matches 1 existing task')
+  await expect(dialog.getByRole('button', { name: 'Add anyway' })).toHaveCount(0)
   await expect(
     dialog.getByRole('link', { name: new RegExp(`${seeded.short_id}\\s+Buy milk`) }),
   ).toBeVisible()
-  await dialog.getByRole('button', { name: 'Add anyway' }).click()
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click()
   await expect(dialog).toBeHidden()
   await expect
     .poll(async () => {

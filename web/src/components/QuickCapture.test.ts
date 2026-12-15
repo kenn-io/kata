@@ -124,7 +124,7 @@ describe('QuickCapture', () => {
     expect(onClose).not.toHaveBeenCalled()
   })
 
-  it('lists matching tasks, opens one, and adds anyway', async () => {
+  it('warns about matching tasks, opens one, and adds on a second Add', async () => {
     const onClose = vi.fn()
     const onOpenIssue = vi.fn()
     const candidates = [
@@ -140,7 +140,10 @@ describe('QuickCapture', () => {
     await fireEvent.input(input, { target: { value: 'Buy milk' } })
     await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
 
-    expect((await screen.findByRole('status')).textContent?.trim()).toBe('Matches 2 existing tasks')
+    expect((await screen.findByRole('status')).textContent).toContain('Matches 2 existing tasks')
+    expect(screen.queryByRole('button', { name: 'Add anyway' })).toBeNull()
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    expect(onSubmit).toHaveBeenLastCalledWith('Buy milk')
     expect(screen.queryByRole('alert')).toBeNull()
     const first = screen.getByRole<HTMLAnchorElement>('link', { name: /k-1\s+Buy milk$/ })
     expect(first.getAttribute('href')).toBe('/kata?issue=u1')
@@ -152,7 +155,7 @@ describe('QuickCapture', () => {
     await fireEvent.click(first)
     expect(onOpenIssue).toHaveBeenCalledWith('u1')
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Add anyway' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
     await waitFor(() => expect(onClose).toHaveBeenCalled())
     expect(onSubmit).toHaveBeenLastCalledWith('Buy milk', undefined, true)
   })
@@ -179,17 +182,16 @@ describe('QuickCapture', () => {
     const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
     await fireEvent.input(input, { target: { value: 'Buy milk' } })
     await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
-    expect((await screen.findByRole('status')).textContent?.trim()).toBe('Matches 1 existing task')
+    expect((await screen.findByRole('status')).textContent).toContain('Matches 1 existing task')
 
     await fireEvent.input(input, { target: { value: 'Buy bread' } })
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Add anyway' })).toBeNull())
-    expect(screen.queryByRole('status')).toBeNull()
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
     await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
     expect(await screen.findByRole('status')).toBeTruthy()
+    expect(onSubmit).toHaveBeenLastCalledWith('Buy bread', 'a')
     await fireEvent.click(screen.getByRole('combobox', { name: 'Project: Alpha' }))
     await fireEvent.click(screen.getByRole('option', { name: 'Beta' }))
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Add anyway' })).toBeNull())
-    expect(screen.queryByRole('status')).toBeNull()
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
   })
 
   it('uses shared Kit UI actions', () => {

@@ -3746,7 +3746,7 @@ describe('App', () => {
     })
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }))
     expect(await within(dialog).findByRole('link', { name: /k-1\s+Buy milk/ })).toBeTruthy()
-    await fireEvent.click(within(dialog).getByRole('button', { name: 'Add anyway' }))
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }))
     const retries = await waitFor(() => {
       const found = requests.filter(
         (request) => request.method === 'POST' && request.url.endsWith('/api/v1/projects/7/issues'),

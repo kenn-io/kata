@@ -2942,7 +2942,7 @@ describe('AppShell', () => {
     })
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }))
     const link = await within(dialog).findByRole('link', { name: /k-2\s+Buy more milk/ })
-    await fireEvent.click(within(dialog).getByRole('button', { name: 'Add anyway' }))
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }))
     await waitFor(() => expect(onCreateIssue).toHaveBeenCalledTimes(2))
     expect(onCreateIssue.mock.calls.at(-1)![3]).toBe(true)
     expect(link.getAttribute('href')).toBe('/kata?view=all-open&issue=u2')
@@ -2951,7 +2951,7 @@ describe('AppShell', () => {
     expect(onNavigate.mock.lastCall![0]).not.toHaveProperty('link')
   })
 
-  test('the first-task field passes Add anyway through with its project slot unused', async () => {
+  test('the first-task field passes a repeated Add through with its project slot unused', async () => {
     const empty = snapshot()
     empty.catalog = []
     empty.collection = []
@@ -2977,7 +2977,8 @@ describe('AppShell', () => {
     const input = screen.getByRole('textbox', { name: 'Quick capture' })
     await fireEvent.input(input, { target: { value: 'Buy milk' } })
     await fireEvent.keyDown(input, { key: 'Enter' })
-    await fireEvent.click(await screen.findByRole('button', { name: 'Add anyway' }))
+    await screen.findByRole('status')
+    await fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(onCreateIssue).toHaveBeenCalledTimes(2))
     expect(onCreateIssue.mock.calls[1]![3]).toBe(true)
   })

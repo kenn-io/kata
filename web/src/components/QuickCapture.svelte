@@ -94,6 +94,9 @@
     pending = false
   })
 
+  const matchesLabel = (count: number): string =>
+    `Matches ${count} existing ${count === 1 ? 'task' : 'tasks'}`
+
   // A plain click opens the task in this app; modified clicks keep the browser's link actions.
   function openTask(event: MouseEvent, uid: string): void {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
@@ -102,9 +105,11 @@
     onOpenIssue(uid)
   }
 
-  async function submit(forceNew = false): Promise<void> {
+  async function submit(): Promise<void> {
     const value = title.trim()
     if (!value || pending || disabled || !projectReady) return
+    // Add again, with the warning still showing for this title and project, creates it anyway.
+    const forceNew = matches?.title === value && matches.project === (effectiveProjectUID ?? '')
     pending = true
     error = null
     try {
@@ -162,7 +167,8 @@
     {#if matches}
       <div class="matches">
         <p class="matches-note" role="status">
-          Matches {matches.tasks.length} existing {matches.tasks.length === 1 ? 'task' : 'tasks'}
+          <strong>{matchesLabel(matches.tasks.length)}</strong>
+          <span>Add again to create it anyway.</span>
         </p>
         {#each matches.tasks as task (task.uid)}
           <a
@@ -174,14 +180,6 @@
             <span class="match-title">{task.title}</span>
           </a>
         {/each}
-        <div class="matches-actions">
-          <Button
-            size="sm"
-            label="Add anyway"
-            onclick={() => void submit(true)}
-            disabled={disabled || pending}
-          />
-        </div>
       </div>
     {/if}
     {#if projects}
@@ -272,21 +270,34 @@
   .matches {
     display: flex;
     flex-direction: column;
-    margin-bottom: 12px;
+    padding: 8px 10px;
+    border: 1px solid color-mix(in srgb, var(--accent-amber) 40%, transparent);
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--accent-amber) 12%, transparent);
   }
 
   .matches-note {
-    margin: 0 0 2px;
-    color: var(--text-secondary);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    margin: 0 0 4px;
     font-size: var(--font-size-sm);
+  }
+
+  .matches-note strong {
+    color: var(--accent-amber);
+  }
+
+  .matches-note span {
+    color: var(--text-secondary);
   }
 
   .match-row {
     display: flex;
     align-items: center;
     gap: 8px;
-    margin: 0 -8px;
-    padding: 3px 8px;
+    margin: 0 -6px;
+    padding: 3px 6px;
     border-radius: var(--radius-sm);
     color: var(--text-primary);
     font-size: var(--font-size-sm);
@@ -308,11 +319,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-
-  .matches-actions {
-    display: flex;
-    margin-top: 6px;
   }
 
   .capture label,
