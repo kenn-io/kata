@@ -40,6 +40,35 @@ describe('SearchSettings', () => {
     vi.useRealTimers()
   })
 
+  test('refreshes the setting on return to the page', async () => {
+    vi.useFakeTimers()
+    let current = status()
+    const read = vi.fn(async () => Response.json(current))
+    setGeneratedFetch(read)
+    renderSettings()
+    await settle()
+    expect(screen.getByText('Off', { exact: true })).not.toBeNull()
+
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    current = status({ provider: 'built_in' })
+    document.dispatchEvent(new Event('visibilitychange'))
+    await settle()
+    expect(read).toHaveBeenCalledTimes(1)
+
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    document.dispatchEvent(new Event('visibilitychange'))
+    await settle()
+    expect(screen.getByText('On', { exact: true })).not.toBeNull()
+
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    document.dispatchEvent(new Event('visibilitychange'))
+    current = status()
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    document.dispatchEvent(new Event('visibilitychange'))
+    await settle()
+    expect(screen.getByText('Off', { exact: true })).not.toBeNull()
+  })
+
   test.each([
     [true, undefined],
     [false, undefined],

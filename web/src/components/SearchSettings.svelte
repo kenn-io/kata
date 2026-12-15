@@ -119,10 +119,15 @@
   $effect(() => {
     const abort = new AbortController()
     page = abort
+    const visibility = () => {
+      if (document.visibilityState === 'visible') void refresh()
+    }
+    document.addEventListener('visibilitychange', visibility)
     // Reads state such as `posting`, which mustn't restart the page.
     untrack(() => void refresh())
     return () => {
       abort.abort()
+      document.removeEventListener('visibilitychange', visibility)
       clearTimeout(timer)
     }
   })
