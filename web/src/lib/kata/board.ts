@@ -205,6 +205,9 @@ function clearSignals(
     metadata['work.attention'] = target === 'in-progress' ? 'ok' : null
     metadata['work.attention_msg'] = null
   }
+  if (attentionReasons(issue, viewer).some((reason) => reason.message)) {
+    metadata['work.attention_msg'] = null
+  }
   // Like `kata notify --clear`: only the requests this viewer is handling.
   for (const key of requestKeys(issue, viewer)) metadata[key] = null
   return {

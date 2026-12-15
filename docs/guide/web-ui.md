@@ -125,7 +125,7 @@ grouped by urgency:
   still shows.
 - **Needs review**: the task carries the `needs-review` label, which the
   default agent contract asks agents to add when they stop before the work is
-  done.
+  done. The agent's `work.attention_msg` appears with the reason when present.
 
 A task appears once, in its most urgent group, and each group keeps its own
 sort. Rows that need attention also carry a small badge in every list; its
