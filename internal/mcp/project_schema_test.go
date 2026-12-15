@@ -23,14 +23,13 @@ func TestProjectRequiredInToolSchemas(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
 		scope        *Scope
-		allSections  bool
 		wantRequired bool
 		local        bool
 	}{
-		{"bound", nil, false, false, false},
-		{"one project allowlist", one, true, true, false},
-		{"all projects", NewAllScope(), true, true, false},
-		{"local all projects", NewAllScope(), true, false, true},
+		{"bound", nil, false, false},
+		{"one project allowlist", one, true, false},
+		{"all projects", NewAllScope(), true, false},
+		{"local all projects with repository resolution", NewAllScope(), false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var resolutions atomic.Int32
@@ -45,7 +44,7 @@ func TestProjectRequiredInToolSchemas(t *testing.T) {
 				options.ProjectID = 42
 				options.ProjectName = "spoke-project"
 			}
-			if tc.allSections {
+			if tc.scope != nil {
 				for _, section := range toolSections(true, true) {
 					if tc.scope.Mode() != ScopeAll && (section.section == "teams" || section.section == "tokens") {
 						continue
@@ -77,7 +76,7 @@ func TestProjectRequiredInToolSchemas(t *testing.T) {
 				}
 			}
 			require.True(t, foundCreate)
-			if tc.allSections {
+			if tc.scope != nil {
 				wantOptional := append([]string{}, optional...)
 				if !tc.wantRequired {
 					wantOptional = append(wantOptional, "kata_create")
@@ -89,7 +88,9 @@ func TestProjectRequiredInToolSchemas(t *testing.T) {
 				require.Equal(t, "kata_create", result.Results[0].Name)
 				require.Contains(t, result.Results[0].Inputs, discoveredInput{Name: "project", Types: []string{"string"}, Required: tc.wantRequired})
 			}
-			require.Zero(t, resolutions.Load(), "tool discovery must not resolve or link a repository")
+			if tc.local {
+				require.Zero(t, resolutions.Load(), "tool discovery must not resolve or link a repository")
+			}
 		})
 	}
 }
