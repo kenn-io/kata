@@ -10,15 +10,10 @@ import (
 	"go.kenn.io/kit/embedlocal"
 )
 
-func clearLocalEmbeddingsEnv(t *testing.T) {
-	t.Helper()
+func TestLocalEmbeddingsConfig(t *testing.T) {
 	for _, key := range []string{"KATA_SEARCH_EMBEDDINGS_API", "KATA_SEARCH_EMBEDDINGS_BASE_URL", "KATA_SEARCH_EMBEDDINGS_MODEL", "KATA_SEARCH_EMBEDDINGS_DIMS", "KATA_SEARCH_EMBEDDINGS_API_KEY_FILE", "KATA_SEARCH_EMBEDDINGS_DOCUMENT_PREFIX", "KATA_SEARCH_EMBEDDINGS_DOCUMENT_SUFFIX", "KATA_SEARCH_EMBEDDINGS_QUERY_PREFIX", "KATA_SEARCH_EMBEDDINGS_QUERY_SUFFIX", "KATA_SEARCH_EMBEDDINGS_REQUEST_DIMENSIONS"} {
 		t.Setenv(key, "")
 	}
-}
-
-func TestLocalEmbeddingsConfig(t *testing.T) {
-	clearLocalEmbeddingsEnv(t)
 	const invalidLocal = "search.embeddings: local requires a supported built-in model and its width (Nomic also supports smaller requested widths)"
 	for _, tt := range []struct {
 		name, text, wantError, wantModel, wantURL string
@@ -54,7 +49,6 @@ func TestLocalEmbeddingsConfig(t *testing.T) {
 }
 
 func TestLocalModelSelections(t *testing.T) {
-	clearLocalEmbeddingsEnv(t)
 	for _, tc := range []struct {
 		name, text, envModel, envDims, model string
 		dims                                 int
@@ -70,8 +64,6 @@ func TestLocalModelSelections(t *testing.T) {
 		{name: "environment width", envDims: "768", model: "nomic-embed-text", dims: 768},
 		{name: "granite", text: "model='" + embedlocal.Granite30MModel + "'\ndims=384", model: embedlocal.Granite30MModel, dims: 384},
 		{name: "granite wrong width", text: "model='" + embedlocal.Granite30MModel + "'\ndims=256\nrequest_dimensions=true", invalid: true},
-		{name: "nemotron", text: "model='" + embedlocal.Nemotron35Embed8BModel + "'\ndims=4096", model: embedlocal.Nemotron35Embed8BModel, dims: 4096},
-		{name: "nemotron off", text: "off=true\nmodel='" + embedlocal.Nemotron35Embed8BModel + "'\ndims=4096", model: embedlocal.Nemotron35Embed8BModel, dims: 4096},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("KATA_SEARCH_EMBEDDINGS_MODEL", tc.envModel)

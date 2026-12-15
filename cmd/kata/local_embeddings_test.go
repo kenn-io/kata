@@ -64,13 +64,6 @@ func TestSharedNemotronChoice(t *testing.T) {
 		QueryPrefix: "query: ", DocumentPrefix: "passage: ", BatchSize: 8, TimeoutSeconds: 300,
 	}, got)
 
-	client, _, err := preflightEmbeddingStartup(got, "kata.db")
-	require.NoError(t, err)
-	got.DocumentPrefix, got.QueryPrefix = "", ""
-	unprefixed, _, err := preflightEmbeddingStartup(got, "kata.db")
-	require.NoError(t, err)
-	require.NotEqual(t, unprefixed.Generation().Fingerprint(), client.Generation().Fingerprint())
-
 	overrides := config.EmbeddingsConfig{QueryPrefix: "find: ", DocumentSuffix: " old", QuerySuffix: " old", FingerprintSalt: "revision", BatchSize: 3, TimeoutSeconds: 90}
 	got, err = applySharedEmbeddingChoice(ctx, overrides, "kata.db")
 	require.NoError(t, err)

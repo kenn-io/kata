@@ -1483,9 +1483,9 @@ timeout_seconds = 300
 Keep the trailing spaces. Kata joins the issue title and body with two
 newlines, splits the text into 2,000-rune chunks with 200 runes of overlap,
 then prefixes each chunk once. It prefixes each query once. Send plain text
-to Kata and leave server-side prefixing off. The 300-second request timeout
-allows for long indexing batches. Search still allows only three seconds
-to embed a query.
+to Kata and leave server-side prefixing off. The 300-second timeout allows
+for long indexing batches. If a cold model takes more than three seconds to
+embed a query, automatic search falls back to keyword matches.
 
 An explicit provider takes precedence over a shared choice. If a named
 Kennembed server lists Kata and advertises this exact model at 4,096
@@ -1494,17 +1494,15 @@ unless you override them. If the server advertises a different width for
 this model, Kata logs the mismatch and keeps keyword search active without
 switching to a built-in model.
 
-Kata sends the role and width with the formatted text to the named server's
-`/embed` endpoint. The explicit configuration above uses `/embeddings` and
-omits the `dimensions` field. The API, model ID, width and text recipe all
-contribute to the generation fingerprint, so switching between these two
-APIs triggers a [rebuild](../guide/semantic-search.md#change-the-model).
-For either setup, change `fingerprint_salt` if the weights change under the
-same model ID.
+Named servers receive the role and width at `/embed`. The example above
+uses `/embeddings` without `dimensions`. Switching APIs triggers a
+[rebuild](../guide/semantic-search.md#change-the-model) because the fingerprint
+includes the API, model ID, width and text recipe. Change `fingerprint_salt`
+if the weights change under the same model ID.
 
-PostgreSQL's `halfvec` index rejects this generation because its limit is
-4,000 dimensions. Kata never truncates the vectors. Attachment content and
-attachment vectors stay in Docbank.
+Kata's PostgreSQL vector guard rejects this generation because the `halfvec`
+index limit is 4,000 dimensions. Kata never truncates vectors. Attachment
+content and vectors stay in Docbank.
 
 ### Optional EmbeddingGemma 2 text endpoint
 
