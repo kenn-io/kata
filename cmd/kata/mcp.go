@@ -2,12 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	mcpserver "go.kenn.io/kata/internal/mcp"
+	"go.kenn.io/kata/internal/projectscope"
 	"go.kenn.io/kata/internal/storageadmin"
 	"go.kenn.io/kata/internal/telemetry"
 	"go.kenn.io/kata/internal/version"
@@ -398,21 +399,19 @@ func mcpCreateProjectHook(scope *mcpserver.Scope, httpAddress string, a daemonAP
 		if err != nil {
 			return 0, err
 		}
+		var headers map[string]string
 		if scope.Mode() == mcpserver.ScopeAllowlist {
-			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+			uids, err := scope.ProjectUIDs()
 			if err != nil {
 				return 0, err
 			}
-			current, err := scope.Projects(ctx, apiClient, false)
+			value, err := json.Marshal(uids)
 			if err != nil {
 				return 0, err
 			}
-			name, _ := body["name"].(string)
-			if name != "" && !slices.ContainsFunc(current, func(project mcpserver.ProjectIdentity) bool { return project.Name == name }) {
-				delete(body, "name")
-			}
+			headers = map[string]string{projectscope.Header: string(value)}
 		}
-		id, _, err := resolveProjectRequest(daemonAPI{ctx: ctx, client: a.client, baseURL: a.baseURL}, body, nil, nil)
+		id, _, err := resolveProjectRequest(daemonAPI{ctx: ctx, client: a.client, baseURL: a.baseURL}, body, nil, headers)
 		return id, err
 	}
 }

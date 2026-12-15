@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	internalclient "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/db"
+	mcpserver "go.kenn.io/kata/internal/mcp"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -24,6 +26,39 @@ func linkedCreateWorkspace(t *testing.T, name string) string {
 		require.NoError(t, os.WriteFile(filepath.Join(workspace, ".git", "config"), []byte("[remote \"origin\"]\n\turl = https://github.com/example/repo.git\n"), 0600))
 	}
 	return workspace
+}
+
+func TestMCPAllowlistRenameDuringResolutionDoesNotLinkExcludedProject(t *testing.T) {
+	setupKataEnv(t)
+	resetFlags(t)
+	env := testenv.New(t)
+	project, err := env.DB.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	t.Chdir(linkedCreateWorkspace(t, project.Name))
+	scope, err := mcpserver.NewAllowlistScope([]mcpserver.ProjectIdentity{{ID: project.ID, UID: project.UID, Name: project.Name}})
+	require.NoError(t, err)
+	transport := env.HTTP.Transport
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	httpClient := *env.HTTP
+	httpClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == "/api/v1/projects/resolve" {
+			if _, err := env.DB.RenameProject(req.Context(), project.ID, "renamed-project"); err != nil {
+				return nil, err
+			}
+			if _, err := env.DB.CreateProject(req.Context(), "example-project"); err != nil {
+				return nil, err
+			}
+		}
+		return transport.RoundTrip(req)
+	})
+	hook := mcpCreateProjectHook(scope, "", daemonAPI{client: &httpClient, baseURL: env.URL})
+	require.NotNil(t, hook)
+	_, resolveErr := hook(t.Context())
+	_, err = env.DB.AliasByIdentity(t.Context(), "github.com/example/repo")
+	require.ErrorIs(t, err, db.ErrNotFound)
+	require.Error(t, resolveErr)
 }
 
 func linkedCreateSession(t *testing.T, daemonURL string, args ...string) func(int, string, map[string]any) map[string]any {
