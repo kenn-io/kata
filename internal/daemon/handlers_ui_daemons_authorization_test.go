@@ -1114,6 +1114,7 @@ func TestWebDaemonGatewayRestrictsEmbeddingsByViewer(t *testing.T) {
 			var got api.LocalEmbeddingsStatus
 			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &got))
 			assert.False(t, got.CanChange)
+			assert.False(t, got.CanTurnOff)
 			fixture.restartable.Store(true)
 			response = authorizedGatewayRequest(t, handler, manager, issued, http.MethodGet, "/api/v1/embeddings/local", nil, "")
 			require.Equal(t, http.StatusOK, response.Code, response.Body.String())

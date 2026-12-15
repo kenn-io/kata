@@ -74,6 +74,16 @@ type DoctorResponse = DoctorResponseBody
 
 type DoctorErrorResponse = ErrorEnvelope
 
+type TurnOffLocalEmbeddingsResponse = LocalEmbeddingsStatus
+
+type TurnOffLocalEmbeddingsErrorResponse = ErrorEnvelope
+
+type TurnOffLocalEmbeddingsErrorResponseJSON = ErrorEnvelope
+
+type TurnOffLocalEmbeddingsErrorResponseJSON409 = ErrorEnvelope
+
+type TurnOffLocalEmbeddingsErrorResponseJSON500 = ErrorEnvelope
+
 type GetLocalEmbeddingsResponse = LocalEmbeddingsStatus
 
 type GetLocalEmbeddingsErrorResponse = ErrorEnvelope
@@ -934,6 +944,17 @@ type DoctorResp struct {
 	StatusCode   int
 	JSON200      *DoctorResponse
 	JSONDefault  *DoctorErrorResponse
+}
+
+type TurnOffLocalEmbeddingsResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON202      *TurnOffLocalEmbeddingsResponse
+	JSON403      *TurnOffLocalEmbeddingsErrorResponse
+	JSON404      *TurnOffLocalEmbeddingsErrorResponseJSON
+	JSON409      *TurnOffLocalEmbeddingsErrorResponseJSON409
+	JSON500      *TurnOffLocalEmbeddingsErrorResponseJSON500
 }
 
 type GetLocalEmbeddingsResp struct {

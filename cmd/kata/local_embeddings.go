@@ -129,12 +129,55 @@ var errSearchProviderOverride = errors.New("unset KATA_SEARCH_EMBEDDINGS_BASE_UR
 var errDanglingConfigLink = errors.New("is a symlink to a missing file; create its target or remove the link, then rerun")
 
 func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string, error) {
-	if strings.TrimSpace(os.Getenv("KATA_SEARCH_EMBEDDINGS_BASE_URL")) != "" {
-		return "", errSearchProviderOverride
+	path, err := config.DaemonConfigPath()
+	if err != nil {
+		return "", err
+	}
+	data, exists, err := readLocalEmbeddingsConfig(path)
+	if err != nil {
+		return "", err
+	}
+	saved, err := config.ParseSearchFile(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}))
+	if err != nil {
+		return "", err
+	}
+	if saved.Embeddings.Off && (saved.Embeddings.Enabled() || strings.TrimSpace(os.Getenv("KATA_SEARCH_EMBEDDINGS_BASE_URL")) != "") {
+		original := data
+		proposed, err := embeddingsOffConfig(original, false)
+		if err != nil {
+			return "", err
+		}
+		applied := false
+		err = run.restart(ctx, func() error {
+			if err := writeConfigSnapshot(path, original, exists, proposed); err != nil {
+				return err
+			}
+			applied = true
+			return nil
+		})
+		if err != nil {
+			if applied {
+				restored, restoreErr := restoreConfigSnapshot(path, original, exists, proposed)
+				if restoreErr != nil {
+					return "", errors.Join(err, restoreErr)
+				}
+				if restored {
+					return "", fmt.Errorf("%w; configuration restored", err)
+				}
+			}
+			return "", err
+		}
+		return "kept", nil
 	}
 	current, err := config.ReadSearchConfig()
 	if err != nil {
+		if strings.TrimSpace(os.Getenv("KATA_SEARCH_EMBEDDINGS_BASE_URL")) != "" {
+			return "", errSearchProviderOverride
+		}
 		return "", searchConfigError{fmt.Errorf("read search configuration, including KATA_SEARCH_EMBEDDINGS_* environment overrides: %w", err)}
+	}
+	if strings.TrimSpace(os.Getenv("KATA_SEARCH_EMBEDDINGS_BASE_URL")) != "" {
+		return "", errSearchProviderOverride
 	}
 	if run.keepProvider && current.Embeddings.Enabled() && !current.Embeddings.UsesLocal() {
 		// A provider saved since the caller last looked takes effect on restart.
@@ -212,6 +255,9 @@ const sharedServerApp = "kata"
 
 // applySharedEmbeddingChoice derives the active provider without changing the config file.
 func applySharedEmbeddingChoice(ctx context.Context, current config.EmbeddingsConfig, dsn string) (config.EmbeddingsConfig, error) {
+	if current.Off {
+		return config.EmbeddingsConfig{Off: true}, nil
+	}
 	if current.Enabled() {
 		return current, nil
 	}
@@ -310,23 +356,13 @@ func readLocalEmbeddingsConfig(path string) ([]byte, bool, error) {
 
 // Rewrite only the embeddings table, preserving surrounding bytes and its full-line comments.
 func localEmbeddingsConfig(data []byte, current config.EmbeddingsConfig, baseURL string) ([]byte, error) {
-	bom := []byte{0xef, 0xbb, 0xbf}
-	hasBOM := bytes.HasPrefix(data, bom)
-	if hasBOM {
-		data = data[len(bom):]
-	}
-	written, err := config.ParseSearchFile(data)
+	data, hasBOM, written, document, search, fields, err := parseEmbeddingsFields(data)
 	if err != nil {
 		return nil, err
 	}
-	var document map[string]any
-	_, _ = toml.Decode(string(data), &document) // ParseSearchFile accepted the same text
-	search, _ := document["search"].(map[string]any)
-	fields, ok := search["embeddings"].(map[string]any)
-	if !ok {
-		fields = map[string]any{}
-	}
 	previous := maps.Clone(fields)
+	delete(fields, "off")
+	delete(previous, "off")
 	delete(fields, "base_url")
 	delete(fields, "api")
 	// Environment overrides don't persist, so the written recipe must suit the selected server.
@@ -350,6 +386,46 @@ func localEmbeddingsConfig(data []byte, current config.EmbeddingsConfig, baseURL
 		delete(fields, "local")
 		fields["base_url"] = baseURL
 	}
+	return writeEmbeddingsFields(data, document, search, fields, previous, hasBOM)
+}
+
+func embeddingsOffConfig(data []byte, off bool) ([]byte, error) {
+	data, hasBOM, _, document, search, fields, err := parseEmbeddingsFields(data)
+	if err != nil {
+		return nil, err
+	}
+	previous := maps.Clone(fields)
+	delete(previous, "off")
+	if off {
+		fields["off"] = true
+	} else {
+		delete(fields, "off")
+	}
+	return writeEmbeddingsFields(data, document, search, fields, previous, hasBOM)
+}
+
+func parseEmbeddingsFields(data []byte) ([]byte, bool, config.SearchConfig, map[string]any, map[string]any, map[string]any, error) {
+	bom := []byte{0xef, 0xbb, 0xbf}
+	hasBOM := bytes.HasPrefix(data, bom)
+	if hasBOM {
+		data = data[len(bom):]
+	}
+	written, err := config.ParseSearchFile(data)
+	if err != nil {
+		return nil, false, config.SearchConfig{}, nil, nil, nil, err
+	}
+	var document map[string]any
+	_, _ = toml.Decode(string(data), &document)
+	search, _ := document["search"].(map[string]any)
+	fields, ok := search["embeddings"].(map[string]any)
+	if !ok {
+		fields = map[string]any{}
+	}
+	return data, hasBOM, written, document, search, fields, nil
+}
+
+func writeEmbeddingsFields(data []byte, document, search, fields, previous map[string]any, hasBOM bool) ([]byte, error) {
+	bom := []byte{0xef, 0xbb, 0xbf}
 	var encoded bytes.Buffer
 	if err := toml.NewEncoder(&encoded).Encode(fields); err != nil {
 		return nil, err
@@ -490,6 +566,7 @@ func (s *localEmbeddingsSetup) Status(ctx context.Context) (api.LocalEmbeddingsS
 	status.CanRestart, status.RestartInProgress = s.restart != nil && s.job != nil && s.job.State == "restart" && !s.restarting, s.restarting
 	s.mu.Unlock()
 	status.CanChange = status.Provider == "none" && (status.Job == nil || status.Job.State == "failed")
+	status.CanTurnOff = status.Provider != "none" && status.Job == nil && !status.RestartInProgress
 	return status, nil
 }
 
@@ -525,6 +602,34 @@ func (s *localEmbeddingsSetup) restartExited(err error) {
 		slog.Warn("search restart helper failed", "err", err)
 		s.restarting, s.job.Error = false, "The restart helper failed. Check the server logs for details."
 	}
+}
+
+func (s *localEmbeddingsSetup) TurnOff(_ context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.job != nil {
+		return daemon.ErrLocalEmbeddingsBusy
+	}
+	if !s.embeddings.Enabled() {
+		return daemon.ErrLocalEmbeddingsOff
+	}
+	path, err := config.DaemonConfigPath()
+	if err != nil {
+		return err
+	}
+	original, exists, err := readLocalEmbeddingsConfig(path)
+	if err != nil {
+		return err
+	}
+	proposed, err := embeddingsOffConfig(original, true)
+	if err != nil {
+		return err
+	}
+	if err := writeConfigSnapshot(path, original, exists, proposed); err != nil {
+		return err
+	}
+	s.job = &api.LocalEmbeddingsJob{State: "restart"}
+	return nil
 }
 
 func (s *localEmbeddingsSetup) TurnOn(_ context.Context) error {

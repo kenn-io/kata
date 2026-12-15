@@ -1990,6 +1990,7 @@ func runDaemonProcess(
 	srv := daemon.NewServer(daemon.ServerConfig{
 		CronExecution:             dcfg.Cron,
 		LocalEmbeddings:           localSetup,
+		EmbeddingsOff:             dcfg.Search.Embeddings.Off,
 		DaemonSettings:            settings,
 		AgentsView:                startup.AgentsView,
 		MCPHandler:                mcpHandler,

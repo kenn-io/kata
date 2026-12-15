@@ -180,6 +180,8 @@ type SearchConfig struct {
 // EmbeddingsConfig opts into semantic search with Local or a BaseURL and Model.
 // Credentials use inline > file > environment precedence.
 type EmbeddingsConfig struct {
+	// Off keeps search by meaning off even when a provider is configured or shared.
+	Off bool `toml:"off"`
 	// API selects the embedding protocol. Empty selects OpenAI-compatible.
 	API embedconfig.API `toml:"api"`
 	// Local uses the shared built-in embeddings server.
@@ -657,6 +659,7 @@ func readDaemonConfig(path string, mergeEnv, skipSupervisedAuth bool) (*DaemonCo
 	if err := normalizeDocbank(&cfg.Docbank); err != nil {
 		return nil, err
 	}
+	resolveEmbeddingsOff(&cfg)
 	resolveBuiltInDefault(&cfg)
 	if err := ValidateEmbeddings(cfg.Search.Embeddings); err != nil {
 		return nil, err
@@ -795,11 +798,18 @@ func resolveSearchConfig(search SearchConfig) (SearchConfig, error) {
 	if err := applyDeploymentEnv(&cfg); err != nil {
 		return SearchConfig{}, err
 	}
+	resolveEmbeddingsOff(&cfg)
 	resolveBuiltInDefault(&cfg)
 	if err := ValidateEmbeddings(cfg.Search.Embeddings); err != nil {
 		return SearchConfig{}, err
 	}
 	return cfg.Search, nil
+}
+
+func resolveEmbeddingsOff(cfg *DaemonConfig) {
+	if cfg.Search.Embeddings.Off {
+		cfg.Search.Embeddings = EmbeddingsConfig{Off: true}
+	}
 }
 
 func decodeConfigSection(name string, dst any) (string, error) {

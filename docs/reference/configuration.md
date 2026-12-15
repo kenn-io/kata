@@ -1389,6 +1389,11 @@ recorded shared choice allows it to download missing built-in files; otherwise,
 run the setup command to approve the download. Older Kata releases reject the
 `local` key.
 
+Set `off = true` in `[search.embeddings]` and restart the daemon to use word
+matching. This overrides saved, environment, and shared providers while keeping
+their settings. Turn on search by meaning to remove `off` and restore the
+provider. Older Kata releases reject the `off` key.
+
 With embeddings disabled, search matches words only. To use an external
 OpenAI-compatible provider, set `local = false` and configure its endpoint and
 model:

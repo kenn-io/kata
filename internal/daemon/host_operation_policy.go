@@ -106,5 +106,5 @@ func registerServiceOperationPolicies(policies map[string]HostOperationPolicy) {
 	registerHostOperations(policies, HostOperationPolicy{
 		Kind: hostOperationServiceMutation, Capability: hostCapabilityWrite,
 		Mutation: true, restricted: true,
-	}, "captureTelemetryEvent", "turnOnLocalEmbeddings", "restartLocalEmbeddings", "saveDaemonSettings")
+	}, "captureTelemetryEvent", "turnOnLocalEmbeddings", "turnOffLocalEmbeddings", "restartLocalEmbeddings", "saveDaemonSettings")
 }
