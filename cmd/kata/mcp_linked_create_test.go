@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -340,4 +341,72 @@ func TestMCPCreateKeepsRepositoryIdentityAfterRename(t *testing.T) {
 	second := send(3, "tools/call", map[string]any{"name": "kata_create", "arguments": map[string]any{"title": "work", "idempotency_key": "second"}})
 	require.NotEqual(t, true, second["isError"], "%v", second)
 	require.Equal(t, []string{"/api/v1/projects/42/issues", "/api/v1/projects/42/issues"}, paths)
+}
+
+func TestMCPCreateLinksCheckedProjectDuringRename(t *testing.T) {
+	setupKataEnv(t)
+	t.Setenv("KATA_AUTHOR", "example-agent")
+	workspace := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.toml"), []byte("version = 1\n[project]\nname = 'api'\n"), 0600))
+	require.NoError(t, os.Mkdir(filepath.Join(workspace, ".git"), 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".git", "config"), []byte("[remote \"origin\"]\n\turl = https://github.com/example/repo.git\n"), 0600))
+	t.Chdir(workspace)
+	var renamed, resolvedName bool
+	var aliasProject int
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveMCPTestHealth(w, r) {
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/projects":
+			_, _ = io.WriteString(w, `{"projects":[{"id":42,"uid":"01ARZ3NDEKTSV4RRFFQ69G5FAA","name":"api"}]}`)
+			if resolvedName {
+				renamed = true // Rename project 42 and reuse its name after the scope snapshot.
+			}
+		case "/api/v1/projects/resolve":
+			var body struct {
+				Name  string    `json:"name"`
+				Alias *struct{} `json:"alias"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body.Alias != nil && body.Name == "" {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w, `{"error":{"code":"project_not_initialized","message":"unknown alias"}}`)
+				return
+			}
+			id := 42
+			if renamed && body.Name == "api" {
+				id = 43
+			}
+			if body.Alias != nil {
+				aliasProject = id
+			} else if body.Name != "" {
+				resolvedName = true
+			}
+			_, _ = io.WriteString(w, fmt.Sprintf(`{"project":{"id":%d,"name":"api"}}`, id))
+		case "/api/v1/projects/42/issues":
+			_, _ = io.WriteString(w, `{"changed":true,"issue":{"id":1,"uid":"01ARZ3NDEKTSV4RRFFQ69G5FAV","project_id":42,"project_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAA","short_id":"abc1","title":"work","status":"open","author":"example-agent","metadata":{},"revision":1,"created_at":"2026-08-11T00:00:00Z","updated_at":"2026-08-11T00:00:00Z"},"event":{"id":9,"uid":"01ARZ3NDEKTSV4RRFFQ69G5FAW","type":"issue.created","actor":"example-agent","content_hash":"hash","created_at":"2026-08-11T00:00:00Z","origin_instance_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAX","payload":"{}","project_id":42,"project_name":"api","project_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAA"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(daemon.Close)
+	command := newRootCmd()
+	in, input := io.Pipe()
+	output, out := io.Pipe()
+	command.SetIn(in)
+	command.SetOut(out)
+	command.SetErr(io.Discard)
+	command.SetArgs([]string{"mcp", "serve", "--projects", "api"})
+	command.SetContext(context.WithValue(t.Context(), internalclient.BaseURLKey{}, daemon.URL))
+	done := make(chan error, 1)
+	go func() { done <- command.Execute(); _ = out.Close() }()
+	t.Cleanup(func() { _ = input.Close(); _ = output.Close(); <-done })
+	send := mcpTestSender(t, input, bufio.NewReader(output))
+	send(1, "server/discover", map[string]any{"_meta": map[string]any{"io.modelcontextprotocol/protocolVersion": currentMCPProtocolVersion, "io.modelcontextprotocol/clientCapabilities": map[string]any{}}})
+	result := send(2, "tools/call", map[string]any{"name": "kata_create", "arguments": map[string]any{"title": "work", "idempotency_key": "first"}})
+	require.NotEqual(t, true, result["isError"], "%v", result)
+	require.Equal(t, 42, aliasProject, "the repository alias must stay with the project accepted by scope")
 }
