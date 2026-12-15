@@ -19,11 +19,11 @@ import (
 // returns the purge-reset envelope: a purge removes only rows naming the purged
 // issue, and the next read omits them. Project-scope reset markers stand in for
 // rows naming a private peer; history omits them rather than ending there.
-func pollIssueHistory(ctx context.Context, store db.Storage, afterID int64, rawLimit api.OptionalInt, issue db.Issue, includeEffectiveCloseEventUID bool) (*api.PollEventsResponse, error) {
-	if afterID < 0 {
+func pollIssueHistory(ctx context.Context, store db.Storage, in *api.PollEventsRequest, issue db.Issue) (*api.PollEventsResponse, error) {
+	if in.AfterID < 0 {
 		return nil, api.NewError(400, "validation", "after_id must be a non-negative integer", "", nil)
 	}
-	limit, err := resolveLimit(rawLimit)
+	limit, err := resolveLimit(in.Limit)
 	if err != nil {
 		return nil, err
 	}
@@ -34,7 +34,7 @@ func pollIssueHistory(ctx context.Context, store db.Storage, afterID int64, rawL
 		}
 	}
 	out := &api.PollEventsResponse{IssueUID: issue.UID}
-	if includeEffectiveCloseEventUID {
+	if in.IncludeEffectiveCloseEventUID {
 		uid, err := effectiveIssueCloseEventUID(ctx, store, issue)
 		if err != nil {
 			return nil, internalAPIError(err)
@@ -42,13 +42,13 @@ func pollIssueHistory(ctx context.Context, store db.Storage, afterID int64, rawL
 		out.Body.EffectiveCloseEventUID = uid
 	}
 	out.Body.Events = make([]api.EventEnvelope, 0, limit)
-	out.Body.NextAfterID = afterID
+	out.Body.NextAfterID = in.AfterID
 	for len(out.Body.Events) < limit {
 		// Keep batches large enough that omitted rows do not force one
 		// membership read per event.
 		batchLimit := min(pollLimitMax, max(limit-len(out.Body.Events), 100))
 		rows, err := store.EventsAfter(ctx, db.EventsAfterParams{
-			AfterID: out.Body.NextAfterID, IssueUID: issue.UID, Limit: batchLimit,
+			AfterID: out.Body.NextAfterID, IssueUID: issue.UID, Limit: batchLimit, TypeFilter: in.TypeFilter(),
 		})
 		if err != nil {
 			return nil, internalAPIError(err)

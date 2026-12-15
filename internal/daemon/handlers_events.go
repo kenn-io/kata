@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -44,7 +45,7 @@ func registerEventsHandlers(humaAPI huma.API, mux *http.ServeMux, cfg ServerConf
 		Method:      "GET",
 		Path:        "/api/v1/events",
 	}, func(ctx context.Context, in *api.PollEventsGlobalRequest) (*api.PollEventsResponse, error) {
-		return doPollEvents(ctx, cfg, in.AfterID, in.Limit, 0)
+		return doPollEvents(ctx, cfg, in.AfterID, in.Limit, 0, in.TypeFilter())
 	})
 
 	huma.Register(humaAPI, huma.Operation{
@@ -75,9 +76,9 @@ func registerEventsHandlers(humaAPI huma.API, mux *http.ServeMux, cfg ServerConf
 					return nil, err
 				}
 			}
-			return pollIssueHistory(ctx, cfg.DB, in.AfterID, in.Limit, issue, in.IncludeEffectiveCloseEventUID)
+			return pollIssueHistory(ctx, cfg.DB, in, issue)
 		}
-		return doPollEvents(ctx, cfg, in.AfterID, in.Limit, in.ProjectID)
+		return doPollEvents(ctx, cfg, in.AfterID, in.Limit, in.ProjectID, in.TypeFilter())
 	})
 
 	registerEventsStream(humaAPI, cfg)
@@ -109,6 +110,7 @@ func doPollEvents(
 	afterID int64,
 	rawLimit api.OptionalInt,
 	projectID int64,
+	filter db.EventTypeFilter,
 ) (*api.PollEventsResponse, error) {
 	if afterID < 0 {
 		return nil, api.NewError(400, "validation",
@@ -154,7 +156,12 @@ func doPollEvents(
 		}
 	}
 
-	rows, nextCursor, scopedResetTo, err := readVisibleEventsWithScanLimit(ctx, cfg.DB, afterID, projectID, 0, limit, cfg.scopedPollScanLimit)
+	params := db.EventsAfterParams{AfterID: afterID, ProjectID: projectID, Limit: limit, TypeFilter: filter}
+	if _, restricted := db.AuthorizedProjects(ctx); filter.Active() && !restricted && issueScopeFromContext(ctx) == nil {
+		// Bound the query so an empty filtered page can skip to this exact head.
+		params.ThroughID = hwm
+	}
+	rows, nextCursor, scopedResetTo, err := readVisibleEvents(ctx, cfg.DB, params, cfg.scopedPollScanLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -175,18 +182,29 @@ func doPollEvents(
 }
 
 // Resolve hub-local labels once per visible response batch, including SSE.
-func readVisibleEvents(ctx context.Context, store db.Storage, afterID, projectID, throughID int64, limit int) ([]db.Event, int64, int64, error) {
-	return readVisibleEventsWithScanLimit(ctx, store, afterID, projectID, throughID, limit, 0)
-}
-
-func readVisibleEventsWithScanLimit(ctx context.Context, store db.Storage, afterID, projectID, throughID int64, limit, scanBudget int) ([]db.Event, int64, int64, error) {
-	rows, next, reset, err := readVisibleEventsWithoutNames(ctx, store, afterID, projectID, throughID, limit, scanBudget)
-	if err != nil || len(rows) == 0 {
+func readVisibleEvents(ctx context.Context, store db.Storage, params db.EventsAfterParams, scanBudget int) ([]db.Event, int64, int64, error) {
+	// Any event can become a reset during project-scope projection. Count
+	// the whole batch for the cursor and replay cap before filtering it.
+	var postFilter db.EventTypeFilter
+	if _, restricted := db.AuthorizedProjects(ctx); restricted && issueScopeFromContext(ctx) == nil {
+		postFilter, params.TypeFilter = params.TypeFilter, db.EventTypeFilter{}
+	}
+	rows, next, reset, err := readVisibleEventsWithoutNames(ctx, store, params, scanBudget)
+	if err != nil || reset != 0 {
 		return rows, next, reset, err
+	}
+	if len(rows) == sseDrainCap+1 {
+		return nil, params.ThroughID, params.ThroughID, nil
+	}
+	if postFilter.Active() {
+		rows = slices.DeleteFunc(rows, func(e db.Event) bool { return !postFilter.Matches(e.Type) })
+	}
+	if len(rows) == 0 {
+		return rows, next, 0, nil
 	}
 	names, err := store.ListFederationSpokeNames(ctx)
 	if err != nil {
-		return nil, afterID, 0, internalAPIError(err)
+		return nil, params.AfterID, 0, internalAPIError(err)
 	}
 	for i := range rows {
 		rows[i].OriginSpokeName = names[rows[i].OriginInstanceUID]
@@ -195,13 +213,12 @@ func readVisibleEventsWithScanLimit(ctx context.Context, store db.Storage, after
 }
 
 func readVisibleEventsWithoutNames(
-	ctx context.Context, store db.Storage, afterID, projectID, throughID int64, limit, scanBudget int,
+	ctx context.Context, store db.Storage, params db.EventsAfterParams, scanBudget int,
 ) ([]db.Event, int64, int64, error) {
+	afterID, throughID, limit := params.AfterID, params.ThroughID, params.Limit
 	scope := issueScopeFromContext(ctx)
 	if scope == nil {
-		rows, err := store.EventsAfter(ctx, db.EventsAfterParams{
-			AfterID: afterID, ProjectID: projectID, ThroughID: throughID, Limit: limit,
-		})
+		rows, err := store.EventsAfter(ctx, params)
 		if err != nil {
 			return nil, afterID, 0, internalAPIError(err)
 		}
@@ -277,6 +294,9 @@ func readVisibleEventsWithoutNames(
 			}
 			projected, ok := projectedRows[index], visibleRows[index]
 			if ok && event.Type != "issue.links_changed" {
+				if !params.TypeFilter.Matches(event.Type) {
+					continue
+				}
 				raw, err := projectNotificationEventPayload(ctx, store, projected)
 				if err != nil {
 					return nil, cursor, 0, internalAPIError(err)
@@ -683,6 +703,7 @@ func nextAfterID(rows []db.Event, afterID int64) int64 {
 }
 
 type eventsStreamInput struct {
+	api.EventTypeQuery
 	accept             string
 	lastEventID        string
 	lastEventIDPresent bool
@@ -700,7 +721,7 @@ func (in *eventsStreamInput) Resolve(ctx huma.Context) []error {
 		in.lastEventID = value
 		in.lastEventIDPresent = true
 	})
-	return nil
+	return in.EventTypeQuery.Resolve(ctx)
 }
 
 func registerEventsStream(humaAPI huma.API, cfg ServerConfig) {
@@ -778,7 +799,7 @@ func registerEventsStream(humaAPI huma.API, cfg ServerConfig) {
 
 		return &huma.StreamResponse{
 			Body: func(ctx huma.Context) {
-				runSSEStream(ctx, cfg, cursor, projectID, projectUID)
+				runSSEStream(ctx, cfg, cursor, projectID, projectUID, in.TypeFilter())
 			},
 		}, nil
 	})
@@ -809,7 +830,7 @@ func registerEventsStreamMethodGuards(mux *http.ServeMux) {
 // Steps 4–6 are Subscribe-first / check-second so a purge that fires between
 // cursor parse and Subscribe lands on sub.Ch via the live channel; one
 // committed before parse is captured by PurgeResetCheck. See spec §5.3.
-func runSSEStream(hctx huma.Context, cfg ServerConfig, cursor, projectID int64, projectUID string) {
+func runSSEStream(hctx huma.Context, cfg ServerConfig, cursor, projectID int64, projectUID string, typeFilter db.EventTypeFilter) {
 	w, ok := hctx.BodyWriter().(http.ResponseWriter)
 	if !ok {
 		return
@@ -896,9 +917,9 @@ func runSSEStream(hctx huma.Context, cfg ServerConfig, cursor, projectID int64, 
 	if err != nil {
 		return
 	}
-	rows, scannedTo, scopedResetTo, err := readVisibleEvents(
-		ctx, cfg.DB, cursor, projectID, hwm, sseDrainCap+1,
-	)
+	rows, scannedTo, scopedResetTo, err := readVisibleEvents(ctx, cfg.DB, db.EventsAfterParams{
+		AfterID: cursor, ProjectID: projectID, ThroughID: hwm, Limit: sseDrainCap + 1, TypeFilter: typeFilter,
+	}, 0)
 	if err != nil {
 		return
 	}
@@ -910,14 +931,6 @@ func runSSEStream(hctx huma.Context, cfg ServerConfig, cursor, projectID int64, 
 		return
 	}
 
-	if len(rows) == sseDrainCap+1 {
-		if _, err := revalidateEventStreamAuthority(ctx, cfg.DB); err != nil {
-			return
-		}
-		_ = writeSSEFrame(w, flusher, resetFrameBytes(hwm))
-		return
-	}
-
 	lastSent := scannedTo
 	for _, ev := range rows {
 		if !writeRevalidatedEventFrame(ctx, cfg.DB, w, flusher, ev) {
@@ -926,7 +939,7 @@ func runSSEStream(hctx huma.Context, cfg ServerConfig, cursor, projectID int64, 
 	}
 	advanceProjectAccessStreamCursor(ctx, lastSent)
 
-	runLivePhase(ctx, livePhaseDeps{w: w, flusher: flusher, cfg: cfg, ch: sub.Ch}, projectID, lastSent)
+	runLivePhase(ctx, livePhaseDeps{w: w, flusher: flusher, cfg: cfg, ch: sub.Ch, typeFilter: typeFilter}, projectID, lastSent)
 }
 
 // currentEventHead returns the highest durable cursor this store has issued,
@@ -1010,10 +1023,11 @@ func parseSSEProjectID(query map[string][]string) (int64, error) {
 // livePhaseDeps bundles the long-lived SSE writer state so runLivePhase stays
 // within the project's positional-parameter limit.
 type livePhaseDeps struct {
-	w       http.ResponseWriter
-	flusher http.Flusher
-	cfg     ServerConfig
-	ch      <-chan StreamMsg
+	w          http.ResponseWriter
+	flusher    http.Flusher
+	cfg        ServerConfig
+	ch         <-chan StreamMsg
+	typeFilter db.EventTypeFilter
 }
 
 // runLivePhase delivers events from deps.ch in canonical DB order. Each event
@@ -1112,9 +1126,9 @@ func runLivePhase(base context.Context, deps livePhaseDeps, projectID, lastSent 
 				// wakeup, leaving consumers indefinitely behind.
 				through := msg.Event.ID
 				for {
-					rows, scannedTo, scopedResetTo, err := readVisibleEvents(
-						ctx, deps.cfg.DB, lastSent, projectID, through, sseLiveBatch,
-					)
+					rows, scannedTo, scopedResetTo, err := readVisibleEvents(ctx, deps.cfg.DB, db.EventsAfterParams{
+						AfterID: lastSent, ProjectID: projectID, ThroughID: through, Limit: sseLiveBatch, TypeFilter: deps.typeFilter,
+					}, 0)
 					if err != nil {
 						return
 					}

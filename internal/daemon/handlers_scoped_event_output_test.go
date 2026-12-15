@@ -98,7 +98,7 @@ func TestIssueScopedEventsResetForHiddenInitialLinks(t *testing.T) {
 			newScopedTokens(t, env, project, root)
 			afterID, err := env.DB.MaxEventID(t.Context())
 			require.NoError(t, err)
-			stream := openSSE(t, env, "after_id="+strconv.FormatInt(afterID, 10),
+			stream := openSSE(t, env, "exclude_type=issue.&after_id="+strconv.FormatInt(afterID, 10),
 				http.Header{"Authorization": {"Bearer worker-token"}})
 			defer func() { _ = stream.Body.Close() }()
 			framer := newSSEFramer(stream.Body)
@@ -115,7 +115,7 @@ func TestIssueScopedEventsResetForHiddenInitialLinks(t *testing.T) {
 			}
 			require.NoError(t, json.Unmarshal(body, &created))
 			for _, path := range []string{"/api/v1/events", scopedProjectPath(project.ID, "events")} {
-				resp, body = envDoRaw(t, env, http.MethodGet, path+"?after_id="+strconv.FormatInt(afterID, 10), nil,
+				resp, body = envDoRaw(t, env, http.MethodGet, path+"?exclude_type=issue.&after_id="+strconv.FormatInt(afterID, 10), nil,
 					map[string]string{"Authorization": "Bearer worker-token"})
 				require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 				var polled api.PollEventsResponse
@@ -372,6 +372,16 @@ func TestIssueScopedPollAndLiveSSEUseTypedProjection(t *testing.T) {
 		requireScopedEnvelopeRedacted(t, event)
 	}
 	require.NotContains(t, string(body), "origin_instance_uid\":\"0")
+
+	resp, body = envDoRaw(t, env, http.MethodGet, "/api/v1/events?type=issue.&exclude_type=issue.com", nil, workerHeaders)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	var page api.PollEventsBody
+	require.NoError(t, json.Unmarshal(body, &page))
+	require.NotEmpty(t, page.Events)
+	for _, event := range page.Events {
+		require.Equal(t, "issue.created", event.Type)
+	}
+	require.Equal(t, liveEnvelope.EventID, page.NextAfterID)
 }
 
 // Claim 1 (tail): an in-scope event whose payload cannot be safely projected

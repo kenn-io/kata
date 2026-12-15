@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-10
+last_edited: 2026-12-15
 ---
 
 # HTTP API schema
@@ -385,6 +385,25 @@ API contract versions advance independently of Kata release versions:
   optional fields), use exact request field names, and accept empty response
   collections as `[]` or `{}`.
 
+### Event type filters
+
+With API `0.141.0`, use `type` and `exclude_type` on
+`GET /api/v1/events`, `GET /api/v1/projects/{project_id}/events` (including
+`issue=` history), and `GET /api/v1/events/stream`. Each value is a literal,
+case-sensitive prefix. Repeat `type` to include any matching prefix, or omit
+it to include all types. Any matching `exclude_type` wins. Blank values
+return `400 validation`. Filters never suppress reset signals.
+
+For example, `?type=issue.&type=project.&exclude_type=issue.commented`
+returns issue and project events except comments. To hide only cron run
+activity, use `?exclude_type=cron.run.`.
+
+Resume polls with `next_after_id`, even on an empty page. An unrestricted
+feed filters before applying `limit`. If no events match, the cursor advances
+to the captured head. Restricted feeds can return fewer matches while the
+cursor advances over scanned rows. When reconnecting to a stream, repeat the
+same filters with the last received event ID.
+
 ### Issue event history
 
 HTTP API `0.32.0` adds an `issue` query parameter to
@@ -452,6 +471,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.141.0` | Filter event polls and streams by repeatable `type` and `exclude_type` prefixes. |
 | `0.133.0` | `POST /api/v1/projects` accepts `name_candidates` for path-free init with a local alias and no `name`, and takes the first name no other repository holds. |
 | `0.132.0` | Adds `DELETE /api/v1/embeddings/local` to turn off search by meaning. |
 | `0.131.0` | `GET /api/v1/ui/snapshot` accepts `include_descendants` and returns `descendants`, so a client can nest the collection's subtrees without reading each child. |

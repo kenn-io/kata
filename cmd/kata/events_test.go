@@ -744,3 +744,64 @@ func TestEventsTailHeartbeatsKeepStreamOpen(t *testing.T) {
 	require.NoError(t, res.err)
 	assert.Contains(t, res.stdout, "after-heartbeats")
 }
+
+func TestEventsTypeFilters(t *testing.T) {
+	var streams atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveMCPTestHealth(w, r) {
+			return
+		}
+		assert.ElementsMatch(t, []string{"issue.", "project."}, r.URL.Query()["type"])
+		assert.ElementsMatch(t, []string{"issue.c", "cron.run."}, r.URL.Query()["exclude_type"])
+		if r.URL.Path == "/api/v1/events/stream" {
+			if streams.Add(1) == 1 {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = w.Write([]byte("id: 7\nevent: sync.reset_required\ndata: {\"reset_after_id\":7}\n\n"))
+				return
+			}
+			assert.Equal(t, "7", r.Header.Get("Last-Event-ID"))
+			http.Error(w, "stop", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"reset_required":true,"reset_after_id":7,"next_after_id":7,"events":[]}`))
+	}))
+	t.Cleanup(server.Close)
+	ctx, cancel := context.WithTimeout(contextWithBaseURL(t.Context(), server.URL), 5*time.Second)
+	defer cancel()
+	args := []string{"events", "--type", "issue.", "--type", "project.", "--exclude-type", "issue.c", "--exclude-type", "cron.run."}
+	for _, scope := range [][]string{{"--all"}, {"--project-id", "1"}} {
+		out, stderr, err := executeRootCapture(t, ctx, append(args, scope...)...)
+		require.NoError(t, err, stderr)
+		require.Contains(t, strings.ReplaceAll(out, "'", ""), "--type issue. --type project. --exclude-type issue.c --exclude-type cron.run.")
+	}
+	_, _, err := executeRootCapture(t, ctx, append(args, "--all", "--tail")...)
+	require.ErrorIs(t, err, errTerminalHTTP)
+	require.Equal(t, int32(2), streams.Load())
+}
+
+func TestEventsTypeFiltersRequireSupport(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/health" {
+			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.133.0"}`))
+			return
+		}
+		assert.Equal(t, "/api/v1/events", r.URL.Path)
+		assert.False(t, r.URL.Query().Has("type"))
+		_, _ = w.Write([]byte(`{"events":[],"next_after_id":0}`))
+	}))
+	t.Cleanup(server.Close)
+	ctx, cancel := context.WithTimeout(contextWithBaseURL(t.Context(), server.URL), 5*time.Second)
+	defer cancel()
+	_, _, err := executeRootCapture(t, ctx, "events", "--all")
+	require.NoError(t, err)
+	for _, args := range [][]string{{"--type", "issue."}, {"--tail", "--exclude-type", "cron."}} {
+		_, _, err := executeRootCapture(t, ctx, append([]string{"events", "--all"}, args...)...)
+		require.ErrorContains(t, err, "requires daemon API")
+	}
+	for _, flag := range []string{"--type=", "--exclude-type="} {
+		_, _, err := executeRootCapture(t, ctx, "events", "--all", flag)
+		require.ErrorContains(t, err, "nonempty")
+	}
+}

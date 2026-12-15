@@ -3,6 +3,8 @@ package daemon_test
 import (
 	"bufio"
 	"context"
+	"encoding/json/jsontext"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -88,6 +91,61 @@ func setupLiveSSE(t *testing.T, env *testenv.Env) (int64, db.Issue, *sseFramer) 
 	require.True(t, ok, "sentinel drain frame should arrive")
 	require.Equal(t, strconv.FormatInt(sentinelEvt.ID, 10), first.id)
 	return pid, sentinelIssue, framer
+}
+
+func TestPollEvents_TypeFilters(t *testing.T) {
+	env := testenv.New(t)
+	pid := mkProject(t, env, "", "example-project")
+	ctx := t.Context()
+	job, _, err := env.DB.PutCronJob(ctx, db.PutCronJob{ProjectID: pid, Name: "Inspect", Actor: "operator", Definition: cronHTTPDefinition(t)})
+	require.NoError(t, err)
+	after, err := env.DB.MaxEventID(ctx)
+	require.NoError(t, err)
+	observe := func() {
+		for range 20 {
+			observeCronFleetRun(t, env, pid, job, map[string]any{"status": "succeeded"})
+		}
+	}
+	observe()
+	issue := mkIssue(t, env, pid, "Work")
+	observe()
+	_, err = env.DB.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{
+		IssueID: issue.ID, Actor: "tester", Patch: map[string]jsontext.Value{"color": jsontext.Value(`"blue"`)},
+	})
+	require.NoError(t, err)
+	_, closed, _, err := env.DB.CloseIssueWithEvents(ctx, issue.ID, "done", "tester", "Finished the work.", nil)
+	require.NoError(t, err)
+	require.Len(t, closed, 1)
+	observe()
+	head, err := env.DB.MaxEventID(ctx)
+	require.NoError(t, err)
+
+	project := projectPath(pid) + "/events"
+	for _, path := range []string{project, "/api/v1/events"} {
+		var page api.PollEventsBody
+		envGetJSON(t, env, fmt.Sprintf("%s?after_id=%d&exclude_type=cron.run.&limit=3", path, after), &page)
+		require.Len(t, page.Events, 3)
+		require.Equal(t, "issue.created", page.Events[0].Type)
+		require.Equal(t, "issue.metadata_updated", page.Events[1].Type)
+		require.Equal(t, "issue.closed", page.Events[2].Type)
+		require.Equal(t, closed[0].ID, page.NextAfterID)
+
+		envGetJSON(t, env, fmt.Sprintf("%s?after_id=%d&exclude_type=cron.run.", path, page.NextAfterID), &page)
+		require.Empty(t, page.Events)
+		require.Equal(t, head, page.NextAfterID)
+		require.False(t, page.ResetRequired)
+
+		envGetJSON(t, env, path+"?type=issue.", &page)
+		require.Len(t, page.Events, 3)
+		envGetJSON(t, env, path+"?type=cron.run.&type=issue.c&exclude_type=issue.cr&exclude_type=cron.", &page)
+		require.Len(t, page.Events, 1)
+		require.Equal(t, closed[0].ID, page.Events[0].EventID)
+	}
+	var history api.PollEventsBody
+	envGetJSON(t, env, project+"?issue="+issue.UID+"&type=issue.meta&limit=1&include_effective_close_event_uid=true", &history)
+	require.Len(t, history.Events, 1)
+	require.Equal(t, "issue.metadata_updated", history.Events[0].Type)
+	require.Equal(t, closed[0].UID, history.EffectiveCloseEventUID)
 }
 
 func TestPollEvents_EmptyResultIsNonNullArray(t *testing.T) {
@@ -1190,4 +1248,47 @@ func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 		require.True(t, ok)
 		assert.Equal(t, "issue.created", live.event)
 	})
+}
+
+func TestEventTypeFiltersRejectInvalidPrefixes(t *testing.T) {
+	env := testenv.New(t)
+	pid := mkProject(t, env, "", "example-project")
+	for _, query := range []string{"type=", "exclude_type=", "type=issue.&type=", "exclude_type=&exclude_type=cron.", "type=%20", "exclude_type=%00", "type=%FF"} {
+		for _, path := range []string{"/api/v1/events", projectPath(pid) + "/events", "/api/v1/events/stream"} {
+			t.Run(path+"?"+query, func(t *testing.T) {
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, env.URL+path+"?"+query, nil)
+				require.NoError(t, err)
+				req.Header.Set("Accept", "*/*")
+				resp, err := env.HTTP.Do(req) //nolint:gosec // loopback test server
+				require.NoError(t, err)
+				defer func() { _ = resp.Body.Close() }()
+				require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+				body, err := io.ReadAll(resp.Body)
+				require.NoError(t, err)
+				require.Contains(t, string(body), `"validation"`)
+			})
+		}
+	}
+}
+
+func TestSSE_TypeFiltersReplayAndLive(t *testing.T) {
+	env := testenv.New(t)
+	pid := mkProject(t, env, "", "example-project")
+	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: pid, Name: "Inspect", Actor: "operator", Definition: cronHTTPDefinition(t)})
+	require.NoError(t, err)
+	observe := func() { observeCronFleetRun(t, env, pid, job, map[string]any{"status": "succeeded"}) }
+	observe()
+	issue := mkIssue(t, env, pid, "Work")
+	resp := openSSE(t, env, "type=cron.run.&type=issue.&exclude_type=project.&exclude_type=cron.run.", nil)
+	defer func() { _ = resp.Body.Close() }()
+	framer := newSSEFramer(resp.Body)
+	first, ok := framer.Next(t, 2*time.Second)
+	require.True(t, ok)
+	require.Equal(t, "issue.created", first.event)
+
+	observe()
+	envPostJSON(t, env, issuePathRef(pid, issue.ShortID, "comments"), map[string]string{"actor": "tester", "body": "Progress"}, nil)
+	next, ok := framer.Next(t, 2*time.Second)
+	require.True(t, ok)
+	require.Equal(t, "issue.commented", next.event)
 }
