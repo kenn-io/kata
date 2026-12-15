@@ -246,11 +246,7 @@ func (e EmbeddingsConfig) UsesLocal() bool {
 // LocalRecipeCompatible reports whether the built-in server supports this model and width.
 func (e EmbeddingsConfig) LocalRecipeCompatible() bool {
 	info, ok := embedlocal.TextInfoFor(e.Model)
-	// Kit also knows external models that Kata does not install or manage.
-	if !ok || info.Name != embedlocal.TextModel && info.Name != embedlocal.Granite30MModel {
-		return false
-	}
-	return e.Dims == 0 || e.Dims == info.Dimensions || info.Name == embedlocal.TextModel && e.Dims > 0 && e.Dims < info.Dimensions && e.RequestDimensions
+	return ok && (e.Dims == 0 || e.Dims == info.Dimensions || info.Name == embedlocal.TextModel && e.Dims > 0 && e.Dims < info.Dimensions && e.RequestDimensions)
 }
 
 func resolveBuiltInDefault(cfg *DaemonConfig) {

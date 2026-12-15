@@ -1464,9 +1464,8 @@ Kata never slices vectors to fit.
 
 ### Nemotron 3.5 Embed 8B on SQLite
 
-To opt in, use an external Kennembed server with the `Q4_K_M` artifact.
-Replace the example URL with the server's `/v1` base and restart the daemon.
-Kata does not install or manage this model.
+To use the `Q4_K_M` artifact on an external Kennembed server, replace the
+example URL with the server's `/v1` base and restart the daemon.
 
 ```toml
 [search.embeddings]
@@ -1484,17 +1483,24 @@ timeout_seconds = 300
 Keep the trailing spaces. Kata joins the issue title and body with two
 newlines, splits the text into 2,000-rune chunks with 200 runes of overlap,
 then prefixes each chunk once. It prefixes each query once. Send plain text
-to Kata and leave server-side prefixing off. The model ID, width and text
-recipe contribute to the generation fingerprint. Changing the model ID or
-prefixes triggers a [rebuild](../guide/semantic-search.md#change-the-model).
-If the weights change under the same ID, change `fingerprint_salt` too.
+to Kata and leave server-side prefixing off. The 300-second request timeout
+allows for long indexing batches. Search still allows only three seconds
+to embed a query.
 
 An explicit provider takes precedence over a shared choice. If a named
 Kennembed server lists Kata and advertises this exact model at 4,096
 dimensions, a SQLite daemon uses the same prefix, batch and timeout defaults
-unless you override them. Kata sends the role and width with the formatted
-text to Kit's `/embed`. The explicit configuration above uses `/embeddings`
-and omits the `dimensions` field.
+unless you override them. If the server advertises a different width for
+this model, Kata logs the mismatch and keeps keyword search active without
+switching to a built-in model.
+
+Kata sends the role and width with the formatted text to the named server's
+`/embed` endpoint. The explicit configuration above uses `/embeddings` and
+omits the `dimensions` field. The API, model ID, width and text recipe all
+contribute to the generation fingerprint, so switching between these two
+APIs triggers a [rebuild](../guide/semantic-search.md#change-the-model).
+For either setup, change `fingerprint_salt` if the weights change under the
+same model ID.
 
 PostgreSQL's `halfvec` index rejects this generation because its limit is
 4,000 dimensions. Kata never truncates the vectors. Attachment content and
