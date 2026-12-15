@@ -636,26 +636,28 @@
         >
       {/each}
       {#if addingLabel}
-        <input
-          aria-label="New label"
-          class="label-input"
-          bind:this={labelInput}
-          value={labelDraft}
-          disabled={actionsDisabled}
-          oninput={(event) => {
-            labelDraft = event.currentTarget.value
-            priorityLabelNotice = false
-          }}
-          onkeydown={handleLabelKeydown}
-          onblur={() => void submitLabel()}
-        />
-        {#if priorityLabelNotice}
-          <span class="value-note label-note" role="status"
-            >{hasPriority
-              ? 'Set priority with the Priority control.'
-              : 'Set priority from the Add menu.'}</span
-          >
-        {/if}
+        <span class="label-entry">
+          <input
+            aria-label="New label"
+            class="label-input"
+            bind:this={labelInput}
+            value={labelDraft}
+            disabled={actionsDisabled}
+            oninput={(event) => {
+              labelDraft = event.currentTarget.value
+              priorityLabelNotice = false
+            }}
+            onkeydown={handleLabelKeydown}
+            onblur={() => void submitLabel()}
+          />
+          {#if priorityLabelNotice}
+            <span class="value-note" role="status"
+              >{hasPriority
+                ? 'Set priority with the Priority control.'
+                : 'Set priority from the Add menu.'}</span
+            >
+          {/if}
+        </span>
       {:else}<button
           class="value-button add-label"
           type="button"
@@ -913,12 +915,18 @@
     background: var(--bg-surface-hover);
     color: var(--text-primary);
   }
-  /* One column gap (12px) after the input, as values sit after their labels. */
-  .label-note {
-    margin-inline-start: 8px;
+  /* The notice wraps inside this group, so it stays aligned with the input. */
+  .label-entry {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+    min-width: 0;
+    max-width: 100%;
   }
   .label-input {
-    width: min(180px, 100%);
+    width: 180px;
+    max-width: 100%;
     height: 24px;
     border: 1px solid var(--border-default);
     border-radius: var(--radius-md);
