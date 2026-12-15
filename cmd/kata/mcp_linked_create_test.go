@@ -90,14 +90,14 @@ func TestMCPExcludedProjectDoesNotChangeLink(t *testing.T) {
 	_, err = env.DB.CreateProject(t.Context(), "excluded-project")
 	require.NoError(t, err)
 	workspace := linkedCreateWorkspace(t, "excluded-project")
-	before, err := os.ReadFile(filepath.Join(workspace, ".kata.toml"))
+	before, err := os.ReadFile(filepath.Join(workspace, ".kata.toml")) //nolint:gosec // G304: fixture file is created by the test under TempDir.
 	require.NoError(t, err)
 	t.Chdir(workspace)
 	result := linkedCreateCall(linkedCreateSession(t, env.URL, "--projects", "allowed-project"), 2, "excluded")
 	require.Equal(t, true, result["isError"], "%v", result)
 	_, err = env.DB.AliasByIdentity(t.Context(), "github.com/example/repo")
 	require.ErrorIs(t, err, db.ErrNotFound)
-	after, err := os.ReadFile(filepath.Join(workspace, ".kata.toml"))
+	after, err := os.ReadFile(filepath.Join(workspace, ".kata.toml")) //nolint:gosec // G304: fixture file is created by the test under TempDir.
 	require.NoError(t, err)
 	require.Equal(t, before, after)
 }
@@ -192,7 +192,7 @@ func TestMCPDiscoveryDoesNotRepairExcludedProject(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, before, 0600))
 	send := linkedCreateSession(t, env.URL, "--projects", "allowed-project")
 	send(2, "tools/list", map[string]any{})
-	after, err := os.ReadFile(path)
+	after, err := os.ReadFile(path) //nolint:gosec // G304: fixture file is created by the test under TempDir.
 	require.NoError(t, err)
 	require.Equal(t, before, after)
 	result := linkedCreateCall(send, 3, "excluded-alias")
