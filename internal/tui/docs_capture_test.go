@@ -90,8 +90,14 @@ allow_insecure = true
 	require.NoError(t, os.WriteFile(filepath.Join(spokeEnv.Home, "config.toml"), []byte(configTOML), 0o600))
 
 	t.Setenv("KATA_HOME", spokeEnv.Home)
+	t.Setenv("KATA_DB", filepath.Join(spokeEnv.Home, "kata.db"))
+	t.Setenv("KATA_DSN", "")
+	t.Setenv("KATA_DAEMON", "")
+	t.Setenv("KATA_PROJECT", "")
+	t.Setenv("KATA_WORKSPACE", "")
 	t.Setenv("KATA_AUTHOR", "demo-operator")
 	t.Setenv("KATA_AUTH_TOKEN", "")
+	t.Setenv("KATA_AUTH_TOKEN_FILE", "")
 	t.Setenv("KATA_SERVER", "")
 	t.Setenv("KATA_DEMO_HUB_AUTH", hubAuthValue)
 	t.Setenv("NO_COLOR", "")
@@ -207,8 +213,14 @@ allow_insecure = true
 	require.NoError(t, os.WriteFile(filepath.Join(spokeEnv.Home, "config.toml"), []byte(configTOML), 0o600))
 
 	t.Setenv("KATA_HOME", spokeEnv.Home)
+	t.Setenv("KATA_DB", filepath.Join(spokeEnv.Home, "kata.db"))
+	t.Setenv("KATA_DSN", "")
+	t.Setenv("KATA_DAEMON", "")
+	t.Setenv("KATA_PROJECT", "")
+	t.Setenv("KATA_WORKSPACE", "")
 	t.Setenv("KATA_AUTHOR", "demo-operator")
 	t.Setenv("KATA_AUTH_TOKEN", "")
+	t.Setenv("KATA_AUTH_TOKEN_FILE", "")
 	t.Setenv("KATA_SERVER", "")
 
 	_, err = CaptureDocsScreenshots(ctx, DocsCaptureOptions{

@@ -85,6 +85,7 @@ create_demo_issue() {
     local title="$1"
     shift
     KATA_HOME="$SPOKE_HOME" \
+    KATA_DB="$SPOKE_HOME/kata.db" \
     KATA_AUTHOR=demo-operator \
         "$KATA_BIN" --workspace "$SPOKE_WS" create "$title" --agent "$@" |
         awk '/^OK create / {print $3}'
@@ -93,7 +94,7 @@ create_demo_issue() {
 cleanup() {
     set +e
     if [[ -n "${SPOKE_HOME:-}" && -n "${KATA_BIN:-}" && -x "${KATA_BIN:-}" ]]; then
-        KATA_HOME="$SPOKE_HOME" "$KATA_BIN" daemon stop >/dev/null 2>&1
+        KATA_HOME="$SPOKE_HOME" KATA_DB="$SPOKE_HOME/kata.db" "$KATA_BIN" daemon stop >/dev/null 2>&1
     fi
     if [[ -n "${HUB_PID:-}" ]]; then
         kill "$HUB_PID" >/dev/null 2>&1
@@ -107,9 +108,23 @@ require_cmd go
 require_cmd python3
 require_cmd freeze
 
+# Preserve explicit binary overrides, then scrub every inherited KATA_*
+# variable before building or launching either disposable daemon so caller
+# overrides like KATA_DB, KATA_DSN, KATA_SERVER, or KATA_AUTH_TOKEN cannot
+# leak into temporary demo daemons or touch a developer's database.
+KATA_BIN_OVERRIDE="${KATA_BIN:-}"
+CAPTURE_BIN_OVERRIDE="${KATA_DOCS_TUI_CAPTURE_BIN:-}"
+while IFS= read -r env_name; do
+    case "$env_name" in
+        KATA_*)
+            unset "$env_name"
+            ;;
+    esac
+done < <(compgen -e)
+
 TMP_ROOT="$(mktemp -d)"
-KATA_BIN="${KATA_BIN:-$TMP_ROOT/kata}"
-CAPTURE_BIN="${KATA_DOCS_TUI_CAPTURE_BIN:-$TMP_ROOT/docs-tui-screenshots}"
+KATA_BIN="${KATA_BIN_OVERRIDE:-$TMP_ROOT/kata}"
+CAPTURE_BIN="${CAPTURE_BIN_OVERRIDE:-$TMP_ROOT/docs-tui-screenshots}"
 SPOKE_HOME="$TMP_ROOT/spoke-home"
 HUB_HOME="$TMP_ROOT/hub-home"
 SPOKE_WS="$TMP_ROOT/spoke-workspace"
@@ -133,19 +148,23 @@ token = "$DEMO_HUB_AUTH_VALUE"
 trust_private_network = true
 EOF
 
-KATA_HOME="$HUB_HOME" "$KATA_BIN" daemon start --foreground --listen 127.0.0.1:0 >"$HUB_LOG" 2>&1 &
+KATA_HOME="$HUB_HOME" \
+KATA_DB="$HUB_HOME/kata.db" \
+    "$KATA_BIN" daemon start --foreground --listen 127.0.0.1:0 >"$HUB_LOG" 2>&1 &
 HUB_PID=$!
 wait_for_log "$HUB_LOG" "kata daemon: listening on"
 HUB_BOUND="$(sed -n 's/.*kata daemon: listening on //p' "$HUB_LOG" | tail -n 1)"
 HUB_URL="http://${HUB_BOUND}"
 
 KATA_HOME="$HUB_HOME" \
+KATA_DB="$HUB_HOME/kata.db" \
 KATA_SERVER="$HUB_URL" \
 KATA_AUTH_TOKEN="$DEMO_HUB_AUTH_VALUE" \
 KATA_ALLOW_INSECURE=1 \
     "$KATA_BIN" --workspace "$HUB_WS" init --project demo-hub-project >/dev/null
 
 KATA_HOME="$SPOKE_HOME" \
+KATA_DB="$SPOKE_HOME/kata.db" \
 KATA_AUTHOR=demo-operator \
     "$KATA_BIN" --workspace "$SPOKE_WS" init --project demo-spoke-project >/dev/null
 
@@ -202,6 +221,7 @@ create_demo_issue \
     --label operations >/dev/null
 
 KATA_HOME="$SPOKE_HOME" \
+KATA_DB="$SPOKE_HOME/kata.db" \
 KATA_AUTHOR=demo-operator \
     "$KATA_BIN" --workspace "$SPOKE_WS" edit "$parent_ref" \
     --priority 0 \
@@ -209,6 +229,7 @@ KATA_AUTHOR=demo-operator \
 
 env -u NO_COLOR \
     KATA_HOME="$SPOKE_HOME" \
+    KATA_DB="$SPOKE_HOME/kata.db" \
     KATA_AUTHOR=demo-operator \
     KATA_DEMO_HUB_AUTH="$DEMO_HUB_AUTH_VALUE" \
     KATA_COLOR_MODE=dark \

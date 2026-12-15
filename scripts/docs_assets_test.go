@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
 var docsAssets = []string{
@@ -325,13 +326,40 @@ func TestFederationScreenshotGeneratorProducesNormalizedSVGs(t *testing.T) {
 
 	tempDir := t.TempDir()
 	outputDir := filepath.Join(tempDir, "output")
+	inheritedHome := filepath.Join(tempDir, "inherited-home")
+	sentinelDB := filepath.Join(tempDir, "sentinel.db")
+
+	sentinelStore, err := sqlitestore.Open(t.Context(), sentinelDB)
+	require.NoError(t, err)
+	require.NoError(t, sentinelStore.Close())
+	sentinelBefore, err := os.ReadFile(sentinelDB) //nolint:gosec // test-owned sentinel path under TempDir
+	require.NoError(t, err)
 
 	script := filepath.Join("..", "docs", "screenshots", "generate-federation-tui.sh")
 	cmd := exec.CommandContext(t.Context(), "bash", script, "--out", outputDir) //nolint:gosec // fixed repository script and TempDir output
 	cmd.Dir = filepath.Join("..", "scripts")
-	cmd.Env = envWithout("KATA_BIN", "KATA_DOCS_TUI_CAPTURE_BIN", "KATA_SERVER", "KATA_AUTH_TOKEN", "KATA_HOME")
+	cmd.Env = docsScreenshotTestEnv(
+		"KATA_HOME="+inheritedHome,
+		"KATA_DB="+sentinelDB,
+		"KATA_SERVER=http://127.0.0.1:1",
+		"KATA_AUTH_TOKEN=inherited-auth-value",
+		"KATA_DAEMON=inherited-daemon",
+	)
 	output, err := cmd.CombinedOutput()
 	require.NoError(t, err, string(output))
+
+	sentinelAfter, err := os.ReadFile(sentinelDB) //nolint:gosec // test-owned sentinel path under TempDir
+	require.NoError(t, err)
+	assert.Equal(t, sentinelBefore, sentinelAfter, "inherited KATA_DB sentinel database must remain unchanged")
+	assert.NoFileExists(t, sentinelDB+"-wal")
+	assert.NoFileExists(t, sentinelDB+"-shm")
+	assert.NoDirExists(t, inheritedHome)
+	verifyStore, err := sqlitestore.Open(t.Context(), sentinelDB)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = verifyStore.Close() })
+	projects, err := verifyStore.ListProjects(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, projects, "sentinel database must not receive demo projects")
 
 	rawULID := regexp.MustCompile(`01[0-9A-HJKMNP-TV-Z]{24}`)
 	ephemeralLoopback := regexp.MustCompile(`127\.0\.0\.1:\d+`)
@@ -392,6 +420,44 @@ func envWithout(names ...string) []string {
 		}
 	}
 	return filtered
+}
+
+func docsScreenshotTestEnv(extra ...string) []string {
+	allowed := []string{
+		"PATH",
+		"HOME",
+		"TMPDIR",
+		"TMP",
+		"TEMP",
+		"USER",
+		"LOGNAME",
+		"LANG",
+		"LC_ALL",
+		"LC_CTYPE",
+		"GOPATH",
+		"GOMODCACHE",
+		"GOCACHE",
+		"GOTMPDIR",
+		"GOFLAGS",
+		"GOENV",
+		"CGO_ENABLED",
+		"GOPROXY",
+		"GONOSUMDB",
+		"GOPRIVATE",
+		"CC",
+		"CXX",
+		"SSL_CERT_FILE",
+		"SSL_CERT_DIR",
+		"NIX_SSL_CERT_FILE",
+		"XDG_CACHE_HOME",
+	}
+	env := make([]string, 0, len(allowed)+len(extra))
+	for _, name := range allowed {
+		if value, ok := os.LookupEnv(name); ok {
+			env = append(env, name+"="+value)
+		}
+	}
+	return append(env, extra...)
 }
 
 func initDocsTestRepo(t *testing.T, repo string) {
