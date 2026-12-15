@@ -40,6 +40,87 @@ describe('SearchSettings', () => {
     vi.useRealTimers()
   })
 
+  test('refreshes the setting on return to the page', async () => {
+    vi.useFakeTimers()
+    let current = status()
+    const read = vi.fn(async () => Response.json(current))
+    setGeneratedFetch(read)
+    renderSettings()
+    await settle()
+    expect(screen.getByText('Off', { exact: true })).not.toBeNull()
+
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    current = status({ provider: 'built_in' })
+    document.dispatchEvent(new Event('visibilitychange'))
+    await settle()
+    expect(read).toHaveBeenCalledTimes(1)
+
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    document.dispatchEvent(new Event('visibilitychange'))
+    await settle()
+    expect(screen.getByText('On', { exact: true })).not.toBeNull()
+
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    document.dispatchEvent(new Event('visibilitychange'))
+    current = status()
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    document.dispatchEvent(new Event('visibilitychange'))
+    await settle()
+    expect(screen.getByText('Off', { exact: true })).not.toBeNull()
+
+    current = status({ provider: 'built_in' })
+    window.dispatchEvent(new Event('focus'))
+    await settle()
+    expect(screen.getByText('On', { exact: true })).not.toBeNull()
+  })
+
+  test('keeps the newer status when an earlier read finishes after returning', async () => {
+    vi.useFakeTimers()
+    let finishEarlier!: (response: Response) => void
+    setGeneratedFetch(
+      vi
+        .fn<typeof fetch>()
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finishEarlier = resolve
+            }),
+        )
+        .mockResolvedValue(Response.json(status({ provider: 'built_in' }))),
+    )
+    renderSettings()
+    await settle()
+    window.dispatchEvent(new Event('focus'))
+    await settle()
+    expect(screen.getByText('On', { exact: true })).not.toBeNull()
+    finishEarlier(Response.json(status()))
+    await settle()
+    expect(screen.getByText('On', { exact: true })).not.toBeNull()
+  })
+
+  test('accepts an earlier successful read when a newer read fails', async () => {
+    vi.useFakeTimers()
+    let finishEarlier!: (response: Response) => void
+    setGeneratedFetch(
+      vi
+        .fn<typeof fetch>()
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finishEarlier = resolve
+            }),
+        )
+        .mockRejectedValue(new Error('disconnected')),
+    )
+    renderSettings()
+    await settle()
+    window.dispatchEvent(new Event('focus'))
+    await settle()
+    finishEarlier(Response.json(status({ provider: 'built_in' })))
+    await settle()
+    expect(screen.getByText('On', { exact: true })).not.toBeNull()
+  })
+
   test.each([
     [true, undefined],
     [false, undefined],

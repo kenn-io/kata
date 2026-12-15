@@ -59,6 +59,9 @@
   let page: AbortController | undefined
   // Fences reads across setup requests and settled restart responses.
   let posts = 0
+  let reads = 0
+  // The newest read whose response was adopted; older responses are dropped.
+  let adopted = 0
   let timer: ReturnType<typeof setTimeout> | undefined
 
   let job = $derived(status?.job)
@@ -119,10 +122,17 @@
   $effect(() => {
     const abort = new AbortController()
     page = abort
+    const visibility = () => {
+      if (document.visibilityState === 'visible') void refresh()
+    }
+    document.addEventListener('visibilitychange', visibility)
+    window.addEventListener('focus', visibility)
     // Reads state such as `posting`, which mustn't restart the page.
     untrack(() => void refresh())
     return () => {
       abort.abort()
+      document.removeEventListener('visibilitychange', visibility)
+      window.removeEventListener('focus', visibility)
       clearTimeout(timer)
     }
   })
@@ -168,6 +178,7 @@
     if (!page || page.signal.aborted || posting) return
     const signal = page.signal
     const readSignal = AbortSignal.any([signal, AbortSignal.timeout(pollMs * 5)])
+    const read = ++reads
     const post = posts
     let next: LocalEmbeddingsStatus | undefined
     try {
@@ -176,8 +187,9 @@
     } catch {
       // Keep polling while setup is under way.
     }
-    if (signal.aborted || post !== posts) return
+    if (signal.aborted || post !== posts || read < adopted) return
     if (next) {
+      adopted = read
       if (
         next.restart_in_progress ||
         next.job?.error !== status?.job?.error ||
