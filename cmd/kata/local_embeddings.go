@@ -123,21 +123,22 @@ type localEmbeddingsRun struct {
 	bindings func(context.Context) ([]db.FederationBinding, error)
 }
 
-// localEmbeddingsRestorable reports whether turning search on again restores a
-// saved choice instead of installing the built-in model.
-func localEmbeddingsRestorable(ctx context.Context, saved config.EmbeddingsConfig, run localEmbeddingsRun) (bool, error) {
+// localEmbeddingsRestore reports whether turning search on again restores a
+// saved, environment, or shared provider, or a direct spoke's hub search alone,
+// instead of installing the built-in model.
+func localEmbeddingsRestore(ctx context.Context, saved config.EmbeddingsConfig, bindings func(context.Context) ([]db.FederationBinding, error)) (restore, hubOnly bool, err error) {
 	if saved.Enabled() || strings.TrimSpace(os.Getenv("KATA_SEARCH_EMBEDDINGS_BASE_URL")) != "" {
-		return true, nil
-	}
-	if spoke, err := hasDirectSpoke(ctx, run.bindings); err != nil || spoke {
-		return spoke, err
+		return true, false, nil
 	}
 	_, listed, serverErr := embedlocal.ServerFor(sharedServerApp)
 	chosen, choiceErr := embedlocal.ChoiceRecorded()
-	if !listed && !chosen && (serverErr != nil || choiceErr != nil) {
-		return false, errors.Join(serverErr, choiceErr)
+	if listed || chosen {
+		return true, false, nil
 	}
-	return listed || chosen, nil
+	if spoke, err := hasDirectSpoke(ctx, bindings); err != nil || spoke {
+		return spoke, spoke, err
+	}
+	return false, false, errors.Join(serverErr, choiceErr)
 }
 
 func hasDirectSpoke(ctx context.Context, list func(context.Context) ([]db.FederationBinding, error)) (bool, error) {
@@ -176,39 +177,21 @@ func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string,
 	if err != nil {
 		return "", err
 	}
-	restore := false
 	if saved.Embeddings.Off {
-		if restore, err = localEmbeddingsRestorable(ctx, saved.Embeddings, run); err != nil {
-			return "", err
-		}
-	}
-	if saved.Embeddings.Off && restore {
-		original := data
-		proposed, err := embeddingsOffConfig(original, false)
+		restore, _, err := localEmbeddingsRestore(ctx, saved.Embeddings, run.bindings)
 		if err != nil {
 			return "", err
 		}
-		applied := false
-		err = run.restart(ctx, func() error {
-			if err := writeConfigSnapshot(path, original, exists, proposed); err != nil {
-				return err
+		if restore {
+			proposed, err := embeddingsOffConfig(data, false)
+			if err != nil {
+				return "", err
 			}
-			applied = true
-			return nil
-		})
-		if err != nil {
-			if applied {
-				restored, restoreErr := restoreConfigSnapshot(path, original, exists, proposed)
-				if restoreErr != nil {
-					return "", errors.Join(err, restoreErr)
-				}
-				if restored {
-					return "", fmt.Errorf("%w; configuration restored", err)
-				}
+			if err := applyLocalEmbeddingsConfig(ctx, run, path, data, exists, proposed); err != nil {
+				return "", err
 			}
-			return "", err
+			return "kept", nil
 		}
-		return "kept", nil
 	}
 	if strings.TrimSpace(os.Getenv("KATA_SEARCH_EMBEDDINGS_BASE_URL")) != "" {
 		return "", errSearchProviderOverride
@@ -260,24 +243,7 @@ func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string,
 			return "", err
 		}
 	}
-	applied := false
-	err = run.restart(ctx, func() error {
-		if err := writeConfigSnapshot(path, original, originalExists, proposed); err != nil {
-			return err
-		}
-		applied = true
-		return nil
-	})
-	if err != nil {
-		if applied {
-			restored, restoreErr := restoreConfigSnapshot(path, original, originalExists, proposed)
-			if restoreErr != nil {
-				return "", errors.Join(err, restoreErr)
-			}
-			if restored {
-				return "", fmt.Errorf("%w; configuration restored", err)
-			}
-		}
+	if err := applyLocalEmbeddingsConfig(ctx, run, path, original, originalExists, proposed); err != nil {
 		return "", err
 	}
 	if next.Embeddings.UsesLocal() {
@@ -286,6 +252,30 @@ func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string,
 		}
 	}
 	return index, nil
+}
+
+// applyLocalEmbeddingsConfig writes proposed as the daemon restarts, and puts
+// original back when the restart fails after the write.
+func applyLocalEmbeddingsConfig(ctx context.Context, run localEmbeddingsRun, path string, original []byte, originalExists bool, proposed []byte) error {
+	applied := false
+	err := run.restart(ctx, func() error {
+		if err := writeConfigSnapshot(path, original, originalExists, proposed); err != nil {
+			return err
+		}
+		applied = true
+		return nil
+	})
+	if err == nil || !applied {
+		return err
+	}
+	restored, restoreErr := restoreConfigSnapshot(path, original, originalExists, proposed)
+	if restoreErr != nil {
+		return errors.Join(err, restoreErr)
+	}
+	if restored {
+		return fmt.Errorf("%w; configuration restored", err)
+	}
+	return err
 }
 
 // sharedServerApp is the name a shared embedding server lists to let Kata use it.
@@ -758,46 +748,26 @@ func (s *localEmbeddingsSetup) checkVector(ctx context.Context) (databaseFailed 
 		return false, nil
 	}
 	if s.embeddings.Off {
-		hubOnly, err := hubOnlyRestore(ctx, s.bindings)
+		// Resolved config hides the saved provider while search is off.
+		path, err := config.DaemonConfigPath()
+		if err != nil {
+			return false, err
+		}
+		data, _, err := readLocalEmbeddingsConfig(path)
+		if err != nil {
+			return false, err
+		}
+		saved, err := config.ParseSearchFile(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}))
+		if err != nil {
+			return false, err
+		}
+		_, hubOnly, err := localEmbeddingsRestore(ctx, saved.Embeddings, s.bindings)
 		if err != nil || hubOnly {
 			return false, err
 		}
 	}
 	err = s.vectorReady(ctx)
 	return err != nil, err
-}
-
-// hubOnlyRestore reports whether turning search on restores hub search alone: a
-// direct spoke with no saved, environment, or shared provider to bring back. Resolved
-// config clears provider fields while search is off, so it reads the saved file.
-func hubOnlyRestore(ctx context.Context, bindings func(context.Context) ([]db.FederationBinding, error)) (bool, error) {
-	if strings.TrimSpace(os.Getenv("KATA_SEARCH_EMBEDDINGS_BASE_URL")) != "" {
-		return false, nil
-	}
-	path, err := config.DaemonConfigPath()
-	if err != nil {
-		return false, err
-	}
-	data, _, err := readLocalEmbeddingsConfig(path)
-	if err != nil {
-		return false, err
-	}
-	saved, err := config.ParseSearchFile(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}))
-	if err != nil {
-		return false, err
-	}
-	if saved.Embeddings.Enabled() {
-		return false, nil
-	}
-	_, listed, serverErr := embedlocal.ServerFor(sharedServerApp)
-	chosen, choiceErr := embedlocal.ChoiceRecorded()
-	if listed || chosen {
-		return false, nil
-	}
-	if serverErr != nil || choiceErr != nil {
-		return false, errors.Join(serverErr, choiceErr)
-	}
-	return hasDirectSpoke(ctx, bindings)
 }
 
 func localEmbeddingsFailureMessage(err error, databaseFailed bool) string {
