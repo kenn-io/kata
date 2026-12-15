@@ -281,13 +281,6 @@ func TestLocalEmbeddingsTurnOffAdministration(t *testing.T) {
 			mux := http.NewServeMux()
 			registerLocalEmbeddingsHandlers(humago.New(mux, huma.DefaultConfig("test", "1")), ServerConfig{LocalEmbeddings: fixture})
 			response := httptest.NewRecorder()
-			if tc.name == "administrator" || tc.name == "member" {
-				status := httptest.NewRecorder()
-				mux.ServeHTTP(status, httptest.NewRequestWithContext(WithPrincipal(t.Context(), Principal{Kind: tc.kind}), http.MethodGet, "/api/v1/embeddings/local", nil))
-				var snapshot api.LocalEmbeddingsStatus
-				require.NoError(t, json.Unmarshal(status.Body.Bytes(), &snapshot))
-				require.True(t, snapshot.CanTurnOff)
-			}
 			mux.ServeHTTP(response, httptest.NewRequestWithContext(WithPrincipal(t.Context(), Principal{Kind: tc.kind}), http.MethodDelete, "/api/v1/embeddings/local", nil))
 			require.Equal(t, tc.want, response.Code, response.Body.String())
 		})

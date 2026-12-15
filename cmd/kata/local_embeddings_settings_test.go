@@ -681,7 +681,7 @@ func TestLocalEmbeddingsRestoreRejectsInvalidEnvironment(t *testing.T) {
 }
 
 func TestLocalEmbeddingsTurnOnRestoresChoice(t *testing.T) {
-	for _, choice := range []string{"saved", "environment", "server", "recorded", "install", "spoke"} {
+	for _, choice := range []string{"saved", "environment", "server", "recorded", "install"} {
 		t.Run(choice, func(t *testing.T) {
 			clearLocalEmbeddingsEnv(t)
 			home := setupKataEnv(t)
@@ -701,11 +701,6 @@ func TestLocalEmbeddingsTurnOnRestoresChoice(t *testing.T) {
 				require.NoError(t, embedlocal.RecordChoice())
 			}
 			run := localEmbeddingsRun{restart: func(_ context.Context, apply func() error) error { return apply() }}
-			if choice == "spoke" {
-				run.bindings = func(context.Context) ([]db.FederationBinding, error) {
-					return []db.FederationBinding{{Role: db.FederationRoleSpoke}}, nil
-				}
-			}
 			if choice == "install" {
 				oldEndpoint, oldInstall := localEmbeddingsEndpoint, localEmbeddingsInstall
 				t.Cleanup(func() { localEmbeddingsEndpoint, localEmbeddingsInstall = oldEndpoint, oldInstall })

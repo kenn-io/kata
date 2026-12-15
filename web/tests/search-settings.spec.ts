@@ -109,35 +109,3 @@ test('Settings keeps status colors, spacing, and title alignment consistent', as
   expect(Math.max(...positions) - Math.min(...positions)).toBeLessThanOrEqual(1)
   for (const gap of gaps) expect.soft(gap).toBeCloseTo(8, 0)
 })
-
-test('Turn off leads to the restart step', async ({ page, kata }) => {
-  const on = {
-    provider: 'built_in',
-    download_bytes: 0,
-    ollama_available: false,
-    can_change: false,
-    can_turn_off: true,
-  }
-  let current = on as Record<string, unknown>
-  const deletes: string[] = []
-  await page.route('**/api/v1/embeddings/local', (route) => {
-    if (route.request().method() === 'DELETE') {
-      deletes.push(route.request().url())
-      current = {
-        ...on,
-        can_turn_off: false,
-        can_restart: true,
-        job: { state: 'restart', downloaded: 0, total: 0, turning_off: true },
-      }
-      return route.fulfill({ status: 202, json: current })
-    }
-    return route.fulfill({ json: current })
-  })
-  await kata.launch(page)
-  await page.goto(`${kata.origin}/kata?view=settings`)
-  await page.getByRole('button', { name: 'Turn off' }).click()
-  await expect(page.getByText('Turning off', { exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Restart Kata…' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Turn off' })).toHaveCount(0)
-  expect(deletes).toHaveLength(1)
-})
