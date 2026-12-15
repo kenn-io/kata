@@ -141,7 +141,16 @@ func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string,
 	if err != nil {
 		return "", err
 	}
-	if saved.Embeddings.Off && (saved.Embeddings.Enabled() || strings.TrimSpace(os.Getenv("KATA_SEARCH_EMBEDDINGS_BASE_URL")) != "") {
+	restore := saved.Embeddings.Enabled() || strings.TrimSpace(os.Getenv("KATA_SEARCH_EMBEDDINGS_BASE_URL")) != ""
+	if saved.Embeddings.Off && !restore {
+		_, listed, serverErr := embedlocal.ServerFor(sharedServerApp)
+		chosen, choiceErr := embedlocal.ChoiceRecorded()
+		if !listed && !chosen && (serverErr != nil || choiceErr != nil) {
+			return "", errors.Join(serverErr, choiceErr)
+		}
+		restore = listed || chosen
+	}
+	if saved.Embeddings.Off && restore {
 		original := data
 		proposed, err := embeddingsOffConfig(original, false)
 		if err != nil {
@@ -519,6 +528,7 @@ func localTOMLComments(node *unstable.Node, out *bytes.Buffer) {
 // registers work with the daemon worker group using its shutdown context.
 type localEmbeddingsSetup struct {
 	embeddings  config.EmbeddingsConfig
+	bindings    func(context.Context) ([]db.FederationBinding, error)
 	embedder    *embedding.Client
 	idle        daemon.IdleForegroundAdmission
 	start       func(func(context.Context)) bool
@@ -529,8 +539,34 @@ type localEmbeddingsSetup struct {
 	restarting  bool
 }
 
+func (s *localEmbeddingsSetup) canTurnOff(ctx context.Context) (bool, error) {
+	if s.embeddings.Off {
+		return false, nil
+	}
+	if s.embeddings.Enabled() {
+		return true, nil
+	}
+	if s.bindings == nil {
+		return false, nil
+	}
+	bindings, err := s.bindings(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, binding := range bindings {
+		if binding.IsDirectSpoke() {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (s *localEmbeddingsSetup) Status(ctx context.Context) (api.LocalEmbeddingsStatus, error) {
 	status := api.LocalEmbeddingsStatus{Provider: "none"}
+	canTurnOff, err := s.canTurnOff(ctx)
+	if err != nil {
+		return status, err
+	}
 	if s.embeddings.UsesLocal() {
 		status.Provider = "built_in"
 		if endpoint, err := localEmbeddingsEndpoint(ctx, embedlocal.Options{SkipOllama: true}); err == nil {
@@ -565,8 +601,8 @@ func (s *localEmbeddingsSetup) Status(ctx context.Context) (api.LocalEmbeddingsS
 	}
 	status.CanRestart, status.RestartInProgress = s.restart != nil && s.job != nil && s.job.State == "restart" && !s.restarting, s.restarting
 	s.mu.Unlock()
-	status.CanChange = status.Provider == "none" && (status.Job == nil || status.Job.State == "failed")
-	status.CanTurnOff = status.Provider != "none" && status.Job == nil && !status.RestartInProgress
+	status.CanChange = status.Provider == "none" && !canTurnOff && (status.Job == nil || status.Job.State == "failed")
+	status.CanTurnOff = canTurnOff && status.Job == nil && !status.RestartInProgress
 	return status, nil
 }
 
@@ -604,13 +640,17 @@ func (s *localEmbeddingsSetup) restartExited(err error) {
 	}
 }
 
-func (s *localEmbeddingsSetup) TurnOff(_ context.Context) error {
+func (s *localEmbeddingsSetup) TurnOff(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.job != nil {
 		return daemon.ErrLocalEmbeddingsBusy
 	}
-	if !s.embeddings.Enabled() {
+	canTurnOff, err := s.canTurnOff(ctx)
+	if err != nil {
+		return err
+	}
+	if !canTurnOff {
 		return daemon.ErrLocalEmbeddingsOff
 	}
 	path, err := config.DaemonConfigPath()

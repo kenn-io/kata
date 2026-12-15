@@ -27,6 +27,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemonruntime"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/telemetry"
 	"go.kenn.io/kata/internal/testenv"
@@ -581,6 +582,49 @@ func TestLocalEmbeddingsTurnOffAndRestore(t *testing.T) {
 	require.False(t, cfg.Embeddings.Off)
 	require.Equal(t, "http://localhost:11434/v1", cfg.Embeddings.BaseURL)
 	require.Equal(t, "example", cfg.Embeddings.Model)
+}
+
+func TestLocalEmbeddingsDirectSpokeTurnOff(t *testing.T) {
+	clearLocalEmbeddingsEnv(t)
+	setupKataEnv(t)
+	setup := &localEmbeddingsSetup{bindings: func(context.Context) ([]db.FederationBinding, error) {
+		return []db.FederationBinding{{Role: db.FederationRoleSpoke}}, nil
+	}}
+	status, err := setup.Status(t.Context())
+	require.NoError(t, err)
+	require.True(t, status.CanTurnOff)
+	require.False(t, status.CanChange)
+	require.NoError(t, setup.TurnOff(t.Context()))
+	cfg, err := config.ReadSearchConfig()
+	require.NoError(t, err)
+	require.True(t, cfg.Embeddings.Off)
+	setup = &localEmbeddingsSetup{embeddings: cfg.Embeddings, bindings: setup.bindings}
+	status, err = setup.Status(t.Context())
+	require.NoError(t, err)
+	require.False(t, status.CanTurnOff)
+	require.ErrorIs(t, setup.TurnOff(t.Context()), daemon.ErrLocalEmbeddingsOff)
+}
+
+func TestLocalEmbeddingsTurnOnRestoresSharedChoice(t *testing.T) {
+	for _, choice := range []string{"server", "recorded"} {
+		t.Run(choice, func(t *testing.T) {
+			clearLocalEmbeddingsEnv(t)
+			home := setupKataEnv(t)
+			if choice == "server" {
+				require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: "http://127.0.0.1:12345/v1", Model: "shared", Dimensions: 4, Apps: []string{"kata"}}))
+			} else {
+				require.NoError(t, embedlocal.RecordChoice())
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[search.embeddings]\noff = true\n"), 0o600))
+			result, err := enableLocalEmbeddings(t.Context(), localEmbeddingsRun{restart: func(_ context.Context, apply func() error) error { return apply() }})
+			require.NoError(t, err)
+			require.Equal(t, "kept", result)
+			cfg, err := config.ReadSearchConfig()
+			require.NoError(t, err)
+			require.False(t, cfg.Embeddings.Off)
+			require.False(t, cfg.Embeddings.Enabled())
+		})
+	}
 }
 
 func TestLocalEmbeddingsTurnOnAfterSharedProviderRemoved(t *testing.T) {

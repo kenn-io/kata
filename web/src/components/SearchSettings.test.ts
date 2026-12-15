@@ -732,6 +732,15 @@ describe('SearchSettings', () => {
       return current as LocalEmbeddingsStatus
     }
 
+    test('shows Turn off for a direct spoke without a local provider', async () => {
+      vi.useFakeTimers()
+      setGeneratedFetch(vi.fn(async () => Response.json(on({ provider: 'none' }))))
+      renderSettings()
+      await settle()
+      expect(screen.getByRole('button', { name: 'Turn off' })).not.toBeNull()
+      expect(screen.queryByRole('button', { name: 'Turn on' })).toBeNull()
+    })
+
     test.each([
       ['a viewer who cannot administer the daemon', false, on()],
       ['a daemon that does not report can_turn_off', true, withoutTurnOff()],

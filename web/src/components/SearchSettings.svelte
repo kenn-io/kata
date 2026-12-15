@@ -120,7 +120,7 @@
   // Indexing keeps polling while failed, so the note clears once a pass succeeds.
   let indexingFailed = $derived(status?.indexing?.failed === true)
 
-  // Turn off sits beside the status once a local provider is active and idle.
+  // Turn off sits beside the status while search by meaning is active and idle.
   // The daemon that answers the read says whether it applies, so one that
   // predates the field never shows it.
   let canTurnOff = $derived(
@@ -160,6 +160,7 @@
       }
     switch (current.provider) {
       case 'none':
+        if (current.can_turn_off) return { kind: 'on' }
         return current.ollama_available || current.download_bytes === 0
           ? { kind: 'downloaded' }
           : {
