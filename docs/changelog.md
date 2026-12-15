@@ -7,6 +7,10 @@ last_edited: 2026-12-14
 All notable changes to kata, grouped by release. Versioned releases start with
 0.5.0; earlier entries are a retroactive project history grouped by ISO week.
 
+## Unreleased
+
+- `kata mcp serve --all` lists `kata_project_create` at startup, so clients that keep the first tool list, such as Codex, can create a project.
+
 ## 0.27.0
 <small>2026-12-14</small>
 

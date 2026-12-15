@@ -71,8 +71,8 @@ type Options struct {
 	EnableTokenAdmin  bool
 	// StartupSections preloads section IDs; empty keeps the loader-only catalog.
 	StartupSections []string
-	// ServeStartup also lists kata_close and kata_projects at startup, so
-	// clients that keep the first tool list can close tasks and list projects.
+	// ServeStartup lists kata_close and kata_projects at startup, plus
+	// kata_project_create in daemon-wide scope, for clients that keep the first list.
 	ServeStartup bool
 	// ObserveToolCall must return immediately; nil disables activity reporting.
 	ObserveToolCall func()

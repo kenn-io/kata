@@ -185,7 +185,7 @@ func TestMCPServePublishesTaskToolsInFirstCatalog(t *testing.T) {
 	for _, name := range []string{"kata_list", "kata_search", "kata_show", "kata_create", "kata_edit", "kata_load_issue_lifecycle"} {
 		require.Contains(t, names, name)
 	}
-	for _, name := range []string{"kata_close", "kata_projects"} {
+	for _, name := range []string{"kata_close", "kata_projects", "kata_project_create"} {
 		require.Contains(t, names, name)
 	}
 

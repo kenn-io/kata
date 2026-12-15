@@ -959,7 +959,7 @@ kata mcp serve \
 ```
 
 The server starts with issue discovery and mutation tools, `kata_close`, and
-`kata_projects`. Section loaders add
+`kata_projects`, plus `kata_project_create` with `--all`. Section loaders add
 other detailed tools as needed. Pass `--workspace` or `--project` for an
 explicit project, `--projects` for a fixed allowlist, or `--all` to use every
 project visible to the selected daemon. The actor stays fixed at startup. See the
