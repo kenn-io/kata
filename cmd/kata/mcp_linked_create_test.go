@@ -140,6 +140,9 @@ func TestMCPScopedCreateFollowsAliasWhenOldNameIsExcluded(t *testing.T) {
 	id, err := resolveScopedCreateProjectID(daemonAPI{ctx: t.Context(), client: daemon.Client(), baseURL: daemon.URL}, workspace, client, scope)
 	require.NoError(t, err)
 	require.Equal(t, int64(42), id)
+	config, err := os.ReadFile(filepath.Join(workspace, ".kata.toml"))
+	require.NoError(t, err)
+	require.Equal(t, "version = 1\n[project]\nname = 'api'\n", string(config))
 }
 
 func TestMCPAllCreatesInLinkedRepository(t *testing.T) {

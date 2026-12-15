@@ -422,7 +422,7 @@ func resolveScopedCreateProjectID(a daemonAPI, start string, client *kataclient.
 		return 0, err
 	}
 	if err == nil && allowed(linked) {
-		return resolveCreateProjectID(a, start)
+		return linked.ID, nil
 	}
 	named, err := resolveFederationProjectByName(a, name)
 	if err != nil && (!errors.As(err, &cliErr) || cliErr.Kind != kindNotFound) {
