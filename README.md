@@ -285,9 +285,6 @@ Codex homes. Contract and available attention hooks are enabled by default;
 use `kata agent-hook install --contract-only` to opt out of attention, or
 `kata init --agent-hooks=codex,pi` for project setup.
 
-[kata-plugin](https://github.com/Dangerboi/kata-plugin) tracks agent plans
-and delegated work in Kata. Kata does not ship or support it.
-
 Print the shorter managed briefing without changing the repository:
 
 ```sh
@@ -311,6 +308,9 @@ Codex SessionStart hooks require structured JSON rather than plain contract
 stdout. For workspace hooks, use `kata init --with-codex-hooks`; see the
 [init reference](docs/reference/cli.md#workspace-initialization) for contract
 deduplication and the separate attention lifecycle.
+
+[kata-plugin](https://github.com/Dangerboi/kata-plugin) tracks agent plans
+and delegated work in Kata. Kata does not ship or support it.
 
 ## Contributing
 
