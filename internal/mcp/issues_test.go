@@ -3,7 +3,6 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -537,42 +536,19 @@ func TestSearchEmptyCatalogHasNoEveryWordHint(t *testing.T) {
 	assert.NotContains(t, out, "hints")
 }
 
-func TestCreateTargetUsesLinkedProjectIdentity(t *testing.T) {
+func TestCreateTargetRejectsLinkedProjectOutsideScope(t *testing.T) {
 	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, map[string]any{"projects": []any{
-			map[string]any{"id": 1, "uid": "01HAAAAAAAAAAAAAAAAAAAAAAA", "name": "renamed-project", "metadata": map[string]any{}, "revision": 1, "created_at": "2026-08-11T00:00:00Z"},
+			map[string]any{"id": 1, "uid": "01HAAAAAAAAAAAAAAAAAAAAAAA", "name": "linked-project", "metadata": map[string]any{}, "revision": 1, "created_at": "2026-08-11T00:00:00Z"},
 			map[string]any{"id": 2, "uid": "01HBBBBBBBBBBBBBBBBBBBBBBB", "name": "other-project", "metadata": map[string]any{}, "revision": 1, "created_at": "2026-08-11T00:00:00Z"},
 		}})
 	}))
 	t.Cleanup(daemon.Close)
 	client, err := kataclient.NewWithHTTPClient(daemon.URL, daemon.Client())
 	require.NoError(t, err)
-	h := toolHandlers{options: Options{Client: client, Scope: NewAllScope(), ResolveCreateProject: func(context.Context) (int64, error) { return 1, nil }}}
-	project, err := h.issueCreateTarget(t.Context(), "")
-	require.NoError(t, err)
-	require.Equal(t, "renamed-project", project.Name)
-	_, err = h.createTarget(t.Context(), "")
-	require.ErrorContains(t, err, "require project")
-	project, err = h.issueCreateTarget(t.Context(), "other-project")
-	require.NoError(t, err)
-	require.Equal(t, "other-project", project.Name)
 	allowed, err := NewAllowlistScope([]ProjectIdentity{{ID: 2, UID: "01HBBBBBBBBBBBBBBBBBBBBBBB", Name: "other-project"}})
 	require.NoError(t, err)
-	h.options.Scope = allowed
+	h := toolHandlers{options: Options{Client: client, Scope: allowed, ResolveCreateProject: func(context.Context) (int64, error) { return 1, nil }}}
 	_, err = h.issueCreateTarget(t.Context(), "")
 	require.ErrorContains(t, err, "require project")
-	h.options.Scope = NewAllScope()
-	h.options.ResolveCreateProject = func(context.Context) (int64, error) { return 3, nil }
-	_, err = h.issueCreateTarget(t.Context(), "")
-	require.ErrorContains(t, err, "require project")
-}
-
-func TestCreateTargetReportsLinkedProjectResolutionError(t *testing.T) {
-	resolutionErr := errors.New("daemon unavailable")
-	h := toolHandlers{options: Options{Scope: NewAllScope(), ResolveCreateProject: func(context.Context) (int64, error) {
-		return 0, resolutionErr
-	}}}
-	_, err := h.issueCreateTarget(t.Context(), "")
-	require.ErrorContains(t, err, "multi-project operations require project")
-	require.ErrorIs(t, err, resolutionErr)
 }

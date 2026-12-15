@@ -504,11 +504,12 @@ func TestMCPServeHTTPTokenEnvMustBeSet(t *testing.T) {
 func TestMCPServeAllProjectsServesDaemonWideScope(t *testing.T) {
 	setupKataEnv(t)
 	t.Setenv("KATA_AUTHOR", "example-agent")
-	t.Chdir(t.TempDir())
+	var requests int
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if serveMCPTestHealth(writer, request) {
 			return
 		}
+		requests++
 		http.Error(writer, "unexpected project resolution", http.StatusInternalServerError)
 	}))
 	t.Cleanup(daemon.Close)
@@ -521,6 +522,7 @@ func TestMCPServeAllProjectsServesDaemonWideScope(t *testing.T) {
 	command.SetContext(context.WithValue(t.Context(), internalclient.BaseURLKey{}, daemon.URL))
 
 	require.NoError(t, command.Execute())
+	require.Zero(t, requests, "daemon-wide startup must not resolve the current workspace")
 }
 
 func TestMCPServeRenewsAdvertisedAutostartDaemon(t *testing.T) {
