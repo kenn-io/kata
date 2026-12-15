@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"runtime"
 	"strconv"
 	"strings"
 
@@ -226,14 +225,23 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 		}
 		commentErr := project.comment(bs, actor, comment, handle)
 		hints := blockingCycleHints(cmd, edited)
-		if commentErr != nil && len(hints) == 0 {
-			return commentErr
+		if commentErr != nil {
+			if len(hints) == 0 {
+				return commentErr
+			}
+			// Report one failure, retaining the committed edit's recovery advice
+			// in the error envelope even when the comment error wraps a cliError.
+			failure := *cliErrorForErr(commentErr, true)
+			failure.Message = commentErr.Error()
+			if currentOutputMode() == outputJSON || !flags.Quiet {
+				for _, hint := range hints {
+					failure.Hint = strings.TrimSpace(failure.Hint + " " + hint.Message)
+				}
+			}
+			return &failure
 		}
 		bs, hintErr := reportHint(cmd, bs, hints...)
-		if err := printMutationWithApplied(cmd, bs, nil, project.name); err != nil || hintErr != nil {
-			return errors.Join(commentErr, hintErr, err)
-		}
-		return commentErr
+		return errors.Join(hintErr, printMutationWithApplied(cmd, bs, nil, project.name))
 	}
 	return cmd
 }
@@ -255,13 +263,9 @@ func blockingCycleHints(cmd *cobra.Command, edited *generated.EditIssueResponseB
 			}
 			flag, peer = "--remove-blocked-by", path[0].UID
 		}
-		commands, err := retryCommand(cmd, "edit", []string{flag, peer}, nil)
+		next, err := retryCommand(cmd, "edit", []string{flag, peer}, []string{"as"})
 		if err != nil {
 			continue
-		}
-		next := commands.POSIX
-		if runtime.GOOS == "windows" {
-			next = commands.PowerShell
 		}
 		refs := make([]string, 0, len(path)+1)
 		for _, ref := range path {

@@ -10,15 +10,17 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestEditBlockingCycleUndo(t *testing.T) {
-	env, dir, _ := setupCLIWorkspace(t)
+	env, dir, pid := setupCLIWorkspace(t)
 	a := createIssueViaHTTPFull(t, env, dir, "Order parts")
 	b := createIssueViaHTTPFull(t, env, dir, "Pack boxes")
 	c := createIssueViaHTTPFull(t, env, dir, "Ship order")
@@ -26,6 +28,16 @@ func TestEditBlockingCycleUndo(t *testing.T) {
 		_, stderr, err := runCLIWithErr(t, env, dir, "edit", edge[0], "--blocks", edge[1])
 		require.NoError(t, err)
 		assert.Empty(t, stderr)
+	}
+	t.Setenv("KATA_AUTHOR", "other-worker")
+	_, err := env.DB.EnableProjectFederation(t.Context(), pid, "tester")
+	require.NoError(t, err)
+	for _, issue := range []createdIssue{a, c} {
+		_, err := env.DB.AcquireClaim(t.Context(), db.AcquireClaimParams{
+			ProjectID: pid, IssueRef: issue.UID, ClaimKind: "hard", Now: time.Now().UTC(),
+			Principal: db.ClaimPrincipal{HolderInstanceUID: env.DB.InstanceUID(), Holder: "tester", ClientKind: "cli"},
+		})
+		require.NoError(t, err)
 	}
 	path := "kata#" + c.ShortID + " → kata#" + a.ShortID + " → kata#" + b.ShortID + " → kata#" + c.ShortID
 	for _, tc := range []struct {
@@ -68,7 +80,7 @@ func TestEditBlockingCycleUndo(t *testing.T) {
 			}
 			require.NotEmpty(t, next)
 			undo := retryShellArgs(t, next)
-			assert.Equal(t, append(want, "--", tc.subject), undo)
+			assert.Equal(t, append(want, "--as", "tester", "--", tc.subject), undo)
 			_, stderr, err = executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL), undo...)
 			require.NoError(t, err, stderr)
 			assert.Contains(t, runCLI(t, env, dir, "ready", "--agent"), a.ShortID)
@@ -94,10 +106,25 @@ func TestEditBlockingCycleOutput(t *testing.T) {
 		http.Error(w, "unavailable", http.StatusServiceUnavailable)
 		return true
 	})
-	out, stderr, err = runCLIAgainst(t, proxy, dir, "edit", b, "--blocks", a, "--comment", "follow-up")
-	require.ErrorContains(t, err, "comment")
-	assert.Contains(t, out, b)
-	assert.Contains(t, stderr, "Hint: open blocking cycle kata#"+b+" → kata#"+a+" → kata#"+b)
+	for _, mode := range []string{"--agent", "--json"} {
+		out, stderr, err = runCLIAgainst(t, proxy, dir, "edit", b, "--blocks", a, "--comment", "follow-up", mode)
+		require.ErrorContains(t, err, "comment")
+		assert.Empty(t, out)
+		assert.Contains(t, stderr, "open blocking cycle kata#"+b+" → kata#"+a+" → kata#"+b)
+		assert.Contains(t, stderr, "--remove-blocks")
+		if mode == "--agent" {
+			assert.Contains(t, stderr, "ERR edit")
+		} else {
+			var failure struct {
+				Error struct {
+					Hint string `json:"hint"`
+				} `json:"error"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(stderr), &failure))
+			assert.Contains(t, failure.Error.Hint, "open blocking cycle")
+		}
+		runCLI(t, env, dir, "edit", b, "--remove-blocks", a)
+	}
 }
 
 func TestEditBodySources(t *testing.T) {

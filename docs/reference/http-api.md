@@ -347,11 +347,12 @@ parents, and when the advisory lookup fails.
 Starting in API `0.134.0`, a successful issue PATCH can include
 `blocking_cycles`. Each `path` starts with the blocker and blocked issue of
 a newly added link. Each issue blocks the next, and the last blocks the
-first. The daemon reports one visible path per such link through open
+first. The daemon reports up to one visible path per such link through open
 issues, as seen after commit. Concurrent edits can change that result.
 Repeated links and paths through closed or hidden issues do not qualify.
-The daemon omits the field if no paths qualify or if any lookup fails,
-including when a host denies access during the search.
+The search skips branches a mounted host denies. It stops after 256 issue
+visits across all added links and returns any paths found so far. The
+daemon omits the field if it finds no qualifying paths or a lookup fails.
 
 `api_schema_version` is **optional in the schema** even though current daemons
 always send it. A version-detection field has to survive version skew, so a

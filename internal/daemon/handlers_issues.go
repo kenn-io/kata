@@ -657,13 +657,9 @@ func editIssueHandler(cfg ServerConfig) func(context.Context, *api.EditIssueRequ
 		// pointing at the LAST event for callers that only expected one.
 		// Issue-scoped callers receive the typed projection of every event;
 		// unscoped callers keep the raw stored batch.
-		responseEvents := result.Events
-		projectedEvents, scoped, err := scopedMutationEvents(ctx, cfg.DB, result.Events)
+		responseEvents, allowed, err := scopedMutationEvents(ctx, cfg.DB, result.Events)
 		if err != nil {
 			return nil, err
-		}
-		if scoped {
-			responseEvents = projectedEvents
 		}
 		if len(responseEvents) > 0 {
 			out.Body.Events = make([]db.Event, len(responseEvents))
@@ -681,17 +677,17 @@ func editIssueHandler(cfg ServerConfig) func(context.Context, *api.EditIssueRequ
 		// field-only PATCH it functionally is.
 		if linksDeltaRequestsAnyOp(in.Body.LinksDelta) {
 			out.Body.Changes = buildLinkChanges(result.Changes)
-			out.Body.BlockingCycles = blockingCyclesForEdit(ctx, cfg.DB, result)
+			out.Body.BlockingCycles = blockingCyclesForEdit(ctx, cfg.DB, result, allowed)
 		}
 		return out, nil
 	}
 }
 
 // Only consider links actually inserted by this edit and still visible after
-// commit. A failed read or host authorization drops the entire advisory.
-func blockingCyclesForEdit(ctx context.Context, store db.Storage, result db.EditIssueAtomicResult) []api.BlockingCycle {
+// commit. A failed lookup drops the advisory without failing the edit.
+func blockingCyclesForEdit(ctx context.Context, store db.Storage, result db.EditIssueAtomicResult, allowed map[int64]struct{}) []api.BlockingCycle {
 	subject, changes := result.Issue, result.Changes
-	if subject.Status != "open" || len(changes.BlocksAdded)+len(changes.BlockedByAdded) == 0 {
+	if subject.Status != "open" {
 		return nil
 	}
 	type edge struct{ from, to string }
@@ -710,20 +706,34 @@ func blockingCyclesForEdit(ctx context.Context, store db.Storage, result db.Edit
 		return nil
 	}
 	ctx = isolateHostAccess(ctx)
-	w, err := newGraphWalk(ctx, store, subject, true)
-	if err != nil {
-		return nil
-	}
+	w := newGraphWalk(store, subject, allowed)
 	links, err := w.links(ctx, subject.ID)
 	if err != nil {
 		return nil
 	}
+	// A cycle needs both directions at the subject. Avoid walking a whole
+	// downstream chain when adding its first blocker.
+	var incoming, outgoing bool
+	for _, link := range links {
+		if link.Type == "blocks" {
+			incoming = incoming || link.ToIssueID == subject.ID
+			outgoing = outgoing || link.FromIssueID == subject.ID
+		}
+	}
+	if !incoming || !outgoing {
+		return nil
+	}
+	// Bound synchronous work across all additions, including cached revisits.
+	remaining := 256
 	var cycles []api.BlockingCycle
 	for _, link := range links {
+		if remaining == 0 {
+			break
+		}
 		if link.Type != "blocks" || !added[edge{link.FromIssueUID, link.ToIssueUID}] {
 			continue
 		}
-		path, err := w.blockingPath(ctx, link)
+		path, err := w.blockingPath(ctx, link, &remaining)
 		if err != nil {
 			return nil
 		}

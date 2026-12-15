@@ -1197,15 +1197,21 @@ type MutationOutput struct {
 	PreviousOwner *string         `json:"previous_owner,omitempty"`
 }
 
+// BlockingCycleSummary starts with the added edge. The last issue blocks the first.
+type BlockingCycleSummary struct {
+	Path []LinkPeerSummary `json:"path"`
+}
+
 // EditOutput preserves every ordered event and applied relationship change.
 type EditOutput struct {
-	Project ProjectIdentity     `json:"project"`
-	Issue   IssueSummary        `json:"issue"`
-	Changed bool                `json:"changed"`
-	Reused  *bool               `json:"reused,omitempty"`
-	Event   *EventSummary       `json:"event,omitempty"`
-	Events  []EventSummary      `json:"events"`
-	Changes *LinkChangesSummary `json:"changes,omitempty"`
+	Project        ProjectIdentity        `json:"project"`
+	Issue          IssueSummary           `json:"issue"`
+	Changed        bool                   `json:"changed"`
+	Reused         *bool                  `json:"reused,omitempty"`
+	Event          *EventSummary          `json:"event,omitempty"`
+	Events         []EventSummary         `json:"events"`
+	Changes        *LinkChangesSummary    `json:"changes,omitempty"`
+	BlockingCycles []BlockingCycleSummary `json:"blocking_cycles,omitempty"`
 }
 
 // CommentOutput reports the appended or reused comment.

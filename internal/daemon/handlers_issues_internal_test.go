@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
@@ -24,26 +25,26 @@ func TestEditBlockingCyclePostCommitRead(t *testing.T) {
 	require.NoError(t, err)
 	result, err := store.EditIssueAtomic(ctx, db.EditIssueAtomicParams{IssueID: b.ID, Actor: "tester", AddBlocks: []int64{a.ID}})
 	require.NoError(t, err)
-	require.Len(t, blockingCyclesForEdit(ctx, store, result), 1)
+	require.Len(t, blockingCyclesForEdit(ctx, store, result, nil), 1)
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	assert.Empty(t, blockingCyclesForEdit(canceled, store, result))
+	assert.Empty(t, blockingCyclesForEdit(canceled, store, result, nil))
 
 	// A concurrent removal leaves a return path but no longer a cycle.
 	_, err = store.EditIssueAtomic(ctx, db.EditIssueAtomicParams{IssueID: b.ID, Actor: "tester", RemoveBlocks: []int64{a.ID}})
 	require.NoError(t, err)
-	assert.Empty(t, blockingCyclesForEdit(ctx, store, result))
+	assert.Empty(t, blockingCyclesForEdit(ctx, store, result, nil))
 }
 
 func TestEditBlockingCycleHostAccess(t *testing.T) {
-	for _, mode := range []string{"allow", "deny ID", "deny UID"} {
+	for _, mode := range []string{"allow", "deny ID", "deny UID", "mixed ID", "mixed UID"} {
 		t.Run(mode, func(t *testing.T) {
 			store, public, private := auditRenderStore(t)
 			host := denyProjectHost{}
 			switch mode {
-			case "deny ID":
+			case "deny ID", "mixed ID":
 				host.deniedID = private.ID
-			case "deny UID":
+			case "deny UID", "mixed UID":
 				host.deniedUID = private.UID
 			}
 			var chain []db.Issue
@@ -58,11 +59,26 @@ func TestEditBlockingCycleHostAccess(t *testing.T) {
 				}
 				chain = append(chain, issue)
 			}
+			var visible db.Issue
+			if strings.HasPrefix(mode, "mixed") {
+				var err error
+				visible, _, err = store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: public.ID, Title: "Alternate", Author: "tester"})
+				require.NoError(t, err)
+				// Both hidden branches come first. Refusing one must neither
+				// authorize the other nor suppress the later visible path.
+				for _, edge := range [][2]int64{{chain[0].ID, chain[2].ID}, {chain[0].ID, visible.ID}, {visible.ID, chain[3].ID}} {
+					_, err := store.CreateLink(t.Context(), db.CreateLinkParams{
+						FromIssueID: edge[0], ToIssueID: edge[1], Type: "blocks", Author: "tester",
+					})
+					require.NoError(t, err)
+				}
+			}
 			state := &hostAccessState{controller: host, authorized: true, request: HostAccessRequest{
 				Operation: HostOperation{ID: "editIssue", ProjectIDs: []int64{public.ID}, ProjectUIDs: []string{public.UID}},
 			}}
 			ctx := context.WithValue(t.Context(), hostAccessStateContextKey{}, state)
-			in := &api.EditIssueRequest{ProjectTarget: api.ProjectTarget{ProjectID: public.ID}, Ref: chain[3].ShortID}
+			in := &api.EditIssueRequest{Ref: chain[3].ShortID}
+			in.ProjectID = public.ID
 			in.Body.Actor = "tester"
 			in.Body.LinksDelta = &api.LinksDelta{AddBlocks: []string{chain[0].ShortID}}
 			out, err := editIssueHandler(ServerConfig{DB: store, Broadcaster: NewEventBroadcaster()})(ctx, in)
@@ -70,6 +86,13 @@ func TestEditBlockingCycleHostAccess(t *testing.T) {
 			require.True(t, out.Body.Changed)
 			assert.Equal(t, []int64{public.ID}, state.request.Operation.ProjectIDs)
 			assert.Equal(t, []string{public.UID}, state.request.Operation.ProjectUIDs)
+			if visible.ID != 0 {
+				require.Len(t, out.Body.BlockingCycles, 1)
+				path := out.Body.BlockingCycles[0].Path
+				require.Len(t, path, 3)
+				assert.Equal(t, visible.UID, path[2].UID)
+				return
+			}
 			if mode != "allow" {
 				assert.Empty(t, out.Body.BlockingCycles)
 				return
@@ -80,6 +103,106 @@ func TestEditBlockingCycleHostAccess(t *testing.T) {
 			assert.Equal(t, private.Name+"#"+chain[1].ShortID, path[2].QualifiedID)
 		})
 	}
+}
+
+type blockingCycleStore struct {
+	db.Storage
+	extra                 []db.Link
+	issueReads, linkReads int
+}
+
+func (s *blockingCycleStore) IssueByID(_ context.Context, id int64) (db.Issue, error) {
+	s.issueReads++
+	return db.Issue{ID: id, UID: fmt.Sprint(id), ProjectID: 1, Status: "open"}, nil
+}
+
+func (s *blockingCycleStore) ProjectByID(context.Context, int64) (db.Project, error) {
+	return db.Project{ID: 1, Name: "example"}, nil
+}
+
+func cycleTestLink(from, to int64) db.Link {
+	return db.Link{Type: "blocks", FromIssueID: from, ToIssueID: to, FromIssueUID: fmt.Sprint(from), ToIssueUID: fmt.Sprint(to)}
+}
+
+func (s *blockingCycleStore) LinksByIssue(_ context.Context, id int64) ([]db.Link, error) {
+	s.linkReads++
+	// Materialize only the requested neighbors in the chain 1 → … → 1001.
+	var links []db.Link
+	if id > 1 && id <= 1001 {
+		links = append(links, cycleTestLink(id-1, id))
+	}
+	if id <= 1000 {
+		links = append(links, cycleTestLink(id, id+1))
+	}
+	for _, link := range s.extra {
+		if link.FromIssueID == id || link.ToIssueID == id {
+			links = append(links, link)
+		}
+	}
+	return links, nil
+}
+
+func TestEditBlockingCycleReadBudget(t *testing.T) {
+	store := &blockingCycleStore{}
+	result := db.EditIssueAtomicResult{Issue: db.Issue{ID: 1, UID: "1", ProjectID: 1, Status: "open"}}
+	result.Changes.BlocksAdded = []db.PeerIdentity{{UID: "2", Status: "open"}}
+	check := func(name string, cycles, maxReads int) {
+		t.Helper()
+		store.issueReads, store.linkReads = 0, 0
+		got := blockingCyclesForEdit(t.Context(), store, result, nil)
+		t.Logf("%s: %d issue reads, %d link reads", name, store.issueReads, store.linkReads)
+		assert.Len(t, got, cycles)
+		assert.LessOrEqual(t, store.issueReads, maxReads)
+		assert.LessOrEqual(t, store.linkReads, maxReads+1)
+	}
+	check("no incoming link", 0, 0)
+	store.extra = append(store.extra, cycleTestLink(1002, 1))
+	check("long chain", 0, 256)
+	store.extra = append(store.extra, cycleTestLink(1, 3))
+	result.Changes.BlocksAdded = append(result.Changes.BlocksAdded, db.PeerIdentity{UID: "3", Status: "open"})
+	check("two additions", 0, 256)
+	store.extra = append(store.extra, cycleTestLink(30, 1))
+	check("two short cycles", 2, 30)
+}
+
+type cycleScopeStore struct {
+	db.Storage
+	membershipReads int
+}
+
+func (s *cycleScopeStore) IssueScopedMembers(ctx context.Context, scope db.APITokenScope) ([]db.Issue, error) {
+	s.membershipReads++
+	return s.Storage.IssueScopedMembers(ctx, scope)
+}
+
+func TestEditBlockingCycleSharesEventScope(t *testing.T) {
+	store, project, _ := auditRenderStore(t)
+	root, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Root", Author: "tester"})
+	require.NoError(t, err)
+	child, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Child", Author: "tester"})
+	require.NoError(t, err)
+	for _, kind := range []string{"parent", "blocks"} {
+		_, err := store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: child.ID, ToIssueID: root.ID, Type: kind, Author: "tester"})
+		require.NoError(t, err)
+	}
+	expires := time.Now().UTC().Add(time.Hour)
+	token, _, err := store.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
+		PlaintextToken: "worker-token", Actor: "tester", AdminActor: db.BootstrapActor, ExpiresAt: &expires,
+		Scope: &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: project.UID, RootIssueUID: root.UID},
+	})
+	require.NoError(t, err)
+	ctx := WithPrincipal(t.Context(), Principal{
+		Kind: PrincipalDBToken, Actor: token.Actor, TokenID: token.ID, Scope: token.Scope, ExpiresAt: token.ExpiresAt,
+	})
+	counted := &cycleScopeStore{Storage: store}
+	in := &api.EditIssueRequest{Ref: root.ShortID}
+	in.ProjectID = project.ID
+	in.Body.Actor = "tester"
+	in.Body.LinksDelta = &api.LinksDelta{AddBlocks: []string{child.ShortID}}
+	out, err := editIssueHandler(ServerConfig{DB: counted, Broadcaster: NewEventBroadcaster()})(ctx, in)
+	require.NoError(t, err)
+	require.Len(t, out.Body.BlockingCycles, 1)
+	assert.Equal(t, 1, counted.membershipReads)
 }
 
 type lookalikeQueryRecordingStore struct {

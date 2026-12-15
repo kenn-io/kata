@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -193,14 +192,7 @@ func pollEvents(ctx context.Context, client *http.Client, baseURL string, opts e
 }
 
 func eventsResetNextCommand(cmd *cobra.Command, resetAfterID int64) (string, error) {
-	commands, err := retryCommand(cmd, "events", []string{"--after", strconv.FormatInt(resetAfterID, 10)}, []string{"all", "project-id", "limit"})
-	if err != nil {
-		return "", err
-	}
-	if runtime.GOOS == "windows" {
-		return commands.PowerShell, nil
-	}
-	return commands.POSIX, nil
+	return retryCommand(cmd, "events", []string{"--after", strconv.FormatInt(resetAfterID, 10)}, []string{"all", "project-id", "limit"})
 }
 
 func eventsResetMessage(next string) string {

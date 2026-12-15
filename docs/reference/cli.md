@@ -1086,12 +1086,18 @@ If a new `--blocks` or `--blocked-by` link forms a visible cycle of open
 issues, the edit succeeds. None of those issues can become ready while the
 cycle stays open. Kata prints the path and an undo command on stderr. Keep
 the link if the cycle is intentional. The command uses the peer's ULID and
-your default actor. Supply `--as` or `--teammate` again if needed. A mounted
-host can require access to all projects to remove a link.
+preserves an explicit `--as` so you can undo the link while holding a lease.
+A mounted host can require access to all projects to remove a link.
 
 `--quiet` hides the hint and still prints the issue ref. Even with `--quiet`,
 `--json` includes `blocking_cycles` and a `blocking_cycle` entry in `hints`
-for each reported path. The web UI, TUI, and MCP do not display this hint.
+for each reported path. If a follow-up `--comment` fails, the edit remains
+committed. Kata reports only the error, with the cycle and undo command in
+the error hint.
+
+MCP's `kata_edit` returns `blocking_cycles` only for paths entirely within
+the server's startup scope. The web UI and TUI do not show this hint.
+Issue creation and imports do not check for cycles.
 
 Move between projects:
 

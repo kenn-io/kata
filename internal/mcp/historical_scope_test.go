@@ -93,6 +93,32 @@ func mcpFixedScopeFixture(t *testing.T) (*sqlitestore.Store, *mcpMoveBeforeWrite
 	session := connectTestServerWithOptions(t, Options{Client: client, Scope: scope, Actor: "worker", Version: "test"})
 	return store, wrapped, session, source, target, excluded, issue
 }
+func TestFixedMCPScopeFiltersBlockingCycles(t *testing.T) {
+	store, _, session, source, target, excluded, subject := mcpFixedScopeFixture(t)
+	create := func(project db.Project) db.Issue {
+		issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Task", Author: "worker"})
+		require.NoError(t, err)
+		return issue
+	}
+	visible, peer, hidden := create(target), create(source), create(excluded)
+	for _, edge := range [][2]db.Issue{{visible, subject}, {peer, hidden}, {hidden, subject}} {
+		_, err := store.CreateLink(t.Context(), db.CreateLinkParams{
+			FromIssueID: edge[0].ID, ToIssueID: edge[1].ID, Type: "blocks", Author: "worker",
+		})
+		require.NoError(t, err)
+	}
+	out := callAdministrationTool(t, session, "kata_edit", map[string]any{
+		"ref":        source.Name + "#" + subject.ShortID,
+		"add_blocks": []string{target.Name + "#" + visible.ShortID, source.Name + "#" + peer.ShortID},
+	})
+	require.Equal(t, true, out["changed"])
+	require.NotContains(t, string(mustJSON(t, out)), hidden.UID)
+	require.Equal(t, []any{map[string]any{"path": []any{
+		map[string]any{"uid": subject.UID, "ref": subject.ShortID, "qualified_ref": source.Name + "#" + subject.ShortID, "status": "open"},
+		map[string]any{"uid": visible.UID, "ref": visible.ShortID, "qualified_ref": target.Name + "#" + visible.ShortID, "status": "open"},
+	}}}, out["blocking_cycles"])
+}
+
 func mcpMoveOutside(t *testing.T, store db.Storage, source, excluded db.Project, issue db.Issue) {
 	t.Helper()
 	_, err := store.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: excluded.ID, IfMatchRev: issue.Revision, Actor: "worker"})

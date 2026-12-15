@@ -51,25 +51,18 @@ type graphWalk struct {
 	linksByIssue map[int64][]db.Link
 	hidden       map[int64]struct{}
 	allowed      map[int64]struct{}
-	scoped       bool
 }
 
-func newGraphWalk(ctx context.Context, store db.Storage, source db.Issue, hideDone bool) (*graphWalk, error) {
-	allowed, scoped, err := issueScopedAllowedIDSet(ctx, store)
-	if err != nil {
-		return nil, err
-	}
+func newGraphWalk(store db.Storage, source db.Issue, allowed map[int64]struct{}) *graphWalk {
 	return &graphWalk{
 		store:        store,
 		sourceID:     source.ID,
-		hideDone:     hideDone,
 		issueByID:    map[int64]db.Issue{source.ID: source},
 		projectByID:  map[int64]db.Project{},
 		linksByIssue: map[int64][]db.Link{},
 		hidden:       map[int64]struct{}{},
 		allowed:      allowed,
-		scoped:       scoped,
-	}, nil
+	}
 }
 
 func buildReachableIssueGraph(
@@ -82,10 +75,12 @@ func buildReachableIssueGraph(
 	if err != nil {
 		return nil, err
 	}
-	w, err := newGraphWalk(ctx, store, source, opts.HideDone)
+	allowed, _, err := issueScopedAllowedIDSet(ctx, store)
 	if err != nil {
 		return nil, err
 	}
+	w := newGraphWalk(store, source, allowed)
+	w.hideDone = opts.HideDone
 
 	dist, err := w.traverse(ctx, depth)
 	if err != nil {
@@ -140,7 +135,7 @@ func (w *graphWalk) issue(ctx context.Context, issueID int64) (db.Issue, bool, e
 	if _, ok := w.hidden[issueID]; ok {
 		return db.Issue{}, false, nil
 	}
-	if w.scoped {
+	if w.allowed != nil {
 		if _, ok := w.allowed[issueID]; !ok {
 			w.hidden[issueID] = struct{}{}
 			return db.Issue{}, false, nil
@@ -244,27 +239,30 @@ func (w *graphWalk) traverse(ctx context.Context, depth parsedGraphDepth) (map[i
 
 // blockingPath follows outgoing blocks links from the blocked issue back to
 // its blocker. Return the added edge first, without repeating the blocker.
-func (w *graphWalk) blockingPath(ctx context.Context, edge db.Link) ([]api.IssueRef, error) {
+func (w *graphWalk) blockingPath(ctx context.Context, edge db.Link, remaining *int) ([]api.IssueRef, error) {
 	previous := map[int64]int64{edge.ToIssueID: 0}
 	queue := []int64{edge.ToIssueID}
 	for len(queue) > 0 {
+		*remaining--
 		id := queue[0]
 		queue = queue[1:]
-		issue, ok, err := w.issue(ctx, id)
+		// A refused scope expansion must never authorize a sibling probe.
+		probe := isolateHostAccess(ctx)
+		issue, ok, err := w.issue(probe, id)
+		if err == nil && ok && hostAccessGoverns(probe) {
+			_, err = authorizeHostProjectScope(probe, []int64{issue.ProjectID}, []string{issue.ProjectUID}, false)
+		}
 		if err != nil {
+			if denied, ok := errors.AsType[*api.APIError](err); ok && denied.Code == "not_found" {
+				continue
+			}
 			return nil, err
 		}
 		if !ok || issue.Status != "open" {
 			continue
 		}
-		// The graph checks numeric IDs. Hosts can also restrict project UIDs.
-		if hostAccessGoverns(ctx) {
-			if _, err := authorizeHostProjectScope(ctx, nil, []string{issue.ProjectUID}, false); err != nil {
-				return nil, err
-			}
-		}
 		if id == edge.FromIssueID {
-			var path []api.IssueRef
+			path := make([]api.IssueRef, 0)
 			for at := id; at != 0; at = previous[at] {
 				member := w.issueByID[at]
 				project, err := w.project(ctx, member.ProjectID)
@@ -276,7 +274,10 @@ func (w *graphWalk) blockingPath(ctx context.Context, edge db.Link) ([]api.Issue
 			slices.Reverse(path[1:])
 			return path, nil
 		}
-		links, err := w.links(ctx, id)
+		if len(queue) >= *remaining {
+			continue
+		}
+		links, err := w.links(probe, id)
 		if err != nil {
 			return nil, err
 		}
@@ -287,6 +288,9 @@ func (w *graphWalk) blockingPath(ctx context.Context, edge db.Link) ([]api.Issue
 			if _, seen := previous[link.ToIssueID]; !seen {
 				previous[link.ToIssueID] = id
 				queue = append(queue, link.ToIssueID)
+				if len(queue) == *remaining {
+					break
+				}
 			}
 		}
 	}
