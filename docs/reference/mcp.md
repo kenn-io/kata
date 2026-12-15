@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-12-14
+last_edited: 2026-12-15
 ---
 
 # Model Context Protocol server
@@ -487,6 +487,12 @@ assignment expiry and previous owner when present. When a timed claim on an open
 owner, priority, relationship, scheduling, and generic metadata changes. Keep
 issue-field or relationship changes separate from metadata changes in distinct
 `kata_edit` calls so one failed request cannot leave a partial edit.
+
+When `add_blocks` or `add_blocked_by` creates a cycle of open issues,
+`kata_edit` succeeds and can return `blocking_cycles`. Each `path` starts
+with the new link's blocker and blocked issue. Each issue blocks the next,
+and the last blocks the first. Kata omits paths unless it can verify that
+every issue is within the server's startup scope.
 
 For issue-field edits, pass `expected_content_revision` from `kata_show` to reject the entire edit if the title or body changed since that read. Zero is valid; omit the field for an unconditional edit. The guard requires daemon API 0.53.0 or newer and cannot guard metadata edits. MCP issue reads include `content_revision`, but on older daemons it appears as 0 and is not meaningful. A guarded edit that resolves to no issue-field or relationship write is refused rather than checked. After a conflict, re-read and compare the issue before retrying; a previous attempt may have succeeded even if its response was lost.
 

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
@@ -66,7 +65,7 @@ func TestEditBlockingCycleHostAccess(t *testing.T) {
 				require.NoError(t, err)
 				// Both hidden branches come first. Refusing one must neither
 				// authorize the other nor suppress the later visible path.
-				for _, edge := range [][2]int64{{chain[0].ID, chain[2].ID}, {chain[0].ID, visible.ID}, {visible.ID, chain[3].ID}} {
+				for _, edge := range [][2]int64{{chain[1].ID, chain[3].ID}, {chain[0].ID, visible.ID}, {visible.ID, chain[3].ID}} {
 					_, err := store.CreateLink(t.Context(), db.CreateLinkParams{
 						FromIssueID: edge[0], ToIssueID: edge[1], Type: "blocks", Author: "tester",
 					})
@@ -142,7 +141,7 @@ func (s *blockingCycleStore) LinksByIssue(_ context.Context, id int64) ([]db.Lin
 	return links, nil
 }
 
-func TestEditBlockingCycleReadBudget(t *testing.T) {
+func TestEditBlockingCycleTraversal(t *testing.T) {
 	store := &blockingCycleStore{}
 	result := db.EditIssueAtomicResult{Issue: db.Issue{ID: 1, UID: "1", ProjectID: 1, Status: "open"}}
 	result.Changes.BlocksAdded = []db.PeerIdentity{{UID: "2", Status: "open"}}
@@ -157,12 +156,18 @@ func TestEditBlockingCycleReadBudget(t *testing.T) {
 	}
 	check("no incoming link", 0, 0)
 	store.extra = append(store.extra, cycleTestLink(1002, 1))
-	check("long chain", 0, 256)
+	check("only incoming branch needed", 0, 1)
 	store.extra = append(store.extra, cycleTestLink(1, 3))
 	result.Changes.BlocksAdded = append(result.Changes.BlocksAdded, db.PeerIdentity{UID: "3", Status: "open"})
-	check("two additions", 0, 256)
+	check("two additions share the incoming branch", 0, 1)
 	store.extra = append(store.extra, cycleTestLink(30, 1))
 	check("two short cycles", 2, 30)
+	result.Changes.BlocksAdded = nil
+	result.Changes.BlockedByAdded = []db.PeerIdentity{{UID: "30", Status: "open"}}
+	check("stop at the last target", 1, 30)
+	store.extra = append(store.extra, cycleTestLink(1001, 1))
+	result.Changes.BlockedByAdded = append(result.Changes.BlockedByAdded, db.PeerIdentity{UID: "1001", Status: "open"})
+	check("short and long cycles", 2, 1000)
 }
 
 type cycleScopeStore struct {
@@ -177,27 +182,15 @@ func (s *cycleScopeStore) IssueScopedMembers(ctx context.Context, scope db.APITo
 
 func TestEditBlockingCycleSharesEventScope(t *testing.T) {
 	store, project, _ := auditRenderStore(t)
-	root, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Root", Author: "tester"})
+	root := createScopedAuthIssue(t, store, project.ID, "Root", nil)
+	child := createScopedAuthIssue(t, store, project.ID, "Child", &root)
+	_, err := store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: child.ID, ToIssueID: root.ID, Type: "blocks", Author: "worker-a"})
 	require.NoError(t, err)
-	child, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Child", Author: "tester"})
-	require.NoError(t, err)
-	for _, kind := range []string{"parent", "blocks"} {
-		_, err := store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: child.ID, ToIssueID: root.ID, Type: kind, Author: "tester"})
-		require.NoError(t, err)
-	}
-	expires := time.Now().UTC().Add(time.Hour)
-	token, _, err := store.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
-		PlaintextToken: "worker-token", Actor: "tester", AdminActor: db.BootstrapActor, ExpiresAt: &expires,
-		Scope: &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: project.UID, RootIssueUID: root.UID},
-	})
-	require.NoError(t, err)
-	ctx := WithPrincipal(t.Context(), Principal{
-		Kind: PrincipalDBToken, Actor: token.Actor, TokenID: token.ID, Scope: token.Scope, ExpiresAt: token.ExpiresAt,
-	})
+	ctx := withScopedAuthorizationTestPrincipal(t, store, project, root)
 	counted := &cycleScopeStore{Storage: store}
 	in := &api.EditIssueRequest{Ref: root.ShortID}
 	in.ProjectID = project.ID
-	in.Body.Actor = "tester"
+	in.Body.Actor = "worker-a"
 	in.Body.LinksDelta = &api.LinksDelta{AddBlocks: []string{child.ShortID}}
 	out, err := editIssueHandler(ServerConfig{DB: counted, Broadcaster: NewEventBroadcaster()})(ctx, in)
 	require.NoError(t, err)

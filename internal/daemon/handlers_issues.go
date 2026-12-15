@@ -714,34 +714,36 @@ func blockingCyclesForEdit(ctx context.Context, store db.Storage, result db.Edit
 	// A cycle needs both directions at the subject. Avoid walking a whole
 	// downstream chain when adding its first blocker.
 	var incoming, outgoing bool
+	forward, reverse := make(map[int64]bool), make(map[int64]bool)
 	for _, link := range links {
-		if link.Type == "blocks" {
-			incoming = incoming || link.ToIssueID == subject.ID
-			outgoing = outgoing || link.FromIssueID == subject.ID
+		if link.Type != "blocks" {
+			continue
+		}
+		inserted := added[edge{link.FromIssueUID, link.ToIssueUID}]
+		if link.ToIssueID == subject.ID {
+			incoming = true
+			if inserted {
+				forward[link.FromIssueID] = true
+			}
+		} else {
+			outgoing = true
+			if inserted {
+				reverse[link.ToIssueID] = true
+			}
 		}
 	}
 	if !incoming || !outgoing {
 		return nil
 	}
-	// Bound synchronous work across all additions, including cached revisits.
-	remaining := 256
-	var cycles []api.BlockingCycle
-	for _, link := range links {
-		if remaining == 0 {
-			break
-		}
-		if link.Type != "blocks" || !added[edge{link.FromIssueUID, link.ToIssueUID}] {
-			continue
-		}
-		path, err := w.blockingPath(ctx, link, &remaining)
-		if err != nil {
-			return nil
-		}
-		if len(path) > 0 {
-			cycles = append(cycles, api.BlockingCycle{Path: path})
-		}
+	blockedBy, err := w.blockingCycles(ctx, forward, false)
+	if err != nil {
+		return nil
 	}
-	return cycles
+	blocks, err := w.blockingCycles(ctx, reverse, true)
+	if err != nil {
+		return nil
+	}
+	return append(blockedBy, blocks...)
 }
 
 // linksDeltaRequiresAllProjectsBeforeResolution identifies relationship

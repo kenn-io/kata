@@ -232,7 +232,13 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 			// Report one failure, retaining the committed edit's recovery advice
 			// in the error envelope even when the comment error wraps a cliError.
 			failure := *cliErrorForErr(commentErr, true)
-			failure.Message = commentErr.Error()
+			if transport, ok := errors.AsType[*daemonTransportError](commentErr); ok && transport.mutationOutcomeUnknown() {
+				// The POST may have landed. Keep the transport diagnostic
+				// instead of suggesting a potentially duplicate comment.
+				failure.Message = "edit succeeded but could not confirm --comment: " + failure.Message
+			} else {
+				failure.Message = commentErr.Error()
+			}
 			if currentOutputMode() == outputJSON || !flags.Quiet {
 				for _, hint := range hints {
 					failure.Hint = strings.TrimSpace(failure.Hint + " " + hint.Message)
@@ -263,7 +269,7 @@ func blockingCycleHints(cmd *cobra.Command, edited *generated.EditIssueResponseB
 			}
 			flag, peer = "--remove-blocked-by", path[0].UID
 		}
-		next, err := retryCommand(cmd, "edit", []string{flag, peer}, []string{"as"})
+		next, err := retryCommand(cmd, "edit", []string{flag, peer}, []string{"as", "teammate"})
 		if err != nil {
 			continue
 		}

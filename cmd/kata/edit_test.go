@@ -41,13 +41,16 @@ func TestEditBlockingCycleUndo(t *testing.T) {
 	}
 	path := "kata#" + c.ShortID + " → kata#" + a.ShortID + " → kata#" + b.ShortID + " → kata#" + c.ShortID
 	for _, tc := range []struct {
-		flag, subject, peer, mode string
+		flag, subject, peer, mode, teammate string
 	}{
-		{"blocks", c.ShortID, a.UID, "--agent"},
-		{"blocked-by", a.UID, c.UID, "--json"},
+		{"blocks", c.ShortID, a.UID, "--agent", "reviewer-7"},
+		{"blocked-by", a.UID, c.UID, "--json", ""},
 	} {
 		t.Run(tc.flag, func(t *testing.T) {
-			args := []string{"edit", tc.subject, "--" + tc.flag, tc.peer, "--as", "tester", tc.mode}
+			if tc.teammate == "" {
+				t.Setenv("KATA_TEAMMATE", "bad/handle")
+			}
+			args := []string{"edit", tc.subject, "--" + tc.flag, tc.peer, "--as", "tester", "--teammate=" + tc.teammate, tc.mode}
 			args = append(args, selectProjectResolutionRemote(t, env, dir, env.URL, "named")...)
 			want := []string{"edit", "--remove-" + tc.flag, tc.peer, "--daemon", "example-remote", "--workspace", dir, tc.mode}
 			if tc.mode == "--json" {
@@ -80,7 +83,7 @@ func TestEditBlockingCycleUndo(t *testing.T) {
 			}
 			require.NotEmpty(t, next)
 			undo := retryShellArgs(t, next)
-			assert.Equal(t, append(want, "--as", "tester", "--", tc.subject), undo)
+			assert.Equal(t, append(want, "--as", "tester", "--teammate", tc.teammate, "--", tc.subject), undo)
 			_, stderr, err = executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL), undo...)
 			require.NoError(t, err, stderr)
 			assert.Contains(t, runCLI(t, env, dir, "ready", "--agent"), a.ShortID)
@@ -125,6 +128,21 @@ func TestEditBlockingCycleOutput(t *testing.T) {
 		}
 		runCLI(t, env, dir, "edit", b, "--remove-blocks", a)
 	}
+
+	truncated := interceptingProxy(t, env, func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/comments") {
+			return false
+		}
+		w.Header().Set("Content-Length", "10")
+		_, _ = w.Write([]byte("{"))
+		return true
+	})
+	_, stderr, err = runCLIAgainst(t, truncated, dir, "edit", b, "--blocks", a, "--comment", "follow-up", "--json")
+	require.Error(t, err)
+	assert.Contains(t, stderr, "mutation result may be unknown")
+	assert.NotContains(t, stderr, "retry with: kata comment")
+	assert.Contains(t, stderr, "open blocking cycle")
+	assert.Contains(t, stderr, "--remove-blocks")
 }
 
 func TestEditBodySources(t *testing.T) {

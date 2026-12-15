@@ -237,15 +237,20 @@ func (w *graphWalk) traverse(ctx context.Context, depth parsedGraphDepth) (map[i
 	return dist, nil
 }
 
-// blockingPath follows outgoing blocks links from the blocked issue back to
-// its blocker. Return the added edge first, without repeating the blocker.
-func (w *graphWalk) blockingPath(ctx context.Context, edge db.Link, remaining *int) ([]api.IssueRef, error) {
-	previous := map[int64]int64{edge.ToIssueID: 0}
-	queue := []int64{edge.ToIssueID}
-	for len(queue) > 0 {
-		*remaining--
+// Search once from the edited issue for all added blockers, or follow
+// incoming links in reverse for all newly blocked peers.
+func (w *graphWalk) blockingCycles(ctx context.Context, targets map[int64]bool, reverse bool) ([]api.BlockingCycle, error) {
+	var cycles []api.BlockingCycle
+	previous := map[int64]int64{w.sourceID: 0}
+	queue := []int64{w.sourceID}
+	for len(queue) > 0 && len(targets) > 0 {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		id := queue[0]
 		queue = queue[1:]
+		target := targets[id]
+		delete(targets, id)
 		// A refused scope expansion must never authorize a sibling probe.
 		probe := isolateHostAccess(ctx)
 		issue, ok, err := w.issue(probe, id)
@@ -261,7 +266,7 @@ func (w *graphWalk) blockingPath(ctx context.Context, edge db.Link, remaining *i
 		if !ok || issue.Status != "open" {
 			continue
 		}
-		if id == edge.FromIssueID {
+		if target {
 			path := make([]api.IssueRef, 0)
 			for at := id; at != 0; at = previous[at] {
 				member := w.issueByID[at]
@@ -271,30 +276,36 @@ func (w *graphWalk) blockingPath(ctx context.Context, edge db.Link, remaining *i
 				}
 				path = append(path, issueRefFromDB(member, project.Name))
 			}
+			// Put the new blocker first, then follow the return path
+			// starting at the blocked issue.
+			if reverse {
+				slices.Reverse(path)
+			}
 			slices.Reverse(path[1:])
-			return path, nil
-		}
-		if len(queue) >= *remaining {
-			continue
+			cycles = append(cycles, api.BlockingCycle{Path: path})
+			if len(targets) == 0 {
+				break
+			}
 		}
 		links, err := w.links(probe, id)
 		if err != nil {
 			return nil, err
 		}
 		for _, link := range links {
-			if link.Type != "blocks" || link.FromIssueID != id {
+			from, to := link.FromIssueID, link.ToIssueID
+			if reverse {
+				from, to = to, from
+			}
+			if link.Type != "blocks" || from != id {
 				continue
 			}
-			if _, seen := previous[link.ToIssueID]; !seen {
-				previous[link.ToIssueID] = id
-				queue = append(queue, link.ToIssueID)
-				if len(queue) == *remaining {
-					break
-				}
+			if _, seen := previous[to]; !seen {
+				previous[to] = id
+				queue = append(queue, to)
 			}
 		}
 	}
-	return nil, nil
+	return cycles, nil
 }
 
 func (w *graphWalk) linksForReached(ctx context.Context, dist map[int64]int) ([]db.Link, error) {
