@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
-# Generate federation TUI SVG screenshots from disposable simulated daemons.
+# Generate TUI and federation TUI SVG screenshots from disposable simulated daemons.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 FREEZE_CFG="$SCRIPT_DIR/freeze.json"
+NORMALIZE_ANSI="$SCRIPT_DIR/normalize-ansi.py"
 OUTPUT_DIR="$REPO_ROOT/docs/assets/screenshots"
 WIDTH=120
 HEIGHT=30
-SESSION="kata-docs-$$"
 DEMO_HUB_AUTH_VALUE="demo-hub-auth-value"
 
 usage() {
     cat <<EOF
 Usage: $(basename "$0") [--out DIR]
 
-Generate federation enrollment screenshots into DIR/federation-tui.
+Generate TUI hero and federation enrollment screenshots into DIR.
 The workflow uses only temporary demo daemons and simulated project data.
 EOF
 }
@@ -46,10 +46,6 @@ require_cmd() {
     fi
 }
 
-shell_quote() {
-    printf "%q" "$1"
-}
-
 wait_for_log() {
     local file="$1"
     local pattern="$2"
@@ -60,58 +56,36 @@ wait_for_log() {
         fi
         sleep 0.1
     done
+    if [[ -f "$file" ]]; then
+        sed -n '1,120p' "$file" >&2
+    fi
     echo "ERROR: timed out waiting for $pattern in $file" >&2
-    [[ -f "$file" ]] && sed -n '1,120p' "$file" >&2
     exit 1
 }
 
-tmux_cmd() {
-    tmux -L "$SESSION" -f /dev/null "$@"
-}
-
-wait_until() {
-    local pattern="$1"
-    local timeout="${2:-30}"
-    for _ in $(seq 1 "$((timeout * 10))"); do
-        if tmux_cmd capture-pane -pt "$SESSION" | grep -q "$pattern"; then
-            return 0
-        fi
-        sleep 0.1
-    done
-    echo "ERROR: timed out waiting for TUI pattern: $pattern" >&2
-    tmux_cmd capture-pane -pt "$SESSION" >&2 || true
-    exit 1
-}
-
-send() {
-    tmux_cmd send-keys -t "$SESSION" "$@"
-}
-
-capture() {
+render_svg() {
     local name="$1"
-    local dir
-    dir="$OUTPUT_DIR/$(dirname "$name")"
-    mkdir -p "$dir"
-    tmux_cmd capture-pane -pet "$SESSION" | \
-        freeze -o "$OUTPUT_DIR/${name}.svg" --language ansi -c "$FREEZE_CFG"
+    local frame="$FRAMES_DIR/${name}.ansi"
+    local out="$OUTPUT_DIR/${name}.svg"
+    if [[ ! -s "$frame" ]]; then
+        echo "ERROR: missing or empty captured ANSI frame: $frame" >&2
+        exit 1
+    fi
+    mkdir -p "$(dirname "$out")"
+    python3 "$NORMALIZE_ANSI" <"$frame" |
+        freeze -o "$out" --language ansi -c "$FREEZE_CFG"
+    if [[ ! -s "$out" ]]; then
+        echo "ERROR: freeze produced an empty SVG: $out" >&2
+        exit 1
+    fi
     echo "captured ${name}.svg"
-}
-
-normalize_svg_assets() {
-    # Perl, not Bash, expands $ENV below.
-    # shellcheck disable=SC2016
-    find "$OUTPUT_DIR" -name '*.svg' -print0 |
-        KATA_DOCS_HUB_PORT="$HUB_PORT" xargs -0 perl -0pi -e '
-            my $hub_authority = quotemeta("127.0.0.1:$ENV{KATA_DOCS_HUB_PORT}");
-            s/$hub_authority/demo-hub.localhost:7777/g;
-            s/01[0-9A-HJKMNP-TV-Z]{24}/01D3M0D3M0D3M0D3M0D3M0D3/g;
-        '
 }
 
 create_demo_issue() {
     local title="$1"
     shift
     KATA_HOME="$SPOKE_HOME" \
+    KATA_DB="$SPOKE_HOME/kata.db" \
     KATA_AUTHOR=demo-operator \
         "$KATA_BIN" --workspace "$SPOKE_WS" create "$title" --agent "$@" |
         awk '/^OK create / {print $3}'
@@ -119,11 +93,8 @@ create_demo_issue() {
 
 cleanup() {
     set +e
-    if tmux_cmd has-session -t "$SESSION" 2>/dev/null; then
-        tmux_cmd kill-session -t "$SESSION" 2>/dev/null
-    fi
-    if [[ -n "${SPOKE_HOME:-}" && -n "${KATA_BIN:-}" ]]; then
-        KATA_HOME="$SPOKE_HOME" "$KATA_BIN" daemon stop >/dev/null 2>&1
+    if [[ -n "${SPOKE_HOME:-}" && -n "${KATA_BIN:-}" && -x "${KATA_BIN:-}" ]]; then
+        KATA_HOME="$SPOKE_HOME" KATA_DB="$SPOKE_HOME/kata.db" "$KATA_BIN" daemon stop >/dev/null 2>&1
     fi
     if [[ -n "${HUB_PID:-}" ]]; then
         kill "$HUB_PID" >/dev/null 2>&1
@@ -134,21 +105,41 @@ cleanup() {
 trap cleanup EXIT
 
 require_cmd go
-require_cmd tmux
+require_cmd python3
 require_cmd freeze
 
+# Preserve explicit binary overrides, then scrub every inherited KATA_*
+# variable before building or launching either disposable daemon so caller
+# overrides like KATA_DB, KATA_DSN, KATA_SERVER, or KATA_AUTH_TOKEN cannot
+# leak into temporary demo daemons or touch a developer's database.
+KATA_BIN_OVERRIDE="${KATA_BIN:-}"
+CAPTURE_BIN_OVERRIDE="${KATA_DOCS_TUI_CAPTURE_BIN:-}"
+while IFS= read -r env_name; do
+    case "$env_name" in
+        KATA_*)
+            unset "$env_name"
+            ;;
+    esac
+done < <(compgen -e)
+
 TMP_ROOT="$(mktemp -d)"
-KATA_BIN="${KATA_BIN:-$TMP_ROOT/kata}"
+KATA_BIN="${KATA_BIN_OVERRIDE:-$TMP_ROOT/kata}"
+CAPTURE_BIN="${CAPTURE_BIN_OVERRIDE:-$TMP_ROOT/docs-tui-screenshots}"
 SPOKE_HOME="$TMP_ROOT/spoke-home"
 HUB_HOME="$TMP_ROOT/hub-home"
 SPOKE_WS="$TMP_ROOT/spoke-workspace"
 HUB_WS="$TMP_ROOT/hub-workspace"
+FRAMES_DIR="$TMP_ROOT/frames"
 HUB_LOG="$TMP_ROOT/hub.log"
 
-mkdir -p "$SPOKE_HOME" "$HUB_HOME" "$SPOKE_WS" "$HUB_WS" "$OUTPUT_DIR"
+mkdir -p "$SPOKE_HOME" "$HUB_HOME" "$SPOKE_WS" "$HUB_WS" "$FRAMES_DIR" "$OUTPUT_DIR"
 
+BUILD_GOFLAGS="${GOFLAGS:+$GOFLAGS }-buildvcs=false"
 if [[ ! -x "$KATA_BIN" ]]; then
-    GOFLAGS=-buildvcs=false go -C "$REPO_ROOT" build -o "$KATA_BIN" ./cmd/kata
+    GOFLAGS="$BUILD_GOFLAGS" go -C "$REPO_ROOT" build -o "$KATA_BIN" ./cmd/kata
+fi
+if [[ ! -x "$CAPTURE_BIN" ]]; then
+    GOFLAGS="$BUILD_GOFLAGS" go -C "$REPO_ROOT" build -o "$CAPTURE_BIN" ./cmd/docs-tui-screenshots
 fi
 
 cat >"$HUB_HOME/config.toml" <<EOF
@@ -157,20 +148,23 @@ token = "$DEMO_HUB_AUTH_VALUE"
 trust_private_network = true
 EOF
 
-KATA_HOME="$HUB_HOME" "$KATA_BIN" daemon start --foreground --listen 127.0.0.1:0 >"$HUB_LOG" 2>&1 &
+KATA_HOME="$HUB_HOME" \
+KATA_DB="$HUB_HOME/kata.db" \
+    "$KATA_BIN" daemon start --foreground --listen 127.0.0.1:0 >"$HUB_LOG" 2>&1 &
 HUB_PID=$!
 wait_for_log "$HUB_LOG" "kata daemon: listening on"
 HUB_BOUND="$(sed -n 's/.*kata daemon: listening on //p' "$HUB_LOG" | tail -n 1)"
-HUB_PORT="${HUB_BOUND##*:}"
 HUB_URL="http://${HUB_BOUND}"
 
 KATA_HOME="$HUB_HOME" \
+KATA_DB="$HUB_HOME/kata.db" \
 KATA_SERVER="$HUB_URL" \
 KATA_AUTH_TOKEN="$DEMO_HUB_AUTH_VALUE" \
 KATA_ALLOW_INSECURE=1 \
     "$KATA_BIN" --workspace "$HUB_WS" init --project demo-hub-project >/dev/null
 
 KATA_HOME="$SPOKE_HOME" \
+KATA_DB="$SPOKE_HOME/kata.db" \
 KATA_AUTHOR=demo-operator \
     "$KATA_BIN" --workspace "$SPOKE_WS" init --project demo-spoke-project >/dev/null
 
@@ -227,58 +221,36 @@ create_demo_issue \
     --label operations >/dev/null
 
 KATA_HOME="$SPOKE_HOME" \
+KATA_DB="$SPOKE_HOME/kata.db" \
 KATA_AUTHOR=demo-operator \
     "$KATA_BIN" --workspace "$SPOKE_WS" edit "$parent_ref" \
     --priority 0 \
     --agent >/dev/null
 
-tmux_cmd new-session -d -s "$SESSION" -x "$WIDTH" -y "$HEIGHT"
-tmux_cmd set-option -g default-terminal "tmux-256color"
-tmux_cmd set-option -ga terminal-overrides ",*:Tc"
+env -u NO_COLOR \
+    KATA_HOME="$SPOKE_HOME" \
+    KATA_DB="$SPOKE_HOME/kata.db" \
+    KATA_AUTHOR=demo-operator \
+    KATA_DEMO_HUB_AUTH="$DEMO_HUB_AUTH_VALUE" \
+    KATA_COLOR_MODE=dark \
+    "$CAPTURE_BIN" \
+        --out "$FRAMES_DIR" \
+        --workspace "$SPOKE_WS" \
+        --project demo-spoke-project \
+        --initial-issue "$parent_ref" \
+        --hub-daemon demo-hub \
+        --hub-authority "$HUB_BOUND" \
+        --width "$WIDTH" \
+        --height "$HEIGHT"
 
-RUN_TUI="env -u NO_COLOR KATA_HOME=$(shell_quote "$SPOKE_HOME") KATA_AUTHOR=demo-operator KATA_DEMO_HUB_AUTH=$(shell_quote "$DEMO_HUB_AUTH_VALUE") KATA_COLOR_MODE=dark $(shell_quote "$KATA_BIN") --workspace $(shell_quote "$SPOKE_WS") --project demo-spoke-project tui $(shell_quote "$parent_ref")"
-send "$RUN_TUI" Enter
-wait_until "ship federation TUI enrollment"
-send "Escape"
-wait_until "review remote daemon catalog config"
-send "Right"
-wait_until "show selected spoke project everywhere"
-sleep 0.3
-capture "tui/hero"
-
-send "F"
-wait_until "kata / federation"
-wait_until "selected project: demo-spoke-project"
-sleep 0.3
-capture "federation-tui/list"
-
-send "n"
-wait_until "Select local spoke project"
-send "Enter"
-wait_until "Select hub daemon"
-sleep 0.3
-capture "federation-tui/select-hub"
-
-send "j"
-send "Enter"
-wait_until "Select hub project"
-wait_until "demo-hub-project"
-sleep 0.3
-capture "federation-tui/select-hub-project"
-
-send "Enter"
-wait_until "Enrollment Preview"
-wait_until "Operation: adopt existing local project"
-sleep 0.3
-capture "federation-tui/preview"
-
-send "Enter"
-wait_until "Confirm Adoption"
-send "demo-spoke-project"
-send "Enter"
-wait_until "Enrollment Result" 45
-sleep 0.5
-capture "federation-tui/result"
-normalize_svg_assets
+for name in \
+    tui/hero \
+    federation-tui/list \
+    federation-tui/select-hub \
+    federation-tui/select-hub-project \
+    federation-tui/preview \
+    federation-tui/result; do
+    render_svg "$name"
+done
 
 echo "Generated federation TUI screenshots in $OUTPUT_DIR"

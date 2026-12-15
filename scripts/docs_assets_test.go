@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
 var docsAssets = []string{
@@ -311,81 +313,85 @@ done
 	}
 }
 
-func TestFederationScreenshotGeneratorConnectsToListenerAuthority(t *testing.T) {
+func TestFederationScreenshotGeneratorProducesNormalizedSVGs(t *testing.T) {
 	requireDocsScriptTools(t)
-	for _, command := range []string{"freeze", "tmux"} {
+	for _, command := range []string{"go", "python3", "freeze"} {
 		if _, err := exec.LookPath(command); err != nil {
+			if os.Getenv("KATA_REQUIRE_DOCS_SCREENSHOT_TOOLS") != "" {
+				require.NoError(t, err, "%s must be installed when KATA_REQUIRE_DOCS_SCREENSHOT_TOOLS is set", command)
+			}
 			t.Skipf("%s not available: %v", command, err)
 		}
 	}
 
 	tempDir := t.TempDir()
 	outputDir := filepath.Join(tempDir, "output")
-	fakeKata := filepath.Join(tempDir, "kata")
-	//nolint:gosec // test-owned shell fixture must be executable.
-	require.NoError(t, os.WriteFile(fakeKata, []byte(`#!/usr/bin/env bash
-set -euo pipefail
-if [[ " $* " == *" daemon start --foreground "* ]]; then
-  printf 'kata daemon: listening on 127.0.0.1:45678\n'
-  trap 'exit 0' TERM INT
-  while :; do sleep 1; done
-fi
-if [[ " $* " == *" init "* && -n "${KATA_SERVER:-}" && "$KATA_SERVER" != "http://127.0.0.1:45678" ]]; then
-  printf 'unexpected live docs daemon authority: %s\n' "$KATA_SERVER" >&2
-  exit 9
-fi
-if [[ " $* " == *" create "* ]]; then
-  printf 'OK create abc4\n'
-  exit 0
-fi
-if [[ " $* " == *" tui "* ]]; then
-  if [[ "${!#}" != "abc4" ]]; then
-    printf 'docs TUI was not opened at the generated issue ref: %s\n' "${!#}" >&2
-    exit 10
-  fi
-  printf '%s\n' 'ship federation TUI enrollment'
-  IFS= read -r -n 1 _ || true
-  printf '%s\n' 'review remote daemon catalog config'
-  IFS= read -r -n 1 _ || true
-  printf '%s\n' \
-    'Project: demo-spoke-project' \
-    'show selected spoke project everywhere' \
-    'kata / federation' \
-    'selected project: demo-spoke-project' \
-    'Select local spoke project' \
-    'Select hub daemon' \
-    'Select hub project' \
-    'demo-hub-project' \
-    'Enrollment Preview' \
-    'Operation: adopt existing local project' \
-    'Confirm Adoption' \
-    'Enrollment Result'
-  trap 'exit 0' TERM INT
-  while :; do sleep 1; done
-fi
-exit 0
-`), 0o700))
+	inheritedHome := filepath.Join(tempDir, "inherited-home")
+	sentinelDB := filepath.Join(tempDir, "sentinel.db")
+
+	sentinelStore, err := sqlitestore.Open(t.Context(), sentinelDB)
+	require.NoError(t, err)
+	require.NoError(t, sentinelStore.Close())
+	sentinelBefore, err := os.ReadFile(sentinelDB) //nolint:gosec // test-owned sentinel path under TempDir
+	require.NoError(t, err)
 
 	script := filepath.Join("..", "docs", "screenshots", "generate-federation-tui.sh")
 	cmd := exec.CommandContext(t.Context(), "bash", script, "--out", outputDir) //nolint:gosec // fixed repository script and TempDir output
 	cmd.Dir = filepath.Join("..", "scripts")
-	cmd.Env = append(envWithout("KATA_BIN", "KATA_SERVER", "KATA_AUTH_TOKEN", "KATA_HOME"),
-		"KATA_BIN="+fakeKata,
+	cmd.Env = docsScreenshotTestEnv(
+		"KATA_HOME="+inheritedHome,
+		"KATA_DB="+sentinelDB,
+		"KATA_SERVER=http://127.0.0.1:1",
+		"KATA_AUTH_TOKEN=inherited-auth-value",
+		"KATA_DAEMON=inherited-daemon",
 	)
 	output, err := cmd.CombinedOutput()
 	require.NoError(t, err, string(output))
-	for _, asset := range []string{
+
+	sentinelAfter, err := os.ReadFile(sentinelDB) //nolint:gosec // test-owned sentinel path under TempDir
+	require.NoError(t, err)
+	assert.Equal(t, sentinelBefore, sentinelAfter, "inherited KATA_DB sentinel database must remain unchanged")
+	assert.NoFileExists(t, sentinelDB+"-wal")
+	assert.NoFileExists(t, sentinelDB+"-shm")
+	assert.NoDirExists(t, inheritedHome)
+	verifyStore, err := sqlitestore.Open(t.Context(), sentinelDB)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = verifyStore.Close() })
+	projects, err := verifyStore.ListProjects(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, projects, "sentinel database must not receive demo projects")
+
+	rawULID := regexp.MustCompile(`01[0-9A-HJKMNP-TV-Z]{24}`)
+	ephemeralLoopback := regexp.MustCompile(`127\.0\.0\.1:\d+`)
+	expectedSVGs := []string{
 		"tui/hero.svg",
 		"federation-tui/list.svg",
 		"federation-tui/select-hub.svg",
 		"federation-tui/select-hub-project.svg",
 		"federation-tui/preview.svg",
 		"federation-tui/result.svg",
-	} {
-		info, err := os.Stat(filepath.Join(outputDir, asset))
-		require.NoError(t, err)
-		assert.Positive(t, info.Size())
 	}
+	contents := make(map[string]string, len(expectedSVGs))
+	for _, asset := range expectedSVGs {
+		raw, readErr := os.ReadFile(filepath.Join(outputDir, asset)) //nolint:gosec // test-owned path under TempDir
+		require.NoError(t, readErr, asset)
+		text := string(raw)
+		assert.NotEmpty(t, text, asset)
+		assert.Contains(t, text, "<svg", asset)
+		assert.Contains(t, text, "</svg>", asset)
+		assert.False(t, ephemeralLoopback.MatchString(text), "%s leaked ephemeral loopback hub port", asset)
+		assert.False(t, rawULID.MatchString(text), "%s leaked raw ULID", asset)
+		contents[asset] = text
+	}
+
+	assert.Contains(t, contents["tui/hero.svg"], "ship federation TUI enrollment")
+	assert.Contains(t, contents["tui/hero.svg"], "show selected spoke project everywhere")
+	assert.Contains(t, contents["federation-tui/list.svg"], "demo-spoke-project")
+	assert.Contains(t, contents["federation-tui/select-hub.svg"], "demo-hub.localhost:7777")
+	assert.Contains(t, contents["federation-tui/select-hub-project.svg"], "demo-hub-project")
+	assert.Contains(t, contents["federation-tui/preview.svg"], "demo-hub.localhost:7777")
+	assert.Contains(t, contents["federation-tui/result.svg"], "adopted")
+	assert.Contains(t, contents["federation-tui/result.svg"], "demo-operator")
 }
 
 func requireDocsScriptTools(t *testing.T) {
@@ -414,6 +420,44 @@ func envWithout(names ...string) []string {
 		}
 	}
 	return filtered
+}
+
+func docsScreenshotTestEnv(extra ...string) []string {
+	allowed := []string{
+		"PATH",
+		"HOME",
+		"TMPDIR",
+		"TMP",
+		"TEMP",
+		"USER",
+		"LOGNAME",
+		"LANG",
+		"LC_ALL",
+		"LC_CTYPE",
+		"GOPATH",
+		"GOMODCACHE",
+		"GOCACHE",
+		"GOTMPDIR",
+		"GOFLAGS",
+		"GOENV",
+		"CGO_ENABLED",
+		"GOPROXY",
+		"GONOSUMDB",
+		"GOPRIVATE",
+		"CC",
+		"CXX",
+		"SSL_CERT_FILE",
+		"SSL_CERT_DIR",
+		"NIX_SSL_CERT_FILE",
+		"XDG_CACHE_HOME",
+	}
+	env := make([]string, 0, len(allowed)+len(extra))
+	for _, name := range allowed {
+		if value, ok := os.LookupEnv(name); ok {
+			env = append(env, name+"="+value)
+		}
+	}
+	return append(env, extra...)
 }
 
 func initDocsTestRepo(t *testing.T, repo string) {
