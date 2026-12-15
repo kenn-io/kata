@@ -2231,8 +2231,8 @@ either family. Exclusions take precedence. See
 [event type filters](http-api.md#event-type-filters) for cursor behavior.
 
 When a filtered poll scans past the last displayed event, human output prints
-`resume with --after N`. Use that cursor with the same filters, even if the
-page showed no events.
+a command to resume with the new cursor, scope, and filters. Use it even if
+the page showed no events.
 
 When `--after` predates a purge or scope reset, or sits past the daemon's
 current head, one-shot `kata events` sets `reset_required`, returns no events,

@@ -398,11 +398,12 @@ For example, `?type=issue.&type=project.&exclude_type=issue.commented`
 returns issue and project events except comments. To hide only cron run
 activity, use `?exclude_type=cron.run.`.
 
-Resume polls with `next_after_id`, even on an empty page. An unrestricted
-feed filters before applying `limit`. If no events match, the cursor advances
-to the captured head. Restricted feeds can return fewer matches while the
-cursor advances over scanned rows. When reconnecting to a stream, repeat the
-same filters with the last received event ID.
+Resume global and project feeds with `next_after_id`, even on an empty page.
+An unrestricted feed filters before applying `limit`. If no events match, the
+cursor advances to the captured head. Restricted feeds scan rows for resets
+before filtering, so you may need several polls to reach the next match.
+When reconnecting to a stream, repeat the same filters with the last received
+event ID.
 
 ### Issue event history
 
@@ -416,6 +417,9 @@ another issue removes only events that name it, and the daemon omits events that
 name an issue the caller cannot see. After a move, history includes events from
 earlier projects only when the caller can access those projects. Scoped
 credentials receive the same authorized history projection as issue detail.
+
+For `issue=` history, `next_after_id` tracks the last subject row scanned
+after type filtering. If the query finds no rows, it stays at `after_id`.
 
 Callers that the restore action would accept can read a soft-deleted issue's
 history, including its `issue.soft_deleted` event. Pass the actor you would

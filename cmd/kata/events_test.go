@@ -550,16 +550,24 @@ func TestEventsFederatedActorDisplay(t *testing.T) {
 }
 
 func TestEventsTailBusyKeepsReconnecting(t *testing.T) {
+	t.Run("stream", func(t *testing.T) { testEventsTailBusy(t, "/api/v1/events/stream") })
+	t.Run("filter version check", func(t *testing.T) { testEventsTailBusy(t, "/api/v1/health", "--type", "issue.") })
+}
+
+func testEventsTailBusy(t *testing.T, busyPath string, filters ...string) {
 	var calls atomic.Int32
 	connected := make(chan struct{}, 1)
 	// Three full BusyRetry cycles (12 busy responses) guarantee that falling
 	// back to exponential backoff (1s+2s+4s, min 3.5s with jitter) would miss
 	// the 3s caller deadline while honoring Retry-After: 0 reconnects at once.
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if calls.Add(1) <= 12 {
+		if r.URL.Path == busyPath && calls.Add(1) <= 12 {
 			w.Header().Set("Retry-After", "0")
 			w.WriteHeader(429)
 			_, _ = w.Write([]byte("Rate exceeded."))
+			return
+		}
+		if serveMCPTestHealth(w, r) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -573,7 +581,8 @@ func TestEventsTailBusyKeepsReconnecting(t *testing.T) {
 	ctx, cancel := context.WithTimeout(contextWithBaseURL(t.Context(), server.URL), 3*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { _, _, err := executeRootCapture(t, ctx, "events", "--tail", "--project-id", "1"); done <- err }()
+	args := append([]string{"events", "--tail", "--project-id", "1"}, filters...)
+	go func() { _, _, err := executeRootCapture(t, ctx, args...); done <- err }()
 	select {
 	case <-connected:
 		assert.EqualValues(t, 13, calls.Load())
@@ -745,6 +754,11 @@ func TestEventsTailHeartbeatsKeepStreamOpen(t *testing.T) {
 	assert.Contains(t, res.stdout, "after-heartbeats")
 }
 
+const (
+	oldEventFilterHealth  = `{"ok":true,"api_schema_version":"0.133.0"}`
+	eventFilterResetFrame = "id: 7\nevent: sync.reset_required\ndata: {\"reset_after_id\":7}\n\n"
+)
+
 func TestEventsTypeFilters(t *testing.T) {
 	var streams atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -756,7 +770,7 @@ func TestEventsTypeFilters(t *testing.T) {
 		if r.URL.Path == "/api/v1/events/stream" {
 			if streams.Add(1) == 1 {
 				w.Header().Set("Content-Type", "text/event-stream")
-				_, _ = w.Write([]byte("id: 7\nevent: sync.reset_required\ndata: {\"reset_after_id\":7}\n\n"))
+				_, _ = w.Write([]byte(eventFilterResetFrame))
 				return
 			}
 			assert.Equal(t, "7", r.Header.Get("Last-Event-ID"))
@@ -784,7 +798,7 @@ func TestEventsTypeFiltersRequireSupport(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/api/v1/health" {
-			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.133.0"}`))
+			_, _ = w.Write([]byte(oldEventFilterHealth))
 			return
 		}
 		assert.Equal(t, "/api/v1/events", r.URL.Path)
@@ -839,7 +853,7 @@ func TestEventsFilteredHumanCursor(t *testing.T) {
 			out, stderr, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), args...)
 			require.NoError(t, err, stderr)
 			if tc.wantHint {
-				require.Contains(t, out, "--after 9")
+				require.Contains(t, strings.ReplaceAll(out, "'", ""), "kata events --after 9 --all --exclude-type cron.run.")
 			} else {
 				require.NotContains(t, out, "--after")
 			}
@@ -855,7 +869,7 @@ func TestEventsFilteredTailRejectsDowngrade(t *testing.T) {
 				serveMCPTestHealth(w, r)
 			} else {
 				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.132.0"}`))
+				_, _ = w.Write([]byte(oldEventFilterHealth))
 			}
 			return
 		}
@@ -864,7 +878,7 @@ func TestEventsFilteredTailRejectsDowngrade(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = w.Write([]byte("id: 7\nevent: sync.reset_required\ndata: {\"reset_after_id\":7}\n\n"))
+		_, _ = w.Write([]byte(eventFilterResetFrame))
 	}))
 	t.Cleanup(server.Close)
 	ctx, cancel := context.WithTimeout(contextWithBaseURL(t.Context(), server.URL), 5*time.Second)

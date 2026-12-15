@@ -6,6 +6,7 @@ package api //nolint:revive // package name "api" is fixed by Plan 1 §4 wire-ty
 
 import (
 	"encoding/json/jsontext"
+	"net/url"
 	"reflect"
 	"time"
 
@@ -78,8 +79,9 @@ type EventReset struct {
 
 // EventTypeQuery is shared by project and global polls and the SSE stream.
 type EventTypeQuery struct {
-	Types        []string `query:"type,explode" doc:"Include event types starting with any of these literal, case-sensitive prefixes. Repeat for multiple prefixes."`
-	ExcludeTypes []string `query:"exclude_type,explode" doc:"Exclude event types starting with any of these literal, case-sensitive prefixes. Exclusions win. Reset signals always pass."`
+	Values       url.Values // The stream also checks cursor and project parameter presence.
+	Types        []string   `query:"type,explode" doc:"Include event types starting with any of these literal, case-sensitive prefixes. Repeat for multiple prefixes."`
+	ExcludeTypes []string   `query:"exclude_type,explode" doc:"Exclude event types starting with any of these literal, case-sensitive prefixes. Exclusions win. Reset signals always pass."`
 }
 
 // Resolve reads all repeated values, including blanks skipped by Huma.
@@ -88,6 +90,7 @@ func (in *EventTypeQuery) Resolve(ctx huma.Context) []error {
 	if err != nil {
 		return []error{err}
 	}
+	in.Values = q
 	in.Types, in.ExcludeTypes = q["type"], q["exclude_type"]
 	if !in.TypeFilter().Valid() {
 		return []error{NewError(400, "validation", "type and exclude_type require nonempty text prefixes", "", nil)}

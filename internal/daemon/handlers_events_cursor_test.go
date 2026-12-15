@@ -423,18 +423,24 @@ func TestScopedPollBoundsHiddenEventScanAndResumesCursor(t *testing.T) {
 		IssueID: root.ID, Author: "coordinator", Body: "Visible progress",
 	})
 	require.NoError(t, err)
-	cfg := ServerConfig{DB: store, scopedPollScanLimit: scanLimit}
-	first, err := doPollEvents(ctx, cfg, afterID, api.OptionalInt{IsSet: true, Value: 1}, project.ID, db.EventTypeFilter{})
+	_, _, err = store.CreateComment(t.Context(), db.CreateCommentParams{
+		IssueID: root.ID, Author: "coordinator", Body: "Next page",
+	})
 	require.NoError(t, err)
-	require.False(t, first.Body.ResetRequired)
-	require.Empty(t, first.Body.Events, "a page must stop scanning hidden rows within its work budget")
-	require.Greater(t, first.Body.NextAfterID, afterID)
-	require.Less(t, first.Body.NextAfterID, visible.ID)
-	second, err := doPollEvents(ctx, cfg, first.Body.NextAfterID, api.OptionalInt{IsSet: true, Value: 1}, project.ID, db.EventTypeFilter{})
-	require.NoError(t, err)
-	require.Len(t, second.Body.Events, 1)
-	require.Equal(t, visible.ID, second.Body.Events[0].EventID)
-	require.Equal(t, visible.ID, second.Body.NextAfterID)
+	for _, filter := range []db.EventTypeFilter{{}, {Prefixes: []string{"issue."}}} {
+		cfg := ServerConfig{DB: store, scopedPollScanLimit: scanLimit}
+		first, err := doPollEvents(ctx, cfg, afterID, api.OptionalInt{IsSet: true, Value: 1}, project.ID, filter)
+		require.NoError(t, err)
+		require.False(t, first.Body.ResetRequired)
+		require.Empty(t, first.Body.Events, "a page must stop scanning hidden rows within its work budget")
+		require.Greater(t, first.Body.NextAfterID, afterID)
+		require.Less(t, first.Body.NextAfterID, visible.ID)
+		second, err := doPollEvents(ctx, cfg, first.Body.NextAfterID, api.OptionalInt{IsSet: true, Value: 1}, project.ID, filter)
+		require.NoError(t, err)
+		require.Len(t, second.Body.Events, 1)
+		require.Equal(t, visible.ID, second.Body.Events[0].EventID)
+		require.Equal(t, visible.ID, second.Body.NextAfterID)
+	}
 }
 
 type reparentBeforeEventsStorage struct {
@@ -530,19 +536,20 @@ func TestReadVisibleEventsBudgetsHiddenRows(t *testing.T) {
 		after      int64
 		through    int64
 		limit      int
+		pollBudget int
 		wantCursor int64
 		wantReset  int64
 	}{
-		{"poll partial cursor", event.ID, 0, pollLimitDefault, event.ID + pollLimitMax, 0},
-		{"poll resumes", event.ID + pollLimitMax, 0, pollLimitDefault, event.ID + 2*pollLimitMax, 0},
-		{"SSE replay resets", event.ID, through, sseDrainCap + 1, through, through},
-		{"SSE live resets", event.ID, through, sseLiveBatch, through, through},
-		{"SSE completed window", through - sseLiveBatch, through, sseLiveBatch, through, 0},
+		{"poll partial cursor", event.ID, 0, pollLimitDefault, pollLimitMax, event.ID + pollLimitMax, 0},
+		{"poll resumes", event.ID + pollLimitMax, 0, pollLimitDefault, pollLimitMax, event.ID + 2*pollLimitMax, 0},
+		{"SSE replay resets", event.ID, through, sseDrainCap + 1, 0, through, through},
+		{"SSE live resets", event.ID, through, sseLiveBatch, 0, through, through},
+		{"SSE completed window", through - sseLiveBatch, through, sseLiveBatch, 0, through, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rows, cursor, resetTo, err := readVisibleEvents(ctx, store, db.EventsAfterParams{
 				AfterID: tc.after, ProjectID: project.ID, ThroughID: tc.through, Limit: tc.limit,
-			}, 0)
+			}, tc.pollBudget)
 			require.NoError(t, err)
 			require.Empty(t, rows)
 			require.Equal(t, tc.wantCursor, cursor)

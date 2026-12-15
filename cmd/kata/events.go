@@ -150,7 +150,7 @@ func runEventsPoll(cmd *cobra.Command, opts eventsPollOptions) error {
 			return err
 		}
 		if meta.ResetRequired {
-			next, err := eventsResetNextCommand(cmd, meta.ResetAfterID)
+			next, err := eventsResumeCommand(cmd, meta.ResetAfterID)
 			if err != nil {
 				return err
 			}
@@ -219,8 +219,8 @@ func pollEvents(ctx context.Context, client *http.Client, baseURL string, opts e
 	return response.Body, nil
 }
 
-func eventsResetNextCommand(cmd *cobra.Command, resetAfterID int64) (string, error) {
-	commands, err := retryCommand(cmd, "events", []string{"--after", strconv.FormatInt(resetAfterID, 10)}, []string{"all", "project-id", "limit", "type", "exclude-type"})
+func eventsResumeCommand(cmd *cobra.Command, afterID int64) (string, error) {
+	commands, err := retryCommand(cmd, "events", []string{"--after", strconv.FormatInt(afterID, 10)}, []string{"all", "project-id", "limit", "type", "exclude-type"})
 	if err != nil {
 		return "", err
 	}
@@ -261,7 +261,7 @@ func printEventsHuman(cmd *cobra.Command, bs []byte, opts eventsPollOptions) err
 		return err
 	}
 	if b.ResetRequired {
-		next, err := eventsResetNextCommand(cmd, b.ResetAfterID)
+		next, err := eventsResumeCommand(cmd, b.ResetAfterID)
 		if err != nil {
 			return err
 		}
@@ -282,7 +282,11 @@ func printEventsHuman(cmd *cobra.Command, bs []byte, opts eventsPollOptions) err
 		lastDisplayed = e.EventID
 	}
 	if opts.TypeFilter.Active() && b.NextAfterID > lastDisplayed {
-		_, err := fmt.Fprintf(cmd.OutOrStdout(), "resume with --after %d\n", b.NextAfterID)
+		next, err := eventsResumeCommand(cmd, b.NextAfterID)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(cmd.OutOrStdout(), "resume with", next)
 		return err
 	}
 	return nil
@@ -307,7 +311,7 @@ func printEventsAgent(cmd *cobra.Command, bs []byte) error {
 	}
 	out := cmd.OutOrStdout()
 	if b.ResetRequired {
-		next, err := eventsResetNextCommand(cmd, b.ResetAfterID)
+		next, err := eventsResumeCommand(cmd, b.ResetAfterID)
 		if err != nil {
 			return err
 		}
@@ -381,12 +385,10 @@ func runEventsTail(cmd *cobra.Command, opts eventsTailOptions) error {
 	if err != nil {
 		return err
 	}
-	var versionClient *http.Client
+	// Keep the stream's busy retry policy, but bound the health response body.
+	var versionTimeout time.Duration
 	if opts.TypeFilter.Active() {
-		versionClient, err = httpClientFor(ctx, baseURL)
-		if err != nil {
-			return err
-		}
+		versionTimeout = envHTTPTimeout(defaultHTTPTimeout)
 	}
 	query, err := tailQuery(ctx, baseURL, opts)
 	if err != nil {
@@ -409,16 +411,19 @@ func runEventsTail(cmd *cobra.Command, opts eventsTailOptions) error {
 			return struct{}{}, nil
 		}
 		// A replacement daemon may silently ignore the filter on reconnect.
-		if versionClient != nil {
-			streamErr = requireDaemonAPIVersion(ctx, versionClient, baseURL, apiVersionEventTypeFilter, "event type filtering")
-			if streamErr != nil {
-				if cli, ok := errors.AsType[*cliError](streamErr); ok && cli.HTTPStatus < 500 && cli.HTTPStatus != http.StatusTooManyRequests {
-					return struct{}{}, backoff.Permanent(streamErr)
-				}
-				return struct{}{}, streamErr
+		var res streamResult
+		var sErr error
+		if versionTimeout > 0 {
+			checkCtx, cancel := context.WithTimeout(ctx, versionTimeout)
+			sErr = requireDaemonAPIVersion(checkCtx, client, baseURL, apiVersionEventTypeFilter, "event type filtering")
+			cancel()
+			if cli, ok := errors.AsType[*cliError](sErr); ok && cli.HTTPStatus < 500 && cli.HTTPStatus != http.StatusTooManyRequests {
+				return struct{}{}, backoff.Permanent(sErr)
 			}
 		}
-		res, sErr := streamOnce(ctx, apiClient, query, cursor, out, mode)
+		if sErr == nil {
+			res, sErr = streamOnce(ctx, apiClient, query, cursor, out, mode)
+		}
 		streamErr = sErr
 		if busy, ok := errors.AsType[*BusyStreamError](sErr); ok {
 			return struct{}{}, backoff.RetryAfter(busy.RetryAfter, sErr)

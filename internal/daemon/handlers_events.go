@@ -159,11 +159,18 @@ func doPollEvents(
 	}
 
 	params := db.EventsAfterParams{AfterID: afterID, ProjectID: projectID, Limit: limit, TypeFilter: filter}
-	if _, restricted := db.AuthorizedProjects(ctx); filter.Active() && !restricted && issueScopeFromContext(ctx) == nil {
-		// Bound the query so an empty filtered page can skip to this exact head.
+	if filter.Active() {
+		// ThroughID zero means unbounded in both stores.
+		if hwm == 0 {
+			return &api.PollEventsResponse{Body: api.PollEventsBody{Events: []api.EventEnvelope{}, NextAfterID: afterID}}, nil
+		}
 		params.ThroughID = hwm
 	}
-	rows, nextCursor, scopedResetTo, err := readVisibleEvents(ctx, cfg.DB, params, cfg.scopedPollScanLimit)
+	pollScanBudget := cfg.scopedPollScanLimit
+	if pollScanBudget <= 0 {
+		pollScanBudget = pollLimitMax
+	}
+	rows, nextCursor, scopedResetTo, err := readVisibleEvents(ctx, cfg.DB, params, pollScanBudget)
 	if err != nil {
 		return nil, err
 	}
@@ -184,14 +191,14 @@ func doPollEvents(
 }
 
 // Resolve hub-local labels once per visible response batch, including SSE.
-func readVisibleEvents(ctx context.Context, store db.Storage, params db.EventsAfterParams, scanBudget int) ([]db.Event, int64, int64, error) {
+func readVisibleEvents(ctx context.Context, store db.Storage, params db.EventsAfterParams, pollScanBudget int) ([]db.Event, int64, int64, error) {
 	// Any event can become a reset during project-scope projection. Count
 	// the whole batch for the cursor and replay cap before filtering it.
 	var postFilter db.EventTypeFilter
 	if _, restricted := db.AuthorizedProjects(ctx); restricted && issueScopeFromContext(ctx) == nil {
 		postFilter, params.TypeFilter = params.TypeFilter, db.EventTypeFilter{}
 	}
-	rows, next, reset, err := readVisibleEventsWithoutNames(ctx, store, params, scanBudget)
+	rows, next, reset, err := readVisibleEventsWithoutNames(ctx, store, params, pollScanBudget)
 	if err != nil || reset != 0 {
 		return rows, next, reset, err
 	}
@@ -215,7 +222,7 @@ func readVisibleEvents(ctx context.Context, store db.Storage, params db.EventsAf
 }
 
 func readVisibleEventsWithoutNames(
-	ctx context.Context, store db.Storage, params db.EventsAfterParams, scanBudget int,
+	ctx context.Context, store db.Storage, params db.EventsAfterParams, pollScanBudget int,
 ) ([]db.Event, int64, int64, error) {
 	afterID, throughID, limit := params.AfterID, params.ThroughID, params.Limit
 	scope := issueScopeFromContext(ctx)
@@ -249,15 +256,9 @@ func readVisibleEventsWithoutNames(
 	scanProjectID := int64(0)
 	visible := make([]db.Event, 0, limit)
 	cursor := afterID
-	// Count hidden rows against each scan budget. Polling returns a partial
-	// cursor; an exhausted SSE window resets to its captured high-water mark.
-	scanLimit := pollLimitMax
-	if scanBudget > 0 {
-		scanLimit = scanBudget
-	}
-	if throughID > 0 {
-		scanLimit = limit
-	}
+	// Polls have a separate scan budget and return partial cursors. Only
+	// streams must drain the whole window or reset to its upper bound.
+	scanLimit := cmp.Or(pollScanBudget, limit)
 	scanned := 0
 	for len(visible) < limit && scanned < scanLimit {
 		batchLimit := min(scanLimit, max(limit-len(visible), 100), scanLimit-scanned)
@@ -268,14 +269,6 @@ func readVisibleEventsWithoutNames(
 			return nil, cursor, 0, internalAPIError(err)
 		}
 		if len(rows) == 0 {
-			// A concurrent purge can delete every event in (cursor, throughID]
-			// after the caller's reset check but before this read. Mirroring the
-			// unscoped branch, an empty window still advances the cursor to
-			// throughID so the SSE live drain loop terminates instead of
-			// re-querying the vanished range forever.
-			if throughID > cursor {
-				cursor = throughID
-			}
 			break
 		}
 		// Read membership after the durable page: a child that leaves the
@@ -327,14 +320,16 @@ func readVisibleEventsWithoutNames(
 			}
 		}
 		if len(rows) < batchLimit || (throughID > 0 && cursor >= throughID) {
-			if throughID > cursor {
-				cursor = throughID
-			}
 			break
 		}
 	}
-	if throughID > cursor && scanned == scanLimit {
-		return nil, throughID, throughID, nil
+	if pollScanBudget == 0 && throughID > cursor {
+		if scanned == scanLimit {
+			return nil, throughID, throughID, nil
+		}
+		// A purge can empty the remaining window after the reset check.
+		// Advance even then so the live drain cannot loop on vanished rows.
+		cursor = throughID
 	}
 	return visible, cursor, 0, nil
 }
@@ -709,13 +704,10 @@ type eventsStreamInput struct {
 	accept             string
 	lastEventID        string
 	lastEventIDPresent bool
-	query              map[string][]string
 }
 
 func (in *eventsStreamInput) Resolve(ctx huma.Context) []error {
 	in.accept = ctx.Header("Accept")
-	u := ctx.URL()
-	in.query = u.Query()
 	ctx.EachHeader(func(name, value string) {
 		if !strings.EqualFold(name, "Last-Event-ID") || in.lastEventIDPresent {
 			return
@@ -775,7 +767,7 @@ func registerEventsStream(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
-		projectID, err := parseSSEProjectID(in.query)
+		projectID, err := parseSSEProjectID(in.Values)
 		if err != nil {
 			return nil, err
 		}
@@ -969,7 +961,7 @@ func parseSSECursor(in *eventsStreamInput) (int64, error) {
 	// parsing values. A request with `Last-Event-ID: 5` plus `?after_id=`
 	// (empty) or `?after_id=&after_id=5` would otherwise bypass detection if
 	// we asked Get(), which only returns the first non-empty value.
-	_, hadQuery := in.query["after_id"]
+	_, hadQuery := in.Values["after_id"]
 	if in.lastEventIDPresent && hadQuery {
 		return 0, api.NewError(400, "cursor_conflict",
 			"pass either Last-Event-ID or ?after_id, not both", "", nil)
@@ -983,7 +975,7 @@ func parseSSECursor(in *eventsStreamInput) (int64, error) {
 		}
 		cursor = n
 	}
-	if vs, ok := in.query["after_id"]; ok {
+	if vs, ok := in.Values["after_id"]; ok {
 		v := ""
 		if len(vs) > 0 {
 			v = vs[0]
