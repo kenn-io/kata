@@ -74,6 +74,30 @@ describe('SearchSettings', () => {
     expect(screen.getByText('On', { exact: true })).not.toBeNull()
   })
 
+  test('keeps the newer status when an earlier read finishes after returning', async () => {
+    vi.useFakeTimers()
+    let finishEarlier!: (response: Response) => void
+    setGeneratedFetch(
+      vi
+        .fn<typeof fetch>()
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finishEarlier = resolve
+            }),
+        )
+        .mockResolvedValue(Response.json(status({ provider: 'built_in' }))),
+    )
+    renderSettings()
+    await settle()
+    window.dispatchEvent(new Event('focus'))
+    await settle()
+    expect(screen.getByText('On', { exact: true })).not.toBeNull()
+    finishEarlier(Response.json(status()))
+    await settle()
+    expect(screen.getByText('On', { exact: true })).not.toBeNull()
+  })
+
   test.each([
     [true, undefined],
     [false, undefined],

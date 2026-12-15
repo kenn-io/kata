@@ -59,6 +59,7 @@
   let page: AbortController | undefined
   // Fences reads across setup requests and settled restart responses.
   let posts = 0
+  let reads = 0
   let timer: ReturnType<typeof setTimeout> | undefined
 
   let job = $derived(status?.job)
@@ -175,6 +176,7 @@
     if (!page || page.signal.aborted || posting) return
     const signal = page.signal
     const readSignal = AbortSignal.any([signal, AbortSignal.timeout(pollMs * 5)])
+    const read = ++reads
     const post = posts
     let next: LocalEmbeddingsStatus | undefined
     try {
@@ -183,7 +185,7 @@
     } catch {
       // Keep polling while setup is under way.
     }
-    if (signal.aborted || post !== posts) return
+    if (signal.aborted || post !== posts || read !== reads) return
     if (next) {
       if (
         next.restart_in_progress ||
