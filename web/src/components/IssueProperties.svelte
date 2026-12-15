@@ -650,7 +650,7 @@
           onblur={() => void submitLabel()}
         />
         {#if priorityLabelNotice}
-          <span class="value-note" role="status"
+          <span class="value-note label-note" role="status"
             >{hasPriority
               ? 'Set priority with the Priority control.'
               : 'Set priority from the Add menu.'}</span
@@ -912,6 +912,10 @@
   .label-remove:hover {
     background: var(--bg-surface-hover);
     color: var(--text-primary);
+  }
+  /* One column gap (12px) after the input, as values sit after their labels. */
+  .label-note {
+    margin-inline-start: 8px;
   }
   .label-input {
     width: min(180px, 100%);
