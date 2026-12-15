@@ -534,3 +534,25 @@ func TestSearchEmptyCatalogHasNoEveryWordHint(t *testing.T) {
 	assert.Empty(t, out["results"])
 	assert.NotContains(t, out, "hints")
 }
+
+func TestCreateTargetUsesLinkedProjectIdentity(t *testing.T) {
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"projects": []any{
+			map[string]any{"id": 1, "uid": "01HAAAAAAAAAAAAAAAAAAAAAAA", "name": "renamed-project", "metadata": map[string]any{}, "revision": 1, "created_at": "2026-08-11T00:00:00Z"},
+			map[string]any{"id": 2, "uid": "01HBBBBBBBBBBBBBBBBBBBBBBB", "name": "other-project", "metadata": map[string]any{}, "revision": 1, "created_at": "2026-08-11T00:00:00Z"},
+		}})
+	}))
+	t.Cleanup(daemon.Close)
+	client, err := kataclient.NewWithHTTPClient(daemon.URL, daemon.Client())
+	require.NoError(t, err)
+	h := toolHandlers{options: Options{Client: client, Scope: NewAllScope(), DefaultCreateProjectUID: "01HAAAAAAAAAAAAAAAAAAAAAAA"}}
+	project, err := h.createTarget(t.Context(), "")
+	require.NoError(t, err)
+	require.Equal(t, "renamed-project", project.Name)
+	project, err = h.createTarget(t.Context(), "other-project")
+	require.NoError(t, err)
+	require.Equal(t, "other-project", project.Name)
+	h.options.DefaultCreateProjectUID = "01HCCCCCCCCCCCCCCCCCCCCCCC"
+	_, err = h.createTarget(t.Context(), "")
+	require.ErrorContains(t, err, "require project")
+}

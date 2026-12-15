@@ -69,6 +69,9 @@ type Options struct {
 	Version           string
 	StorageAdmin      *storageadmin.Admin
 	EnableTokenAdmin  bool
+
+	// DefaultCreateProjectUID identifies the local repository's project, if resolved.
+	DefaultCreateProjectUID string
 	// StartupSections preloads section IDs; empty keeps the loader-only catalog.
 	StartupSections []string
 	// ServeStartup also lists kata_close and kata_projects at startup, so
@@ -844,7 +847,7 @@ type ShowInput struct {
 // CreateInput creates one issue and its initial relationships.
 type CreateInput struct {
 	Teammate       *string        `json:"teammate,omitempty" jsonschema:"Teammate handle; empty suppresses the startup default"`
-	Project        string         `json:"project,omitempty" jsonschema:"Target project; required in multi-project modes"`
+	Project        string         `json:"project,omitempty" jsonschema:"Target project; defaults to the linked repository on local connections, otherwise required in multi-project modes"`
 	Title          string         `json:"title" jsonschema:"Concise issue title"`
 	Body           string         `json:"body,omitempty" jsonschema:"Issue context, reason, and acceptance details"`
 	Owner          string         `json:"owner,omitempty" jsonschema:"Initial owner"`

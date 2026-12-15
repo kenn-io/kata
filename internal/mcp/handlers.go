@@ -1126,6 +1126,17 @@ func (h toolHandlers) readProjects(ctx context.Context, selector string) ([]Proj
 func (h toolHandlers) createTarget(ctx context.Context, selector string) (ProjectIdentity, error) {
 	selector = strings.TrimSpace(selector)
 	if h.options.Scope.Mode() != ScopeBound && selector == "" {
+		if uid := h.options.DefaultCreateProjectUID; uid != "" {
+			projects, err := h.options.Scope.Projects(ctx, h.options.Client, false)
+			if err != nil {
+				return ProjectIdentity{}, err
+			}
+			for _, project := range projects {
+				if project.UID == uid {
+					return project, nil
+				}
+			}
+		}
 		return ProjectIdentity{}, errors.New("multi-project operations require project")
 	}
 	return h.options.Scope.Project(ctx, h.options.Client, selector, false)
