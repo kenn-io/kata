@@ -1340,7 +1340,7 @@
     }
   }
 
-  // How a daemon older than API 0.78.0 answers a request carrying replace.
+  // How a daemon answers a request carrying a field it predates.
   function rejectsField(result: MutationResult, field: string): boolean {
     if (result.status !== 400) return false
     const error = (result.data as { error?: { code?: unknown; message?: unknown } } | undefined)
