@@ -1820,6 +1820,8 @@ type PatchIssueMetadataRequest struct {
 		Actor string              `json:"actor,omitempty"`
 		Patch JSONRawMap          `json:"patch"`
 		Guard *MetadataPatchGuard `json:"guard,omitempty"`
+		// RemoveLabels is applied in the same transaction as Patch.
+		RemoveLabels []string `json:"remove_labels,omitempty" doc:"Labels to detach in the same transaction as the patch. Labels not attached change nothing."`
 	}
 }
 

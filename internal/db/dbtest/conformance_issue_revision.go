@@ -637,6 +637,38 @@ func checkIssueRevisionLabels(t *testing.T, store db.Storage) error {
 	afterRemove, err := store.IssueByID(ctx, issue.ID)
 	require.NoError(t, err)
 	require.Equal(t, afterBatch.Revision+1, afterRemove.Revision)
+
+	// A metadata patch detaches labels in the same write, advancing revision once.
+	patched, err := store.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{
+		IssueID: issue.ID, Actor: "worker-a", IfMatchRev: &afterRemove.Revision,
+		Patch:        map[string]jsontext.Value{"work.attention_msg": jsontext.Value(`"review"`)},
+		RemoveLabels: []string{"triaged", "absent"},
+	})
+	require.NoError(t, err)
+	require.True(t, patched.Changed)
+	require.Len(t, patched.LabelEvents, 1)
+	require.Equal(t, "issue.unlabeled", patched.LabelEvents[0].Type)
+	require.Equal(t, "issue.metadata_updated", patched.Event.Type)
+	require.Equal(t, afterRemove.Revision+1, patched.NewRevision)
+	has, err := store.HasLabel(ctx, issue.ID, "triaged")
+	require.NoError(t, err)
+	require.False(t, has)
+
+	// Removing a label alone still counts as a change when the patch does not.
+	_, _, err = store.AddLabelAndEvent(ctx, issue.ID, db.LabelEventParams{
+		EventType: "issue.labeled", Label: "triaged", Actor: "worker-a",
+	})
+	require.NoError(t, err)
+	labelOnly, err := store.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{
+		IssueID: issue.ID, Actor: "worker-a",
+		Patch:        map[string]jsontext.Value{"work.attention_msg": jsontext.Value(`"review"`)},
+		RemoveLabels: []string{"triaged"},
+	})
+	require.NoError(t, err)
+	require.True(t, labelOnly.Changed)
+	require.Zero(t, labelOnly.Event.ID)
+	require.Len(t, labelOnly.LabelEvents, 1)
+	require.Equal(t, patched.NewRevision+2, labelOnly.NewRevision)
 	return nil
 }
 

@@ -71,30 +71,48 @@ func (s *Store) patchIssueMetadata(
 		if err != nil {
 			return err
 		}
-		if len(diff) == 0 {
+		updatedAt := mutationTimestamp()
+		if len(input.RemoveLabels) > 0 {
+			actor, err := effectiveLocalMutationActorTx(ctx, tx, project.ID, input.Actor)
+			if err != nil {
+				return err
+			}
+			for _, label := range input.RemoveLabels {
+				event, err := s.detachLabelTx(ctx, tx, current, project, "issue.unlabeled", label, actor, updatedAt)
+				if errors.Is(err, db.ErrNotFound) {
+					continue
+				}
+				if err != nil {
+					return err
+				}
+				output.LabelEvents = append(output.LabelEvents, event)
+			}
+		}
+		if len(diff) == 0 && len(output.LabelEvents) == 0 {
 			output.Issue = current
 			output.NewRevision = current.Revision
 			return nil
 		}
-		updatedAt := mutationTimestamp()
 		newRevision := current.Revision + 1
 		if _, err := tx.ExecContext(ctx, `UPDATE issues
 SET metadata = $1, revision = $2, updated_at = $3 WHERE id = $4`,
 			string(updated), newRevision, updatedAt, current.ID); err != nil {
 			return mapSQLError(err, nil)
 		}
-		payload, err := json.Marshal(struct {
-			Diff        map[string]metadataKeyDiffPayload `json:"diff"`
-			RevisionNew int64                             `json:"revision_new"`
-			UpdatedAt   string                            `json:"updated_at"`
-		}{Diff: diff, RevisionNew: newRevision, UpdatedAt: updatedAt})
-		if err != nil {
-			return fmt.Errorf("marshal issue metadata event: %w", err)
-		}
-		output.Event, err = s.insertEventTx(ctx, tx,
-			issueEventInput(current, project, "issue.metadata_updated", input.Actor, string(payload)))
-		if err != nil {
-			return err
+		if len(diff) > 0 {
+			payload, err := json.Marshal(struct {
+				Diff        map[string]metadataKeyDiffPayload `json:"diff"`
+				RevisionNew int64                             `json:"revision_new"`
+				UpdatedAt   string                            `json:"updated_at"`
+			}{Diff: diff, RevisionNew: newRevision, UpdatedAt: updatedAt})
+			if err != nil {
+				return fmt.Errorf("marshal issue metadata event: %w", err)
+			}
+			output.Event, err = s.insertEventTx(ctx, tx,
+				issueEventInput(current, project, "issue.metadata_updated", input.Actor, string(payload)))
+			if err != nil {
+				return err
+			}
 		}
 		output.Issue, err = scanIssue(ctx, tx.QueryRowContext(ctx, issueSelect+` WHERE i.id = $1`, current.ID))
 		output.Changed = true

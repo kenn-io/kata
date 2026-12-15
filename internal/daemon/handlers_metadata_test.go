@@ -350,6 +350,30 @@ func TestPatchIssueMetadata_UnknownKey_Accepted(t *testing.T) {
 		"GET-after must surface the opaque key alongside the reserved ones")
 }
 
+func TestPatchIssueMetadata_RemoveLabelsInOneRevision(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("tok"))
+	p, iss := seedProjectAndIssue(t, env)
+	_, _, err := env.DB.AddLabelAndEvent(t.Context(), iss.ID, db.LabelEventParams{
+		EventType: "issue.labeled", Label: "needs-review", Actor: "tester",
+	})
+	require.NoError(t, err)
+	url := fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/metadata", env.URL, p.ID, iss.ShortID)
+
+	invalid := doPostWithIfMatch(t, env, url, `{"actor":"tester","patch":{},"remove_labels":["Not A Label"]}`, "")
+	raw := readClose(t, invalid)
+	require.Equalf(t, http.StatusBadRequest, invalid.StatusCode, "body: %s", raw)
+
+	resp := doPostWithIfMatch(t, env, url,
+		`{"actor":"tester","patch":{"work.attention_msg":"done"},"remove_labels":["needs-review"]}`,
+		fmt.Sprintf(`"rev-%d"`, iss.Revision+1))
+	raw = readClose(t, resp)
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
+	assert.Equal(t, fmt.Sprintf(`"rev-%d"`, iss.Revision+2), resp.Header.Get("ETag"))
+	has, err := env.DB.HasLabel(t.Context(), iss.ID, "needs-review")
+	require.NoError(t, err)
+	assert.False(t, has)
+}
+
 func TestPatchIssueMetadata_GuardFailureReturnsConflictWithoutMutation(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
 	p, iss := seedProjectAndIssue(t, env)

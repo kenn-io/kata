@@ -658,6 +658,9 @@ type PatchIssueMetadataIn struct {
 	Actor      string
 	Patch      map[string]jsontext.Value
 	Guard      *MetadataPatchGuard
+	// RemoveLabels are detached in the same transaction as the patch; labels
+	// not attached change nothing.
+	RemoveLabels []string
 }
 
 // MetadataPatchGuard conditionally applies a single-key issue metadata patch.
@@ -676,6 +679,8 @@ type PatchIssueMetadataOut struct {
 	Event       Event
 	Changed     bool
 	NewRevision int64
+	// LabelEvents holds one issue.unlabeled event per label RemoveLabels detached.
+	LabelEvents []Event
 }
 
 // ReconcileDueNotificationIn identifies one issue for an atomic due-date

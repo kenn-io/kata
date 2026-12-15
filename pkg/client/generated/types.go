@@ -6728,6 +6728,9 @@ type PatchIssueMetadataRequestBody struct {
 	Actor *string             `json:"actor,omitempty"`
 	Guard *MetadataPatchGuard `json:"guard,omitempty"`
 	Patch map[string]any      `json:"patch"`
+
+	// RemoveLabels Labels to detach in the same transaction as the patch. Labels not attached change nothing.
+	RemoveLabels []string `json:"remove_labels,omitempty"`
 }
 
 func (p PatchIssueMetadataRequestBody) Validate() error {
