@@ -3,6 +3,7 @@
   import PlusIcon from '@lucide/svelte/icons/plus'
 
   import Modal from './Modal.svelte'
+  import { serializeRoute } from '../lib/router'
 
   interface Props {
     open: boolean
@@ -92,6 +93,31 @@
     pending = false
   })
 
+  function taskHref(uid: string): string {
+    return serializeRoute({
+      kind: 'kata',
+      issueUID: uid,
+      graph: false,
+      filters: { status: [], owner: [], label: [], relationship: [] },
+    })
+  }
+
+  // A plain click opens the task in this app; modified clicks keep the browser's link actions.
+  function openTask(event: MouseEvent, uid: string): void {
+    if (
+      !onOpenIssue ||
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return
+    event.preventDefault()
+    onOpenIssue(uid)
+  }
+
   async function submit(forceNew = false): Promise<void> {
     const value = title.trim()
     if (!value || pending || disabled || !projectReady) return
@@ -157,15 +183,14 @@
           Matches {matches.tasks.length} existing {matches.tasks.length === 1 ? 'task' : 'tasks'}
         </p>
         {#each matches.tasks as task (task.uid)}
-          <button
-            type="button"
+          <a
             class="match-row"
-            disabled={pending}
-            onclick={() => onOpenIssue?.(task.uid)}
+            href={taskHref(task.uid)}
+            onclick={(event) => openTask(event, task.uid)}
           >
             <span class="match-id">{task.short_id}</span>
             <span class="match-title">{task.title}</span>
-          </button>
+          </a>
         {/each}
         <div class="matches-actions">
           <Button
@@ -265,11 +290,11 @@
   .matches {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    margin-bottom: 12px;
   }
 
   .matches-note {
-    margin: 0 0 4px;
+    margin: 0 0 2px;
     color: var(--text-secondary);
     font-size: var(--font-size-sm);
   }
@@ -278,20 +303,15 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    min-height: 32px;
     margin: 0 -8px;
-    padding: 6px 8px;
-    border: 0;
+    padding: 3px 8px;
     border-radius: var(--radius-sm);
-    background: transparent;
     color: var(--text-primary);
-    font: inherit;
     font-size: var(--font-size-sm);
-    text-align: left;
-    cursor: pointer;
+    text-decoration: none;
   }
 
-  .match-row:hover:not(:disabled) {
+  .match-row:hover {
     background: var(--bg-surface-hover);
   }
 

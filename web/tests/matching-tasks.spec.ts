@@ -28,7 +28,7 @@ test('New task lists matching tasks and adds a duplicate of a closed one anyway'
   await dialog.getByRole('button', { name: 'Add', exact: true }).click()
   await expect(dialog.getByRole('status')).toHaveText('Matches 1 existing task')
   await expect(
-    dialog.getByRole('button', { name: new RegExp(`${seeded.short_id}\\s+Buy milk`) }),
+    dialog.getByRole('link', { name: new RegExp(`${seeded.short_id}\\s+Buy milk`) }),
   ).toBeVisible()
   await dialog.getByRole('button', { name: 'Add anyway' }).click()
   await expect(dialog).toBeHidden()

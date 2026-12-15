@@ -127,8 +127,14 @@ describe('QuickCapture', () => {
 
     expect((await screen.findByRole('status')).textContent?.trim()).toBe('Matches 2 existing tasks')
     expect(screen.queryByRole('alert')).toBeNull()
-    expect(screen.getByRole('button', { name: /k-2\s+Buy milk and eggs/ })).toBeTruthy()
-    await fireEvent.click(screen.getByRole('button', { name: /k-1\s+Buy milk$/ }))
+    const first = screen.getByRole<HTMLAnchorElement>('link', { name: /k-1\s+Buy milk$/ })
+    expect(first.getAttribute('href')).toBe('/kata?issue=u1')
+    expect(screen.getByRole('link', { name: /k-2\s+Buy milk and eggs/ })).toBeTruthy()
+    // jsdom can't navigate; a modified click only has to stay with the browser.
+    first.addEventListener('click', (event) => event.preventDefault(), { once: true })
+    await fireEvent.click(first, { ctrlKey: true })
+    expect(onOpenIssue).not.toHaveBeenCalled()
+    await fireEvent.click(first)
     expect(onOpenIssue).toHaveBeenCalledWith('u1')
 
     await fireEvent.click(screen.getByRole('button', { name: 'Add anyway' }))
@@ -192,48 +198,5 @@ describe('QuickCapture', () => {
     await view.rerender({ draftFenceGeneration: 1 })
 
     expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).value).toBe('')
-  })
-
-  it('lists matching tasks, opens one, and adds anyway', async () => {
-    const candidates = [
-      { uid: 'u1', short_id: 'kata-1', title: 'Buy milk' },
-      { uid: 'u2', short_id: 'kata-2', title: 'Buy milk (closed)' },
-    ]
-    const onSubmit = vi
-      .fn()
-      .mockRejectedValueOnce(Object.assign(new Error('2 existing issues match'), { candidates }))
-      .mockResolvedValueOnce(undefined)
-    const onOpenIssue = vi.fn()
-    const onClose = vi.fn()
-    render(QuickCapture, { props: { open: true, onClose, onSubmit, onOpenIssue } })
-    const input = screen.getByRole('textbox', { name: 'Quick capture' })
-    await fireEvent.input(input, { target: { value: 'Buy milk' } })
-    await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
-    expect((await screen.findByRole('status')).textContent?.trim()).toBe('Matches 2 existing tasks')
-    expect(screen.queryByRole('alert')).toBeNull()
-    expect(screen.getByRole('button', { name: /kata-1\s+Buy milk$/ })).toBeTruthy()
-    await fireEvent.click(screen.getByRole('button', { name: /kata-2/ }))
-    expect(onOpenIssue).toHaveBeenCalledWith('u2')
-
-    await fireEvent.click(screen.getByRole('button', { name: 'Add anyway' }))
-    await waitFor(() => expect(onClose).toHaveBeenCalled())
-    expect(onSubmit).toHaveBeenLastCalledWith('Buy milk', undefined, true)
-  })
-
-  it('drops the matches when the title changes', async () => {
-    const onSubmit = vi.fn().mockRejectedValue(
-      Object.assign(new Error('1 existing issue matches'), {
-        candidates: [{ uid: 'u1', short_id: 'kata-1', title: 'Buy milk' }],
-      }),
-    )
-    render(QuickCapture, { props: { open: true, onClose: vi.fn(), onSubmit } })
-    const input = screen.getByRole('textbox', { name: 'Quick capture' })
-    await fireEvent.input(input, { target: { value: 'Buy milk' } })
-    await fireEvent.keyDown(input, { key: 'Enter' })
-    expect((await screen.findByRole('status')).textContent?.trim()).toBe('Matches 1 existing task')
-    expect(onSubmit).toHaveBeenLastCalledWith('Buy milk')
-    await fireEvent.input(input, { target: { value: 'Buy oat milk' } })
-    await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
-    expect(screen.queryByRole('button', { name: 'Add anyway' })).toBeNull()
   })
 })
