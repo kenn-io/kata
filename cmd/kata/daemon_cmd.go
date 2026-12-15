@@ -1929,7 +1929,7 @@ func runDaemonProcess(
 		slog.Warn(warning)
 	}
 	localSetup := &localEmbeddingsSetup{
-		embeddings: dcfg.Search.Embeddings, embedder: embedder, idle: idleAdmission, bindings: store.ListFederationBindings,
+		dsn: dbPath, embeddings: dcfg.Search.Embeddings, embedder: embedder, idle: idleAdmission, bindings: store.ListFederationBindings,
 		start: func(work func(context.Context)) bool { return workers.Go(func() { work(ctx) }) },
 	}
 	if restart != nil {

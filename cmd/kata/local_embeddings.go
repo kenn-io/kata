@@ -64,7 +64,12 @@ func daemonLocalEmbeddingsCmd() *cobra.Command {
 			}
 			return true, nil
 		}
+		dsn, err := config.KataDSN(cmd.Context())
+		if err != nil {
+			return err
+		}
 		index, err := enableLocalEmbeddings(cmd.Context(), localEmbeddingsRun{
+			dsn:     dsn,
 			confirm: confirm,
 			notice:  func(message string) error { _, err := fmt.Fprintln(cmd.ErrOrStderr(), message); return err },
 			restart: func(ctx context.Context, apply func() error) error {
@@ -112,6 +117,7 @@ func daemonLocalEmbeddingsCmd() *cobra.Command {
 }
 
 type localEmbeddingsRun struct {
+	dsn      string
 	confirm  func(context.Context, int64) (bool, error)
 	progress func(int64, int64)
 	notice   func(string) error
@@ -126,19 +132,15 @@ type localEmbeddingsRun struct {
 // localEmbeddingsRestore reports whether turning search on again restores a
 // saved, environment, or shared provider, or a direct spoke's hub search,
 // instead of installing the built-in model.
-func localEmbeddingsRestore(ctx context.Context, saved config.EmbeddingsConfig, bindings func(context.Context) ([]db.FederationBinding, error)) (bool, error) {
+func localEmbeddingsRestore(ctx context.Context, saved config.EmbeddingsConfig, bindings func(context.Context) ([]db.FederationBinding, error), dsn string) (bool, error) {
 	if saved.Enabled() || strings.TrimSpace(os.Getenv("KATA_SEARCH_EMBEDDINGS_BASE_URL")) != "" {
-		return true, nil
-	}
-	_, listed, serverErr := embedlocal.ServerFor(sharedServerApp)
-	chosen, choiceErr := embedlocal.ChoiceRecorded()
-	if listed || chosen {
 		return true, nil
 	}
 	if spoke, err := hasDirectSpoke(ctx, bindings); err != nil || spoke {
 		return spoke, err
 	}
-	return false, errors.Join(serverErr, choiceErr)
+	shared, err := applySharedEmbeddingChoice(ctx, config.EmbeddingsConfig{}, dsn)
+	return shared.Enabled(), err
 }
 
 func hasDirectSpoke(ctx context.Context, list func(context.Context) ([]db.FederationBinding, error)) (bool, error) {
@@ -178,22 +180,12 @@ func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string,
 		return "", err
 	}
 	if saved.Embeddings.Off {
-		restore, err := localEmbeddingsRestore(ctx, saved.Embeddings, run.bindings)
+		restore, err := localEmbeddingsRestore(ctx, saved.Embeddings, run.bindings, run.dsn)
 		if err != nil {
 			return "", err
 		}
 		if restore {
-			proposed, err := embeddingsOffConfig(data, false)
-			if err != nil {
-				return "", err
-			}
-			if _, err := config.ParseSearchConfig(proposed); err != nil {
-				return "", searchConfigError{fmt.Errorf("read search configuration, including KATA_SEARCH_EMBEDDINGS_* environment overrides: %w", err)}
-			}
-			if err := applyLocalEmbeddingsConfig(ctx, run, path, data, exists, proposed); err != nil {
-				return "", err
-			}
-			return "kept", nil
+			return restoreEmbeddings(ctx, run, path, data, exists)
 		}
 	}
 	if strings.TrimSpace(os.Getenv("KATA_SEARCH_EMBEDDINGS_BASE_URL")) != "" {
@@ -255,6 +247,24 @@ func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string,
 		}
 	}
 	return index, nil
+}
+
+func restoreEmbeddings(ctx context.Context, run localEmbeddingsRun, path string, data []byte, exists bool) (string, error) {
+	proposed, err := embeddingsOffConfig(data, false)
+	if err != nil {
+		return "", err
+	}
+	parsed, err := config.ParseSearchConfig(proposed)
+	if err == nil {
+		_, _, err = preflightEmbeddingStartup(parsed.Embeddings, run.dsn)
+	}
+	if err != nil {
+		return "", searchConfigError{fmt.Errorf("read search configuration, including KATA_SEARCH_EMBEDDINGS_* environment overrides: %w", err)}
+	}
+	if err := applyLocalEmbeddingsConfig(ctx, run, path, data, exists, proposed); err != nil {
+		return "", err
+	}
+	return "kept", nil
 }
 
 // applyLocalEmbeddingsConfig writes proposed as the daemon restarts, and puts
@@ -549,6 +559,7 @@ func localTOMLComments(node *unstable.Node, out *bytes.Buffer) {
 // localEmbeddingsSetup owns one setup job for the daemon's lifetime. start
 // registers work with the daemon worker group using its shutdown context.
 type localEmbeddingsSetup struct {
+	dsn         string
 	embeddings  config.EmbeddingsConfig
 	bindings    func(context.Context) ([]db.FederationBinding, error)
 	embedder    *embedding.Client
@@ -612,7 +623,7 @@ func (s *localEmbeddingsSetup) Status(ctx context.Context) (api.LocalEmbeddingsS
 	status.CanRestart, status.RestartInProgress = s.restart != nil && s.job != nil && s.job.State == "restart" && !s.restarting, s.restarting
 	s.mu.Unlock()
 	status.CanChange = status.Provider == "none" && !canTurnOff && (status.Job == nil || status.Job.State == "failed")
-	status.CanTurnOff = canTurnOff && status.Job == nil && !status.RestartInProgress
+	status.CanTurnOff = canTurnOff && status.Job == nil
 	return status, nil
 }
 
@@ -707,6 +718,7 @@ func (s *localEmbeddingsSetup) TurnOn(_ context.Context) error {
 		databaseFailed, err := s.checkVector(ctx)
 		if err == nil {
 			_, err = enableLocalEmbeddings(ctx, localEmbeddingsRun{
+				dsn:          s.dsn,
 				confirm:      func(context.Context, int64) (bool, error) { return true, nil },
 				notice:       func(string) error { return nil },
 				keepProvider: true,

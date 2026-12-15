@@ -75,7 +75,7 @@
       : undefined,
   )
   let restarting = $derived(job?.state === 'restart')
-  let turningOff = $derived(restarting && job?.turning_off === true)
+  let turningOff = $derived(job?.turning_off === true)
   let base = $derived(status ? rowState(status) : undefined)
   let countFree = $derived(base?.kind === 'indexing' && !base.total)
   let turning = $derived(restarting || countFree)
@@ -123,7 +123,7 @@
   // The daemon that answers the read says whether it applies, so one that
   // predates the field never shows it.
   let canTurnOff = $derived(
-    canAdministerDaemon && status?.can_turn_off === true && !job && !restartPending,
+    canAdministerDaemon && status?.can_turn_off === true && !restartPending,
   )
 
   // The borrowed state offers an action only when restart is available.

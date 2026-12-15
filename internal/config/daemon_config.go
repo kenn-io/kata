@@ -809,7 +809,7 @@ func resolveSearchConfig(search SearchConfig) (SearchConfig, error) {
 // ResolveEmbeddingsOff ignores provider settings when search by meaning is off.
 func ResolveEmbeddingsOff(cfg EmbeddingsConfig) EmbeddingsConfig {
 	if cfg.Off {
-		return EmbeddingsConfig{Off: true}
+		return EmbeddingsConfig{Off: true, API: cfg.API, APIKeyEnv: cfg.APIKeyEnv}
 	}
 	return cfg
 }
@@ -1104,6 +1104,9 @@ func validateAuthProxy(p ProxyConfig) error {
 // is documented; multiple credential sources are allowed.
 // The numeric knobs are sizes/durations, so negatives are invalid.
 func ValidateEmbeddings(e EmbeddingsConfig) error {
+	if e.Off {
+		return nil
+	}
 	if e.API != "" && e.API != embedconfig.APIOpenAI && e.API != embedconfig.APIVertex {
 		return errors.New("search.embeddings: api must be openai or vertex")
 	}
