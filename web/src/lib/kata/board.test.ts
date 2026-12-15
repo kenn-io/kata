@@ -286,6 +286,20 @@ describe('planBoardMove', () => {
     })
   })
 
+  it('preserves a review-only note when the task is handled', () => {
+    const waiting = issue('a', {
+      labels: ['needs-review'],
+      metadata: { 'work.attention': 'ok', 'work.attention_msg': 'Finish the commit' },
+    })
+    expect(planBoardMove(waiting, 'in-progress', { now })).toEqual({
+      clearAttention: {
+        metadata: {},
+        removeLabels: ['needs-review'],
+      },
+      claim: true,
+    })
+  })
+
   it("clears only the viewer's own requests when the viewer has an inbox", () => {
     const asked = issue('a', {
       labels: ['needs-review'],

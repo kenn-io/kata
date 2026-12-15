@@ -4090,6 +4090,54 @@ describe('App', () => {
     ])
   })
 
+  for (const attention of ['stuck', undefined]) {
+    it(`handles a noted ${attention ?? 'label-only'} review card`, async () => {
+      history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
+      sessionStorage.setItem(
+        'kata.web.session.v1',
+        JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+      )
+      const accepted = snapshot()
+      Object.assign(accepted.collection[0]!, {
+        labels: ['needs-review'],
+        metadata: {
+          ...(attention ? { 'work.attention': attention } : {}),
+          'work.attention_msg': 'Review the changes',
+        },
+      })
+      const writes: string[] = []
+      let metadataBody: unknown
+      let revision = 1
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const request = requestOf(input, init)
+          if (request.method !== 'GET' && request.url.includes('/issues/')) {
+            writes.push(`${request.method} ${new URL(request.url).pathname}`)
+            if (request.url.endsWith('/metadata')) {
+              metadataBody = await request.clone().json()
+            }
+            return Response.json({
+              issue: { ...accepted.collection[0], revision: ++revision },
+              changed: true,
+            })
+          }
+          return Response.json(accepted, { headers: { ETag: `"snapshot-${writes.length}"` } })
+        }),
+      )
+      render(App)
+      await fireEvent.keyDown(await screen.findByRole('button', { name: 'Example issue' }), {
+        key: 'ArrowLeft',
+        altKey: true,
+      })
+      await waitFor(() => expect(writes.join(' ')).toContain('labels/needs-review'))
+      expect(metadataBody).toEqual(
+        attention ? { patch: { 'work.attention': 'ok', 'work.attention_msg': null } } : undefined,
+      )
+      expect(screen.queryByText(/Upgrade the selected daemon/)).toBeNull()
+    })
+  }
+
   it('finishes a move whose last step moves the revision by more than one', async () => {
     history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
     sessionStorage.setItem(
