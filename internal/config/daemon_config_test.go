@@ -142,10 +142,10 @@ func TestReadSearchConfig(t *testing.T) {
 	}{
 		{name: "absent file"},
 		{
-			name:    "off ignores invalid environment",
-			content: "[search.embeddings]\noff = true\nlocal = true\n",
-			env:     map[string]string{"KATA_SEARCH_EMBEDDINGS_DIMS": "invalid", "KATA_SEARCH_EMBEDDINGS_BASE_URL": "https://embedding.example/v1"},
-			want:    config.SearchConfig{Embeddings: config.EmbeddingsConfig{Off: true}},
+			name:      "off rejects invalid environment",
+			content:   "[search.embeddings]\noff = true\nlocal = true\n",
+			env:       map[string]string{"KATA_SEARCH_EMBEDDINGS_DIMS": "invalid", "KATA_SEARCH_EMBEDDINGS_BASE_URL": "https://embedding.example/v1"},
+			wantError: "KATA_SEARCH_EMBEDDINGS_DIMS",
 		},
 		{name: "unknown search key", content: "[search]\nfuture_option = true\n", wantError: "search.future_option"},
 		{
@@ -1518,15 +1518,26 @@ func TestReadDaemonConfig_StorageRejectsUnknownKey(t *testing.T) {
 	assert.Contains(t, err.Error(), "storage.foo")
 }
 
-func TestReadDaemonConfig_SearchEmbeddingsOffIgnoresInvalidEnvironment(t *testing.T) {
+func TestReadDaemonConfig_SearchEmbeddingsOffRejectsInvalidEnvironment(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("KATA_HOME", home)
 	t.Setenv("KATA_SEARCH_EMBEDDINGS_DIMS", "invalid")
 	t.Setenv("KATA_SEARCH_EMBEDDINGS_BASE_URL", "https://embedding.example/v1")
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[search.embeddings]\noff = true\nlocal = true\n"), 0o600))
+	_, err := config.ReadDaemonConfig()
+	require.ErrorContains(t, err, "KATA_SEARCH_EMBEDDINGS_DIMS")
+}
+
+func TestReadDaemonConfig_SearchEmbeddingsOffPreservesProvider(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("KATA_HOME", home)
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[search.embeddings]\noff = true\nlocal = true\n"), 0o600))
 	cfg, err := config.ReadDaemonConfig()
 	require.NoError(t, err)
-	require.Equal(t, config.EmbeddingsConfig{Off: true}, cfg.Search.Embeddings)
+	require.True(t, cfg.Search.Embeddings.HasProvider())
+	require.True(t, cfg.Search.Embeddings.Local)
+	require.False(t, cfg.Search.Embeddings.Enabled())
+	require.False(t, cfg.Search.Embeddings.UsesLocal())
 }
 
 func TestReadDaemonConfig_SearchEmbeddingsValid(t *testing.T) {

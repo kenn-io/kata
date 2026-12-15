@@ -306,6 +306,7 @@ func TestServiceRejectsInvalidEmbeddingConfig(t *testing.T) {
 		want       string
 	}{
 		{"partial", kata.EmbeddingsConfig{BaseURL: "http://127.0.0.1:1234"}, "kata: embeddings:"},
+		{"off with partial provider", kata.EmbeddingsConfig{Off: true, BaseURL: "http://127.0.0.1:1234"}, "kata: embeddings:"},
 		{"sqlite", kata.EmbeddingsConfig{BaseURL: "http://127.0.0.1:1234", Model: "test", Dims: 2}, "embeddings require Postgres"},
 		{"local default width", kata.EmbeddingsConfig{Local: true, Dims: 384}, "embeddings require Postgres"},
 	} {

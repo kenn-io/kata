@@ -60,9 +60,6 @@ func applyDeploymentEnv(cfg *DaemonConfig) error {
 			cfg.Sources[deploymentSourceKey(name)] = name
 		}
 	}
-	if cfg.Search.Embeddings.Off {
-		return nil
-	}
 	if value := strings.TrimSpace(os.Getenv("KATA_SEARCH_EMBEDDINGS_DIMS")); value != "" {
 		dims, err := strconv.Atoi(value)
 		if err != nil || dims < 0 {

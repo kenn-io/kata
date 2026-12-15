@@ -133,7 +133,7 @@ type localEmbeddingsRun struct {
 // saved, environment, or shared provider, or a direct spoke's hub search,
 // instead of installing the built-in model.
 func localEmbeddingsRestore(ctx context.Context, saved config.EmbeddingsConfig, bindings func(context.Context) ([]db.FederationBinding, error), dsn string) (bool, error) {
-	if saved.Enabled() || strings.TrimSpace(os.Getenv("KATA_SEARCH_EMBEDDINGS_BASE_URL")) != "" {
+	if saved.HasProvider() || strings.TrimSpace(os.Getenv("KATA_SEARCH_EMBEDDINGS_BASE_URL")) != "" {
 		return true, nil
 	}
 	if spoke, err := hasDirectSpoke(ctx, bindings); err != nil || spoke {
@@ -297,7 +297,7 @@ const sharedServerApp = "kata"
 // applySharedEmbeddingChoice derives the active provider without changing the config file.
 func applySharedEmbeddingChoice(ctx context.Context, current config.EmbeddingsConfig, dsn string) (config.EmbeddingsConfig, error) {
 	if current.Off {
-		return config.EmbeddingsConfig{Off: true}, nil
+		return current, nil
 	}
 	if current.Enabled() {
 		return current, nil
@@ -763,20 +763,7 @@ func (s *localEmbeddingsSetup) checkVector(ctx context.Context) (databaseFailed 
 		return false, nil
 	}
 	if s.embeddings.Off {
-		// Resolved config hides the saved provider while search is off.
-		path, err := config.DaemonConfigPath()
-		if err != nil {
-			return false, err
-		}
-		data, _, err := readLocalEmbeddingsConfig(path)
-		if err != nil {
-			return false, err
-		}
-		saved, err := config.ParseSearchFile(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}))
-		if err != nil {
-			return false, err
-		}
-		if !saved.Embeddings.Enabled() && strings.TrimSpace(os.Getenv("KATA_SEARCH_EMBEDDINGS_BASE_URL")) == "" {
+		if !s.embeddings.HasProvider() && strings.TrimSpace(os.Getenv("KATA_SEARCH_EMBEDDINGS_BASE_URL")) == "" {
 			spoke, err := hasDirectSpoke(ctx, s.bindings)
 			if err != nil || spoke {
 				return false, err

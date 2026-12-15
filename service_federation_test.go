@@ -354,7 +354,7 @@ func TestServiceRunEnqueuesHooksForFederationPulledEvents(t *testing.T) {
 
 func TestServiceEmbeddingsOffUsesLocalSearch(t *testing.T) {
 	for _, embeddings := range []EmbeddingsConfig{
-		{Off: true, Local: true, Dims: -1},
+		{Off: true, Local: true},
 		{Off: true, BaseURL: "http://127.0.0.1:1234", Model: "test", Dims: 2},
 	} {
 		t.Run(fmt.Sprintf("local=%t", embeddings.Local), func(t *testing.T) {

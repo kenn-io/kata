@@ -644,6 +644,7 @@ func TestLocalEmbeddingsOffChecksPgvector(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(tc.file), 0o600))
 			if tc.env {
 				t.Setenv("KATA_SEARCH_EMBEDDINGS_BASE_URL", "http://localhost:11434/v1")
+				t.Setenv("KATA_SEARCH_EMBEDDINGS_MODEL", "example")
 			}
 			if tc.shared {
 				require.NoError(t, embedlocal.RecordChoice())
