@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -33,12 +34,16 @@ func TestProjectRequiredInToolSchemas(t *testing.T) {
 		{"one project allowlist", one, true, true, false, 0, nil},
 		{"all projects", NewAllScope(), true, true, false, 0, nil},
 		{"local all projects", NewAllScope(), true, false, true, 1, nil},
-		{"unlinked", NewAllScope(), true, true, true, 0, errors.New("no linked project")},
+		{"unlinked", NewAllScope(), true, false, true, 0, errors.New("no linked project")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			var resolutions atomic.Int32
 			options := Options{Client: inertTestClient(t), Scope: tc.scope, Actor: "example-agent", Version: "test", StorageAdmin: admin, EnableTokenAdmin: true}
 			if tc.local {
-				options.ResolveCreateProject = func(context.Context) (int64, error) { return tc.resolveID, tc.resolveErr }
+				options.ResolveCreateProject = func(context.Context) (int64, error) {
+					resolutions.Add(1)
+					return tc.resolveID, tc.resolveErr
+				}
 			}
 			if tc.scope == nil {
 				options.ProjectID = 42
@@ -88,6 +93,7 @@ func TestProjectRequiredInToolSchemas(t *testing.T) {
 				require.Equal(t, "kata_create", result.Results[0].Name)
 				require.Contains(t, result.Results[0].Inputs, discoveredInput{Name: "project", Types: []string{"string"}, Required: tc.wantRequired})
 			}
+			require.Zero(t, resolutions.Load(), "tool discovery must not resolve or link a repository")
 		})
 	}
 }

@@ -184,15 +184,6 @@ var optionalProjectTools = []string{
 	"kata_cron_jobs", "kata_cron_runs", "kata_cron_new_uid",
 }
 
-// hasLinkedCreateProject reports whether kata_create can omit project now.
-func hasLinkedCreateProject(ctx context.Context, options Options) bool {
-	if options.ResolveCreateProject == nil {
-		return false
-	}
-	_, err := options.ResolveCreateProject(ctx)
-	return err == nil
-}
-
 func projectSchemaMiddleware(options Options) sdkmcp.Middleware {
 	return func(next sdkmcp.MethodHandler) sdkmcp.MethodHandler {
 		return func(ctx context.Context, method string, request sdkmcp.Request) (sdkmcp.Result, error) {
@@ -208,7 +199,7 @@ func projectSchemaMiddleware(options Options) sdkmcp.Middleware {
 			copyResult.Tools = slices.Clone(listed.Tools)
 			for i, tool := range listed.Tools {
 				schema, ok := tool.InputSchema.(*jsonschema.Schema)
-				if !ok || schema.Properties["project"] == nil || slices.Contains(optionalProjectTools, tool.Name) || slices.Contains(schema.Required, "project") || (tool.Name == "kata_create" && hasLinkedCreateProject(ctx, options)) {
+				if !ok || schema.Properties["project"] == nil || slices.Contains(optionalProjectTools, tool.Name) || slices.Contains(schema.Required, "project") || (tool.Name == "kata_create" && options.ResolveCreateProject != nil) {
 					continue
 				}
 				copyTool := *tool
