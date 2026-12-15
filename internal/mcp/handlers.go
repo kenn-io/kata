@@ -1591,7 +1591,7 @@ func linkPeerSummaries(mode ScopeMode, peers []generated.LinkPeer) []LinkPeerSum
 	}
 	result := make([]LinkPeerSummary, 0, len(peers))
 	for index := range peers {
-		result = append(result, *linkPeerSummary(mode, &peers[index]))
+		result = append(result, linkPeerSummaryValue(mode, peers[index]))
 	}
 	return result
 }
@@ -1600,7 +1600,12 @@ func linkPeerSummary(mode ScopeMode, peer *generated.LinkPeer) *LinkPeerSummary 
 	if peer == nil {
 		return nil
 	}
-	return &LinkPeerSummary{
+	summary := linkPeerSummaryValue(mode, *peer)
+	return &summary
+}
+
+func linkPeerSummaryValue(mode ScopeMode, peer generated.LinkPeer) LinkPeerSummary {
+	return LinkPeerSummary{
 		UID:          peer.UID,
 		Ref:          outputRef(mode, peer.ShortID, peer.QualifiedID),
 		QualifiedRef: peer.QualifiedID,
