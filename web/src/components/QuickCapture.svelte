@@ -122,7 +122,8 @@
       const tasks = (err as { candidates?: MatchingTask[] } | null)?.candidates
       if (tasks?.length) matches = { title: value, project: effectiveProjectUID ?? '', tasks }
       else {
-        matches = undefined
+        // A failed forced Add keeps the warning, so the retry is one click.
+        if (!forceNew) matches = undefined
         error = err instanceof Error ? err.message : 'Could not create task.'
       }
     } finally {
