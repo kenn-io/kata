@@ -283,6 +283,13 @@ kata agent-hook install muse --managed-attention
 kata agent-hook status pi --json
 ```
 
+The independently maintained [kata-plugin](https://github.com/Dangerboi/kata-plugin)
+turns plan items into Kata child issues and tracks delegation for hosts including
+oh-my-pi, pi, OpenCode and Claude Code. It builds on `kata agent-hook install`
+where the host uses it, such as pi or OpenCode. The plugin is a separate project
+and is not supported by Kata. See its README for host-specific setup and hook
+requirements.
+
 A pi child leaves attention to its lead when both sessions run in the same
 working directory, use the same `KATA_REF`, and reach the same daemon (as
 reported by `kata daemon locate`). In that case, the child does not mark the
