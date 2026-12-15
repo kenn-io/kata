@@ -443,7 +443,7 @@ func runNameInit(ctx context.Context, baseURL string, in localInit, opts callIni
 			version, feature = apiVersionInitNameFromLocalPath, "naming a project from its local path"
 		}
 		err = requireDaemonAPIVersion(ctx, client, baseURL, version, feature)
-		if tooOld, ok := errors.AsType[*cliError](err); ok && tooOld.Code == "daemon_api_too_old" {
+		if tooOld, ok := errors.AsType[*cliError](err); ok && tooOld.Code == "daemon_api_too_old" && in.Alias.Kind == "git" {
 			reqBody["name"] = in.Choice.Name
 		} else if err != nil {
 			return "", err

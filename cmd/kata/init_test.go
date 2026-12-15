@@ -563,12 +563,28 @@ func TestInit_RemoteClient_SendsAliasInfo(t *testing.T) {
 	assert.NotContains(t, req, "name")
 	assert.NotContains(t, req, "start_path")
 	assert.FileExists(t, filepath.Join(dir, ".kata.toml"))
+}
 
-	dir, req = initLocal("0.132.0")
-	assert.Equal(t, "api", req["name"])
-	cfg, err := config.ReadProjectConfig(dir)
+func TestInit_LocalNameRefusesOlderDaemon(t *testing.T) {
+	resetFlags(t)
+	dir := filepath.Join(t.TempDir(), "api")
+	require.NoError(t, os.MkdirAll(dir, 0o750))
+	runGit(t, dir, "init", "--quiet")
+	stub := newFakeDaemon(t)
+	stub.apiVersion = "0.132.0"
+
+	_, err := callInit(t.Context(), stub.srv.URL, dir, callInitOpts{})
+	var cliErr *cliError
+	require.ErrorAs(t, err, &cliErr)
+	assert.Equal(t, "daemon_api_too_old", cliErr.Code)
+	assert.Contains(t, cliErr.Error(), "0.133.0")
+	assert.Nil(t, stub.request())
+	assert.NoFileExists(t, filepath.Join(dir, ".kata.toml"))
+
+	_, err = callInit(t.Context(), stub.srv.URL, dir, callInitOpts{Project: "chosen"})
 	require.NoError(t, err)
-	assert.Equal(t, "api", cfg.Project.Name)
+	assert.Equal(t, "chosen", stub.request()["name"])
+	assert.FileExists(t, filepath.Join(dir, ".kata.toml"))
 }
 
 func TestInit_GitignoreAppendsToExisting(t *testing.T) {
