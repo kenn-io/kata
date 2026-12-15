@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 	_ "time/tzdata" // embed IANA tz database so LoadLocation works without system tzdata
 
@@ -78,23 +79,23 @@ func Validate(registry map[string]Entry, key string, raw jsontext.Value) error {
 // AttentionValuesMessage names the accepted work.attention values.
 const AttentionValuesMessage = "work.attention must be one of ok, needs-human, stuck"
 
-func validateAttention(raw jsontext.Value) error {
-	var value string
-	if err := json.Unmarshal(raw, &value); err == nil && (value == "ok" || value == "needs-human" || value == "stuck") {
-		return nil
-	}
-	return fmt.Errorf("%w: %s", ErrInvalidValue, AttentionValuesMessage)
-}
-
 // PRStateValuesMessage names the accepted work.pr_state values.
 const PRStateValuesMessage = "work.pr_state must be one of open, merged, closed"
 
+func validateAttention(raw jsontext.Value) error {
+	return validateEnum(raw, AttentionValuesMessage, "ok", "needs-human", "stuck")
+}
+
 func validatePRState(raw jsontext.Value) error {
+	return validateEnum(raw, PRStateValuesMessage, "open", "merged", "closed")
+}
+
+func validateEnum(raw jsontext.Value, message string, allowed ...string) error {
 	var value string
-	if err := json.Unmarshal(raw, &value); err == nil && (value == "open" || value == "merged" || value == "closed") {
-		return nil
+	if err := json.Unmarshal(raw, &value); err != nil || !slices.Contains(allowed, value) {
+		return fmt.Errorf("%w: %s", ErrInvalidValue, message)
 	}
-	return fmt.Errorf("%w: %s", ErrInvalidValue, PRStateValuesMessage)
+	return nil
 }
 
 func validateSchedule(raw jsontext.Value) error {

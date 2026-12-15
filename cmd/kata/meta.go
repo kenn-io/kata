@@ -35,7 +35,8 @@ func newMetaCmd() *cobra.Command {
 Kata accepts only the listed work.attention and work.pr_state values.
 It never fetches PR state or closes issues based on it. By convention,
 agents write only their own work.* keys on open issues. On closed issues,
-read only work.pr_url and work.pr_state among work.* keys.
+ignore work.* except work.pr_url and work.pr_state. A designated tool
+with forge access can still refresh work.pr_state after close.
 Planning dates use kata schedule and kata deadline.`,
 	}
 	cmd.AddCommand(newMetaSetCmd(), newMetaUnsetCmd(), newMetaGetCmd())

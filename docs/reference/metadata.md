@@ -9,8 +9,8 @@ last_edited: 2026-12-15
 Every Kata issue and project carries a free-form JSON `metadata` object. You
 can use it to attach your own structured data, such as schedules or
 orchestration state, without coordinating a schema release with the daemon. A
-small set of reserved keys carry daemon-side semantics, and every other key is
-stored opaquely.
+small set of reserved keys have validated values. The daemon stores every
+other key opaquely.
 
 ## The metadata model
 
@@ -160,9 +160,9 @@ All other keys are accepted opaquely by design so consumers can carry their own
 metadata without waiting for a daemon release. When an opaque key later needs
 faster queries, the documented promotion path is a **SQLite expression index**
 over the JSON path, with no schema column and no change to the stored shape.
-Reserving a key in the daemon's registry by adding a validator is a heavier
-second step, taken only when the daemon starts attaching real semantics to the
-key.
+Kata normally reserves a key when the daemon uses its value. It also reserves
+`work.pr_state` so independent writers and readers can rely on the same three
+values when filtering issues. The daemon takes no action based on PR state.
 
 ## Project Inbox designation
 
@@ -328,9 +328,9 @@ recipe.
   repository, so it accepts any string. A stale value is a coordination problem
   for the consumer, not an error Kata can detect.
 - **`work.pr_url`** (string). The issue's PR URL, recorded while the issue is
-  open. When you change the URL, update `work.pr_state` or clear it with
-  `kata meta unset abc4 work.pr_state`. Attach the PR as evidence when closing
-  the issue as done.
+  open. Replace the URL and `work.pr_state` in one metadata patch. If you
+  use separate commands, run `kata meta unset abc4 work.pr_state` before
+  replacing the URL. Attach the PR as evidence when closing the issue as done.
 - **`work.pr_state`** (`open | merged | closed`). The last reported state of
   the linked PR. Use `closed` for a PR closed without merging. A missing key
   means the state is unknown. The daemon never fetches PR state or changes
@@ -353,9 +353,11 @@ with a leading `!` and shows the level with `work.attention_msg` as an
 
 ### Scope
 
-Write `work.*` only while an issue is **open**. Closing an issue does not reset
-its metadata, so a closed issue can still carry a stale `work.attention`.
-On closed issues, ignore `work.*` except `work.pr_url` and `work.pr_state`.
+By convention, agents write `work.*` only while an issue is **open**. On
+closed issues, agents treat these keys as read-only and ignore all except
+`work.pr_url` and `work.pr_state`. The designated tool with forge access can
+still [refresh the last reported PR state](../operations/agent-orchestration.md#record-and-check-pr-state)
+after close.
 
 ### Concurrency
 

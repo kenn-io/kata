@@ -4,7 +4,6 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
-	"maps"
 	"sort"
 	"strings"
 
@@ -59,18 +58,7 @@ func ValidateRecurrenceTemplatePatch(title string, saved jsontext.Value, supplie
 	if err != nil {
 		return err
 	}
-	omitUnsupportedWorkValues(object)
-	return validateRecurrenceTemplateMetadataObject(object)
-}
-
-// Older versions accepted arbitrary JSON for these keys. Ignore unsupported
-// values from storage without relaxing validation of newly supplied metadata.
-func omitUnsupportedWorkValues(object map[string]jsontext.Value) {
-	for _, key := range []string{"work.attention", "work.pr_state"} {
-		if raw, ok := object[key]; ok && metadata.ValidateCreateValue(metadata.IssueRegistry, key, raw) != nil {
-			delete(object, key)
-		}
-	}
+	return validateRecurrenceTemplateMetadataObject(object, retainedMetadata)
 }
 
 // ComposeRecurrenceIssueMetadata stamps the occurrence's civil date and
@@ -115,17 +103,12 @@ func composeRecurrenceIssueMetadata(
 	}
 	object["scheduled_on"] = scheduledOn
 	object["timezone"] = timezoneValue
-	// Only new occurrences drop unsupported values. An existing issue keeps
-	// its original metadata, so filter a copy for validation.
-	toValidate := object
-	validate := validateRecurrenceIssueMetadataObject
 	if template {
-		validate = validateRecurrenceTemplateMetadataObject
+		err = validateRecurrenceTemplateMetadataObject(object, inheritedTemplate)
 	} else {
-		toValidate = maps.Clone(object)
+		err = validateRecurrenceIssueMetadataObject(object, retainedMetadata)
 	}
-	omitUnsupportedWorkValues(toValidate)
-	if err := validate(toValidate); err != nil {
+	if err != nil {
 		return nil, err
 	}
 	value, err := json.Marshal(object)
@@ -140,7 +123,7 @@ func validatedRecurrenceTemplateMetadata(value jsontext.Value) (map[string]jsont
 	if err != nil {
 		return nil, err
 	}
-	if err := validateRecurrenceTemplateMetadataObject(object); err != nil {
+	if err := validateRecurrenceTemplateMetadataObject(object, suppliedTemplate); err != nil {
 		return nil, err
 	}
 	return object, nil
@@ -160,7 +143,15 @@ func decodeRecurrenceTemplateMetadata(value jsontext.Value) (map[string]jsontext
 	return object, nil
 }
 
-func validateRecurrenceTemplateMetadataObject(object map[string]jsontext.Value) error {
+type recurrenceMetadataSource int
+
+const (
+	suppliedTemplate recurrenceMetadataSource = iota
+	inheritedTemplate
+	retainedMetadata
+)
+
+func validateRecurrenceTemplateMetadataObject(object map[string]jsontext.Value, source recurrenceMetadataSource) error {
 	keys := make([]string, 0, len(object))
 	for key := range object {
 		keys = append(keys, key)
@@ -171,10 +162,10 @@ func validateRecurrenceTemplateMetadataObject(object map[string]jsontext.Value) 
 			return fmt.Errorf("%w: template_metadata %q is system delivery state", ErrInvalidRecurrence, key)
 		}
 	}
-	return validateRecurrenceIssueMetadataObject(object)
+	return validateRecurrenceIssueMetadataObject(object, source)
 }
 
-func validateRecurrenceIssueMetadataObject(object map[string]jsontext.Value) error {
+func validateRecurrenceIssueMetadataObject(object map[string]jsontext.Value, source recurrenceMetadataSource) error {
 	keys := make([]string, 0, len(object))
 	for key := range object {
 		keys = append(keys, key)
@@ -187,7 +178,17 @@ func validateRecurrenceIssueMetadataObject(object map[string]jsontext.Value) err
 		if _, reserved := metadata.IssueRegistry[key]; !reserved {
 			continue
 		}
+		// Older versions accepted arbitrary JSON for these keys. Preserve
+		// stored values but omit unsupported ones from new occurrences.
+		work := key == "work.attention" || key == "work.pr_state"
+		if work && source == retainedMetadata {
+			continue
+		}
 		if err := metadata.ValidateCreateValue(metadata.IssueRegistry, key, object[key]); err != nil {
+			if work && source == inheritedTemplate {
+				delete(object, key)
+				continue
+			}
 			return fmt.Errorf("%w: template_metadata %q: %v", ErrInvalidRecurrence, key, err)
 		}
 	}

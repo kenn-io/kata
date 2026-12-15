@@ -243,7 +243,13 @@ dashboard sees exactly when an attention level changes.
 Have one writer that already has forge credentials report the PR state. This
 can be a CI step, a daemon hook, a cron job, or the launcher. After verifying
 a merge, run `kata meta set <ref> work.pr_state merged`. Use `closed` for a PR
-closed without merging. When replacing `work.pr_url`, update or clear the state.
+closed without merging. The designated writer can refresh `work.pr_state`
+even after the issue closes. Agents otherwise treat `work.*` as read-only
+on closed issues.
+
+Replace `work.pr_url` and `work.pr_state` in one metadata patch. With separate
+CLI commands, clear the state before replacing the URL so a failed update
+cannot leave the previous PR's state on the new link.
 
 Find closed issues whose PR was last reported open, or open issues whose PR
 merged or closed without merging.
@@ -326,7 +332,7 @@ recipe.
   `kata meta set <ref> work.branch <branch>` (or bind at creation:
   `kata create ... --meta work.branch=<branch> --idempotency-key <key>`).
 - When you open a PR, record it with `kata meta set <ref> work.pr_url <url>`.
-  If you change the URL, update or clear `work.pr_state`.
+  Change the URL and `work.pr_state` in one patch or clear the state first.
   When closing completed work with a PR, attach it with `--pr <url>`.
 - Keep your live state truthful on the issue:
   `kata meta set <ref> work.attention stuck|needs-human|ok`, with a one-line
@@ -346,8 +352,9 @@ recipe.
   satisfaction. As coordinator you read `work.*`; you never write it on
   issues you delegated.
 
-**Always:** Use one writer per key. Never write `work.*` on closed issues.
-When reading them, ignore `work.*` except `work.pr_url` and `work.pr_state`.
+**Always:** Use one writer per key. As an agent, treat `work.*` as read-only
+on closed issues and ignore all except `work.pr_url` and `work.pr_state`.
+Leave PR state refreshes after close to the designated tool with forge access.
 ```
 
 Prompt instructions produce tendency, not contract, and an agent may still

@@ -55,12 +55,16 @@ func TestList_MetaFilterEquality(t *testing.T) {
 func TestList_MetaFilterPRStateOnClosedIssues(t *testing.T) {
 	env, dir, _ := setupCLIWorkspace(t)
 	for _, state := range []string{"open", "merged"} {
-		ref := trimLine(runCLI(t, env, dir, "--quiet", "create", state+" PR", "--meta", "work.pr_state="+state))
+		ref := trimLine(runCLI(t, env, dir, "--quiet", "create", state+" PR", "--meta", "work.pr_state=open"))
 		runCLI(t, env, dir, "close", ref, "--done", "--message", "completed the work for this closed issue fixture", "--commit", "abc1234")
+		if state == "merged" {
+			runCLI(t, env, dir, "meta", "set", ref, "work.pr_state", state)
+		}
 	}
 	out := runCLI(t, env, dir, "list", "--status", "closed", "--meta", "work.pr_state=open")
 	assert.Contains(t, out, "open PR")
 	assert.NotContains(t, out, "merged PR")
+	assert.Contains(t, runCLI(t, env, dir, "list", "--status", "closed", "--meta", "work.pr_state=merged"), "merged PR")
 }
 
 // TestList_MetaFilterPresence pins `kata list --meta key` (presence).
