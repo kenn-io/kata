@@ -2918,6 +2918,48 @@ describe('AppShell', () => {
     }
   })
 
+  test('matching links select the chosen task from a resolved short link', async () => {
+    const current = snapshot()
+    current.catalog[0]!.project.metadata = { role: 'inbox' }
+    const candidates = [
+      { uid: 'u1', short_id: 'k-1', title: 'Buy milk' },
+      { uid: 'u2', short_id: 'k-2', title: 'Buy more milk' },
+    ]
+    const onCreateIssue = vi
+      .fn()
+      .mockRejectedValue(Object.assign(new Error('Matches'), { candidates }))
+    const onNavigate = vi.fn<(route: AppRoute) => void>()
+    render(AppShell, {
+      props: {
+        route: {
+          kind: 'kata',
+          view: 'all-open',
+          issueUID: 'u1',
+          link: { scope: 'kata', issue: 'k-1' },
+          graph: false,
+          filters: { status: [], owner: [], label: [], relationship: [] },
+        },
+        snapshot: current,
+        loading: false,
+        ...mutationProps({ onCreateIssue }),
+        onNavigate,
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      },
+    })
+
+    await fireEvent.click(screen.getByRole('button', { name: 'New task' }))
+    const dialog = screen.getByRole('dialog', { name: 'New task' })
+    await fireEvent.input(within(dialog).getByRole('textbox', { name: 'Quick capture' }), {
+      target: { value: 'Buy milk' },
+    })
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }))
+    const link = await within(dialog).findByRole('link', { name: /k-2\s+Buy more milk/ })
+    expect(link.getAttribute('href')).toBe('/kata?view=all-open&issue=u2')
+    await fireEvent.click(link)
+    expect(onNavigate).toHaveBeenLastCalledWith(expect.objectContaining({ issueUID: 'u2' }))
+    expect(onNavigate.mock.lastCall![0]).not.toHaveProperty('link')
+  })
+
   test('the first-task field passes Add anyway through with its project slot unused', async () => {
     const empty = snapshot()
     empty.catalog = []

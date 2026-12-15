@@ -617,6 +617,13 @@
 
   // The landing route has no view and means Inbox, but adding a scope or issue
   // to it would read as All Open. Pin Inbox so these moves stay in Inbox.
+  // A short link names the task it opened, so a route for another task drops it.
+  function withoutLink(current: AppRoute): AppRoute {
+    const next = { ...current }
+    delete next.link
+    return next
+  }
+
   function withResolvedView(current: AppRoute): AppRoute {
     if (current.view || viewName !== 'inbox') return current
     return { ...current, view: 'inbox' }
@@ -688,7 +695,7 @@
 
   function issueRoute(issueUID: string): AppRoute {
     return {
-      ...withResolvedView(filterRoute),
+      ...withResolvedView(withoutLink(filterRoute)),
       ...(filterRoute.view === 'settings' ? { view: 'all-open' as const } : {}),
       issueUID,
       graph: false,
