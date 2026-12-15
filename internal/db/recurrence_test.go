@@ -45,7 +45,7 @@ func TestComposeRecurrenceIssueMetadataDefensivelyRejectsInvalidReservedValue(t 
 }
 
 func TestRecurrencePRState(t *testing.T) {
-	saved := jsontext.Value(`{"work.pr_state":"draft","work.attention":"ok"}`)
+	saved := jsontext.Value(`{"work.pr_state":"approved","work.attention":"ok"}`)
 	assert.NoError(t, ValidateRecurrenceTemplatePatch("Review", saved, nil))
 	assert.ErrorIs(t, ValidateRecurrenceTemplatePatch("Review", saved, &saved), ErrInvalidRecurrence)
 	value, err := ComposeRecurrenceIssueMetadata(saved, "2026-11-23", "UTC")

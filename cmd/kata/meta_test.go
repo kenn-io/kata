@@ -86,13 +86,13 @@ func TestMetaPRState(t *testing.T) {
 	env, dir, pid := setupCLIWorkspace(t)
 	ref := createIssue(t, env, pid, "pull request")
 	for _, args := range [][]string{
-		{"create", "invalid state", "--meta", "work.pr_state=draft"},
-		{"meta", "set", ref, "work.pr_state", "draft"},
+		{"create", "invalid state", "--meta", "work.pr_state=approved"},
+		{"meta", "set", ref, "work.pr_state", "approved"},
 		{"meta", "set", ref, "work.pr_state", "null", "--json-value"},
 	} {
 		_, stderr, err := runCLIWithErr(t, env, dir, args...)
 		_ = requireCLIError(t, err, ExitValidation)
-		assert.Contains(t, stderr, "open, merged, closed")
+		assert.Contains(t, stderr, "draft, open, queued, merged, closed")
 	}
 
 	runCLI(t, env, dir, "meta", "set", ref, "work.pr_url", "opaque")

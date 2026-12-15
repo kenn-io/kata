@@ -803,7 +803,7 @@ generated issue ULIDs collided.
 
 Kata validates metadata before checking the idempotency key. After an upgrade,
 retrying a request with a value that is now invalid, such as
-`work.pr_state=draft`, fails validation even within seven days. Check for the
+`work.pr_state=approved`, fails validation even within seven days. Check for the
 original issue before trying again. Changing or removing the value changes
 the request and can cause `idempotency_mismatch`.
 

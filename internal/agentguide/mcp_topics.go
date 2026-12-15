@@ -138,8 +138,8 @@ atomic claim guard. ttl_seconds may bound a claim from 60 to 86400 seconds.
 ` + call("kata_unassign", `{"ref":"spoke-project#abc4","expected_owner":"example-agent"}`) + `
 Maintain your own work.attention (ok, stuck, needs-human) and work.attention_msg.
 Read sibling work.* without writing it. On closed issues, ignore work.* except
-work.pr_url and work.pr_state (open, merged, closed). Leave any refresh after
-close to the designated tool with forge access.
+work.pr_url and work.pr_state (draft, open, queued, merged, closed). Leave any
+refresh after close to the designated tool with forge access.
 `, true
 	case "closing":
 		return "# Close with evidence\n\n" + scope + `

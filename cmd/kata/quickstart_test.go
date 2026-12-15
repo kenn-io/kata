@@ -340,7 +340,7 @@ func TestGuidesSayCommentsCarryFindings(t *testing.T) {
 	}
 	assert.Contains(t, guides["meta --help"], "work.pr_url")
 	assert.Contains(t, guides["meta --help"], "refresh work.pr_state")
-	assert.Contains(t, guides["meta --help"], "open | merged | closed")
+	assert.Contains(t, guides["meta --help"], "draft | open | queued | merged | closed")
 	// The guides teach timed claims and renewal without --if-unowned.
 	for _, name := range []string{"quickstart human", "quickstart agent", "quickstart contract", "--help", "claim --help", "assign --help"} {
 		assertClaimsCarryTTL(t, name, guides[name])

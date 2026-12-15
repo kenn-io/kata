@@ -80,14 +80,14 @@ func Validate(registry map[string]Entry, key string, raw jsontext.Value) error {
 const AttentionValuesMessage = "work.attention must be one of ok, needs-human, stuck"
 
 // PRStateValuesMessage names the accepted work.pr_state values.
-const PRStateValuesMessage = "work.pr_state must be one of open, merged, closed"
+const PRStateValuesMessage = "work.pr_state must be one of draft, open, queued, merged, closed"
 
 func validateAttention(raw jsontext.Value) error {
 	return validateEnum(raw, AttentionValuesMessage, "ok", "needs-human", "stuck")
 }
 
 func validatePRState(raw jsontext.Value) error {
-	return validateEnum(raw, PRStateValuesMessage, "open", "merged", "closed")
+	return validateEnum(raw, PRStateValuesMessage, "draft", "open", "queued", "merged", "closed")
 }
 
 func validateEnum(raw jsontext.Value, message string, allowed ...string) error {

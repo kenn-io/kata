@@ -228,7 +228,7 @@ func TestSchedulingMetadataAcceptsCivilTimeFormatsAndSomeday(t *testing.T) {
 }
 
 func TestPRStateMetadata(t *testing.T) {
-	_, err := createMetadata(CreateInput{Metadata: map[string]any{"work.pr_state": "draft"}})
+	_, err := createMetadata(CreateInput{Metadata: map[string]any{"work.pr_state": "approved"}})
 	require.ErrorIs(t, err, metadata.ErrInvalidValue)
 	_, err = editMetadata(EditInput{Metadata: map[string]any{"work.pr_state": true}})
 	require.ErrorIs(t, err, metadata.ErrInvalidValue)

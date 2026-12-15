@@ -20,7 +20,7 @@ func TestValidateWorkEnums(t *testing.T) {
 		message        string
 	}{
 		{"work.attention", []string{`"ok"`, `"needs-human"`, `"stuck"`}, []string{`"working"`, `"\"needs-human\""`, `"open"`}, "ok, needs-human, stuck"},
-		{"work.pr_state", []string{`"open"`, `"merged"`, `"closed"`}, []string{`"draft"`, `"OPEN"`, `" merged"`, `"ok"`}, "open, merged, closed"},
+		{"work.pr_state", []string{`"draft"`, `"open"`, `"queued"`, `"merged"`, `"closed"`}, []string{`"approved"`, `"OPEN"`, `" merged"`, `"ok"`}, "draft, open, queued, merged, closed"},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			for _, raw := range tc.valid {

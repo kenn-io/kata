@@ -372,8 +372,8 @@ const fragCoordination = `   Coordinate tracked work through work.* metadata whe
    kata meta set <ref> work.pr_url <url>           # the open PR
    kata meta set <ref> work.pr_state merged       # after verifying the merge
 
-   Change work.pr_url and work.pr_state (open, merged, closed) in one patch
-   or clear the state first. On closed issues, ignore work.* except
+   Change work.pr_url and work.pr_state (draft, open, queued, merged,
+   closed) in one patch or clear the state first. On closed issues, ignore work.* except
    work.pr_url and work.pr_state. Only the designated tool with forge access
    should refresh the state after close. Kata never infers issue closure.
 

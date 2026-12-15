@@ -9,8 +9,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
-- Record a PR as `open`, `merged`, or `closed` in `work.pr_state` without
-  changing the issue's status. Find closed issues with a PR last reported open
+- Record a PR as `draft`, `open`, `queued`, `merged`, or `closed` in
+  `work.pr_state` without changing the issue's status. Find closed issues with a PR last reported open
   using `kata list --status closed --meta work.pr_state=open`. See
   [Record and check PR state](operations/agent-orchestration.md#record-and-check-pr-state).
 - `kata mcp serve --all` lists `kata_project_create` at startup, so clients that keep the first tool list, such as Codex, can create a project.
