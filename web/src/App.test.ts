@@ -138,8 +138,51 @@ describe('App', () => {
         for (const element of expected()) expect(element).not.toBeNull()
         expect(location.search).toBe(search)
       })
+      if (!status) {
+        const strip = await screen.findByRole('status', { name: 'Active connection' })
+        await waitFor(() => expect(strip.textContent).toContain('Connection unavailable'))
+        await fireEvent.click(within(strip).getByRole('button', { name: 'Retry' }))
+        await waitFor(() =>
+          expect(screen.queryByRole('status', { name: 'Active connection' })).toBeNull(),
+        )
+      }
     },
   )
+
+  it('clears the stale workspace connection strip on Retry', async () => {
+    let healthy = true
+    vi.useFakeTimers()
+    history.replaceState(null, '', '/kata?view=all-open#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    let snapshotReads = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const target = new URL(requestURL(input), window.location.origin)
+        if (target.pathname !== '/api/v1/ui/snapshot') return Response.json({})
+        snapshotReads++
+        if (!healthy) return new Response('', { status: 503 })
+        return Response.json(snapshot(), { headers: { ETag: `"snapshot-${snapshotReads}"` } })
+      }),
+    )
+    render(App)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(screen.getByRole('button', { name: /Example issue/ })).not.toBeNull()
+    healthy = false
+    window.dispatchEvent(new Event('focus'))
+    await vi.advanceTimersByTimeAsync(0)
+    await tick()
+    const strip = screen.getByRole('status', { name: 'Active connection' })
+    expect(strip.textContent).toContain('Connection unavailable')
+    healthy = true
+    await fireEvent.click(within(strip).getByRole('button', { name: 'Retry' }))
+    await vi.advanceTimersByTimeAsync(0)
+    await tick()
+    expect(screen.queryByRole('status', { name: 'Active connection' })).toBeNull()
+  })
 
   it('retries resolving a short link after a server failure', async () => {
     history.replaceState(null, '', '/kata?scope=example-project&issue=abc4')
