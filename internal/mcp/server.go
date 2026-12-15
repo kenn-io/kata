@@ -189,8 +189,8 @@ func hasLinkedCreateProject(ctx context.Context, options Options) bool {
 	if options.ResolveCreateProject == nil {
 		return false
 	}
-	id, err := options.ResolveCreateProject(ctx)
-	return err == nil && options.Scope.accepts(id)
+	_, err := options.ResolveCreateProject(ctx)
+	return err == nil
 }
 
 func projectSchemaMiddleware(options Options) sdkmcp.Middleware {

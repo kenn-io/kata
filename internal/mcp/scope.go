@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 
@@ -141,11 +140,6 @@ func (s *Scope) Mode() ScopeMode {
 		return ""
 	}
 	return s.mode
-}
-
-// accepts reports whether the startup boundary includes a project ID.
-func (s *Scope) accepts(id int64) bool {
-	return s.mode == ScopeAll || slices.ContainsFunc(s.projects, func(p ProjectIdentity) bool { return p.ID == id })
 }
 
 // Projects returns current project identities within the startup boundary.

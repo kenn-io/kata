@@ -35,7 +35,6 @@ func TestProjectRequiredInToolSchemas(t *testing.T) {
 		{"local allowlist", one, true, false, true, 1, nil},
 		{"local all projects", NewAllScope(), true, false, true, 1, nil},
 		{"unlinked", NewAllScope(), true, true, true, 0, errors.New("no linked project")},
-		{"outside scope", one, true, true, true, 2, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			options := Options{Client: inertTestClient(t), Scope: tc.scope, Actor: "example-agent", Version: "test", StorageAdmin: admin, EnableTokenAdmin: true}

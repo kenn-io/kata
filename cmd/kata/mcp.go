@@ -394,11 +394,6 @@ func mcpCreateProjectHook(scope *mcpserver.Scope, httpAddress string, a daemonAP
 		return nil
 	}
 	return func(ctx context.Context) (int64, error) {
-		ctx = context.WithValue(ctx, pathFreeProjectContextKey{}, true)
-		body, _, err := buildResolveRequest(ctx, start)
-		if err != nil {
-			return 0, err
-		}
 		var headers map[string]string
 		if scope.Mode() == mcpserver.ScopeAllowlist {
 			uids, err := scope.ProjectUIDs()
@@ -411,7 +406,8 @@ func mcpCreateProjectHook(scope *mcpserver.Scope, httpAddress string, a daemonAP
 			}
 			headers = map[string]string{projectscope.Header: string(value)}
 		}
-		id, _, err := resolveProjectRequest(daemonAPI{ctx: ctx, client: a.client, baseURL: a.baseURL}, body, nil, headers)
+		ctx = context.WithValue(ctx, pathFreeProjectContextKey{}, true)
+		id, _, err := resolveProjectIDAndNameWithDaemonHeaders(daemonAPI{ctx: ctx, client: a.client, baseURL: a.baseURL}, start, headers)
 		return id, err
 	}
 }
