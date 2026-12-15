@@ -71,7 +71,7 @@ test('views, projects, filters, columns, hierarchy, and keyboard stay first-clas
     await expect.poll(() => new URL(page.url()).searchParams.get('text')).toBe('child task')
     await expect(page.getByRole('button', { name: /Example child task/ })).toBeVisible()
 
-    for (const view of ['Inbox', 'Today', 'Delegated', 'Scheduled']) {
+    for (const view of ['Inbox', 'Delegated', 'Scheduled']) {
       await page.getByRole('button', { name: new RegExp(`^${view}( \\d+)?$`) }).click()
       await expect(page.locator('[aria-label="Issues"]')).toBeVisible()
     }

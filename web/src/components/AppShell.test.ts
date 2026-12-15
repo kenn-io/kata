@@ -696,10 +696,10 @@ describe('AppShell', () => {
       )
 
       expect(onNavigate).toHaveBeenCalledWith(expect.objectContaining({ projectUID, board: true }))
-      await fireEvent.click(screen.getByRole('button', { name: 'Today' }))
+      await fireEvent.click(screen.getByRole('button', { name: 'Scheduled' }))
       expect(onNavigate).toHaveBeenLastCalledWith({
         kind: 'kata',
-        view: 'today',
+        view: 'scheduled',
         graph: false,
         filters,
       })
@@ -1205,10 +1205,10 @@ describe('AppShell', () => {
       }),
     ).not.toBeNull()
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Today' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Scheduled' }))
     expect(onNavigate).toHaveBeenCalledWith({
       kind: 'kata',
-      view: 'today',
+      view: 'scheduled',
       graph: false,
       filters: { status: [], owner: [], label: [], relationship: [] },
     })
@@ -1999,7 +1999,7 @@ describe('AppShell', () => {
     expect(screen.queryByLabelText('Search tasks')).toBeNull()
     expect(screen.getByRole('button', { name: 'Access' }).getAttribute('aria-current')).toBe('true')
     expect(screen.getByRole('button', { name: 'Settings' }).classList).toContain('active')
-    expect(screen.getByRole('button', { name: 'Today' }).classList).not.toContain('active')
+    expect(screen.getByRole('button', { name: 'All open' }).classList).not.toContain('active')
     expect(screen.queryByRole('button', { name: 'Back to issues' })).toBeNull()
   })
 
@@ -2292,14 +2292,14 @@ describe('AppShell', () => {
     const issue = screen.getByRole('button', { name: /Example issue/ })
     issue.focus()
     await fireEvent.keyDown(issue, { key: 'j', code: 'KeyJ' })
-    await fireEvent.click(screen.getByRole('button', { name: 'Today' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Scheduled' }))
     await fireEvent.keyUp(window, { key: 'j', code: 'KeyJ' })
     await vi.advanceTimersByTimeAsync(100)
 
     expect(onNavigate).toHaveBeenCalledTimes(1)
     expect(onNavigate).toHaveBeenCalledWith({
       kind: 'kata',
-      view: 'today',
+      view: 'scheduled',
       graph: false,
       filters: { status: [], owner: [], label: [], relationship: [] },
     })
