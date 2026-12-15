@@ -220,6 +220,46 @@ describe('QuickCapture', () => {
     await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
   })
 
+  it('binds the matches to the project the Add was sent for when the default changes meanwhile', async () => {
+    const candidates = [{ uid: 'u1', short_id: 'k-1', title: 'Buy milk' }]
+    let reject: (reason: unknown) => void = () => {}
+    const onSubmit = vi
+      .fn()
+      .mockReturnValueOnce(new Promise<void>((_, rej) => (reject = rej)))
+      .mockResolvedValue(undefined)
+    const view = render(QuickCapture, {
+      props: {
+        open: true,
+        projects: [
+          { uid: 'a', name: 'Alpha' },
+          { uid: 'b', name: 'Beta' },
+        ],
+        defaultProjectUID: 'a',
+        onClose: vi.fn(),
+        onSubmit,
+        taskHref,
+        onOpenIssue: vi.fn(),
+      },
+    })
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
+      target: { value: 'Buy milk' },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    expect(onSubmit).toHaveBeenLastCalledWith('Buy milk', 'a')
+    await view.rerender({ defaultProjectUID: 'b' })
+    reject(Object.assign(new Error('1 existing issue matches'), { candidates }))
+    await waitFor(() =>
+      expect(
+        screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).disabled,
+      ).toBe(false),
+    )
+    expect(screen.queryByRole('status')).toBeNull()
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    expect(onSubmit).toHaveBeenCalledTimes(2)
+    expect(onSubmit).toHaveBeenLastCalledWith('Buy milk', 'b')
+  })
+
   it('uses shared Kit UI actions', () => {
     render(QuickCapture, {
       props: {

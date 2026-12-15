@@ -109,18 +109,19 @@
     const value = title.trim()
     if (!value || pending || disabled || !projectReady) return
     // Add again, with the warning still showing for this title and project, creates it anyway.
-    const forceNew = matches?.title === value && matches.project === (effectiveProjectUID ?? '')
+    const projectUID = effectiveProjectUID ?? ''
+    const forceNew = matches?.title === value && matches.project === projectUID
     pending = true
     error = null
     try {
-      if (forceNew) await onSubmit(value, projects ? effectiveProjectUID : undefined, true)
-      else if (projects) await onSubmit(value, effectiveProjectUID)
+      if (forceNew) await onSubmit(value, projects ? projectUID : undefined, true)
+      else if (projects) await onSubmit(value, projectUID)
       else await onSubmit(value)
       title = ''
       onClose()
     } catch (err) {
       const tasks = (err as { candidates?: MatchingTask[] } | null)?.candidates
-      if (tasks?.length) matches = { title: value, project: effectiveProjectUID ?? '', tasks }
+      if (tasks?.length) matches = { title: value, project: projectUID, tasks }
       else {
         // A failed forced Add keeps the warning, so the retry is one click.
         if (!forceNew) matches = undefined
