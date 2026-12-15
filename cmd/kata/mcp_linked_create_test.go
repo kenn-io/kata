@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,56 @@ import (
 	"github.com/stretchr/testify/require"
 	internalclient "go.kenn.io/kata/internal/client"
 )
+
+func TestMCPExcludedLinkedProjectCreateLeavesAliasUntouched(t *testing.T) {
+	setupKataEnv(t)
+	t.Setenv("KATA_AUTHOR", "example-agent")
+	workspace := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.toml"), []byte("version = 1\n[project]\nname = 'excluded-project'\n"), 0600))
+	require.NoError(t, os.Mkdir(filepath.Join(workspace, ".git"), 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".git", "config"), []byte("[remote \"origin\"]\n\turl = https://github.com/example/repo.git\n"), 0600))
+	t.Chdir(workspace)
+	var alias string
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveMCPTestHealth(w, r) {
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/projects":
+			_, _ = io.WriteString(w, `{"projects":[{"id":42,"uid":"01ARZ3NDEKTSV4RRFFQ69G5FAA","name":"allowed-project","metadata":{},"revision":1,"created_at":"2026-08-11T00:00:00Z"},{"id":43,"uid":"01ARZ3NDEKTSV4RRFFQ69G5FAB","name":"excluded-project","metadata":{},"revision":1,"created_at":"2026-08-11T00:00:00Z"}]}`)
+		case "/api/v1/projects/resolve":
+			var body struct {
+				Alias struct {
+					Identity string `json:"identity"`
+				} `json:"alias"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			alias = body.Alias.Identity
+			_, _ = io.WriteString(w, `{"project":{"id":43,"name":"excluded-project"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(daemon.Close)
+	command := newRootCmd()
+	in, input := io.Pipe()
+	output, out := io.Pipe()
+	command.SetIn(in)
+	command.SetOut(out)
+	command.SetErr(io.Discard)
+	command.SetArgs([]string{"mcp", "serve", "--projects", "allowed-project"})
+	command.SetContext(context.WithValue(t.Context(), internalclient.BaseURLKey{}, daemon.URL))
+	done := make(chan error, 1)
+	go func() { done <- command.Execute(); _ = out.Close() }()
+	t.Cleanup(func() { _ = input.Close(); _ = output.Close(); <-done })
+	send := mcpTestSender(t, input, bufio.NewReader(output))
+	send(1, "server/discover", map[string]any{"_meta": map[string]any{"io.modelcontextprotocol/protocolVersion": currentMCPProtocolVersion, "io.modelcontextprotocol/clientCapabilities": map[string]any{}}})
+	result := send(2, "tools/call", map[string]any{"name": "kata_create", "arguments": map[string]any{"title": "fix the login bug", "idempotency_key": "login-bug"}})
+	require.Equal(t, true, result["isError"], "%v", result)
+	require.Empty(t, alias, "a rejected create must not attach a Git alias to the excluded project")
+}
 
 func TestMCPAllCreatesInLinkedRepository(t *testing.T) {
 	for _, args := range [][]string{{"--all"}, {"--projects", "spoke-project"}} {
