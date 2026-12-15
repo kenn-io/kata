@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Button, SelectDropdown } from '@kenn-io/kit-ui'
   import PlusIcon from '@lucide/svelte/icons/plus'
+  import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert'
 
   import Modal from './Modal.svelte'
 
@@ -169,7 +170,9 @@
     {#if matches}
       <div class="matches">
         <p class="matches-note" role="status">
-          <strong>{matchesLabel(matches.tasks.length)}</strong>
+          <strong
+            ><TriangleAlertIcon aria-hidden="true" />{matchesLabel(matches.tasks.length)}</strong
+          >
           <span>Add again to create it anyway.</span>
         </p>
         {#each matches.tasks as task (task.uid)}
@@ -287,7 +290,16 @@
   }
 
   .matches-note strong {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     color: var(--accent-amber);
+  }
+
+  .matches-note strong :global(svg) {
+    flex: none;
+    width: 14px;
+    height: 14px;
   }
 
   .matches-note span {
