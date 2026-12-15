@@ -44,6 +44,8 @@ required_files=(
   "docs/website/favicon.svg"
   "docs/website/assets/og.svg"
   "docs/website/assets/og.png"
+  "docs/website/assets/og-square.svg"
+  "docs/website/assets/og-square.png"
   "docs/website/styles/site.css"
   "docs/website/scripts/site.js"
   "docs/website/hold-first-paint.js"
