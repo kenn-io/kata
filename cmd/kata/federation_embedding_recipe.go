@@ -22,19 +22,18 @@ func federationEmbeddingRecipeCmd() *cobra.Command {
 				return err
 			}
 			effective := cfg.Embeddings
-			var dsn string
-			if !effective.Enabled() && !effective.Off {
-				dsn, err = config.KataDSN(cmd.Context())
+			if !effective.Enabled() {
+				dsn, err := config.KataDSN(cmd.Context())
 				if err != nil {
 					return err
 				}
-			}
-			effective, err = applySharedEmbeddingChoice(cmd.Context(), effective, dsn)
-			if err != nil {
-				if !effective.Enabled() {
-					return err
+				effective, err = applySharedEmbeddingChoice(cmd.Context(), effective, dsn)
+				if err != nil {
+					if !effective.Enabled() {
+						return err
+					}
+					slog.Warn("shared embeddings choice", "err", err)
 				}
-				slog.Warn("shared embeddings choice", "err", err)
 			}
 			encoder, _, err := preflightEmbeddingStartup(effective, "")
 			if err != nil {

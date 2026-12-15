@@ -108,7 +108,6 @@ func TestReadTUIConfig(t *testing.T) {
 		want                     config.TUIConfig
 	}{
 		{name: "absent file"},
-
 		{name: "unknown tui key", content: "[tui]\nfuture_option = true\n", wantError: "tui.future_option"},
 		{name: "unrelated invalid web config", content: "[tui]\nmouse = true\n[web]\npublic_origin = \"http://daemon.example\"\n", want: config.TUIConfig{Mouse: true}},
 		{name: "positive limit", content: "[tui]\nlimit = 5000\n", want: config.TUIConfig{Limit: new(5000)}},

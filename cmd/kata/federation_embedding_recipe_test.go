@@ -98,20 +98,3 @@ func TestFederationEmbeddingRecipeUnconfiguredAndSharedChoice(t *testing.T) {
 	require.ErrorContains(t, cmd.Execute(), "embeddings are not configured")
 	require.Empty(t, output.String())
 }
-
-func TestFederationEmbeddingRecipeOff(t *testing.T) {
-	clearLocalEmbeddingsEnv(t)
-	home := t.TempDir()
-	t.Setenv("KATA_HOME", home)
-	t.Setenv("KATA_DSN", "")
-	require.NoError(t, embedlocal.RecordChoice())
-	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[search.embeddings]\noff = true\nbase_url = \"http://localhost:11434/v1\"\nmodel = \"example\"\n"), 0o600))
-	var output bytes.Buffer
-	cmd := newFederationCmd()
-	cmd.SilenceUsage = true
-	cmd.SetOut(&output)
-	cmd.SetErr(io.Discard)
-	cmd.SetArgs([]string{"embedding-recipe"})
-	require.ErrorContains(t, cmd.Execute(), "embeddings are not configured")
-	require.Empty(t, output.String())
-}

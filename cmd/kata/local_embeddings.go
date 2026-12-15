@@ -210,15 +210,12 @@ func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string,
 		}
 		return "kept", nil
 	}
-	current, err := config.ReadSearchConfig()
-	if err != nil {
-		if strings.TrimSpace(os.Getenv("KATA_SEARCH_EMBEDDINGS_BASE_URL")) != "" {
-			return "", errSearchProviderOverride
-		}
-		return "", searchConfigError{fmt.Errorf("read search configuration, including KATA_SEARCH_EMBEDDINGS_* environment overrides: %w", err)}
-	}
 	if strings.TrimSpace(os.Getenv("KATA_SEARCH_EMBEDDINGS_BASE_URL")) != "" {
 		return "", errSearchProviderOverride
+	}
+	current, err := config.ReadSearchConfig()
+	if err != nil {
+		return "", searchConfigError{fmt.Errorf("read search configuration, including KATA_SEARCH_EMBEDDINGS_* environment overrides: %w", err)}
 	}
 	if run.keepProvider && current.Embeddings.Enabled() && !current.Embeddings.UsesLocal() {
 		// A provider saved since the caller last looked takes effect on restart.
