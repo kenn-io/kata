@@ -122,9 +122,7 @@
   // Turn off sits beside the status while search by meaning is active and idle.
   // The daemon that answers the read says whether it applies, so one that
   // predates the field never shows it.
-  let canTurnOff = $derived(
-    canAdministerDaemon && status?.can_turn_off === true && !restartPending,
-  )
+  let canTurnOff = $derived(canAdministerDaemon && status?.can_turn_off === true && !restartPending)
 
   // The borrowed state offers an action only when restart is available.
   let readonly = $derived(
@@ -328,6 +326,10 @@
           {#if canTurnOff}
             <div class="turn-off">
               <Button size="sm" tone="neutral" surface="outline" onclick={turnOff}>Turn off</Button>
+            </div>
+          {:else if restarting && turningOff && canAdministerDaemon && !restartPending && !status?.restart_in_progress}
+            <div class="turn-off">
+              <Button size="sm" tone="neutral" surface="outline" onclick={turnOn}>Keep on</Button>
             </div>
           {/if}
         </fieldset>

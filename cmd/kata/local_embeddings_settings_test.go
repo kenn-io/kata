@@ -601,6 +601,43 @@ func TestLocalEmbeddingsTurnOff(t *testing.T) {
 	}
 }
 
+func TestLocalEmbeddingsCancelTurnOff(t *testing.T) {
+	clearLocalEmbeddingsEnv(t)
+	home := setupKataEnv(t)
+	path := filepath.Join(home, "config.toml")
+	original := []byte("[search.embeddings]\nbase_url = \"http://localhost:11434/v1\"\nmodel = \"example\"\n")
+	require.NoError(t, os.WriteFile(path, original, 0o600))
+	cfg, err := config.ReadSearchConfig()
+	require.NoError(t, err)
+	setup := &localEmbeddingsSetup{embeddings: cfg.Embeddings}
+	require.NoError(t, setup.TurnOff(t.Context()))
+	require.NoError(t, setup.TurnOn(t.Context()))
+	got, err := os.ReadFile(path) //nolint:gosec // Test configuration under a temporary home.
+	require.NoError(t, err)
+	require.Equal(t, original, got)
+	status, err := setup.Status(t.Context())
+	require.NoError(t, err)
+	require.Nil(t, status.Job)
+	require.True(t, status.CanTurnOff)
+}
+
+func TestLocalEmbeddingsCancelTurnOffPreservesOtherEdits(t *testing.T) {
+	clearLocalEmbeddingsEnv(t)
+	home := setupKataEnv(t)
+	path := filepath.Join(home, "config.toml")
+	setup := &localEmbeddingsSetup{bindings: func(context.Context) ([]db.FederationBinding, error) {
+		return []db.FederationBinding{{Role: db.FederationRoleSpoke}}, nil
+	}}
+	require.NoError(t, setup.TurnOff(t.Context()))
+	edited := []byte("[search.embeddings]\noff = true\nmodel = \"changed\"\n")
+	require.NoError(t, os.WriteFile(path, edited, 0o600))
+	require.ErrorContains(t, setup.TurnOn(t.Context()), "configuration changed")
+	got, err := os.ReadFile(path) //nolint:gosec // Test configuration under a temporary home.
+	require.NoError(t, err)
+	require.Equal(t, edited, got)
+	require.True(t, setup.job.TurningOff)
+}
+
 func TestLocalEmbeddingsDirectSpokeTurnOnAfterRestart(t *testing.T) {
 	clearLocalEmbeddingsEnv(t)
 	home := setupKataEnv(t)

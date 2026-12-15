@@ -33,6 +33,7 @@ import (
 var localEmbeddingsEndpoint = embedlocal.Endpoint
 var localEmbeddingsInstall = embedlocal.Install
 var localEmbeddingsInspect = embedlocal.Inspect
+var utf8BOM = []byte{0xef, 0xbb, 0xbf}
 
 func resolveLocalEmbeddings(ctx context.Context, model string, confirm func(context.Context, int64) (bool, error)) (string, error) {
 	return embedding.ResolveLocal(ctx, model, localEmbeddingsEndpoint, localEmbeddingsInstall, confirm)
@@ -175,7 +176,7 @@ func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string,
 	if err != nil {
 		return "", err
 	}
-	saved, err := config.ParseSearchFile(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}))
+	saved, err := config.ParseSearchFile(bytes.TrimPrefix(data, utf8BOM))
 	if err != nil {
 		return "", err
 	}
@@ -397,17 +398,18 @@ func readLocalEmbeddingsConfig(path string) ([]byte, bool, error) {
 
 // Rewrite only the embeddings table, preserving surrounding bytes and its full-line comments.
 func localEmbeddingsConfig(data []byte, current config.EmbeddingsConfig, baseURL string) ([]byte, error) {
-	data, hasBOM, written, document, search, fields, err := parseEmbeddingsFields(data)
+	parsed, err := parseEmbeddingsFields(data)
 	if err != nil {
 		return nil, err
 	}
+	fields := parsed.fields
 	previous := maps.Clone(fields)
 	delete(fields, "off")
 	delete(previous, "off")
 	delete(fields, "base_url")
 	delete(fields, "api")
 	// Environment overrides don't persist, so the written recipe must suit the selected server.
-	if localEmbeddingRecipeNeedsReset(written.Embeddings, current) {
+	if localEmbeddingRecipeNeedsReset(parsed.written.Embeddings, current) {
 		for _, key := range []string{"model", "dims", "document_prefix", "document_suffix", "query_prefix", "query_suffix", "fingerprint_salt", "request_dimensions"} {
 			delete(fields, key)
 		}
@@ -427,14 +429,15 @@ func localEmbeddingsConfig(data []byte, current config.EmbeddingsConfig, baseURL
 		delete(fields, "local")
 		fields["base_url"] = baseURL
 	}
-	return writeEmbeddingsFields(data, document, search, fields, previous, hasBOM)
+	return writeEmbeddingsFields(parsed.data, parsed.document, parsed.search, fields, previous, parsed.hasBOM)
 }
 
 func embeddingsOffConfig(data []byte, off bool) ([]byte, error) {
-	data, hasBOM, _, document, search, fields, err := parseEmbeddingsFields(data)
+	parsed, err := parseEmbeddingsFields(data)
 	if err != nil {
 		return nil, err
 	}
+	fields := parsed.fields
 	previous := maps.Clone(fields)
 	delete(previous, "off")
 	if off {
@@ -442,18 +445,24 @@ func embeddingsOffConfig(data []byte, off bool) ([]byte, error) {
 	} else {
 		delete(fields, "off")
 	}
-	return writeEmbeddingsFields(data, document, search, fields, previous, hasBOM)
+	return writeEmbeddingsFields(parsed.data, parsed.document, parsed.search, fields, previous, parsed.hasBOM)
 }
 
-func parseEmbeddingsFields(data []byte) ([]byte, bool, config.SearchConfig, map[string]any, map[string]any, map[string]any, error) {
-	bom := []byte{0xef, 0xbb, 0xbf}
-	hasBOM := bytes.HasPrefix(data, bom)
+type embeddingsFields struct {
+	data                     []byte
+	hasBOM                   bool
+	written                  config.SearchConfig
+	document, search, fields map[string]any
+}
+
+func parseEmbeddingsFields(data []byte) (embeddingsFields, error) {
+	hasBOM := bytes.HasPrefix(data, utf8BOM)
 	if hasBOM {
-		data = data[len(bom):]
+		data = data[len(utf8BOM):]
 	}
 	written, err := config.ParseSearchFile(data)
 	if err != nil {
-		return nil, false, config.SearchConfig{}, nil, nil, nil, err
+		return embeddingsFields{}, err
 	}
 	var document map[string]any
 	_, _ = toml.Decode(string(data), &document)
@@ -462,11 +471,10 @@ func parseEmbeddingsFields(data []byte) ([]byte, bool, config.SearchConfig, map[
 	if !ok {
 		fields = map[string]any{}
 	}
-	return data, hasBOM, written, document, search, fields, nil
+	return embeddingsFields{data, hasBOM, written, document, search, fields}, nil
 }
 
 func writeEmbeddingsFields(data []byte, document, search, fields, previous map[string]any, hasBOM bool) ([]byte, error) {
-	bom := []byte{0xef, 0xbb, 0xbf}
 	var encoded bytes.Buffer
 	if err := toml.NewEncoder(&encoded).Encode(fields); err != nil {
 		return nil, err
@@ -531,7 +539,7 @@ func writeEmbeddingsFields(data []byte, document, search, fields, previous map[s
 		return nil, errors.New("cannot rewrite config text without changing other settings")
 	}
 	if hasBOM {
-		return append(bom, result.Bytes()...), nil
+		return append(bytes.Clone(utf8BOM), result.Bytes()...), nil
 	}
 	return result.Bytes(), nil
 }
@@ -570,6 +578,10 @@ type localEmbeddingsSetup struct {
 	mu          sync.Mutex
 	job         *api.LocalEmbeddingsJob
 	restarting  bool
+	offOriginal []byte
+	offProposed []byte
+	offPath     string
+	offExisted  bool
 }
 
 func (s *localEmbeddingsSetup) canTurnOff(ctx context.Context) (bool, error) {
@@ -689,6 +701,7 @@ func (s *localEmbeddingsSetup) TurnOff(ctx context.Context) error {
 	if err := writeConfigSnapshot(path, original, exists, proposed); err != nil {
 		return err
 	}
+	s.offPath, s.offOriginal, s.offExisted, s.offProposed = path, original, exists, proposed
 	s.job = &api.LocalEmbeddingsJob{State: "restart", TurningOff: true}
 	return nil
 }
@@ -696,6 +709,18 @@ func (s *localEmbeddingsSetup) TurnOff(ctx context.Context) error {
 func (s *localEmbeddingsSetup) TurnOn(_ context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.job != nil && s.job.State == "restart" && s.job.TurningOff && !s.restarting {
+		restored, err := restoreConfigSnapshot(s.offPath, s.offOriginal, s.offExisted, s.offProposed)
+		if err != nil {
+			return err
+		}
+		if !restored {
+			return errors.New("configuration changed; cannot cancel turning off search")
+		}
+		s.job = nil
+		s.offOriginal, s.offProposed, s.offPath = nil, nil, ""
+		return nil
+	}
 	if s.job != nil && s.job.State != "failed" {
 		return daemon.ErrLocalEmbeddingsBusy
 	}
