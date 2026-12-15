@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-14
+last_edited: 2026-12-15
 ---
 
 # CLI reference
@@ -962,8 +962,18 @@ command keeps your scope, output, and filter flags and omits `--as` and
 `--cursor`. Retry commands use POSIX syntax on Unix and PowerShell syntax on
 Windows.
 
-Lexical search returns only issues whose title, body, or comments contain every
-query word. If the first page of a multi-word lexical search finds nothing,
+Lexical search matches every query word across an issue's title, body,
+comments, and close messages. For example, `kata search "retry timeout"` can
+match `retry` in the title and `timeout` in an earlier close message. Reopening
+an issue keeps its close messages searchable. Status filters use the current
+status. JSON results include `close_message` in `matched_in` when a close
+message matches a query word. Close evidence is excluded.
+
+In ranked lexical search, issues that need a close message to match come
+after those that match through titles, bodies, and comments alone. An extra
+match in a close message leaves the latter issues' scores unchanged.
+
+If the first page of a multi-word lexical search finds nothing,
 `kata search` prints
 `Hint: no issue contains every word; search again with fewer words` to stderr,
 even when status or label filters are set. `--quiet` suppresses this hint. JSON

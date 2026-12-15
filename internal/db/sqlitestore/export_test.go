@@ -80,3 +80,9 @@ func SetLabelsByIssuesChunkSizeForTest(store *Store, chunkSize int) {
 func ProjectIssueMutationIdempotencyQueryForTest(eventType string) (string, error) {
 	return issueMutationIdempotencyQuery("e.project_id", eventType)
 }
+
+// UpgradeTo62ForTest exercises the last in-place chain independently of
+// schema 63's JSONL cutover.
+func UpgradeTo62ForTest(ctx context.Context, path string) error {
+	return upgradeInPlace(ctx, path, 62)
+}

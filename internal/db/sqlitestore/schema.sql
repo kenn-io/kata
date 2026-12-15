@@ -555,13 +555,18 @@ CREATE TABLE meta (
 );
 INSERT INTO meta(key, value) VALUES ('created_by_version', '0.1.0');
 
--- Index each issue and comment independently so writes only touch their document.
+-- Index each issue, comment, and close message independently so writes only touch their document.
 CREATE VIRTUAL TABLE issues_fts USING fts5(
   title, body,
   content='', tokenize='unicode61 remove_diacritics 2'
 );
 CREATE VIRTUAL TABLE comments_fts USING fts5(
   body,
+  content='', tokenize='unicode61 remove_diacritics 2'
+);
+
+CREATE VIRTUAL TABLE close_messages_fts USING fts5(
+  message,
   content='', tokenize='unicode61 remove_diacritics 2'
 );
 
@@ -586,6 +591,20 @@ CREATE TRIGGER comments_au_fts AFTER UPDATE OF body ON comments BEGIN
 END;
 CREATE TRIGGER comments_ad_fts AFTER DELETE ON comments BEGIN
   INSERT INTO comments_fts(comments_fts, rowid, body) VALUES ('delete', OLD.id, OLD.body);
+END;
+
+CREATE TRIGGER events_ai_close_fts AFTER INSERT ON events
+WHEN NEW.type = 'issue.closed' AND json_type(NEW.payload, '$.message') = 'text'
+  AND json_extract(NEW.payload, '$.message') <> ''
+BEGIN
+  INSERT INTO close_messages_fts(rowid, message) VALUES (NEW.id, json_extract(NEW.payload, '$.message'));
+END;
+CREATE TRIGGER events_ad_close_fts AFTER DELETE ON events
+WHEN OLD.type = 'issue.closed' AND json_type(OLD.payload, '$.message') = 'text'
+  AND json_extract(OLD.payload, '$.message') <> ''
+BEGIN
+  INSERT INTO close_messages_fts(close_messages_fts, rowid, message)
+    VALUES ('delete', OLD.id, json_extract(OLD.payload, '$.message'));
 END;
 
 CREATE TABLE import_mappings (

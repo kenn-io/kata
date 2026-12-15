@@ -50,24 +50,31 @@ var inPlaceUpgrades = []struct {
 
 // UpgradesInPlace reports whether in-place steps reach the current schema.
 func UpgradesInPlace(version int) bool {
-	current := db.CurrentSchemaVersion()
-	if version >= current {
+	return upgradesInPlace(version, db.CurrentSchemaVersion())
+}
+
+func upgradesInPlace(version, target int) bool {
+	if version >= target {
 		return false
 	}
 	for _, step := range inPlaceUpgrades {
-		if step.From == version {
-			if step.To <= version || step.To > current {
+		if step.From == version && version < target {
+			if step.To <= version || step.To > target {
 				return false
 			}
 			version = step.To
 		}
 	}
-	return version == current
+	return version == target
 }
 
 // UpgradeInPlace applies the registered changes and stamps their version atomically.
 // The caller must hold the source's cutover lock.
 func UpgradeInPlace(ctx context.Context, path string) error {
+	return upgradeInPlace(ctx, path, db.CurrentSchemaVersion())
+}
+
+func upgradeInPlace(ctx context.Context, path string, target int) error {
 	sdb, err := sql.Open("sqlite", fmt.Sprintf("file:%s?mode=rw&_txlock=immediate&_pragma=busy_timeout(%d)", sqliteURIPath(path), sqliteBusyTimeout.Milliseconds()))
 	if err != nil {
 		return fmt.Errorf("open index upgrade: %w", err)
@@ -84,11 +91,11 @@ func UpgradeInPlace(ctx context.Context, path string) error {
 		if err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key='schema_version'`).Scan(&version); err != nil {
 			return fmt.Errorf("read index upgrade version: %w", err)
 		}
-		if version == db.CurrentSchemaVersion() {
+		if version == target {
 			return nil
 		}
-		if !UpgradesInPlace(version) {
-			return fmt.Errorf("no in-place upgrade path from schema_version %d to %d", version, db.CurrentSchemaVersion())
+		if !upgradesInPlace(version, target) {
+			return fmt.Errorf("no in-place upgrade path from schema_version %d to %d", version, target)
 		}
 		tables, indexes, err := canonicalSQL(ctx)
 		if err != nil {
@@ -99,7 +106,7 @@ func UpgradeInPlace(ctx context.Context, path string) error {
 		// such a step would be skipped here and the index never created.
 		retired := map[string]bool{}
 		for _, step := range inPlaceUpgrades {
-			if step.From >= version {
+			if step.From >= version && step.To <= target {
 				for _, name := range step.DropIndexes {
 					retired[name] = true
 				}
@@ -107,7 +114,7 @@ func UpgradeInPlace(ctx context.Context, path string) error {
 		}
 		skipped := map[string]bool{}
 		for _, step := range inPlaceUpgrades {
-			if step.From < version {
+			if step.From < version || step.To > target {
 				continue
 			}
 			for _, statement := range step.Statements {
@@ -151,7 +158,7 @@ func UpgradeInPlace(ctx context.Context, path string) error {
 				}
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE meta SET value=? WHERE key='schema_version'`, db.CurrentSchemaVersion()); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE meta SET value=? WHERE key='schema_version'`, target); err != nil {
 			return fmt.Errorf("stamp index upgrade: %w", err)
 		}
 		return tx.Commit()

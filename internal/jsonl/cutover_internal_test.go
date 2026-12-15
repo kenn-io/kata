@@ -154,9 +154,8 @@ func TestAutoCutoverPreservesArtifactsWhenRestoreFails(t *testing.T) {
 	require.ErrorIs(t, CheckCutoverSource(ctx, path), ErrCutoverInProgress)
 }
 
-// Index-only upgrades, and the one that adds the MCP Events table, must
-// match the fresh-store catalog without exporting.
-func TestAutoCutoverAddsIndexOnlyVersionsInPlace(t *testing.T) {
+// Earlier index-only versions now cross the schema 63 FTS boundary.
+func TestAutoCutoverRebuildsIndexOnlyVersions(t *testing.T) {
 	for _, version := range []int{41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 52} {
 		t.Run(strconv.Itoa(version), func(t *testing.T) {
 			t.Setenv("KATA_HOME", t.TempDir())
@@ -173,7 +172,7 @@ func TestAutoCutoverAddsIndexOnlyVersionsInPlace(t *testing.T) {
 				},
 			})
 			require.NoError(t, err)
-			require.False(t, exported)
+			require.True(t, exported)
 			upgraded, err := sqlitestore.Open(t.Context(), path)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, upgraded.Close()) })
@@ -206,29 +205,18 @@ func TestAutoCutoverAddsIndexOnlyVersionsInPlace(t *testing.T) {
 	}
 }
 
-func TestAutoCutoverInPlaceFailureLeavesSourceRetryable(t *testing.T) {
+func TestAutoCutoverExportFailureLeavesSourceRetryable(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	path := indexOnlySource(t, 41)
-	raw, err := sql.Open("sqlite", path)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, raw.Close()) })
-	// Inject a conflicting index to fail the last step after earlier DDL ran.
-	_, err = raw.ExecContext(t.Context(), `CREATE INDEX idx_events_moved_from_id ON events(id)`)
-	require.NoError(t, err)
+	failure := errors.New("injected export failure")
 	ops := cutoverOperations{exportSource: func(context.Context, string, string) (int64, error) {
-		t.Fatal("index-only upgrade exported the source")
-		return 0, nil
+		return 0, failure
 	}, replaceFile: atomicfile.Replace}
-	require.ErrorContains(t, autoCutover(t.Context(), path, ops), "add index idx_events_moved_from_id")
-	var version, indexes int
-	require.NoError(t, raw.QueryRowContext(t.Context(), `SELECT value FROM meta WHERE key='schema_version'`).Scan(&version))
-	require.Equal(t, 41, version)
-	require.NoError(t, raw.QueryRowContext(t.Context(), `SELECT count(*) FROM sqlite_master WHERE name='idx_issues_project_created'`).Scan(&indexes))
-	require.Zero(t, indexes)
-	_, err = raw.ExecContext(t.Context(), `DROP INDEX idx_events_moved_from_id`)
+	require.ErrorIs(t, autoCutover(t.Context(), path, ops), failure)
+	version, err := sqlitestore.PeekSchemaVersion(t.Context(), path)
 	require.NoError(t, err)
-	require.NoError(t, raw.Close())
-	require.NoError(t, autoCutover(t.Context(), path, ops))
+	require.Equal(t, 41, version)
+	require.NoError(t, AutoCutover(t.Context(), path))
 	version, err = sqlitestore.PeekSchemaVersion(t.Context(), path)
 	require.NoError(t, err)
 	require.Equal(t, db.CurrentSchemaVersion(), version)
@@ -240,7 +228,8 @@ func indexOnlySource(t *testing.T, version int) string {
 	source, err := sqlitestore.Open(t.Context(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = source.DB.Close() })
-	_, err = source.ExecContext(t.Context(), `ALTER TABLE pending_claim_requests DROP COLUMN accepted_upstream`)
+	_, err = source.ExecContext(t.Context(), `DROP TRIGGER events_ai_close_fts; DROP TRIGGER events_ad_close_fts; DROP TABLE close_messages_fts;
+ ALTER TABLE pending_claim_requests DROP COLUMN accepted_upstream`)
 	require.NoError(t, err)
 	if version < 51 {
 		// Schema 51 replaced the released schema 43 index with a header-UID index.
@@ -289,4 +278,43 @@ func indexOnlySource(t *testing.T, version int) string {
 	require.NoError(t, err)
 	require.NoError(t, source.Close())
 	return path
+}
+
+func TestAutoCutoverIndexesHistoricalCloseMessages(t *testing.T) {
+	t.Setenv("KATA_HOME", t.TempDir())
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "kata.db")
+	source, err := sqlitestore.Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = source.Close() })
+	_, err = source.ExecContext(ctx, `DROP TRIGGER IF EXISTS events_ai_close_fts;
+ DROP TRIGGER IF EXISTS events_ad_close_fts;
+ DROP TABLE IF EXISTS close_messages_fts;
+ UPDATE meta SET value='62' WHERE key='schema_version'`)
+	require.NoError(t, err)
+	project, err := source.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	issue, _, err := source.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Upgrade", Author: "tester"})
+	require.NoError(t, err)
+	_, _, _, err = source.CloseIssue(ctx, issue.ID, "wontfix", "tester", "Retired the old formatter", nil)
+	require.NoError(t, err)
+	require.NoError(t, source.Close())
+
+	require.NoError(t, AutoCutover(ctx, path))
+	backups, err := filepath.Glob(path + ".bak.*")
+	require.NoError(t, err)
+	require.Len(t, backups, 1)
+	upgraded, err := sqlitestore.Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = upgraded.Close() })
+	hits, err := upgraded.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: "formatter"})
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	require.Equal(t, issue.UID, hits[0].Issue.UID)
+	require.Equal(t, []string{"close_message"}, hits[0].MatchedIn)
+	_, err = upgraded.PurgeIssue(ctx, hits[0].Issue.ID, "tester", nil)
+	require.NoError(t, err)
+	var count int
+	require.NoError(t, upgraded.QueryRowContext(ctx, `SELECT count(*) FROM close_messages_fts WHERE close_messages_fts MATCH 'formatter'`).Scan(&count))
+	require.Zero(t, count)
 }

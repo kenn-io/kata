@@ -9,7 +9,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
@@ -61,9 +60,7 @@ func cronRunRows(ctx context.Context, t *testing.T, d *sqlitestore.Store) map[st
 // afterwards, and ends with the same cron_runs DDL as a fresh database.
 func TestUpgradeInPlaceRebuildsCronRunsWithoutStatusCheck(t *testing.T) {
 	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "kata.db")
-	d, err := sqlitestore.Open(ctx, path)
-	require.NoError(t, err)
+	d, path := openTestDBWithPath(t)
 	fresh := schemaEntries(ctx, t, d)
 	project, err := d.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
@@ -101,16 +98,11 @@ func TestUpgradeInPlaceRebuildsCronRunsWithoutStatusCheck(t *testing.T) {
 	require.Error(t, err, "schema 58 rejects skipped")
 	_, err = d.ExecContext(ctx, `UPDATE meta SET value='58' WHERE key='schema_version'`)
 	require.NoError(t, err)
-	require.NoError(t, d.Close())
 
-	require.NoError(t, sqlitestore.UpgradeInPlace(ctx, path))
-
-	d, err = sqlitestore.Open(ctx, path)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = d.Close() })
+	require.NoError(t, sqlitestore.UpgradeTo62ForTest(ctx, path))
 	version, err := d.SchemaVersion(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, db.CurrentSchemaVersion(), version)
+	assert.Equal(t, 62, version)
 	assert.Equal(t, fresh, schemaEntries(ctx, t, d), "upgraded cron_runs and indexes match a fresh database")
 	assert.Contains(t, fresh, "idx_cron_runs_project_time")
 	assert.Contains(t, fresh, "idx_cron_runs_job_time")
@@ -177,7 +169,7 @@ func TestUpgradeInPlaceRefusesUnsafeCronRunsRebuild(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
 			path := stage58(t, tc.prepare)
-			err := sqlitestore.UpgradeInPlace(ctx, path)
+			err := sqlitestore.UpgradeTo62ForTest(ctx, path)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.message)
 			raw, err := sql.Open("sqlite", "file:"+path+"?mode=ro")

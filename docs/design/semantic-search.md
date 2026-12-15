@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-19
+last_edited: 2026-12-15
 ---
 
 # Semantic search technical notes
@@ -12,7 +12,7 @@ rationale; for current operator-facing behavior see the
 sidecar and optional pgvector tables for PostgreSQL.
 
 kata's search is lexical: SQLite FTS5 with BM25 ranking and PostgreSQL tsvector
-ranking over title, body, and comments. Lexical search misses
+ranking over title, body, comments, and close messages. Lexical search misses
 issues that describe the same problem in different words, which is the exact
 case that matters for agents running search-before-create. This note describes the
 design for semantic search: embedding-based vector retrieval fused with the

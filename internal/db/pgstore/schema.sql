@@ -12,7 +12,7 @@
 --   x NOT GLOB '*pat*'                 -> x NOT LIKE '%pat%'
 --   x NOT GLOB '*[^...]*'              -> x !~ '[^...]'                     (POSIX regex)
 --   json_extract(p, '$.k')             -> (p::jsonb ->> 'k')
---   FTS5 tables + triggers            -> issue search table + 2 triggers, comment expression index
+--   FTS5 tables + triggers            -> issue search table + 2 triggers, comment and close message expression indexes
 --   SQLite RAISE(ABORT, msg) trigger   -> PL/pgSQL function + trigger
 --
 -- Table order is FK-dependency: parents before children. recurrences appears
@@ -365,6 +365,10 @@ CREATE INDEX idx_events_idempotency
 CREATE INDEX idx_events_close_idempotency
   ON events(project_id, left(payload::jsonb ->> 'idempotency_key', 256), created_at)
   WHERE type = 'issue.closed' AND (payload::jsonb ->> 'idempotency_key') IS NOT NULL;
+
+CREATE INDEX idx_events_close_message_search ON events
+  USING GIN (to_tsvector('kata_simple_unaccent', payload::jsonb ->> 'message'))
+  WHERE type = 'issue.closed' AND jsonb_typeof(payload::jsonb -> 'message') = 'string';
 
 CREATE TABLE api_tokens (
   id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
