@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -153,7 +152,7 @@ func newMCPServeCmd() *cobra.Command {
 				start, startErr := resolveStartPath("")
 				if startErr == nil {
 					resolveCreateProject = func(callCtx context.Context) (int64, error) {
-						return resolveScopedCreateProjectID(daemonAPI{ctx: callCtx, client: httpClient, baseURL: baseURL}, start, apiClient, scope)
+						return resolveScopedCreateProjectID(daemonAPI{ctx: callCtx, client: httpClient, baseURL: baseURL}, start)
 					}
 				}
 			}
@@ -394,10 +393,9 @@ func asReadCloser(reader io.Reader) io.ReadCloser {
 	return io.NopCloser(reader)
 }
 
-// resolveScopedCreateProjectID avoids the one resolve that writes: an unknown
-// Git alias gets attached to the .kata.toml name's project. It skips that when
-// the scope excludes the project and no alias already points inside the scope.
-func resolveScopedCreateProjectID(a daemonAPI, start string, client *kataclient.Client, scope *mcpserver.Scope) (int64, error) {
+// resolveScopedCreateProjectID resolves an existing alias or project without
+// attaching an unknown alias before the create's scope check.
+func resolveScopedCreateProjectID(a daemonAPI, start string) (int64, error) {
 	body, _, err := buildResolveRequest(a.ctx, start)
 	if err != nil {
 		return 0, err
@@ -406,13 +404,6 @@ func resolveScopedCreateProjectID(a daemonAPI, start string, client *kataclient.
 	alias, _ := body["alias"].(map[string]any)
 	if name == "" || alias == nil {
 		return resolveCreateProjectID(a, start)
-	}
-	projects, err := scope.Projects(a.ctx, client, false)
-	if err != nil {
-		return 0, err
-	}
-	allowed := func(ref projectRef) bool {
-		return slices.ContainsFunc(projects, func(p mcpserver.ProjectIdentity) bool { return p.ID == ref.ID })
 	}
 	identity, _ := alias["identity"].(string)
 	kind, _ := alias["kind"].(string)
@@ -425,16 +416,7 @@ func resolveScopedCreateProjectID(a daemonAPI, start string, client *kataclient.
 		return linked.ID, nil
 	}
 	named, err := resolveFederationProjectByName(a, name)
-	if err != nil && (!errors.As(err, &cliErr) || cliErr.Kind != kindNotFound) {
-		return 0, err
-	}
-	if err == nil && !allowed(named) {
-		return named.ID, nil
-	}
-	// Resolve without the workspace repair callback: the alias may have been
-	// linked to a different project since the lookup above.
-	linked, err = resolveProjectByBody(a, &generated.ResolveProjectBody{Name: &name, Alias: &generated.AliasInput{Identity: identity, Kind: kind}})
-	return linked.ID, err
+	return named.ID, err
 }
 
 func resolveCreateProjectID(a daemonAPI, start string) (int64, error) {

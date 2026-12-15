@@ -13,8 +13,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	internalclient "go.kenn.io/kata/internal/client"
-	mcpserver "go.kenn.io/kata/internal/mcp"
-	kataclient "go.kenn.io/kata/pkg/client"
 )
 
 func TestMCPExcludedLinkedProjectCreateLeavesAliasUntouched(t *testing.T) {
@@ -120,14 +118,10 @@ func TestMCPCreateResolvesRepositoryAlias(t *testing.T) {
 				_, _ = io.WriteString(w, `{"project":{"id":43,"name":"api"}}`)
 			}))
 			t.Cleanup(daemon.Close)
-			client, err := kataclient.NewWithHTTPClient(daemon.URL, daemon.Client())
-			require.NoError(t, err)
-			scope, err := mcpserver.ResolveAllowlistScope(t.Context(), client, []string{"api", "api-v2"})
-			require.NoError(t, err)
-			id, err := resolveScopedCreateProjectID(daemonAPI{ctx: t.Context(), client: daemon.Client(), baseURL: daemon.URL}, workspace, client, scope)
+			id, err := resolveScopedCreateProjectID(daemonAPI{ctx: t.Context(), client: daemon.Client(), baseURL: daemon.URL}, workspace)
 			require.NoError(t, err)
 			require.Equal(t, tc.wantID, id)
-			require.Equal(t, !tc.aliasExists, linked, "a new allowed repository link must be recorded")
+			require.False(t, linked, "resolving a project must not attach a repository alias")
 		})
 	}
 }
@@ -158,11 +152,7 @@ func TestMCPScopedCreateExcludedAliasDoesNotRewriteWorkspace(t *testing.T) {
 		}
 	}))
 	t.Cleanup(daemon.Close)
-	client, err := kataclient.NewWithHTTPClient(daemon.URL, daemon.Client())
-	require.NoError(t, err)
-	scope, err := mcpserver.ResolveAllowlistScope(t.Context(), client, []string{"api"})
-	require.NoError(t, err)
-	id, err := resolveScopedCreateProjectID(daemonAPI{ctx: t.Context(), client: daemon.Client(), baseURL: daemon.URL}, workspace, client, scope)
+	id, err := resolveScopedCreateProjectID(daemonAPI{ctx: t.Context(), client: daemon.Client(), baseURL: daemon.URL}, workspace)
 	require.NoError(t, err)
 	require.Equal(t, int64(42), id)
 	contents, err := os.ReadFile(configPath) //nolint:gosec // G304: test-owned config.
@@ -193,11 +183,7 @@ func TestMCPScopedCreateFollowsAliasWhenOldNameIsExcluded(t *testing.T) {
 		}
 	}))
 	t.Cleanup(daemon.Close)
-	client, err := kataclient.NewWithHTTPClient(daemon.URL, daemon.Client())
-	require.NoError(t, err)
-	scope, err := mcpserver.ResolveAllowlistScope(t.Context(), client, []string{"api-v2"})
-	require.NoError(t, err)
-	id, err := resolveScopedCreateProjectID(daemonAPI{ctx: t.Context(), client: daemon.Client(), baseURL: daemon.URL}, workspace, client, scope)
+	id, err := resolveScopedCreateProjectID(daemonAPI{ctx: t.Context(), client: daemon.Client(), baseURL: daemon.URL}, workspace)
 	require.NoError(t, err)
 	require.Equal(t, int64(42), id)
 	config, err := os.ReadFile(filepath.Join(workspace, ".kata.toml")) //nolint:gosec // G304: test-owned config under TempDir.

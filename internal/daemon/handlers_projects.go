@@ -860,10 +860,7 @@ func resolveByAliasInput(ctx context.Context, store db.Storage, in *api.AliasInp
 	// project was registered without this alias.
 	name = strings.TrimSpace(name)
 	if name == "" {
-		initName, err := gitInitName(ctx, store, info)
-		if err != nil {
-			return nil, err
-		}
+		initName, _ := gitInitName(ctx, store, info)
 		return nil, projectNotInitialized(ctx, store, "alias "+info.Identity+" is not registered", initName, `run "kata init"`, map[string]any{"alias": info.Identity})
 	}
 	if err := config.ValidateProjectName(name); err != nil {
