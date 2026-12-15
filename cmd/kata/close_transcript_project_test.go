@@ -20,13 +20,15 @@ import (
 	"go.kenn.io/kata/internal/transcript"
 )
 
-func transcriptProjectConfig(t *testing.T, text string) {
+func transcriptProjectConfig(t *testing.T, text string) string {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("KATA_HOME", home)
 	t.Setenv("KATA_TRANSCRIPT_AGENT", "codex")
 	t.Setenv("KATA_TRANSCRIPT_SESSION_ID", transcriptSessionOne)
-	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(text), 0600))
+	path := filepath.Join(home, "config.toml")
+	require.NoError(t, os.WriteFile(path, []byte(text), 0600))
+	return path
 }
 
 func closeReceiptTranscript(t *testing.T, output string) *transcript.Transcript {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/client"
 )
 
 func TestFilteredReadyAllRejectsOldDaemonBeforeQuery(t *testing.T) {
@@ -316,7 +317,7 @@ func TestAPIVersionAtLeast(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.reported+"_requires_"+tt.required, func(t *testing.T) {
-			got, valid := apiVersionAtLeast(tt.reported, tt.required)
+			got, valid := client.APIVersionAtLeast(tt.reported, tt.required)
 			assert.Equal(t, tt.want, got)
 			assert.Equal(t, tt.valid, valid)
 		})

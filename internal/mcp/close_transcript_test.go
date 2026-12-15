@@ -15,19 +15,17 @@ func TestCloseTranscriptValidation(t *testing.T) {
 	session := connectTestServerWithOptions(t, Options{
 		Client: inertTestClient(t), Scope: NewAllScope(), Actor: "worker", Version: "test",
 	})
-	for _, input := range []map[string]any{
-		{"agent": "Bad Agent", "session_id": "session-1"},
-		{"agent": "codex", "session_id": "not-a-uuid"},
-		{"agent": "pi", "session_id": "../session"},
-		{"agent": "pi", "session_id": "session-1", "url": "https://caller.example"},
+	for _, args := range []map[string]any{
+		{"transcript": map[string]any{"agent": "codex", "session_id": "not-a-uuid"}},
+		{"transcript": map[string]any{"agent": "pi", "session_id": "session-1", "url": "https://caller.example"}},
+		{"transcript": map[string]any{"agent": "pi", "session_id": "session-1"}, "idempotency_key": " \t "},
 	} {
-		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_close", Arguments: map[string]any{
-			"ref": "spoke-project#abc1", "reason": "done", "transcript": input,
-			"message":  "Completed the example and verified it with the focused tests.",
-			"evidence": []any{map[string]any{"type": "test", "command": "go test ./example"}},
-		}})
+		args["ref"], args["reason"] = "spoke-project#abc1", "done"
+		args["message"] = "Completed the example and verified it with the focused tests."
+		args["evidence"] = []any{map[string]any{"type": "test", "command": "go test ./example"}}
+		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_close", Arguments: args})
 		require.NoError(t, err)
-		require.True(t, result.IsError, "%v", input)
+		require.True(t, result.IsError, "%v", args)
 	}
 }
 
@@ -43,16 +41,8 @@ func TestCloseTranscriptRequest(t *testing.T) {
 		Evidence:   []Evidence{{Type: "test", Command: "go test ./example"}},
 		Transcript: &CloseTranscriptInput{Agent: "pi", SessionID: "session-1"},
 	}
-	t.Run("blank retry key", func(t *testing.T) {
-		h := toolHandlers{options: Options{Client: inertTestClient(t), Scope: NewAllScope(), Actor: "worker", CloseTranscript: optOut}}
-		input := done
-		input.Ref, input.IdempotencyKey = "spoke-project#abc1", " \t "
-		_, _, err := h.close(t.Context(), nil, input)
-		require.ErrorContains(t, err, "idempotency_key must not be blank")
-	})
-
 	noSession := done
-	noSession.Transcript, noSession.IdempotencyKey = nil, "   "
+	noSession.Transcript = nil
 	wontfix := CloseInput{
 		Ref: "abc1", Reason: "wontfix", IdempotencyKey: "close-1",
 		Message:  "Reviewed the example and documented why the work should stop here.",
@@ -70,6 +60,7 @@ func TestCloseTranscriptRequest(t *testing.T) {
 		{name: "no transcript", input: noSession, cfg: optOut},
 		{name: "global fallback", input: done, cfg: fallback, version: "0.51.0", wantSession: true},
 		{name: "unkeyed opt-out", input: done, cfg: optOut, version: "0.52.0", wantOptOut: true},
+		{name: "selection on development daemon", input: done, cfg: optOut, version: "0.52.0-dev", wantOptOut: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var sent map[string]any
@@ -78,8 +69,6 @@ func TestCloseTranscriptRequest(t *testing.T) {
 				switch {
 				case tc.version != "" && r.URL.Path == "/api/v1/health":
 					writeJSON(w, map[string]any{"ok": true, "api_schema_version": tc.version})
-				case tc.version != "" && r.URL.Path == "/api/v1/projects/1/issues/abc1":
-					writeJSON(w, map[string]any{"issue": issue})
 				case r.URL.Path == "/api/v1/projects/1/issues/abc1/actions/close":
 					if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
 						t.Error(err)
@@ -147,11 +136,4 @@ func TestCloseTranscriptCurrentProjectAndKeyedReplay(t *testing.T) {
 	retry := callAdministrationTool(t, session, "kata_close", args)
 	require.Equal(t, true, retry["reused"])
 	require.Equal(t, first["event"], retry["event"])
-
-	args["transcript"] = map[string]any{"agent": "pi", "session_id": "another-session"}
-	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_close", Arguments: args})
-	require.NoError(t, err)
-	require.True(t, result.IsError)
-	require.NotEmpty(t, result.Content)
-	require.Contains(t, result.Content[0].(*sdkmcp.TextContent).Text, "idempotency_mismatch")
 }

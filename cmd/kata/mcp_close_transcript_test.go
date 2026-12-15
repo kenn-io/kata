@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -16,13 +15,10 @@ func TestMCPServeCloseTranscript(t *testing.T) {
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
 	t.Chdir(t.TempDir())
-	t.Setenv("KATA_TRANSCRIPT_AGENT", "codex")
-	t.Setenv("KATA_TRANSCRIPT_SESSION_ID", transcriptSessionOne)
-	path := filepath.Join(env.Home, "config.toml")
-	require.NoError(t, os.WriteFile(path, []byte(`[close.transcript]
+	path := transcriptProjectConfig(t, `[close.transcript]
 enabled = "auto"
 agentsview_url = "https://archive.example"
-`), 0600))
+`)
 	send := linkedCreateSession(t, env.URL, "--all")
 	// Settings belong to the server at startup, sessions to individual calls.
 	require.NoError(t, os.WriteFile(path, []byte("[close.transcript]\nenabled = false\n"), 0600))

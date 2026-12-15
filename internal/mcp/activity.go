@@ -1217,15 +1217,11 @@ func (h toolHandlers) daemonSupportsAPIVersion(ctx context.Context, required str
 	if err != nil {
 		return false, err
 	}
-	return healthSupportsAPIVersion(health, required), nil
-}
-
-func healthSupportsAPIVersion(health *generated.HealthResponse, required string) bool {
 	version := ""
 	if health.APISchemaVersion != nil {
 		version = strings.TrimSpace(*health.APISchemaVersion)
 	}
-	return semver.IsValid("v"+version) && semver.Compare("v"+version, "v"+required) >= 0
+	return semver.IsValid("v"+version) && semver.Compare("v"+version, "v"+required) >= 0, nil
 }
 
 // closeEvidenceUIDRefs returns duplicate and superseding targets stored as

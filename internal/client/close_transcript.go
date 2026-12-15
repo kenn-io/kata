@@ -50,11 +50,12 @@ func SelectCloseTranscript(cfg config.CloseTranscriptConfig, session transcript.
 	return c, nil
 }
 
-// Attach adds the supported fields and returns the missing API version if
-// the daemon is too old to record this session.
-func (c CloseTranscript) Attach(body *generated.CloseIssueBody, keyed bool, supports func(string) bool) string {
-	if c.Session == nil {
-		return ""
+// Attach adds the supported fields for a selected session and returns the
+// missing API version if the daemon is too old to record it.
+func (c CloseTranscript) Attach(body *generated.CloseIssueBody, keyed bool, reported string) string {
+	supports := func(required string) bool {
+		compatible, _ := APIVersionAtLeast(reported, required)
+		return compatible
 	}
 	const selectionAPI = "0.52.0"
 	if c.Selection != nil && supports(selectionAPI) {

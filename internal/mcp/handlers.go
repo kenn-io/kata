@@ -950,8 +950,8 @@ func (h toolHandlers) attachCloseTranscript(
 	session transcript.Transcript, keyed bool,
 ) error {
 	cfg := h.options.CloseTranscript
-	if len(cfg.Project) > 0 {
-		// A retained reference may resolve to a different project's policy.
+	if len(cfg.Project) > 0 && h.options.Scope.Mode() != ScopeBound {
+		// Only multi-project scopes can follow a retained ref to another project.
 		// Keep the original route for the close and any keyed retry.
 		shown, err := h.options.Client.ShowIssue(ctx, &generated.ShowIssueRequestOptions{
 			PathParams: &generated.ShowIssuePath{ProjectID: project.ID, Ref: ref},
@@ -970,9 +970,9 @@ func (h toolHandlers) attachCloseTranscript(
 	if err != nil {
 		return err
 	}
-	candidate.Attach(body, keyed, func(required string) bool {
-		return healthSupportsAPIVersion(health, required)
-	})
+	if health.APISchemaVersion != nil {
+		candidate.Attach(body, keyed, *health.APISchemaVersion)
+	}
 	return nil
 }
 

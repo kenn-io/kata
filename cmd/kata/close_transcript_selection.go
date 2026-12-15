@@ -21,10 +21,7 @@ func attachCloseTranscript(
 	if err != nil {
 		return err
 	}
-	required := candidate.Attach(body, keyed, func(required string) bool {
-		compatible, valid := apiVersionAtLeast(health.APISchemaVersion, required)
-		return valid && compatible
-	})
+	required := candidate.Attach(body, keyed, health.APISchemaVersion)
 	if required != "" {
 		message := daemonAPITooOldMessage("close transcript", required, health.APISchemaVersion)
 		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "close: transcript: "+message+"; skipping attachment")

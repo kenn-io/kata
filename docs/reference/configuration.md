@@ -160,10 +160,12 @@ digits, `.`, `_`, or `-`, up to 128 characters. Examples include UUIDs, Amp's
 the agent prefix so the link can open. Agents whose AgentsView session IDs have
 more than one part cannot be linked from a variable. Kata never scans recent
 chat files or reuses another issue's session. When context is missing, invalid,
-or ambiguous, Kata warns on stderr and skips the attachment, and the close can
-still succeed. An unconfigured AgentsView URL stores only the identifier, while
-an invalid URL warns and stores only the identifier. URLs must be absolute
-HTTP(S) with no embedded credentials, query, or fragment.
+or ambiguous, `kata close` skips the attachment and the close can still succeed.
+
+If `agentsview_url` is missing or invalid, both clients record only the session
+identifier. For an invalid URL, `kata close` warns on stderr and MCP omits the
+link silently. URLs must be absolute HTTP(S) with no embedded credentials,
+query, or fragment.
 
 Claude Code links use `<agentsview_url>/sessions/<id>`. Every other agent,
 including Codex, uses `<agentsview_url>/sessions/<agent>/<id>`. These routes
