@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -505,7 +506,7 @@ func (h toolHandlers) create(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	if err := validatePriority(input.Priority); err != nil {
 		return nil, MutationOutput{}, err
 	}
-	project, err := h.createTarget(ctx, input.Project)
+	project, err := h.issueCreateTarget(ctx, input.Project)
 	if err != nil {
 		return nil, MutationOutput{}, err
 	}
@@ -1121,6 +1122,23 @@ func (h toolHandlers) readProjects(ctx context.Context, selector string) ([]Proj
 		return []ProjectIdentity{project}, nil
 	}
 	return h.options.Scope.Projects(ctx, h.options.Client, false)
+}
+
+func (h toolHandlers) issueCreateTarget(ctx context.Context, selector string) (ProjectIdentity, error) {
+	if strings.TrimSpace(selector) == "" && h.options.ResolveCreateProject != nil {
+		id, err := h.options.ResolveCreateProject(ctx)
+		if err != nil {
+			return ProjectIdentity{}, fmt.Errorf("multi-project operations require project: %w", err)
+		}
+		projects, err := h.options.Scope.Projects(ctx, h.options.Client, false)
+		if err != nil {
+			return ProjectIdentity{}, err
+		}
+		if i := slices.IndexFunc(projects, func(p ProjectIdentity) bool { return p.ID == id }); i >= 0 {
+			return projects[i], nil
+		}
+	}
+	return h.createTarget(ctx, selector)
 }
 
 func (h toolHandlers) createTarget(ctx context.Context, selector string) (ProjectIdentity, error) {

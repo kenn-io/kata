@@ -234,8 +234,11 @@ project-list tools can read all projects in scope. Multi-project results carry
 a `projects` list and omit the singular `project` field. Multi-project search
 interleaves each project's own ranking (per-project scores are not comparable)
 and reports `mode: "mixed"` when projects resolve different effective search
-modes. Issue creation and other project-selected writes require an explicit
-`project` in multi-project mode. Project administration (create, rename,
+modes. On a local stdio connection started in a linked repository, issue creation
+defaults to that repository's project when it's in scope. Otherwise, issue
+creation requires an explicit `project` in multi-project mode. Other
+project-selected writes also require an explicit `project` in multi-project mode.
+Project administration (create, rename,
 metadata, merge, archive, restore, and purge) requires the `--all` daemon-wide
 scope; a scoped server can read its projects, but cannot alter or destroy the
 catalog it is bound to.

@@ -70,6 +70,9 @@ type Options struct {
 	Version           string
 	StorageAdmin      *storageadmin.Admin
 	EnableTokenAdmin  bool
+
+	// ResolveCreateProject resolves the local repository for issue creation.
+	ResolveCreateProject func(context.Context) (int64, error)
 	// StartupSections preloads section IDs; empty keeps the loader-only catalog.
 	StartupSections []string
 	// ServeStartup lists kata_close and kata_projects at startup, plus
@@ -160,7 +163,7 @@ func New(options Options) (*sdkmcp.Server, error) {
 		options.ObserveToolCall,
 	))
 	server.AddReceivingMiddleware(cacheHintsMiddleware)
-	server.AddReceivingMiddleware(projectSchemaMiddleware(options.Scope.Mode()))
+	server.AddReceivingMiddleware(projectSchemaMiddleware(options))
 	if options.Events {
 		if err := registerNativeEvents(server, options.Client, options.LongRunningClient, options.Scope); err != nil {
 			return nil, err
@@ -181,11 +184,11 @@ var optionalProjectTools = []string{
 	"kata_cron_jobs", "kata_cron_runs", "kata_cron_new_uid",
 }
 
-func projectSchemaMiddleware(mode ScopeMode) sdkmcp.Middleware {
+func projectSchemaMiddleware(options Options) sdkmcp.Middleware {
 	return func(next sdkmcp.MethodHandler) sdkmcp.MethodHandler {
 		return func(ctx context.Context, method string, request sdkmcp.Request) (sdkmcp.Result, error) {
 			result, err := next(ctx, method, request)
-			if err != nil || mode == ScopeBound {
+			if err != nil || options.Scope.Mode() == ScopeBound {
 				return result, err
 			}
 			listed, ok := result.(*sdkmcp.ListToolsResult)
@@ -196,7 +199,7 @@ func projectSchemaMiddleware(mode ScopeMode) sdkmcp.Middleware {
 			copyResult.Tools = slices.Clone(listed.Tools)
 			for i, tool := range listed.Tools {
 				schema, ok := tool.InputSchema.(*jsonschema.Schema)
-				if !ok || schema.Properties["project"] == nil || slices.Contains(optionalProjectTools, tool.Name) || slices.Contains(schema.Required, "project") {
+				if !ok || schema.Properties["project"] == nil || slices.Contains(optionalProjectTools, tool.Name) || slices.Contains(schema.Required, "project") || (tool.Name == "kata_create" && options.ResolveCreateProject != nil) {
 					continue
 				}
 				copyTool := *tool
@@ -882,7 +885,7 @@ type ShowInput struct {
 // CreateInput creates one issue and its initial relationships.
 type CreateInput struct {
 	Teammate       *string        `json:"teammate,omitempty" jsonschema:"Teammate handle; empty suppresses the startup default"`
-	Project        string         `json:"project,omitempty" jsonschema:"Target project; required in multi-project modes"`
+	Project        string         `json:"project,omitempty" jsonschema:"Target project; defaults to the linked repository when it is in scope on local stdio connections; otherwise required in multi-project modes"`
 	Title          string         `json:"title" jsonschema:"Concise issue title"`
 	Body           string         `json:"body,omitempty" jsonschema:"Issue context, reason, and acceptance details"`
 	Owner          string         `json:"owner,omitempty" jsonschema:"Initial owner"`

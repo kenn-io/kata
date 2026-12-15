@@ -138,7 +138,7 @@ func validateToolSearch(input ToolSearchInput) error {
 
 func newToolSearchCatalog(options Options) (*toolSearchCatalog, error) {
 	server := sdkmcp.NewServer(&sdkmcp.Implementation{Name: "kata-tool-metadata", Version: options.Version}, nil)
-	server.AddReceivingMiddleware(projectSchemaMiddleware(options.Scope.Mode()))
+	server.AddReceivingMiddleware(projectSchemaMiddleware(options))
 	sections := toolSections(options.StorageAdmin != nil, options.EnableTokenAdmin && options.Scope.Mode() == ScopeAll)
 	for _, section := range sections {
 		if section.available {
