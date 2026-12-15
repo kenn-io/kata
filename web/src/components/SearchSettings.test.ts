@@ -716,6 +716,86 @@ describe('SearchSettings', () => {
     expect(screen.getByText(/^Downloading /)).not.toBeNull()
   })
 
+  describe('Turn off', () => {
+    const on = (patch: Partial<LocalEmbeddingsStatus> = {}) =>
+      status({
+        provider: 'built_in',
+        download_bytes: 0,
+        can_change: false,
+        can_turn_off: true,
+        ...patch,
+      })
+
+    const withoutTurnOff = () => {
+      const current: Partial<LocalEmbeddingsStatus> = on()
+      delete current.can_turn_off
+      return current as LocalEmbeddingsStatus
+    }
+
+    test.each([
+      ['a viewer who cannot administer the daemon', false, on()],
+      ['a daemon that does not report can_turn_off', true, withoutTurnOff()],
+      ['a daemon with nothing to turn off', true, on({ can_turn_off: false })],
+      ['a setup job in progress', true, on({ job: { state: 'restart', downloaded: 0, total: 0 } })],
+    ])('shows status with no button for %s', async (_name, canAdministerDaemon, current) => {
+      vi.useFakeTimers()
+      setGeneratedFetch(vi.fn(async () => Response.json(current)))
+      renderSettings({ canAdministerDaemon })
+      await settle()
+      expect(screen.queryByRole('button', { name: 'Turn off' })).toBeNull()
+    })
+
+    test('sends one unproxied DELETE and shows Turning off with the restart step', async () => {
+      vi.useFakeTimers()
+      setGeneratedFetch(vi.fn<typeof fetch>(async () => Response.json(on())))
+      let accept!: () => void
+      const turnOff = vi.fn<typeof fetch>(
+        () =>
+          new Promise<Response>((resolve) => {
+            accept = () =>
+              resolve(
+                Response.json(
+                  on({
+                    can_turn_off: false,
+                    can_restart: true,
+                    job: { state: 'restart', downloaded: 0, total: 0 },
+                  }),
+                  { status: 202 },
+                ),
+              )
+          }),
+      )
+      vi.stubGlobal('fetch', turnOff)
+      renderSettings()
+      await settle()
+      const button = screen.getByRole('button', { name: 'Turn off' })
+      await fireEvent.click(button)
+      await fireEvent.click(button)
+      accept()
+      await settle()
+      expect(turnOff).toHaveBeenCalledTimes(1)
+      const request = turnOff.mock.calls[0]!
+      expect(new URL(requestURL(request[0])).pathname).toBe('/api/v1/embeddings/local')
+      expect(request[1]?.method).toBe('DELETE')
+      expect(screen.getByText('Turning off')).not.toBeNull()
+      expect(screen.getByRole('button', { name: 'Restart Kata…' })).not.toBeNull()
+      expect(screen.queryByRole('button', { name: 'Turn off' })).toBeNull()
+    })
+
+    test('shows an error with the button to retry when the request is refused', async () => {
+      vi.useFakeTimers()
+      setGeneratedFetch(vi.fn(async () => Response.json(on())))
+      renderSettings({ postFetch: vi.fn(async () => new Response(null, { status: 409 })) })
+      await settle()
+      await fireEvent.click(screen.getByRole('button', { name: 'Turn off' }))
+      await settle()
+      expect(screen.getByRole('alert').textContent).toContain(
+        "Couldn't turn off search by meaning. Try again.",
+      )
+      expect(screen.getByRole('button', { name: 'Turn off' })).not.toBeNull()
+    })
+  })
+
   test('stops polling while Off', async () => {
     vi.useFakeTimers()
     const read = vi.fn<typeof fetch>(async () => Response.json(status()))
