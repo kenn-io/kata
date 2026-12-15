@@ -152,8 +152,7 @@ func newMCPServeCmd() *cobra.Command {
 				start, startErr := resolveStartPath("")
 				if startErr == nil {
 					resolveCreateProject = func(callCtx context.Context) (int64, error) {
-						id, _, err := resolveProjectIDAndNameWithClient(daemonAPI{ctx: callCtx, client: httpClient, baseURL: baseURL}, start)
-						return id, err
+						return resolveCreateProjectID(daemonAPI{ctx: callCtx, client: httpClient, baseURL: baseURL}, start)
 					}
 				}
 			}
@@ -392,6 +391,21 @@ func asReadCloser(reader io.Reader) io.ReadCloser {
 		return readCloser
 	}
 	return io.NopCloser(reader)
+}
+
+// resolveCreateProjectID looks up the .kata.toml name first, without an alias,
+// so a create the scope rejects leaves that project unchanged. An unknown name
+// falls back to the full resolve, which follows a renamed project's alias.
+func resolveCreateProjectID(a daemonAPI, start string) (int64, error) {
+	if cfg, _, err := config.FindProjectConfig(start); err == nil && flags.Project == "" && cfg.Project.Name != "" {
+		ref, err := resolveFederationProjectByName(a, cfg.Project.Name)
+		var cliErr *cliError
+		if err == nil || !errors.As(err, &cliErr) || cliErr.Kind != kindNotFound {
+			return ref.ID, err
+		}
+	}
+	id, _, err := resolveProjectIDAndNameWithClient(a, start)
+	return id, err
 }
 
 // resolveMCPRuntime lets an embedding client pin the daemon it has already
