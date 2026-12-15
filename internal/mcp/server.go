@@ -468,6 +468,10 @@ func inputSchemaFor[T any](toolName string) *jsonschema.Schema {
 		setStringBounds("idempotency_key", 1, 256)
 		setNumberBounds("priority", 0, 4)
 	case "kata.edit":
+		if field := property("expected_content_revision"); field != nil {
+			minimum := float64(0)
+			field.Type, field.Types, field.Minimum = "integer", nil, &minimum
+		}
 		setStringBounds("ref", 1, 256)
 		setNumberBounds("priority", 0, 4)
 		forbidTrueWith("clear_owner", "owner")

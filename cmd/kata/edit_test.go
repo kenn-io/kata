@@ -444,13 +444,18 @@ func TestEditContentPrecondition(t *testing.T) {
 	env, dir := setupCLIEnv(t)
 	pid := resolvePIDViaHTTP(t, env.URL, dir)
 	issue := createIssue(t, env, pid, "subject")
+	peer := createIssue(t, env, pid, "peer")
 	ctx := contextWithBaseURL(t.Context(), env.URL)
 	runCLI(t, env, dir, "edit", issue, "--body", "alice", "--expected-content-revision", "0")
-	_, _, err := executeRootCapture(t, ctx, "--workspace", dir, "edit", issue, "--body", "bob", "--owner", "bob", "--expected-content-revision", "0")
-	require.Error(t, err)
-	got := fetchIssueViaHTTP(t, env, pid, issue).Issue
-	assert.Equal(t, "alice", got.Body)
-	assert.Nil(t, got.Owner)
+	for _, extra := range [][]string{nil, {"--related", peer}} {
+		args := append([]string{"--workspace", dir, "edit", issue, "--body", "bob", "--owner", "bob", "--expected-content-revision", "0"}, extra...)
+		_, _, err := executeRootCapture(t, ctx, args...)
+		assert.Equal(t, "revision_conflict", requireCLIError(t, err, ExitConfirm).Code)
+		got := fetchIssueViaHTTP(t, env, pid, issue)
+		assert.Equal(t, "alice", got.Issue.Body)
+		assert.Nil(t, got.Issue.Owner)
+		assert.Empty(t, got.Links)
+	}
 	runCLI(t, env, dir, "edit", issue, "--body", "reconciled", "--expected-content-revision", "1")
 	runCLI(t, env, dir, "edit", issue, "--body", "unconditional")
 	assert.Equal(t, "unconditional", fetchIssueViaHTTP(t, env, pid, issue).Issue.Body)

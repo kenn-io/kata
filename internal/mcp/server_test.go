@@ -1600,15 +1600,32 @@ func TestEditContentPrecondition(t *testing.T) {
 	ref := created.StructuredContent.(map[string]any)["issue"].(map[string]any)["ref"].(string)
 	shown := call("kata_show", map[string]any{"ref": ref})
 	require.Equal(t, "0", fmt.Sprint(shown.StructuredContent.(map[string]any)["issue"].(map[string]any)["content_revision"]))
+	peer := call("kata_create", map[string]any{"title": "peer", "idempotency_key": "content-peer"}).StructuredContent.(map[string]any)["issue"].(map[string]any)["ref"].(string)
 	fresh := call("kata_edit", map[string]any{"ref": ref, "body": "alice", "expected_content_revision": 0})
 	require.False(t, fresh.IsError, fresh.Content)
-	stale := call("kata_edit", map[string]any{"ref": ref, "body": "bob", "owner": "bob", "expected_content_revision": 0})
-	require.True(t, stale.IsError)
+	nullGuard := call("kata_edit", map[string]any{"ref": ref, "body": "unsafe", "expected_content_revision": nil})
+	require.True(t, nullGuard.IsError)
 	shown = call("kata_show", map[string]any{"ref": ref})
-	issue := shown.StructuredContent.(map[string]any)["issue"].(map[string]any)
-	require.Equal(t, "1", fmt.Sprint(issue["content_revision"]))
-	require.NotContains(t, issue, "owner")
-	require.Equal(t, "alice", issue["body"])
+	require.Equal(t, "alice", shown.StructuredContent.(map[string]any)["issue"].(map[string]any)["body"])
+	for _, atomicEdit := range []bool{false, true} {
+		args := map[string]any{"ref": ref, "body": "bob", "owner": "bob", "expected_content_revision": 0}
+		if atomicEdit {
+			args["add_related"] = []string{peer}
+		}
+		stale := call("kata_edit", args)
+		require.True(t, stale.IsError)
+		require.Contains(t, string(mustJSON(t, stale)), "revision_conflict")
+		shown = call("kata_show", map[string]any{"ref": ref})
+		issue := shown.StructuredContent.(map[string]any)["issue"].(map[string]any)
+		require.Equal(t, "1", fmt.Sprint(issue["content_revision"]))
+		require.NotContains(t, issue, "owner")
+		require.Equal(t, "alice", issue["body"])
+		graph := call("kata_graph", map[string]any{"ref": ref})
+		require.False(t, graph.IsError, graph.Content)
+		nodes := graph.StructuredContent.(map[string]any)["nodes"].([]any)
+		require.Len(t, nodes, 1)
+		require.Equal(t, "1", fmt.Sprint(nodes[0].(map[string]any)["content_revision"]))
+	}
 	require.False(t, call("kata_edit", map[string]any{"ref": ref, "body": "reconciled", "expected_content_revision": 1}).IsError)
 	require.False(t, call("kata_edit", map[string]any{"ref": ref, "body": "unconditional"}).IsError)
 	require.True(t, call("kata_edit", map[string]any{"ref": ref, "metadata": map[string]any{"x": "y"}, "expected_content_revision": 0}).IsError)
