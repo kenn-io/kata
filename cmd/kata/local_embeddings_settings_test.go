@@ -634,6 +634,28 @@ func TestLocalEmbeddingsDirectSpokeTurnOnAfterRestart(t *testing.T) {
 	require.False(t, cfg.Embeddings.Enabled())
 }
 
+func TestLocalEmbeddingsDirectSpokeLocalProviderChecksPgvector(t *testing.T) {
+	clearLocalEmbeddingsEnv(t)
+	setupKataEnv(t)
+	previous := localEmbeddingsEndpoint
+	t.Cleanup(func() { localEmbeddingsEndpoint = previous })
+	localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) {
+		return "", errors.New("unexpected local model download")
+	}
+	var work func(context.Context)
+	setup := &localEmbeddingsSetup{
+		bindings: func(context.Context) ([]db.FederationBinding, error) {
+			return []db.FederationBinding{{Role: db.FederationRoleSpoke}}, nil
+		},
+		start:       func(run func(context.Context)) bool { work = run; return true },
+		vectorReady: func(context.Context) error { return errors.New("pgvector unavailable") },
+	}
+	require.NoError(t, setup.TurnOn(t.Context()))
+	work(t.Context())
+	require.Equal(t, "failed", setup.job.State)
+	require.Equal(t, "Couldn't prepare the database for search. Check database access and pgvector.", setup.job.Error)
+}
+
 func TestLocalEmbeddingsTurnOnRestoresSharedChoice(t *testing.T) {
 	for _, choice := range []string{"server", "recorded"} {
 		t.Run(choice, func(t *testing.T) {

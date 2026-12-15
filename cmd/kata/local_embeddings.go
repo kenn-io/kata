@@ -750,14 +750,17 @@ func (s *localEmbeddingsSetup) TurnOn(_ context.Context) error {
 	return nil
 }
 
-// checkVector verifies the local pgvector install, which a direct spoke doesn't
-// need because it restores hub search. databaseFailed marks a pgvector failure.
+// checkVector verifies the local pgvector install. Restoring hub-only search on
+// a direct spoke skips it, since that daemon keeps no local vectors. databaseFailed
+// marks a pgvector failure.
 func (s *localEmbeddingsSetup) checkVector(ctx context.Context) (databaseFailed bool, err error) {
 	if s.vectorReady == nil {
 		return false, nil
 	}
-	if spoke, err := hasDirectSpoke(ctx, s.bindings); err != nil || spoke {
-		return false, err
+	if s.embeddings.Off && !s.embeddings.Enabled() {
+		if spoke, err := hasDirectSpoke(ctx, s.bindings); err != nil || spoke {
+			return false, err
+		}
 	}
 	err = s.vectorReady(ctx)
 	return err != nil, err
