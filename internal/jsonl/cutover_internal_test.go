@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
+	"go.kenn.io/kata/internal/testfix"
 	"go.kenn.io/kit/atomicfile"
 )
 
@@ -240,8 +241,7 @@ func indexOnlySource(t *testing.T, version int) string {
 	source, err := sqlitestore.Open(t.Context(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = source.DB.Close() })
-	_, err = source.ExecContext(t.Context(), `DROP TRIGGER events_ai_close_fts; DROP TRIGGER events_ad_close_fts; DROP TABLE close_messages_fts;
- ALTER TABLE pending_claim_requests DROP COLUMN accepted_upstream`)
+	_, err = source.ExecContext(t.Context(), testfix.DropCloseMessageSearchSQL+`ALTER TABLE pending_claim_requests DROP COLUMN accepted_upstream`)
 	require.NoError(t, err)
 	if version < 51 {
 		// Schema 51 replaced the released schema 43 index with a header-UID index.
@@ -299,10 +299,7 @@ func TestAutoCutoverIndexesHistoricalCloseMessages(t *testing.T) {
 	source, err := sqlitestore.Open(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = source.Close() })
-	_, err = source.ExecContext(ctx, `DROP TRIGGER events_ai_close_fts;
- DROP TRIGGER events_ad_close_fts;
- DROP TABLE close_messages_fts;
- UPDATE meta SET value='62' WHERE key='schema_version'`)
+	_, err = source.ExecContext(ctx, testfix.DropCloseMessageSearchSQL+`UPDATE meta SET value='62' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	project, err := source.CreateProject(ctx, "example-project")
 	require.NoError(t, err)

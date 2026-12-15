@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // EventIssueLookup resolves the issues one event read names. It memoizes each
@@ -122,4 +123,29 @@ func (l *EventIssueLookup) recordEventEndpoints(ctx context.Context, event Event
 		RecordExposedIssue(ctx, issue.ID)
 	}
 	return false, nil
+}
+
+// RecordSearchCloses registers references from the close events that matched
+// the returned page. The search predicate already enforced project access.
+// If a reference has since moved out of scope, withhold the stale page.
+func (l *EventIssueLookup) RecordSearchCloses(ctx context.Context, uids []string, load func(context.Context, []string) ([]Event, error)) error {
+	if len(uids) == 0 || issueIDSetFrom(ctx, exposedIssuesKey{}) == nil {
+		return nil
+	}
+	// A close may match several query words, including after a project move.
+	slices.Sort(uids)
+	events, err := load(ctx, slices.Compact(uids))
+	if err != nil {
+		return err
+	}
+	for _, event := range events {
+		reset, err := l.RequiresProjectScopeReset(ctx, event)
+		if err != nil {
+			return err
+		}
+		if reset {
+			return ErrNotFound
+		}
+	}
+	return nil
 }

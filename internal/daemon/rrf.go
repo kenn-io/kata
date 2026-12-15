@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 
 	"go.kenn.io/kata/internal/db"
@@ -102,7 +103,7 @@ func mergeRRF(lexical, vector []db.SearchCandidate, limit int) ([]db.SearchCandi
 	return out, nil
 }
 
-// mergeLexical interleaves local and hub ranks. Defer close-only hits until
+// mergeLexical interleaves local and hub ranks. Defer hits needing a close until
 // both sources have contributed their existing matches, including a stronger
 // copy of the same issue from the other source.
 func mergeLexical(local, hub []db.SearchCandidate, limit int) []db.SearchCandidate {
@@ -114,7 +115,7 @@ func mergeLexical(local, hub []db.SearchCandidate, limit int) []db.SearchCandida
 				continue
 			}
 			hit := leg[rank]
-			if len(hit.MatchedIn) == 1 && hit.MatchedIn[0] == "close_message" {
+			if hit.Score == 0 && slices.Contains(hit.MatchedIn, "close_message") {
 				closes = append(closes, hit)
 				continue
 			}

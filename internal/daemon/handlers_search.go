@@ -33,6 +33,27 @@ func wrapHubSearchError(err error) error {
 	return &hubSearchError{err: err, unreachable: transport || errors.Is(err, errClaimHubTransportUnavailable)}
 }
 
+func searchContext(ctx context.Context, store db.Storage, in *api.SearchRequest) (context.Context, error) {
+	if strings.TrimSpace(in.Query) == "" {
+		return ctx, api.NewError(400, "validation", "query parameter q must be non-empty", "", nil)
+	}
+	project, err := activeProjectByID(ctx, store, in.ProjectID)
+	if err != nil || !hostAccessGoverns(ctx) || in.Mode == "semantic" {
+		return ctx, err
+	}
+	// Host access covers only the requested project. Intersect it with
+	// native policy before matching source events and their references.
+	projects, _ := db.AuthorizedProjects(ctx)
+	scope := narrowProjectUIDs(projects, []string{project.UID})
+	// A move advances the policy revision. Keep the release check inside
+	// the same host grant when it refreshes native access.
+	if decision, _ := ctx.Value(projectAccessContextKey{}).(*ProjectAccessDecision); decision != nil {
+		decision.ProjectUIDs = scope
+		decision.fixedUIDs = scope
+	}
+	return db.WithAuthorizedProjects(ctx, scope), nil
+}
+
 // registerSearchHandlers installs GET /api/v1/projects/{id}/search. Returns the
 // spec §4.10 envelope: query echo, effective mode, optional degraded fields,
 // and ranked results with mode-scoped score + matched_in. The lexical and
@@ -48,11 +69,8 @@ func registerSearchHandlers(humaAPI huma.API, cfg ServerConfig) {
 		Method: "GET",
 		Path:   "/api/v1/projects/{project_id}/search",
 	}, func(ctx context.Context, in *api.SearchRequest) (*api.SearchResponse, error) {
-		if strings.TrimSpace(in.Query) == "" {
-			return nil, api.NewError(400, "validation",
-				"query parameter q must be non-empty", "", nil)
-		}
-		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+		ctx, err := searchContext(ctx, cfg.DB, in)
+		if err != nil {
 			return nil, err
 		}
 		limit := in.Limit

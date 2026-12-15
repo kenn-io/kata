@@ -3,7 +3,6 @@ package pgstore
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -146,28 +145,21 @@ func isCanonicalSequence(name string) bool {
 }
 
 func (s *Store) validateRuntimeFunctionPrivileges(ctx context.Context) error {
-	var allowed bool
-	err := s.QueryRowContext(ctx, `
-		SELECT pg_catalog.has_function_privilege(current_user, p.oid, 'EXECUTE')
-		  FROM pg_catalog.pg_proc p
-		  JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
-		 WHERE n.nspname = $1
-		   AND p.proname = 'rewrite_project_uid_for_adoption'
-		   AND pg_catalog.oidvectortypes(p.proargtypes) = 'bigint, text'`, s.schema).Scan(&allowed)
-	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf(
-			"postgres schema %q is missing canonical function %q",
-			s.schema, "rewrite_project_uid_for_adoption(bigint,text)",
-		)
-	}
-	if err != nil {
-		return fmt.Errorf("inspect postgres schema %q runtime function privileges: %w", s.schema, err)
-	}
-	if !allowed {
-		return fmt.Errorf(
-			"postgres runtime role lacks EXECUTE privilege on function %q",
-			s.schema+".rewrite_project_uid_for_adoption(bigint,text)",
-		)
+	for _, signature := range []string{"rewrite_project_uid_for_adoption(bigint,text)", "close_message_terms(text)"} {
+		var allowed sql.NullBool
+		err := s.QueryRowContext(ctx, `
+            SELECT pg_catalog.has_function_privilege(current_user,
+                pg_catalog.to_regprocedure(pg_catalog.quote_ident($1) || '.' || $2), 'EXECUTE')`,
+			s.schema, signature).Scan(&allowed)
+		if err != nil {
+			return fmt.Errorf("inspect postgres schema %q runtime function privileges: %w", s.schema, err)
+		}
+		if !allowed.Valid {
+			return fmt.Errorf("postgres schema %q is missing canonical function %q", s.schema, signature)
+		}
+		if !allowed.Bool {
+			return fmt.Errorf("postgres runtime role lacks EXECUTE privilege on function %q", s.schema+"."+signature)
+		}
 	}
 	return nil
 }

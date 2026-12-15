@@ -366,26 +366,20 @@ CREATE INDEX idx_events_close_idempotency
   ON events(project_id, left(payload::jsonb ->> 'idempotency_key', 256), created_at)
   WHERE type = 'issue.closed' AND (payload::jsonb ->> 'idempotency_key') IS NOT NULL;
 
--- Keep one entry per position for single-term ranking. A close has no size
--- limit, so split documents that exceed PostgreSQL's 1 MiB tsvector limit.
+-- Preserve parser boundaries even when a message exceeds the 1 MiB
+-- tsvector limit. The fallback reads lexemes from the same configuration
+-- one token at a time, folding unaccent's output as simple would.
 CREATE FUNCTION close_message_terms(message text) RETURNS text[]
 LANGUAGE plpgsql IMMUTABLE STRICT SET search_path FROM CURRENT AS $$
-DECLARE
-  midpoint integer;
-  boundary integer;
 BEGIN
-  RETURN ARRAY(
-    SELECT lexeme FROM unnest(to_tsvector('kata_simple_unaccent', message)) AS term
-    CROSS JOIN LATERAL unnest(term.positions)
-  );
+  RETURN tsvector_to_array(to_tsvector('kata_simple_unaccent', message));
 EXCEPTION WHEN program_limit_exceeded THEN
-  midpoint := length(message) / 2;
-  IF midpoint = 0 THEN RAISE; END IF;
-  -- Prefer a word boundary near the middle. Even a run without spaces
-  -- must shrink on each recursive call.
-  boundary := regexp_instr(substr(message, midpoint + 1, midpoint / 2), '[[:space:]]');
-  RETURN close_message_terms(left(message, midpoint + boundary))
-      || close_message_terms(substr(message, midpoint + boundary + 1));
+  RETURN ARRAY(
+    SELECT DISTINCT lower(lexeme)
+    FROM ts_debug('kata_simple_unaccent', message) AS parsed
+    CROSS JOIN LATERAL unnest(parsed.lexemes) AS lexeme
+    WHERE octet_length(parsed.token) < 2048
+  );
 END $$;
 
 CREATE INDEX idx_events_close_message_search ON events

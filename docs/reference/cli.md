@@ -969,11 +969,14 @@ an issue keeps its close messages searchable. Status filters use the current
 status. JSON results include `close_message` in `matched_in` when a close
 message matches a query word. Close evidence is excluded. Search only
 matches close events visible in your issue history. After a move, you need
-access to the original project to match messages written there.
+access to the original project to match messages written there. Embedded
+hosts limit close matches to events and references in the searched project.
 
-In ranked lexical search, issues that need a close message to match come
-after those that match through titles, bodies, and comments alone. An extra
-match in a close message leaves the latter issues' scores unchanged.
+In ranked lexical search, an issue scores zero if any query word appears
+only in its close messages. These issues follow all matches found through
+titles, bodies, and comments alone, including when Kata combines lexical
+results across projects or with a hub. An extra match in a close message
+leaves an existing match's score unchanged. Cursor pages use creation order.
 
 If the first page of a multi-word lexical search finds nothing,
 `kata search` prints

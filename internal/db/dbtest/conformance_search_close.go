@@ -55,23 +55,7 @@ func checkSearchCloseMessages(t *testing.T, store db.Storage, backend Backend) e
 		require.Len(t, hits, tc.want)
 	}
 	closeIssue(history, "Verified quasar repair")
-	for _, tc := range []struct {
-		query  string
-		fields []string
-	}{
-		{"login browser timeout cafe quasar", []string{"title", "body", "comments", "close_message"}},
-		{"cafe quasar", []string{"close_message"}},
-		{"evidenceonly", nil},
-	} {
-		hits, err = store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: tc.query})
-		require.NoError(t, err)
-		if tc.fields == nil {
-			require.Empty(t, hits)
-			continue
-		}
-		require.Len(t, hits, 1)
-		require.Equal(t, tc.fields, hits[0].MatchedIn)
-	}
+	checkCloseMessageFields(t, store, project)
 
 	other := create("unrelated")
 	params = db.SearchFTSParams{ProjectID: project.ID, Query: "cafe quasar", Labels: []string{"BUG"}, Limit: 1}
@@ -173,12 +157,21 @@ func checkCloseMessageRanking(t *testing.T, store db.Storage) error {
 	hits, err := store.SearchFTS(ctx, params)
 	require.NoError(t, err)
 	require.Equal(t, append(searchCandidateIDs(before), history.ID), searchCandidateIDs(hits))
+	require.Positive(t, hits[1].Score)
 	require.Equal(t, before[1].Score, hits[1].Score)
+	require.Zero(t, hits[2].Score)
 	require.Equal(t, []string{"title", "close_message"}, hits[1].MatchedIn)
+	checkRankedClosePage(t, store, params, before[0].Issue.ID, history, one)
+	return nil
+}
+
+func checkRankedClosePage(t *testing.T, store db.Storage, params db.SearchFTSParams, first int64, history, one db.Issue) {
+	t.Helper()
+	ctx := t.Context()
 	params.Limit = 1
-	hits, err = store.SearchFTS(ctx, params)
+	hits, err := store.SearchFTS(ctx, params)
 	require.NoError(t, err)
-	require.Equal(t, []int64{before[0].Issue.ID}, searchCandidateIDs(hits))
+	require.Equal(t, []int64{first}, searchCandidateIDs(hits))
 	params.StableOrder = true
 	hits, err = store.SearchFTS(ctx, params)
 	require.NoError(t, err)
@@ -187,5 +180,26 @@ func checkCloseMessageRanking(t *testing.T, store db.Storage) error {
 	hits, err = store.SearchFTS(ctx, params)
 	require.NoError(t, err)
 	require.Equal(t, []int64{one.ID}, searchCandidateIDs(hits))
-	return nil
+}
+
+func checkCloseMessageFields(t *testing.T, store db.Storage, project db.Project) {
+	t.Helper()
+	for _, tc := range []struct {
+		query  string
+		fields []string
+	}{
+		{"login browser timeout cafe quasar", []string{"title", "body", "comments", "close_message"}},
+		{"cafe quasar", []string{"close_message"}},
+		{"evidenceonly", nil},
+	} {
+		hits, err := store.SearchFTS(t.Context(), db.SearchFTSParams{ProjectID: project.ID, Query: tc.query})
+		require.NoError(t, err)
+		if tc.fields == nil {
+			require.Empty(t, hits)
+			continue
+		}
+		require.Len(t, hits, 1)
+		require.Equal(t, tc.fields, hits[0].MatchedIn)
+		require.Zero(t, hits[0].Score, tc.query)
+	}
 }

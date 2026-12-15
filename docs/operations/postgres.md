@@ -233,7 +233,8 @@ close checks its key without reading the project's event history; see the
 [schema 62 migration requirements](../development/postgres-migrations.md#schema-62-close-idempotency-index).
 Schema 63 adds a partial GIN index for historical close messages. If you
 restrict default function privileges, grant the runtime role `EXECUTE` on
-`close_message_terms(text)` before restarting the daemon.
+`close_message_terms(text)` before restarting the daemon. Startup validation
+rejects a runtime role that lacks this grant.
 Allow time to scan the event log as described in the
 [schema 63 migration requirements](../development/postgres-migrations.md#schema-63-close-message-search).
 An upgrade from schema 60 or earlier needs runtime role grants on the two

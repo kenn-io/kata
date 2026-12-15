@@ -714,3 +714,29 @@ func TestNotionSyncTrustedCutoverPreservesEnabled(t *testing.T) {
 	require.NoError(t, err)
 	assertTimePtrEqual(t, fixture.claim, status.SyncStartedAt)
 }
+
+func TestImportRestoresHistoricalCloseMessages(t *testing.T) {
+	ctx := t.Context()
+	src := openExportTestDB(t)
+	project, err := src.CreateProject(ctx, "restore-project")
+	require.NoError(t, err)
+	issue, _, err := src.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Restore", Author: "tester"})
+	require.NoError(t, err)
+	_, _, _, err = src.CloseIssue(ctx, issue.ID, "done", "tester", "Repaired formatter", nil)
+	require.NoError(t, err)
+	_, _, _, err = src.ReopenIssue(ctx, issue.ID, "tester")
+	require.NoError(t, err)
+	var exported bytes.Buffer
+	require.NoError(t, jsonl.Export(ctx, src, &exported, jsonl.ExportOptions{IncludeDeleted: true}))
+	check := func(t *testing.T, dest db.Storage) {
+		t.Helper()
+		require.NoError(t, jsonl.Import(t.Context(), bytes.NewReader(exported.Bytes()), dest))
+		hits, err := dest.SearchFTS(t.Context(), db.SearchFTSParams{ProjectID: project.ID, Query: "formatter", Status: "open"})
+		require.NoError(t, err)
+		require.Len(t, hits, 1)
+		require.Equal(t, issue.UID, hits[0].Issue.UID)
+		require.Equal(t, []string{"close_message"}, hits[0].MatchedIn)
+	}
+	t.Run("sqlite", func(t *testing.T) { check(t, openImportTargetDB(t)) })
+	t.Run("postgres", func(t *testing.T) { check(t, openPostgresImportTarget(t)) })
+}

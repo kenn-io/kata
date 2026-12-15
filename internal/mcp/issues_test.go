@@ -555,3 +555,26 @@ func TestSearchEmptyCatalogHasNoEveryWordHint(t *testing.T) {
 	assert.Empty(t, out["results"])
 	assert.NotContains(t, out, "hints")
 }
+
+func TestSearchFanoutDefersMixedCloseMatchesBeforeLimit(t *testing.T) {
+	session, _ := connectMultiProjectServer(t, func(w http.ResponseWriter, r *http.Request) bool {
+		if !strings.HasSuffix(r.URL.Path, "/search") {
+			return false
+		}
+		hit := func(id int64, project, ref string, score float64) any {
+			return map[string]any{"issue": issueJSON(id, project, ref), "score": score, "matched_in": []string{"title", "close_message"}}
+		}
+		results := []any{hit(1, "spoke-project", "spk1", 0)}
+		if strings.Contains(r.URL.Path, "/projects/2/") {
+			results = []any{hit(2, "hub-project", "hbb1", 2), hit(2, "hub-project", "hbb2", 1)}
+		}
+		writeJSON(w, map[string]any{"query": "shared fix", "mode": "lexical", "results": results})
+		return true
+	})
+	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_search", Arguments: map[string]any{"query": "shared fix", "limit": 2}})
+	require.NoError(t, err)
+	require.False(t, result.IsError, "%s", mustJSON(t, result))
+	hits := result.StructuredContent.(map[string]any)["results"].([]any)
+	require.Len(t, hits, 2)
+	require.Equal(t, "hub-project#hbb2", hits[1].(map[string]any)["issue"].(map[string]any)["qualified_ref"])
+}

@@ -18,7 +18,7 @@ const (
 	vectorConstraintFingerprint    = "f6b16cccad4298a1b9c6ee173c3795c08b2c1f9d92a6ede2f51da4ea53318bd7"
 	vectorIndexFingerprint         = "5c1dfd69d86bac3e4936fdf3ac3197ba3107684a2dff560649110c9b6df47f67"
 	canonicalTriggerFingerprint    = "d027a602b31936d09dee01e5182c092c9245faf34edb2c0445ac36795a4a3b46"
-	canonicalFunctionFingerprint   = "c21715d9194650de808a8f01bf4edd0774439e22cb8b78c33b38ab130de9b337"
+	canonicalFunctionFingerprint   = "b6d77880e4eacca771b57f01540f9f945b67a60e0e5db7b3414be964b5f4da22"
 	canonicalTextSearchFingerprint = "1206eb613d5e4cf9c00c447998c337ece326819f8b3261668f7a8c685571db06"
 )
 
