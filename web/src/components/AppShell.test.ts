@@ -2866,12 +2866,13 @@ describe('AppShell', () => {
       props: { activeDaemonID: 'example-hub', directDaemonTarget: true },
       href: '/kata?view=all-open&issue=u1#daemon=example-hub&direct=1',
     },
-  ])('links a matching task on $name and opens it', async ({ props, href }) => {
+  ])('links a matching task on $name and opens it', async ({ name, props, href }) => {
     const current = snapshot()
     current.catalog[0]!.project.metadata = { role: 'inbox' }
     const candidates = [{ uid: 'u1', short_id: 'k-1', title: 'Buy milk' }]
     const onCreateIssue = vi
       .fn()
+      .mockRejectedValueOnce(Object.assign(new Error('1 existing issue matches'), { candidates }))
       .mockRejectedValueOnce(Object.assign(new Error('1 existing issue matches'), { candidates }))
     const onNavigate = vi.fn<(route: AppRoute) => void>()
     render(AppShell, {
@@ -2904,6 +2905,17 @@ describe('AppShell', () => {
     expect(onNavigate).toHaveBeenLastCalledWith(
       expect.objectContaining({ kind: 'kata', view: 'all-open', issueUID: 'u1', graph: false }),
     )
+    if (name === 'the default daemon') {
+      await fireEvent.click(screen.getByRole('button', { name: 'New task' }))
+      const reopened = screen.getByRole('dialog', { name: 'New task' })
+      await fireEvent.input(within(reopened).getByRole('textbox', { name: 'Quick capture' }), {
+        target: { value: 'Buy milk' },
+      })
+      await fireEvent.click(within(reopened).getByRole('button', { name: 'Add' }))
+      await fireEvent.click(await within(reopened).findByRole('button', { name: 'Add anyway' }))
+      await waitFor(() => expect(onCreateIssue).toHaveBeenCalledTimes(3))
+      expect(onCreateIssue.mock.calls[2]![3]).toBe(true)
+    }
   })
 
   test('the first-task field passes Add anyway through with its project slot unused', async () => {

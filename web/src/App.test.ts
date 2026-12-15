@@ -3663,12 +3663,26 @@ describe('App', () => {
     )
     const accepted = snapshot()
     const requests: Request[] = []
+    let creates = 0
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const request = requestOf(input, init)
         requests.push(request)
         if (request.method === 'POST' && request.url.endsWith('/api/v1/projects/7/issues')) {
+          creates++
+          if (creates === 2) {
+            return Response.json(
+              {
+                error: {
+                  code: 'duplicate_candidates',
+                  detail: '1 existing issue matches',
+                  data: { candidates: [{ uid: 'u1', short_id: 'k-1', title: 'Buy milk' }] },
+                },
+              },
+              { status: 409 },
+            )
+          }
           return new Response(JSON.stringify({ issue: accepted.collection[0], changed: true }), {
             status: 200,
             headers: { 'Content-Type': 'application/json' },
@@ -3698,6 +3712,33 @@ describe('App', () => {
     // Identity-mode authority attributes the write itself, so no actor is sent.
     expect(await create.json()).toEqual({ title: 'Write the board docs' })
     expect(create.headers.get('Idempotency-Key')).toBeTruthy()
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'New task' }).getAttribute('aria-disabled'),
+      ).not.toBe('true'),
+    )
+    await fireEvent.click(screen.getByRole('button', { name: 'New task' }))
+    const dialog = screen.getByRole('dialog', { name: 'New task' })
+    await fireEvent.input(within(dialog).getByRole('textbox', { name: 'Quick capture' }), {
+      target: { value: 'Buy milk' },
+    })
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }))
+    expect(await within(dialog).findByRole('link', { name: /k-1\s+Buy milk/ })).toBeTruthy()
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Add anyway' }))
+    const retries = await waitFor(() => {
+      const found = requests.filter(
+        (request) => request.method === 'POST' && request.url.endsWith('/api/v1/projects/7/issues'),
+      )
+      expect(found).toHaveLength(3)
+      return found.slice(1)
+    })
+    expect(await retries[0]!.json()).toEqual({ title: 'Buy milk' })
+    expect(await retries[1]!.json()).toEqual({ title: 'Buy milk', force_new: true })
+    expect(retries[0]!.headers.get('Idempotency-Key')).toBeTruthy()
+    expect(retries[1]!.headers.get('Idempotency-Key')).toBe(
+      retries[0]!.headers.get('Idempotency-Key'),
+    )
   })
 
   it('clears attention and claims a card moved from Needs attention to In progress', async () => {
