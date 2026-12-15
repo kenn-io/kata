@@ -31,6 +31,8 @@ import (
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/telemetry"
 	"go.kenn.io/kata/internal/testenv"
+	kataapi "go.kenn.io/kata/pkg/client"
+	"go.kenn.io/kata/pkg/client/generated"
 	kitdaemon "go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/embedlocal"
@@ -474,80 +476,131 @@ func TestSharedChoiceDaemonStartup(t *testing.T) {
 }
 
 func TestSharedServerDaemonStartup(t *testing.T) {
-	for _, listed := range []bool{true, false} {
-		t.Run(fmt.Sprintf("listed=%t", listed), func(t *testing.T) {
+	const nemotron = embedlocal.Nemotron35Embed8BModel
+	body := strings.Repeat("x", embedding.RecipeSplitMaxRunes) + " Flat tire"
+	text := embedding.EmbedText("Repair bicycle", body)
+	for _, tc := range []struct {
+		name, model                 string
+		dims                        int
+		listed, wrongWidth          bool
+		documentPrefix, queryPrefix string
+	}{
+		{name: "listed=true", model: "shared-model", dims: 2, listed: true},
+		{name: "listed=false", model: "shared-model", dims: 2},
+		{name: "nemotron", model: nemotron, dims: 4096, listed: true, documentPrefix: "passage: ", queryPrefix: "query: "},
+		{name: "nemotron wrong width", model: nemotron, dims: 768, listed: true, wrongWidth: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			clearLocalEmbeddingsEnv(t)
 			resetFlags(t)
 			setupKataEnv(t)
 			t.Setenv("PORT", "")
 			t.Setenv("KATA_DSN", "")
 			t.Setenv("KATA_AUTH_TOKEN", "")
+			t.Setenv("KATA_AUTH_TOKEN_FILE", "")
 			t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
-			var projectPath string
-			createTask := func(t *testing.T, baseURL string) {
-				project := postJSON[struct {
-					Project struct {
-						ID int64 `json:"id"`
-					} `json:"project"`
-				}](t, baseURL+"/api/v1/projects", map[string]string{"name": "example-project", "actor": "user-a"})
-				projectPath = fmt.Sprintf("/api/v1/projects/%d", project.Project.ID)
-				postJSONOK(t, baseURL+projectPath+"/issues", map[string]string{"title": "Repair bicycle", "actor": "user-a"})
+			createTask := func(t *testing.T, baseURL, name, title, body string) string {
+				t.Helper()
+				project := postJSON[generated.InitProjectResponse](t, baseURL+"/api/v1/projects", map[string]string{"name": name, "actor": "user-a"})
+				path := fmt.Sprintf("/api/v1/projects/%d", project.Project.ID)
+				postJSONOK(t, baseURL+path+"/issues", map[string]string{"title": title, "body": body, "actor": "user-a"})
+				return path
 			}
-			if listed {
-				require.True(t, t.Run("create task", func(t *testing.T) {
-					createTask(t, launchDaemonWithTimeout(t, 30*time.Second))
+			var projectPath string
+			if tc.listed {
+				require.True(t, t.Run("seed", func(t *testing.T) {
+					baseURL := launchDaemonWithTimeout(t, 30*time.Second)
+					projectPath = createTask(t, baseURL, "example-project", "Repair bicycle", body)
+					createTask(t, baseURL, "other-project", "Replace tube", "Flat tire")
 				}))
 			}
-			documentSeen := make(chan struct{})
-			var documentOnce sync.Once
+			var mu sync.Mutex
+			var inputs []embedclient.Input
 			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var request struct {
-					Inputs []embedclient.Input `json:"inputs"`
+					Model      string              `json:"model"`
+					Dimensions int                 `json:"dimensions"`
+					Inputs     []embedclient.Input `json:"inputs"`
 				}
 				if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 					http.Error(w, err.Error(), http.StatusBadRequest)
 					return
 				}
+				assert.Equal(t, "/v1/embed", r.URL.Path)
+				assert.Equal(t, tc.model, request.Model)
+				assert.Equal(t, tc.dims, request.Dimensions)
+				mu.Lock()
+				inputs = append(inputs, request.Inputs...)
+				mu.Unlock()
 				data := make([]map[string]any, len(request.Inputs))
 				for i, input := range request.Inputs {
-					if input.Role == "document" && strings.Contains(input.Text, "Repair bicycle") {
-						documentOnce.Do(func() { close(documentSeen) })
+					// Only the tail and the other project's issue match "puncture".
+					vector := make([]float32, tc.dims)
+					if input.Role == "query" || strings.HasSuffix(input.Text, "Flat tire") {
+						vector[0] = 1
+					} else {
+						vector[1] = 1
 					}
-					data[i] = map[string]any{"index": i, "embedding": []float32{1, 0}}
+					data[i] = map[string]any{"index": i, "embedding": vector}
 				}
 				_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
 			}))
 			t.Cleanup(provider.Close)
 			apps := []string{"other"}
-			if listed {
+			if tc.listed {
 				apps = append(apps, "kata")
 			}
-			require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: provider.URL + "/v1", Model: "shared-model", Dimensions: 2, Apps: apps}))
+			require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: provider.URL + "/v1", Model: tc.model, Dimensions: tc.dims, Apps: apps}))
+			if tc.wrongWidth {
+				// A bad named server must not silently select a recorded built-in model.
+				require.NoError(t, embedlocal.RecordChoice())
+				startup, err := preflightDaemonStartup(t.Context(), "", false, false)
+				require.NoError(t, err)
+				require.ErrorContains(t, startup.ChoiceErr, "requires 4096 dimensions, got 768")
+				require.Nil(t, startup.Embedder)
+			}
 			baseURL := launchDaemonWithTimeout(t, 30*time.Second)
-			if listed {
+			if !tc.listed {
+				projectPath = createTask(t, baseURL, "example-project", "Repair bicycle", body)
+			}
+			search := baseURL + projectPath + "/search?q="
+			enabled := tc.listed && !tc.wrongWidth
+			if enabled {
 				status := getJSON[api.LocalEmbeddingsStatus](t, baseURL+"/api/v1/embeddings/local")
 				require.Equal(t, provider.URL+"/v1", status.Endpoint)
-				ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-				defer cancel()
-				select {
-				case <-documentSeen:
-				case <-ctx.Done():
-					t.Fatal("existing task did not reach the shared embedding server", ctx.Err())
-				}
-			} else {
-				createTask(t, baseURL)
-			}
-			result := getJSON[struct {
-				Mode    string          `json:"mode"`
-				Results []api.SearchHit `json:"results"`
-			}](t, baseURL+projectPath+"/search?q=bicycle")
-			if listed {
+				client, err := kataapi.New(baseURL)
+				require.NoError(t, err)
+				require.EventuallyWithT(t, func(c *assert.CollectT) { //nolint:kennlint // sleeptest: wait for both issues to be indexed
+					health, err := client.Health(t.Context())
+					if assert.NoError(c, err) && assert.NotNil(c, health.Embeddings) {
+						assert.Equal(c, int64(2), health.Embeddings.Embedded)
+					}
+				}, 30*time.Second, 20*time.Millisecond)
+				result := getJSON[generated.SearchIssuesResponse](t, search+"puncture")
 				require.Equal(t, "hybrid", result.Mode)
-			} else {
-				require.Equal(t, "lexical", result.Mode)
+				require.Len(t, result.Results, 1)
+				require.Equal(t, "Repair bicycle", result.Results[0].Issue.Title)
+				require.Equal(t, []string{"semantic"}, result.Results[0].MatchedIn)
+				provider.Close()
 			}
+			result := getJSON[generated.SearchIssuesResponse](t, search+"bicycle")
+			require.Equal(t, "lexical", result.Mode)
 			require.Len(t, result.Results, 1)
 			require.Equal(t, "Repair bicycle", result.Results[0].Issue.Title)
+			mu.Lock()
+			defer mu.Unlock()
+			if enabled {
+				require.NotNil(t, result.Degraded)
+				require.True(t, *result.Degraded)
+				require.ElementsMatch(t, []embedclient.Input{
+					{Role: "document", Text: tc.documentPrefix + text[:embedding.RecipeSplitMaxRunes]},
+					{Role: "document", Text: tc.documentPrefix + text[embedding.RecipeSplitMaxRunes-embedding.RecipeSplitOverlap:]},
+					{Role: "document", Text: tc.documentPrefix + "Replace tube\n\nFlat tire"},
+					{Role: "query", Text: tc.queryPrefix + "puncture"},
+				}, inputs)
+			} else {
+				require.Empty(t, inputs)
+			}
 		})
 	}
 }
