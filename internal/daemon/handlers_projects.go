@@ -948,10 +948,11 @@ func workspaceNameCandidates(info config.AliasInfo, disc config.DiscoveredPaths)
 
 // derivedInitName is the name init uses for an unattached alias when the
 // caller named none: the first valid candidate no project holds, or whose
-// live project has no alias yet, or else the first candidate with a
-// number ("api-2"). A git remote may take an archived project's name, so init
-// reports that project for restore; a local path, which a removed project no
-// longer records, skips it. It returns "" without candidates.
+// live project has no alias yet. A local path then takes the first candidate
+// with a number ("api-2"); a git remote gets an error. A git remote may take
+// an archived project's name, so init reports that project for restore; a
+// local path, which a removed project no longer records, skips it. It
+// returns "" without candidates.
 func derivedInitName(ctx context.Context, store db.Storage, info config.AliasInfo, candidates []string) (string, error) {
 	available := func(name string) (bool, error) {
 		project, err := store.ProjectByNameIncludingArchived(ctx, name)
@@ -983,6 +984,11 @@ func derivedInitName(ctx context.Context, store db.Storage, info config.AliasInf
 		if ok, err := available(name); ok || err != nil {
 			return name, err
 		}
+	}
+	if info.Kind == "git" {
+		return "", api.NewError(400, "validation",
+			"every project name derived from "+info.Identity+" is taken",
+			"pass --project to name the project", nil)
 	}
 	for n := 2; len(candidates) > 0; n++ {
 		name := fmt.Sprintf("%s-%d", candidates[0], n)
