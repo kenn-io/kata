@@ -668,7 +668,7 @@ func (s *localEmbeddingsSetup) TurnOff(ctx context.Context) error {
 	if err := writeConfigSnapshot(path, original, exists, proposed); err != nil {
 		return err
 	}
-	s.job = &api.LocalEmbeddingsJob{State: "restart"}
+	s.job = &api.LocalEmbeddingsJob{State: "restart", TurningOff: true}
 	return nil
 }
 

@@ -5839,6 +5839,8 @@ components:
         total:
           format: int64
           type: integer
+        turning_off:
+          type: boolean
       required:
         - state
         - downloaded

@@ -741,6 +741,26 @@ describe('SearchSettings', () => {
       expect(screen.queryByRole('button', { name: 'Turn on' })).toBeNull()
     })
 
+    test('shows Turning off for a direct spoke waiting on a restart', async () => {
+      vi.useFakeTimers()
+      setGeneratedFetch(
+        vi.fn(async () =>
+          Response.json(
+            on({
+              provider: 'none',
+              can_turn_off: false,
+              can_restart: true,
+              job: { state: 'restart', downloaded: 0, total: 0, turning_off: true },
+            }),
+          ),
+        ),
+      )
+      renderSettings()
+      await settle()
+      expect(screen.getByText('Turning off')).not.toBeNull()
+      expect(screen.queryByText('Turning on')).toBeNull()
+    })
+
     test.each([
       ['a viewer who cannot administer the daemon', false, on()],
       ['a daemon that does not report can_turn_off', true, withoutTurnOff()],

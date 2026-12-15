@@ -75,8 +75,11 @@
       : undefined,
   )
   let restarting = $derived(job?.state === 'restart')
-  // A saved setting waiting on a restart while a provider still runs is a Turn off.
-  let turningOff = $derived(restarting && status?.provider !== 'none')
+  // A saved setting waiting on a restart is a Turn off while a provider still
+  // runs, or when the daemon says so, as a daemon without a provider of its own does.
+  let turningOff = $derived(
+    restarting && (status?.provider !== 'none' || job?.turning_off === true),
+  )
   let base = $derived(status ? rowState(status) : undefined)
   let countFree = $derived(base?.kind === 'indexing' && !base.total)
   let turning = $derived(restarting || countFree)
