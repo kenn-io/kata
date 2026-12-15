@@ -215,6 +215,22 @@ describe('IssueBoard columns', () => {
     ).toBeTruthy()
   })
 
+  it('shows a review note on the attention card', () => {
+    renderBoard({
+      issues: [
+        task({
+          title: 'Review the fix',
+          labels: ['needs-review'],
+          metadata: { 'work.attention_msg': 'Commit the fix' },
+        }),
+      ],
+    })
+
+    const card = cardButton('Review the fix').closest('li')!
+    expect(card.querySelector('.card-reason')?.textContent?.trim()).toBe('Commit the fix')
+    expect(within(card).getByText('Needs review: Commit the fix')).toBeTruthy()
+  })
+
   it('keeps blocked and parked work in its own column and says why it is not ready', () => {
     const blocked = task({
       id: 6,
