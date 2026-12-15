@@ -634,26 +634,74 @@ func TestLocalEmbeddingsDirectSpokeTurnOnAfterRestart(t *testing.T) {
 	require.False(t, cfg.Embeddings.Enabled())
 }
 
-func TestLocalEmbeddingsDirectSpokeLocalProviderChecksPgvector(t *testing.T) {
-	clearLocalEmbeddingsEnv(t)
-	setupKataEnv(t)
-	previous := localEmbeddingsEndpoint
-	t.Cleanup(func() { localEmbeddingsEndpoint = previous })
-	localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) {
-		return "", errors.New("unexpected local model download")
+func TestLocalEmbeddingsOffDirectSpokeProviderChecksPgvector(t *testing.T) {
+	for name, tc := range map[string]struct {
+		file string
+		env  string
+	}{
+		"saved local provider":    {file: "[search.embeddings]\noff = true\nlocal = true\n"},
+		"saved external provider": {file: "[search.embeddings]\noff = true\nbase_url = \"http://localhost:11434/v1\"\nmodel = \"example\"\n"},
+		"environment provider":    {file: "[search.embeddings]\noff = true\n", env: "http://localhost:11434/v1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			clearLocalEmbeddingsEnv(t)
+			home := setupKataEnv(t)
+			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(tc.file), 0o600))
+			if tc.env != "" {
+				t.Setenv("KATA_SEARCH_EMBEDDINGS_BASE_URL", tc.env)
+			}
+			cfg, err := config.ReadSearchConfig()
+			require.NoError(t, err)
+			require.True(t, cfg.Embeddings.Off)
+			require.False(t, cfg.Embeddings.Enabled())
+			checked := false
+			setup := &localEmbeddingsSetup{
+				embeddings: cfg.Embeddings,
+				bindings: func(context.Context) ([]db.FederationBinding, error) {
+					return []db.FederationBinding{{Role: db.FederationRoleSpoke}}, nil
+				},
+				vectorReady: func(context.Context) error { checked = true; return errors.New("pgvector unavailable") },
+			}
+			databaseFailed, err := setup.checkVector(t.Context())
+			require.Error(t, err)
+			require.True(t, databaseFailed)
+			require.True(t, checked)
+		})
 	}
-	var work func(context.Context)
+}
+
+func TestLocalEmbeddingsOffHubOnlyRestoreSkipsPgvector(t *testing.T) {
+	clearLocalEmbeddingsEnv(t)
+	home := setupKataEnv(t)
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[search.embeddings]\noff = true\n"), 0o600))
+	cfg, err := config.ReadSearchConfig()
+	require.NoError(t, err)
 	setup := &localEmbeddingsSetup{
+		embeddings: cfg.Embeddings,
 		bindings: func(context.Context) ([]db.FederationBinding, error) {
 			return []db.FederationBinding{{Role: db.FederationRoleSpoke}}, nil
 		},
-		start:       func(run func(context.Context)) bool { work = run; return true },
 		vectorReady: func(context.Context) error { return errors.New("pgvector unavailable") },
 	}
-	require.NoError(t, setup.TurnOn(t.Context()))
-	work(t.Context())
-	require.Equal(t, "failed", setup.job.State)
-	require.Equal(t, "Couldn't prepare the database for search. Check database access and pgvector.", setup.job.Error)
+	databaseFailed, err := setup.checkVector(t.Context())
+	require.NoError(t, err)
+	require.False(t, databaseFailed)
+}
+
+func TestLocalEmbeddingsOffSharedRestoreChecksPgvector(t *testing.T) {
+	clearLocalEmbeddingsEnv(t)
+	home := setupKataEnv(t)
+	require.NoError(t, embedlocal.RecordChoice())
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[search.embeddings]\noff = true\n"), 0o600))
+	cfg, err := config.ReadSearchConfig()
+	require.NoError(t, err)
+	setup := &localEmbeddingsSetup{
+		embeddings:  cfg.Embeddings,
+		vectorReady: func(context.Context) error { return errors.New("pgvector unavailable") },
+	}
+	databaseFailed, err := setup.checkVector(t.Context())
+	require.Error(t, err)
+	require.True(t, databaseFailed)
 }
 
 func TestLocalEmbeddingsTurnOnRestoresSharedChoice(t *testing.T) {
