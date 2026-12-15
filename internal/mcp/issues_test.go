@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -564,4 +565,14 @@ func TestCreateTargetUsesLinkedProjectIdentity(t *testing.T) {
 	h.options.ResolveCreateProject = func(context.Context) (int64, error) { return 3, nil }
 	_, err = h.issueCreateTarget(t.Context(), "")
 	require.ErrorContains(t, err, "require project")
+}
+
+func TestCreateTargetReportsLinkedProjectResolutionError(t *testing.T) {
+	resolutionErr := errors.New("daemon unavailable")
+	h := toolHandlers{options: Options{Scope: NewAllScope(), ResolveCreateProject: func(context.Context) (int64, error) {
+		return 0, resolutionErr
+	}}}
+	_, err := h.issueCreateTarget(t.Context(), "")
+	require.ErrorContains(t, err, "multi-project operations require project")
+	require.ErrorIs(t, err, resolutionErr)
 }
