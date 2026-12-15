@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
@@ -37,7 +38,7 @@ func TestEventTranscriptTools(t *testing.T) {
 		return client
 	}
 	a, b := connect(), connect()
-	call := func(client *sdkmcp.ClientSession, tool, key, project string, session map[string]string, invalid bool) {
+	call := func(client *sdkmcp.ClientSession, tool, key, project string, session map[string]string, invalid bool) string {
 		t.Helper()
 		args := map[string]any{"idempotency_key": key}
 		if tool == "kata_create" {
@@ -51,11 +52,15 @@ func TestEventTranscriptTools(t *testing.T) {
 		res, err := client.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: tool, Arguments: args})
 		if invalid {
 			require.True(t, err != nil || res.IsError)
-			return
+			return ""
 		}
 		require.NoError(t, err)
 		require.False(t, res.IsError, string(mustJSON(t, res)))
-		require.NotContains(t, string(mustJSON(t, res.StructuredContent)), "transcript")
+		raw := mustJSON(t, res.StructuredContent)
+		require.NotContains(t, string(raw), "transcript")
+		var out struct{ Event EventSummary }
+		require.NoError(t, json.Unmarshal(raw, &out))
+		return out.Event.UID
 	}
 	one := map[string]string{"agent": "example", "session_id": "one"}
 	two := map[string]string{"agent": "example", "session_id": "two"}
@@ -63,8 +68,9 @@ func TestEventTranscriptTools(t *testing.T) {
 		call(a, tool, "bad-"+tool, source.Name, map[string]string{"agent": "codex", "session_id": "invalid"}, true)
 		call(a, tool, "url-"+tool, source.Name, map[string]string{"agent": "example", "session_id": "one", "url": "https://caller.example"}, true)
 		call(disabled, tool, "disabled-"+tool, source.Name, one, false)
-		call(a, tool, "explicit-"+tool, source.Name, one, false)
-		call(b, tool, "explicit-"+tool, source.Name, two, false)
+		uid := call(a, tool, "explicit-"+tool, source.Name, one, false)
+		require.NotEmpty(t, uid)
+		assert.Equal(t, uid, call(b, tool, "explicit-"+tool, source.Name, two, false), tool)
 		call(b, tool, "second-"+tool, source.Name, two, false)
 		call(a, tool, "missing-"+tool, source.Name, nil, false)
 	}

@@ -94,6 +94,37 @@ func TestValidateFederationEntries(t *testing.T) {
 	}
 }
 
+func TestEventTranscriptValidation(t *testing.T) {
+	for _, kind := range []string{"issue.created", "issue.commented"} {
+		for _, tc := range []struct {
+			name, payload string
+			invalid       bool
+		}{
+			{"absent", `{}`, false},
+			{"null", `{"transcript":null}`, false},
+			{"valid", `{"transcript":{"agent":"example","session_id":"one","url":"https://viewer.example/one"}}`, false},
+			{"session", `{"transcript":{"agent":"codex","session_id":"invalid"}}`, true},
+			{"credentials", `{"transcript":{"agent":"example","session_id":"one","url":"https://user:secret@viewer.example/one"}}`, true},
+			{"string", `{"transcript":"invalid"}`, true},
+		} {
+			t.Run(kind+"/"+tc.name, func(t *testing.T) {
+				event := &EventExport{Type: kind, UID: "event-1", Payload: jsontext.Value(tc.payload)}
+				for path, err := range map[string]error{
+					"federation": ValidateFederationEntries(kind, event.UID, event.Payload),
+					"import":     ValidateImportReplay([]ImportRecord{event}, ImportOptions{}),
+				} {
+					if tc.invalid {
+						assert.ErrorIs(t, err, ErrFederationIngestValidation, path)
+						assert.ErrorContains(t, err, "transcript", path)
+					} else {
+						require.NoError(t, err, path)
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestValidateFederationPlanningZones(t *testing.T) {
 	for _, test := range []struct {
 		kind, payload string

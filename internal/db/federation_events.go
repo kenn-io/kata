@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/teammate"
+	"go.kenn.io/kata/internal/transcript"
 	katauid "go.kenn.io/kata/internal/uid"
 )
 
@@ -87,8 +88,8 @@ func remoteEventCreatedAt(event RemoteEvent) string {
 	return event.CreatedAt.UTC().Format(EventTimestampFormat)
 }
 
-// ValidateFederationEntries checks comment teammate attribution and requires
-// embedded comments and links to be JSON objects on created and snapshot events.
+// ValidateFederationEntries checks session transcripts and comment attribution.
+// Embedded comments and links must be objects on created and snapshot events.
 // Ingest and pull paths must call it before persisting the event.
 func ValidateFederationEntries(eventType, eventUID string, payloadJSON jsontext.Value) error {
 	if err := validateFederationPlanningZones(eventType, eventUID, payloadJSON); err != nil {
@@ -150,6 +151,11 @@ func validateFederationEntries(eventType, eventUID string, payloadJSON jsontext.
 		if err := validateCommentEntry(payload); err != nil {
 			return fmt.Errorf("%w: event %s %s: %v", ErrFederationIngestValidation, eventUID, eventType, err)
 		}
+		if eventType == "issue.commented" {
+			if err := validateFederationTranscript(payload["transcript"], eventUID, eventType); err != nil {
+				return err
+			}
+		}
 		return validateFederationTeammate(payload["teammate"], eventUID, eventType)
 	}
 	// A repeated import event carries a whole issue's comments, as a snapshot
@@ -158,12 +164,18 @@ func validateFederationEntries(eventType, eventUID string, payloadJSON jsontext.
 		return nil
 	}
 	var payload struct {
-		Comments []map[string]jsontext.Value `json:"comments"`
-		Links    []map[string]jsontext.Value `json:"links"`
+		Comments   []map[string]jsontext.Value `json:"comments"`
+		Links      []map[string]jsontext.Value `json:"links"`
+		Transcript jsontext.Value              `json:"transcript"`
 	}
 	if err := json.Unmarshal(payloadJSON, &payload); err != nil {
 		return fmt.Errorf("%w: event %s %s entries are invalid JSON",
 			ErrFederationIngestValidation, eventUID, eventType)
+	}
+	if eventType == "issue.created" {
+		if err := validateFederationTranscript(payload.Transcript, eventUID, eventType); err != nil {
+			return err
+		}
 	}
 	for field, entries := range map[string][]map[string]jsontext.Value{
 		"comments": payload.Comments, "links": payload.Links,
@@ -182,6 +194,23 @@ func validateFederationEntries(eventType, eventUID string, payloadJSON jsontext.
 				}
 			}
 		}
+	}
+	return nil
+}
+
+func validateFederationTranscript(raw jsontext.Value, eventUID, eventType string) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	var session *transcript.Transcript
+	if err := json.Unmarshal(raw, &session); err != nil {
+		return fmt.Errorf("%w: event %s %s transcript must be an object", ErrFederationIngestValidation, eventUID, eventType)
+	}
+	if session == nil {
+		return nil
+	}
+	if err := session.Validate(); err != nil {
+		return fmt.Errorf("%w: event %s %s: %v", ErrFederationIngestValidation, eventUID, eventType, err)
 	}
 	return nil
 }

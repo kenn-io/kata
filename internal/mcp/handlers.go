@@ -608,7 +608,11 @@ func (h toolHandlers) create(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	if err != nil {
 		return nil, MutationOutput{}, err
 	}
-	return h.mutationResult(ctx, project, response.Issue, response.Changed, response.Reused, &response.Event)
+	event := &response.Event
+	if response.OriginalEvent != nil {
+		event = response.OriginalEvent
+	}
+	return h.mutationResult(ctx, project, response.Issue, response.Changed, response.Reused, event)
 }
 
 func (h toolHandlers) edit(ctx context.Context, _ *sdkmcp.CallToolRequest, input EditInput) (*sdkmcp.CallToolResult, EditOutput, error) {
@@ -788,13 +792,17 @@ func (h toolHandlers) comment(ctx context.Context, _ *sdkmcp.CallToolRequest, in
 	if err != nil {
 		return nil, CommentOutput{}, err
 	}
+	event := &response.Event
+	if response.OriginalEvent != nil {
+		event = response.OriginalEvent
+	}
 	return successResult(), CommentOutput{
 		Project: project,
 		Issue:   h.summaryFromIssue(project, response.Issue),
 		Comment: commentSummary(response.Comment),
 		Changed: response.Changed,
 		Reused:  optionalTrue(!response.Changed),
-		Event:   eventSummary(&response.Event),
+		Event:   eventSummary(event),
 	}, nil
 }
 
