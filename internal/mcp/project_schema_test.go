@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -85,6 +86,39 @@ func TestProjectRequiredInToolSchemas(t *testing.T) {
 				require.Equal(t, "kata_create", result.Results[0].Name)
 				require.Contains(t, result.Results[0].Inputs, discoveredInput{Name: "project", Types: []string{"string"}, Required: tc.wantRequired})
 			}
+		})
+	}
+}
+
+func TestCreateSchemaRequiresProjectWhenWorkspaceCannotResolve(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		id   int64
+		err  error
+	}{
+		{"unlinked", 0, errors.New("no linked project")},
+		{"outside scope", 2, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scope, err := NewAllowlistScope([]ProjectIdentity{{ID: 1, UID: "01HAAAAAAAAAAAAAAAAAAAAAAA", Name: "allowed"}})
+			require.NoError(t, err)
+			session := connectRawTestServerWithOptions(t, Options{Client: inertTestClient(t), Scope: scope, Actor: "example-agent", Version: "test", StartupSections: []string{"issue_mutation"}, ResolveCreateProject: func(context.Context) (int64, error) { return tc.id, tc.err }})
+			listed, err := session.ListTools(t.Context(), nil)
+			require.NoError(t, err)
+			for _, tool := range listed.Tools {
+				if tool.Name == "kata_create" {
+					inputs, err := toolSearchInputs(tool.InputSchema)
+					require.NoError(t, err)
+					for _, input := range inputs {
+						if input.Name == "project" {
+							require.True(t, input.Required)
+							return
+						}
+					}
+					t.Fatal("project input missing")
+				}
+			}
+			t.Fatal("kata_create missing")
 		})
 	}
 }

@@ -409,7 +409,7 @@ func resolveScopedCreateProjectID(a daemonAPI, start string) (int64, error) {
 	kind, _ := alias["kind"].(string)
 	linked, err := resolveProjectByBody(a, &generated.ResolveProjectBody{Alias: &generated.AliasInput{Identity: identity, Kind: kind}})
 	var cliErr *cliError
-	if err != nil && (!errors.As(err, &cliErr) || cliErr.HTTPStatus != http.StatusNotFound) {
+	if err != nil && (!errors.As(err, &cliErr) || (cliErr.HTTPStatus != http.StatusNotFound && !(cliErr.HTTPStatus == http.StatusBadRequest && cliErr.Code == "validation" && strings.HasPrefix(cliErr.Message, "every project name derived from ")))) {
 		return 0, err
 	}
 	if err == nil {

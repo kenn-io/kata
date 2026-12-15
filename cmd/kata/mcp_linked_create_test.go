@@ -126,6 +126,32 @@ func TestMCPCreateResolvesRepositoryAlias(t *testing.T) {
 	}
 }
 
+func TestMCPCreateTriesWorkspaceNameWhenAliasNamesAreTaken(t *testing.T) {
+	setupKataEnv(t)
+	workspace := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.toml"), []byte("version = 1\n[project]\nname = 'api'\n"), 0600))
+	require.NoError(t, os.Mkdir(filepath.Join(workspace, ".git"), 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".git", "config"), []byte("[remote \"origin\"]\n\turl = https://github.com/example/repo.git\n"), 0600))
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		var body struct {
+			Alias *struct{} `json:"alias"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body.Alias != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":{"code":"validation","message":"every project name derived from github.com/example/repo is taken"}}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"project":{"id":42,"name":"api"}}`)
+	}))
+	t.Cleanup(daemon.Close)
+	id, err := resolveScopedCreateProjectID(daemonAPI{ctx: t.Context(), client: daemon.Client(), baseURL: daemon.URL}, workspace)
+	require.NoError(t, err)
+	require.Equal(t, int64(42), id)
+}
+
 func TestMCPScopedCreateExcludedAliasDoesNotRewriteWorkspace(t *testing.T) {
 	setupKataEnv(t)
 	workspace := t.TempDir()
@@ -243,4 +269,75 @@ func TestMCPAllCreatesInLinkedRepository(t *testing.T) {
 			require.Equal(t, "spoke-project", result["structuredContent"].(map[string]any)["project"].(map[string]any)["name"])
 		})
 	}
+}
+
+func TestMCPCreateKeepsRepositoryIdentityAfterRename(t *testing.T) {
+	setupKataEnv(t)
+	t.Setenv("KATA_AUTHOR", "example-agent")
+	workspace := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.toml"), []byte("version = 1\n[project]\nname = 'api'\n"), 0600))
+	require.NoError(t, os.Mkdir(filepath.Join(workspace, ".git"), 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".git", "config"), []byte("[remote \"origin\"]\n\turl = https://github.com/example/repo.git\n"), 0600))
+	t.Chdir(workspace)
+	linked, renamed := false, false
+	var paths []string
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveMCPTestHealth(w, r) {
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/ui/telemetry":
+			w.WriteHeader(http.StatusNoContent)
+		case "/api/v1/projects":
+			if renamed {
+				_, _ = io.WriteString(w, `{"projects":[{"id":42,"uid":"01ARZ3NDEKTSV4RRFFQ69G5FAA","name":"api-renamed"},{"id":43,"uid":"01ARZ3NDEKTSV4RRFFQ69G5FAB","name":"api"}]}`)
+			} else {
+				_, _ = io.WriteString(w, `{"projects":[{"id":42,"uid":"01ARZ3NDEKTSV4RRFFQ69G5FAA","name":"api"}]}`)
+			}
+		case "/api/v1/projects/resolve":
+			var body struct {
+				Name  string    `json:"name"`
+				Alias *struct{} `json:"alias"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body.Alias != nil && body.Name == "" && !linked {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w, `{"error":{"code":"project_not_initialized","message":"unknown alias"}}`)
+				return
+			}
+			if body.Alias != nil && body.Name != "" {
+				linked = true
+			}
+			if renamed && body.Alias == nil {
+				_, _ = io.WriteString(w, `{"project":{"id":43,"name":"api"}}`)
+			} else {
+				_, _ = io.WriteString(w, `{"project":{"id":42,"name":"api"}}`)
+			}
+		default:
+			paths = append(paths, r.URL.Path)
+			_, _ = io.WriteString(w, `{"changed":true,"issue":{"id":1,"uid":"01ARZ3NDEKTSV4RRFFQ69G5FAV","project_id":42,"project_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAA","short_id":"abc1","title":"work","status":"open","author":"example-agent","metadata":{},"revision":1,"created_at":"2026-08-11T00:00:00Z","updated_at":"2026-08-11T00:00:00Z"},"event":{"id":9,"uid":"01ARZ3NDEKTSV4RRFFQ69G5FAW","type":"issue.created","actor":"example-agent","content_hash":"hash","created_at":"2026-08-11T00:00:00Z","origin_instance_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAX","payload":"{}","project_id":42,"project_name":"api","project_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAA"}}`)
+		}
+	}))
+	t.Cleanup(daemon.Close)
+	command := newRootCmd()
+	in, input := io.Pipe()
+	output, out := io.Pipe()
+	command.SetIn(in)
+	command.SetOut(out)
+	command.SetErr(io.Discard)
+	command.SetArgs([]string{"mcp", "serve", "--all"})
+	command.SetContext(context.WithValue(t.Context(), internalclient.BaseURLKey{}, daemon.URL))
+	done := make(chan error, 1)
+	go func() { done <- command.Execute(); _ = out.Close() }()
+	t.Cleanup(func() { _ = input.Close(); _ = output.Close(); <-done })
+	send := mcpTestSender(t, input, bufio.NewReader(output))
+	send(1, "server/discover", map[string]any{"_meta": map[string]any{"io.modelcontextprotocol/protocolVersion": currentMCPProtocolVersion, "io.modelcontextprotocol/clientCapabilities": map[string]any{}}})
+	first := send(2, "tools/call", map[string]any{"name": "kata_create", "arguments": map[string]any{"title": "work", "idempotency_key": "first"}})
+	require.NotEqual(t, true, first["isError"], "%v", first)
+	renamed = true
+	second := send(3, "tools/call", map[string]any{"name": "kata_create", "arguments": map[string]any{"title": "work", "idempotency_key": "second"}})
+	require.NotEqual(t, true, second["isError"], "%v", second)
+	require.Equal(t, []string{"/api/v1/projects/42/issues", "/api/v1/projects/42/issues"}, paths)
 }
