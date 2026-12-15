@@ -13,6 +13,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	internalclient "go.kenn.io/kata/internal/client"
+	mcpserver "go.kenn.io/kata/internal/mcp"
+	kataclient "go.kenn.io/kata/pkg/client"
 )
 
 func TestMCPExcludedLinkedProjectCreateLeavesAliasUntouched(t *testing.T) {
@@ -106,6 +108,38 @@ func TestMCPCreateResolvesRepositoryAlias(t *testing.T) {
 			require.True(t, linked, "an allowed create must record the repository link")
 		})
 	}
+}
+
+func TestMCPScopedCreateFollowsAliasWhenOldNameIsExcluded(t *testing.T) {
+	setupKataEnv(t)
+	workspace := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.toml"), []byte("version = 1\n[project]\nname = 'api'\n"), 0600))
+	require.NoError(t, os.Mkdir(filepath.Join(workspace, ".git"), 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".git", "config"), []byte("[remote \"origin\"]\n\turl = https://github.com/example/repo.git\n"), 0600))
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Alias *struct{} `json:"alias"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/api/v1/projects":
+			_, _ = io.WriteString(w, `{"projects":[{"id":42,"uid":"01ARZ3NDEKTSV4RRFFQ69G5FAA","name":"api-v2","metadata":{},"revision":1,"created_at":"2026-08-11T00:00:00Z"},{"id":43,"uid":"01ARZ3NDEKTSV4RRFFQ69G5FAB","name":"api","metadata":{},"revision":1,"created_at":"2026-08-11T00:00:00Z"}]}`)
+		case body.Alias != nil:
+			_, _ = io.WriteString(w, `{"project":{"id":42,"name":"api-v2"}}`)
+		default:
+			_, _ = io.WriteString(w, `{"project":{"id":43,"name":"api"}}`)
+		}
+	}))
+	t.Cleanup(daemon.Close)
+	client, err := kataclient.NewWithHTTPClient(daemon.URL, daemon.Client())
+	require.NoError(t, err)
+	scope, err := mcpserver.ResolveAllowlistScope(t.Context(), client, []string{"api-v2"})
+	require.NoError(t, err)
+	id, err := resolveScopedCreateProjectID(daemonAPI{ctx: t.Context(), client: daemon.Client(), baseURL: daemon.URL}, workspace, client, scope)
+	require.NoError(t, err)
+	require.Equal(t, int64(42), id)
 }
 
 func TestMCPAllCreatesInLinkedRepository(t *testing.T) {

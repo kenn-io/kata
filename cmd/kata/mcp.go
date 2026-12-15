@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -152,7 +153,7 @@ func newMCPServeCmd() *cobra.Command {
 				start, startErr := resolveStartPath("")
 				if startErr == nil {
 					resolveCreateProject = func(callCtx context.Context) (int64, error) {
-						return resolveCreateProjectID(daemonAPI{ctx: callCtx, client: httpClient, baseURL: baseURL}, start)
+						return resolveScopedCreateProjectID(daemonAPI{ctx: callCtx, client: httpClient, baseURL: baseURL}, start, apiClient, scope)
 					}
 				}
 			}
@@ -393,17 +394,47 @@ func asReadCloser(reader io.Reader) io.ReadCloser {
 	return io.NopCloser(reader)
 }
 
-// resolveCreateProjectID looks up the .kata.toml name first, without an alias,
-// so a create the scope rejects leaves that project unchanged. An unknown name
-// falls back to the full resolve, which follows a renamed project's alias.
-func resolveCreateProjectID(a daemonAPI, start string) (int64, error) {
-	if cfg, _, err := config.FindProjectConfig(start); err == nil && flags.Project == "" && cfg.Project.Name != "" {
-		ref, err := resolveFederationProjectByName(a, cfg.Project.Name)
-		var cliErr *cliError
-		if err == nil || !errors.As(err, &cliErr) || cliErr.Kind != kindNotFound {
-			return ref.ID, err
-		}
+// resolveScopedCreateProjectID avoids the one resolve that writes: an unknown
+// Git alias gets attached to the .kata.toml name's project. It skips that when
+// the scope excludes the project and no alias already points inside the scope.
+func resolveScopedCreateProjectID(a daemonAPI, start string, client *kataclient.Client, scope *mcpserver.Scope) (int64, error) {
+	body, _, err := buildResolveRequest(a.ctx, start)
+	if err != nil {
+		return 0, err
 	}
+	name, _ := body["name"].(string)
+	alias, _ := body["alias"].(map[string]any)
+	if name == "" || alias == nil {
+		return resolveCreateProjectID(a, start)
+	}
+	projects, err := scope.Projects(a.ctx, client, false)
+	if err != nil {
+		return 0, err
+	}
+	allowed := func(ref projectRef) bool {
+		return slices.ContainsFunc(projects, func(p mcpserver.ProjectIdentity) bool { return p.ID == ref.ID })
+	}
+	identity, _ := alias["identity"].(string)
+	kind, _ := alias["kind"].(string)
+	linked, err := resolveProjectByBody(a, &generated.ResolveProjectBody{Alias: &generated.AliasInput{Identity: identity, Kind: kind}})
+	var cliErr *cliError
+	if err != nil && (!errors.As(err, &cliErr) || cliErr.HTTPStatus >= http.StatusInternalServerError) {
+		return 0, err
+	}
+	if err == nil && allowed(linked) {
+		return resolveCreateProjectID(a, start)
+	}
+	named, err := resolveFederationProjectByName(a, name)
+	if err != nil && (!errors.As(err, &cliErr) || cliErr.Kind != kindNotFound) {
+		return 0, err
+	}
+	if err == nil && !allowed(named) {
+		return named.ID, nil
+	}
+	return resolveCreateProjectID(a, start)
+}
+
+func resolveCreateProjectID(a daemonAPI, start string) (int64, error) {
 	id, _, err := resolveProjectIDAndNameWithClient(a, start)
 	return id, err
 }
