@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -32,9 +33,11 @@ func TestProjectRequiredInToolSchemas(t *testing.T) {
 		{"local all projects", NewAllScope(), true, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			var resolutions atomic.Int32
 			options := Options{Client: inertTestClient(t), Scope: tc.scope, Actor: "example-agent", Version: "test", StorageAdmin: admin, EnableTokenAdmin: true}
 			if tc.local {
 				options.ResolveCreateProject = func(context.Context) (int64, error) {
+					resolutions.Add(1)
 					return 1, nil
 				}
 			}
@@ -86,6 +89,7 @@ func TestProjectRequiredInToolSchemas(t *testing.T) {
 				require.Equal(t, "kata_create", result.Results[0].Name)
 				require.Contains(t, result.Results[0].Inputs, discoveredInput{Name: "project", Types: []string{"string"}, Required: tc.wantRequired})
 			}
+			require.Zero(t, resolutions.Load(), "tool discovery must not resolve or link a repository")
 		})
 	}
 }
