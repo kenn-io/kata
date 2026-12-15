@@ -123,11 +123,13 @@
       if (document.visibilityState === 'visible') void refresh()
     }
     document.addEventListener('visibilitychange', visibility)
+    window.addEventListener('focus', visibility)
     // Reads state such as `posting`, which mustn't restart the page.
     untrack(() => void refresh())
     return () => {
       abort.abort()
       document.removeEventListener('visibilitychange', visibility)
+      window.removeEventListener('focus', visibility)
       clearTimeout(timer)
     }
   })

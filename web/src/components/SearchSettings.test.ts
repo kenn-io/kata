@@ -67,6 +67,11 @@ describe('SearchSettings', () => {
     document.dispatchEvent(new Event('visibilitychange'))
     await settle()
     expect(screen.getByText('Off', { exact: true })).not.toBeNull()
+
+    current = status({ provider: 'built_in' })
+    window.dispatchEvent(new Event('focus'))
+    await settle()
+    expect(screen.getByText('On', { exact: true })).not.toBeNull()
   })
 
   test.each([
