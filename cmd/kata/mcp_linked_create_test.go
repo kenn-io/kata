@@ -37,10 +37,6 @@ func TestMCPAllowlistRenameDuringResolutionDoesNotLinkExcludedProject(t *testing
 	t.Chdir(linkedCreateWorkspace(t, project.Name))
 	scope, err := mcpserver.NewAllowlistScope([]mcpserver.ProjectIdentity{{ID: project.ID, UID: project.UID, Name: project.Name}})
 	require.NoError(t, err)
-	transport := env.HTTP.Transport
-	if transport == nil {
-		transport = http.DefaultTransport
-	}
 	httpClient := *env.HTTP
 	httpClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if req.URL.Path == "/api/v1/projects/resolve" {
@@ -51,7 +47,7 @@ func TestMCPAllowlistRenameDuringResolutionDoesNotLinkExcludedProject(t *testing
 				return nil, err
 			}
 		}
-		return transport.RoundTrip(req)
+		return http.DefaultTransport.RoundTrip(req)
 	})
 	hook := mcpCreateProjectHook(scope, "", daemonAPI{client: &httpClient, baseURL: env.URL})
 	require.NotNil(t, hook)
@@ -73,11 +69,7 @@ func linkedCreateSession(t *testing.T, daemonURL string, args ...string) func(in
 	command.SetOut(out)
 	command.SetErr(io.Discard)
 	command.SetArgs(append([]string{"mcp", "serve"}, args...))
-	if daemonURL != "" {
-		command.SetContext(context.WithValue(t.Context(), internalclient.BaseURLKey{}, daemonURL))
-	} else {
-		command.SetContext(t.Context())
-	}
+	command.SetContext(context.WithValue(t.Context(), internalclient.BaseURLKey{}, daemonURL))
 	done := make(chan error, 1)
 	go func() { done <- command.Execute(); _ = out.Close() }()
 	t.Cleanup(func() { _ = input.Close(); _ = output.Close(); require.NoError(t, <-done) })

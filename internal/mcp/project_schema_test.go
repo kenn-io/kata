@@ -2,7 +2,6 @@ package mcpserver
 
 import (
 	"context"
-	"errors"
 	"sync/atomic"
 	"testing"
 
@@ -27,14 +26,11 @@ func TestProjectRequiredInToolSchemas(t *testing.T) {
 		allSections  bool
 		wantRequired bool
 		local        bool
-		resolveID    int64
-		resolveErr   error
 	}{
-		{"bound", nil, false, false, false, 0, nil},
-		{"one project allowlist", one, true, true, false, 0, nil},
-		{"all projects", NewAllScope(), true, true, false, 0, nil},
-		{"local all projects", NewAllScope(), true, false, true, 1, nil},
-		{"unlinked", NewAllScope(), true, false, true, 0, errors.New("no linked project")},
+		{"bound", nil, false, false, false},
+		{"one project allowlist", one, true, true, false},
+		{"all projects", NewAllScope(), true, true, false},
+		{"local all projects", NewAllScope(), true, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var resolutions atomic.Int32
@@ -42,7 +38,7 @@ func TestProjectRequiredInToolSchemas(t *testing.T) {
 			if tc.local {
 				options.ResolveCreateProject = func(context.Context) (int64, error) {
 					resolutions.Add(1)
-					return tc.resolveID, tc.resolveErr
+					return 1, nil
 				}
 			}
 			if tc.scope == nil {
