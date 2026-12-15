@@ -374,7 +374,10 @@
     const mutationUID = uid()
     const generation = draftResetGeneration
     const ok = await onSetPriority(mutationUID, priority)
-    if (ok) scheduleAcceptedReset(property, mutationUID, generation)
+    if (ok) {
+      scheduleAcceptedReset(property, mutationUID, generation)
+      if (priorityLabelNotice) resetDraft('label')
+    }
   }
 
   async function submitLabel(): Promise<void> {
