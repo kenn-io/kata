@@ -27,8 +27,8 @@ func TestMultiProjectListWithoutProjectReturnsBothProjects(t *testing.T) {
 	require.False(t, result.IsError, "%s", mustJSON(t, result))
 	issues := result.StructuredContent.(map[string]any)["issues"].([]any)
 	require.Equal(t, []string{"hub-project#hbb1", "spoke-project#spk1"}, []string{
-		issues[0].(map[string]any)["ref"].(string),
-		issues[1].(map[string]any)["ref"].(string),
+		issues[0].(map[string]any)["qualified_ref"].(string),
+		issues[1].(map[string]any)["qualified_ref"].(string),
 	})
 }
 
@@ -40,10 +40,6 @@ func TestMultiProjectReadyWithoutProjectReturnsBothProjects(t *testing.T) {
 	require.False(t, result.IsError, "%s", mustJSON(t, result))
 	issues := result.StructuredContent.(map[string]any)["issues"].([]any)
 	require.Len(t, issues, 2)
-	for _, issue := range issues {
-		row := issue.(map[string]any)
-		require.Equal(t, row["qualified_ref"], row["ref"])
-	}
 }
 
 func TestMultiProjectIssueWritesRequireQualifiedReference(t *testing.T) {
