@@ -42,22 +42,32 @@ func TestCloseIdempotencyIndexUpgradeVersion61InPlace(t *testing.T) {
 	require.NotEmpty(t, fresh)
 	_, err = d.ExecContext(ctx, `DROP INDEX idx_events_close_idempotency`)
 	require.NoError(t, err)
+	dropCloseMessageSearch(t, d)
 	_, err = d.ExecContext(ctx, `UPDATE meta SET value='61' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 
-	require.False(t, sqlitestore.UpgradesInPlace(61), "schema 63 requires JSONL cutover")
-	require.NoError(t, sqlitestore.UpgradeTo62ForTest(ctx, path))
-	d, err = sqlitestore.Open(ctx, path, db.ReadOnly())
+	require.True(t, sqlitestore.UpgradesInPlace(61))
+	require.NoError(t, sqlitestore.UpgradeInPlace(ctx, path))
+	d, err = sqlitestore.Open(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = d.Close() })
 	version, err := d.SchemaVersion(ctx)
 	require.NoError(t, err)
-	require.Equal(t, 62, version)
+	require.Equal(t, db.CurrentSchemaVersion(), version)
 	require.Equal(t, fresh, definition(d), "migrated and fresh schemas must agree")
 	match, err := d.LookupIssueMutationIdempotency(ctx, project.ID, "issue.closed", "retry-key", time.Now().Add(-time.Hour))
 	require.NoError(t, err)
 	require.NotNil(t, match)
 	require.Equal(t, issue.ID, match.IssueID)
 	require.Equal(t, "fingerprint", match.Fingerprint)
+}
+
+// Restore the schema shared by upgrade fixtures before version 63.
+func dropCloseMessageSearch(t *testing.T, d *sqlitestore.Store) {
+	t.Helper()
+	_, err := d.ExecContext(t.Context(), `DROP TRIGGER events_ai_close_fts;
+ DROP TRIGGER events_ad_close_fts;
+ DROP TABLE close_messages_fts`)
+	require.NoError(t, err)
 }

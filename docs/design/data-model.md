@@ -239,7 +239,7 @@ empty table, or run bounded in-place table updates register a complete version
 chain in `inPlaceUpgrades` in `internal/db/sqlitestore/schema_upgrade.go`.
 Startup applies the canonical tables and indexes, drops retired indexes, runs
 registered in-place steps, and stamps the schema version in one transaction
-under the cutover lock. This chain runs from schema 41 through 62.
+under the cutover lock. This chain runs from schema 41 through 63.
 The 49 to 50 step adds the empty `mcp_event_subscriptions` table and its
 indexes. The 50 to 51 step drops `idx_events_resolved_issue_uid` and adds
 `idx_events_issue_uid_id`; an upgrade that starts before schema 43 skips
@@ -253,11 +253,12 @@ partial indexes `idx_events_cron_summary_v2` and `idx_cron_runs_summary_v2`,
 schema 61 adds the empty `cron_access_policies` and `cron_access_teams` tables,
 and schema 62 adds the partial index `idx_events_close_idempotency`.
 
-Schema 63 adds a separate FTS5 index for close messages. Inserting or deleting
-an `issue.closed` event updates the index by event ID. SQLite upgrades to
-schema 63 rebuild the index by replaying events during JSONL cutover.
+Schema 63 adds an independent FTS5 index for close messages. SQLite creates
+the index and its insert and delete triggers, then backfills it from retained
+`issue.closed` events in the same transaction. The event ID identifies each
+message, so reopening an issue preserves earlier messages.
 
-Changes to existing tables, triggers, or FTS use JSONL cutover. Kata exports the current
+Changes to existing tables, triggers, or FTS indexes use JSONL cutover. Kata exports the current
 database to JSONL exactly as stored, imports that JSONL
 into a fresh database at the binary's current schema, applies deterministic fill
 rules for anything an older export version lacked, validates, and atomically

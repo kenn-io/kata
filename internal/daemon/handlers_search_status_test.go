@@ -73,11 +73,8 @@ func TestSearchStatusRejectsInvalidExplicitValues(t *testing.T) {
 func TestSearchCloseMessage(t *testing.T) {
 	env := testenv.New(t)
 	ctx := t.Context()
-	project, err := env.DB.CreateProject(ctx, "example-project")
-	require.NoError(t, err)
-	issue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Retry", Author: "tester"})
-	require.NoError(t, err)
-	_, _, _, err = env.DB.CloseIssue(ctx, issue.ID, "wontfix", "tester", "Removed \"obsolete\"\nformatter", nil)
+	project, issue := seedProjectAndIssue(t, env)
+	_, _, _, err := env.DB.CloseIssue(ctx, issue.ID, "wontfix", "tester", "Removed \"obsolete\"\nformatter", nil)
 	require.NoError(t, err)
 	resp, body := envGetRaw(t, env, projectPath(project.ID)+"/search?q=obsolete+formatter&status=closed")
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))

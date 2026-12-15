@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
@@ -60,7 +61,9 @@ func cronRunRows(ctx context.Context, t *testing.T, d *sqlitestore.Store) map[st
 // afterwards, and ends with the same cron_runs DDL as a fresh database.
 func TestUpgradeInPlaceRebuildsCronRunsWithoutStatusCheck(t *testing.T) {
 	ctx := t.Context()
-	d, path := openTestDBWithPath(t)
+	path := filepath.Join(t.TempDir(), "kata.db")
+	d, err := sqlitestore.Open(ctx, path)
+	require.NoError(t, err)
 	fresh := schemaEntries(ctx, t, d)
 	project, err := d.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
@@ -96,13 +99,19 @@ func TestUpgradeInPlaceRebuildsCronRunsWithoutStatusCheck(t *testing.T) {
 	require.NoError(t, err)
 	_, err = d.ExecContext(ctx, `INSERT INTO cron_runs(uid,project_id,job_uid,definition_event_uid,actor,status) VALUES('01ARZ3NDEKTSV4RRFFQ69G5FB0',?,?,?,'worker','skipped')`, project.ID, cronRunStatusJob, cronRunStatusEvent)
 	require.Error(t, err, "schema 58 rejects skipped")
+	dropCloseMessageSearch(t, d)
 	_, err = d.ExecContext(ctx, `UPDATE meta SET value='58' WHERE key='schema_version'`)
 	require.NoError(t, err)
+	require.NoError(t, d.Close())
 
-	require.NoError(t, sqlitestore.UpgradeTo62ForTest(ctx, path))
+	require.NoError(t, sqlitestore.UpgradeInPlace(ctx, path))
+
+	d, err = sqlitestore.Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = d.Close() })
 	version, err := d.SchemaVersion(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, 62, version)
+	assert.Equal(t, db.CurrentSchemaVersion(), version)
 	assert.Equal(t, fresh, schemaEntries(ctx, t, d), "upgraded cron_runs and indexes match a fresh database")
 	assert.Contains(t, fresh, "idx_cron_runs_project_time")
 	assert.Contains(t, fresh, "idx_cron_runs_job_time")
@@ -130,6 +139,7 @@ func stage58(t *testing.T, prepare func(ctx context.Context, d *sqlitestore.Stor
 	_, err = d.ExecContext(ctx, `DROP INDEX idx_events_close_idempotency; DROP TABLE cron_access_teams; DROP TABLE cron_access_policies`)
 	require.NoError(t, err)
 	prepare(ctx, d)
+	dropCloseMessageSearch(t, d)
 	_, err = d.ExecContext(ctx, `UPDATE meta SET value='58' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
@@ -169,7 +179,7 @@ func TestUpgradeInPlaceRefusesUnsafeCronRunsRebuild(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
 			path := stage58(t, tc.prepare)
-			err := sqlitestore.UpgradeTo62ForTest(ctx, path)
+			err := sqlitestore.UpgradeInPlace(ctx, path)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.message)
 			raw, err := sql.Open("sqlite", "file:"+path+"?mode=ro")

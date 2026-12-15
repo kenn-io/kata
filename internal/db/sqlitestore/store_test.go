@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
-	"go.kenn.io/kata/internal/jsonl"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -75,7 +74,6 @@ func TestOpen_IsIdempotentAfterBootstrap(t *testing.T) {
 }
 
 func TestClaimAcceptanceMigrationUpgradesVersion53(t *testing.T) {
-	t.Setenv("KATA_HOME", t.TempDir())
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "kata.db")
 	d, err := sqlitestore.Open(ctx, path)
@@ -97,10 +95,11 @@ func TestClaimAcceptanceMigrationUpgradesVersion53(t *testing.T) {
 	require.NoError(t, err)
 	_, err = d.ExecContext(ctx, `ALTER TABLE pending_claim_requests DROP COLUMN accepted_upstream`)
 	require.NoError(t, err)
+	dropCloseMessageSearch(t, d)
 	_, err = d.ExecContext(ctx, `UPDATE meta SET value='53' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
-	require.NoError(t, jsonl.AutoCutover(ctx, path))
+	require.NoError(t, sqlitestore.UpgradeInPlace(ctx, path))
 	d, err = sqlitestore.Open(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = d.Close() })
@@ -113,7 +112,6 @@ func TestClaimAcceptanceMigrationUpgradesVersion53(t *testing.T) {
 }
 
 func TestPendingClaimUpgradeSetsAsideExistingRequests(t *testing.T) {
-	t.Setenv("KATA_HOME", t.TempDir())
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "kata.db")
 	d, err := sqlitestore.Open(ctx, path)
@@ -131,10 +129,11 @@ func TestPendingClaimUpgradeSetsAsideExistingRequests(t *testing.T) {
 	}
 	_, err = d.ExecContext(ctx, `DROP INDEX idx_events_close_idempotency; DROP TABLE cron_access_teams; DROP TABLE cron_access_policies`)
 	require.NoError(t, err)
+	dropCloseMessageSearch(t, d)
 	_, err = d.ExecContext(ctx, `UPDATE meta SET value='57' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
-	require.NoError(t, jsonl.AutoCutover(ctx, path))
+	require.NoError(t, sqlitestore.UpgradeInPlace(ctx, path))
 	d, err = sqlitestore.Open(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = d.Close() })

@@ -91,13 +91,14 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 		filterArgs = append(filterArgs, strings.ToLower(label))
 	}
 	var scopeFilter strings.Builder
+	scopeStart := len(filterArgs)
 	appendAllowedIssueIDsSQLite(&scopeFilter, &filterArgs, r.params.AllowedIssueIDs)
 	if scope := r.params.IssueScope; scope != nil {
 		scopeFilter.WriteString(" AND i.id IN (" + strings.NewReplacer("$1", "?", "$2", "?").Replace(issueScopeMembersCTE) + " SELECT id FROM scope_members)")
 		filterArgs = append(filterArgs, scope.RootIssueUID, scope.ProjectUID, scope.ProjectUID)
 	}
-	scopeFilter.WriteString(" AND " + authorizedIssuePredicate(ctx, "i.project_id", &filterArgs))
-	rowFilter += scopeFilter.String()
+	scopeArgs := filterArgs[scopeStart:]
+	rowFilter += scopeFilter.String() + " AND " + authorizedIssuePredicate(ctx, "i.project_id", &filterArgs)
 	if r.params.After != nil {
 		key := creationKeySQL("i")
 		rowFilter += fmt.Sprintf(" AND (%s > ? OR (%s = ? AND i.id > ?))", key, key)
@@ -271,6 +272,18 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 			args = append(args, r.params.ProjectID)
 			args = append(args, filterArgs...)
 		}
+		// A move keeps the close in its original project. Apply the event
+		// history boundary (including structured references) before scoring.
+		args = append(args, db.SystemProjectName)
+		eventFilter := "p.name <> ? AND " + authorizedEventPredicate(ctx, &args)
+		if r.params.IssueScope != nil {
+			eventFilter += " AND e.project_id = i.project_id"
+		}
+		if scopeFilter.Len() != 0 {
+			eventFilter += ` AND ((e.related_issue_id IS NULL AND coalesce(e.related_issue_uid,'') = '')
+ OR EXISTS (SELECT 1 FROM issues i WHERE i.id = e.related_issue_id` + scopeFilter.String() + "))"
+			args = append(args, scopeArgs...)
+		}
 		args = append(args, len(phrases))
 		// Preserve each word's original score when it already matched the
 		// issue or a comment. Rank issues that need a close message for
@@ -294,7 +307,8 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
   SELECT i.id, terms.word, -bm25(close_messages_fts), 0, 1
   FROM terms CROSS JOIN close_messages_fts
   `+closeJoin+`
-  WHERE close_messages_fts MATCH terms.word%s AND i.project_id = ? %s
+  CROSS JOIN projects p ON p.id = e.project_id
+  WHERE close_messages_fts MATCH terms.word%s AND i.project_id = ? %s AND %s
  ), word_hits AS (
   SELECT issue_id, word,
          coalesce(max(score) FILTER (WHERE NOT in_close_message), max(score)) AS score,
@@ -304,7 +318,7 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
  ), candidates AS (
   SELECT issue_id AS doc_key, sum(score) AS score, max(in_comments) AS in_comments,
          max(in_close_message) AS in_close_message, max(needs_close) AS needs_close
-  FROM word_hits GROUP BY issue_id HAVING count(*) >= ?`, anchorCTE, issueIn, rowFilter, commentIn, rowFilter, closeIn, rowFilter)
+  FROM word_hits GROUP BY issue_id HAVING count(*) >= ?`, anchorCTE, issueIn, rowFilter, commentIn, rowFilter, closeIn, rowFilter, eventFilter)
 	}
 	query := candidates + fmt.Sprintf(`
  ), page AS MATERIALIZED (

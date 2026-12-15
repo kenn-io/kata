@@ -2,6 +2,8 @@ package pgstore_test
 
 import (
 	"database/sql"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -37,7 +39,13 @@ func TestCloseMessageSearchMigrationUpgradesVersion62(t *testing.T) {
 	require.NoError(t, err)
 	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Upgrade", Author: "tester"})
 	require.NoError(t, err)
-	_, _, _, err = store.CloseIssue(ctx, issue.ID, "wontfix", "tester", "Retired the old formatter", nil)
+	// A valid schema-62 close can exceed the size of a single tsvector.
+	var message strings.Builder
+	for n := range 100_000 {
+		message.WriteString("word" + strconv.Itoa(n) + " ")
+	}
+	message.WriteString("formatter")
+	_, _, _, err = store.CloseIssue(ctx, issue.ID, "wontfix", "tester", message.String(), nil)
 	require.NoError(t, err)
 	require.NoError(t, store.Close())
 

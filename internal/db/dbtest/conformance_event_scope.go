@@ -179,6 +179,16 @@ func RunEventReferenceProjectScope(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 
 	scoped := db.WithExposedIssues(db.WithAuthorizedProjects(ctx, []string{visibleProject.UID}))
+	// The same hidden parent, UID and qualified short-ID references must
+	// suppress close hits before the search limit.
+	hits, err := store.SearchFTS(scoped, db.SearchFTSParams{ProjectID: visibleProject.ID, Query: "completed", Limit: 3})
+	require.NoError(t, err)
+	require.ElementsMatch(t, []int64{closedWithVisibleParent.ID, closedWithVisibleEvidence.ID, closedWithVisibleUIDEvidence.ID}, searchCandidateIDs(hits))
+	hits, err = store.SearchFTS(scoped, db.SearchFTSParams{ProjectID: visibleProject.ID, Query: "task restricted"})
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	require.Equal(t, closedWithHiddenParent.ID, hits[0].Issue.ID)
+	require.Equal(t, []string{"title"}, hits[0].MatchedIn)
 	hiddenUIDs := []string{
 		hiddenCreateEvent.UID,
 		hiddenSnapshot.EventUID,

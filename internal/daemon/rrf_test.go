@@ -153,3 +153,10 @@ func TestMergeRRFKeepsSurvivingRowSource(t *testing.T) {
 	}
 	require.Equal(t, map[int64]bool{1: false, 2: true}, got, "the lexical leg's local row wins a shared UID")
 }
+
+func TestMergeLexicalDefersCloseOnlyUntilAfterDeduplication(t *testing.T) {
+	local := []db.SearchCandidate{cand(1, 2, "close_message"), cand(2, 1, "close_message")}
+	hub := []db.SearchCandidate{cand(1, 1, "title", "close_message"), cand(2, 2, "close_message")}
+	require.Equal(t, []db.SearchCandidate{hub[0], local[1]}, mergeLexical(local, hub, 2))
+	require.Equal(t, []db.SearchCandidate{hub[0], hub[1]}, mergeLexical(hub, local, 2))
+}

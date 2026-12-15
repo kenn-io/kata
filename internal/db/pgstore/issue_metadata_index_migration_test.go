@@ -28,7 +28,7 @@ func rewindSchema55(ctx context.Context, t *testing.T, admin *sql.DB, schema str
 }
 
 // stampSchemaVersion marks schema as at version. Below 63 it drops the close
-// message index, below 62 the close idempotency index, below 61 the cron access
+// message index and function, below 62 the close idempotency index, below 61 the cron access
 // tables, below 60 the cron summary indexes, and below 59 it returns cron_runs to its shape
 // before schema 59 (the status constraint a fresh schema no longer has, and no
 // skipped-run index), so a fixture cannot leave a newer shape behind an older
@@ -38,6 +38,8 @@ func stampSchemaVersion(ctx context.Context, t *testing.T, admin *sql.DB, schema
 	t.Helper()
 	if n, err := strconv.Atoi(version); err != nil || n < 63 {
 		_, err = admin.ExecContext(ctx, fmt.Sprintf(`DROP INDEX IF EXISTS %s.idx_events_close_message_search`, schema)) // #nosec G201 -- schema is a fixed test identifier.
+		require.NoError(t, err)
+		_, err = admin.ExecContext(ctx, fmt.Sprintf(`DROP FUNCTION IF EXISTS %s.close_message_terms(text)`, schema)) // #nosec G201 -- schema is a fixed test identifier.
 		require.NoError(t, err)
 	}
 	if n, err := strconv.Atoi(version); err != nil || n < 62 {

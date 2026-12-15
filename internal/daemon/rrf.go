@@ -102,16 +102,22 @@ func mergeRRF(lexical, vector []db.SearchCandidate, limit int) ([]db.SearchCandi
 	return out, nil
 }
 
-// mergeLexical orders each issue by its best rank and preserves that source's score.
+// mergeLexical interleaves local and hub ranks. Defer close-only hits until
+// both sources have contributed their existing matches, including a stronger
+// copy of the same issue from the other source.
 func mergeLexical(local, hub []db.SearchCandidate, limit int) []db.SearchCandidate {
 	seen := make(map[string]bool, len(local)+len(hub))
-	var result []db.SearchCandidate
+	var result, closes []db.SearchCandidate
 	for rank := 0; rank < max(len(local), len(hub)); rank++ {
 		for _, leg := range [][]db.SearchCandidate{local, hub} {
 			if rank >= len(leg) {
 				continue
 			}
 			hit := leg[rank]
+			if len(hit.MatchedIn) == 1 && hit.MatchedIn[0] == "close_message" {
+				closes = append(closes, hit)
+				continue
+			}
 			if seen[hit.Issue.UID] {
 				continue
 			}
@@ -122,5 +128,11 @@ func mergeLexical(local, hub []db.SearchCandidate, limit int) []db.SearchCandida
 			}
 		}
 	}
-	return result
+	for _, hit := range closes {
+		if !seen[hit.Issue.UID] {
+			seen[hit.Issue.UID] = true
+			result = append(result, hit)
+		}
+	}
+	return truncate(result, limit)
 }

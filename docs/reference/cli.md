@@ -967,7 +967,9 @@ comments, and close messages. For example, `kata search "retry timeout"` can
 match `retry` in the title and `timeout` in an earlier close message. Reopening
 an issue keeps its close messages searchable. Status filters use the current
 status. JSON results include `close_message` in `matched_in` when a close
-message matches a query word. Close evidence is excluded.
+message matches a query word. Close evidence is excluded. Search only
+matches close events visible in your issue history. After a move, you need
+access to the original project to match messages written there.
 
 In ranked lexical search, issues that need a close message to match come
 after those that match through titles, bodies, and comments alone. An extra

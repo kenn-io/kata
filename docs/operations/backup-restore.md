@@ -56,13 +56,19 @@ database that is already damaged.
 
 ## Slow or interrupted upgrade startup
 
-SQLite upgrades to schema 63 use JSONL cutover to index historical close
-messages. This includes databases at schemas 41 through 62 that previously
-upgraded in place. Stop older daemons and allow space for the JSONL export
-and a replacement database alongside the original. The original becomes
-a `kata.db.bak.*` backup after the swap.
+SQLite in-place upgrades from schema 41 to the current schema add the missing
+indexes and the empty MCP Events subscriptions table inside the existing
+database in one transaction. The step to 51 also drops the payload-derived
+issue history index, and the step to 59 rebuilds `cron_runs`, copying its rows, without
+the status constraint and adds an index for skipped runs. The step to 63
+scans the event log once to index historical close messages. Stop older
+daemons before upgrading. Leave space for the new indexes, their WAL pages, and
+temporary sort files. These upgrades keep no `kata.db.bak.*` backup. If a
+transaction is interrupted or fails, the old schema version stays intact and
+the next start retries. If you need to return to an older binary, take a backup
+before upgrading.
 
-Kata exports the old database and imports a replacement before
+Other SQLite upgrades export the old database and import a replacement before
 publishing a ready daemon, which can take minutes on large databases. Detached
 `kata daemon start` and `kata daemon restart` keep waiting while an SQLite
 migration is pending and report progress on stderr. Canceling detached startup

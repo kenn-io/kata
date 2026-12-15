@@ -154,8 +154,9 @@ func TestAutoCutoverPreservesArtifactsWhenRestoreFails(t *testing.T) {
 	require.ErrorIs(t, CheckCutoverSource(ctx, path), ErrCutoverInProgress)
 }
 
-// Earlier index-only versions now cross the schema 63 FTS boundary.
-func TestAutoCutoverRebuildsIndexOnlyVersions(t *testing.T) {
+// Index-only upgrades, and the one that adds the MCP Events table, must
+// match the fresh-store catalog without exporting.
+func TestAutoCutoverAddsIndexOnlyVersionsInPlace(t *testing.T) {
 	for _, version := range []int{41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 52} {
 		t.Run(strconv.Itoa(version), func(t *testing.T) {
 			t.Setenv("KATA_HOME", t.TempDir())
@@ -172,7 +173,7 @@ func TestAutoCutoverRebuildsIndexOnlyVersions(t *testing.T) {
 				},
 			})
 			require.NoError(t, err)
-			require.True(t, exported)
+			require.False(t, exported)
 			upgraded, err := sqlitestore.Open(t.Context(), path)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, upgraded.Close()) })
@@ -205,18 +206,29 @@ func TestAutoCutoverRebuildsIndexOnlyVersions(t *testing.T) {
 	}
 }
 
-func TestAutoCutoverExportFailureLeavesSourceRetryable(t *testing.T) {
+func TestAutoCutoverInPlaceFailureLeavesSourceRetryable(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	path := indexOnlySource(t, 41)
-	failure := errors.New("injected export failure")
-	ops := cutoverOperations{exportSource: func(context.Context, string, string) (int64, error) {
-		return 0, failure
-	}, replaceFile: atomicfile.Replace}
-	require.ErrorIs(t, autoCutover(t.Context(), path, ops), failure)
-	version, err := sqlitestore.PeekSchemaVersion(t.Context(), path)
+	raw, err := sql.Open("sqlite", path)
 	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, raw.Close()) })
+	// Inject a conflicting index to fail the last step after earlier DDL ran.
+	_, err = raw.ExecContext(t.Context(), `CREATE INDEX idx_events_moved_from_id ON events(id)`)
+	require.NoError(t, err)
+	ops := cutoverOperations{exportSource: func(context.Context, string, string) (int64, error) {
+		t.Fatal("index-only upgrade exported the source")
+		return 0, nil
+	}, replaceFile: atomicfile.Replace}
+	require.ErrorContains(t, autoCutover(t.Context(), path, ops), "add index idx_events_moved_from_id")
+	var version, indexes int
+	require.NoError(t, raw.QueryRowContext(t.Context(), `SELECT value FROM meta WHERE key='schema_version'`).Scan(&version))
 	require.Equal(t, 41, version)
-	require.NoError(t, AutoCutover(t.Context(), path))
+	require.NoError(t, raw.QueryRowContext(t.Context(), `SELECT count(*) FROM sqlite_master WHERE name='idx_issues_project_created'`).Scan(&indexes))
+	require.Zero(t, indexes)
+	_, err = raw.ExecContext(t.Context(), `DROP INDEX idx_events_moved_from_id`)
+	require.NoError(t, err)
+	require.NoError(t, raw.Close())
+	require.NoError(t, autoCutover(t.Context(), path, ops))
 	version, err = sqlitestore.PeekSchemaVersion(t.Context(), path)
 	require.NoError(t, err)
 	require.Equal(t, db.CurrentSchemaVersion(), version)
@@ -287,9 +299,9 @@ func TestAutoCutoverIndexesHistoricalCloseMessages(t *testing.T) {
 	source, err := sqlitestore.Open(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = source.Close() })
-	_, err = source.ExecContext(ctx, `DROP TRIGGER IF EXISTS events_ai_close_fts;
- DROP TRIGGER IF EXISTS events_ad_close_fts;
- DROP TABLE IF EXISTS close_messages_fts;
+	_, err = source.ExecContext(ctx, `DROP TRIGGER events_ai_close_fts;
+ DROP TRIGGER events_ad_close_fts;
+ DROP TABLE close_messages_fts;
  UPDATE meta SET value='62' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	project, err := source.CreateProject(ctx, "example-project")
@@ -300,13 +312,19 @@ func TestAutoCutoverIndexesHistoricalCloseMessages(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, source.Close())
 
-	require.NoError(t, AutoCutover(ctx, path))
-	backups, err := filepath.Glob(path + ".bak.*")
-	require.NoError(t, err)
-	require.Len(t, backups, 1)
+	require.NoError(t, autoCutover(ctx, path, cutoverOperations{
+		exportSource: func(context.Context, string, string) (int64, error) {
+			t.Fatal("schema 62 must upgrade without exporting")
+			return 0, nil
+		},
+		replaceFile: atomicfile.Replace,
+	}))
 	upgraded, err := sqlitestore.Open(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = upgraded.Close() })
+	version, err := upgraded.SchemaVersion(ctx)
+	require.NoError(t, err)
+	require.Equal(t, db.CurrentSchemaVersion(), version)
 	hits, err := upgraded.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: "formatter"})
 	require.NoError(t, err)
 	require.Len(t, hits, 1)

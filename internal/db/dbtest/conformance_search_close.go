@@ -119,6 +119,26 @@ func checkSearchCloseMessages(t *testing.T, store db.Storage, backend Backend) e
 	hits, err = store.SearchFTS(ctx, params)
 	require.NoError(t, err)
 	require.Equal(t, []int64{history.ID}, searchCandidateIDs(hits))
+	both := db.WithAuthorizedProjects(ctx, []string{project.UID, target.UID})
+	hits, err = store.SearchFTS(both, params)
+	require.NoError(t, err)
+	require.Equal(t, []int64{history.ID}, searchCandidateIDs(hits))
+	for _, tc := range []struct {
+		name     string
+		projects []string
+		scope    *db.APITokenScope
+	}{
+		{"destination only", []string{target.UID}, nil},
+		{"destination subtree", nil, &db.APITokenScope{RootIssueUID: history.UID, ProjectUID: target.UID}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := params
+			p.IssueScope = tc.scope
+			found, err := store.SearchFTS(db.WithAuthorizedProjects(ctx, tc.projects), p)
+			require.NoError(t, err)
+			require.Empty(t, searchCandidateIDs(found))
+		})
+	}
 	_, err = store.PurgeIssue(ctx, history.ID, "tester", nil)
 	require.NoError(t, err)
 	hits, err = store.SearchFTS(ctx, params)
@@ -135,7 +155,7 @@ func checkCloseMessageRanking(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	create := func(title string) db.Issue {
 		t.Helper()
-		i, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: title, Author: "tester"})
+		i, err := createFixtureIssue(ctx, store, project.ID, title, "tester", nil)
 		require.NoError(t, err)
 		return i
 	}

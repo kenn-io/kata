@@ -59,14 +59,16 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 	for _, label := range request.params.ExcludeLabels {
 		rowFilter.WriteString("\n   AND NOT EXISTS (SELECT 1 FROM issue_labels il WHERE il.issue_id = i.id AND il.label = " + bind(strings.ToLower(label)) + ")")
 	}
+	var scopeFilter strings.Builder
 	if allowed, ok := allowedIssueIDsPredicate(request.params.AllowedIssueIDs, bind); ok {
-		rowFilter.WriteString("\n   AND " + allowed)
+		scopeFilter.WriteString("\n   AND " + allowed)
 	}
 	rowFilter.WriteString("\n   AND " + authorizedIssuePredicateWith(ctx, "i.project_id", bind))
 	if scope := request.params.IssueScope; scope != nil {
 		// Reuse the project parameter wherever the members CTE needs it.
-		rowFilter.WriteString("\n   AND i.id IN (" + strings.NewReplacer("$1", bind(scope.RootIssueUID), "$2", bind(scope.ProjectUID)).Replace(issueScopeMembersCTE) + " SELECT id FROM scope_members)")
+		scopeFilter.WriteString("\n   AND i.id IN (" + strings.NewReplacer("$1", bind(scope.RootIssueUID), "$2", bind(scope.ProjectUID)).Replace(issueScopeMembersCTE) + " SELECT id FROM scope_members)")
 	}
+	rowFilter.WriteString(scopeFilter.String())
 	if after := request.params.After; after != nil {
 		rowFilter.WriteString("\n   AND (i.created_at,i.id) > (" + bind(formatStoredTime(after.CreatedAt)) + "," + bind(after.ID) + ")")
 	}
@@ -76,17 +78,30 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 	}
 	historyHits := ""
 	if !request.any {
+		// Historical closes stay in their source project after a move.
+		// Apply the same structured reference checks as event history.
+		eventFilter := "p.name <> " + bind(db.SystemProjectName) + " AND " + authorizedEventPredicate(ctx, &predicateArgs)
+		if request.params.IssueScope != nil {
+			eventFilter += " AND e.project_id = i.project_id"
+		}
+		if scopeFilter.Len() != 0 {
+			eventFilter += ` AND ((e.related_issue_id IS NULL AND coalesce(e.related_issue_uid,'') = '')
+ OR EXISTS (SELECT 1 FROM issues i WHERE i.id = e.related_issue_id` + scopeFilter.String() + "))"
+		}
+		// Each occurrence of a single unweighted term contributes 0.1 in
+		// ts_rank_cd. Count positions across all pieces of a large message.
 		historyHits = fmt.Sprintf(`
  UNION ALL
  SELECT i.id, terms.word, ts_rank_cd(to_tsvector('kata_simple_unaccent', c.body), terms.q), true, false
  FROM terms CROSS JOIN comments c JOIN issues i ON i.id = c.issue_id
  WHERE to_tsvector('kata_simple_unaccent', c.body) @@ terms.q AND %[1]s
  UNION ALL
- SELECT i.id, terms.word, ts_rank_cd(to_tsvector('kata_simple_unaccent', e.payload::jsonb ->> 'message'), terms.q), false, true
+ SELECT i.id, terms.word, 0.1::real * cardinality(array_positions(close_message_terms(e.payload::jsonb ->> 'message'), terms.word)), false, true
  FROM terms CROSS JOIN events e
+ JOIN projects p ON p.id = e.project_id
  JOIN issues i ON i.id = coalesce(e.issue_id, (SELECT id FROM issues WHERE uid = e.issue_uid))
  WHERE e.type = 'issue.closed' AND jsonb_typeof(e.payload::jsonb -> 'message') = 'string'
-   AND to_tsvector('kata_simple_unaccent', e.payload::jsonb ->> 'message') @@ terms.q AND %[1]s`, rowFilter.String())
+   AND close_message_terms(e.payload::jsonb ->> 'message') @> ARRAY[terms.word] AND %[1]s AND %[2]s`, rowFilter.String(), eventFilter)
 	}
 
 	order := "candidates.needs_close, candidates.score DESC, i.id DESC"

@@ -11,19 +11,19 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-// inPlaceUpgrades run additive statements, drop retired indexes, rebuild tables
-// whose canonical DDL changed, then add canonical tables and indexes. A table
-// is added only when it starts empty. A rebuilt table keeps every row, its
+// inPlaceUpgrades drop retired indexes, rebuild changed tables, install
+// canonical tables and triggers, run statements (including backfills),
+// and add canonical indexes. A rebuilt table keeps every row, its
 // AUTOINCREMENT high-water mark, and each of its indexes that is still
 // canonical. An index that a later step drops is no longer canonical, so an
 // upgrade that runs both steps never creates it.
 var inPlaceUpgrades = []struct {
-	From, To      int
-	Tables        []string
-	Indexes       []string
-	DropIndexes   []string
-	Statements    []string
-	RebuildTables []string
+	From, To          int
+	TablesAndTriggers []string
+	Indexes           []string
+	DropIndexes       []string
+	Statements        []string
+	RebuildTables     []string
 }{
 	{41, 42, nil, []string{"idx_issues_project_created", "idx_issues_created"}, nil, nil, nil},
 	{42, 43, nil, []string{"idx_events_resolved_issue_uid"}, nil, nil, nil},
@@ -46,35 +46,35 @@ var inPlaceUpgrades = []struct {
 	{59, 60, nil, []string{"idx_events_cron_summary_v2", "idx_cron_runs_summary_v2"}, nil, nil, nil},
 	{60, 61, []string{"cron_access_policies", "cron_access_teams"}, []string{"idx_cron_access_teams_team"}, nil, nil, nil},
 	{61, 62, nil, []string{"idx_events_close_idempotency"}, nil, nil, nil},
+	{From: 62, To: 63,
+		TablesAndTriggers: []string{"close_messages_fts", "events_ai_close_fts", "events_ad_close_fts"},
+		Statements: []string{`INSERT INTO close_messages_fts(rowid, message)
+ SELECT id, json_extract(payload, '$.message') FROM events
+ WHERE type = 'issue.closed' AND json_type(payload, '$.message') = 'text'
+   AND json_extract(payload, '$.message') <> ''`},
+	},
 }
 
 // UpgradesInPlace reports whether in-place steps reach the current schema.
 func UpgradesInPlace(version int) bool {
-	return upgradesInPlace(version, db.CurrentSchemaVersion())
-}
-
-func upgradesInPlace(version, target int) bool {
-	if version >= target {
+	current := db.CurrentSchemaVersion()
+	if version >= current {
 		return false
 	}
 	for _, step := range inPlaceUpgrades {
-		if step.From == version && version < target {
-			if step.To <= version || step.To > target {
+		if step.From == version {
+			if step.To <= version || step.To > current {
 				return false
 			}
 			version = step.To
 		}
 	}
-	return version == target
+	return version == current
 }
 
 // UpgradeInPlace applies the registered changes and stamps their version atomically.
 // The caller must hold the source's cutover lock.
 func UpgradeInPlace(ctx context.Context, path string) error {
-	return upgradeInPlace(ctx, path, db.CurrentSchemaVersion())
-}
-
-func upgradeInPlace(ctx context.Context, path string, target int) error {
 	sdb, err := sql.Open("sqlite", fmt.Sprintf("file:%s?mode=rw&_txlock=immediate&_pragma=busy_timeout(%d)", sqliteURIPath(path), sqliteBusyTimeout.Milliseconds()))
 	if err != nil {
 		return fmt.Errorf("open index upgrade: %w", err)
@@ -91,13 +91,13 @@ func upgradeInPlace(ctx context.Context, path string, target int) error {
 		if err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key='schema_version'`).Scan(&version); err != nil {
 			return fmt.Errorf("read index upgrade version: %w", err)
 		}
-		if version == target {
+		if version == db.CurrentSchemaVersion() {
 			return nil
 		}
-		if !upgradesInPlace(version, target) {
-			return fmt.Errorf("no in-place upgrade path from schema_version %d to %d", version, target)
+		if !UpgradesInPlace(version) {
+			return fmt.Errorf("no in-place upgrade path from schema_version %d to %d", version, db.CurrentSchemaVersion())
 		}
-		tables, indexes, err := canonicalSQL(ctx)
+		tablesAndTriggers, indexes, err := canonicalSQL(ctx)
 		if err != nil {
 			return err
 		}
@@ -106,7 +106,7 @@ func upgradeInPlace(ctx context.Context, path string, target int) error {
 		// such a step would be skipped here and the index never created.
 		retired := map[string]bool{}
 		for _, step := range inPlaceUpgrades {
-			if step.From >= version && step.To <= target {
+			if step.From >= version {
 				for _, name := range step.DropIndexes {
 					retired[name] = true
 				}
@@ -114,13 +114,8 @@ func upgradeInPlace(ctx context.Context, path string, target int) error {
 		}
 		skipped := map[string]bool{}
 		for _, step := range inPlaceUpgrades {
-			if step.From < version || step.To > target {
+			if step.From < version {
 				continue
-			}
-			for _, statement := range step.Statements {
-				if _, err := tx.ExecContext(ctx, statement); err != nil {
-					return fmt.Errorf("upgrade schema %d to %d: %w", step.From, step.To, err)
-				}
 			}
 			for _, name := range step.DropIndexes {
 				if skipped[name] {
@@ -131,17 +126,22 @@ func upgradeInPlace(ctx context.Context, path string, target int) error {
 				}
 			}
 			for _, name := range step.RebuildTables {
-				if err := rebuildTable(ctx, tx, name, tables, indexes); err != nil {
+				if err := rebuildTable(ctx, tx, name, tablesAndTriggers, indexes); err != nil {
 					return err
 				}
 			}
-			for _, name := range step.Tables {
-				ddl, ok := tables[name]
+			for _, name := range step.TablesAndTriggers {
+				ddl, ok := tablesAndTriggers[name]
 				if !ok {
-					return fmt.Errorf("canonical table %s is missing", name)
+					return fmt.Errorf("canonical table or trigger %s is missing", name)
 				}
 				if _, err := tx.ExecContext(ctx, ddl); err != nil {
-					return fmt.Errorf("add table %s: %w", name, err)
+					return fmt.Errorf("add table or trigger %s: %w", name, err)
+				}
+			}
+			for _, statement := range step.Statements {
+				if _, err := tx.ExecContext(ctx, statement); err != nil {
+					return fmt.Errorf("upgrade schema %d to %d: %w", step.From, step.To, err)
 				}
 			}
 			for _, name := range step.Indexes {
@@ -158,7 +158,7 @@ func upgradeInPlace(ctx context.Context, path string, target int) error {
 				}
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE meta SET value=? WHERE key='schema_version'`, target); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE meta SET value=? WHERE key='schema_version'`, db.CurrentSchemaVersion()); err != nil {
 			return fmt.Errorf("stamp index upgrade: %w", err)
 		}
 		return tx.Commit()
@@ -305,8 +305,8 @@ func sameColumns(ctx context.Context, tx *sql.Tx, name, old string) (string, err
 	return strings.Join(quoted, ","), nil
 }
 
-// canonicalSQL reads the canonical schema's table and index DDL by name.
-func canonicalSQL(ctx context.Context) (tables, indexes map[string]string, err error) {
+// canonicalSQL reads the canonical schema's table, trigger and index DDL by name.
+func canonicalSQL(ctx context.Context) (tablesAndTriggers, indexes map[string]string, err error) {
 	canonical, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
 		return nil, nil, fmt.Errorf("open canonical schema: %w", err)
@@ -316,22 +316,22 @@ func canonicalSQL(ctx context.Context) (tables, indexes map[string]string, err e
 	if _, err := canonical.ExecContext(ctx, schemaSQL); err != nil {
 		return nil, nil, fmt.Errorf("create canonical schema: %w", err)
 	}
-	rows, err := canonical.QueryContext(ctx, `SELECT type,name,sql FROM sqlite_master WHERE type IN ('table','index') AND sql IS NOT NULL`)
+	rows, err := canonical.QueryContext(ctx, `SELECT type,name,sql FROM sqlite_master WHERE type IN ('table','trigger','index') AND sql IS NOT NULL`)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read canonical schema: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	tables, indexes = map[string]string{}, map[string]string{}
+	tablesAndTriggers, indexes = map[string]string{}, map[string]string{}
 	for rows.Next() {
 		var kind, name, statement string
 		if err := rows.Scan(&kind, &name, &statement); err != nil {
 			return nil, nil, fmt.Errorf("read canonical schema entry: %w", err)
 		}
-		if kind == "table" {
-			tables[name] = statement
+		if kind != "index" {
+			tablesAndTriggers[name] = statement
 		} else {
 			indexes[name] = statement
 		}
 	}
-	return tables, indexes, rows.Err()
+	return tablesAndTriggers, indexes, rows.Err()
 }

@@ -789,7 +789,7 @@ var storageScenarios = []scenario{
 		name: "event reference project scope",
 		methods: []string{
 			"CloseIssueWithEvents", "CreateIssue", "CreateLink", "CreateProject", "EventsAfter", "MoveIssueProject",
-			"EventsInWindow", "InsertCloseThrottledEvent", "InsertRemoteEvent",
+			"EventsInWindow", "InsertCloseThrottledEvent", "InsertRemoteEvent", "SearchFTS",
 		},
 		run: func(t *testing.T, store db.Storage) error {
 			RunEventReferenceProjectScope(t, store)

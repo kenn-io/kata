@@ -684,13 +684,16 @@ matching older binary.
 
 The 62→63 migration builds the partial GIN index
 `idx_events_close_message_search` on the message text of `issue.closed`
-events and runs `ANALYZE events`. Reopened issues retain their earlier
-messages. Fresh installs build the same index.
+events and runs `ANALYZE events`. The `close_message_terms(text)` function
+uses the same text search configuration as issue and comment search. If a
+message exceeds PostgreSQL's 1 MiB limit for a single `tsvector`, the function
+indexes its terms in smaller pieces. Fresh installs build the same index.
 
 Stop daemons and imports, back up the database, and run
 `kata storage postgres migrate` as the schema owner. Allow time for a scan
-of the event log while event writes are blocked. Existing runtime grants
-remain sufficient. Runtime credentials cannot migrate. Start the matching
+of the event log while event writes are blocked. The runtime role needs
+`EXECUTE` on `close_message_terms(text)`, granted by default unless you
+restrict function privileges. Runtime credentials cannot migrate. Start the matching
 schema 63 binary after migration. Older binaries cannot open schema 63.
 Rollback requires the pre-upgrade backup and matching older binary.
-SQLite uses [JSONL cutover](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup).
+SQLite upgrades [in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup).
