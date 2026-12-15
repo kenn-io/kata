@@ -919,8 +919,8 @@ func boundProjectName(ctx context.Context, store db.Storage, identity string) (s
 	return project.Name, nil
 }
 
-// derivedInitName picks the first available name derived from an alias, or a
-// name held by a project that has no alias yet.
+// derivedInitName picks the first valid available name derived from a git or
+// local alias, including a name held by a project with no aliases.
 func derivedInitName(ctx context.Context, store db.Storage, info config.AliasInfo) (string, error) {
 	var candidates []string
 	if info.Kind == "git" {
@@ -933,27 +933,15 @@ func derivedInitName(ctx context.Context, store db.Storage, info config.AliasInf
 			candidates = append(candidates, strings.Join(parts, "-"))
 		}
 	} else if info.Kind == "local" {
-		path := strings.TrimPrefix(info.Identity, "local://")
-		sep := "/"
-		if strings.HasPrefix(path, `\\`) || (len(path) >= 3 && ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) && path[1:3] == `:\`) {
-			sep = `\`
-		}
-		var parts []string
-		for _, part := range strings.Split(path, sep) {
-			part = strings.TrimSpace(part)
-			if len(parts) == 0 && len(part) == 2 && part[1] == ':' && sep == `\` {
-				part = strings.TrimSuffix(part, ":")
-			}
-			if part != "" {
-				parts = append(parts, part)
-			}
+		parts := strings.FieldsFunc(strings.TrimPrefix(info.Identity, "local://"), func(r rune) bool {
+			return r == '/' || r == '\\'
+		})
+		if len(parts) > 0 {
+			parts[0] = strings.TrimSuffix(parts[0], ":")
 		}
 		for i := len(parts) - 1; i >= 0; i-- {
-			candidates = append(candidates, strings.Join(parts[i:], "-"))
+			candidates = append(candidates, strings.TrimSpace(strings.Join(parts[i:], "-")))
 		}
-	}
-	if len(candidates) == 0 {
-		return "", api.NewError(400, "validation", "alias has no usable path segment", "", nil)
 	}
 	for _, name := range candidates {
 		if err := config.ValidateProjectName(name); err != nil {

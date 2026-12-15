@@ -1958,6 +1958,8 @@ func TestInit_SameFolderNameWithoutRemoteGetsItsOwnProject(t *testing.T) {
 	assert.NotEqual(t, firstID, secondID)
 	againID, _ := initForProject(t, ts, map[string]any{"start_path": work})
 	assert.Equal(t, firstID, againID)
+	againID, _ = initForProject(t, ts, map[string]any{"start_path": personal})
+	assert.Equal(t, secondID, againID)
 	againID, _ = initForProject(t, ts, map[string]any{"alias": map[string]any{"identity": "local://" + personal, "kind": "local"}})
 	assert.Equal(t, secondID, againID)
 }
@@ -1987,7 +1989,7 @@ func TestInit_LocalPathFormats(t *testing.T) {
 	againID, _ := initForProject(t, ts, map[string]any{"start_path": padded})
 	assert.Equal(t, paddedID, againID)
 	_, name = initForProject(t, ts, map[string]any{"alias": map[string]any{"identity": `local:///x/team\api`, "kind": "local"}})
-	assert.Equal(t, `team\api`, name)
+	assert.Equal(t, "team-api", name)
 }
 
 func TestResolve_LocalAliasSuggestsDerivedName(t *testing.T) {
@@ -2001,7 +2003,7 @@ func TestResolve_LocalAliasSuggestsDerivedName(t *testing.T) {
 }
 
 func TestInit_LocalDriveNamesAndInvalidAncestors(t *testing.T) {
-	ts, _ := startDefaultTestServer(t)
+	ts, h := startDefaultTestServer(t)
 	for _, drive := range []string{"C", "D", "E", "F"} {
 		_, name := initForProject(t, ts, map[string]any{"alias": map[string]any{
 			"identity": `local://` + drive + `:\Users\me\api`, "kind": "local",
@@ -2016,6 +2018,16 @@ func TestInit_LocalDriveNamesAndInvalidAncestors(t *testing.T) {
 	})
 	envelope := assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
 	assert.Contains(t, envelope.Error.Message, "every project name derived")
+	resp, body = postJSON(t, ts, "/api/v1/projects", map[string]any{
+		"actor": "user-a",
+		"alias": map[string]any{"identity": identity, "kind": "local"},
+	})
+	envelope = assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
+	assert.Contains(t, envelope.Error.Message, "every project name derived")
+	_, err := h.db.AliasByIdentity(t.Context(), identity)
+	assert.ErrorIs(t, err, db.ErrNotFound)
+	_, err = h.db.ProjectByName(t.Context(), "bad\nparent-api")
+	assert.ErrorIs(t, err, db.ErrNotFound)
 }
 
 func TestInit_LocalAliasWithoutPathSegment(t *testing.T) {
@@ -2025,7 +2037,17 @@ func TestInit_LocalAliasWithoutPathSegment(t *testing.T) {
 		"alias": map[string]any{"identity": "local:///", "kind": "local"},
 	})
 	envelope := assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
-	assert.Contains(t, envelope.Error.Message, "alias has no usable path segment")
+	assert.Contains(t, envelope.Error.Message, "every project name derived")
+}
+
+func TestInit_LocalPathWhitespaceAndDriveRoot(t *testing.T) {
+	ts, _ := startDefaultTestServer(t)
+	_, name := initForProject(t, ts, map[string]any{"alias": map[string]any{"identity": "local:///work/api\n", "kind": "local"}})
+	assert.Equal(t, "api", name)
+	_, name = initForProject(t, ts, map[string]any{"alias": map[string]any{"identity": "local:///\nparent/api", "kind": "local"}})
+	assert.Equal(t, "parent-api", name)
+	_, name = initForProject(t, ts, map[string]any{"alias": map[string]any{"identity": "local://C:", "kind": "local"}})
+	assert.Equal(t, "C", name)
 }
 
 func TestInit_RestrictedCallerSkipsHiddenProjectName(t *testing.T) {

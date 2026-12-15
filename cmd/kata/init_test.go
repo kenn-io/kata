@@ -1234,12 +1234,9 @@ func TestInit_SameFolderNameWithoutRemoteWritesLongerName(t *testing.T) {
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	runGit(t, dir, "init", "--quiet")
 	_, err := callInit(t.Context(), stub.srv.URL, dir, callInitOpts{})
-	var cliErr *cliError
-	require.ErrorAs(t, err, &cliErr)
-	assert.Equal(t, "daemon_api_too_old", cliErr.Code)
-	assert.Nil(t, stub.request())
-	assert.NoFileExists(t, filepath.Join(dir, ".kata.toml"))
-	_, err = callInit(t.Context(), stub.srv.URL, dir, callInitOpts{Project: "api"})
 	require.NoError(t, err)
 	assert.Equal(t, "api", stub.request()["name"])
+	cfg, err := config.ReadProjectConfig(dir)
+	require.NoError(t, err)
+	assert.Equal(t, "api", cfg.Project.Name)
 }

@@ -444,10 +444,6 @@ func runNameInit(ctx context.Context, baseURL string, in localInit, opts callIni
 		}
 		err = requireDaemonAPIVersion(ctx, client, baseURL, version, feature)
 		if tooOld, ok := errors.AsType[*cliError](err); ok && tooOld.Code == "daemon_api_too_old" {
-			if in.Alias.Kind == "local" {
-				tooOld.Message += " or choose a project with --project"
-				return "", tooOld
-			}
 			reqBody["name"] = in.Choice.Name
 		} else if err != nil {
 			return "", err
