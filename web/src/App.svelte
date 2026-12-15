@@ -788,6 +788,7 @@
     title: string,
     parent?: { projectID: number; projectUID: string; issueUID: string },
     target?: string | { id: number; uid: string },
+    forceNew?: boolean,
   ): Promise<void> {
     const project = parent
       ? authority?.snapshot?.catalog?.find(({ project }) => project.id === parent.projectID)
@@ -818,6 +819,7 @@
         context.body(
           {
             title,
+            ...(forceNew ? { force_new: true } : {}),
             ...(parent
               ? {
                   links: [
@@ -835,7 +837,24 @@
         { headers: { 'Idempotency-Key': create.key, 'X-Kata-Surface': 'web' } },
       ),
     )
-    if (!accepted) throw new Error(mutationMessage(mutationState) ?? 'Could not create task.')
+    if (!accepted) {
+      if (mutationState.kind === 'domain-error' && mutationState.code === 'duplicate_candidates') {
+        const { detail, data } = mutationState
+        const candidates = Array.isArray(data?.candidates)
+          ? data.candidates.filter(
+              (candidate: unknown): candidate is { uid: string; short_id: string; title: string } =>
+                candidate !== null &&
+                typeof candidate === 'object' &&
+                typeof (candidate as Record<string, unknown>).uid === 'string' &&
+                typeof (candidate as Record<string, unknown>).short_id === 'string' &&
+                typeof (candidate as Record<string, unknown>).title === 'string',
+            )
+          : []
+        mutationState = { kind: 'idle' }
+        throw Object.assign(new Error(detail), { candidates })
+      }
+      throw new Error(mutationMessage(mutationState) ?? 'Could not create task.')
+    }
     pendingCreate = undefined
   }
 
