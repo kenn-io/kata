@@ -2,7 +2,7 @@ package pgstore_test
 
 import (
 	"database/sql"
-	"strconv"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -29,16 +29,16 @@ func TestCloseMessageSearchMigrationUpgradesVersion62(t *testing.T) {
 	require.NoError(t, err)
 	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Upgrade", Author: "tester"})
 	require.NoError(t, err)
-	// A valid schema-62 close can exceed the size of a single tsvector.
-	var message strings.Builder
-	for n := range 50_000 {
-		message.WriteString("word" + strconv.Itoa(100_000+n) + ",")
+	// Exceed the 1 MiB tsvector limit with distinct words under 2048 bytes.
+	// Equal-width words put the midpoint inside "formatter" with no whitespace.
+	const half = 400
+	prefix := strings.Repeat("a", 1500)
+	words := make([]string, 2*half+1)
+	for n := range words {
+		words[n] = fmt.Sprintf("%s%03d", prefix, n)
 	}
-	message.WriteString("formatter")
-	for n := range 50_000 {
-		message.WriteString(",word" + strconv.Itoa(150_000+n))
-	}
-	_, _, _, err = store.CloseIssue(ctx, issue.ID, "wontfix", "tester", message.String(), nil)
+	words[half] = "formatter"
+	_, _, _, err = store.CloseIssue(ctx, issue.ID, "wontfix", "tester", strings.Join(words, ","), nil)
 	require.NoError(t, err)
 	require.NoError(t, store.Close())
 
@@ -48,12 +48,15 @@ func TestCloseMessageSearchMigrationUpgradesVersion62(t *testing.T) {
 	version, err := upgraded.SchemaVersion(ctx)
 	require.NoError(t, err)
 	require.Equal(t, db.CurrentSchemaVersion(), version)
-	hits, err := upgraded.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: "word100000 formatter word199999"})
+	query := words[0] + " formatter " + words[len(words)-1]
+	hits, err := upgraded.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: query})
 	require.NoError(t, err)
 	require.Len(t, hits, 1)
 	require.Equal(t, issue.UID, hits[0].Issue.UID)
 	require.Equal(t, []string{"close_message"}, hits[0].MatchedIn)
-	hits, err = upgraded.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: "form"})
-	require.NoError(t, err)
-	require.Empty(t, hits)
+	for _, fragment := range []string{"form", "atter"} {
+		hits, err = upgraded.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: fragment})
+		require.NoError(t, err)
+		require.Empty(t, hits, "unexpected match for %q", fragment)
+	}
 }
