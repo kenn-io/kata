@@ -2855,16 +2855,16 @@ describe('AppShell', () => {
   )
 
   test.each([
-    { name: 'the default daemon', props: {}, href: '/kata?view=settings&issue=u1' },
+    { name: 'the default daemon', props: {}, href: '/kata?view=all-open&issue=u1' },
     {
       name: 'a selected daemon',
       props: { activeDaemonID: 'example hub' },
-      href: '/kata?view=settings&issue=u1#daemon=example%20hub',
+      href: '/kata?view=all-open&issue=u1#daemon=example%20hub',
     },
     {
       name: 'a direct target',
       props: { activeDaemonID: 'example-hub', directDaemonTarget: true },
-      href: '/kata?view=settings&issue=u1#daemon=example-hub&direct=1',
+      href: '/kata?view=all-open&issue=u1#daemon=example-hub&direct=1',
     },
   ])('links a matching task on $name and adds anyway', async ({ props, href }) => {
     const current = snapshot()
@@ -2903,7 +2903,7 @@ describe('AppShell', () => {
     await fireEvent.click(link)
     expect(screen.queryByRole('dialog', { name: 'New task' })).toBeNull()
     expect(onNavigate).toHaveBeenLastCalledWith(
-      expect.objectContaining({ kind: 'kata', issueUID: 'u1', graph: false }),
+      expect.objectContaining({ kind: 'kata', view: 'all-open', issueUID: 'u1', graph: false }),
     )
   })
 

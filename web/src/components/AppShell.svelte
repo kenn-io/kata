@@ -686,13 +686,18 @@
     return true
   }
 
-  function selectIssue(issueUID: string): void {
-    statusRequest = null
-    navigate({
+  function issueRoute(issueUID: string): AppRoute {
+    return {
       ...withResolvedView(filterRoute),
+      ...(filterRoute.view === 'settings' ? { view: 'all-open' as const } : {}),
       issueUID,
       graph: false,
-    })
+    }
+  }
+
+  function selectIssue(issueUID: string): void {
+    statusRequest = null
+    navigate(issueRoute(issueUID))
   }
 
   // The link opens the same view of the task on the selected daemon, in a plain click or a new tab.
@@ -701,7 +706,7 @@
       ...(activeDaemonID ? [`daemon=${encodeURIComponent(activeDaemonID)}`] : []),
       ...(directDaemonTarget ? ['direct=1'] : []),
     ].join('&')
-    const path = serializeRoute({ ...withResolvedView(filterRoute), issueUID, graph: false })
+    const path = serializeRoute(issueRoute(issueUID))
     return fragment ? `${path}#${fragment}` : path
   }
 
