@@ -332,7 +332,7 @@ func (h toolHandlers) allReadyIssues(ctx context.Context, input NextInput) ([]Is
 		return nil, err
 	}
 	for _, issue := range response.Issues {
-		issues = append(issues, summaryFromReadyGlobalIssue(issue))
+		issues = append(issues, summaryFromReadyGlobalIssue(h.options.Scope.Mode(), issue))
 	}
 	return issues, nil
 }
@@ -396,7 +396,7 @@ func (h toolHandlers) graph(ctx context.Context, _ *sdkmcp.CallToolRequest, inpu
 		}
 		allowedUIDs[node.UID] = struct{}{}
 		nodes = append(nodes, IssueSummary{
-			UID: node.UID, Ref: node.ShortID, QualifiedRef: node.QualifiedID, Title: node.Title,
+			UID: node.UID, Ref: outputRef(h.options.Scope.Mode(), node.ShortID, node.QualifiedID), QualifiedRef: node.QualifiedID, Title: node.Title,
 			Status: node.Status, Owner: node.Owner,
 			AssignmentExpiresOn: formatOptionalTime(node.AssignmentExpiresOn),
 			Priority:            node.Priority, Revision: node.Revision,

@@ -105,7 +105,7 @@ func TestNativeGuideExamplesMatchCatalog(t *testing.T) {
 // It has no subprocess runner, so every step goes through MCP tools.
 func TestNativeQuickstartNoShell(t *testing.T) {
 	env := testenv.New(t)
-	project, err := env.DB.CreateProject(t.Context(), "spoke-project")
+	_, err := env.DB.CreateProject(t.Context(), "spoke-project")
 	require.NoError(t, err)
 	client, err := kataclient.NewWithHTTPClient(env.URL, env.HTTP)
 	require.NoError(t, err)
@@ -129,7 +129,7 @@ func TestNativeQuickstartNoShell(t *testing.T) {
 		}
 		if example.Tool == "kata_create" {
 			issue := out["issue"].(map[string]any)
-			ref = project.Name + "#" + issue["ref"].(string)
+			ref = issue["ref"].(string)
 			// A transport retry reuses the same operation key and issue.
 			again := callWorkflowTool(t, session, example.Tool, input)
 			require.Equal(t, issue["uid"], again["issue"].(map[string]any)["uid"])
