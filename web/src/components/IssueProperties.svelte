@@ -650,7 +650,11 @@
           onblur={() => void submitLabel()}
         />
         {#if priorityLabelNotice}
-          <span class="value-note" role="status">Set priority with the Priority control.</span>
+          <span class="value-note" role="status"
+            >{hasPriority
+              ? 'Set priority with the Priority control.'
+              : 'Set priority from the Add menu.'}</span
+          >
         {/if}
       {:else}<button
           class="value-button add-label"

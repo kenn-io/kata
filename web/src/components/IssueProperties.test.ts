@@ -189,21 +189,29 @@ describe('IssueProperties', () => {
     expect(onAddLabel).toHaveBeenCalledWith('issue-1', 'needs-review')
   })
 
-  it.each(['P1', 'Priority: High'])(
-    'points a %s label to the Priority control',
-    async (value) => {
-      const onAddLabel = vi.fn(async () => true)
-      renderProperties({ onAddLabel })
+  it.each(['P1', 'Priority: High'])('points a %s label to the Priority control', async (value) => {
+    const onAddLabel = vi.fn(async () => true)
+    renderProperties({ issue: makeIssue({ priority: 2 }), onAddLabel })
 
-      await fireEvent.click(screen.getByRole('button', { name: 'Add label' }))
-      await fireEvent.input(screen.getByLabelText('New label'), { target: { value } })
-      await fireEvent.keyDown(screen.getByLabelText('New label'), { key: 'Enter' })
+    await fireEvent.click(screen.getByRole('button', { name: 'Add label' }))
+    await fireEvent.input(screen.getByLabelText('New label'), { target: { value } })
+    await fireEvent.keyDown(screen.getByLabelText('New label'), { key: 'Enter' })
 
-      expect(onAddLabel).not.toHaveBeenCalled()
-      expect(screen.getByRole('status').textContent).toContain('Priority control')
-      expect(screen.getByLabelText<HTMLInputElement>('New label').value).toBe(value)
-    },
-  )
+    expect(onAddLabel).not.toHaveBeenCalled()
+    expect(screen.getByRole('status').textContent).toContain('Priority control')
+    expect(screen.getByLabelText<HTMLInputElement>('New label').value).toBe(value)
+  })
+
+  it('points an unset-priority label to the Add menu', async () => {
+    renderProperties({ issue: makeIssue() })
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Add label' }))
+    await fireEvent.input(screen.getByLabelText('New label'), { target: { value: 'P1' } })
+    await fireEvent.keyDown(screen.getByLabelText('New label'), { key: 'Enter' })
+
+    expect(screen.getByRole('status').textContent).toContain('Add menu')
+    expect(screen.getByRole('button', { name: 'Priority' })).toBeTruthy()
+  })
 
   it('clears the priority label notice when typing or once priority is set', async () => {
     const onSetPriority = vi.fn(async () => true)
