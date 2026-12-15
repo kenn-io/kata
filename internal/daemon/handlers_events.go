@@ -190,7 +190,7 @@ func doPollEvents(
 	return out, nil
 }
 
-// Resolve hub-local labels once per visible response batch, including SSE.
+// Project notifications and resolve hub-local labels only for rows we return.
 func readVisibleEvents(ctx context.Context, store db.Storage, params db.EventsAfterParams, pollScanBudget int) ([]db.Event, int64, int64, error) {
 	// Any event can become a reset during project-scope projection. Count
 	// the whole batch for the cursor and replay cap before filtering it.
@@ -216,6 +216,11 @@ func readVisibleEvents(ctx context.Context, store db.Storage, params db.EventsAf
 		return nil, params.AfterID, 0, internalAPIError(err)
 	}
 	for i := range rows {
+		raw, err := projectNotificationEventPayload(ctx, store, rows[i])
+		if err != nil {
+			return nil, params.AfterID, 0, internalAPIError(err)
+		}
+		rows[i].Payload = string(raw)
 		rows[i].OriginSpokeName = names[rows[i].OriginInstanceUID]
 	}
 	return rows, next, reset, nil
@@ -231,18 +236,15 @@ func readVisibleEventsWithoutNames(
 		if err != nil {
 			return nil, afterID, 0, internalAPIError(err)
 		}
-		for index, event := range rows {
+		for _, event := range rows {
 			if event.Type == db.ProjectScopeResetEventType {
 				return nil, event.ID, event.ID, nil
 			}
-			raw, err := projectNotificationEventPayload(ctx, store, event)
-			if err != nil {
-				return nil, afterID, 0, internalAPIError(err)
-			}
-			rows[index].Payload = string(raw)
 		}
 		next := nextAfterID(rows, afterID)
-		if len(rows) == 0 && throughID > next {
+		// Only streams and polls filtered in SQL can settle an empty window.
+		// The global head may include projects created after poll admission.
+		if len(rows) == 0 && throughID > next && (pollScanBudget == 0 || params.TypeFilter.Active()) {
 			next = throughID
 		}
 		return rows, next, 0, nil
@@ -292,11 +294,6 @@ func readVisibleEventsWithoutNames(
 				if !params.TypeFilter.Matches(event.Type) {
 					continue
 				}
-				raw, err := projectNotificationEventPayload(ctx, store, projected)
-				if err != nil {
-					return nil, cursor, 0, internalAPIError(err)
-				}
-				projected.Payload = string(raw)
 				visible = append(visible, projected)
 				if len(visible) == limit {
 					break

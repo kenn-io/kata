@@ -529,11 +529,11 @@ func (f EventTypeFilter) Valid() bool {
 	return !slices.ContainsFunc(f.Prefixes, invalid) && !slices.ContainsFunc(f.ExcludePrefixes, invalid)
 }
 
-// Matches applies the filter after visibility and reset projection.
+// Matches applies the filter to ordinary events after handling resets.
 func (f EventTypeFilter) Matches(eventType string) bool {
 	matches := func(prefix string) bool { return strings.HasPrefix(eventType, prefix) }
-	return eventType == ProjectScopeResetEventType ||
-		(len(f.Prefixes) == 0 || slices.ContainsFunc(f.Prefixes, matches)) && !slices.ContainsFunc(f.ExcludePrefixes, matches)
+	return (len(f.Prefixes) == 0 || slices.ContainsFunc(f.Prefixes, matches)) &&
+		!slices.ContainsFunc(f.ExcludePrefixes, matches)
 }
 
 // Predicate builds the equivalent SQL for an active filter. Each store binds
