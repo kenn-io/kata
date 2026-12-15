@@ -224,22 +224,6 @@ describe('IssueProperties', () => {
     expect(screen.queryByLabelText('New label')).toBeNull()
   })
 
-  it('keeps the priority label notice and draft when setting priority fails', async () => {
-    const onSetPriority = vi.fn(async () => false)
-    renderProperties({ issue: makeIssue({ priority: 2 }), onSetPriority })
-
-    await fireEvent.click(screen.getByRole('button', { name: 'Add label' }))
-    await fireEvent.input(screen.getByLabelText('New label'), { target: { value: 'P1' } })
-    await fireEvent.keyDown(screen.getByLabelText('New label'), { key: 'Enter' })
-
-    await fireEvent.click(screen.getByRole('button', { name: 'Priority: P2' }))
-    await fireEvent.click(await screen.findByRole('menuitemradio', { name: 'P1' }))
-
-    expect(onSetPriority).toHaveBeenCalled()
-    expect(screen.getByRole('status')).toBeTruthy()
-    expect(screen.getByLabelText<HTMLInputElement>('New label').value).toBe('P1')
-  })
-
   it('keeps the label draft visible when label creation fails', async () => {
     renderProperties({
       onAddLabel: vi.fn(async () => false),

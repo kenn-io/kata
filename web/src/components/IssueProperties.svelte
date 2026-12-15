@@ -124,7 +124,6 @@
     assignmentTTLDraft = ''
     addingLabel = false
     labelDraft = ''
-    priorityLabelNotice = false
     ownerEditVersion = 0
     ownerDraft = ''
     ownerEditorOpen = false
@@ -181,7 +180,6 @@
       ownerEditorGeneration += 1
     } else {
       labelDraft = ''
-      priorityLabelNotice = false
       addingLabel = false
     }
   }
@@ -265,6 +263,7 @@
 
   function startLabel(): void {
     addingLabel = true
+    priorityLabelNotice = false
     void tick().then(() => labelInput?.focus())
   }
 
@@ -384,7 +383,6 @@
     if (actionsDisabled) return
     const label = labelDraft.trim().toLowerCase().replace(/\s+/g, '-')
     if (!label) {
-      priorityLabelNotice = false
       addingLabel = false
       return
     }
@@ -405,7 +403,6 @@
     } else if (event.key === 'Escape') {
       event.preventDefault()
       labelDraft = ''
-      priorityLabelNotice = false
       addingLabel = false
     }
   }
@@ -653,7 +650,7 @@
           onblur={() => void submitLabel()}
         />
         {#if priorityLabelNotice}
-          <span class="label-notice" role="status">Set priority with the Priority control.</span>
+          <span class="value-note" role="status">Set priority with the Priority control.</span>
         {/if}
       {:else}<button
           class="value-button add-label"
@@ -921,12 +918,6 @@
     color: var(--text-primary);
     font: inherit;
     padding: 0 8px;
-  }
-
-  .label-notice {
-    margin-left: 8px;
-    color: var(--text-secondary);
-    font-size: 12px;
   }
 
   /* Quiet buttons with no fill until hover; the first icon starts on the
