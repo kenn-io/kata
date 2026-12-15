@@ -586,6 +586,15 @@ func TestLocalEmbeddingsTurnOff(t *testing.T) {
 			cfg, err := config.ReadSearchConfig()
 			require.NoError(t, err)
 			require.True(t, cfg.Embeddings.Off)
+			if !spoke {
+				data, err := os.ReadFile(filepath.Join(home, "config.toml"))
+				require.NoError(t, err)
+				saved, err := config.ParseSearchFile(data)
+				require.NoError(t, err)
+				require.True(t, saved.Embeddings.Off)
+				require.Equal(t, "http://localhost:11434/v1", saved.Embeddings.BaseURL)
+				require.Equal(t, "example", saved.Embeddings.Model)
+			}
 			setup = &localEmbeddingsSetup{embeddings: cfg.Embeddings, bindings: bindings}
 			require.ErrorIs(t, setup.TurnOff(t.Context()), daemon.ErrLocalEmbeddingsOff)
 		})
@@ -627,7 +636,7 @@ func TestLocalEmbeddingsOffChecksPgvector(t *testing.T) {
 		{name: "saved local provider", file: "[search.embeddings]\noff = true\nlocal = true\n", check: true},
 		{name: "saved provider", file: "[search.embeddings]\noff = true\nbase_url = \"http://localhost:11434/v1\"\nmodel = \"example\"\n", check: true},
 		{name: "environment provider", file: "[search.embeddings]\noff = true\n", env: true, check: true},
-		{name: "shared choice", file: "[search.embeddings]\noff = true\n", shared: true, check: true},
+		{name: "shared choice", file: "[search.embeddings]\noff = true\n", shared: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clearLocalEmbeddingsEnv(t)
@@ -654,6 +663,21 @@ func TestLocalEmbeddingsOffChecksPgvector(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLocalEmbeddingsRestoreRejectsInvalidEnvironment(t *testing.T) {
+	clearLocalEmbeddingsEnv(t)
+	home := setupKataEnv(t)
+	path := filepath.Join(home, "config.toml")
+	original := []byte("[search.embeddings]\noff = true\nbase_url = \"http://localhost:11434/v1\"\nmodel = \"example\"\n")
+	require.NoError(t, os.WriteFile(path, original, 0o600))
+	t.Setenv("KATA_SEARCH_EMBEDDINGS_DIMS", "invalid")
+	_, err := enableLocalEmbeddings(t.Context(), localEmbeddingsRun{restart: func(_ context.Context, apply func() error) error { return apply() }})
+	var configErr searchConfigError
+	require.ErrorAs(t, err, &configErr)
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, original, data)
 }
 
 func TestLocalEmbeddingsTurnOnRestoresChoice(t *testing.T) {

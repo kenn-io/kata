@@ -187,6 +187,9 @@ func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string,
 			if err != nil {
 				return "", err
 			}
+			if _, err := config.ParseSearchConfig(proposed); err != nil {
+				return "", searchConfigError{fmt.Errorf("read search configuration, including KATA_SEARCH_EMBEDDINGS_* environment overrides: %w", err)}
+			}
 			if err := applyLocalEmbeddingsConfig(ctx, run, path, data, exists, proposed); err != nil {
 				return "", err
 			}
@@ -761,9 +764,11 @@ func (s *localEmbeddingsSetup) checkVector(ctx context.Context) (databaseFailed 
 		if err != nil {
 			return false, err
 		}
-		_, hubOnly, err := localEmbeddingsRestore(ctx, saved.Embeddings, s.bindings)
-		if err != nil || hubOnly {
-			return false, err
+		if !saved.Embeddings.Enabled() && strings.TrimSpace(os.Getenv("KATA_SEARCH_EMBEDDINGS_BASE_URL")) == "" {
+			spoke, err := hasDirectSpoke(ctx, s.bindings)
+			if err != nil || spoke {
+				return false, err
+			}
 		}
 	}
 	err = s.vectorReady(ctx)
