@@ -64,6 +64,7 @@ func TestLocalModelSelections(t *testing.T) {
 		{name: "environment width", envDims: "768", model: "nomic-embed-text", dims: 768},
 		{name: "granite", text: "model='" + embedlocal.Granite30MModel + "'\ndims=384", model: embedlocal.Granite30MModel, dims: 384},
 		{name: "granite wrong width", text: "model='" + embedlocal.Granite30MModel + "'\ndims=256\nrequest_dimensions=true", invalid: true},
+		{name: "nemotron is external only", text: "model='" + embedlocal.Nemotron35Embed8BModel + "'\ndims=4096", invalid: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("KATA_SEARCH_EMBEDDINGS_MODEL", tc.envModel)

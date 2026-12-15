@@ -49,6 +49,40 @@ func TestApplySharedEmbeddingChoice(t *testing.T) {
 	require.Equal(t, config.EmbeddingsConfig{API: embedconfig.APIKit, BaseURL: server.URL, Model: server.Model, Dims: server.Dimensions, BatchSize: 8, ModelContextTokens: 512, MaxBatchTokens: 1024, TimeoutSeconds: 30, TrustPrivateNetwork: true}, got)
 }
 
+func TestSharedNemotronChoice(t *testing.T) {
+	clearLocalEmbeddingsEnv(t)
+	ctx := t.Context()
+	server := embedlocal.Server{
+		URL: "http://127.0.0.1:12345/v1", Model: embedlocal.Nemotron35Embed8BModel,
+		Dimensions: 4096, Apps: []string{"kata"},
+	}
+	require.NoError(t, embedlocal.RecordServer(ctx, server))
+	got, err := applySharedEmbeddingChoice(ctx, config.EmbeddingsConfig{}, "kata.db")
+	require.NoError(t, err)
+	require.Equal(t, config.EmbeddingsConfig{
+		API: embedconfig.APIKit, BaseURL: server.URL, Model: server.Model, Dims: 4096,
+		QueryPrefix: "query: ", DocumentPrefix: "passage: ", BatchSize: 8, TimeoutSeconds: 300,
+	}, got)
+
+	overrides := config.EmbeddingsConfig{QueryPrefix: "find: ", DocumentSuffix: " end", FingerprintSalt: "revision", BatchSize: 3, TimeoutSeconds: 90}
+	got, err = applySharedEmbeddingChoice(ctx, overrides, "kata.db")
+	require.NoError(t, err)
+	require.Equal(t, "find: ", got.QueryPrefix)
+	require.Equal(t, "passage: ", got.DocumentPrefix)
+	require.Equal(t, " end", got.DocumentSuffix)
+	require.Equal(t, "revision", got.FingerprintSalt)
+	require.Equal(t, 3, got.BatchSize)
+	require.Equal(t, 90, got.TimeoutSeconds)
+
+	server, _, err = embedlocal.ServerFor("kata")
+	require.NoError(t, err)
+	server.Dimensions = 768
+	require.NoError(t, embedlocal.RecordServer(ctx, server))
+	got, err = applySharedEmbeddingChoice(ctx, config.EmbeddingsConfig{}, "kata.db")
+	require.ErrorContains(t, err, "4096")
+	require.False(t, got.Enabled())
+}
+
 func TestUnreadableSharedEmbeddingServerChoice(t *testing.T) {
 	clearLocalEmbeddingsEnv(t)
 	home := setupKataEnv(t)

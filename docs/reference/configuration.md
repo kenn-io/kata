@@ -1,7 +1,7 @@
 ---
 title: Configuration
 description: Reference Kata environment variables, workspace files, daemon settings, authentication, and integrations.
-last_edited: 2026-12-14
+last_edited: 2026-12-15
 ---
 
 # Configuration
@@ -1461,6 +1461,44 @@ and Kata reuses stored vectors. Setting any affix or enabling dimension requests
 creates a separate generation. `dims` always validates response width, while
 `request_dimensions` also sends that width as the request's `dimensions` field.
 Kata never slices vectors to fit.
+
+### Nemotron 3.5 Embed 8B on SQLite
+
+To opt in, use an external Kennembed server with the `Q4_K_M` artifact.
+Replace the example URL with the server's `/v1` base and restart the daemon.
+Kata does not install or manage this model.
+
+```toml
+[search.embeddings]
+local = false
+base_url = "http://127.0.0.1:8080/v1"
+model = "maternion/Nemotron-3.5-Embed-8B-GGUF:Q4_K_M"
+dims = 4096
+request_dimensions = false
+query_prefix = "query: "
+document_prefix = "passage: "
+batch_size = 8
+timeout_seconds = 300
+```
+
+Keep the trailing spaces. Kata joins the issue title and body with two
+newlines, splits the text into 2,000-rune chunks with 200 runes of overlap,
+then prefixes each chunk once. It prefixes each query once. Send plain text
+to Kata and leave server-side prefixing off. The model ID, width and text
+recipe contribute to the generation fingerprint. Changing the model ID or
+prefixes triggers a [rebuild](../guide/semantic-search.md#change-the-model).
+If the weights change under the same ID, change `fingerprint_salt` too.
+
+An explicit provider takes precedence over a shared choice. If a named
+Kennembed server lists Kata and advertises this exact model at 4,096
+dimensions, a SQLite daemon uses the same prefix, batch and timeout defaults
+unless you override them. Kata sends the role and width with the formatted
+text to Kit's `/embed`. The explicit configuration above uses `/embeddings`
+and omits the `dimensions` field.
+
+PostgreSQL's `halfvec` index rejects this generation because its limit is
+4,000 dimensions. Kata never truncates the vectors. Attachment content and
+attachment vectors stay in Docbank.
 
 ### Optional EmbeddingGemma 2 text endpoint
 
