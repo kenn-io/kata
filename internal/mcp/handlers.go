@@ -18,11 +18,13 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"go.kenn.io/kata/internal/authorname"
+	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/searchhint"
 	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/internal/teammate"
+	"go.kenn.io/kata/internal/transcript"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -862,6 +864,13 @@ func (h toolHandlers) patchMetadata(ctx context.Context, project ProjectIdentity
 }
 
 func (h toolHandlers) close(ctx context.Context, _ *sdkmcp.CallToolRequest, input CloseInput) (*sdkmcp.CallToolResult, MutationOutput, error) {
+	var session transcript.Transcript
+	if input.Transcript != nil {
+		session = transcript.Transcript{Agent: input.Transcript.Agent, SessionID: input.Transcript.SessionID}
+		if err := session.Validate(); err != nil {
+			return nil, MutationOutput{}, err
+		}
+	}
 	project, ref, err := h.options.Scope.IssueTarget(ctx, h.options.Client, input.Ref, true)
 	if err != nil {
 		return nil, MutationOutput{}, err
@@ -898,17 +907,23 @@ func (h toolHandlers) close(ctx context.Context, _ *sdkmcp.CallToolRequest, inpu
 			headers.IfMatch = &ifMatch
 		}
 	}
+	body := &generated.CloseIssueBody{
+		Actor:         &h.options.Actor,
+		Reason:        &reason,
+		Message:       &input.Message,
+		Evidence:      evidence,
+		DryRun:        optionalTrue(input.DryRun),
+		RetryProtocol: retryProtocol,
+	}
+	if input.Transcript != nil && h.options.CloseTranscript.AnyEnabled() {
+		if err := h.attachCloseTranscript(ctx, body, project, ref, session, input.IdempotencyKey != ""); err != nil {
+			return nil, MutationOutput{}, err
+		}
+	}
 	response, err := h.options.Client.CloseIssue(ctx, &generated.CloseIssueRequestOptions{
 		PathParams: &generated.CloseIssuePath{ProjectID: project.ID, Ref: ref},
-		Body: &generated.CloseIssueBody{
-			Actor:         &h.options.Actor,
-			Reason:        &reason,
-			Message:       &input.Message,
-			Evidence:      evidence,
-			DryRun:        optionalTrue(input.DryRun),
-			RetryProtocol: retryProtocol,
-		},
-		Header: headers,
+		Body:       body,
+		Header:     headers,
 	})
 	if err != nil {
 		return nil, MutationOutput{}, h.scopedCloseError(err)
@@ -922,6 +937,37 @@ func (h toolHandlers) close(ctx context.Context, _ *sdkmcp.CallToolRequest, inpu
 		return nil, MutationOutput{}, err
 	}
 	return h.mutationResult(ctx, project, response.Issue, response.Changed, response.Reused, event)
+}
+
+func (h toolHandlers) attachCloseTranscript(
+	ctx context.Context, body *generated.CloseIssueBody, project ProjectIdentity, ref string,
+	session transcript.Transcript, keyed bool,
+) error {
+	cfg := h.options.CloseTranscript
+	if len(cfg.Project) > 0 {
+		// A retained reference may resolve to a different project's policy.
+		// Keep the original route for the close and any keyed retry.
+		shown, err := h.options.Client.ShowIssue(ctx, &generated.ShowIssueRequestOptions{
+			PathParams: &generated.ShowIssuePath{ProjectID: project.ID, Ref: ref},
+			Query:      &generated.ShowIssueQuery{IncludeDeleted: &keyed},
+		})
+		if err == nil {
+			project, err = h.currentIssueProject(ctx, project, issueFromShow(shown.Issue))
+		}
+		if err != nil {
+			project = ProjectIdentity{}
+		}
+	}
+	// An invalid configured locator still permits the session identifier.
+	candidate, _ := client.SelectCloseTranscript(cfg, session, project.ID, project.Name)
+	health, err := h.options.Client.Health(ctx)
+	if err != nil {
+		return err
+	}
+	candidate.Attach(body, keyed, func(required string) bool {
+		return healthSupportsAPIVersion(health, required)
+	})
+	return nil
 }
 
 // closeMutationProject keeps replayed close receipts inside the immutable MCP

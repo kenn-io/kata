@@ -24,7 +24,8 @@ configuration check and `kata daemon start` validate the full configuration.
 ## Closing-session transcripts
 
 To help readers find the chat that completed an issue, enable transcript
-attachment in the **invoking CLI client's** `<KATA_HOME>/config.toml`:
+attachment in `<KATA_HOME>/config.toml` on the machine running `kata close`
+or `kata mcp serve`.
 
 ```toml
 [close.transcript]
@@ -43,11 +44,12 @@ you omit it and uses its own `agentsview_url`. If the URL is empty, omitted, or
 invalid, Kata records only the session identifier. To omit a project's
 transcript, set its `enabled` key to `false`. For keyed retries, the client
 still sends the candidate session identifier to the daemon, and an opted-out
-close stores only its fingerprint rather than the transcript. If the issue or
-project lookup fails, Kata warns and closes without provenance, though an
-explicit process override of `true` or `auto` still records the identifier. If
-the issue moves between selection and close, the close returns an `issue_moved`
-conflict; resolve the issue and retry with the same key.
+close stores only its fingerprint. If the transcript lookup cannot determine
+the current project, Kata omits the session unless a process override of
+`true` or `auto` enables recording the identifier alone. `kata close` also
+warns on stderr when this lookup fails. If the issue moves between selection
+and close, the close returns an `issue_moved` conflict. Resolve the issue and
+retry with the same key.
 
 Claude Code and Codex transcripts need HTTP API `0.26.0` or newer, while other
 agents need HTTP API `0.34.0` or newer. Project targets need HTTP API `0.52.0`
@@ -58,22 +60,26 @@ close can record the former project's global transcript in the destination
 project, and a keyed retry after that move can conflict if the destination has
 an entry.
 
-Transcript attachment is off by default and needs no daemon restart. When you
-set `enabled = true`, every close that finds no current session warns on stderr.
-Set `enabled = "auto"` to attach a transcript when a session is named and stay
-quiet when none is; a named session that is invalid still warns. In the config
-file, `enabled` accepts `true`, `false`, or `"auto"`. Only `kata close` checks
-it: any other value produces a warning and skips attachment without stopping
-the daemon or other commands. A project entry's `enabled` key takes the same
-values and overrides the global mode for that project, and `"auto"` records a
-transcript when a session is named. Because Kata does not look up the issue's
-project when no session is named, a close with no named session warns only when
-at least one target is `true`. When every target is `auto` or `false`, it stays
-quiet.
+Transcript attachment is off by default and needs no daemon restart. Both
+`kata close` and `kata mcp serve` accept `true`, `false`, or `"auto"` for
+`enabled`. Any other value produces a warning and skips attachment. A project
+entry's `enabled` key takes the same values and overrides the global mode.
 
-Before attaching a transcript, `kata close` checks the daemon's API version.
-With an older daemon, Kata warns on stderr and completes the close without the
-transcript. When attachment is disabled, close requests stay unchanged.
+`kata mcp serve` reads these settings once at startup. Restart it after a
+change. With `true` or `"auto"`, [`kata_close`](mcp.md) records the session
+only when the caller supplies `transcript`. Omitting it always closes without
+a session, even if session variables are set on the server. The daemon's
+built-in `/mcp` mount does not load client transcript settings.
+
+`kata close` looks for a session in its environment. If it finds none, it
+warns on stderr when any target is `true` and stays quiet when every target is
+`"auto"` or `false`. An invalid named session still warns when attachment is
+enabled.
+
+Both clients check the daemon's API version before attaching a transcript.
+If the daemon is too old, the close proceeds without a transcript and
+`kata close` warns on stderr. When attachment is disabled, close requests
+stay unchanged.
 
 To turn attachment on or off for a single process without editing the file, set
 `KATA_CLOSE_TRANSCRIPT_ENABLED` to `true`, `false`, or `auto`:
@@ -87,18 +93,18 @@ To turn attachment on or off for a single process without editing the file, set
 - Any other value warns on stderr, and the close proceeds without a transcript.
 - Leaving the variable unset or empty lets the config file decide.
 
-An agent integration can combine `KATA_CLOSE_TRANSCRIPT_ENABLED` with
+An agent running `kata close` can combine `KATA_CLOSE_TRANSCRIPT_ENABLED` with
 `KATA_TRANSCRIPT_AGENT` and `KATA_TRANSCRIPT_SESSION_ID` to attach its own
 sessions without changing transcript behavior for other agents on the machine.
 
-When `kata close` supplies evidence, it attaches a separate `transcript` object
-to the same durable `issue.closed` event. Evidence and substantive-message
+Both clients attach the `transcript` object separately from evidence on the
+durable `issue.closed` event. Evidence and substantive-message
 requirements still apply. A chat identifier is provenance, not proof that work
 passed. Kata copies no transcript body, local filename, token, or hook
-ownership hash. This setting affects CLI closes, including remote-daemon calls.
+ownership hash. The same settings apply when targeting a remote daemon.
 Browser closes do not infer a session from the daemon's environment.
 
-Kata always checks `CLAUDE_CODE_SESSION_ID` for `claude`, then
+`kata close` checks `CLAUDE_CODE_SESSION_ID` for `claude`, then
 `CODEX_THREAD_ID` and `CODEX_SESSION_ID` for `codex`, in that fixed order. Use
 the `session_id_env` table to map each additional agent name to one session
 variable. For example, pi passes its session ID to shell commands as
@@ -217,9 +223,9 @@ object as the parsed event stream.
 | `KATA_POSTGRES_ALLOW_INSECURE` | Set to `1` only to permit a non-loopback Postgres connection without server-identity-verified TLS. |
 | `KATA_AUTHOR` | Default actor for mutations. |
 | `KATA_TEAMMATE` | Optional contributor for requested CLI issue mutations. See [request contribution](http-api.md#request-contribution) for flag overrides and empty suppression. |
-| `KATA_CLOSE_TRANSCRIPT_ENABLED` | Overrides `[close.transcript].enabled` for the process that runs `kata close`. Takes `true`, `false` or `auto`; `false` also ignores the file's other transcript settings. An invalid value warns and the close proceeds without a transcript. Set it again when retrying a keyed close that used it. |
-| `KATA_TRANSCRIPT_AGENT` | Agent name for an explicit `KATA_TRANSCRIPT_SESSION_ID`, using the token rules above; setting it skips variable discovery, and an agent alone warns and skips attachment. Preserves the original agent when replaying a keyed close from another shell. |
-| `KATA_TRANSCRIPT_SESSION_ID` | Explicit current closing session ID. Used only when close transcript attachment is enabled; overrides the configured session variables. |
+| `KATA_CLOSE_TRANSCRIPT_ENABLED` | Overrides `[close.transcript].enabled` for the process that runs `kata close` or `kata mcp serve`. Takes `true`, `false` or `auto`; `false` also ignores the file's other transcript settings. An invalid value warns and the close proceeds without a transcript. Set it again when retrying a keyed close that used it. |
+| `KATA_TRANSCRIPT_AGENT` | Agent name for an explicit `KATA_TRANSCRIPT_SESSION_ID` in `kata close`, using the token rules above; setting it skips variable discovery, and an agent alone warns and skips attachment. Preserves the original agent when replaying a keyed close from another shell. |
+| `KATA_TRANSCRIPT_SESSION_ID` | Explicit closing session ID for `kata close`. Used only when close transcript attachment is enabled; overrides the configured session variables. |
 | `KATA_INBOX_USER` | Exact actor or `actor/teammate` inbox address for `kata inbox` when `--for` is omitted and the TUI Attention view (`T`), which otherwise falls back to the authenticated actor. It does not set attribution and is independent of `KATA_AUTHOR` and `KATA_TEAMMATE`. |
 | `KATA_SERVER` | Explicit daemon endpoint: HTTP(S), or `unix:///absolute/path/daemon.sock`. Skips local discovery and auto-start. |
 | `KATA_AUTH_TOKEN` | Bearer token for daemon API auth. |

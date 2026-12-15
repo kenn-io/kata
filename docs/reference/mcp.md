@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-12-14
+last_edited: 2026-12-15
 ---
 
 # Model Context Protocol server
@@ -462,6 +462,14 @@ at most 100 comments. Create and comment calls require idempotency keys, while
 `kata_close` accepts an optional `idempotency_key` for safe retries and an
 optional `revision` for a conditional close; an exact retry returns the
 original close event in the mutation output.
+
+To link a close to the calling session, pass an optional `transcript` argument
+to `kata_close`, for example `{"agent":"pi","session_id":"session-1"}`.
+`claude` and `codex` require a UUID. Invalid sessions and caller-supplied URLs
+are rejected before the close. Only the
+[closing-session settings](configuration.md#closing-session-transcripts)
+read by `kata mcp serve` can enable recording or supply an AgentsView base URL.
+MCP never infers a session. Keep the same agent and session ID on keyed retries.
 
 `kata_token_create`, recurrence creation, `kata_storage_import`, `kata_lease`,
 and `kata_sync_once` are annotated non-idempotent. The first two mint a new

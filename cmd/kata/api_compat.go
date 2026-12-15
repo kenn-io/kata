@@ -15,37 +15,34 @@ import (
 )
 
 const (
-	apiVersionCronValidate              = api.CronValidateAPIVersion
-	apiVersionCronDelivery              = "0.119.0"
-	apiVersionSearchStatus              = "0.20.0"
-	apiVersionListSort                  = "0.21.0"
-	apiVersionDiscoveryPagination       = "0.27.0"
-	apiVersionMoveDryRun                = "0.23.0"
-	apiVersionMoveSubtree               = "0.35.0"
-	apiVersionCloseTranscript           = "0.26.0"
-	apiVersionTranscriptSelection       = "0.52.0"
-	apiVersionOtherAgentCloseTranscript = "0.34.0"
-	apiVersionDocbankAttachmentLink     = "0.38.0"
-	apiVersionDocbankAttachmentReuse    = "0.47.0"
-	apiVersionDocbankKeyHealth          = "0.44.0"
-	apiVersionDocbankProbe              = "0.54.0"
-	apiVersionFederationProjectLookup   = "0.49.0"
-	apiVersionEffectiveCloseEventUID    = "0.40.0"
-	apiVersionFileEvidence              = "0.127.0"
-	apiVersionInitNameFromRemote        = "0.129.0"
-	apiVersionInitNameFromLocalPath     = "0.133.0"
-	apiVersionCommentLinks              = "0.28.0"
-	apiVersionNotifyGuards              = "0.78.0"
-	apiVersionNotifyFollowUp            = "0.120.0"
-	apiVersionReadyAndSearchFilters     = "0.8.0"
-	apiVersionReadyPrioritySort         = "0.41.0"
-	apiVersionGlobalListFilters         = "0.9.0"
-	apiVersionDeleteReason              = "0.73.0"
-	apiVersionCronHistory               = "0.86.0"
-	apiVersionCronAccess                = "0.128.0"
-	apiVersionCronRunStatusFilter       = cron.APIVersionRunStatusFilter
-	apiVersionCronReap                  = "0.108.0"
-	apiVersionHeldWorkflowUIDs          = api.CronHeldWorkflowsAPIVersion
+	apiVersionCronValidate            = api.CronValidateAPIVersion
+	apiVersionCronDelivery            = "0.119.0"
+	apiVersionSearchStatus            = "0.20.0"
+	apiVersionListSort                = "0.21.0"
+	apiVersionDiscoveryPagination     = "0.27.0"
+	apiVersionMoveDryRun              = "0.23.0"
+	apiVersionMoveSubtree             = "0.35.0"
+	apiVersionDocbankAttachmentLink   = "0.38.0"
+	apiVersionDocbankAttachmentReuse  = "0.47.0"
+	apiVersionDocbankKeyHealth        = "0.44.0"
+	apiVersionDocbankProbe            = "0.54.0"
+	apiVersionFederationProjectLookup = "0.49.0"
+	apiVersionEffectiveCloseEventUID  = "0.40.0"
+	apiVersionFileEvidence            = "0.127.0"
+	apiVersionInitNameFromRemote      = "0.129.0"
+	apiVersionInitNameFromLocalPath   = "0.133.0"
+	apiVersionCommentLinks            = "0.28.0"
+	apiVersionNotifyGuards            = "0.78.0"
+	apiVersionNotifyFollowUp          = "0.120.0"
+	apiVersionReadyAndSearchFilters   = "0.8.0"
+	apiVersionReadyPrioritySort       = "0.41.0"
+	apiVersionGlobalListFilters       = "0.9.0"
+	apiVersionDeleteReason            = "0.73.0"
+	apiVersionCronHistory             = "0.86.0"
+	apiVersionCronAccess              = "0.128.0"
+	apiVersionCronRunStatusFilter     = cron.APIVersionRunStatusFilter
+	apiVersionCronReap                = "0.108.0"
+	apiVersionHeldWorkflowUIDs        = api.CronHeldWorkflowsAPIVersion
 	// Inbox watch requires compact issue rows and complete cursor pagination.
 	apiVersionInboxWatch = "0.43.0"
 	// apiVersionMCPServer is the oldest daemon the native MCP server can
@@ -81,6 +78,24 @@ func requireDaemonAPIVersionHealth(
 	client *http.Client,
 	baseURL, required, feature string,
 ) (daemonAPIHealth, error) {
+	health, err := readDaemonAPIHealth(ctx, client, baseURL)
+	if err != nil {
+		return daemonAPIHealth{}, err
+	}
+	reported := strings.TrimSpace(health.APISchemaVersion)
+	compatible, valid := apiVersionAtLeast(reported, required)
+	if valid && compatible {
+		return health, nil
+	}
+	return daemonAPIHealth{}, &cliError{
+		Message:  daemonAPITooOldMessage(feature, required, reported),
+		Kind:     kindValidation,
+		Code:     "daemon_api_too_old",
+		ExitCode: ExitValidation,
+	}
+}
+
+func readDaemonAPIHealth(ctx context.Context, client *http.Client, baseURL string) (daemonAPIHealth, error) {
 	apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
 	if err != nil {
 		return daemonAPIHealth{}, err
@@ -97,17 +112,7 @@ func requireDaemonAPIVersionHealth(
 	if err := json.Unmarshal(body, &health); err != nil {
 		return daemonAPIHealth{}, fmt.Errorf("decode daemon API version: %w", err)
 	}
-	reported := strings.TrimSpace(health.APISchemaVersion)
-	compatible, valid := apiVersionAtLeast(reported, required)
-	if valid && compatible {
-		return health, nil
-	}
-	return daemonAPIHealth{}, &cliError{
-		Message:  daemonAPITooOldMessage(feature, required, reported),
-		Kind:     kindValidation,
-		Code:     "daemon_api_too_old",
-		ExitCode: ExitValidation,
-	}
+	return health, nil
 }
 
 // daemonAPITooOldMessage tells the user a daemon's API predates feature.

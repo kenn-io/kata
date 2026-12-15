@@ -16,6 +16,7 @@ import (
 	"golang.org/x/time/rate"
 
 	"go.kenn.io/kata/internal/commentref"
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/mcpicon"
 	"go.kenn.io/kata/internal/notification"
@@ -66,6 +67,7 @@ type Options struct {
 	ProjectID         int64
 	ProjectName       string
 	Teammate          string
+	CloseTranscript   config.CloseTranscriptConfig
 	Actor             string
 	Version           string
 	StorageAdmin      *storageadmin.Admin
@@ -1001,16 +1003,24 @@ type Evidence struct {
 	IssueRef     string              `json:"issue_ref,omitempty" jsonschema:"Target issue for duplicate-of or superseded-by evidence"`
 }
 
+// CloseTranscriptInput identifies the calling session. Only client settings
+// may supply a locator.
+type CloseTranscriptInput struct {
+	Agent     string `json:"agent"`
+	SessionID string `json:"session_id"`
+}
+
 // CloseInput makes the completion assertion explicit.
 type CloseInput struct {
 	ContributionInput
-	Ref            string     `json:"ref" jsonschema:"Issue reference; use project#ref in multi-project mode"`
-	Reason         string     `json:"reason" jsonschema:"Close reason: done, wontfix, duplicate, superseded, or audit-no-change"`
-	Message        string     `json:"message" jsonschema:"Substantive completion message"`
-	Evidence       []Evidence `json:"evidence" jsonschema:"Typed evidence that supports the close"`
-	DryRun         bool       `json:"dry_run,omitempty" jsonschema:"Validate the close without changing the issue"`
-	IdempotencyKey string     `json:"idempotency_key,omitempty" jsonschema:"Stable unique key for safe retries"`
-	Revision       *int64     `json:"revision,omitempty" jsonschema:"Expected current issue revision for a conditional close"`
+	Transcript     *CloseTranscriptInput `json:"transcript,omitempty" jsonschema:"Closing agent session; recorded when close transcripts are enabled"`
+	Ref            string                `json:"ref" jsonschema:"Issue reference; use project#ref in multi-project mode"`
+	Reason         string                `json:"reason" jsonschema:"Close reason: done, wontfix, duplicate, superseded, or audit-no-change"`
+	Message        string                `json:"message" jsonschema:"Substantive completion message"`
+	Evidence       []Evidence            `json:"evidence" jsonschema:"Typed evidence that supports the close"`
+	DryRun         bool                  `json:"dry_run,omitempty" jsonschema:"Validate the close without changing the issue"`
+	IdempotencyKey string                `json:"idempotency_key,omitempty" jsonschema:"Stable unique key for safe retries"`
+	Revision       *int64                `json:"revision,omitempty" jsonschema:"Expected current issue revision for a conditional close"`
 }
 
 // ReopenInput reactivates closed work.

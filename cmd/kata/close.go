@@ -341,22 +341,6 @@ func runActionWithHeaders(
 	if err != nil {
 		return err
 	}
-	if action == "close" {
-		unconfigured := false
-		if evidence, ok := body["evidence"].([]api.Evidence); ok && len(evidence) > 0 {
-			ref, selection, noEntry := prepareCloseTranscript(ctx, cmd, baseURL, pid, issue, headers["Idempotency-Key"] != "")
-			unconfigured = noEntry
-			if ref != nil {
-				body["transcript"] = ref
-				if selection != nil {
-					body["transcript_selection"] = selection
-				}
-			}
-		}
-		if err := dropUnrecordedTranscript(ctx, cmd, client, baseURL, body, unconfigured, headers["Idempotency-Key"] != ""); err != nil {
-			return err
-		}
-	}
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return err
@@ -368,6 +352,13 @@ func runActionWithHeaders(
 		var payload generated.CloseIssueBody
 		if err := json.Unmarshal(encoded, &payload); err != nil {
 			return err
+		}
+		if len(payload.Evidence) > 0 {
+			keyed := headers["Idempotency-Key"] != ""
+			candidate := prepareCloseTranscript(ctx, cmd, baseURL, pid, issue, keyed)
+			if err := attachCloseTranscript(ctx, cmd, client, baseURL, &payload, candidate, keyed); err != nil {
+				return err
+			}
 		}
 		options := &generated.CloseIssueRequestOptions{
 			PathParams: &generated.CloseIssuePath{ProjectID: pid, Ref: issue.RefForAPI}, Body: &payload,
