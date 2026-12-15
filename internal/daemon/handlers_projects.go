@@ -941,7 +941,10 @@ func derivedInitName(ctx context.Context, store db.Storage, info config.AliasInf
 		var parts []string
 		for _, part := range strings.Split(path, sep) {
 			part = strings.TrimSpace(part)
-			if part != "" && !(len(part) == 2 && part[1] == ':' && sep == `\`) {
+			if len(parts) == 0 && len(part) == 2 && part[1] == ':' && sep == `\` {
+				part = strings.TrimSuffix(part, ":")
+			}
+			if part != "" {
 				parts = append(parts, part)
 			}
 		}
@@ -949,9 +952,12 @@ func derivedInitName(ctx context.Context, store db.Storage, info config.AliasInf
 			candidates = append(candidates, strings.Join(parts[i:], "-"))
 		}
 	}
+	if len(candidates) == 0 {
+		return "", api.NewError(400, "validation", "alias has no usable path segment", "", nil)
+	}
 	for _, name := range candidates {
 		if err := config.ValidateProjectName(name); err != nil {
-			return "", api.NewError(400, "validation", err.Error(), "", nil)
+			continue
 		}
 		project, err := store.ProjectByName(ctx, name)
 		if errors.Is(err, db.ErrNotFound) {
