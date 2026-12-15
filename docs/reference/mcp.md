@@ -235,7 +235,9 @@ a `projects` list and omit the singular `project` field. Multi-project search
 interleaves each project's own ranking (per-project scores are not comparable)
 and reports `mode: "mixed"` when projects resolve different effective search
 modes. On a local stdio connection started in a linked repository, issue creation
-defaults to that repository's project when it's in scope. Otherwise, issue
+defaults to that repository's project when it's in scope. A daemon older than
+API `0.132.0` can't record a new repository link, so the omitted-`project` call
+fails there unless the link already exists. Otherwise, issue
 creation requires an explicit `project` in multi-project mode. Other
 project-selected writes also require an explicit `project` in multi-project mode.
 Project administration (create, rename,

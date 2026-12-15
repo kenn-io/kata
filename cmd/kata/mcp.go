@@ -404,11 +404,12 @@ func mcpCreateProjectHooks(scope *mcpserver.Scope, httpAddress string, a daemonA
 }
 
 // linkAcceptedCreateProject records no link through a daemon too old to take
-// a project ID, because it would pick the project by name.
+// a project ID, because it would pick the project by name. It fails if that
+// would leave the workspace's repository alias unrecorded.
 func linkAcceptedCreateProject(a daemonAPI, start string, id int64) error {
 	err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, apiVersionAliasProjectID, "linking a repository")
 	if tooOld, ok := errors.AsType[*cliError](err); ok && tooOld.Code == "daemon_api_too_old" {
-		return nil
+		return requireRecordedAlias(a, start, id, tooOld)
 	}
 	if err != nil {
 		return err
@@ -416,39 +417,61 @@ func linkAcceptedCreateProject(a daemonAPI, start string, id int64) error {
 	return linkCreateProjectAlias(a, start, id)
 }
 
-// linkCreateProjectAlias attaches an unknown repository alias to the
-// accepted project, so a later rename keeps it. It never rewrites .kata.toml.
-func linkCreateProjectAlias(a daemonAPI, start string, id int64) error {
-	body, _, err := buildResolveRequest(a.ctx, start)
-	if err != nil {
+// requireRecordedAlias returns tooOld unless the create loses no repository
+// identity: there is no alias, or it already points at the accepted project.
+func requireRecordedAlias(a daemonAPI, start string, id int64, tooOld *cliError) error {
+	_, alias, err := createRepositoryAlias(a.ctx, start)
+	if err != nil || alias == nil {
 		return err
+	}
+	linked, err := resolveProjectByBody(a, &generated.ResolveProjectBody{Alias: alias})
+	if err == nil && linked.ID == id {
+		return nil
+	}
+	tooOld.Message += ", or pass project"
+	return tooOld
+}
+
+// createRepositoryAlias returns the workspace's project name and repository
+// alias. The alias is nil unless the workspace has both.
+func createRepositoryAlias(ctx context.Context, start string) (string, *generated.AliasInput, error) {
+	body, _, err := buildResolveRequest(ctx, start)
+	if err != nil {
+		return "", nil, err
 	}
 	name, _ := body["name"].(string)
 	alias, _ := body["alias"].(map[string]any)
 	if name == "" || alias == nil {
-		return nil
+		return name, nil, nil
 	}
 	identity, _ := alias["identity"].(string)
 	kind, _ := alias["kind"].(string)
-	_, err = resolveProjectByBody(a, &generated.ResolveProjectBody{Name: &name, Alias: &generated.AliasInput{Identity: identity, Kind: kind, ProjectID: &id}})
+	return name, &generated.AliasInput{Identity: identity, Kind: kind}, nil
+}
+
+// linkCreateProjectAlias attaches an unknown repository alias to the
+// accepted project, so a later rename keeps it. It never rewrites .kata.toml.
+func linkCreateProjectAlias(a daemonAPI, start string, id int64) error {
+	name, alias, err := createRepositoryAlias(a.ctx, start)
+	if err != nil || alias == nil {
+		return err
+	}
+	alias.ProjectID = &id
+	_, err = resolveProjectByBody(a, &generated.ResolveProjectBody{Name: &name, Alias: alias})
 	return err
 }
 
 // resolveScopedCreateProjectID resolves an existing alias or project without
 // attaching an unknown alias before the create's scope check.
 func resolveScopedCreateProjectID(a daemonAPI, start string) (int64, error) {
-	body, _, err := buildResolveRequest(a.ctx, start)
+	name, alias, err := createRepositoryAlias(a.ctx, start)
 	if err != nil {
 		return 0, err
 	}
-	name, _ := body["name"].(string)
-	alias, _ := body["alias"].(map[string]any)
-	if name == "" || alias == nil {
+	if alias == nil {
 		return resolveCreateProjectID(a, start)
 	}
-	identity, _ := alias["identity"].(string)
-	kind, _ := alias["kind"].(string)
-	linked, err := resolveProjectByBody(a, &generated.ResolveProjectBody{Alias: &generated.AliasInput{Identity: identity, Kind: kind}})
+	linked, err := resolveProjectByBody(a, &generated.ResolveProjectBody{Alias: alias})
 	var cliErr *cliError
 	if err != nil && (!errors.As(err, &cliErr) || (cliErr.HTTPStatus != http.StatusNotFound && (cliErr.HTTPStatus != http.StatusBadRequest || cliErr.Code != "validation" || !strings.HasPrefix(cliErr.Message, "every project name derived from ")))) {
 		return 0, err
