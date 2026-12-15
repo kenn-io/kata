@@ -538,7 +538,7 @@ func TestSearchEmptyCatalogHasNoEveryWordHint(t *testing.T) {
 }
 
 func TestCreateTargetUsesLinkedProjectIdentity(t *testing.T) {
-	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, map[string]any{"projects": []any{
 			map[string]any{"id": 1, "uid": "01HAAAAAAAAAAAAAAAAAAAAAAA", "name": "renamed-project", "metadata": map[string]any{}, "revision": 1, "created_at": "2026-08-11T00:00:00Z"},
 			map[string]any{"id": 2, "uid": "01HBBBBBBBBBBBBBBBBBBBBBBB", "name": "other-project", "metadata": map[string]any{}, "revision": 1, "created_at": "2026-08-11T00:00:00Z"},

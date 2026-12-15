@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1126,16 +1127,15 @@ func (h toolHandlers) readProjects(ctx context.Context, selector string) ([]Proj
 func (h toolHandlers) issueCreateTarget(ctx context.Context, selector string) (ProjectIdentity, error) {
 	if h.options.Scope.Mode() != ScopeBound && strings.TrimSpace(selector) == "" && h.options.ResolveCreateProject != nil {
 		id, err := h.options.ResolveCreateProject(ctx)
-		if err == nil {
-			projects, err := h.options.Scope.Projects(ctx, h.options.Client, false)
-			if err != nil {
-				return ProjectIdentity{}, err
-			}
-			for _, project := range projects {
-				if project.ID == id {
-					return project, nil
-				}
-			}
+		if err != nil {
+			return ProjectIdentity{}, fmt.Errorf("multi-project operations require project: %w", err)
+		}
+		projects, err := h.options.Scope.Projects(ctx, h.options.Client, false)
+		if err != nil {
+			return ProjectIdentity{}, err
+		}
+		if i := slices.IndexFunc(projects, func(p ProjectIdentity) bool { return p.ID == id }); i >= 0 {
+			return projects[i], nil
 		}
 	}
 	return h.createTarget(ctx, selector)
