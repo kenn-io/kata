@@ -98,6 +98,29 @@ describe('SearchSettings', () => {
     expect(screen.getByText('On', { exact: true })).not.toBeNull()
   })
 
+  test('accepts an earlier successful read when a newer read fails', async () => {
+    vi.useFakeTimers()
+    let finishEarlier!: (response: Response) => void
+    setGeneratedFetch(
+      vi
+        .fn<typeof fetch>()
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finishEarlier = resolve
+            }),
+        )
+        .mockRejectedValue(new Error('disconnected')),
+    )
+    renderSettings()
+    await settle()
+    window.dispatchEvent(new Event('focus'))
+    await settle()
+    finishEarlier(Response.json(status({ provider: 'built_in' })))
+    await settle()
+    expect(screen.getByText('On', { exact: true })).not.toBeNull()
+  })
+
   test.each([
     [true, undefined],
     [false, undefined],
