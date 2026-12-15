@@ -438,6 +438,14 @@
     font-size: var(--font-size-md);
   }
 
+  @media (min-width: 641px) {
+    /* The button is taller than the title's line, so the row keeps the part
+       that overhangs below it, and a failure sits the usual distance under it. */
+    .turn-off {
+      margin-block-end: max(0px, calc((var(--control-height-sm) - 1lh) / 2));
+    }
+  }
+
   @media (max-width: 640px) {
     .has-turn-off {
       grid-template-columns: minmax(0, 1fr);
