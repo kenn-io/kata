@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"io"
 	"reflect"
 	"slices"
 	"strings"
@@ -68,6 +69,7 @@ type Options struct {
 	ProjectName       string
 	Teammate          string
 	Transcript        config.CloseTranscriptConfig
+	Stderr            io.Writer
 	Actor             string
 	Version           string
 	StorageAdmin      *storageadmin.Admin

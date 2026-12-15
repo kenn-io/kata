@@ -72,7 +72,26 @@ func prepareEventTranscript(ctx context.Context, cmd *cobra.Command, project *pr
 		return nil, nil, nil
 	}
 	a := project.api
-	if err := requireDaemonAPIVersion(ctx, a.client, a.baseURL, apiVersionEventTranscript, cmd.Name()+" transcript"); err != nil {
+	target := cfg.Target(project.name)
+	var projectID *int64
+	if issue != nil && len(cfg.Project) > 0 {
+		current, err := hydrateRefWithQualified(ctx, a.baseURL, project.id, *issue, false)
+		if err != nil || current.CurrentProjectID == 0 || current.ProjectName == "" {
+			if !cfg.ForceEnabled() {
+				warnTranscript(cmd, "project unavailable; skipping attachment")
+				return nil, nil, nil
+			}
+			warnTranscript(cmd, "project unavailable; omitting the AgentsView URL")
+			target.AgentsViewURL = ""
+		} else {
+			target = cfg.Target(current.ProjectName)
+			projectID = &current.CurrentProjectID
+		}
+	}
+	if *target.Mode == config.CloseTranscriptOff {
+		return nil, nil, nil
+	}
+	if err := requireDaemonAPIVersion(ctx, a.client, a.baseURL, transcript.EventAPIVersion, cmd.Name()+" transcript"); err != nil {
 		tooOld, ok := errors.AsType[*cliError](err)
 		if !ok || tooOld.Code != "daemon_api_too_old" {
 			return nil, nil, err
@@ -81,24 +100,6 @@ func prepareEventTranscript(ctx context.Context, cmd *cobra.Command, project *pr
 		return nil, nil, nil
 	}
 	session := &generated.Transcript{Agent: generated.TranscriptAgent(ref.Agent), SessionID: ref.SessionID}
-	name := project.name
-	var projectID *int64
-	if issue != nil && len(cfg.Project) > 0 {
-		current, err := hydrateRefWithQualified(ctx, a.baseURL, project.id, *issue, false)
-		if err != nil || current.CurrentProjectID == 0 || current.ProjectName == "" {
-			if cfg.ForceEnabled() {
-				warnTranscript(cmd, "project unavailable; attaching the session identifier only")
-				return session, nil, nil
-			}
-			warnTranscript(cmd, "project unavailable; skipping attachment")
-			return nil, nil, nil
-		}
-		name, projectID = current.ProjectName, &current.CurrentProjectID
-	}
-	target := cfg.Target(name)
-	if *target.Mode == config.CloseTranscriptOff {
-		return nil, nil, nil
-	}
 	if target.AgentsViewURL != "" {
 		link, err := ref.Link(target.AgentsViewURL)
 		if err != nil {

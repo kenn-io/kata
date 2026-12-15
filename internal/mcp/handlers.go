@@ -506,11 +506,7 @@ func (h toolHandlers) eventTranscript(ctx context.Context, input *TranscriptInpu
 	if !cfg.AnyEnabled() {
 		return nil, nil, nil
 	}
-	ok, err := h.daemonSupportsAPIVersion(ctx, "0.135.0")
-	if err != nil || !ok {
-		return nil, nil, err
-	}
-	out := &generated.Transcript{Agent: generated.TranscriptAgent(session.Agent), SessionID: session.SessionID}
+	target := cfg.Target(project.Name)
 	var projectID *int64
 	if ref != "" && len(cfg.Project) > 0 {
 		shown, err := h.options.Client.ShowIssue(ctx, &generated.ShowIssueRequestOptions{
@@ -520,17 +516,29 @@ func (h toolHandlers) eventTranscript(ctx context.Context, input *TranscriptInpu
 			project, err = h.currentIssueProject(ctx, project, issueFromShow(shown.Issue))
 		}
 		if err != nil || project.ID == 0 || project.Name == "" {
-			if cfg.ForceEnabled() {
-				return out, nil, nil
+			if !cfg.ForceEnabled() {
+				return nil, nil, nil
 			}
-			return nil, nil, nil
+			target.AgentsViewURL = ""
+		} else {
+			target = cfg.Target(project.Name)
+			projectID = &project.ID
 		}
-		projectID = &project.ID
 	}
-	target := cfg.Target(project.Name)
 	if *target.Mode == config.CloseTranscriptOff {
 		return nil, nil, nil
 	}
+	ok, err := h.daemonSupportsAPIVersion(ctx, transcript.EventAPIVersion)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !ok {
+		if h.options.Stderr != nil {
+			_, _ = fmt.Fprintf(h.options.Stderr, "mcp: transcript: requires daemon API %s or newer; skipping attachment\n", transcript.EventAPIVersion)
+		}
+		return nil, nil, nil
+	}
+	out := &generated.Transcript{Agent: generated.TranscriptAgent(session.Agent), SessionID: session.SessionID}
 	if target.AgentsViewURL != "" {
 		if link, err := session.Link(target.AgentsViewURL); err == nil {
 			out.URL = &link

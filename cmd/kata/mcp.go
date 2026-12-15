@@ -176,6 +176,7 @@ func newMCPServeCmd() *cobra.Command {
 					Actor:             actor,
 					Teammate:          handle,
 					Transcript:        transcriptConfig,
+					Stderr:            command.ErrOrStderr(),
 					Version:           version.Version,
 					StorageAdmin:      storage,
 					EnableTokenAdmin:  enableTokenAdmin,

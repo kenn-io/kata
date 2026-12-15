@@ -43,10 +43,12 @@ func TestEventTranscriptRequests(t *testing.T) {
 		{"default off", "", "", "", false},
 		{"enabled", "", "true", "", true},
 		{"old daemon", "", "auto", "0.135.0", false},
+		{"opted out", "[close.transcript]\nenabled=true\n[close.transcript.project.example]\nenabled=false", "", "", false},
 		{"no session", "[close.transcript.project.example]\nenabled='auto'", "", "", false},
 		{"bound", "[close.transcript.project.example]\nenabled=true", "", "", true},
 		{"failed lookup", "[close.transcript.project.example]\nenabled=true", "", "project unavailable", false},
 		{"forced lookup", "[close.transcript.project.example]\nagentsview_url='https://example.test'", "true", "project unavailable", true},
+		{"forced lookup old daemon", "[close.transcript.project.example]\nagentsview_url='https://example.test'", "true", "0.135.0", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			transcriptProjectConfig(t, tc.config)
@@ -62,17 +64,21 @@ func TestEventTranscriptRequests(t *testing.T) {
 				requests = append(requests, r.URL.Path)
 				switch {
 				case r.URL.Path == "/api/v1/health":
-					if tc.name == "old daemon" {
+					if tc.name == "opted out" {
+						http.Error(w, "unavailable", http.StatusServiceUnavailable)
+						return
+					}
+					if strings.HasSuffix(tc.name, "old daemon") {
 						_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.134.0"}`))
 						return
 					}
 					_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.135.0"}`))
 				case r.URL.Path == "/api/v1/projects/resolve":
 					_, _ = w.Write([]byte(`{"project":{"id":1,"name":"example"}}`))
-				case tc.name == "bound" && r.URL.Path == "/api/v1/projects/1/issues/abc1":
+				case (tc.name == "bound" || tc.name == "opted out") && r.URL.Path == "/api/v1/projects/1/issues/abc1":
 					_, _ = w.Write([]byte(`{"issue":{"project_id":1,"short_id":"abc1"}}`))
 				case r.Method == http.MethodGet:
-					http.Error(w, "unavailable", 503)
+					http.Error(w, "unavailable", http.StatusServiceUnavailable)
 				case strings.HasSuffix(r.URL.Path, "/comments"), strings.HasSuffix(r.URL.Path, "/issues"):
 					if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
 						t.Error(err)
@@ -84,7 +90,7 @@ func TestEventTranscriptRequests(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 			for _, args := range [][]string{{"comment", "abc1", "-m", "Finding"}, {"create", "An issue"}} {
-				if args[0] == "create" && tc.warning == "project unavailable" {
+				if args[0] == "create" && strings.Contains(tc.name, "lookup") {
 					continue
 				}
 				requests = nil
@@ -95,6 +101,11 @@ func TestEventTranscriptRequests(t *testing.T) {
 				if tc.warning != "" {
 					require.Contains(t, stderr, args[0]+": transcript:")
 					require.Contains(t, stderr, tc.warning)
+				} else {
+					require.NotContains(t, stderr, "transcript:")
+				}
+				if tc.name == "opted out" || tc.name == "failed lookup" {
+					require.NotContains(t, requests, "/api/v1/health")
 				}
 				if tc.name == "default off" || tc.name == "no session" {
 					require.Len(t, requests, 1)

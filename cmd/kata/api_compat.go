@@ -22,7 +22,6 @@ const (
 	apiVersionDiscoveryPagination       = "0.27.0"
 	apiVersionMoveDryRun                = "0.23.0"
 	apiVersionMoveSubtree               = "0.35.0"
-	apiVersionEventTranscript           = "0.135.0"
 	apiVersionCloseTranscript           = "0.26.0"
 	apiVersionTranscriptSelection       = "0.52.0"
 	apiVersionOtherAgentCloseTranscript = "0.34.0"

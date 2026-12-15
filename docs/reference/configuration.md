@@ -45,14 +45,17 @@ inherits `enabled` if you omit it and uses its own `agentsview_url`.
 If the URL is empty, omitted, or invalid, Kata records only the session
 identifier. To omit a project's transcript, set its `enabled` key to `false`.
 
-Transcript attachment on create and comment needs HTTP API `0.135.0`.
-On older daemons the CLI warns and writes without the session. With project
-entries and a session, the CLI resolves the project first. It sends the
-write to a numeric project ID, without alias headers or a second workspace
-binding repair step. A project that opts out receives no session. If the CLI cannot look
-up the issue's current project, it omits the session unless a process
-override enables it, in which case it sends only the agent and session ID.
-If the issue moves after selection, retry the `issue_moved` conflict.
+With project entries and a session, the CLI resolves the project before
+creating an issue or adding a comment. It sends the write to a numeric
+project ID, without alias headers or a second workspace binding repair step.
+If the project opts out, the CLI skips the transcript version check and
+writes without a session. If the CLI cannot look up the issue's current
+project, it omits the session unless a process override enables it. With
+that override, it sends only the agent and session ID.
+
+Attaching a session on create or comment requires HTTP API `0.135.0`.
+On older daemons the CLI warns and writes without the session. If the issue
+moves after selection, retry the `issue_moved` conflict.
 Keyed create and comment retries can change or omit the session and retain
 the original event. Follow-up comments from `edit --comment` and
 `close --comment` carry no session.

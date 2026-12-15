@@ -315,9 +315,11 @@ The server validates the pair and never infers a session from its environment.
 `kata mcp serve` reads [transcript settings](configuration.md#closing-session-transcripts)
 once at startup. With `true` or `"auto"` it uses the configured AgentsView
 base for the destination project. Comment settings follow the issue across
-moves. Attachment is off by default, on the daemon's built-in `/mcp` mount
-and with daemons older than API `0.135.0`. Tool replies summarize events
-without the transcript. A keyed retry preserves the original session.
+moves. Attachment is off by default and always off on the daemon's built-in
+`/mcp` mount. Only an enabled attachment needs a version check. If the daemon
+predates API `0.135.0`, `kata mcp serve` warns on stderr and writes without
+the session. Tool replies summarize events without the transcript. A keyed
+retry preserves the original session.
 
 ## Exhaustive issue discovery
 

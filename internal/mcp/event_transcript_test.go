@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"bytes"
 	"encoding/json"
 	"testing"
 
@@ -18,7 +19,9 @@ func TestEventTranscriptTools(t *testing.T) {
 	scope, err := NewAllowlistScope([]ProjectIdentity{{ID: source.ID, UID: source.UID, Name: source.Name}, {ID: target.ID, UID: target.UID, Name: target.Name}})
 	require.NoError(t, err)
 	off := config.CloseTranscriptOff
+	var stderr bytes.Buffer
 	server, err := New(Options{Client: wrapped.client, Scope: scope, Actor: "worker", Version: "test",
+		Stderr: &stderr,
 		Transcript: config.CloseTranscriptConfig{Mode: config.CloseTranscriptAuto, AgentsViewURL: "https://viewer.example", Project: map[string]config.CloseTranscriptTarget{
 			target.Name: {Mode: &off},
 		}},
@@ -70,14 +73,22 @@ func TestEventTranscriptTools(t *testing.T) {
 	wrapped.requestsMu.Unlock()
 	call(a, "kata_comment", "old", source.Name, one, false)
 	call(a, "kata_create", "old-create", source.Name, one, false)
+	const warning = "mcp: transcript: requires daemon API 0.135.0 or newer; skipping attachment\n"
+	require.Equal(t, warning+warning, stderr.String())
+	stderr.Reset()
 	wrapped.requestsMu.Lock()
-	wrapped.healthAPIVersion = ""
+	wrapped.requests = nil
 	wrapped.requestsMu.Unlock()
 	call(a, "kata_create", "opt-out", target.Name, one, false)
 	issue, err = store.IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
 	mcpMoveOutside(t, store, source, target, issue)
 	call(b, "kata_comment", "moved", source.Name, two, false)
+	wrapped.requestsMu.Lock()
+	requests := wrapped.requests
+	wrapped.requestsMu.Unlock()
+	require.NotContains(t, requests, "GET /api/v1/health")
+	require.Empty(t, stderr.String())
 
 	recorded := map[string]string{}
 	for _, p := range []db.Project{source, target} {
@@ -109,4 +120,31 @@ func TestEventTranscriptTools(t *testing.T) {
 		"missing-kata_create": "", "missing-kata_comment": "", "disabled-kata_create": "", "disabled-kata_comment": "",
 		"old": "", "old-create": "", "opt-out": "", "moved": "",
 	}, recorded)
+}
+
+func TestEventTranscriptForcedLookupFailure(t *testing.T) {
+	t.Setenv("KATA_HOME", t.TempDir())
+	t.Setenv("KATA_CLOSE_TRANSCRIPT_ENABLED", "true")
+	cfg, err := config.ReadCloseTranscriptConfig()
+	require.NoError(t, err)
+	_, wrapped, _, source, _, _, _ := mcpFixedScopeFixture(t)
+	cfg.Project = map[string]config.CloseTranscriptTarget{source.Name: {AgentsViewURL: "https://viewer.example"}}
+	var stderr bytes.Buffer
+	h := toolHandlers{options: Options{Client: wrapped.client, Transcript: cfg, Stderr: &stderr}}
+	input := &TranscriptInput{Agent: "example", SessionID: "one"}
+	project := ProjectIdentity{ID: source.ID, Name: source.Name}
+	session, guard, err := h.eventTranscript(t.Context(), input, project, "missing-ref")
+	require.NoError(t, err)
+	require.Nil(t, guard)
+	require.NotNil(t, session)
+	require.Equal(t, input.SessionID, session.SessionID)
+	require.Nil(t, session.URL)
+	wrapped.requestsMu.Lock()
+	wrapped.healthAPIVersion = "0.134.0"
+	wrapped.requestsMu.Unlock()
+	session, guard, err = h.eventTranscript(t.Context(), input, project, "missing-ref")
+	require.NoError(t, err)
+	require.Nil(t, guard)
+	require.Nil(t, session)
+	require.Contains(t, stderr.String(), "0.135.0")
 }
