@@ -491,6 +491,12 @@ func (h toolHandlers) show(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 	}, nil
 }
 
+func (h toolHandlers) warnTranscript(message string) {
+	if h.options.Stderr != nil {
+		_, _ = fmt.Fprintln(h.options.Stderr, "mcp: transcript:", message)
+	}
+}
+
 // eventTranscript uses only the calling tool's explicit session. A comment
 // may be routed through a former project, so bind project-specific consent
 // to the current project before submitting the write.
@@ -517,8 +523,10 @@ func (h toolHandlers) eventTranscript(ctx context.Context, input *TranscriptInpu
 		}
 		if err != nil || project.ID == 0 || project.Name == "" {
 			if !cfg.ForceEnabled() {
+				h.warnTranscript("project unavailable; skipping attachment")
 				return nil, nil, nil
 			}
+			h.warnTranscript("project unavailable; omitting the AgentsView URL")
 			target.AgentsViewURL = ""
 		} else {
 			target = cfg.Target(project.Name)
@@ -533,15 +541,15 @@ func (h toolHandlers) eventTranscript(ctx context.Context, input *TranscriptInpu
 		return nil, nil, err
 	}
 	if !ok {
-		if h.options.Stderr != nil {
-			_, _ = fmt.Fprintf(h.options.Stderr, "mcp: transcript: requires daemon API %s or newer; skipping attachment\n", transcript.EventAPIVersion)
-		}
+		h.warnTranscript("requires daemon API " + transcript.EventAPIVersion + " or newer; skipping attachment")
 		return nil, nil, nil
 	}
 	out := &generated.Transcript{Agent: generated.TranscriptAgent(session.Agent), SessionID: session.SessionID}
 	if target.AgentsViewURL != "" {
 		if link, err := session.Link(target.AgentsViewURL); err == nil {
 			out.URL = &link
+		} else {
+			h.warnTranscript("AgentsView URL invalid; attaching the session identifier only")
 		}
 	}
 	return out, projectID, nil

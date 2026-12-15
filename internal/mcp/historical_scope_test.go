@@ -28,6 +28,7 @@ type mcpMoveBeforeWriteStore struct {
 	requests   []string
 	// healthAPIVersion, when set, replaces the API version /api/v1/health reports.
 	healthAPIVersion string
+	failIssueShow    bool
 }
 
 func (s *mcpMoveBeforeWriteStore) EditIssueAtomic(ctx context.Context, p db.EditIssueAtomicParams) (db.EditIssueAtomicResult, error) {
@@ -69,7 +70,12 @@ func mcpFixedScopeFixture(t *testing.T) (*sqlitestore.Store, *mcpMoveBeforeWrite
 		wrapped.requestsMu.Lock()
 		wrapped.requests = append(wrapped.requests, r.Method+" "+r.URL.Path)
 		version := wrapped.healthAPIVersion
+		failShow := wrapped.failIssueShow
 		wrapped.requestsMu.Unlock()
+		if failShow && r.Method == http.MethodGet && r.URL.Path == fmt.Sprintf("/api/v1/projects/%d/issues/%s", source.ID, issue.ShortID) {
+			http.Error(w, "lookup failed", http.StatusServiceUnavailable)
+			return
+		}
 		if version == "" || r.URL.Path != "/api/v1/health" {
 			handler.ServeHTTP(w, r)
 			return

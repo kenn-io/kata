@@ -75,6 +75,25 @@ func TestEventTranscriptTools(t *testing.T) {
 		call(a, tool, "missing-"+tool, source.Name, nil, false)
 	}
 	wrapped.requestsMu.Lock()
+	wrapped.failIssueShow = true
+	wrapped.requestsMu.Unlock()
+	uid := call(a, "kata_comment", "lookup", source.Name, one, false)
+	wrapped.requestsMu.Lock()
+	wrapped.failIssueShow = false
+	wrapped.requestsMu.Unlock()
+	assert.Equal(t, "mcp: transcript: project unavailable; skipping attachment\n", stderr.String())
+	stderr.Reset()
+	require.Equal(t, uid, call(b, "kata_comment", "lookup", source.Name, two, false))
+
+	badURL := connectTestServerWithOptions(t, Options{Client: wrapped.client, Scope: scope, Actor: "worker", Version: "test",
+		Stderr: &stderr, Transcript: config.CloseTranscriptConfig{Mode: config.CloseTranscriptAuto, AgentsViewURL: "https://viewer.example/?secret=value"},
+	})
+	uid = call(badURL, "kata_create", "bad-url", source.Name, one, false)
+	assert.Equal(t, "mcp: transcript: AgentsView URL invalid; attaching the session identifier only\n", stderr.String())
+	stderr.Reset()
+	require.Equal(t, uid, call(b, "kata_create", "bad-url", source.Name, two, false))
+
+	wrapped.requestsMu.Lock()
 	wrapped.healthAPIVersion = "0.134.0"
 	wrapped.requestsMu.Unlock()
 	call(a, "kata_comment", "old", source.Name, one, false)
@@ -115,7 +134,11 @@ func TestEventTranscriptTools(t *testing.T) {
 			require.NotContains(t, recorded, payload.Key)
 			recorded[payload.Key] = ""
 			if s := payload.Session; s != nil {
-				require.Equal(t, "https://viewer.example/sessions/example/"+s.SessionID, s.URL)
+				if payload.Key == "bad-url" {
+					require.Empty(t, s.URL)
+				} else {
+					require.Equal(t, "https://viewer.example/sessions/example/"+s.SessionID, s.URL)
+				}
 				recorded[payload.Key] = s.SessionID
 			}
 		}
@@ -125,6 +148,7 @@ func TestEventTranscriptTools(t *testing.T) {
 		"second-kata_create": "two", "second-kata_comment": "two",
 		"missing-kata_create": "", "missing-kata_comment": "", "disabled-kata_create": "", "disabled-kata_comment": "",
 		"old": "", "old-create": "", "opt-out": "", "moved": "",
+		"lookup": "", "bad-url": "one",
 	}, recorded)
 }
 
@@ -145,6 +169,8 @@ func TestEventTranscriptForcedLookupFailure(t *testing.T) {
 	require.NotNil(t, session)
 	require.Equal(t, input.SessionID, session.SessionID)
 	require.Nil(t, session.URL)
+	assert.Equal(t, "mcp: transcript: project unavailable; omitting the AgentsView URL\n", stderr.String())
+	stderr.Reset()
 	wrapped.requestsMu.Lock()
 	wrapped.healthAPIVersion = "0.134.0"
 	wrapped.requestsMu.Unlock()

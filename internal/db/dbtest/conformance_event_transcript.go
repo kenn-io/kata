@@ -3,6 +3,7 @@ package dbtest
 import (
 	"encoding/json/v2"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
@@ -16,16 +17,33 @@ func checkEventTranscript(t *testing.T, store db.Storage, backend Backend) error
 	var batch []db.FederationIngestEvent
 	var ids []string
 	for _, session := range []*transcript.Transcript{nil, {Agent: "example", SessionID: "one", URL: "https://viewer.example/sessions/example/one"}} {
+		since := time.Now().Add(-time.Minute)
+		key := "sessionless"
+		if session != nil {
+			key = session.SessionID
+		}
 		issue, created, err := store.CreateIssue(ctx, db.CreateIssueParams{
 			ProjectID: project.ID, Title: "Example", Author: "writer", Transcript: session,
+			IdempotencyKey: key, IdempotencyFingerprint: "create-fingerprint",
 		})
 		require.NoError(t, err)
-		params := db.CreateCommentParams{IssueID: issue.ID, Author: "writer", Body: "Finding", Transcript: session, ExpectedProjectID: project.ID + 1}
+		params := db.CreateCommentParams{
+			IssueID: issue.ID, Author: "writer", Body: "Finding", Transcript: session, ExpectedProjectID: project.ID + 1,
+			IdempotencyKey: "comment", IdempotencyFingerprint: "comment-fingerprint",
+		}
 		_, _, err = store.CreateComment(ctx, params)
 		require.ErrorIs(t, err, db.ErrIssueProjectChanged)
 		params.ExpectedProjectID = project.ID
 		_, commented, err := store.CreateComment(ctx, params)
 		require.NoError(t, err)
+		creation, err := store.LookupIdempotency(ctx, project.ID, key, since)
+		require.NoError(t, err)
+		require.NotNil(t, creation)
+		require.Equal(t, created.Payload, creation.Event.Payload)
+		reply, err := store.LookupCommentIdempotency(ctx, issue.UID, params.IdempotencyKey, since)
+		require.NoError(t, err)
+		require.NotNil(t, reply)
+		require.Equal(t, commented.Payload, reply.Event.Payload)
 		for _, event := range []db.Event{created, commented} {
 			if session == nil {
 				require.NotContains(t, event.Payload, `"transcript"`)
@@ -70,6 +88,22 @@ func checkEventTranscript(t *testing.T, store db.Storage, backend Backend) error
 		return remote
 	}
 	pulled := verify(hub, hp.ID)
+	// Frozen pre-transcript views read the known fields and forward the
+	// original bytes, including the unknown member, to the next peer.
+	var oldIssue struct {
+		UID   string `json:"uid"`
+		Title string `json:"title"`
+	}
+	var oldComment struct {
+		UID  string `json:"comment_uid"`
+		Body string `json:"body"`
+	}
+	require.NoError(t, json.Unmarshal(pulled[0].Payload, &oldIssue))
+	require.Equal(t, pulled[0].IssueUID, &oldIssue.UID)
+	require.Equal(t, "Example", oldIssue.Title)
+	require.NoError(t, json.Unmarshal(pulled[1].Payload, &oldComment))
+	require.NotEmpty(t, oldComment.UID)
+	require.Equal(t, "Finding", oldComment.Body)
 	spoke := backend.Open(t)
 	t.Cleanup(func() { require.NoError(t, spoke.Close()) })
 	sp, err := spoke.CreateProjectWithUID(ctx, project.Name, project.UID)

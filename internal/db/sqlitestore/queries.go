@@ -1430,28 +1430,7 @@ func (d *Store) createComment(ctx context.Context, p db.CreateCommentParams) (db
 		return db.Comment{}, db.Event{}, fmt.Errorf("touch issue: %w", err)
 	}
 
-	payloadBytes, err := json.Marshal(struct {
-		ReplyToUID             string                 `json:"reply_to_uid,omitempty"`
-		ReplyKind              string                 `json:"reply_kind,omitempty"`
-		CommentUID             string                 `json:"comment_uid"`
-		Author                 string                 `json:"author"`
-		Teammate               string                 `json:"teammate,omitempty"`
-		Transcript             *transcript.Transcript `json:"transcript,omitempty"`
-		Body                   string                 `json:"body"`
-		CreatedAt              string                 `json:"created_at"`
-		IdempotencyKey         string                 `json:"idempotency_key,omitempty"`
-		IdempotencyFingerprint string                 `json:"idempotency_fingerprint,omitempty"`
-	}{
-		ReplyToUID: p.ReplyToUID, ReplyKind: p.ReplyKind,
-		CommentUID:             commentUID,
-		Author:                 p.Author,
-		Transcript:             p.Transcript,
-		Teammate:               p.Teammate,
-		Body:                   p.Body,
-		CreatedAt:              createdAt,
-		IdempotencyKey:         p.IdempotencyKey,
-		IdempotencyFingerprint: p.IdempotencyFingerprint,
-	})
+	payloadBytes, err := p.MarshalEventPayload(commentUID, createdAt)
 	if err != nil {
 		return db.Comment{}, db.Event{}, fmt.Errorf("marshal comment payload: %w", err)
 	}
