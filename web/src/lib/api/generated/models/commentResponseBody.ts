@@ -10,5 +10,6 @@ export interface CommentResponseBody {
   comment: Comment
   event: Event
   issue: Issue
+  original_event?: Event
   [key: string]: unknown
 }

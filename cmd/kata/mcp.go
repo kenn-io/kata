@@ -152,6 +152,11 @@ func newMCPServeCmd() *cobra.Command {
 			resolveCreate := mcpCreateProjectHook(scope, httpAddress, daemonAPI{client: httpClient, baseURL: baseURL})
 			observe, stopReporting := startMCPAgentUseReporter(ctx, apiClient, resolved, false)
 			defer stopReporting()
+			transcriptConfig, err := config.ReadCloseTranscriptConfig()
+			if err != nil {
+				_, _ = fmt.Fprintf(command.ErrOrStderr(), "mcp: transcript: configuration unavailable (%v); skipping attachment\n", err)
+				transcriptConfig = config.CloseTranscriptConfig{}
+			}
 			// Events forwards to the daemon, which owns every subscription, and is
 			// served only on stdio and the 2026-07-28 HTTP path. The legacy-session
 			// server never registers or advertises it.
@@ -170,6 +175,7 @@ func newMCPServeCmd() *cobra.Command {
 					ProjectName:       projectName,
 					Actor:             actor,
 					Teammate:          handle,
+					Transcript:        transcriptConfig,
 					Version:           version.Version,
 					StorageAdmin:      storage,
 					EnableTokenAdmin:  enableTokenAdmin,

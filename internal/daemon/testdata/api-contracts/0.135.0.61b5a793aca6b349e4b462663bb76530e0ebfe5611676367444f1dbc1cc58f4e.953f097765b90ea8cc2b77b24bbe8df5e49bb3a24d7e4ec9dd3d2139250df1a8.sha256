@@ -1,0 +1,1 @@
+Add optional transcripts to issue creation and comments and return the original event on authorized comment retries.

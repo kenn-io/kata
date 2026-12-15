@@ -1,0 +1,112 @@
+package mcpserver
+
+import (
+	"encoding/json"
+	"testing"
+
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/transcript"
+)
+
+func TestEventTranscriptTools(t *testing.T) {
+	t.Setenv("KATA_TRANSCRIPT_AGENT", "example")
+	t.Setenv("KATA_TRANSCRIPT_SESSION_ID", "process-session")
+	store, wrapped, disabled, source, target, _, issue := mcpFixedScopeFixture(t)
+	scope, err := NewAllowlistScope([]ProjectIdentity{{ID: source.ID, UID: source.UID, Name: source.Name}, {ID: target.ID, UID: target.UID, Name: target.Name}})
+	require.NoError(t, err)
+	off := config.CloseTranscriptOff
+	server, err := New(Options{Client: wrapped.client, Scope: scope, Actor: "worker", Version: "test",
+		Transcript: config.CloseTranscriptConfig{Mode: config.CloseTranscriptAuto, AgentsViewURL: "https://viewer.example", Project: map[string]config.CloseTranscriptTarget{
+			target.Name: {Mode: &off},
+		}},
+	})
+	require.NoError(t, err)
+	connect := func() *sdkmcp.ClientSession {
+		client := connectServerSession(t, server, nil, nil)
+		for _, name := range sectionLoaderNames {
+			res, err := client.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: name, Arguments: map[string]any{}})
+			require.NoError(t, err)
+			require.False(t, res.IsError)
+		}
+		return client
+	}
+	a, b := connect(), connect()
+	call := func(client *sdkmcp.ClientSession, tool, key, project string, session map[string]string, invalid bool) {
+		t.Helper()
+		args := map[string]any{"idempotency_key": key}
+		if tool == "kata_create" {
+			args["title"], args["project"], args["force_new"] = key, project, true
+		} else {
+			args["body"], args["ref"] = key, source.Name+"#"+issue.ShortID
+		}
+		if session != nil {
+			args["transcript"] = session
+		}
+		res, err := client.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: tool, Arguments: args})
+		if invalid {
+			require.True(t, err != nil || res.IsError)
+			return
+		}
+		require.NoError(t, err)
+		require.False(t, res.IsError, string(mustJSON(t, res)))
+		require.NotContains(t, string(mustJSON(t, res.StructuredContent)), "transcript")
+	}
+	one := map[string]string{"agent": "example", "session_id": "one"}
+	two := map[string]string{"agent": "example", "session_id": "two"}
+	for _, tool := range []string{"kata_create", "kata_comment"} {
+		call(a, tool, "bad-"+tool, source.Name, map[string]string{"agent": "codex", "session_id": "invalid"}, true)
+		call(a, tool, "url-"+tool, source.Name, map[string]string{"agent": "example", "session_id": "one", "url": "https://caller.example"}, true)
+		call(disabled, tool, "disabled-"+tool, source.Name, one, false)
+		call(a, tool, "explicit-"+tool, source.Name, one, false)
+		call(b, tool, "explicit-"+tool, source.Name, two, false)
+		call(b, tool, "second-"+tool, source.Name, two, false)
+		call(a, tool, "missing-"+tool, source.Name, nil, false)
+	}
+	wrapped.requestsMu.Lock()
+	wrapped.healthAPIVersion = "0.134.0"
+	wrapped.requestsMu.Unlock()
+	call(a, "kata_comment", "old", source.Name, one, false)
+	call(a, "kata_create", "old-create", source.Name, one, false)
+	wrapped.requestsMu.Lock()
+	wrapped.healthAPIVersion = ""
+	wrapped.requestsMu.Unlock()
+	call(a, "kata_create", "opt-out", target.Name, one, false)
+	issue, err = store.IssueByID(t.Context(), issue.ID)
+	require.NoError(t, err)
+	mcpMoveOutside(t, store, source, target, issue)
+	call(b, "kata_comment", "moved", source.Name, two, false)
+
+	recorded := map[string]string{}
+	for _, p := range []db.Project{source, target} {
+		events, err := store.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: p.ID, Limit: 100})
+		require.NoError(t, err)
+		for _, event := range events {
+			if event.Type != "issue.created" && event.Type != "issue.commented" {
+				continue
+			}
+			var payload struct {
+				Key     string                 `json:"idempotency_key"`
+				Session *transcript.Transcript `json:"transcript"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(event.Payload), &payload))
+			if payload.Key == "" {
+				continue
+			}
+			require.NotContains(t, recorded, payload.Key)
+			recorded[payload.Key] = ""
+			if s := payload.Session; s != nil {
+				require.Equal(t, "https://viewer.example/sessions/example/"+s.SessionID, s.URL)
+				recorded[payload.Key] = s.SessionID
+			}
+		}
+	}
+	require.Equal(t, map[string]string{
+		"explicit-kata_create": "one", "explicit-kata_comment": "one",
+		"second-kata_create": "two", "second-kata_comment": "two",
+		"missing-kata_create": "", "missing-kata_comment": "", "disabled-kata_create": "", "disabled-kata_comment": "",
+		"old": "", "old-create": "", "opt-out": "", "moved": "",
+	}, recorded)
+}

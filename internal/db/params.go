@@ -47,10 +47,11 @@ type InitialLink struct {
 
 // CreateIssueParams carries inputs for CreateIssue.
 type CreateIssueParams struct {
-	ProjectID int64
-	Title     string
-	Body      string
-	Author    string
+	Transcript *transcript.Transcript
+	ProjectID  int64
+	Title      string
+	Body       string
+	Author     string
 
 	// Optional. When non-empty, CreateIssue uses this ULID instead of
 	// generating one. Required to be a valid 26-char ULID; the caller owns
@@ -177,6 +178,8 @@ type ListAllIssuesParams struct {
 
 // CreateCommentParams carries inputs for CreateComment.
 type CreateCommentParams struct {
+	Transcript        *transcript.Transcript
+	ExpectedProjectID int64
 	// ValidateReply enables local request validation. Replay/import writes may
 	// retain links whose targets have not arrived yet.
 	ValidateReply          bool

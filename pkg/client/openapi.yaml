@@ -815,6 +815,13 @@ components:
           type: string
         teammate:
           type: string
+        transcript:
+          $ref: "#/components/schemas/Transcript"
+        transcript_project_id:
+          description: Project whose transcript settings the client applied. Requires a transcript.
+          format: int64
+          minimum: 1
+          type: integer
       required:
         - body
       type: object
@@ -828,6 +835,8 @@ components:
           $ref: "#/components/schemas/Event"
         issue:
           $ref: "#/components/schemas/Issue"
+        original_event:
+          $ref: "#/components/schemas/Event"
       required:
         - issue
         - comment
@@ -1066,6 +1075,8 @@ components:
           type: integer
         title:
           type: string
+        transcript:
+          $ref: "#/components/schemas/Transcript"
       required:
         - title
       type: object
@@ -9698,7 +9709,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.133.0
+  version: 0.135.0
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:

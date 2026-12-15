@@ -4,6 +4,8 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+
+	"go.kenn.io/kata/internal/transcript"
 )
 
 // IssueDocumentPayload is the payload of an issue.created or issue.snapshot
@@ -39,6 +41,7 @@ type IssueDocumentPayload struct {
 	OccurrenceKey          string                 `json:"occurrence_key,omitempty"`
 	Source                 string                 `json:"source,omitempty"`
 	ExternalID             string                 `json:"external_id,omitempty"`
+	Transcript             *transcript.Transcript `json:"transcript,omitempty"`
 }
 
 // IssueDocumentLink is one link in an IssueDocumentPayload.

@@ -41,6 +41,18 @@ func TestScopedEventPayloadPreservesTypedEmitterFields(t *testing.T) {
 		want      map[string]any
 	}{
 		{
+			name:      "created preserves transcript",
+			eventType: "issue.created",
+			payload:   `{"transcript":{"agent":"example","session_id":"one"},"idempotency_key":"private"}`,
+			want:      map[string]any{"transcript": map[string]any{"agent": "example", "session_id": "one"}},
+		},
+		{
+			name:      "commented preserves transcript",
+			eventType: "issue.commented",
+			payload:   `{"transcript":{"agent":"example","session_id":"one"},"idempotency_key":"private"}`,
+			want:      map[string]any{"transcript": map[string]any{"agent": "example", "session_id": "one"}},
+		},
+		{
 			name:      "close preserves transcript and strips subject",
 			eventType: "issue.closed",
 			payload:   `{"transcript":{"agent":"codex","session_id":"00000000-0000-4000-8000-000000000001"},"idempotency_key":"private-retry-key","actor_subject":"opaque-host-subject"}`,

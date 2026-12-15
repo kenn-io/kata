@@ -93,12 +93,17 @@ work.attention_msg, and add the needs-review label.`,
 		if err := preflightCommentTeammate(cmd, handle); err != nil {
 			return err
 		}
-		project, issue, err := prepareIssueMutation(cmd, args[0], false)
+		cfg, session := discoverTranscript(cmd)
+		project, issue, err := prepareIssueMutation(cmd, args[0], session != nil && len(cfg.Project) > 0)
 		if err != nil {
 			return err
 		}
 		actor, _ := resolveActor(project.api.ctx, flags.As, nil)
 		payload := &generated.CreateCommentBody{Actor: &actor, Body: body}
+		payload.Transcript, payload.TranscriptProjectID, err = prepareEventTranscript(project.api.ctx, cmd, project, &issue, cfg, session)
+		if err != nil {
+			return err
+		}
 		if replyTo != "" {
 			payload.ReplyTo = &replyTo
 			replyKind := generated.CommentRequestBodyKind(kind)

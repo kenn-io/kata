@@ -11,16 +11,15 @@ import (
 	"go.kenn.io/kata/internal/transcript"
 )
 
-// CloseTranscriptMode says when a close attaches the closing session.
+// CloseTranscriptMode controls session attachment on create, comment and close.
 type CloseTranscriptMode int
 
 const (
 	// CloseTranscriptOff attaches nothing.
 	CloseTranscriptOff CloseTranscriptMode = iota
-	// CloseTranscriptOn attaches the closing session and warns when none is
-	// available.
+	// CloseTranscriptOn makes the CLI warn when no session is available.
 	CloseTranscriptOn
-	// CloseTranscriptAuto attaches the closing session when one is named and
+	// CloseTranscriptAuto attaches the session when one is named and
 	// stays quiet when none is.
 	CloseTranscriptAuto
 )
@@ -43,7 +42,7 @@ type CloseTranscriptTarget struct {
 }
 
 // closeTranscriptFile is [close.transcript] as written. The daemon decodes it
-// only to accept its keys; enabled stays raw so only kata close checks it.
+// only to accept its keys; enabled stays raw so only the client checks it.
 type closeTranscriptFile struct {
 	Enabled       any                                  `toml:"enabled"`
 	AgentsViewURL string                               `toml:"agentsview_url"`
@@ -75,7 +74,7 @@ func (cfg CloseTranscriptConfig) AnyEnabled() bool {
 	return cfg.anyMode(func(m CloseTranscriptMode) bool { return m != CloseTranscriptOff })
 }
 
-// AnyOn reports whether any configured target is true, so a close that names
+// AnyOn reports whether any configured target is true, so a CLI write that names
 // no session should warn. Auto targets never warn about a missing session.
 func (cfg CloseTranscriptConfig) AnyOn() bool {
 	return cfg.anyMode(func(m CloseTranscriptMode) bool { return m == CloseTranscriptOn })

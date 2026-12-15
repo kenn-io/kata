@@ -747,6 +747,7 @@ func (d *Store) createIssueTx(ctx context.Context, tx *sql.Tx, p db.CreateIssueP
 	}
 
 	payload, err := buildIssueCreatedPayload(db.IssueDocumentPayload{
+		Transcript:             p.Transcript,
 		UID:                    issueUID,
 		ShortID:                shortID,
 		Title:                  p.Title,
@@ -1391,6 +1392,9 @@ func (d *Store) createComment(ctx context.Context, p db.CreateCommentParams) (db
 	if err != nil {
 		return db.Comment{}, db.Event{}, err
 	}
+	if p.ExpectedProjectID != 0 && issue.ProjectID != p.ExpectedProjectID {
+		return db.Comment{}, db.Event{}, db.ErrIssueProjectChanged
+	}
 	if err := ensureProjectWritableTx(ctx, tx, issue.ProjectID); err != nil {
 		return db.Comment{}, db.Event{}, err
 	}
@@ -1427,19 +1431,21 @@ func (d *Store) createComment(ctx context.Context, p db.CreateCommentParams) (db
 	}
 
 	payloadBytes, err := json.Marshal(struct {
-		ReplyToUID             string `json:"reply_to_uid,omitempty"`
-		ReplyKind              string `json:"reply_kind,omitempty"`
-		CommentUID             string `json:"comment_uid"`
-		Author                 string `json:"author"`
-		Teammate               string `json:"teammate,omitempty"`
-		Body                   string `json:"body"`
-		CreatedAt              string `json:"created_at"`
-		IdempotencyKey         string `json:"idempotency_key,omitempty"`
-		IdempotencyFingerprint string `json:"idempotency_fingerprint,omitempty"`
+		ReplyToUID             string                 `json:"reply_to_uid,omitempty"`
+		ReplyKind              string                 `json:"reply_kind,omitempty"`
+		CommentUID             string                 `json:"comment_uid"`
+		Author                 string                 `json:"author"`
+		Teammate               string                 `json:"teammate,omitempty"`
+		Transcript             *transcript.Transcript `json:"transcript,omitempty"`
+		Body                   string                 `json:"body"`
+		CreatedAt              string                 `json:"created_at"`
+		IdempotencyKey         string                 `json:"idempotency_key,omitempty"`
+		IdempotencyFingerprint string                 `json:"idempotency_fingerprint,omitempty"`
 	}{
 		ReplyToUID: p.ReplyToUID, ReplyKind: p.ReplyKind,
 		CommentUID:             commentUID,
 		Author:                 p.Author,
+		Transcript:             p.Transcript,
 		Teammate:               p.Teammate,
 		Body:                   p.Body,
 		CreatedAt:              createdAt,

@@ -17,14 +17,16 @@ import (
 )
 
 type commentProjectHostAccess struct {
-	deniedProjectID int64
+	deniedProjectID  int64
+	deniedProjectUID string
 }
 
 func (a commentProjectHostAccess) Authorize(
 	_ context.Context,
 	request daemon.HostAccessRequest,
 ) (daemon.HostAccessDecision, error) {
-	if slices.Contains(request.Operation.ProjectIDs, a.deniedProjectID) {
+	if slices.Contains(request.Operation.ProjectIDs, a.deniedProjectID) ||
+		(a.deniedProjectUID != "" && slices.Contains(request.Operation.ProjectUIDs, a.deniedProjectUID)) {
 		return daemon.HostAccessDecision{}, daemon.ErrHostAccessDenied
 	}
 	return daemon.HostAccessDecision{
@@ -271,6 +273,7 @@ func TestCommentMutationResponsesRedactHostDeniedMovedReplyTargets(t *testing.T)
 				assert.Contains(t, string(responseBody), targetComment.UID)
 				assert.Contains(t, string(responseBody), `"reply_kind":"reply"`)
 			} else {
+				assert.NotContains(t, string(responseBody), `"original_event"`)
 				assert.NotContains(t, string(responseBody), targetComment.UID)
 				assert.NotContains(t, string(responseBody), `"reply_to_uid"`)
 				assert.NotContains(t, string(responseBody), `"reply_kind"`)

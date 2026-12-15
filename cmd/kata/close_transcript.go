@@ -11,19 +11,11 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/transcript"
+	"go.kenn.io/kata/pkg/client/generated"
 )
 
 func prepareCloseTranscript(ctx context.Context, cmd *cobra.Command, baseURL string, pid int64, issue resolvedIssueRef, includeDeleted bool) (*transcript.Transcript, *api.TranscriptSelection, bool) {
-	cfg, err := config.ReadCloseTranscriptConfig()
-	warn := func(message string) { _, _ = fmt.Fprintln(cmd.ErrOrStderr(), "close: transcript: "+message) }
-	if err != nil {
-		warn(fmt.Sprintf("configuration unavailable (%v); skipping attachment", err))
-		return nil, nil, false
-	}
-	if !cfg.AnyEnabled() {
-		return nil, nil, false
-	}
-	ref := closeTranscript(cmd, cfg)
+	cfg, ref := discoverTranscript(cmd)
 	if ref == nil {
 		return nil, nil, false
 	}
@@ -35,9 +27,9 @@ func prepareCloseTranscript(ctx context.Context, cmd *cobra.Command, baseURL str
 		if err != nil {
 			record := cfg.ForceEnabled()
 			if record {
-				warn("project unavailable; a new close can record only the session identifier")
+				warnTranscript(cmd, "project unavailable; a new close can record only the session identifier")
 			} else {
-				warn("project unavailable; a new close will omit the transcript")
+				warnTranscript(cmd, "project unavailable; a new close will omit the transcript")
 			}
 			return ref, &api.TranscriptSelection{Record: record}, false
 		}
@@ -49,7 +41,7 @@ func prepareCloseTranscript(ctx context.Context, cmd *cobra.Command, baseURL str
 	if target.AgentsViewURL != "" && (selection == nil || selection.Record) {
 		link, err := ref.Link(target.AgentsViewURL)
 		if err != nil {
-			warn("AgentsView URL invalid; attaching the session identifier only")
+			warnTranscript(cmd, "AgentsView URL invalid; attaching the session identifier only")
 		} else {
 			ref.URL = link
 		}
@@ -57,8 +49,68 @@ func prepareCloseTranscript(ctx context.Context, cmd *cobra.Command, baseURL str
 	return ref, selection, unconfigured
 }
 
+func warnTranscript(cmd *cobra.Command, message string) {
+	_, _ = fmt.Fprintln(cmd.ErrOrStderr(), cmd.Name()+": transcript: "+message)
+}
+
+func discoverTranscript(cmd *cobra.Command) (config.CloseTranscriptConfig, *transcript.Transcript) {
+	cfg, err := config.ReadCloseTranscriptConfig()
+	if err != nil {
+		warnTranscript(cmd, fmt.Sprintf("configuration unavailable (%v); skipping attachment", err))
+		return cfg, nil
+	}
+	if !cfg.AnyEnabled() {
+		return cfg, nil
+	}
+	return cfg, closeTranscript(cmd, cfg)
+}
+
+// Create and comment retries exclude the session from their fingerprint.
+// Only send a session that the destination project may record.
+func prepareEventTranscript(ctx context.Context, cmd *cobra.Command, project *projectMutation, issue *resolvedIssueRef, cfg config.CloseTranscriptConfig, ref *transcript.Transcript) (*generated.Transcript, *int64, error) {
+	if ref == nil {
+		return nil, nil, nil
+	}
+	a := project.api
+	if err := requireDaemonAPIVersion(ctx, a.client, a.baseURL, apiVersionEventTranscript, cmd.Name()+" transcript"); err != nil {
+		tooOld, ok := errors.AsType[*cliError](err)
+		if !ok || tooOld.Code != "daemon_api_too_old" {
+			return nil, nil, err
+		}
+		warnTranscript(cmd, tooOld.Message+"; skipping attachment")
+		return nil, nil, nil
+	}
+	session := &generated.Transcript{Agent: generated.TranscriptAgent(ref.Agent), SessionID: ref.SessionID}
+	name := project.name
+	var projectID *int64
+	if issue != nil && len(cfg.Project) > 0 {
+		current, err := hydrateRefWithQualified(ctx, a.baseURL, project.id, *issue, false)
+		if err != nil || current.CurrentProjectID == 0 || current.ProjectName == "" {
+			if cfg.ForceEnabled() {
+				warnTranscript(cmd, "project unavailable; attaching the session identifier only")
+				return session, nil, nil
+			}
+			warnTranscript(cmd, "project unavailable; skipping attachment")
+			return nil, nil, nil
+		}
+		name, projectID = current.ProjectName, &current.CurrentProjectID
+	}
+	target := cfg.Target(name)
+	if *target.Mode == config.CloseTranscriptOff {
+		return nil, nil, nil
+	}
+	if target.AgentsViewURL != "" {
+		link, err := ref.Link(target.AgentsViewURL)
+		if err != nil {
+			warnTranscript(cmd, "AgentsView URL invalid; attaching the session identifier only")
+		} else {
+			session.URL = &link
+		}
+	}
+	return session, projectID, nil
+}
+
 func closeTranscript(cmd *cobra.Command, cfg config.CloseTranscriptConfig) *transcript.Transcript {
-	warn := func(message string) { _, _ = fmt.Fprintln(cmd.ErrOrStderr(), "close: transcript: "+message) }
 	agent, id := os.Getenv("KATA_TRANSCRIPT_AGENT"), os.Getenv("KATA_TRANSCRIPT_SESSION_ID")
 	var source string
 	if agent == "" && id == "" {
@@ -76,7 +128,7 @@ func closeTranscript(cmd *cobra.Command, cfg config.CloseTranscriptConfig) *tran
 				continue
 			}
 			if id != "" && (agent != variable.agent || id != value) {
-				warn("ambiguous current session; skipping attachment")
+				warnTranscript(cmd, "ambiguous current session; skipping attachment")
 				return nil
 			}
 			if id == "" {
@@ -91,9 +143,9 @@ func closeTranscript(cmd *cobra.Command, cfg config.CloseTranscriptConfig) *tran
 	ref := &transcript.Transcript{Agent: agent, SessionID: id}
 	if err := ref.Validate(); err != nil {
 		if source != "" {
-			warn(fmt.Sprintf("current session from %s invalid; skipping attachment", source))
+			warnTranscript(cmd, fmt.Sprintf("current session from %s invalid; skipping attachment", source))
 		} else {
-			warn("current session unavailable or invalid; skipping attachment")
+			warnTranscript(cmd, "current session unavailable or invalid; skipping attachment")
 		}
 		return nil
 	}

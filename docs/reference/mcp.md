@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-12-14
+last_edited: 2026-12-15
 ---
 
 # Model Context Protocol server
@@ -304,6 +304,20 @@ searching and returns a tool error against an older daemon. Searches without a
 status filter keep their existing compatibility floor, except for the explicit
 single-project lexical pagination described in
 [Exhaustive issue discovery](#exhaustive-issue-discovery).
+
+## Session transcripts
+
+To identify the session that opened an issue or added a comment, pass
+`"transcript": {"agent": "example", "session_id": "session-1"}` to
+`kata_create` or `kata_comment`. Supply both fields and omit `url`.
+The server validates the pair and never infers a session from its environment.
+
+`kata mcp serve` reads [transcript settings](configuration.md#closing-session-transcripts)
+once at startup. With `true` or `"auto"` it uses the configured AgentsView
+base for the destination project. Comment settings follow the issue across
+moves. Attachment is off by default, on the daemon's built-in `/mcp` mount
+and with daemons older than API `0.135.0`. Tool replies summarize events
+without the transcript. A keyed retry preserves the original session.
 
 ## Exhaustive issue discovery
 

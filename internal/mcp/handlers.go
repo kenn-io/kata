@@ -19,10 +19,12 @@ import (
 
 	"go.kenn.io/kata/internal/authorname"
 	"go.kenn.io/kata/internal/commentref"
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/searchhint"
 	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/internal/teammate"
+	"go.kenn.io/kata/internal/transcript"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -489,6 +491,54 @@ func (h toolHandlers) show(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 	}, nil
 }
 
+// eventTranscript uses only the calling tool's explicit session. A comment
+// may be routed through a former project, so bind project-specific consent
+// to the current project before submitting the write.
+func (h toolHandlers) eventTranscript(ctx context.Context, input *TranscriptInput, project ProjectIdentity, ref string) (*generated.Transcript, *int64, error) {
+	if input == nil {
+		return nil, nil, nil
+	}
+	session := transcript.Transcript{Agent: input.Agent, SessionID: input.SessionID}
+	if err := session.Validate(); err != nil {
+		return nil, nil, err
+	}
+	cfg := h.options.Transcript
+	if !cfg.AnyEnabled() {
+		return nil, nil, nil
+	}
+	ok, err := h.daemonSupportsAPIVersion(ctx, "0.135.0")
+	if err != nil || !ok {
+		return nil, nil, err
+	}
+	out := &generated.Transcript{Agent: generated.TranscriptAgent(session.Agent), SessionID: session.SessionID}
+	var projectID *int64
+	if ref != "" && len(cfg.Project) > 0 {
+		shown, err := h.options.Client.ShowIssue(ctx, &generated.ShowIssueRequestOptions{
+			PathParams: &generated.ShowIssuePath{ProjectID: project.ID, Ref: ref},
+		})
+		if err == nil {
+			project, err = h.currentIssueProject(ctx, project, issueFromShow(shown.Issue))
+		}
+		if err != nil || project.ID == 0 || project.Name == "" {
+			if cfg.ForceEnabled() {
+				return out, nil, nil
+			}
+			return nil, nil, nil
+		}
+		projectID = &project.ID
+	}
+	target := cfg.Target(project.Name)
+	if *target.Mode == config.CloseTranscriptOff {
+		return nil, nil, nil
+	}
+	if target.AgentsViewURL != "" {
+		if link, err := session.Link(target.AgentsViewURL); err == nil {
+			out.URL = &link
+		}
+	}
+	return out, projectID, nil
+}
+
 func (h toolHandlers) create(ctx context.Context, _ *sdkmcp.CallToolRequest, input CreateInput) (*sdkmcp.CallToolResult, MutationOutput, error) {
 	handle, err := teammate.Resolve(input.Teammate, h.options.Teammate)
 	if err != nil {
@@ -510,6 +560,10 @@ func (h toolHandlers) create(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	if err != nil {
 		return nil, MutationOutput{}, err
 	}
+	session, _, err := h.eventTranscript(ctx, input.Transcript, project, "")
+	if err != nil {
+		return nil, MutationOutput{}, err
+	}
 	links, err := h.createLinks(ctx, project, input)
 	if err != nil {
 		return nil, MutationOutput{}, err
@@ -523,13 +577,14 @@ func (h toolHandlers) create(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 		return nil, MutationOutput{}, err
 	}
 	body := generated.CreateIssueBody{
-		Actor:    &h.options.Actor,
-		Title:    title,
-		Labels:   compactStrings(input.Labels),
-		Links:    links,
-		Metadata: issueMetadata,
-		Priority: input.Priority,
-		ForceNew: optionalTrue(input.ForceNew),
+		Transcript: session,
+		Actor:      &h.options.Actor,
+		Title:      title,
+		Labels:     compactStrings(input.Labels),
+		Links:      links,
+		Metadata:   issueMetadata,
+		Priority:   input.Priority,
+		ForceNew:   optionalTrue(input.ForceNew),
 	}
 	if input.Body != "" {
 		body.Body = &input.Body
@@ -706,6 +761,10 @@ func (h toolHandlers) comment(ctx context.Context, _ *sdkmcp.CallToolRequest, in
 		return nil, CommentOutput{}, errors.New("idempotency_key must not be empty")
 	}
 	body := &generated.CreateCommentBody{Actor: &h.options.Actor, Body: input.Body, Teammate: optionalString(handle), ReplyTo: optionalString(input.ReplyTo), Kind: optionalCommentEnum[generated.CommentRequestBodyKind](input.Kind)}
+	body.Transcript, body.TranscriptProjectID, err = h.eventTranscript(ctx, input.Transcript, project, ref)
+	if err != nil {
+		return nil, CommentOutput{}, err
+	}
 	if input.Force {
 		body.Force = &input.Force
 	}
