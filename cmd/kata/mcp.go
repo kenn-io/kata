@@ -418,10 +418,10 @@ func resolveScopedCreateProjectID(a daemonAPI, start string, client *kataclient.
 	kind, _ := alias["kind"].(string)
 	linked, err := resolveProjectByBody(a, &generated.ResolveProjectBody{Alias: &generated.AliasInput{Identity: identity, Kind: kind}})
 	var cliErr *cliError
-	if err != nil && (!errors.As(err, &cliErr) || cliErr.HTTPStatus >= http.StatusInternalServerError) {
+	if err != nil && (!errors.As(err, &cliErr) || cliErr.HTTPStatus != http.StatusNotFound) {
 		return 0, err
 	}
-	if err == nil && allowed(linked) {
+	if err == nil {
 		return linked.ID, nil
 	}
 	named, err := resolveFederationProjectByName(a, name)
@@ -431,7 +431,10 @@ func resolveScopedCreateProjectID(a daemonAPI, start string, client *kataclient.
 	if err == nil && !allowed(named) {
 		return named.ID, nil
 	}
-	return resolveCreateProjectID(a, start)
+	// Resolve without the workspace repair callback: the alias may have been
+	// linked to a different project since the lookup above.
+	linked, err = resolveProjectByBody(a, &generated.ResolveProjectBody{Name: &name, Alias: &generated.AliasInput{Identity: identity, Kind: kind}})
+	return linked.ID, err
 }
 
 func resolveCreateProjectID(a daemonAPI, start string) (int64, error) {

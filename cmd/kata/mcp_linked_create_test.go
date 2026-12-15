@@ -37,12 +37,20 @@ func TestMCPExcludedLinkedProjectCreateLeavesAliasUntouched(t *testing.T) {
 			_, _ = io.WriteString(w, `{"projects":[{"id":42,"uid":"01ARZ3NDEKTSV4RRFFQ69G5FAA","name":"allowed-project","metadata":{},"revision":1,"created_at":"2026-08-11T00:00:00Z"},{"id":43,"uid":"01ARZ3NDEKTSV4RRFFQ69G5FAB","name":"excluded-project","metadata":{},"revision":1,"created_at":"2026-08-11T00:00:00Z"}]}`)
 		case "/api/v1/projects/resolve":
 			var body struct {
+				Name  string `json:"name"`
 				Alias struct {
 					Identity string `json:"identity"`
 				} `json:"alias"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&body)
-			alias = body.Alias.Identity
+			if body.Alias.Identity != "" && body.Name == "" {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w, `{"error":{"code":"project_not_initialized","message":"alias not registered"}}`)
+				return
+			}
+			if body.Name != "" {
+				alias = body.Alias.Identity
+			}
 			_, _ = io.WriteString(w, `{"project":{"id":43,"name":"excluded-project"}}`)
 		default:
 			http.NotFound(w, r)
@@ -86,28 +94,80 @@ func TestMCPCreateResolvesRepositoryAlias(t *testing.T) {
 			var linked bool
 			daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var body struct {
+					Name  string `json:"name"`
 					Alias struct {
 						Identity string `json:"identity"`
 					} `json:"alias"`
 				}
 				_ = json.NewDecoder(r.Body).Decode(&body)
 				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == "/api/v1/projects" {
+					_, _ = io.WriteString(w, `{"projects":[{"id":42,"uid":"01ARZ3NDEKTSV4RRFFQ69G5FAA","name":"api-v2","metadata":{},"revision":1,"created_at":"2026-08-11T00:00:00Z"},{"id":43,"uid":"01ARZ3NDEKTSV4RRFFQ69G5FAB","name":"api","metadata":{},"revision":1,"created_at":"2026-08-11T00:00:00Z"}]}`)
+					return
+				}
 				if body.Alias.Identity != "" {
-					linked = true
 					if tc.aliasExists {
 						_, _ = io.WriteString(w, `{"project":{"id":42,"name":"api-v2"}}`)
 						return
 					}
+					if body.Name == "" {
+						w.WriteHeader(http.StatusNotFound)
+						_, _ = io.WriteString(w, `{"error":{"code":"project_not_initialized","message":"alias not registered"}}`)
+						return
+					}
+					linked = true
 				}
 				_, _ = io.WriteString(w, `{"project":{"id":43,"name":"api"}}`)
 			}))
 			t.Cleanup(daemon.Close)
-			id, err := resolveCreateProjectID(daemonAPI{ctx: t.Context(), client: daemon.Client(), baseURL: daemon.URL}, workspace)
+			client, err := kataclient.NewWithHTTPClient(daemon.URL, daemon.Client())
+			require.NoError(t, err)
+			scope, err := mcpserver.ResolveAllowlistScope(t.Context(), client, []string{"api", "api-v2"})
+			require.NoError(t, err)
+			id, err := resolveScopedCreateProjectID(daemonAPI{ctx: t.Context(), client: daemon.Client(), baseURL: daemon.URL}, workspace, client, scope)
 			require.NoError(t, err)
 			require.Equal(t, tc.wantID, id)
-			require.True(t, linked, "an allowed create must record the repository link")
+			require.Equal(t, !tc.aliasExists, linked, "a new allowed repository link must be recorded")
 		})
 	}
+}
+
+func TestMCPScopedCreateExcludedAliasDoesNotRewriteWorkspace(t *testing.T) {
+	setupKataEnv(t)
+	workspace := t.TempDir()
+	configPath := filepath.Join(workspace, ".kata.toml")
+	const config = "version = 1\n[project]\nname = 'api'\n"
+	require.NoError(t, os.WriteFile(configPath, []byte(config), 0600))
+	require.NoError(t, os.Mkdir(filepath.Join(workspace, ".git"), 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".git", "config"), []byte("[remote \"origin\"]\n\turl = https://github.com/example/repo.git\n"), 0600))
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/projects" {
+			_, _ = io.WriteString(w, `{"projects":[{"id":42,"uid":"01ARZ3NDEKTSV4RRFFQ69G5FAA","name":"api-v2","metadata":{},"revision":1,"created_at":"2026-08-11T00:00:00Z"},{"id":43,"uid":"01ARZ3NDEKTSV4RRFFQ69G5FAB","name":"api","metadata":{},"revision":1,"created_at":"2026-08-11T00:00:00Z"}]}`)
+			return
+		}
+		var body struct {
+			Alias *struct{} `json:"alias"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body.Alias != nil {
+			_, _ = io.WriteString(w, `{"project":{"id":42,"name":"api-v2"}}`)
+		} else {
+			_, _ = io.WriteString(w, `{"project":{"id":43,"name":"api"}}`)
+		}
+	}))
+	t.Cleanup(daemon.Close)
+	client, err := kataclient.NewWithHTTPClient(daemon.URL, daemon.Client())
+	require.NoError(t, err)
+	scope, err := mcpserver.ResolveAllowlistScope(t.Context(), client, []string{"api"})
+	require.NoError(t, err)
+	id, err := resolveScopedCreateProjectID(daemonAPI{ctx: t.Context(), client: daemon.Client(), baseURL: daemon.URL}, workspace, client, scope)
+	require.NoError(t, err)
+	require.Equal(t, int64(42), id)
+	contents, err := os.ReadFile(configPath) //nolint:gosec // G304: test-owned config.
+	require.NoError(t, err)
+	require.Equal(t, config, string(contents))
 }
 
 func TestMCPScopedCreateFollowsAliasWhenOldNameIsExcluded(t *testing.T) {
