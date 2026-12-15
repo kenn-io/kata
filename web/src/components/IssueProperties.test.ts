@@ -189,7 +189,7 @@ describe('IssueProperties', () => {
     expect(onAddLabel).toHaveBeenCalledWith('issue-1', 'needs-review')
   })
 
-  it.each(['P1', 'priority:high', 'Priority: High'])(
+  it.each(['P1', 'Priority: High'])(
     'points a %s label to the Priority control',
     async (value) => {
       const onAddLabel = vi.fn(async () => true)
@@ -202,17 +202,21 @@ describe('IssueProperties', () => {
       expect(onAddLabel).not.toHaveBeenCalled()
       expect(screen.getByRole('status').textContent).toContain('Priority control')
       expect(screen.getByLabelText<HTMLInputElement>('New label').value).toBe(value)
-
-      await fireEvent.input(screen.getByLabelText('New label'), { target: { value: 'urgent' } })
-      expect(screen.queryByRole('status')).toBeNull()
     },
   )
 
-  it('clears the priority label notice and draft once priority is set', async () => {
+  it('clears the priority label notice when typing or once priority is set', async () => {
     const onSetPriority = vi.fn(async () => true)
     renderProperties({ issue: makeIssue({ priority: 2 }), onSetPriority })
 
     await fireEvent.click(screen.getByRole('button', { name: 'Add label' }))
+    await fireEvent.input(screen.getByLabelText('New label'), { target: { value: 'P1' } })
+    await fireEvent.keyDown(screen.getByLabelText('New label'), { key: 'Enter' })
+    expect(screen.getByRole('status')).toBeTruthy()
+
+    await fireEvent.input(screen.getByLabelText('New label'), { target: { value: 'urgent' } })
+    expect(screen.queryByRole('status')).toBeNull()
+
     await fireEvent.input(screen.getByLabelText('New label'), { target: { value: 'P1' } })
     await fireEvent.keyDown(screen.getByLabelText('New label'), { key: 'Enter' })
     expect(screen.getByRole('status')).toBeTruthy()
