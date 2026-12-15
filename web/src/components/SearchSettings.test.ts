@@ -761,29 +761,6 @@ describe('SearchSettings', () => {
       expect(screen.queryByText('Turning on')).toBeNull()
     })
 
-    test('keeps search on before the pending restart', async () => {
-      vi.useFakeTimers()
-      setGeneratedFetch(
-        vi.fn(async () =>
-          Response.json(
-            on({
-              can_turn_off: false,
-              can_restart: true,
-              job: { state: 'restart', downloaded: 0, total: 0, turning_off: true },
-            }),
-          ),
-        ),
-      )
-      const post = vi.fn<typeof fetch>(async () => Response.json(on(), { status: 202 }))
-      renderSettings({ postFetch: post })
-      await settle()
-      await fireEvent.click(screen.getByRole('button', { name: 'Keep on' }))
-      await settle()
-      expect(post).toHaveBeenCalledTimes(1)
-      expect(post.mock.calls[0]?.[1]?.method).toBe('POST')
-      expect(screen.getByRole('button', { name: 'Turn off' })).not.toBeNull()
-    })
-
     test.each([
       ['a viewer who cannot administer the daemon', false, on()],
       ['a daemon that does not report can_turn_off', true, withoutTurnOff()],

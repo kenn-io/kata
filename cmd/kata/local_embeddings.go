@@ -578,10 +578,6 @@ type localEmbeddingsSetup struct {
 	mu          sync.Mutex
 	job         *api.LocalEmbeddingsJob
 	restarting  bool
-	offOriginal []byte
-	offProposed []byte
-	offPath     string
-	offExisted  bool
 }
 
 func (s *localEmbeddingsSetup) canTurnOff(ctx context.Context) (bool, error) {
@@ -701,7 +697,6 @@ func (s *localEmbeddingsSetup) TurnOff(ctx context.Context) error {
 	if err := writeConfigSnapshot(path, original, exists, proposed); err != nil {
 		return err
 	}
-	s.offPath, s.offOriginal, s.offExisted, s.offProposed = path, original, exists, proposed
 	s.job = &api.LocalEmbeddingsJob{State: "restart", TurningOff: true}
 	return nil
 }
@@ -709,18 +704,6 @@ func (s *localEmbeddingsSetup) TurnOff(ctx context.Context) error {
 func (s *localEmbeddingsSetup) TurnOn(_ context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.job != nil && s.job.State == "restart" && s.job.TurningOff && !s.restarting {
-		restored, err := restoreConfigSnapshot(s.offPath, s.offOriginal, s.offExisted, s.offProposed)
-		if err != nil {
-			return err
-		}
-		if !restored {
-			return errors.New("configuration changed; cannot cancel turning off search")
-		}
-		s.job = nil
-		s.offOriginal, s.offProposed, s.offPath = nil, nil, ""
-		return nil
-	}
 	if s.job != nil && s.job.State != "failed" {
 		return daemon.ErrLocalEmbeddingsBusy
 	}

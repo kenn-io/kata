@@ -327,10 +327,6 @@
             <div class="turn-off">
               <Button size="sm" tone="neutral" surface="outline" onclick={turnOff}>Turn off</Button>
             </div>
-          {:else if restarting && turningOff && canAdministerDaemon && !restartPending && !status?.restart_in_progress}
-            <div class="turn-off">
-              <Button size="sm" tone="neutral" surface="outline" onclick={turnOn}>Keep on</Button>
-            </div>
           {/if}
         </fieldset>
         {#if server}
