@@ -1240,6 +1240,11 @@
       if (plan.reopen) {
         steps.push(() => reopenIssueRequest(target, context.body({}, requestActor), expected()))
       }
+      if (Object.keys(metadata).length > 0) {
+        steps.push(() =>
+          patchIssueMetadata(target, context.body({ patch: metadata }, requestActor), expected()),
+        )
+      }
       for (const label of plan.clearAttention?.removeLabels ?? []) {
         steps.push(() =>
           removeLabelRequest(
@@ -1247,11 +1252,6 @@
             identityPolicy ? undefined : { actor: requestActor },
             expected(),
           ),
-        )
-      }
-      if (Object.keys(metadata).length > 0) {
-        steps.push(() =>
-          patchIssueMetadata(target, context.body({ patch: metadata }, requestActor), expected()),
         )
       }
       if (plan.claim) {
