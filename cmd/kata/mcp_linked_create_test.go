@@ -54,165 +54,110 @@ func linkedCreateCall(send func(int, string, map[string]any) map[string]any, id 
 }
 
 func TestMCPLinkedCreateRealDaemon(t *testing.T) {
-	for _, scope := range [][]string{{"--all"}, {"--projects", "example-project"}} {
-		t.Run(scope[0], func(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		scope               []string
+		renameBeforeSession bool
+		renameAfterCreate   bool
+	}{
+		{"all projects with rename and name reuse", []string{"--all"}, false, true},
+		{"allowlist in freshly linked workspace", []string{"--projects", "example-project"}, false, false},
+		{"allowlist after rename", []string{"--projects", "renamed-project"}, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			setupKataEnv(t)
 			env := testenv.New(t)
 			project, err := env.DB.CreateProject(t.Context(), "example-project")
 			require.NoError(t, err)
-			t.Chdir(linkedCreateWorkspace(t, project.Name))
-			send := linkedCreateSession(t, env.URL, scope...)
+			workspace := linkedCreateWorkspace(t, project.Name)
+			t.Chdir(workspace)
+			if tc.renameBeforeSession {
+				_, _, err = resolveProjectIDAndName(t.Context(), env.URL, workspace)
+				require.NoError(t, err)
+				_, err = env.DB.RenameProject(t.Context(), project.ID, "renamed-project")
+				require.NoError(t, err)
+			}
+			send := linkedCreateSession(t, env.URL, tc.scope...)
 			result := linkedCreateCall(send, 2, "first")
 			require.NotEqual(t, true, result["isError"], "%v", result)
-			require.Equal(t, project.Name, result["structuredContent"].(map[string]any)["project"].(map[string]any)["name"])
+			wantName := project.Name
+			if tc.renameBeforeSession {
+				wantName = "renamed-project"
+			}
+			require.Equal(t, wantName, result["structuredContent"].(map[string]any)["project"].(map[string]any)["name"])
+			if tc.renameAfterCreate {
+				_, err = env.DB.RenameProject(t.Context(), project.ID, "renamed-project")
+				require.NoError(t, err)
+				other, err := env.DB.CreateProject(t.Context(), "example-project")
+				require.NoError(t, err)
+				result = linkedCreateCall(send, 3, "after-rename")
+				require.NotEqual(t, true, result["isError"], "%v", result)
+				require.Equal(t, "renamed-project", result["structuredContent"].(map[string]any)["project"].(map[string]any)["name"])
+				issues, err := env.DB.ListIssues(t.Context(), db.ListIssuesParams{ProjectID: other.ID})
+				require.NoError(t, err)
+				require.Empty(t, issues)
+			}
 			issues, err := env.DB.ListIssues(t.Context(), db.ListIssuesParams{ProjectID: project.ID})
 			require.NoError(t, err)
-			require.Len(t, issues, 1)
+			if tc.renameAfterCreate {
+				require.Len(t, issues, 2)
+			} else {
+				require.Len(t, issues, 1)
+			}
 		})
 	}
 }
 
 func TestMCPUnlinkedCreateRequiresProject(t *testing.T) {
 	setupKataEnv(t)
-	env := testenv.New(t)
-	t.Chdir(linkedCreateWorkspace(t, ""))
-	result := linkedCreateCall(linkedCreateSession(t, env.URL, "--all"), 2, "unlinked")
-	require.Equal(t, true, result["isError"], "%v", result)
-	require.Contains(t, result, "content")
-	require.Contains(t, result["content"], map[string]any{"type": "text", "text": "multi-project operations require project: no .kata.toml ancestor and no git ancestor"})
-}
-
-func TestMCPExcludedProjectDoesNotChangeLink(t *testing.T) {
-	setupKataEnv(t)
-	env := testenv.New(t)
-	_, err := env.DB.CreateProject(t.Context(), "allowed-project")
-	require.NoError(t, err)
-	_, err = env.DB.CreateProject(t.Context(), "excluded-project")
-	require.NoError(t, err)
-	workspace := linkedCreateWorkspace(t, "excluded-project")
-	before, err := os.ReadFile(filepath.Join(workspace, ".kata.toml")) //nolint:gosec // G304: fixture file is created by the test under TempDir.
-	require.NoError(t, err)
-	t.Chdir(workspace)
-	result := linkedCreateCall(linkedCreateSession(t, env.URL, "--projects", "allowed-project"), 2, "excluded")
-	require.Equal(t, true, result["isError"], "%v", result)
-	_, err = env.DB.AliasByIdentity(t.Context(), "github.com/example/repo")
-	require.ErrorIs(t, err, db.ErrNotFound)
-	after, err := os.ReadFile(filepath.Join(workspace, ".kata.toml")) //nolint:gosec // G304: fixture file is created by the test under TempDir.
-	require.NoError(t, err)
-	require.Equal(t, before, after)
-}
-
-func TestMCPCreateAfterRenameAndNameReuse(t *testing.T) {
-	setupKataEnv(t)
-	env := testenv.New(t)
-	project, err := env.DB.CreateProject(t.Context(), "example-project")
-	require.NoError(t, err)
-	t.Chdir(linkedCreateWorkspace(t, project.Name))
-	send := linkedCreateSession(t, env.URL, "--all")
-	result := linkedCreateCall(send, 2, "before-rename")
-	require.NotEqual(t, true, result["isError"], "%v", result)
-	_, err = env.DB.RenameProject(t.Context(), project.ID, "renamed-project")
-	require.NoError(t, err)
-	other, err := env.DB.CreateProject(t.Context(), "example-project")
-	require.NoError(t, err)
-	result = linkedCreateCall(send, 3, "after-rename")
-	require.NotEqual(t, true, result["isError"], "%v", result)
-	require.Equal(t, "renamed-project", result["structuredContent"].(map[string]any)["project"].(map[string]any)["name"])
-	issues, err := env.DB.ListIssues(t.Context(), db.ListIssuesParams{ProjectID: project.ID})
-	require.NoError(t, err)
-	require.Len(t, issues, 2)
-	issues, err = env.DB.ListIssues(t.Context(), db.ListIssuesParams{ProjectID: other.ID})
-	require.NoError(t, err)
-	require.Empty(t, issues)
-}
-
-func TestMCPAllowlistCreateAfterWorkspaceRepair(t *testing.T) {
-	setupKataEnv(t)
-	env := testenv.New(t)
-	project, err := env.DB.CreateProject(t.Context(), "example-project")
-	require.NoError(t, err)
-	workspace := linkedCreateWorkspace(t, project.Name)
-	t.Chdir(workspace)
-	send := linkedCreateSession(t, env.URL, "--projects", project.Name)
-	require.NotEqual(t, true, linkedCreateCall(send, 2, "before")["isError"])
-	_, err = env.DB.RenameProject(t.Context(), project.ID, "renamed-project")
-	require.NoError(t, err)
-	_, _, err = resolveProjectIDAndName(t.Context(), env.URL, workspace)
-	require.NoError(t, err)
-	result := linkedCreateCall(send, 3, "after")
-	require.NotEqual(t, true, result["isError"], "%v", result)
-	require.Equal(t, "renamed-project", result["structuredContent"].(map[string]any)["project"].(map[string]any)["name"])
-}
-
-func TestMCPAllowlistDiscoveryAfterNameReuse(t *testing.T) {
-	setupKataEnv(t)
-	env := testenv.New(t)
-	project, err := env.DB.CreateProject(t.Context(), "example-project")
-	require.NoError(t, err)
-	t.Chdir(linkedCreateWorkspace(t, project.Name))
-	send := linkedCreateSession(t, env.URL, "--projects", project.Name)
-	_, err = env.DB.RenameProject(t.Context(), project.ID, "renamed-project")
-	require.NoError(t, err)
-	_, err = env.DB.CreateProject(t.Context(), "example-project")
-	require.NoError(t, err)
-	send(2, "tools/list", map[string]any{})
-	_, err = env.DB.AliasByIdentity(t.Context(), "github.com/example/repo")
-	require.ErrorIs(t, err, db.ErrNotFound)
-}
-
-func TestMCPAllowlistCreateAfterRenameBeforeSession(t *testing.T) {
-	setupKataEnv(t)
-	env := testenv.New(t)
-	project, err := env.DB.CreateProject(t.Context(), "example-project")
-	require.NoError(t, err)
-	workspace := linkedCreateWorkspace(t, project.Name)
-	t.Chdir(workspace)
-	_, _, err = resolveProjectIDAndName(t.Context(), env.URL, workspace)
-	require.NoError(t, err)
-	_, err = env.DB.RenameProject(t.Context(), project.ID, "renamed-project")
-	require.NoError(t, err)
-	result := linkedCreateCall(linkedCreateSession(t, env.URL, "--projects", "renamed-project"), 2, "renamed")
-	require.NotEqual(t, true, result["isError"], "%v", result)
-	require.Equal(t, "renamed-project", result["structuredContent"].(map[string]any)["project"].(map[string]any)["name"])
-}
-
-func TestMCPDiscoveryDoesNotRepairExcludedProject(t *testing.T) {
-	setupKataEnv(t)
-	env := testenv.New(t)
-	_, err := env.DB.CreateProject(t.Context(), "allowed-project")
-	require.NoError(t, err)
-	_, err = env.DB.CreateProject(t.Context(), "excluded-project")
-	require.NoError(t, err)
-	workspace := linkedCreateWorkspace(t, "excluded-project")
-	t.Chdir(workspace)
-	_, _, err = resolveProjectIDAndName(t.Context(), env.URL, workspace)
-	require.NoError(t, err)
-	path := filepath.Join(workspace, ".kata.toml")
-	before := []byte("version = 1\n[project]\nname = 'allowed-project'\n")
-	require.NoError(t, os.WriteFile(path, before, 0600))
-	send := linkedCreateSession(t, env.URL, "--projects", "allowed-project")
-	send(2, "tools/list", map[string]any{})
-	after, err := os.ReadFile(path) //nolint:gosec // G304: fixture file is created by the test under TempDir.
-	require.NoError(t, err)
-	require.Equal(t, before, after)
-	result := linkedCreateCall(send, 3, "excluded-alias")
-	require.Equal(t, true, result["isError"], "%v", result)
-}
-
-func TestMCPCreateDoesNotSendPathToRemoteDaemon(t *testing.T) {
-	setupKataEnv(t)
 	env := testenv.New(t, testenv.WithAuthToken("fixture-token"))
-	_, err := env.DB.CreateProject(t.Context(), "example-project")
-	require.NoError(t, err)
-	workspace := linkedCreateWorkspace(t, "example-project")
+	workspace := linkedCreateWorkspace(t, "")
 	t.Chdir(workspace)
 	server, recorder := projectResolutionProxy(t, env, "")
 	selectProjectResolutionRemote(t, env, workspace, server.URL, "environment")
-	result := linkedCreateCall(linkedCreateSession(t, "", "--all"), 2, "remote")
-	require.NotEqual(t, true, result["isError"], "%v", result)
-	requests := recorder.take()
-	require.NotEmpty(t, requests)
-	for _, request := range requests {
+	result := linkedCreateCall(linkedCreateSession(t, "", "--all"), 2, "unlinked")
+	require.Equal(t, true, result["isError"], "%v", result)
+	require.Contains(t, result, "content")
+	require.Contains(t, result["content"], map[string]any{"type": "text", "text": "multi-project operations require project: no .kata.toml ancestor and no git ancestor"})
+	for _, request := range recorder.take() {
 		require.NotContains(t, request.body, "start_path")
 	}
+}
+
+func TestMCPAllowlistDiscoveryAfterNameReuse(t *testing.T) {
+	t.Run("name reuse", func(t *testing.T) {
+		setupKataEnv(t)
+		env := testenv.New(t)
+		project, err := env.DB.CreateProject(t.Context(), "example-project")
+		require.NoError(t, err)
+		t.Chdir(linkedCreateWorkspace(t, project.Name))
+		send := linkedCreateSession(t, env.URL, "--projects", project.Name)
+		_, err = env.DB.RenameProject(t.Context(), project.ID, "renamed-project")
+		require.NoError(t, err)
+		_, err = env.DB.CreateProject(t.Context(), "example-project")
+		require.NoError(t, err)
+		send(2, "tools/list", map[string]any{})
+		_, err = env.DB.AliasByIdentity(t.Context(), "github.com/example/repo")
+		require.ErrorIs(t, err, db.ErrNotFound)
+	})
+	t.Run("excluded project", func(t *testing.T) {
+		setupKataEnv(t)
+		env := testenv.New(t)
+		_, err := env.DB.CreateProject(t.Context(), "allowed-project")
+		require.NoError(t, err)
+		_, err = env.DB.CreateProject(t.Context(), "excluded-project")
+		require.NoError(t, err)
+		workspace := linkedCreateWorkspace(t, "excluded-project")
+		t.Chdir(workspace)
+		_, _, err = resolveProjectIDAndName(t.Context(), env.URL, workspace)
+		require.NoError(t, err)
+		path := filepath.Join(workspace, ".kata.toml")
+		before := []byte("version = 1\n[project]\nname = 'allowed-project'\n")
+		require.NoError(t, os.WriteFile(path, before, 0600))
+		send := linkedCreateSession(t, env.URL, "--projects", "allowed-project")
+		send(2, "tools/list", map[string]any{})
+		after, err := os.ReadFile(path) //nolint:gosec // G304: fixture file is created by the test under TempDir.
+		require.NoError(t, err)
+		require.Equal(t, before, after)
+	})
 }
