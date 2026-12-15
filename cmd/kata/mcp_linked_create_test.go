@@ -126,6 +126,47 @@ func TestMCPCreateAfterRenameAndNameReuse(t *testing.T) {
 	require.Empty(t, issues)
 }
 
+func TestMCPAllowlistCreateAfterWorkspaceRepair(t *testing.T) {
+	setupKataEnv(t)
+	env := testenv.New(t)
+	project, err := env.DB.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	workspace := linkedCreateWorkspace(t, project.Name)
+	t.Chdir(workspace)
+	send := linkedCreateSession(t, env.URL, "--projects", project.Name)
+	require.NotEqual(t, true, linkedCreateCall(send, 2, "before")["isError"])
+	_, err = env.DB.RenameProject(t.Context(), project.ID, "renamed-project")
+	require.NoError(t, err)
+	_, _, err = resolveProjectIDAndName(t.Context(), env.URL, workspace)
+	require.NoError(t, err)
+	result := linkedCreateCall(send, 3, "after")
+	require.NotEqual(t, true, result["isError"], "%v", result)
+	require.Equal(t, "renamed-project", result["structuredContent"].(map[string]any)["project"].(map[string]any)["name"])
+}
+
+func TestMCPDiscoveryDoesNotRepairExcludedProject(t *testing.T) {
+	setupKataEnv(t)
+	env := testenv.New(t)
+	_, err := env.DB.CreateProject(t.Context(), "allowed-project")
+	require.NoError(t, err)
+	_, err = env.DB.CreateProject(t.Context(), "excluded-project")
+	require.NoError(t, err)
+	workspace := linkedCreateWorkspace(t, "excluded-project")
+	t.Chdir(workspace)
+	_, _, err = resolveProjectIDAndName(t.Context(), env.URL, workspace)
+	require.NoError(t, err)
+	path := filepath.Join(workspace, ".kata.toml")
+	before := []byte("version = 1\n[project]\nname = 'allowed-project'\n")
+	require.NoError(t, os.WriteFile(path, before, 0600))
+	send := linkedCreateSession(t, env.URL, "--projects", "allowed-project")
+	send(2, "tools/list", map[string]any{})
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	result := linkedCreateCall(send, 3, "excluded-alias")
+	require.Equal(t, true, result["isError"], "%v", result)
+}
+
 func TestMCPCreateDoesNotSendPathToRemoteDaemon(t *testing.T) {
 	setupKataEnv(t)
 	env := testenv.New(t, testenv.WithAuthToken("fixture-token"))

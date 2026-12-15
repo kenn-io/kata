@@ -468,6 +468,10 @@ func resolveProjectIDAndNameWithDaemonHeaders(
 	if err != nil {
 		return 0, "", err
 	}
+	return resolveProjectRequest(a, body, repair, headers)
+}
+
+func resolveProjectRequest(a daemonAPI, body map[string]any, repair func(string) error, headers map[string]string) (int64, string, error) {
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return 0, "", err

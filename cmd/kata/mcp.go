@@ -394,16 +394,25 @@ func mcpCreateProjectHook(scope *mcpserver.Scope, projects []string, httpAddress
 	}
 	return func(ctx context.Context) (int64, error) {
 		ctx = context.WithValue(ctx, pathFreeProjectContextKey{}, true)
+		body, _, err := buildResolveRequest(ctx, start)
+		if err != nil {
+			return 0, err
+		}
 		if scope.Mode() == mcpserver.ScopeAllowlist {
-			body, _, err := buildResolveRequest(ctx, start)
+			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
 			if err != nil {
 				return 0, err
 			}
-			if name, _ := body["name"].(string); name != "" && !slices.ContainsFunc(projects, func(project string) bool { return strings.TrimSpace(project) == name }) {
+			current, err := scope.Projects(ctx, apiClient, false)
+			if err != nil {
+				return 0, err
+			}
+			name, _ := body["name"].(string)
+			if name != "" && !slices.ContainsFunc(projects, func(project string) bool { return strings.TrimSpace(project) == name }) && !slices.ContainsFunc(current, func(project mcpserver.ProjectIdentity) bool { return project.Name == name }) {
 				return 0, errors.New("workspace project is outside the allowed projects")
 			}
 		}
-		id, _, err := resolveProjectIDAndNameWithClient(daemonAPI{ctx: ctx, client: a.client, baseURL: a.baseURL}, start)
+		id, _, err := resolveProjectRequest(daemonAPI{ctx: ctx, client: a.client, baseURL: a.baseURL}, body, nil, nil)
 		return id, err
 	}
 }
