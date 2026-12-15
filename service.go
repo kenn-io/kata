@@ -357,6 +357,7 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 			return nil, fmt.Errorf("kata: default timezone %q is not a valid IANA timezone: %w", cfg.DefaultTimezone, err)
 		}
 	}
+	cfg.Embeddings = config.ResolveEmbeddingsOff(cfg.Embeddings)
 	if cfg.Embeddings.UsesLocal() && strings.TrimSpace(cfg.Embeddings.Model) == "" {
 		cfg.Embeddings.Model = embedlocal.Granite30MModel
 	}
@@ -618,8 +619,9 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 	}
 	federationRetries := federation.NewSyncRetries()
 	serverConfig := daemon.ServerConfig{
-		DB:       store,
-		Embedder: embedder, VectorIndex: index, EmbeddingUnavailableReason: unavailable,
+		DB:            store,
+		EmbeddingsOff: cfg.Embeddings.Off,
+		Embedder:      embedder, VectorIndex: index, EmbeddingUnavailableReason: unavailable,
 		Docbank:               docbankClient,
 		DocbankFolder:         docbankConfig.Folder,
 		WebHandler:            cfg.WebHandler,

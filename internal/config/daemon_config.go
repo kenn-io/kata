@@ -659,7 +659,7 @@ func readDaemonConfig(path string, mergeEnv, skipSupervisedAuth bool) (*DaemonCo
 	if err := normalizeDocbank(&cfg.Docbank); err != nil {
 		return nil, err
 	}
-	resolveEmbeddingsOff(&cfg)
+	cfg.Search.Embeddings = ResolveEmbeddingsOff(cfg.Search.Embeddings)
 	resolveBuiltInDefault(&cfg)
 	if err := ValidateEmbeddings(cfg.Search.Embeddings); err != nil {
 		return nil, err
@@ -798,7 +798,7 @@ func resolveSearchConfig(search SearchConfig) (SearchConfig, error) {
 	if err := applyDeploymentEnv(&cfg); err != nil {
 		return SearchConfig{}, err
 	}
-	resolveEmbeddingsOff(&cfg)
+	cfg.Search.Embeddings = ResolveEmbeddingsOff(cfg.Search.Embeddings)
 	resolveBuiltInDefault(&cfg)
 	if err := ValidateEmbeddings(cfg.Search.Embeddings); err != nil {
 		return SearchConfig{}, err
@@ -806,10 +806,12 @@ func resolveSearchConfig(search SearchConfig) (SearchConfig, error) {
 	return cfg.Search, nil
 }
 
-func resolveEmbeddingsOff(cfg *DaemonConfig) {
-	if cfg.Search.Embeddings.Off {
-		cfg.Search.Embeddings = EmbeddingsConfig{Off: true}
+// ResolveEmbeddingsOff ignores provider settings when search by meaning is off.
+func ResolveEmbeddingsOff(cfg EmbeddingsConfig) EmbeddingsConfig {
+	if cfg.Off {
+		return EmbeddingsConfig{Off: true}
 	}
+	return cfg
 }
 
 func decodeConfigSection(name string, dst any) (string, error) {

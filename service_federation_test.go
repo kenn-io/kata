@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -348,4 +350,48 @@ func TestServiceRunEnqueuesHooksForFederationPulledEvents(t *testing.T) {
 		return false
 	}, 5*time.Second, 20*time.Millisecond,
 		"federation-pulled events must reach the hook sink, not only the SSE broadcaster")
+}
+
+func TestServiceEmbeddingsOffUsesLocalSearch(t *testing.T) {
+	for _, embeddings := range []EmbeddingsConfig{
+		{Off: true, Local: true, Dims: -1},
+		{Off: true, BaseURL: "http://127.0.0.1:1234", Model: "test", Dims: 2},
+	} {
+		t.Run(fmt.Sprintf("local=%t", embeddings.Local), func(t *testing.T) {
+			ctx := t.Context()
+			var calls atomic.Int32
+			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls.Add(1)
+				http.Error(w, "unexpected hub request", http.StatusInternalServerError)
+			}))
+			t.Cleanup(hub.Close)
+			credentials := newServiceFederationCredentialStore()
+			service, err := New(ctx, Config{
+				DSN: filepath.Join(t.TempDir(), "service.db"), Auth: AuthConfig{TrustCallerAuthentication: true},
+				Embeddings: embeddings, FederationCredentials: credentials,
+			})
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, service.Close()) })
+			project, err := service.store.CreateProject(ctx, "spoke-project")
+			require.NoError(t, err)
+			_, _, err = service.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "pending zebra", Author: "tester"})
+			require.NoError(t, err)
+			_, err = service.store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: 1, HubProjectUID: project.UID, Enabled: true})
+			require.NoError(t, err)
+			require.NoError(t, credentials.StoreFederationCredential(ctx, project.UID, FederationCredential{HubURL: hub.URL, HubProjectID: 1, Token: "test-token", AllowInsecure: true}))
+			server := httptest.NewServer(service.Handler())
+			t.Cleanup(server.Close)
+			request, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/api/v1/projects/%d/search?q=zebra", server.URL, project.ID), nil)
+			require.NoError(t, err)
+			response, err := server.Client().Do(request)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, response.Body.Close()) })
+			body, err := io.ReadAll(response.Body)
+			require.NoError(t, err)
+			require.Equal(t, http.StatusOK, response.StatusCode, string(body))
+			require.Contains(t, string(body), "pending zebra")
+			require.Equal(t, "false", response.Header.Get("X-Kata-Embeddings-Configured"))
+			require.Zero(t, calls.Load())
+		})
+	}
 }
