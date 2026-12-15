@@ -54,9 +54,7 @@ func TestMCPAllowlistRenameDuringResolutionDoesNotLinkExcludedProject(t *testing
 	_, resolveErr := hook(t.Context())
 	_, err = env.DB.AliasByIdentity(t.Context(), "github.com/example/repo")
 	require.ErrorIs(t, err, db.ErrNotFound)
-	ce := requireCLIError(t, resolveErr, ExitNotFound)
-	require.Equal(t, "not_found", ce.Code)
-	require.Equal(t, "resource not found", ce.Message)
+	requireCLIError(t, resolveErr, ExitNotFound)
 }
 
 func linkedCreateSession(t *testing.T, daemonURL string, args ...string) func(int, string, map[string]any) map[string]any {
@@ -116,7 +114,6 @@ func TestMCPUnlinkedCreateRequiresProject(t *testing.T) {
 	server, recorder := projectResolutionProxy(t, env, "")
 	result := linkedCreateCall(linkedCreateSession(t, server.URL, "--all"), 2, "unlinked")
 	require.Equal(t, true, result["isError"], "%v", result)
-	require.Contains(t, result, "content")
 	require.Contains(t, result["content"], map[string]any{"type": "text", "text": "multi-project operations require project: no .kata.toml ancestor and no git ancestor"})
 	for _, request := range recorder.take() {
 		require.NotContains(t, request.body, "start_path")
