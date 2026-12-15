@@ -9,7 +9,7 @@ describe('QuickCapture', () => {
   it('captures a trimmed inline title and deduplicates the mutation alert', async () => {
     const onSubmit = vi.fn().mockRejectedValue(new Error('Server unavailable'))
     const view = render(QuickCapture, {
-      props: { open: true, inline: true, onClose: vi.fn(), onSubmit },
+      props: { open: true, inline: true, onClose: vi.fn(), onSubmit, onOpenIssue: vi.fn() },
     })
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Add' })).toBeNull()
@@ -35,6 +35,7 @@ describe('QuickCapture', () => {
         projects: [{ uid: 'a', name: 'Alpha' }],
         onClose: vi.fn(),
         onSubmit,
+        onOpenIssue: vi.fn(),
       },
     })
     expect(screen.getByRole('combobox', { name: 'Project: Alpha' })).toBeTruthy()
@@ -67,6 +68,7 @@ describe('QuickCapture', () => {
         ],
         onClose: vi.fn(),
         onSubmit,
+        onOpenIssue: vi.fn(),
       },
     })
     await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
@@ -98,7 +100,7 @@ describe('QuickCapture', () => {
   it('keeps the draft and shows the error when capture fails', async () => {
     const onClose = vi.fn()
     const onSubmit = vi.fn().mockRejectedValue(new Error('Server unavailable'))
-    render(QuickCapture, { props: { open: true, onClose, onSubmit } })
+    render(QuickCapture, { props: { open: true, onClose, onSubmit, onOpenIssue: vi.fn() } })
     const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
     await fireEvent.input(input, { target: { value: 'Draft task' } })
     await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
@@ -147,7 +149,9 @@ describe('QuickCapture', () => {
     const onSubmit = vi
       .fn()
       .mockRejectedValue(Object.assign(new Error('1 existing issue matches'), { candidates }))
-    render(QuickCapture, { props: { open: true, onClose: vi.fn(), onSubmit } })
+    render(QuickCapture, {
+      props: { open: true, onClose: vi.fn(), onSubmit, onOpenIssue: vi.fn() },
+    })
     const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
     await fireEvent.input(input, { target: { value: 'Buy milk' } })
     await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
@@ -164,6 +168,7 @@ describe('QuickCapture', () => {
         open: true,
         onClose: vi.fn(),
         onSubmit: vi.fn(),
+        onOpenIssue: vi.fn(),
       },
     })
 
@@ -173,7 +178,13 @@ describe('QuickCapture', () => {
 
   it('focuses the task title when an opening refresh finishes', async () => {
     const view = render(QuickCapture, {
-      props: { open: true, disabled: true, onClose: vi.fn(), onSubmit: vi.fn() },
+      props: {
+        open: true,
+        disabled: true,
+        onClose: vi.fn(),
+        onSubmit: vi.fn(),
+        onOpenIssue: vi.fn(),
+      },
     })
     screen.getByRole('button', { name: 'Cancel' }).focus()
     await view.rerender({ disabled: false })
@@ -189,6 +200,7 @@ describe('QuickCapture', () => {
         draftFenceGeneration: 0,
         onClose: vi.fn(),
         onSubmit: vi.fn(),
+        onOpenIssue: vi.fn(),
       },
     })
     await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {

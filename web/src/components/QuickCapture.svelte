@@ -16,7 +16,7 @@
     defaultProjectUID?: string | undefined
     onClose: () => void
     onSubmit: (title: string, projectUID?: string, forceNew?: boolean) => void | Promise<void>
-    onOpenIssue?: ((uid: string) => void) | undefined
+    onOpenIssue: (uid: string) => void
   }
 
   interface MatchingTask {
@@ -36,7 +36,7 @@
     defaultProjectUID = undefined,
     onClose,
     onSubmit,
-    onOpenIssue = undefined,
+    onOpenIssue,
   }: Props = $props()
 
   let input = $state<HTMLInputElement>()
@@ -105,7 +105,6 @@
   // A plain click opens the task in this app; modified clicks keep the browser's link actions.
   function openTask(event: MouseEvent, uid: string): void {
     if (
-      !onOpenIssue ||
       event.defaultPrevented ||
       event.button !== 0 ||
       event.metaKey ||
