@@ -687,7 +687,7 @@ func editIssueHandler(cfg ServerConfig) func(context.Context, *api.EditIssueRequ
 // commit. A failed lookup drops the advisory without failing the edit.
 func blockingCyclesForEdit(ctx context.Context, store db.Storage, result db.EditIssueAtomicResult, allowed map[int64]struct{}) []api.BlockingCycle {
 	subject, changes := result.Issue, result.Changes
-	if subject.Status != "open" {
+	if subject.Status != "open" || ctx.Err() != nil {
 		return nil
 	}
 	type edge struct{ from, to string }
@@ -705,45 +705,45 @@ func blockingCyclesForEdit(ctx context.Context, store db.Storage, result db.Edit
 	if len(added) == 0 {
 		return nil
 	}
-	ctx = isolateHostAccess(ctx)
+	// A discarded probe must not make response revalidation reject a
+	// committed edit. Register only returned members once both walks succeed.
+	requestCtx := ctx
+	ctx, cancel := context.WithTimeout(db.WithoutIssueRegistries(isolateHostAccess(ctx)), time.Second)
+	defer cancel()
 	w := newGraphWalk(store, subject, allowed)
 	links, err := w.links(ctx, subject.ID)
 	if err != nil {
 		return nil
 	}
-	// A cycle needs both directions at the subject. Avoid walking a whole
-	// downstream chain when adding its first blocker.
-	var incoming, outgoing bool
 	forward, reverse := make(map[int64]bool), make(map[int64]bool)
 	for _, link := range links {
-		if link.Type != "blocks" {
+		if link.Type != "blocks" || !added[edge{link.FromIssueUID, link.ToIssueUID}] {
 			continue
 		}
-		inserted := added[edge{link.FromIssueUID, link.ToIssueUID}]
 		if link.ToIssueID == subject.ID {
-			incoming = true
-			if inserted {
-				forward[link.FromIssueID] = true
-			}
+			forward[link.FromIssueID] = true
 		} else {
-			outgoing = true
-			if inserted {
-				reverse[link.ToIssueID] = true
-			}
+			reverse[link.ToIssueID] = true
 		}
 	}
-	if !incoming || !outgoing {
-		return nil
-	}
-	blockedBy, err := w.blockingCycles(ctx, forward, false)
+	blockedBy, err := w.blockingPaths(ctx, forward, false)
 	if err != nil {
 		return nil
 	}
-	blocks, err := w.blockingCycles(ctx, reverse, true)
+	blocks, err := w.blockingPaths(ctx, reverse, true)
 	if err != nil {
 		return nil
 	}
-	return append(blockedBy, blocks...)
+	members := make(map[int64]struct{})
+	cycles, err := w.blockingCycles(ctx, append(blockedBy, blocks...), members)
+	if err != nil || ctx.Err() != nil {
+		return nil
+	}
+	for id := range members {
+		db.RecordIssueScopeTarget(requestCtx, id)
+		db.RecordExposedIssue(requestCtx, id)
+	}
+	return cycles
 }
 
 // linksDeltaRequiresAllProjectsBeforeResolution identifies relationship

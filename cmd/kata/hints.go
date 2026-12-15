@@ -47,8 +47,16 @@ func reportHint(cmd *cobra.Command, body []byte, hints ...cliHint) ([]byte, erro
 // each daemon, scope, output, and keep flag the caller changed.
 // Actor flags stay out unless a mutation explicitly needs them in keep.
 func retryCommand(cmd *cobra.Command, command string, set, keep []string) (string, error) {
+	return retryCommandWithArgs(cmd, command, set, keep, "", cmd.Flags().Args())
+}
+
+func retryCommandWithArgs(cmd *cobra.Command, command string, set, keep []string, project string, args []string) (string, error) {
 	parts := append([]string{command}, set...)
 	for _, name := range slices.Concat([]string{"daemon", "project", "workspace", "format", "json", "agent", "quiet"}, keep) {
+		if name == "project" && project != "" {
+			parts = append(parts, "--project", project)
+			continue
+		}
 		f := cmd.Flags().Lookup(name)
 		if f == nil || !f.Changed {
 			continue
@@ -76,7 +84,7 @@ func retryCommand(cmd *cobra.Command, command string, set, keep []string) (strin
 			}
 		}
 	}
-	if args := cmd.Flags().Args(); len(args) > 0 {
+	if len(args) > 0 {
 		parts = append(parts, "--")
 		parts = append(parts, args...)
 	}

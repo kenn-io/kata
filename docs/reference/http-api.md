@@ -350,8 +350,10 @@ a newly added link. Each issue blocks the next, and the last blocks the
 first. The daemon reports up to one visible path per such link through open
 issues, as seen after commit. Concurrent edits can change that result.
 Repeated links and paths through closed or hidden issues do not qualify.
-The search skips branches a mounted host denies. The daemon omits the
-field if it finds no qualifying paths or a lookup fails. Creating a link
+The search skips branches a mounted host denies. Each returned path must
+also be authorized together with all other paths in the response. The
+daemon omits the field if it finds no qualifying paths, a lookup fails,
+or the search exceeds its one-second budget. Creating a link
 with `POST /api/v1/projects/{project_id}/issues/{ref}/links`, as the TUI
 does, skips this check.
 

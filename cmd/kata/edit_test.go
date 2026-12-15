@@ -41,10 +41,10 @@ func TestEditBlockingCycleUndo(t *testing.T) {
 	}
 	path := "kata#" + c.ShortID + " → kata#" + a.ShortID + " → kata#" + b.ShortID + " → kata#" + c.ShortID
 	for _, tc := range []struct {
-		flag, subject, peer, mode, teammate string
+		flag, subject, subjectUID, peer, mode, teammate string
 	}{
-		{"blocks", c.ShortID, a.UID, "--agent", "reviewer-7"},
-		{"blocked-by", a.UID, c.UID, "--json", ""},
+		{"blocks", c.ShortID, c.UID, a.UID, "--agent", "reviewer-7"},
+		{"blocked-by", a.UID, a.UID, c.UID, "--json", ""},
 	} {
 		t.Run(tc.flag, func(t *testing.T) {
 			if tc.teammate == "" {
@@ -52,7 +52,7 @@ func TestEditBlockingCycleUndo(t *testing.T) {
 			}
 			args := []string{"edit", tc.subject, "--" + tc.flag, tc.peer, "--as", "tester", "--teammate=" + tc.teammate, tc.mode}
 			args = append(args, selectProjectResolutionRemote(t, env, dir, env.URL, "named")...)
-			want := []string{"edit", "--remove-" + tc.flag, tc.peer, "--daemon", "example-remote", "--workspace", dir, tc.mode}
+			want := []string{"edit", "--remove-" + tc.flag, tc.peer, "--daemon", "example-remote", "--project", "kata", "--workspace", dir, tc.mode}
 			if tc.mode == "--json" {
 				args = append(args, "--quiet")
 				want = append(want, "--quiet")
@@ -83,12 +83,31 @@ func TestEditBlockingCycleUndo(t *testing.T) {
 			}
 			require.NotEmpty(t, next)
 			undo := retryShellArgs(t, next)
-			assert.Equal(t, append(want, "--as", "tester", "--teammate", tc.teammate, "--", tc.subject), undo)
+			assert.Equal(t, append(want, "--as", "tester", "--teammate", tc.teammate, "--", tc.subjectUID), undo)
 			_, stderr, err = executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL), undo...)
 			require.NoError(t, err, stderr)
 			assert.Contains(t, runCLI(t, env, dir, "ready", "--agent"), a.ShortID)
 		})
 	}
+}
+
+func TestEditBlockingCycleUndoFromAnotherWorkspace(t *testing.T) {
+	env, dir, _ := setupCLIWorkspace(t)
+	other, _ := initLocalBoundWorkspace(t, env, "other")
+	a := createIssueViaHTTPFull(t, env, dir, "Subject")
+	b := createIssueViaHTTPFull(t, env, other, "Peer")
+	runCLI(t, env, other, "edit", b.ShortID, "--blocks", a.UID)
+	t.Chdir(dir)
+	ctx := contextWithBaseURL(t.Context(), env.URL)
+	_, stderr, err := executeRootCapture(t, ctx, "edit", a.ShortID, "--blocks", "other#"+b.ShortID)
+	require.NoError(t, err)
+	_, next, ok := strings.Cut(strings.TrimSpace(stderr), "undo with: ")
+	require.True(t, ok, stderr)
+	t.Chdir(other)
+	out, stderr, err := executeRootCapture(t, ctx, retryShellArgs(t, next)...)
+	require.NoError(t, err, stderr)
+	assert.Contains(t, out, "-blocks other#"+b.ShortID)
+	assert.Contains(t, runCLI(t, env, other, "ready", "--agent"), b.ShortID)
 }
 
 func TestEditBlockingCycleOutput(t *testing.T) {

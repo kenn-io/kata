@@ -239,8 +239,24 @@ func (w *graphWalk) traverse(ctx context.Context, depth parsedGraphDepth) (map[i
 
 // Search once from the edited issue for all added blockers, or follow
 // incoming links in reverse for all newly blocked peers.
-func (w *graphWalk) blockingCycles(ctx context.Context, targets map[int64]bool, reverse bool) ([]api.BlockingCycle, error) {
-	var cycles []api.BlockingCycle
+func (w *graphWalk) blockingPaths(ctx context.Context, targets map[int64]bool, reverse bool) ([][]int64, error) {
+	// A new blocker needs an incoming edge, a newly blocked issue an
+	// outgoing one. Rule out leaves before walking the opposite chain.
+	for id := range targets {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		links, err := w.links(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.ContainsFunc(links, func(link db.Link) bool {
+			return link.Type == "blocks" && (reverse && link.FromIssueID == id || !reverse && link.ToIssueID == id)
+		}) {
+			delete(targets, id)
+		}
+	}
+	var paths [][]int64
 	previous := map[int64]int64{w.sourceID: 0}
 	queue := []int64{w.sourceID}
 	for len(queue) > 0 && len(targets) > 0 {
@@ -267,14 +283,9 @@ func (w *graphWalk) blockingCycles(ctx context.Context, targets map[int64]bool, 
 			continue
 		}
 		if target {
-			path := make([]api.IssueRef, 0)
-			for at := id; at != 0; at = previous[at] {
-				member := w.issueByID[at]
-				project, err := w.project(ctx, member.ProjectID)
-				if err != nil {
-					return nil, err
-				}
-				path = append(path, issueRefFromDB(member, project.Name))
+			path := []int64{id}
+			for at := previous[id]; at != 0; at = previous[at] {
+				path = append(path, at)
 			}
 			// Put the new blocker first, then follow the return path
 			// starting at the blocked issue.
@@ -282,7 +293,7 @@ func (w *graphWalk) blockingCycles(ctx context.Context, targets map[int64]bool, 
 				slices.Reverse(path)
 			}
 			slices.Reverse(path[1:])
-			cycles = append(cycles, api.BlockingCycle{Path: path})
+			paths = append(paths, path)
 			if len(targets) == 0 {
 				break
 			}
@@ -304,6 +315,51 @@ func (w *graphWalk) blockingCycles(ctx context.Context, targets map[int64]bool, 
 				queue = append(queue, to)
 			}
 		}
+	}
+	return paths, nil
+}
+
+// The host must allow all projects disclosed together, including paths
+// found in the opposite direction. Only retain successful scope expansions.
+func (w *graphWalk) blockingCycles(ctx context.Context, paths [][]int64, members map[int64]struct{}) ([]api.BlockingCycle, error) {
+	var cycles []api.BlockingCycle
+	hosted := hostAccessGoverns(ctx)
+	var acceptedIDs []int64
+	var acceptedUIDs []string
+	for _, ids := range paths {
+		path := make([]api.BlockingCycleMember, 0, len(ids))
+		projectIDs, projectUIDs := acceptedIDs, acceptedUIDs
+		for _, id := range ids {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			member := w.issueByID[id]
+			project, err := w.project(ctx, member.ProjectID)
+			if err != nil {
+				return nil, err
+			}
+			if hosted {
+				projectIDs = appendUniqueInt64(projectIDs, project.ID)
+				projectUIDs = appendUniqueString(projectUIDs, project.UID)
+			}
+			path = append(path, api.BlockingCycleMember{
+				IssueRef: issueRefFromDB(member, project.Name), ProjectUID: project.UID,
+			})
+		}
+		if hosted {
+			_, err := authorizeHostProjectScope(isolateHostAccess(ctx), projectIDs, projectUIDs, false)
+			if err != nil {
+				if denied, ok := errors.AsType[*api.APIError](err); ok && denied.Code == "not_found" {
+					continue
+				}
+				return nil, err
+			}
+			acceptedIDs, acceptedUIDs = projectIDs, projectUIDs
+		}
+		for _, id := range ids {
+			members[id] = struct{}{}
+		}
+		cycles = append(cycles, api.BlockingCycle{Path: path})
 	}
 	return cycles, nil
 }

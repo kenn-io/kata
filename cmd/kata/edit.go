@@ -224,7 +224,7 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 			return err
 		}
 		commentErr := project.comment(bs, actor, comment, handle)
-		hints := blockingCycleHints(cmd, edited)
+		hints := blockingCycleHints(cmd, project.name, edited)
 		if commentErr != nil {
 			if len(hints) == 0 {
 				return commentErr
@@ -252,7 +252,7 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 	return cmd
 }
 
-func blockingCycleHints(cmd *cobra.Command, edited *generated.EditIssueResponseBody) []cliHint {
+func blockingCycleHints(cmd *cobra.Command, project string, edited *generated.EditIssueResponseBody) []cliHint {
 	if edited == nil {
 		return nil
 	}
@@ -269,7 +269,8 @@ func blockingCycleHints(cmd *cobra.Command, edited *generated.EditIssueResponseB
 			}
 			flag, peer = "--remove-blocked-by", path[0].UID
 		}
-		next, err := retryCommand(cmd, "edit", []string{flag, peer}, []string{"as", "teammate"})
+		// Even a full subject UID needs a project when run outside the original workspace.
+		next, err := retryCommandWithArgs(cmd, "edit", []string{flag, peer}, []string{"as", "teammate"}, project, []string{edited.Issue.UID})
 		if err != nil {
 			continue
 		}
