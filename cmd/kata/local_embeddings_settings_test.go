@@ -622,7 +622,9 @@ func TestLocalEmbeddingsDirectSpokeTurnOnAfterRestart(t *testing.T) {
 		return "", errors.New("unexpected local model download")
 	}
 	var work func(context.Context)
-	setup := &localEmbeddingsSetup{embeddings: cfg.Embeddings, bindings: bindings, start: func(run func(context.Context)) bool { work = run; return true }}
+	setup := &localEmbeddingsSetup{embeddings: cfg.Embeddings, bindings: bindings, start: func(run func(context.Context)) bool { work = run; return true }, vectorReady: func(context.Context) error {
+		return errors.New("pgvector unavailable")
+	}}
 	require.NoError(t, setup.TurnOn(t.Context()))
 	work(t.Context())
 	require.Equal(t, "restart", setup.job.State, setup.job.Error)
