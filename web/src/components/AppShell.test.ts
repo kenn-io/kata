@@ -2847,6 +2847,7 @@ describe('AppShell', () => {
           'Example task',
           undefined,
           '01J00000000000000000000002',
+          undefined,
         ),
       )
       expect(onNavigate).not.toHaveBeenCalled()
@@ -2972,7 +2973,7 @@ describe('AppShell', () => {
     else await fireEvent.keyDown(input, { key: 'Escape' })
     await fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() =>
-      expect(onCreateIssue).toHaveBeenCalledWith('Example task', undefined, expected),
+      expect(onCreateIssue).toHaveBeenCalledWith('Example task', undefined, expected, undefined),
     )
   })
 
@@ -3011,6 +3012,7 @@ describe('AppShell', () => {
       'New example task',
       undefined,
       '01J00000000000000000000002',
+      undefined,
     )
     await view.rerender({ mutationMessage: 'validation: Action refused' })
     await waitFor(() => expect(screen.getAllByText('validation: Action refused')).toHaveLength(1))
@@ -3114,7 +3116,12 @@ describe('AppShell', () => {
         )
         await fireEvent.keyDown(input, { key: 'Enter' })
         await waitFor(() =>
-          expect(onCreateIssue).toHaveBeenCalledWith('Renew passport', undefined, undefined),
+          expect(onCreateIssue).toHaveBeenCalledWith(
+            'Renew passport',
+            undefined,
+            undefined,
+            undefined,
+          ),
         )
       } else {
         expect(screen.queryByRole('textbox', { name: 'Quick capture' })).toBeNull()
@@ -3466,7 +3473,7 @@ describe('AppShell', () => {
     await fireEvent.input(input, { target: { value: 'Renew passport' } })
     await fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(onCreateIssue).toHaveBeenCalledTimes(1))
-    expect(onCreateIssue).toHaveBeenCalledWith('Renew passport', undefined, project)
+    expect(onCreateIssue).toHaveBeenCalledWith('Renew passport', undefined, project, undefined)
     const created = snapshot()
     created.collection = []
     created.catalog[0]!.stats!.Open = 0
@@ -4307,11 +4314,16 @@ describe('AppShell', () => {
     await fireEvent.keyDown(screen.getByRole('textbox', { name: 'Quick capture' }), {
       key: 'Enter',
     })
-    expect(onCreateIssue).toHaveBeenCalledWith('Scoped child task', {
-      projectID: 7,
-      projectUID: '01J00000000000000000000002',
-      issueUID: '01J00000000000000000000001',
-    })
+    expect(onCreateIssue).toHaveBeenCalledWith(
+      'Scoped child task',
+      {
+        projectID: 7,
+        projectUID: '01J00000000000000000000002',
+        issueUID: '01J00000000000000000000001',
+      },
+      undefined,
+      undefined,
+    )
   })
 })
 

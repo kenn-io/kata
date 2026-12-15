@@ -858,9 +858,13 @@
     }
   }
 
-  async function writeFirstTask(title: string): Promise<void> {
+  async function writeFirstTask(
+    title: string,
+    _projectUID?: string,
+    forceNew?: boolean,
+  ): Promise<void> {
     const created = inboxProject ? undefined : (await onCreateProject('Inbox', true)).project
-    await onCreateIssue(title, undefined, created)
+    await onCreateIssue(title, undefined, created, forceNew)
   }
 
   async function beginNewTask(): Promise<void> {
@@ -903,10 +907,14 @@
     openProject(projectUID)
   }
 
-  function submitCapture(title: string, projectUID?: string): void | Promise<void> {
+  function submitCapture(
+    title: string,
+    projectUID?: string,
+    forceNew?: boolean,
+  ): void | Promise<void> {
     return scopedAuthority && childParent
-      ? onCreateIssue(title, childParent)
-      : onCreateIssue(title, undefined, projectUID)
+      ? onCreateIssue(title, childParent, undefined, forceNew)
+      : onCreateIssue(title, undefined, projectUID, forceNew)
   }
 
   function viewNameForRoute(current: AppRoute): KataTaskViewName {
@@ -1079,6 +1087,7 @@
             {draftFenceGeneration}
             onClose={() => {}}
             onSubmit={writeFirstTask}
+            onOpenIssue={selectIssue}
           />
           {#if workspaceEmpty}<p>Press Enter to save. You can sort it into a project later.</p>{/if}
         </section>
@@ -1820,6 +1829,10 @@
     captureOpen = false
   }}
   onSubmit={submitCapture}
+  onOpenIssue={(uid: string) => {
+    captureOpen = false
+    selectIssue(uid)
+  }}
 />
 
 <style>

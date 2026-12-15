@@ -109,6 +109,49 @@ describe('QuickCapture', () => {
     expect(onClose).not.toHaveBeenCalled()
   })
 
+  it('lists matching tasks, opens one, and adds anyway', async () => {
+    const onClose = vi.fn()
+    const onOpenIssue = vi.fn()
+    const candidates = [
+      { uid: 'u1', short_id: 'k-1', title: 'Buy milk' },
+      { uid: 'u2', short_id: 'k-2', title: 'Buy milk and eggs' },
+    ]
+    const onSubmit = vi
+      .fn()
+      .mockRejectedValueOnce(Object.assign(new Error('2 existing issues match'), { candidates }))
+      .mockResolvedValue(undefined)
+    render(QuickCapture, { props: { open: true, onClose, onSubmit, onOpenIssue } })
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
+    await fireEvent.input(input, { target: { value: 'Buy milk' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+
+    expect((await screen.findByRole('status')).textContent?.trim()).toBe('Matches 2 existing tasks')
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByRole('button', { name: /k-2\s+Buy milk and eggs/ })).toBeTruthy()
+    await fireEvent.click(screen.getByRole('button', { name: /k-1\s+Buy milk$/ }))
+    expect(onOpenIssue).toHaveBeenCalledWith('u1')
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Add anyway' }))
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(onSubmit).toHaveBeenLastCalledWith('Buy milk', undefined, true)
+  })
+
+  it('drops the matches when the title changes', async () => {
+    const candidates = [{ uid: 'u1', short_id: 'k-1', title: 'Buy milk' }]
+    const onSubmit = vi
+      .fn()
+      .mockRejectedValue(Object.assign(new Error('1 existing issue matches'), { candidates }))
+    render(QuickCapture, { props: { open: true, onClose: vi.fn(), onSubmit } })
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
+    await fireEvent.input(input, { target: { value: 'Buy milk' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    expect((await screen.findByRole('status')).textContent?.trim()).toBe('Matches 1 existing task')
+
+    await fireEvent.input(input, { target: { value: 'Buy bread' } })
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Add anyway' })).toBeNull())
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
   it('uses shared Kit UI actions', () => {
     render(QuickCapture, {
       props: {
@@ -149,5 +192,48 @@ describe('QuickCapture', () => {
     await view.rerender({ draftFenceGeneration: 1 })
 
     expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).value).toBe('')
+  })
+
+  it('lists matching tasks, opens one, and adds anyway', async () => {
+    const candidates = [
+      { uid: 'u1', short_id: 'kata-1', title: 'Buy milk' },
+      { uid: 'u2', short_id: 'kata-2', title: 'Buy milk (closed)' },
+    ]
+    const onSubmit = vi
+      .fn()
+      .mockRejectedValueOnce(Object.assign(new Error('2 existing issues match'), { candidates }))
+      .mockResolvedValueOnce(undefined)
+    const onOpenIssue = vi.fn()
+    const onClose = vi.fn()
+    render(QuickCapture, { props: { open: true, onClose, onSubmit, onOpenIssue } })
+    const input = screen.getByRole('textbox', { name: 'Quick capture' })
+    await fireEvent.input(input, { target: { value: 'Buy milk' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    expect((await screen.findByRole('status')).textContent?.trim()).toBe('Matches 2 existing tasks')
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByRole('button', { name: /kata-1\s+Buy milk$/ })).toBeTruthy()
+    await fireEvent.click(screen.getByRole('button', { name: /kata-2/ }))
+    expect(onOpenIssue).toHaveBeenCalledWith('u2')
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Add anyway' }))
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(onSubmit).toHaveBeenLastCalledWith('Buy milk', undefined, true)
+  })
+
+  it('drops the matches when the title changes', async () => {
+    const onSubmit = vi.fn().mockRejectedValue(
+      Object.assign(new Error('1 existing issue matches'), {
+        candidates: [{ uid: 'u1', short_id: 'kata-1', title: 'Buy milk' }],
+      }),
+    )
+    render(QuickCapture, { props: { open: true, onClose: vi.fn(), onSubmit } })
+    const input = screen.getByRole('textbox', { name: 'Quick capture' })
+    await fireEvent.input(input, { target: { value: 'Buy milk' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    expect((await screen.findByRole('status')).textContent?.trim()).toBe('Matches 1 existing task')
+    expect(onSubmit).toHaveBeenLastCalledWith('Buy milk')
+    await fireEvent.input(input, { target: { value: 'Buy oat milk' } })
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
+    expect(screen.queryByRole('button', { name: 'Add anyway' })).toBeNull()
   })
 })

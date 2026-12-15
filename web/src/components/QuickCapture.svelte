@@ -14,7 +14,14 @@
     projects?: { uid: string; name: string }[] | undefined
     defaultProjectUID?: string | undefined
     onClose: () => void
-    onSubmit: (title: string, projectUID?: string) => void | Promise<void>
+    onSubmit: (title: string, projectUID?: string, forceNew?: boolean) => void | Promise<void>
+    onOpenIssue?: ((uid: string) => void) | undefined
+  }
+
+  interface MatchingTask {
+    uid: string
+    short_id: string
+    title: string
   }
 
   let {
@@ -28,11 +35,16 @@
     defaultProjectUID = undefined,
     onClose,
     onSubmit,
+    onOpenIssue = undefined,
   }: Props = $props()
 
   let input = $state<HTMLInputElement>()
   let pending = $state(false)
   let error = $state<string | null>(null)
+  // Tasks the daemon matched to the refused draft; they apply only to that title and project.
+  let matches = $state<{ title: string; project: string; tasks: MatchingTask[] } | undefined>(
+    undefined,
+  )
   let lastDraftFenceGeneration = $state<number | null>(null)
   let selectedProjectUID = $state<string | undefined>(undefined)
   const effectiveProjectUID = $derived(
@@ -51,10 +63,19 @@
   })
 
   $effect(() => {
+    if (
+      matches &&
+      (title.trim() !== matches.title || (effectiveProjectUID ?? '') !== matches.project)
+    )
+      matches = undefined
+  })
+
+  $effect(() => {
     if (!open) {
       title = ''
       pending = false
       error = null
+      matches = undefined
       selectedProjectUID = undefined
     }
   })
@@ -71,18 +92,26 @@
     pending = false
   })
 
-  async function submit(): Promise<void> {
+  async function submit(forceNew = false): Promise<void> {
     const value = title.trim()
     if (!value || pending || disabled || !projectReady) return
     pending = true
     error = null
+    if (!forceNew) matches = undefined
     try {
-      if (projects) await onSubmit(value, effectiveProjectUID)
+      if (forceNew) await onSubmit(value, projects ? effectiveProjectUID : undefined, true)
+      else if (projects) await onSubmit(value, effectiveProjectUID)
       else await onSubmit(value)
       title = ''
       onClose()
     } catch (err) {
-      error = err instanceof Error ? err.message : 'Could not create task.'
+      const tasks = (err as { candidates?: MatchingTask[] } | null)?.candidates
+      if (tasks?.length)
+        matches = { title: value, project: projects ? (effectiveProjectUID ?? '') : '', tasks }
+      else {
+        matches = undefined
+        error = err instanceof Error ? err.message : 'Could not create task.'
+      }
     } finally {
       pending = false
     }
@@ -122,6 +151,32 @@
     {#if error && (!inline || error !== mutationMessage)}<p class="capture-error" role="alert">
         {error}
       </p>{/if}
+    {#if matches}
+      <div class="matches">
+        <p class="matches-note" role="status">
+          Matches {matches.tasks.length} existing {matches.tasks.length === 1 ? 'task' : 'tasks'}
+        </p>
+        {#each matches.tasks as task (task.uid)}
+          <button
+            type="button"
+            class="match-row"
+            disabled={pending}
+            onclick={() => onOpenIssue?.(task.uid)}
+          >
+            <span class="match-id">{task.short_id}</span>
+            <span class="match-title">{task.title}</span>
+          </button>
+        {/each}
+        <div class="matches-actions">
+          <Button
+            size="sm"
+            label="Add anyway"
+            onclick={() => void submit(true)}
+            disabled={disabled || pending}
+          />
+        </div>
+      </div>
+    {/if}
     {#if projects}
       <div class="project-row">
         <span>Project</span>
@@ -205,6 +260,57 @@
     background: color-mix(in srgb, var(--accent-red) 12%, transparent);
     color: var(--accent-red);
     font-size: var(--font-size-sm);
+  }
+
+  .matches {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .matches-note {
+    margin: 0 0 4px;
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
+  }
+
+  .match-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 32px;
+    margin: 0 -8px;
+    padding: 6px 8px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: var(--font-size-sm);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .match-row:hover:not(:disabled) {
+    background: var(--bg-surface-hover);
+  }
+
+  .match-id {
+    flex: none;
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+  }
+
+  .match-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .matches-actions {
+    display: flex;
+    margin-top: 6px;
   }
 
   .capture label,
