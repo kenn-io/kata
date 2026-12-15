@@ -80,7 +80,6 @@ describe('Sidebar', () => {
     const systemViewLabels = [
       'Inbox',
       'Needs attention',
-      'Today 0',
       'Scheduled',
       'Delegated',
       'All open',
@@ -89,6 +88,7 @@ describe('Sidebar', () => {
     const systemViewButtons = systemViewLabels.map((name) =>
       within(navigation).getByRole('button', { name }),
     )
+    expect(within(navigation).queryByRole('button', { name: /^Today\b/ })).toBeNull()
     expect(within(navigation).queryByRole('button', { name: 'Upcoming' })).toBeNull()
     expect(within(navigation).queryByRole('button', { name: /^Deadlines?$/ })).toBeNull()
     const personal = within(navigation).getByRole('button', { name: /^Personal\s+1$/ })
@@ -145,6 +145,16 @@ describe('Sidebar', () => {
     expect(onOpenView).toHaveBeenCalledWith('attention')
   })
 
+  it('highlights no system view while a direct Today link is open', () => {
+    renderSidebar({ currentView })
+
+    const navigation = screen.getByRole('region', { name: 'Kata navigation' })
+    expect(within(navigation).queryByRole('button', { name: /^Today\b/ })).toBeNull()
+    for (const button of within(navigation).getAllByRole('button')) {
+      expect(button.classList.contains('active')).toBe(false)
+    }
+  })
+
   it('has no Inbox project selector', () => {
     renderSidebar()
 
@@ -196,7 +206,7 @@ describe('Sidebar', () => {
         .getAllByRole('button')
         .map((button) => button.textContent?.trim()),
     ).toEqual(['Settings'])
-    expect(screen.getByRole('button', { name: 'Today 0' }).classList.contains('active')).toBe(false)
+    expect(screen.getByRole('button', { name: 'Inbox' }).classList.contains('active')).toBe(false)
     await fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
     expect(onOpenSettings).toHaveBeenCalledOnce()
   })

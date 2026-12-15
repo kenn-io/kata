@@ -1825,7 +1825,7 @@ describe('App', () => {
     render(App)
     expect(await screen.findByRole('region', { name: 'Kata workspace' })).not.toBeNull()
     await waitFor(() => expect(referenceReads).toBe(1))
-    await fireEvent.click(screen.getByRole('button', { name: 'Today' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Scheduled' }))
     await waitFor(() =>
       expect(sessionStorage.getItem('kata.web.session.v1')).toContain('renewed-session'),
     )
@@ -1916,7 +1916,7 @@ describe('App', () => {
     await waitFor(() =>
       expect(snapshotRequests.at(-1)?.headers.get('X-Kata-Web-Daemon')).toBe('example-old'),
     )
-    await fireEvent.click(screen.getByRole('button', { name: 'Today' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Scheduled' }))
     await waitFor(() => expect(rosterReads).toBe(2))
     await waitFor(() =>
       expect(snapshotRequests.at(-1)?.headers.get('X-Kata-Web-Daemon')).toBe('example-remote'),
@@ -1995,7 +1995,7 @@ describe('App', () => {
 
     render(App)
     expect(await screen.findByRole('region', { name: 'Kata workspace' })).not.toBeNull()
-    await fireEvent.click(screen.getByRole('button', { name: 'Today' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Scheduled' }))
 
     expect((await screen.findByRole('alert')).textContent).toContain(
       'Check that Kata is running, then try again.',
@@ -2059,7 +2059,7 @@ describe('App', () => {
 
     render(App)
     expect(await screen.findByText('Example issue')).not.toBeNull()
-    await fireEvent.click(screen.getByRole('button', { name: 'Today' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Scheduled' }))
     await waitFor(() => expect(rosterReads).toBe(2))
 
     await waitFor(() => expect(screen.queryByText('Example issue')).toBeNull())
@@ -2512,9 +2512,9 @@ describe('App', () => {
     render(App)
 
     expect(await screen.findByRole('button', { name: /Example issue/ })).not.toBeNull()
-    await fireEvent.click(screen.getByRole('button', { name: 'Today' }))
-    await waitFor(() => expect(window.location.search).toBe('?view=today'))
-    expect(screen.getByRole('heading', { name: 'All open' })).not.toBeNull()
+    await fireEvent.click(screen.getByRole('button', { name: 'Scheduled' }))
+    await waitFor(() => expect(window.location.search).toBe('?view=scheduled'))
+    expect(screen.getByRole('heading', { name: 'Scheduled' })).not.toBeNull()
   })
 
   it('loads credential audit metadata from Settings without sending the credential route to snapshots', async () => {
@@ -2650,7 +2650,7 @@ describe('App', () => {
     render(App)
     expect(await screen.findByRole('heading', { name: 'Tokens' })).not.toBeNull()
     await waitFor(() => expect(credentialRequest).toBeDefined())
-    await fireEvent.click(screen.getByRole('button', { name: 'Today' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Scheduled' }))
 
     expect(credentialRequest?.signal.aborted).toBe(true)
     releaseCredentials(
@@ -3160,9 +3160,9 @@ describe('App', () => {
 
     render(App)
     expect(await screen.findByRole('button', { name: /Example issue/ })).not.toBeNull()
-    await fireEvent.click(screen.getByRole('button', { name: 'Today' }))
-    await waitFor(() => expect(window.location.search).toBe('?view=today'))
-    await waitFor(() => expect(document.title).toBe('Today · Kata'))
+    await fireEvent.click(screen.getByRole('button', { name: 'Scheduled' }))
+    await waitFor(() => expect(window.location.search).toBe('?view=scheduled'))
+    await waitFor(() => expect(document.title).toBe('Scheduled · Kata'))
     let localReference!: Request
     await waitFor(() => {
       localReference = referenceRequests.findLast(
@@ -3198,8 +3198,8 @@ describe('App', () => {
       screen.getByRole('button', { name: 'Switch Kata daemon: example-remote' }),
     )
     await fireEvent.click(screen.getByRole('menuitemradio', { name: /example-local/ }))
-    await waitFor(() => expect(window.location.search).toBe('?view=today'))
-    await waitFor(() => expect(document.title).toBe('Today · Kata'))
+    await waitFor(() => expect(window.location.search).toBe('?view=scheduled'))
+    await waitFor(() => expect(document.title).toBe('Scheduled · Kata'))
     expect(snapshotRequests.map((request) => request.headers.get('X-Kata-Web-Daemon'))).toEqual(
       expect.arrayContaining(['example-local', 'example-remote']),
     )
@@ -6514,7 +6514,7 @@ describe('App', () => {
             if (event.event === 'session_ended') visits.push(request)
             if (
               isRecord(event.properties) &&
-              event.properties.screen === 'today' &&
+              event.properties.screen === 'scheduled' &&
               request.headers.get('X-Kata-Web-Session') === 'tab-session'
             ) {
               return Response.json(
@@ -6535,7 +6535,7 @@ describe('App', () => {
         expect(addVisitListener).toHaveBeenCalledWith('pagehide', expect.any(Function)),
       )
       now = 120_000
-      await fireEvent.click(screen.getByRole('button', { name: 'Today' }))
+      await fireEvent.click(screen.getByRole('button', { name: 'Scheduled' }))
       await waitFor(() => expect(renewalRequested).toBe(true))
       window.dispatchEvent(new Event('pagehide'))
       expect(visits).toHaveLength(0)
