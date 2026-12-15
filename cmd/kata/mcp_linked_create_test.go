@@ -65,6 +65,49 @@ func TestMCPExcludedLinkedProjectCreateLeavesAliasUntouched(t *testing.T) {
 	require.Empty(t, alias, "a rejected create must not attach a Git alias to the excluded project")
 }
 
+func TestMCPCreateResolvesRepositoryAlias(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		aliasExists bool
+		wantID      int64
+	}{
+		{name: "renamed project", aliasExists: true, wantID: 42},
+		{name: "new repository link", wantID: 43},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setupKataEnv(t)
+			workspace := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.toml"), []byte("version = 1\n[project]\nname = 'api'\n"), 0600))
+			require.NoError(t, os.Mkdir(filepath.Join(workspace, ".git"), 0700))
+			require.NoError(t, os.WriteFile(filepath.Join(workspace, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0600))
+			require.NoError(t, os.WriteFile(filepath.Join(workspace, ".git", "config"), []byte("[remote \"origin\"]\n\turl = https://github.com/example/repo.git\n"), 0600))
+			var linked bool
+			daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body struct {
+					Alias struct {
+						Identity string `json:"identity"`
+					} `json:"alias"`
+				}
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				w.Header().Set("Content-Type", "application/json")
+				if body.Alias.Identity != "" {
+					linked = true
+					if tc.aliasExists {
+						_, _ = io.WriteString(w, `{"project":{"id":42,"name":"api-v2"}}`)
+						return
+					}
+				}
+				_, _ = io.WriteString(w, `{"project":{"id":43,"name":"api"}}`)
+			}))
+			t.Cleanup(daemon.Close)
+			id, err := resolveCreateProjectID(daemonAPI{ctx: t.Context(), client: daemon.Client(), baseURL: daemon.URL}, workspace)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantID, id)
+			require.True(t, linked, "an allowed create must record the repository link")
+		})
+	}
+}
+
 func TestMCPAllCreatesInLinkedRepository(t *testing.T) {
 	for _, args := range [][]string{{"--all"}, {"--projects", "spoke-project"}} {
 		t.Run(args[0], func(t *testing.T) {
