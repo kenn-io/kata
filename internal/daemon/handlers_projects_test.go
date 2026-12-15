@@ -1941,6 +1941,48 @@ func TestInit_SameRepoNameOnAnotherRemoteGetsItsOwnProject(t *testing.T) {
 	})
 }
 
+func TestInit_SameFolderNameWithoutRemoteGetsItsOwnProject(t *testing.T) {
+	ts, h := startDefaultTestServer(t)
+	root := t.TempDir()
+	repo := func(parent, name string) string {
+		dir := filepath.Join(root, parent, name)
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		testfix.RunGit(t, dir, "init", "--quiet")
+		return dir
+	}
+	work := repo("work", "api")
+	personal := repo("personal", "api")
+	firstID, first := initForProject(t, ts, map[string]any{"start_path": work})
+	secondID, second := initForProject(t, ts, map[string]any{"start_path": personal})
+	assert.Equal(t, "api", first)
+	assert.Equal(t, "personal-api", second)
+	assert.NotEqual(t, firstID, secondID)
+	resp, body := postJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
+		"alias": map[string]any{"identity": "local:///other/api", "kind": "local"},
+	})
+	envelope := assertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "project_not_initialized")
+	assert.Contains(t, envelope.Error.Hint, `"other-api"`)
+	againID, _ := initForProject(t, ts, map[string]any{"start_path": work})
+	assert.Equal(t, firstID, againID)
+	againID, _ = initForProject(t, ts, map[string]any{"alias": map[string]any{"identity": "local://" + personal, "kind": "local"}})
+	assert.Equal(t, secondID, againID)
+	typedID, _ := initForProject(t, ts, map[string]any{"name": "api", "start_path": repo("typed", "api")})
+	assert.Equal(t, firstID, typedID)
+	_, windows := initForProject(t, ts, map[string]any{"alias": map[string]any{"identity": `local://C:\Users\a\api`, "kind": "local"}})
+	assert.Equal(t, "a-api", windows)
+	empty, err := h.db.CreateProject(t.Context(), "tool")
+	require.NoError(t, err)
+	joinedID, _ := initForProject(t, ts, map[string]any{"start_path": repo("other", "tool")})
+	assert.Equal(t, empty.ID, joinedID)
+	padded := repo("other", " padded ")
+	paddedID, name := initForProject(t, ts, map[string]any{"start_path": padded})
+	assert.Equal(t, "padded", name)
+	againID, _ = initForProject(t, ts, map[string]any{"start_path": padded})
+	assert.Equal(t, paddedID, againID)
+	_, name = initForProject(t, ts, map[string]any{"alias": map[string]any{"identity": `local:///x/team\api`, "kind": "local"}})
+	assert.Equal(t, `team\api`, name)
+}
+
 func TestInit_RestrictedCallerSkipsHiddenProjectName(t *testing.T) {
 	env := testenv.New(t)
 	f := newProjectAccessFixture(t, env.DB)

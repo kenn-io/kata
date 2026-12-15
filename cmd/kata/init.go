@@ -431,17 +431,18 @@ func computeAliasInfo(ctx context.Context, disc config.DiscoveredPaths, startPat
 // daemon never sees the client's workspace path.
 func runNameInit(ctx context.Context, baseURL string, in localInit, opts callInitOpts) (string, error) {
 	reqBody := map[string]any{}
-	// With a git remote and no chosen name, the daemon picks one, so that two
-	// remotes ending in the same segment don't share a project. An older
-	// daemon can't, so it gets the locally derived name.
+	// Let a capable daemon choose an available name for the alias.
 	if opts.Project == "" && (in.ExistingToml == nil || strings.TrimSpace(in.ExistingToml.Project.Name) == "") &&
-		in.Alias != nil && in.Alias.Kind == "git" {
+		in.Alias != nil {
 		client, err := httpClientFor(ctx, baseURL)
 		if err != nil {
 			return "", fmt.Errorf("client: %w", err)
 		}
-		err = requireDaemonAPIVersion(ctx, client, baseURL, apiVersionInitNameFromRemote,
-			"naming a project from its git remote")
+		version, feature := apiVersionInitNameFromRemote, "naming a project from its git remote"
+		if in.Alias.Kind == "local" {
+			version, feature = apiVersionInitNameFromLocalPath, "naming a project from its local path"
+		}
+		err = requireDaemonAPIVersion(ctx, client, baseURL, version, feature)
 		if tooOld, ok := errors.AsType[*cliError](err); ok && tooOld.Code == "daemon_api_too_old" {
 			reqBody["name"] = in.Choice.Name
 		} else if err != nil {

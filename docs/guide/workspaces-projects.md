@@ -21,6 +21,8 @@ kata init
 In a Git workspace, `kata init` derives the project name from the Git remote.
 If a different remote already holds that name, the new project takes a longer one,
 such as `work-co-api` instead of `api`.
+A repository without a remote takes its folder name, or a longer name with parent folders, such as `personal-api`, when another repository holds it.
+
 To choose the name yourself, pass `--project`:
 
 ```sh

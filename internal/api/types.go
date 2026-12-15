@@ -386,11 +386,11 @@ type AliasInput struct {
 //
 // Two modes:
 //
-// Exactly one of start_path or name must be set.
+// Supply start_path, name, or alias metadata.
 type InitProjectRequest struct {
 	Body struct {
 		StartPath string      `json:"start_path,omitempty" doc:"absolute path on the daemon's filesystem; omit for path-free init"`
-		Name      string      `json:"name,omitempty" doc:"project name; when start_path is empty it may be omitted only if a git alias is supplied"`
+		Name      string      `json:"name,omitempty" doc:"project name; when start_path is empty it may be omitted only if alias metadata is supplied"`
 		Replace   bool        `json:"replace,omitempty,omitzero"`
 		Reassign  bool        `json:"reassign,omitempty,omitzero"`
 		Alias     *AliasInput `json:"alias,omitempty" doc:"client-derived alias metadata; only honored when start_path is empty"`

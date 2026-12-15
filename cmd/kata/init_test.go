@@ -1209,3 +1209,34 @@ func TestInit_SameRepoNameOnAnotherRemoteWritesLongerName(t *testing.T) {
 	assert.Equal(t, "api", personal)
 	assert.Equal(t, "work-co-api", work)
 }
+
+func TestInit_SameFolderNameWithoutRemoteWritesLongerName(t *testing.T) {
+	env := testenv.New(t)
+	resetFlags(t)
+	flags.Mode = outputJSON
+	root := t.TempDir()
+	initRepo := func(parent string) string {
+		dir := filepath.Join(root, parent, "api")
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		runGit(t, dir, "init", "--quiet")
+		_, err := callInit(t.Context(), env.URL, dir, callInitOpts{})
+		require.NoError(t, err)
+		cfg, err := config.ReadProjectConfig(dir)
+		require.NoError(t, err)
+		return cfg.Project.Name
+	}
+	assert.Equal(t, "api", initRepo("work"))
+	assert.Equal(t, "personal-api", initRepo("personal"))
+
+	stub := newFakeDaemon(t)
+	stub.apiVersion = "0.132.0"
+	dir := filepath.Join(root, "old", "api")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	runGit(t, dir, "init", "--quiet")
+	_, err := callInit(t.Context(), stub.srv.URL, dir, callInitOpts{})
+	require.NoError(t, err)
+	cfg, err := config.ReadProjectConfig(dir)
+	require.NoError(t, err)
+	assert.Equal(t, "api", cfg.Project.Name)
+	assert.Equal(t, "api", stub.request()["name"])
+}

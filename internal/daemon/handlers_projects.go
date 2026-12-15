@@ -860,7 +860,7 @@ func resolveByAliasInput(ctx context.Context, store db.Storage, in *api.AliasInp
 	// project was registered without this alias.
 	name = strings.TrimSpace(name)
 	if name == "" {
-		initName, err := gitInitName(ctx, store, info)
+		initName, err := derivedInitName(ctx, store, info)
 		if err != nil {
 			return nil, err
 		}
@@ -919,23 +919,35 @@ func boundProjectName(ctx context.Context, store db.Storage, identity string) (s
 	return project.Name, nil
 }
 
-// gitInitName is the project name init uses for an unattached git remote when
-// the caller named none. It tries the repository ("api"), then the path without
-// the host ("work-co-api"), then the whole remote ("github.com-work-co-api"),
-// and takes the first that no project holds, or whose project has no alias yet.
-// Non-git aliases get no name.
-func gitInitName(ctx context.Context, store db.Storage, info config.AliasInfo) (string, error) {
-	if info.Kind != "git" {
-		return "", nil
-	}
-
-	parts := strings.Split(info.Identity, "/")
-	candidates := []string{config.PickName("", info.Identity)}
-	if len(parts) > 2 {
-		candidates = append(candidates, strings.Join(parts[1:], "-"))
-	}
-	if len(parts) > 1 {
-		candidates = append(candidates, strings.Join(parts, "-"))
+// derivedInitName picks the first available name derived from an alias, or a
+// name held by a project that has no alias yet.
+func derivedInitName(ctx context.Context, store db.Storage, info config.AliasInfo) (string, error) {
+	var candidates []string
+	if info.Kind == "git" {
+		parts := strings.Split(info.Identity, "/")
+		candidates = append(candidates, config.PickName("", info.Identity))
+		if len(parts) > 2 {
+			candidates = append(candidates, strings.Join(parts[1:], "-"))
+		}
+		if len(parts) > 1 {
+			candidates = append(candidates, strings.Join(parts, "-"))
+		}
+	} else if info.Kind == "local" {
+		path := strings.TrimPrefix(info.Identity, "local://")
+		sep := "/"
+		if strings.HasPrefix(path, `\\`) || (len(path) >= 3 && ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) && path[1:3] == `:\`) {
+			sep = `\`
+		}
+		var parts []string
+		for _, part := range strings.Split(path, sep) {
+			part = strings.TrimSpace(part)
+			if part != "" && !(len(part) == 2 && part[1] == ':' && sep == `\`) {
+				parts = append(parts, part)
+			}
+		}
+		for i := len(parts) - 1; i >= 0; i-- {
+			candidates = append(candidates, strings.Join(parts[i:], "-"))
+		}
 	}
 	for _, name := range candidates {
 		if err := config.ValidateProjectName(name); err != nil {
@@ -1096,7 +1108,7 @@ func resolveByAlias(ctx context.Context, store db.Storage, disc config.Discovere
 	}
 	alias, err := store.AliasByIdentity(ctx, info.Identity)
 	if errors.Is(err, db.ErrNotFound) {
-		name, err := gitInitName(ctx, store, info)
+		name, err := derivedInitName(ctx, store, info)
 		if err != nil {
 			return nil, err
 		}
@@ -1202,8 +1214,8 @@ func initProject(
 		if !explicitName && !keepWorkspaceName {
 			name = boundName
 		}
-	case !explicitName && !tomlName && aliasInfo.Kind == "git":
-		if name, err = gitInitName(ctx, store, aliasInfo); err != nil {
+	case !explicitName && !tomlName:
+		if name, err = derivedInitName(ctx, store, aliasInfo); err != nil {
 			return nil, projectInitMutation{}, false, err
 		}
 	}
@@ -1277,13 +1289,13 @@ func initByName(
 		}
 		aliasInfo = &info
 	}
-	if name == "" && aliasInfo != nil && aliasInfo.Kind == "git" {
+	if name == "" && aliasInfo != nil {
 		var err error
 		if name, err = boundProjectName(ctx, store, aliasInfo.Identity); err != nil {
 			return nil, projectInitMutation{}, false, err
 		}
 		if name == "" {
-			if name, err = gitInitName(ctx, store, *aliasInfo); err != nil {
+			if name, err = derivedInitName(ctx, store, *aliasInfo); err != nil {
 				return nil, projectInitMutation{}, false, err
 			}
 		}
