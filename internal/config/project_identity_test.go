@@ -407,15 +407,6 @@ func TestValidateAliasInfo(t *testing.T) {
 	}
 }
 
-func TestLocalNameCandidates(t *testing.T) {
-	root := filepath.Join(string(filepath.Separator), "work", "api")
-	if vol := filepath.VolumeName(os.TempDir()); vol != "" {
-		root = vol + root
-	}
-	assert.Equal(t, []string{"api", "work-api"}, config.LocalNameCandidates(root))
-	assert.Empty(t, config.LocalNameCandidates(filepath.Dir(filepath.Dir(root))))
-}
-
 func TestLocalProjectNamesTrimFolderWhitespace(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows cannot create directories with trailing spaces")

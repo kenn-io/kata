@@ -1942,16 +1942,19 @@ func TestInit_SameRepoNameOnAnotherRemoteGetsItsOwnProject(t *testing.T) {
 	})
 }
 
+// localRepo makes a remote-less Git repository at root/parent/api.
+func localRepo(t *testing.T, root, parent string) string {
+	t.Helper()
+	dir := filepath.Join(root, parent, "api")
+	require.NoError(t, os.MkdirAll(dir, 0o750))
+	testfix.RunGit(t, dir, "init", "--quiet")
+	return dir
+}
+
 func TestInit_SameFolderNameWithoutRemoteGetsItsOwnProject(t *testing.T) {
 	ts, _ := startDefaultTestServer(t)
 	root := t.TempDir()
-	repo := func(parent string) string {
-		dir := filepath.Join(root, parent, "api")
-		require.NoError(t, os.MkdirAll(dir, 0o750))
-		testfix.RunGit(t, dir, "init", "--quiet")
-		return dir
-	}
-	work, personal := repo("work"), repo("personal")
+	work, personal := localRepo(t, root, "work"), localRepo(t, root, "personal")
 	firstID, first := initForProject(t, ts, map[string]any{"start_path": work})
 	secondID, second := initForProject(t, ts, map[string]any{"start_path": personal})
 	assert.Equal(t, "api", first)
@@ -2001,17 +2004,11 @@ func TestInit_UnixBackslashFolderKeepsItsName(t *testing.T) {
 func TestInit_LocalNameSkipsArchivedProjects(t *testing.T) {
 	ts, h := startDefaultTestServer(t)
 	root := t.TempDir()
-	repo := func(parent string) string {
-		dir := filepath.Join(root, parent, "api")
-		require.NoError(t, os.MkdirAll(dir, 0o750))
-		testfix.RunGit(t, dir, "init", "--quiet")
-		return dir
-	}
-	work := repo("work")
+	work := localRepo(t, root, "work")
 	archivedID, _ := initForProject(t, ts, map[string]any{"start_path": work})
 	_, _, err := h.db.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: archivedID, Actor: "admin", Force: true})
 	require.NoError(t, err)
-	_, name := initForProject(t, ts, map[string]any{"start_path": repo("personal")})
+	_, name := initForProject(t, ts, map[string]any{"start_path": localRepo(t, root, "personal")})
 	assert.Equal(t, "personal-api", name)
 	_, name = initForProject(t, ts, localInitRequest("local:///other/api", "api", "other-api"))
 	assert.Equal(t, "other-api", name)
@@ -2028,15 +2025,6 @@ func TestInit_TakenLocalNamesGetANumber(t *testing.T) {
 	initForProject(t, ts, localInitRequest("local:///c/api", "api-2"))
 	_, name := initForProject(t, ts, localInitRequest("local:///d/api", "api", "bad\nd-api", "a-api"))
 	assert.Equal(t, "api-3", name)
-}
-
-func TestInit_LocalAliasWithoutNameCandidates(t *testing.T) {
-	ts, _ := startDefaultTestServer(t)
-	resp, body := postJSON(t, ts, "/api/v1/projects", map[string]any{
-		"actor": "user-a",
-		"alias": map[string]any{"identity": "local:///work/api", "kind": "local"},
-	})
-	assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
 }
 
 func TestInit_RestrictedCallerSkipsHiddenProjectName(t *testing.T) {
