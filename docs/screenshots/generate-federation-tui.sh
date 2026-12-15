@@ -91,6 +91,10 @@ create_demo_issue() {
         awk '/^OK create / {print $3}'
 }
 
+TMP_ROOT=""
+SPOKE_HOME=""
+HUB_PID=""
+
 cleanup() {
     set +e
     if [[ -n "${SPOKE_HOME:-}" && -n "${KATA_BIN:-}" && -x "${KATA_BIN:-}" ]]; then

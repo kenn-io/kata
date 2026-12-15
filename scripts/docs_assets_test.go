@@ -341,6 +341,7 @@ func TestFederationScreenshotGeneratorProducesNormalizedSVGs(t *testing.T) {
 	cmd.Env = docsScreenshotTestEnv(
 		"KATA_HOME="+inheritedHome,
 		"KATA_DB="+sentinelDB,
+		"KATA_DSN="+sentinelDB,
 		"KATA_SERVER=http://127.0.0.1:1",
 		"KATA_AUTH_TOKEN=inherited-auth-value",
 		"KATA_DAEMON=inherited-daemon",
@@ -350,7 +351,7 @@ func TestFederationScreenshotGeneratorProducesNormalizedSVGs(t *testing.T) {
 
 	sentinelAfter, err := os.ReadFile(sentinelDB) //nolint:gosec // test-owned sentinel path under TempDir
 	require.NoError(t, err)
-	assert.Equal(t, sentinelBefore, sentinelAfter, "inherited KATA_DB sentinel database must remain unchanged")
+	assert.Equal(t, sentinelBefore, sentinelAfter, "inherited KATA_DB/KATA_DSN sentinel database must remain unchanged")
 	assert.NoFileExists(t, sentinelDB+"-wal")
 	assert.NoFileExists(t, sentinelDB+"-shm")
 	assert.NoDirExists(t, inheritedHome)
