@@ -609,6 +609,37 @@ func TestLocalEmbeddingsDirectSpokeTurnOff(t *testing.T) {
 	require.ErrorIs(t, setup.TurnOff(t.Context()), daemon.ErrLocalEmbeddingsOff)
 }
 
+func TestLocalEmbeddingsDirectSpokeTurnOnAfterRestart(t *testing.T) {
+	clearLocalEmbeddingsEnv(t)
+	home := setupKataEnv(t)
+	path := filepath.Join(home, "config.toml")
+	bindings := func(context.Context) ([]db.FederationBinding, error) {
+		return []db.FederationBinding{{Role: db.FederationRoleSpoke}}, nil
+	}
+	setup := &localEmbeddingsSetup{bindings: bindings}
+	require.NoError(t, setup.TurnOff(t.Context()))
+	cfg, err := config.ReadSearchConfig()
+	require.NoError(t, err)
+	require.True(t, cfg.Embeddings.Off)
+	previous := localEmbeddingsEndpoint
+	t.Cleanup(func() { localEmbeddingsEndpoint = previous })
+	localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) {
+		return "", errors.New("unexpected local model download")
+	}
+	var work func(context.Context)
+	setup = &localEmbeddingsSetup{embeddings: cfg.Embeddings, bindings: bindings, start: func(run func(context.Context)) bool { work = run; return true }}
+	require.NoError(t, setup.TurnOn(t.Context()))
+	work(t.Context())
+	require.Equal(t, "restart", setup.job.State, setup.job.Error)
+	got, err := os.ReadFile(path) // #nosec G304 -- configuration in the isolated test home
+	require.NoError(t, err)
+	require.NotContains(t, string(got), "off = true")
+	cfg, err = config.ReadSearchConfig()
+	require.NoError(t, err)
+	require.False(t, cfg.Embeddings.Off)
+	require.False(t, cfg.Embeddings.Enabled())
+}
+
 func TestLocalEmbeddingsTurnOnRestoresSharedChoice(t *testing.T) {
 	for _, choice := range []string{"server", "recorded"} {
 		t.Run(choice, func(t *testing.T) {
