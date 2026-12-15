@@ -59,12 +59,15 @@ func TestCreateRefCanBeClaimed(t *testing.T) {
 	f := newCronFixture(t)
 	_, err := f.store.CreateProject(t.Context(), "other-project")
 	require.NoError(t, err)
+	allowlist, err := NewAllowlistScope([]ProjectIdentity{{ID: f.project.ID, UID: f.project.UID, Name: f.project.Name}})
+	require.NoError(t, err)
 	for _, tc := range []struct {
 		name      string
 		session   *sdkmcp.ClientSession
 		qualified bool
 	}{
 		{"all", connectTestServerWithOptions(t, Options{Client: f.client, Scope: NewAllScope(), Actor: "example-agent", Version: "test"}), true},
+		{"allowlist", connectTestServerWithOptions(t, Options{Client: f.client, Scope: allowlist, Actor: "example-agent", Version: "test"}), true},
 		{"bound", f.session, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
