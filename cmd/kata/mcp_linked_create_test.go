@@ -140,7 +140,7 @@ func TestMCPScopedCreateFollowsAliasWhenOldNameIsExcluded(t *testing.T) {
 	id, err := resolveScopedCreateProjectID(daemonAPI{ctx: t.Context(), client: daemon.Client(), baseURL: daemon.URL}, workspace, client, scope)
 	require.NoError(t, err)
 	require.Equal(t, int64(42), id)
-	config, err := os.ReadFile(filepath.Join(workspace, ".kata.toml"))
+	config, err := os.ReadFile(filepath.Join(workspace, ".kata.toml")) //nolint:gosec // G304: test-owned config under TempDir.
 	require.NoError(t, err)
 	require.Equal(t, "version = 1\n[project]\nname = 'api'\n", string(config))
 }
