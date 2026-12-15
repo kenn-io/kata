@@ -290,7 +290,7 @@ func TestFederationSearchIndexUnavailable(t *testing.T) {
 
 func TestOffSpokeUsesLocalWordSearch(t *testing.T) {
 	var calls atomic.Int32
-	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls.Add(1)
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
