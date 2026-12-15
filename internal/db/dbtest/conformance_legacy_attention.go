@@ -22,7 +22,7 @@ func checkLegacyAttentionRecurrence(t *testing.T, store db.Storage) error {
 	q := store.(interface {
 		ExecContext(context.Context, string, ...any) (sql.Result, error)
 	})
-	legacy := `{"work.attention":"working","kind":"weekly"}`
+	legacy := `{"work.attention":"working","work.pr_state":"draft","kind":"weekly"}`
 	_, err = q.ExecContext(ctx, `UPDATE recurrences SET template_metadata=$1 WHERE id=$2`, legacy, rec.ID)
 	require.NoError(t, err)
 	_, err = q.ExecContext(ctx, `UPDATE issues SET metadata=$1 WHERE id=$2`, legacy, issue.ID)
@@ -42,6 +42,6 @@ func checkLegacyAttentionRecurrence(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	attached, err := store.IssueByID(ctx, issue.ID)
 	require.NoError(t, err)
-	require.JSONEq(t, `{"work.attention":"working","kind":"weekly","scheduled_on":"2026-11-23","timezone":"UTC"}`, string(attached.Metadata))
+	require.JSONEq(t, `{"work.attention":"working","work.pr_state":"draft","kind":"weekly","scheduled_on":"2026-11-23","timezone":"UTC"}`, string(attached.Metadata))
 	return nil
 }

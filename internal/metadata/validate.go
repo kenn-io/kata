@@ -23,13 +23,15 @@ var reULID = lazyre.New(`^[0-9A-HJKMNP-TV-Z]{26}$`)
 // empty or null value is rejected here: at creation there is nothing to clear,
 // so a null value is a caller error. The rejection error wraps ErrInvalidValue
 // (as every validation error does) so callers can map it to a 400. Non-null
-// values delegate to Validate. Callers add their own framing/context; the
-// returned error carries only the "null values are not allowed at creation"
-// phrasing, no per-key prefix.
+// values delegate to Validate. Enumerated work keys name the accepted values
+// even when the caller supplies null.
 func ValidateCreateValue(registry map[string]Entry, key string, raw jsontext.Value) error {
 	if len(raw) == 0 || string(raw) == "null" {
-		if registry[key].Type == TypeAttention {
+		switch registry[key].Type {
+		case TypeAttention:
 			return validateAttention(raw)
+		case TypePRState:
+			return validatePRState(raw)
 		}
 		return fmt.Errorf("%w: null values are not allowed at creation", ErrInvalidValue)
 	}
@@ -66,6 +68,8 @@ func Validate(registry map[string]Entry, key string, raw jsontext.Value) error {
 		return validateSchedule(raw)
 	case TypeAttention:
 		return validateAttention(raw)
+	case TypePRState:
+		return validatePRState(raw)
 	default:
 		return fmt.Errorf("no validator for type %d", entry.Type)
 	}
@@ -80,6 +84,17 @@ func validateAttention(raw jsontext.Value) error {
 		return nil
 	}
 	return fmt.Errorf("%w: %s", ErrInvalidValue, AttentionValuesMessage)
+}
+
+// PRStateValuesMessage names the accepted work.pr_state values.
+const PRStateValuesMessage = "work.pr_state must be one of open, merged, closed"
+
+func validatePRState(raw jsontext.Value) error {
+	var value string
+	if err := json.Unmarshal(raw, &value); err == nil && (value == "open" || value == "merged" || value == "closed") {
+		return nil
+	}
+	return fmt.Errorf("%w: %s", ErrInvalidValue, PRStateValuesMessage)
 }
 
 func validateSchedule(raw jsontext.Value) error {

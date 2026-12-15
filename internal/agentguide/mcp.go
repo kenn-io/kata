@@ -32,10 +32,10 @@ Reuse look-alikes; force_new is for different requested work.
 Create only requested work.
 Never add p0-p4 or priority: labels; set priority.
 
-` + MCPClaimRules + `Keep your own work.attention and work.attention_msg current through
-kata_set_metadata. Stamp a dedicated work.branch once. Only write your own
-work.*; ignore it on closed issues except work.pr_url. Do not take over a
-sibling's issue or metadata. If blocked, explain what is needed.
+` + MCPClaimRules + `Update work.attention and work.attention_msg with kata_set_metadata.
+Set a dedicated work.branch once. Write only your own work.* on open issues.
+On closed issues, ignore work.* except work.pr_url and work.pr_state.
+Never take over a sibling's issue or metadata. If blocked, say what you need.
 
 ` + MCPCommentRules + `
 

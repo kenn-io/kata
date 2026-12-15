@@ -13,6 +13,23 @@ import (
 const goodULID1 = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 const goodULID2 = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
 
+func TestValidatePRState(t *testing.T) {
+	for _, raw := range []string{`"open"`, `"merged"`, `"closed"`} {
+		assert.NoError(t, ValidateCreateValue(IssueRegistry, "work.pr_state", jsontext.Value(raw)))
+	}
+	assert.NoError(t, Validate(IssueRegistry, "work.pr_state", jsontext.Value(`null`)))
+	for _, raw := range []string{`"draft"`, `"OPEN"`, `" merged"`, `""`, `true`, `42`, `{}`, `[]`} {
+		err := Validate(IssueRegistry, "work.pr_state", jsontext.Value(raw))
+		require.ErrorIs(t, err, ErrInvalidValue, raw)
+		assert.Equal(t, "invalid value: work.pr_state must be one of open, merged, closed", err.Error())
+	}
+	for _, raw := range []string{`null`, ``} {
+		err := ValidateCreateValue(IssueRegistry, "work.pr_state", jsontext.Value(raw))
+		require.ErrorIs(t, err, ErrInvalidValue)
+		assert.Contains(t, err.Error(), "open, merged, closed")
+	}
+}
+
 func TestValidateAttention(t *testing.T) {
 	for _, raw := range []string{`"ok"`, `"needs-human"`, `"stuck"`, `null`} {
 		assert.NoError(t, Validate(IssueRegistry, "work.attention", jsontext.Value(raw)))

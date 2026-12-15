@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 
@@ -45,9 +46,8 @@ func ValidateRecurrenceTemplate(title string, metadata jsontext.Value) error {
 	return err
 }
 
-// ValidateRecurrenceTemplatePatch validates the template a patch leaves. When
-// the patch keeps the saved metadata, a legacy work.attention value is skipped;
-// every other reserved key is still checked.
+// ValidateRecurrenceTemplatePatch permits legacy work values only when the
+// patch leaves the saved metadata untouched.
 func ValidateRecurrenceTemplatePatch(title string, saved jsontext.Value, supplied *jsontext.Value) error {
 	if supplied != nil {
 		return ValidateRecurrenceTemplate(title, *supplied)
@@ -59,8 +59,18 @@ func ValidateRecurrenceTemplatePatch(title string, saved jsontext.Value, supplie
 	if err != nil {
 		return err
 	}
-	delete(object, "work.attention")
+	omitUnsupportedWorkValues(object)
 	return validateRecurrenceTemplateMetadataObject(object)
+}
+
+// Older versions accepted arbitrary JSON for these keys. Ignore unsupported
+// values from storage without relaxing validation of newly supplied metadata.
+func omitUnsupportedWorkValues(object map[string]jsontext.Value) {
+	for _, key := range []string{"work.attention", "work.pr_state"} {
+		if raw, ok := object[key]; ok && metadata.ValidateCreateValue(metadata.IssueRegistry, key, raw) != nil {
+			delete(object, key)
+		}
+	}
 }
 
 // ComposeRecurrenceIssueMetadata stamps the occurrence's civil date and
@@ -105,20 +115,18 @@ func composeRecurrenceIssueMetadata(
 	}
 	object["scheduled_on"] = scheduledOn
 	object["timezone"] = timezoneValue
-	// An existing issue keeps its stored attention. A new occurrence omits
-	// unsupported attention inherited from a legacy template, whose saved
-	// metadata stays unchanged.
-	attention, hasAttention := object["work.attention"]
-	delete(object, "work.attention")
+	// Only new occurrences drop unsupported values. An existing issue keeps
+	// its original metadata, so filter a copy for validation.
+	toValidate := object
 	validate := validateRecurrenceIssueMetadataObject
 	if template {
 		validate = validateRecurrenceTemplateMetadataObject
+	} else {
+		toValidate = maps.Clone(object)
 	}
-	if err := validate(object); err != nil {
+	omitUnsupportedWorkValues(toValidate)
+	if err := validate(toValidate); err != nil {
 		return nil, err
-	}
-	if hasAttention && (!template || metadata.ValidateCreateValue(metadata.IssueRegistry, "work.attention", attention) == nil) {
-		object["work.attention"] = attention
 	}
 	value, err := json.Marshal(object)
 	if err != nil {

@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-14
+last_edited: 2026-12-15
 ---
 
 # CLI reference
@@ -1531,10 +1531,13 @@ Starting a recurrence rewrites the issue's `scheduled_on` to the first
 occurrence, so a future date takes the issue out of `ready` until then. The
 command prints the issue's `scheduled_on` and `timezone` along with the rule as
 it now stands. The recurrence template copies the issue's title, body, priority,
-and labels, and never its owner or metadata. The issue keeps its `work.attention` even when Kata no longer accepts that value. New occurrences of an older template omit an unsupported `work.attention`; the template keeps it. If the issue already belongs to a
-recurrence, the same command changes its rule, start, and zone, printing the new
-rule, start, and zone and noting that the issue's own date and zone did not
-change, so its `timezone` can differ from the recurrence's. If the recurrence
+and labels, and never its owner or metadata. The issue keeps its `work.attention`
+and `work.pr_state` even if Kata no longer accepts those values. New occurrences
+omit unsupported values for these keys without changing the saved template.
+If the issue already belongs to a recurrence, the same command changes its rule,
+start, and zone, printing the new rule, start, and zone and noting that the
+issue's own date and zone did not change, so its `timezone` can differ from
+the recurrence's. If the recurrence
 changed after the CLI read it, Kata writes nothing and the error reports the
 recurrence's current rule.
 

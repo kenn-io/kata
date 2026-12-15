@@ -1,7 +1,7 @@
 ---
 title: Agent orchestration
 description: Coordinate agent work through Kata issues, attention metadata, branches, and fan-out/join workflows.
-last_edited: 2026-12-08
+last_edited: 2026-12-15
 ---
 
 # Agent orchestration
@@ -24,6 +24,7 @@ Coordination uses the `work.*` metadata convention documented in the
 
 - `work.branch`: the git branch doing the work.
 - `work.pr_url`: the issue's PR URL, still valid after close.
+- `work.pr_state`: the last reported PR state, `open | merged | closed`.
 - `work.attention`: `ok | needs-human | stuck`, the live signal about whether a
   human is wanted.
 - `work.attention_msg`: a one-line current-state message.
@@ -237,6 +238,25 @@ maintain its own cross-project view.
 The `issue.metadata_updated` events carry per-key before and after diffs, so a
 dashboard sees exactly when an attention level changes.
 
+## Record and check PR state
+
+Have one writer that already has forge credentials report the PR state. This
+can be a CI step, a daemon hook, a cron job, or the launcher. After verifying
+a merge, run `kata meta set <ref> work.pr_state merged`. Use `closed` for a PR
+closed without merging. When replacing `work.pr_url`, update or clear the state.
+
+Find closed issues whose PR was last reported open, or open issues whose PR
+merged or closed without merging.
+
+```sh
+kata list --status closed --meta work.pr_state=open
+kata list --status open --meta work.pr_state=merged
+kata list --status open --meta work.pr_state=closed
+```
+
+Check for stale values before acting. Kata never polls the forge or closes
+an issue based on PR state.
+
 ## Merge: verify and close
 
 Merge automation reads `work.branch` to know what to integrate, verifies the
@@ -253,10 +273,8 @@ kata close abc4 --done \
 ```
 
 Closing an issue does not reset metadata, so a closed issue may still carry
-`work.attention=needs-human` from before the merge. That is expected. Consumers
-ignore `work.*` on closed issues, because the close itself is the terminal
-signal, not the attention value. The exception is `work.pr_url`, which still
-links the issue's PR after close.
+`work.attention=needs-human` from before the merge. On closed issues, ignore
+`work.*` except `work.pr_url` and `work.pr_state`.
 
 ## Failure modes
 
@@ -308,6 +326,7 @@ recipe.
   `kata meta set <ref> work.branch <branch>` (or bind at creation:
   `kata create ... --meta work.branch=<branch> --idempotency-key <key>`).
 - When you open a PR, record it with `kata meta set <ref> work.pr_url <url>`.
+  If you change the URL, update or clear `work.pr_state`.
   When closing completed work with a PR, attach it with `--pr <url>`.
 - Keep your live state truthful on the issue:
   `kata meta set <ref> work.attention stuck|needs-human|ok`, with a one-line
@@ -327,8 +346,8 @@ recipe.
   satisfaction. As coordinator you read `work.*`; you never write it on
   issues you delegated.
 
-**Always:** one writer per key; never write `work.*` on closed issues, and
-ignore it when reading them, except `work.pr_url`, which still links the PR.
+**Always:** Use one writer per key. Never write `work.*` on closed issues.
+When reading them, ignore `work.*` except `work.pr_url` and `work.pr_state`.
 ```
 
 Prompt instructions produce tendency, not contract, and an agent may still

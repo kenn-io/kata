@@ -44,6 +44,18 @@ func TestComposeRecurrenceIssueMetadataDefensivelyRejectsInvalidReservedValue(t 
 	assert.ErrorIs(t, err, ErrInvalidRecurrence)
 }
 
+func TestRecurrencePRState(t *testing.T) {
+	saved := jsontext.Value(`{"work.pr_state":"draft","work.attention":"ok"}`)
+	assert.NoError(t, ValidateRecurrenceTemplatePatch("Review", saved, nil))
+	assert.ErrorIs(t, ValidateRecurrenceTemplatePatch("Review", saved, &saved), ErrInvalidRecurrence)
+	value, err := ComposeRecurrenceIssueMetadata(saved, "2026-11-23", "UTC")
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"work.attention":"ok","scheduled_on":"2026-11-23","timezone":"UTC"}`, string(value))
+	value, err = ComposeRecurrenceIssueMetadata(jsontext.Value(`{"work.pr_state":"open","work.attention":"working"}`), "2026-11-23", "UTC")
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"work.pr_state":"open","scheduled_on":"2026-11-23","timezone":"UTC"}`, string(value))
+}
+
 func TestComposeRecurrenceMetadataPreservesLegacyAttention(t *testing.T) {
 	value, err := ComposeRecurrenceIssueMetadata(jsontext.Value(`{"work.attention":"stuck"}`), "2026-11-23", "UTC")
 	require.NoError(t, err)

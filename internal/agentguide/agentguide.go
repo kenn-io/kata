@@ -370,6 +370,11 @@ const fragCoordination = `   Coordinate tracked work through work.* metadata whe
    kata meta set <ref> work.attention_msg "<why>"
    kata meta set <ref> work.branch <branch>        # once, for branch work
    kata meta set <ref> work.pr_url <url>           # the open PR
+   kata meta set <ref> work.pr_state merged       # after verifying the merge
+
+   When changing work.pr_url, update or clear work.pr_state (open, merged,
+   closed). On closed issues, ignore work.* except work.pr_url and work.pr_state.
+   Kata never fetches PR state or infers issue closure from it.
 
    Before stopping on watched work, close it or update both
    work.attention and work.attention_msg for the hand-off.

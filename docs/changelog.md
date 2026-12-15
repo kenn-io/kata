@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-14
+last_edited: 2026-12-15
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -9,6 +9,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Record a PR as `open`, `merged`, or `closed` in `work.pr_state` without
+  changing the issue's status. Find closed issues with a PR last reported open
+  using `kata list --status closed --meta work.pr_state=open`. See
+  [Record and check PR state](operations/agent-orchestration.md#record-and-check-pr-state).
 - `kata mcp serve --all` lists `kata_project_create` at startup, so clients that keep the first tool list, such as Codex, can create a project.
 
 ## 0.27.0
