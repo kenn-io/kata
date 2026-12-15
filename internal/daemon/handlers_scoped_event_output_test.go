@@ -326,7 +326,7 @@ func requireScopedEnvelopeRedacted(t *testing.T, event scopedEnvelope) {
 // Claim 1 + 3: catch-up and live scoped event output must both carry the
 // typed safe projection — no content_hash, no origin_instance_uid, and a
 // payload restricted to the event type's allowlist.
-func TestIssueScopedPollAndLiveSSEUseTypedProjection(t *testing.T) {
+func TestIssueScopedPollAndLiveSSEProjectionAndFilteredPollCursor(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)

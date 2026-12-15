@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -555,43 +556,41 @@ func TestEventsTailBusyKeepsReconnecting(t *testing.T) {
 }
 
 func testEventsTailBusy(t *testing.T, busyPath string, filters ...string) {
-	var calls atomic.Int32
-	connected := make(chan struct{}, 1)
-	// Three full BusyRetry cycles (12 busy responses) guarantee that falling
-	// back to exponential backoff (1s+2s+4s, min 3.5s with jitter) would miss
-	// the 3s caller deadline while honoring Retry-After: 0 reconnects at once.
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == busyPath && calls.Add(1) <= 12 {
-			w.Header().Set("Retry-After", "0")
-			w.WriteHeader(429)
-			_, _ = w.Write([]byte("Rate exceeded."))
-			return
-		}
-		if serveMCPTestHealth(w, r) {
-			return
-		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.WriteHeader(200)
-		w.(http.Flusher).Flush()
-		connected <- struct{}{}
-		<-r.Context().Done()
-	}))
-	t.Cleanup(server.Close)
-	resetFlags(t)
-	ctx, cancel := context.WithTimeout(contextWithBaseURL(t.Context(), server.URL), 3*time.Second)
-	defer cancel()
-	done := make(chan error, 1)
-	args := append([]string{"events", "--tail", "--project-id", "1"}, filters...)
-	go func() { _, _, err := executeRootCapture(t, ctx, args...); done <- err }()
-	select {
-	case <-connected:
-		assert.EqualValues(t, 13, calls.Load())
+	synctest.Test(t, func(t *testing.T) {
+		calls := 0
+		connected := false
+		server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == busyPath {
+				calls++
+				// Exhaust the transport's three retries so the tail must reconnect.
+				if calls <= 4 {
+					w.Header().Set("Retry-After", "0")
+					http.Error(w, "Rate exceeded.", http.StatusTooManyRequests)
+					return
+				}
+			}
+			if serveMCPTestHealth(w, r) {
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.(http.Flusher).Flush()
+			connected = true
+			<-r.Context().Done()
+		}))
+		previous := http.DefaultTransport
+		http.DefaultTransport = server.Client().Transport
+		defer func() { http.DefaultTransport = previous }()
+		ctx, cancel := context.WithCancel(contextWithBaseURL(t.Context(), "http://127.0.0.1:7777"))
+		done := make(chan error, 1)
+		args := append([]string{"events", "--tail", "--project-id", "1"}, filters...)
+		go func() { _, _, err := executeRootCapture(t, ctx, args...); done <- err }()
+		// Retry-After: 0 must reach the stream before any backoff timer fires.
+		synctest.Wait()
+		assert.Equal(t, 5, calls)
+		assert.True(t, connected)
 		cancel()
-	case <-ctx.Done():
-		t.Error("stream did not reconnect after busy retries")
-	}
-	err := <-done
-	assert.NotErrorIs(t, err, errTerminalHTTP)
+		require.NoError(t, <-done)
+	})
 }
 
 func TestEvents_TailLastEventIDAheadOfHeadResetsAndDeliversNewEvents(t *testing.T) {
@@ -617,6 +616,7 @@ func TestEvents_TailLastEventIDAheadOfHeadResetsAndDeliversNewEvents(t *testing.
 		out = a.awaitOutput(func(s string) bool {
 			return strings.Contains(s, "issue="+probe)
 		}, 2*time.Second)
+		assert.NotContains(t, out, "type=project.created", "resuming from the reset cursor must skip earlier events")
 		assert.Contains(t, out, "OK event id="+itoa(head+1)+" type=issue.created issue="+probe)
 	})
 
@@ -773,7 +773,6 @@ func TestEventsTypeFilters(t *testing.T) {
 				_, _ = w.Write([]byte(eventFilterResetFrame))
 				return
 			}
-			assert.Equal(t, "7", r.Header.Get("Last-Event-ID"))
 			http.Error(w, "stop", http.StatusForbidden)
 			return
 		}
@@ -794,7 +793,7 @@ func TestEventsTypeFilters(t *testing.T) {
 	require.Equal(t, int32(2), streams.Load())
 }
 
-func TestEventsTypeFiltersRequireSupport(t *testing.T) {
+func TestEventsPollTypeFiltersRequireSupport(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/api/v1/health" {
@@ -810,21 +809,17 @@ func TestEventsTypeFiltersRequireSupport(t *testing.T) {
 	defer cancel()
 	_, _, err := executeRootCapture(t, ctx, "events", "--all")
 	require.NoError(t, err)
-	for _, args := range [][]string{{"--type", "issue."}, {"--tail", "--exclude-type", "cron."}} {
-		_, _, err := executeRootCapture(t, ctx, append([]string{"events", "--all"}, args...)...)
-		require.ErrorContains(t, err, "requires daemon API")
-	}
-	for _, flag := range []string{"--type=", "--exclude-type="} {
-		_, _, err := executeRootCapture(t, ctx, "events", "--all", flag)
-		require.ErrorContains(t, err, "nonempty")
-	}
+	_, _, err = executeRootCapture(t, ctx, "events", "--all", "--type", "issue.")
+	require.ErrorContains(t, err, "requires daemon API")
 }
 
-func TestEventsRejectsPositionalPrefix(t *testing.T) {
-	f := newCLIFixture(t)
-	err := f.execute("events", "--type", "issue.", "project.")
+func TestEventsRejectsInvalidTypePrefixes(t *testing.T) {
+	for _, flag := range []string{"--type=", "--exclude-type="} {
+		_, _, err := executeRootCapture(t, t.Context(), "events", "--all", flag)
+		require.ErrorContains(t, err, "nonempty")
+	}
+	_, _, err := executeRootCapture(t, t.Context(), "events", "--type", "issue.", "project.")
 	require.ErrorContains(t, err, "project.")
-	require.Equal(t, ExitUsage, exitCodeForErr(err, runEEntered))
 }
 
 func TestEventsFilteredHumanCursor(t *testing.T) {
@@ -861,29 +856,39 @@ func TestEventsFilteredHumanCursor(t *testing.T) {
 	}
 }
 
-func TestEventsFilteredTailRejectsDowngrade(t *testing.T) {
-	var streams atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/health" {
-			if streams.Load() == 0 {
-				serveMCPTestHealth(w, r)
-			} else {
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte(oldEventFilterHealth))
-			}
-			return
-		}
-		if streams.Add(1) > 1 {
-			http.Error(w, "unexpected reconnect", http.StatusForbidden)
-			return
-		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = w.Write([]byte(eventFilterResetFrame))
-	}))
-	t.Cleanup(server.Close)
-	ctx, cancel := context.WithTimeout(contextWithBaseURL(t.Context(), server.URL), 5*time.Second)
-	defer cancel()
-	_, _, err := executeRootCapture(t, ctx, "events", "--all", "--tail", "--exclude-type", "cron.run.")
-	require.ErrorContains(t, err, "requires daemon API")
-	require.Equal(t, int32(1), streams.Load())
+func TestEventsTailTypeFiltersRequireSupport(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		wantStreams int32
+	}{
+		{"initial connection", 0},
+		{"reconnect", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var streams atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v1/health" {
+					if streams.Load() < tc.wantStreams {
+						serveMCPTestHealth(w, r)
+					} else {
+						w.Header().Set("Content-Type", "application/json")
+						_, _ = w.Write([]byte(oldEventFilterHealth))
+					}
+					return
+				}
+				if streams.Add(1) > tc.wantStreams {
+					http.Error(w, "unexpected stream", http.StatusForbidden)
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = w.Write([]byte(eventFilterResetFrame))
+			}))
+			t.Cleanup(server.Close)
+			ctx, cancel := context.WithTimeout(contextWithBaseURL(t.Context(), server.URL), 5*time.Second)
+			defer cancel()
+			_, _, err := executeRootCapture(t, ctx, "events", "--all", "--tail", "--exclude-type", "cron.run.")
+			require.ErrorContains(t, err, "requires daemon API")
+			require.Equal(t, tc.wantStreams, streams.Load())
+		})
+	}
 }

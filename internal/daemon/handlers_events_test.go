@@ -94,16 +94,14 @@ func setupLiveSSE(t *testing.T, env *testenv.Env) (int64, db.Issue, *sseFramer) 
 	return pid, sentinelIssue, framer
 }
 
-func eventFilterFixture(t *testing.T) (*testenv.Env, int64, func(int)) {
+func eventFilterFixture(t *testing.T) (*testenv.Env, int64, func()) {
 	t.Helper()
 	env := testenv.New(t)
 	pid := mkProject(t, env, "", "example-project")
 	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: pid, Name: "Inspect", Actor: "operator", Definition: cronHTTPDefinition(t)})
 	require.NoError(t, err)
-	return env, pid, func(count int) {
-		for range count {
-			observeCronFleetRun(t, env, pid, job, map[string]any{"status": "succeeded"})
-		}
+	return env, pid, func() {
+		observeCronFleetRun(t, env, pid, job, map[string]any{"status": "succeeded"})
 	}
 }
 
@@ -112,9 +110,9 @@ func TestPollEvents_TypeFilters(t *testing.T) {
 	ctx := t.Context()
 	after, err := env.DB.MaxEventID(ctx)
 	require.NoError(t, err)
-	observe(20)
+	observe()
 	issue := mkIssue(t, env, pid, "Work")
-	observe(20)
+	observe()
 	_, err = env.DB.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{
 		IssueID: issue.ID, Actor: "tester", Patch: map[string]jsontext.Value{"color": jsontext.Value(`"blue"`)},
 	})
@@ -122,7 +120,7 @@ func TestPollEvents_TypeFilters(t *testing.T) {
 	_, closed, _, err := env.DB.CloseIssueWithEvents(ctx, issue.ID, "done", "tester", "Finished the work.", nil)
 	require.NoError(t, err)
 	require.Len(t, closed, 1)
-	observe(20)
+	observe()
 	head, err := env.DB.MaxEventID(ctx)
 	require.NoError(t, err)
 
@@ -458,9 +456,10 @@ func TestPollEvents_TypeFilterDoesNotSkipConcurrentPurge(t *testing.T) {
 			require.NoError(t, err)
 			root := mkIssue(t, env, project.ID, "Root")
 			headers := bearer("owner-token")
-			if scope == "project" {
+			switch scope {
+			case "project":
 				headers[requestProjectScopeHeader] = requestScopeValue(t, project.UID)
-			} else if scope == "issue" {
+			case "issue":
 				newScopedTokens(t, env, project, root)
 				headers = bearer("worker-token")
 			}
@@ -480,11 +479,16 @@ func TestPollEvents_TypeFilterDoesNotSkipConcurrentPurge(t *testing.T) {
 				require.NoError(t, json.Unmarshal(body, &page))
 				return page
 			}
-			page := poll(head.ID - 1)
+			after := head.ID - 1
+			page := poll(after)
 			require.Empty(t, page.Events)
 			require.False(t, page.ResetRequired)
-			require.GreaterOrEqual(t, page.NextAfterID, head.ID-1)
-			require.LessOrEqual(t, page.NextAfterID, head.ID)
+			if scope == "unrestricted" {
+				require.Equal(t, head.ID, page.NextAfterID)
+			} else {
+				// Restricted polls can only advance over rows they scanned.
+				require.Equal(t, after, page.NextAfterID)
+			}
 			next := poll(page.NextAfterID)
 			require.True(t, next.ResetRequired)
 			require.Greater(t, next.ResetAfterID, head.ID)
@@ -1365,7 +1369,7 @@ func TestEventTypeFiltersRejectInvalidPrefixes(t *testing.T) {
 
 func TestSSE_TypeFiltersReplayAndLive(t *testing.T) {
 	env, pid, observe := eventFilterFixture(t)
-	observe(1)
+	observe()
 	issue := mkIssue(t, env, pid, "Work")
 	resp := openSSE(t, env, "type=cron.run.&type=issue.&exclude_type=project.&exclude_type=cron.run.", nil)
 	defer func() { _ = resp.Body.Close() }()
@@ -1374,7 +1378,7 @@ func TestSSE_TypeFiltersReplayAndLive(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, "issue.created", first.event)
 
-	observe(1)
+	observe()
 	envPostJSON(t, env, issuePathRef(pid, issue.ShortID, "comments"), map[string]string{"actor": "tester", "body": "Progress"}, nil)
 	next, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok)

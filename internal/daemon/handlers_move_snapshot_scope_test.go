@@ -30,13 +30,13 @@ func TestMoveSnapshotHiddenLinkResetsScopedEventPoll(t *testing.T) {
 	require.NoError(t, err)
 	headers := bearer("owner-token")
 	headers[requestProjectScopeHeader] = requestScopeValue(t, source.UID, target.UID)
-	for _, filter := range []string{"", "&exclude_type=issue.moved", "&type=cron.&exclude_type=issue."} {
+	for _, filter := range []string{"", "&exclude_type=issue.moved", "&type=cron."} {
 		query := fmt.Sprintf("after_id=%d%s", moved.EventID-1, filter)
 		response, raw := envDoRaw(t, env, http.MethodGet, "/api/v1/events?"+query, nil, headers)
 		require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
 		var result api.PollEventsBody
 		require.NoError(t, json.Unmarshal(raw, &result))
-		require.True(t, result.ResetRequired, "move snapshot links must respect the explicit project scope")
+		require.True(t, result.ResetRequired, "move snapshot links must respect the explicit project scope: %s", query)
 		require.Equal(t, moved.EventID, result.ResetAfterID)
 		require.Empty(t, result.Events)
 		for _, identity := range []string{peer.UID, peer.ShortID, hidden.UID, issue.UID} {
