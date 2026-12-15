@@ -20,6 +20,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -786,7 +787,10 @@ func TestEventsTypeFilters(t *testing.T) {
 	for _, scope := range [][]string{{"--all"}, {"--project-id", "1"}} {
 		out, stderr, err := executeRootCapture(t, ctx, append(args, scope...)...)
 		require.NoError(t, err, stderr)
-		require.Contains(t, strings.ReplaceAll(out, "'", ""), "--type issue. --type project. --exclude-type issue.c --exclude-type cron.run.")
+		_, command, ok := strings.Cut(out, "resume with ")
+		require.True(t, ok)
+		want := append([]string{"events", "--after", "7"}, scope...)
+		require.Equal(t, append(want, args[1:]...), retryShellArgs(t, command))
 	}
 	_, _, err := executeRootCapture(t, ctx, append(args, "--all", "--tail")...)
 	require.ErrorIs(t, err, errTerminalHTTP)
@@ -848,7 +852,9 @@ func TestEventsFilteredHumanCursor(t *testing.T) {
 			out, stderr, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), args...)
 			require.NoError(t, err, stderr)
 			if tc.wantHint {
-				require.Contains(t, strings.ReplaceAll(out, "'", ""), "kata events --after 9 --all --exclude-type cron.run.")
+				_, command, ok := strings.Cut(out, "resume with ")
+				require.True(t, ok)
+				require.Equal(t, []string{"events", "--after", "9", "--all", "--exclude-type", "cron.run."}, retryShellArgs(t, command))
 			} else {
 				require.NotContains(t, out, "--after")
 			}
@@ -857,6 +863,7 @@ func TestEventsFilteredHumanCursor(t *testing.T) {
 }
 
 func TestEventsTailTypeFiltersRequireSupport(t *testing.T) {
+	t.Setenv("KATA_HTTP_TIMEOUT", "")
 	for _, tc := range []struct {
 		name        string
 		wantStreams int32
@@ -865,30 +872,36 @@ func TestEventsTailTypeFiltersRequireSupport(t *testing.T) {
 		{"reconnect", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var streams atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/api/v1/health" {
-					if streams.Load() < tc.wantStreams {
-						serveMCPTestHealth(w, r)
-					} else {
-						w.Header().Set("Content-Type", "application/json")
-						_, _ = w.Write([]byte(oldEventFilterHealth))
+			synctest.Test(t, func(t *testing.T) {
+				var streams atomic.Int32
+				server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path == "/api/v1/health" {
+						// Remote failover can take longer than the local request budget.
+						time.Sleep(6 * time.Second)
+						if streams.Load() < tc.wantStreams {
+							serveMCPTestHealth(w, r)
+						} else {
+							w.Header().Set("Content-Type", "application/json")
+							_, _ = w.Write([]byte(oldEventFilterHealth))
+						}
+						return
 					}
-					return
-				}
-				if streams.Add(1) > tc.wantStreams {
-					http.Error(w, "unexpected stream", http.StatusForbidden)
-					return
-				}
-				w.Header().Set("Content-Type", "text/event-stream")
-				_, _ = w.Write([]byte(eventFilterResetFrame))
-			}))
-			t.Cleanup(server.Close)
-			ctx, cancel := context.WithTimeout(contextWithBaseURL(t.Context(), server.URL), 5*time.Second)
-			defer cancel()
-			_, _, err := executeRootCapture(t, ctx, "events", "--all", "--tail", "--exclude-type", "cron.run.")
-			require.ErrorContains(t, err, "requires daemon API")
-			require.Equal(t, tc.wantStreams, streams.Load())
+					if streams.Add(1) > tc.wantStreams {
+						http.Error(w, "unexpected stream", http.StatusForbidden)
+						return
+					}
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = w.Write([]byte(eventFilterResetFrame))
+				}))
+				previous := httpurl.RemoteTransport
+				httpurl.RemoteTransport = server.Client().Transport
+				defer func() { httpurl.RemoteTransport = previous }()
+				ctx, cancel := context.WithTimeout(contextWithBaseURL(t.Context(), "https://daemon.example"), 15*time.Second)
+				defer cancel()
+				_, _, err := executeRootCapture(t, ctx, "events", "--all", "--tail", "--exclude-type", "cron.run.")
+				require.ErrorContains(t, err, "requires daemon API")
+				require.Equal(t, tc.wantStreams, streams.Load())
+			})
 		})
 	}
 }

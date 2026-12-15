@@ -123,9 +123,16 @@ func doPollEvents(
 
 	// A filtered page can advance to this head. Capture it before checking
 	// resets so a later purge reserves a cursor beyond the page.
-	hwm, err := cfg.DB.MaxEventID(ctx)
-	if err != nil {
-		return nil, internalAPIError(err)
+	decision, _ := ctx.Value(projectAccessContextKey{}).(*ProjectAccessDecision)
+	boundByAdmission := projectID == 0 && decision != nil && !decision.owner
+	var hwm int64
+	if boundByAdmission {
+		hwm = decision.streamCursor
+	} else {
+		hwm, err = cfg.DB.MaxEventID(ctx)
+		if err != nil {
+			return nil, internalAPIError(err)
+		}
 	}
 	resetProjectID := projectID
 	if issueScopeFromContext(ctx) != nil {
@@ -159,7 +166,7 @@ func doPollEvents(
 	}
 
 	params := db.EventsAfterParams{AfterID: afterID, ProjectID: projectID, Limit: limit, TypeFilter: filter}
-	if filter.Active() {
+	if filter.Active() || boundByAdmission {
 		// ThroughID zero means unbounded in both stores.
 		if hwm == 0 {
 			return &api.PollEventsResponse{Body: api.PollEventsBody{Events: []api.EventEnvelope{}, NextAfterID: afterID}}, nil
@@ -190,13 +197,24 @@ func doPollEvents(
 	return out, nil
 }
 
+// A restricted read must project hidden references before matching types.
+// Otherwise even an omitted row can reveal its type through the cursor.
+func splitEventTypeFilter(ctx context.Context, filter db.EventTypeFilter) (query, projected db.EventTypeFilter) {
+	if filter.Active() {
+		if _, restricted := db.AuthorizedProjects(ctx); restricted || issueScopeFromContext(ctx) != nil {
+			return db.EventTypeFilter{}, filter
+		}
+	}
+	return filter, db.EventTypeFilter{}
+}
+
 // Project notifications and resolve hub-local labels only for rows we return.
 func readVisibleEvents(ctx context.Context, store db.Storage, params db.EventsAfterParams, pollScanBudget int) ([]db.Event, int64, int64, error) {
 	// Any event can become a reset during project-scope projection. Count
 	// the whole batch for the cursor and replay cap before filtering it.
 	var postFilter db.EventTypeFilter
-	if _, restricted := db.AuthorizedProjects(ctx); restricted && issueScopeFromContext(ctx) == nil {
-		postFilter, params.TypeFilter = params.TypeFilter, db.EventTypeFilter{}
+	if issueScopeFromContext(ctx) == nil {
+		params.TypeFilter, postFilter = splitEventTypeFilter(ctx, params.TypeFilter)
 	}
 	rows, next, reset, err := readVisibleEventsWithoutNames(ctx, store, params, pollScanBudget)
 	if err != nil || reset != 0 {
@@ -243,7 +261,7 @@ func readVisibleEventsWithoutNames(
 		}
 		next := nextAfterID(rows, afterID)
 		// Only streams and polls filtered in SQL can settle an empty window.
-		// The global head may include projects created after poll admission.
+		// Restricted polls advance only across rows they actually scanned.
 		if len(rows) == 0 && throughID > next && (pollScanBudget == 0 || params.TypeFilter.Active()) {
 			next = throughID
 		}

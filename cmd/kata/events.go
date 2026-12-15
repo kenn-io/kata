@@ -20,6 +20,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/authorname"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/httpurl"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -388,7 +389,7 @@ func runEventsTail(cmd *cobra.Command, opts eventsTailOptions) error {
 	// Keep the stream's busy retry policy, but bound the health response body.
 	var versionTimeout time.Duration
 	if opts.TypeFilter.Active() {
-		versionTimeout = envHTTPTimeout(defaultHTTPTimeout)
+		versionTimeout = httpurl.TimeoutFor(baseURL, envHTTPTimeout(defaultHTTPTimeout))
 	}
 	query, err := tailQuery(ctx, baseURL, opts)
 	if err != nil {

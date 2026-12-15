@@ -43,12 +43,13 @@ func pollIssueHistory(ctx context.Context, store db.Storage, in *api.PollEventsR
 	}
 	out.Body.Events = make([]api.EventEnvelope, 0, limit)
 	out.Body.NextAfterID = in.AfterID
+	queryFilter, postFilter := splitEventTypeFilter(ctx, in.TypeFilter())
 	for len(out.Body.Events) < limit {
 		// Keep batches large enough that omitted rows do not force one
 		// membership read per event.
 		batchLimit := min(pollLimitMax, max(limit-len(out.Body.Events), 100))
 		rows, err := store.EventsAfter(ctx, db.EventsAfterParams{
-			AfterID: out.Body.NextAfterID, IssueUID: issue.UID, Limit: batchLimit, TypeFilter: in.TypeFilter(),
+			AfterID: out.Body.NextAfterID, IssueUID: issue.UID, Limit: batchLimit, TypeFilter: queryFilter,
 		})
 		if err != nil {
 			return nil, internalAPIError(err)
@@ -74,7 +75,7 @@ func pollIssueHistory(ctx context.Context, store db.Storage, in *api.PollEventsR
 		}
 		for index, event := range rows {
 			out.Body.NextAfterID = event.ID
-			if visible[index] && event.Type != db.ProjectScopeResetEventType {
+			if visible[index] && event.Type != db.ProjectScopeResetEventType && postFilter.Matches(projected[index].Type) {
 				out.Body.Events = append(out.Body.Events, toEnvelopes(projected[index:index+1])...)
 				if len(out.Body.Events) == limit {
 					break

@@ -418,8 +418,10 @@ name an issue the caller cannot see. After a move, history includes events from
 earlier projects only when the caller can access those projects. Scoped
 credentials receive the same authorized history projection as issue detail.
 
-For `issue=` history, `next_after_id` tracks the last subject row scanned
-after type filtering. If the query finds no rows, it stays at `after_id`.
+For `issue=` history, `next_after_id` tracks the last subject row scanned.
+Unrestricted readers scan only matching types. For project- or issue-restricted
+readers, the cursor advances over omitted rows regardless of their type.
+If the scan finds no rows, the cursor stays at `after_id`.
 
 Callers that the restore action would accept can read a soft-deleted issue's
 history, including its `issue.soft_deleted` event. Pass the actor you would

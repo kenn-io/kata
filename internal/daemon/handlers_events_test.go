@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -503,15 +504,14 @@ func TestPollEvents_TypeFilterDoesNotSkipProjectCreatedAfterAdmission(t *testing
 		require.NoError(t, err)
 		const name = "created-after-admission"
 		f = projectAccessFixtureWithStorage(t, f, projectAccessReleaseStore{
-			Storage:         store,
-			maxEventIDCalls: new(int),
-			beforeMaxEventID: func(call int) {
-				// The first poll's admitted projects exclude this new public project.
-				if call == 1 {
-					_, err := store.CreateProject(t.Context(), name)
-					assert.NoError(t, err)
-				}
-			},
+			Storage: store,
+			afterProjectList: sync.OnceFunc(func() {
+				// Only the later, excluded comment belongs to an admitted project.
+				_, err := store.CreateProject(t.Context(), name)
+				assert.NoError(t, err)
+				_, _, err = store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: f.visible.ID, Author: "member", Body: "Later"})
+				assert.NoError(t, err)
+			}),
 		})
 		poll := func(after int64) api.PollEventsBody {
 			t.Helper()
@@ -1352,16 +1352,8 @@ func TestEventTypeFiltersRejectInvalidPrefixes(t *testing.T) {
 	for _, query := range []string{"type=", "exclude_type=", "type=issue.&type=", "exclude_type=&exclude_type=cron.", "type=%20", "exclude_type=%00", "type=%FF", "type=%ZZ"} {
 		for _, path := range []string{"/api/v1/events", projectPath(pid) + "/events", "/api/v1/events/stream"} {
 			t.Run(path+"?"+query, func(t *testing.T) {
-				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, env.URL+path+"?"+query, nil)
-				require.NoError(t, err)
-				req.Header.Set("Accept", "*/*")
-				resp, err := env.HTTP.Do(req) //nolint:gosec // loopback test server
-				require.NoError(t, err)
-				defer func() { _ = resp.Body.Close() }()
-				require.Equal(t, http.StatusBadRequest, resp.StatusCode)
-				body, err := io.ReadAll(resp.Body)
-				require.NoError(t, err)
-				require.Contains(t, string(body), `"validation"`)
+				resp, body := envDoRaw(t, env, http.MethodGet, path+"?"+query, nil, map[string]string{"Accept": "*/*"})
+				assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
 			})
 		}
 	}
