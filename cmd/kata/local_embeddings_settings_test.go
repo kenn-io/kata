@@ -587,7 +587,7 @@ func TestLocalEmbeddingsTurnOff(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, cfg.Embeddings.Off)
 			if !spoke {
-				data, err := os.ReadFile(filepath.Join(home, "config.toml"))
+				data, err := os.ReadFile(filepath.Join(home, "config.toml")) //nolint:gosec // G304: test configuration under a temporary home.
 				require.NoError(t, err)
 				saved, err := config.ParseSearchFile(data)
 				require.NoError(t, err)
@@ -675,7 +675,7 @@ func TestLocalEmbeddingsRestoreRejectsInvalidEnvironment(t *testing.T) {
 	_, err := enableLocalEmbeddings(t.Context(), localEmbeddingsRun{restart: func(_ context.Context, apply func() error) error { return apply() }})
 	var configErr searchConfigError
 	require.ErrorAs(t, err, &configErr)
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // G304: test configuration under a temporary home.
 	require.NoError(t, err)
 	require.Equal(t, original, data)
 }
