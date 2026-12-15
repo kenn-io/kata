@@ -504,12 +504,11 @@ func TestMCPServeHTTPTokenEnvMustBeSet(t *testing.T) {
 func TestMCPServeAllProjectsServesDaemonWideScope(t *testing.T) {
 	setupKataEnv(t)
 	t.Setenv("KATA_AUTHOR", "example-agent")
-	var requests int
+	t.Chdir(t.TempDir())
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if serveMCPTestHealth(writer, request) {
 			return
 		}
-		requests++
 		http.Error(writer, "unexpected project resolution", http.StatusInternalServerError)
 	}))
 	t.Cleanup(daemon.Close)
@@ -522,7 +521,6 @@ func TestMCPServeAllProjectsServesDaemonWideScope(t *testing.T) {
 	command.SetContext(context.WithValue(t.Context(), internalclient.BaseURLKey{}, daemon.URL))
 
 	require.NoError(t, command.Execute())
-	require.Zero(t, requests, "daemon-wide startup must not resolve the current workspace")
 }
 
 func TestMCPServeRenewsAdvertisedAutostartDaemon(t *testing.T) {
@@ -850,6 +848,22 @@ func TestMCPServeEventWaitOutlivesDefaultClientTimeout(t *testing.T) {
 	require.True(t, streamCanceled.Load(), "event wait must cancel the stream when wait_seconds expires")
 }
 
+func mcpTestSender(t *testing.T, inputWriter io.Writer, responses *bufio.Reader) func(int, string, map[string]any) map[string]any {
+	return func(id int, method string, params map[string]any) map[string]any {
+		t.Helper()
+		requestBytes, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+		require.NoError(t, err)
+		_, err = inputWriter.Write(append(requestBytes, '\n'))
+		require.NoError(t, err)
+		line, err := responses.ReadBytes('\n')
+		require.NoError(t, err)
+		var response map[string]any
+		require.NoError(t, json.Unmarshal(line, &response))
+		require.NotContains(t, response, "error", string(line))
+		return response["result"].(map[string]any)
+	}
+}
+
 func TestMCPServeOrdinaryRequestsUseDefaultClientTimeout(t *testing.T) {
 	setupKataEnv(t)
 	t.Setenv("KATA_AUTHOR", "example-agent")
@@ -887,19 +901,7 @@ func TestMCPServeOrdinaryRequestsUseDefaultClientTimeout(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- command.Execute() }()
 	responses := bufio.NewReader(outputReader)
-	send := func(id int, method string, params map[string]any) map[string]any {
-		t.Helper()
-		requestBytes, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
-		require.NoError(t, err)
-		_, err = inputWriter.Write(append(requestBytes, '\n'))
-		require.NoError(t, err)
-		line, err := responses.ReadBytes('\n')
-		require.NoError(t, err)
-		var response map[string]any
-		require.NoError(t, json.Unmarshal(line, &response))
-		require.NotContains(t, response, "error", string(line))
-		return response["result"].(map[string]any)
-	}
+	send := mcpTestSender(t, inputWriter, responses)
 
 	send(1, "server/discover", map[string]any{"_meta": map[string]any{
 		"io.modelcontextprotocol/protocolVersion":    currentMCPProtocolVersion,

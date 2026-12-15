@@ -70,8 +70,8 @@ type Options struct {
 	StorageAdmin      *storageadmin.Admin
 	EnableTokenAdmin  bool
 
-	// DefaultCreateProjectUID identifies the local repository's project, if resolved.
-	DefaultCreateProjectUID string
+	// ResolveCreateProject resolves the local repository for issue creation.
+	ResolveCreateProject func(context.Context) (int64, error)
 	// StartupSections preloads section IDs; empty keeps the loader-only catalog.
 	StartupSections []string
 	// ServeStartup also lists kata_close and kata_projects at startup, so
@@ -847,7 +847,7 @@ type ShowInput struct {
 // CreateInput creates one issue and its initial relationships.
 type CreateInput struct {
 	Teammate       *string        `json:"teammate,omitempty" jsonschema:"Teammate handle; empty suppresses the startup default"`
-	Project        string         `json:"project,omitempty" jsonschema:"Target project; defaults to the linked repository on local connections, otherwise required in multi-project modes"`
+	Project        string         `json:"project,omitempty" jsonschema:"Target project; defaults to the linked repository when it is in scope on local stdio connections; otherwise required in multi-project modes"`
 	Title          string         `json:"title" jsonschema:"Concise issue title"`
 	Body           string         `json:"body,omitempty" jsonschema:"Issue context, reason, and acceptance details"`
 	Owner          string         `json:"owner,omitempty" jsonschema:"Initial owner"`
@@ -949,13 +949,13 @@ type Evidence struct {
 	Comment      string              `json:"comment,omitempty" jsonschema:"Claim comment handle or UID for confirmed/refuted; cite the claim, not its verdict reply"`
 	AttachmentID string              `json:"attachment_id,omitempty" jsonschema:"Existing attachment ID for attachment evidence"`
 	Type         string              `json:"type" jsonschema:"Evidence type: file, attachment, commit, pr, test, reviewed-paths, external, no-change-audit, duplicate-of, superseded-by, confirmed, or refuted"`
-	SHA          string   `json:"sha,omitempty" jsonschema:"Commit SHA for commit evidence"`
-	URL          string   `json:"url,omitempty" jsonschema:"Pull request URL for pr evidence"`
-	Command      string   `json:"command,omitempty" jsonschema:"Executed command for test evidence"`
-	Paths        []string `json:"paths,omitempty" jsonschema:"Reviewed paths for reviewed-paths evidence"`
-	Account      string   `json:"account,omitempty" jsonschema:"Free-text account of where and how externally completed work was done"`
-	Rationale    string   `json:"rationale,omitempty" jsonschema:"Rationale for no-change-audit evidence"`
-	IssueRef     string   `json:"issue_ref,omitempty" jsonschema:"Target issue for duplicate-of or superseded-by evidence"`
+	SHA          string              `json:"sha,omitempty" jsonschema:"Commit SHA for commit evidence"`
+	URL          string              `json:"url,omitempty" jsonschema:"Pull request URL for pr evidence"`
+	Command      string              `json:"command,omitempty" jsonschema:"Executed command for test evidence"`
+	Paths        []string            `json:"paths,omitempty" jsonschema:"Reviewed paths for reviewed-paths evidence"`
+	Account      string              `json:"account,omitempty" jsonschema:"Free-text account of where and how externally completed work was done"`
+	Rationale    string              `json:"rationale,omitempty" jsonschema:"Rationale for no-change-audit evidence"`
+	IssueRef     string              `json:"issue_ref,omitempty" jsonschema:"Target issue for duplicate-of or superseded-by evidence"`
 }
 
 // CloseInput makes the completion assertion explicit.

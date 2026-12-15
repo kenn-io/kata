@@ -125,24 +125,9 @@ func newMCPServeCmd() *cobra.Command {
 			var scope *mcpserver.Scope
 			var projectID int64
 			var projectName string
-			var defaultCreateProjectUID string
 			switch {
 			case allProjects:
 				scope = mcpserver.NewAllScope()
-				// Only a local stdio client has the server's working directory.
-				if strings.TrimSpace(httpAddress) == "" {
-					if start, startErr := resolveStartPath(""); startErr == nil {
-						id, name, resolveErr := resolveProjectIDAndNameWithClient(daemonAPI{ctx: ctx, client: httpClient, baseURL: baseURL}, start)
-						if resolveErr == nil {
-							bound, boundErr := mcpserver.ResolveBoundScope(ctx, apiClient, mcpserver.ProjectIdentity{ID: id, Name: name})
-							if boundErr == nil {
-								if uids, uidErr := bound.ProjectUIDs(); uidErr == nil {
-									defaultCreateProjectUID = uids[0]
-								}
-							}
-						}
-					}
-				}
 			case len(projects) > 0:
 				scope, err = mcpserver.ResolveAllowlistScope(ctx, apiClient, projects)
 			default:
@@ -161,6 +146,16 @@ func newMCPServeCmd() *cobra.Command {
 			}
 			if err != nil {
 				return fmt.Errorf("resolve MCP project scope: %w", err)
+			}
+			var resolveCreateProject func(context.Context) (int64, error)
+			if scope.Mode() != mcpserver.ScopeBound && strings.TrimSpace(httpAddress) == "" {
+				start, startErr := resolveStartPath("")
+				if startErr == nil {
+					resolveCreateProject = func(callCtx context.Context) (int64, error) {
+						id, _, err := resolveProjectIDAndNameWithClient(daemonAPI{ctx: callCtx, client: httpClient, baseURL: baseURL}, start)
+						return id, err
+					}
+				}
 			}
 			observe, stopReporting := startMCPAgentUseReporter(ctx, apiClient, resolved, false)
 			defer stopReporting()
@@ -186,7 +181,7 @@ func newMCPServeCmd() *cobra.Command {
 					StorageAdmin:      storage,
 					EnableTokenAdmin:  enableTokenAdmin,
 
-					DefaultCreateProjectUID: defaultCreateProjectUID,
+					ResolveCreateProject: resolveCreateProject,
 				})
 			}
 			server, err := newServer(true)

@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -545,14 +546,22 @@ func TestCreateTargetUsesLinkedProjectIdentity(t *testing.T) {
 	t.Cleanup(daemon.Close)
 	client, err := kataclient.NewWithHTTPClient(daemon.URL, daemon.Client())
 	require.NoError(t, err)
-	h := toolHandlers{options: Options{Client: client, Scope: NewAllScope(), DefaultCreateProjectUID: "01HAAAAAAAAAAAAAAAAAAAAAAA"}}
-	project, err := h.createTarget(t.Context(), "")
+	h := toolHandlers{options: Options{Client: client, Scope: NewAllScope(), ResolveCreateProject: func(context.Context) (int64, error) { return 1, nil }}}
+	project, err := h.issueCreateTarget(t.Context(), "")
 	require.NoError(t, err)
 	require.Equal(t, "renamed-project", project.Name)
-	project, err = h.createTarget(t.Context(), "other-project")
+	_, err = h.createTarget(t.Context(), "")
+	require.ErrorContains(t, err, "require project")
+	project, err = h.issueCreateTarget(t.Context(), "other-project")
 	require.NoError(t, err)
 	require.Equal(t, "other-project", project.Name)
-	h.options.DefaultCreateProjectUID = "01HCCCCCCCCCCCCCCCCCCCCCCC"
-	_, err = h.createTarget(t.Context(), "")
+	allowed, err := NewAllowlistScope([]ProjectIdentity{{ID: 2, UID: "01HBBBBBBBBBBBBBBBBBBBBBBB", Name: "other-project"}})
+	require.NoError(t, err)
+	h.options.Scope = allowed
+	_, err = h.issueCreateTarget(t.Context(), "")
+	require.ErrorContains(t, err, "require project")
+	h.options.Scope = NewAllScope()
+	h.options.ResolveCreateProject = func(context.Context) (int64, error) { return 3, nil }
+	_, err = h.issueCreateTarget(t.Context(), "")
 	require.ErrorContains(t, err, "require project")
 }

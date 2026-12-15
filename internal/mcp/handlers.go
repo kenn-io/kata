@@ -505,7 +505,7 @@ func (h toolHandlers) create(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	if err := validatePriority(input.Priority); err != nil {
 		return nil, MutationOutput{}, err
 	}
-	project, err := h.createTarget(ctx, input.Project)
+	project, err := h.issueCreateTarget(ctx, input.Project)
 	if err != nil {
 		return nil, MutationOutput{}, err
 	}
@@ -1123,20 +1123,27 @@ func (h toolHandlers) readProjects(ctx context.Context, selector string) ([]Proj
 	return h.options.Scope.Projects(ctx, h.options.Client, false)
 }
 
-func (h toolHandlers) createTarget(ctx context.Context, selector string) (ProjectIdentity, error) {
-	selector = strings.TrimSpace(selector)
-	if h.options.Scope.Mode() != ScopeBound && selector == "" {
-		if uid := h.options.DefaultCreateProjectUID; uid != "" {
+func (h toolHandlers) issueCreateTarget(ctx context.Context, selector string) (ProjectIdentity, error) {
+	if h.options.Scope.Mode() != ScopeBound && strings.TrimSpace(selector) == "" && h.options.ResolveCreateProject != nil {
+		id, err := h.options.ResolveCreateProject(ctx)
+		if err == nil {
 			projects, err := h.options.Scope.Projects(ctx, h.options.Client, false)
 			if err != nil {
 				return ProjectIdentity{}, err
 			}
 			for _, project := range projects {
-				if project.UID == uid {
+				if project.ID == id {
 					return project, nil
 				}
 			}
 		}
+	}
+	return h.createTarget(ctx, selector)
+}
+
+func (h toolHandlers) createTarget(ctx context.Context, selector string) (ProjectIdentity, error) {
+	selector = strings.TrimSpace(selector)
+	if h.options.Scope.Mode() != ScopeBound && selector == "" {
 		return ProjectIdentity{}, errors.New("multi-project operations require project")
 	}
 	return h.options.Scope.Project(ctx, h.options.Client, selector, false)
