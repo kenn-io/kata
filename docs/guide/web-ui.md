@@ -1,7 +1,7 @@
 ---
 title: Web UI
 description: Browse and manage Kata projects and issues in the daemon-served browser application.
-last_edited: 2026-12-11
+last_edited: 2026-12-15
 ---
 
 # Web UI
@@ -92,13 +92,10 @@ The sidebar lists **Inbox**, **Needs attention**, **Scheduled**, **Delegated**, 
   which reads
   [attention requests](../reference/cli.md#teammate-requests) for an actor or
   teammate.
-- **Today** has no sidebar row. Open `?view=today` directly to see tasks whose
-  start date or deadline has arrived. **Scheduled** lists actionable tasks under
-  its own **Today** group.
-- **Delegated** groups open teammate work by its `author/teammate` attribution.
 - **Scheduled** is the agenda of every open task with a start date or deadline:
   missed deadlines under **Overdue**, actionable tasks under **Today**, then
   one group per future date.
+- **Delegated** groups open teammate work by its `author/teammate` attribution.
 - **All open** and **Logbook** are bookmarkable views for
   active and completed work.
 - **Projects.** Project entries scope the collection to one project, and
@@ -110,6 +107,9 @@ The sidebar lists **Inbox**, **Needs attention**, **Scheduled**, **Delegated**, 
   **Access** (for administrators). It opens on **Search by meaning**. Sections
   use `?view=settings&section=…`.
   A project with no selected teams is visible only to server owners.
+
+To see tasks whose start date or deadline has arrived, open `?view=today`
+directly. **Today** has no separate sidebar entry.
 
 ### Needs attention
 

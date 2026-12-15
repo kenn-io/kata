@@ -1999,7 +1999,7 @@ describe('AppShell', () => {
     expect(screen.queryByLabelText('Search tasks')).toBeNull()
     expect(screen.getByRole('button', { name: 'Access' }).getAttribute('aria-current')).toBe('true')
     expect(screen.getByRole('button', { name: 'Settings' }).classList).toContain('active')
-    expect(screen.getByRole('button', { name: 'Scheduled' }).classList).not.toContain('active')
+    expect(screen.getByRole('button', { name: 'All open' }).classList).not.toContain('active')
     expect(screen.queryByRole('button', { name: 'Back to issues' })).toBeNull()
   })
 

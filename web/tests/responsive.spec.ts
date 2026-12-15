@@ -91,16 +91,13 @@ test('a direct Today link still opens without a sidebar row', async ({ page, kat
   await expect(page).toHaveTitle(/^Today/)
   const navigation = page.getByRole('region', { name: 'Kata navigation' })
   await expect(navigation.getByRole('button', { name: /^Today\b/ })).toHaveCount(0)
-  const rows = await navigation.locator('.kata-nav .nav-label').allTextContents()
-  expect(rows.slice(0, 3)).toEqual(['Inbox', 'Needs attention', 'Scheduled'])
-  const gap = await navigation.evaluate((element) => {
-    const [attention, scheduled] = [...element.querySelectorAll('.kata-nav > button')].slice(1, 3)
-    if (!attention || !scheduled) throw new Error('System view rows are missing')
-    return Math.round(
-      scheduled.getBoundingClientRect().top - attention.getBoundingClientRect().bottom,
-    )
-  })
-  expect(gap).toBeLessThanOrEqual(4)
+  const rows = navigation.getByRole('navigation', { name: 'System views' }).getByRole('button')
+  const labels = await rows.locator('.nav-label').allTextContents()
+  expect(labels.slice(0, 3)).toEqual(['Inbox', 'Needs attention', 'Scheduled'])
+  const inbox = (await rows.nth(0).boundingBox())!
+  const attention = (await rows.nth(1).boundingBox())!
+  const scheduled = (await rows.nth(2).boundingBox())!
+  expect(scheduled.y - attention.y - attention.height).toBe(attention.y - inbox.y - inbox.height)
 
   await page.setViewportSize({ width: 390, height: 800 })
   await page.getByRole('button', { name: 'Open navigation' }).click()
