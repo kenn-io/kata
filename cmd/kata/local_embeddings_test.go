@@ -22,6 +22,9 @@ import (
 func TestApplySharedEmbeddingChoice(t *testing.T) {
 	clearLocalEmbeddingsEnv(t)
 	require.NoError(t, embedlocal.RecordChoice())
+	off, err := applySharedEmbeddingChoice(t.Context(), config.EmbeddingsConfig{Off: true}, "kata.db")
+	require.NoError(t, err)
+	require.Equal(t, config.EmbeddingsConfig{Off: true}, off)
 	cfg, err := config.ParseSearchConfig([]byte("[search.embeddings]\nbase_url='https://embeddings.example/v1'\nmodel='example-model'\ndims=1024\n"))
 	require.NoError(t, err)
 	got, err := applySharedEmbeddingChoice(t.Context(), cfg.Embeddings, "kata.db")

@@ -219,6 +219,7 @@ type ServerConfig struct {
 	// the health response omits the embeddings block entirely.
 	ReconcilerHealth func() ReconcilerHealth
 	LocalEmbeddings  LocalEmbeddings
+	EmbeddingsOff    bool
 	DaemonSettings   DaemonSettings
 
 	// CronRecorder retains daemon-local recurring dispatch observations in memory.

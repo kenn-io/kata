@@ -32,13 +32,24 @@ func (f *localEmbeddingsFixture) Status(context.Context) (api.LocalEmbeddingsSta
 		return api.LocalEmbeddingsStatus{Provider: "built_in", Endpoint: "http://127.0.0.1:1234/v1", Model: "nomic-embed-text", Dimensions: 768, CanRestart: true, Job: &api.LocalEmbeddingsJob{State: "restart"}}, nil
 	}
 	if f.configured {
-		return api.LocalEmbeddingsStatus{Provider: "other", Endpoint: "https://embeddings.example/v1", Model: "example-model", Dimensions: 768}, nil
+		return api.LocalEmbeddingsStatus{Provider: "other", Endpoint: "https://embeddings.example/v1", Model: "example-model", Dimensions: 768, CanTurnOff: true}, nil
 	}
 	return api.LocalEmbeddingsStatus{Provider: "none", CanChange: !f.busy, DownloadBytes: 290_000_000, Job: &api.LocalEmbeddingsJob{State: "failed", Error: "setup provider detail"}}, nil
 }
 func (f *localEmbeddingsFixture) TurnOn(context.Context) error {
 	if f.busy {
 		return ErrLocalEmbeddingsBusy
+	}
+	f.calls++
+	return nil
+}
+
+func (f *localEmbeddingsFixture) TurnOff(context.Context) error {
+	if f.busy {
+		return ErrLocalEmbeddingsBusy
+	}
+	if !f.configured {
+		return ErrLocalEmbeddingsOff
 	}
 	f.calls++
 	return nil
@@ -249,6 +260,29 @@ func TestLocalEmbeddingsInitialIndexingProgress(t *testing.T) {
 			require.Equal(t, tc.health.FailureCause, status.Indexing.Cause)
 			require.Equal(t, tc.done, status.Indexing.Done)
 			require.Equal(t, tc.total, status.Indexing.Total)
+		})
+	}
+}
+
+func TestLocalEmbeddingsTurnOffAdministration(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		kind             PrincipalKind
+		configured, busy bool
+		want             int
+	}{
+		{"administrator", PrincipalWebLocal, true, false, http.StatusAccepted},
+		{"member", PrincipalDBToken, true, false, http.StatusForbidden},
+		{"off", PrincipalWebLocal, false, false, http.StatusConflict},
+		{"busy", PrincipalWebLocal, true, true, http.StatusConflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := &localEmbeddingsFixture{configured: tc.configured, busy: tc.busy}
+			mux := http.NewServeMux()
+			registerLocalEmbeddingsHandlers(humago.New(mux, huma.DefaultConfig("test", "1")), ServerConfig{LocalEmbeddings: fixture})
+			response := httptest.NewRecorder()
+			mux.ServeHTTP(response, httptest.NewRequestWithContext(WithPrincipal(t.Context(), Principal{Kind: tc.kind}), http.MethodDelete, "/api/v1/embeddings/local", nil))
+			require.Equal(t, tc.want, response.Code, response.Body.String())
 		})
 	}
 }

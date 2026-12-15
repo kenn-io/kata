@@ -448,6 +448,20 @@ func TestLocalProfileEnvironmentTrustsConfiguredCertificateAuthority(t *testing.
 	}
 }
 
+func TestLocalProfileEnvironmentOffKeepsCredentials(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("KATA_HOME", home)
+	t.Setenv("EXAMPLE_EMBEDDING_KEY", "secret")
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", "/example/credentials.json")
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[search.embeddings]\noff = true\nbase_url = 'https://example.com/v1'\nmodel = 'example'\napi_key_env = 'EXAMPLE_EMBEDDING_KEY'\n"), 0o600))
+	cfg, err := config.ReadDaemonConfig()
+	require.NoError(t, err)
+	require.False(t, cfg.Search.Embeddings.Enabled())
+	env, err := config.LocalProfileEnvironment(config.LocalProfileConfig{Home: home, Config: cfg}, true)
+	require.NoError(t, err)
+	require.Contains(t, env, "EXAMPLE_EMBEDDING_KEY=secret")
+}
+
 func TestLocalProfileEnvironmentVertexCredentials(t *testing.T) {
 	if os.Getenv("PROFILE_AWS_ADC_PROBE") == "1" {
 		creds, err := credentials.DetectDefault(&credentials.DetectOptions{Scopes: []string{"https://www.googleapis.com/auth/cloud-platform"}})
