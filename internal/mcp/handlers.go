@@ -576,12 +576,6 @@ func (h toolHandlers) edit(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 		return nil, EditOutput{}, err
 	}
 	if input.ExpectedContentRevision != nil {
-		if *input.ExpectedContentRevision < 0 {
-			return nil, EditOutput{}, errors.New("expected_content_revision must be non-negative")
-		}
-		if len(metadataPatch) > 0 {
-			return nil, EditOutput{}, errors.New("expected_content_revision cannot guard metadata edits")
-		}
 		if err := h.requireDaemonAPI(ctx, "0.53.0", "expected_content_revision"); err != nil {
 			return nil, EditOutput{}, err
 		}

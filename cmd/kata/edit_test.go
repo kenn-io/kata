@@ -446,6 +446,8 @@ func TestEditContentPrecondition(t *testing.T) {
 	issue := createIssue(t, env, pid, "subject")
 	peer := createIssue(t, env, pid, "peer")
 	ctx := contextWithBaseURL(t.Context(), env.URL)
+	_, _, err := executeRootCapture(t, ctx, "--workspace", dir, "edit", issue, "--body", "unsafe", "--expected-content-revision", "-1")
+	assert.Contains(t, requireCLIError(t, err, ExitValidation).Message, "must be non-negative")
 	runCLI(t, env, dir, "edit", issue, "--body", "alice", "--expected-content-revision", "0")
 	for _, extra := range [][]string{nil, {"--related", peer}} {
 		args := append([]string{"--workspace", dir, "edit", issue, "--body", "bob", "--owner", "bob", "--expected-content-revision", "0"}, extra...)

@@ -1603,8 +1603,11 @@ func TestEditContentPrecondition(t *testing.T) {
 	peer := call("kata_create", map[string]any{"title": "peer", "idempotency_key": "content-peer"}).StructuredContent.(map[string]any)["issue"].(map[string]any)["ref"].(string)
 	fresh := call("kata_edit", map[string]any{"ref": ref, "body": "alice", "expected_content_revision": 0})
 	require.False(t, fresh.IsError, fresh.Content)
-	nullGuard := call("kata_edit", map[string]any{"ref": ref, "body": "unsafe", "expected_content_revision": nil})
-	require.True(t, nullGuard.IsError)
+	for _, invalid := range []any{nil, -1} {
+		result := call("kata_edit", map[string]any{"ref": ref, "body": "unsafe", "expected_content_revision": invalid})
+		require.True(t, result.IsError)
+		require.Contains(t, string(mustJSON(t, result.Content)), "expected_content_revision")
+	}
 	shown = call("kata_show", map[string]any{"ref": ref})
 	require.Equal(t, "alice", shown.StructuredContent.(map[string]any)["issue"].(map[string]any)["body"])
 	for _, atomicEdit := range []bool{false, true} {
@@ -1626,9 +1629,28 @@ func TestEditContentPrecondition(t *testing.T) {
 		require.Len(t, nodes, 1)
 		require.Equal(t, "1", fmt.Sprint(nodes[0].(map[string]any)["content_revision"]))
 	}
-	require.False(t, call("kata_edit", map[string]any{"ref": ref, "body": "reconciled", "expected_content_revision": 1}).IsError)
+	metadata := map[string]any{"x": "y"}
+	metadataOnly := call("kata_edit", map[string]any{"ref": ref, "metadata": metadata, "expected_content_revision": 1})
+	require.True(t, metadataOnly.IsError)
+	require.Contains(t, string(mustJSON(t, metadataOnly.Content)), "expected_content_revision requires an issue field edit")
+	mixed := call("kata_edit", map[string]any{"ref": ref, "title": "unsafe", "metadata": metadata, "expected_content_revision": 1})
+	require.True(t, mixed.IsError)
+	require.Contains(t, string(mustJSON(t, mixed.Content)), "issue fields and metadata must be changed in separate calls")
+
+	removeRelated := map[string]any{"ref": ref, "remove_related": []string{"4rrffq69g5fav"}}
+	unguarded := call("kata_edit", removeRelated)
+	require.False(t, unguarded.IsError, unguarded.Content)
+	removeRelated["expected_content_revision"] = 1
+	noWrite := call("kata_edit", removeRelated)
+	require.True(t, noWrite.IsError)
+	require.Contains(t, string(mustJSON(t, noWrite.Content)), "expected_content_revision requires an issue field edit")
+
+	require.False(t, call("kata_edit", map[string]any{"ref": ref, "title": "reconciled", "expected_content_revision": 1}).IsError)
+	shown = call("kata_show", map[string]any{"ref": ref})
+	issue := shown.StructuredContent.(map[string]any)["issue"].(map[string]any)
+	require.Equal(t, "reconciled", issue["title"])
+	require.Equal(t, "2", fmt.Sprint(issue["content_revision"]))
 	require.False(t, call("kata_edit", map[string]any{"ref": ref, "body": "unconditional"}).IsError)
-	require.True(t, call("kata_edit", map[string]any{"ref": ref, "metadata": map[string]any{"x": "y"}, "expected_content_revision": 0}).IsError)
 }
 
 func TestEditContentPreconditionOldDaemon(t *testing.T) {
