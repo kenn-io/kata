@@ -96,14 +96,7 @@
 
   // A plain click opens the task in this app; modified clicks keep the browser's link actions.
   function openTask(event: MouseEvent, uid: string): void {
-    if (
-      event.defaultPrevented ||
-      event.button !== 0 ||
-      event.metaKey ||
-      event.ctrlKey ||
-      event.shiftKey ||
-      event.altKey
-    )
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
       return
     event.preventDefault()
     onOpenIssue(uid)
@@ -114,7 +107,6 @@
     if (!value || pending || disabled || !projectReady) return
     pending = true
     error = null
-    if (!forceNew) matches = undefined
     try {
       if (forceNew) await onSubmit(value, projects ? effectiveProjectUID : undefined, true)
       else if (projects) await onSubmit(value, effectiveProjectUID)
@@ -123,8 +115,7 @@
       onClose()
     } catch (err) {
       const tasks = (err as { candidates?: MatchingTask[] } | null)?.candidates
-      if (tasks?.length)
-        matches = { title: value, project: projects ? (effectiveProjectUID ?? '') : '', tasks }
+      if (tasks?.length) matches = { title: value, project: effectiveProjectUID ?? '', tasks }
       else {
         matches = undefined
         error = err instanceof Error ? err.message : 'Could not create task.'

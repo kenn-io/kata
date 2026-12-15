@@ -2866,14 +2866,13 @@ describe('AppShell', () => {
       props: { activeDaemonID: 'example-hub', directDaemonTarget: true },
       href: '/kata?view=all-open&issue=u1#daemon=example-hub&direct=1',
     },
-  ])('links a matching task on $name and adds anyway', async ({ props, href }) => {
+  ])('links a matching task on $name and opens it', async ({ props, href }) => {
     const current = snapshot()
     current.catalog[0]!.project.metadata = { role: 'inbox' }
     const candidates = [{ uid: 'u1', short_id: 'k-1', title: 'Buy milk' }]
     const onCreateIssue = vi
       .fn()
       .mockRejectedValueOnce(Object.assign(new Error('1 existing issue matches'), { candidates }))
-      .mockResolvedValue(undefined)
     const onNavigate = vi.fn<(route: AppRoute) => void>()
     render(AppShell, {
       props: {
