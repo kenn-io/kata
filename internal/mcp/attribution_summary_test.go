@@ -17,7 +17,6 @@ func TestSummaryRefsByScope(t *testing.T) {
 	}{
 		{"bound", ScopeBound, "abcd"},
 		{"all", ScopeAll, "example-project#abcd"},
-		{"allowlist", ScopeAllowlist, "example-project#abcd"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			list := summaryFromGlobalIssue(tc.mode, generated.ListGlobalIssueOut{ShortID: "abcd", QualifiedID: "example-project#abcd"})

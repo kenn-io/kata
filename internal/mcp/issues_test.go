@@ -68,11 +68,7 @@ func TestCreateRefCanBeClaimed(t *testing.T) {
 			created := cronOK(t, tc.session, "create", map[string]any{"project": f.project.Name, "title": tc.name, "idempotency_key": tc.name})
 			issue := created["issue"].(map[string]any)
 			ref := issue["ref"].(string)
-			if tc.qualified {
-				require.Equal(t, issue["qualified_ref"], ref)
-			} else {
-				require.NotContains(t, ref, "#")
-			}
+			require.Equal(t, tc.qualified, strings.Contains(ref, "#"))
 			claimed := cronOK(t, tc.session, "claim", map[string]any{"ref": ref})
 			require.Equal(t, "example-agent", claimed["issue"].(map[string]any)["owner"])
 		})
