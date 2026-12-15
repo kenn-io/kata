@@ -229,8 +229,8 @@ started in. To widen that boundary, pass an explicit startup flag:
 - `--all` follows the selected daemon's active project catalog for long-lived
   clients that need every project the daemon can reach.
 
-In multi-project mode, issue reads and writes use `project#ref`, and
-project-list tools can read all projects in scope. Multi-project results carry
+In multi-project mode, issue reads and writes use `project#ref`, and issue results return `ref` in that form.
+Project-list tools can read all projects in scope. Multi-project results carry
 a `projects` list and omit the singular `project` field. Multi-project search
 interleaves each project's own ranking (per-project scores are not comparable)
 and reports `mode: "mixed"` when projects resolve different effective search

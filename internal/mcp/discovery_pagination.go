@@ -114,7 +114,7 @@ func (h toolHandlers) list(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 		allowed := projectIDSet(projects)
 		for _, issue := range response.Issues {
 			if _, ok := allowed[issue.ProjectID]; ok {
-				out.Issues = append(out.Issues, summaryFromGlobalIssue(issue))
+				out.Issues = append(out.Issues, summaryFromGlobalIssue(h.options.Scope.Mode(), issue))
 			}
 		}
 	}

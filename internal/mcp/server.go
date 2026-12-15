@@ -1029,7 +1029,7 @@ type IssueSummary struct {
 	Verification        *string   `json:"verification,omitempty"`
 	WebURL              *string   `json:"web_url,omitempty" jsonschema:"Browser URL for this issue; use this URL when linking to it."`
 	UID                 string    `json:"uid"`
-	Ref                 string    `json:"ref"`
+	Ref                 string    `json:"ref" jsonschema:"Pass this to other Kata tools; project#ref outside a single-project server."`
 	QualifiedRef        string    `json:"qualified_ref"`
 	Title               string    `json:"title"`
 	Status              string    `json:"status"`
@@ -1161,7 +1161,7 @@ type EventSummary struct {
 // LinkPeerSummary identifies a relationship change endpoint.
 type LinkPeerSummary struct {
 	UID          string `json:"uid"`
-	Ref          string `json:"ref"`
+	Ref          string `json:"ref" jsonschema:"Pass this to other Kata tools; project#ref outside a single-project server."`
 	QualifiedRef string `json:"qualified_ref"`
 	Status       string `json:"status"`
 }

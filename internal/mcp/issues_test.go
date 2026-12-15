@@ -27,8 +27,8 @@ func TestMultiProjectListWithoutProjectReturnsBothProjects(t *testing.T) {
 	require.False(t, result.IsError, "%s", mustJSON(t, result))
 	issues := result.StructuredContent.(map[string]any)["issues"].([]any)
 	require.Equal(t, []string{"hub-project#hbb1", "spoke-project#spk1"}, []string{
-		issues[0].(map[string]any)["qualified_ref"].(string),
-		issues[1].(map[string]any)["qualified_ref"].(string),
+		issues[0].(map[string]any)["ref"].(string),
+		issues[1].(map[string]any)["ref"].(string),
 	})
 }
 
@@ -40,6 +40,10 @@ func TestMultiProjectReadyWithoutProjectReturnsBothProjects(t *testing.T) {
 	require.False(t, result.IsError, "%s", mustJSON(t, result))
 	issues := result.StructuredContent.(map[string]any)["issues"].([]any)
 	require.Len(t, issues, 2)
+	for _, issue := range issues {
+		row := issue.(map[string]any)
+		require.Equal(t, row["qualified_ref"], row["ref"])
+	}
 }
 
 func TestMultiProjectIssueWritesRequireQualifiedReference(t *testing.T) {
@@ -49,6 +53,33 @@ func TestMultiProjectIssueWritesRequireQualifiedReference(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, result.IsError)
 	require.Empty(t, *requests)
+}
+
+func TestCreateRefCanBeClaimed(t *testing.T) {
+	f := newCronFixture(t)
+	_, err := f.store.CreateProject(t.Context(), "other-project")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name      string
+		session   *sdkmcp.ClientSession
+		qualified bool
+	}{
+		{"all", connectTestServerWithOptions(t, Options{Client: f.client, Scope: NewAllScope(), Actor: "example-agent", Version: "test"}), true},
+		{"bound", f.session, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			created := cronOK(t, tc.session, "create", map[string]any{"project": f.project.Name, "title": tc.name, "idempotency_key": tc.name})
+			issue := created["issue"].(map[string]any)
+			ref := issue["ref"].(string)
+			if tc.qualified {
+				require.Equal(t, issue["qualified_ref"], ref)
+			} else {
+				require.NotContains(t, ref, "#")
+			}
+			claimed := cronOK(t, tc.session, "claim", map[string]any{"ref": ref})
+			require.Equal(t, "example-agent", claimed["issue"].(map[string]any)["owner"])
+		})
+	}
 }
 
 func TestMultiProjectCreateRequiresExplicitInScopeProject(t *testing.T) {
