@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	internalclient "go.kenn.io/kata/internal/client"
 )
@@ -409,4 +410,15 @@ func TestMCPCreateLinksCheckedProjectDuringRename(t *testing.T) {
 	result := send(2, "tools/call", map[string]any{"name": "kata_create", "arguments": map[string]any{"title": "work", "idempotency_key": "first"}})
 	require.NotEqual(t, true, result["isError"], "%v", result)
 	require.Equal(t, 42, aliasProject, "the repository alias must stay with the project accepted by scope")
+}
+
+func TestMCPLinkedCreateSkipsLinkOnOlderDaemon(t *testing.T) {
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/api/v1/health", r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ok":true,"api_schema_version":"0.131.0"}`)
+	}))
+	t.Cleanup(daemon.Close)
+	a := daemonAPI{ctx: t.Context(), client: daemon.Client(), baseURL: daemon.URL}
+	require.NoError(t, linkAcceptedCreateProject(a, t.TempDir(), 42))
 }

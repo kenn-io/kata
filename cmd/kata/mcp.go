@@ -398,9 +398,22 @@ func mcpCreateProjectHooks(scope *mcpserver.Scope, httpAddress string, a daemonA
 		return resolveScopedCreateProjectID(daemonAPI{ctx: ctx, client: a.client, baseURL: a.baseURL}, start)
 	}
 	link := func(ctx context.Context, id int64) error {
-		return linkCreateProjectAlias(daemonAPI{ctx: ctx, client: a.client, baseURL: a.baseURL}, start, id)
+		return linkAcceptedCreateProject(daemonAPI{ctx: ctx, client: a.client, baseURL: a.baseURL}, start, id)
 	}
 	return resolve, link
+}
+
+// linkAcceptedCreateProject records no link through a daemon too old to take
+// a project ID, because it would pick the project by name.
+func linkAcceptedCreateProject(a daemonAPI, start string, id int64) error {
+	err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, apiVersionAliasProjectID, "linking a repository")
+	if tooOld, ok := errors.AsType[*cliError](err); ok && tooOld.Code == "daemon_api_too_old" {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return linkCreateProjectAlias(a, start, id)
 }
 
 // linkCreateProjectAlias attaches an unknown repository alias to the
