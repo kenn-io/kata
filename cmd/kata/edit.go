@@ -15,10 +15,11 @@ import (
 
 func newEditCmd() *cobra.Command {
 	var (
-		title    string
-		src      BodySources
-		owner    string
-		priority string
+		title                   string
+		src                     BodySources
+		owner                   string
+		priority                string
+		expectedContentRevision int64
 
 		parentRefSlice       []string
 		blocks               []string
@@ -50,6 +51,7 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 	EOF`,
 		Args: cobra.ExactArgs(1),
 	}
+	cmd.Flags().Int64Var(&expectedContentRevision, "expected-content-revision", 0, "require the content revision read before editing (daemon API 0.53.0+)")
 	cmd.Flags().StringVar(&title, "title", "", "new title")
 	cmd.Flags().StringVar(&src.Body, "body", "", "new body")
 	cmd.Flags().StringVar(&src.File, "body-file", "", "read body from file")
@@ -136,6 +138,14 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 			return err
 		}
 		ctx, baseURL, pid := project.api.ctx, project.api.baseURL, project.id
+		if cmd.Flags().Changed("expected-content-revision") {
+			if expectedContentRevision < 0 {
+				return &cliError{Message: "--expected-content-revision must be non-negative", Kind: kindValidation, ExitCode: ExitValidation}
+			}
+			if err := requireDaemonAPIVersion(ctx, project.api.client, baseURL, "0.53.0", "--expected-content-revision"); err != nil {
+				return err
+			}
+		}
 
 		// --parent and --remove-parent are at-most-one but accept any of
 		// short_id, qualified ("other#abc4"), or ULID. singletonRefToWire
@@ -179,6 +189,9 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 				Kind:     kindValidation,
 				ExitCode: ExitValidation,
 			}
+		}
+		if cmd.Flags().Changed("expected-content-revision") {
+			payload["expected_content_revision"] = expectedContentRevision
 		}
 		actor, _ := resolveActor(ctx, flags.As, nil)
 		payload["actor"] = actor

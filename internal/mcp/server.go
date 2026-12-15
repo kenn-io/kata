@@ -509,6 +509,10 @@ func inputSchemaFor[T any](toolName string) *jsonschema.Schema {
 		setStringBounds("idempotency_key", 1, 256)
 		setNumberBounds("priority", 0, 4)
 	case "kata.edit":
+		if field := property("expected_content_revision"); field != nil {
+			minimum := float64(0)
+			field.Type, field.Types, field.Minimum = "integer", nil, &minimum
+		}
 		setStringBounds("ref", 1, 256)
 		setNumberBounds("priority", 0, 4)
 		forbidTrueWith("clear_owner", "owner")
@@ -905,26 +909,27 @@ type CreateInput struct {
 // EditInput applies issue field and relationship deltas atomically.
 type EditInput struct {
 	ContributionInput
-	Ref              string         `json:"ref" jsonschema:"Issue reference; use project#ref in multi-project mode"`
-	Title            *string        `json:"title,omitempty" jsonschema:"Replacement title"`
-	Body             *string        `json:"body,omitempty" jsonschema:"Replacement body"`
-	Owner            *string        `json:"owner,omitempty" jsonschema:"Replacement owner"`
-	ClearOwner       bool           `json:"clear_owner,omitempty" jsonschema:"Remove the current owner"`
-	Priority         *int64         `json:"priority,omitempty" jsonschema:"Replacement priority from 0 through 4"`
-	ClearPriority    bool           `json:"clear_priority,omitempty" jsonschema:"Remove the current priority"`
-	Metadata         map[string]any `json:"metadata,omitempty" jsonschema:"Issue metadata merge patch; JSON null removes a key"`
-	ScheduledOn      *string        `json:"scheduled_on,omitempty" jsonschema:"Schedule as YYYY-MM-DD or local YYYY-MM-DDTHH:MM[:SS] with optional [IANA/Zone], or an RFC 3339 UTC instant ending in Z"`
-	Timezone         *string        `json:"timezone,omitempty" jsonschema:"IANA timezone for scheduled_on values without an explicit zone"`
-	ClearScheduledOn bool           `json:"clear_scheduled_on,omitempty" jsonschema:"Remove scheduled_on"`
-	ClearTimezone    bool           `json:"clear_timezone,omitempty" jsonschema:"Remove timezone"`
-	Parent           *string        `json:"parent,omitempty" jsonschema:"Replacement parent reference"`
-	RemoveParent     *string        `json:"remove_parent,omitempty" jsonschema:"Current parent reference to remove strictly"`
-	AddBlocks        []string       `json:"add_blocks,omitempty" jsonschema:"Issue references to add as blocked by this issue"`
-	RemoveBlocks     []string       `json:"remove_blocks,omitempty" jsonschema:"Blocking relationships to remove"`
-	AddBlockedBy     []string       `json:"add_blocked_by,omitempty" jsonschema:"Issue references that block this issue"`
-	RemoveBlockedBy  []string       `json:"remove_blocked_by,omitempty" jsonschema:"Blocked-by relationships to remove"`
-	AddRelated       []string       `json:"add_related,omitempty" jsonschema:"Related issue references to add"`
-	RemoveRelated    []string       `json:"remove_related,omitempty" jsonschema:"Related issue references to remove"`
+	Ref                     string         `json:"ref" jsonschema:"Issue ref; project#ref in multi-project mode"`
+	ExpectedContentRevision *int64         `json:"expected_content_revision,omitempty" jsonschema:"Content revision read before editing; API 0.53.0+"`
+	Title                   *string        `json:"title,omitempty"`
+	Body                    *string        `json:"body,omitempty"`
+	Owner                   *string        `json:"owner,omitempty"`
+	ClearOwner              bool           `json:"clear_owner,omitempty"`
+	Priority                *int64         `json:"priority,omitempty"`
+	ClearPriority           bool           `json:"clear_priority,omitempty"`
+	Metadata                map[string]any `json:"metadata,omitempty" jsonschema:"Merge patch; null removes a key"`
+	ScheduledOn             *string        `json:"scheduled_on,omitempty" jsonschema:"YYYY-MM-DD, local YYYY-MM-DDTHH:MM[:SS] with optional [IANA/Zone], or RFC 3339 UTC (Z)"`
+	Timezone                *string        `json:"timezone,omitempty" jsonschema:"IANA zone for unzoned scheduled_on"`
+	ClearScheduledOn        bool           `json:"clear_scheduled_on,omitempty"`
+	ClearTimezone           bool           `json:"clear_timezone,omitempty"`
+	Parent                  *string        `json:"parent,omitempty"`
+	RemoveParent            *string        `json:"remove_parent,omitempty" jsonschema:"Must match the current parent ref"`
+	AddBlocks               []string       `json:"add_blocks,omitempty" jsonschema:"Issues this issue blocks"`
+	RemoveBlocks            []string       `json:"remove_blocks,omitempty" jsonschema:"Issues this issue stops blocking"`
+	AddBlockedBy            []string       `json:"add_blocked_by,omitempty" jsonschema:"Issues blocking this issue"`
+	RemoveBlockedBy         []string       `json:"remove_blocked_by,omitempty" jsonschema:"Issues that stop blocking this issue"`
+	AddRelated              []string       `json:"add_related,omitempty"`
+	RemoveRelated           []string       `json:"remove_related,omitempty"`
 }
 
 // CommentInput appends an idempotent comment.
@@ -987,13 +992,13 @@ type Evidence struct {
 	Comment      string              `json:"comment,omitempty" jsonschema:"Claim comment handle or UID for confirmed/refuted; cite the claim, not its verdict reply"`
 	AttachmentID string              `json:"attachment_id,omitempty" jsonschema:"Existing attachment ID for attachment evidence"`
 	Type         string              `json:"type" jsonschema:"Evidence type: file, attachment, commit, pr, test, reviewed-paths, external, no-change-audit, duplicate-of, superseded-by, confirmed, or refuted"`
-	SHA          string   `json:"sha,omitempty" jsonschema:"Commit SHA for commit evidence"`
-	URL          string   `json:"url,omitempty" jsonschema:"Pull request URL for pr evidence"`
-	Command      string   `json:"command,omitempty" jsonschema:"Executed command for test evidence"`
-	Paths        []string `json:"paths,omitempty" jsonschema:"Reviewed paths for reviewed-paths evidence"`
-	Account      string   `json:"account,omitempty" jsonschema:"Free-text account of where and how externally completed work was done"`
-	Rationale    string   `json:"rationale,omitempty" jsonschema:"Rationale for no-change-audit evidence"`
-	IssueRef     string   `json:"issue_ref,omitempty" jsonschema:"Target issue for duplicate-of or superseded-by evidence"`
+	SHA          string              `json:"sha,omitempty" jsonschema:"Commit SHA for commit evidence"`
+	URL          string              `json:"url,omitempty" jsonschema:"Pull request URL for pr evidence"`
+	Command      string              `json:"command,omitempty" jsonschema:"Executed command for test evidence"`
+	Paths        []string            `json:"paths,omitempty" jsonschema:"Reviewed paths for reviewed-paths evidence"`
+	Account      string              `json:"account,omitempty" jsonschema:"Free-text account of where and how externally completed work was done"`
+	Rationale    string              `json:"rationale,omitempty" jsonschema:"Rationale for no-change-audit evidence"`
+	IssueRef     string              `json:"issue_ref,omitempty" jsonschema:"Target issue for duplicate-of or superseded-by evidence"`
 }
 
 // CloseInput makes the completion assertion explicit.
@@ -1042,6 +1047,7 @@ type IssueSummary struct {
 	Labels              *[]string `json:"labels,omitempty"`
 	Blocked             *bool     `json:"blocked,omitempty"`
 	Revision            int64     `json:"revision"`
+	ContentRevision     *int64    `json:"content_revision,omitempty"`
 	UpdatedAt           string    `json:"updated_at"`
 	ScheduledOn         *string   `json:"scheduled_on,omitempty"`
 	Timezone            *string   `json:"timezone,omitempty"`

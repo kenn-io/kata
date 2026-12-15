@@ -576,20 +576,29 @@ func (h toolHandlers) edit(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 	if err != nil {
 		return nil, EditOutput{}, err
 	}
+	if input.ExpectedContentRevision != nil {
+		if err := h.requireDaemonAPI(ctx, "0.53.0", "expected_content_revision"); err != nil {
+			return nil, EditOutput{}, err
+		}
+	}
 	body := generated.EditIssueBody{
-		Actor:         &h.options.Actor,
-		Title:         input.Title,
-		Body:          input.Body,
-		Owner:         input.Owner,
-		SetPriority:   input.Priority,
-		ClearPriority: optionalTrue(input.ClearPriority),
-		LinksDelta:    delta,
+		ExpectedContentRevision: input.ExpectedContentRevision,
+		Actor:                   &h.options.Actor,
+		Title:                   input.Title,
+		Body:                    input.Body,
+		Owner:                   input.Owner,
+		SetPriority:             input.Priority,
+		ClearPriority:           optionalTrue(input.ClearPriority),
+		LinksDelta:              delta,
 	}
 	if input.ClearOwner {
 		empty := ""
 		body.Owner = &empty
 	}
 	hasIssueEdit := body.Title != nil || body.Body != nil || body.Owner != nil || body.SetPriority != nil || body.ClearPriority != nil || body.LinksDelta != nil
+	if input.ExpectedContentRevision != nil && !hasIssueEdit {
+		return nil, EditOutput{}, errors.New("expected_content_revision requires an issue field edit")
+	}
 	if !hasIssueEdit && !linksRequested && len(metadataPatch) == 0 {
 		return nil, EditOutput{}, errors.New("edit requires at least one change")
 	}
@@ -1325,6 +1334,7 @@ func (h toolHandlers) summaryFromIssue(project ProjectIdentity, issue generated.
 		AssignmentExpiresOn: formatOptionalTime(issue.AssignmentExpiresOn),
 		Priority:            issue.Priority,
 		Revision:            issue.Revision,
+		ContentRevision:     &issue.ContentRevision,
 		UpdatedAt:           formatTime(issue.UpdatedAt),
 		ScheduledOn:         metadataString(issue.Metadata, "scheduled_on"),
 		Timezone:            metadataString(issue.Metadata, "timezone"),
@@ -1362,6 +1372,7 @@ func (h toolHandlers) summaryFromIssueOut(project ProjectIdentity, issue generat
 		Labels:              new(nonNilStrings(issue.Labels)),
 		Blocked:             issue.Blocked,
 		Revision:            issue.Revision,
+		ContentRevision:     &issue.ContentRevision,
 		UpdatedAt:           formatTime(issue.UpdatedAt),
 		ScheduledOn:         metadataString(issue.Metadata, "scheduled_on"),
 		Timezone:            metadataString(issue.Metadata, "timezone"),
@@ -1391,7 +1402,7 @@ func summaryFromGlobalIssue(mode ScopeMode, issue generated.ListGlobalIssueOut) 
 		Title: issue.Title, Status: issue.Status, Owner: issue.Owner,
 		AssignmentExpiresOn: formatOptionalTime(issue.AssignmentExpiresOn), Priority: issue.Priority,
 		Labels: new(nonNilStrings(issue.Labels)), Blocked: issue.Blocked,
-		Revision: issue.Revision, UpdatedAt: formatTime(issue.UpdatedAt),
+		Revision: issue.Revision, ContentRevision: &issue.ContentRevision, UpdatedAt: formatTime(issue.UpdatedAt),
 		ScheduledOn: metadataString(issue.Metadata, "scheduled_on"), Timezone: metadataString(issue.Metadata, "timezone"),
 		ScheduledOnDate: issue.ScheduledOnDate, DeadlineOnDate: issue.DeadlineOnDate,
 		updatedAt: issue.UpdatedAt, metadata: issue.Metadata,
@@ -1411,7 +1422,7 @@ func summaryFromReadyGlobalIssue(mode ScopeMode, issue generated.ReadyGlobalIssu
 		Title: issue.Title, Status: issue.Status, Owner: issue.Owner,
 		AssignmentExpiresOn: formatOptionalTime(issue.AssignmentExpiresOn), Priority: issue.Priority,
 		Labels: new(nonNilStrings(issue.Labels)), Blocked: issue.Blocked,
-		Revision: issue.Revision, UpdatedAt: formatTime(issue.UpdatedAt),
+		Revision: issue.Revision, ContentRevision: &issue.ContentRevision, UpdatedAt: formatTime(issue.UpdatedAt),
 		ScheduledOn: metadataString(issue.Metadata, "scheduled_on"), Timezone: metadataString(issue.Metadata, "timezone"),
 		ScheduledOnDate: issue.ScheduledOnDate, DeadlineOnDate: issue.DeadlineOnDate,
 		updatedAt: issue.UpdatedAt,

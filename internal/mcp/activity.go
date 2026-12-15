@@ -399,7 +399,7 @@ func (h toolHandlers) graph(ctx context.Context, _ *sdkmcp.CallToolRequest, inpu
 			UID: node.UID, Ref: outputRef(h.options.Scope.Mode(), node.ShortID, node.QualifiedID), QualifiedRef: node.QualifiedID, Title: node.Title,
 			Status: node.Status, Owner: node.Owner,
 			AssignmentExpiresOn: formatOptionalTime(node.AssignmentExpiresOn),
-			Priority:            node.Priority, Revision: node.Revision,
+			Priority:            node.Priority, Revision: node.Revision, ContentRevision: &node.ContentRevision,
 			UpdatedAt: formatTime(node.UpdatedAt), ScheduledOn: metadataString(node.Metadata, "scheduled_on"),
 			Timezone: metadataString(node.Metadata, "timezone"),
 		})
