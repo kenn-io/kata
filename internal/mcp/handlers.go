@@ -1284,7 +1284,7 @@ func projectIDSet(projects []ProjectIdentity) map[int64]struct{} {
 }
 
 func outputRef(mode ScopeMode, shortID, qualified string) string {
-	if mode == ScopeBound || qualified == "" {
+	if mode == ScopeBound {
 		return shortID
 	}
 	return qualified

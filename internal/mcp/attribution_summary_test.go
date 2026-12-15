@@ -26,7 +26,6 @@ func TestSummaryRefsByScope(t *testing.T) {
 			require.Equal(t, tc.want, list.Ref)
 			require.Equal(t, tc.want, ready.Ref)
 			require.Equal(t, tc.want, peer.Ref)
-			require.Equal(t, "abcd", linkPeerSummary(tc.mode, &generated.LinkPeer{ShortID: "abcd"}).Ref)
 		})
 	}
 }
