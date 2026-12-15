@@ -696,7 +696,10 @@ func TestLocalEmbeddingsOffSharedRestoreChecksPgvector(t *testing.T) {
 	cfg, err := config.ReadSearchConfig()
 	require.NoError(t, err)
 	setup := &localEmbeddingsSetup{
-		embeddings:  cfg.Embeddings,
+		embeddings: cfg.Embeddings,
+		bindings: func(context.Context) ([]db.FederationBinding, error) {
+			return []db.FederationBinding{{Role: db.FederationRoleSpoke}}, nil
+		},
 		vectorReady: func(context.Context) error { return errors.New("pgvector unavailable") },
 	}
 	databaseFailed, err := setup.checkVector(t.Context())

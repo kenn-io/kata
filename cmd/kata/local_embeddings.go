@@ -768,7 +768,7 @@ func (s *localEmbeddingsSetup) checkVector(ctx context.Context) (databaseFailed 
 }
 
 // hubOnlyRestore reports whether turning search on restores hub search alone: a
-// direct spoke with no saved or environment provider to bring back. Resolved
+// direct spoke with no saved, environment, or shared provider to bring back. Resolved
 // config clears provider fields while search is off, so it reads the saved file.
 func hubOnlyRestore(ctx context.Context, bindings func(context.Context) ([]db.FederationBinding, error)) (bool, error) {
 	if strings.TrimSpace(os.Getenv("KATA_SEARCH_EMBEDDINGS_BASE_URL")) != "" {
@@ -788,6 +788,14 @@ func hubOnlyRestore(ctx context.Context, bindings func(context.Context) ([]db.Fe
 	}
 	if saved.Embeddings.Enabled() {
 		return false, nil
+	}
+	_, listed, serverErr := embedlocal.ServerFor(sharedServerApp)
+	chosen, choiceErr := embedlocal.ChoiceRecorded()
+	if listed || chosen {
+		return false, nil
+	}
+	if serverErr != nil || choiceErr != nil {
+		return false, errors.Join(serverErr, choiceErr)
 	}
 	return hasDirectSpoke(ctx, bindings)
 }
