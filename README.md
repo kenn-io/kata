@@ -285,9 +285,8 @@ Codex homes. Contract and available attention hooks are enabled by default;
 use `kata agent-hook install --contract-only` to opt out of attention, or
 `kata init --agent-hooks=codex,pi` for project setup.
 
-The independent [kata-plugin](https://github.com/Dangerboi/kata-plugin) adds
-Kata-backed plans and delegation for hosts including oh-my-pi, pi, OpenCode
-and Claude Code.
+[kata-plugin](https://github.com/Dangerboi/kata-plugin) tracks agent plans
+and delegated work in Kata. Kata does not ship or support it.
 
 Print the shorter managed briefing without changing the repository:
 

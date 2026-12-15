@@ -283,13 +283,6 @@ kata agent-hook install muse --managed-attention
 kata agent-hook status pi --json
 ```
 
-The independently maintained [kata-plugin](https://github.com/Dangerboi/kata-plugin)
-turns plan items into Kata child issues and tracks delegation for hosts including
-oh-my-pi, pi, OpenCode and Claude Code. It builds on `kata agent-hook install`
-where the host uses it, such as pi or OpenCode. The plugin is a separate project
-and is not supported by Kata. See its README for host-specific setup and hook
-requirements.
-
 A pi child leaves attention to its lead when both sessions run in the same
 working directory, use the same `KATA_REF`, and reach the same daemon (as
 reported by `kata daemon locate`). In that case, the child does not mark the
@@ -366,6 +359,13 @@ launching environment must still supply `KATA_REF` and the usual Kata routing
 and identity variables. Project Muse hooks use launcher attention. Because
 native project discovery for Hermes, Kimi CLI, Kimi Code, and ZCode is
 unverified, Kata rejects `--scope project` for them.
+
+The third-party [kata-plugin](https://github.com/Dangerboi/kata-plugin)
+turns plan items into Kata child issues and links them to the agents doing
+the work. Supported hosts include oh-my-pi, pi, OpenCode and Claude Code.
+OpenCode requires `kata agent-hook install opencode`. Hooks are optional
+for pi and unnecessary for oh-my-pi. See the plugin README for setup by
+host. Kata does not ship or support the plugin.
 
 ### Inspect, customize and remove
 
