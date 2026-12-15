@@ -102,6 +102,7 @@
   let assignmentTTLDraft = $state('')
   let addingLabel = $state(false)
   let labelDraft = $state('')
+  let priorityLabelNotice = $state(false)
   let labelInput: HTMLInputElement | null = $state(null)
   let priorityMenuOpen = $state(false)
   let ownerEditVersion = $state(0)
@@ -123,6 +124,7 @@
     assignmentTTLDraft = ''
     addingLabel = false
     labelDraft = ''
+    priorityLabelNotice = false
     ownerEditVersion = 0
     ownerDraft = ''
     ownerEditorOpen = false
@@ -179,6 +181,7 @@
       ownerEditorGeneration += 1
     } else {
       labelDraft = ''
+      priorityLabelNotice = false
       addingLabel = false
     }
   }
@@ -376,9 +379,14 @@
 
   async function submitLabel(): Promise<void> {
     if (actionsDisabled) return
-    const label = labelDraft.trim()
+    const label = labelDraft.trim().toLowerCase().replace(/\s+/g, '-')
     if (!label) {
+      priorityLabelNotice = false
       addingLabel = false
+      return
+    }
+    if (/^p[0-4]$/.test(label) || label.startsWith('priority:')) {
+      priorityLabelNotice = true
       return
     }
     const mutationUID = uid()
@@ -394,6 +402,7 @@
     } else if (event.key === 'Escape') {
       event.preventDefault()
       labelDraft = ''
+      priorityLabelNotice = false
       addingLabel = false
     }
   }
@@ -635,10 +644,14 @@
           disabled={actionsDisabled}
           oninput={(event) => {
             labelDraft = event.currentTarget.value
+            priorityLabelNotice = false
           }}
           onkeydown={handleLabelKeydown}
           onblur={() => void submitLabel()}
         />
+        {#if priorityLabelNotice}
+          <span class="label-notice" role="status">Set priority with the Priority control.</span>
+        {/if}
       {:else}<button
           class="value-button add-label"
           type="button"
@@ -905,6 +918,12 @@
     color: var(--text-primary);
     font: inherit;
     padding: 0 8px;
+  }
+
+  .label-notice {
+    margin-left: 8px;
+    color: var(--text-secondary);
+    font-size: 12px;
   }
 
   /* Quiet buttons with no fill until hover; the first icon starts on the
