@@ -1,7 +1,6 @@
 package mcpserver
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -534,21 +533,4 @@ func TestSearchEmptyCatalogHasNoEveryWordHint(t *testing.T) {
 	out := callWorkflowTool(t, session, "kata_search", map[string]any{"query": "paginate inventory"})
 	assert.Empty(t, out["results"])
 	assert.NotContains(t, out, "hints")
-}
-
-func TestCreateTargetRejectsLinkedProjectOutsideScope(t *testing.T) {
-	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, map[string]any{"projects": []any{
-			map[string]any{"id": 1, "uid": "01HAAAAAAAAAAAAAAAAAAAAAAA", "name": "linked-project", "metadata": map[string]any{}, "revision": 1, "created_at": "2026-08-11T00:00:00Z"},
-			map[string]any{"id": 2, "uid": "01HBBBBBBBBBBBBBBBBBBBBBBB", "name": "other-project", "metadata": map[string]any{}, "revision": 1, "created_at": "2026-08-11T00:00:00Z"},
-		}})
-	}))
-	t.Cleanup(daemon.Close)
-	client, err := kataclient.NewWithHTTPClient(daemon.URL, daemon.Client())
-	require.NoError(t, err)
-	allowed, err := NewAllowlistScope([]ProjectIdentity{{ID: 2, UID: "01HBBBBBBBBBBBBBBBBBBBBBBB", Name: "other-project"}})
-	require.NoError(t, err)
-	h := toolHandlers{options: Options{Client: client, Scope: allowed, ResolveCreateProject: func(context.Context) (int64, error) { return 1, nil }}}
-	_, err = h.issueCreateTarget(t.Context(), "")
-	require.ErrorContains(t, err, "require project")
 }

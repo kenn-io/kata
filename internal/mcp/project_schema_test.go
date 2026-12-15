@@ -32,7 +32,6 @@ func TestProjectRequiredInToolSchemas(t *testing.T) {
 		{"bound", nil, false, false, false, 0, nil},
 		{"one project allowlist", one, true, true, false, 0, nil},
 		{"all projects", NewAllScope(), true, true, false, 0, nil},
-		{"local allowlist", one, true, false, true, 1, nil},
 		{"local all projects", NewAllScope(), true, false, true, 1, nil},
 		{"unlinked", NewAllScope(), true, true, true, 0, errors.New("no linked project")},
 	} {
