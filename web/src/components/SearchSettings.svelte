@@ -125,9 +125,10 @@
 
   // Turn off sits beside the status while search by meaning is active and idle.
   // The daemon that answers the read says whether it applies, so one that
-  // predates the field never shows it.
+  // predates the field never shows it. A remote daemon's setup isn't changeable
+  // from here, so the field only reports that search by meaning is on.
   let canTurnOff = $derived(
-    canAdministerDaemon && status?.can_turn_off === true && !job && !restartPending,
+    canAdministerDaemon && !remoteHost && status?.can_turn_off === true && !job && !restartPending,
   )
 
   // The borrowed state offers an action only when restart is available.

@@ -286,10 +286,31 @@ func TestLocalEmbeddingsTurnOffAdministration(t *testing.T) {
 				mux.ServeHTTP(status, httptest.NewRequestWithContext(WithPrincipal(t.Context(), Principal{Kind: tc.kind}), http.MethodGet, "/api/v1/embeddings/local", nil))
 				var snapshot api.LocalEmbeddingsStatus
 				require.NoError(t, json.Unmarshal(status.Body.Bytes(), &snapshot))
-				require.Equal(t, tc.kind == PrincipalWebLocal, snapshot.CanTurnOff)
+				require.True(t, snapshot.CanTurnOff)
 			}
 			mux.ServeHTTP(response, httptest.NewRequestWithContext(WithPrincipal(t.Context(), Principal{Kind: tc.kind}), http.MethodDelete, "/api/v1/embeddings/local", nil))
 			require.Equal(t, tc.want, response.Code, response.Body.String())
 		})
 	}
+}
+
+type hubSuppliedEmbeddings struct{ localEmbeddingsFixture }
+
+func (hubSuppliedEmbeddings) Status(context.Context) (api.LocalEmbeddingsStatus, error) {
+	return api.LocalEmbeddingsStatus{Provider: "none", CanTurnOff: true}, nil
+}
+
+// A member reading a direct spoke whose hub supplies search by meaning must
+// still see it as on; only the administrator-only actions are withheld.
+func TestLocalEmbeddingsMemberStillSeesSearchByMeaningOn(t *testing.T) {
+	mux := http.NewServeMux()
+	registerLocalEmbeddingsHandlers(humago.New(mux, huma.DefaultConfig("test", "1")), ServerConfig{LocalEmbeddings: &hubSuppliedEmbeddings{}})
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequestWithContext(WithPrincipal(t.Context(), Principal{Kind: PrincipalDBToken}), http.MethodGet, "/api/v1/embeddings/local", nil))
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	var snapshot api.LocalEmbeddingsStatus
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &snapshot))
+	require.True(t, snapshot.CanTurnOff, "state the viewer needs to see search by meaning as on")
+	require.False(t, snapshot.CanChange)
+	require.False(t, snapshot.CanRestart)
 }

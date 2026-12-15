@@ -32,9 +32,10 @@ func localEmbeddingsAdministrator(ctx context.Context, insecureReadonly bool, se
 
 // redactLocalEmbeddingsStatus removes the setup detail and indexing counts
 // reserved for daemon administrators while keeping the active indexing state.
+// CanTurnOff stays because it also tells viewers that search by meaning is on;
+// the control itself is shown only to administrators.
 func redactLocalEmbeddingsStatus(snapshot *api.LocalEmbeddingsStatus) {
 	snapshot.CanChange = false
-	snapshot.CanTurnOff = false
 	snapshot.CanRestart = false
 	if snapshot.Job != nil && snapshot.Job.Error != "" {
 		snapshot.Job.Error = "Search by meaning could not be turned on. Ask a daemon administrator for details."
