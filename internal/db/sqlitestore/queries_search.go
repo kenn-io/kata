@@ -77,7 +77,7 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 	// Label predicates mirror ListIssues (AND across Labels, exclusion for
 	// ExcludeLabels) and live in the candidate row selection, so they narrow
 	// the result set before LIMIT rather than after.
-	var filterArgs []any
+	filterArgs := []any{}
 	if r.params.Status != "" {
 		rowFilter += "\n\t\t  AND i.status = ?"
 		filterArgs = append(filterArgs, r.params.Status)
