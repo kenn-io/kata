@@ -3,12 +3,15 @@ package main
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"net/http"
+	"runtime"
 	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -207,6 +210,7 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 		if err != nil {
 			return err
 		}
+		var edited *generated.EditIssueResponseBody
 		bs, err := project.send(func() (*http.Response, []byte, error) {
 			response, callErr := apiClient.EditIssueWithResponse(ctx, &generated.EditIssueRequestOptions{
 				PathParams: &generated.EditIssuePath{ProjectID: project.selector, Ref: issue.RefForAPI}, Body: &request,
@@ -214,17 +218,60 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 			if response == nil {
 				return nil, nil, callErr
 			}
+			edited = response.JSON200
 			return response.HTTPResponse, response.Body, callErr
 		})
 		if err != nil {
 			return err
 		}
-		if err := project.comment(bs, actor, comment, handle); err != nil {
-			return err
+		commentErr := project.comment(bs, actor, comment, handle)
+		hints := blockingCycleHints(cmd, edited)
+		if commentErr != nil && len(hints) == 0 {
+			return commentErr
 		}
-		return printMutationWithApplied(cmd, bs, nil, project.name)
+		bs, hintErr := reportHint(cmd, bs, hints...)
+		if err := printMutationWithApplied(cmd, bs, nil, project.name); err != nil || hintErr != nil {
+			return errors.Join(commentErr, hintErr, err)
+		}
+		return commentErr
 	}
 	return cmd
+}
+
+func blockingCycleHints(cmd *cobra.Command, edited *generated.EditIssueResponseBody) []cliHint {
+	if edited == nil {
+		return nil
+	}
+	var hints []cliHint
+	for _, cycle := range edited.BlockingCycles {
+		path := cycle.Path
+		if len(path) < 2 {
+			continue
+		}
+		flag, peer := "--remove-blocks", path[1].UID
+		if path[0].UID != edited.Issue.UID {
+			if path[1].UID != edited.Issue.UID {
+				continue
+			}
+			flag, peer = "--remove-blocked-by", path[0].UID
+		}
+		commands, err := retryCommand(cmd, "edit", []string{flag, peer}, nil)
+		if err != nil {
+			continue
+		}
+		next := commands.POSIX
+		if runtime.GOOS == "windows" {
+			next = commands.PowerShell
+		}
+		refs := make([]string, 0, len(path)+1)
+		for _, ref := range path {
+			refs = append(refs, textsafe.Line(ref.QualifiedID))
+		}
+		refs = append(refs, refs[0])
+		message := fmt.Sprintf("open blocking cycle %s, so none of these can become ready; undo with: %s", strings.Join(refs, " → "), next)
+		hints = append(hints, cliHint{Code: "blocking_cycle", Message: message, Next: next})
+	}
+	return hints
 }
 
 // buildLinksDelta translates the edit command's link flags into a wire-format

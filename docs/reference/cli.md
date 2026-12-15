@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-14
+last_edited: 2026-12-15
 ---
 
 # CLI reference
@@ -1081,6 +1081,17 @@ echoes link refs as you supplied them; for example, a ULID input echoes the
 ULID. Adding a link to an archived project fails with a hint to unarchive the
 project first. The `--remove-*` flags work against archived or soft-deleted
 peers.
+
+If a new `--blocks` or `--blocked-by` link forms a visible cycle of open
+issues, the edit succeeds. None of those issues can become ready while the
+cycle stays open. Kata prints the path and an undo command on stderr. Keep
+the link if the cycle is intentional. The command uses the peer's ULID and
+your default actor. Supply `--as` or `--teammate` again if needed. A mounted
+host can require access to all projects to remove a link.
+
+`--quiet` hides the hint and still prints the issue ref. Even with `--quiet`,
+`--json` includes `blocking_cycles` and a `blocking_cycle` entry in `hints`
+for each reported path. The web UI, TUI, and MCP do not display this hint.
 
 Move between projects:
 

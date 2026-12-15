@@ -54,6 +54,24 @@ type graphWalk struct {
 	scoped       bool
 }
 
+func newGraphWalk(ctx context.Context, store db.Storage, source db.Issue, hideDone bool) (*graphWalk, error) {
+	allowed, scoped, err := issueScopedAllowedIDSet(ctx, store)
+	if err != nil {
+		return nil, err
+	}
+	return &graphWalk{
+		store:        store,
+		sourceID:     source.ID,
+		hideDone:     hideDone,
+		issueByID:    map[int64]db.Issue{source.ID: source},
+		projectByID:  map[int64]db.Project{},
+		linksByIssue: map[int64][]db.Link{},
+		hidden:       map[int64]struct{}{},
+		allowed:      allowed,
+		scoped:       scoped,
+	}, nil
+}
+
 func buildReachableIssueGraph(
 	ctx context.Context,
 	store db.Storage,
@@ -64,20 +82,9 @@ func buildReachableIssueGraph(
 	if err != nil {
 		return nil, err
 	}
-	allowed, scoped, err := issueScopedAllowedIDSet(ctx, store)
+	w, err := newGraphWalk(ctx, store, source, opts.HideDone)
 	if err != nil {
 		return nil, err
-	}
-	w := &graphWalk{
-		store:        store,
-		sourceID:     source.ID,
-		hideDone:     opts.HideDone,
-		issueByID:    map[int64]db.Issue{source.ID: source},
-		projectByID:  map[int64]db.Project{},
-		linksByIssue: map[int64][]db.Link{},
-		hidden:       map[int64]struct{}{},
-		allowed:      allowed,
-		scoped:       scoped,
 	}
 
 	dist, err := w.traverse(ctx, depth)
@@ -233,6 +240,57 @@ func (w *graphWalk) traverse(ctx context.Context, depth parsedGraphDepth) (map[i
 		}
 	}
 	return dist, nil
+}
+
+// blockingPath follows outgoing blocks links from the blocked issue back to
+// its blocker. Return the added edge first, without repeating the blocker.
+func (w *graphWalk) blockingPath(ctx context.Context, edge db.Link) ([]api.IssueRef, error) {
+	previous := map[int64]int64{edge.ToIssueID: 0}
+	queue := []int64{edge.ToIssueID}
+	for len(queue) > 0 {
+		id := queue[0]
+		queue = queue[1:]
+		issue, ok, err := w.issue(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if !ok || issue.Status != "open" {
+			continue
+		}
+		// The graph checks numeric IDs. Hosts can also restrict project UIDs.
+		if hostAccessGoverns(ctx) {
+			if _, err := authorizeHostProjectScope(ctx, nil, []string{issue.ProjectUID}, false); err != nil {
+				return nil, err
+			}
+		}
+		if id == edge.FromIssueID {
+			var path []api.IssueRef
+			for at := id; at != 0; at = previous[at] {
+				member := w.issueByID[at]
+				project, err := w.project(ctx, member.ProjectID)
+				if err != nil {
+					return nil, err
+				}
+				path = append(path, issueRefFromDB(member, project.Name))
+			}
+			slices.Reverse(path[1:])
+			return path, nil
+		}
+		links, err := w.links(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		for _, link := range links {
+			if link.Type != "blocks" || link.FromIssueID != id {
+				continue
+			}
+			if _, seen := previous[link.ToIssueID]; !seen {
+				previous[link.ToIssueID] = id
+				queue = append(queue, link.ToIssueID)
+			}
+		}
+	}
+	return nil, nil
 }
 
 func (w *graphWalk) linksForReached(ctx context.Context, dist map[int64]int) ([]db.Link, error) {

@@ -14,10 +14,13 @@ import (
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
-type denyProjectHost struct{ deniedID int64 }
+type denyProjectHost struct {
+	deniedID  int64
+	deniedUID string
+}
 
 func (h denyProjectHost) Authorize(_ context.Context, request HostAccessRequest) (HostAccessDecision, error) {
-	if slices.Contains(request.Operation.ProjectIDs, h.deniedID) {
+	if slices.Contains(request.Operation.ProjectIDs, h.deniedID) || slices.Contains(request.Operation.ProjectUIDs, h.deniedUID) {
 		return HostAccessDecision{}, ErrHostAccessDenied
 	}
 	return HostAccessDecision{}, nil

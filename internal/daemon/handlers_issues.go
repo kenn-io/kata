@@ -681,9 +681,57 @@ func editIssueHandler(cfg ServerConfig) func(context.Context, *api.EditIssueRequ
 		// field-only PATCH it functionally is.
 		if linksDeltaRequestsAnyOp(in.Body.LinksDelta) {
 			out.Body.Changes = buildLinkChanges(result.Changes)
+			out.Body.BlockingCycles = blockingCyclesForEdit(ctx, cfg.DB, result)
 		}
 		return out, nil
 	}
+}
+
+// Only consider links actually inserted by this edit and still visible after
+// commit. A failed read or host authorization drops the entire advisory.
+func blockingCyclesForEdit(ctx context.Context, store db.Storage, result db.EditIssueAtomicResult) []api.BlockingCycle {
+	subject, changes := result.Issue, result.Changes
+	if subject.Status != "open" || len(changes.BlocksAdded)+len(changes.BlockedByAdded) == 0 {
+		return nil
+	}
+	type edge struct{ from, to string }
+	added := make(map[edge]bool)
+	for _, peer := range changes.BlocksAdded {
+		if peer.Status == "open" {
+			added[edge{subject.UID, peer.UID}] = true
+		}
+	}
+	for _, peer := range changes.BlockedByAdded {
+		if peer.Status == "open" {
+			added[edge{peer.UID, subject.UID}] = true
+		}
+	}
+	if len(added) == 0 {
+		return nil
+	}
+	ctx = isolateHostAccess(ctx)
+	w, err := newGraphWalk(ctx, store, subject, true)
+	if err != nil {
+		return nil
+	}
+	links, err := w.links(ctx, subject.ID)
+	if err != nil {
+		return nil
+	}
+	var cycles []api.BlockingCycle
+	for _, link := range links {
+		if link.Type != "blocks" || !added[edge{link.FromIssueUID, link.ToIssueUID}] {
+			continue
+		}
+		path, err := w.blockingPath(ctx, link)
+		if err != nil {
+			return nil
+		}
+		if len(path) > 0 {
+			cycles = append(cycles, api.BlockingCycle{Path: path})
+		}
+	}
+	return cycles
 }
 
 // linksDeltaRequiresAllProjectsBeforeResolution identifies relationship

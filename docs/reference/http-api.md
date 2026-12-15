@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-10
+last_edited: 2026-12-15
 ---
 
 # HTTP API schema
@@ -344,6 +344,15 @@ Starting in API `0.69.0`, a successful close can include
 The field is omitted for retries, dry runs, unchanged closes, inaccessible
 parents, and when the advisory lookup fails.
 
+Starting in API `0.134.0`, a successful issue PATCH can include
+`blocking_cycles`. Each `path` starts with the blocker and blocked issue of
+a newly added link. Each issue blocks the next, and the last blocks the
+first. The daemon reports one visible path per such link through open
+issues, as seen after commit. Concurrent edits can change that result.
+Repeated links and paths through closed or hidden issues do not qualify.
+The daemon omits the field if no paths qualify or if any lookup fails,
+including when a host denies access during the search.
+
 `api_schema_version` is **optional in the schema** even though current daemons
 always send it. A version-detection field has to survive version skew, so a
 client generated from a newer schema can still parse responses from an older
@@ -452,6 +461,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.134.0` | Issue edits can report open blocking cycles through newly added links in `blocking_cycles`. |
 | `0.133.0` | `POST /api/v1/projects` accepts `name_candidates` for path-free init with a local alias and no `name`, and takes the first name no other repository holds. |
 | `0.132.0` | Adds `DELETE /api/v1/embeddings/local` to turn off search by meaning. |
 | `0.131.0` | `GET /api/v1/ui/snapshot` accepts `include_descendants` and returns `descendants`, so a client can nest the collection's subtrees without reading each child. |

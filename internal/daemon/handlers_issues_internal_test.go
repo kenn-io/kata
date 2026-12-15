@@ -13,6 +13,75 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
+func TestEditBlockingCyclePostCommitRead(t *testing.T) {
+	store, project, _ := auditRenderStore(t)
+	ctx := t.Context()
+	a, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "First", Author: "tester"})
+	require.NoError(t, err)
+	b, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Second", Author: "tester"})
+	require.NoError(t, err)
+	_, err = store.CreateLink(ctx, db.CreateLinkParams{FromIssueID: a.ID, ToIssueID: b.ID, Type: "blocks", Author: "tester"})
+	require.NoError(t, err)
+	result, err := store.EditIssueAtomic(ctx, db.EditIssueAtomicParams{IssueID: b.ID, Actor: "tester", AddBlocks: []int64{a.ID}})
+	require.NoError(t, err)
+	require.Len(t, blockingCyclesForEdit(ctx, store, result), 1)
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	assert.Empty(t, blockingCyclesForEdit(canceled, store, result))
+
+	// A concurrent removal leaves a return path but no longer a cycle.
+	_, err = store.EditIssueAtomic(ctx, db.EditIssueAtomicParams{IssueID: b.ID, Actor: "tester", RemoveBlocks: []int64{a.ID}})
+	require.NoError(t, err)
+	assert.Empty(t, blockingCyclesForEdit(ctx, store, result))
+}
+
+func TestEditBlockingCycleHostAccess(t *testing.T) {
+	for _, mode := range []string{"allow", "deny ID", "deny UID"} {
+		t.Run(mode, func(t *testing.T) {
+			store, public, private := auditRenderStore(t)
+			host := denyProjectHost{}
+			switch mode {
+			case "deny ID":
+				host.deniedID = private.ID
+			case "deny UID":
+				host.deniedUID = private.UID
+			}
+			var chain []db.Issue
+			for _, project := range []db.Project{public, private, private, public} {
+				issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Task", Author: "tester"})
+				require.NoError(t, err)
+				if len(chain) > 0 {
+					_, err := store.CreateLink(t.Context(), db.CreateLinkParams{
+						FromIssueID: chain[len(chain)-1].ID, ToIssueID: issue.ID, Type: "blocks", Author: "tester",
+					})
+					require.NoError(t, err)
+				}
+				chain = append(chain, issue)
+			}
+			state := &hostAccessState{controller: host, authorized: true, request: HostAccessRequest{
+				Operation: HostOperation{ID: "editIssue", ProjectIDs: []int64{public.ID}, ProjectUIDs: []string{public.UID}},
+			}}
+			ctx := context.WithValue(t.Context(), hostAccessStateContextKey{}, state)
+			in := &api.EditIssueRequest{ProjectTarget: api.ProjectTarget{ProjectID: public.ID}, Ref: chain[3].ShortID}
+			in.Body.Actor = "tester"
+			in.Body.LinksDelta = &api.LinksDelta{AddBlocks: []string{chain[0].ShortID}}
+			out, err := editIssueHandler(ServerConfig{DB: store, Broadcaster: NewEventBroadcaster()})(ctx, in)
+			require.NoError(t, err)
+			require.True(t, out.Body.Changed)
+			assert.Equal(t, []int64{public.ID}, state.request.Operation.ProjectIDs)
+			assert.Equal(t, []string{public.UID}, state.request.Operation.ProjectUIDs)
+			if mode != "allow" {
+				assert.Empty(t, out.Body.BlockingCycles)
+				return
+			}
+			require.Len(t, out.Body.BlockingCycles, 1)
+			path := out.Body.BlockingCycles[0].Path
+			require.Len(t, path, 4)
+			assert.Equal(t, private.Name+"#"+chain[1].ShortID, path[2].QualifiedID)
+		})
+	}
+}
+
 type lookalikeQueryRecordingStore struct {
 	lookalikeCandidateStore
 	query      string

@@ -2111,6 +2111,33 @@ func TestProjectAccessCloseHintCountsPrivateChildren(t *testing.T) {
 	})
 }
 
+func TestProjectAccessEditBlockingCycles(t *testing.T) {
+	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
+		f := newProjectAccessFixture(t, store)
+		ctx := t.Context()
+		a := createChildLinkIssue(ctx, t, store, f.public.ID, "First")
+		b := createChildLinkIssue(ctx, t, store, f.public.ID, "Second")
+		for _, edge := range [][2]int64{{a.ID, f.issue.ID}, {f.issue.ID, f.visible.ID}, {b.ID, f.visible.ID}} {
+			_, err := store.CreateLink(ctx, db.CreateLinkParams{FromIssueID: edge[0], ToIssueID: edge[1], Type: "blocks", Author: "member"})
+			require.NoError(t, err)
+		}
+		path := issueURLRef(f.public.ID, f.visible.ShortID, "")
+		edit := func(peer db.Issue) string {
+			t.Helper()
+			status, _, response := f.request(t, http.MethodPatch, path, "nonmember", map[string]any{
+				"links_delta": api.LinksDelta{AddBlocks: []string{peer.ShortID}},
+			}, nil)
+			require.Equal(t, http.StatusOK, status, string(response))
+			assert.NotContains(t, string(response), f.issue.UID)
+			assert.NotContains(t, string(response), f.private.Name)
+			assert.NotContains(t, string(response), projectAccessCanary)
+			return string(response)
+		}
+		assert.NotContains(t, edit(a), `"blocking_cycles"`)
+		assert.Contains(t, edit(b), `"blocking_cycles"`)
+	})
+}
+
 func TestProjectAccessCloseHintConcealsPrivateParent(t *testing.T) {
 	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
 		f := newProjectAccessFixture(t, store)
