@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	internalclient "go.kenn.io/kata/internal/client"
 )
@@ -412,13 +411,59 @@ func TestMCPCreateLinksCheckedProjectDuringRename(t *testing.T) {
 	require.Equal(t, 42, aliasProject, "the repository alias must stay with the project accepted by scope")
 }
 
-func TestMCPLinkedCreateSkipsLinkOnOlderDaemon(t *testing.T) {
+func TestMCPLinkedCreateRequiresDaemonThatCanRecordAlias(t *testing.T) {
+	setupKataEnv(t)
+	t.Setenv("KATA_AUTHOR", "example-agent")
+	workspace := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.toml"), []byte("version = 1\n[project]\nname = 'api'\n"), 0600))
+	require.NoError(t, os.Mkdir(filepath.Join(workspace, ".git"), 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".git", "config"), []byte("[remote \"origin\"]\n\turl = https://github.com/example/repo.git\n"), 0600))
+	t.Chdir(workspace)
+	var creates int
 	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "/api/v1/health", r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"ok":true,"api_schema_version":"0.131.0"}`)
+		switch r.URL.Path {
+		case "/api/v1/health":
+			_, _ = io.WriteString(w, `{"ok":true,"api_schema_version":"0.131.0"}`)
+		case "/api/v1/projects":
+			_, _ = io.WriteString(w, `{"projects":[{"id":42,"uid":"01ARZ3NDEKTSV4RRFFQ69G5FAA","name":"api"}]}`)
+		case "/api/v1/projects/resolve":
+			var body struct {
+				Alias *struct{} `json:"alias"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body.Alias != nil {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w, `{"error":{"code":"project_not_initialized","message":"unknown alias"}}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"project":{"id":42,"name":"api"}}`)
+		case "/api/v1/projects/42/issues":
+			creates++
+			_, _ = io.WriteString(w, `{"changed":true,"issue":{"id":1,"uid":"01ARZ3NDEKTSV4RRFFQ69G5FAV","project_id":42,"project_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAA","short_id":"abc1","title":"work","status":"open","author":"example-agent","metadata":{},"revision":1,"created_at":"2026-08-11T00:00:00Z","updated_at":"2026-08-11T00:00:00Z"},"event":{"id":9,"uid":"01ARZ3NDEKTSV4RRFFQ69G5FAW","type":"issue.created","actor":"example-agent","content_hash":"hash","created_at":"2026-08-11T00:00:00Z","origin_instance_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAX","payload":"{}","project_id":42,"project_name":"api","project_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAA"}}`)
+		default:
+			http.NotFound(w, r)
+		}
 	}))
 	t.Cleanup(daemon.Close)
-	a := daemonAPI{ctx: t.Context(), client: daemon.Client(), baseURL: daemon.URL}
-	require.NoError(t, linkAcceptedCreateProject(a, t.TempDir(), 42))
+	command := newRootCmd()
+	in, input := io.Pipe()
+	output, out := io.Pipe()
+	command.SetIn(in)
+	command.SetOut(out)
+	command.SetErr(io.Discard)
+	command.SetArgs([]string{"mcp", "serve", "--all"})
+	command.SetContext(context.WithValue(t.Context(), internalclient.BaseURLKey{}, daemon.URL))
+	done := make(chan error, 1)
+	go func() { done <- command.Execute(); _ = out.Close() }()
+	t.Cleanup(func() { _ = input.Close(); _ = output.Close(); <-done })
+	send := mcpTestSender(t, input, bufio.NewReader(output))
+	send(1, "server/discover", map[string]any{"_meta": map[string]any{"io.modelcontextprotocol/protocolVersion": currentMCPProtocolVersion, "io.modelcontextprotocol/clientCapabilities": map[string]any{}}})
+	implicit := send(2, "tools/call", map[string]any{"name": "kata_create", "arguments": map[string]any{"title": "work", "idempotency_key": "implicit"}})
+	explicit := send(3, "tools/call", map[string]any{"name": "kata_create", "arguments": map[string]any{"project": "api", "title": "work", "idempotency_key": "explicit"}})
+	require.NotEqual(t, true, explicit["isError"], "%v", explicit)
+	require.Equal(t, true, implicit["isError"], "%v", implicit)
+	require.Contains(t, fmt.Sprint(implicit), "upgrade the daemon")
+	require.Equal(t, 1, creates, "only the explicit create should reach the daemon")
 }
