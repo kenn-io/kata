@@ -53,8 +53,6 @@ func TestMultiProjectIssueWritesRequireQualifiedReference(t *testing.T) {
 
 func TestCreateRefCanBeClaimed(t *testing.T) {
 	f := newCronFixture(t)
-	_, err := f.store.CreateProject(t.Context(), "other-project")
-	require.NoError(t, err)
 	allowlist, err := NewAllowlistScope([]ProjectIdentity{{ID: f.project.ID, UID: f.project.UID, Name: f.project.Name}})
 	require.NoError(t, err)
 	for _, tc := range []struct {
