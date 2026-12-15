@@ -60,6 +60,8 @@
   // Fences reads across setup requests and settled restart responses.
   let posts = 0
   let reads = 0
+  // The newest read whose response was adopted; older responses are dropped.
+  let adopted = 0
   let timer: ReturnType<typeof setTimeout> | undefined
 
   let job = $derived(status?.job)
@@ -185,8 +187,9 @@
     } catch {
       // Keep polling while setup is under way.
     }
-    if (signal.aborted || post !== posts || read !== reads) return
+    if (signal.aborted || post !== posts || read < adopted) return
     if (next) {
+      adopted = read
       if (
         next.restart_in_progress ||
         next.job?.error !== status?.job?.error ||
