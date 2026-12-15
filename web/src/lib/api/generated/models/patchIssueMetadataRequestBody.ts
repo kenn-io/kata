@@ -8,6 +8,4 @@ export interface PatchIssueMetadataRequestBody {
   actor?: string
   guard?: MetadataPatchGuard
   patch: PatchIssueMetadataRequestBodyPatch
-  /** Labels to detach in the same transaction as the patch. Labels not attached change nothing. */
-  remove_labels?: string[]
 }

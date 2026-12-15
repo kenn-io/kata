@@ -6376,11 +6376,6 @@ components:
         patch:
           additionalProperties: true
           type: object
-        remove_labels:
-          description: Labels to detach in the same transaction as the patch. Labels not attached change nothing.
-          items:
-            type: string
-          type: array
       required:
         - patch
       type: object
@@ -10024,7 +10019,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.132.0
+  version: 0.131.0
 openapi: 3.1.0
 paths:
   /api/v1/audit/closes:

@@ -4090,88 +4090,53 @@ describe('App', () => {
     ])
   })
 
-  it('keeps the review note and label when handling the task fails', async () => {
-    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
-    sessionStorage.setItem(
-      'kata.web.session.v1',
-      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
-    )
-    const accepted = snapshot()
-    Object.assign(accepted.collection[0]!, {
-      labels: ['needs-review'],
-      metadata: { 'work.attention_msg': 'Review the changes' },
+  for (const attention of ['stuck', undefined]) {
+    it(`handles a noted ${attention ?? 'label-only'} review card`, async () => {
+      history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
+      sessionStorage.setItem(
+        'kata.web.session.v1',
+        JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+      )
+      const accepted = snapshot()
+      Object.assign(accepted.collection[0]!, {
+        labels: ['needs-review'],
+        metadata: {
+          ...(attention ? { 'work.attention': attention } : {}),
+          'work.attention_msg': 'Review the changes',
+        },
+      })
+      const writes: string[] = []
+      let metadataBody: unknown
+      let revision = 1
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const request = requestOf(input, init)
+          if (request.method !== 'GET' && request.url.includes('/issues/')) {
+            writes.push(`${request.method} ${new URL(request.url).pathname}`)
+            if (request.url.endsWith('/metadata')) {
+              metadataBody = await request.clone().json()
+            }
+            return Response.json({
+              issue: { ...accepted.collection[0], revision: ++revision },
+              changed: true,
+            })
+          }
+          return Response.json(accepted, { headers: { ETag: `"snapshot-${writes.length}"` } })
+        }),
+      )
+      render(App)
+      await fireEvent.keyDown(await screen.findByRole('button', { name: 'Example issue' }), {
+        key: 'ArrowLeft',
+        altKey: true,
+      })
+      await waitFor(() => expect(writes.join(' ')).toContain('labels/needs-review'))
+      expect(metadataBody).toEqual(
+        attention ? { patch: { 'work.attention': 'ok', 'work.attention_msg': null } } : undefined,
+      )
+      expect(screen.queryByText(/Upgrade the selected daemon/)).toBeNull()
     })
-    const issuePath = '/api/v1/projects/7/issues/01J00000000000000000000001'
-    const writes: string[] = []
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const request = requestOf(input, init)
-        if (request.method !== 'GET' && request.url.includes(issuePath)) {
-          const path = new URL(request.url).pathname
-          writes.push(path)
-          // Any write that touches the label fails; a note-only write succeeds.
-          if (path.endsWith('/labels/needs-review')) return new Response('Failed', { status: 500 })
-          const body = (await request.clone().json()) as { remove_labels?: string[] }
-          if (body.remove_labels) return new Response('Failed', { status: 500 })
-          accepted.collection[0]!.metadata = {}
-          return Response.json({ issue: { ...accepted.collection[0], revision: 2 }, changed: true })
-        }
-        return Response.json(accepted, { headers: { ETag: `"snapshot-${writes.length}"` } })
-      }),
-    )
-
-    render(App)
-    const card = await screen.findByRole('button', { name: 'Example issue' })
-    await fireEvent.keyDown(card, { key: 'ArrowLeft', altKey: true })
-
-    await waitFor(() => expect(writes).toContain(`${issuePath}/metadata`))
-    expect(writes).toEqual([`${issuePath}/metadata`])
-    expect(accepted.collection[0]!.labels).toContain('needs-review')
-    expect(accepted.collection[0]!.metadata).toEqual({ 'work.attention_msg': 'Review the changes' })
-  })
-
-  it('asks an older daemon to be upgraded before handling a review note', async () => {
-    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
-    sessionStorage.setItem(
-      'kata.web.session.v1',
-      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
-    )
-    const accepted = snapshot()
-    Object.assign(accepted.collection[0]!, {
-      labels: ['needs-review'],
-      metadata: { 'work.attention_msg': 'Review the changes' },
-    })
-    const issuePath = '/api/v1/projects/7/issues/01J00000000000000000000001'
-    const writes: string[] = []
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const request = requestOf(input, init)
-        if (request.method !== 'GET' && request.url.includes(issuePath)) {
-          writes.push(new URL(request.url).pathname)
-          return Response.json(
-            {
-              status: 400,
-              error: {
-                code: 'validation',
-                message: 'validation failed: remove_labels: unexpected property',
-              },
-            },
-            { status: 400 },
-          )
-        }
-        return Response.json(accepted, { headers: { ETag: `"snapshot-${writes.length}"` } })
-      }),
-    )
-
-    render(App)
-    const card = await screen.findByRole('button', { name: 'Example issue' })
-    await fireEvent.keyDown(card, { key: 'ArrowLeft', altKey: true })
-
-    await screen.findByText(/Upgrade the selected daemon to handle review notes from the board\./)
-    expect(writes).toEqual([`${issuePath}/metadata`])
-  })
+  }
 
   it('finishes a move whose last step moves the revision by more than one', async () => {
     history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')

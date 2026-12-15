@@ -1240,29 +1240,12 @@
       if (plan.reopen) {
         steps.push(() => reopenIssueRequest(target, context.body({}, requestActor), expected()))
       }
-      // A review note leaves in the same write as needs-review, so a failure
-      // keeps both.
-      let labels = plan.clearAttention?.removeLabels ?? []
       if (Object.keys(metadata).length > 0) {
-        const removeLabels = issue.metadata['work.attention_msg'] ? labels : []
-        if (removeLabels.length > 0) labels = []
-        steps.push(async () => {
-          const result = await patchIssueMetadata(
-            target,
-            context.body(
-              {
-                patch: metadata,
-                ...(removeLabels.length > 0 ? { remove_labels: removeLabels } : {}),
-              },
-              requestActor,
-            ),
-            expected(),
-          )
-          if (!rejectsField(result, 'remove_labels')) return result
-          return upgradeRequired(result, 'handle review notes')
-        })
+        steps.push(() =>
+          patchIssueMetadata(target, context.body({ patch: metadata }, requestActor), expected()),
+        )
       }
-      for (const label of labels) {
+      for (const label of plan.clearAttention?.removeLabels ?? []) {
         steps.push(() =>
           removeLabelRequest(
             { ...target, label },
@@ -1322,33 +1305,29 @@
         context.body({ to, message, replace: false }, requestActor),
         { headers: context.headers },
       )
-      if (!rejectsField(result, 'replace')) return result
-      return upgradeRequired(result, 'send requests')
+      if (!rejectsReplaceField(result)) return result
+      return {
+        status: 400,
+        headers: result.headers,
+        data: {
+          error: {
+            code: 'upgrade_required',
+            message: 'Upgrade the selected daemon to send requests from the board.',
+          },
+        },
+      }
     })
   }
 
-  function upgradeRequired(result: MutationResult, action: string): MutationResult {
-    return {
-      status: 400,
-      headers: result.headers,
-      data: {
-        error: {
-          code: 'upgrade_required',
-          message: `Upgrade the selected daemon to ${action} from the board.`,
-        },
-      },
-    }
-  }
-
-  // How a daemon answers a request carrying a field it predates.
-  function rejectsField(result: MutationResult, field: string): boolean {
+  // How a daemon older than API 0.78.0 answers a request carrying replace.
+  function rejectsReplaceField(result: MutationResult): boolean {
     if (result.status !== 400) return false
     const error = (result.data as { error?: { code?: unknown; message?: unknown } } | undefined)
       ?.error
     return (
       error?.code === 'validation' &&
       typeof error.message === 'string' &&
-      error.message.includes(`${field}: unexpected property`)
+      error.message.includes('replace: unexpected property')
     )
   }
 

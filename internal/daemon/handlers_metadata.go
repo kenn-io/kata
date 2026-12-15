@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -97,16 +96,12 @@ func patchIssueMetadataHandler(cfg ServerConfig) func(context.Context, *api.Patc
 		if err != nil {
 			return nil, err
 		}
-		if slices.ContainsFunc(in.Body.RemoveLabels, func(l string) bool { return !db.ValidLabel(l) }) {
-			return nil, api.NewError(400, "validation", invalidLabelMessage, "", nil)
-		}
 		res, err := cfg.DB.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{
-			IssueID:      iss.ID,
-			IfMatchRev:   rev,
-			Actor:        actor,
-			Patch:        in.Body.Patch,
-			Guard:        guard,
-			RemoveLabels: in.Body.RemoveLabels,
+			IssueID:    iss.ID,
+			IfMatchRev: rev,
+			Actor:      actor,
+			Patch:      in.Body.Patch,
+			Guard:      guard,
 		})
 		if conflict, ok := errors.AsType[*db.RevisionConflictError](err); ok {
 			return nil, api.NewError(412, "revision_conflict",
@@ -129,22 +124,18 @@ func patchIssueMetadataHandler(cfg ServerConfig) func(context.Context, *api.Patc
 		out.ETag = fmt.Sprintf(`"rev-%d"`, res.NewRevision)
 		out.Body.Issue = res.Issue
 		out.Body.Changed = res.Changed
-		// Wake SSE followers (kata events --tail) and hook consumers on the
-		// persisted events. A no-op patch persists none and must not
-		// spuriously wake subscribers. Publish before projecting so a
-		// projection error cannot leave a committed event unpublished.
-		events := res.LabelEvents
-		if res.Event.ID != 0 {
-			events = append(events, res.Event)
-		}
-		cfg.Publish().EventsByProject(events)
-		if res.Event.ID != 0 {
+		if res.Changed {
 			ev := res.Event
 			projected, err := scopedMutationEvent(ctx, cfg.DB, &ev)
 			if err != nil {
 				return nil, err
 			}
 			out.Body.Event = projected
+			// Wake SSE followers (kata events --tail) and hook consumers on
+			// the persisted issue.metadata_updated event. Only broadcast when
+			// the patch actually changed something — a no-op patch persists no
+			// event and must not spuriously wake subscribers.
+			cfg.Publish().Event(ev.ProjectID, ev)
 		}
 		return out, nil
 	}

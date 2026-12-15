@@ -145,25 +145,7 @@ func (d *Store) patchIssueMetadataTx(ctx context.Context, tx *sql.Tx, in db.Patc
 		return out, fmt.Errorf("compute diff: %w", err)
 	}
 
-	ts := nowTimestamp()
-	if len(in.RemoveLabels) > 0 {
-		actor, err := d.effectiveLocalMutationActorTx(ctx, tx, projectID, in.Actor)
-		if err != nil {
-			return out, err
-		}
-		for _, label := range in.RemoveLabels {
-			ev, err := d.detachLabelTx(ctx, tx, current, projectName, "issue.unlabeled", label, actor, ts)
-			if errors.Is(err, db.ErrNotFound) {
-				continue
-			}
-			if err != nil {
-				return out, err
-			}
-			out.LabelEvents = append(out.LabelEvents, ev)
-		}
-	}
-
-	if len(diff) == 0 && len(out.LabelEvents) == 0 {
+	if len(diff) == 0 {
 		// No-op: commit (no writes) and return Changed=false. Revision unchanged.
 		issue, err := issueByIDTx(ctx, tx, in.IssueID)
 		if err != nil {
@@ -176,6 +158,7 @@ func (d *Store) patchIssueMetadataTx(ctx context.Context, tx *sql.Tx, in db.Patc
 	}
 
 	newRev := curRevision + 1
+	ts := nowTimestamp()
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE issues
 		   SET metadata   = ?,
@@ -186,23 +169,22 @@ func (d *Store) patchIssueMetadataTx(ctx context.Context, tx *sql.Tx, in db.Patc
 	); err != nil {
 		return out, fmt.Errorf("update issue metadata: %w", err)
 	}
-	if len(diff) > 0 {
-		payload, err := marshalIssueMetadataUpdatePayload(diff, newRev, ts)
-		if err != nil {
-			return out, fmt.Errorf("marshal event payload: %w", err)
-		}
 
-		out.Event, err = d.insertEventTx(ctx, tx, eventInsert{
-			ProjectID:   projectID,
-			ProjectName: projectName,
-			IssueID:     &in.IssueID,
-			Type:        "issue.metadata_updated",
-			Actor:       in.Actor,
-			Payload:     string(payload),
-		})
-		if err != nil {
-			return out, err
-		}
+	payload, err := marshalIssueMetadataUpdatePayload(diff, newRev, ts)
+	if err != nil {
+		return out, fmt.Errorf("marshal event payload: %w", err)
+	}
+
+	ev, err := d.insertEventTx(ctx, tx, eventInsert{
+		ProjectID:   projectID,
+		ProjectName: projectName,
+		IssueID:     &in.IssueID,
+		Type:        "issue.metadata_updated",
+		Actor:       in.Actor,
+		Payload:     string(payload),
+	})
+	if err != nil {
+		return out, err
 	}
 
 	issue, err := issueByIDTx(ctx, tx, in.IssueID)
@@ -210,6 +192,7 @@ func (d *Store) patchIssueMetadataTx(ctx context.Context, tx *sql.Tx, in db.Patc
 		return out, err
 	}
 	out.Issue = issue
+	out.Event = ev
 	out.Changed = true
 	out.NewRevision = newRev
 	return out, nil
