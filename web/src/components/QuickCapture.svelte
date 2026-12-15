@@ -66,9 +66,11 @@
   })
 
   $effect(() => {
+    // While the project list is refreshing (undefined), the project can't be compared.
     if (
       matches &&
-      (title.trim() !== matches.title || (effectiveProjectUID ?? '') !== matches.project)
+      (title.trim() !== matches.title ||
+        (projects && (effectiveProjectUID ?? '') !== matches.project))
     )
       matches = undefined
   })

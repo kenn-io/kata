@@ -186,6 +186,44 @@ describe('QuickCapture', () => {
     expect(onSubmit).toHaveBeenLastCalledWith('Buy milk', undefined, true)
   })
 
+  it('keeps the matches warning while the project list is briefly unavailable', async () => {
+    const candidates = [{ uid: 'u1', short_id: 'k-1', title: 'Buy milk' }]
+    const alpha = [
+      { uid: 'a', name: 'Alpha' },
+      { uid: 'b', name: 'Beta' },
+    ]
+    const onSubmit = vi
+      .fn()
+      .mockRejectedValueOnce(Object.assign(new Error('1 existing issue matches'), { candidates }))
+      .mockRejectedValueOnce(new Error('Server unavailable'))
+      .mockResolvedValue(undefined)
+    const view = render(QuickCapture, {
+      props: {
+        open: true,
+        projects: alpha,
+        defaultProjectUID: 'a',
+        onClose: vi.fn(),
+        onSubmit,
+        taskHref,
+        onOpenIssue: vi.fn(),
+      },
+    })
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
+      target: { value: 'Buy milk' },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    await screen.findByRole('status')
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    await screen.findByRole('alert')
+
+    await view.rerender({ projects: undefined })
+    await view.rerender({ projects: alpha })
+    expect(screen.getByRole('status').textContent).toContain('Matches 1 existing task')
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(3))
+    expect(onSubmit).toHaveBeenLastCalledWith('Buy milk', 'a', true)
+  })
+
   it('drops the matches when the title or project changes', async () => {
     const candidates = [{ uid: 'u1', short_id: 'k-1', title: 'Buy milk' }]
     const onSubmit = vi
