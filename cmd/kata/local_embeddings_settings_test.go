@@ -667,68 +667,36 @@ func TestLocalEmbeddingsOffChecksPgvector(t *testing.T) {
 }
 
 func TestLocalEmbeddingsRestoreRejectsInvalidEnvironment(t *testing.T) {
-	clearLocalEmbeddingsEnv(t)
-	home := setupKataEnv(t)
-	path := filepath.Join(home, "config.toml")
-	original := []byte("[search.embeddings]\noff = true\nbase_url = \"http://localhost:11434/v1\"\nmodel = \"example\"\n")
-	require.NoError(t, os.WriteFile(path, original, 0o600))
-	t.Setenv("KATA_SEARCH_EMBEDDINGS_DIMS", "invalid")
-	_, err := enableLocalEmbeddings(t.Context(), localEmbeddingsRun{restart: func(_ context.Context, apply func() error) error { return apply() }})
-	var configErr searchConfigError
-	require.ErrorAs(t, err, &configErr)
-	data, err := os.ReadFile(path) //nolint:gosec // G304: test configuration under a temporary home.
-	require.NoError(t, err)
-	require.Equal(t, original, data)
-}
-
-func TestLocalEmbeddingsRestoreRejectsInsecureEnvironment(t *testing.T) {
-	clearLocalEmbeddingsEnv(t)
-	home := setupKataEnv(t)
-	path := filepath.Join(home, "config.toml")
-	original := []byte("[search.embeddings]\noff = true\n")
-	require.NoError(t, os.WriteFile(path, original, 0o600))
-	t.Setenv("KATA_SEARCH_EMBEDDINGS_BASE_URL", "http://example.com/v1")
-	t.Setenv("KATA_SEARCH_EMBEDDINGS_MODEL", "example")
-	restarted := false
-	_, err := enableLocalEmbeddings(t.Context(), localEmbeddingsRun{restart: func(_ context.Context, apply func() error) error { restarted = true; return apply() }})
-	var configErr searchConfigError
-	require.ErrorAs(t, err, &configErr)
-	require.False(t, restarted)
-	data, err := os.ReadFile(path) //nolint:gosec // Test configuration under a temporary home.
-	require.NoError(t, err)
-	require.Equal(t, original, data)
-}
-
-func TestLocalEmbeddingsRestoreSharedChoiceByDatabase(t *testing.T) {
 	for _, tc := range []struct {
-		name, dsn string
-		kept      bool
+		name, file string
+		env        map[string]string
 	}{
-		{"sqlite", "", true},
-		{"postgres", "postgres://localhost/example", false},
+		{"invalid dimensions", "[search.embeddings]\noff = true\nbase_url = \"http://localhost:11434/v1\"\nmodel = \"example\"\n", map[string]string{"KATA_SEARCH_EMBEDDINGS_DIMS": "invalid"}},
+		{"insecure endpoint", "[search.embeddings]\noff = true\n", map[string]string{"KATA_SEARCH_EMBEDDINGS_BASE_URL": "http://example.com/v1", "KATA_SEARCH_EMBEDDINGS_MODEL": "example"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clearLocalEmbeddingsEnv(t)
 			home := setupKataEnv(t)
-			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[search.embeddings]\noff = true\n"), 0o600))
-			require.NoError(t, embedlocal.RecordChoice())
-			oldEndpoint := localEmbeddingsEndpoint
-			t.Cleanup(func() { localEmbeddingsEndpoint = oldEndpoint })
-			setupReached := errors.New("setup reached")
-			localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) { return "", setupReached }
-			result, err := enableLocalEmbeddings(t.Context(), localEmbeddingsRun{dsn: tc.dsn, restart: func(_ context.Context, apply func() error) error { return apply() }})
-			if tc.kept {
-				require.NoError(t, err)
-				require.Equal(t, "kept", result)
-			} else {
-				require.ErrorIs(t, err, setupReached)
+			path := filepath.Join(home, "config.toml")
+			original := []byte(tc.file)
+			require.NoError(t, os.WriteFile(path, original, 0o600))
+			for key, value := range tc.env {
+				t.Setenv(key, value)
 			}
+			restarted := false
+			_, err := enableLocalEmbeddings(t.Context(), localEmbeddingsRun{restart: func(_ context.Context, apply func() error) error { restarted = true; return apply() }})
+			var configErr searchConfigError
+			require.ErrorAs(t, err, &configErr)
+			require.False(t, restarted)
+			data, err := os.ReadFile(path) //nolint:gosec // Test configuration under a temporary home.
+			require.NoError(t, err)
+			require.Equal(t, original, data)
 		})
 	}
 }
 
 func TestLocalEmbeddingsTurnOnRestoresChoice(t *testing.T) {
-	for _, choice := range []string{"saved", "environment", "server", "recorded", "install"} {
+	for _, choice := range []string{"saved", "environment", "server", "recorded", "postgres", "install"} {
 		t.Run(choice, func(t *testing.T) {
 			clearLocalEmbeddingsEnv(t)
 			home := setupKataEnv(t)
@@ -744,10 +712,18 @@ func TestLocalEmbeddingsTurnOnRestoresChoice(t *testing.T) {
 			if choice == "server" {
 				require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: "http://127.0.0.1:12345/v1", Model: "shared", Dimensions: 4, Apps: []string{"kata"}}))
 			}
-			if choice == "recorded" {
+			if choice == "recorded" || choice == "postgres" {
 				require.NoError(t, embedlocal.RecordChoice())
 			}
 			run := localEmbeddingsRun{restart: func(_ context.Context, apply func() error) error { return apply() }}
+			var setupReached error
+			if choice == "postgres" {
+				run.dsn = "postgres://localhost/example"
+				oldEndpoint := localEmbeddingsEndpoint
+				t.Cleanup(func() { localEmbeddingsEndpoint = oldEndpoint })
+				setupReached = errors.New("setup reached")
+				localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) { return "", setupReached }
+			}
 			if choice == "install" {
 				oldEndpoint, oldInstall := localEmbeddingsEndpoint, localEmbeddingsInstall
 				t.Cleanup(func() { localEmbeddingsEndpoint, localEmbeddingsInstall = oldEndpoint, oldInstall })
@@ -765,6 +741,10 @@ func TestLocalEmbeddingsTurnOnRestoresChoice(t *testing.T) {
 				run.notice = func(string) error { return nil }
 			}
 			result, err := enableLocalEmbeddings(t.Context(), run)
+			if choice == "postgres" {
+				require.ErrorIs(t, err, setupReached)
+				return
+			}
 			require.NoError(t, err)
 			if choice == "install" {
 				require.NotEqual(t, "kept", result)

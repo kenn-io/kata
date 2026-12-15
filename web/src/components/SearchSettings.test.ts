@@ -804,6 +804,7 @@ describe('SearchSettings', () => {
       expect(new URL(requestURL(request[0])).pathname).toBe('/api/v1/embeddings/local')
       expect(request[1]?.method).toBe('DELETE')
       expect(screen.getByText('Turning off')).not.toBeNull()
+      expect(screen.queryByText('Turning on')).toBeNull()
       expect(screen.getByRole('button', { name: 'Restart Kata…' })).not.toBeNull()
       expect(screen.queryByRole('button', { name: 'Turn off' })).toBeNull()
     })
