@@ -139,7 +139,7 @@ func registerProjectTools(server *sdkmcp.Server, handlers toolHandlers) {
 	read := toolHints(true, false, false)
 	mutating := toolHints(false, true, false)
 	additive := toolHints(false, false, false)
-	addTool(server, "kata.project_create", "Create project", "Create a path-free project in daemon-wide mode.", additive, handlers.projectCreate)
+	registerProjectCreateTool(server, handlers)
 	addTool(server, "kata.project_merge", "Merge projects", "Merge one in-scope project into another.", mutating, handlers.projectMerge)
 	addTool(server, "kata.project_purge", "Purge project", "Irreversibly purge an archived project after exact confirmation.", mutating, handlers.projectPurge)
 	addTool(server, "kata.project_remove", "Archive project", "Archive an in-scope project.", mutating, handlers.projectRemove)
@@ -147,6 +147,10 @@ func registerProjectTools(server *sdkmcp.Server, handlers toolHandlers) {
 	addTool(server, "kata.project_show", "Show project", "Read one project with its metadata and workspace aliases.", read, handlers.projectShow)
 	addTool(server, "kata.project_update", "Update project", "Rename, patch metadata, rewrite authors, or detach an alias.", mutating, handlers.projectUpdate)
 	registerProjectsTool(server, handlers)
+}
+
+func registerProjectCreateTool(server *sdkmcp.Server, handlers toolHandlers) {
+	addTool(server, "kata.project_create", "Create project", "Create a path-free project in daemon-wide mode.", toolHints(false, false, false), handlers.projectCreate)
 }
 
 func registerProjectsTool(server *sdkmcp.Server, handlers toolHandlers) {
