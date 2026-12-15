@@ -741,15 +741,6 @@ describe('SearchSettings', () => {
       expect(screen.queryByRole('button', { name: 'Turn on' })).toBeNull()
     })
 
-    test('shows On without a Turn off button for a remote daemon', async () => {
-      vi.useFakeTimers()
-      setGeneratedFetch(vi.fn(async () => Response.json(on({ provider: 'none' }))))
-      renderSettings({ remoteHost: 'example-host' })
-      await settle()
-      expect(screen.queryByRole('button', { name: 'Turn off' })).toBeNull()
-      expect(screen.queryByRole('button', { name: 'Turn on' })).toBeNull()
-    })
-
     test('shows Turning off for a direct spoke waiting on a restart', async () => {
       vi.useFakeTimers()
       setGeneratedFetch(

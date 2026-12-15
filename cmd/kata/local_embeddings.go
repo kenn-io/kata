@@ -124,21 +124,21 @@ type localEmbeddingsRun struct {
 }
 
 // localEmbeddingsRestore reports whether turning search on again restores a
-// saved, environment, or shared provider, or a direct spoke's hub search alone,
+// saved, environment, or shared provider, or a direct spoke's hub search,
 // instead of installing the built-in model.
-func localEmbeddingsRestore(ctx context.Context, saved config.EmbeddingsConfig, bindings func(context.Context) ([]db.FederationBinding, error)) (restore, hubOnly bool, err error) {
+func localEmbeddingsRestore(ctx context.Context, saved config.EmbeddingsConfig, bindings func(context.Context) ([]db.FederationBinding, error)) (bool, error) {
 	if saved.Enabled() || strings.TrimSpace(os.Getenv("KATA_SEARCH_EMBEDDINGS_BASE_URL")) != "" {
-		return true, false, nil
+		return true, nil
 	}
 	_, listed, serverErr := embedlocal.ServerFor(sharedServerApp)
 	chosen, choiceErr := embedlocal.ChoiceRecorded()
 	if listed || chosen {
-		return true, false, nil
+		return true, nil
 	}
 	if spoke, err := hasDirectSpoke(ctx, bindings); err != nil || spoke {
-		return spoke, spoke, err
+		return spoke, err
 	}
-	return false, false, errors.Join(serverErr, choiceErr)
+	return false, errors.Join(serverErr, choiceErr)
 }
 
 func hasDirectSpoke(ctx context.Context, list func(context.Context) ([]db.FederationBinding, error)) (bool, error) {
@@ -178,7 +178,7 @@ func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string,
 		return "", err
 	}
 	if saved.Embeddings.Off {
-		restore, _, err := localEmbeddingsRestore(ctx, saved.Embeddings, run.bindings)
+		restore, err := localEmbeddingsRestore(ctx, saved.Embeddings, run.bindings)
 		if err != nil {
 			return "", err
 		}

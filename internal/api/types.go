@@ -1924,8 +1924,7 @@ type LocalEmbeddingsJob struct {
 	Downloaded int64  `json:"downloaded"`
 	Total      int64  `json:"total"`
 	Error      string `json:"error,omitempty"`
-	// TurningOff marks a restart that applies a saved Turn off, for a daemon
-	// with no provider of its own to tell it apart from Turn on.
+	// TurningOff marks a restart that applies a saved Turn off.
 	TurningOff bool `json:"turning_off,omitempty"`
 }
 

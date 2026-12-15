@@ -75,11 +75,7 @@
       : undefined,
   )
   let restarting = $derived(job?.state === 'restart')
-  // A saved setting waiting on a restart is a Turn off while a provider still
-  // runs, or when the daemon says so, as a daemon without a provider of its own does.
-  let turningOff = $derived(
-    restarting && (status?.provider !== 'none' || job?.turning_off === true),
-  )
+  let turningOff = $derived(restarting && job?.turning_off === true)
   let base = $derived(status ? rowState(status) : undefined)
   let countFree = $derived(base?.kind === 'indexing' && !base.total)
   let turning = $derived(restarting || countFree)
@@ -125,10 +121,9 @@
 
   // Turn off sits beside the status while search by meaning is active and idle.
   // The daemon that answers the read says whether it applies, so one that
-  // predates the field never shows it. A remote daemon's setup isn't changeable
-  // from here, so the field only reports that search by meaning is on.
+  // predates the field never shows it.
   let canTurnOff = $derived(
-    canAdministerDaemon && !remoteHost && status?.can_turn_off === true && !job && !restartPending,
+    canAdministerDaemon && status?.can_turn_off === true && !job && !restartPending,
   )
 
   // The borrowed state offers an action only when restart is available.
