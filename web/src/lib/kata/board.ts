@@ -203,9 +203,12 @@ function clearSignals(
   if (attention === 'stuck' || attention === 'needs-human') {
     // In progress means actively working, which the convention spells "ok".
     metadata['work.attention'] = target === 'in-progress' ? 'ok' : null
-    metadata['work.attention_msg'] = null
   }
-  if (attentionReasons(issue, viewer).some((reason) => reason.message)) {
+  if (
+    attention === 'stuck' ||
+    attention === 'needs-human' ||
+    attentionReasons(issue, viewer).some((reason) => reason.message)
+  ) {
     metadata['work.attention_msg'] = null
   }
   // Like `kata notify --clear`: only the requests this viewer is handling.

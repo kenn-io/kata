@@ -4083,11 +4083,48 @@ describe('App', () => {
       writes.map((write) => [new URL(write.url).pathname, write.headers.get('If-Match')]),
     ).toEqual([
       [`${issuePath}/actions/reopen`, '"rev-1"'],
-      [`${issuePath}/metadata`, '"rev-2"'],
-      [`${issuePath}/labels/needs-review`, '"rev-3"'],
+      [`${issuePath}/labels/needs-review`, '"rev-2"'],
+      [`${issuePath}/metadata`, '"rev-3"'],
       // Claim has no If-Match; the daemon refuses to take someone else's live claim.
       [`${issuePath}/actions/claim`, null],
     ])
+  })
+
+  it('preserves the review note when removing the review label fails', async () => {
+    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const accepted = snapshot()
+    Object.assign(accepted.collection[0]!, {
+      labels: ['needs-review'],
+      metadata: { 'work.attention_msg': 'Review the changes' },
+    })
+    const issuePath = '/api/v1/projects/7/issues/01J00000000000000000000001'
+    const writes: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        if (request.method !== 'GET' && request.url.includes(issuePath)) {
+          const path = new URL(request.url).pathname
+          writes.push(path)
+          if (path.endsWith('/labels/needs-review')) return new Response('Failed', { status: 500 })
+          accepted.collection[0]!.metadata = {}
+          return Response.json({ issue: { ...accepted.collection[0], revision: 2 }, changed: true })
+        }
+        return Response.json(accepted, { headers: { ETag: `"snapshot-${writes.length}"` } })
+      }),
+    )
+
+    render(App)
+    const card = await screen.findByRole('button', { name: 'Example issue' })
+    await fireEvent.keyDown(card, { key: 'ArrowLeft', altKey: true })
+
+    await waitFor(() => expect(writes).toContain(`${issuePath}/labels/needs-review`))
+    expect(writes).toEqual([`${issuePath}/labels/needs-review`])
+    expect(accepted.collection[0]!.metadata['work.attention_msg']).toBe('Review the changes')
   })
 
   it('finishes a move whose last step moves the revision by more than one', async () => {
