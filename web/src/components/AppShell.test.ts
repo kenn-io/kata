@@ -2854,6 +2854,90 @@ describe('AppShell', () => {
     },
   )
 
+  test.each([
+    { name: 'the default daemon', props: {}, href: '/kata?view=settings&issue=u1' },
+    {
+      name: 'a selected daemon',
+      props: { activeDaemonID: 'example hub' },
+      href: '/kata?view=settings&issue=u1#daemon=example%20hub',
+    },
+    {
+      name: 'a direct target',
+      props: { activeDaemonID: 'example-hub', directDaemonTarget: true },
+      href: '/kata?view=settings&issue=u1#daemon=example-hub&direct=1',
+    },
+  ])('links a matching task on $name and adds anyway', async ({ props, href }) => {
+    const current = snapshot()
+    current.catalog[0]!.project.metadata = { role: 'inbox' }
+    const candidates = [{ uid: 'u1', short_id: 'k-1', title: 'Buy milk' }]
+    const onCreateIssue = vi
+      .fn()
+      .mockRejectedValueOnce(Object.assign(new Error('1 existing issue matches'), { candidates }))
+      .mockResolvedValue(undefined)
+    const onNavigate = vi.fn<(route: AppRoute) => void>()
+    render(AppShell, {
+      props: {
+        route: {
+          kind: 'kata',
+          view: 'settings',
+          graph: false,
+          filters: { status: [], owner: [], label: [], relationship: [] },
+        },
+        snapshot: current,
+        loading: false,
+        ...mutationProps({ onCreateIssue }),
+        onNavigate,
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+        ...props,
+      },
+    })
+
+    await fireEvent.click(screen.getByRole('button', { name: 'New task' }))
+    const dialog = screen.getByRole('dialog', { name: 'New task' })
+    await fireEvent.input(within(dialog).getByRole('textbox', { name: 'Quick capture' }), {
+      target: { value: 'Buy milk' },
+    })
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }))
+    const link = await within(dialog).findByRole('link', { name: /k-1\s+Buy milk/ })
+    expect(link.getAttribute('href')).toBe(href)
+    await fireEvent.click(link)
+    expect(screen.queryByRole('dialog', { name: 'New task' })).toBeNull()
+    expect(onNavigate).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: 'kata', issueUID: 'u1', graph: false }),
+    )
+  })
+
+  test('the first-task field passes Add anyway through with its project slot unused', async () => {
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    const candidates = [{ uid: 'u1', short_id: 'k-1', title: 'Buy milk' }]
+    const onCreateIssue = vi
+      .fn()
+      .mockRejectedValueOnce(Object.assign(new Error('1 existing issue matches'), { candidates }))
+      .mockResolvedValue(undefined)
+    render(AppShell, {
+      props: {
+        route: inboxRoute(),
+        snapshot: empty,
+        loading: false,
+        ...mutationProps({ onCreateIssue }),
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({
+          changed: true,
+          project: { id: 7, uid: '01J00000000000000000000002' },
+        })),
+      },
+    })
+
+    const input = screen.getByRole('textbox', { name: 'Quick capture' })
+    await fireEvent.input(input, { target: { value: 'Buy milk' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await fireEvent.click(await screen.findByRole('button', { name: 'Add anyway' }))
+    await waitFor(() => expect(onCreateIssue).toHaveBeenCalledTimes(2))
+    expect(onCreateIssue.mock.calls[1]![3]).toBe(true)
+  })
+
   test.each(['from another view', 'with a typed project name', 'from the mobile drawer'] as const)(
     'New task with no projects opens the Inbox task field %s',
     async (start) => {

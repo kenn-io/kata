@@ -29,7 +29,13 @@
   import type { TokenOut, UIFoldersResponseBody, UIIssueReference } from '../lib/api/generated'
   import { loadLoginID, loadSessionCredentials } from '../lib/auth/session'
   import type { WebDaemonInfo } from '../lib/daemons/client'
-  import type { KataRoute, SettingsSectionID, ShareableFilters, SystemView } from '../lib/router'
+  import {
+    serializeRoute,
+    type KataRoute,
+    type SettingsSectionID,
+    type ShareableFilters,
+    type SystemView,
+  } from '../lib/router'
   import {
     deriveKataAreas,
     defaultKataTaskSearchFilters,
@@ -107,6 +113,8 @@
     daemons?: WebDaemonInfo[] | undefined
     repositoryLinkingAllowed?: boolean | undefined
     activeDaemonID?: string | undefined
+    /** The page was launched against one direct target, which a new tab must keep. */
+    directDaemonTarget?: boolean | undefined
     daemonSwitching?: boolean | undefined
     reconnecting?: boolean | undefined
     stale?: boolean | undefined
@@ -216,6 +224,7 @@
     daemons = [],
     repositoryLinkingAllowed = false,
     activeDaemonID = undefined,
+    directDaemonTarget = false,
     daemonSwitching = false,
     reconnecting = false,
     stale = false,
@@ -686,6 +695,16 @@
     })
   }
 
+  // The link opens the same view of the task on the selected daemon, in a plain click or a new tab.
+  function matchHref(issueUID: string): string {
+    const fragment = [
+      ...(activeDaemonID ? [`daemon=${encodeURIComponent(activeDaemonID)}`] : []),
+      ...(directDaemonTarget ? ['direct=1'] : []),
+    ].join('&')
+    const path = serializeRoute({ ...withResolvedView(filterRoute), issueUID, graph: false })
+    return fragment ? `${path}#${fragment}` : path
+  }
+
   let statusRequest = $state<{ uid: string; generation: number } | null>(null)
   let statusRequestGeneration = 0
 
@@ -1087,6 +1106,7 @@
             {draftFenceGeneration}
             onClose={() => {}}
             onSubmit={writeFirstTask}
+            taskHref={matchHref}
             onOpenIssue={selectIssue}
           />
           {#if workspaceEmpty}<p>Press Enter to save. You can sort it into a project later.</p>{/if}
@@ -1829,6 +1849,7 @@
     captureOpen = false
   }}
   onSubmit={submitCapture}
+  taskHref={matchHref}
   onOpenIssue={(uid: string) => {
     captureOpen = false
     selectIssue(uid)

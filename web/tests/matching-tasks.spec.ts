@@ -40,3 +40,25 @@ test('New task lists matching tasks and adds a duplicate of a closed one anyway'
     })
     .toBe(2)
 })
+
+test('a matching task link opens that task on the selected daemon in a new tab', async ({
+  page,
+  kata,
+}) => {
+  await kata.launch(page)
+  await page.getByRole('button', { name: 'Switch Kata daemon: example-local' }).click()
+  await page.getByRole('menuitemradio', { name: /example-remote/ }).click()
+  await expect(page.getByRole('button', { name: /Remote daemon task/ })).toBeVisible()
+  await page.getByRole('button', { name: 'New task' }).first().click()
+  const dialog = page.getByRole('dialog', { name: 'New task' })
+  await dialog.getByRole('textbox', { name: 'Quick capture' }).fill('Remote daemon task')
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click()
+  const link = dialog.getByRole('link', { name: /Remote daemon task/ })
+  await expect(link).toBeVisible()
+  const href = await link.getAttribute('href')
+  expect(href).toContain('#daemon=example-remote')
+
+  const tab = await page.context().newPage()
+  await tab.goto(`${kata.origin}${href}`)
+  await expect(tab.getByRole('heading', { name: 'Remote daemon task' })).toBeVisible()
+})

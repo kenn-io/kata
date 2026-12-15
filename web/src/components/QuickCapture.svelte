@@ -3,7 +3,6 @@
   import PlusIcon from '@lucide/svelte/icons/plus'
 
   import Modal from './Modal.svelte'
-  import { serializeRoute } from '../lib/router'
 
   interface Props {
     open: boolean
@@ -16,6 +15,7 @@
     defaultProjectUID?: string | undefined
     onClose: () => void
     onSubmit: (title: string, projectUID?: string, forceNew?: boolean) => void | Promise<void>
+    taskHref: (uid: string) => string
     onOpenIssue: (uid: string) => void
   }
 
@@ -36,6 +36,7 @@
     defaultProjectUID = undefined,
     onClose,
     onSubmit,
+    taskHref,
     onOpenIssue,
   }: Props = $props()
 
@@ -92,15 +93,6 @@
     title = ''
     pending = false
   })
-
-  function taskHref(uid: string): string {
-    return serializeRoute({
-      kind: 'kata',
-      issueUID: uid,
-      graph: false,
-      filters: { status: [], owner: [], label: [], relationship: [] },
-    })
-  }
 
   // A plain click opens the task in this app; modified clicks keep the browser's link actions.
   function openTask(event: MouseEvent, uid: string): void {

@@ -3,13 +3,22 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import QuickCapture from './QuickCapture.svelte'
 
+const taskHref = (uid: string) => `/kata?issue=${uid}`
+
 describe('QuickCapture', () => {
   afterEach(cleanup)
 
   it('captures a trimmed inline title and deduplicates the mutation alert', async () => {
     const onSubmit = vi.fn().mockRejectedValue(new Error('Server unavailable'))
     const view = render(QuickCapture, {
-      props: { open: true, inline: true, onClose: vi.fn(), onSubmit, onOpenIssue: vi.fn() },
+      props: {
+        open: true,
+        inline: true,
+        onClose: vi.fn(),
+        onSubmit,
+        taskHref,
+        onOpenIssue: vi.fn(),
+      },
     })
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Add' })).toBeNull()
@@ -35,6 +44,7 @@ describe('QuickCapture', () => {
         projects: [{ uid: 'a', name: 'Alpha' }],
         onClose: vi.fn(),
         onSubmit,
+        taskHref,
         onOpenIssue: vi.fn(),
       },
     })
@@ -68,6 +78,7 @@ describe('QuickCapture', () => {
         ],
         onClose: vi.fn(),
         onSubmit,
+        taskHref,
         onOpenIssue: vi.fn(),
       },
     })
@@ -100,7 +111,9 @@ describe('QuickCapture', () => {
   it('keeps the draft and shows the error when capture fails', async () => {
     const onClose = vi.fn()
     const onSubmit = vi.fn().mockRejectedValue(new Error('Server unavailable'))
-    render(QuickCapture, { props: { open: true, onClose, onSubmit, onOpenIssue: vi.fn() } })
+    render(QuickCapture, {
+      props: { open: true, onClose, onSubmit, taskHref, onOpenIssue: vi.fn() },
+    })
     const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
     await fireEvent.input(input, { target: { value: 'Draft task' } })
     await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
@@ -122,7 +135,7 @@ describe('QuickCapture', () => {
       .fn()
       .mockRejectedValueOnce(Object.assign(new Error('2 existing issues match'), { candidates }))
       .mockResolvedValue(undefined)
-    render(QuickCapture, { props: { open: true, onClose, onSubmit, onOpenIssue } })
+    render(QuickCapture, { props: { open: true, onClose, onSubmit, taskHref, onOpenIssue } })
     const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
     await fireEvent.input(input, { target: { value: 'Buy milk' } })
     await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
@@ -150,7 +163,7 @@ describe('QuickCapture', () => {
       .fn()
       .mockRejectedValue(Object.assign(new Error('1 existing issue matches'), { candidates }))
     render(QuickCapture, {
-      props: { open: true, onClose: vi.fn(), onSubmit, onOpenIssue: vi.fn() },
+      props: { open: true, onClose: vi.fn(), onSubmit, taskHref, onOpenIssue: vi.fn() },
     })
     const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
     await fireEvent.input(input, { target: { value: 'Buy milk' } })
@@ -168,6 +181,7 @@ describe('QuickCapture', () => {
         open: true,
         onClose: vi.fn(),
         onSubmit: vi.fn(),
+        taskHref,
         onOpenIssue: vi.fn(),
       },
     })
@@ -183,6 +197,7 @@ describe('QuickCapture', () => {
         disabled: true,
         onClose: vi.fn(),
         onSubmit: vi.fn(),
+        taskHref,
         onOpenIssue: vi.fn(),
       },
     })
@@ -200,6 +215,7 @@ describe('QuickCapture', () => {
         draftFenceGeneration: 0,
         onClose: vi.fn(),
         onSubmit: vi.fn(),
+        taskHref,
         onOpenIssue: vi.fn(),
       },
     })

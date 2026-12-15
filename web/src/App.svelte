@@ -840,16 +840,7 @@
     if (!accepted) {
       if (mutationState.kind === 'domain-error' && mutationState.code === 'duplicate_candidates') {
         const { detail, data } = mutationState
-        const candidates = Array.isArray(data?.candidates)
-          ? data.candidates.filter(
-              (candidate: unknown): candidate is { uid: string; short_id: string; title: string } =>
-                candidate !== null &&
-                typeof candidate === 'object' &&
-                typeof (candidate as Record<string, unknown>).uid === 'string' &&
-                typeof (candidate as Record<string, unknown>).short_id === 'string' &&
-                typeof (candidate as Record<string, unknown>).title === 'string',
-            )
-          : []
+        const candidates = Array.isArray(data?.candidates) ? data.candidates : []
         mutationState = { kind: 'idle' }
         throw Object.assign(new Error(detail), { candidates })
       }
@@ -1995,6 +1986,7 @@
         daemons={daemonInfos}
         {repositoryLinkingAllowed}
         {activeDaemonID}
+        {directDaemonTarget}
         {daemonSwitching}
         reconnecting={liveUpdatesReconnecting}
         stale={authority.stale}
